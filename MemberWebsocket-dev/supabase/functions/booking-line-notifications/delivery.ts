@@ -1,6 +1,6 @@
 import { isMemberBookingEditEvent } from "./shared-frontdesk-notice.mjs";
 import { businessFetch as fetch, memberSystemFooter } from '../_shared/business-scope.ts';
-import { adminBookingCopyUri, adminMemberCancellationCopyEventMatches, isAdminNewBooking, withCancellationHeader, type MemberCancellationCopyMode } from "./booking-actions.ts";
+import { adminBookingCopyUri, adminMemberCancellationCopyEventMatches, isAdminNewBooking, withCancellationHeader, withFrontdeskLink, type MemberCancellationCopyMode } from "./booking-actions.ts";
 import { formatBookingPhone } from '../_shared/booking-contact-phone.ts';
 import { formatBookingLinePhoneFields } from './phone-display.mjs';
 import { groupReminderNoticeFields, reminderNoticeCard } from "./reminder-notice.mjs";
@@ -27,6 +27,7 @@ export type Job = {
   adminMemberCancellationCopy?: MemberCancellationCopyMode | null;
   adminCopyLiffId?: string;
   adminCopyBusiness?: string;
+  adminCopyFrontdeskRoute?: string;
   memberBookingEditComparison?: boolean;
   frontdeskCanReview?: boolean;
   sharedFrontdeskPortal?: boolean;
@@ -815,12 +816,15 @@ export function buildBookingFlexMessage(job: Job): LineFlexMessage {
     const mode=verifiedCancellationCopy?(cancellationCopyMode==='cancelled'?'copy-cancelled':'copy-cancel-requested'):'copy';
     const uri = adminBookingCopyUri(job.booking_id!, job.adminCopyLiffId || '', job.adminCopyBusiness || '', mode);
     const raw = job.adminCopyAllowed === true ? String(job.copyText || '') : '';
-    const copy = verifiedCancellationCopy ? withCancellationHeader(raw) : raw;
+    const copy = withFrontdeskLink(
+      verifiedCancellationCopy ? withCancellationHeader(raw) : raw,
+      job.adminCopyFrontdeskRoute || '', job.adminCopyBusiness || '',
+    );
     const label = '複製預約資料';
     const action = copy && Array.from(copy).length <= 1000
       ? {type:'clipboard',label,clipboardText:copy}
       : uri ? {type:'uri',label,uri} : null;
-    if (action) footerActions.push({type:'button',height:'sm',action});
+    if (action) footerActions.push({type:'button',style:'primary',color:'#16604D',height:'sm',action});
   }
 
   const headerContents: FlexText[] = [

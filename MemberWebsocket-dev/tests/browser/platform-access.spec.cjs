@@ -2350,6 +2350,11 @@ async function openRootPending(page, {onRead, onConfirm, onDayCopy, onCancellati
   const ok=data=>r.fulfill({status:200,headers:{'Access-Control-Allow-Origin':base},json:{ok:true,data}});
   if(b.action==='platform.admin-login.public')return ok({adminLiffId:'2010791619-admin',version:1});
   if(b.action==='platform.business.public')return ok({business:shop,name:'測試商家',features});
+  if(b.action==='frontdesk.public'){
+   expect(new URL(r.request().url()).pathname).toBe('/functions/v1/frontdesk-api');
+   expect(b).toEqual({action:'frontdesk.public',business:shop});
+   return ok({business:shop,frontdesk:{enabled:true,loginChannelId:'2010791619',liffId:'2010791619-rootfixture'}});
+  }
   expect(b).toMatchObject({business:shop,surface:'admin',workbenchSession:'d'.repeat(64)});
   expect(b).not.toHaveProperty('idToken');
   if(b.action==='admin.bootstrap')return ok({authorization:'platform-root',business:{slug:shop,name:'測試商家'},
@@ -2605,6 +2610,7 @@ test('native root copies a selected booking-calendar day through its workbench',
  expect(text).toContain('──────────');
  expect(text).toContain('預約人：乙');
  expect(text).toContain('預約技師：06');
+ expect(text).toMatch(/櫃檯入口：\nhttps:\/\/liff.line.me\/2010791619-rootfixture\?business=native-booking-confirm-ui$/);
  expect(calls.filter(x=>x.action==='admin.booking.calendar.day-copy')).toHaveLength(1);
 });
 

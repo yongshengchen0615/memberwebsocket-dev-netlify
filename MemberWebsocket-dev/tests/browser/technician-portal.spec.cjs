@@ -76,6 +76,13 @@ async function mockPortal(page, overrides = {}) {
     };
   }, { inClient: options.inClient, loggedIn: options.loggedIn, chatType: options.chatType,
     chatPermission: options.chatPermission, chatScope: options.chatScope, sendFails: options.sendFails, staffToken });
+  await page.route(merchantConfig.supabaseUrl+'/functions/v1/frontdesk-api',route=>{
+    const payload=route.request().postDataJSON();
+    expect(payload).toEqual({action:'frontdesk.public',business:'shop-a'});
+    return route.fulfill({json:{ok:true,data:{business:'shop-a',frontdesk:{
+      enabled:true, loginChannelId:'2010791619',liffId:'2010791619-techfixture',
+    }}}});
+  });
   await page.route(endpoint, async route => {
     if (route.request().method() === 'OPTIONS')
       return route.fulfill({ status: 204, headers: {
@@ -832,6 +839,7 @@ test('daily calendar reads all results once and copies only the projected visibl
   await expect(page.locator('#bookingDayList li').last()).toContainText('已取消');
   expect(text).not.toContain('電話：');
   expect(text).not.toContain('0912345678');
+  expect(text).toContain('櫃檯入口：\nhttps://liff.line.me/2010791619-techfixture?business=shop-a');
   await days.nth(1).click();
   await expect(page.locator('#bookingDayStatus')).toHaveText(nextDate+'｜沒有預約。');
   await expect(page.locator('#bookingDayCopy')).toBeHidden();
@@ -856,6 +864,7 @@ test('daily calendar clears stale snapshots, handles partial data and offers man
   await expect(page.locator('#bookingDayManualText')).toHaveValue([
     '日期：'+date,'時間：23:45','預約人：甲先生','預約人數：1 位','',
     '第一位預約','性別：男','預約項目：服務','預約技師：06',
+    '', '櫃檯入口：', 'https://liff.line.me/2010791619-techfixture?business=shop-a',
   ].join('\n'));
   await days.nth(1).click();
   await expect(page.locator('#bookingDayStatus')).toContainText('資料不完整');

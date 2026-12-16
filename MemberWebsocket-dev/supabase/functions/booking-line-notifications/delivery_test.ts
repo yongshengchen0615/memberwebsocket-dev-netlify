@@ -588,6 +588,7 @@ Deno.test('admin new booking notification shows only the copy button', () => {
     adminCopyBusiness: 'copy-shop',
       message_text: sampleJob.message_text.replace('【預約確認】', '【預約】'),
       copyText,
+      adminCopyFrontdeskRoute:'https://liff.line.me/2010791619-desk?business=copy-shop',
       bookingStatus,
     });
     const footer = message.contents.footer as Record<string, unknown>;
@@ -595,7 +596,8 @@ Deno.test('admin new booking notification shows only the copy button', () => {
     assert(buttons.length === 1, 'admin new booking must have exactly one action regardless of booking status');
     const action = buttons[0].action as Record<string, unknown>;
     assert(action.label === '複製預約資料', 'the sole admin action must be the copy button');
-    assert(action.type === 'clipboard' && action.clipboardText === copyText, 'copy button must preserve the booking copy text');
+    assert(buttons[0].style === 'primary', 'copy button has the primary button appearance');
+    assert(action.type === 'clipboard' && action.clipboardText === copyText+'\n\n櫃檯入口：\nhttps://liff.line.me/2010791619-desk?business=copy-shop', 'one action copies the booking and frontdesk entrance');
     assert(!JSON.stringify(message).includes('確認預約'), 'admin message must not offer inline confirmation');
     assert(!JSON.stringify(message).includes('開啟管理端／複製'), 'admin message must not show an extra admin link');
   }
@@ -611,7 +613,8 @@ Deno.test('admin copy action keeps the existing LIFF fallback for long text', ()
     adminCopyLiffId: '2010791619-local-admin',
     adminCopyBusiness: 'copy-shop',
     message_text: sampleJob.message_text.replace('【預約確認】', '【預約】'),
-    copyText: 'a'.repeat(1001),
+    copyText: 'a'.repeat(1000),
+    adminCopyFrontdeskRoute:'https://liff.line.me/2010791619-desk?business=copy-shop',
   });
   const footer = message.contents.footer as Record<string, unknown>;
   const buttons = collectComponents(footer).filter((item) => item.type === 'button');
@@ -1255,6 +1258,14 @@ Deno.test('verified member cancellation copy uses the same format and one header
     assert(clipboard?.type==='clipboard' && clipboard.clipboardText==='------取消預約-----\n'+base.copyText,
       'clipboard must contain the exact cancellation header, then the ordinary booking format');
   }
+  const sameStoreRoute='https://liff.line.me/2010791619-desk?business=copy-shop';
+  const otherStoreRoute='https://liff.line.me/2010791619-desk?business=other-shop';
+  const authorized={...base,adminCopyFrontdeskRoute:sameStoreRoute};
+  const mismatched={...base,adminCopyFrontdeskRoute:otherStoreRoute};
+  assert(actionFor(authorized)?.clipboardText==='------取消預約-----\n'+base.copyText+'\n\n櫃檯入口：\n'+sameStoreRoute,
+    'the cancellation marker stays first when copying the scoped frontdesk entrance');
+  assert(actionFor(mismatched)?.clipboardText==='------取消預約-----\n'+base.copyText,
+    'never append a frontdesk entrance for another store');
   const fallback=actionFor({...base,adminCopyAllowed:false});
   assert(fallback?.type==='uri' && String(fallback.uri).includes('bookingAction=copy-cancelled') &&
     !JSON.stringify(fallback).includes('預約技師'), 'limited recipient only gets the authorized LIFF fallback, no clipboard data');

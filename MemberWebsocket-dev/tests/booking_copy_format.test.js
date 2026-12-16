@@ -169,3 +169,78 @@ test('authenticated cancellation-copy link annotates only the matching current b
   const handler=fs.readFileSync(path.join(__dirname,'../booking-copy-format.js'),'utf8');
   assert.match(handler,/bookingCopyCancellation==='true'[\s\S]+?withCancellationHeader\(content\) : content/);
 });
+
+test('reservation clipboard keeps original text and appends only a valid scoped frontdesk link', () => {
+  const context = {URL, URLSearchParams};
+  vm.runInNewContext(fs.readFileSync(path.join(root, 'booking-copy-text.js'), 'utf8'), context);
+  const {withFrontdeskLink, withCancellationHeader} = context.BookingCopyText;
+  const content = withCancellationHeader('日期：2026-12-16\n時間：10:30');
+  const link = 'https://liff.line.me/2010791619-desk?business=shop-a';
+  assert.equal(withFrontdeskLink(content, link, 'shop-a'), content+'\n\n櫃檯入口：\n'+link);
+  assert.equal(withFrontdeskLink(content, link, 'shop-b'), content);
+  assert.equal(withFrontdeskLink(content, link+'&bookingId=old-booking', 'shop-a'), content);
+  assert.equal(withFrontdeskLink(content, link+'&business=shop-b', 'shop-a'), content);
+  assert.equal(withFrontdeskLink(content, 'https://liff.line.me.example.com/2010791619-desk?business=shop-a', 'shop-a'), content);
+  assert.equal(withFrontdeskLink(content, '', 'shop-a'), content);
+  assert.equal(withFrontdeskLink('', link, 'shop-a'), '');
+});
+
+
+test('frontdesk route requires an enabled booking entrance from the intended merchant configuration', () => {
+  const context = {URL, URLSearchParams};
+  vm.runInNewContext(fs.readFileSync(path.join(root, 'booking-copy-text.js'), 'utf8'), context);
+  const {frontdeskRouteForStore} = context.BookingCopyText;
+  const verified = {business:'shop-a', frontdesk:{enabled:true, loginChannelId:'2010791619', liffId:'2010791619-desk'}};
+  assert.equal(frontdeskRouteForStore(verified, 'shop-a'), 'https://liff.line.me/2010791619-desk?business=shop-a');
+  assert.equal(frontdeskRouteForStore(verified, 'shop-b'), '');
+  assert.equal(frontdeskRouteForStore({...verified, frontdesk:{...verified.frontdesk, enabled:false}}, 'shop-a'), '');
+  assert.equal(frontdeskRouteForStore({...verified, frontdesk:{...verified.frontdesk, liffId:'2010791619-desk?bookingId=1'}}, 'shop-a'), '');
+  assert.equal(frontdeskRouteForStore(null, 'shop-a'), '');
+});
+
+
+test('frontdesk preparation never leaks login data or applies a different merchant response', async () => {
+  const pending = [];
+  const config = {business:'shop-a',supabaseUrl:'https://example.supabase.co',supabasePublishableKey:'publishable',idToken:'private-not-used'};
+  const context = {URL, URLSearchParams, AbortSignal, fetch:(endpoint, init) => new Promise(resolve => pending.push({endpoint,init,resolve}))};
+  vm.runInNewContext(fs.readFileSync(path.join(root,'booking-copy-text.js'),'utf8'), context);
+  const copy = context.BookingCopyText;
+  const text = '日期：2026-12-16';
+  copy.prepareFrontdesk(config,'shop-a');
+  copy.prepareFrontdesk(config,'shop-a');
+  copy.prepareFrontdesk(config,'shop-b');
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(pending.length,1);
+  assert.equal(pending[0].endpoint.href,'https://example.supabase.co/functions/v1/frontdesk-api');
+  assert.deepEqual(JSON.parse(pending[0].init.body),{action:'frontdesk.public',business:'shop-a'});
+  assert.equal(copy.prepareClipboard(text,config,'shop-a').text,null);
+  pending[0].resolve({ok:true,json:async()=>({ok:true,data:{business:'shop-a',frontdesk:{enabled:true,loginChannelId:'2010791619',liffId:'2010791619-desk'}}})});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(copy.prepareClipboard(text,config,'shop-a').text,text+'\n\n櫃檯入口：\nhttps://liff.line.me/2010791619-desk?business=shop-a');
+  assert.equal(copy.prepareClipboard(text,config,'shop-b').text,text);
+  assert.equal(copy.prepareClipboard(text,{...config,supabaseUrl:'https://other.supabase.co'},'shop-a').text,null);
+});
+
+test('a first copy after route expiry explicitly waits instead of silently dropping the entrance', async () => {
+  let time = 0;
+  const reads = [];
+  const context = {URL,URLSearchParams,AbortSignal,Date:{now:()=>time},fetch:()=>new Promise(resolve=>reads.push(resolve))};
+  vm.runInNewContext(fs.readFileSync(path.join(root,'booking-copy-text.js'),'utf8'),context);
+  const copy = context.BookingCopyText;
+  const config={business:'shop-a',supabaseUrl:'https://example.supabase.co',supabasePublishableKey:'public'};
+  const booking='日期：2026-12-16';
+  const route=code=>({ok:true,json:async()=>({ok:true,data:{business:'shop-a',frontdesk:{enabled:true,loginChannelId:'2010791619',liffId:'2010791619-'+code}}})});
+  const initial=copy.prepareFrontdesk(config,'shop-a');
+  await new Promise(resolve=>setImmediate(resolve));
+  reads.shift()(route('old'));
+  await initial;
+  assert.match(copy.prepareClipboard(booking,config,'shop-a').text,/2010791619-old/);
+  time=60001;
+  const expired=copy.prepareClipboard(booking,config,'shop-a');
+  assert.equal(expired.text,null,'no outdated or incomplete text is submitted to the clipboard');
+  assert.equal(typeof expired.pending?.then,'function');
+  await new Promise(resolve=>setImmediate(resolve));
+  reads.shift()(route('new'));
+  await expired.pending;
+  assert.match(copy.prepareClipboard(booking,config,'shop-a').text,/2010791619-new/);
+});

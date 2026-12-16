@@ -517,6 +517,7 @@
     dayReader = null;
     dayText = '';
     dayCopy.hidden = true;
+    dayCopy.disabled = false;
     dayRetry.hidden = true;
     dayManual.hidden = true;
     dayManualText.value = '';
@@ -576,6 +577,7 @@
     const read = new AbortController();
     dayReader = read;
     dayStatus.textContent = day+'｜正在載入當日預約…';
+    const entrance = window.BookingCopyText?.prepareFrontdesk?.(config,business);
     try {
       const data = await request('technician.booking.day',{date:day},false,read.signal);
       if (dayReader !== read || !canEdit(state)) return;
@@ -597,6 +599,10 @@
       dayStatus.textContent = day+(rows.length ? '｜共 '+rows.length+' 筆預約。' : '｜沒有預約。');
       if (rows.length) {
         dayText = rows.map(row=>row.clipboard).join('\n\n');
+        if (entrance) {
+          await entrance;
+          if (dayReader !== read || !canEdit(state)) return;
+        }
         dayCopy.hidden = false;
       }
     } catch (error) {
@@ -627,7 +633,17 @@
   dayCopy.addEventListener('click',async()=>{
     if (!canEdit(state) || busy || bookingBusy || agendaUncertain || !dayText || dayCopy.hidden) return;
     const snapshot = dayReader;
-    const text = dayText;
+    const plan = window.BookingCopyText?.prepareClipboard?.(dayText,config,business) ?? {text:dayText};
+    if (plan.pending) {
+      dayCopy.disabled = true;
+      dayStatus.textContent = window.BookingCopyText.frontdeskChecking;
+      await plan.pending;
+      if (dayReader !== snapshot) return;
+      dayCopy.disabled = false;
+      dayStatus.textContent = window.BookingCopyText.frontdeskReady;
+      return;
+    }
+    const {text} = plan;
     try {
       await navigator.clipboard.writeText(text);
       if (dayReader === snapshot) dayStatus.textContent = agendaDay+'｜已複製當日預約。';
