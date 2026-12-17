@@ -1,4 +1,5 @@
 {
+  "adminPhoneRequiredPrimaryReview": "2026-12-17：AC-ADMIN-REGISTER-005 驗證服務必填提示框選整個欄位且共用會員提示 CSS；007 讓技師讀取延遲，確認重新同步後首位顯示最新有效主要技師及保留可改選。維持同商家、作用中技師、選填姓氏、原寫入與排程驗證。無真實寫入或 LINE 發送。",
   "adminPhoneServiceParityReview": "2026-12-17：登記預約逐位表單的可選及已選服務分開、依類型分組；以用戶端配色、增加及移除樣式呈現；手機沿用逐人類別收合。AC-ADMIN-REGISTER-006 驗手機版、選取移除、各人開合隔離、Escape 與無寫入；原同類確認、性別與技師限制、無班表登記及後端皆不變。",
   "bookingCopyBareLiffReview": "2026-12-16：複製預約及取消內容保留原格式，最後一行若有通過商家歸屬與網址檢核的櫃檯 LIFF，僅加原始 LIFF 網址。無設定、停用、其他商家或 Endpoint URL 不加。沿用原管理員、總管理員、技師及 LINE 範圍。",
   "technicianSingleEditorReview": "2026-12-16：原技師清單只留一個修改入口。原全權／總管理員的同份表單與單次儲存保留，部分授權在同份表單顯示原可編輯範圍，仍走各原授權端點，預存／新增／停用／班表及 LINE 不增權。瀏覽器覆蓋無權限、各單獨、混合、撤權與性別未設定。",
@@ -168,7 +169,7 @@
     "merchant-name-editor.css": "3cd520f804df4fd043903a8e61598f3e9f406d3160a70846ecb52424d6c86138",
     "admin/client-title-shortcut.js": "2bee11e771a126499f60e6ece1d02c92c8b849d7108ddafea6888576e797a7a0",
     "admin/booking-admin-ux.js": "da82c2bcbb7d8ece44e05d66bada9e20a384784e4346bdde50f6b9cb2897d1ee",
-    "admin/index.html": "27295011e865cfe23463fe4aa8ec435d034b2ce8415b4ed135bda26c744654a9",
+    "admin/index.html": "51da051219c3e44d83aea2ebafcc093903866d3fef72bd085ee2171170930485",
     "admin/app.js": "6539a167fde9c8b5a66aba9bbb221a1f8e7c23003265a59c024bc55d700d4d6e",
     "admin/member-workspace-tabs.js": "3dfa5e2758a2249c65326ead147a07440e1df2e01c87c828b9cefd8e66aea0a1",
     "admin/terms.js": "428cd037f1daa11ac92212bc918b44c675b943fec4ef3b6f9f4254e15dc8b6d6",
@@ -179,8 +180,8 @@
     "admin/fixed-ticket-calendar-option.js": "4e5ba8dfb098237023694d2a5d4382f10d71d9cea2aaec54b4c971ded4b526cf",
     "admin/pointcard-redemption-limit.js": "33a207b12800ca75ea92a9112d16116d158e6a33e3d31a854db838fea58745d4",
     "admin/event-ticket-redemption-limit.js": "e7c7b020fd0d9fefec973dc7ed739e60d2d4961537a9cc28ed3308e0fda988e8",
-    "admin/booking-panel.js": "3369217d0a8ee1e8f03e1c990da486ef015df770f524d669622cf36683055b0e",
-    "admin/booking-panel-core.js": "cb31878b0ca679366a549b5000cac0e783e7b139444114c8da616df37e439cf5",
+    "admin/booking-panel.js": "8780e3e5dbaf421d49125694394c48c1ed15f38e3247d512d24c32e8469fa7ad",
+    "admin/booking-panel-core.js": "1188f7665f8377b53b6519d40ee389b81606ac1be7a02acb9696e886520ca7b9",
     "admin/booking-resources.js": "32a5268fc9fdadd804edf611083c0fa0a9e56f785466cc05c07bbd7d7c4e31d6",
     "admin/booking-always-open.js": "9cb236902a7f3f36cf3fe4c3f13fbbac622f000c72d36ec34f7d4dde08e6e54a",
     "admin/booking-cancellation-sync.js": "5b1c9bd55b271d9ce2d40461b6eebbd054893923ed4e9fe96b6190df9f147b61",
@@ -214,7 +215,7 @@
     "calendar/styles.css": "de9cc17dd8356ddf41855aef3c74d11113bd86392b2d3ab646c5972f0535ac9e",
     "supabase/functions/api/index.ts": "d09908ddb35fa83633e804b2dafd340a02b6e2d7854b774218f0c7ee18050695",
     "supabase/functions/_shared/offer-accent.mjs": "803e42777a3076492f265f602cf91655dfb2410cafc53740c7570b9a6bb233ee",
-    "admin/booking-panel.css": "180ff8a57aa62c62570bec047b6dad8800e461e062ed6a179cd457968d46b079"
+    "admin/booking-panel.css": "4d5e90e8e6b27deaa4520e385ca750a24642a4a244f878f1ed6648346aefa427"
   },
   "features": [
     {
@@ -805,6 +806,7 @@
         "AC-ADMIN-REGISTER-003",
         "AC-ADMIN-REGISTER-005",
         "AC-ADMIN-REGISTER-006",
+        "AC-ADMIN-REGISTER-007",
         "BOOKING_PHONE_SELECTION_MOVE",
         "BOOKING_PHONE_CONFLICT",
         "BOOKING_PHONE_SERVICE_DURATION"

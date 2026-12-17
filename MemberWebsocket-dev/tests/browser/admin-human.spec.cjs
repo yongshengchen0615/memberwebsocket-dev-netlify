@@ -19,6 +19,7 @@ test.beforeEach(async({page},info)=>{
     try {
       const data=await transport(host.sessions.get(run),action||operation,payload,new URL(route.request().url()).pathname.split('/').at(-1));
       if((action||operation)==='admin.calendar-items.save'&&info.calendarResponseGate)await info.calendarResponseGate;
+      if((action||operation)==='admin.booking.resources.bootstrap'&&info.phoneResourceGate)await info.phoneResourceGate;
       await route.fulfill({json:{ok:true,data}});
     }
     catch(e){await route.fulfill({status:400,json:{ok:false,error:{code:e.code,message:e.message}}});}
@@ -29,6 +30,7 @@ test.beforeEach(async({page},info)=>{
   // state is tested, including save-button blocking before acknowledgement.
   await page.route(host.base+'/functions/v1/api',handleFixtureRoute);
   await page.route(host.base+'/functions/v1/booking-admin-operations',handleFixtureRoute);
+  if (info.title.startsWith('AC-ADMIN-REGISTER-007')) await page.route(host.base+'/functions/v1/booking-group-api',handleFixtureRoute);
   // Keep the obsolete extension stub isolated for retired-path regressions.
   await page.route(host.base+'/functions/v1/grant-automation',handleFixtureRoute);
   await page.route('https://nominatim.openstreetmap.org/**',r=>r.fulfill({json:[{lat:'25.033',lon:'121.5654',display_name:'QA Taipei'}]}));
@@ -523,6 +525,32 @@ test('AC-ADMIN-REGISTER-003 — first person defaults to primary while another c
   expect(calls(info.fixture,'admin.booking.phone.create')).toHaveLength(0);
 });
 
+test('AC-ADMIN-REGISTER-007 — waits for technician configuration before opening registration',async({page:p},info)=>{
+  if (!p.mouse?.wheel) return;
+  Object.assign(info.fixture.settings,{
+    technicianHoursEnabled:true,requirePrimaryTechnician:false,primaryTechnicianId:'tech-1',maxPartySize:2,
+  });
+  await booking(p,'bookingAdminQueueSubtab');
+  info.fixture.settings.primaryTechnicianId='tech-2';
+  let release;
+  info.phoneResourceGate=new Promise(resolve=>{release=resolve;});
+  try {
+    await p.evaluate(()=>window.dispatchEvent(new Event('member-admin:frontdesk-rejection-settings-updated')));
+    const register=p.locator('#bookingAdminPhoneCreateButton');
+    await expect(p.locator('#bookingAdminSyncStatus')).toContainText('同步預約資料中');
+    await expect(register).toBeDisabled({timeout:1200});
+    release();
+    await expect(register).toBeEnabled();
+    await register.click();
+    const first=p.locator('[data-phone-participant="1"] [data-phone-technician]');
+    await expect(first).toHaveValue('tech-2');
+    await expect(first.locator('option:checked')).toContainText('主要技師');
+    await first.selectOption('tech-1');
+    await expect(first).toHaveValue('tech-1');
+    expect(calls(info.fixture,'admin.booking.phone.create')).toHaveLength(0);
+  } finally { release(); }
+});
+
 test('AC-ADMIN-REGISTER-006 — each guest chooses services directly in their own card',async({page:p},info)=>{
   Object.assign(info.fixture.settings,{
     technicianHoursEnabled:true,requirePrimaryTechnician:true,primaryTechnicianId:'tech-1',
@@ -648,7 +676,13 @@ test('AC-ADMIN-REGISTER-005 — per-person choices are written together and surv
   await gender.selectOption('female');
   await checkMissed(staff,/第 2 位.*技師/);
   await staff.selectOption('$onsite');
-  await checkMissed(second.locator('[data-phone-service-target]'),/第 2 位.*服務項目/);
+  const serviceField=second.locator('.service-picker-fieldset');
+  await checkMissed(serviceField,/第 2 位.*服務項目/);
+  if (p.mouse?.wheel) {
+    await expect(serviceField).toHaveClass(/booking-required-field-outline/);
+    await expect(serviceField).toHaveCSS('animation-name','booking-required-field-pulse');
+    await expect(form.locator('.booking-required-scroll-notice')).toHaveCSS('background-color','rgb(255, 241, 206)');
+  }
   if (p.mouse?.wheel) await second.locator('.service-category-trigger').click();
   await second.locator('button[aria-label="增加 QA second service"]').click();
   await expect(second.locator('[data-phone-technician] option:checked')).toHaveText('現場安排女技師');
