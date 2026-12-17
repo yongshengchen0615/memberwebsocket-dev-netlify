@@ -370,7 +370,7 @@
                 <button class="button button-outline" type="submit">查詢當日預約</button>
                 <button id="rootBookingEditReset" class="button button-outline" type="button">返回待確認</button>
               </form>
-              <button id="bookingAdminPhoneCreateButton" class="button button-dark" type="button">登記預約</button>
+              <button id="bookingAdminPhoneCreateButton" class="button button-dark" type="button" disabled>登記預約</button>
               <div class="booking-admin-filter" role="group" aria-label="一般預約狀態篩選">
                 <button class="booking-admin-filter-button active" data-booking-filter="pending" type="button">待確認</button>
                 <button class="booking-admin-filter-button" data-booking-filter="confirmed" type="button">已確認</button>
@@ -1269,6 +1269,7 @@
     const catalogRevision = ++state.catalogRevision;
     const scope = window.BusinessContext?.generation;
     const finishPending = showSuccess ? window.AdminBookingUX?.begin?.() : null;
+    els.bookingAdminPhoneCreateButton.disabled = true;
     setSyncStatus('同步預約資料中…');
     try {
       const [booking, catalog, resources] = await Promise.all([
@@ -1304,7 +1305,7 @@
         bookings,
         groups: groupData?.bookingGroups && typeof groupData.bookingGroups === 'object' ? groupData.bookingGroups : {},
         technicians: Array.isArray(resources.technicians) ? resources.technicians : [],
-        primaryTechnicianId: String(resources.settings?.primaryTechnicianId || groupData?.primaryTechnicianId || ''),
+        primaryTechnicianId: String(resources.settings?.primaryTechnicianId ?? groupData?.primaryTechnicianId ?? booking.settings?.primaryTechnicianId ?? ''),
       };
       if (scope !== window.BusinessContext?.generation || !canConfigureBooking() || parked!==parkedBooking()) return false;
       if (native) nextBooking.bookings = state.booking.bookings;
@@ -1363,6 +1364,9 @@
       }
       if (booking.riskError) setSyncStatus('預約資料已更新；爽約與預約限制暫時無法讀取。',true);
       else setSyncStatus(showSuccess ? '預約資料已更新' : `已同步 · ${new Date().toLocaleTimeString('zh-Hant-TW', { hour: '2-digit', minute: '2-digit' })}`);
+      if (!native && !parked && scope === window.BusinessContext?.generation && canConfigureBooking()) {
+        els.bookingAdminPhoneCreateButton.disabled = false;
+      }
     } catch (error) {
       if (scope !== window.BusinessContext?.generation || !canConfigureBooking() || parked!==parkedBooking()) return false;
       setSyncStatus(error?.message || '預約資料同步失敗', true);
@@ -2630,6 +2634,7 @@
 
 
   function openPhoneBookingModal() {
+    if (els.bookingAdminPhoneCreateButton.disabled || !canConfigureBooking() || parkedBooking() || window.NativeAdminWorkbench) return;
     const services = (state.catalog.services || []).filter((service) =>
       service.isActive !== false && service.serviceId && service.serviceId !== STORE_SERVICE_ID
     );
@@ -2647,7 +2652,7 @@
       return date.toISOString().slice(0, 10);
     };
     const roster = settings.technicianHoursEnabled === true;
-    const primaryId = String(state.booking.primaryTechnicianId || settings.primaryTechnicianId || '');
+    const primaryId = state.booking.primaryTechnicianId;
     const maxPeople = Math.min(10, Math.max(1, Number(settings.maxPartySize) || 1));
     const technicians = (state.booking.technicians || []).filter(tech => tech.isActive !== false);
     const minDate = addDays(today, Number(settings.minAdvanceDays || 0));
@@ -2695,7 +2700,8 @@
     const message = form.querySelector('[data-modal-message]');
     const salutationInput = form.querySelector('[data-phone-salutation]');
     const makePerson = (gender, technician = '') => ({ gender, technician, items: new Map() });
-    const people = [makePerson('male', roster ? primaryId : '')];
+    const primaryIsActive = primaryId && technicians.some(tech => String(tech.technicianId || tech.id || '') === primaryId);
+    const people = [makePerson('male', roster && primaryIsActive ? primaryId : '')];
     const selected = people[0].items;
     const salutationLabel = salutationInput.closest('label');
     const peopleList = form.querySelector('[data-phone-people]');
@@ -2768,7 +2774,8 @@
           const id = techId(tech);
           const gender = tech.gender === 'male' ? '（男）' : tech.gender === 'female' ? '（女）' : '';
           const taken = people.some(other => other !== person && other.technician === id);
-          putOption(staff, id, String(tech.name || '技師') + gender + (taken ? '，另一位已選' : ''), taken);
+          const primary = id === primaryId ? '（主要技師）' : '';
+          putOption(staff, id, String(tech.name || '技師') + gender + primary + (taken ? '，另一位已選' : ''), taken);
         }
         if (person.technician && !Array.from(staff.options).some(option => option.value === person.technician)) {
           putOption(staff, person.technician, '原選技師或現場安排不符合規則，請重選', true);
@@ -2828,7 +2835,7 @@
             const element = row?.querySelector('[data-phone-focus="' + field + '"]');
             if (element) missing.push({ element, message: label + (field === 'gender' ? '性別。' : '技師。') });
           } else if (!person.items.size && services.length) {
-            const element = row?.querySelector('[data-phone-service-target]');
+            const element = row?.querySelector('.service-picker-fieldset');
             if (element) missing.push({ element, message: label + '服務項目。' });
           }
         }

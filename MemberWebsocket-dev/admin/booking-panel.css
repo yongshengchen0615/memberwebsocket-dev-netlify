@@ -818,16 +818,6 @@
 /* Registration reuses the member booking guard; keep its live status inline. */
 .booking-phone-form .booking-required-scroll-notice {
   grid-column: 1 / -1;
-  margin: .25rem 0;
-  padding: .5rem .7rem;
-  border-inline-start: .3rem solid var(--theme-danger, #9c3d31);
-  background: var(--theme-surface-muted, transparent);
-  font-weight: 800;
-  overflow-wrap: anywhere;
-}
-.booking-phone-form .booking-required-field-outline {
-  outline: 2px solid var(--theme-danger, #9c3d31);
-  outline-offset: 2px;
 }
 
 .booking-admin-modal .booking-phone-participant>[data-phone-person-services],

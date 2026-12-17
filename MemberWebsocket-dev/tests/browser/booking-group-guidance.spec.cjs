@@ -27,6 +27,7 @@ test('mobile group booking scrolls expanded technician field into view and highl
     </section>
   </body></html>`);
   await page.addStyleTag({ content: read('booking/group-booking.css') });
+  await page.addStyleTag({content:read('booking/required-scroll.css')});
   await page.addStyleTag({ content: read('booking/service-category-picker.css') });
   await page.addStyleTag({ content: `
     body { margin: 0; font-family: system-ui, sans-serif; }
@@ -241,6 +242,7 @@ test('each booking participant retains one tinted surface across nested content 
     'booking/styles.css',
     'booking/member-booking-format.css',
     'booking/group-booking.css',
+    'booking/required-scroll.css',
     'theme.css',
     'experience.css',
     'booking/booking-mobile.css',
@@ -334,6 +336,7 @@ for (const width of [390, 1280]) {
         <input id="bookingDate" value="">
       </section></body></html>`);
     await page.addStyleTag({content:read('booking/group-booking.css')});
+    await page.addStyleTag({content:read('booking/required-scroll.css')});
     await page.evaluate(() => {
       // Inline about:blank fixtures can lack secure-context randomUUID; production LIFF uses HTTPS.
       if (!window.crypto.randomUUID) window.crypto.randomUUID = () => '50000000-0000-4000-8000-000000000001';
@@ -519,7 +522,7 @@ test('required-field return follows the actual booking stylesheet after a deskto
         </div><div class="booking-selection-modal-footer">下一步</div>
       </div>
     </section>`);
-  for(const file of ['calendar-flow.css','booking-mobile.css','group-booking.css'])await page.addStyleTag({content:read('booking/'+file)});
+  for(const file of ['calendar-flow.css','booking-mobile.css','group-booking.css','required-scroll.css'])await page.addStyleTag({content:read('booking/'+file)});
   await page.addScriptTag({content:read('booking/required-scroll.js')});
   await page.evaluate(()=>{
     window.guard=BookingRequiredScroll.installBookingDialog(document.querySelector('.booking-selection-modal-body'),
@@ -982,6 +985,7 @@ for (const [grouped,missing,jumpToGuest] of [
     <fieldset class="slot-fieldset" style="min-height:100px"><legend>可預約時間</legend><div id="slotGrid"></div></fieldset>
     <input id="bookingDate" value="2099-03-01"><div style="height:950px"></div></div></div></section>`);
   await page.addStyleTag({content:read('booking/group-booking.css')});
+  await page.addStyleTag({content:read('booking/required-scroll.css')});
   await page.addStyleTag({content:`.booking-selection-modal-body{max-height:295px;overflow:auto;margin:18px}.service-picker-fieldset{min-height:100px}`});
   await page.evaluate(()=>{
     window.BookingServiceTypeColor={slot:()=>0};
