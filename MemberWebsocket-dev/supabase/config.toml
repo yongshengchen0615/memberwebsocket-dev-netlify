@@ -13,3 +13,7 @@ verify_jwt = false
 # Shared desk validates LINE identity and store grants in its own handler.
 [functions.frontdesk-shared-api]
 verify_jwt = false
+
+# Raw Mobilerun HMAC for callbacks; separate internal worker credential for scheduler.
+[functions.mobilerun-booking-relay]
+verify_jwt = false

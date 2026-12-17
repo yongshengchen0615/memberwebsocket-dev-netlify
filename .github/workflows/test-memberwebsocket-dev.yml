@@ -87,6 +87,7 @@ jobs:
         run: |
           node --test \
             MemberWebsocket-dev/tests/integration/feature_dependencies.cjs \
+            MemberWebsocket-dev/tests/integration/mobilerun_booking_relay_sql.cjs \
             MemberWebsocket-dev/tests/integration/product_platform.cjs \
             MemberWebsocket-dev/tests/integration/admin_qualification.cjs \
             MemberWebsocket-dev/tests/integration/admin_qualification_api.cjs \
@@ -426,6 +427,7 @@ jobs:
       - name: Check Edge Functions
         run: |
           deno check \
+            MemberWebsocket-dev/supabase/functions/mobilerun-booking-relay/index.ts \
             MemberWebsocket-dev/supabase/functions/platform-api/index.ts \
             MemberWebsocket-dev/supabase/functions/frontdesk-api/index.ts \
             MemberWebsocket-dev/supabase/functions/frontdesk-shared-api/index.ts \
