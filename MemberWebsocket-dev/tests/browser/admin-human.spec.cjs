@@ -709,6 +709,53 @@ test('AC-ADMIN-REGISTER-005 — per-person choices are written together and surv
   expect(info.fixture.groups[created.bookingId].participants[1].technicianId).toBe(null);
 });
 
+test('AC-ADMIN-REGISTER-008 — mobile date updates load one quote without selecting a time',async({page:p},info)=>{
+  if (!p.mouse?.wheel) return;
+  await p.setViewportSize({width:320,height:720});
+  await booking(p,'bookingAdminQueueSubtab');
+  await click(p,'bookingAdminPhoneCreateButton');
+  const form=p.locator('[data-phone-booking-form]');
+  const dateInput=form.locator('[data-phone-date]');
+  await form.locator('button[aria-label="增加 QA service"]').click();
+  await expect(form.locator('[data-phone-slot-grid] button:not(:disabled)').first()).toBeEnabled();
+  const nextDate=new Date(Date.parse(today()+'T00:00Z')+86400000).toISOString().slice(0,10);
+  await dateInput.fill(nextDate);
+  const latest=form.locator('[data-phone-slot-grid] button:not(:disabled)').first();
+  await expect(latest).toBeEnabled();
+  const matching=()=>calls(info.fixture,'admin.booking.phone.slots').filter(c=>c.payload.bookingDate===nextDate);
+  await expect.poll(()=>matching().length).toBeGreaterThan(0);
+  expect(matching()).toHaveLength(1);
+  await expect(form.locator('[data-phone-slot-grid] button[aria-pressed="true"]')).toHaveCount(0);
+  await expect(form.locator('button[type="submit"]')).toBeDisabled();
+  // Model an orphaned compatibility click after the date picker closes.
+  // This is not a claim that Chromium reproduces the iOS native picker.
+  await latest.evaluate(button=>button.dispatchEvent(new MouseEvent('click',{bubbles:true,detail:1})));
+  await expect(latest).toHaveAttribute('aria-pressed','false');
+  await dateInput.scrollIntoViewIfNeeded();
+  const layout=await dateInput.evaluate(input=>{
+    const a=input.getBoundingClientRect();
+    const label=input.closest('label').getBoundingClientRect();
+    const slots=input.form.querySelector('[data-phone-slot-grid]').getBoundingClientRect();
+    const control=document.elementFromPoint(a.right-12,a.top+a.height/2);
+    return {within:a.left>=label.left&&a.right<=label.right+1,separate:slots.top>a.bottom,hit:control===input};
+  });
+  expect(layout).toEqual({within:true,separate:true,hit:true});
+  const cdp=await p.context().newCDPSession(p);
+  try {
+    await cdp.send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1});
+    await latest.scrollIntoViewIfNeeded();
+    const box=await latest.boundingBox();
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:box.x+box.width/2,y:box.y+box.height/2}]});
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    await expect(latest).toHaveAttribute('aria-pressed','true');
+  } finally { await cdp.detach(); }
+  const keyboardSlot=form.locator('[data-phone-slot-grid] button:not(:disabled)').nth(1);
+  await keyboardSlot.press('Enter');
+  await expect(keyboardSlot).toHaveAttribute('aria-pressed','true');
+  await expect(latest).toHaveAttribute('aria-pressed','false');
+  expect(calls(info.fixture,'admin.booking.phone.create')).toHaveLength(0);
+});
+
 test('BOOKING_PHONE_CONFLICT — occupied slot is grey and disabled; cancel then rebook',async({page:p},info)=>{
   const date=new Date(Date.parse(today()+'T00:00Z')+86400000).toISOString().slice(0,10);
   info.fixture.bookings.push({

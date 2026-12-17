@@ -2680,7 +2680,7 @@
       roster ? '' : serviceMarkup,
       '<fieldset class="booking-phone-fieldset"><legend>服務時間</legend>',
       '<p data-phone-duration class="booking-phone-duration" role="status" aria-live="polite">請先選擇預約項目。</p></fieldset>',
-      '<label>預約日期<input data-phone-date type="date" min="' + minDate + '"' + maxAttr + ' value="' + minDate + '" required></label>',
+      '<label class="booking-phone-date-field">預約日期<input data-phone-date type="date" min="' + minDate + '"' + maxAttr + ' value="' + minDate + '" required></label>',
       '<fieldset class="booking-phone-fieldset"><legend>可預約時間</legend>',
       '<p data-phone-slot-hint class="booking-phone-help" role="status" aria-live="polite">請先選擇預約項目。</p>',
       '<div data-phone-slot-grid class="booking-phone-slot-grid" role="group" aria-label="登記預約可選開始時段"></div></fieldset>',
@@ -2694,6 +2694,7 @@
     ].join('');
     const form = els.bookingAdminCrudModalBody.querySelector('[data-phone-booking-form]');
     const durationLabel = form.querySelector('[data-phone-duration]');
+    const dateInput = form.querySelector('[data-phone-date]');
     const slotGrid = form.querySelector('[data-phone-slot-grid]');
     const slotHint = form.querySelector('[data-phone-slot-hint]');
     const submit = form.querySelector('button[type="submit"]');
@@ -2842,8 +2843,7 @@
       } else if (!selected.size && services.length) {
         missing.push({ element: serviceTarget, message: '請選擇服務項目。' });
       }
-      const date = form.querySelector('[data-phone-date]');
-      if (!date.validity.valid) missing.push({ element: date.closest('label'), message: '請選擇可預約的日期。' });
+      if (!dateInput.validity.valid) missing.push({ element: dateInput.closest('label'), message: '請選擇可預約的日期。' });
       if (!selectedSlot && slotGrid.querySelector('button:not(:disabled)')) {
         missing.push({ element: slotHint, message: '請選擇預約時間。' });
       }
@@ -2869,6 +2869,8 @@
     let totalMinutes = null;
     let storeMinutes = null;
     let slotRequestSequence = 0;
+    let observedDate = dateInput.value;
+    let quotedDate = '';
 
     const selectedItems = () => [...selected.entries()].map(([serviceId, quantity]) => ({ serviceId, quantity }));
     const itemMinutes = () => Math.max(...(roster ? people.map(person => person.items) : [selected]).map(items =>
@@ -2878,6 +2880,7 @@
       }, 0)));
 
     const canSubmit = () => (roster ? validPeople() : selected.size > 0) && !!selectedSlot && !loadingSlots && Number.isInteger(totalMinutes)
+      && quotedDate === dateInput.value && dateInput.validity.valid
       && totalMinutes > 0 && totalMinutes <= 1439 && !state.busy;
     const updateSubmit = () => { submit.disabled = !canSubmit(); };
     const showDuration = () => {
@@ -3116,7 +3119,15 @@
           button.dataset.unavailableReason = String(slot.unavailableReason || 'unavailable');
         } else {
           button.setAttribute('aria-label', button.textContent + '，可選擇');
-          button.addEventListener('click', () => {
+          let pointerStartedHere = false;
+          button.addEventListener('pointerdown', (event) => { pointerStartedHere = event.button === 0; });
+          button.addEventListener('pointercancel', () => { pointerStartedHere = false; });
+          button.addEventListener('click', (event) => {
+            // A native picker's trailing compatibility click must not pick a slot.
+            // Keyboard and assistive activation use detail 0 and need no pointer.
+            const unpairedPointerClick = event.detail > 0 && typeof window.PointerEvent === 'function' && !pointerStartedHere;
+            pointerStartedHere = false;
+            if (unpairedPointerClick || loadingSlots || !button.isConnected || requestedDate !== dateInput.value) return;
             selectedSlot = String(slot.startTime || '');
             phoneRequiredGuard?.refresh();
             slotGrid.querySelectorAll('.booking-phone-slot').forEach((item) => {
@@ -3132,12 +3143,14 @@
     };
     async function refreshSlots() {
       const seq = ++slotRequestSequence;
-      const date = form.querySelector('[data-phone-date]').value;
+      const date = dateInput.value;
+      observedDate = date;
+      quotedDate = '';
       selectedSlot = null;
       totalMinutes = null;
       storeMinutes = null;
       slotGrid.replaceChildren();
-      loadingSlots = Boolean((roster ? validPeople() : selected.size) && date);
+      loadingSlots = Boolean((roster ? validPeople() : selected.size) && date && dateInput.validity.valid);
       phoneRequiredGuard?.refresh();
       slotHint.textContent = loadingSlots ? '正在取得可預約時段…' : roster
         ? '請逐位選好項目、性別及符合規則的技師或現場安排，再選日期。'
@@ -3157,6 +3170,7 @@
         }
         totalMinutes = total;
         storeMinutes = store;
+        quotedDate = date;
         renderPhoneSlots(result.slots, date);
       } catch (error) {
         if (seq !== slotRequestSequence || !form.isConnected || els.bookingAdminCrudModal.classList.contains('hidden')) return;
@@ -3181,8 +3195,12 @@
       updatePeople();
       refreshSlots();
     });
-    form.querySelector('[data-phone-date]').addEventListener('change', refreshSlots);
-    form.querySelector('[data-phone-date]').addEventListener('input', refreshSlots);
+    const refreshForDateChange = () => {
+      // Native date controls can emit both input and change for one value.
+      if (dateInput.value !== observedDate) void refreshSlots();
+    };
+    dateInput.addEventListener('change', refreshForDateChange);
+    dateInput.addEventListener('input', refreshForDateChange);
     form.querySelector('[data-cancel]').addEventListener('click', closeModal);
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
@@ -3192,7 +3210,7 @@
       }
       const payload = {
         requestId: 'PHONE-' + requestId,
-        bookingDate: form.querySelector('[data-phone-date]').value,
+        bookingDate: dateInput.value,
         startTime: selectedSlot,
         contactSurname: form.querySelector('[data-phone-surname]').value.trim(),
         contactSalutation: form.querySelector('[data-phone-salutation]').value,
