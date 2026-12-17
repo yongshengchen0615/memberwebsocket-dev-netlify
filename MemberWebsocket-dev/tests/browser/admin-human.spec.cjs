@@ -535,7 +535,7 @@ test('AC-ADMIN-REGISTER-006 — each guest chooses services directly in their ow
   const next=form.getByRole('button',{name:'新增預約人',exact:true});
   await expect(first.locator('[data-phone-salutation]')).toBeVisible({timeout:1000});
   await expect(first.locator('[data-phone-technician]')).toHaveValue('tech-1');
-  await expect(form.getByText('同類型可以加入不同項目；加入前會再確認。')).toHaveCount(0);
+  await expect(form).not.toContainText('同類型可以加入不同項目；加入前會再確認。');
   await expect(next).toBeDisabled();
   await first.locator('button[aria-label="增加 QA service"]').click();
   await expect(next).toBeEnabled();
