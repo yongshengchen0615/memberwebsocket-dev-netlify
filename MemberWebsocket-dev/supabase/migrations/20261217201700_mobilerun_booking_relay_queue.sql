@@ -256,8 +256,9 @@ begin
  select runtime_schema into selected_schema from platform_private.tenants
  where slug='m-ff3d6e0d817f4cb2adb813d01b798e61';
  if selected_schema is distinct from 'business_0870f970075f444dba5388374ffc2706' then return;end if;
+ -- Direct member cancellation writes the audit before updating the booking in the same transaction.
  if to_regclass(format('%I.booking_audit_events',selected_schema)) is not null then
-  execute format('create trigger mobilerun_relay_member_creation after insert on %I.booking_audit_events for each row execute function platform_private.mobilerun_relay_member_create()',selected_schema);
+  execute format('create constraint trigger mobilerun_relay_member_creation after insert on %I.booking_audit_events deferrable initially deferred for each row execute function platform_private.mobilerun_relay_member_create()',selected_schema);
  end if;
 end $$;
 
@@ -287,7 +288,7 @@ begin
        from %1$I.booking_participant_items i where i.participant_id=p.id)) order by p.position)
     from %1$I.booking_participants p left join %1$I.booking_technicians t on t.id=p.technician_id
     where p.booking_id=b.id
-   ),case when b.party_size=1 then jsonb_build_array(jsonb_build_object('position',1,'gender',m.salutation,
+   ),case when b.party_size=1 then jsonb_build_array(jsonb_build_object('position',1,'gender',case m.salutation when 'mr' then 'male' when 'ms' then 'female' else '' end,
       'technicianName',coalesce(bt.name,'現場安排'),'items',(
        select jsonb_agg(jsonb_build_object('serviceTitle',i.service_title,'quantity',i.quantity) order by i.created_at,i.id)
        from %1$I.booking_items i where i.booking_id=b.id))) end))

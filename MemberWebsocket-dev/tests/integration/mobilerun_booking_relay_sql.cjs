@@ -93,7 +93,7 @@ test('actual member audit → queued booking → scoped payload → one durable 
   const run=(action,lease=null,id=null,value=null)=>get('select public.mobilerun_relay_worker($1,$2,$3,$4,$5) v',[A,action,lease,id,value]);
   await db.query("insert into platform_private.mobilerun_booking_relay_lanes(tenant_id,enabled) values ($1,true),($2,true)",[A,B]);
   await db.query(`insert into ${schema}.bookings values($1,now(),'member','pending','2026-12-21 09:30',1,null,$2)`,[first,B]);
-  await db.query(`insert into ${schema}.members values ($1,'先生','0912345678')`,[B]);
+  await db.query(`insert into ${schema}.members values ($1,'mr','0912345678')`,[B]);
   await db.query(`insert into ${schema}.booking_items values(gen_random_uuid(),$1,now(),'指壓60分',1)`,[first]);
   const audit=(role,action)=>db.query(`insert into ${schema}.booking_audit_events values($1,'success','booking',$2,$3)`,[role,action,first]);
   const count=()=>get('select count(*)::int v from platform_private.mobilerun_booking_relay_jobs');
@@ -112,6 +112,9 @@ test('actual member audit → queued booking → scoped payload → one durable 
   const payload=await get('select public.mobilerun_relay_payload($1,$2,$3) v',[A,lease,job.id]);
   assert.equal(payload.bookingDate,'2026-12-21');
   assert.equal(payload.participants[0].items[0].serviceTitle,'指壓60分');
+  assert.equal(payload.participants[0].gender,'male');
+  await db.query(`update ${schema}.members set salutation='ms' where id=$1`,[B]);
+  assert.equal((await get('select public.mobilerun_relay_payload($1,$2,$3) v',[A,lease,job.id])).participants[0].gender,'female');
   assert.doesNotMatch(JSON.stringify(payload),/0912345678/);
   assert.equal(await get('select public.mobilerun_relay_payload($1,$2,$3) v',[B,lease,job.id]),null);
   assert.equal(await run('record_task',lease,job.id,'provider-1'),true);
@@ -126,8 +129,11 @@ test('actual member audit → queued booking → scoped payload → one durable 
   assert.equal((await run('snapshot',lease)).active,null);
   await audit('member','BOOKING_CANCELLATION_REQUESTED');
   assert.equal(await count(),1,'pending cancellation must not send');
-  await db.query(`update ${schema}.bookings set status='cancelled',updated_at=now() where id=$1`,[first]);
-  await audit('member','BOOKING_CANCELLED_DIRECT');
+  await db.transaction(async tx=>{
+   await tx.query(`insert into ${schema}.booking_audit_events values('member','success','booking','BOOKING_CANCELLED_DIRECT',$1)`,[first]);
+   await tx.query(`update ${schema}.bookings set status='cancelled',updated_at=now() where id=$1`,[first]);
+  });
+  assert.equal(await count(),2,'direct cancellation inserts audit before updating booking in the same transaction');
   await audit('member','BOOKING_CANCELLED_DIRECT');
   assert.equal(await count(),2,'one cancellation distinct from creation');
   await db.query("update platform_private.mobilerun_booking_relay_lanes set idle_since=now()-interval '2 minutes' where tenant_id=$1",[A]);
