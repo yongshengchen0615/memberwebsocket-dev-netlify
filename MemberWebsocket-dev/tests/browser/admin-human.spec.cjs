@@ -528,6 +528,7 @@ test('AC-ADMIN-REGISTER-006 — each guest chooses services directly in their ow
     technicianHoursEnabled:true,requirePrimaryTechnician:true,primaryTechnicianId:'tech-1',
     maxPartySize:2,allowMemberOnsiteGeneral:true,
   });
+  await p.setViewportSize?.({width:375,height:780});
   await booking(p,'bookingAdminQueueSubtab');
   await click(p,'bookingAdminPhoneCreateButton');
   const form=p.locator('[data-phone-booking-form]');
@@ -537,12 +538,64 @@ test('AC-ADMIN-REGISTER-006 — each guest chooses services directly in their ow
   await expect(first.locator('[data-phone-technician]')).toHaveValue('tech-1');
   await expect(form).not.toContainText('同類型可以加入不同項目；加入前會再確認。');
   await expect(next).toBeDisabled();
-  await first.locator('button[aria-label="增加 QA service"]').click();
+  const available = first.locator('.service-picker-fieldset');
+  const selected = first.locator('.selected-service-fieldset');
+  await expect(available.locator('legend')).toHaveText('可選預約項目');
+  await expect(selected.locator('legend')).toHaveText('目前選擇');
+  const addService = available.locator('button.service-add-button[aria-label="增加 QA service"]');
+  const categoryTrigger = available.locator('button.service-category-trigger');
+  if (p.mouse?.wheel) {
+    await expect(categoryTrigger).toBeVisible();
+    await expect(categoryTrigger).toHaveAttribute('aria-expanded','false');
+    await expect(addService).toBeHidden();
+    await categoryTrigger.click();
+    await expect(categoryTrigger).toHaveAttribute('aria-expanded','true');
+  }
+  await addService.click();
+  const selectedGroup = selected.locator('.service-type-group');
+  await expect(selectedGroup).toHaveCount(1);
+  await expect(selectedGroup.locator('strong').first()).toHaveText('Body（1）');
+  if (p.mouse?.wheel) {
+    await expect(categoryTrigger).toHaveText(/Body（1）/);
+    // The member palette tints the guest, not the category's entire surface.
+    const remainingAdd = available.locator('.service-choice:not([hidden]) .service-add-button');
+    await expect(remainingAdd.first()).toHaveCSS('background-color','rgba(131, 113, 94, 0.18)');
+    const palette=await selectedGroup.evaluate(section=>{
+      const card=section.closest('[data-phone-participant]');
+      const remove=section.querySelector('.selected-service-remove');
+      const add=card.querySelector('.service-choice:not([hidden]) .service-add-button');
+      const group=getComputedStyle(section);
+      return { card:getComputedStyle(card).backgroundColor, group:group.backgroundColor,
+        accent:group.borderInlineStartColor, remove:getComputedStyle(remove).backgroundColor,
+        add:getComputedStyle(add).backgroundColor, buttonFits:add.scrollWidth<=add.clientWidth };
+    });
+    expect(palette.card).toBe('rgba(131, 113, 94, 0.16)');
+    expect(palette.group).toBe('rgba(0, 0, 0, 0)');
+    expect(palette.accent).not.toBe(palette.group);
+    expect(palette.remove).not.toBe(palette.add);
+    expect(palette.buttonFits).toBe(true);
+  }
+  await expect(addService).not.toBeVisible();
+  await selectedGroup.locator('button.selected-service-remove[aria-label="移除 QA service"]').click();
+  await expect(addService).toBeVisible();
+  await expect(next).toBeDisabled();
+  await addService.click();
   await expect(next).toBeEnabled();
   await next.click();
   const second=form.locator('[data-phone-participant="2"]');
   await second.locator('[data-phone-focus="gender"]').selectOption('male');
   await second.locator('[data-phone-technician]').selectOption('$onsite');
+  if (p.mouse?.wheel) {
+    const secondCategory = second.locator('button.service-category-trigger');
+    await expect(categoryTrigger).toHaveAttribute('aria-expanded','true');
+    await expect(secondCategory).toHaveAttribute('aria-expanded','false');
+    await secondCategory.click();
+    await secondCategory.press('Escape');
+    await expect(secondCategory).toHaveAttribute('aria-expanded','false');
+    await expect(form).toBeVisible();
+    await expect(secondCategory).toBeFocused();
+    await secondCategory.click();
+  }
   await second.locator('button[aria-label="增加 QA service"]').click();
   await expect(first.locator('[data-phone-selected-list]')).toContainText('QA service');
   await expect(second.locator('[data-phone-selected-list]')).toContainText('QA service');
@@ -566,6 +619,7 @@ test('AC-ADMIN-REGISTER-005 — per-person choices are written together and surv
   await click(p,'bookingAdminPhoneCreateButton');
   const form=p.locator('[data-phone-booking-form]');
   await form.locator('[data-phone-date]').fill(date);
+  if (p.mouse?.wheel) await form.locator('[data-phone-participant="1"] .service-category-trigger').click();
   await form.locator('button[aria-label="增加 QA service"]').click();
   await form.getByRole('button',{name:'新增預約人',exact:true}).click();
   const second=form.locator('[data-phone-participant]').nth(1);
@@ -595,6 +649,7 @@ test('AC-ADMIN-REGISTER-005 — per-person choices are written together and surv
   await checkMissed(staff,/第 2 位.*技師/);
   await staff.selectOption('$onsite');
   await checkMissed(second.locator('[data-phone-service-target]'),/第 2 位.*服務項目/);
+  if (p.mouse?.wheel) await second.locator('.service-category-trigger').click();
   await second.locator('button[aria-label="增加 QA second service"]').click();
   await expect(second.locator('[data-phone-technician] option:checked')).toHaveText('現場安排女技師');
   await expect(second.locator('[data-phone-technician] option').filter({hasText:/QA primary/})).toHaveCount(0);

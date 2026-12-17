@@ -839,3 +839,57 @@
   outline: 2px solid currentColor;
   outline-offset: 3px;
 }
+
+/* Match the member's per-guest service selection without changing other dialogs. */
+.booking-phone-participant{--participant-rgb:131 113 94;--phone-participant-fill:.16;--phone-add-fill:.18;--phone-add-border:.44}
+.booking-phone-participant[data-phone-participant="2"]{--participant-rgb:88 116 138}
+.booking-phone-participant[data-phone-participant="3"]{--participant-rgb:91 128 107}
+.booking-phone-participant[data-phone-participant="4"]{--participant-rgb:129 102 123}
+.booking-phone-participant[data-phone-participant="5"]{--participant-rgb:142 123 79}
+.booking-phone-participant[data-phone-participant="6"]{--participant-rgb:78 123 125}
+.booking-phone-participant[data-phone-participant="7"]{--participant-rgb:144 104 96}
+.booking-phone-participant[data-phone-participant="8"]{--participant-rgb:99 109 137}
+.booking-phone-participant[data-phone-participant="9"]{--participant-rgb:114 129 86}
+.booking-phone-participant[data-phone-participant="10"]{--participant-rgb:132 103 116}
+[data-theme="dark"] .booking-phone-participant{--phone-participant-fill:.22;--phone-add-fill:.24;--phone-add-border:.52}
+.booking-admin-modal .booking-phone-participant{
+  background:rgb(var(--participant-rgb) / var(--phone-participant-fill));
+  border-color:rgb(var(--participant-rgb) / .28);
+  border-inline-start:4px solid rgb(var(--participant-rgb) / .78)
+}
+.booking-phone-service-stack{display:grid;gap:12px}
+.booking-phone-service-stack>fieldset{min-width:0;margin:0;padding:0;border:0;background:transparent}
+.booking-phone-service-stack>fieldset>legend{padding:0 0 8px;font-weight:850}
+.booking-admin-modal .booking-phone-form .booking-phone-service-stack .service-type-group[data-service-type-color]{
+  background:transparent;border-color:rgb(var(--participant-rgb) / .24);border-inline-start-color:var(--phone-type-accent)
+}
+.booking-admin-modal .booking-phone-service-stack :is(.service-choice,.selected-service-item){
+  background:transparent;border-color:rgb(var(--participant-rgb) / .32)
+}
+.booking-phone-service-stack :is(.service-add-button,.selected-service-remove){
+  flex:0 0 auto;min-width:72px;min-height:44px;padding:8px 13px;border:1px solid;
+  border-radius:10px;font:inherit;font-size:13px;font-weight:850;cursor:pointer
+}
+#bookingAdminCrudModal .booking-phone-service-stack .service-add-button{
+  background:rgb(var(--participant-rgb) / var(--phone-add-fill));
+  border-color:rgb(var(--participant-rgb) / var(--phone-add-border));
+  color:var(--md-sys-color-on-surface,var(--theme-text,#25362c))
+}
+.booking-phone-service-stack .selected-service-remove{
+  background:var(--theme-danger-soft,#fff0ec);border-color:rgba(183,77,56,.24);
+  color:var(--theme-danger,#9c3d31)
+}
+.booking-phone-service-stack :is(.service-add-button,.selected-service-remove):focus-visible{
+  outline:2px solid currentColor;outline-offset:2px
+}
+.booking-phone-service-stack :is(.service-choice,.selected-service-item)>span{overflow-wrap:anywhere}
+@media(max-width:680px){
+  .booking-admin-modal .booking-phone-service-stack :is(.service-choice,.selected-service-item):not([hidden]){display:grid}
+  .booking-phone-service-stack :is(.service-add-button,.selected-service-remove){width:100%}
+}
+
+.booking-phone-category-options{display:grid;gap:8px}
+.booking-phone-service-stack .booking-phone-service-picker>.booking-phone-help{grid-column:1/-1}
+[data-theme="dark"] .booking-phone-service-stack .selected-service-remove{
+  color:var(--theme-danger-text,#ffab99);border-color:rgba(240,138,118,.24)
+}
