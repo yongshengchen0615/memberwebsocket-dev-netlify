@@ -28,3 +28,13 @@ test('rejects altered, stale and oversized payloads before enqueue',async()=>{
  assert.equal((await handleRelayWebhook(req(JSON.stringify(event),now-300001),opts)).status,400);
  assert.equal((await handleRelayWebhook(req('x'.repeat(65537)),opts)).status,413);
 });
+test('Mobilerun dashboard test delivery has a test-prefixed ID and never wakes the relay',async()=>{
+ const {handleRelayWebhook}=await import('../supabase/functions/mobilerun-booking-relay/webhook.mjs');
+ const testEvent={...event,id:'test_d92026e3bf8a339c',type:'webhook.test'};
+ const body=JSON.stringify(testEvent);
+ const opts={secret,ownerId:'test-org',now,accept:async()=>assert.fail('dashboard test must not wake worker')};
+ assert.equal((await handleRelayWebhook(req(body),opts)).status,204);
+ assert.equal((await handleRelayWebhook(req(JSON.stringify({...testEvent,ownerId:'wrong-org'})),opts)).status,403);
+ assert.equal((await handleRelayWebhook(req(body,now,body+' '),opts)).status,400);
+ assert.equal((await handleRelayWebhook(req(JSON.stringify({...testEvent,type:'task.run.completed'})),opts)).status,400);
+});

@@ -32,7 +32,12 @@ export async function handleRelayWebhook(request,{secret,ownerId,accept,now=Date
  if(!await crypto.subtle.verify('HMAC',key,digest,bytes.subarray(0,end)))return empty(400);
  let event;
  try{event=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes.subarray(prefix.length,end)));}catch{return empty(400);}
- if(!event||event.schemaVersion!==1||!eventIdPattern.test(event.id??''))return empty(400);
+ if(!event||event.schemaVersion!==1)return empty(400);
+ // Dashboard diagnostics use a separate ID namespace. A valid probe must not wake any job.
+ if(event.type==='webhook.test'&&/^test_[a-f0-9]{16}$/.test(event.id??'')){
+   return empty(event.ownerId===ownerId?204:403);
+ }
+ if(!eventIdPattern.test(event.id??''))return empty(400);
  if(event.ownerId!==ownerId||!terminalTypes.has(event.type))return empty(204);
  const taskId=event.data?.taskId??event.data?.task?.id??event.data?.id;
  if(!taskIdPattern.test(taskId??''))return empty(204);
