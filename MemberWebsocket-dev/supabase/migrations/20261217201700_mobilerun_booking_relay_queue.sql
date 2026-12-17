@@ -13,11 +13,12 @@ create table platform_private.mobilerun_booking_relay_jobs (
  tenant_id uuid not null references platform_private.mobilerun_booking_relay_lanes(tenant_id) on delete cascade,
  booking_id uuid not null,
  booking_version timestamptz not null,
+ event_kind text not null default 'created' check (event_kind in ('created','cancelled')),
  status text not null default 'queued' check(status in ('queued','submitting','running','sent','review','cancelled')),
  provider_task_id text,
  created_at timestamptz not null default clock_timestamp(),
  updated_at timestamptz not null default clock_timestamp(),
- unique(tenant_id,booking_id),
+ unique(tenant_id,booking_id,event_kind),
  check(provider_task_id is null or provider_task_id ~ '^[a-zA-Z0-9-]{1,100}$'),
  check(status <> 'running' or provider_task_id is not null)
 );
@@ -31,7 +32,7 @@ alter table platform_private.mobilerun_booking_relay_lanes enable row level secu
 alter table platform_private.mobilerun_booking_relay_jobs enable row level security;
 revoke all on platform_private.mobilerun_booking_relay_lanes,platform_private.mobilerun_booking_relay_jobs from public,anon,authenticated;
 
-create function platform_private.mobilerun_relay_enqueue(p_tenant uuid,p_booking uuid,p_version timestamptz)
+create function platform_private.mobilerun_relay_enqueue(p_tenant uuid,p_booking uuid,p_version timestamptz,p_kind text default 'created')
 returns boolean language plpgsql set search_path='' as $$
 declare v_count integer;
 begin
@@ -39,8 +40,8 @@ begin
  perform 1 from platform_private.mobilerun_booking_relay_lanes
  where tenant_id=p_tenant and enabled for update;
  if not found then return false;end if;
- insert into platform_private.mobilerun_booking_relay_jobs(tenant_id,booking_id,booking_version)
- values(p_tenant,p_booking,p_version) on conflict(tenant_id,booking_id) do nothing;
+ insert into platform_private.mobilerun_booking_relay_jobs(tenant_id,booking_id,booking_version,event_kind)
+ values(p_tenant,p_booking,p_version,p_kind) on conflict(tenant_id,booking_id,event_kind) do nothing;
  get diagnostics v_count=row_count;
  if v_count=1 then
   update platform_private.mobilerun_booking_relay_lanes set idle_since=null where tenant_id=p_tenant;
@@ -88,7 +89,7 @@ begin
  return true;
 end $$;
 
-revoke execute on function platform_private.mobilerun_relay_enqueue(uuid,uuid,timestamptz),
+revoke execute on function platform_private.mobilerun_relay_enqueue(uuid,uuid,timestamptz,text),
  platform_private.mobilerun_relay_acquire(uuid),platform_private.mobilerun_relay_claim(uuid,uuid),
  platform_private.mobilerun_relay_reserve_stop(uuid,uuid) from public,anon,authenticated;
 
@@ -182,7 +183,7 @@ begin
    new_id:=platform_private.mobilerun_relay_claim(p_tenant,p_lease);
    select * into active from platform_private.mobilerun_booking_relay_jobs where id=new_id and tenant_id=p_tenant;
    if not found then return null;end if;
-   return jsonb_build_object('id',active.id,'bookingId',active.booking_id,'bookingVersion',active.booking_version);
+   return jsonb_build_object('id',active.id,'bookingId',active.booking_id,'bookingVersion',active.booking_version,'eventKind',active.event_kind);
  when 'record_task' then
    update platform_private.mobilerun_booking_relay_jobs set status='running',provider_task_id=p_value,updated_at=clock_timestamp()
    where tenant_id=p_tenant and id=p_job and status='submitting' and p_value ~ '^[a-zA-Z0-9-]{1,100}$';
@@ -219,18 +220,27 @@ returns trigger language plpgsql security definer set search_path='' as $$
 declare
  lane_tenant uuid;
  booking_version timestamptz;
+ kind text;
 begin
- if new.actor_role<>'member' or new.result<>'success' or new.target_type<>'booking'
-  or new.action not in ('BOOKING_REQUESTED','BOOKING_GROUP_REQUESTED')
+ if new.result<>'success' or new.target_type<>'booking'
   or new.target_id !~ '^[0-9a-f-]{36}$' then return new;end if;
+ if new.actor_role='member' and new.action in ('BOOKING_REQUESTED','BOOKING_GROUP_REQUESTED') then
+  kind:='created';
+ elsif (new.actor_role='member' and new.action='BOOKING_CANCELLED_DIRECT')
+    or (new.actor_role='admin' and new.action='BOOKING_CANCELLATION_APPROVED') then
+  kind:='cancelled';
+ else
+  return new;
+ end if;
  select t.id into lane_tenant from platform_private.tenants t
  join platform_private.mobilerun_booking_relay_lanes l on l.tenant_id=t.id and l.enabled
  where t.runtime_schema=tg_table_schema and t.slug='m-ff3d6e0d817f4cb2adb813d01b798e61';
  if not found then return new;end if;
- execute format('select updated_at from %I.bookings where id=$1 and contact_source=''member'' and status in (''pending'',''confirmed'')',tg_table_schema)
- into booking_version using new.target_id::uuid;
+ execute format($query$select updated_at from %I.bookings where id=$1 and contact_source='member'
+ and (($2='created' and status in ('pending','confirmed')) or ($2='cancelled' and status='cancelled'))$query$,tg_table_schema)
+ into booking_version using new.target_id::uuid,kind;
  if booking_version is not null then
-  perform platform_private.mobilerun_relay_enqueue(lane_tenant,new.target_id::uuid,booking_version);
+  perform platform_private.mobilerun_relay_enqueue(lane_tenant,new.target_id::uuid,booking_version,kind);
  end if;
  return new;
 exception when others then
@@ -284,8 +294,9 @@ begin
  from %1$I.bookings b
  left join %1$I.booking_technicians bt on bt.id=b.technician_id
  left join %1$I.members m on m.id=b.member_id
- where b.id=$1 and b.updated_at=$2 and b.contact_source='member' and b.status in ('pending','confirmed')
- $query$,schema_name) into payload using candidate.booking_id,candidate.booking_version;
+ where b.id=$1 and b.updated_at=$2 and b.contact_source='member'
+  and (($3='created' and b.status in ('pending','confirmed')) or ($3='cancelled' and b.status='cancelled'))
+ $query$,schema_name) into payload using candidate.booking_id,candidate.booking_version,candidate.event_kind;
  return payload;
 end $$;
 revoke all on function public.mobilerun_relay_payload(uuid,uuid,uuid) from public,anon,authenticated;

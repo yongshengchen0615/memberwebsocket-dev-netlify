@@ -292,3 +292,14 @@ test('testing sends only new migration bodies after an exact read-only ledger ma
     assert.equal(deploys, drift ? 0 : 1);
   }
 });
+
+test('Mobilerun relay is not in the protected production release plan', () => {
+  const root=path.resolve(import.meta.dirname,'..');
+  const prod=loadReleasePlan(root,'production');
+  const testPlan=loadReleasePlan(root,'testing');
+  assert.equal(prod.functions.includes('mobilerun-booking-relay'),false);
+  assert.equal(testPlan.functions.includes('mobilerun-booking-relay'),true);
+  const hasRelay = p => p.migrations.some(m=>m.filename==='20261217201700_mobilerun_booking_relay_queue.sql');
+  assert.equal(hasRelay(prod),false);
+  assert.equal(hasRelay(testPlan),true);
+});

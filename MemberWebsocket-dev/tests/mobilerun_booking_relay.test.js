@@ -94,3 +94,11 @@ test('AC-005 phone adapter locks recipient and device, and makes one POST on err
  assert.equal(JSON.parse(calls[0].opts.body).deviceId,id);
  assert.equal(calls[0].opts.redirect,'error');
 });
+
+test('completed cancellation format starts with the required banner and shares the booking reference',async()=>{
+ const {formatRelayBooking}=await load();
+ const text=formatRelayBooking({...seed,eventKind:'cancelled',bookingReference:'TEST-AABBCCDD11223344'});
+ assert.match(text,/^------取消預約-----\n/);
+ assert.match(text,/原預約編號：TEST-AABBCCDD11223344/);
+ assert.match(text,/第二位預約/);
+});

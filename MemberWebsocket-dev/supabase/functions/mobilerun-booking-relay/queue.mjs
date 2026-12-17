@@ -14,7 +14,9 @@ export function formatRelayBooking(booking,{allowContact=false,allowNotes=false}
     adminNote:allowNotes?booking.adminNote:'',
     participants:people.map(p=>({...p,memberNote:allowNotes?p.memberNote:''})),
   };
-  return '【測試預約｜請勿登記】\n測試編號：'+booking.reference+'\n'+
+  const header=booking.eventKind==='cancelled'?'------取消預約-----\n':'';
+  const code=/^TEST-[A-F0-9]{16}$/.test(booking.bookingReference??'')?'原預約編號：'+booking.bookingReference+'\n':'';
+  return header+'【測試預約｜請勿登記】\n測試編號：'+booking.reference+'\n'+code+
     globalThis.BookingCopyText.formatClipboard(sanitized,{includePhone:allowContact});
 }
 

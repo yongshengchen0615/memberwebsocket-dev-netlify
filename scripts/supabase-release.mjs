@@ -56,7 +56,8 @@ function topLevelSQL(sql) {
   return result;
 }
 
-export function loadReleasePlan(root = process.cwd()) {
+export function loadReleasePlan(root = process.cwd(), environment = 'production') {
+  if (!['production', 'testing'].includes(environment)) fail('INVALID_DEPLOYMENT_ENVIRONMENT');
   const base = path.join(root, 'MemberWebsocket-dev/supabase');
   const baseline = JSON.parse(readFileSync(path.join(base, 'deployment-baseline.json'), 'utf8'));
   if (baseline.schemaVersion !== 1 || !/^\d{14}$/.test(baseline.through)) fail('INVALID_DEPLOYMENT_BASELINE');
@@ -65,6 +66,11 @@ export function loadReleasePlan(root = process.cwd()) {
   for (const [name, expected] of Object.entries(baseline.historical)) {
     if (!files.includes(name) || checksum(readFileSync(path.join(dir, name))) !== expected) fail('HISTORICAL_MIGRATION_CHANGED');
   }
+  const testingMigrations = baseline.testingOnlyMigrations ?? [];
+  const testingFunctions = baseline.testingOnlyFunctions ?? [];
+  if (!Array.isArray(testingMigrations) || new Set(testingMigrations).size !== testingMigrations.length
+    || testingMigrations.some(name => !files.includes(name) || Object.hasOwn(baseline.historical, name))) fail('INVALID_TESTING_MIGRATION_MANIFEST');
+  if (!Array.isArray(testingFunctions)) fail('INVALID_FUNCTION_MANIFEST');
   const migrations = [], versions = new Set();
   for (const filename of files) {
     if (Object.hasOwn(baseline.historical, filename)) continue;
@@ -81,15 +87,17 @@ export function loadReleasePlan(root = process.cwd()) {
     }
     if (/(?:^|;)\s*(?:BEGIN\b|COMMIT\b|ROLLBACK\b|END\b|START\s+TRANSACTION\b|PREPARE\s+TRANSACTION\b|ABORT\b)/i.test(topLevelSQL(sql))) fail('MIGRATION_TRANSACTION_CONTROL_NOT_ALLOWED');
     if (!sql.trim()) fail('EMPTY_MIGRATION');
-    migrations.push({ filename, version: match[1], checksum: checksum(source), sql });
+    if (environment === 'testing' || !testingMigrations.includes(filename)) migrations.push({ filename, version: match[1], checksum: checksum(source), sql });
   }
   const retired = new Set(['test-mode-api', 'test-control-api', 'user-test-api', 'e2e-artifact-api', 'e2e-artifact-retention']);
-  if (!Array.isArray(baseline.functions) || !baseline.functions.length || new Set(baseline.functions).size !== baseline.functions.length) fail('INVALID_FUNCTION_MANIFEST');
-  for (const name of baseline.functions) {
+  if (!Array.isArray(baseline.functions) || !baseline.functions.length) fail('INVALID_FUNCTION_MANIFEST');
+  const allFunctions = [...baseline.functions, ...testingFunctions];
+  if (new Set(allFunctions).size !== allFunctions.length) fail('INVALID_FUNCTION_MANIFEST');
+  for (const name of allFunctions) {
     if (!/^[a-z][a-z0-9-]*$/.test(name) || name.endsWith('-preview') || name === 'sql-full-reset-worker' || retired.has(name)
       || !existsSync(path.join(base, 'functions', name, 'index.ts'))) fail('UNSAFE_OR_MISSING_FUNCTION');
   }
-  return { migrations, functions: baseline.functions, through: baseline.through };
+  return { migrations, functions: environment === 'testing' ? allFunctions : baseline.functions, through: baseline.through };
 }
 
 const literal = value => "'" + value.replaceAll("'", "''") + "'";
@@ -160,7 +168,7 @@ COMMIT;`;
 export async function deployBackend({ root = process.cwd(), branch, sha, token, fetchImpl = fetch, deployFunction }) {
   const target = releaseTarget(branch);
   if (!/^[a-f0-9]{40}$/.test(sha || '')) fail('EXACT_COMMIT_REQUIRED');
-  const plan = loadReleasePlan(root);
+  const plan = loadReleasePlan(root, target.environment);
   if (!token) fail('SUPABASE_RELEASE_CREDENTIAL_REQUIRED');
   async function request(method, resource, body, expectedSqlState) {
     let response;
@@ -270,8 +278,9 @@ export async function deployBackend({ root = process.cwd(), branch, sha, token, 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const mode = process.argv[2];
   if (mode === '--plan') {
-    const plan = loadReleasePlan();
-    console.log(JSON.stringify({ ...releaseTarget(process.env.GITHUB_REF_NAME), migrations: plan.migrations.map(({ filename, checksum }) => ({ filename, checksum })), functions: plan.functions }, null, 2));
+    const target = releaseTarget(process.env.GITHUB_REF_NAME);
+    const plan = loadReleasePlan(process.cwd(), target.environment);
+    console.log(JSON.stringify({ ...target, migrations: plan.migrations.map(({ filename, checksum }) => ({ filename, checksum })), functions: plan.functions }, null, 2));
   } else if (mode === '--deploy') {
     mkdirSync('evidence', { recursive: true });
     const evidence = { sha: process.env.GITHUB_SHA, branch: process.env.GITHUB_REF_NAME, startedAt: new Date().toISOString(), status: 'failed' };

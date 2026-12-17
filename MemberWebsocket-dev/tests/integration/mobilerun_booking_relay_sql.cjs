@@ -34,7 +34,7 @@ test('relay SQL: queue does not lose an arrival or duplicate a claim around shut
   assert.equal(await enqueue(A,second),true,'late arrival after stop reservation remains pending');
   assert.equal(await claim(lease),null,'do not send while the phone is stopping');
   assert.equal(await get("select count(*)::int v from platform_private.mobilerun_booking_relay_jobs where status='queued'"),1);
-  assert.equal(await get("select has_function_privilege('authenticated','platform_private.mobilerun_relay_enqueue(uuid,uuid,timestamptz)','execute') v"),false);
+  assert.equal(await get("select has_function_privilege('authenticated','platform_private.mobilerun_relay_enqueue(uuid,uuid,timestamptz,text)','execute') v"),false);
  }finally{await db.close();}
 });
 
@@ -124,6 +124,22 @@ test('actual member audit → queued booking → scoped payload → one durable 
   assert.equal(await get("select has_function_privilege('authenticated','public.mobilerun_relay_worker(uuid,text,uuid,uuid,text)','execute') v"),false);
   assert.equal(await run('finish',lease,job.id,'sent'),true);
   assert.equal((await run('snapshot',lease)).active,null);
+  await audit('member','BOOKING_CANCELLATION_REQUESTED');
+  assert.equal(await count(),1,'pending cancellation must not send');
+  await db.query(`update ${schema}.bookings set status='cancelled',updated_at=now() where id=$1`,[first]);
+  await audit('member','BOOKING_CANCELLED_DIRECT');
+  await audit('member','BOOKING_CANCELLED_DIRECT');
+  assert.equal(await count(),2,'one cancellation distinct from creation');
+  await db.query("update platform_private.mobilerun_booking_relay_lanes set idle_since=now()-interval '2 minutes' where tenant_id=$1",[A]);
+  assert.equal(await run('reserve_stop',lease),false,'queued cancellation prevents shutdown');
+  const cancelled=await run('claim',lease);
+  assert.equal(cancelled.eventKind,'cancelled');
+  assert.notEqual(cancelled.id,job.id);
+  assert.ok(await get('select public.mobilerun_relay_payload($1,$2,$3) v',[A,lease,cancelled.id]));
+  assert.equal(await run('reserve_stop',lease),false,'sending cancellation prevents shutdown');
+  assert.equal(await run('record_task',lease,cancelled.id,'provider-2'),true);
+  assert.equal(await run('finish',lease,cancelled.id,'sent'),true);
+  assert.equal(await run('reserve_stop',lease),true,'all new and cancelled notifications have finished');
   assert.equal(await run('release',lease),true);
  }finally{await db.close();}
 });

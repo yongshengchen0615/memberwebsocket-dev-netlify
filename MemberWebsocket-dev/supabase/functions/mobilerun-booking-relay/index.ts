@@ -51,7 +51,7 @@ Deno.serve(async request => {
         const reference=refOf(job.id);
         const source=await rpc('mobilerun_relay_payload',{p_tenant:id,p_lease:l,p_job:job.id});
         // Synthetic contact values demonstrate the complete format, not actual member identity.
-        const booking=source?{...source,reference,name:'測試會員',phone:'0900000000'}:null;
+        const booking=source?{...source,reference,eventKind:job.eventKind,bookingReference:refOf(job.bookingId),name:'測試會員',phone:'0900000000'}:null;
         return {...job,reference,destination,booking,allowContact:true};
       },
       recordTask: (l: string,j: string,task: string) => call('record_task',l,j,task),
