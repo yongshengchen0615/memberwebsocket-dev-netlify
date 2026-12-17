@@ -167,7 +167,7 @@
     "merchant-name-editor.css": "3cd520f804df4fd043903a8e61598f3e9f406d3160a70846ecb52424d6c86138",
     "admin/client-title-shortcut.js": "2bee11e771a126499f60e6ece1d02c92c8b849d7108ddafea6888576e797a7a0",
     "admin/booking-admin-ux.js": "da82c2bcbb7d8ece44e05d66bada9e20a384784e4346bdde50f6b9cb2897d1ee",
-    "admin/index.html": "6bfe662079f5322cc4bedfa24367e5923d9cf2226a3c2641f1b95ad3391baba3",
+    "admin/index.html": "d4017d48165e9281ef9af0560471f14598e90a16fb8bb39c369e06b14b421dc7",
     "admin/app.js": "6539a167fde9c8b5a66aba9bbb221a1f8e7c23003265a59c024bc55d700d4d6e",
     "admin/member-workspace-tabs.js": "3dfa5e2758a2249c65326ead147a07440e1df2e01c87c828b9cefd8e66aea0a1",
     "admin/terms.js": "428cd037f1daa11ac92212bc918b44c675b943fec4ef3b6f9f4254e15dc8b6d6",
@@ -178,8 +178,8 @@
     "admin/fixed-ticket-calendar-option.js": "4e5ba8dfb098237023694d2a5d4382f10d71d9cea2aaec54b4c971ded4b526cf",
     "admin/pointcard-redemption-limit.js": "33a207b12800ca75ea92a9112d16116d158e6a33e3d31a854db838fea58745d4",
     "admin/event-ticket-redemption-limit.js": "e7c7b020fd0d9fefec973dc7ed739e60d2d4961537a9cc28ed3308e0fda988e8",
-    "admin/booking-panel.js": "53d3736e79b04062839a466a20b104483fbd40a3b7a3a847855a563ee9d9e31b",
-    "admin/booking-panel-core.js": "d2e0e951d86d43898262ef09691ccbb02df270485517f68f302dd9a7bd4d7823",
+    "admin/booking-panel.js": "089125c16babb02d645dbe7be51e4c49e0e1c711450b052b27fe6307b84b9af5",
+    "admin/booking-panel-core.js": "0312591f9c9badd4b41326e516afbb8a07fc03b75f88cf590ebf94c73967241c",
     "admin/booking-resources.js": "32a5268fc9fdadd804edf611083c0fa0a9e56f785466cc05c07bbd7d7c4e31d6",
     "admin/booking-always-open.js": "9cb236902a7f3f36cf3fe4c3f13fbbac622f000c72d36ec34f7d4dde08e6e54a",
     "admin/booking-cancellation-sync.js": "5b1c9bd55b271d9ce2d40461b6eebbd054893923ed4e9fe96b6190df9f147b61",
@@ -213,7 +213,7 @@
     "calendar/styles.css": "de9cc17dd8356ddf41855aef3c74d11113bd86392b2d3ab646c5972f0535ac9e",
     "supabase/functions/api/index.ts": "d09908ddb35fa83633e804b2dafd340a02b6e2d7854b774218f0c7ee18050695",
     "supabase/functions/_shared/offer-accent.mjs": "803e42777a3076492f265f602cf91655dfb2410cafc53740c7570b9a6bb233ee",
-    "admin/booking-panel.css": "6426691a50c1eedb2cf46395060b1e0140e0e62452c4b723261620115f196579"
+    "admin/booking-panel.css": "d1c51cb13a36c463231cc48ac66a07bf633d3874069e83259816da98335afa03"
   },
   "features": [
     {
@@ -803,6 +803,7 @@
         "AC-ADMIN-REGISTER-002",
         "AC-ADMIN-REGISTER-003",
         "AC-ADMIN-REGISTER-005",
+        "AC-ADMIN-REGISTER-006",
         "BOOKING_PHONE_SELECTION_MOVE",
         "BOOKING_PHONE_CONFLICT",
         "BOOKING_PHONE_SERVICE_DURATION"
