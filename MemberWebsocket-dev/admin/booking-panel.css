@@ -829,3 +829,13 @@
   outline: 2px solid var(--theme-danger, #9c3d31);
   outline-offset: 2px;
 }
+
+.booking-admin-modal .booking-phone-participant>[data-phone-person-services],
+.booking-admin-modal .booking-phone-participant>label {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+.booking-admin-modal [data-phone-service-target]:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+}

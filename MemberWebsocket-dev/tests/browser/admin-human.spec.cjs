@@ -510,6 +510,7 @@ test('AC-ADMIN-REGISTER-003 — first person defaults to primary while another c
   await click(p,'bookingAdminPhoneCreateButton');
   const form=p.locator('[data-phone-booking-form]');
   await form.locator('[data-phone-date]').fill(date);
+  await form.locator('[data-phone-participant="1"] button[aria-label="增加 QA service"]').click();
   await form.getByRole('button',{name:'新增預約人',exact:true}).click();
   const people=form.locator('[data-phone-participant]');
   await expect(people).toHaveCount(2);
@@ -519,6 +520,33 @@ test('AC-ADMIN-REGISTER-003 — first person defaults to primary while another c
   await expect(second.locator('option').filter({hasText:/^現場安排$/})).toHaveCount(1);
   await second.selectOption('$onsite');
   await expect(first).toHaveValue('tech-1');
+  expect(calls(info.fixture,'admin.booking.phone.create')).toHaveLength(0);
+});
+
+test('AC-ADMIN-REGISTER-006 — each guest chooses services directly in their own card',async({page:p},info)=>{
+  Object.assign(info.fixture.settings,{
+    technicianHoursEnabled:true,requirePrimaryTechnician:true,primaryTechnicianId:'tech-1',
+    maxPartySize:2,allowMemberOnsiteGeneral:true,
+  });
+  await booking(p,'bookingAdminQueueSubtab');
+  await click(p,'bookingAdminPhoneCreateButton');
+  const form=p.locator('[data-phone-booking-form]');
+  const first=form.locator('[data-phone-participant="1"]');
+  const next=form.getByRole('button',{name:'新增預約人',exact:true});
+  await expect(first.locator('[data-phone-salutation]')).toBeVisible({timeout:1000});
+  await expect(first.locator('[data-phone-technician]')).toHaveValue('tech-1');
+  await expect(form).not.toContainText('同類型可以加入不同項目；加入前會再確認。');
+  await expect(next).toBeDisabled();
+  await first.locator('button[aria-label="增加 QA service"]').click();
+  await expect(next).toBeEnabled();
+  await next.click();
+  const second=form.locator('[data-phone-participant="2"]');
+  await second.locator('[data-phone-focus="gender"]').selectOption('male');
+  await second.locator('[data-phone-technician]').selectOption('$onsite');
+  await second.locator('button[aria-label="增加 QA service"]').click();
+  await expect(first.locator('[data-phone-selected-list]')).toContainText('QA service');
+  await expect(second.locator('[data-phone-selected-list]')).toContainText('QA service');
+  await expect(next).toBeDisabled();
   expect(calls(info.fixture,'admin.booking.phone.create')).toHaveLength(0);
 });
 
@@ -566,8 +594,8 @@ test('AC-ADMIN-REGISTER-005 — per-person choices are written together and surv
   await gender.selectOption('female');
   await checkMissed(staff,/第 2 位.*技師/);
   await staff.selectOption('$onsite');
-  await checkMissed(form.locator('[data-phone-service-target]'),/第 2 位.*服務項目/);
-  await form.locator('button[aria-label="增加 QA second service"]').click();
+  await checkMissed(second.locator('[data-phone-service-target]'),/第 2 位.*服務項目/);
+  await second.locator('button[aria-label="增加 QA second service"]').click();
   await expect(second.locator('[data-phone-technician] option:checked')).toHaveText('現場安排女技師');
   await expect(second.locator('[data-phone-technician] option').filter({hasText:/QA primary/})).toHaveCount(0);
   await expect(form.locator('[data-phone-duration]')).toContainText('55 分鐘');

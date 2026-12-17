@@ -2654,6 +2654,11 @@
     const maxAdvance = Number(settings.maxAdvanceDays || 0);
     const maxAttr = maxAdvance > 0 ? ' max="' + addDays(today, maxAdvance) + '"' : '';
 
+    const serviceMarkup = '<fieldset class="booking-phone-fieldset" data-phone-person-services aria-label="可選預約項目">' +
+      '<strong data-phone-service-target tabindex="-1">可選預約項目</strong>' +
+      '<p data-phone-service-message class="form-message hidden" role="status" aria-live="polite"></p>' +
+      '<div data-phone-duplicate-actions hidden></div><div data-phone-service-picker class="booking-phone-service-picker"></div>' +
+      '<div data-phone-selected-list class="booking-phone-selected-list"></div></fieldset>';
     els.bookingAdminCrudModalTitle.textContent = '登記預約';
     els.bookingAdminCrudModalBody.innerHTML = [
       '<form class="booking-admin-form booking-phone-form" data-phone-booking-form>',
@@ -2661,11 +2666,8 @@
       roster ? '<fieldset class="booking-phone-fieldset"><legend>預約人與技師</legend>' +
         '<p class="booking-phone-help">逐位選好技師與項目，再選所有人共同開始的時間。</p>' +
         '<div data-phone-people></div><button class="button button-outline" type="button" data-phone-add-person>新增預約人</button></fieldset>' : '',
-      '<fieldset class="booking-phone-fieldset"><legend data-phone-services-legend>可選預約項目</legend>',
-      '<p class="booking-phone-help" data-phone-service-target>同類型可以加入不同項目；加入前會再確認。</p>',
-      '<p data-phone-service-message class="form-message hidden" role="status" aria-live="polite"></p><div data-phone-duplicate-actions hidden></div><div data-phone-service-picker class="booking-phone-service-picker"></div></fieldset>',
-      '<fieldset class="booking-phone-fieldset"><legend>目前選擇</legend>',
-      '<div data-phone-selected-list class="booking-phone-selected-list"></div>',
+      roster ? '' : serviceMarkup,
+      '<fieldset class="booking-phone-fieldset"><legend>服務時間</legend>',
       '<p data-phone-duration class="booking-phone-duration" role="status" aria-live="polite">請先選擇預約項目。</p></fieldset>',
       '<label>預約日期<input data-phone-date type="date" min="' + minDate + '"' + maxAttr + ' value="' + minDate + '" required></label>',
       '<fieldset class="booking-phone-fieldset"><legend>可預約時間</legend>',
@@ -2680,15 +2682,6 @@
       '<button class="button button-dark" type="submit" disabled>確認登記</button></div></form>',
     ].join('');
     const form = els.bookingAdminCrudModalBody.querySelector('[data-phone-booking-form]');
-    const servicePicker = form.querySelector('[data-phone-service-picker]');
-    const serviceMessage = form.querySelector('[data-phone-service-message]');
-    const duplicateActions = form.querySelector('[data-phone-duplicate-actions]');
-    const clearDuplicate = () => {
-      duplicateActions.hidden = true;
-      duplicateActions.replaceChildren();
-      clearMessage(serviceMessage);
-    };
-    const selectedList = form.querySelector('[data-phone-selected-list]');
     const durationLabel = form.querySelector('[data-phone-duration]');
     const slotGrid = form.querySelector('[data-phone-slot-grid]');
     const slotHint = form.querySelector('[data-phone-slot-hint]');
@@ -2697,11 +2690,10 @@
     const salutationInput = form.querySelector('[data-phone-salutation]');
     const makePerson = (gender, technician = '') => ({ gender, technician, items: new Map() });
     const people = [makePerson('male', roster ? primaryId : '')];
-    let activeIndex = 0;
-    let selected = people[0].items;
+    const selected = people[0].items;
+    const salutationLabel = salutationInput.closest('label');
     const peopleList = form.querySelector('[data-phone-people]');
     const addPerson = form.querySelector('[data-phone-add-person]');
-    const servicesLegend = form.querySelector('[data-phone-services-legend]');
     const personServices = person => services.filter(service => person.items.has(service.serviceId));
     const requiresFemale = person => person.gender === 'female' &&
       personServices(person).some(service => service.femaleRequiresFemaleTechnician === true);
@@ -2729,7 +2721,7 @@
         const label = document.createElement('strong');
         label.textContent = '第 ' + (index + 1) + ' 位預約人';
         const identity = document.createElement('small');
-        identity.textContent = index ? '逐位設定' : '性別依客人稱謂';
+        identity.textContent = '依序選擇性別、技師和服務';
         summary.append(label, identity);
         row.appendChild(summary);
         const putOption = (select, value, text, disabled = false) => {
@@ -2753,6 +2745,8 @@
             refreshSlots();
           });
           row.appendChild(gender);
+        } else {
+          row.appendChild(salutationLabel);
         }
         const staff = document.createElement('select');
         staff.dataset.phoneTechnician = '';
@@ -2780,15 +2774,14 @@
           refreshSlots();
         });
         row.appendChild(staff);
-        const edit = document.createElement('button');
-        edit.type = 'button';
-        edit.className = 'button button-outline';
-        edit.dataset.phoneFocus = 'services';
-        edit.textContent = (index === activeIndex ? '正在選項目' : '選擇項目') + '（' + person.items.size + '）';
-        edit.setAttribute('aria-pressed', index === activeIndex ? 'true' : 'false');
-        edit.setAttribute('aria-label', '選擇第 ' + (index + 1) + ' 位預約人的項目');
-        edit.addEventListener('click', () => selectPerson(index));
-        row.appendChild(edit);
+        if (!person.picker) {
+          const template = document.createElement('template');
+          template.innerHTML = serviceMarkup;
+          const section = template.content.firstElementChild;
+          row.appendChild(section);
+          person.picker = mountPhoneServicePicker(section, person.items);
+          person.picker.render();
+        } else row.appendChild(person.picker.section);
         if (index) {
           const remove = document.createElement('button');
           remove.type = 'button';
@@ -2797,7 +2790,7 @@
           remove.setAttribute('aria-label', '移除第 ' + (index + 1) + ' 位預約人');
           remove.addEventListener('click', () => {
             people.splice(index, 1);
-            selectPerson(Math.min(activeIndex > index ? activeIndex - 1 : activeIndex, people.length - 1));
+            updatePeople();
             refreshSlots();
             addPerson.focus({ preventScroll: true });
           });
@@ -2805,7 +2798,7 @@
         }
         peopleList.appendChild(row);
       });
-      addPerson.disabled = people.length >= maxPeople;
+      addPerson.disabled = people.length >= maxPeople || !people.every(personComplete);
       if (focusIndex >= 0 && focusKey) {
         peopleList.children[focusIndex]?.querySelector('[data-phone-focus="' + focusKey + '"]')?.focus({ preventScroll: true });
       }
@@ -2813,9 +2806,10 @@
     const technicianIsValid = person => Boolean(person.technician) && (isOnsite(person.technician)
       ? (requiresFemale(person) ? settings.allowMemberOnsiteFemale === true : settings.allowMemberOnsiteGeneral === true)
       : availableStaff(person).some(tech => techId(tech) === person.technician));
-    const validPeople = () => people.every(person => person.items.size && person.gender && technicianIsValid(person)) &&
+    const personComplete = person => person.items.size && person.gender && technicianIsValid(person);
+    const validPeople = () => people.every(personComplete) &&
       (settings.requirePrimaryTechnician !== true || people.some(person => person.technician === primaryId));
-    const serviceTarget = form.querySelector('[data-phone-service-target]');
+    const serviceTarget = roster ? null : form.querySelector('[data-phone-service-target]');
     const missingFields = () => {
       if (!form.isConnected) return [];
       const missing = [];
@@ -2828,14 +2822,8 @@
             const element = row?.querySelector('[data-phone-focus="' + field + '"]');
             if (element) missing.push({ element, message: label + (field === 'gender' ? '性別。' : '技師。') });
           } else if (!person.items.size && services.length) {
-            if (index === activeIndex) missing.push({ element: serviceTarget, message: label + '服務項目。' });
-            else {
-              const element = row?.querySelector('[data-phone-focus="services"]');
-              if (element) missing.push({ element, reveal: () => {
-                selectPerson(index);
-                return { element: serviceTarget, message: label + '服務項目。' };
-              } });
-            }
+            const element = row?.querySelector('[data-phone-service-target]');
+            if (element) missing.push({ element, message: label + '服務項目。' });
           }
         }
       } else if (!selected.size && services.length) {
@@ -2854,14 +2842,6 @@
         technicianId: isOnsite(person.technician) ? null : person.technician,
         items: [...person.items].map(([serviceId, quantity]) => ({ serviceId, quantity })) })),
     } : { items: selectedItems() };
-    function selectPerson(index) {
-      if (!roster) return;
-      activeIndex = index;
-      selected = people[index].items;
-      servicesLegend.textContent = '第 ' + (index + 1) + ' 位預約人：可選預約項目';
-      clearDuplicate();
-      renderSelections();
-    }
     const colors = window.BookingServiceTypeColor;
     const category = service => String(service?.serviceType || '').trim() || '其他';
     const typeKey = service => colors?.normalize(category(service)) || category(service).toLowerCase();
@@ -2884,8 +2864,6 @@
         return sum + Number(service?.durationMinutes || 0) * quantity;
       }, 0)));
 
-    const hasCompanion = () => [...selected.keys()].some((serviceId) =>
-      services.some((service) => service.serviceId === serviceId && service.requiresCompanionService !== true));
     const canSubmit = () => (roster ? validPeople() : selected.size > 0) && !!selectedSlot && !loadingSlots && Number.isInteger(totalMinutes)
       && totalMinutes > 0 && totalMinutes <= 1439 && !state.busy;
     const updateSubmit = () => { submit.disabled = !canSubmit(); };
@@ -2896,72 +2874,10 @@
         durationLabel.textContent = '總服務時間：' + totalMinutes + ' 分鐘（' + (roster ? '最長一位的項目 ' : '項目 ') + minutes +
           ' 分鐘＋' + storeName + ' ' + storeMinutes + ' 分鐘，依伺服器計算）';
       } else {
-        durationLabel.textContent = selected.size
+        durationLabel.textContent = minutes > 0
           ? '項目服務 ' + minutes + ' 分鐘；正在確認' + storeName + '時間與總服務時間…'
           : '請先選擇預約項目。';
       }
-    };
-    const catalogGroups = [];
-    const catalogButtons = new Map();
-    const renderSelections = (focusServiceId) => {
-      for (const group of catalogGroups) {
-        let available = 0;
-        for (const [serviceId, row] of group.options) {
-          row.hidden = selected.has(serviceId);
-          if (!row.hidden) available++;
-        }
-        group.section.hidden = !available;
-        group.heading.textContent = group.name + '（' + available + '）';
-      }
-      let focusTarget;
-      selectedList.replaceChildren();
-      if (!selected.size) {
-        const empty = document.createElement('p');
-        empty.className = 'booking-phone-help';
-        empty.textContent = '尚未選擇預約項目。';
-        selectedList.appendChild(empty);
-      }
-      for (const [serviceId, quantity] of selected) {
-        const service = services.find((item) => item.serviceId === serviceId);
-        if (!service) continue;
-        const row = document.createElement('div');
-        row.className = 'booking-phone-selected-item';
-        colorType(row, category(service));
-        const summary = document.createElement('span');
-        const title = document.createElement('strong');
-        title.textContent = service.title;
-        const details = document.createElement('small');
-        details.textContent = (Number(service.durationMinutes || 0) * quantity) + ' 分鐘 · ' +
-          formatMoney(Number(service.priceAmount || 0) * quantity);
-        summary.append(title, details);
-        const remove = document.createElement('button');
-        remove.type = 'button';
-        remove.className = 'button button-outline';
-        remove.textContent = '移除';
-        remove.setAttribute('aria-label', '移除 ' + service.title);
-        remove.addEventListener('click', () => {
-          const next = new Map(selected);
-          next.delete(serviceId);
-          if (![...next.keys()].some((id) => services.some((item) => item.serviceId === id && !item.requiresCompanionService))
-            && [...next.keys()].some((id) => services.some((item) => item.serviceId === id && item.requiresCompanionService))) {
-            return showMessage(serviceMessage, '加購項目不能單獨保留，請先移除加購項目。', 'error');
-          }
-          selected.clear();
-          for (const [id, count] of next) selected.set(id, count);
-          clearDuplicate();
-          clearMessage(message);
-          const restoreFocus = document.activeElement === remove;
-          renderSelections();
-          if (restoreFocus) catalogButtons.get(serviceId)?.focus({ preventScroll: true });
-          refreshSlots();
-        });
-        row.append(summary, remove);
-        selectedList.appendChild(row);
-        if (serviceId === focusServiceId) focusTarget = remove;
-      }
-      updatePeople();
-      showDuration();
-      focusTarget?.focus({ preventScroll: true });
     };
     const groups = new Map();
     services.forEach((service) => {
@@ -2969,78 +2885,154 @@
       if (!groups.has(key)) groups.set(key, { name: category(service), rows: [] });
       groups.get(key).rows.push(service);
     });
-    for (const { name, rows } of groups.values()) {
-      const section = document.createElement('section');
-      section.className = 'booking-phone-service-group';
-      section.setAttribute('aria-label', name + '服務');
-      colorType(section, name);
-      const heading = document.createElement('strong');
-      section.appendChild(heading);
-      const options = [];
-      catalogGroups.push({ section, heading, name, options });
-      for (const service of rows) {
-        const row = document.createElement('div');
-        row.className = 'booking-phone-service-option';
-        const description = document.createElement('span');
-        const title = document.createElement('strong');
-        title.textContent = service.title;
-        const detail = document.createElement('small');
-        detail.textContent = Number(service.durationMinutes || 0) + ' 分鐘 · ' +
-          formatMoney(service.priceAmount) + (service.requiresCompanionService ? ' · 加購／需搭配一般項目' : '');
-        description.append(title, detail);
-        const add = document.createElement('button');
-        add.className = 'button button-outline';
-        add.type = 'button';
-        add.textContent = '增加';
-        add.setAttribute('aria-label', '增加 ' + service.title);
-        const addSelected = (focusSelected) => {
-          clearDuplicate();
-          if (selected.has(service.serviceId)) return;
-          if (service.requiresCompanionService && !hasCompanion()) {
-            return showMessage(serviceMessage, '加購項目需要先選擇一般預約項目。', 'error');
+    function mountPhoneServicePicker(section, selected) {
+      const servicePicker = section.querySelector('[data-phone-service-picker]');
+      const serviceMessage = section.querySelector('[data-phone-service-message]');
+      const duplicateActions = section.querySelector('[data-phone-duplicate-actions]');
+      const selectedList = section.querySelector('[data-phone-selected-list]');
+      const clearDuplicate = () => {
+        duplicateActions.hidden = true;
+        duplicateActions.replaceChildren();
+        clearMessage(serviceMessage);
+      };
+      const hasCompanion = () => [...selected.keys()].some((serviceId) =>
+        services.some((service) => service.serviceId === serviceId && service.requiresCompanionService !== true));
+      const catalogGroups = [];
+      const catalogButtons = new Map();
+      const renderSelections = (focusServiceId) => {
+        for (const group of catalogGroups) {
+          let available = 0;
+          for (const [serviceId, row] of group.options) {
+            row.hidden = selected.has(serviceId);
+            if (!row.hidden) available++;
           }
-          selected.set(service.serviceId, 1);
-          clearMessage(message);
-          renderSelections(focusSelected ? service.serviceId : undefined);
-          refreshSlots();
-        };
-        add.addEventListener('click', () => {
-          clearDuplicate();
-          if (service.requiresCompanionService && !hasCompanion()) {
-            return showMessage(serviceMessage, '加購項目需要先選擇一般預約項目。', 'error');
-          }
-          if (!rows.some(item => selected.has(item.serviceId))) {
-            return addSelected(document.activeElement === add);
-          }
-          showMessage(serviceMessage, '已選擇相同類型「' + name + '」的服務，仍要加入「' + service.title + '」嗎？', 'warning');
-          const cancel = document.createElement('button');
-          const confirm = document.createElement('button');
-          cancel.type = confirm.type = 'button';
-          cancel.className = 'button button-outline';
-          confirm.className = 'button button-dark';
-          cancel.textContent = '取消加入';
-          confirm.textContent = '仍要加入';
-          cancel.addEventListener('click', () => {
+          group.section.hidden = !available;
+          group.heading.textContent = group.name + '（' + available + '）';
+        }
+        let focusTarget;
+        selectedList.replaceChildren();
+        if (!selected.size) {
+          const empty = document.createElement('p');
+          empty.className = 'booking-phone-help';
+          empty.textContent = '尚未選擇預約項目。';
+          selectedList.appendChild(empty);
+        }
+        for (const [serviceId, quantity] of selected) {
+          const service = services.find((item) => item.serviceId === serviceId);
+          if (!service) continue;
+          const row = document.createElement('div');
+          row.className = 'booking-phone-selected-item';
+          colorType(row, category(service));
+          const summary = document.createElement('span');
+          const title = document.createElement('strong');
+          title.textContent = service.title;
+          const details = document.createElement('small');
+          details.textContent = (Number(service.durationMinutes || 0) * quantity) + ' 分鐘 · ' +
+            formatMoney(Number(service.priceAmount || 0) * quantity);
+          summary.append(title, details);
+          const remove = document.createElement('button');
+          remove.type = 'button';
+          remove.className = 'button button-outline';
+          remove.textContent = '移除';
+          remove.setAttribute('aria-label', '移除 ' + service.title);
+          remove.addEventListener('click', () => {
+            const next = new Map(selected);
+            next.delete(serviceId);
+            if (![...next.keys()].some((id) => services.some((item) => item.serviceId === id && !item.requiresCompanionService))
+              && [...next.keys()].some((id) => services.some((item) => item.serviceId === id && item.requiresCompanionService))) {
+              return showMessage(serviceMessage, '加購項目不能單獨保留，請先移除加購項目。', 'error');
+            }
+            selected.clear();
+            for (const [id, count] of next) selected.set(id, count);
             clearDuplicate();
-            add.focus({ preventScroll: true });
+            clearMessage(message);
+            const restoreFocus = document.activeElement === remove;
+            updatePeople();
+            renderSelections();
+            if (restoreFocus) catalogButtons.get(serviceId)?.focus({ preventScroll: true });
+            refreshSlots();
           });
-          confirm.addEventListener('click', () => addSelected(true));
-          duplicateActions.replaceChildren(cancel, confirm);
-          duplicateActions.hidden = false;
-          cancel.focus({ preventScroll: true });
-        });
-        row.append(description, add);
-        section.appendChild(row);
-        options.push([service.serviceId, row]);
-        catalogButtons.set(service.serviceId, add);
+          row.append(summary, remove);
+          selectedList.appendChild(row);
+          if (serviceId === focusServiceId) focusTarget = remove;
+        }
+        focusTarget?.focus({ preventScroll: true });
+      };
+      for (const { name, rows } of groups.values()) {
+        const section = document.createElement('section');
+        section.className = 'booking-phone-service-group';
+        section.setAttribute('aria-label', name + '服務');
+        colorType(section, name);
+        const heading = document.createElement('strong');
+        section.appendChild(heading);
+        const options = [];
+        catalogGroups.push({ section, heading, name, options });
+        for (const service of rows) {
+          const row = document.createElement('div');
+          row.className = 'booking-phone-service-option';
+          const description = document.createElement('span');
+          const title = document.createElement('strong');
+          title.textContent = service.title;
+          const detail = document.createElement('small');
+          detail.textContent = Number(service.durationMinutes || 0) + ' 分鐘 · ' +
+            formatMoney(service.priceAmount) + (service.requiresCompanionService ? ' · 加購／需搭配一般項目' : '');
+          description.append(title, detail);
+          const add = document.createElement('button');
+          add.className = 'button button-outline';
+          add.type = 'button';
+          add.textContent = '增加';
+          add.setAttribute('aria-label', '增加 ' + service.title);
+          const addSelected = (focusSelected) => {
+            clearDuplicate();
+            if (selected.has(service.serviceId)) return;
+            if (service.requiresCompanionService && !hasCompanion()) {
+              return showMessage(serviceMessage, '加購項目需要先選擇一般預約項目。', 'error');
+            }
+            selected.set(service.serviceId, 1);
+            clearMessage(message);
+            updatePeople();
+            renderSelections(focusSelected ? service.serviceId : undefined);
+            refreshSlots();
+          };
+          add.addEventListener('click', () => {
+            clearDuplicate();
+            if (service.requiresCompanionService && !hasCompanion()) {
+              return showMessage(serviceMessage, '加購項目需要先選擇一般預約項目。', 'error');
+            }
+            if (!rows.some(item => selected.has(item.serviceId))) {
+              return addSelected(document.activeElement === add);
+            }
+            showMessage(serviceMessage, '已選擇相同類型「' + name + '」的服務，仍要加入「' + service.title + '」嗎？', 'warning');
+            const cancel = document.createElement('button');
+            const confirm = document.createElement('button');
+            cancel.type = confirm.type = 'button';
+            cancel.className = 'button button-outline';
+            confirm.className = 'button button-dark';
+            cancel.textContent = '取消加入';
+            confirm.textContent = '仍要加入';
+            cancel.addEventListener('click', () => {
+              clearDuplicate();
+              add.focus({ preventScroll: true });
+            });
+            confirm.addEventListener('click', () => addSelected(true));
+            duplicateActions.replaceChildren(cancel, confirm);
+            duplicateActions.hidden = false;
+            cancel.focus({ preventScroll: true });
+          });
+          row.append(description, add);
+          section.appendChild(row);
+          options.push([service.serviceId, row]);
+          catalogButtons.set(service.serviceId, add);
+        }
+        servicePicker.appendChild(section);
       }
-      servicePicker.appendChild(section);
-    }
-    if (!services.length) {
-      const empty = document.createElement('p');
-      empty.className = 'booking-phone-help';
-      empty.textContent = '目前沒有開放的預約項目。';
-      servicePicker.appendChild(empty);
+      if (!services.length) {
+        const empty = document.createElement('p');
+        empty.className = 'booking-phone-help';
+        empty.textContent = '目前沒有開放的預約項目。';
+        servicePicker.appendChild(empty);
+      }
+      return { section, render: renderSelections };
     }
     const renderPhoneSlots = (slots, requestedDate) => {
       slotGrid.replaceChildren();
@@ -3119,9 +3111,9 @@
       }
     }
     addPerson?.addEventListener('click', () => {
-      if (people.length >= maxPeople) return;
+      if (addPerson.disabled) return;
       people.push(makePerson(''));
-      selectPerson(people.length - 1);
+      updatePeople();
       peopleList.lastElementChild?.querySelector('[data-phone-focus="gender"]')?.focus({ preventScroll: true });
       refreshSlots();
     });
@@ -3158,8 +3150,11 @@
       });
     });
     const requestId = window.crypto.randomUUID();
-    if (roster) selectPerson(0);
-    else renderSelections();
+    if (roster) {
+      salutationInput.setAttribute('aria-label', '第 1 位預約人的性別與稱謂');
+      salutationInput.dataset.phoneFocus = 'gender';
+      updatePeople();
+    } else mountPhoneServicePicker(form.querySelector('[data-phone-person-services]'), selected).render();
     if (showModal()) {
       const dialog = els.bookingAdminCrudModal;
       phoneMissingFields = missingFields;

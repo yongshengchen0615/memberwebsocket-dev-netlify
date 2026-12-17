@@ -23,6 +23,7 @@
       browserAsset.searchParams.set('member-cancellation-copy', '20261215-1');
       browserAsset.searchParams.set('compact-copy', '20261216-2');
       browserAsset.searchParams.set('phone-required-guidance', '20261216-1');
+      browserAsset.searchParams.set('phone-person-cards', '20261217-1');
       script.src = browserAsset.href;
     }
     if (name === 'booking-resources.js') {
