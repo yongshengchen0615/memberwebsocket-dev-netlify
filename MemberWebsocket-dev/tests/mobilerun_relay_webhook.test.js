@@ -1,0 +1,30 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {createHmac}=require('node:crypto');
+const secret='fake-test-secret';
+const now=1797511200000;
+const event={schemaVersion:1,id:'54aaa7d1-63dc-474c-b819-01b8d4778acf',ownerId:'test-org',type:'task.run.completed',data:{taskId:'job-321',internal:'do not persist this'}};
+function req(body=JSON.stringify(event),timestamp=now,signedBody=body){
+ return new Request('https://test.invalid/relay',{method:'POST',body,headers:{
+  'X-Mobilerun-Timestamp':String(timestamp),'X-Mobilerun-Signature':'sha256='+createHmac('sha256',secret).update(timestamp+'.'+signedBody).digest('hex'),
+ }});
+}
+test('signed callbacks durably enqueue just the allowed identifiers, without trusting send success',async()=>{
+ const {handleRelayWebhook}=await import('../supabase/functions/mobilerun-booking-relay/webhook.mjs');
+ let accepted=[];
+ const opts={secret,ownerId:'test-org',now,accept:async e=>{accepted.push(e);}};
+ assert.equal((await handleRelayWebhook(req(),opts)).status,202);
+ assert.deepEqual(accepted,[{eventId:event.id,taskId:'job-321'}]);
+ assert.equal((await handleRelayWebhook(req(JSON.stringify({...event,ownerId:'not-it'})),opts)).status,204);
+ assert.equal((await handleRelayWebhook(req(JSON.stringify({...event,type:'task.run.running'})),opts)).status,204);
+ assert.equal((await handleRelayWebhook(req(JSON.stringify({...event,data:{}})),opts)).status,204);
+ assert.equal(accepted.length,1);
+ assert.equal((await handleRelayWebhook(req(),{...opts,accept:async()=>{throw Error('storage offline');}})).status,503);
+});
+test('rejects altered, stale and oversized payloads before enqueue',async()=>{
+ const {handleRelayWebhook}=await import('../supabase/functions/mobilerun-booking-relay/webhook.mjs');
+ const opts={secret,ownerId:'test-org',now,accept:async()=>assert.fail('unexpected event')};
+ assert.equal((await handleRelayWebhook(req(JSON.stringify(event)+' ',now,JSON.stringify(event)),opts)).status,400);
+ assert.equal((await handleRelayWebhook(req(JSON.stringify(event),now-300001),opts)).status,400);
+ assert.equal((await handleRelayWebhook(req('x'.repeat(65537)),opts)).status,413);
+});

@@ -1,0 +1,83 @@
+import { createClient } from 'npm:@supabase/supabase-js@2.57.0';
+import { relayTick } from './queue.mjs';
+import { mobilerunPhone } from './phone.mjs';
+import { handleRelayWebhook } from './webhook.mjs';
+
+const destination = '櫃檯通知(測試)';
+const refOf = (id: string) => 'TEST-' + id.replaceAll('-', '').slice(0,16).toUpperCase();
+const respond = (status: number) => new Response(null,{status});
+async function equal(expected: string, actual: string) {
+  if (!expected || expected.length > 256 || actual.length > 256) return false;
+  const bytes = (str: string) => new TextEncoder().encode(str);
+  const key = await crypto.subtle.importKey('raw',bytes(expected),{name:'HMAC',hash:'SHA-256'},false,['sign','verify']);
+  const proof = await crypto.subtle.sign('HMAC',key,bytes(expected));
+  return crypto.subtle.verify('HMAC',key,proof,bytes(actual));
+}
+
+Deno.serve(async request => {
+  const url = Deno.env.get('SUPABASE_URL');
+  const key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  if (url?.replace(/\/$/,'') !== 'https://bmwhojszsnxliekkhrka.supabase.co'||!key||
+      Deno.env.get('MOBILERUN_RELAY_ENABLED') !== 'true') return respond(404);
+  if (request.method !== 'POST') return respond(405);
+  const workerHeader = request.headers.get('x-relay-worker');
+  if (workerHeader !== null && !await equal(Deno.env.get('MOBILERUN_RELAY_WORKER_SECRET')??'',workerHeader)) return respond(401);
+  const db = createClient(url,key,{auth:{persistSession:false,autoRefreshToken:false}});
+  const rpc = async (name: string,args: Record<string,unknown> = {}) => {
+    const {data,error} = await db.rpc(name,args);
+    if (error) throw Error('RELAY_DB_CALL_FAILED');
+    return data;
+  };
+  // Only resolve the tenant after an authentic webhook has been verified.
+  const tenant = () => rpc('mobilerun_relay_test_tenant');
+  async function run() {
+    const id = await tenant();
+    if (!id) return;
+    const call = (p_action: string,p_lease: string|null=null,p_job: string|null=null,p_value: string|null=null) =>
+      rpc('mobilerun_relay_worker',{p_tenant:id,p_action,p_lease,p_job,p_value});
+    const queue = {
+      acquire: () => call('acquire'),
+      release: (l: string) => call('release',l),
+      snapshot: async (l: string) => {
+        const state=await call('snapshot',l);
+        if (!state) throw Error('RELAY_LEASE_EXPIRED');
+        if (state.active) Object.assign(state.active,{destination,reference:refOf(state.active.id)});
+        return state;
+      },
+      reserveResume: (l: string) => call('resume',l),
+      claim: async (l: string) => {
+        const job=await call('claim',l);
+        if(!job)return null;
+        const reference=refOf(job.id);
+        const source=await rpc('mobilerun_relay_payload',{p_tenant:id,p_lease:l,p_job:job.id});
+        // Synthetic contact values demonstrate the complete format, not actual member identity.
+        const booking=source?{...source,reference,eventKind:job.eventKind,bookingReference:refOf(job.bookingId),name:'測試會員',phone:'0900000000'}:null;
+        return {...job,reference,destination,booking,allowContact:true};
+      },
+      recordTask: (l: string,j: string,task: string) => call('record_task',l,j,task),
+      finish: (l: string,j: string,status: string) => call('finish',l,j,status),
+      markIdle: (l: string) => call('mark_idle',l),
+      reserveStopIfEmpty: (l: string) => call('reserve_stop',l),
+      reconcileDevice: (l: string,state: string) => call('reconcile',l,null,state),
+    };
+    const phone=mobilerunPhone({key:Deno.env.get('MOBILERUN_API_KEY'),deviceId:'aa76b478-5d29-4ef0-81da-f5a2ec2f5dc2'});
+    await relayTick({queue,phone});
+  }
+  try{
+    if (workerHeader!==null){await run();return respond(204);}
+    return await handleRelayWebhook(request,{
+      secret:Deno.env.get('MOBILERUN_RELAY_WEBHOOK_SECRET'),ownerId:Deno.env.get('MOBILERUN_RELAY_OWNER_ID'),
+      accept:async ({taskId}: {taskId:string}) => {
+        const id=await tenant();
+        if(!id)return;
+        const wake=await rpc('mobilerun_relay_webhook_wake',{p_tenant:id,p_task:taskId});
+        if(wake) {
+          const pending=run().catch(()=>console.error('Mobilerun relay callback reconciliation deferred.'));
+          (globalThis as unknown as {EdgeRuntime:{waitUntil:(task:Promise<void>)=>void}}).EdgeRuntime.waitUntil(pending);
+        }
+      }
+    });
+  }catch{
+    return respond(503);
+  }
+});

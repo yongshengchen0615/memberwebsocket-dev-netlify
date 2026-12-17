@@ -1,0 +1,98 @@
+import '../../../booking-copy-text.js';
+
+export function formatRelayBooking(booking,{allowContact=false,allowNotes=false}={}) {
+  const people=booking?.participants;
+  if(!Array.isArray(people)||!Number.isInteger(booking.partySize)||booking.partySize<1||
+    people.length!==booking.partySize||people.some((p,i)=>p?.position!==i+1||!p.items?.length)||
+    !/^\d{4}-\d{2}-\d{2}$/.test(booking.bookingDate??'')||
+    !/^\d{2}:\d{2}$/.test(booking.startTime??'')||!/^TEST-[A-F0-9]{8,16}$/.test(booking.reference??'')) {
+    throw Error('RELAY_INCOMPLETE_BOOKING');
+  }
+  const sanitized={...booking,
+    name:allowContact?booking.name:'（測試不轉傳姓名）',
+    phone:allowContact?booking.phone:'',
+    adminNote:allowNotes?booking.adminNote:'',
+    participants:people.map(p=>({...p,memberNote:allowNotes?p.memberNote:''})),
+  };
+  const header=booking.eventKind==='cancelled'?'------取消預約-----\n':'';
+  const code=/^TEST-[A-F0-9]{16}$/.test(booking.bookingReference??'')?'原預約編號：'+booking.bookingReference+'\n':'';
+  return header+'【測試預約｜請勿登記】\n測試編號：'+booking.reference+'\n'+code+
+    globalThis.BookingCopyText.formatClipboard(sanitized,{includePhone:allowContact});
+}
+
+export function classifyRelayTask(job,task) {
+  if(task?.terminal!==true)return 'wait';
+  const o=task.output;
+  return task.status==='completed'&&o?.outcome==='sent_observed'&&
+    o.chat===job.destination&&o.reference===job.reference?'sent':'review';
+}
+
+export function nextRelayAction({device,queued,active,idleGraceElapsed=false,ownsDevice=false}) {
+  if(active?.state==='submitting')return active.expired?'review':'wait';
+  if(active?.state==='running')return active.taskId?(active.checkDue===false?'wait':'inspect'):'review';
+  if(active||!Number.isInteger(queued)||queued<0||!device)return 'wait';
+  if(device.busy===true)return 'wait';
+  if(queued>0){
+    if(device.state==='stopped')return 'resume';
+    return device.state==='ready'&&ownsDevice?'claim':'wait';
+  }
+  return idleGraceElapsed&&ownsDevice&&device.state==='ready'?'reserve_stop':'wait';
+}
+
+// Each adapter write must use the lease and compare expected state on the server.
+// Only an atomic claim may move a queued entry to submitting; a lost provider
+// response leaves the entry reviewable, never put back automatically.
+export async function relayTick({queue,phone}) {
+  const lease=await queue.acquire();
+  if(!lease)return 'lease_busy';
+  try{
+    const [device,snapshot]=await Promise.all([phone.status(),queue.snapshot(lease)]);
+    const phase=snapshot.phase;
+    if(device.busy===false&&(
+      (phase==='starting'&&device.state==='ready')||
+      ((phase==='stopping'||phase==='owned')&&device.state==='stopped'&&!snapshot.active)
+    )){
+      return await queue.reconcileDevice(lease,device.state)?'reconciled':'changed';
+    }
+    if(phase==='starting'||phase==='stopping'||phase==='review')return 'wait';
+    if(phase!=='off'&&phase!=='owned')return 'wait';
+    const action=nextRelayAction({...snapshot,ownsDevice:phase==='owned',device});
+    if(action==='wait'&&phase==='owned'&&device.state==='ready'&&device.busy===false&&
+      snapshot.queued===0&&!snapshot.active){
+      return await queue.markIdle(lease)?'idle':'changed';
+    }
+    if(action==='resume'){
+      if(phase!=='off')return 'wait';
+      if(!await queue.reserveResume(lease))return 'changed';
+      // Do not repeat on network ambiguity; future ticks reconcile device state.
+      await phone.resume();
+    }else if(action==='claim'){
+      const entry=await queue.claim(lease);
+      if(!entry)return 'changed';
+      if(!entry.booking){await queue.finish(lease,entry.id,'review');return 'review';}
+      let body;
+      try{body=formatRelayBooking(entry.booking,{allowContact:entry.allowContact===true,allowNotes:entry.allowNotes===true});}
+      catch{await queue.finish(lease,entry.id,'review');return 'review';}
+      try{
+        const taskId=await phone.submit(entry,body);
+        if(!taskId)throw Error('RELAY_UNKNOWN_SUBMISSION');
+        if(!await queue.recordTask(lease,entry.id,taskId))throw Error('RELAY_TASK_NOT_RECORDED');
+      }catch{
+        await queue.finish(lease,entry.id,'review');
+        return 'review';
+      }
+    }else if(action==='inspect'){
+      const task=await phone.inspect(snapshot.active.taskId);
+      const next=classifyRelayTask(snapshot.active,task);
+      if(next!=='wait')await queue.finish(lease,snapshot.active.id,next);
+    }else if(action==='review'){
+      await queue.finish(lease,snapshot.active.id,'review');
+    }else if(action==='reserve_stop'){
+      // Recheck atomically: an enqueue after a stop reservation remains queued
+      // and will trigger a new resume after this stop completes.
+      if(!await queue.reserveStopIfEmpty(lease))return 'changed';
+      await phone.stop();
+    }
+    return action;
+  }finally{await queue.release(lease);}
+}
