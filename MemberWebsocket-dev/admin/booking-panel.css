@@ -417,6 +417,13 @@
   margin:12px 0 0;font-size:13px;font-weight:800;line-height:1.6;
   color:var(--theme-text,#17352e)
 }
+.booking-admin-modal .booking-phone-date-field{
+  grid-template-columns:minmax(0,1fr);min-inline-size:0
+}
+.booking-admin-modal .booking-phone-date-field input{
+  box-sizing:border-box;min-height:54px;max-inline-size:100%;
+  font-size:16px;touch-action:manipulation
+}
 .booking-admin-modal .booking-phone-slot-grid{
   display:grid;grid-template-columns:repeat(auto-fit,minmax(132px,1fr));gap:9px
 }
