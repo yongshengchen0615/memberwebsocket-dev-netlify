@@ -8,3 +8,10 @@ Scope: existing TEST member-facing booking and completed cancellation for the �
 4. Acceptance: user visits TEST member booking, submits two test appointments and cancels one after its initial notice reaches LINE, closes the browser after booking success and checks the two new-booking messages and the separate cancellation message each appear once in the named chat. Verify corresponding durable `sent` records and phone state stopped, with no queued or running relay entries. Repeat callback delivery without another message, and exercise late arrival after stop containment with synthetic data. Task success is not evidence of LINE recipient receipt; the user confirms receipt.
 
 Rollback: disable the TEST lane and callback, stop the dedicated cloud device only after confirming no task is active, unschedule the TEST recovery job, and disable the Edge opt-in. Preserve review entries for diagnosis. Never retry ambiguous sends automatically.
+
+### 單筆驗收（#889）
+- 成功送出取消申請即入列，實際取消審核及時段不變。核准和重試不再產生第二則取消。新預約及取消各有自己的事實快照，順序由佇列管理；完成或轉人工後刪除訊息快照。
+- 保持 TEST 專用裝置停止及商家轉傳停用，直到新版部署、核對收件範圍，並由可信管理操作在同一交易開啟驗收期間。只能核准驗收者本人的會員帳戶與其接下來刻意建立的一筆本人預約。先確認單一商家、裝置及聊天室，無正在處理的工作，勿匯入舊工作或自動補發。
+- 驗收授權最長 30 分鐘。資料庫鎖定符合會員的一筆新預約；其他會員、代約及其後其他預約不納入。擷取不包括備註，真實姓名和電話不寫入工作快照。驗收授權到期或撤銷即停止提供資料。尚未開啟驗收期間時只允許原有合成姓名與電話的 TEST 流程。
+- LINE 收到一般複製格式，取消首行仍為 `------取消預約-----`。送出前後確認精確聊天室及新出現的訊息；舊的相同訊息不是成功證據。提交或送出狀態不明轉人工，不自動重送。
+- 驗收結束依序確認待傳清空及裝置停機；再停用商家轉傳，最後清理臨時授權。不要在流量仍開啟時移除授權而回到合成通知模式。

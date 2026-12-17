@@ -102,3 +102,26 @@ test('completed cancellation format starts with the required banner and shares t
  assert.match(text,/原預約編號：TEST-AABBCCDD11223344/);
  assert.match(text,/第二位預約/);
 });
+
+test('authorized acceptance uses ordinary copy, retains internal reference and verifies a fresh outgoing bubble',async()=>{
+ const {formatRelayBooking}=await load();
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const booking={...seed,eventKind:'cancelled',bookingReference:'TEST-AABBCCDD11223344',adminNote:'不應轉傳'};
+ const message=formatRelayBooking(booking,{allowContact:true,ordinaryFormat:true});
+ assert.match(message,/^------取消預約-----\n日期：/);
+ assert.match(message,/預約人：合成王小姐\n電話：0900000000/);
+ assert.doesNotMatch(message,/測試|TEST-|不應轉傳/);
+ assert.throws(()=>formatRelayBooking(booking,{ordinaryFormat:true}),/RELAY_ACCEPTANCE_CONTACT_REQUIRED/);
+ let task='';
+ const phone=mobilerunPhone({key:'mock',deviceId:'10000000-0000-4000-8000-000000000098',fetchImpl:async (_url,opts)=>{
+  task=JSON.parse(opts.body).task;
+  return new Response('{"id":"task-acceptance"}');
+ }});
+ const entry={reference:seed.reference,destination:'櫃檯通知(測試)'};
+ await assert.rejects(phone.submit(entry,message),/RELAY_DESTINATION/);
+ assert.equal(await phone.submit({...entry,ordinaryFormat:true},message),'task-acceptance');
+ assert.match(task,/new outgoing bubble/i);
+ assert.match(task,/never send.*twice/i);
+ assert.match(task,/TEST-11223344/);
+ assert.ok(task.includes(JSON.stringify(message)));
+});
