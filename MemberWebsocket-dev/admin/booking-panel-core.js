@@ -2654,11 +2654,17 @@
     const maxAdvance = Number(settings.maxAdvanceDays || 0);
     const maxAttr = maxAdvance > 0 ? ' max="' + addDays(today, maxAdvance) + '"' : '';
 
-    const serviceMarkup = '<fieldset class="booking-phone-fieldset" data-phone-person-services aria-label="可選預約項目">' +
-      '<strong data-phone-service-target tabindex="-1">可選預約項目</strong>' +
-      '<p data-phone-service-message class="form-message hidden" role="status" aria-live="polite"></p>' +
-      '<div data-phone-duplicate-actions hidden></div><div data-phone-service-picker class="booking-phone-service-picker"></div>' +
-      '<div data-phone-selected-list class="booking-phone-selected-list"></div></fieldset>';
+    const serviceControls = '<p data-phone-service-message class="form-message hidden" role="status" aria-live="polite"></p>' +
+      '<div data-phone-duplicate-actions hidden></div><div data-phone-service-picker class="booking-phone-service-picker' +
+      (roster ? ' service-picker' : '') + '"></div>';
+    const serviceMarkup = roster
+      ? '<div class="booking-phone-service-stack" data-phone-person-services>' +
+        '<fieldset class="service-picker-fieldset"><legend data-phone-service-target tabindex="-1">可選預約項目</legend>' +
+        serviceControls + '</fieldset><fieldset class="selected-service-fieldset"><legend>目前選擇</legend>' +
+        '<div data-phone-selected-list class="booking-phone-selected-list"></div></fieldset></div>'
+      : '<fieldset class="booking-phone-fieldset" data-phone-person-services aria-label="可選預約項目">' +
+        '<strong data-phone-service-target tabindex="-1">可選預約項目</strong>' + serviceControls +
+        '<div data-phone-selected-list class="booking-phone-selected-list"></div></fieldset>';
     els.bookingAdminCrudModalTitle.textContent = '登記預約';
     els.bookingAdminCrudModalBody.innerHTML = [
       '<form class="booking-admin-form booking-phone-form" data-phone-booking-form>',
@@ -2899,6 +2905,22 @@
         services.some((service) => service.serviceId === serviceId && service.requiresCompanionService !== true));
       const catalogGroups = [];
       const catalogButtons = new Map();
+      const selectedGroups = new Map();
+      const exhausted = roster && services.length ? document.createElement('p') : null;
+      if (exhausted) {
+        exhausted.className = 'booking-phone-help';
+        exhausted.textContent = '可選項目已全部加入目前選擇';
+        exhausted.hidden = true;
+      }
+      const sectionForType = (name) => {
+        const group = document.createElement('section');
+        group.className = 'booking-phone-service-group' + (roster ? ' service-type-group' : '');
+        group.setAttribute('aria-label', name + '服務');
+        colorType(group, name);
+        const heading = document.createElement('strong');
+        group.appendChild(heading);
+        return { group, heading, count: 0 };
+      };
       const renderSelections = (focusServiceId) => {
         for (const group of catalogGroups) {
           let available = 0;
@@ -2907,10 +2929,14 @@
             if (!row.hidden) available++;
           }
           group.section.hidden = !available;
-          group.heading.textContent = group.name + '（' + available + '）';
+          const title = group.name + '（' + available + '）';
+          group.heading.textContent = title;
+          if (group.triggerTitle) group.triggerTitle.textContent = title;
         }
+        if (exhausted) exhausted.hidden = catalogGroups.some(({ section }) => !section.hidden);
         let focusTarget;
         selectedList.replaceChildren();
+        selectedGroups.clear();
         if (!selected.size) {
           const empty = document.createElement('p');
           empty.className = 'booking-phone-help';
@@ -2921,8 +2947,8 @@
           const service = services.find((item) => item.serviceId === serviceId);
           if (!service) continue;
           const row = document.createElement('div');
-          row.className = 'booking-phone-selected-item';
-          colorType(row, category(service));
+          row.className = 'booking-phone-selected-item' + (roster ? ' selected-service-item' : '');
+          if (!roster) colorType(row, category(service));
           const summary = document.createElement('span');
           const title = document.createElement('strong');
           title.textContent = service.title;
@@ -2932,7 +2958,7 @@
           summary.append(title, details);
           const remove = document.createElement('button');
           remove.type = 'button';
-          remove.className = 'button button-outline';
+          remove.className = roster ? 'selected-service-remove' : 'button button-outline';
           remove.textContent = '移除';
           remove.setAttribute('aria-label', '移除 ' + service.title);
           remove.addEventListener('click', () => {
@@ -2949,27 +2975,46 @@
             const restoreFocus = document.activeElement === remove;
             updatePeople();
             renderSelections();
-            if (restoreFocus) catalogButtons.get(serviceId)?.focus({ preventScroll: true });
+            if (restoreFocus) {
+              const add = catalogButtons.get(serviceId);
+              const trigger = add?.closest('.booking-service-category')?.querySelector('.service-category-trigger');
+              const focus = trigger && window.matchMedia?.('(max-width: 768px)')?.matches &&
+                trigger.getAttribute('aria-expanded') === 'false' ? trigger : add;
+              focus?.focus({ preventScroll: true });
+            }
             refreshSlots();
           });
           row.append(summary, remove);
-          selectedList.appendChild(row);
+          if (roster) {
+            const key = typeKey(service);
+            let selectedGroup = selectedGroups.get(key);
+            if (!selectedGroup) {
+              selectedGroup = sectionForType(category(service));
+              selectedGroups.set(key, selectedGroup);
+              selectedList.appendChild(selectedGroup.group);
+            }
+            selectedGroup.count++;
+            selectedGroup.heading.textContent = category(service) + '（' + selectedGroup.count + '）';
+            selectedGroup.group.appendChild(row);
+          } else selectedList.appendChild(row);
           if (serviceId === focusServiceId) focusTarget = remove;
         }
         focusTarget?.focus({ preventScroll: true });
       };
       for (const { name, rows } of groups.values()) {
-        const section = document.createElement('section');
-        section.className = 'booking-phone-service-group';
-        section.setAttribute('aria-label', name + '服務');
-        colorType(section, name);
-        const heading = document.createElement('strong');
-        section.appendChild(heading);
+        const { group: section, heading } = sectionForType(name);
         const options = [];
         catalogGroups.push({ section, heading, name, options });
+        const optionList = roster ? document.createElement('div') : section;
+        if (roster) {
+          section.classList.add('booking-service-category');
+          section.dataset.serviceCategory = typeKey(rows[0]);
+          optionList.className = 'service-picker booking-phone-category-options';
+          section.appendChild(optionList);
+        }
         for (const service of rows) {
           const row = document.createElement('div');
-          row.className = 'booking-phone-service-option';
+          row.className = 'booking-phone-service-option' + (roster ? ' service-choice' : '');
           const description = document.createElement('span');
           const title = document.createElement('strong');
           title.textContent = service.title;
@@ -2978,7 +3023,7 @@
             formatMoney(service.priceAmount) + (service.requiresCompanionService ? ' · 加購／需搭配一般項目' : '');
           description.append(title, detail);
           const add = document.createElement('button');
-          add.className = 'button button-outline';
+          add.className = roster ? 'service-add-button' : 'button button-outline';
           add.type = 'button';
           add.textContent = '增加';
           add.setAttribute('aria-label', '增加 ' + service.title);
@@ -3020,12 +3065,19 @@
             cancel.focus({ preventScroll: true });
           });
           row.append(description, add);
-          section.appendChild(row);
+          optionList.appendChild(row);
           options.push([service.serviceId, row]);
           catalogButtons.set(service.serviceId, add);
         }
         servicePicker.appendChild(section);
       }
+      if (roster) {
+        window.BookingServiceCategoryPicker?.enhance(servicePicker, null, { localState: true });
+        for (const group of catalogGroups) {
+          group.triggerTitle = group.section.querySelector('.service-category-trigger > span');
+        }
+      }
+      if (exhausted) servicePicker.appendChild(exhausted);
       if (!services.length) {
         const empty = document.createElement('p');
         empty.className = 'booking-phone-help';

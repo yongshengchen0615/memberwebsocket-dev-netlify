@@ -19,7 +19,7 @@
         heading.tabIndex = -1;
         heading.focus({ preventScroll: true });
       }
-      const body = heading.closest('.booking-selection-modal-body');
+      const body = heading.closest('.booking-selection-modal-body, #bookingAdminCrudModal .booking-admin-modal-card');
       if (body) {
         const offset = heading.getBoundingClientRect().top - body.getBoundingClientRect().top;
         if (offset >= 0 && offset <= 9) return; // Already aligned with the 8px scroll margin.
@@ -42,9 +42,17 @@
     trigger?.setAttribute('aria-expanded', String(expanded));
   }
 
-  function enhance(container, participantIndex) {
+  function enhance(container, participantIndex, { localState = false } = {}) {
     if (!container) return;
     const scope = String(participantIndex);
+    // An admin card retains its picker DOM, so its state can die with the
+    // modal. Member cards are recreated and still use their indexed state.
+    let localCategory = '';
+    const getOpen = () => localState ? localCategory : openByParticipant.get(scope);
+    const setOpen = (category) => {
+      if (localState) localCategory = category;
+      else openByParticipant.set(scope, category);
+    };
     const sections = Array.from(container.children).filter((node) => node.classList?.contains('service-type-group'));
     if (!sections.length) return;
     container.classList.add('booking-service-category-grid');
@@ -70,13 +78,13 @@
       trigger.append(title, chevron);
       section.insertBefore(trigger, heading);
       section.dataset.serviceCategory = category;
-      setExpanded(section, openByParticipant.get(scope) === category);
+      setExpanded(section, getOpen() === category);
 
       trigger.addEventListener('click', () => {
-        const next = openByParticipant.get(scope) === category ? '' : category;
-        openByParticipant.set(scope, next);
+        const next = getOpen() === category ? '' : category;
+        setOpen(next);
         sections.forEach((item) => setExpanded(item, item.dataset.serviceCategory === next));
-        if (next) scrollHeading(trigger, { isCurrent: () => openByParticipant.get(scope) === category });
+        if (next) scrollHeading(trigger, { isCurrent: () => getOpen() === category });
       });
     });
 
@@ -85,12 +93,13 @@
     if (container.dataset.categoryEscapeBound !== 'true') {
       container.dataset.categoryEscapeBound = 'true';
       container.addEventListener('keydown', (event) => {
-        if (event.key !== 'Escape') return;
-        const opened = Array.from(container.children).find((section) => section.dataset?.serviceCategoryOpen === 'true');
+        if (event.key !== 'Escape' ||
+            (localState && !window.matchMedia?.('(max-width: 768px)')?.matches)) return;
+        const opened = Array.from(container.children).find((section) => section.dataset?.serviceCategoryOpen === 'true' && !section.hidden);
         if (!opened) return;
         event.preventDefault();
         event.stopPropagation();
-        openByParticipant.set(scope, '');
+        setOpen('');
         setExpanded(opened, false);
         Array.from(opened.children).find((child) => child.classList?.contains('service-category-trigger'))?.focus();
       });
