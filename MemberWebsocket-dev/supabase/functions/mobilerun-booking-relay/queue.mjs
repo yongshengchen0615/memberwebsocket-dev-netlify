@@ -1,6 +1,6 @@
 import '../../../booking-copy-text.js';
 
-export function formatRelayBooking(booking,{allowContact=false,allowNotes=false}={}) {
+export function formatRelayBooking(booking,{allowContact=false,allowNotes=false,ordinaryFormat=false}={}) {
   const people=booking?.participants;
   if(!Array.isArray(people)||!Number.isInteger(booking.partySize)||booking.partySize<1||
     people.length!==booking.partySize||people.some((p,i)=>p?.position!==i+1||!p.items?.length)||
@@ -8,13 +8,17 @@ export function formatRelayBooking(booking,{allowContact=false,allowNotes=false}
     !/^\d{2}:\d{2}$/.test(booking.startTime??'')||!/^TEST-[A-F0-9]{8,16}$/.test(booking.reference??'')) {
     throw Error('RELAY_INCOMPLETE_BOOKING');
   }
+  if(ordinaryFormat&&(!allowContact||!booking.name?.trim()||!booking.phone?.trim())) {
+    throw Error('RELAY_ACCEPTANCE_CONTACT_REQUIRED');
+  }
   const sanitized={...booking,
     name:allowContact?booking.name:'（測試不轉傳姓名）',
     phone:allowContact?booking.phone:'',
-    adminNote:allowNotes?booking.adminNote:'',
-    participants:people.map(p=>({...p,memberNote:allowNotes?p.memberNote:''})),
+    adminNote:allowNotes&&!ordinaryFormat?booking.adminNote:'',
+    participants:people.map(p=>({...p,memberNote:allowNotes&&!ordinaryFormat?p.memberNote:''})),
   };
   const header=booking.eventKind==='cancelled'?'------取消預約-----\n':'';
+  if(ordinaryFormat)return header+globalThis.BookingCopyText.formatClipboard(sanitized,{includePhone:true});
   const code=/^TEST-[A-F0-9]{16}$/.test(booking.bookingReference??'')?'原預約編號：'+booking.bookingReference+'\n':'';
   return header+'【測試預約｜請勿登記】\n測試編號：'+booking.reference+'\n'+code+
     globalThis.BookingCopyText.formatClipboard(sanitized,{includePhone:allowContact});
@@ -71,7 +75,7 @@ export async function relayTick({queue,phone}) {
       if(!entry)return 'changed';
       if(!entry.booking){await queue.finish(lease,entry.id,'review');return 'review';}
       let body;
-      try{body=formatRelayBooking(entry.booking,{allowContact:entry.allowContact===true,allowNotes:entry.allowNotes===true});}
+      try{body=formatRelayBooking(entry.booking,{allowContact:entry.allowContact===true,allowNotes:entry.allowNotes===true,ordinaryFormat:entry.ordinaryFormat===true});}
       catch{await queue.finish(lease,entry.id,'review');return 'review';}
       try{
         const taskId=await phone.submit(entry,body);
