@@ -95,11 +95,14 @@ test('AC-005 phone adapter locks recipient and device, and makes one POST on err
  assert.equal(calls[0].opts.redirect,'error');
 });
 
-test('completed cancellation format starts with the required banner and shares the booking reference',async()=>{
+test('AC-896-001 member creation and cancellation keep internal identifiers out of the LINE text',async()=>{
  const {formatRelayBooking}=await load();
  const text=formatRelayBooking({...seed,eventKind:'cancelled',bookingReference:'TEST-AABBCCDD11223344'});
  assert.match(text,/^------取消預約-----\n/);
- assert.match(text,/原預約編號：TEST-AABBCCDD11223344/);
+ assert.match(text,/^------取消預約-----\n日期：/);
+ const created=formatRelayBooking(seed);
+ assert.match(created,/^日期：/);
+ for (const body of [created,text]) assert.doesNotMatch(body,/測試|請勿登記|TEST-|原預約編號/);
  assert.match(text,/第二位預約/);
 });
 
@@ -148,6 +151,9 @@ test('AC-885-001 provider admits only the exact destination authorized just befo
  assert.equal(calls.length,0);
  assert.equal(await phone.submit(job,text),'task-multi-destination');
  assert.ok(calls[0].task.includes(JSON.stringify(room)));
+ assert.match(calls[0].task,/new outgoing bubble/i);
+ assert.match(calls[0].task,/pre-existing identical bubble is not evidence/i);
+ assert.ok(calls[0].task.includes(JSON.stringify(text)));
  assert.doesNotMatch(calls[0].task,/櫃檯通知\(測試\)/);
  assert.ok(calls[0].outputSchema.properties.outcome.enum.includes('chat_not_found'));
  assert.ok(calls[0].outputSchema.properties.outcome.enum.includes('chat_ambiguous'));
