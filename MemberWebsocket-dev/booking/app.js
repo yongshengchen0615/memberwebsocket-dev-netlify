@@ -63,6 +63,7 @@
     els.joinMemberButton.addEventListener('click', () => window.BookingSystem.openMemberJoin(state.config));
     els.bookingDate.addEventListener('change', dateChanged);
     window.addEventListener('booking:primary-service-filter-changed', renderServices);
+    window.addEventListener('booking:primary-reassignment', discardIncompatiblePrimarySelections);
     els.retryBookingSlotsButton?.addEventListener('click', () => void loadSlots());
     window.addEventListener('member:access-ended', invalidateSlotRead);
     window.addEventListener('pagehide', invalidateSlotRead);
@@ -621,6 +622,16 @@
     });
     selectionChanged();
     window.BookingServiceCategoryPicker?.scrollToStart?.(els.servicePicker.closest('fieldset'), restoreFocus);
+  }
+
+  function discardIncompatiblePrimarySelections(event) {
+    const ids = new Set(event.detail?.allowedServiceIds ?? []);
+    const catalog = new Map(userServices().map(service => [service.serviceId, service]));
+    let remaining = state.selections.filter(selection => ids.has(selection.serviceId) && catalog.has(selection.serviceId));
+    if (!remaining.some(selection => !catalog.get(selection.serviceId).requiresCompanionService)) remaining = [];
+    if (remaining.length === state.selections.length) return;
+    state.selections = remaining;
+    selectionChanged();
   }
 
   function removeSelection(selectionId) {

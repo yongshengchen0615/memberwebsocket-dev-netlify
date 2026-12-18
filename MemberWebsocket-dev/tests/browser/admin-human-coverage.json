@@ -164,13 +164,13 @@
     "frontdesk-shared/app.js": "276cf5016efcb4c7e40be8bd0c2e2b5e8cdb70f63371a47110c3c6f0a5ec5fc0",
     "frontdesk-member-edit-comparison.js": "70315bdbd21a8dd39f0cfeac0091769c537c45ff292ee86ac3e6e309e04374c3",
     "frontdesk-edit-form.css": "b226f1310d7bbc28b51205ac07ef9d37a9a1359db1dd943191ae10e3b56b823a",
-    "frontdesk-edit-form.js": "4ff27e1b0fec4728a95828d3f1568a61599f8f647c557abcd9908fd6b9be540a",
-    "frontdesk-shared/index.html": "d3f43fbe9a9659c0230dbc770eec9da9009b28bc711d333be71e9a9c020dc5d9",
+    "frontdesk-edit-form.js": "fa5d66e0196c9893197084c8a520446c5f54ec8f3f88e640c7b1621fdc43e5f3",
+    "frontdesk-shared/index.html": "f8205597058000ace53c66e7d3c2d1574a552425580051a90bfbe1b1cbe55a4e",
     "merchant-name-editor.js": "c9e8a6b5bc40472bd53d9d57244d51bb7e850901dd41e475ff34f47b8214863d",
     "merchant-name-editor.css": "3cd520f804df4fd043903a8e61598f3e9f406d3160a70846ecb52424d6c86138",
     "admin/client-title-shortcut.js": "2bee11e771a126499f60e6ece1d02c92c8b849d7108ddafea6888576e797a7a0",
     "admin/booking-admin-ux.js": "da82c2bcbb7d8ece44e05d66bada9e20a384784e4346bdde50f6b9cb2897d1ee",
-    "admin/index.html": "b65d914edf72bc93bece676c85588d635597d976f85f27636b6f9bcc74f9475f",
+    "admin/index.html": "b198c98ceddfbd87f2061f50474de43506361f45c4071a2ed8a98263f4e360cc",
     "admin/app.js": "6539a167fde9c8b5a66aba9bbb221a1f8e7c23003265a59c024bc55d700d4d6e",
     "admin/member-workspace-tabs.js": "3dfa5e2758a2249c65326ead147a07440e1df2e01c87c828b9cefd8e66aea0a1",
     "admin/terms.js": "428cd037f1daa11ac92212bc918b44c675b943fec4ef3b6f9f4254e15dc8b6d6",
@@ -181,8 +181,8 @@
     "admin/fixed-ticket-calendar-option.js": "4e5ba8dfb098237023694d2a5d4382f10d71d9cea2aaec54b4c971ded4b526cf",
     "admin/pointcard-redemption-limit.js": "33a207b12800ca75ea92a9112d16116d158e6a33e3d31a854db838fea58745d4",
     "admin/event-ticket-redemption-limit.js": "e7c7b020fd0d9fefec973dc7ed739e60d2d4961537a9cc28ed3308e0fda988e8",
-    "admin/booking-panel.js": "fdb67a2b532cbe896c766af48816baf919cbd989721203acd523c6496e38618b",
-    "admin/booking-panel-core.js": "feaf88243bf809bca4f35f3f69a036d7829ec6fb7c75f114524711712b704c7e",
+    "admin/booking-panel.js": "7b2f2f19816a2f0c32890bec030a46ef6551df809d01f573e05bde5d49ce7a97",
+    "admin/booking-panel-core.js": "5e82400b17439ca57f2f0d2d911cb3190341a7688dcc51a01e4ddd6fc3afeda4",
     "admin/booking-resources.js": "32a5268fc9fdadd804edf611083c0fa0a9e56f785466cc05c07bbd7d7c4e31d6",
     "admin/booking-always-open.js": "9cb236902a7f3f36cf3fe4c3f13fbbac622f000c72d36ec34f7d4dde08e6e54a",
     "admin/booking-cancellation-sync.js": "5b1c9bd55b271d9ce2d40461b6eebbd054893923ed4e9fe96b6190df9f147b61",
@@ -203,7 +203,7 @@
     "admin/frontdesk-settings.js": "3613c7d0db800ea4fe5f3654416a64452b5b7cb3bef0aa85ca2e71a1ca816688",
     "frontdesk/app.js": "21a2609990a4df7e6c848f100998d79b8d81ac459e6f26534478bfed6819f457",
     "frontdesk/styles.css": "0ff24b33c5445b775a9a5d03dcc0e3514968923f2c69d4ab3339b279cffc8a3d",
-    "frontdesk/index.html": "cb25375bf363eb69780db6be1e348eec4ed0d63ad927b751554b998e58cecdf2",
+    "frontdesk/index.html": "c6ad941a02fa674c544fdf86a3ad8167f3bc5e6dfa7e4eea05dcd2ee0aade140",
     "admin/frontdesk-settings/index.html": "585a52cf682a864c4ef6a1b79b30d7beb4966f34360d5c8ea147dce05c84c7d1",
     "admin/frontdesk-settings/frontdesk-settings-page.js": "ab46091c7df90cd96cc00ef66a64ea0c120e631d2207cab7a191144294803be5",
     "admin/frontdesk-settings/frontdesk-settings-page.css": "a7ab53c049696b81d03a7f16875061450def8419f92978be5f9dcbb5dab21772",
@@ -597,7 +597,9 @@
       "module": "booking",
       "name": "多人逐位項目與技師調整、重複與主要技師驗證；逐位個別備註在切換、修改、重開時分別儲存",
       "cases": [
-        "BOOKING_PARTICIPANTS"
+        "BOOKING_PARTICIPANTS",
+        "BOOKING_PARTICIPANTS_SOLO",
+        "BOOKING_PARTICIPANTS_SOLO_ITEMS"
       ]
     },
     {
@@ -809,6 +811,8 @@
         "AC-ADMIN-REGISTER-006",
         "AC-ADMIN-REGISTER-007",
         "AC-ADMIN-REGISTER-008",
+        "AC-ADMIN-REGISTER-009",
+        "AC-ADMIN-REGISTER-010",
         "BOOKING_PHONE_SELECTION_MOVE",
         "BOOKING_PHONE_CONFLICT",
         "BOOKING_PHONE_SERVICE_DURATION"

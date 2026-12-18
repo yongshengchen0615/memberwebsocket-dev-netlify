@@ -148,6 +148,18 @@ test('candidate SQL selects actual evening staff without trusting the old shop w
   await assert.rejects(locked([p('male',a)]),/BOOKING_TECHNICIAN_UNAVAILABLE/);
   await db.exec(`update ${s}.bookings set roster_civil_date=false,technician_id=null,request_id='PHONE-legacy';`);
   await assert.rejects(locked([p('female',b)]),/BOOKING_TECHNICIAN_UNAVAILABLE/);
+  // A booking only satisfies the policy when its actual participant plan
+  // reserves the primary. A header/default or a different named guest is not enough.
+  await db.exec(`delete from ${s}.booking_participant_reservations;
+    delete from ${s}.bookings;
+    update ${s}.booking_settings set require_primary_technician=true`);
+  assert.deepEqual(await locked([p('male',a)]),[a]);
+  await assert.rejects(locked([p('female',b)]),/BOOKING_TECHNICIAN_UNAVAILABLE/);
+  await assert.rejects(locked([p('female',a)]),/BOOKING_TECHNICIAN_UNAVAILABLE/);
+  assert.deepEqual(await locked([p('female',b),p('male',a)]),[b,a]);
+  await db.exec(`insert into ${s}.booking_participant_reservations values
+    ('${booked}','${a}',true,'2026-12-05T19:00','2026-12-05T20:00')`);
+  await assert.rejects(locked([p('female',b),p('male',a)]),/BOOKING_TECHNICIAN_UNAVAILABLE/);
  } finally {await db.close();}
 });
 

@@ -26,6 +26,12 @@
    items:new Map((p.items||[]).map(item=>[item.serviceId,{...item}])),
   });
   const people=options.participants.map(makeSelection), expanded=new Set([0]), max=Math.min(10,Math.max(1,Math.trunc(Number(options.maxPartySize)||1)));
+  const primarySelected=()=>Boolean(primary&&people.some(p=>p.technicianId===primary));
+  const soloPrimary=()=>options.primaryRequired===true&&people.length===1;
+  const fitsTechnician=(service,tech,person)=>tech&&
+   (!Array.isArray(tech.allowedServiceIds)||tech.allowedServiceIds.includes(service.id))&&
+   !(service.femaleRequiresFemaleTechnician&&person.gender==='female'&&tech.gender!=='female');
+  let reassignmentNotice='';
   const button=(label,handler,style='secondary')=>{
    const b=node('button',label);b.className=style;b.type='button';b.onclick=handler;return b;
   };
@@ -55,7 +61,8 @@
   };
   function missingField(p,index){
    if(!p.existing&&!p.gender)return ['gender','性別'];
-   if(index===0&&options.primaryRequired&&(!primary||p.technicianId!==primary))return ['technician','技師'];
+   if(index===0&&options.primaryRequired&&!primarySelected())
+    return ['technician','技師','這筆預約至少需要一位安排主要技師。'];
    if(!p.items.size)return ['service','服務項目'];
    const issue=serviceIssue(selectedServices(p));
    return issue?['service','服務項目',issue]:null;
@@ -132,9 +139,29 @@
   }
   function removePerson(index){
    if(people.length<=1)return;
-   people.splice(index,1);
+   const removed=people.splice(index,1)[0];
+   reassignmentNotice='';
    const previous=[...expanded];expanded.clear();
    for(const i of previous)if(i!==index)expanded.add(i>index?i-1:i);
+   if(options.primaryRequired&&primary&&removed?.technicianId===primary&&!primarySelected()){
+    const first=people[0],tech=technicians.find(t=>t.id===primary);
+    const before=first.items.size;
+    if(tech){
+     first.technicianId=primary;
+     for(const [id] of first.items){
+      const service=serviceMap.get(id);
+      if(!service||!fitsTechnician(service,tech,first))first.items.delete(id);
+     }
+     if(first.items.size<before&&!selectedServices(first).some(item=>!isAddon(item)))first.items.clear();
+    }
+    reassignmentNotice=tech?'第一位已改為主要技師。'+(first.items.size<before?'已移除不符合的服務，請重新選擇。':'請重新選擇預約時段。')
+     :'主要技師目前不可預約，無法查詢時段。';
+    expanded.clear();expanded.add(0);
+    renderPeople();invalidate();
+    const notice=peopleFields.querySelector('[data-primary-reassignment-notice]');
+    notice?.scrollIntoView({block:'center',behavior:'instant'});notice?.focus({preventScroll:true});
+    return;
+   }
    const remaining=Math.min(index,people.length-1);
    expanded.add(remaining);
    renderPeople();invalidate();
@@ -180,11 +207,16 @@
     const technicianChoices=node('div');technicianChoices.className='frontdesk-edit-choices';
     technicianChoices.dataset.editRequired='technician';
     technicianChoices.setAttribute('role','group');technicianChoices.setAttribute('aria-label','預約技師');
-    const requiringPrimary=index===0&&options.primaryRequired;
-    if(!requiringPrimary)technicianChoices.append(choice('現場安排',!p.technicianId,()=>{p.technicianId=null;refresh();}));
+    const requiringPrimary=soloPrimary();
+    if(index===0&&reassignmentNotice){
+     const notice=node('p',reassignmentNotice);notice.dataset.primaryReassignmentNotice='';
+     notice.className='booking-required-scroll-notice';notice.setAttribute('role','status');notice.tabIndex=-1;
+     technicianChoices.classList.add('booking-required-field-outline');person.append(notice);
+    }
+    if(!requiringPrimary)technicianChoices.append(choice('現場安排',!p.technicianId,()=>{if(index===0)reassignmentNotice='';p.technicianId=null;refresh();}));
     for(const tech of technicians.filter(x=>!requiringPrimary||x.id===primary)){
      if(people.some(other=>other!==p&&other.technicianId===tech.id))continue;
-     const t=choice(tech.name,p.technicianId===tech.id,()=>{p.technicianId=tech.id;refresh();});
+     const t=choice(tech.name,p.technicianId===tech.id,()=>{if(index===0)reassignmentNotice='';p.technicianId=tech.id;refresh();});
      technicianChoices.append(t);
     }
     person.append(node('strong','選擇技師'),technicianChoices);

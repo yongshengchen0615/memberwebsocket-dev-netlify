@@ -387,8 +387,36 @@
     // Only add/remove the final participant; never discard another person's selections.
     if (!Number.isInteger(nextSize) || Math.abs(nextSize - state.partySize) !== 1
       || nextSize < 1 || nextSize > state.maxPartySize) return;
+    const removedPrimary = nextSize < state.partySize && state.requirePrimaryTechnician &&
+      state.participantTechnicians[nextSize] === state.primaryTechnicianId;
     state.partySize = nextSize;
     ensureParticipantCount(false);
+    state.primaryReassignmentNotice = '';
+    if (removedPrimary && !state.participantTechnicians.includes(state.primaryTechnicianId)) {
+      const primary = technicianById(state.primaryTechnicianId);
+      const available = primaryAvailableForDate(primary);
+      state.openCardIndex = 0;
+      state.participantTechnicians[0] = available ? primary.technicianId : '';
+      state.participantOnsite[0] = false;
+      const originalCount = countItems(state.primaryItems);
+      if (available) {
+        const allowed = state.services.filter(service => technicianOffersService(primary, service.serviceId) &&
+          !(state.participantGenders[0] === 'female' && primary.gender !== 'female' && requiresFemaleTechnician(service)));
+        window.dispatchEvent(new CustomEvent('booking:primary-reassignment', {
+          detail: { allowedServiceIds: allowed.map(service => service.serviceId) },
+        }));
+      }
+      state.primaryReassignmentNotice = available
+        ? '第一位已改為主要技師。' + (countItems(state.primaryItems) < originalCount
+          ? '已移除不符合的服務，請重新選擇。' : '請重新選擇預約時段。')
+        : '主要技師目前不可預約，請重新選擇日期。';
+      renderParticipantCards();
+      reloadSlots();
+      const notice = document.querySelector('[data-primary-reassignment-notice]');
+      notice?.scrollIntoView({ block: 'center', behavior: 'instant' });
+      notice?.focus({ preventScroll: true });
+      return;
+    }
     state.openCardIndex = nextSize - 1;
     renderParticipantCards();
     scrollToParticipantStart(state.openCardIndex);
@@ -413,6 +441,11 @@
 
   function renderParticipantCards() {
     applyFirstTechnicianDefault();
+    if (requiresSinglePrimary()) {
+      state.participantOnsite[0] = false;
+      const primary = technicianById(state.primaryTechnicianId);
+      state.participantTechnicians[0] = primaryAvailableForDate(primary) ? primary.technicianId : '';
+    }
     reconcileOnsiteChoices();
     const root = document.getElementById('participantCardList');
     if (!root) return;
@@ -456,7 +489,18 @@
       const body = document.createElement('div');
       body.className = 'participant-card-body';
       body.appendChild(createParticipantGenderField(index));
-      body.appendChild(createTechnicianField(index));
+      const technicianField = createTechnicianField(index);
+      if (index === 0 && state.primaryReassignmentNotice) {
+        const notice = document.createElement('p');
+        notice.dataset.primaryReassignmentNotice = '';
+        notice.className = 'booking-required-scroll-notice';
+        notice.setAttribute('role', 'status');
+        notice.tabIndex = -1;
+        notice.textContent = state.primaryReassignmentNotice;
+        technicianField.classList.add('booking-required-field-outline');
+        body.appendChild(notice);
+      }
+      body.appendChild(technicianField);
 
       if (index === 0) {
         if (state.primaryPicker) body.appendChild(state.primaryPicker);
@@ -496,7 +540,8 @@
     updateCardSummaries();
     updateSelectionSummary();
     const primary = technicianById(state.participantTechnicians[0]);
-    const filterKey = JSON.stringify([primary?.technicianId || '', primary?.allowedServiceIds ?? null]);
+    const filterKey = JSON.stringify([primary?.technicianId || '', primary?.allowedServiceIds ?? null,
+      requiresSinglePrimary(), requiresSinglePrimary() ? state.participantGenders[0] : null]);
     if (filterKey !== state.primaryServiceFilterKey) {
       state.primaryServiceFilterKey = filterKey;
       window.dispatchEvent(new Event('booking:primary-service-filter-changed'));
@@ -601,6 +646,23 @@
     return state.participantGenders[index] === 'female' && hasFemaleGenderRule(index);
   }
 
+  const requiresSinglePrimary = () => state.partySize === 1 && state.requirePrimaryTechnician;
+  function primaryAvailableForDate(technician) {
+    if (!technician?.isActive) return false;
+    const roster = currentDatedRoster();
+    return roster ? roster.ids?.has(technician.technicianId) === true : !hasOnsitePolicy();
+  }
+  function primaryTechnicianOffers(serviceId) {
+    const technician = technicianById(requiresSinglePrimary()
+      ? state.primaryTechnicianId : state.participantTechnicians[0]);
+    if (requiresSinglePrimary()) {
+      if (!technician) return false;
+      const service = state.services.find(item => item.serviceId === serviceId);
+      if (state.participantGenders[0] === 'female' && technician.gender !== 'female' &&
+          requiresFemaleTechnician(service)) return false;
+    }
+    return technicianOffersService(technician, serviceId);
+  }
   const hasOnsitePolicy = () => typeof state.allowMemberOnsiteFemale === 'boolean' ||
     typeof state.allowMemberOnsiteGeneral === 'boolean';
   const onsiteMode = index => onsiteFemaleForParticipant(index) ? 'female' : 'general';
@@ -627,6 +689,7 @@
   };
   const needsPrimaryBeforeOnsite = () => state.requirePrimaryTechnician && !hasChosenPrimary();
   function onsiteOptionAllowed(index) {
+    if (requiresSinglePrimary()) return false;
     if (!hasOnsitePolicy()) return true;
     if (needsPrimaryBeforeOnsite() || (state.requirePrimaryTechnician && state.participantTechnicians[index]===state.primaryTechnicianId)) return false;
     const gender = state.participantGenders[index];
@@ -704,6 +767,8 @@
 
   function technicianEligibleForParticipant(index, technician) {
     if (!technician?.isActive) return false;
+    if (requiresSinglePrimary() && (technician.technicianId !== state.primaryTechnicianId ||
+        !primaryAvailableForDate(technician))) return false;
     const roster=currentDatedRoster();
     if (roster && !roster.ids?.has(technician.technicianId)) return false;
     const services = participantServices(index);
@@ -744,13 +809,16 @@
     const select = document.createElement('select');
     select.setAttribute('aria-label', `${participantLabel(index)}預約技師`);
 
+    const locked = requiresSinglePrimary();
+    select.disabled = locked;
     const canOnsite=onsiteOptionAllowed(index);
-    if (hasOnsitePolicy()) {
+    if (hasOnsitePolicy() || locked) {
       const placeholder=document.createElement('option');
       placeholder.value='';placeholder.disabled=!state.participantTechnicians[index] && !state.participantOnsite[index];
       // Missing service or gender only affects the onsite option, not
       // whether a currently eligible named technician can be picked.
       if (currentDatedRoster()?.ids === null) placeholder.textContent = '正在確認當天技師名單';
+      else if (locked) placeholder.textContent = '主要技師目前無法預約';
       else if (canOnsite || hasSelectableTechnician(index)) placeholder.textContent = '請選擇技師';
       else if (needsPrimaryBeforeOnsite()) placeholder.textContent = '請先選擇主要技師';
       else if (onsiteChoicePending(index)) placeholder.textContent = '現場安排選項待確認';
@@ -784,6 +852,7 @@
     }
     select.addEventListener('change', () => {
       if (index === 0) {
+        state.primaryReassignmentNotice = '';
         state.firstTechnicianManuallySelected = true;
         state.firstTechnicianDefaultId = '';
       }
@@ -1235,6 +1304,7 @@
     state.firstTechnicianManuallySelected = false;
     state.firstTechnicianDefaultId = '';
     state.partySize = 1;
+    state.primaryReassignmentNotice = '';
     state.primaryItems = [];
     state.extras = [];
     state.participantTechnicians = [initialTechnicianId()];
@@ -1505,7 +1575,7 @@
     primaryTechnicianSelected: () => Boolean(state.participantTechnicians[0]),
     skipsBenefitReview: () => Boolean(state.primaryTechnicianId) && !state.requirePrimaryTechnician &&
       !state.participantTechnicians.slice(0, state.partySize).includes(state.primaryTechnicianId),
-    primaryTechnicianOffers: (serviceId) => technicianOffersService(technicianById(state.participantTechnicians[0]), serviceId),
+    primaryTechnicianOffers,
     notesSnapshot: () => state.participantNotes.slice(0, state.partySize),
     gendersSnapshot: () => state.participantGenders.slice(0, state.partySize),
     primaryMemberNote: () => String(state.participantNotes[0] || '').trim(),
