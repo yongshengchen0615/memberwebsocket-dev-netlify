@@ -7,7 +7,7 @@ begin
  if p_tenant is not null and p_tenant=public.mobilerun_relay_test_tenant()
  then return jsonb_build_object('state','legacy','enabled',enabled);end if;
  select * into shop from platform_private.tenants where id=p_tenant;
- if not found or shop.status is distinct from 'active'
+ if not found or shop.status is distinct from 'active' or shop.expires_at<=clock_timestamp()
   or shop.runtime_schema is distinct from ('business_'||replace(p_tenant::text,'-',''))
  then result:='unavailable';
  elsif not exists(select 1 from platform_private.mobilerun_destination_targets(p_tenant) d where d.route_mode='dedicated')

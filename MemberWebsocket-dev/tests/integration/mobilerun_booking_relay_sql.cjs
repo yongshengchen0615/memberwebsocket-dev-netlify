@@ -461,7 +461,7 @@ test('AC-900 contact data is scoped to the authorized booking and current destin
 test('AC-RELAY-MULTI-001 new-shop scope requires its canonical schema, enabled lane and dedicated target',async()=>{
  const db=new PGlite();
  try{
-  await db.exec('create role anon; create role authenticated; create role service_role; create schema platform_private; create table platform_private.tenants(id uuid primary key,runtime_schema text,slug text,status text);');
+  await db.exec('create role anon; create role authenticated; create role service_role; create schema platform_private; create table platform_private.tenants(id uuid primary key,runtime_schema text,slug text,status text,expires_at timestamptz);');
   for(const migration of [sql,cancelSql,routingSql])await db.exec(migration);
   const candidate=resolve(__dirname,'../../supabase/migrations/20261219000500_mobilerun_multishop_event_scope.sql');
   await db.exec(readFileSync(candidate,'utf8'));
@@ -479,6 +479,10 @@ test('AC-RELAY-MULTI-001 new-shop scope requires its canonical schema, enabled l
   await db.query("select platform_private.mobilerun_save_route_mode($1,null,'dedicated')",[B]);
   assert.equal(await scope(canonical),B);
   assert.equal(await scope('public'),null);
+  await db.query('update platform_private.tenants set expires_at=clock_timestamp() where id=$1',[B]);
+  assert.equal(await scope(canonical),null,'expired active merchant cannot enqueue');
+  await db.query("update platform_private.tenants set expires_at=clock_timestamp()+interval '5 minutes' where id=$1",[B]);
+  assert.equal(await scope(canonical),B);
   await db.query("update platform_private.tenants set status='suspended' where id=$1",[B]);
   assert.equal(await scope(canonical),null);
   assert.equal(await get("select has_function_privilege('authenticated','platform_private.mobilerun_relay_event_tenant(name)','execute') v"),false);
@@ -538,7 +542,7 @@ test('AC-RELAY-MULTI-004 dispatch only uses the leased shop and exact authorized
  const schema='business_'+B.replaceAll('-','');
  const original='business_0870f970075f444dba5388374ffc2706';
  try{
-  await db.exec('create role anon; create role authenticated; create role service_role; create schema platform_private; create table platform_private.tenants(id uuid primary key,runtime_schema text,slug text,status text,name text);');
+  await db.exec('create role anon; create role authenticated; create role service_role; create schema platform_private; create table platform_private.tenants(id uuid primary key,runtime_schema text,slug text,status text,name text,expires_at timestamptz);');
   for(const migration of [sql,cancelSql,routingSql])await db.exec(migration);
   for(const file of ['20261218085800_mobilerun_contact_authorization.sql','20261219000500_mobilerun_multishop_event_scope.sql','20261219001000_mobilerun_shared_device.sql','20261219002000_mobilerun_multishop_payload.sql']){
    const p=resolve(__dirname,'../../supabase/migrations',file);
@@ -572,6 +576,10 @@ test('AC-RELAY-MULTI-004 dispatch only uses the leased shop and exact authorized
   assert.deepEqual((await payload(B,job)).contact,{name:'合成乙小姐',phone:'0912000000'});
   assert.equal(await submit(job,'另一間聊天室',true),false);
   assert.equal(await submit(job,job.destination,true),true);
+  await db.query('update platform_private.tenants set expires_at=clock_timestamp() where id=$1',[B]);
+  assert.equal(await payload(B,job),null,'expiry blocks access to contact');
+  assert.equal(await submit(job,job.destination,true),false,'expiry blocks already prepared dispatch');
+  await db.query('update platform_private.tenants set expires_at=null where id=$1',[B]);
   await db.query("update platform_private.mobilerun_contact_grants set granted_at=now()-interval '2 seconds',expires_at=now()-interval '1 second'");
   assert.equal(await submit(job,job.destination,true),false);
   await db.query("update platform_private.tenants set status='suspended' where id=$1",[B]);
@@ -586,7 +594,7 @@ test('AC-RELAY-MULTI-006 activation requires root, every binding grant and curre
  const root='U'+'a'.repeat(32), staff='U'+'b'.repeat(32);
  try{
   await db.exec(`create role anon; create role authenticated; create role service_role; create schema platform_private;
-   create table platform_private.tenants(id uuid primary key,runtime_schema text,slug text,status text,name text);
+   create table platform_private.tenants(id uuid primary key,runtime_schema text,slug text,status text,name text,expires_at timestamptz);
    create table public.admins(id uuid primary key,line_user_id text,role text,status text);
    create table platform_private.super_admins(admin_id uuid,line_user_id text,singleton boolean,enabled boolean);
    create schema ${schema};
@@ -614,6 +622,10 @@ test('AC-RELAY-MULTI-006 activation requires root, every binding grant and curre
   await assert.rejects(activate(root),/RELAY_CONTACT_GRANTS_REQUIRED/);
   await grant(bindings[1].destination_id);
   assert.deepEqual(await status(),{state:'inactive',enabled:false});
+  await db.query('update platform_private.tenants set expires_at=clock_timestamp() where id=$1',[B]);
+  assert.deepEqual(await status(),{state:'unavailable',enabled:false});
+  await assert.rejects(activate(root),/RELAY_UNSUPPORTED_SHOP/);
+  await db.query('update platform_private.tenants set expires_at=null where id=$1',[B]);
   await assert.rejects(activate(root,true,first),/RELAY_ROUTE_CHANGED/);
   await assert.rejects(activate(root,true,epoch,first),/RELAY_ROUTE_CHANGED/);
   await db.query(`insert into ${schema}.booking_audit_events values('member','success','booking','BOOKING_REQUESTED',$1)`,[first]);
@@ -637,7 +649,7 @@ test('AC-RELAY-MULTI-007 stale rooms and expired grants cannot wake the phone or
  const db=new PGlite();
  try{
   await db.exec(`create role anon; create role authenticated; create role service_role; create schema platform_private;
-   create table platform_private.tenants(id uuid primary key,runtime_schema text,slug text,status text);
+   create table platform_private.tenants(id uuid primary key,runtime_schema text,slug text,status text,expires_at timestamptz);
    create schema vault; create table vault.decrypted_secrets(name text,decrypted_secret text);
    create schema net; create table net.calls(body jsonb);
    create function net.http_post(url text,body jsonb,headers jsonb,timeout_milliseconds int)
@@ -666,6 +678,9 @@ test('AC-RELAY-MULTI-007 stale rooms and expired grants cannot wake the phone or
   }
   await db.query("select platform_private.mobilerun_save_route_mode($1,$2,'off')",[A,epochs.get(A)]);
   assert.equal(await next(),B,'stale route does not take a valid queue turn');
+  await db.query('update platform_private.tenants set expires_at=clock_timestamp() where id=$1',[B]);
+  assert.equal(await next(),null,'expired merchant cannot boot a phone');
+  await db.query('update platform_private.tenants set expires_at=null where id=$1',[B]);
   const lease=await get("select public.mobilerun_relay_worker($1,'acquire') v",[A]);
   assert.ok(lease);
   assert.equal(await get("select public.mobilerun_relay_worker($1,'resume',$2) v",[A,lease]),false,'stale scheduler hint cannot boot device');
@@ -691,7 +706,7 @@ test('AC-RELAY-MULTI-009 new-shop member audits wake cron and retain distinct pe
  const root='U'+'a'.repeat(32);
  try{
   await db.exec(`create role anon; create role authenticated; create role service_role; create schema platform_private;
-   create table platform_private.tenants(id uuid primary key,runtime_schema text,slug text,status text,name text);
+   create table platform_private.tenants(id uuid primary key,runtime_schema text,slug text,status text,name text,expires_at timestamptz);
    create table public.admins(id uuid primary key,line_user_id text,role text,status text);
    create table platform_private.super_admins(admin_id uuid,line_user_id text,singleton boolean,enabled boolean);
    create schema vault; create table vault.decrypted_secrets(name text,decrypted_secret text);

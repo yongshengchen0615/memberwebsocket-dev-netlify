@@ -23,7 +23,7 @@ begin
    where tenant_id=p_tenant and status='queued';
   return false;
  end if;
- if shop.status is distinct from 'active'
+ if shop.status is distinct from 'active' or shop.expires_at<=clock_timestamp()
   or shop.runtime_schema is distinct from ('business_'||replace(p_tenant::text,'-',''))
  then raise exception 'RELAY_UNSUPPORTED_SHOP';end if;
  if p_expected_epoch is null or p_expected_revision is null then raise exception 'RELAY_ROUTE_CHANGED';end if;
@@ -49,6 +49,10 @@ begin
  from platform_private.mobilerun_destination_targets(p_tenant) d
  where d.route_mode='dedicated' and d.route_epoch=p_expected_epoch;
  if room_count=0 or not all_authorized then raise exception 'RELAY_CONTACT_GRANTS_REQUIRED';end if;
+ if not exists(select 1 from platform_private.tenants t where t.id=p_tenant
+  and t.runtime_schema=shop.runtime_schema and t.status='active'
+  and (t.expires_at is null or t.expires_at>clock_timestamp()))
+ then raise exception 'RELAY_UNSUPPORTED_SHOP';end if;
 
  if not exists(select 1 from pg_catalog.pg_trigger where tgrelid=audit_rel and tgname='mobilerun_relay_member_creation') then
   execute format('create constraint trigger mobilerun_relay_member_creation after insert on %I.booking_audit_events deferrable initially deferred for each row execute function platform_private.mobilerun_relay_member_create()',shop.runtime_schema);

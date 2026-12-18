@@ -1,11 +1,12 @@
 -- Saving a destination does not enable relay for the merchant.
 create function platform_private.mobilerun_relay_event_tenant(p_source_schema name)
-returns uuid language sql stable set search_path='' as $$
+returns uuid language sql volatile set search_path='' as $$
  select case when count(*)=1 then (array_agg(t.id))[1] end
  from platform_private.tenants t
  join platform_private.mobilerun_booking_relay_lanes l on l.tenant_id=t.id and l.enabled
  where t.runtime_schema=p_source_schema::text and t.status='active'
  and (t.id=public.mobilerun_relay_test_tenant() or (
+  (t.expires_at is null or t.expires_at>clock_timestamp()) and
   t.runtime_schema='business_'||replace(t.id::text,'-','') and exists (
    select 1 from platform_private.mobilerun_destination_targets(t.id) d where d.route_mode='dedicated'
   )
