@@ -46,6 +46,10 @@
     header.append(heading);
     const close=button(header,'關閉');
     const introduction=node('p','僅測試站。每行輸入一個 LINE 聊天室的完整名稱，最多 20 個。清空後儲存會停止此商家的轉傳，不會補送既有預約。');
+    const dispatchStatus=node('p');
+    dispatchStatus.append(node('strong','轉傳狀態：'));
+    const dispatchValue=node('span','讀取中');dispatchValue.id='rootMerchantRelayDispatch';
+    dispatchValue.setAttribute('aria-live','polite');dispatchStatus.append(dispatchValue);
     const form=node('form');
     const names=input(form,'聊天室完整名稱（每行一個）','textarea',{rows:4,maxLength:2420,spellcheck:false});
     const listHint=node('p');listHint.className='hint';form.append(listHint);
@@ -59,7 +63,7 @@
     const filter=input(report,'依聊天室完整名稱篩選','input',{maxLength:120});
     const search=button(report,'查詢轉傳紀錄'),reportMessage=live(report),records=node('ul');
     report.append(records);const more=button(report,'載入更早紀錄');
-    panel.replaceChildren(header,introduction,form,report);
+    panel.replaceChildren(header,introduction,dispatchStatus,form,report);
     panel.setAttribute('aria-labelledby',heading.id);
     const state={panel,tenantId,heading,current:null,fetchSequence:0,reportSequence:0,busy:false,
       next:null,filterValue:''};
@@ -75,6 +79,12 @@
       state.current=data;
       names.value=(data.names||[]).join('\n');
       approved.checked=false;
+      dispatchValue.textContent=data.testDispatchAvailable===false?'尚未開放'
+        :data.testDispatchAvailable!==true?'目前無法確認'
+          :data.configured===false?'沿用原轉傳設定'
+            :data.mode==='off'?'已停用'
+              :data.mode==='shared'?'沿用舊共用設定'
+                :data.mode==='dedicated'?'已設定專用聊天室':'目前無法確認';
       listHint.textContent=data.mode==='shared'
         ? '目前沿用舊共用設定。未儲存前不會更動收件人；欄位只顯示此商家專用名單。儲存名單後會改用此名單，空白則停用。'
         : data.configured===false
@@ -88,12 +98,16 @@
       const seq=++state.fetchSequence;
       state.current=null;
       names.value='';approved.checked=false;listHint.textContent='';
+      dispatchValue.textContent='讀取中';
       lock(true);info.textContent='正在讀取聊天室設定…';
       try {
         const data=await request(prefix+'settings.read',{tenantId});
         if(current(seq))apply(data);
       } catch(error) {
-        if(current(seq))info.textContent=errorText(error,'暫時無法讀取聊天室設定。');
+        if(current(seq)){
+          dispatchValue.textContent='目前無法確認';
+          info.textContent=errorText(error,'暫時無法讀取聊天室設定。');
+        }
       } finally {if(current(seq))lock(false);}
     }
     function card(row) {
@@ -151,7 +165,10 @@
           epoch:state.current.epoch??null,revision:state.current.revision??null,names:list,
           confirmRecipients:approved.checked});
         if(current(seq)){
-          apply(data);info.textContent='聊天室設定已儲存。不會補送既有預約。';
+          apply(data);
+          info.textContent=data.testDispatchAvailable===false
+            ? '聊天室設定已儲存。此商家尚未開放轉傳，不會傳送預約通知。'
+            : '聊天室設定已儲存。不會補送既有預約。';
         }
       }catch(error){
         if(current(seq))info.textContent=errorText(error,'無法確認是否已儲存，請重新讀取再檢查。');
