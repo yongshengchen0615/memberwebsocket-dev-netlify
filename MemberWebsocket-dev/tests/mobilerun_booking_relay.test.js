@@ -45,7 +45,7 @@ test('AC-004 a two-booking burst boots once, then sends both before it can stop'
  const queue={
   acquire:async()=>{if(!leaseFree)return null;leaseFree=false;return 'lease';},
   release:async()=>{leaseFree=true;},
-  snapshot:async()=>({queued:list.length,active,phase,idleGraceElapsed:grace}),
+  snapshot:async()=>({queued:list.length,active,phase,enabled:true,idleGraceElapsed:grace}),
   reserveResume:async()=>{assert.equal(phase,'off');phase='starting';return true;},
   reconcileDevice:async(_lease,state)=>{phase=state==='stopped'?'off':'owned';return true;},
   markIdle:async()=>list.length===0&&!active,
@@ -61,7 +61,9 @@ test('AC-004 a two-booking burst boots once, then sends both before it can stop'
   inspect:async()=>receipt,
   stop:async()=>{assert.equal(list.length,0);events.push('stop');device={state:'stopped',busy:false};},
  };
- for(let i=0;i<6;i++)await relayTick({queue,phone});
+ assert.equal(await relayTick({queue,phone}),'resume');
+ assert.equal(await relayTick({queue,phone}),'claim','an owned phone that just became ready dispatches in this tick');
+ for(let i=0;i<3;i++)await relayTick({queue,phone});
  assert.equal(await relayTick({queue,phone}),'idle');
  grace=true;
  assert.equal(await relayTick({queue,phone}),'reserve_stop');
@@ -73,7 +75,6 @@ test('AC-004 a two-booking burst boots once, then sends both before it can stop'
  device={state:'stopped',busy:false};
  assert.equal(await relayTick({queue,phone}),'reconciled');
  assert.equal(await relayTick({queue,phone}),'resume');
- assert.equal(await relayTick({queue,phone}),'reconciled');
  assert.equal(await relayTick({queue,phone}),'claim');
  assert.equal(await relayTick({queue,phone}),'inspect');
  assert.deepEqual(events.slice(-3),['resume','submit:TEST-11223346','sent:TEST-11223346']);
@@ -220,4 +221,21 @@ test('AC-885-003 one failed room is recorded independently and the worker drains
   ['post','甲聊天室'],['job-first','review','chat_ambiguous'],
   ['post','乙聊天室'],['job-second','sent',null],['stopped'],
  ]);
+});
+
+test('AC-888 reconciliation cannot dispatch without a fresh, owned, enabled lane',async()=>{
+ const {relayTick}=await load();
+ for(const fresh of [null,{phase:'review',enabled:true,queued:1},{phase:'owned',enabled:false,queued:1},{phase:'owned',enabled:true,queued:0}]){
+  let reads=0,release=0;
+  const queue={
+   acquire:async()=> 'lease',
+   snapshot:async()=>++reads===1?{phase:'starting',enabled:true,queued:1}:fresh,
+   reconcileDevice:async()=>true,
+   claim:async()=>assert.fail('must not claim'),
+   release:async()=>{release++;},
+  };
+  await relayTick({queue,phone:{status:async()=>({state:'ready',busy:false})}});
+  assert.equal(reads,2);
+  assert.equal(release,1);
+ }
 });
