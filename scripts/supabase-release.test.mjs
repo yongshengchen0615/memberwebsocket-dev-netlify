@@ -308,4 +308,7 @@ test('Mobilerun relay is not in the protected production release plan', () => {
   const hasRoutes=p=>p.migrations.some(m=>m.filename==='20261218030128_mobilerun_destination_routes.sql');
   assert.equal(hasRoutes(prod),false);
   assert.equal(hasRoutes(testPlan),true);
+  const hasScopedContact=p=>p.migrations.some(m=>m.filename==='20261218085800_mobilerun_contact_authorization.sql');
+  assert.equal(hasScopedContact(prod),false);
+  assert.equal(hasScopedContact(testPlan),true);
 });

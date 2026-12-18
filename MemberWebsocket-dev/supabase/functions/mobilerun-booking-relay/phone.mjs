@@ -6,7 +6,7 @@ const TASK_ID=/^[A-Za-z0-9-]{1,100}$/;
 const DESTINATION='櫃檯通知(測試)';
 
 /** @param {{key:string|undefined,deviceId:string,fetchImpl?:typeof fetch,
- * authorizeDestination?:((entry:{id:string,destination:string,dispatchLease:string})=>boolean|Promise<boolean>)|null}} options */
+ * authorizeDestination?:((entry:{id:string,destination:string,dispatchLease:string,ordinaryFormat?:boolean})=>boolean|Promise<boolean>)|null}} options */
 export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestination=null}) {
   if(typeof key!=='string'||!key||!DEVICE_ID.test(deviceId??''))throw Error('RELAY_PROVIDER_NOT_CONFIGURED');
   async function call(path,method='GET',payload) {
@@ -31,10 +31,13 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
     async submit(entry,message){
       const ordinary=entry?.ordinaryFormat===true;
       const destination=entry?.destination;
-      const messageHeader = ordinary
+      const frontdesk=entry?.frontdeskFormat===true;
+      const messageHeader = frontdesk
+        ? /^(?:------取消預約-----\n)?(?:商家：[^\n]+\n)?預約日期：\d{4}-\d{2}-\d{2}\n預約時間：\d{2}:\d{2}\n預約人：[^\n]+\n電話：[^\n]+\n/
+        : ordinary
         ? /^(?:------取消預約-----\n)?日期：\d{4}-\d{2}-\d{2}\n時間：\d{2}:\d{2}\n預約人：[^\n]+\n電話：[^\n]+\n/
         : /^(?:------取消預約-----\n)?日期：\d{4}-\d{2}-\d{2}\n時間：\d{2}:\d{2}\n預約人：[^\n]+\n/;
-      if(!validRelayDestination(destination)||(ordinary&&destination!==DESTINATION)||!/^TEST-[A-F0-9]{8,16}$/.test(entry.reference??'')||
+      if(!validRelayDestination(destination)||(frontdesk&&(!ordinary||authorizeDestination===null))||(ordinary&&!frontdesk&&destination!==DESTINATION)||!/^TEST-[A-F0-9]{8,16}$/.test(entry.reference??'')||
         typeof message!=='string'||!messageHeader.test(message)||message.includes(entry.reference)||
         (!ordinary&&/^電話：(?!（電話未轉傳）$)/m.test(message))||
         /^(?:【測試預約|測試編號[：:]|原預約編號[：:]\s*TEST-)/m.test(message)||message.length>4200) {

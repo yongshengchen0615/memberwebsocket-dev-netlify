@@ -409,3 +409,51 @@ test('AC-885-007 only current platform root may read or atomically change route 
   assert.deepEqual(has,{member:false,edge:true});
  }finally{await db.close();}
 });
+
+test('AC-900 contact data is scoped to the authorized booking and current destination',async()=>{
+ const db=new PGlite();
+ const schema='business_0870f970075f444dba5388374ffc2706';
+ try{
+  await db.exec('create role anon; create role authenticated; create role service_role; create schema platform_private; create table platform_private.tenants(id uuid primary key,runtime_schema text,slug text);');
+  await db.exec(sql); await db.exec(cancelSql); await db.exec(routingSql);
+  await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261218085800_mobilerun_contact_authorization.sql'),'utf8'));
+  await db.exec(`create schema ${schema};
+   create table ${schema}.bookings(id uuid primary key, member_id uuid, contact_source text,
+    contact_surname text, contact_salutation text, contact_phone text);
+   create table ${schema}.members(id uuid primary key, surname text, salutation text, phone text, display_name text);`);
+  await db.exec('alter table platform_private.tenants add column name text');
+  const get=async(text,args=[]) => (await db.query(text,args)).rows[0]?.v;
+  await db.query('insert into platform_private.tenants(id,runtime_schema,slug) values($1,$2,$3),($4,$5,$6)',[A,schema,'m-ff3d6e0d817f4cb2adb813d01b798e61',B,'other','other']);
+  await db.query("insert into platform_private.mobilerun_booking_relay_lanes(tenant_id,enabled,phase) values($1,true,'owned')",[A]);
+  await db.query("update platform_private.tenants set name='合成商家' where id=$1",[A]);
+  await db.query(`insert into ${schema}.members values($1,'不同會員','mr','0900000000','不同會員')`,[B]);
+  await db.query(`insert into ${schema}.bookings values($1,$2,'member','合成林','ms','0912000000')`,[first,B]);
+  const epoch=await get("select platform_private.mobilerun_save_route_mode($1,null,'dedicated') v",[A]);
+  await get('select platform_private.mobilerun_save_destination_list($1,null,$2) v',[A,['合成櫃檯一','合成櫃檯二']]);
+  const destinations=(await db.query('select * from platform_private.mobilerun_destination_targets($1)',[A])).rows;
+  const allowed=destinations.find(d=>d.chat_name==='合成櫃檯一');
+  await db.query("insert into platform_private.mobilerun_contact_grants(tenant_id,destination_id,route_epoch,booking_id,granted_at,expires_at) values($1,$2,$3,$4,now()-interval '1 second',now()+interval '5 minutes')",[A,allowed.destination_id,epoch,first]);
+  for(const kind of ['created','cancelled']){
+   assert.equal(await get('select platform_private.mobilerun_relay_enqueue_snapshot($1,$2,now(),$3,$4,false) v',[A,first,kind,JSON.stringify({partySize:1})]),true);
+   const lease=await get("select public.mobilerun_relay_worker($1,'acquire') v",[A]);
+   for(let i=0;i<2;i++){
+    const job=await get("select public.mobilerun_relay_worker($1,'claim',$2) v",[A,lease]);
+    const payload=await get('select public.mobilerun_relay_claimed_payload($1,$2,$3) v',[A,lease,job.id]);
+    assert.equal(await get('select public.mobilerun_relay_claimed_payload($1,$2,$3) v',[B,lease,job.id]),null);
+    if(job.destination==='合成櫃檯一'){
+     assert.deepEqual(payload.contact,{name:'合成林小姐',phone:'0912000000'});
+     assert.equal(payload.frontdeskBusiness,'合成商家');
+    }
+    else assert.equal(payload.contact,undefined);
+    const authorized=()=>get('select public.mobilerun_relay_authorize_dispatch($1,$2,$3,$4,true) v',[A,lease,job.id,job.destination]);
+    assert.equal(await authorized(),job.destination==='合成櫃檯一');
+    if(job.destination==='合成櫃檯一'&&kind==='cancelled'){
+     await db.query("update platform_private.mobilerun_contact_grants set granted_at=now()-interval '2 seconds',expires_at=now()-interval '1 second'");
+     assert.equal(await authorized(),false,'an expired grant cannot submit previously loaded contact');
+    }
+    assert.equal(await get("select public.mobilerun_relay_worker($1,'finish',$2,$3,'review') v",[A,lease,job.id]),true);
+   }
+   await get("select public.mobilerun_relay_worker($1,'release',$2) v",[A,lease]);
+  }
+ }finally{await db.close();}
+});
