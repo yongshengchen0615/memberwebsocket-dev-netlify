@@ -168,3 +168,37 @@ test('AC-002: canonical LIFF Endpoints use only pinned test/production deploymen
  assert.throws(()=>canonicalMerchantAdminEndpoint('https://untrusted.example','shop-1'),{code:'CANONICAL_ENDPOINT_UNAVAILABLE'});
  assert.throws(()=>canonicalMerchantAdminEndpoint('https://bmwhojszsnxliekkhrka.supabase.co','../other?business=x'),{code:'CANONICAL_ENDPOINT_UNAVAILABLE'});
 });
+
+test('AC-885-008 relay settings RPCs are TEST-only and require the current platform root',async()=>{
+ const {createPlatformHandler}=await import('../supabase/functions/_shared/platform-handler.mjs');
+ const tenant='00000000-0000-4000-8000-000000000111', actor='U'+'1'.repeat(32);
+ const testUrl='https://bmwhojszsnxliekkhrka.supabase.co';
+ const calls=[];
+ const run=async (url,root,action,input={})=>{
+  const handler=createPlatformHandler({publicSupabaseUrl:url,allowedOrigins:new Set(),verifyIdentity:async()=>({lineUserId:actor,issuedAtMs:Date.now()-1000}),
+   db:{rpc:async(name,args)=>{
+    calls.push({name,args});
+    if(name==='consume_api_rate_limit')return {data:true};
+    if(name==='platform_is_super_admin')return {data:root};
+    if(name==='platform_mobilerun_route_settings')return {data:{mode:'dedicated',names:['驗收櫃檯']}};
+    if(name==='platform_mobilerun_route_reports')return {data:{rows:[],hasMore:false}};
+    return {error:{message:'unexpected rpc'}};
+   }}});
+  return handler(new Request('https://fixture.test',{method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({action,idToken:'synthetic',...input})}));
+ };
+ const save='platform.root.mobilerun.settings.save';
+ const payload={tenantId:tenant,mode:'dedicated',epoch:null,revision:null,names:['驗收櫃檯'],confirmRecipients:true};
+ assert.equal((await run(testUrl,false,save,payload)).status,403);
+ assert.equal((await run('https://production.fixture.test',true,save,payload)).status,404);
+ assert.equal((await run(testUrl,true,save,{...payload,names:['測試','測試']})).status,400);
+ assert.equal((await run(testUrl,true,save,{...payload,mode:'unknown'})).status,400);
+ assert.equal((await run(testUrl,true,save,{...payload,confirmRecipients:false})).status,400);
+ assert.ok(calls.every(x=>x.name!=='platform_mobilerun_route_settings'));
+ const saved=await run(testUrl,true,save,payload);
+ assert.equal(saved.status,200);
+ assert.deepEqual(calls.at(-1),{name:'platform_mobilerun_route_settings',args:{p_actor:actor,p_tenant:tenant,p_action:'save',p_mode:'dedicated',p_epoch:null,p_revision:null,p_names:['驗收櫃檯']}});
+ const results=await run(testUrl,true,'platform.root.mobilerun.reports',{tenantId:tenant,chat:'驗收櫃檯'});
+ assert.equal(results.status,200);
+ assert.deepEqual(await results.json(),{ok:true,data:{rows:[],hasMore:false}});
+});

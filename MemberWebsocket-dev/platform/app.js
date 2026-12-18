@@ -108,6 +108,7 @@
     state.idToken='';
     rootBrowseReady=false;clearRootMerchantEntry();
     window.RootSharedFrontdeskSettings?.clear();
+    window.RootMobilerunSettings?.clear();
     sharedFrontdeskCapability=undefined;
     if(el('rootSharedFrontdeskAccess'))el('rootSharedFrontdeskAccess').hidden=true;
     clearRootDesk();
@@ -2318,7 +2319,7 @@
         throw Object.assign(new Error(body.error?.message || '操作未完成。'),{code:body.error?.code,status:response.status});
       }
       // A completed root write makes any older in-flight background snapshot obsolete.
-      if(!merchantEntry&&!['platform.bootstrap','platform.qualification.list'].includes(action))rootRevision++;
+      if(!merchantEntry&&!['platform.bootstrap','platform.qualification.list','platform.root.mobilerun.settings.read','platform.root.mobilerun.reports'].includes(action))rootRevision++;
       return body.data;
     } finally { clearTimeout(timer); finishFeedback?.(); }
   }
@@ -3958,6 +3959,7 @@
     }
     rootSnapshot=snapshot;
     syncSharedFrontdeskCapability(data.canManageSharedFrontdesk,data.profile?.displayName);
+    window.RootMobilerunSettings?.sync(el('rootMobilerunSettings'),request,state.tenants,!merchantEntry&&data.canManageMobilerunRelay===true);
     return {...data,changed};
   }
   function rootCanRefresh(){

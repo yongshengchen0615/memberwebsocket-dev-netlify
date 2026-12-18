@@ -5,6 +5,7 @@ const {resolve}=require('node:path');
 const {PGlite}=require('@electric-sql/pglite');
 const sql=readFileSync(resolve(__dirname,'../../supabase/migrations/20261217201700_mobilerun_booking_relay_queue.sql'),'utf8');
 const cancelSql=readFileSync(resolve(__dirname,'../../supabase/migrations/20261218001500_mobilerun_cancel_request_snapshot.sql'),'utf8');
+const routingSql=readFileSync(resolve(__dirname,'../../supabase/migrations/20261218030128_mobilerun_destination_routes.sql'),'utf8');
 const A='10000000-0000-4000-8000-000000000001',B='10000000-0000-4000-8000-000000000002';
 const first='20000000-0000-4000-8000-000000000001',second='20000000-0000-4000-8000-000000000002',third='20000000-0000-4000-8000-000000000003';
 test('relay SQL: queue does not lose an arrival or duplicate a claim around shutdown',async()=>{
@@ -93,6 +94,7 @@ test('actual member audit → queued booking → scoped payload → one durable 
   await db.query("insert into platform_private.tenants values ($1,$2,'m-ff3d6e0d817f4cb2adb813d01b798e61'),($3,null,'other')",[A,schema,B]);
   await db.exec(sql);
   await db.exec(cancelSql);
+  await db.exec(routingSql);
   const get=async(sql,args=[]) => (await db.query(sql,args)).rows[0]?.v;
   const run=(action,lease=null,id=null,value=null)=>get('select public.mobilerun_relay_worker($1,$2,$3,$4,$5) v',[A,action,lease,id,value]);
   await db.query("insert into platform_private.mobilerun_booking_relay_lanes(tenant_id,enabled) values ($1,true),($2,true)",[A,B]);
@@ -202,5 +204,208 @@ test('actual member audit → queued booking → scoped payload → one durable 
   await db.query("update platform_private.mobilerun_booking_relay_lanes set idle_since=now()-interval '2 minutes' where tenant_id=$1",[A]);
   assert.equal(await run('reserve_stop',lease),true,'all new and cancelled notifications have finished');
   assert.equal(await run('release',lease),true);
+
+  // Isolated test fixture only: close the expired single-contact grant.
+  await db.query("delete from platform_private.mobilerun_relay_acceptance where tenant_id=$1",[A]);
+  await get('select platform_private.mobilerun_save_destination_list($1,null,$2) v',[A,['甲櫃檯','乙櫃檯']]);
+  await get("select platform_private.mobilerun_save_route_mode($1,null,'dedicated') v",[A]);
+  const sample='20000000-0000-4000-8000-000000000006';
+  await db.query(`insert into ${schema}.bookings(id,updated_at,contact_source,status,start_at,party_size,member_id) values($1,now(),'member','cancelled','2026-12-21 13:30',1,$2)`,[sample,B]);
+  await db.query(`insert into ${schema}.booking_items values(gen_random_uuid(),$1,now(),'隔離測試',1)`,[sample]);
+  await db.query(`insert into ${schema}.booking_audit_events values('admin','success','booking','BOOKING_CANCELLATION_APPROVED',$1)`,[sample]);
+  assert.equal(await count(),6,'administrative approval alone never sends a member-origin notification');
+  await db.query(`update ${schema}.bookings set status='pending' where id=$1`,[sample]);
+  await db.query(`insert into ${schema}.booking_audit_events values('member','success','booking','BOOKING_REQUESTED',$1),('member','success','booking','BOOKING_CANCELLATION_REQUESTED',$1)`,[sample]);
+  assert.equal(await count(),10,'two destinations for each member event');
+  const fanout=(await db.query('select event_kind,chat_name,event_payload from platform_private.mobilerun_booking_relay_jobs where booking_id=$1 order by event_kind,chat_name',[sample])).rows;
+  assert.deepEqual(fanout.map(row=>[row.event_kind,row.chat_name]),[
+   ['cancelled','乙櫃檯'],['cancelled','甲櫃檯'],['created','乙櫃檯'],['created','甲櫃檯'],
+  ]);
+  assert.ok(fanout.every(row=>row.event_payload?.participants?.[0]?.items?.[0]?.serviceTitle==='隔離測試'));
+  assert.doesNotMatch(JSON.stringify(fanout),/0912345678|合成王/);
+ }finally{await db.close();}
+});
+
+test('AC-885-004 route snapshots never share implicitly or reuse a revoked target',async()=>{
+ const db=new PGlite();
+ try {
+  await db.exec('create role anon; create role authenticated; create role service_role; create schema platform_private; create table platform_private.tenants(id uuid primary key,runtime_schema text,slug text);');
+  await db.exec(sql);
+  await db.exec(cancelSql);
+  await db.exec(routingSql);
+  const get=async(text,args=[]) => (await db.query(text,args)).rows[0]?.v;
+  await db.query('insert into platform_private.tenants(id) values($1),($2)',[A,B]);
+  const list=(tenant,rev,names)=>get('select platform_private.mobilerun_save_destination_list($1,$2,$3) v',[tenant,rev,names]);
+  const mode=(tenant,epoch,value)=>get('select platform_private.mobilerun_save_route_mode($1,$2,$3) v',[tenant,epoch,value]);
+  const snapshot=async tenant=>(await db.query('select * from platform_private.mobilerun_destination_targets($1) order by chat_name',[tenant])).rows;
+  async function allowed(tenant,target){
+   return get('select platform_private.mobilerun_destination_is_current($1,$2,$3) v',[tenant,target.route_epoch,target.destination_id]);
+  }
+  const common=await list(null,null,['共用櫃檯']);
+  const firstRev=await list(A,null,['甲櫃檯','乙櫃檯']);
+  await list(B,null,['他店櫃檯']);
+  assert.deepEqual(await snapshot(A),[],'no default shared list');
+  const dedicated=await mode(A,null,'dedicated');
+  const old=await snapshot(A);
+  assert.equal(old.length,2);
+  assert.equal(await allowed(A,old[0]),true);
+  assert.equal(await allowed(B,old[0]),false);
+  assert.deepEqual(await snapshot(B),[]);
+  const nextRev=await list(A,firstRev,[old[0].chat_name,'新櫃檯']);
+  assert.equal(await allowed(A,old[0]),true,'unchanged target does not needlessly lose queued work');
+  assert.equal(await allowed(A,old[1]),false);
+  const restored=await list(A,nextRev,old.map(d=>d.chat_name));
+  assert.equal(await allowed(A,old[1]),false,'adding a removed name issues a fresh identity');
+  assert.equal((await snapshot(A)).length,2);
+  const shared=await mode(A,dedicated,'shared');
+  const sharedTargets=await snapshot(A);
+  assert.deepEqual(sharedTargets.map(t=>t.chat_name),['共用櫃檯']);
+  await mode(A,shared,'dedicated');
+  assert.equal(await allowed(A,old[0]),false,'a previous epoch is not resurrected');
+  assert.equal(await allowed(A,sharedTargets[0]),false);
+  await assert.rejects(list(null,null,['舊副本']),/RELAY_CONFIG_CONFLICT/);
+  await assert.rejects(list(A,restored,['同名','同名']),/RELAY_DESTINATIONS_INVALID/);
+  await assert.rejects(list(A,restored,['不安全\n名稱']),/RELAY_DESTINATIONS_INVALID/);
+  await list(null,common,[]);
+  await mode(B,null,'shared');
+  assert.deepEqual(await snapshot(B),[],'empty shared list does not fall back to the dedicated list');
+  for(const role of ['anon','authenticated','service_role']){
+   assert.equal(await get("select has_function_privilege($1,'platform_private.mobilerun_save_destination_list(uuid,uuid,text[])','execute') v",[role]),false);
+  }
+ }finally{await db.close();}
+});
+
+test('AC-885-005 freezes both destinations per event, dedupes and never backfills after edits',async()=>{
+ const db=new PGlite();
+ try{
+  await db.exec('create role anon; create role authenticated; create role service_role; create schema platform_private; create table platform_private.tenants(id uuid primary key,runtime_schema text,slug text);');
+  await db.exec(sql);
+  await db.exec(cancelSql);
+  await db.exec(routingSql);
+  const get=async(text,args=[]) => (await db.query(text,args)).rows[0]?.v;
+  await db.query('insert into platform_private.tenants(id) values($1),($2)',[A,B]);
+  await db.query("insert into platform_private.mobilerun_booking_relay_lanes(tenant_id,enabled,phase,idle_since) values($1,true,'owned',now()-interval '2 minutes'),($2,false,'off',null)",[A,B]);
+  const list=(rev,names)=>get('select platform_private.mobilerun_save_destination_list($1,$2,$3) v',[A,rev,names]);
+  const epoch=await get("select platform_private.mobilerun_save_route_mode($1,null,'dedicated') v",[A]);
+  const rev=await list(null,['甲櫃檯','乙櫃檯']);
+  const enqueue=(booking,kind,scoped=false)=>get('select platform_private.mobilerun_relay_enqueue_snapshot($1,$2,now(),$3,$4,$5) v',
+    [A,booking,kind,JSON.stringify({bookingDate:'2026-12-24',startTime:'08:30'}),scoped]);
+  const rows=async(booking,kind)=>(await db.query(
+    'select id,destination_id,chat_name,route_epoch from platform_private.mobilerun_booking_relay_jobs where tenant_id=$1 and booking_id=$2 and event_kind=$3 order by chat_name',
+    [A,booking,kind])).rows;
+  assert.equal(await enqueue(first,'created'),true);
+  const issued=await rows(first,'created');
+  assert.equal(issued.length,2);
+  assert.ok(issued.every(entry=>entry.route_epoch===epoch&&entry.destination_id));
+  assert.equal(await enqueue(first,'cancelled'),true);
+  assert.equal((await rows(first,'cancelled')).length,2);
+  assert.equal(await enqueue(first,'created'),false);
+  const rev2=await list(rev,['乙櫃檯','丙櫃檯']);
+  assert.equal(await enqueue(first,'created'),false);
+  assert.deepEqual(await rows(first,'created'),issued);
+  assert.equal(await enqueue(second,'created',true),false,'real contact grants cannot fan out');
+  assert.equal((await rows(second,'created')).length,0);
+  const rev3=await list(rev2,[]);
+  assert.equal(await enqueue(third,'created'),false);
+  await list(rev3,['新加櫃檯']);
+  assert.equal(await enqueue(third,'created'),false,'old event that had no destination is never backfilled');
+  assert.equal((await rows(third,'created')).length,0);
+  const lease=await get('select platform_private.mobilerun_relay_acquire($1) v',[A]);
+  assert.ok(lease);
+  assert.equal(await get('select platform_private.mobilerun_relay_reserve_stop($1,$2) v',[A,lease]),false,'pending siblings fence the common device');
+ }finally{await db.close();}
+});
+
+test('AC-885-006 dispatch requires live authorization and persists a scoped outcome',async()=>{
+ const db=new PGlite();
+ try{
+  await db.exec('create role anon; create role authenticated; create role service_role; create schema platform_private; create table platform_private.tenants(id uuid primary key,runtime_schema text,slug text);');
+  await db.exec(sql); await db.exec(cancelSql);
+  await db.exec(routingSql);
+  const get=async(text,args=[]) => (await db.query(text,args)).rows[0]?.v;
+  await db.query("insert into platform_private.tenants(id,runtime_schema,slug) values($1,'business_0870f970075f444dba5388374ffc2706','m-ff3d6e0d817f4cb2adb813d01b798e61'),($2,'other','other')",[A,B]);
+  await db.query("insert into platform_private.mobilerun_booking_relay_lanes(tenant_id,enabled,phase) values($1,true,'owned')",[A]);
+  const rev=await get('select platform_private.mobilerun_save_destination_list($1,null,$2) v',[A,['甲店','乙店']]);
+  await get("select platform_private.mobilerun_save_route_mode($1,null,'dedicated') v",[A]);
+  await get("select platform_private.mobilerun_relay_enqueue_snapshot($1,$2,now(),'created',$3::jsonb,false) v",[A,first,JSON.stringify({bookingDate:'2099-03-01'})]);
+  const lease=await get("select public.mobilerun_relay_worker($1,'acquire') v",[A]);
+  const worker=(action,id=null,value=null)=>get('select public.mobilerun_relay_worker($1,$2,$3,$4,$5) v',[A,action,lease,id,value]);
+  const one=await worker('claim');
+  assert.ok(one.destination);
+  const admit=(id,name,l=lease,tenant=A)=>get('select public.mobilerun_relay_authorize_destination($1,$2,$3,$4) v',[tenant,l,id,name]);
+  const payload=(id,l=lease)=>get('select public.mobilerun_relay_claimed_payload($1,$2,$3) v',[A,l,id]);
+  const outcome=(job,state,reason)=>get('select public.mobilerun_relay_record_outcome($1,$2,$3,$4,$5) v',[A,lease,job,state,reason]);
+  assert.equal(await admit(one.id,one.destination),true);
+  assert.equal(await admit(one.id,'第三間'),false);
+  assert.equal(await admit(one.id,one.destination,B),false);
+  assert.equal(await admit(one.id,one.destination,lease,B),false);
+  assert.equal((await payload(one.id)).bookingDate,'2099-03-01');
+  assert.equal(await get('select public.mobilerun_relay_payload($1,$2,$3) v',[A,lease,one.id]),null,'old worker cannot dispatch new jobs to the legacy room');
+
+  await get('select platform_private.mobilerun_save_destination_list($1,$2,$3) v',
+    [A,rev,['甲店','乙店'].filter(name=>name!==one.destination)]);
+  assert.equal(await admit(one.id,one.destination),false,'a removed destination fails just before sending');
+  assert.equal(await payload(one.id),null);
+  assert.equal(await outcome(one.id,'cancelled','route_revoked'),true);
+  const two=await worker('claim');
+  assert.notEqual(two.destination,one.destination);
+  assert.equal(await worker('record_task',two.id,'verified-task-id'),true);
+  assert.equal((await worker('snapshot')).active.destination,two.destination);
+  assert.equal(await outcome(two.id,'review','chat_not_found'),true);
+  assert.equal(await outcome(two.id,'sent',null),false);
+  assert.deepEqual((await db.query('select status,failure_reason,event_payload from platform_private.mobilerun_booking_relay_jobs order by status')).rows,[
+   {status:'cancelled',failure_reason:'route_revoked',event_payload:null},
+   {status:'review',failure_reason:'chat_not_found',event_payload:null},
+  ]);
+  assert.equal(await get("select has_function_privilege('authenticated','public.mobilerun_relay_authorize_destination(uuid,uuid,uuid,text)','execute') v"),false);
+ }finally{await db.close();}
+});
+
+test('AC-885-007 only current platform root may read or atomically change route settings',async()=>{
+ const db=new PGlite();
+ const root='U'+ 'a'.repeat(32), merchant='U'+'b'.repeat(32);
+ try {
+  await db.exec(`create role anon; create role authenticated; create role service_role;
+   create schema platform_private;
+   create table platform_private.tenants(id uuid primary key,runtime_schema text,slug text);
+   create table public.admins(id uuid primary key,line_user_id text,role text,status text);
+   create table platform_private.super_admins(admin_id uuid,line_user_id text,singleton boolean,enabled boolean);`);
+  await db.exec(sql);await db.exec(cancelSql);await db.exec(routingSql);
+  await db.query('insert into platform_private.tenants(id) values($1),($2)',[A,B]);
+  await db.query("insert into public.admins values($1,$3,'admin','active'),($2,$4,'admin','active')",[A,B,root,merchant]);
+  await db.query('insert into platform_private.super_admins values($1,$2,true,true)',[A,root]);
+  const call=async (actor,tenant,action,m=null,epoch=null,rev=null,names=null)=>(await db.query(
+   'select public.platform_mobilerun_route_settings($1,$2,$3,$4,$5,$6,$7) v',
+   [actor,tenant,action,m,epoch,rev,names])).rows[0]?.v;
+  await assert.rejects(call(merchant,A,'read'),/PLATFORM_ADMIN_REQUIRED/);
+  await assert.rejects(call(merchant,null,'save',null,null,null,['未授權']),/PLATFORM_ADMIN_REQUIRED/);
+  await assert.rejects(call(root,'10000000-0000-4000-8000-000000000003','read'),/PLATFORM_TENANT_NOT_FOUND/);
+  const shared=await call(root,null,'save',null,null,null,['共同櫃檯']);
+  assert.deepEqual(shared.names,['共同櫃檯']);
+  const t=await call(root,A,'save','dedicated',null,null,['專用櫃檯']);
+  assert.equal(t.mode,'dedicated');
+  assert.deepEqual(t.names,['專用櫃檯']);
+  assert.deepEqual((await call(root,B,'read')).names,[]);
+  await assert.rejects(call(root,A,'save','shared',null,t.revision,['應回滾']),/RELAY_CONFIG_CONFLICT/);
+  assert.deepEqual((await call(root,A,'read')).names,['專用櫃檯'],'stale mode rolls back list edit too');
+  await db.query('insert into platform_private.mobilerun_booking_relay_lanes(tenant_id,enabled) values($1,true)',[A]);
+  await db.query("select platform_private.mobilerun_relay_enqueue_snapshot($1,$2,now(),'created',$3::jsonb,false)",[A,first,JSON.stringify({privateSecret:'must-not-return'})]);
+  const reports=async(actor,tenant,chat=null)=>(await db.query(
+   'select public.platform_mobilerun_route_reports($1,$2,$3,null,null) v',[actor,tenant,chat])).rows[0]?.v;
+  await assert.rejects(reports(merchant,A),/PLATFORM_ADMIN_REQUIRED/);
+  assert.deepEqual((await reports(root,B)).rows,[]);
+  assert.deepEqual((await reports(root,A,'不匹配')).rows,[]);
+  const results=(await reports(root,A,'專用櫃檯')).rows;
+  assert.equal(results.length,1);
+  assert.equal(results[0].bookingId,first);
+  assert.equal(results[0].status,'queued');
+  assert.equal(results[0].destination,'專用櫃檯');
+  assert.deepEqual(results[0].eventProgress,{total:1,sent:0,pending:1,complete:false});
+  assert.doesNotMatch(JSON.stringify(results),/privateSecret|must-not-return|event_payload|provider_task_id/);
+  await db.query('update platform_private.super_admins set enabled=false where admin_id=$1',[A]);
+  await assert.rejects(call(root,A,'read'),/PLATFORM_ADMIN_REQUIRED/);
+  const signature='public.platform_mobilerun_route_settings(text,uuid,text,text,uuid,uuid,text[])';
+  const [has]=(await db.query("select has_function_privilege('authenticated',$1,'execute') as member,has_function_privilege('service_role',$1,'execute') as edge",[signature])).rows;
+  assert.deepEqual(has,{member:false,edge:true});
  }finally{await db.close();}
 });

@@ -125,3 +125,93 @@ test('authorized acceptance uses ordinary copy, retains internal reference and v
  assert.match(task,/TEST-11223344/);
  assert.ok(task.includes(JSON.stringify(message)));
 });
+
+test('AC-885-001 provider admits only the exact destination authorized just before submission',async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const {formatRelayBooking}=await load();
+ const calls=[], checked=[], id='10000000-0000-4000-8000-000000000098';
+ const room='分店櫃檯（驗收）';
+ let allowed=room;
+ const phone=mobilerunPhone({key:'mock',deviceId:id,authorizeDestination:async entry=>{
+   checked.push(entry.destination);
+   return entry.destination===allowed;
+ },fetchImpl:async (_url,opts)=>{
+   calls.push(JSON.parse(opts.body));
+   return new Response('{"id":"task-multi-destination"}');
+ }});
+ const job={id:'synthetic-job',reference:seed.reference,destination:room};
+ const text=formatRelayBooking(seed);
+ await assert.rejects(phone.submit({...job,destination:'未授權聊天室'},text),/RELAY_DESTINATION/);
+ await assert.rejects(phone.submit({...job,destination:'分店\n櫃檯'},text),/RELAY_DESTINATION/);
+ await assert.rejects(phone.submit({...job,destination:'分店\u202e櫃檯'},text),/RELAY_DESTINATION/);
+ assert.deepEqual(checked,['未授權聊天室']);
+ assert.equal(calls.length,0);
+ assert.equal(await phone.submit(job,text),'task-multi-destination');
+ assert.ok(calls[0].task.includes(JSON.stringify(room)));
+ assert.doesNotMatch(calls[0].task,/櫃檯通知\(測試\)/);
+ assert.ok(calls[0].outputSchema.properties.outcome.enum.includes('chat_not_found'));
+ assert.ok(calls[0].outputSchema.properties.outcome.enum.includes('chat_ambiguous'));
+ allowed=null;
+ await assert.rejects(phone.submit(job,text),/RELAY_DESTINATION/);
+ assert.equal(calls.length,1);
+});
+
+test('AC-885-002 review reasons require a trusted matching task and never imply delivery',async()=>{
+ const {relayTaskReviewReason,classifyRelayTask}=await load();
+ const job={reference:seed.reference,destination:'分店櫃檯'};
+ const output={chat:job.destination,reference:job.reference,outcome:'chat_not_found'};
+ const task={terminal:true,status:'completed',output};
+ for(const code of ['chat_not_found','chat_ambiguous','login_required']){
+  const classified={...task,output:{...output,outcome:code}};
+  assert.equal(classifyRelayTask(job,classified),'review');
+  assert.equal(relayTaskReviewReason(job,classified),code);
+ }
+ assert.equal(relayTaskReviewReason(job,{...task,output:{...output,chat:'別間店'}}),'uncertain');
+ assert.equal(relayTaskReviewReason(job,{...task,status:'failed'}),'uncertain');
+ assert.equal(relayTaskReviewReason(job,{...task,terminal:false}),null);
+ assert.equal(relayTaskReviewReason(job,{...task,output:{...output,outcome:'sent_observed'}}),null);
+});
+
+test('AC-885-003 one failed room is recorded independently and the worker drains both rooms',async()=>{
+ const {relayTick}=await load();
+ const entries=[
+  {id:'job-first',reference:'TEST-11223344',destination:'甲聊天室'},
+  {id:'job-second',reference:'TEST-11223345',destination:'乙聊天室'},
+ ];
+ const journal=[];
+ let active=null;
+ const queue={
+  acquire:async()=>'synthetic-lease',release:async()=>{},
+  snapshot:async()=>({phase:'owned',active,queued:entries.length,idleGraceElapsed:true}),
+  claim:async()=>{
+   const job=entries.shift();
+   active={...job,state:'submitting'};
+   return {...job,booking:{...seed,reference:job.reference}};
+  },
+  recordTask:async(_lease,id,taskId)=>{
+   assert.equal(active.id,id);
+   active={...active,state:'running',taskId};
+   return true;
+  },
+  finish:async(_lease,id,status,reason)=>{
+   assert.equal(id,active.id);
+   journal.push([id,status,reason??null]);active=null;
+   return true;
+  },
+  reserveStopIfEmpty:async()=>!active&&entries.length===0,
+ };
+ const phone={
+  status:async()=>({state:'ready',busy:false}),
+  submit:async entry=>{journal.push(['post',entry.destination]);return 'task-'+entry.id;},
+  inspect:async()=>({terminal:true,status:'completed',output:{
+   outcome:active.id==='job-first'?'chat_ambiguous':'sent_observed',
+   chat:active.destination,reference:active.reference,
+  }}),
+  stop:async()=>journal.push(['stopped']),
+ };
+ for(let i=0;i<5;i++)await relayTick({queue,phone});
+ assert.deepEqual(journal,[
+  ['post','甲聊天室'],['job-first','review','chat_ambiguous'],
+  ['post','乙聊天室'],['job-second','sent',null],['stopped'],
+ ]);
+});

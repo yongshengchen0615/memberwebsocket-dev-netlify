@@ -1,3 +1,4 @@
+import { validRelayDestination } from './mobilerun-route-input.mjs';
 import { validBookingCopyDate } from "./admin-booking-day-page.mjs";
 import { businessResponse } from './business-policy.mjs';
 import { nativeBookingReads, nativeBookingWrites, nativeBookingInput, nativeCatalogReads, nativeCatalogWrites, nativeCatalogInput } from './native-booking-settings.mjs';
@@ -136,6 +137,9 @@ const SQL_ERRORS = {
   PLATFORM_MEMBER_REMOVAL_IN_PROGRESS:[409,'此會員資料正在移除，無法重新啟用。'],
   PLATFORM_FEATURE_DISABLED:[403,'此功能尚未核准。'], PLATFORM_RESUME_NOT_READY:[409,'商家尚未完成開通，無法復權。'], TENANT_EXPIRED:[403,'使用期限已到，請聯絡總管理員。'],
   PLATFORM_DUPLICATE_SLUG:[409,'商家代碼已被使用。'], PLATFORM_REQUEST_CONFLICT:[409,'這個操作識別碼已用於其他內容。'],
+  RELAY_CONFIG_CONFLICT:[409,'聊天室設定已有變動，請重新載入再儲存。'],
+  RELAY_ROUTE_INVALID:[400,'請確認轉傳模式與查詢條件。'],
+  RELAY_DESTINATIONS_INVALID:[400,'請輸入不重複且不超過 120 個字的聊天室名稱。'],
   PLATFORM_TENANT_NOT_FOUND:[404,'找不到商家。'], PLATFORM_PROVISIONING_REQUIRED:[409,'商家尚未完成獨立資料環境驗證。'],
   PLATFORM_SUPABASE_ONLY_APPROVAL:[403,'Platform 管理權限只能由 Supabase 管理者修改。'],
   PLATFORM_ROOT_REQUIRED:[403,'只有最高管理員可以核准或撤銷 Platform 管理權。'],
@@ -2782,6 +2786,39 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
       const auth = await db.rpc('platform_is_super_admin',{p_actor:actor});
       if (auth.error) throw databaseError(auth.error);
       if (auth.data !== true) throw new PlatformError(403,'PLATFORM_ADMIN_REQUIRED','僅總管理員可管理商家。');
+      if (['platform.root.mobilerun.settings.read','platform.root.mobilerun.settings.save',
+        'platform.root.mobilerun.reports'].includes(body.action)) {
+        if(publicSupabaseUrl!=='https://bmwhojszsnxliekkhrka.supabase.co')
+          throw new PlatformError(404,'ACTION_NOT_FOUND','LINE 轉傳設定僅在測試環境開放。');
+        const invalid=()=>new PlatformError(400,'RELAY_ROUTE_INVALID','請確認商家、聊天室及轉傳設定。');
+        const tenantId=body.tenantId??null;
+        if(tenantId!==null&&!validId(tenantId))throw invalid();
+        if(body.action==='platform.root.mobilerun.reports'){
+          const chat=body.chat??null,before=body.before??null,beforeId=body.beforeId??null;
+          if(!tenantId||(chat!==null&&!validRelayDestination(chat))||(before===null)!==(beforeId===null)
+            ||(before!==null&&(!nativeDate(before)||!validId(beforeId))))throw invalid();
+          const r=await db.rpc('platform_mobilerun_route_reports',{
+            p_actor:actor,p_tenant:tenantId,p_chat:chat,p_before:before,p_before_id:beforeId
+          });
+          if(r.error)throw databaseError(r.error);
+          return json({ok:true,data:r.data});
+        }
+        const save=body.action==='platform.root.mobilerun.settings.save';
+        const mode=save?(body.mode??null):null;
+        const epoch=save?body.epoch:null;
+        const revision=save?body.revision:null;
+        const names=save?body.names:null;
+        if(save&&((tenantId===null?mode!==null:!['off','dedicated','shared'].includes(mode))
+          ||(epoch!==null&&!validId(epoch))||(revision!==null&&!validId(revision))
+          ||!Array.isArray(names)||names.length>20||names.some(name=>!validRelayDestination(name))
+          ||new Set(names).size!==names.length
+          ||((mode==='shared'||(mode!=='off'&&names.length>0))&&body.confirmRecipients!==true)))throw invalid();
+        const r=await db.rpc('platform_mobilerun_route_settings',{
+          p_actor:actor,p_tenant:tenantId,p_action:save?'save':'read',p_mode:mode,p_epoch:epoch,p_revision:revision,p_names:names
+        });
+        if(r.error)throw databaseError(r.error);
+        return json({ok:true,data:r.data});
+      }
       if (body.action === 'platform.root.merchant-name.save') return await renameMerchant(true,body.tenantId);
       if (sharedFrontdeskRootAction(body.action))
         return json({ok:true,data:await sharedFrontdeskRoot({db,actor,body})});
@@ -2961,6 +2998,8 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         return json({ok:true,data:{profile:{displayName:identity.displayName},
           canManageSharedFrontdesk:!sharedFrontdeskAccess?.error && typeof sharedFrontdeskAccess?.data==='boolean'
             ? sharedFrontdeskAccess.data : null,
+          canManageMobilerunRelay:publicSupabaseUrl==='https://bmwhojszsnxliekkhrka.supabase.co' &&
+            !sharedFrontdeskAccess?.error && sharedFrontdeskAccess?.data===true,
           features:FEATURES,tenants:(tenants.data || []).map(publicTenant),
           applications:(applications.data || []).map(application => ({...merchantResponse(application),
             applicantLineUserId:application.applicantLineUserId,tenantId:application.tenantId}))}});
