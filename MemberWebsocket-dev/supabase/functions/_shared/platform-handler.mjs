@@ -138,6 +138,10 @@ const SQL_ERRORS = {
   PLATFORM_FEATURE_DISABLED:[403,'此功能尚未核准。'], PLATFORM_RESUME_NOT_READY:[409,'商家尚未完成開通，無法復權。'], TENANT_EXPIRED:[403,'使用期限已到，請聯絡總管理員。'],
   PLATFORM_DUPLICATE_SLUG:[409,'商家代碼已被使用。'], PLATFORM_REQUEST_CONFLICT:[409,'這個操作識別碼已用於其他內容。'],
   RELAY_CONFIG_CONFLICT:[409,'聊天室設定已有變動，請重新載入再儲存。'],
+  RELAY_ROUTE_CHANGED:[409,'聊天室名單已有變動，請重新讀取設定。'],
+  RELAY_CONTACT_GRANTS_REQUIRED:[409,'請先確認每個聊天室有有效的收件授權。'],
+  RELAY_UNSUPPORTED_SHOP:[409,'此商家目前無法切換轉傳。'],
+  RELAY_BOOKING_SCHEMA_NOT_READY:[409,'商家預約資料尚未準備好，無法開通轉傳。'],
   RELAY_ROUTE_INVALID:[400,'請確認轉傳模式與查詢條件。'],
   RELAY_DESTINATIONS_INVALID:[400,'請輸入不重複且不超過 120 個字的聊天室名稱。'],
   PLATFORM_TENANT_NOT_FOUND:[404,'找不到商家。'], PLATFORM_PROVISIONING_REQUIRED:[409,'商家尚未完成獨立資料環境驗證。'],
@@ -2787,7 +2791,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
       if (auth.error) throw databaseError(auth.error);
       if (auth.data !== true) throw new PlatformError(403,'PLATFORM_ADMIN_REQUIRED','僅總管理員可管理商家。');
       if (['platform.root.mobilerun.settings.read','platform.root.mobilerun.settings.save',
-        'platform.root.mobilerun.reports'].includes(body.action)) {
+        'platform.root.mobilerun.reports','platform.root.mobilerun.settings.activation'].includes(body.action)) {
         if(publicSupabaseUrl!=='https://bmwhojszsnxliekkhrka.supabase.co')
           throw new PlatformError(404,'ACTION_NOT_FOUND','LINE 轉傳設定僅在測試環境開放。');
         const invalid=()=>new PlatformError(400,'RELAY_ROUTE_INVALID','請確認商家、聊天室及轉傳設定。');
@@ -2802,6 +2806,16 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           });
           if(r.error)throw databaseError(r.error);
           return json({ok:true,data:r.data});
+        }
+        if(body.action==='platform.root.mobilerun.settings.activation'){
+          if(!tenantId||typeof body.enabled!=='boolean'||(body.enabled&&(!validId(body.epoch)||!validId(body.revision))))
+            throw invalid();
+          const changed=await db.rpc('platform_mobilerun_activate_shop',{
+            p_actor:actor,p_tenant:tenantId,p_enabled:body.enabled,
+            p_expected_epoch:body.enabled?body.epoch:null,p_expected_revision:body.enabled?body.revision:null
+          });
+          if(changed.error)throw databaseError(changed.error);
+          if(changed.data!==body.enabled)throw new PlatformError(409,'RELAY_ROUTE_CHANGED','無法確認轉傳狀態，請重新讀取設定。');
         }
         const save=body.action==='platform.root.mobilerun.settings.save';
         const mode=save?(body.mode??null):null;

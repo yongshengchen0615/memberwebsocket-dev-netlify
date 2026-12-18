@@ -181,6 +181,7 @@ test('AC-885-008 relay settings RPCs are TEST-only and require the current platf
     if(name==='consume_api_rate_limit')return {data:true};
     if(name==='platform_is_super_admin')return {data:root};
     if(name==='platform_mobilerun_route_settings')return {data:{mode:'dedicated',names:['驗收櫃檯']}};
+    if(name==='platform_mobilerun_activate_shop')return {data:args.p_enabled};
     if(name==='platform_mobilerun_route_reports')return {data:{rows:[],hasMore:false}};
     return {error:{message:'unexpected rpc'}};
    }}});
@@ -201,4 +202,14 @@ test('AC-885-008 relay settings RPCs are TEST-only and require the current platf
  const results=await run(testUrl,true,'platform.root.mobilerun.reports',{tenantId:tenant,chat:'驗收櫃檯'});
  assert.equal(results.status,200);
  assert.deepEqual(await results.json(),{ok:true,data:{rows:[],hasMore:false}});
+ const activate='platform.root.mobilerun.settings.activation';
+ const params={tenantId:tenant,enabled:true,epoch:tenant,revision:tenant};
+ assert.equal((await run(testUrl,false,activate,params)).status,403);
+ assert.equal((await run('https://production.fixture.test',true,activate,params)).status,404);
+ assert.equal((await run(testUrl,true,activate,{...params,revision:null})).status,400);
+ assert.ok(calls.every(x=>x.name!=='platform_mobilerun_activate_shop'),'saving rooms never activates dispatch');
+ assert.equal((await run(testUrl,true,activate,params)).status,200);
+ assert.deepEqual(calls.findLast(x=>x.name==='platform_mobilerun_activate_shop').args,
+  {p_actor:actor,p_tenant:tenant,p_enabled:true,p_expected_epoch:tenant,p_expected_revision:tenant});
+ assert.equal(calls.at(-1).args?.p_action,'read','read confirmed settings after toggling');
 });

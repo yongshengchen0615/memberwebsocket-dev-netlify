@@ -7211,3 +7211,40 @@ test('AC-895-004 saving a chat does not indicate forwarding for an unsupported m
  ]);
  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
 });
+
+test('AC-RELAY-MULTI-008 root activates only a saved authorized list and can stop without clearing it',async({page})=>{
+ await page.setViewportSize({width:320,height:740});
+ await page.setContent('<dialog id="relay"></dialog>');
+ await page.addScriptTag({content:fs.readFileSync(path.join(root,'platform/mobilerun-settings.js'),'utf8')});
+ await page.evaluate(()=>{
+  window.relayCalls=[];
+  let state='authorization_required';
+  window.authorizeRelayFixture=()=>{state='inactive';};
+  const request=async(action,body)=>{
+   window.relayCalls.push({action,body});
+   if(action.endsWith('.activation'))state=body.enabled?'active':'inactive';
+   return {mode:'dedicated',configured:true,names:['甲櫃檯'],revision:'v2',epoch:'e2',
+    testDispatchAvailable:state==='active',activation:{state,enabled:state==='active'}};
+  };
+  window.RootMobilerunSettings.open(document.querySelector('#relay'),request,{id:'fixture-new-shop',name:'新商家'});
+ });
+ const field=page.getByLabel('聊天室完整名稱（每行一個）');
+ const enable=page.getByRole('button',{name:'開通轉傳'});
+ await expect(page.locator('#rootMerchantRelayDispatch')).toHaveText('等待收件授權');
+ await expect(enable).toBeDisabled();
+ await page.evaluate(()=>window.authorizeRelayFixture());
+ await page.getByRole('button',{name:'重新讀取'}).click();
+ await expect(enable).toBeEnabled();
+ await field.fill('未儲存的聊天室');
+ await expect(enable).toBeDisabled();
+ await field.fill('甲櫃檯');
+ await enable.click();
+ await expect(page.locator('#rootMerchantRelayDispatch')).toHaveText('轉傳已開通');
+ await page.getByRole('button',{name:'停止轉傳'}).click();
+ await expect(page.locator('#rootMerchantRelayDispatch')).toHaveText('已授權，尚未開通');
+ await expect(field).toHaveValue('甲櫃檯');
+ expect(await page.evaluate(()=>window.relayCalls.filter(c=>c.action.endsWith('.activation')).map(c=>c.body))).toEqual([
+  {tenantId:'fixture-new-shop',enabled:true,epoch:'e2',revision:'v2'},
+  {tenantId:'fixture-new-shop',enabled:false,epoch:null,revision:null},
+ ]);
+});
