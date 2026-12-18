@@ -7203,7 +7203,7 @@ test('AC-895-004 saving a chat does not indicate forwarding for an unsupported m
  await page.getByLabel('聊天室完整名稱（每行一個）').fill('甲櫃檯');
  await page.getByLabel('確認聊天室成員均獲授權接收此設定所涵蓋的預約通知').check();
  await page.getByRole('button',{name:'儲存轉傳設定'}).click();
- await expect(page.getByRole('status')).toHaveText('聊天室設定已儲存。此商家尚未開放轉傳，不會傳送預約通知。');
+ await expect(page.locator('#relay form').getByRole('status')).toHaveText('聊天室設定已儲存。此商家尚未開放轉傳，不會傳送預約通知。');
  await expect(page.locator('#rootMerchantRelayDispatch')).toHaveText('尚未開放');
  expect(await page.evaluate(()=>window.relayCalls.map(call=>[call.action,call.body.tenantId]))).toEqual([
   ['platform.root.mobilerun.settings.read','fixture-new-shop'],
