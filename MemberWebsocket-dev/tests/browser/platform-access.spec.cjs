@@ -7184,3 +7184,30 @@ test('AC-895-003 relay editor clears an in-flight result when the merchant is no
  await expect(page.locator('#relay')).toBeHidden();
  await expect(page.locator('#relay')).toBeEmpty();
 });
+
+test('AC-895-004 saving a chat does not indicate forwarding for an unsupported merchant',async({page})=>{
+ await page.setViewportSize({width:320,height:740});
+ await page.setContent('<dialog id="relay"></dialog>');
+ await page.addScriptTag({content:fs.readFileSync(path.join(root,'platform/mobilerun-settings.js'),'utf8')});
+ await page.evaluate(()=>{
+  window.relayCalls=[];
+  const request=async(action,body)=>{
+   window.relayCalls.push({action,body});
+   return action.endsWith('.save')
+    ? {mode:body.mode,configured:true,names:body.names,revision:'v2',epoch:'e2',testDispatchAvailable:false}
+    : {mode:'off',configured:false,names:[],testDispatchAvailable:false};
+  };
+  window.RootMobilerunSettings.open(document.querySelector('#relay'),request,{id:'fixture-new-shop',name:'新商家'});
+ });
+ await expect(page.locator('#rootMerchantRelayDispatch')).toHaveText('尚未開放');
+ await page.getByLabel('聊天室完整名稱（每行一個）').fill('甲櫃檯');
+ await page.getByLabel('確認聊天室成員均獲授權接收此設定所涵蓋的預約通知').check();
+ await page.getByRole('button',{name:'儲存轉傳設定'}).click();
+ await expect(page.getByRole('status')).toHaveText('聊天室設定已儲存。此商家尚未開放轉傳，不會傳送預約通知。');
+ await expect(page.locator('#rootMerchantRelayDispatch')).toHaveText('尚未開放');
+ expect(await page.evaluate(()=>window.relayCalls.map(call=>[call.action,call.body.tenantId]))).toEqual([
+  ['platform.root.mobilerun.settings.read','fixture-new-shop'],
+  ['platform.root.mobilerun.settings.save','fixture-new-shop'],
+ ]);
+ await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});
