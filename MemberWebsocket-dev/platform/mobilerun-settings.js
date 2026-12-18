@@ -1,7 +1,6 @@
 (() => {
   'use strict';
   const prefix='platform.root.mobilerun.';
-  const modes={off:'不轉傳',dedicated:'此商家專用聊天室',shared:'使用共用聊天室'};
   const statusLabels={queued:'待傳送',submitting:'送出中',running:'傳送中',sent:'已送出',review:'待人工檢查',cancelled:'未傳送'};
   const reasonLabels={chat_not_found:'找不到聊天室',chat_ambiguous:'聊天室名稱重複',login_required:'LINE 需要重新登入',
     uncertain:'無法確認送出，不自動重送',route_revoked:'已移除或撤銷收件權限'};
@@ -20,9 +19,6 @@
     parent.append(wrapper);
     return control;
   }
-  function option(select,value,label) {
-    const item=node('option',label); item.value=value; select.append(item);
-  }
   function button(parent,title,type='button') {
     const el=node('button',title);el.type=type;
     if(type==='button')el.className='secondary';
@@ -34,17 +30,23 @@
   const errorText=(error,fallback)=>typeof error?.message==='string'&&error.message.trim()?error.message:fallback;
   function clear() {
     if(!view)return;
-    view.panel.hidden=true;view.panel.replaceChildren();view=null;
+    const {panel}=view;
+    view=null;
+    panel.oncancel=null;
+    if(panel.open)panel.close();
+    panel.replaceChildren();
   }
-  function mount(panel,request) {
+  function open(panel,request,tenant) {
+    if(!panel||!tenant?.id||!tenant.name||view?.busy)return;
     clear();
-    const details=node('details'),summary=node('summary','LINE 預約轉傳設定');
-    details.append(summary,node('p','僅測試站。設定不會補送既有預約；空清單不轉傳。請輸入 LINE 聊天室的完整名稱，最多 20 個。'));
-    const scope=input(details,'設定對象','select');
+    const tenantId=tenant.id;
+    const heading=node('h2','LINE 預約轉傳設定｜'+tenant.name);
+    heading.id='rootMerchantRelayTitle';
+    const header=node('div');header.className='dialog-heading';
+    header.append(heading);
+    const close=button(header,'關閉');
+    const introduction=node('p','僅測試站。每行輸入一個 LINE 聊天室的完整名稱，最多 20 個。清空後儲存會停止此商家的轉傳，不會補送既有預約。');
     const form=node('form');
-    details.append(form);
-    const mode=input(form,'轉傳方式','select');
-    for(const [value,name] of Object.entries(modes))option(mode,value,name);
     const names=input(form,'聊天室完整名稱（每行一個）','textarea',{rows:4,maxLength:2420,spellcheck:false});
     const listHint=node('p');listHint.className='hint';form.append(listHint);
     const approved=input(form,'確認聊天室成員均獲授權接收此設定所涵蓋的預約通知','input',{type:'checkbox'});
@@ -53,52 +55,43 @@
     actions.className='form-actions';form.append(actions);
     const reload=button(actions,'重新讀取'),save=button(actions,'儲存轉傳設定','submit');
     const report=node('section');
-    report.append(node('h4','最近轉傳紀錄'));
+    report.append(node('h3','最近轉傳紀錄'));
     const filter=input(report,'依聊天室完整名稱篩選','input',{maxLength:120});
     const search=button(report,'查詢轉傳紀錄'),reportMessage=live(report),records=node('ul');
     report.append(records);const more=button(report,'載入更早紀錄');
-    details.append(report);panel.replaceChildren(details);panel.hidden=false;
-    const state={panel,scope,current:null,fetchSequence:0,reportSequence:0,busy:false,dirty:false,
-      target:'',next:null,filterValue:'',signature:''};
+    panel.replaceChildren(header,introduction,form,report);
+    panel.setAttribute('aria-labelledby',heading.id);
+    const state={panel,tenantId,heading,current:null,fetchSequence:0,reportSequence:0,busy:false,
+      next:null,filterValue:''};
     view=state;
     const current=(seq)=>view===state&&seq===state.fetchSequence;
-    const scopeValue=()=>scope.value||null;
 
     function lock(busy) {
       state.busy=busy;
-      scope.disabled=busy;mode.disabled=busy;names.disabled=busy;approved.disabled=busy;
-      save.disabled=busy||!state.current;reload.disabled=busy;
-    }
-    function showListScope() {
-      listHint.textContent=scopeValue()
-        ? (mode.value==='dedicated'?'這裡編輯此商家專用清單。':'這裡只預存商家專用清單。要改共用名單，請在上方選「全站共用聊天室」。')
-        : '這裡編輯全站共用清單，只影響明確選擇使用共用聊天室的商家。';
+      names.disabled=approved.disabled=save.disabled=busy||!state.current;
+      reload.disabled=close.disabled=busy;
     }
     function apply(data) {
-      state.current=data;state.dirty=false;
-      mode.closest('label').hidden=!scopeValue();
-      mode.value=data.mode||'off';showListScope();
+      state.current=data;
       names.value=(data.names||[]).join('\n');
       approved.checked=false;
-      info.textContent=scopeValue()
-        ? (!data.configured ? '尚未儲存商家模式。既有測試轉傳仍依原設定。' : (data.testDispatchAvailable?'商家模式已設定。實際轉傳仍需測試站啟用。':'可預先設定；此商家目前未開放實際轉傳。'))
-        : '共用清單只套用到明確選擇「使用共用聊天室」的商家。';
-    }
-    function resetReport() {
-      state.reportSequence++;state.next=null;filter.value='';state.filterValue='';
-      records.replaceChildren();reportMessage.textContent='';more.hidden=true;search.disabled=false;
-      report.hidden=!scopeValue();
+      listHint.textContent=data.mode==='shared'
+        ? '目前沿用舊共用設定。未儲存前不會更動收件人；欄位只顯示此商家專用名單。儲存名單後會改用此名單，空白則停用。'
+        : data.configured===false
+          ? '尚未儲存商家設定。未儲存前保留現有轉傳。'
+          : data.mode==='off'
+            ? '此商家目前設定為不轉傳。'
+            : data.testDispatchAvailable?'目前使用此商家專用聊天室。':'可以預先設定；此商家目前未開放實際轉傳。';
+      info.textContent='';
     }
     async function load() {
       const seq=++state.fetchSequence;
-      state.current=null;state.target=scope.value;state.dirty=false;
+      state.current=null;
+      names.value='';approved.checked=false;listHint.textContent='';
       lock(true);info.textContent='正在讀取聊天室設定…';
-      resetReport();
       try {
-        const data=await request(prefix+'settings.read',{tenantId:scopeValue()});
-        if(!current(seq))return;
-        apply(data);
-        if(scopeValue()) void readReport();
+        const data=await request(prefix+'settings.read',{tenantId});
+        if(current(seq))apply(data);
       } catch(error) {
         if(current(seq))info.textContent=errorText(error,'暫時無法讀取聊天室設定。');
       } finally {if(current(seq))lock(false);}
@@ -119,7 +112,7 @@
       return item;
     }
     async function readReport(append=false) {
-      const tenantId=scopeValue();if(!tenantId)return;
+      if(search.disabled)return;
       const seq=++state.reportSequence,query=append?state.filterValue:filter.value.trim();
       const cursor=append?state.next:null;
       if(append&&!cursor)return;
@@ -129,7 +122,7 @@
       try{
         const response=await request(prefix+'reports',{tenantId,chat:query||null,
           before:cursor?.createdAt??null,beforeId:cursor?.id??null});
-        if(view!==state||state.reportSequence!==seq||scopeValue()!==tenantId)return;
+        if(view!==state||state.reportSequence!==seq)return;
         const rows=Array.isArray(response.rows)?response.rows:[];
         for(const row of rows)records.append(card(row));
         state.next=response.hasMore?rows.at(-1)||null:null;
@@ -147,14 +140,14 @@
       if(list.length>20||list.some(name=>name.length>120)||new Set(list).size!==list.length){
         info.textContent='每行一個完整名稱，最多 20 個且不可重複。';return;
       }
-      const selectedMode=scopeValue()?mode.value:null;
-      if((selectedMode==='shared'||(selectedMode!=='off'&&list.length>0))&&!approved.checked){
+      const selectedMode=list.length?'dedicated':'off';
+      if(list.length&&!approved.checked){
         info.textContent='先確認聊天室成員均獲授權接收通知。';approved.focus();return;
       }
       const seq=++state.fetchSequence;
       lock(true);info.textContent='正在儲存聊天室設定…';
       try{
-        const data=await request(prefix+'settings.save',{tenantId:scopeValue(),mode:selectedMode,
+        const data=await request(prefix+'settings.save',{tenantId,mode:selectedMode,
           epoch:state.current.epoch??null,revision:state.current.revision??null,names:list,
           confirmRecipients:approved.checked});
         if(current(seq)){
@@ -165,37 +158,25 @@
       }finally{if(current(seq))lock(false);}
     }
     form.addEventListener('submit',submit);
-    report.hidden=true;more.hidden=true;lock(false);
-    names.addEventListener('input',()=>{state.dirty=true;approved.checked=false;});
-    mode.addEventListener('change',()=>{state.dirty=true;approved.checked=false;showListScope();});
-    scope.addEventListener('change',()=>{
-      if(state.dirty){scope.value=state.target;info.textContent='先儲存或重新讀取目前設定，再切換商家。';return;}
-      void load();
-    });
-    details.addEventListener('toggle',()=>{if(details.open&&!state.current&&!state.busy)void load();});
+    names.addEventListener('input',()=>{approved.checked=false;});
+    close.addEventListener('click',clear);
+    panel.oncancel=event=>{event.preventDefault();if(!state.busy)clear();};
     reload.addEventListener('click',()=>void load());
     search.addEventListener('click',()=>void readReport());
     more.addEventListener('click',()=>void readReport(true));
-    state.update=tenants=>{
-      const choices=tenants.filter(t=>t?.id&&t?.name).map(t=>[String(t.id),String(t.name)]);
-      const signature=JSON.stringify(choices);
-      if(signature===state.signature)return;
-      state.signature=signature;
-      const previous=scope.value;
-      scope.replaceChildren();option(scope,'','全站共用聊天室');
-      for(const [key,label] of choices)option(scope,key,label);
-      if(choices.some(([key])=>key===previous))scope.value=previous;
-      else if(previous){
-        state.dirty=false;void load();
-      }
-    };
+    more.hidden=true;
+    panel.showModal();
+    void load();
   }
   window.RootMobilerunSettings={
-    sync(panel,request,tenants,allowed){
-      if(!allowed||!panel){clear();return;}
-      if(view?.panel!==panel)mount(panel,request);
-      view.update(Array.isArray(tenants)?tenants:[]);
+    sync(tenants,allowed){
+      if(!view)return;
+      const tenant=allowed&&tenants.find(item=>item.id===view.tenantId);
+      if(!tenant){clear();return;}
+      const title='LINE 預約轉傳設定｜'+tenant.name;
+      if(view.heading.textContent!==title)view.heading.textContent=title;
     },
+    open,
     clear,
   };
 })();

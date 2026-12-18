@@ -339,10 +339,9 @@ html[data-workspace="merchant"] input::placeholder,html[data-workspace="merchant
 .root-settings-vacation-days button[aria-pressed="true"] { background: var(--ink, #22364b); color: #fff; }
 .root-settings-vacation-days button[data-changed="true"] { outline: 2px dashed currentColor; outline-offset: -4px; }
 
-.root-mobilerun-settings{min-width:0;margin:20px 0;border:1px solid var(--platform-border-strong);border-radius:12px;padding:16px;background:var(--platform-surface-raised);overflow-wrap:anywhere}
-.root-mobilerun-settings summary{font-weight:700;cursor:pointer;padding:6px 0}
+.root-mobilerun-settings{width:min(640px,calc(100% - 24px));min-width:0;overflow-wrap:anywhere}
 .root-mobilerun-settings form,.root-mobilerun-settings section{display:grid;gap:12px;margin-top:16px;min-width:0}
-.root-mobilerun-settings select,.root-mobilerun-settings textarea{width:100%;max-width:100%;padding:10px;background:var(--platform-surface-raised);color:inherit;border:1px solid var(--platform-border-strong);border-radius:8px}
+.root-mobilerun-settings textarea{width:100%;max-width:100%;padding:10px;background:var(--platform-surface-raised);color:inherit;border:1px solid var(--platform-border-strong);border-radius:8px}
 .root-mobilerun-settings .mobilerun-confirm{display:flex;align-items:flex-start;flex-direction:row}
 .root-mobilerun-settings .mobilerun-confirm input{width:20px;min-height:20px;flex:none}
 .root-mobilerun-settings ul{list-style:none;padding:0;margin:0;display:grid;gap:8px}

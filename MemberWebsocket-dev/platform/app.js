@@ -8,7 +8,7 @@
   const currentQuery=new URLSearchParams(location.search);
   const rootMerchantSurface=!merchantEntry?currentQuery.get('merchantView'):null;
   const rootMerchantSlug=rootMerchantSurface!==null?currentQuery.get('merchant'):null;
-  let rootBrowseGeneration=0,rootBrowseReady=false,rootCanEnterMerchant=false;
+  let rootBrowseGeneration=0,rootBrowseReady=false,rootCanEnterMerchant=false,rootCanManageRelay=false;
   const rootMerchantHref=(surface,merchant)=>'/platform/?'+new URLSearchParams({merchantView:surface,merchant});
   const rootWorkbenchSurface=!merchantEntry?currentQuery.get('openWorkbench'):null;
   const rootWorkbenchSlug=rootWorkbenchSurface!==null?currentQuery.get('merchant'):null;
@@ -108,7 +108,7 @@
     state.idToken='';
     rootBrowseReady=false;clearRootMerchantEntry();
     window.RootSharedFrontdeskSettings?.clear();
-    window.RootMobilerunSettings?.clear();
+    rootCanManageRelay=false;window.RootMobilerunSettings?.clear();
     sharedFrontdeskCapability=undefined;
     if(el('rootSharedFrontdeskAccess'))el('rootSharedFrontdeskAccess').hidden=true;
     clearRootDesk();
@@ -3113,6 +3113,16 @@
       pendingBadge.dataset.merchantOperatorPending='';pendingBadge.hidden=true;managerButton.append(pendingBadge);
       managerButton.addEventListener('click',()=>openMerchantOperatorReview(tenant));settings.append(managerButton);
       const rootLineButton=document.createElement('button');rootLineButton.type='button';rootLineButton.className='secondary';rootLineButton.textContent='設定 LINE 登入與通知';rootLineButton.addEventListener('click',()=>openRootLineDialog(tenant));settings.append(rootLineButton);
+      if(!merchantEntry&&rootCanManageRelay&&window.RootMobilerunSettings){
+        const relay=document.createElement('button');
+        relay.type='button';relay.className='secondary';relay.textContent='LINE 預約轉傳設定';
+        relay.addEventListener('click',()=>{
+          if(!rootCanManageRelay||!workspaceAlive())return;
+          const current=state.tenants.find(row=>row.id===tenant.id);
+          if(current)window.RootMobilerunSettings.open(el('rootMerchantRelayDialog'),request,current);
+        });
+        settings.append(relay);
+      }
       const edit=document.createElement('button');edit.type='button';edit.textContent='調整開放功能';edit.addEventListener('click',()=>openGrantDialog(tenant));settings.append(edit);
       const expiry=document.createElement('button');expiry.type='button';expiry.className='secondary';expiry.textContent='設定使用期限';
       expiry.addEventListener('click',()=>openExpiryDialog(tenant));settings.append(expiry);
@@ -3948,7 +3958,8 @@
     if(revision!==rootRevision||!state.idToken)return null;
     if(background&&(state.busy||reviewBusy||reviewPending||document.hidden||rootDialogOpen()))return null;
     rootCanEnterMerchant=data.canManageSharedFrontdesk===true;
-    const snapshot=JSON.stringify([data.tenants||[],data.applications||[],data.features||{},qualifications,rootCanEnterMerchant]);
+    rootCanManageRelay=!merchantEntry&&data.canManageMobilerunRelay===true;
+    const snapshot=JSON.stringify([data.tenants||[],data.applications||[],data.features||{},qualifications,rootCanEnterMerchant,rootCanManageRelay]);
     const changed=snapshot!==rootSnapshot;
     // Preserve existing list nodes and focus when a manual or scheduled read is unchanged.
     if(changed){
@@ -3959,7 +3970,7 @@
     }
     rootSnapshot=snapshot;
     syncSharedFrontdeskCapability(data.canManageSharedFrontdesk,data.profile?.displayName);
-    window.RootMobilerunSettings?.sync(el('rootMobilerunSettings'),request,state.tenants,!merchantEntry&&data.canManageMobilerunRelay===true);
+    window.RootMobilerunSettings?.sync(state.tenants,rootCanManageRelay);
     return {...data,changed};
   }
   function rootCanRefresh(){

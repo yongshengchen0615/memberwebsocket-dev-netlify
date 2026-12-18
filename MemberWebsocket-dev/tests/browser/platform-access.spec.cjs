@@ -7060,9 +7060,9 @@ test('native member grant presets can be edited without enabling member or sendi
  }finally{await h.db.close();}
 });
 
-test('AC-885-009 root relay editor distinguishes shared and dedicated routes and shows safe per-chat outcomes',async({page})=>{
+test('AC-895-001 root relay editor edits only the opened merchant and loads reports on demand',async({page})=>{
  await page.setViewportSize({width:375,height:780});
- await page.setContent('<section id="relay" hidden></section>');
+ await page.setContent('<dialog id="relay"></dialog>');
  await page.addScriptTag({content:fs.readFileSync(path.join(root,'platform/mobilerun-settings.js'),'utf8')});
  await page.evaluate(()=>{
   window.relayCalls=[];
@@ -7076,13 +7076,17 @@ test('AC-885-009 root relay editor distinguishes shared and dedicated routes and
    return body.tenantId?{mode:'dedicated',names:['甲櫃檯'],revision:'v1',epoch:'e1',testDispatchAvailable:true}
     :{mode:null,names:['共用櫃檯'],revision:'shared'};
   };
-  window.RootMobilerunSettings.sync(document.querySelector('#relay'),request,[{id:'fixture-shop',name:'驗收商家'}],true);
+  window.RootMobilerunSettings.open(document.querySelector('#relay'),request,{id:'fixture-shop',name:'驗收商家'});
  });
- await page.getByText('LINE 預約轉傳設定',{exact:true}).click();
+ await expect(page.getByRole('heading',{name:'LINE 預約轉傳設定｜驗收商家'})).toBeVisible();
  const field=page.getByLabel('聊天室完整名稱（每行一個）');
- await expect(field).toHaveValue('共用櫃檯');
- await page.getByLabel('設定對象').selectOption('fixture-shop');
  await expect(field).toHaveValue('甲櫃檯');
+ await expect(page.getByLabel('設定對象')).toHaveCount(0);
+ await expect(page.getByLabel('轉傳方式')).toHaveCount(0);
+ expect(await page.evaluate(()=>window.relayCalls)).toEqual([{
+  action:'platform.root.mobilerun.settings.read',body:{tenantId:'fixture-shop'},
+ }]);
+ await page.getByRole('button',{name:'查詢轉傳紀錄'}).click();
  await expect(page.getByText('聊天室名稱重複',{exact:true})).toBeVisible();
  await field.fill('甲櫃檯\n乙櫃檯');
  await page.getByLabel('確認聊天室成員均獲授權接收此設定所涵蓋的預約通知').check();
@@ -7091,8 +7095,92 @@ test('AC-885-009 root relay editor distinguishes shared and dedicated routes and
  expect(await page.evaluate(()=>window.relayCalls.find(c=>c.action.endsWith('.save')).body)).toMatchObject({
   tenantId:'fixture-shop',mode:'dedicated',names:['甲櫃檯','乙櫃檯'],epoch:'e1',revision:'v1',confirmRecipients:true,
  });
+ await field.fill('');
+ await page.getByRole('button',{name:'儲存轉傳設定'}).click();
+ await expect(page.getByRole('status').filter({hasText:'聊天室設定已儲存'})).toBeVisible();
+ expect(await page.evaluate(()=>window.relayCalls.filter(c=>c.action.endsWith('.save')).at(-1).body)).toMatchObject({
+  tenantId:'fixture-shop',mode:'off',names:[],epoch:'e2',revision:'v2',confirmRecipients:false,
+ });
  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  await page.evaluate(()=>window.RootMobilerunSettings.clear());
  await expect(page.locator('#relay')).toBeHidden();
  await expect(page.getByText('甲櫃檯',{exact:true})).toHaveCount(0);
+});
+
+test('AC-895-002 platform renders the relay editor only inside each authorized merchant setting group',async({page})=>{
+ const h=await businessFixture();h.allowedOrigins.add(base);
+ try{
+  const a=await h.approve('U'+'2'.repeat(32),'relay-merchant-one');
+  const b=await h.approve('U'+'2'.repeat(32),'relay-merchant-two');
+  let capability=true;
+  const calls=[];
+  await page.setViewportSize({width:320,height:750});
+  await page.addInitScript(()=>sessionStorage.setItem('platform-line-login-return-v1',String(Date.now())));
+  await page.route('**/config.json',route=>route.fulfill({json:{
+   supabaseUrl:'https://fixture.supabase.co',supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api',
+   supabasePublishableKey:'sb_publishable_fixture',adminLiffId:'2010791619-admin',
+   memberLiffId:'2010787602-member',platformLiffId:'2012065297-root',merchantApprovalVersion:2
+  }}));
+  await page.route('https://static.line-scdn.net/**',route=>route.fulfill({contentType:'text/javascript',body:
+   "window.liff={init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=>'root'};"}));
+  await page.route('https://cdn.jsdelivr.net/**',route=>route.fulfill({contentType:'text/javascript',body:''}));
+  await page.route('https://fixture.supabase.co/functions/v1/**',async route=>{
+   const body=route.request().postDataJSON();
+   if(body.action.startsWith('platform.root.mobilerun.')){
+    calls.push([body.action,body.tenantId]);
+    return route.fulfill({json:{ok:true,data:{
+     configured:true,mode:body.tenantId===a.id?'shared':'dedicated',
+     names:[body.tenantId===a.id?'甲預存專用':'乙已啟用'],revision:'fixture',epoch:'fixture',
+    }}});
+   }
+   const response=await h.handler(new Request(route.request().url(),{
+    method:'POST',headers:{Origin:base},body:JSON.stringify(body),
+   }));
+   const json=await response.json();
+   if(body.action==='platform.bootstrap'&&json.data)json.data.canManageMobilerunRelay=capability;
+   await route.fulfill({status:response.status,headers:Object.fromEntries(response.headers),json});
+  });
+  await page.goto(base+'/platform/');
+  const routeButton='LINE 預約轉傳設定';
+  const merchantButton=slug=>page.locator('#tenantList article').filter({has:page.getByRole('heading',{name:slug,exact:true})})
+   .getByRole('group',{name:'商家設定',exact:true}).getByRole('button',{name:routeButton,exact:true});
+  await expect(page.getByRole('button',{name:routeButton,exact:true})).toHaveCount(2);
+  await expect(page.locator('#rootMobilerunSettings')).toHaveCount(0);
+  expect(calls).toHaveLength(0);
+  await merchantButton(a.slug).click();
+  const dialog=page.getByRole('dialog',{name:routeButton+'｜'+a.slug,exact:true});
+  await expect(dialog.getByText(/目前沿用舊共用設定/)).toBeVisible();
+  await expect(dialog.getByLabel('聊天室完整名稱（每行一個）')).toHaveValue('甲預存專用');
+  await dialog.getByLabel('聊天室完整名稱（每行一個）').fill('未儲存內容');
+  await dialog.getByRole('button',{name:'關閉',exact:true}).click();
+  await merchantButton(b.slug).click();
+  const next=page.getByRole('dialog',{name:routeButton+'｜'+b.slug,exact:true});
+  await expect(next.getByLabel('聊天室完整名稱（每行一個）')).toHaveValue('乙已啟用');
+  expect(await next.evaluate(el=>el.scrollWidth)).toBeLessThanOrEqual(await next.evaluate(el=>el.clientWidth+1));
+  await page.keyboard.press('Escape');
+  await expect(next).toHaveCount(0);
+  expect(calls).toEqual([
+   ['platform.root.mobilerun.settings.read',a.id],['platform.root.mobilerun.settings.read',b.id],
+  ]);
+  capability=false;
+  await page.locator('#rootSyncNow').click();
+  await expect(page.getByRole('button',{name:routeButton,exact:true})).toHaveCount(0);
+ }finally{await page.close();await h.db.close();}
+});
+
+test('AC-895-003 relay editor clears an in-flight result when the merchant is no longer authorized',async({page})=>{
+ await page.setContent('<dialog id="relay"></dialog>');
+ await page.addScriptTag({content:fs.readFileSync(path.join(root,'platform/mobilerun-settings.js'),'utf8')});
+ await page.evaluate(()=>{
+  const panel=document.querySelector('#relay');
+  window.RootMobilerunSettings.open(panel,()=>new Promise(resolve=>{window.finishRelayRead=resolve;}),
+   {id:'fixture-first',name:'商家甲'});
+ });
+ await expect(page.getByRole('button',{name:'儲存轉傳設定'})).toBeDisabled();
+ await page.evaluate(()=>{
+  window.RootMobilerunSettings.sync([],true);
+  window.finishRelayRead({mode:'dedicated',names:['不能顯示的舊聊天室']});
+ });
+ await expect(page.locator('#relay')).toBeHidden();
+ await expect(page.locator('#relay')).toBeEmpty();
 });
