@@ -54,8 +54,8 @@ Deno.serve(async request => {
         const {contact,...facts}=source??{};
         // The TEST RPC attaches contact only when the active lease and the single-booking grant match.
         const ordinaryFormat=Boolean(contact);
-        const booking=source?{...facts,reference,eventKind:job.eventKind,bookingReference:refOf(job.bookingId),
-          name:ordinaryFormat?contact.name:'測試會員',phone:ordinaryFormat?contact.phone:'0900000000'}:null;
+        const booking=source?{...facts,reference,eventKind:job.eventKind,
+          name:ordinaryFormat?contact.name:'（姓名未轉傳）',phone:ordinaryFormat?contact.phone:'（電話未轉傳）'}:null;
         const blocked=!source && !await authorize(l,job.id,job.destination);
         return {...job,reference,booking,ordinaryFormat,allowContact:true,blocked,dispatchLease:l};
       },

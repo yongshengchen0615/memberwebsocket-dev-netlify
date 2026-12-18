@@ -12,16 +12,13 @@ export function formatRelayBooking(booking,{allowContact=false,allowNotes=false,
     throw Error('RELAY_ACCEPTANCE_CONTACT_REQUIRED');
   }
   const sanitized={...booking,
-    name:allowContact?booking.name:'（測試不轉傳姓名）',
+    name:allowContact?booking.name:'（姓名未轉傳）',
     phone:allowContact?booking.phone:'',
     adminNote:allowNotes&&!ordinaryFormat?booking.adminNote:'',
     participants:people.map(p=>({...p,memberNote:allowNotes&&!ordinaryFormat?p.memberNote:''})),
   };
   const header=booking.eventKind==='cancelled'?'------取消預約-----\n':'';
-  if(ordinaryFormat)return header+globalThis.BookingCopyText.formatClipboard(sanitized,{includePhone:true});
-  const code=/^TEST-[A-F0-9]{16}$/.test(booking.bookingReference??'')?'原預約編號：'+booking.bookingReference+'\n':'';
-  return header+'【測試預約｜請勿登記】\n測試編號：'+booking.reference+'\n'+code+
-    globalThis.BookingCopyText.formatClipboard(sanitized,{includePhone:allowContact});
+  return header+globalThis.BookingCopyText.formatClipboard(sanitized,{includePhone:allowContact});
 }
 
 export function classifyRelayTask(job,task) {
