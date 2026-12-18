@@ -58,6 +58,7 @@
     const info=live(form),actions=node('div');
     actions.className='form-actions';form.append(actions);
     const reload=button(actions,'重新讀取'),save=button(actions,'儲存轉傳設定','submit');
+    const activationButton=button(actions,'開通轉傳');activationButton.hidden=true;
     const report=node('section');
     report.append(node('h3','最近轉傳紀錄'));
     const filter=input(report,'依聊天室完整名稱篩選','input',{maxLength:120});
@@ -70,10 +71,19 @@
     view=state;
     const current=(seq)=>view===state&&seq===state.fetchSequence;
 
+    function syncActivation() {
+      const activation=state.current?.activation;
+      activationButton.hidden=!activation||activation.state==='legacy'||activation.state==='unavailable'&&!activation.enabled;
+      activationButton.textContent=activation?.enabled?'停止轉傳':'開通轉傳';
+      const savedNames=(state.current?.names||[]).join('\n');
+      activationButton.disabled=state.busy||names.value!==savedNames||
+        (!activation?.enabled&&activation?.state!=='inactive');
+    }
     function lock(busy) {
       state.busy=busy;
       names.disabled=approved.disabled=save.disabled=busy||!state.current;
       reload.disabled=close.disabled=busy;
+      syncActivation();
     }
     function apply(data) {
       state.current=data;
@@ -85,6 +95,11 @@
             :data.mode==='off'?'已停用'
               :data.mode==='shared'?'沿用舊共用設定'
                 :data.mode==='dedicated'?'已設定專用聊天室':'目前無法確認';
+      const activationLabels={unavailable:'尚未開放',route_required:'尚未設定專用聊天室',
+        authorization_required:data.activation?.enabled?'部分或全部聊天室的授權已失效':'等待收件授權',
+        inactive:'已授權，尚未開通',active:'轉傳已開通'};
+      if(data.activation?.state&&Object.hasOwn(activationLabels,data.activation.state))
+        dispatchValue.textContent=activationLabels[data.activation.state];
       listHint.textContent=data.mode==='shared'
         ? '目前沿用舊共用設定。未儲存前不會更動收件人；欄位只顯示此商家專用名單。儲存名單後會改用此名單，空白則停用。'
         : data.configured===false
@@ -174,8 +189,27 @@
         if(current(seq))info.textContent=errorText(error,'無法確認是否已儲存，請重新讀取再檢查。');
       }finally{if(current(seq))lock(false);}
     }
+    async function toggleActivation() {
+      if(activationButton.hidden||activationButton.disabled||state.busy||!state.current)return;
+      const enabled=!state.current.activation.enabled,seq=++state.fetchSequence;
+      lock(true);
+      info.textContent=enabled?'正在檢查授權並開通轉傳…':'正在停止此商家的轉傳…';
+      try{
+        const data=await request(prefix+'settings.activation',{tenantId,enabled,
+          epoch:enabled?state.current.epoch:null,revision:enabled?state.current.revision:null});
+        if(current(seq)){
+          apply(data);
+          info.textContent=enabled
+            ? data.activation?.state==='active'?'已開通轉傳，不會補送既有預約。':'未確認開通，請確認目前的轉傳狀態。'
+            : '已停止新的轉傳，聊天室名單仍保留。';
+        }
+      }catch(error){
+        if(current(seq))info.textContent=errorText(error,'無法確認是否已變更，請重新讀取設定。');
+      }finally{if(current(seq))lock(false);}
+    }
+    activationButton.addEventListener('click',()=>void toggleActivation());
     form.addEventListener('submit',submit);
-    names.addEventListener('input',()=>{approved.checked=false;});
+    names.addEventListener('input',()=>{approved.checked=false;syncActivation();});
     close.addEventListener('click',clear);
     panel.oncancel=event=>{event.preventDefault();if(!state.busy)clear();};
     reload.addEventListener('click',()=>void load());

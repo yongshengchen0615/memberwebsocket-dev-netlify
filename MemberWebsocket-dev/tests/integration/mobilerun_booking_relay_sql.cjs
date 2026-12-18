@@ -457,3 +457,320 @@ test('AC-900 contact data is scoped to the authorized booking and current destin
   }
  }finally{await db.close();}
 });
+
+test('AC-RELAY-MULTI-001 new-shop scope requires its canonical schema, enabled lane and dedicated target',async()=>{
+ const db=new PGlite();
+ try{
+  await db.exec('create role anon; create role authenticated; create role service_role; create schema platform_private; create table platform_private.tenants(id uuid primary key,runtime_schema text,slug text,status text);');
+  for(const migration of [sql,cancelSql,routingSql])await db.exec(migration);
+  const candidate=resolve(__dirname,'../../supabase/migrations/20261219000500_mobilerun_multishop_event_scope.sql');
+  await db.exec(readFileSync(candidate,'utf8'));
+  const get=async(statement,args=[])=>(await db.query(statement,args)).rows[0]?.v;
+  const canonical='business_'+B.replaceAll('-','');
+  const original='business_0870f970075f444dba5388374ffc2706';
+  await db.query("insert into platform_private.tenants values($1,$2,'m-ff3d6e0d817f4cb2adb813d01b798e61','active'),($3,$4,'new-shop','active')",[A,original,B,canonical]);
+  await db.query('insert into platform_private.mobilerun_booking_relay_lanes(tenant_id,enabled) values($1,true),($2,false)',[A,B]);
+  const scope=s=>get('select platform_private.mobilerun_relay_event_tenant($1::name) v',[s]);
+  assert.equal(await scope(original),A);
+  assert.equal(await scope(canonical),null);
+  await db.query('update platform_private.mobilerun_booking_relay_lanes set enabled=true where tenant_id=$1',[B]);
+  assert.equal(await scope(canonical),null);
+  await db.query("select platform_private.mobilerun_save_destination_list($1,null,array['合成乙'])",[B]);
+  await db.query("select platform_private.mobilerun_save_route_mode($1,null,'dedicated')",[B]);
+  assert.equal(await scope(canonical),B);
+  assert.equal(await scope('public'),null);
+  await db.query("update platform_private.tenants set status='suspended' where id=$1",[B]);
+  assert.equal(await scope(canonical),null);
+  assert.equal(await get("select has_function_privilege('authenticated','platform_private.mobilerun_relay_event_tenant(name)','execute') v"),false);
+ }finally{await db.close();}
+});
+
+test('AC-RELAY-MULTI-002 shared lease, pending shutdown, warm handoff and receipt wake',async()=>{
+ const db=new PGlite();
+ try{
+  await db.exec('create role anon; create role authenticated; create role service_role; create schema platform_private; create table platform_private.tenants(id uuid primary key,runtime_schema text,slug text);');
+  for(const migration of [sql,cancelSql,routingSql])await db.exec(migration);
+  for(const file of ['20261219001000_mobilerun_shared_device.sql','20261219001500_mobilerun_shared_dispatch.sql']){
+   const p=resolve(__dirname,'../../supabase/migrations',file);
+   await db.exec(readFileSync(p,'utf8'));
+  }
+  const get=async(statement,args=[])=>(await db.query(statement,args)).rows[0]?.v;
+  const work=(tenant,act,lease,job=null,value=null)=>get('select public.mobilerun_relay_worker($1,$2,$3,$4,$5) v',[tenant,act,lease,job,value]);
+  const acquire=tenant=>get('select platform_private.mobilerun_relay_acquire($1) v',[tenant]);
+  const enqueue=(tenant,id)=>get('select platform_private.mobilerun_relay_enqueue($1,$2,now()) v',[tenant,id]);
+  const next=()=>get('select public.mobilerun_relay_next_tenant() v');
+  await db.query("insert into platform_private.tenants values($1,'business_0870f970075f444dba5388374ffc2706','m-ff3d6e0d817f4cb2adb813d01b798e61'),($2,null,'new-shop')",[A,B]);
+  await db.query("insert into platform_private.mobilerun_booking_relay_lanes(tenant_id,enabled,phase,idle_since) values($1,true,'owned',now()-interval '2 minutes'),($2,true,'off',null)",[A,B]);
+  const a=await acquire(A);
+  assert.ok(a);
+  assert.equal(await enqueue(B,first),true);
+  assert.equal(await acquire(B),null,'one live lease across all merchants');
+  assert.equal(await work(A,'reserve_stop',a),false,'other shop blocks shutdown');
+  assert.equal(await work(A,'release',a),true);
+  assert.equal(await next(),B);
+  const b=await acquire(B);
+  assert.equal((await work(B,'snapshot',b)).phase,'owned','warm handoff');
+  const job=await work(B,'claim',b);
+  assert.ok(job?.id);
+  assert.equal(await work(B,'record_task',b,job.id,'synthetic-task-b'),true);
+  const wake=task=>get('select public.mobilerun_relay_webhook_wake_task($1) v',[task]);
+  assert.equal(await wake('wrong-task'),false);
+  assert.equal(await wake('synthetic-task-b'),true);
+  assert.equal(await wake('synthetic-task-b'),false);
+  assert.equal((await work(B,'snapshot',b)).active.state,'running','webhook is not receipt proof');
+  await db.query("update platform_private.mobilerun_booking_relay_lanes set idle_since=now()-interval '2 minutes' where tenant_id=$1",[B]);
+  assert.equal(await work(B,'reserve_stop',b),false);
+  assert.equal(await work(B,'finish',b,job.id,'sent'),true);
+  assert.equal(await work(B,'reserve_stop',b),true);
+  assert.equal(await enqueue(A,second),true);
+  await work(B,'release',b);
+  assert.equal(await next(),B,'in-progress stop reconciles before new work');
+  assert.equal(await acquire(A),null);
+  const stop=await acquire(B);
+  assert.equal(await work(B,'reconcile',stop,null,'stopped'),true);
+  await work(B,'release',stop);
+  assert.equal(await next(),A);
+ }finally{await db.close();}
+});
+
+test('AC-RELAY-MULTI-004 dispatch only uses the leased shop and exact authorized room',async()=>{
+ const db=new PGlite();
+ const schema='business_'+B.replaceAll('-','');
+ const original='business_0870f970075f444dba5388374ffc2706';
+ try{
+  await db.exec('create role anon; create role authenticated; create role service_role; create schema platform_private; create table platform_private.tenants(id uuid primary key,runtime_schema text,slug text,status text,name text);');
+  for(const migration of [sql,cancelSql,routingSql])await db.exec(migration);
+  for(const file of ['20261218085800_mobilerun_contact_authorization.sql','20261219000500_mobilerun_multishop_event_scope.sql','20261219001000_mobilerun_shared_device.sql','20261219002000_mobilerun_multishop_payload.sql']){
+   const p=resolve(__dirname,'../../supabase/migrations',file);
+   await db.exec(readFileSync(p,'utf8'));
+  }
+  const get=async(q,args=[])=>(await db.query(q,args)).rows[0]?.v;
+  await db.query("insert into platform_private.tenants values($1,$2,'m-ff3d6e0d817f4cb2adb813d01b798e61','active','舊店'),($3,$4,'new-shop','active','新店')",[A,original,B,schema]);
+  for(const [name,surname] of [[original,'合成甲'],[schema,'合成乙']]){
+   await db.exec(`create schema ${name}; create table ${name}.bookings(id uuid primary key,contact_source text,contact_surname text,contact_salutation text,contact_phone text)`);
+   await db.query(`insert into ${name}.bookings values($1,'member',$2,'ms','0912000000')`,[first,surname]);
+  }
+  await db.query("insert into platform_private.mobilerun_booking_relay_lanes(tenant_id,enabled,phase) values($1,true,'owned')",[B]);
+  const epoch=await get("select platform_private.mobilerun_save_route_mode($1,null,'dedicated') v",[B]);
+  await db.query("select platform_private.mobilerun_save_destination_list($1,null,array['合成店乙'])",[B]);
+  const binding=await get('select destination_id v from platform_private.mobilerun_destination_targets($1)',[B]);
+  const enqueue=kind=>get('select platform_private.mobilerun_relay_enqueue_snapshot($1,$2,now(),$3,$4,false) v',[B,first,kind,JSON.stringify({partySize:1})]);
+  const lease=await get("select public.mobilerun_relay_worker($1,'acquire') v",[B]);
+  const claim=()=>get("select public.mobilerun_relay_worker($1,'claim',$2) v",[B,lease]);
+  const payload=(tenant,job)=>get('select public.mobilerun_relay_claimed_payload($1,$2,$3) v',[tenant,lease,job.id]);
+  const submit=(job,chat,contact)=>get('select public.mobilerun_relay_authorize_dispatch($1,$2,$3,$4,$5) v',[B,lease,job.id,chat,contact]);
+  const finish=(job,why,status)=>get('select public.mobilerun_relay_record_outcome($1,$2,$3,$4,$5) v',[B,lease,job.id,status,why]);
+  assert.equal(await enqueue('created'),true);
+  let job=await claim();
+  assert.equal(await submit(job,job.destination,false),false,'new shop must not send masked contact');
+  assert.equal(await payload(B,job),null);
+  assert.equal(await finish(job,'uncertain','review'),true);
+  await db.query("insert into platform_private.mobilerun_contact_grants(tenant_id,destination_id,route_epoch,booking_id,expires_at) values($1,$2,$3,$4,now()+interval '5 minutes')",[B,binding,epoch,first]);
+  assert.equal(await enqueue('cancelled'),true);
+  job=await claim();
+  assert.equal(await payload(A,job),null);
+  assert.deepEqual((await payload(B,job)).contact,{name:'合成乙小姐',phone:'0912000000'});
+  assert.equal(await submit(job,'另一間聊天室',true),false);
+  assert.equal(await submit(job,job.destination,true),true);
+  await db.query("update platform_private.mobilerun_contact_grants set granted_at=now()-interval '2 seconds',expires_at=now()-interval '1 second'");
+  assert.equal(await submit(job,job.destination,true),false);
+  await db.query("update platform_private.tenants set status='suspended' where id=$1",[B]);
+  assert.equal(await payload(B,job),null);
+  assert.equal(await finish(job,'route_revoked','cancelled'),true);
+ }finally{await db.close();}
+});
+
+test('AC-RELAY-MULTI-006 activation requires root, every binding grant and current route without replay',async()=>{
+ const db=new PGlite();
+ const schema='business_'+B.replaceAll('-','');
+ const root='U'+'a'.repeat(32), staff='U'+'b'.repeat(32);
+ try{
+  await db.exec(`create role anon; create role authenticated; create role service_role; create schema platform_private;
+   create table platform_private.tenants(id uuid primary key,runtime_schema text,slug text,status text,name text);
+   create table public.admins(id uuid primary key,line_user_id text,role text,status text);
+   create table platform_private.super_admins(admin_id uuid,line_user_id text,singleton boolean,enabled boolean);
+   create schema ${schema};
+   create table ${schema}.booking_audit_events(actor_role text,result text,target_type text,action text,target_id text);`);
+  for(const migration of [sql,cancelSql,routingSql])await db.exec(migration);
+  for(const file of ['20261218085800_mobilerun_contact_authorization.sql','20261219000500_mobilerun_multishop_event_scope.sql','20261219003000_mobilerun_shop_activation.sql','20261219004000_mobilerun_shop_status.sql']){
+   const p=resolve(__dirname,'../../supabase/migrations',file);
+   await db.exec(readFileSync(p,'utf8'));
+  }
+  const get=async(q,args=[])=>(await db.query(q,args)).rows[0]?.v;
+  await db.query("insert into platform_private.tenants values($1,$2,'new-shop','active','新店')",[B,schema]);
+  await db.query("insert into public.admins values ($1,$3,'admin','active'),($2,$4,'admin','active')",[A,B,root,staff]);
+  await db.query("insert into platform_private.super_admins values ($1,$2,true,true)",[A,root]);
+  const epoch=await get("select platform_private.mobilerun_save_route_mode($1,null,'dedicated') v",[B]);
+  await db.query("select platform_private.mobilerun_save_destination_list($1,null,array['合成店乙','合成店丙'])",[B]);
+  const revision=await get('select revision v from platform_private.mobilerun_destination_lists where tenant_id=$1',[B]);
+  const activate=(actor,on=true,version=epoch,rev=revision)=>get('select public.platform_mobilerun_activate_shop($1,$2,$3,$4,$5) v',[actor,B,on,version,rev]);
+  const status=()=>get("select public.platform_mobilerun_route_settings($1,$2,'read',null,null,null,null)->'activation' v",[root,B]);
+  assert.deepEqual(await status(),{state:'authorization_required',enabled:false});
+  await assert.rejects(activate(staff),/PLATFORM_ADMIN_REQUIRED/);
+  await assert.rejects(activate(root),/RELAY_CONTACT_GRANTS_REQUIRED/);
+  const bindings=(await db.query('select destination_id from platform_private.mobilerun_destination_targets($1)',[B])).rows;
+  const grant=dest=>db.query("insert into platform_private.mobilerun_contact_grants(tenant_id,destination_id,route_epoch,expires_at) values($1,$2,$3,now()+interval '5 minutes')",[B,dest,epoch]);
+  await grant(bindings[0].destination_id);
+  await assert.rejects(activate(root),/RELAY_CONTACT_GRANTS_REQUIRED/);
+  await grant(bindings[1].destination_id);
+  assert.deepEqual(await status(),{state:'inactive',enabled:false});
+  await assert.rejects(activate(root,true,first),/RELAY_ROUTE_CHANGED/);
+  await assert.rejects(activate(root,true,epoch,first),/RELAY_ROUTE_CHANGED/);
+  await db.query(`insert into ${schema}.booking_audit_events values('member','success','booking','BOOKING_REQUESTED',$1)`,[first]);
+  assert.equal(await activate(root),true);
+  assert.equal(await activate(root),true);
+  assert.deepEqual(await status(),{state:'active',enabled:true});
+  assert.equal(await get("select count(*)::int v from pg_trigger where tgrelid=$1::regclass and tgname='mobilerun_relay_member_creation'",[schema+'.booking_audit_events']),1);
+  assert.equal(await get("select count(*)::int v from platform_private.mobilerun_booking_relay_jobs"),0,'no backfill');
+  await db.query("insert into platform_private.mobilerun_booking_relay_jobs(tenant_id,booking_id,booking_version) values($1,$2,now())",[B,first]);
+  await db.query("insert into platform_private.mobilerun_booking_relay_jobs(tenant_id,booking_id,booking_version,status,provider_task_id) values($1,$2,now(),'running','synthetic-active')",[B,second]);
+  assert.equal(await activate(root,false,null),false);
+  assert.deepEqual(await status(),{state:'inactive',enabled:false});
+  assert.equal(await get('select enabled v from platform_private.mobilerun_booking_relay_lanes where tenant_id=$1',[B]),false);
+  assert.equal(await get('select status v from platform_private.mobilerun_booking_relay_jobs where booking_id=$1',[first]),'cancelled');
+  assert.equal(await get('select status v from platform_private.mobilerun_booking_relay_jobs where booking_id=$1',[second]),'running');
+  assert.equal(await get("select has_function_privilege('authenticated','public.platform_mobilerun_activate_shop(text,uuid,boolean,uuid,uuid)','execute') v"),false);
+ }finally{await db.close();}
+});
+
+test('AC-RELAY-MULTI-007 stale rooms and expired grants cannot wake the phone or block drain',async()=>{
+ const db=new PGlite();
+ try{
+  await db.exec(`create role anon; create role authenticated; create role service_role; create schema platform_private;
+   create table platform_private.tenants(id uuid primary key,runtime_schema text,slug text,status text);
+   create schema vault; create table vault.decrypted_secrets(name text,decrypted_secret text);
+   create schema net; create table net.calls(body jsonb);
+   create function net.http_post(url text,body jsonb,headers jsonb,timeout_milliseconds int)
+   returns bigint language sql as $$ insert into net.calls values($2); select 1::bigint $$;
+   insert into vault.decrypted_secrets values('mobilerun_relay_worker_secret','synthetic-worker-secret');`);
+  for(const migration of [sql,cancelSql,routingSql])await db.exec(migration);
+  const files=['20261218085800_mobilerun_contact_authorization.sql','20261219000500_mobilerun_multishop_event_scope.sql','20261219001000_mobilerun_shared_device.sql','20261219001500_mobilerun_shared_dispatch.sql','20261219002000_mobilerun_multishop_payload.sql','20261219002500_mobilerun_connect_shared_worker.sql','20261219003500_mobilerun_queue_cleanup.sql'];
+  for(const file of files){
+   const p=resolve(__dirname,'../../supabase/migrations',file);
+   await db.exec(readFileSync(p,'utf8'));
+  }
+  const get=async(q,args=[])=>(await db.query(q,args)).rows[0]?.v;
+  const state=tenant=>get('select status v from platform_private.mobilerun_booking_relay_jobs where tenant_id=$1',[tenant]);
+  const next=()=>get('select public.mobilerun_relay_next_tenant() v');
+  const tick=()=>db.query('select platform_private.mobilerun_relay_tick_when_needed()');
+  await db.query("insert into platform_private.tenants select x,'business_'||replace(x::text,'-',''),x::text,'active' from unnest(array[$1::uuid,$2::uuid]) x",[A,B]);
+  await db.query("insert into platform_private.mobilerun_booking_relay_lanes(tenant_id,enabled) values($1,true),($2,true)",[A,B]);
+  const epochs=new Map();
+  for(const t of [A,B]){
+   const epoch=await get("select platform_private.mobilerun_save_route_mode($1,null,'dedicated') v",[t]);
+   epochs.set(t,epoch);
+   await db.query("select platform_private.mobilerun_save_destination_list($1,null,array['合成櫃檯'])",[t]);
+   const target=await get('select destination_id v from platform_private.mobilerun_destination_targets($1)',[t]);
+   await db.query("insert into platform_private.mobilerun_contact_grants(tenant_id,destination_id,route_epoch,granted_at,expires_at) values($1,$2,$3,now()-interval '1 min',now()+interval '5 min')",[t,target,epoch]);
+   assert.equal(await get("select platform_private.mobilerun_relay_enqueue_snapshot($1,$2,now(),'created','{}',false) v",[t,first]),true);
+  }
+  await db.query("select platform_private.mobilerun_save_route_mode($1,$2,'off')",[A,epochs.get(A)]);
+  assert.equal(await next(),B,'stale route does not take a valid queue turn');
+  const lease=await get("select public.mobilerun_relay_worker($1,'acquire') v",[A]);
+  assert.ok(lease);
+  assert.equal(await get("select public.mobilerun_relay_worker($1,'resume',$2) v",[A,lease]),false,'stale scheduler hint cannot boot device');
+  await get("select public.mobilerun_relay_worker($1,'release',$2) v",[A,lease]);
+  await db.query("update platform_private.mobilerun_contact_grants set granted_at=now()-interval '2 minutes',expires_at=now()-interval '1 minute' where tenant_id=$1",[B]);
+  assert.equal(await next(),null,'no phone wake for expired grant');
+  await db.query("update platform_private.mobilerun_booking_relay_lanes set phase='owned',idle_since=now()-interval '2 minutes' where tenant_id=$1",[B]);
+  const owner=await get("select public.mobilerun_relay_worker($1,'acquire') v",[B]);
+  assert.equal((await get("select public.mobilerun_relay_worker($1,'snapshot',$2) v",[B,owner])).queued,0);
+  assert.equal(await get("select public.mobilerun_relay_worker($1,'claim',$2) v",[B,owner]),null);
+  assert.equal(await get("select public.mobilerun_relay_worker($1,'reserve_stop',$2) v",[B,owner]),true,'stale jobs never keep an owned device running');
+  await get("select public.mobilerun_relay_worker($1,'reconcile',$2,null,'stopped') v",[B,owner]);
+  await get("select public.mobilerun_relay_worker($1,'release',$2) v",[B,owner]);
+  await tick();
+  assert.equal(await state(A),'cancelled');
+  assert.equal(await state(B),'review');
+  assert.equal(await get('select count(*)::int v from net.calls'),0);
+ }finally{await db.close();}
+});
+
+test('AC-RELAY-MULTI-009 new-shop member audits wake cron and retain distinct per-shop per-room jobs',async()=>{
+ const db=new PGlite();
+ const root='U'+'a'.repeat(32);
+ try{
+  await db.exec(`create role anon; create role authenticated; create role service_role; create schema platform_private;
+   create table platform_private.tenants(id uuid primary key,runtime_schema text,slug text,status text,name text);
+   create table public.admins(id uuid primary key,line_user_id text,role text,status text);
+   create table platform_private.super_admins(admin_id uuid,line_user_id text,singleton boolean,enabled boolean);
+   create schema vault; create table vault.decrypted_secrets(name text,decrypted_secret text);
+   create schema net; create table net.calls(body jsonb);
+   create function net.http_post(url text,body jsonb,headers jsonb,timeout_milliseconds int)
+   returns bigint language sql as $$ insert into net.calls values($2); select 1::bigint $$;
+   insert into vault.decrypted_secrets values('mobilerun_relay_worker_secret','synthetic-worker-secret');`);
+  for(const migration of [sql,cancelSql,routingSql])await db.exec(migration);
+  for(const file of ['20261218085800_mobilerun_contact_authorization.sql','20261219000500_mobilerun_multishop_event_scope.sql','20261219001000_mobilerun_shared_device.sql','20261219001500_mobilerun_shared_dispatch.sql','20261219002000_mobilerun_multishop_payload.sql','20261219002500_mobilerun_connect_shared_worker.sql','20261219003000_mobilerun_shop_activation.sql','20261219003500_mobilerun_queue_cleanup.sql','20261219004000_mobilerun_shop_status.sql']){
+   await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations',file),'utf8'));
+  }
+  const get=async(q,args=[])=>(await db.query(q,args)).rows[0]?.v;
+  await db.query("insert into public.admins values($1,$2,'admin','active');",[A,root]);
+  await db.query("insert into platform_private.super_admins values($1,$2,true,true)",[A,root]);
+  for(const [tenant,surname,phone,rooms] of [[A,'合成甲','0912000001',['甲店櫃檯']],[B,'合成乙','0912000002',['乙店櫃檯','乙店主管']]]){
+   const schema='business_'+tenant.replaceAll('-','');
+   await db.query("insert into platform_private.tenants values($1,$2,$2,'active',$3)",[tenant,schema,surname]);
+   await db.exec(`create schema ${schema};
+    create table ${schema}.bookings(id uuid primary key,updated_at timestamptz,contact_source text,
+     status text,start_at timestamp,party_size int,technician_id uuid,member_id uuid,service_recipient_member_id uuid,
+     contact_surname text,contact_salutation text,contact_phone text);
+    create table ${schema}.booking_technicians(id uuid,name text);
+    create table ${schema}.booking_participants(id uuid,booking_id uuid,position int,gender text,technician_id uuid);
+    create table ${schema}.booking_participant_items(id uuid,participant_id uuid,created_at timestamptz,service_title text,quantity int);
+    create table ${schema}.booking_items(id uuid,booking_id uuid,created_at timestamptz,service_title text,quantity int);
+    create table ${schema}.members(id uuid,salutation text,phone text,surname text);
+    create table ${schema}.booking_audit_events(actor_role text,result text,target_type text,action text,target_id text);`);
+   const audit=(actor,action,id=first)=>db.query(`insert into ${schema}.booking_audit_events values($1,'success','booking',$2,$3)`,[actor,action,id]);
+   const add=(id,source)=>db.query(`insert into ${schema}.bookings values($1,now(),$2,'pending','2026-12-21 09:30',1,null,null,null,$3,'ms',$4)`,[id,source,surname,phone]);
+   await add(second,'member');
+   await audit('member','BOOKING_REQUESTED',second);
+   const epoch=await get("select platform_private.mobilerun_save_route_mode($1,null,'dedicated') v",[tenant]);
+   await db.query("select platform_private.mobilerun_save_destination_list($1,null,$2::text[])",[tenant,rooms]);
+   const revision=await get("select revision v from platform_private.mobilerun_destination_lists where tenant_id=$1",[tenant]);
+   await db.query("insert into platform_private.mobilerun_contact_grants(tenant_id,destination_id,route_epoch,expires_at) select $1,destination_id,$2,now()+interval '5 minutes' from platform_private.mobilerun_destination_targets($1)",[tenant,epoch]);
+   assert.equal(await get("select public.platform_mobilerun_activate_shop($1,$2,true,$3,$4) v",[root,tenant,epoch,revision]),true);
+   await add(third,'admin');
+   await audit('admin','BOOKING_REQUESTED',third);
+   await add(first,'member');
+   await db.query(`insert into ${schema}.booking_items values(gen_random_uuid(),$1,now(),'腳底60分',1)`,[first]);
+   await audit('member','BOOKING_REQUESTED');
+   await audit('member','BOOKING_REQUESTED');
+   await audit('member','BOOKING_CANCELLATION_REQUESTED');
+   await audit('admin','BOOKING_CANCELLATION_APPROVED');
+  }
+  await db.query('select platform_private.mobilerun_relay_tick_when_needed()');
+  assert.deepEqual((await db.query('select body from net.calls')).rows,[{body:{}}]);
+  const worker=(tenant,action,lease=null,id=null,val=null)=>get('select public.mobilerun_relay_worker($1,$2,$3,$4,$5) v',[tenant,action,lease,id,val]);
+  const next=()=>get('select public.mobilerun_relay_next_tenant() v');
+  const completed=new Map();
+  const lease=await worker(A,'acquire');
+  assert.equal(await worker(A,'resume',lease),true);
+  assert.equal(await worker(A,'reconcile',lease,null,'ready'),true);
+  await worker(A,'release',lease);
+  for(let n=0;n<6;n++){
+   const tenant=await next();
+   assert.ok(tenant);
+   const key=await worker(tenant,'acquire');
+   const job=await worker(tenant,'claim',key);
+   assert.ok(job);
+   const payload=await get('select public.mobilerun_relay_claimed_payload($1,$2,$3) v',[tenant,key,job.id]);
+   assert.deepEqual(payload.contact,tenant===A?{name:'合成甲小姐',phone:'0912000001'}:{name:'合成乙小姐',phone:'0912000002'});
+   assert.equal(payload.participants[0].items[0].serviceTitle,'腳底60分');
+   const dest=tenant+':'+job.destination;
+   const prior=completed.get(dest)??[];
+   assert.equal(job.eventKind,prior.length?'cancelled':'created');
+   completed.set(dest,[...prior,job.eventKind]);
+   assert.equal(await worker(tenant,'record_task',key,job.id,'synthetic-receipt-'+n),true);
+   assert.equal(await get('select public.mobilerun_relay_webhook_wake_task($1) v',['synthetic-receipt-'+n]),true);
+   await db.query("update platform_private.mobilerun_booking_relay_lanes set idle_since=now()-interval '2 min' where tenant_id=$1",[tenant]);
+   assert.equal(await worker(tenant,'reserve_stop',key),false);
+   assert.equal(await worker(tenant,'finish',key,job.id,'sent'),true);
+   assert.equal(await worker(tenant,'reserve_stop',key),n===5);
+   if(n===5)assert.equal(await worker(tenant,'reconcile',key,null,'stopped'),true);
+   await worker(tenant,'release',key);
+  }
+  assert.deepEqual([...completed.keys()].sort(),[A+':甲店櫃檯',B+':乙店主管',B+':乙店櫃檯'].sort());
+  assert.equal(await next(),null);
+  assert.equal(await get("select count(*)::int v from platform_private.mobilerun_booking_relay_jobs where status='sent' and booking_id=$1",[first]),6);
+  assert.equal(await get("select count(*)::int v from platform_private.mobilerun_booking_relay_jobs"),6);
+ }finally{await db.close();}
+});

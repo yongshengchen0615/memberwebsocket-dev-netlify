@@ -27,10 +27,8 @@ Deno.serve(async request => {
     if (error) throw Error('RELAY_DB_CALL_FAILED');
     return data;
   };
-  // Only resolve the tenant after an authentic webhook has been verified.
-  const tenant = () => rpc('mobilerun_relay_test_tenant');
   async function run() {
-    const id = await tenant();
+    const id = await rpc('mobilerun_relay_next_tenant');
     if (!id) return;
     const call = (p_action: string,p_lease: string|null=null,p_job: string|null=null,p_value: string|null=null) =>
       rpc('mobilerun_relay_worker',{p_tenant:id,p_action,p_lease,p_job,p_value});
@@ -55,7 +53,7 @@ Deno.serve(async request => {
         const reference=refOf(job.id);
         const source=await rpc('mobilerun_relay_claimed_payload',{p_tenant:id,p_lease:l,p_job:job.id});
         const {contact,frontdeskContact,...facts}=source??{};
-        // The TEST RPC attaches contact only when the active lease and the single-booking grant match.
+        // Contact requires a live lease and a current grant for this job and destination.
         const ordinaryFormat=Boolean(contact);
         const frontdeskFormat=ordinaryFormat&&frontdeskContact===true;
         const booking=source?{...facts,reference,eventKind:job.eventKind,
@@ -80,9 +78,8 @@ Deno.serve(async request => {
     return await handleRelayWebhook(request,{
       secret:Deno.env.get('MOBILERUN_RELAY_WEBHOOK_SECRET'),ownerId:Deno.env.get('MOBILERUN_RELAY_OWNER_ID'),
       accept:async ({taskId}: {taskId:string}) => {
-        const id=await tenant();
-        if(!id)return;
-        const wake=await rpc('mobilerun_relay_webhook_wake',{p_tenant:id,p_task:taskId});
+        // Authenticate the provider first; an incoming request cannot select a merchant.
+        const wake=await rpc('mobilerun_relay_webhook_wake_task',{p_task:taskId});
         if(wake) {
           const pending=run().catch(()=>console.error('Mobilerun relay callback reconciliation deferred.'));
           (globalThis as unknown as {EdgeRuntime:{waitUntil:(task:Promise<void>)=>void}}).EdgeRuntime.waitUntil(pending);
