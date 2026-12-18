@@ -2167,7 +2167,7 @@ test('AC-ADMIN-REGISTER-010 — single person can only book the designated prima
   expect(calls(info.fixture,'admin.booking.phone.create')).toHaveLength(0);
 });
 
-for (const multi of [false,true]) test(`AC-ADMIN-REGISTER-009 — removing sole primary reassigns the first guest (${multi?'two remaining':'one remaining'})`,async({page:p},info)=>{
+for (const multi of [false,true]) test(`AC-ADMIN-REGISTER-${multi?'011':'009'} — removing sole primary reassigns the first guest (${multi?'two remaining':'one remaining'})`,async({page:p},info)=>{
   Object.assign(info.fixture.settings,{
     technicianHoursEnabled:true,requirePrimaryTechnician:true,primaryTechnicianId:'tech-1',maxPartySize:multi?3:2,allowMemberOnsiteGeneral:true,
   });

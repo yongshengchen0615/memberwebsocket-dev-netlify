@@ -1,4 +1,5 @@
 {
+  "adminPrimaryReassignmentCompatibilityReview": "2026-12-18：AC-ADMIN-REGISTER-009／011 分別測移除唯一主要技師後剩一人或兩人，首位改派、保留相容服務並移除不相容服務。BOOKING_PARTICIPANTS_SOLO_LEGACY 核對既有單人預約能先保存兩位技師都支援的服務，再改派主要技師。維持既有交易驗證、權限及禁止重送，皆用隔離資料且不發 LINE。",
   "adminPhoneDateTouchReview": "2026-12-17 AC-ADMIN-REGISTER-008：實際重現原 input/change 重複查詢；手機 320px 檢查日期 hit target、不選時段、未配對點擊忽略、實際 Chromium 觸控與鍵盤可選時段。無實機 iOS picker 證明，維持日期驗證、同店既有查詢與寫入權限。",
   "adminPhoneRequiredPrimaryReview": "2026-12-17：AC-ADMIN-REGISTER-005 驗證服務必填提示框選整個欄位且共用會員提示 CSS；007 讓技師讀取延遲，確認重新同步後首位顯示最新有效主要技師及保留可改選。維持同商家、作用中技師、選填姓氏、原寫入與排程驗證。無真實寫入或 LINE 發送。",
   "adminPhoneServiceParityReview": "2026-12-17：登記預約逐位表單的可選及已選服務分開、依類型分組；以用戶端配色、增加及移除樣式呈現；手機沿用逐人類別收合。AC-ADMIN-REGISTER-006 驗手機版、選取移除、各人開合隔離、Escape 與無寫入；原同類確認、性別與技師限制、無班表登記及後端皆不變。",
@@ -182,7 +183,7 @@
     "admin/pointcard-redemption-limit.js": "33a207b12800ca75ea92a9112d16116d158e6a33e3d31a854db838fea58745d4",
     "admin/event-ticket-redemption-limit.js": "e7c7b020fd0d9fefec973dc7ed739e60d2d4961537a9cc28ed3308e0fda988e8",
     "admin/booking-panel.js": "7b2f2f19816a2f0c32890bec030a46ef6551df809d01f573e05bde5d49ce7a97",
-    "admin/booking-panel-core.js": "5e82400b17439ca57f2f0d2d911cb3190341a7688dcc51a01e4ddd6fc3afeda4",
+    "admin/booking-panel-core.js": "e4edd2c44566861e841d28967e52c13915c2be60eb4d4f234d1c38dedd45c481",
     "admin/booking-resources.js": "32a5268fc9fdadd804edf611083c0fa0a9e56f785466cc05c07bbd7d7c4e31d6",
     "admin/booking-always-open.js": "9cb236902a7f3f36cf3fe4c3f13fbbac622f000c72d36ec34f7d4dde08e6e54a",
     "admin/booking-cancellation-sync.js": "5b1c9bd55b271d9ce2d40461b6eebbd054893923ed4e9fe96b6190df9f147b61",
@@ -599,7 +600,8 @@
       "cases": [
         "BOOKING_PARTICIPANTS",
         "BOOKING_PARTICIPANTS_SOLO",
-        "BOOKING_PARTICIPANTS_SOLO_ITEMS"
+        "BOOKING_PARTICIPANTS_SOLO_ITEMS",
+        "BOOKING_PARTICIPANTS_SOLO_LEGACY"
       ]
     },
     {
@@ -812,6 +814,7 @@
         "AC-ADMIN-REGISTER-007",
         "AC-ADMIN-REGISTER-008",
         "AC-ADMIN-REGISTER-009",
+        "AC-ADMIN-REGISTER-011",
         "AC-ADMIN-REGISTER-010",
         "BOOKING_PHONE_SELECTION_MOVE",
         "BOOKING_PHONE_CONFLICT",
