@@ -2167,3 +2167,44 @@ for(const adopted of [false,true])test(
  await page.evaluate(()=>window.setDeskScope({allowConfirmedBookings:true,allowModificationReview:true}));
  await expect(tab).toBeVisible();
 });
+
+test('shared edit form permits the primary on guest two, then reassigns and focuses guest one when removed',async({page})=>{
+ await page.setViewportSize({width:390,height:780});
+ await page.setContent('<dialog open aria-label="修改預約"></dialog>');
+ await page.addScriptTag({path:path.resolve(__dirname,'../../frontdesk-edit-form.js')});
+ await page.evaluate(()=>{
+  const node=(tag,text)=>{const el=document.createElement(tag);if(text)el.textContent=text;return el;};
+  window.frontdeskSlotReads=[];
+  const ui=window.FrontdeskBookingEditForm({
+   node,close:()=>{},feedback:node('p'),
+   options:{bookingId:'demo',bookingDate:'2099-01-02',maxPartySize:3,primaryRequired:true,primaryTechnicianId:'primary',
+    technicians:[{id:'primary',name:'主要技師',gender:'male'},{id:'other',name:'其他技師',gender:'female'}],
+    services:[{id:'ordinary',name:'一般服務',type:'腳底',active:true},
+     {id:'restricted',name:'限定服務',type:'指壓',active:true,femaleRequiresFemaleTechnician:true}],
+    participants:[
+     {position:1,gender:'female',technicianId:'other',items:[{serviceId:'ordinary',quantity:1},{serviceId:'restricted',quantity:1}]},
+     {position:2,gender:'male',technicianId:'primary',items:[{serviceId:'ordinary',quantity:1}]},
+    ]},
+   loadSlots:async(participants)=>{
+    window.frontdeskSlotReads.push(participants);
+    return {bookingId:'demo',bookingDate:'2099-01-02',slots:[{startTime:'10:00',endTime:'11:00',available:true}]};
+   },
+  });
+  document.querySelector('dialog').append(ui.form);
+ });
+ const form=page.getByRole('dialog',{name:'修改預約'}),first=form.locator('[data-edit-person="0"]'),second=form.locator('[data-edit-person="1"]');
+ const lookup=form.getByRole('button',{name:'查看可預約時段'});
+ await expect(lookup).toBeEnabled({timeout:1500});
+ await lookup.click();
+ await form.getByRole('button',{name:'10:00 ～ 11:00'}).click();
+ await second.locator('summary').click();
+ await second.getByRole('button',{name:'移除第 2 位預約人'}).click();
+ await expect(first).toHaveAttribute('open','');
+ await expect(first.locator('summary')).toContainText('主要技師');
+ await expect(first.getByRole('status').filter({hasText:'已改為主要技師'})).toBeFocused();
+ await expect(first.getByText('限定服務',{exact:true})).toHaveCount(0);
+ await expect(first.getByText('一般服務',{exact:true})).toBeVisible();
+ await expect(form.getByRole('button',{name:'儲存修改'})).toBeDisabled();
+ await expect(form.getByRole('button',{name:'10:00 ～ 11:00'})).toHaveCount(0);
+ expect(await page.evaluate(()=>window.frontdeskSlotReads)).toHaveLength(1);
+});

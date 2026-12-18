@@ -474,7 +474,7 @@ test('AC-SNAPSHOT-LINK: explicit receipt notification requests and renders only 
 
 test('指定技師後只顯示該位預約人可選的項目，切回現場安排恢復完整目錄',async({page})=>{
  await page.setViewportSize({width:390,height:844});
- const h=await fixture(page,{technicianFilter:true});
+ const h=await fixture(page,{technicianFilter:true,optionalPrimary:true});
  try {
   h.hold.release();
   await page.locator('#calendarGrid [data-date="'+h.open+'"]').click();
@@ -484,7 +484,8 @@ test('指定技師後只顯示該位預約人可選的項目，切回現場安�
   const picker=first.locator('#servicePicker');
   const tech=first.locator('.participant-technician-field select');
   const categories=list=>list.locator('.service-category-trigger');
-  await expect(tech).toHaveValue('tech-foot');
+  await expect(tech).toHaveValue('');
+  await tech.selectOption('tech-foot');
   await expect(categories(picker)).toHaveText([/腳底/]);
   await tech.selectOption('tech-body');
   await expect(categories(picker)).toHaveText([/身體/]);
@@ -562,7 +563,45 @@ test('starts a member booking with the configured primary from the calendar rost
   await open.click();
   await page.locator('#startDayBookingButton').click();
   await expect(page.locator('#appointmentPanel')).toBeVisible();
-  await expect(page.locator('.participant-card[data-participant-index="0"] .participant-technician-field select')).toHaveValue('tech-foot');
+  const technician=page.locator('.participant-card[data-participant-index="0"] .participant-technician-field select');
+  await expect(technician).toHaveValue('tech-foot');
+  await expect(technician.locator('option[value="tech-body"]')).toHaveCount(0,{timeout:1500});
+  await expect(technician.locator('option[value="onsite"]')).toHaveCount(0);
+  await expect(technician).toBeDisabled();
+  expect(h.requests.filter(a=>a.action==='user.booking.group.create')).toHaveLength(0);
+ }finally{h.hold.release();}
+});
+
+test('removing the only primary guest returns to the first technician and discards unavailable services',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ const h=await fixture(page,{technicianFilter:true,requiredPrimaryDated:true});
+ try{
+  h.hold.release();
+  await page.locator('#calendarGrid').locator(`[data-date="${h.open}"]`).click();
+  await page.locator('#startDayBookingButton').click();
+  const first=page.locator('.participant-card[data-participant-index="0"]');
+  const second=page.locator('.participant-card[data-participant-index="1"]');
+  const technician=card=>card.locator('.participant-technician-field select');
+  const pick=async(name)=>{
+   await first.locator('#servicePicker .service-category-trigger').click();
+   await first.getByRole('button',{name:`增加 ${name}`,exact:true}).click();
+  };
+  await pick('腳底服務');
+  await page.getByRole('button',{name:'增加第二位預約人'}).click();
+  await first.locator('summary').click();
+  await first.getByRole('button',{name:/移除.*腳底服務/}).click();
+  await technician(first).selectOption('tech-body');
+  await pick('指壓服務');
+  await second.locator('summary').click();
+  await technician(second).selectOption('tech-foot');
+  await page.getByRole('button',{name:'移除第二位預約人'}).click();
+  await expect(first).toHaveAttribute('open','');
+  await expect(technician(first)).toHaveValue('tech-foot');
+  await expect(first.getByRole('status').filter({hasText:'已改為主要技師'})).toBeFocused({timeout:1500});
+  await expect(first.locator('.selected-service-item')).toHaveCount(0);
+  await expect(first.locator('#servicePicker .service-category-trigger')).toHaveText([/腳底/]);
+  await expect(page.locator('#submitBookingButton')).toBeDisabled();
+  expect(h.requests.filter(a=>a.action==='user.booking.group.create')).toHaveLength(0);
  }finally{h.hold.release();}
 });
 

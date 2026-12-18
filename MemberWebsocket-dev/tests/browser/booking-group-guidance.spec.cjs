@@ -870,11 +870,15 @@ test('required primary leaves applicable onsite choices for other guests and exp
  await expect(tech(0)).toHaveValue('');
  await showRoster(['primary','other']);
  await expect(tech(0)).toHaveValue('primary');
- // An intentional blank isn't replaced by a subsequent roster refresh.
+ // A solo booking cannot clear the required assignment. A group may leave
+ // the first card blank while it assigns the primary to a different guest.
+ await expect(tech(0)).toBeDisabled();
+ await page.locator('.participant-add-button').click();
+ await guest(0).locator('summary').click();
  await tech(0).selectOption('');
  await showRoster(['primary','other']);
  await expect(tech(0)).toHaveValue('');
- await page.locator('.participant-add-button').click();
+ await guest(1).locator('summary').click();
  await gender(1).selectOption('male');
  await guest(1).getByRole('button',{name:'第二位預約增加 一般項目'}).click();
  await expect(tech(1).locator('option[value="onsite"]')).toHaveCount(0);
@@ -930,7 +934,7 @@ test('dated member technician roster hides those on leave and replaces a stale c
  await page.evaluate(()=>{
   window.BookingServiceTypeColor={slot:()=>0};
   window.BookingSystem={showNotice:()=>{},request:async(_c,_r,_t,action)=>action==='user.booking.group.bootstrap'?{
-   settings:{maxPartySize:2,requirePrimaryTechnician:true,primaryTechnicianId:'primary'},
+   settings:{maxPartySize:2,requirePrimaryTechnician:false,primaryTechnicianId:'primary'},
    technicians:[{technicianId:'primary',name:'主要',gender:'male',isActive:true},
     {technicianId:'manual-off',name:'同名技師',gender:'male',isActive:true},
     {technicianId:'manual-on',name:'同名技師',gender:'male',isActive:true}],bookingGroups:{}

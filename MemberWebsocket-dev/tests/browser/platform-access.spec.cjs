@@ -2405,6 +2405,34 @@ async function openRootPending(page, {onRead, onConfirm, onDayCopy, onCancellati
  return {queueTab,calls,card,queueReads,refresh,count,reason,modifiedId};
 }
 
+test('native root restricts a required single booking to the primary without saving on open',async({page})=>{
+ const primary='70000000-0000-4000-8000-000000000042',other='70000000-0000-4000-8000-000000000044';
+ const date='2099-01-15',revision='2099-01-01T00:00:00.000Z';
+ const technicians=[{technicianId:primary,name:'合成主技師',isActive:true},{technicianId:other,name:'合成其他技師',isActive:true}];
+ const {queueTab,card,calls}=await openRootPending(page,{
+  resources:{technicians},
+  onEditList:({ok,id})=>ok({
+   bookings:[{bookingId:id,bookingDate:date,updatedAt:revision,status:'confirmed',memberDisplayName:'合成單人預約',
+    startTime:'10:00',endTime:'10:30',editCapabilities:{technician:true,items:false}}],
+   groups:{[id]:{partySize:1,participants:[{position:1,gender:'male',technicianId:other,technicianName:'合成其他技師',items:[]}]}},
+   settings:{requirePrimaryTechnician:true},primaryTechnicianId:primary,
+  }),
+ });
+ await queueTab.click();
+ const query=page.getByRole('form',{name:'依日期查詢一般預約'});
+ await query.getByLabel('預約日期').fill(date);
+ await query.getByRole('button',{name:'查詢當日預約'}).click();
+ await expect(page.getByText('已載入當日預約。')).toBeVisible();
+ await card.locator('summary').click();
+ await card.getByRole('button',{name:'修改此位技師'}).click();
+ const modal=page.locator('#bookingAdminCrudModal'), tech=modal.getByLabel('預約技師');
+ await expect(tech).toHaveValue(primary);
+ await expect(tech.locator('option')).toHaveCount(1);
+ await expect(tech).toBeDisabled();
+ await modal.getByRole('button',{name:'取消',exact:true}).click();
+ expect(calls.filter(c=>c.action==='admin.booking.participants.technicians.update')).toHaveLength(0);
+});
+
 test('native root saves both edits in ordinary per-person booking dialogs',async({page})=>{
  const startService='70000000-0000-4000-8000-000000000041',nextService='70000000-0000-4000-8000-000000000043';
  const startTech='70000000-0000-4000-8000-000000000042',nextTech='70000000-0000-4000-8000-000000000044';

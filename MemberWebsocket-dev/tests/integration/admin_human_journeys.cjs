@@ -20,6 +20,15 @@ function visible(el){
   return !!el;
 }
 function disabled(el){return Boolean(el?.matches(':disabled'));}
+function roleLocator(scope,role,{name,exact=false}={}){
+  const selector = role==='button'?'button,[role="button"]':'[role="'+role+'"]';
+  const candidates=scope.locator(selector);
+  return new Locator(scope instanceof Page?scope:scope.page,()=>candidates.nodes().filter(node=>{
+    if(!visible(node))return false;
+    const label=(node.getAttribute('aria-label')||node.textContent).replace(/\s+/g,' ').trim();
+    return name instanceof RegExp?name.test(label):!name||(exact?label===name:label.includes(name));
+  }));
+}
 class Locator {
   constructor(page,query){this.page=page;this.query=query;}
   nodes(){return this.query();}
@@ -27,12 +36,13 @@ class Locator {
   locator(selector){return new Locator(this.page,()=>this.nodes().flatMap(n=>[...n.querySelectorAll(selector)]));}
   first(){return this.nth(0);} nth(i){return new Locator(this.page,()=>this.nodes().slice(i,i+1));}
   filter({hasText}){return new Locator(this.page,()=>this.nodes().filter(n=>typeof hasText==='string'?n.textContent.includes(hasText):hasText.test(n.textContent)));}
-  getByRole(role,options={}){return this.locator(role==='button'?'button':role).filter({hasText:options.name||''});}
+  getByRole(role,options={}){return options.exact||role!=='button'?roleLocator(this,role,options):this.locator('button').filter({hasText:options.name||''});}
   async click(){await eventually(()=>{const n=this.one();if(process.env.ADMIN_JOURNEY_DEBUG)console.log('click',n.id,n.textContent.slice(0,60));assert.ok(visible(n),'Control is hidden');assert.ok(!disabled(n)&&!n.closest('[inert]'),'Control is disabled or inert');n.click();});await pause();}
   async fill(value){await eventually(()=>{const n=this.one();assert.ok(visible(n),'Input is hidden');assert.ok(!disabled(n)&&!n.closest('[inert]'),'Input is disabled or inert');n.value=value;n.dispatchEvent(new this.page.dom.window.Event('input',{bubbles:true}));n.dispatchEvent(new this.page.dom.window.Event('change',{bubbles:true}));});await pause();}
   async selectOption(value){const n=await eventually(()=>{const n=this.one();assert.ok(!disabled(n)&&!n.closest('[inert]'));assert.ok([...n.options].some(o=>o.value===value),'Option missing '+value);return n;});n.value=value;n.dispatchEvent(new this.page.dom.window.Event('change',{bubbles:true}));await pause();}
   async check(){if(!await eventually(()=>this.one().checked))await this.click();}async uncheck(){if(await eventually(()=>this.one().checked))await this.click();}
   async dragTo(target){const w=this.page.dom.window,from=this.one(),to=target.one();const prior=w.document.elementFromPoint;w.document.elementFromPoint=()=>to;try{for(const [type,x,y]of [['pointerdown',1,1],['pointermove',20,20],['pointerup',20,20]]){const e=new w.MouseEvent(type,{bubbles:true,clientX:x,clientY:y,button:0,cancelable:true});Object.defineProperties(e,{pointerId:{value:1},pointerType:{value:'mouse'}});from.dispatchEvent(e);}await pause();}finally{w.document.elementFromPoint=prior;}}
+  async focus(){const n=await eventually(()=>this.one());n.focus();}
   async inputValue(){return eventually(()=>this.one().value);}async textContent(){return eventually(()=>this.one().textContent);}
   async count(){return this.nodes().length;}
   async evaluate(fn,arg){return this.page.dom.window.eval('('+fn.toString()+')')(this.one(),arg);}
@@ -44,7 +54,7 @@ class Page {
   removeAllListeners(event){delete this.listeners[event];}
   async route(pattern,fn){this.routes.push([pattern,fn]);}
   locator(selector){return new Locator(this,()=>[...this.dom.window.document.querySelectorAll(selector)]);}
-  getByRole(role,options={}){return this.locator(role==='button'?'button':role).filter({hasText:options.name||''});}
+  getByRole(role,options={}){return options.exact||role!=='button'?roleLocator(this,role,options):this.locator('button').filter({hasText:options.name||''});}
   async evaluate(source,arg){return typeof source==='string'?this.dom.window.eval(source):this.dom.window.eval('('+source.toString()+')')(arg);}
   async reload(){return this.goto(this.url);}
   async goto(url){
@@ -89,6 +99,7 @@ function expectation(value,negate=false,poll=false,context=""){
     toMatchObject:expected=>check(v=>{for(const [k,x]of Object.entries(expected))assert.deepEqual(v[k],x);}),
     toBeVisible:()=>check(v=>truth(visible(v.nodes()[0]),'Visibility')),
     toBeHidden:()=>check(v=>truth(!visible(v.nodes()[0]),'Hidden')),
+    toBeFocused:()=>check(v=>truth(v.one().ownerDocument.activeElement===v.one(),'Focus')),
     toBeDisabled:()=>check(v=>truth(disabled(v.one()),'Disabled')),
     toBeChecked:()=>check(v=>truth(v.one().checked,'Checked')),
     toBeEnabled:()=>check(v=>truth(!disabled(v.one()),'Enabled')),
