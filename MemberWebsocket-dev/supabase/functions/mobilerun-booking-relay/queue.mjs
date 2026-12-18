@@ -40,6 +40,23 @@ export function relayTaskReviewReason(job,task) {
   return ['chat_not_found','chat_ambiguous','login_required'].includes(output.outcome)?output.outcome:'uncertain';
 }
 
+// Only fixed labels leave this function. The provider result can contain booking data.
+export function relayReceiptDiagnostic(job,task) {
+  if(classifyRelayTask(job,task)!=='review')return null;
+  if(task.status!=='completed')return 'provider_not_completed';
+  const output=task.output;
+  if(!output||typeof output!=='object'||Array.isArray(output))return 'result_missing';
+  if(output.chat!==job.destination)return 'chat_mismatch';
+  if(output.reference!==job.reference)return 'reference_mismatch';
+  switch(output.outcome){
+    case 'uncertain': return 'message_not_verified';
+    case 'chat_not_found': return 'chat_not_found';
+    case 'chat_ambiguous': return 'chat_ambiguous';
+    case 'login_required': return 'login_required';
+    default: return 'unknown_outcome';
+  }
+}
+
 export function nextRelayAction({device,queued,active,idleGraceElapsed=false,ownsDevice=false}) {
   if(active?.state==='submitting')return active.expired?'review':'wait';
   if(active?.state==='running')return active.taskId?(active.checkDue===false?'wait':'inspect'):'review';
@@ -55,7 +72,7 @@ export function nextRelayAction({device,queued,active,idleGraceElapsed=false,own
 // Each adapter write must use the lease and compare expected state on the server.
 // Only an atomic claim may move a queued entry to submitting; a lost provider
 // response leaves the entry reviewable, never put back automatically.
-export async function relayTick({queue,phone}) {
+export async function relayTick({queue,phone,onReceiptDiagnostic}) {
   const lease=await queue.acquire();
   if(!lease)return 'lease_busy';
   try{
@@ -114,7 +131,11 @@ export async function relayTick({queue,phone}) {
     }else if(action==='inspect'){
       const task=await phone.inspect(snapshot.active.taskId);
       const next=classifyRelayTask(snapshot.active,task);
-      if(next!=='wait')await queue.finish(lease,snapshot.active.id,next,relayTaskReviewReason(snapshot.active,task));
+      if(next!=='wait'){
+        const diagnostic=relayReceiptDiagnostic(snapshot.active,task);
+        await queue.finish(lease,snapshot.active.id,next,relayTaskReviewReason(snapshot.active,task));
+        if(diagnostic)onReceiptDiagnostic?.(diagnostic);
+      }
     }else if(action==='review'){
       await queue.finish(lease,snapshot.active.id,'review');
     }else if(action==='reserve_stop'){

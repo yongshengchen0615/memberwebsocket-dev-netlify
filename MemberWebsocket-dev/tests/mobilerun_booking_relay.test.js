@@ -259,3 +259,25 @@ test('AC-900 approved frontdesk copy preserves field order and does not submit a
  assert.equal(await phone.submit(entry,cancellation),'synthetic-task');
  assert.equal(submits,1);
 });
+
+test('AC-RELAY-DIAG-001 uncertain terminal outcomes return only fixed diagnostic labels',async()=>{
+ const {relayReceiptDiagnostic,classifyRelayTask}=await load();
+ const job={destination:'合成櫃檯',reference:'TEST-11223344'};
+ const good={terminal:true,status:'completed',output:{chat:job.destination,reference:job.reference,outcome:'sent_observed'}};
+ assert.equal(relayReceiptDiagnostic(job,good),null);
+ assert.equal(relayReceiptDiagnostic(job,{...good,terminal:false}),null);
+ for(const [task,reason] of [
+  [{...good,status:'合成敏感訊息'},'provider_not_completed'],
+  [{...good,output:null},'result_missing'],
+  [{...good,output:{...good.output,chat:'其他聊天'}},'chat_mismatch'],
+  [{...good,output:{...good.output,reference:'TEST-55667788'}},'reference_mismatch'],
+  [{...good,output:{...good.output,outcome:'uncertain'}},'message_not_verified'],
+  [{...good,output:{...good.output,outcome:'login_required'}},'login_required'],
+  [{...good,output:{...good.output,outcome:'chat_not_found'}},'chat_not_found'],
+  [{...good,output:{...good.output,outcome:'chat_ambiguous'}},'chat_ambiguous'],
+  [{...good,output:{...good.output,outcome:'不在白名單'}},'unknown_outcome'],
+ ]){
+  assert.equal(relayReceiptDiagnostic(job,task),reason);
+  assert.equal(classifyRelayTask(job,task),'review');
+ }
+});
