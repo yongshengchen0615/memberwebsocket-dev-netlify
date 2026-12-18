@@ -3,7 +3,6 @@ import { relayTick } from './queue.mjs';
 import { mobilerunPhone } from './phone.mjs';
 import { handleRelayWebhook } from './webhook.mjs';
 
-const destination = '櫃檯通知(測試)';
 const refOf = (id: string) => 'TEST-' + id.replaceAll('-', '').slice(0,16).toUpperCase();
 const respond = (status: number) => new Response(null,{status});
 async function equal(expected: string, actual: string) {
@@ -35,13 +34,15 @@ Deno.serve(async request => {
     if (!id) return;
     const call = (p_action: string,p_lease: string|null=null,p_job: string|null=null,p_value: string|null=null) =>
       rpc('mobilerun_relay_worker',{p_tenant:id,p_action,p_lease,p_job,p_value});
+    const authorize = (lease: string, job: string, destination: string) =>
+      rpc('mobilerun_relay_authorize_destination',{p_tenant:id,p_lease:lease,p_job:job,p_chat:destination});
     const queue = {
       acquire: () => call('acquire'),
       release: (l: string) => call('release',l),
       snapshot: async (l: string) => {
         const state=await call('snapshot',l);
         if (!state) throw Error('RELAY_LEASE_EXPIRED');
-        if (state.active) Object.assign(state.active,{destination,reference:refOf(state.active.id)});
+        if (state.active) Object.assign(state.active,{reference:refOf(state.active.id)});
         return state;
       },
       reserveResume: (l: string) => call('resume',l),
@@ -49,21 +50,25 @@ Deno.serve(async request => {
         const job=await call('claim',l);
         if(!job)return null;
         const reference=refOf(job.id);
-        const source=await rpc('mobilerun_relay_payload',{p_tenant:id,p_lease:l,p_job:job.id});
+        const source=await rpc('mobilerun_relay_claimed_payload',{p_tenant:id,p_lease:l,p_job:job.id});
         const {contact,...facts}=source??{};
         // The TEST RPC attaches contact only when the active lease and the single-booking grant match.
         const ordinaryFormat=Boolean(contact);
         const booking=source?{...facts,reference,eventKind:job.eventKind,bookingReference:refOf(job.bookingId),
           name:ordinaryFormat?contact.name:'測試會員',phone:ordinaryFormat?contact.phone:'0900000000'}:null;
-        return {...job,reference,destination,booking,ordinaryFormat,allowContact:true};
+        const blocked=!source && !await authorize(l,job.id,job.destination);
+        return {...job,reference,booking,ordinaryFormat,allowContact:true,blocked,dispatchLease:l};
       },
       recordTask: (l: string,j: string,task: string) => call('record_task',l,j,task),
-      finish: (l: string,j: string,status: string) => call('finish',l,j,status),
+      finish: (l: string,j: string,status: string,reason: string|null=null) =>
+        rpc('mobilerun_relay_record_outcome',{p_tenant:id,p_lease:l,p_job:j,p_status:status,
+          p_reason:reason??(status==='review'?'uncertain':null)}),
       markIdle: (l: string) => call('mark_idle',l),
       reserveStopIfEmpty: (l: string) => call('reserve_stop',l),
       reconcileDevice: (l: string,state: string) => call('reconcile',l,null,state),
     };
-    const phone=mobilerunPhone({key:Deno.env.get('MOBILERUN_API_KEY'),deviceId:'aa76b478-5d29-4ef0-81da-f5a2ec2f5dc2'});
+    const phone=mobilerunPhone({key:Deno.env.get('MOBILERUN_API_KEY'),deviceId:'aa76b478-5d29-4ef0-81da-f5a2ec2f5dc2',
+      authorizeDestination: async entry=>await authorize(entry.dispatchLease,entry.id,entry.destination)===true});
     await relayTick({queue,phone});
   }
   try{

@@ -31,6 +31,15 @@ export function classifyRelayTask(job,task) {
     o.chat===job.destination&&o.reference===job.reference?'sent':'review';
 }
 
+export function relayTaskReviewReason(job,task) {
+  if(classifyRelayTask(job,task)!=='review')return null;
+  const output=task?.output;
+  if(task?.status!=='completed'||output?.chat!==job.destination||output?.reference!==job.reference) {
+    return 'uncertain';
+  }
+  return ['chat_not_found','chat_ambiguous','login_required'].includes(output.outcome)?output.outcome:'uncertain';
+}
+
 export function nextRelayAction({device,queued,active,idleGraceElapsed=false,ownsDevice=false}) {
   if(active?.state==='submitting')return active.expired?'review':'wait';
   if(active?.state==='running')return active.taskId?(active.checkDue===false?'wait':'inspect'):'review';
@@ -73,7 +82,14 @@ export async function relayTick({queue,phone}) {
     }else if(action==='claim'){
       const entry=await queue.claim(lease);
       if(!entry)return 'changed';
-      if(!entry.booking){await queue.finish(lease,entry.id,'review');return 'review';}
+      if(!entry.booking){
+        if(entry.blocked===true){
+          await queue.finish(lease,entry.id,'cancelled','route_revoked');
+          return 'cancelled';
+        }
+        await queue.finish(lease,entry.id,'review');
+        return 'review';
+      }
       let body;
       try{body=formatRelayBooking(entry.booking,{allowContact:entry.allowContact===true,allowNotes:entry.allowNotes===true,ordinaryFormat:entry.ordinaryFormat===true});}
       catch{await queue.finish(lease,entry.id,'review');return 'review';}
@@ -81,14 +97,18 @@ export async function relayTick({queue,phone}) {
         const taskId=await phone.submit(entry,body);
         if(!taskId)throw Error('RELAY_UNKNOWN_SUBMISSION');
         if(!await queue.recordTask(lease,entry.id,taskId))throw Error('RELAY_TASK_NOT_RECORDED');
-      }catch{
+      }catch(error){
+        if(error?.message==='RELAY_DESTINATION_UNAUTHORIZED'){
+          await queue.finish(lease,entry.id,'cancelled','route_revoked');
+          return 'cancelled';
+        }
         await queue.finish(lease,entry.id,'review');
         return 'review';
       }
     }else if(action==='inspect'){
       const task=await phone.inspect(snapshot.active.taskId);
       const next=classifyRelayTask(snapshot.active,task);
-      if(next!=='wait')await queue.finish(lease,snapshot.active.id,next);
+      if(next!=='wait')await queue.finish(lease,snapshot.active.id,next,relayTaskReviewReason(snapshot.active,task));
     }else if(action==='review'){
       await queue.finish(lease,snapshot.active.id,'review');
     }else if(action==='reserve_stop'){

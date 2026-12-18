@@ -7059,3 +7059,40 @@ test('native member grant presets can be edited without enabling member or sendi
     [first.id,'ROOT_MERCHANT_GRANT_MESSAGE_PRESET_SAVED'])).rows).toEqual([{actor:h.root},{actor:h.root}]);
  }finally{await h.db.close();}
 });
+
+test('AC-885-009 root relay editor distinguishes shared and dedicated routes and shows safe per-chat outcomes',async({page})=>{
+ await page.setViewportSize({width:375,height:780});
+ await page.setContent('<section id="relay" hidden></section>');
+ await page.addScriptTag({content:fs.readFileSync(path.join(root,'platform/mobilerun-settings.js'),'utf8')});
+ await page.evaluate(()=>{
+  window.relayCalls=[];
+  const request=async(action,body)=>{
+   window.relayCalls.push({action,body});
+   if(action.endsWith('.reports'))return {rows:[{
+    id:'event-1',bookingId:'booking-1',createdAt:'2026-12-18T01:00:00Z',mode:'dedicated',
+    eventKind:'created',destination:'甲櫃檯',status:'review',reason:'chat_ambiguous',
+   }],hasMore:false};
+   if(action.endsWith('.save'))return {mode:body.mode,names:body.names,revision:'v2',epoch:'e2',testDispatchAvailable:true};
+   return body.tenantId?{mode:'dedicated',names:['甲櫃檯'],revision:'v1',epoch:'e1',testDispatchAvailable:true}
+    :{mode:null,names:['共用櫃檯'],revision:'shared'};
+  };
+  window.RootMobilerunSettings.sync(document.querySelector('#relay'),request,[{id:'fixture-shop',name:'驗收商家'}],true);
+ });
+ await page.getByText('LINE 預約轉傳設定',{exact:true}).click();
+ const field=page.getByLabel('聊天室完整名稱（每行一個）');
+ await expect(field).toHaveValue('共用櫃檯');
+ await page.getByLabel('設定對象').selectOption('fixture-shop');
+ await expect(field).toHaveValue('甲櫃檯');
+ await expect(page.getByText('聊天室名稱重複',{exact:true})).toBeVisible();
+ await field.fill('甲櫃檯\n乙櫃檯');
+ await page.getByLabel('確認聊天室成員均獲授權接收此設定所涵蓋的預約通知').check();
+ await page.getByRole('button',{name:'儲存轉傳設定'}).click();
+ await expect(page.getByRole('status').filter({hasText:'聊天室設定已儲存'})).toBeVisible();
+ expect(await page.evaluate(()=>window.relayCalls.find(c=>c.action.endsWith('.save')).body)).toMatchObject({
+  tenantId:'fixture-shop',mode:'dedicated',names:['甲櫃檯','乙櫃檯'],epoch:'e1',revision:'v1',confirmRecipients:true,
+ });
+ await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ await page.evaluate(()=>window.RootMobilerunSettings.clear());
+ await expect(page.locator('#relay')).toBeHidden();
+ await expect(page.getByText('甲櫃檯',{exact:true})).toHaveCount(0);
+});

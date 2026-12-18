@@ -305,4 +305,7 @@ test('Mobilerun relay is not in the protected production release plan', () => {
   const hasCancelSnapshot=p=>p.migrations.some(m=>m.filename==='20261218001500_mobilerun_cancel_request_snapshot.sql');
   assert.equal(hasCancelSnapshot(prod),false);
   assert.equal(hasCancelSnapshot(testPlan),true);
+  const hasRoutes=p=>p.migrations.some(m=>m.filename==='20261218030128_mobilerun_destination_routes.sql');
+  assert.equal(hasRoutes(prod),false);
+  assert.equal(hasRoutes(testPlan),true);
 });
