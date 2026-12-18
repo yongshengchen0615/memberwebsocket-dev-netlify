@@ -56,12 +56,18 @@ export async function relayTick({queue,phone}) {
   const lease=await queue.acquire();
   if(!lease)return 'lease_busy';
   try{
-    const [device,snapshot]=await Promise.all([phone.status(),queue.snapshot(lease)]);
+    const [device,initial]=await Promise.all([phone.status(),queue.snapshot(lease)]);
+    let snapshot=initial;
+    if(device.busy===false&&device.state==='ready'&&snapshot.phase==='starting'){
+      if(!await queue.reconcileDevice(lease,device.state))return 'changed';
+      // Re-read under this lease; never claim using the pre-transition queue state.
+      // This removes a scheduler interval when this worker sees our phone become ready.
+      snapshot=await queue.snapshot(lease);
+      if(snapshot?.phase!=='owned'||snapshot.enabled!==true||snapshot.active||snapshot.queued<=0)return 'reconciled';
+    }
     const phase=snapshot.phase;
-    if(device.busy===false&&(
-      (phase==='starting'&&device.state==='ready')||
-      ((phase==='stopping'||phase==='owned')&&device.state==='stopped'&&!snapshot.active)
-    )){
+    if(device.busy===false&&device.state==='stopped'&&
+      (phase==='stopping'||phase==='owned')&&!snapshot.active){
       return await queue.reconcileDevice(lease,device.state)?'reconciled':'changed';
     }
     if(phase==='starting'||phase==='stopping'||phase==='review')return 'wait';
