@@ -239,3 +239,23 @@ test('AC-888 reconciliation cannot dispatch without a fresh, owned, enabled lane
   assert.equal(release,1);
  }
 });
+
+test('AC-900 approved frontdesk copy preserves field order and does not submit after revocation',async()=>{
+ const {formatRelayBooking}=await load();
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const cancellation=formatRelayBooking({...seed,eventKind:'cancelled',frontdeskBusiness:'合成商家'},
+  {allowContact:true,ordinaryFormat:true,frontdeskFormat:true});
+ assert.match(cancellation,/^------取消預約-----\n商家：合成商家\n預約日期：2026-12-24\n預約時間：08:30\n預約人：合成王小姐\n電話：0900000000\n預約人數：2 位\n\n第一位預約/);
+ assert.doesNotMatch(cancellation,/TEST-|測試編號/);
+ const entry={reference:seed.reference,destination:'合成櫃檯',ordinaryFormat:true,frontdeskFormat:true};
+ let allowed=false, submits=0;
+ const options={key:'synthetic-mock',deviceId:'10000000-0000-4000-8000-000000000099',
+  fetchImpl:async()=>{submits++;return new Response('{"id":"synthetic-task"}');}};
+ await assert.rejects(mobilerunPhone(options).submit(entry,cancellation),/RELAY_DESTINATION_OR_MESSAGE_INVALID/);
+ const phone=mobilerunPhone({...options,authorizeDestination:async candidate=>candidate===entry&&allowed});
+ await assert.rejects(phone.submit(entry,cancellation),/RELAY_DESTINATION_UNAUTHORIZED/);
+ assert.equal(submits,0);
+ allowed=true;
+ assert.equal(await phone.submit(entry,cancellation),'synthetic-task');
+ assert.equal(submits,1);
+});

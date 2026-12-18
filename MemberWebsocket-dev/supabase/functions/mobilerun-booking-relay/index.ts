@@ -36,6 +36,9 @@ Deno.serve(async request => {
       rpc('mobilerun_relay_worker',{p_tenant:id,p_action,p_lease,p_job,p_value});
     const authorize = (lease: string, job: string, destination: string) =>
       rpc('mobilerun_relay_authorize_destination',{p_tenant:id,p_lease:lease,p_job:job,p_chat:destination});
+    const authorizeDispatch = (entry: {dispatchLease:string,id:string,destination:string,ordinaryFormat?:boolean}) =>
+      rpc('mobilerun_relay_authorize_dispatch',{p_tenant:id,p_lease:entry.dispatchLease,p_job:entry.id,
+        p_chat:entry.destination,p_has_contact:entry.ordinaryFormat===true});
     const queue = {
       acquire: () => call('acquire'),
       release: (l: string) => call('release',l),
@@ -51,13 +54,14 @@ Deno.serve(async request => {
         if(!job)return null;
         const reference=refOf(job.id);
         const source=await rpc('mobilerun_relay_claimed_payload',{p_tenant:id,p_lease:l,p_job:job.id});
-        const {contact,...facts}=source??{};
+        const {contact,frontdeskContact,...facts}=source??{};
         // The TEST RPC attaches contact only when the active lease and the single-booking grant match.
         const ordinaryFormat=Boolean(contact);
+        const frontdeskFormat=ordinaryFormat&&frontdeskContact===true;
         const booking=source?{...facts,reference,eventKind:job.eventKind,
           name:ordinaryFormat?contact.name:'（姓名未轉傳）',phone:ordinaryFormat?contact.phone:'（電話未轉傳）'}:null;
         const blocked=!source && !await authorize(l,job.id,job.destination);
-        return {...job,reference,booking,ordinaryFormat,allowContact:true,blocked,dispatchLease:l};
+        return {...job,reference,booking,ordinaryFormat,frontdeskFormat,allowContact:true,blocked,dispatchLease:l};
       },
       recordTask: (l: string,j: string,task: string) => call('record_task',l,j,task),
       finish: (l: string,j: string,status: string,reason: string|null=null) =>
@@ -68,7 +72,7 @@ Deno.serve(async request => {
       reconcileDevice: (l: string,state: string) => call('reconcile',l,null,state),
     };
     const phone=mobilerunPhone({key:Deno.env.get('MOBILERUN_API_KEY'),deviceId:'aa76b478-5d29-4ef0-81da-f5a2ec2f5dc2',
-      authorizeDestination: async entry=>await authorize(entry.dispatchLease,entry.id,entry.destination)===true});
+      authorizeDestination: async entry=>await authorizeDispatch(entry)===true});
     await relayTick({queue,phone});
   }
   try{

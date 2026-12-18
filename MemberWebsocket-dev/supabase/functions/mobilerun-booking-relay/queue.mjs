@@ -1,6 +1,6 @@
 import '../../../booking-copy-text.js';
 
-export function formatRelayBooking(booking,{allowContact=false,allowNotes=false,ordinaryFormat=false}={}) {
+export function formatRelayBooking(booking,{allowContact=false,allowNotes=false,ordinaryFormat=false,frontdeskFormat=false}={}) {
   const people=booking?.participants;
   if(!Array.isArray(people)||!Number.isInteger(booking.partySize)||booking.partySize<1||
     people.length!==booking.partySize||people.some((p,i)=>p?.position!==i+1||!p.items?.length)||
@@ -18,7 +18,10 @@ export function formatRelayBooking(booking,{allowContact=false,allowNotes=false,
     participants:people.map(p=>({...p,memberNote:allowNotes&&!ordinaryFormat?p.memberNote:''})),
   };
   const header=booking.eventKind==='cancelled'?'------取消預約-----\n':'';
-  return header+globalThis.BookingCopyText.formatClipboard(sanitized,{includePhone:allowContact});
+  const text=globalThis.BookingCopyText.formatClipboard(sanitized,{includePhone:allowContact});
+  const shop=String(booking.frontdeskBusiness??'').replace(/[\p{Cc}\p{Cf}]+/gu,' ').trim().slice(0,100);
+  const frontdeskText=(shop?'商家：'+shop+'\n':'')+text.replace(/^日期：([^\n]+)\n時間：/,'預約日期：$1\n預約時間：');
+  return header+(frontdeskFormat?frontdeskText:text);
 }
 
 export function classifyRelayTask(job,task) {
@@ -94,7 +97,7 @@ export async function relayTick({queue,phone}) {
         return 'review';
       }
       let body;
-      try{body=formatRelayBooking(entry.booking,{allowContact:entry.allowContact===true,allowNotes:entry.allowNotes===true,ordinaryFormat:entry.ordinaryFormat===true});}
+      try{body=formatRelayBooking(entry.booking,{allowContact:entry.allowContact===true,allowNotes:entry.allowNotes===true,ordinaryFormat:entry.ordinaryFormat===true,frontdeskFormat:entry.frontdeskFormat===true});}
       catch{await queue.finish(lease,entry.id,'review');return 'review';}
       try{
         const taskId=await phone.submit(entry,body);
