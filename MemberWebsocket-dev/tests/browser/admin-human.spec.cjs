@@ -1583,6 +1583,38 @@ test('BOOKING_PARTICIPANTS_SOLO_ITEMS — only compatible services can be chosen
   expect(calls(info.fixture,'admin.booking.participants.items.update')).toHaveLength(0);
 });
 
+test('BOOKING_PARTICIPANTS_SOLO_LEGACY — repair incompatible stored service before primary reassignment',async({page:p},info)=>{
+  seedBooking(info.fixture,'confirmed');
+  Object.assign(info.fixture.settings,{requirePrimaryTechnician:true,primaryTechnicianId:'tech-1'});
+  Object.assign(info.fixture.technicians[0],{gender:'male',allowedServiceIds:['service-1','service-3']});
+  Object.assign(info.fixture.technicians[1],{gender:'female',allowedServiceIds:['service-1','service-2']});
+  info.fixture.services[1].femaleRequiresFemaleTechnician=true;
+  info.fixture.services.push({...info.fixture.services[0],serviceId:'service-3',title:'QA primary-only'});
+  info.fixture.groups['booking-1']={partySize:1,participants:[{
+    position:1,gender:'female',technicianId:'tech-2',technicianName:'QA secondary',
+    items:[{...info.fixture.bookings[0].items[0],serviceId:'service-2'}],
+  }]};
+  await booking(p,'bookingAdminQueueSubtab');
+  await p.locator('[data-booking-filter="confirmed"]').click();
+  const card=await expandGeneralBooking(p);
+  await card.getByRole('button',{name:'修改此位項目'}).click();
+  const modal=p.locator('#bookingAdminCrudModal');
+  const rows=modal.locator('[data-participant-item-rows]');
+  await expect(modal).toBeVisible();
+  await expect(rows.locator('input[value="service-2"]')).toHaveCount(0);
+  await expect(rows.locator('input[value="service-3"]')).toHaveCount(0);
+  await rows.locator('input[value="service-1"]').check();
+  await modal.locator('button[type="submit"]').click();
+  await expect(modal).toBeHidden();
+  expect(info.fixture.groups['booking-1'].participants[0].technicianId).toBe('tech-2');
+  expect(info.fixture.groups['booking-1'].participants[0].items.map(item=>item.serviceId)).toEqual(['service-1']);
+  await card.getByRole('button',{name:'修改此位技師'}).click();
+  await expect(modal.locator('[data-participant-technician]')).toHaveValue('tech-1');
+  await modal.locator('button[type="submit"]').click();
+  await expect(modal).toBeHidden();
+  expect(info.fixture.groups['booking-1'].participants[0].technicianId).toBe('tech-1');
+});
+
 for(const action of ['approve','reject'])test('BOOKING_CANCELLATION_'+action+' — review request and verify resulting queue',async({page:p},info)=>{
   seedBooking(info.fixture,'confirmed');info.fixture.bookings[0].cancellationRequestedAt=version;await booking(p,'bookingAdminQueueSubtab');await p.locator('[data-booking-filter="confirmed"]').click();await expect(p.locator('#bookingAdminQueue')).toContainText('取消申請');await expect((await expandGeneralBooking(p)).locator('[data-booking-benefits-action]')).toHaveCount(0);await click(p,'bookingCancellationRequestFilter');await p.locator('[data-booking-admin-action="'+action+'-cancellation"]').click();await expect.poll(()=>calls(info.fixture,'admin.'+action).length).toBe(1);expect(info.fixture.bookings[0].status).toBe(action==='approve'?'cancelled':'confirmed');await expect(p.locator('#bookingCancellationReviewEmpty')).toBeVisible();
 });
@@ -2112,7 +2144,7 @@ test('AC-ADMIN-REGISTER-010 — single person can only book the designated prima
   });
   info.fixture.technicians[0].gender='male';
   info.fixture.services[1].femaleRequiresFemaleTechnician=true;
-  await p.setViewportSize({width:375,height:780});
+  if (typeof p.setViewportSize==='function') await p.setViewportSize({width:375,height:780});
   await booking(p,'bookingAdminQueueSubtab');
   await click(p,'bookingAdminPhoneCreateButton');
   const form=p.locator('[data-phone-booking-form]');
@@ -2135,9 +2167,9 @@ test('AC-ADMIN-REGISTER-010 — single person can only book the designated prima
   expect(calls(info.fixture,'admin.booking.phone.create')).toHaveLength(0);
 });
 
-test('AC-ADMIN-REGISTER-009 — removing the only primary guest reassigns and reveals the remaining guest',async({page:p},info)=>{
+for (const multi of [false,true]) test(`AC-ADMIN-REGISTER-009 — removing sole primary reassigns the first guest (${multi?'two remaining':'one remaining'})`,async({page:p},info)=>{
   Object.assign(info.fixture.settings,{
-    technicianHoursEnabled:true,requirePrimaryTechnician:true,primaryTechnicianId:'tech-1',maxPartySize:2,
+    technicianHoursEnabled:true,requirePrimaryTechnician:true,primaryTechnicianId:'tech-1',maxPartySize:multi?3:2,allowMemberOnsiteGeneral:true,
   });
   info.fixture.technicians[0].gender='male';
   info.fixture.technicians[1].gender='female';
@@ -2154,15 +2186,24 @@ test('AC-ADMIN-REGISTER-009 — removing the only primary guest reassigns and re
   await staff.selectOption('tech-2');
   const second=form.locator('[data-phone-participant="2"]');
   await second.locator('[data-phone-technician]').selectOption('tech-1');
+  if(multi) {
+    await second.locator('[data-phone-focus="gender"]').selectOption('male');
+    await second.getByRole('button',{name:'增加 QA service',exact:true}).click();
+    await form.getByRole('button',{name:'新增預約人',exact:true}).click();
+    const third=form.locator('[data-phone-participant="3"]');
+    await third.locator('[data-phone-focus="gender"]').selectOption('male');
+    await third.locator('[data-phone-technician]').selectOption('$onsite');
+    await third.getByRole('button',{name:'增加 QA service',exact:true}).click();
+  }
   await available.getByRole('button',{name:'增加 QA second service',exact:true}).click();
   await first.getByRole('button',{name:/仍要加入|確認加入/}).click();
   await expect(first.locator('[data-phone-selected-list]')).toContainText('QA second service');
-  await second.getByRole('button',{name:'移除第 2 位預約人'}).click();
+  await second.getByRole('button',{name:'移除第 2 位預約人',exact:true}).click();
   await expect(staff).toHaveValue('tech-1');
   await expect(first.getByRole('status').filter({hasText:'已改為主要技師'})).toBeVisible({timeout:1500});
   await expect(first.locator('[data-phone-selected-list]')).not.toContainText('QA second service');
   await expect(first.locator('[data-phone-selected-list]')).toContainText('QA service');
-  await expect(available.getByRole('button',{name:'增加 QA second service',exact:true})).toHaveCount(0);
+  if(!multi) await expect(available.getByRole('button',{name:'增加 QA second service',exact:true})).toHaveCount(0);
   await expect(form.locator('button[type="submit"]')).toBeDisabled();
   expect(calls(info.fixture,'admin.booking.phone.create')).toHaveLength(0);
 });

@@ -2633,6 +2633,12 @@
   }
 
 
+  function technicianOffersService(technician, gender, service) {
+    const ids = technician?.allowedServiceIds ?? technician?.allowed_service_ids;
+    return Boolean(technician) && (!Array.isArray(ids) || ids.some(id => String(id) === String(service.serviceId))) &&
+      !(gender === 'female' && technician.gender !== 'female' && service.femaleRequiresFemaleTechnician === true);
+  }
+
   function openPhoneBookingModal() {
     if (els.bookingAdminPhoneCreateButton.disabled || !canConfigureBooking() || parkedBooking() || window.NativeAdminWorkbench) return;
     const services = (state.catalog.services || []).filter((service) =>
@@ -2715,17 +2721,13 @@
     const isOnsite = value => value === '$onsite' || value === '$onsiteFemale';
     const singlePrimaryRequired = () => roster && people.length === 1 && settings.requirePrimaryTechnician === true;
     const primaryStaff = technicians.find(tech => techId(tech) === primaryId);
-    const serviceAllowedForPerson = (person, service) => {
-      if (!person || !singlePrimaryRequired()) return true;
-      const ids = primaryStaff?.allowedServiceIds ?? primaryStaff?.allowed_service_ids;
-      return Boolean(primaryStaff) && (!Array.isArray(ids) || ids.includes(service.serviceId)) &&
-        !(person.gender === 'female' && primaryStaff.gender !== 'female' && service.femaleRequiresFemaleTechnician === true);
-    };
-    function discardIncompatibleSingleServices(person) {
-      if (!singlePrimaryRequired() || !primaryStaff) return false;
+    const serviceAllowedForPerson = (person, service) => !person || !singlePrimaryRequired() ||
+      technicianOffersService(primaryStaff, person.gender, service);
+    function discardIncompatiblePrimaryServices(person) {
+      if (!primaryStaff) return false;
       let removed = false;
       for (const service of personServices(person)) {
-        if (!serviceAllowedForPerson(person, service)) {
+        if (!technicianOffersService(primaryStaff, person.gender, service)) {
           person.items.delete(service.serviceId);
           removed = true;
         }
@@ -2849,7 +2851,7 @@
             const first = people[0];
             if (removedPrimary && !people.some(guest => guest.technician === primaryId)) {
               first.technician = primaryStaff ? primaryId : '';
-              const removedItems = discardIncompatibleSingleServices(first);
+              const removedItems = discardIncompatiblePrimaryServices(first);
               first.primaryChangeNotice = primaryStaff
                 ? '第一位已改為主要技師。' + (removedItems ? '已移除不符合的服務，請重新選擇。' : '請重新選擇預約時段。')
                 : '主要技師目前不可預約，請確認技師設定。';
@@ -3257,7 +3259,7 @@
       const restoreFocus = document.activeElement === salutationInput;
       const first = people[0];
       first.gender = defaultGender();
-      if (discardIncompatibleSingleServices(first)) {
+      if (singlePrimaryRequired() && discardIncompatiblePrimaryServices(first)) {
         first.primaryChangeNotice = '已移除不符合的服務，請重新選擇。';
       }
       updatePeople();
@@ -3909,32 +3911,35 @@
     if (!participant || !catalog.length) return window.alert('目前沒有可供管理員選擇的服務項目。');
     const {required,primaryId}=participantEditPrimarySettings();
     const soloPrimary=group.participants.length===1&&required&&Boolean(primaryId);
-    const primary=soloPrimary?(state.booking.technicians||[]).find(t=>String(t.technicianId)===primaryId&&t.isActive):null;
-    if (soloPrimary&&(!primary||String(participant.technicianId||'')!==primaryId)) {
-      return window.alert(primary?'請先將這筆預約的技師改為主要技師，再修改服務項目。':'主要技師目前不可用，無法修改服務項目。');
-    }
+    const staff = state.booking.technicians || [];
+    const primary = soloPrimary ? staff.find(t => String(t.technicianId) === primaryId && t.isActive) : null;
+    if (soloPrimary && !primary) return window.alert('主要技師目前不可用，無法修改服務項目。');
+    const assignedId = String(participant.technicianId || '');
+    const needsReassignment = soloPrimary && assignedId !== primaryId;
+    const assigned = needsReassignment && assignedId ? staff.find(t => String(t.technicianId) === assignedId) : null;
 
     const current = new Map((participant.items || []).map((item) => [String(item.serviceId || ''), Math.max(1, Number(item.quantity || 1))]));
-    const allowedIds=primary?.allowedServiceIds??primary?.allowed_service_ids;
-    const services=soloPrimary?catalog.filter(service=>
-      (service.isActive!==false||current.has(String(service.serviceId)))&&
-      (!Array.isArray(allowedIds)||allowedIds.includes(service.serviceId))&&
-      !(participant.gender==='female'&&primary.gender!=='female'&&service.femaleRequiresFemaleTechnician===true)
-    ):catalog;
-    const excludedSaved=soloPrimary&&[...current.keys()].some(id=>!services.some(service=>String(service.serviceId)===id));
+    const services = soloPrimary ? catalog.filter(service =>
+      (service.isActive !== false || current.has(String(service.serviceId))) &&
+      technicianOffersService(primary, participant.gender, service) &&
+      (!assigned || technicianOffersService(assigned, participant.gender, service))
+    ) : catalog;
+    const excludedSaved = soloPrimary && [...current.keys()].some(id => !services.some(service => String(service.serviceId) === id));
     els.bookingAdminCrudModalTitle.textContent = `${participantLabel(participantIndex)}｜修改項目`;
     els.bookingAdminCrudModalBody.innerHTML = '<form class="booking-admin-form"><p class="booking-admin-time">只修改這一位的預約項目與數量；系統會重新計算整筆預約時間。</p><div data-participant-item-rows style="display:grid;gap:10px"></div><div data-modal-message class="form-message hidden"></div><div class="booking-admin-modal-actions"><button data-cancel class="button button-outline" type="button">取消</button><button class="button button-dark" type="submit">儲存修改</button></div></form>';
     const form = els.bookingAdminCrudModalBody.querySelector('form');
     if(window.NativeAdminWorkbench) form.dataset.nativeBookingEdit='true';
     const rows = form.querySelector('[data-participant-item-rows]');
-    if (soloPrimary&&(!services.length||excludedSaved)) {
-      const note=document.createElement('p');
-      note.setAttribute('role','status');
-      note.textContent=services.length
-        ? '原預約有不符合主要技師資格的服務，無法保留。請確認合適的項目再儲存；取消不會改動原預約。'
-        : '主要技師目前沒有符合這位預約人條件的服務，無法儲存。';
+    if (soloPrimary && (!services.length || excludedSaved || needsReassignment)) {
+      const note = document.createElement('p');
+      note.setAttribute('role', 'status');
+      note.textContent = !services.length
+        ? (needsReassignment && assigned ? '原技師與主要技師目前沒有共同符合的服務，無法先修改項目。' : '主要技師目前沒有符合這位預約人條件的服務，無法儲存。')
+        : needsReassignment
+        ? '這筆預約尚未安排主要技師。請先儲存符合條件的服務，再使用「修改此位技師」完成改派。取消不會改動原預約。'
+        : '原預約有不符合主要技師資格的服務，無法保留。請確認合適的項目再儲存；取消不會改動原預約。';
       rows.before(note);
-      if(!services.length)form.querySelector('button[type="submit"]').disabled=true;
+      if (!services.length) form.querySelector('button[type="submit"]').disabled = true;
     }
 
     services.forEach((service) => {
