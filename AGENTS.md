@@ -118,7 +118,7 @@
 
 ## 六、敏捷式開發（Scrumban）
 
-採用 **輕量 Scrum＋Kanban**：建議一週迭代、每輪 Sprint Goal、工作中 WIP 上限兩條主動修改 PR、Daily async、Sprint Review 與 Retrospective。每項工作開始要達 Definition of Ready（DoR），結束要達 Definition of Done（DoD）；P0 可調整迭代承諾但不得跳過安全、測試與發布 Gate。
+採用 **輕量 Scrum＋Kanban**：建議一週迭代、每輪 Sprint Goal、工作中 WIP 上限一張實作卡（含正常 CI、審查與部署等待）、Daily async、Sprint Review 與 Retrospective。每項工作開始要達 Definition of Ready（DoR），結束要達 Definition of Done（DoD）；P0 可調整迭代承諾，但須先停住現行卡並記錄交接，不得並行，也不得跳過安全、測試與發布 Gate。Trello 排序並分開「開發待辦」與「驗收」，GitHub 保留同版證據；已部署且通知可驗收後直接接下一張，不代勾本人驗收。
 
 沿用 Project #5 十個 Status，不新增或假設已存在的 Sprint 欄位，未達 DoD 不因 PR 合併或 Sprint 結束就標完成。完整流程與模板見 [docs/AGILE_DEVELOPMENT.md](docs/AGILE_DEVELOPMENT.md)。
 
