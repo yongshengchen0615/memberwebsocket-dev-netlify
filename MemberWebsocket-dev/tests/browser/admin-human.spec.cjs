@@ -1543,7 +1543,14 @@ test('BOOKING_BENEFITS — owned points/event select, limit refusal, save, reope
 });
 test('BOOKING_PARTICIPANTS — per-person items and technician edits with duplicate/primary validation',async({page:p},info)=>{
   seedBooking(info.fixture);info.fixture.groups['booking-1']={partySize:2,participants:[{position:1,technicianId:'tech-1',technicianName:'QA primary',items:info.fixture.bookings[0].items},{position:2,technicianId:'tech-2',technicianName:'QA secondary',items:info.fixture.bookings[0].items}]};
-  await booking(p,'bookingAdminQueueSubtab');await (await expandGeneralBooking(p)).getByRole('button',{name:'修改此位項目'}).nth(1).click();await p.locator('[data-participant-item-rows] input[value="service-2"]').check();await p.locator('#bookingAdminCrudModal button[type="submit"]').click();await expect(p.locator('#bookingAdminCrudModal')).toBeHidden();expect(info.fixture.groups['booking-1'].participants[1].items).toHaveLength(2);
+  info.fixture.services.find(service=>service.serviceId==='service-1').serviceType='腳底';
+  info.fixture.services.find(service=>service.serviceId==='service-2').serviceType='指壓';
+  await booking(p,'bookingAdminQueueSubtab');await (await expandGeneralBooking(p)).getByRole('button',{name:'修改此位項目'}).nth(1).click();
+  const form=p.locator('#bookingAdminCrudModal');
+  const foot=form.getByRole('region',{name:'腳底服務'}), body=form.getByRole('region',{name:'指壓服務'});
+  await expect(foot.locator('input[value="service-1"]')).toBeChecked();
+  await expect(body).toHaveAttribute('data-service-type-color',/^\d+$/);
+  await body.locator('input[value="service-2"]').check();await p.locator('#bookingAdminCrudModal button[type="submit"]').click();await expect(p.locator('#bookingAdminCrudModal')).toBeHidden();expect(info.fixture.groups['booking-1'].participants[1].items).toHaveLength(2);
   await p.locator('#bookingAdminQueue').getByRole('button',{name:'修改此位技師'}).nth(1).click();await p.locator('[data-participant-technician]').selectOption('tech-1');await p.locator('#bookingAdminCrudModal button[type="submit"]').click();await expect(p.locator('[data-modal-message]')).toContainText('不可重複');await p.locator('[data-participant-technician]').selectOption('');await p.locator('#bookingAdminCrudModal button[type="submit"]').click();await expect(p.locator('#bookingAdminCrudModal')).toBeHidden();expect(info.fixture.groups['booking-1'].participants[1].technicianId).toBe('');
   await p.locator('#bookingAdminQueue').getByRole('button',{name:'修改此位技師'}).first().click();await p.locator('[data-participant-technician]').selectOption('');await p.locator('#bookingAdminCrudModal button[type="submit"]').click();await expect(p.locator('[data-modal-message]')).toContainText('主要技師');
 });

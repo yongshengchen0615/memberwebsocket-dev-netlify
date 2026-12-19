@@ -21,7 +21,8 @@ function visible(el){
 }
 function disabled(el){return Boolean(el?.matches(':disabled'));}
 function roleLocator(scope,role,{name,exact=false}={}){
-  const selector = role==='button'?'button,[role="button"]':'[role="'+role+'"]';
+  const selector = role==='button'?'button,[role="button"]'
+    :role==='region'?'[role="region"],section[aria-label]:not([role])':'[role="'+role+'"]';
   const candidates=scope.locator(selector);
   return new Locator(scope instanceof Page?scope:scope.page,()=>candidates.nodes().filter(node=>{
     if(!visible(node))return false;
@@ -107,7 +108,10 @@ function expectation(value,negate=false,poll=false,context=""){
     toHaveText:s=>check(v=>truth(typeof s==='string'?v.one().textContent.trim()===s:s.test(v.one().textContent),`Text ${v.one().textContent} expected ${s}`)),
     toContainText:s=>check(v=>truth(typeof s==='string'?v.one().textContent.includes(s):s.test(v.one().textContent),`Text ${v.one().textContent} expected ${s}`)),
     toHaveValue:s=>check(v=>truth(v.one().value===s,`Value ${v.one().value} expected ${s}`)),
-    toHaveAttribute:(k,s)=>check(v=>truth(v.one().getAttribute(k)===s,`Attribute ${k}`)),
+    toHaveAttribute:(k,s)=>check(v=>{
+      const actual=v.one().getAttribute(k);
+      truth(s instanceof RegExp?actual!==null&&s.test(actual):actual===s,`Attribute ${k}`);
+    }),
   };
 }
 const expect=(v,message)=>expectation(v,false,false,message);expect.poll=fn=>expectation(fn,false,true);

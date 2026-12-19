@@ -26,6 +26,7 @@
       browserAsset.searchParams.set('phone-person-cards', '20261217-4');
       browserAsset.searchParams.set('phone-date-touch', '20261217-1');
       browserAsset.searchParams.set('phone-primary-assignment', '20261217-1');
+      browserAsset.searchParams.set('participant-service-groups', '20261220-1');
       script.src = browserAsset.href;
     }
     if (name === 'booking-resources.js') {
@@ -61,6 +62,7 @@
   // Only behavior modules remain lazy so opening the admin shell cannot cause
   // a late stylesheet-driven layout shift.
   const preloadExtensions = [
+    ['../booking/service-type-color.js', 'booking-shared-type-color-map-20260918-4'],
     ['../booking/required-scroll.js', 'phone-required-guidance-20261216-1'],
     ['booking-risk.js', 'booking-risk-recovery-20261022-1-risk-tab-20261023-1-risk-ux-20261023-2-layout-20261028-1-figma-20261029-1-native-20261207-1-root-preconfigure-risk-20261208-1'],
     ['booking-always-open.js', 'booking-always-open-20260917-2'],

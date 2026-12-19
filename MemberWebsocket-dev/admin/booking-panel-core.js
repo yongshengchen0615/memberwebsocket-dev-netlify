@@ -3926,7 +3926,7 @@
     ) : catalog;
     const excludedSaved = soloPrimary && [...current.keys()].some(id => !services.some(service => String(service.serviceId) === id));
     els.bookingAdminCrudModalTitle.textContent = `${participantLabel(participantIndex)}｜修改項目`;
-    els.bookingAdminCrudModalBody.innerHTML = '<form class="booking-admin-form"><p class="booking-admin-time">只修改這一位的預約項目與數量；系統會重新計算整筆預約時間。</p><div data-participant-item-rows style="display:grid;gap:10px"></div><div data-modal-message class="form-message hidden"></div><div class="booking-admin-modal-actions"><button data-cancel class="button button-outline" type="button">取消</button><button class="button button-dark" type="submit">儲存修改</button></div></form>';
+    els.bookingAdminCrudModalBody.innerHTML = '<form class="booking-admin-form booking-participant-items-form"><p class="booking-admin-time">只修改這一位的預約項目與數量；系統會重新計算整筆預約時間。</p><div data-participant-item-rows style="display:grid;gap:10px"></div><div data-modal-message class="form-message hidden"></div><div class="booking-admin-modal-actions"><button data-cancel class="button button-outline" type="button">取消</button><button class="button button-dark" type="submit">儲存修改</button></div></form>';
     const form = els.bookingAdminCrudModalBody.querySelector('form');
     if(window.NativeAdminWorkbench) form.dataset.nativeBookingEdit='true';
     const rows = form.querySelector('[data-participant-item-rows]');
@@ -3942,7 +3942,29 @@
       if (!services.length) form.querySelector('button[type="submit"]').disabled = true;
     }
 
+    const serviceGroups = new Map();
+    const checkboxes = [];
     services.forEach((service) => {
+      const name = String(service.serviceType || '').trim() || '其他';
+      const palette = window.BookingServiceTypeColor;
+      const key = palette?.normalize(name) || name.toLowerCase();
+      let section = serviceGroups.get(key);
+      if (!section) {
+        section = document.createElement('section');
+        section.className = 'booking-phone-service-group';
+        section.setAttribute('aria-label', name + '服務');
+        const slot = palette?.slot(name);
+        if (Number.isInteger(slot)) {
+          section.dataset.serviceTypeColor = String(slot);
+          section.classList.add('booking-phone-type-' + slot);
+        }
+        const heading = document.createElement('strong');
+        heading.textContent = name;
+        section.append(heading);
+        rows.append(section);
+        serviceGroups.set(key, section);
+      }
+
       const row = document.createElement('label');
       row.className = 'booking-admin-toggle';
       row.style.alignItems = 'center';
@@ -3962,13 +3984,14 @@
       quantity.disabled = !checkbox.checked;
       checkbox.addEventListener('change', () => { quantity.disabled = !checkbox.checked; });
       row.append(checkbox, text, quantity);
-      rows.appendChild(row);
+      section.append(row);
+      checkboxes.push(checkbox);
     });
 
     form.querySelector('[data-cancel]').addEventListener('click', closeModal);
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
-      const selected = [...rows.querySelectorAll('input[type="checkbox"]:checked')].map((checkbox) => ({
+      const selected = checkboxes.filter(checkbox => checkbox.checked).map((checkbox) => ({
         serviceId: checkbox.value,
         quantity: Number(checkbox.closest('label')?.querySelector('select')?.value || 1),
       }));
