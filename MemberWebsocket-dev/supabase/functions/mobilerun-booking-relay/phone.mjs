@@ -6,8 +6,9 @@ const TASK_ID=/^[A-Za-z0-9-]{1,100}$/;
 const DESTINATION='櫃檯通知(測試)';
 
 /** @param {{key:string|undefined,deviceId:string,fetchImpl?:typeof fetch,
+ * now?:(()=>number),onObservation?:((event:{stage:string,elapsedMs:number,outcome:'ok'|'error'})=>void),
  * authorizeDestination?:((entry:{id:string,destination:string,dispatchLease:string,ordinaryFormat?:boolean})=>boolean|Promise<boolean>)|null}} options */
-export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestination=null}) {
+export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestination=null,now=()=>performance.now(),onObservation}) {
   if(typeof key!=='string'||!key||!DEVICE_ID.test(deviceId??''))throw Error('RELAY_PROVIDER_NOT_CONFIGURED');
   async function call(path,method='GET',payload) {
     const res=await fetchImpl(HOST+path,{
@@ -19,6 +20,28 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
     const raw=await res.text();
     return raw?JSON.parse(raw):null;
   }
+  // Only fixed stages, elapsed API time and success/failure leave this adapter.
+  // This does not measure device boot completion, screen actions or billed credits.
+  function emit(stage,started,outcome){
+    if(!onObservation)return;
+    try{
+      const elapsedMs=Math.round(now()-started);
+      if(Number.isSafeInteger(elapsedMs)&&elapsedMs>=0)onObservation({stage,elapsedMs,outcome});
+    }catch{/* Observations never change delivery or retry behavior. */}
+  }
+  /** @template T
+   * @param {string} stage @param {()=>Promise<T>} run
+   * @param {(result:T)=>boolean} [sample]
+   * @returns {Promise<T>} */
+  async function observe(stage,run,sample){
+    if(!onObservation)return await run();
+    const started=now();
+    let result;
+    try{result=await run();}
+    catch(error){emit(stage,started,'error');throw error;}
+    if(!sample||sample(result))emit(stage,started,'ok');
+    return result;
+  }
   const route='/devices/'+deviceId;
   return {
     async status(){
@@ -26,8 +49,8 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
       if(r?.id!==deviceId||r.platform!=='android')throw Error('RELAY_DEVICE_MISMATCH');
       return {state:String(r.state).toLowerCase(),busy:Boolean(r.activeTaskId)};
     },
-    resume:()=>call(route+'/resume','POST'),
-    stop:()=>call(route+'/stop','POST'),
+    resume:()=>observe('resume_api',()=>call(route+'/resume','POST')),
+    stop:()=>observe('stop_api',()=>call(route+'/stop','POST')),
     async submit(entry,message){
       const ordinary=entry?.ordinaryFormat===true;
       const destination=entry?.destination;
@@ -56,16 +79,20 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
         'Verify the chat header and compose this exact message, then send once only: '+JSON.stringify(message),
         'Never send twice. Verify a new outgoing bubble with the exact full message after the send action, in the same chat and without a visible sending error. A pre-existing identical bubble is not evidence. If verified, leave this chat open. Return sent_observed with the internal reference only if the new bubble is verified, otherwise return uncertain.',
       ].join('\n');
-      const r=await call('/tasks','POST',{deviceId,task,maxSteps:18,executionTimeout:115,recordingEnabled:false,
-        outputSchema:{type:'object',properties:{outcome:{enum:['sent_observed','login_required','chat_not_found','chat_ambiguous','uncertain']},reference:{type:'string'},chat:{type:'string'}},required:['outcome','reference','chat']}});
-      if(!TASK_ID.test(r?.id??''))throw Error('RELAY_TASK_ID_UNKNOWN');
-      return r.id;
+      return await observe('submit_api',async()=>{
+        const r=await call('/tasks','POST',{deviceId,task,maxSteps:18,executionTimeout:115,recordingEnabled:false,
+          outputSchema:{type:'object',properties:{outcome:{enum:['sent_observed','login_required','chat_not_found','chat_ambiguous','uncertain']},reference:{type:'string'},chat:{type:'string'}},required:['outcome','reference','chat']}});
+        if(!TASK_ID.test(r?.id??''))throw Error('RELAY_TASK_ID_UNKNOWN');
+        return r.id;
+      });
     },
     async inspect(id){
       if(!TASK_ID.test(id??''))throw Error('RELAY_TASK_ID_INVALID');
-      const r=await call('/tasks/'+id);
-      if(r?.task?.id!==id||r.task.deviceId!==deviceId)throw Error('RELAY_TASK_DEVICE_MISMATCH');
-      return {terminal:r.task.terminal===true,status:r.task.status,output:r.task.output};
+      return await observe('terminal_inspect_api',async()=>{
+        const r=await call('/tasks/'+id);
+        if(r?.task?.id!==id||r.task.deviceId!==deviceId)throw Error('RELAY_TASK_DEVICE_MISMATCH');
+        return {terminal:r.task.terminal===true,status:r.task.status,output:r.task.output};
+      },result=>result.terminal);
     },
   };
 }
