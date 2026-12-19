@@ -1,5 +1,6 @@
 (() => {
   'use strict';
+  const maxRooms=20,maxRoomNameLength=120;
   const prefix='platform.root.mobilerun.';
   const statusLabels={queued:'待傳送',submitting:'送出中',running:'傳送中',sent:'已送出',review:'待人工檢查',cancelled:'未傳送'};
   const reasonLabels={chat_not_found:'找不到聊天室',chat_ambiguous:'聊天室名稱重複',login_required:'LINE 需要重新登入',
@@ -45,13 +46,17 @@
     const header=node('div');header.className='dialog-heading';
     header.append(heading);
     const close=button(header,'關閉');
-    const introduction=node('p','僅測試站。每行輸入一個 LINE 聊天室的完整名稱，最多 20 個。清空後儲存會停止此商家的轉傳，不會補送既有預約。');
+    const introduction=node('p','僅測試站。每間商家最多可儲存 20 個聊天室。新增、修改或刪除後請儲存；刪除所有聊天室並儲存會停止轉傳，不會補送既有預約。');
     const dispatchStatus=node('p');
     dispatchStatus.append(node('strong','轉傳狀態：'));
     const dispatchValue=node('span','讀取中');dispatchValue.id='rootMerchantRelayDispatch';
     dispatchValue.setAttribute('aria-live','polite');dispatchStatus.append(dispatchValue);
     const form=node('form');
-    const names=input(form,'聊天室完整名稱（每行一個）','textarea',{rows:4,maxLength:2420,spellcheck:false});
+    const listTitle=node('h3','聊天室完整名稱');listTitle.className='mobilerun-room-title';
+    const rooms=node('ul');rooms.className='mobilerun-room-list';rooms.setAttribute('aria-label',listTitle.textContent);
+    const empty=node('p','尚無專用聊天室。');empty.className='hint';
+    form.append(listTitle,rooms,empty);
+    const add=button(form,'新增聊天室');add.classList.add('mobilerun-room-add');
     const listHint=node('p');listHint.className='hint';form.append(listHint);
     const approved=input(form,'確認這些聊天室的所有成員均可接收本商家的新預約及取消通知（含姓名與電話）','input',{type:'checkbox'});
     approved.closest('label').className='mobilerun-confirm';
@@ -71,24 +76,74 @@
     view=state;
     const current=(seq)=>view===state&&seq===state.fetchSequence;
 
+    const names=()=>Array.from(rooms.querySelectorAll('input'));
+    const draft=()=>names().map(field=>field.value);
+    function updateRoomControls() {
+      const locked=state.busy||!state.current;
+      empty.hidden=rooms.children.length!==0||locked;
+      add.disabled=locked||rooms.children.length>=maxRooms;
+      for(const control of rooms.querySelectorAll('input,button'))control.disabled=locked;
+      Array.from(rooms.children).forEach((row,index)=>{
+        row.querySelector('label span').textContent=`聊天室 ${index+1}`;
+        for(const action of row.querySelectorAll('button'))
+          action.setAttribute('aria-describedby',row.querySelector('label span').id);
+      });
+    }
+    function changed() {
+      approved.checked=false;
+      info.textContent='';
+      syncActivation();
+    }
+    let roomId=0;
+    function addRoom(name='',editing=false) {
+      const row=node('li');row.className='mobilerun-room';
+      const label=node('label'),caption=node('span');
+      caption.id='rootMerchantRelayRoom'+(++roomId);
+      const field=Object.assign(node('input'),{type:'text',value:name,maxLength:maxRoomNameLength,spellcheck:false,readOnly:!editing});
+      label.append(caption,field);row.append(label);
+      const controls=node('div');controls.className='mobilerun-room-actions';row.append(controls);
+      const edit=button(controls,editing?'完成修改':'修改'),remove=button(controls,'刪除');
+      row.addEventListener('input',changed);
+      edit.addEventListener('click',()=>{
+        field.readOnly=!field.readOnly;
+        edit.textContent=field.readOnly?'修改':'完成修改';
+        if(!field.readOnly)field.focus();
+      });
+      remove.addEventListener('click',()=>{
+        const sibling=row.nextElementSibling||row.previousElementSibling;
+        row.remove();updateRoomControls();changed();
+        (sibling?.querySelector('button')||add).focus();
+      });
+      rooms.append(row);
+      return field;
+    }
+    add.addEventListener('click',()=>{
+      if(add.disabled)return;
+      const field=addRoom('',true);
+      updateRoomControls();changed();field.focus();
+    });
+
     function syncActivation() {
       const activation=state.current?.activation;
       activationButton.hidden=!activation||activation.state==='legacy'||activation.state==='unavailable'&&!activation.enabled;
       activationButton.textContent=activation?.enabled?'停止轉傳':'開通轉傳';
-      const savedNames=(state.current?.names||[]).join('\n');
-      activationButton.disabled=state.busy||names.value!==savedNames||
+      const savedNames=state.current?.names||[],edited=draft();
+      activationButton.disabled=state.busy||edited.length!==savedNames.length||
+        edited.some((name,index)=>name!==savedNames[index])||
         (!activation?.enabled&&activation?.state!=='inactive'&&
           !(activation?.state==='authorization_required'&&approved.checked));
     }
     function lock(busy) {
       state.busy=busy;
-      names.disabled=approved.disabled=save.disabled=busy||!state.current;
+      approved.disabled=save.disabled=busy||!state.current;
+      updateRoomControls();
       reload.disabled=close.disabled=busy;
       syncActivation();
     }
     function apply(data) {
       state.current=data;
-      names.value=(data.names||[]).join('\n');
+      rooms.replaceChildren();
+      for(const name of data.names||[])addRoom(name);
       approved.checked=false;
       dispatchValue.textContent=data.testDispatchAvailable===false?'尚未開放'
         :data.testDispatchAvailable!==true?'目前無法確認'
@@ -102,7 +157,7 @@
       if(data.activation?.state&&Object.hasOwn(activationLabels,data.activation.state))
         dispatchValue.textContent=activationLabels[data.activation.state];
       listHint.textContent=data.mode==='shared'
-        ? '目前沿用舊共用設定。未儲存前不會更動收件人；欄位只顯示此商家專用名單。儲存名單後會改用此名單，空白則停用。'
+        ? '目前沿用舊共用設定。未儲存前不會更動收件人；此處只顯示該商家的專用名單。儲存後會改用此名單；沒有聊天室則停用。'
         : data.configured===false
           ? '尚未儲存商家設定。未儲存前保留現有轉傳。'
           : data.mode==='off'
@@ -113,7 +168,7 @@
     async function load() {
       const seq=++state.fetchSequence;
       state.current=null;
-      names.value='';approved.checked=false;listHint.textContent='';
+      rooms.replaceChildren();approved.checked=false;listHint.textContent='';
       dispatchValue.textContent='讀取中';
       lock(true);info.textContent='正在讀取聊天室設定…';
       try {
@@ -166,9 +221,19 @@
     }
     async function submit(event) {
       event.preventDefault();if(state.busy||!state.current)return;
-      const list=names.value.split(/\r?\n/u).map(name=>name.trim()).filter(Boolean);
-      if(list.length>20||list.some(name=>name.length>120)||new Set(list).size!==list.length){
-        info.textContent='每行一個完整名稱，最多 20 個且不可重複。';return;
+      const list=draft().map(name=>name.trim());
+      const blank=list.indexOf('');
+      if(blank!==-1){
+        info.textContent='請填寫每個聊天室的完整名稱，或刪除空白的聊天室。';
+        const field=names()[blank];
+        if(field.readOnly)field.closest('li').querySelector('button').click();
+        field.focus();return;
+      }
+      if(new Set(list).size!==list.length){
+        info.textContent='聊天室名稱不可重複。';return;
+      }
+      if(list.length>maxRooms||list.some(name=>name.length>maxRoomNameLength)){
+        info.textContent='最多 20 個聊天室，每個名稱最多 120 字。';return;
       }
       const selectedMode=list.length?'dedicated':'off';
       if(list.length&&!approved.checked){
@@ -222,7 +287,7 @@
     activationButton.addEventListener('click',()=>void toggleActivation());
     form.addEventListener('submit',submit);
     approved.addEventListener('change',syncActivation);
-    names.addEventListener('input',()=>{approved.checked=false;syncActivation();});
+
     close.addEventListener('click',clear);
     panel.oncancel=event=>{event.preventDefault();if(!state.busy)clear();};
     reload.addEventListener('click',()=>void load());
