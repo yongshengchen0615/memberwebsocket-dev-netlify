@@ -10,15 +10,15 @@ for(const prior of ['legacy','route_required','authorization_required']){
   await page.addScriptTag({content:fs.readFileSync(path.join(root,'platform/mobilerun-settings.js'),'utf8')});
   await page.evaluate(prior=>{
    window.relayCalls=[];
-   let saved=false;
+   let saved=false,empty=false;
    const fresh=prior==='route_required';
    window.RootMobilerunSettings.open(document.querySelector('#relay'),async(action,body)=>{
     window.relayCalls.push({action,body});
-    if(action.endsWith('.saveEnabled'))saved=true;
-    return {mode:fresh&&!saved?'off':'dedicated',configured:!fresh||saved,names:fresh&&!saved?[]:['合成櫃檯'],
+    if(action.endsWith('.saveEnabled')){saved=true;empty=body.names.length===0;}
+    return {mode:(fresh&&!saved)||empty?'off':'dedicated',configured:!fresh||saved,names:(fresh&&!saved)||empty?[]:['合成櫃檯'],
      revision:fresh&&!saved?null:'r2',epoch:fresh&&!saved?null:'e2',
-     testDispatchAvailable:saved||prior==='legacy',activation:{state:prior==='legacy'?'legacy':saved?'active':prior,
-      enabled:saved||!fresh,contactAuthorizationRequired:prior==='legacy'&&!saved}};
+     testDispatchAvailable:saved||prior==='legacy',activation:{state:prior==='legacy'?'legacy':empty?'route_required':saved?'active':prior,
+      enabled:prior==='legacy'||!empty&&(saved||!fresh),contactAuthorizationRequired:prior==='legacy'&&!saved}};
    },{id:'fixture-selected-shop',name:'測試商家'});
   },prior);
   if(prior==='route_required'){
@@ -29,11 +29,18 @@ for(const prior of ['legacy','route_required','authorization_required']){
   await expect(save).toBeEnabled();
   await expect(page.getByText(/儲存後會向這些聊天室轉傳/)).toBeVisible();
   await expect(page.getByRole('checkbox')).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'停止轉傳',exact:true})).toHaveCount(0);
   await save.click();
   await expect(page.locator('#relay form').getByRole('status')).toContainText('不會補送');
+  await expect(page.getByRole('button',{name:'停止轉傳',exact:true})).toHaveCount(0);
+  await expect(page.locator('#rootMerchantRelayDispatch')).toHaveText('轉傳已開通');
+  await page.getByRole('button',{name:'刪除',exact:true}).click();
+  await page.getByRole('button',{name:'儲存聊天室設定'}).click();
+  await expect(page.locator('#rootMerchantRelayDispatch')).toHaveText('已停用');
   expect(await page.evaluate(()=>window.relayCalls.slice(1))).toEqual([
    {action:'platform.root.mobilerun.settings.saveEnabled',body:{tenantId:'fixture-selected-shop',names:['合成櫃檯'],
     revision:prior==='route_required'?null:'r2',epoch:prior==='route_required'?null:'e2'}},
+   {action:'platform.root.mobilerun.settings.saveEnabled',body:{tenantId:'fixture-selected-shop',names:[],revision:'r2',epoch:'e2'}},
   ]);
  });
 }

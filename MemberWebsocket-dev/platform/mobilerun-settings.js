@@ -61,7 +61,6 @@
     const info=live(form),actions=node('div');
     actions.className='form-actions';form.append(actions);
     const reload=button(actions,'重新讀取'),save=button(actions,'儲存並啟用轉傳','submit');
-    const activationButton=button(actions,'停止轉傳');activationButton.hidden=true;
     const report=node('section');
     report.append(node('h3','最近轉傳紀錄'));
     const filter=input(report,'依聊天室完整名稱篩選','input',{maxLength:120});
@@ -89,7 +88,7 @@
     }
     function changed() {
       info.textContent='';
-      syncActivation();
+      syncSaveLabel();
     }
     let roomId=0;
     function addRoom(name='',editing=false) {
@@ -120,20 +119,15 @@
       updateRoomControls();changed();field.focus();
     });
 
-    function syncActivation() {
-      const activation=state.current?.activation;
-      const edited=draft(),saved=state.current?.names||[];
-      save.textContent=edited.length?'儲存並啟用轉傳':'儲存並停止轉傳';
-      activationButton.hidden=activation?.enabled!==true||activation.state==='legacy';
-      activationButton.disabled=state.busy||edited.length!==saved.length||
-        edited.some((name,index)=>name!==saved[index]);
+    function syncSaveLabel() {
+      save.textContent=draft().length?'儲存並啟用轉傳':'儲存聊天室設定';
     }
     function lock(busy) {
       state.busy=busy;
       save.disabled=busy||!state.current;
       updateRoomControls();
       reload.disabled=close.disabled=busy;
-      syncActivation();
+      syncSaveLabel();
     }
     function apply(data) {
       state.current=data;
@@ -148,11 +142,15 @@
       const activationLabels={unavailable:'尚未開放',route_required:'尚未設定專用聊天室',
         authorization_required:data.activation?.enabled?'部分或全部聊天室的授權已失效':'等待收件授權',
         inactive:'已授權，尚未開通',active:'轉傳已開通'};
-      if(data.activation?.state&&Object.hasOwn(activationLabels,data.activation.state))
+      if(data.configured===true&&data.mode==='off')dispatchValue.textContent='已停用';
+      else if(data.activation?.state==='legacy'){
+        if(data.activation.contactAuthorizationRequired)dispatchValue.textContent='部分聊天室尚未獲准接收姓名與電話';
+        else if(data.configured===true&&data.mode==='dedicated'&&data.activation.enabled===true)
+          dispatchValue.textContent=activationLabels.active;
+      }else if(data.activation?.state&&Object.hasOwn(activationLabels,data.activation.state)){
         dispatchValue.textContent=activationLabels[data.activation.state];
-      if(data.activation?.state==='legacy'&&data.activation.contactAuthorizationRequired)
-        dispatchValue.textContent='部分聊天室尚未獲准接收姓名與電話';
-      syncActivation();
+      }
+      syncSaveLabel();
       listHint.textContent=data.mode==='shared'
         ? '目前沿用舊共用設定。未儲存前不會更動收件人；此處只顯示該商家的專用名單。儲存後會改用此名單；沒有聊天室則停用。'
         : data.configured===false
@@ -249,22 +247,6 @@
         if(current(seq))info.textContent=errorText(error,'無法確認是否已儲存，請重新讀取再檢查。');
       }finally{if(current(seq))lock(false);}
     }
-    async function toggleActivation() {
-      if(activationButton.hidden||activationButton.disabled||state.busy||!state.current)return;
-      const seq=++state.fetchSequence;
-      lock(true);
-      info.textContent='正在停止此商家的轉傳…';
-      try{
-        const data=await request(prefix+'settings.activation',{tenantId,enabled:false,epoch:null,revision:null});
-        if(current(seq)){
-          apply(data);
-          info.textContent='已停止新的轉傳，聊天室名單仍保留。';
-        }
-      }catch(error){
-        if(current(seq))info.textContent=errorText(error,'無法確認是否已變更，請重新讀取設定。');
-      }finally{if(current(seq))lock(false);}
-    }
-    activationButton.addEventListener('click',()=>void toggleActivation());
     form.addEventListener('submit',submit);
 
     close.addEventListener('click',clear);
