@@ -321,7 +321,8 @@
     "20261219003000_mobilerun_shop_activation.sql",
     "20261219003500_mobilerun_queue_cleanup.sql",
     "20261219004000_mobilerun_shop_status.sql",
-    "20261219004500_mobilerun_self_serve_activation.sql"],
+    "20261219004500_mobilerun_self_serve_activation.sql",
+    "20261219050500_mobilerun_member_booking_contact.sql"],
   "testingOnlyFunctions": ["mobilerun-booking-relay"],
   "functions": [
     "api",
