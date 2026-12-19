@@ -818,3 +818,55 @@ test('AC-RELAY-MULTI-009 new-shop member audits wake cron and retain distinct pe
   assert.equal(await get("select count(*)::int v from platform_private.mobilerun_booking_relay_jobs"),6);
  }finally{await db.close();}
 });
+
+test('legacy dedicated rooms can be explicitly authorized without touching dispatch or prior jobs',async()=>{
+ const db=new PGlite();
+ const root='U'+'a'.repeat(32),staff='U'+'b'.repeat(32);
+ try{
+  await db.exec(`create role anon; create role authenticated; create role service_role; create schema platform_private;
+   create table platform_private.tenants(id uuid primary key,runtime_schema text,slug text,status text,name text,expires_at timestamptz);
+   create table public.admins(id uuid primary key,line_user_id text,role text,status text);
+   create table platform_private.super_admins(admin_id uuid,line_user_id text,singleton boolean,enabled boolean);`);
+  for(const migration of [sql,cancelSql,routingSql])await db.exec(migration);
+  for(const file of ['20261218085800_mobilerun_contact_authorization.sql','20261219000500_mobilerun_multishop_event_scope.sql','20261219002000_mobilerun_multishop_payload.sql','20261219003000_mobilerun_shop_activation.sql','20261219004000_mobilerun_shop_status.sql','20261219004500_mobilerun_self_serve_activation.sql','20261219071000_mobilerun_legacy_contact_confirmation.sql']){
+   await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations',file),'utf8'));
+  }
+  const get=async(q,args=[])=>(await db.query(q,args)).rows[0]?.v;
+  await db.query("insert into platform_private.tenants(id,runtime_schema,slug,status) values($1,'business_0870f970075f444dba5388374ffc2706','m-ff3d6e0d817f4cb2adb813d01b798e61','active'),($2,'business_outside','other','active')",[A,B]);
+  await db.query("insert into public.admins values ($1,$3,'admin','active'),($2,$4,'admin','active')",[A,B,root,staff]);
+  await db.query("insert into platform_private.super_admins values ($1,$2,true,true)",[A,root]);
+  await db.query("insert into platform_private.mobilerun_booking_relay_lanes(tenant_id,enabled) values($1,true)",[A]);
+  const settings=(actor=root,action='read',mode=null,epoch=null,revision=null,names=null)=>get('select public.platform_mobilerun_route_settings($1,$2,$3,$4,$5,$6,$7) v',[actor,A,action,mode,epoch,revision,names]);
+  const saved=await settings(root,'save','dedicated',null,null,['合成房一','合成房二']);
+  const consent=(actor=root,approved=true,epoch=saved.epoch,rev=saved.revision)=>get(
+   'select public.platform_mobilerun_activate_confirmed_shop($1,$2,$3,$4,$5) v',[actor,A,epoch,rev,approved]);
+  const rooms=(await db.query("select destination_id from platform_private.mobilerun_destination_targets($1) order by destination_id",[A])).rows;
+  await db.query("insert into platform_private.mobilerun_contact_grants(tenant_id,destination_id,route_epoch,granted_at,expires_at) values($1,$2,$3,now()-interval '1 hour','infinity')",[A,rooms[0].destination_id,saved.epoch]);
+  const availability=(dest,when)=>get('select platform_private.mobilerun_current_contact_grant($1,$2,$3,$4,$5) v',[A,dest,saved.epoch,first,when]);
+  const jobTime=await get("select clock_timestamp()::text v");
+  await db.query("insert into platform_private.mobilerun_booking_relay_jobs(tenant_id,booking_id,booking_version,created_at) values($1,$2,now(),$3)",[A,first,jobTime]);
+  assert.equal(await availability(rooms[1].destination_id,jobTime),false);
+  await assert.rejects(consent(staff),/PLATFORM_ADMIN_REQUIRED/);
+  await assert.rejects(consent(root,false),/RELAY_CONTACT_GRANTS_REQUIRED/);
+  await assert.rejects(consent(root,true,saved.epoch,second),/RELAY_ROUTE_CHANGED/);
+  assert.equal((await settings()).activation.contactAuthorizationRequired,true);
+  const grants=async()=> (await db.query("select tenant_id,destination_id,granted_at::text,confirmed_revision from platform_private.mobilerun_contact_grants order by destination_id")).rows;
+  const original=(await grants())[0];
+  assert.equal(await consent(),true);
+  assert.equal((await settings()).activation.contactAuthorizationRequired,false);
+  assert.equal((await settings()).activation.state,'legacy');
+  const issued=await grants();
+  assert.equal(issued.length,2);
+  assert.ok(issued.every(g=>g.tenant_id===A));
+  assert.deepEqual(issued.find(g=>g.destination_id===original.destination_id),original);
+  assert.equal(await consent(),true);
+  assert.deepEqual(await grants(),issued,'retry must not move the authorization cutoff');
+  assert.equal(await availability(rooms[1].destination_id,jobTime),false);
+  assert.equal(await availability(rooms[1].destination_id,await get("select clock_timestamp()::text v")),true);
+  assert.equal(await get("select enabled v from platform_private.mobilerun_booking_relay_lanes where tenant_id=$1",[A]),true);
+  assert.equal(await get("select count(*)::int v from platform_private.mobilerun_booking_relay_jobs"),1);
+  assert.equal(await get("select status v from platform_private.mobilerun_booking_relay_jobs"),'queued');
+  await settings(root,'save','off',saved.epoch,saved.revision,[]);
+  await assert.rejects(consent(),/RELAY_ROUTE_CHANGED/);
+ }finally{await db.close();}
+});
