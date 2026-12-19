@@ -7089,7 +7089,7 @@ test('AC-895-001 root relay editor edits only the opened merchant and loads repo
  await page.getByRole('button',{name:'查詢轉傳紀錄'}).click();
  await expect(page.getByText('聊天室名稱重複',{exact:true})).toBeVisible();
  await field.fill('甲櫃檯\n乙櫃檯');
- await page.getByLabel('確認聊天室成員均獲授權接收此設定所涵蓋的預約通知').check();
+ await page.getByLabel('確認這些聊天室的所有成員均可接收本商家的新預約及取消通知（含姓名與電話）').check();
  await page.getByRole('button',{name:'儲存轉傳設定'}).click();
  await expect(page.getByRole('status').filter({hasText:'聊天室設定已儲存'})).toBeVisible();
  expect(await page.evaluate(()=>window.relayCalls.find(c=>c.action.endsWith('.save')).body)).toMatchObject({
@@ -7097,7 +7097,7 @@ test('AC-895-001 root relay editor edits only the opened merchant and loads repo
  });
  await field.fill('');
  await page.getByRole('button',{name:'儲存轉傳設定'}).click();
- await expect(page.getByRole('status').filter({hasText:'聊天室設定已儲存'})).toBeVisible();
+ await expect(page.getByRole('status').filter({hasText:'這間商家不會轉傳新的預約通知'})).toBeVisible();
  expect(await page.evaluate(()=>window.relayCalls.filter(c=>c.action.endsWith('.save')).at(-1).body)).toMatchObject({
   tenantId:'fixture-shop',mode:'off',names:[],epoch:'e2',revision:'v2',confirmRecipients:false,
  });
@@ -7201,7 +7201,7 @@ test('AC-895-004 saving a chat does not indicate forwarding for an unsupported m
  });
  await expect(page.locator('#rootMerchantRelayDispatch')).toHaveText('尚未開放');
  await page.getByLabel('聊天室完整名稱（每行一個）').fill('甲櫃檯');
- await page.getByLabel('確認聊天室成員均獲授權接收此設定所涵蓋的預約通知').check();
+ await page.getByLabel('確認這些聊天室的所有成員均可接收本商家的新預約及取消通知（含姓名與電話）').check();
  await page.getByRole('button',{name:'儲存轉傳設定'}).click();
  await expect(page.locator('#relay form').getByRole('status')).toHaveText('聊天室設定已儲存。此商家尚未開放轉傳，不會傳送預約通知。');
  await expect(page.locator('#rootMerchantRelayDispatch')).toHaveText('尚未開放');
@@ -7219,10 +7219,12 @@ test('AC-RELAY-MULTI-008 root activates only a saved authorized list and can sto
  await page.evaluate(()=>{
   window.relayCalls=[];
   let state='authorization_required';
-  window.authorizeRelayFixture=()=>{state='inactive';};
   const request=async(action,body)=>{
    window.relayCalls.push({action,body});
-   if(action.endsWith('.activation'))state=body.enabled?'active':'inactive';
+   if(action.endsWith('.activation')){
+    if(body.enabled&&body.confirmRecipients!==true)throw new Error('Missing fixture consent');
+    state=body.enabled?'active':'inactive';
+   }
    return {mode:'dedicated',configured:true,names:['甲櫃檯'],revision:'v2',epoch:'e2',
     testDispatchAvailable:state==='active',activation:{state,enabled:state==='active'}};
   };
@@ -7232,19 +7234,24 @@ test('AC-RELAY-MULTI-008 root activates only a saved authorized list and can sto
  const enable=page.getByRole('button',{name:'開通轉傳'});
  await expect(page.locator('#rootMerchantRelayDispatch')).toHaveText('等待收件授權');
  await expect(enable).toBeDisabled();
- await page.evaluate(()=>window.authorizeRelayFixture());
- await page.getByRole('button',{name:'重新讀取'}).click();
+ const consent=page.getByLabel(/確認這些聊天室的所有成員/);
+ await consent.check();
  await expect(enable).toBeEnabled();
  await field.fill('未儲存的聊天室');
  await expect(enable).toBeDisabled();
  await field.fill('甲櫃檯');
+ await expect(enable).toBeDisabled();
+ await consent.check();
+ await page.getByRole('button',{name:'儲存轉傳設定'}).click();
+ await expect(enable).toBeEnabled();
+ expect(await page.evaluate(()=>window.relayCalls.some(c=>c.action.endsWith('.activation')))).toBe(false);
  await enable.click();
  await expect(page.locator('#rootMerchantRelayDispatch')).toHaveText('轉傳已開通');
  await page.getByRole('button',{name:'停止轉傳'}).click();
  await expect(page.locator('#rootMerchantRelayDispatch')).toHaveText('已授權，尚未開通');
  await expect(field).toHaveValue('甲櫃檯');
  expect(await page.evaluate(()=>window.relayCalls.filter(c=>c.action.endsWith('.activation')).map(c=>c.body))).toEqual([
-  {tenantId:'fixture-new-shop',enabled:true,epoch:'e2',revision:'v2'},
+  {tenantId:'fixture-new-shop',enabled:true,epoch:'e2',revision:'v2',confirmRecipients:true},
   {tenantId:'fixture-new-shop',enabled:false,epoch:null,revision:null},
  ]);
 });

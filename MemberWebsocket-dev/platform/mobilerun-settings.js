@@ -53,7 +53,7 @@
     const form=node('form');
     const names=input(form,'聊天室完整名稱（每行一個）','textarea',{rows:4,maxLength:2420,spellcheck:false});
     const listHint=node('p');listHint.className='hint';form.append(listHint);
-    const approved=input(form,'確認聊天室成員均獲授權接收此設定所涵蓋的預約通知','input',{type:'checkbox'});
+    const approved=input(form,'確認這些聊天室的所有成員均可接收本商家的新預約及取消通知（含姓名與電話）','input',{type:'checkbox'});
     approved.closest('label').className='mobilerun-confirm';
     const info=live(form),actions=node('div');
     actions.className='form-actions';form.append(actions);
@@ -77,7 +77,8 @@
       activationButton.textContent=activation?.enabled?'停止轉傳':'開通轉傳';
       const savedNames=(state.current?.names||[]).join('\n');
       activationButton.disabled=state.busy||names.value!==savedNames||
-        (!activation?.enabled&&activation?.state!=='inactive');
+        (!activation?.enabled&&activation?.state!=='inactive'&&
+          !(activation?.state==='authorization_required'&&approved.checked));
     }
     function lock(busy) {
       state.busy=busy;
@@ -180,10 +181,20 @@
           epoch:state.current.epoch??null,revision:state.current.revision??null,names:list,
           confirmRecipients:approved.checked});
         if(current(seq)){
+          const confirmed=approved.checked&&Array.isArray(data.names)
+            &&data.names.length===list.length&&data.names.every((name,index)=>name===list[index]);
           apply(data);
-          info.textContent=data.testDispatchAvailable===false
-            ? '聊天室設定已儲存。此商家尚未開放轉傳，不會傳送預約通知。'
-            : '聊天室設定已儲存。不會補送既有預約。';
+          approved.checked=confirmed;
+          syncActivation();
+          const activation=data.activation;
+          info.textContent=!list.length?'已儲存，這間商家不會轉傳新的預約通知。'
+            : activation?.state==='authorization_required'&&activation.enabled
+              ? '聊天室已儲存。名單變更後，請先停止轉傳，再確認授權並重新開通。'
+              : !activationButton.hidden&&(activation?.state==='authorization_required'||activation?.state==='inactive')
+                ? '聊天室已儲存。點「開通轉傳」後，才會開始轉傳新的預約與取消。'
+                : data.testDispatchAvailable===false
+                  ? '聊天室設定已儲存。此商家尚未開放轉傳，不會傳送預約通知。'
+                  : '聊天室設定已儲存。不會補送既有預約。';
         }
       }catch(error){
         if(current(seq))info.textContent=errorText(error,'無法確認是否已儲存，請重新讀取再檢查。');
@@ -196,7 +207,8 @@
       info.textContent=enabled?'正在檢查授權並開通轉傳…':'正在停止此商家的轉傳…';
       try{
         const data=await request(prefix+'settings.activation',{tenantId,enabled,
-          epoch:enabled?state.current.epoch:null,revision:enabled?state.current.revision:null});
+          epoch:enabled?state.current.epoch:null,revision:enabled?state.current.revision:null,
+          ...(enabled&&approved.checked?{confirmRecipients:true}:{})});
         if(current(seq)){
           apply(data);
           info.textContent=enabled
@@ -209,6 +221,7 @@
     }
     activationButton.addEventListener('click',()=>void toggleActivation());
     form.addEventListener('submit',submit);
+    approved.addEventListener('change',syncActivation);
     names.addEventListener('input',()=>{approved.checked=false;syncActivation();});
     close.addEventListener('click',clear);
     panel.oncancel=event=>{event.preventDefault();if(!state.busy)clear();};
