@@ -44,3 +44,27 @@ for(const prior of ['legacy','route_required','authorization_required']){
   ]);
  });
 }
+
+test('relay report distinguishes a blocked destination from unknown delivery',async({page})=>{
+ await page.setContent('<dialog id="relay"></dialog>');
+ await page.addScriptTag({content:fs.readFileSync(path.join(root,'platform/mobilerun-settings.js'),'utf8')});
+ await page.evaluate(()=>{
+  window.RootMobilerunSettings.open(document.querySelector('#relay'),async(action,body)=>{
+   if(!action.endsWith('.reports'))return {mode:'dedicated',configured:true,names:['合成甲','合成乙','合成丙']};
+   if(body.tenantId!=='fixture-selected-shop')throw new Error('Wrong merchant');
+   return {rows:[
+    {destination:'合成甲',status:'review',reason:'contact_authorization_missing'},
+    {destination:'合成乙',status:'review',reason:'uncertain'},
+    {destination:'合成丙',status:'sent'},
+   ].map(row=>({...row,eventKind:'created',eventProgress:{total:3,sent:1,pending:0,complete:false}}))};
+  },{id:'fixture-selected-shop',name:'測試商家'});
+ });
+ await page.getByRole('button',{name:'查詢轉傳紀錄'}).click();
+ const blocked=page.locator('section li').filter({hasText:'合成甲'});
+ const uncertain=page.locator('section li').filter({hasText:'合成乙'});
+ await expect(blocked).toContainText('未授權收件，未送出');
+ await expect(blocked).not.toContainText('無法確認送出');
+ await expect(uncertain).toContainText('無法確認送出，不自動重送');
+ await expect(page.locator('section li').filter({hasText:'合成丙'})).toContainText('已送出');
+ await expect(blocked).toContainText('有聊天室未送出（1/3）');
+});

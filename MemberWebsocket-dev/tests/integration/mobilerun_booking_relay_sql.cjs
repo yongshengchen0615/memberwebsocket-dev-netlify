@@ -701,7 +701,7 @@ test('AC-RELAY-MULTI-007 stale rooms and expired grants cannot wake the phone or
    returns bigint language sql as $$ insert into net.calls values($2); select 1::bigint $$;
    insert into vault.decrypted_secrets values('mobilerun_relay_worker_secret','synthetic-worker-secret');`);
   for(const migration of [sql,cancelSql,routingSql])await db.exec(migration);
-  const files=['20261218085800_mobilerun_contact_authorization.sql','20261219000500_mobilerun_multishop_event_scope.sql','20261219001000_mobilerun_shared_device.sql','20261219001500_mobilerun_shared_dispatch.sql','20261219002000_mobilerun_multishop_payload.sql','20261219002500_mobilerun_connect_shared_worker.sql','20261219003500_mobilerun_queue_cleanup.sql'];
+  const files=['20261218085800_mobilerun_contact_authorization.sql','20261219000500_mobilerun_multishop_event_scope.sql','20261219001000_mobilerun_shared_device.sql','20261219001500_mobilerun_shared_dispatch.sql','20261219002000_mobilerun_multishop_payload.sql','20261219002500_mobilerun_connect_shared_worker.sql','20261219003500_mobilerun_queue_cleanup.sql','20261219103200_mobilerun_contact_failure_reason.sql'];
   for(const file of files){
    const p=resolve(__dirname,'../../supabase/migrations',file);
    await db.exec(readFileSync(p,'utf8'));
@@ -742,6 +742,9 @@ test('AC-RELAY-MULTI-007 stale rooms and expired grants cannot wake the phone or
   await tick();
   assert.equal(await state(A),'cancelled');
   assert.equal(await state(B),'review');
+  assert.equal(await get('select failure_reason v from platform_private.mobilerun_booking_relay_jobs where tenant_id=$1',[A]),'route_revoked');
+  const blocked=(await db.query('select failure_reason,provider_task_id,webhook_seen from platform_private.mobilerun_booking_relay_jobs where tenant_id=$1',[B])).rows;
+  assert.deepEqual(blocked,[{failure_reason:'contact_authorization_missing',provider_task_id:null,webhook_seen:false}]);
   assert.equal(await get('select count(*)::int v from net.calls'),0);
  }finally{await db.close();}
 });
