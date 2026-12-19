@@ -312,7 +312,16 @@
     "20261111122600_event_ticket_friend_transfer_tenant.sql": "274a41534ef1903c623874bedf35a265e40ea36a3f201ab300c1a454b0b9fa79",
     "20261111134000_event_ticket_one_time_gift_tier_exemption.sql": "6bd431ab55eaf34f29f26236b6d9524b267c97367ecb99d524e585f3c357f843"
   },
-  "testingOnlyMigrations": ["20261217201700_mobilerun_booking_relay_queue.sql", "20261218001500_mobilerun_cancel_request_snapshot.sql", "20261218030128_mobilerun_destination_routes.sql", "20261218085800_mobilerun_contact_authorization.sql"],
+  "testingOnlyMigrations": ["20261217201700_mobilerun_booking_relay_queue.sql", "20261218001500_mobilerun_cancel_request_snapshot.sql", "20261218030128_mobilerun_destination_routes.sql", "20261218085800_mobilerun_contact_authorization.sql",
+    "20261219000500_mobilerun_multishop_event_scope.sql",
+    "20261219001000_mobilerun_shared_device.sql",
+    "20261219001500_mobilerun_shared_dispatch.sql",
+    "20261219002000_mobilerun_multishop_payload.sql",
+    "20261219002500_mobilerun_connect_shared_worker.sql",
+    "20261219003000_mobilerun_shop_activation.sql",
+    "20261219003500_mobilerun_queue_cleanup.sql",
+    "20261219004000_mobilerun_shop_status.sql",
+    "20261219004500_mobilerun_self_serve_activation.sql"],
   "testingOnlyFunctions": ["mobilerun-booking-relay"],
   "functions": [
     "api",
