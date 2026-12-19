@@ -600,7 +600,7 @@ test('AC-RELAY-MULTI-006 activation requires root, every binding grant and curre
    create schema ${schema};
    create table ${schema}.booking_audit_events(actor_role text,result text,target_type text,action text,target_id text);`);
   for(const migration of [sql,cancelSql,routingSql])await db.exec(migration);
-  for(const file of ['20261218085800_mobilerun_contact_authorization.sql','20261219000500_mobilerun_multishop_event_scope.sql','20261219003000_mobilerun_shop_activation.sql','20261219004000_mobilerun_shop_status.sql']){
+  for(const file of ['20261218085800_mobilerun_contact_authorization.sql','20261219000500_mobilerun_multishop_event_scope.sql','20261219003000_mobilerun_shop_activation.sql','20261219004000_mobilerun_shop_status.sql','20261219004500_mobilerun_self_serve_activation.sql']){
    const p=resolve(__dirname,'../../supabase/migrations',file);
    await db.exec(readFileSync(p,'utf8'));
   }
@@ -642,6 +642,25 @@ test('AC-RELAY-MULTI-006 activation requires root, every binding grant and curre
   assert.equal(await get('select status v from platform_private.mobilerun_booking_relay_jobs where booking_id=$1',[first]),'cancelled');
   assert.equal(await get('select status v from platform_private.mobilerun_booking_relay_jobs where booking_id=$1',[second]),'running');
   assert.equal(await get("select has_function_privilege('authenticated','public.platform_mobilerun_activate_shop(text,uuid,boolean,uuid,uuid)','execute') v"),false);
+  // Prove a freshly saved merchant can opt in without a manual DB grant.
+  await db.query('delete from platform_private.mobilerun_contact_grants where tenant_id=$1',[B]);
+  const stoppedRevision=await get('select revision v from platform_private.mobilerun_destination_lists where tenant_id=$1',[B]);
+  assert.notEqual(stoppedRevision,revision);
+  const consent=(actor,approved=true,rev=stoppedRevision)=>get(
+   'select public.platform_mobilerun_activate_confirmed_shop($1,$2,$3,$4,$5) v',[actor,B,epoch,rev,approved]);
+  await assert.rejects(consent(staff),/PLATFORM_ADMIN_REQUIRED/);
+  await assert.rejects(consent(root,false),/RELAY_CONTACT_GRANTS_REQUIRED/);
+  await assert.rejects(consent(root,true,revision),/RELAY_ROUTE_CHANGED/);
+  assert.equal(await get('select count(*)::int v from platform_private.mobilerun_contact_grants where tenant_id=$1',[B]),0);
+  assert.equal(await consent(root),true);
+  assert.deepEqual(await status(),{state:'active',enabled:true});
+  const granted=() => db.query('select destination_id,granted_at from platform_private.mobilerun_contact_grants where tenant_id=$1 order by destination_id',[B]);
+  const initial=(await granted()).rows;
+  assert.equal(initial.length,2);
+  assert.equal(await consent(root),true);
+  assert.deepEqual((await granted()).rows,initial,'retry must not move the consent cutoff');
+  assert.equal(await get("select has_function_privilege('authenticated','public.platform_mobilerun_activate_confirmed_shop(text,uuid,uuid,uuid,boolean)','execute') v"),false);
+
  }finally{await db.close();}
 });
 
@@ -715,7 +734,7 @@ test('AC-RELAY-MULTI-009 new-shop member audits wake cron and retain distinct pe
    returns bigint language sql as $$ insert into net.calls values($2); select 1::bigint $$;
    insert into vault.decrypted_secrets values('mobilerun_relay_worker_secret','synthetic-worker-secret');`);
   for(const migration of [sql,cancelSql,routingSql])await db.exec(migration);
-  for(const file of ['20261218085800_mobilerun_contact_authorization.sql','20261219000500_mobilerun_multishop_event_scope.sql','20261219001000_mobilerun_shared_device.sql','20261219001500_mobilerun_shared_dispatch.sql','20261219002000_mobilerun_multishop_payload.sql','20261219002500_mobilerun_connect_shared_worker.sql','20261219003000_mobilerun_shop_activation.sql','20261219003500_mobilerun_queue_cleanup.sql','20261219004000_mobilerun_shop_status.sql']){
+  for(const file of ['20261218085800_mobilerun_contact_authorization.sql','20261219000500_mobilerun_multishop_event_scope.sql','20261219001000_mobilerun_shared_device.sql','20261219001500_mobilerun_shared_dispatch.sql','20261219002000_mobilerun_multishop_payload.sql','20261219002500_mobilerun_connect_shared_worker.sql','20261219003000_mobilerun_shop_activation.sql','20261219003500_mobilerun_queue_cleanup.sql','20261219004000_mobilerun_shop_status.sql','20261219004500_mobilerun_self_serve_activation.sql']){
    await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations',file),'utf8'));
   }
   const get=async(q,args=[])=>(await db.query(q,args)).rows[0]?.v;
@@ -741,8 +760,7 @@ test('AC-RELAY-MULTI-009 new-shop member audits wake cron and retain distinct pe
    const epoch=await get("select platform_private.mobilerun_save_route_mode($1,null,'dedicated') v",[tenant]);
    await db.query("select platform_private.mobilerun_save_destination_list($1,null,$2::text[])",[tenant,rooms]);
    const revision=await get("select revision v from platform_private.mobilerun_destination_lists where tenant_id=$1",[tenant]);
-   await db.query("insert into platform_private.mobilerun_contact_grants(tenant_id,destination_id,route_epoch,expires_at) select $1,destination_id,$2,now()+interval '5 minutes' from platform_private.mobilerun_destination_targets($1)",[tenant,epoch]);
-   assert.equal(await get("select public.platform_mobilerun_activate_shop($1,$2,true,$3,$4) v",[root,tenant,epoch,revision]),true);
+   assert.equal(await get("select public.platform_mobilerun_activate_confirmed_shop($1,$2,$3,$4,true) v",[root,tenant,epoch,revision]),true);
    await add(third,'admin');
    await audit('admin','BOOKING_REQUESTED',third);
    await add(first,'member');

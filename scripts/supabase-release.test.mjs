@@ -311,4 +311,10 @@ test('Mobilerun relay is not in the protected production release plan', () => {
   const hasScopedContact=p=>p.migrations.some(m=>m.filename==='20261218085800_mobilerun_contact_authorization.sql');
   assert.equal(hasScopedContact(prod),false);
   assert.equal(hasScopedContact(testPlan),true);
+  const relayMigrations=testPlan.migrations.filter(m=>/_mobilerun_.*[.]sql$/.test(m.filename));
+  assert.ok(relayMigrations.some(m=>m.filename==='20261219004500_mobilerun_self_serve_activation.sql'),'self-service activation must remain publishable to TEST');
+  const prodNames=new Set(prod.migrations.map(m=>m.filename));
+  assert.deepEqual(relayMigrations.filter(m=>prodNames.has(m.filename)).map(m=>m.filename),[],
+    'every Mobilerun migration must be absent from the production release plan');
+
 });

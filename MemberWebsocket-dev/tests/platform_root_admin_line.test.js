@@ -181,6 +181,7 @@ test('AC-885-008 relay settings RPCs are TEST-only and require the current platf
     if(name==='consume_api_rate_limit')return {data:true};
     if(name==='platform_is_super_admin')return {data:root};
     if(name==='platform_mobilerun_route_settings')return {data:{mode:'dedicated',names:['驗收櫃檯']}};
+    if(name==='platform_mobilerun_activate_confirmed_shop')return {data:true};
     if(name==='platform_mobilerun_activate_shop')return {data:args.p_enabled};
     if(name==='platform_mobilerun_route_reports')return {data:{rows:[],hasMore:false}};
     return {error:{message:'unexpected rpc'}};
@@ -211,5 +212,12 @@ test('AC-885-008 relay settings RPCs are TEST-only and require the current platf
  assert.equal((await run(testUrl,true,activate,params)).status,200);
  assert.deepEqual(calls.findLast(x=>x.name==='platform_mobilerun_activate_shop').args,
   {p_actor:actor,p_tenant:tenant,p_enabled:true,p_expected_epoch:tenant,p_expected_revision:tenant});
+ assert.equal((await run(testUrl,false,activate,{...params,confirmRecipients:true})).status,403);
+ assert.equal((await run('https://production.fixture.test',true,activate,{...params,confirmRecipients:true})).status,404);
+ assert.equal((await run(testUrl,true,activate,{...params,confirmRecipients:'true'})).status,400);
+ assert.ok(calls.every(x=>x.name!=='platform_mobilerun_activate_confirmed_shop'));
+ assert.equal((await run(testUrl,true,activate,{...params,confirmRecipients:true})).status,200);
+ assert.deepEqual(calls.findLast(x=>x.name==='platform_mobilerun_activate_confirmed_shop').args,
+  {p_actor:actor,p_tenant:tenant,p_expected_epoch:tenant,p_expected_revision:tenant,p_confirm_recipients:true});
  assert.equal(calls.at(-1).args?.p_action,'read','read confirmed settings after toggling');
 });

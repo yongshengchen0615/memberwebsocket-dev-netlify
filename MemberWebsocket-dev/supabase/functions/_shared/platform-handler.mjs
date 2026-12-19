@@ -2808,12 +2808,19 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           return json({ok:true,data:r.data});
         }
         if(body.action==='platform.root.mobilerun.settings.activation'){
-          if(!tenantId||typeof body.enabled!=='boolean'||(body.enabled&&(!validId(body.epoch)||!validId(body.revision))))
-            throw invalid();
-          const changed=await db.rpc('platform_mobilerun_activate_shop',{
-            p_actor:actor,p_tenant:tenantId,p_enabled:body.enabled,
-            p_expected_epoch:body.enabled?body.epoch:null,p_expected_revision:body.enabled?body.revision:null
-          });
+          const confirmed=body.confirmRecipients===true;
+          if(!tenantId||typeof body.enabled!=='boolean'||(body.enabled&&(!validId(body.epoch)||!validId(body.revision)))
+            ||(body.confirmRecipients!==undefined&&typeof body.confirmRecipients!=='boolean')
+            ||(confirmed&&!body.enabled))throw invalid();
+          const changed=confirmed
+            ?await db.rpc('platform_mobilerun_activate_confirmed_shop',{
+              p_actor:actor,p_tenant:tenantId,p_expected_epoch:body.epoch,p_expected_revision:body.revision,
+              p_confirm_recipients:true
+            })
+            :await db.rpc('platform_mobilerun_activate_shop',{
+              p_actor:actor,p_tenant:tenantId,p_enabled:body.enabled,
+              p_expected_epoch:body.enabled?body.epoch:null,p_expected_revision:body.enabled?body.revision:null
+            });
           if(changed.error)throw databaseError(changed.error);
           if(changed.data!==body.enabled)throw new PlatformError(409,'RELAY_ROUTE_CHANGED','無法確認轉傳狀態，請重新讀取設定。');
         }
