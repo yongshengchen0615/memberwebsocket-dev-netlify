@@ -232,7 +232,7 @@ PR 的 CI 證據記錄事件、PR head SHA 及實際測試 SHA。若 runner 測�
 
 ## 9. 敏捷迭代配套（Scrumban）
 
-Backlog Refinement、Sprint Planning、Daily async、Sprint Review、Retrospective、Definition of Ready（DoR）、Definition of Done（DoD）、WIP 與 P0 插單，統一由 [AGILE_DEVELOPMENT.md](AGILE_DEVELOPMENT.md) 說明。敏捷只調整交付節奏；本文的安全授權、完整 CI、原功能回歸、QA 及正式發布 Gate 不得因 Sprint 或 Velocity 被減弱。
+Backlog Refinement、Sprint Planning、Daily async、Sprint Review、Retrospective、Definition of Ready（DoR）、Definition of Done（DoD）、WIP 與 P0 插單，統一由 [AGILE_DEVELOPMENT.md](AGILE_DEVELOPMENT.md) 說明。實作同時只進行一張卡；正常 CI、審查與部署等待仍算該卡進行中。需要外部解除的阻礙須記錄原因、負責人、恢復條件與回查時間，再接不相依的下一張；本人驗收不由開發者代勾。敏捷只調整交付節奏；本文的安全授權、完整 CI、原功能回歸、QA 及正式發布 Gate 不得因 Sprint 或 Velocity 被減弱。
 
 ## 10. 規範確認與每次開發的必要關卡
 
