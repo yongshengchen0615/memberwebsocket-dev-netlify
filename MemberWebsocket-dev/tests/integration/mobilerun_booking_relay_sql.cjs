@@ -544,15 +544,16 @@ test('AC-RELAY-MULTI-004 dispatch only uses the leased shop and exact authorized
  try{
   await db.exec('create role anon; create role authenticated; create role service_role; create schema platform_private; create table platform_private.tenants(id uuid primary key,runtime_schema text,slug text,status text,name text,expires_at timestamptz);');
   for(const migration of [sql,cancelSql,routingSql])await db.exec(migration);
-  for(const file of ['20261218085800_mobilerun_contact_authorization.sql','20261219000500_mobilerun_multishop_event_scope.sql','20261219001000_mobilerun_shared_device.sql','20261219002000_mobilerun_multishop_payload.sql']){
+  for(const file of ['20261218085800_mobilerun_contact_authorization.sql','20261219000500_mobilerun_multishop_event_scope.sql','20261219001000_mobilerun_shared_device.sql','20261219002000_mobilerun_multishop_payload.sql','20261219050500_mobilerun_member_booking_contact.sql']){
    const p=resolve(__dirname,'../../supabase/migrations',file);
    await db.exec(readFileSync(p,'utf8'));
   }
   const get=async(q,args=[])=>(await db.query(q,args)).rows[0]?.v;
   await db.query("insert into platform_private.tenants values($1,$2,'m-ff3d6e0d817f4cb2adb813d01b798e61','active','舊店'),($3,$4,'new-shop','active','新店')",[A,original,B,schema]);
   for(const [name,surname] of [[original,'合成甲'],[schema,'合成乙']]){
-   await db.exec(`create schema ${name}; create table ${name}.bookings(id uuid primary key,contact_source text,contact_surname text,contact_salutation text,contact_phone text)`);
-   await db.query(`insert into ${name}.bookings values($1,'member',$2,'ms','0912000000')`,[first,surname]);
+   await db.exec(`create schema ${name}; create table ${name}.members(id uuid primary key,surname text,salutation text,phone text); create table ${name}.bookings(id uuid primary key,contact_source text,contact_surname text,contact_salutation text,contact_phone text,member_id uuid,service_recipient_member_id uuid)`);
+   await db.query(`insert into ${name}.members values($1,$2,'ms','0912000000'),($3,'不是預約人','mr','0922000000')`,[second,surname,third]);
+   await db.query(`insert into ${name}.bookings values($1,'member',null,null,null,$2,$3)`,[first,second,third]);
   }
   await db.query("insert into platform_private.mobilerun_booking_relay_lanes(tenant_id,enabled,phase) values($1,true,'owned')",[B]);
   const epoch=await get("select platform_private.mobilerun_save_route_mode($1,null,'dedicated') v",[B]);
@@ -570,10 +571,19 @@ test('AC-RELAY-MULTI-004 dispatch only uses the leased shop and exact authorized
   assert.equal(await payload(B,job),null);
   assert.equal(await finish(job,'uncertain','review'),true);
   await db.query("insert into platform_private.mobilerun_contact_grants(tenant_id,destination_id,route_epoch,booking_id,expires_at) values($1,$2,$3,$4,now()+interval '5 minutes')",[B,binding,epoch,first]);
+  assert.equal(await enqueue('created'),true);
+  job=await claim();
+  assert.deepEqual((await payload(B,job)).contact,{name:'合成乙小姐',phone:'0912000000'});
+  assert.equal(await finish(job,'uncertain','review'),true);
   assert.equal(await enqueue('cancelled'),true);
   job=await claim();
   assert.equal(await payload(A,job),null);
   assert.deepEqual((await payload(B,job)).contact,{name:'合成乙小姐',phone:'0912000000'});
+  await db.query(`update ${schema}.bookings set contact_surname='預約留存',contact_salutation='mr',contact_phone='0933000000' where id=$1`,[first]);
+  assert.deepEqual((await payload(B,job)).contact,{name:'預約留存先生',phone:'0933000000'});
+  await db.query(`update ${schema}.bookings set contact_source='custom',contact_surname=null,contact_phone=null where id=$1`,[first]);
+  assert.equal(await payload(B,job),null,'non-member source must not fall back to member');
+  await db.query(`update ${schema}.bookings set contact_source='member',contact_salutation=null where id=$1`,[first]);
   assert.equal(await submit(job,'另一間聊天室',true),false);
   assert.equal(await submit(job,job.destination,true),true);
   await db.query('update platform_private.tenants set expires_at=clock_timestamp() where id=$1',[B]);
