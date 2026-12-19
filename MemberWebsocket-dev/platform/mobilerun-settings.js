@@ -64,6 +64,7 @@
     actions.className='form-actions';form.append(actions);
     const reload=button(actions,'重新讀取'),save=button(actions,'儲存轉傳設定','submit');
     const activationButton=button(actions,'開通轉傳');activationButton.hidden=true;
+    const contactButton=button(actions,'確認完整資料授權');contactButton.hidden=true;
     const report=node('section');
     report.append(node('h3','最近轉傳紀錄'));
     const filter=input(report,'依聊天室完整名稱篩選','input',{maxLength:120});
@@ -123,22 +124,25 @@
       updateRoomControls();changed();field.focus();
     });
 
-    function needsLegacyContactConfirmation() {
-      const data=state.current;
-      return data?.activation?.state==='legacy'&&data.activation.contactAuthorizationRequired===true&&
-        data.mode==='dedicated'&&Boolean(data.epoch&&data.revision&&data.names?.length);
+    function needsContactConfirmation() {
+      const data=state.current,activation=data?.activation;
+      const missing=activation?.state==='legacy'
+        ? activation.contactAuthorizationRequired===true
+        : activation?.state==='authorization_required'&&activation.enabled===true;
+      return missing&&data.mode==='dedicated'&&Boolean(data.epoch&&data.revision&&data.names?.length);
     }
     function syncActivation() {
       const activation=state.current?.activation;
-      const legacyConfirmation=needsLegacyContactConfirmation();
-      activationButton.hidden=!activation||(activation.state==='legacy'&&!legacyConfirmation)||
+      activationButton.hidden=!activation||activation.state==='legacy'||
         (activation.state==='unavailable'&&!activation.enabled);
-      activationButton.textContent=legacyConfirmation?'確認完整資料授權':activation?.enabled?'停止轉傳':'開通轉傳';
+      activationButton.textContent=activation?.enabled?'停止轉傳':'開通轉傳';
       const savedNames=state.current?.names||[],edited=draft();
-      activationButton.disabled=state.busy||edited.length!==savedNames.length||
-        edited.some((name,index)=>name!==savedNames[index])||
-        (legacyConfirmation?!approved.checked:
-          !activation?.enabled&&activation?.state!=='inactive'&&!(activation?.state==='authorization_required'&&approved.checked));
+      const locked=state.busy||edited.length!==savedNames.length||
+        edited.some((name,index)=>name!==savedNames[index]);
+      activationButton.disabled=locked||
+        (!activation?.enabled&&activation?.state!=='inactive'&&!(activation?.state==='authorization_required'&&approved.checked));
+      contactButton.hidden=!needsContactConfirmation();
+      contactButton.disabled=locked||!approved.checked;
     }
     function lock(busy) {
       state.busy=busy;
@@ -163,8 +167,10 @@
         inactive:'已授權，尚未開通',active:'轉傳已開通'};
       if(data.activation?.state&&Object.hasOwn(activationLabels,data.activation.state))
         dispatchValue.textContent=activationLabels[data.activation.state];
-      if(needsLegacyContactConfirmation())dispatchValue.textContent='部分聊天室尚未獲准接收姓名與電話';
-      listHint.textContent=data.mode==='shared'
+      if(needsContactConfirmation())dispatchValue.textContent='部分聊天室尚未獲准接收姓名與電話';
+      listHint.textContent=needsContactConfirmation()
+        ? '儲存聊天室名稱不會開放姓名與電話。請勾選下方確認，再按「確認完整資料授權」。'
+        : data.mode==='shared'
         ? '目前沿用舊共用設定。未儲存前不會更動收件人；此處只顯示該商家的專用名單。儲存後會改用此名單；沒有聊天室則停用。'
         : data.configured===false
           ? '尚未儲存商家設定。未儲存前保留現有轉傳。'
@@ -261,10 +267,8 @@
           syncActivation();
           const activation=data.activation;
           info.textContent=!list.length?'已儲存，這間商家不會轉傳新的預約通知。'
-            : needsLegacyContactConfirmation()
+            : needsContactConfirmation()
               ? '聊天室已儲存。請確認名單後點「確認完整資料授權」。'
-            : activation?.state==='authorization_required'&&activation.enabled
-              ? '聊天室已儲存。名單變更後，請先停止轉傳，再確認授權並重新開通。'
               : !activationButton.hidden&&(activation?.state==='authorization_required'||activation?.state==='inactive')
                 ? '聊天室已儲存。點「開通轉傳」後，才會開始轉傳新的預約與取消。'
                 : data.testDispatchAvailable===false
@@ -275,12 +279,12 @@
         if(current(seq))info.textContent=errorText(error,'無法確認是否已儲存，請重新讀取再檢查。');
       }finally{if(current(seq))lock(false);}
     }
-    async function toggleActivation() {
-      if(activationButton.hidden||activationButton.disabled||state.busy||!state.current)return;
-      const legacyConfirmation=needsLegacyContactConfirmation();
-      const enabled=legacyConfirmation||!state.current.activation.enabled,seq=++state.fetchSequence;
+    async function toggleActivation(confirmContact=false) {
+      const control=confirmContact?contactButton:activationButton;
+      if(control.hidden||control.disabled||state.busy||!state.current)return;
+      const enabled=confirmContact||!state.current.activation.enabled,seq=++state.fetchSequence;
       lock(true);
-      info.textContent=legacyConfirmation?'正在確認聊天室的完整資料授權…':
+      info.textContent=confirmContact?'正在確認聊天室的完整資料授權…':
         enabled?'正在檢查授權並開通轉傳…':'正在停止此商家的轉傳…';
       try{
         const data=await request(prefix+'settings.activation',{tenantId,enabled,
@@ -288,8 +292,8 @@
           ...(enabled&&approved.checked?{confirmRecipients:true}:{})});
         if(current(seq)){
           apply(data);
-          info.textContent=legacyConfirmation
-            ? data.activation?.contactAuthorizationRequired===false?'已確認完整資料授權，只適用之後的新通知，不會補送。':'未能確認完整資料授權，請重新讀取設定。'
+          info.textContent=confirmContact
+            ? (data.activation?.state==='active'||(data.activation?.state==='legacy'&&data.activation.contactAuthorizationRequired===false))?'已確認完整資料授權，只適用之後的新通知，不會補送。':'未能確認完整資料授權，請重新讀取設定。'
             : enabled
             ? data.activation?.state==='active'?'已開通轉傳，不會補送既有預約。':'未確認開通，請確認目前的轉傳狀態。'
             : '已停止新的轉傳，聊天室名單仍保留。';
@@ -299,6 +303,7 @@
       }finally{if(current(seq))lock(false);}
     }
     activationButton.addEventListener('click',()=>void toggleActivation());
+    contactButton.addEventListener('click',()=>void toggleActivation(true));
     form.addEventListener('submit',submit);
     approved.addEventListener('change',syncActivation);
 
