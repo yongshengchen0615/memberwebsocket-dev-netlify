@@ -289,3 +289,33 @@ test('AC-RELAY-DIAG-001 uncertain terminal outcomes return only fixed diagnostic
   assert.equal(classifyRelayTask(job,task),'review');
  }
 });
+
+test('AC-888 verified final receipt starts idle grace in the same tick without a provider stop',async()=>{
+ const {relayTick}=await load();
+ const active={id:'job-last',state:'running',taskId:'task-last',reference:seed.reference,destination:'合成櫃檯'};
+ for(const scenario of [
+  {queued:0,busy:false,outcome:'sent_observed',durable:true,marks:1},
+  {queued:0,busy:false,outcome:'sent_observed',durable:true,arrived:true,marks:1},
+  {queued:1,busy:false,outcome:'sent_observed',durable:true,marks:0},
+  {queued:0,busy:true,outcome:'sent_observed',durable:true,marks:0},
+  {queued:0,busy:false,outcome:'uncertain',durable:true,marks:0},
+  {queued:0,busy:false,outcome:'sent_observed',durable:false,marks:0},
+ ]){
+  const calls=[];
+  const queue={
+   acquire:async()=> 'lease',
+   snapshot:async()=>({phase:'owned',active,queued:scenario.queued,idleGraceElapsed:false}),
+   finish:async(lease,id,next)=>{ assert.equal(lease,'lease');assert.equal(id,active.id);calls.push(next);return scenario.durable; },
+   markIdle:async(lease)=>{ assert.equal(lease,'lease');calls.push('mark');return !scenario.arrived; },
+   reserveStopIfEmpty:async()=>assert.fail('receipt must not reserve stop'),
+   release:async()=>calls.push('release'),
+  };
+  const phone={
+   status:async()=>({state:'ready',busy:scenario.busy}),
+   inspect:async()=>({terminal:true,status:'completed',output:{outcome:scenario.outcome,chat:active.destination,reference:active.reference}}),
+   stop:async()=>assert.fail('receipt must never stop the device'),
+  };
+  assert.equal(await relayTick({queue,phone}),'inspect');
+  assert.deepEqual(calls,[scenario.outcome==='sent_observed'?'sent':'review',...(scenario.marks?['mark']:[]),'release']);
+ }
+});
