@@ -468,7 +468,9 @@ test('shared editor keeps the original date and sends same-day time, people and 
  expect(fixture.requests.filter(x=>x.action==='shared-frontdesk.booking.edit.slots')).toHaveLength(0);
  const second=editor.getByRole('group',{name:'第 2 位預約'});
  await second.getByRole('button',{name:'女性',exact:true}).click();
- await second.getByRole('button',{name:'腳底放鬆',exact:true}).click();
+ const serviceArea=guestCard.getByRole('group',{name:'選擇服務項目'});
+ await expect(serviceArea.getByRole('button',{name:'腳底放鬆',exact:true})).toBeVisible();
+ await serviceArea.getByRole('button',{name:'腳底放鬆',exact:true}).click();
  await editor.getByRole('button',{name:'查看可預約時段'}).click();
  await expect(editor.getByRole('button',{name:'10:00 ～ 11:00'})).toHaveCount(0);
  await editor.getByRole('button',{name:'14:00 ～ 15:00'}).click();

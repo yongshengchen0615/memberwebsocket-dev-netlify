@@ -1635,6 +1635,16 @@ test('frontdesk edits a confirmed booking, preserving the same payload after a l
  expect(calls.filter(x=>x.action==='frontdesk.booking.edit.slots')).toHaveLength(0);
  const extra=form.getByRole('group',{name:'第 2 位預約'});
  await extra.getByRole('button',{name:'女性',exact:true}).click();
+ const serviceArea=guestCard.locator('[data-edit-required="service"]');
+ await expect(serviceArea.getByRole('button',{name:'腳底按摩',exact:true})).toBeVisible();
+ await body.evaluate(el=>{
+  const section=el.querySelector('[data-edit-person="1"] [data-edit-required="service"]');
+  el.scrollTop=Math.max(0,el.scrollTop+section.getBoundingClientRect().top-el.getBoundingClientRect().top-22);
+ });
+ await page.mouse.move(bounds.x+bounds.width/2,bounds.y+bounds.height/2);
+ await page.mouse.wheel(0,1200);
+ await expect(serviceArea).toHaveClass(/booking-required-field-outline/);
+ expect(calls.filter(x=>x.action==='frontdesk.booking.edit.slots')).toHaveLength(0);
  await extra.getByRole('button',{name:'腳底按摩',exact:true}).click();
  await form.getByRole('button',{name:'查看可預約時段'}).click();
  await form.getByRole('button',{name:'10:30 ～ 11:30'}).click();
