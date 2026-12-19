@@ -33,10 +33,10 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
       const destination=entry?.destination;
       const frontdesk=entry?.frontdeskFormat===true;
       const messageHeader = frontdesk
-        ? /^(?:------取消預約-----\n)?(?:商家：[^\n]+\n)?預約日期：\d{4}-\d{2}-\d{2}\n預約時間：\d{2}:\d{2}\n預約人：[^\n]+\n電話：[^\n]+\n/
+        ? /^(?:-----取消預約-----\n)?預約日期：\d{4}-\d{2}-\d{2}\n預約時間：\d{2}:\d{2}\n預約人：[^\n]+\n電話：[^\n]+\n/
         : ordinary
-        ? /^(?:------取消預約-----\n)?日期：\d{4}-\d{2}-\d{2}\n時間：\d{2}:\d{2}\n預約人：[^\n]+\n電話：[^\n]+\n/
-        : /^(?:------取消預約-----\n)?日期：\d{4}-\d{2}-\d{2}\n時間：\d{2}:\d{2}\n預約人：[^\n]+\n/;
+        ? /^(?:-----取消預約-----\n)?日期：\d{4}-\d{2}-\d{2}\n時間：\d{2}:\d{2}\n預約人：[^\n]+\n電話：[^\n]+\n/
+        : /^(?:-----取消預約-----\n)?日期：\d{4}-\d{2}-\d{2}\n時間：\d{2}:\d{2}\n預約人：[^\n]+\n/;
       if(!validRelayDestination(destination)||(frontdesk&&(!ordinary||authorizeDestination===null))||(ordinary&&!frontdesk&&destination!==DESTINATION)||!/^TEST-[A-F0-9]{8,16}$/.test(entry.reference??'')||
         typeof message!=='string'||!messageHeader.test(message)||message.includes(entry.reference)||
         (!ordinary&&/^電話：(?!（電話未轉傳）$)/m.test(message))||
