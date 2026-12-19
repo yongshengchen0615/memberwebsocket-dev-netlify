@@ -696,10 +696,10 @@
     if (gender !== 'male' && gender !== 'female') return false;
     const selectedServices = participantServices(index);
     if (!selectedServices.length) {
-      // When primary selection is not mandatory, let each guest choose the
-      // general option before their services, if a compatible item exists.
+      // The guards above already protect the primary assignment. Let other
+      // guests choose general onsite early when a compatible item exists.
       // buildParticipants still requires all items before any slot or write.
-      return !state.requirePrimaryTechnician && state.allowMemberOnsiteGeneral === true &&
+      return state.allowMemberOnsiteGeneral === true &&
         state.services.some(service => service.isActive !== false &&
           (gender !== 'female' || !requiresFemaleTechnician(service)));
     }
