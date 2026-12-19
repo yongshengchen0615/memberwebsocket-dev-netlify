@@ -7097,7 +7097,7 @@ test('AC-895-001 root relay editor edits only the opened merchant and loads repo
  });
  await page.getByRole('button',{name:'刪除',exact:true}).last().click();
  await page.getByRole('button',{name:'刪除',exact:true}).last().click();
- await page.getByRole('button',{name:'儲存並停止轉傳'}).click();
+ await page.getByRole('button',{name:'儲存聊天室設定'}).click();
  await expect(page.getByRole('status').filter({hasText:'這間商家不會轉傳新的預約通知'})).toBeVisible();
  expect(await page.evaluate(()=>window.relayCalls.filter(c=>c.action.endsWith('.saveEnabled')).at(-1).body)).toMatchObject({
   tenantId:'fixture-shop',names:[],epoch:'e2',revision:'v2',
@@ -7178,7 +7178,7 @@ test('AC-895-003 relay editor clears an in-flight result when the merchant is no
   window.RootMobilerunSettings.open(panel,()=>new Promise(resolve=>{window.finishRelayRead=resolve;}),
    {id:'fixture-first',name:'商家甲'});
  });
- await expect(page.getByRole('button',{name:'儲存並停止轉傳'})).toBeDisabled();
+ await expect(page.getByRole('button',{name:'儲存聊天室設定'})).toBeDisabled();
  await page.evaluate(()=>{
   window.RootMobilerunSettings.sync([],true);
   window.finishRelayRead({mode:'dedicated',names:['不能顯示的舊聊天室']});
@@ -7213,18 +7213,17 @@ test('AC-895-004 saving a chat does not indicate forwarding for an unsupported m
  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
 });
 
-test('AC-RELAY-MULTI-008 root explicitly saves and activates, and can stop without clearing rooms',async({page})=>{
+test('AC-RELAY-MULTI-008 root uses the same save action to enable or clear routing',async({page})=>{
  await page.setViewportSize({width:320,height:740});
  await page.setContent('<dialog id="relay"></dialog>');
  await page.addScriptTag({content:fs.readFileSync(path.join(root,'platform/mobilerun-settings.js'),'utf8')});
  await page.evaluate(()=>{
   window.relayCalls=[];
-  let state='authorization_required';
+  let state='authorization_required',names=['甲櫃檯'];
   const request=async(action,body)=>{
    window.relayCalls.push({action,body});
-   if(action.endsWith('.saveEnabled'))state='active';
-   if(action.endsWith('.activation')&&body.enabled===false)state='inactive';
-   return {mode:'dedicated',configured:true,names:['甲櫃檯'],revision:'v2',epoch:'e2',
+   if(action.endsWith('.saveEnabled')){names=body.names;state=names.length?'active':'route_required';}
+   return {mode:names.length?'dedicated':'off',configured:true,names,revision:'v2',epoch:'e2',
     testDispatchAvailable:state==='active',activation:{state,enabled:state==='active'}};
   };
   window.RootMobilerunSettings.open(document.querySelector('#relay'),request,{id:'fixture-new-shop',name:'新商家'});
@@ -7239,12 +7238,13 @@ test('AC-RELAY-MULTI-008 root explicitly saves and activates, and can stop witho
  await field.fill('甲櫃檯');
  await save.click();
  await expect(page.locator('#rootMerchantRelayDispatch')).toHaveText('轉傳已開通');
- await page.getByRole('button',{name:'停止轉傳'}).click();
- await expect(page.locator('#rootMerchantRelayDispatch')).toHaveText('已授權，尚未開通');
- await expect(field).toHaveValue('甲櫃檯');
- expect(await page.evaluate(()=>window.relayCalls.filter(c=>c.action.endsWith('.activation')).map(c=>c.body))).toEqual([
-  {tenantId:'fixture-new-shop',enabled:false,epoch:null,revision:null},
- ]);
+ await expect(page.getByRole('button',{name:'停止轉傳',exact:true})).toHaveCount(0);
+ await page.getByRole('button',{name:'刪除',exact:true}).click();
+ await page.getByRole('button',{name:'儲存聊天室設定'}).click();
+ await expect(page.locator('#rootMerchantRelayDispatch')).toHaveText('已停用');
+ await expect(field).toHaveCount(0);
+ expect(await page.evaluate(()=>window.relayCalls.filter(c=>c.action.endsWith('.saveEnabled')).map(c=>c.body.names))).toEqual([['甲櫃檯'],[]]);
+ expect(await page.evaluate(()=>window.relayCalls.some(c=>c.action.endsWith('.activation')))).toBe(false);
 });
 
 test('AC-RELAY-LIST-001 edits individual chat rows locally, saves once, and lets a failed save be corrected',async({page})=>{
