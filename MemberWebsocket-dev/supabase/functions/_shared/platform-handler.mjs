@@ -2791,7 +2791,8 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
       if (auth.error) throw databaseError(auth.error);
       if (auth.data !== true) throw new PlatformError(403,'PLATFORM_ADMIN_REQUIRED','僅總管理員可管理商家。');
       if (['platform.root.mobilerun.settings.read','platform.root.mobilerun.settings.save',
-        'platform.root.mobilerun.reports','platform.root.mobilerun.settings.activation'].includes(body.action)) {
+        'platform.root.mobilerun.reports','platform.root.mobilerun.settings.activation',
+        'platform.root.mobilerun.settings.saveEnabled'].includes(body.action)) {
         if(publicSupabaseUrl!=='https://bmwhojszsnxliekkhrka.supabase.co')
           throw new PlatformError(404,'ACTION_NOT_FOUND','LINE 轉傳設定僅在測試環境開放。');
         const invalid=()=>new PlatformError(400,'RELAY_ROUTE_INVALID','請確認商家、聊天室及轉傳設定。');
@@ -2803,6 +2804,17 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
             ||(before!==null&&(!nativeDate(before)||!validId(beforeId))))throw invalid();
           const r=await db.rpc('platform_mobilerun_route_reports',{
             p_actor:actor,p_tenant:tenantId,p_chat:chat,p_before:before,p_before_id:beforeId
+          });
+          if(r.error)throw databaseError(r.error);
+          return json({ok:true,data:r.data});
+        }
+        if(body.action==='platform.root.mobilerun.settings.saveEnabled'){
+          const {names,epoch=null,revision=null}=body;
+          if(!tenantId||(epoch!==null&&!validId(epoch))||(revision!==null&&!validId(revision))
+            ||!Array.isArray(names)||names.length>20||names.some(name=>!validRelayDestination(name))
+            ||new Set(names).size!==names.length)throw invalid();
+          const r=await db.rpc('platform_mobilerun_save_enabled_route',{
+            p_actor:actor,p_tenant:tenantId,p_epoch:epoch,p_revision:revision,p_names:names
           });
           if(r.error)throw databaseError(r.error);
           return json({ok:true,data:r.data});
