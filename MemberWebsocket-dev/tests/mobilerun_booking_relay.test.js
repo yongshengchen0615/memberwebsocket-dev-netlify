@@ -361,3 +361,23 @@ test('observation failure cannot change a provider action result or cause a seco
  assert.equal(calls,1);
  assert.equal(observations,1);
 });
+
+test('queue wait observation emits only a valid duration and cannot block dispatch',async()=>{
+ const {relayTick}=await load();
+ const seen=[];
+ for(const elapsed of [0,1250,undefined,null,-1,1.5,'17',Infinity]){
+  let submitted=0,released=0;
+  const queue={
+   acquire:async()=> 'lease',
+   release:async()=>{released++},
+   snapshot:async()=>({phase:'owned',enabled:true,queued:1,active:null}),
+   claim:async()=>({id:'job',destination:'合成聊天室',booking:seed,queueElapsedMs:elapsed}),
+   recordTask:async()=>true,
+  };
+  const phone={status:async()=>({state:'ready',busy:false}),submit:async()=>{submitted++;return 'task'}};
+  assert.equal(await relayTick({queue,phone,onQueueWait:(ms)=>{seen.push(ms);throw Error('logger unavailable')}}),'claim');
+  assert.equal(submitted,1);
+  assert.equal(released,1);
+ }
+ assert.deepEqual(seen,[0,1250]);
+});
