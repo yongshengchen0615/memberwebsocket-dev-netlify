@@ -224,9 +224,12 @@
     const groups=new Map();
     const serviceHint=node('p');serviceHint.className='frontdesk-edit-service-hint';serviceHint.setAttribute('role','status');
     serviceHint.textContent=serviceIssue(selectedServices(p));
-    const servicesTitle=node('strong','選擇服務項目');
-    servicesTitle.dataset.editRequired='service';
-    person.append(servicesTitle,serviceHint);
+    const serviceArea=node('div');
+    serviceArea.dataset.editRequired='service';
+    serviceArea.setAttribute('role','group');
+    serviceArea.setAttribute('aria-label','選擇服務項目');
+    serviceArea.append(node('strong','選擇服務項目'),serviceHint);
+    person.append(serviceArea);
     for(const item of serviceMap.values()){
      if(!p.items.has(item.id)&&(item.active!==true||
        (Array.isArray(chosen?.allowedServiceIds)&&!chosen.allowedServiceIds.includes(item.id))||
@@ -267,7 +270,7 @@
       if(entry?.quantity>1)card.append(node('small','原預約 '+entry.quantity+' 份'));
       items.append(card);
      }
-     person.append(section);
+     serviceArea.append(section);
     }
     if(people.length>1){
      const actions=node('div');actions.className='frontdesk-edit-actions';
