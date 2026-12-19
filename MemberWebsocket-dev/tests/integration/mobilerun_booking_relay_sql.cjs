@@ -749,7 +749,7 @@ test('AC-RELAY-MULTI-007 stale rooms and expired grants cannot wake the phone or
  }finally{await db.close();}
 });
 
-test('AC-RELAY-MULTI-009 new-shop member audits wake cron and retain distinct per-shop per-room jobs',async()=>{
+for(const agedQueue of [false,true])test('AC-RELAY-MULTI-009 new-shop audits, room affinity and FIFO fairness: '+(agedQueue?'aged':'fresh'),async()=>{
  const db=new PGlite();
  const root='U'+'a'.repeat(32);
  try{
@@ -763,7 +763,7 @@ test('AC-RELAY-MULTI-009 new-shop member audits wake cron and retain distinct pe
    returns bigint language sql as $$ insert into net.calls values($2); select 1::bigint $$;
    insert into vault.decrypted_secrets values('mobilerun_relay_worker_secret','synthetic-worker-secret');`);
   for(const migration of [sql,cancelSql,routingSql])await db.exec(migration);
-  for(const file of ['20261218085800_mobilerun_contact_authorization.sql','20261219000500_mobilerun_multishop_event_scope.sql','20261219001000_mobilerun_shared_device.sql','20261219001500_mobilerun_shared_dispatch.sql','20261219002000_mobilerun_multishop_payload.sql','20261219002500_mobilerun_connect_shared_worker.sql','20261219003000_mobilerun_shop_activation.sql','20261219003500_mobilerun_queue_cleanup.sql','20261219004000_mobilerun_shop_status.sql','20261219004500_mobilerun_self_serve_activation.sql','20261219071000_mobilerun_legacy_contact_confirmation.sql','20261219083630_mobilerun_save_and_enable_route.sql']){
+  for(const file of ['20261218085800_mobilerun_contact_authorization.sql','20261219000500_mobilerun_multishop_event_scope.sql','20261219001000_mobilerun_shared_device.sql','20261219001500_mobilerun_shared_dispatch.sql','20261219002000_mobilerun_multishop_payload.sql','20261219002500_mobilerun_connect_shared_worker.sql','20261219003000_mobilerun_shop_activation.sql','20261219003500_mobilerun_queue_cleanup.sql','20261219004000_mobilerun_shop_status.sql','20261219004500_mobilerun_self_serve_activation.sql','20261219071000_mobilerun_legacy_contact_confirmation.sql','20261219083630_mobilerun_save_and_enable_route.sql','20261219103200_mobilerun_contact_failure_reason.sql','20261219113200_mobilerun_recent_room_queue.sql']){
    await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations',file),'utf8'));
   }
   const get=async(q,args=[])=>(await db.query(q,args)).rows[0]?.v;
@@ -802,7 +802,16 @@ test('AC-RELAY-MULTI-009 new-shop member audits wake cron and retain distinct pe
   assert.deepEqual((await db.query('select body from net.calls')).rows,[{body:{}}]);
   const worker=(tenant,action,lease=null,id=null,val=null)=>get('select public.mobilerun_relay_worker($1,$2,$3,$4,$5) v',[tenant,action,lease,id,val]);
   const next=()=>get('select public.mobilerun_relay_next_tenant() v');
+  if(agedQueue)await db.query("update platform_private.mobilerun_contact_grants set granted_at=clock_timestamp()-interval '10 minutes' where tenant_id=$1",[B]);
+  // Arrange a deterministic A/B/A/B sequence within merchant B, after each grant starts.
+  await db.query(`with q as (
+   select id,row_number() over(order by event_kind desc,chat_name,id) n
+   from platform_private.mobilerun_booking_relay_jobs where tenant_id=$1
+  ) update platform_private.mobilerun_booking_relay_jobs j
+   set created_at=clock_timestamp()-case when $2::boolean then interval '5 minutes' else interval '0' end+q.n*interval '1 microsecond'
+   from q where j.id=q.id`,[B,agedQueue]);
   const completed=new Map();
+  const bRoomOrder=[];
   const lease=await worker(A,'acquire');
   assert.equal(await worker(A,'resume',lease),true);
   assert.equal(await worker(A,'reconcile',lease,null,'ready'),true);
@@ -816,6 +825,7 @@ test('AC-RELAY-MULTI-009 new-shop member audits wake cron and retain distinct pe
    const payload=await get('select public.mobilerun_relay_claimed_payload($1,$2,$3) v',[tenant,key,job.id]);
    assert.deepEqual(payload.contact,tenant===A?{name:'合成甲小姐',phone:'0912000001'}:{name:'合成乙小姐',phone:'0912000002'});
    assert.equal(payload.participants[0].items[0].serviceTitle,'腳底60分');
+   if(tenant===B)bRoomOrder.push(job.destination);
    const dest=tenant+':'+job.destination;
    const prior=completed.get(dest)??[];
    assert.equal(job.eventKind,prior.length?'cancelled':'created');
@@ -829,6 +839,10 @@ test('AC-RELAY-MULTI-009 new-shop member audits wake cron and retain distinct pe
    if(n===5)assert.equal(await worker(tenant,'reconcile',key,null,'stopped'),true);
    await worker(tenant,'release',key);
   }
+  assert.deepEqual(bRoomOrder,agedQueue
+   ? ['乙店主管','乙店櫃檯','乙店主管','乙店櫃檯']
+   : ['乙店主管','乙店主管','乙店櫃檯','乙店櫃檯'],
+  agedQueue?'aged waiting rooms keep FIFO priority':'finish queued work in the last confirmed room before moving');
   assert.deepEqual([...completed.keys()].sort(),[A+':甲店櫃檯',B+':乙店主管',B+':乙店櫃檯'].sort());
   assert.equal(await next(),null);
   assert.equal(await get("select count(*)::int v from platform_private.mobilerun_booking_relay_jobs where status='sent' and booking_id=$1",[first]),6);

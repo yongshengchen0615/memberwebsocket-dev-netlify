@@ -132,8 +132,14 @@ export async function relayTick({queue,phone,onReceiptDiagnostic}) {
       const next=classifyRelayTask(snapshot.active,task);
       if(next!=='wait'){
         const diagnostic=relayReceiptDiagnostic(snapshot.active,task);
-        await queue.finish(lease,snapshot.active.id,next,relayTaskReviewReason(snapshot.active,task));
+        const finished=await queue.finish(lease,snapshot.active.id,next,relayTaskReviewReason(snapshot.active,task));
         if(diagnostic)onReceiptDiagnostic?.(diagnostic);
+        if(finished===true&&next==='sent'&&phase==='owned'&&device.state==='ready'&&device.busy===false&&
+          snapshot.queued===0&&snapshot.idleGraceElapsed===false){
+          // This RPC rechecks the live lane for new work. Stop is still a separate
+          // delayed reservation with the cross-shop queue check.
+          await queue.markIdle(lease);
+        }
       }
     }else if(action==='review'){
       await queue.finish(lease,snapshot.active.id,'review');

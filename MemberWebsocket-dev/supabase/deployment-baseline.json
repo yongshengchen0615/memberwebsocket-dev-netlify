@@ -325,7 +325,8 @@
     "20261219050500_mobilerun_member_booking_contact.sql",
     "20261219071000_mobilerun_legacy_contact_confirmation.sql",
     "20261219083630_mobilerun_save_and_enable_route.sql",
-    "20261219103200_mobilerun_contact_failure_reason.sql"],
+    "20261219103200_mobilerun_contact_failure_reason.sql",
+    "20261219113200_mobilerun_recent_room_queue.sql"],
   "testingOnlyFunctions": ["mobilerun-booking-relay"],
   "functions": [
     "api",
