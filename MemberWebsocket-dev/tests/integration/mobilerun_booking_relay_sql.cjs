@@ -611,7 +611,7 @@ test('AC-RELAY-MULTI-006 activation requires root, every binding grant and curre
    create schema ${schema};
    create table ${schema}.booking_audit_events(actor_role text,result text,target_type text,action text,target_id text);`);
   for(const migration of [sql,cancelSql,routingSql])await db.exec(migration);
-  for(const file of ['20261218085800_mobilerun_contact_authorization.sql','20261219000500_mobilerun_multishop_event_scope.sql','20261219003000_mobilerun_shop_activation.sql','20261219004000_mobilerun_shop_status.sql','20261219004500_mobilerun_self_serve_activation.sql']){
+  for(const file of ['20261218085800_mobilerun_contact_authorization.sql','20261219000500_mobilerun_multishop_event_scope.sql','20261219003000_mobilerun_shop_activation.sql','20261219004000_mobilerun_shop_status.sql','20261219004500_mobilerun_self_serve_activation.sql','20261219071000_mobilerun_legacy_contact_confirmation.sql','20261219083630_mobilerun_save_and_enable_route.sql']){
    const p=resolve(__dirname,'../../supabase/migrations',file);
    await db.exec(readFileSync(p,'utf8'));
   }
@@ -671,6 +671,21 @@ test('AC-RELAY-MULTI-006 activation requires root, every binding grant and curre
   assert.equal(await consent(root),true);
   assert.deepEqual((await granted()).rows,initial,'retry must not move the consent cutoff');
   assert.equal(await get("select has_function_privilege('authenticated','public.platform_mobilerun_activate_confirmed_shop(text,uuid,uuid,uuid,boolean)','execute') v"),false);
+
+  const oneSave=(actor,ver,rev,names)=>get('select public.platform_mobilerun_save_enabled_route($1,$2,$3,$4,$5) v',[actor,B,ver,rev,names]);
+  await assert.rejects(oneSave(staff,epoch,stoppedRevision,['不允許']),/PLATFORM_ADMIN_REQUIRED/);
+  await assert.rejects(oneSave(root,epoch,revision,['舊版不能覆寫']),/RELAY_CONFIG_CONFLICT/);
+  const savedEnabled=await oneSave(root,epoch,stoppedRevision,['合成新櫃檯','合成新主管']);
+  assert.deepEqual(savedEnabled.activation,{state:'active',enabled:true});
+  assert.deepEqual(savedEnabled.names,['合成新櫃檯','合成新主管']);
+  assert.equal(await get('select count(*)::int v from platform_private.mobilerun_destination_targets($1) d join platform_private.mobilerun_contact_grants g on g.tenant_id=$1 and g.destination_id=d.destination_id and g.route_epoch=d.route_epoch',[B]),2);
+  assert.equal(await get("select count(*)::int v from platform_private.mobilerun_contact_grants where tenant_id=$1",[A]),0);
+  assert.equal(await get("select count(*)::int v from platform_private.mobilerun_booking_relay_jobs"),2,'never backfill');
+  const removed=await oneSave(root,savedEnabled.epoch,savedEnabled.revision,[]);
+  assert.equal(removed.mode,'off');
+  assert.equal(removed.activation.enabled,false);
+  await assert.rejects(oneSave(root,savedEnabled.epoch,savedEnabled.revision,['過時重送']),/RELAY_CONFIG_CONFLICT/);
+  assert.equal(await get("select has_function_privilege('authenticated','public.platform_mobilerun_save_enabled_route(text,uuid,uuid,uuid,text[])','execute') v"),false);
 
  }finally{await db.close();}
 });
@@ -745,7 +760,7 @@ test('AC-RELAY-MULTI-009 new-shop member audits wake cron and retain distinct pe
    returns bigint language sql as $$ insert into net.calls values($2); select 1::bigint $$;
    insert into vault.decrypted_secrets values('mobilerun_relay_worker_secret','synthetic-worker-secret');`);
   for(const migration of [sql,cancelSql,routingSql])await db.exec(migration);
-  for(const file of ['20261218085800_mobilerun_contact_authorization.sql','20261219000500_mobilerun_multishop_event_scope.sql','20261219001000_mobilerun_shared_device.sql','20261219001500_mobilerun_shared_dispatch.sql','20261219002000_mobilerun_multishop_payload.sql','20261219002500_mobilerun_connect_shared_worker.sql','20261219003000_mobilerun_shop_activation.sql','20261219003500_mobilerun_queue_cleanup.sql','20261219004000_mobilerun_shop_status.sql','20261219004500_mobilerun_self_serve_activation.sql']){
+  for(const file of ['20261218085800_mobilerun_contact_authorization.sql','20261219000500_mobilerun_multishop_event_scope.sql','20261219001000_mobilerun_shared_device.sql','20261219001500_mobilerun_shared_dispatch.sql','20261219002000_mobilerun_multishop_payload.sql','20261219002500_mobilerun_connect_shared_worker.sql','20261219003000_mobilerun_shop_activation.sql','20261219003500_mobilerun_queue_cleanup.sql','20261219004000_mobilerun_shop_status.sql','20261219004500_mobilerun_self_serve_activation.sql','20261219071000_mobilerun_legacy_contact_confirmation.sql','20261219083630_mobilerun_save_and_enable_route.sql']){
    await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations',file),'utf8'));
   }
   const get=async(q,args=[])=>(await db.query(q,args)).rows[0]?.v;
@@ -768,10 +783,9 @@ test('AC-RELAY-MULTI-009 new-shop member audits wake cron and retain distinct pe
    const add=(id,source)=>db.query(`insert into ${schema}.bookings values($1,now(),$2,'pending','2026-12-21 09:30',1,null,null,null,$3,'ms',$4)`,[id,source,surname,phone]);
    await add(second,'member');
    await audit('member','BOOKING_REQUESTED',second);
-   const epoch=await get("select platform_private.mobilerun_save_route_mode($1,null,'dedicated') v",[tenant]);
-   await db.query("select platform_private.mobilerun_save_destination_list($1,null,$2::text[])",[tenant,rooms]);
-   const revision=await get("select revision v from platform_private.mobilerun_destination_lists where tenant_id=$1",[tenant]);
-   assert.equal(await get("select public.platform_mobilerun_activate_confirmed_shop($1,$2,$3,$4,true) v",[root,tenant,epoch,revision]),true);
+   const opened=await get("select public.platform_mobilerun_save_enabled_route($1,$2,null,null,$3) v",[root,tenant,rooms]);
+   assert.deepEqual(opened.names,rooms);
+   assert.deepEqual(opened.activation,{state:'active',enabled:true});
    await add(third,'admin');
    await audit('admin','BOOKING_REQUESTED',third);
    await add(first,'member');

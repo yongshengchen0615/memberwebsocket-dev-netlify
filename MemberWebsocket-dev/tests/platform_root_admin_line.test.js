@@ -180,6 +180,7 @@ test('AC-885-008 relay settings RPCs are TEST-only and require the current platf
     calls.push({name,args});
     if(name==='consume_api_rate_limit')return {data:true};
     if(name==='platform_is_super_admin')return {data:root};
+    if(name==='platform_mobilerun_save_enabled_route')return {data:{activation:{state:'active'}}};
     if(name==='platform_mobilerun_route_settings')return {data:{mode:'dedicated',names:['驗收櫃檯']}};
     if(name==='platform_mobilerun_activate_confirmed_shop')return {data:true};
     if(name==='platform_mobilerun_activate_shop')return {data:args.p_enabled};
@@ -200,6 +201,14 @@ test('AC-885-008 relay settings RPCs are TEST-only and require the current platf
  const saved=await run(testUrl,true,save,payload);
  assert.equal(saved.status,200);
  assert.deepEqual(calls.at(-1),{name:'platform_mobilerun_route_settings',args:{p_actor:actor,p_tenant:tenant,p_action:'save',p_mode:'dedicated',p_epoch:null,p_revision:null,p_names:['驗收櫃檯']}});
+ const saveEnabled='platform.root.mobilerun.settings.saveEnabled';
+ const singleSave={tenantId:tenant,epoch:null,revision:null,names:['驗收櫃檯']};
+ assert.equal((await run(testUrl,false,saveEnabled,singleSave)).status,403);
+ assert.equal((await run('https://production.fixture.test',true,saveEnabled,singleSave)).status,404);
+ assert.equal((await run(testUrl,true,saveEnabled,{...singleSave,names:['A','A']})).status,400);
+ assert.ok(calls.every(x=>x.name!=='platform_mobilerun_save_enabled_route'));
+ assert.equal((await run(testUrl,true,saveEnabled,singleSave)).status,200);
+ assert.deepEqual(calls.at(-1),{name:'platform_mobilerun_save_enabled_route',args:{p_actor:actor,p_tenant:tenant,p_epoch:null,p_revision:null,p_names:['驗收櫃檯']}});
  const results=await run(testUrl,true,'platform.root.mobilerun.reports',{tenantId:tenant,chat:'驗收櫃檯'});
  assert.equal(results.status,200);
  assert.deepEqual(await results.json(),{ok:true,data:{rows:[],hasMore:false}});
