@@ -162,6 +162,7 @@
   "rootBookingParityReview": "總管理端選商家後在一般預約卡使用相同逐位表單；保留一般管理端 BOOKING_QUEUE_COLLAPSIBLE、BOOKING_COPY 與逐位操作，移除總管理端重複兩頁籤。platform-access.spec.cjs 涵蓋兩種儲存、風險設定離線但兩種選單仍可使用、多人技師一次互換與重複防呆、已確認無確認按鈕與離頁不載入遲到資料；frontdesk_booking_edit_sql.cjs 證明同商家日期查詢、CAS 與稽核。未發真實 LINE。",
   "frontdeskRequiredGuidanceReview": "2026-12-17：一般與共用櫃檯的同日改約使用既有手勢導引；滑過未選的性別、技師或服務時展開當事人的卡片並回到該欄，隱藏前不觸發額外試算。保留原日、原服務規則、合法現場安排、多人範圍及寫入和重試權限。frontdesk-booking、shared-frontdesk-staff 以合成 320px 瀏覽器驗證未完成卡片、零試算及已完成表單原回應重試；原管理員旅程不刪改。",
   "frontdeskRequiredServiceAreaReview": "2026-12-20：兩種櫃檯的服務提示包含整個服務選單而不只標題。一般櫃檯用真實滾動檢查全區外框、沒有提早查時段，並覆蓋原有同類替換和改約重試；共用櫃檯驗相同選單、原日期與店別範圍。未改權限、API、SQL 或通知。",
+  "participantEditServiceGroupsReview": "2026-12-20：一般管理端與總管商家工作台共用逐位修改項目，沿用會員分類色系並保留原勾選、數量、原提交順序及資格驗證。BOOKING_PARTICIPANTS 與原生總管改約旅程驗分組與既有保存、原人員及授權。未開放新操作。",
   "reviewedSources": {
     "admin/technician-portal-admin.js": "9e98c0ee2e7760496b41b7c1c03fb6279ce56f1219c4cb6c7d362a53dcdde434",
     "frontdesk-shared/app.js": "276cf5016efcb4c7e40be8bd0c2e2b5e8cdb70f63371a47110c3c6f0a5ec5fc0",
@@ -173,7 +174,7 @@
     "merchant-name-editor.css": "3cd520f804df4fd043903a8e61598f3e9f406d3160a70846ecb52424d6c86138",
     "admin/client-title-shortcut.js": "2bee11e771a126499f60e6ece1d02c92c8b849d7108ddafea6888576e797a7a0",
     "admin/booking-admin-ux.js": "da82c2bcbb7d8ece44e05d66bada9e20a384784e4346bdde50f6b9cb2897d1ee",
-    "admin/index.html": "b198c98ceddfbd87f2061f50474de43506361f45c4071a2ed8a98263f4e360cc",
+    "admin/index.html": "ed2077ceac9786b4207f80caef6f2db5f67385a0b3db55c718ba65d83215c3c3",
     "admin/app.js": "6539a167fde9c8b5a66aba9bbb221a1f8e7c23003265a59c024bc55d700d4d6e",
     "admin/member-workspace-tabs.js": "3dfa5e2758a2249c65326ead147a07440e1df2e01c87c828b9cefd8e66aea0a1",
     "admin/terms.js": "428cd037f1daa11ac92212bc918b44c675b943fec4ef3b6f9f4254e15dc8b6d6",
@@ -184,8 +185,8 @@
     "admin/fixed-ticket-calendar-option.js": "4e5ba8dfb098237023694d2a5d4382f10d71d9cea2aaec54b4c971ded4b526cf",
     "admin/pointcard-redemption-limit.js": "33a207b12800ca75ea92a9112d16116d158e6a33e3d31a854db838fea58745d4",
     "admin/event-ticket-redemption-limit.js": "e7c7b020fd0d9fefec973dc7ed739e60d2d4961537a9cc28ed3308e0fda988e8",
-    "admin/booking-panel.js": "7b2f2f19816a2f0c32890bec030a46ef6551df809d01f573e05bde5d49ce7a97",
-    "admin/booking-panel-core.js": "e4edd2c44566861e841d28967e52c13915c2be60eb4d4f234d1c38dedd45c481",
+    "admin/booking-panel.js": "82b8476fcdbe51ca6f79e5087352f1e4ed770ed0d63c2e065a3b02f6e00c8cf1",
+    "admin/booking-panel-core.js": "a08104bae98b83cfd19fb9a547ea3d31ac7e555bc83af90cc59e8d5aa782ec58",
     "admin/booking-resources.js": "32a5268fc9fdadd804edf611083c0fa0a9e56f785466cc05c07bbd7d7c4e31d6",
     "admin/booking-always-open.js": "9cb236902a7f3f36cf3fe4c3f13fbbac622f000c72d36ec34f7d4dde08e6e54a",
     "admin/booking-cancellation-sync.js": "5b1c9bd55b271d9ce2d40461b6eebbd054893923ed4e9fe96b6190df9f147b61",
@@ -219,7 +220,7 @@
     "calendar/styles.css": "de9cc17dd8356ddf41855aef3c74d11113bd86392b2d3ab646c5972f0535ac9e",
     "supabase/functions/api/index.ts": "d09908ddb35fa83633e804b2dafd340a02b6e2d7854b774218f0c7ee18050695",
     "supabase/functions/_shared/offer-accent.mjs": "803e42777a3076492f265f602cf91655dfb2410cafc53740c7570b9a6bb233ee",
-    "admin/booking-panel.css": "7e0a7bb228654d5a9c442723c10f51c9b7bc5af50b1e099b2f6ca88fcc0b4031"
+    "admin/booking-panel.css": "dbee1dc3c4d991db5b7bead2e63927231cae2b8e46c0f36c84b4731c4c1b9965"
   },
   "features": [
     {

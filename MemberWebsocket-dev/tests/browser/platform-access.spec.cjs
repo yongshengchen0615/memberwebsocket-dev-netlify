@@ -2437,8 +2437,8 @@ test('native root saves both edits in ordinary per-person booking dialogs',async
  const startService='70000000-0000-4000-8000-000000000041',nextService='70000000-0000-4000-8000-000000000043';
  const startTech='70000000-0000-4000-8000-000000000042',nextTech='70000000-0000-4000-8000-000000000044';
  const date='2099-01-15';
- const services=[{serviceId:startService,title:'合成原項目',isActive:true,durationMinutes:30,priceAmount:200},
-  {serviceId:nextService,title:'合成新項目',isActive:true,durationMinutes:45,priceAmount:300}];
+ const services=[{serviceId:startService,title:'合成原項目',serviceType:'腳底',isActive:true,durationMinutes:30,priceAmount:200},
+  {serviceId:nextService,title:'合成新項目',serviceType:'指壓',isActive:true,durationMinutes:45,priceAmount:300}];
  const technicians=[{technicianId:startTech,name:'合成原技師',isActive:true},{technicianId:nextTech,name:'合成新技師',isActive:true}];
  let serviceId=startService,technicianId=startTech,revision='2099-01-01T00:00:00.000Z';
  const {queueTab,card,calls}=await openRootPending(page,{
@@ -2498,8 +2498,10 @@ test('native root saves both edits in ordinary per-person booking dialogs',async
  await expect(detail.getByText('預約技師：合成新技師')).toBeVisible();
  expect(countWrites()).toBe(1);
  await item.click();
- await modal.locator('input[value="'+startService+'"]').uncheck();
- await modal.locator('input[value="'+nextService+'"]').check();
+ const foot=modal.getByRole('region',{name:'腳底服務'}), body=modal.getByRole('region',{name:'指壓服務'});
+ await expect(foot).toHaveAttribute('data-service-type-color',/^\d+$/);
+ await foot.locator('input[value="'+startService+'"]').uncheck();
+ await body.locator('input[value="'+nextService+'"]').check();
  page.once('dialog',dialog=>dialog.accept());
  await modal.getByRole('button',{name:'儲存修改'}).click();
  await expect(detail.getByText('預約項目：合成新項目')).toBeVisible();
