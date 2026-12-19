@@ -4,7 +4,7 @@
   const prefix='platform.root.mobilerun.';
   const statusLabels={queued:'待傳送',submitting:'送出中',running:'傳送中',sent:'已送出',review:'待人工檢查',cancelled:'未傳送'};
   const reasonLabels={chat_not_found:'找不到聊天室',chat_ambiguous:'聊天室名稱重複',login_required:'LINE 需要重新登入',
-    uncertain:'無法確認送出，不自動重送',route_revoked:'已移除或撤銷收件權限'};
+    contact_authorization_missing:'未授權收件，未送出',uncertain:'無法確認送出，不自動重送',route_revoked:'已移除或撤銷收件權限'};
   const modeLabels={legacy:'原測試聊天室',dedicated:'商家專用',shared:'共用'};
   const timezone=new Intl.DateTimeFormat('zh-TW',{dateStyle:'short',timeStyle:'short',timeZone:'Asia/Taipei'});
   let view=null;

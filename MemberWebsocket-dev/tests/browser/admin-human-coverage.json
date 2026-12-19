@@ -1,5 +1,5 @@
 {
-  "platformMobilerunRouteReview": "2026-12-18 AC-895-001／002／003：總管理員從各商家的「商家設定」開啟轉傳表單，不再顯示全站共用編輯或新共用選項。多聊天室、一店空白停用與明確收件確認保留；舊共用只示意且不自動改路由。platform-access.spec.cjs 驗 320／375px、只讀所選商家、紀錄按需查詢、跨店草稿隔離、撤權與晚回應清除。舊共用櫃檯、伺服器權限與 LINE 綁定不變；不發真人 LINE。AC-895-004 補驗 320px 下不支援的商家儲存成功不被誤會為啟用，也不新增額外查詢。2026-12-19 AC-RELAY-MULTI-008：320px 下總管理員可對已儲存名單確認含姓名電話的收件授權再開通；改名清除同意，停止不清空名單。2026-12-19 AC-RELAY-LIST-001：逐筆新增、修改、刪除，錯誤保留草稿，未儲存不送寫入，320px 鍵盤焦點與無橫向溢出。2026-12-19 聊天室儲存並啟用：mobilerun-legacy-contact.spec.cjs 驗新商家、既有商家與舊測試商家，一次儲存、無獨立停止入口、清空時沿用同一儲存操作、收件資料事前清楚告知、不補發，不觸發真實 LINE。",
+  "platformMobilerunRouteReview": "2026-12-18 AC-895-001／002／003：總管理員從各商家的「商家設定」開啟轉傳表單，不再顯示全站共用編輯或新共用選項。多聊天室、一店空白停用與明確收件確認保留；舊共用只示意且不自動改路由。platform-access.spec.cjs 驗 320／375px、只讀所選商家、紀錄按需查詢、跨店草稿隔離、撤權與晚回應清除。舊共用櫃檯、伺服器權限與 LINE 綁定不變；不發真人 LINE。AC-895-004 補驗 320px 下不支援的商家儲存成功不被誤會為啟用，也不新增額外查詢。2026-12-19 AC-RELAY-MULTI-008：320px 下總管理員可對已儲存名單確認含姓名電話的收件授權再開通；改名清除同意，停止不清空名單。2026-12-19 AC-RELAY-LIST-001：逐筆新增、修改、刪除，錯誤保留草稿，未儲存不送寫入，320px 鍵盤焦點與無橫向溢出。2026-12-19 聊天室儲存並啟用：mobilerun-legacy-contact.spec.cjs 驗新商家、既有商家與舊測試商家，一次儲存、無獨立停止入口、清空時沿用同一儲存操作、收件資料事前清楚告知、不補發，不觸發真實 LINE。另驗逐聊天室未授權與結果不明分別呈現，其他聊天室的已送出狀態保留。",
   "adminPrimaryReassignmentCompatibilityReview": "2026-12-18：AC-ADMIN-REGISTER-009／011 分別測移除唯一主要技師後剩一人或兩人，首位改派、保留相容服務並移除不相容服務。BOOKING_PARTICIPANTS_SOLO_LEGACY 核對既有單人預約能先保存兩位技師都支援的服務，再改派主要技師。維持既有交易驗證、權限及禁止重送，皆用隔離資料且不發 LINE。",
   "adminPhoneDateTouchReview": "2026-12-17 AC-ADMIN-REGISTER-008：實際重現原 input/change 重複查詢；手機 320px 檢查日期 hit target、不選時段、未配對點擊忽略、實際 Chromium 觸控與鍵盤可選時段。無實機 iOS picker 證明，維持日期驗證、同店既有查詢與寫入權限。",
   "adminPhoneRequiredPrimaryReview": "2026-12-17：AC-ADMIN-REGISTER-005 驗證服務必填提示框選整個欄位且共用會員提示 CSS；007 讓技師讀取延遲，確認重新同步後首位顯示最新有效主要技師及保留可改選。維持同商家、作用中技師、選填姓氏、原寫入與排程驗證。無真實寫入或 LINE 發送。",
@@ -197,7 +197,7 @@
     "business-context.js": "ad86aa4d2c42b47c3e491261cc24f9167b067c5b5e07119689075b21a9ce5d5b",
     "admin/business-line-settings.js": "d3d5734eed622d9325330c6e384f6e8fee543ff1fdb4baf1b65165eab22bc5e0",
     "admin/booking-risk.js": "d1cd70499bf8c26ef83208e8136ce7ab29b8d7aa11e9305b7de0fb03cc0ffb02",
-    "platform/index.html": "75c493c8ef9c554c4cf7ee8d37e311cb6509a56a71b89c81ce56e73250697052",
+    "platform/index.html": "a1cfad12dfc3404f53229bc3a3f054c00f274e4d57a78dae2a79c07274916d73",
     "admin/productized-workspace.js": "d80a67d8afb2f2f04026b5debdcff0f6f3fa3ea9febb5657cd59a2e36afa2e57",
     "platform/platform.css": "24a6cb9cd35e7e265725d44b6f73bcb1f832d1c36a0033b09adc7e3f81c9068e",
     "admin/business-line-settings.css": "f5c1fe3daafd1fd2f4975bb22ea87986b3638131ef2b8588faab79e9e91def50",
