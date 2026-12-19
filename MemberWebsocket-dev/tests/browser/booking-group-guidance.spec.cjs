@@ -874,6 +874,8 @@ test('required primary leaves applicable onsite choices for other guests and exp
  // the first card blank while it assigns the primary to a different guest.
  await expect(tech(0)).toBeDisabled();
  await page.locator('.participant-add-button').click();
+ await gender(1).selectOption('male');
+ await expect(tech(1).locator('option[value="onsite"]')).toHaveText('現場安排');
  await guest(0).locator('summary').click();
  await tech(0).selectOption('');
  await showRoster(['primary','other']);
@@ -889,9 +891,10 @@ test('required primary leaves applicable onsite choices for other guests and exp
  await tech(0).selectOption('onsite');
  await page.locator('.participant-add-button').click();
  await gender(2).selectOption('female');
- await guest(2).getByRole('button',{name:'第三位預約增加 限定項目'}).click();
- await expect(tech(2).locator('option[value="onsite"]')).toHaveText('現場安排女技師');
+ await expect(tech(2).locator('option[value="onsite"]')).toHaveText('現場安排');
  await tech(2).selectOption('onsite');
+ await guest(2).getByRole('button',{name:'第三位預約增加 限定項目'}).click();
+ await expect(tech(2).locator('option:checked')).toHaveText('現場安排女技師');
  await expect(tech(1)).toHaveValue('primary');
  await expect(tech(0)).toHaveValue('onsite');
  await page.evaluate(()=>BookingSystem.request({},'member','fixture','user.booking.slots',{
