@@ -71,7 +71,7 @@ export function nextRelayAction({device,queued,active,idleGraceElapsed=false,own
 // Each adapter write must use the lease and compare expected state on the server.
 // Only an atomic claim may move a queued entry to submitting; a lost provider
 // response leaves the entry reviewable, never put back automatically.
-export async function relayTick({queue,phone,onReceiptDiagnostic}) {
+export async function relayTick({queue,phone,onReceiptDiagnostic,onQueueWait}) {
   const lease=await queue.acquire();
   if(!lease)return 'lease_busy';
   try{
@@ -104,6 +104,10 @@ export async function relayTick({queue,phone,onReceiptDiagnostic}) {
     }else if(action==='claim'){
       const entry=await queue.claim(lease);
       if(!entry)return 'changed';
+      if(Number.isSafeInteger(entry.queueElapsedMs)&&entry.queueElapsedMs>=0){
+        // A logging failure must not prevent sending or releasing the lease.
+        try{onQueueWait?.(entry.queueElapsedMs);}catch{}
+      }
       if(!entry.booking){
         if(entry.blocked===true){
           await queue.finish(lease,entry.id,'cancelled','route_revoked');

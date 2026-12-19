@@ -72,7 +72,9 @@ Deno.serve(async request => {
     const phone=mobilerunPhone({key:Deno.env.get('MOBILERUN_API_KEY'),deviceId:'aa76b478-5d29-4ef0-81da-f5a2ec2f5dc2',
       authorizeDestination: async entry=>await authorizeDispatch(entry)===true,
       onObservation: ({stage,elapsedMs,outcome})=>console.info(JSON.stringify({event:'mobilerun_relay_api_timing',stage,elapsedMs,outcome}))});
-    await relayTick({queue,phone,onReceiptDiagnostic:(reason: string)=>console.warn('Mobilerun relay delivery review:',reason)});
+    await relayTick({queue,phone,
+      onQueueWait:(elapsedMs: number)=>console.info(JSON.stringify({event:'mobilerun_relay_queue_wait',stage:'enqueue_to_claim',elapsedMs})),
+      onReceiptDiagnostic:(reason: string)=>console.warn('Mobilerun relay delivery review:',reason)});
   }
   try{
     if (workerHeader!==null){await run();return respond(204);}
