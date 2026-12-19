@@ -117,7 +117,9 @@ test('authorized acceptance uses ordinary copy, retains internal reference and v
  assert.doesNotMatch(message,/測試|TEST-|不應轉傳/);
  assert.throws(()=>formatRelayBooking(booking,{ordinaryFormat:true}),/RELAY_ACCEPTANCE_CONTACT_REQUIRED/);
  let task='';
- const phone=mobilerunPhone({key:'mock',deviceId:'10000000-0000-4000-8000-000000000098',fetchImpl:async (_url,opts)=>{
+ const observations=[];
+ const phone=mobilerunPhone({key:'mock',deviceId:'10000000-0000-4000-8000-000000000098',now:()=>0,
+  onObservation:event=>observations.push(event),fetchImpl:async (_url,opts)=>{
   task=JSON.parse(opts.body).task;
   return new Response('{"id":"task-acceptance"}');
  }});
@@ -130,6 +132,7 @@ test('authorized acceptance uses ordinary copy, retains internal reference and v
  assert.match(task,/never send.*twice/i);
  assert.match(task,/TEST-11223344/);
  assert.ok(task.includes(JSON.stringify(message)));
+ assert.deepEqual(observations,[{stage:'submit_api',elapsedMs:0,outcome:'ok'}]);
 });
 
 test('AC-885-001 provider admits only the exact destination authorized just before submission',async()=>{
@@ -320,4 +323,41 @@ test('AC-888 verified final receipt starts idle grace in the same tick without a
   assert.equal(await relayTick({queue,phone}),'inspect');
   assert.deepEqual(calls,[scenario.outcome==='sent_observed'?'sent':'review',...(scenario.marks?['mark']:[]),'release']);
  }
+});
+
+test('provider observations sample state-changing calls and terminal reads without logging task data', async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const id='10000000-0000-4000-8000-000000000098';
+ let now=10;
+ const observations=[];
+ let requests=0;
+ const phone=mobilerunPhone({key:'mock',deviceId:id,now:()=>now,onObservation:event=>observations.push(event),fetchImpl:async (url)=>{
+  requests++; now+=8;
+  if(url.endsWith('/resume'))return new Response('{}');
+  if(url.endsWith('/stop'))return new Response('synthetic-private-error',{status:503});
+  if(url.endsWith('/tasks/test-id'))return new Response(JSON.stringify({task:{id:'test-id',deviceId:id,terminal:requests===4,status:'completed',output:{sensitive:'omit-me'}}}));
+  return new Response(JSON.stringify({id,platform:'android',state:'ready'}));
+ }});
+ await phone.status();
+ await phone.resume();
+ await phone.inspect('test-id');
+ const receipt=await phone.inspect('test-id');
+ assert.equal(receipt.output.sensitive,'omit-me');
+ await assert.rejects(phone.stop(),/RELAY_PROVIDER_HTTP_503/);
+ assert.equal(requests,5);
+ assert.deepEqual(observations,[
+  {stage:'resume_api',elapsedMs:8,outcome:'ok'},
+  {stage:'terminal_inspect_api',elapsedMs:8,outcome:'ok'},
+  {stage:'stop_api',elapsedMs:8,outcome:'error'},
+ ]);
+});
+
+test('observation failure cannot change a provider action result or cause a second call', async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ let calls=0,observations=0;
+ const phone=mobilerunPhone({key:'mock',deviceId:'10000000-0000-4000-8000-000000000098',
+  onObservation:()=>{observations++;throw new Error('logger down');},fetchImpl:async()=>{calls++;return new Response('{}');}});
+ assert.deepEqual(await phone.resume(),{});
+ assert.equal(calls,1);
+ assert.equal(observations,1);
 });

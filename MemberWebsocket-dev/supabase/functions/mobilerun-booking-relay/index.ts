@@ -70,7 +70,8 @@ Deno.serve(async request => {
       reconcileDevice: (l: string,state: string) => call('reconcile',l,null,state),
     };
     const phone=mobilerunPhone({key:Deno.env.get('MOBILERUN_API_KEY'),deviceId:'aa76b478-5d29-4ef0-81da-f5a2ec2f5dc2',
-      authorizeDestination: async entry=>await authorizeDispatch(entry)===true});
+      authorizeDestination: async entry=>await authorizeDispatch(entry)===true,
+      onObservation: ({stage,elapsedMs,outcome})=>console.info(JSON.stringify({event:'mobilerun_relay_api_timing',stage,elapsedMs,outcome}))});
     await relayTick({queue,phone,onReceiptDiagnostic:(reason: string)=>console.warn('Mobilerun relay delivery review:',reason)});
   }
   try{
