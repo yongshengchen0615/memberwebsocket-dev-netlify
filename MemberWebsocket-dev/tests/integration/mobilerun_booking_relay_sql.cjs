@@ -559,7 +559,7 @@ test('AC-RELAY-MULTI-004 dispatch only uses the leased shop and exact authorized
   const epoch=await get("select platform_private.mobilerun_save_route_mode($1,null,'dedicated') v",[B]);
   await db.query("select platform_private.mobilerun_save_destination_list($1,null,array['合成店乙'])",[B]);
   const binding=await get('select destination_id v from platform_private.mobilerun_destination_targets($1)',[B]);
-  const enqueue=kind=>get('select platform_private.mobilerun_relay_enqueue_snapshot($1,$2,now(),$3,$4,false) v',[B,first,kind,JSON.stringify({partySize:1})]);
+  const enqueue=(kind,booking=first)=>get('select platform_private.mobilerun_relay_enqueue_snapshot($1,$2,now(),$3,$4,false) v',[B,booking,kind,JSON.stringify({partySize:1})]);
   const lease=await get("select public.mobilerun_relay_worker($1,'acquire') v",[B]);
   const claim=()=>get("select public.mobilerun_relay_worker($1,'claim',$2) v",[B,lease]);
   const payload=(tenant,job)=>get('select public.mobilerun_relay_claimed_payload($1,$2,$3) v',[tenant,lease,job.id]);
@@ -570,8 +570,9 @@ test('AC-RELAY-MULTI-004 dispatch only uses the leased shop and exact authorized
   assert.equal(await submit(job,job.destination,false),false,'new shop must not send masked contact');
   assert.equal(await payload(B,job),null);
   assert.equal(await finish(job,'uncertain','review'),true);
-  await db.query("insert into platform_private.mobilerun_contact_grants(tenant_id,destination_id,route_epoch,booking_id,expires_at) values($1,$2,$3,$4,now()+interval '5 minutes')",[B,binding,epoch,first]);
-  assert.equal(await enqueue('created'),true);
+  await db.query("insert into platform_private.mobilerun_contact_grants(tenant_id,destination_id,route_epoch,booking_id,expires_at) values($1,$2,$3,$4,now()+interval '5 minutes')",[B,binding,epoch,null]);
+  await db.query(`insert into ${schema}.bookings values($1,'member',null,null,null,$1,$2)`,[second,third]);
+  assert.equal(await enqueue('created',second),true);
   job=await claim();
   assert.deepEqual((await payload(B,job)).contact,{name:'合成乙小姐',phone:'0912000000'});
   assert.equal(await finish(job,'uncertain','review'),true);
