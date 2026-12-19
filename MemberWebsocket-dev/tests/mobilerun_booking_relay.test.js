@@ -99,8 +99,8 @@ test('AC-005 phone adapter locks recipient and device, and makes one POST on err
 test('AC-896-001 member creation and cancellation keep internal identifiers out of the LINE text',async()=>{
  const {formatRelayBooking}=await load();
  const text=formatRelayBooking({...seed,eventKind:'cancelled',bookingReference:'TEST-AABBCCDD11223344'});
- assert.match(text,/^------取消預約-----\n/);
- assert.match(text,/^------取消預約-----\n日期：/);
+ assert.match(text,/^-----取消預約-----\n/);
+ assert.match(text,/^-----取消預約-----\n日期：/);
  const created=formatRelayBooking(seed);
  assert.match(created,/^日期：/);
  for (const body of [created,text]) assert.doesNotMatch(body,/測試|請勿登記|TEST-|原預約編號/);
@@ -112,7 +112,7 @@ test('authorized acceptance uses ordinary copy, retains internal reference and v
  const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
  const booking={...seed,eventKind:'cancelled',bookingReference:'TEST-AABBCCDD11223344',adminNote:'不應轉傳'};
  const message=formatRelayBooking(booking,{allowContact:true,ordinaryFormat:true});
- assert.match(message,/^------取消預約-----\n日期：/);
+ assert.match(message,/^-----取消預約-----\n日期：/);
  assert.match(message,/預約人：合成王小姐\n電話：0900000000/);
  assert.doesNotMatch(message,/測試|TEST-|不應轉傳/);
  assert.throws(()=>formatRelayBooking(booking,{ordinaryFormat:true}),/RELAY_ACCEPTANCE_CONTACT_REQUIRED/);
@@ -245,8 +245,15 @@ test('AC-900 approved frontdesk copy preserves field order and does not submit a
  const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
  const cancellation=formatRelayBooking({...seed,eventKind:'cancelled',frontdeskBusiness:'合成商家'},
   {allowContact:true,ordinaryFormat:true,frontdeskFormat:true});
- assert.match(cancellation,/^------取消預約-----\n商家：合成商家\n預約日期：2026-12-24\n預約時間：08:30\n預約人：合成王小姐\n電話：0900000000\n預約人數：2 位\n\n第一位預約/);
+ assert.match(cancellation,/^-----取消預約-----\n預約日期：2026-12-24\n預約時間：08:30\n預約人：合成王小姐\n電話：0900000000\n預約人數：2 位\n\n第一位預約/);
  assert.doesNotMatch(cancellation,/TEST-|測試編號/);
+ assert.doesNotMatch(cancellation,/商家：|合成商家/);
+ const created=formatRelayBooking({...seed,frontdeskBusiness:'合成商家'},
+  {allowContact:true,ordinaryFormat:true,frontdeskFormat:true});
+ assert.equal(created,formatRelayBooking({...seed,frontdeskBusiness:'另一合成商家'},{allowContact:true,ordinaryFormat:true,frontdeskFormat:true}));
+ assert.match(created,/^預約日期：2026-12-24\n預約時間：08:30/);
+ assert.doesNotMatch(created,/商家：|合成商家|取消預約/);
+
  const entry={reference:seed.reference,destination:'合成櫃檯',ordinaryFormat:true,frontdeskFormat:true};
  let allowed=false, submits=0;
  const options={key:'synthetic-mock',deviceId:'10000000-0000-4000-8000-000000000099',
@@ -256,6 +263,7 @@ test('AC-900 approved frontdesk copy preserves field order and does not submit a
  await assert.rejects(phone.submit(entry,cancellation),/RELAY_DESTINATION_UNAUTHORIZED/);
  assert.equal(submits,0);
  allowed=true;
+ await assert.rejects(phone.submit(entry,cancellation.replace('預約日期：','商家：合成商家\n預約日期：')),/RELAY_DESTINATION_OR_MESSAGE_INVALID/);
  assert.equal(await phone.submit(entry,cancellation),'synthetic-task');
  assert.equal(submits,1);
 });

@@ -17,10 +17,9 @@ export function formatRelayBooking(booking,{allowContact=false,allowNotes=false,
     adminNote:allowNotes&&!ordinaryFormat?booking.adminNote:'',
     participants:people.map(p=>({...p,memberNote:allowNotes&&!ordinaryFormat?p.memberNote:''})),
   };
-  const header=booking.eventKind==='cancelled'?'------取消預約-----\n':'';
+  const header=booking.eventKind==='cancelled'?'-----取消預約-----\n':'';
   const text=globalThis.BookingCopyText.formatClipboard(sanitized,{includePhone:allowContact});
-  const shop=String(booking.frontdeskBusiness??'').replace(/[\p{Cc}\p{Cf}]+/gu,' ').trim().slice(0,100);
-  const frontdeskText=(shop?'商家：'+shop+'\n':'')+text.replace(/^日期：([^\n]+)\n時間：/,'預約日期：$1\n預約時間：');
+  const frontdeskText=text.replace(/^日期：([^\n]+)\n時間：/,'預約日期：$1\n預約時間：');
   return header+(frontdeskFormat?frontdeskText:text);
 }
 
