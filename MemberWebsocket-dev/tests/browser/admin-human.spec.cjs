@@ -795,6 +795,36 @@ for(const kind of ['booking','ticket','activity']){
   });
 }
 
+for (const width of [320,390]) for (const kind of ['points','fixed-ticket','receipt']) {
+  test('AC-ADMIN-OTHER-DATE-'+kind.toUpperCase()+'-'+width+' — native date stays inside its field',async({page:p},info)=>{
+    const realBrowser=typeof p.setViewportSize==='function';
+    if(realBrowser) await p.setViewportSize({width,height:820});
+    if(kind==='points'){
+      await openCard(p);
+      await select(p,'cardExpiryMode','date');
+    }else if(kind==='fixed-ticket'){
+      await openEvent(p,'fixed');
+      await select(p,'fixedTicketExpiryMode','fixed_date');
+    }else await seedAccessible(p,info.fixture);
+    const field=p.locator('#'+({points:'cardExpiresOn','fixed-ticket':'fixedTicketExpiryDate',receipt:'accessibleAdminDate'})[kind]);
+    await expect(field).toBeVisible();
+    await expect(field).toHaveAttribute('type','date');
+    for(const value of ['',today()]){
+      await field.fill(value);
+      await expect(field).toHaveValue(value);
+      if(!realBrowser) continue;
+      await expect(field).toHaveCSS('padding-left','0px');
+      await expect(field).toHaveCSS('padding-right','0px');
+      const edges=await field.evaluate(input=>{
+        const box=input.getBoundingClientRect(), parent=input.parentElement.getBoundingClientRect();
+        return {left:box.left-parent.left,right:parent.right-box.right};
+      });
+      expect(edges.left).toBeGreaterThanOrEqual(-1);
+      expect(edges.right).toBeGreaterThanOrEqual(-1);
+    }
+  });
+}
+
 test('AC-ADMIN-REGISTER-008 — mobile date updates load one quote without selecting a time',async({page:p},info)=>{
   if (!p.mouse?.wheel) return;
   await p.setViewportSize({width:320,height:720});
