@@ -2692,7 +2692,9 @@ for(const rejecting of [false,true])test('native root opens only the pending que
  await expect(card).toContainText('合成服務項目');
  await expect(card.getByRole('button',{name:'不通過',exact:true})).toHaveCount(0);
  await expect(card.locator('.booking-compact-copy-button')).toHaveCount(0);
- await expect(page.locator('#bookingAdminPhoneCreateButton')).toBeHidden();
+ // Registration is an explicit toolbar action, not part of loading the pending queue.
+ await expect(page.locator('#bookingAdminPhoneCreateButton')).toBeVisible();
+ expect(calls.filter(x=>x.action.startsWith('admin.booking.phone.'))).toHaveLength(0);
  expect(await card.evaluate(n=>n.scrollWidth<=n.clientWidth+1)).toBe(true);
  await card.getByRole('textbox',{name:'管理端說明（選填）'}).fill('處理測試');
  const openReject=card.getByRole('button',{name:'拒絕預約',exact:true});
