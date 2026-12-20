@@ -2330,3 +2330,39 @@ for (const multi of [false,true]) test(`AC-ADMIN-REGISTER-${multi?'011':'009'} â
   await expect(form.locator('button[type="submit"]')).toBeDisabled();
   expect(calls(info.fixture,'admin.booking.phone.create')).toHaveLength(0);
 });
+
+for(const width of [320,390,768]) test('AC-ADMIN-RECEIPT-LAYOUT-'+width+' â€” operations and receipt controls stay within their cards',async({page:p},info)=>{
+  const real=typeof p.setViewportSize==='function';
+  if(real) await p.setViewportSize({width,height:820});
+  await seedAccessible(p,info.fixture);
+  const time=p.locator('#accessibleAdminTime');
+  const date=p.locator('#accessibleAdminDate');
+  await expect(time).toHaveAttribute('type','time');
+  for(const value of ['', '09:35']){
+    await time.fill(value);
+    await expect(time).toHaveValue(value);
+    if(!real) continue;
+    for(const side of ['padding-left','padding-right']) expect.soft(await time.evaluate((node,side)=>getComputedStyle(node).getPropertyValue(side),side)).toBe('0px');
+    const bounds=await time.evaluate(node=>{
+      const rect=node.getBoundingClientRect(), parent=node.parentElement.getBoundingClientRect();
+      const date=document.querySelector('#accessibleAdminDate').getBoundingClientRect();
+      return {left:Math.abs(rect.left-parent.left),right:Math.abs(rect.right-parent.right),width:Math.abs(rect.width-date.width)};
+    });
+    expect.soft(bounds.left).toBeLessThanOrEqual(1);
+    expect.soft(bounds.right).toBeLessThanOrEqual(1);
+    expect.soft(bounds.width).toBeLessThanOrEqual(1);
+  }
+  await expect(date).toHaveAttribute('type','date');
+  if(real){
+    await click(p,'accessibleAdminClose');
+    for(const mode of ['bookingAdminAccessibleMode','bookingAdminStandardMode']){
+      await click(p,mode);
+      const geometry=await p.locator('#bookingAdminQueuePanel').evaluate(card=>{
+        const css=getComputedStyle(card), box=card.getBoundingClientRect();
+        const end=box.right-parseFloat(css.paddingRight)-parseFloat(css.borderRightWidth);
+        return Array.from(card.children).filter(node=>node.getClientRects().length).map(node=>[node.className,node.getBoundingClientRect().right-end]);
+      });
+      for(const [name,extra] of geometry) expect.soft(extra,name).toBeLessThanOrEqual(1);
+    }
+  }
+});

@@ -51,6 +51,8 @@
 /* booking operations mode split 20261003 */
 #bookingPanel .booking-admin-stats{grid-template-columns:repeat(4,minmax(0,1fr))}
 #bookingPanel .booking-admin-operations-panel{display:grid;gap:16px}
+#bookingPanel #bookingAdminQueuePanel{grid-template-columns:minmax(0,1fr)}
+#bookingPanel .booking-admin-operations-heading>div{min-inline-size:0;overflow-wrap:anywhere}
 #bookingPanel .booking-admin-operations-panel>.booking-admin-section-heading{margin-bottom:0}
 #bookingPanel .booking-admin-queue-modes{
   display:grid;

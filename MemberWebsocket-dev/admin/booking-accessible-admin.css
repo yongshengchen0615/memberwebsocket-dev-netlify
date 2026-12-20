@@ -302,6 +302,21 @@
   font:inherit;
   font-size:16px;
 }
+/* Keep the native time control within the receipt field on iPhone.
+   Apply the horizontal inset to the value, not the full-width host. */
+#accessibleAdminTime[type="time"]{
+  box-sizing:border-box;
+  max-inline-size:100%;
+  padding-inline:0;
+}
+#accessibleAdminTime[type="time"]::-webkit-datetime-edit{padding-inline:10px}
+@supports (-webkit-touch-callout: none){
+  #accessibleAdminTime[type="time"]::-webkit-datetime-edit{padding-inline:0}
+  #accessibleAdminTime[type="time"]::-webkit-date-and-time-value{
+    box-sizing:border-box;
+    padding-inline:10px;
+  }
+}
 .accessible-admin-card input:focus,
 .accessible-admin-card select:focus,
 .accessible-admin-card textarea:focus{
