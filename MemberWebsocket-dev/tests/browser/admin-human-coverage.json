@@ -70,6 +70,7 @@
   "sharedDeskForegroundReconciliationReview": "2026-12-07：共用櫃檯回到前景仍走 LINE 驗證與商家授權；僅在同一已核准帳號、同一範圍且全部授權相符時保留編輯草稿，不重讀清單。撤權、失效及較晚到達的舊授權回覆維持清除，既有人工重新整理及其他管理旅程不變。新增 AC-SHARED-RESUME-001／002／003。",
   "frontdeskMemberEditParityReview": "2026-12-06：既有獨立及共用櫃檯改單沿用逐位卡片，日期與份數不改；服務選擇按用戶端類型色盤，同一位同類型不可重複，保留一般項目搭配加購。預覽與儲存使用該筆預約商家的有效人數上限；既有超限資料不自動移除。保留商家授權、狀態、原始資料、通知與重試機制；由原櫃檯與共用入口瀏覽器旅程及 SQL 交易測試驗證。",
   "merchantOperatorActionReview": "總管理員在此管理員獨立功能權限設定操作細項；原申請管理員沿用商家功能編輯器，LINE 及網頁抬頭仍用原有獨立授權。未變更既有管理旅程及商家額度。AC-DETAILS-001～003 涵蓋 scope 分流、舊權限相容與手機同商家儲存、不影響他店；完整發布驗收另以實際結果為準。",
+  "adminReceiptLayoutRetakeReview": "2026-12-20：快照審核開始時間維持原生時間欄、空值與既有時間語意；讓預約處理區說明、分頁和內容維持在卡內。三尺寸測原生欄與兩種預約分頁，不改資料、審核權限或後端。iPhone LINE 實機由原入口複驗。",
   "nativeDateOtherAdminRetakeReview": "2026-12-20：集點卡到期日、固定票券到期日、快照審核服務日期延用既有 iOS 原生欄修法。320／390px 檢查空白與日期值、欄位外邊線、舊版水平內距；真機須另驗。通知時間、會員發放排程、權限及後端未改。",
   "nativeDateWidthReview": "2026-12-20：管理端登記預約、活動票券、會員活動日曆沿用原生日期欄與原選擇流程；新增欄位邊線、空白／已填日期及 iOS 外層 padding 防退測試，不改授權與預約規則。",
   "lineDisplayNameReview": "2026-12-02 PR #619：已檢查原有 admin-human-coverage.json 之 62 組管理員工作旅程及 admin-human.spec.cjs 對應案例，名稱變更不新增、刪除或改名任何管理操作。僅在已經 LINE 驗證的會員、一般管理員資格和櫃檯登入時，更新 cosmetic display_name。Admin 原登入、功能授權、會員名冊、預約、活動、櫃檯確認／拒絕／通知的主要動線保留；LINE User ID、權限角色、商家 tenant 與登入 Channel 均維持原核驗。API 檔案 SHA256 是因防止 LINE 佔位名稱覆寫既有姓名而變更，已重算並記錄；新增 AC-LINE-NAME-001～006 針對名稱同步、Fallback、DB 故障及櫃檯權限。完整 CI 和真人 LINE 改名沙盒需另外驗證，不能以此文字宣稱通過。",
@@ -176,7 +177,7 @@
     "merchant-name-editor.css": "3cd520f804df4fd043903a8e61598f3e9f406d3160a70846ecb52424d6c86138",
     "admin/client-title-shortcut.js": "2bee11e771a126499f60e6ece1d02c92c8b849d7108ddafea6888576e797a7a0",
     "admin/booking-admin-ux.js": "da82c2bcbb7d8ece44e05d66bada9e20a384784e4346bdde50f6b9cb2897d1ee",
-    "admin/index.html": "3dfd423afc25255c17257650127bd690957e7149cd7b8e2716ba69db62581272",
+    "admin/index.html": "51f292fa8239058c2e17075974f8b5fabc2612b00adccf62711ecd1985c8025d",
     "admin/app.js": "6539a167fde9c8b5a66aba9bbb221a1f8e7c23003265a59c024bc55d700d4d6e",
     "admin/member-workspace-tabs.js": "3dfa5e2758a2249c65326ead147a07440e1df2e01c87c828b9cefd8e66aea0a1",
     "admin/terms.js": "428cd037f1daa11ac92212bc918b44c675b943fec4ef3b6f9f4254e15dc8b6d6",
@@ -222,7 +223,7 @@
     "calendar/styles.css": "de9cc17dd8356ddf41855aef3c74d11113bd86392b2d3ab646c5972f0535ac9e",
     "supabase/functions/api/index.ts": "d09908ddb35fa83633e804b2dafd340a02b6e2d7854b774218f0c7ee18050695",
     "supabase/functions/_shared/offer-accent.mjs": "803e42777a3076492f265f602cf91655dfb2410cafc53740c7570b9a6bb233ee",
-    "admin/booking-panel.css": "dbee1dc3c4d991db5b7bead2e63927231cae2b8e46c0f36c84b4731c4c1b9965"
+    "admin/booking-panel.css": "c8f02cbb401064866dc565a6a06457ef329a3e9f68ef72e63fe3c2ac1f76abec"
   },
   "features": [
     {
@@ -643,6 +644,9 @@
         "BOOKING_ACCESSIBLE_register",
         "AC-ADMIN-OTHER-DATE-RECEIPT-320",
         "AC-ADMIN-OTHER-DATE-RECEIPT-390",
+        "AC-ADMIN-RECEIPT-LAYOUT-320",
+        "AC-ADMIN-RECEIPT-LAYOUT-390",
+        "AC-ADMIN-RECEIPT-LAYOUT-768",
         "BOOKING_ACCESSIBLE_dismiss",
         "BOOKING_ACCESSIBLE_BENEFITS",
         "BOOKING_ACCESSIBLE_GROUP",
