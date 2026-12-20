@@ -929,8 +929,11 @@ test('uncertain outcome clears the copied day and calendar markers until a fresh
   expect(fixture.requests.filter(x=>x.action==='technician.booking.month')).toHaveLength(2);
 });
 
-test('own booking calendar marks only returned booked dates and keeps today and selection distinct', async ({page})=>{
-  const fixture=await mockPortal(page,{width:320});
+test.describe('touch-enabled date widths',()=>{
+ test.use({hasTouch:true});
+for(const width of [320,390,768]) {
+test('date width technician '+width+': date tap and keyboard month switching', async ({page})=>{
+  const fixture=await mockPortal(page,{width});
   fixture.application={displayName:'測試技師',status:'approved',linked:true};
   const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
   const month=today.slice(0,7)+'-01';
@@ -944,13 +947,19 @@ test('own booking calendar marks only returned booked dates and keeps today and 
   await expect(marked).toHaveCSS('background-color','rgb(254, 243, 199)');
   await expect(calendar.locator('[data-booking-date="'+empty+'"]')).toHaveAccessibleName(empty);
   await expect(page.locator('#vacationCalendar [aria-label$="有預約"]')).toHaveCount(0);
-  await marked.click();
+  await marked.scrollIntoViewIfNeeded();
+  const box=await marked.boundingBox();
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x+box.width).toBeLessThanOrEqual(width+.5);
+  await marked.tap();
   await expect(marked).toHaveAttribute('aria-pressed','true');
   await expect(marked).toHaveCSS('background-color','rgb(254, 243, 199)');
   expect(fixture.requests.filter(x=>x.action==='technician.booking.month').map(x=>[x.business,x.month])).toEqual([['shop-a',month]]);
-  await page.locator('#bookingCalendarNext').click();
+  await page.locator('#bookingCalendarNext').press('Enter');
   await expect(calendar.locator('[aria-label$="有預約"]')).toHaveCount(0);
   await expect.poll(()=>fixture.requests.filter(x=>x.action==='technician.booking.month').length).toBe(2);
+});
+}
 });
 
 test('a superseded month response cannot mark another month or steal focus',async({page})=>{

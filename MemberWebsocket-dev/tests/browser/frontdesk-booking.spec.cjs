@@ -1560,8 +1560,11 @@ test('FRONTDESK_PENDING_PAGES — merchant LINE queue opens without booking filt
  await expect(page.locator('#frontdeskBookingPages')).toBeHidden();
 });
 
-test('frontdesk edits a confirmed booking, preserving the same payload after a lost response',async({page})=>{
- await page.setViewportSize({width:320,height:520});
+test.describe('touch-enabled date widths',()=>{
+ test.use({hasTouch:true});
+for(const width of [320,390,768]) {
+test('date width '+width+' frontdesk edits a confirmed booking, preserving the same payload after a lost response',async({page})=>{
+ await page.setViewportSize({width,height:520});
  const id='30000000-0000-4000-8000-000000000001',version='2099-01-01T01:00:00+08:00',calls=[];
  let lose=true;
  const booking={id,status:'confirmed',updatedAt:version,bookingDate:'2099-01-02',startTime:'10:00',endTime:'11:00',name:'測試會員',
@@ -1602,6 +1605,18 @@ test('frontdesk edits a confirmed booking, preserving the same payload after a l
  })).toBe(true);
  if(process.env.DOT_VISUAL_OUT) await page.screenshot({path:process.env.DOT_VISUAL_OUT+'/02-frontdesk.png'});
  await expect(form.locator('input[type="date"]')).toHaveCount(0);
+ const dateLabel=form.locator('.frontdesk-edit-original-time');
+ await expect(dateLabel).toHaveText('2099/01/02 10:00');
+ await dateLabel.scrollIntoViewIfNeeded();
+ const dateBounds=await dateLabel.boundingBox();
+ expect(dateBounds.x).toBeGreaterThanOrEqual(0);
+ expect(dateBounds.x+dateBounds.width).toBeLessThanOrEqual(width+.5);
+ if(await page.evaluate(()=>navigator.maxTouchPoints>0)) await dateLabel.tap();
+ else await dateLabel.click();
+ await expect(dateLabel).toHaveText('2099/01/02 10:00');
+ expect(calls.filter(x=>x.action==='frontdesk.booking.edit.slots')).toHaveLength(0);
+ expect(calls.filter(x=>x.action==='frontdesk.booking.edit.save')).toHaveLength(0);
+
  await form.getByRole('button',{name:'技師乙',exact:true}).click();
  const repeated=form.getByRole('button',{name:'加強腳底',exact:true});
  await repeated.click();
@@ -1662,6 +1677,8 @@ test('frontdesk edits a confirmed booking, preserving the same payload after a l
   participants:[{position:1,technicianId:'tech-b',items:[{serviceId:'service-new',quantity:1},{serviceId:'same',quantity:1}]},{position:2,technicianId:null,gender:'female',items:[{serviceId:'service-old',quantity:1}]}]});
  expect(writes[0].bookingDate).toBeUndefined();
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});
+}
 });
 
 test('adopted source booking link opens B pending queue, not A, and does not expose unrelated shops',async({page})=>{
