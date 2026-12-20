@@ -6,7 +6,9 @@ import { bookingTechnicianViolation, findCommittedMemberOnsiteWrite, memberOnsit
 import { activeMemberBookingQuery } from "../_shared/member-active-bookings.mjs";
 import { readActiveBookingHoliday } from "../_shared/booking-holiday.mjs";
 import { bookingPriceOptions, withBookingPrices, bookingPriceError } from '../_shared/booking-price-publishing.mjs';
-import { businessEnv, businessContext, serveBusiness } from '../_shared/business-runtime.ts';
+import { businessEnv, businessContext, businessHandler } from '../_shared/business-runtime.ts';
+import { scope } from '../_shared/business-scope.ts';
+import { PlatformError } from '../_shared/platform-policy.mjs';
 import { linkedBooking } from "../_shared/linked-booking.ts";
 import { defaultRejectionSettings, normalizeRejectionSettings } from "../_shared/frontdesk-rejection-settings.mjs";
 import { directFrontdeskCancellationEnabled } from "../_shared/frontdesk-cancellation-mode.mjs";
@@ -1653,7 +1655,7 @@ async function route(supabase: SupabaseClient, identity: Identity, clientType: C
   throw new ApiError(404, "ACTION_NOT_FOUND", "不支援的管理端預約操作。");
 }
 
-serveBusiness('booking-api',async (request: Request) => {
+async function handleRequest(request: Request) {
   const origin = request.headers.get("Origin");
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
   if (request.method !== "POST") return response(origin, { ok: false, error: { code: "METHOD_NOT_ALLOWED", message: "只支援 POST。" } }, 405);
@@ -1708,4 +1710,44 @@ serveBusiness('booking-api',async (request: Request) => {
   } catch (error) {
     return errorResponse(origin, error);
   }
-});
+}
+
+// The platform handler checks the root workbench around this read; the
+// existing booking runtime binds tables and roster RPCs to that same tenant.
+async function readNativePhoneSlots(tenant: {tenantId: string}, body: Json): Promise<Json> {
+  const tenantId = tenant.tenantId;
+  if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(tenantId)) {
+    throw new PlatformError(503, "PLATFORM_DATABASE_UNAVAILABLE", "目前無法取得可預約時段。");
+  }
+  try {
+    return await scope.run({id: tenantId, runtime_schema: "business_" + tenantId.replaceAll("-", "").toLowerCase()},
+      () => adminPhoneSlots(dbClient({...body,action:"admin.booking.phone.slots"}), body));
+  } catch (error) {
+    if (error instanceof ApiError) throw new PlatformError(error.status, error.code, error.message);
+    throw error;
+  }
+}
+
+async function registerNativePhoneBooking(args: Json, quote: Json): Promise<Json> {
+  const result = await dbClient({...quote, action:"admin.booking.phone.create"})
+    .rpc("platform_root_native_phone_booking_create", args);
+  if (result.error) {
+    // The native transaction additionally verifies current workbench authority.
+    // Match its exact codes first: PLATFORM_ADMIN_REQUIRED contains the legacy code.
+    const reason = String(result.error.message || "");
+    const native: Record<string, [number, string]> = {
+      WORKBENCH_SESSION_INVALID:[401,"工作台登入已失效，請從總管理端重新開啟。"],
+      BUSINESS_FORBIDDEN:[403,"商家權限已更新，請重新開啟。"],
+      PLATFORM_ADMIN_REQUIRED:[403,"總管理員權限已更新。"],
+      PLATFORM_FEATURE_DISABLED:[403,"此商家尚未開通預約功能。"],
+    };
+    if (Object.hasOwn(native, reason)) throw new PlatformError(native[reason][0], reason, native[reason][1]);
+    const error = mapDatabaseError(result.error);
+    throw new PlatformError(error.status,error.code,error.message);
+  }
+  if (!result.data?.bookingId || typeof result.data.status !== "string")
+    throw new PlatformError(503,"API_RESPONSE_UNCERTAIN","無法確認登記結果，請先查預約列表。");
+  return result.data;
+}
+
+export default { fetch: businessHandler('booking-api', handleRequest), readNativePhoneSlots, registerNativePhoneBooking };

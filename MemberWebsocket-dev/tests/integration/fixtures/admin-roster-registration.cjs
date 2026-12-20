@@ -8,6 +8,7 @@ module.exports=async options=>{
  try {
   const {db,q,t,s,owner,tech,svc}=h;
   const one=(sql,args=[])=>q(sql,args).then(rows=>rows[0]);
+  const secondShop=options?.secondShop?await h.approve(owner,options.secondShop):null;
   await db.exec(`
    alter table platform_private.tenants add column if not exists entitlements jsonb not null default '{}';
    alter table ${s}.membership_tier_settings add column if not exists usable_tickets_per_booking int;
@@ -24,6 +25,11 @@ module.exports=async options=>{
    alter table ${s}.booking_settings add column if not exists allow_member_onsite_female boolean not null default true;
    alter table ${s}.booking_settings add column if not exists allow_member_onsite_general boolean not null default true;
   `);
+  if(secondShop)await db.exec(`
+   alter table ${secondShop.runtime_schema}.membership_tier_settings add column if not exists usable_tickets_per_booking int;
+   alter table ${secondShop.runtime_schema}.membership_tier_settings add column if not exists max_online_booking_days int;
+   alter table ${secondShop.runtime_schema}.membership_tier_settings add column if not exists min_online_booking_days int;
+  `);
   await db.exec(migration('20261204161000_technician_line_portal.sql').match(
    /create function platform_private\.technician_shift_contains[\s\S]+?\$fn\$;/)[0]);
   for(const name of ['20261029194400_admin_phone_overlapping_booking.sql','20261202020000_membership_tier_privilege_toggle.sql',
@@ -32,6 +38,7 @@ module.exports=async options=>{
     '20261204204500_booking_roster_phone_clock.sql','20261204204700_booking_roster_reservation_persistence.sql',
     '20261205163170_onsite_booking_roster_capacity.sql','20261205163171_onsite_booking_roster_persistence.sql'])await db.exec(migration(name));
   await q('select platform_private.install_booking_roster_phone_clock($1,$2)',[t.id,s]);
+  if(secondShop)await q('select platform_private.install_booking_roster_phone_clock($1,$2)',[secondShop.id,secondShop.runtime_schema]);
   await db.exec(migration('20261211221933_distinguish_roster_phone_booking_capacity.sql'));
   await db.exec(migration('20261205164537_member_onsite_general_policy.sql').split('do $install$')[0]);
   await db.exec(migration('20261205164400_member_suspended_technician_roster.sql').split('-- The Edge adapter')[0]);
@@ -50,6 +57,6 @@ module.exports=async options=>{
   const create=(request=base,participants=people,actor=owner,tenant=t.id,at='18:00')=>one(
    'select platform_private.admin_register_roster_booking($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) v',
    [tenant,request,actor,day,at,'','mr',null,participants,'QA']).then(r=>r.v);
-  return {...h,one,b,day,part,people,nonce,base,create};
+  return {...h,one,b,day,part,people,nonce,base,create,secondShop};
  }catch(error){if(error.query)error.query=error.query.slice(0,300);await h.db.close();throw error;}
 };

@@ -2326,7 +2326,7 @@ test('native root confirms a fresh same-merchant pending booking without a merch
  }finally{await h.db.close();}
 });
 
-async function openRootPending(page, {onRead, onConfirm, onDayCopy, onCancellation, onTechnicians, onServiceItems, onEditList, catalog, resources, failRisk = false, rejectTest = false} = {}) {
+async function openRootPending(page, {onRead, onConfirm, onDayCopy, onCancellation, onTechnicians, onServiceItems, onEditList, onRegistration, catalog, resources, failRisk = false, rejectTest = false} = {}) {
  const reason={id:'custom_11111111-1111-4111-8111-111111111111',label:'暫時無法安排'};
  const calls=[], shop='native-booking-confirm-ui', id='70000000-0000-4000-8000-000000000021', updatedAt='2099-01-01T00:00:00.000Z';
  const modifiedId='70000000-0000-4000-8000-000000000022';
@@ -2366,6 +2366,10 @@ async function openRootPending(page, {onRead, onConfirm, onDayCopy, onCancellati
   if(b.action==='admin.booking.risk.get'&&failRisk)return r.abort();
   if(b.action==='admin.booking.risk.get')return ok({policy:{enabled:false}});
   if(b.action.startsWith('admin.booking.cancellation.')&&onCancellation)return onCancellation({r,ok,body:b,shop});
+  if(b.action.startsWith('admin.booking.phone.')&&onRegistration){
+   expect(new URL(r.request().url()).pathname).toBe('/functions/v1/platform-api');
+   return onRegistration({r,ok,body:b,shop});
+  }
   if(b.action==='admin.booking.participants.edit-list'&&onEditList)return onEditList({r,ok,body:b,shop,id,updatedAt});
   if(b.action.startsWith('admin.booking.participants.technicians.')&&onTechnicians)return onTechnicians({r,ok,body:b,shop,id});
   if(b.action.startsWith('admin.booking.participants.items.')&&onServiceItems)return onServiceItems({r,ok,body:b,shop,id});
@@ -2688,7 +2692,9 @@ for(const rejecting of [false,true])test('native root opens only the pending que
  await expect(card).toContainText('合成服務項目');
  await expect(card.getByRole('button',{name:'不通過',exact:true})).toHaveCount(0);
  await expect(card.locator('.booking-compact-copy-button')).toHaveCount(0);
- await expect(page.locator('#bookingAdminPhoneCreateButton')).toBeHidden();
+ // Registration is an explicit toolbar action, not part of loading the pending queue.
+ await expect(page.locator('#bookingAdminPhoneCreateButton')).toBeVisible();
+ expect(calls.filter(x=>x.action.startsWith('admin.booking.phone.'))).toHaveLength(0);
  expect(await card.evaluate(n=>n.scrollWidth<=n.clientWidth+1)).toBe(true);
  await card.getByRole('textbox',{name:'管理端說明（選填）'}).fill('處理測試');
  const openReject=card.getByRole('button',{name:'拒絕預約',exact:true});
@@ -7310,4 +7316,90 @@ test('AC-RELAY-LIST-001 edits individual chat rows locally, saves once, and lets
  await expect(page.getByRole('status').filter({hasText:'已儲存並啟用轉傳'})).toBeVisible();
  expect(await writes()).toEqual(Array(2).fill({tenantId:'shop-one',names:['新甲櫃檯','丙櫃檯'],epoch:'e1',revision:'v1'}));
  expect(await list.evaluate(el=>el.scrollWidth)).toBeLessThanOrEqual(await list.evaluate(el=>el.clientWidth+1));
+});
+
+test('native root registers through the ordinary form for the selected merchant',async({page})=>{
+ const serviceId='70000000-0000-4000-8000-000000000041';
+ const date=await page.evaluate(()=>new Date(Date.now()+86400000).toLocaleDateString('sv-SE',{timeZone:'Asia/Taipei'}));
+ const items=[{serviceId,quantity:1}], savedId='70000000-0000-4000-8000-000000000056';
+ let saved=false;
+ const {queueTab,calls}=await openRootPending(page,{
+  catalog:{services:[{serviceId,title:'合成服務',serviceType:'腳底',isActive:true,durationMinutes:30,priceAmount:200}]},
+  onEditList:({ok,body})=>{
+   expect(body.date).toBe(date);
+   return ok({bookings:saved?[{bookingId:savedId,bookingDate:date,startTime:'10:00',endTime:'10:40',
+    status:'confirmed',partySize:1,memberDisplayName:'電話預約',editCapabilities:{technician:false,items:false}}]:[],
+    groups:saved?{[savedId]:{partySize:1,participants:[{position:1,items:[{serviceId,serviceTitle:'合成服務',quantity:1}]}]}}:{}});
+  },
+  onRegistration:({ok,body,shop})=>{
+   expect(body).toMatchObject({business:shop,surface:'admin',bookingDate:date,items});
+   if(body.action==='admin.booking.phone.slots'){
+    expect(body).not.toHaveProperty('requestId');
+    return ok({totalDurationMinutes:40,storeServiceMinutes:10,slots:[
+     {startTime:'09:00',endTime:'09:40',startAt:date,endAt:date,available:false,unavailableReason:'occupied'},
+     {startTime:'10:00',endTime:'10:40',startAt:date,endAt:date,available:true},
+    ]});
+   }
+   expect(body.action).toBe('admin.booking.phone.create');
+   expect(body.requestId).toMatch(/^PHONE-[0-9a-f-]{36}$/);
+   expect(body).toMatchObject({contactSurname:'',startTime:'10:00'});
+   saved=true;
+   return ok({bookingId:savedId,bookingSource:'phone',status:'confirmed'});
+  },
+ });
+ await queueTab.click();
+ const register=page.getByRole('button',{name:'登記預約',exact:true});
+ await expect(register).toBeVisible();
+ await expect(register).toBeEnabled();
+ await register.click();
+ const modal=page.locator('#bookingAdminCrudModal'), form=modal.locator('[data-phone-booking-form]');
+ await expect(modal).toBeVisible();
+ const dateInput=form.locator('[data-phone-date]');
+ await expect(dateInput).toHaveAttribute('type','date');
+ const requests=()=>calls.filter(b=>b.action.startsWith('admin.booking.phone.'));
+ expect(requests()).toHaveLength(0);
+ await dateInput.fill(date);
+ await form.getByRole('button',{name:'增加 合成服務',exact:true}).click();
+ await expect(form.locator('.booking-phone-slot').filter({hasText:'09:00'})).toBeDisabled();
+ await form.locator('.booking-phone-slot').filter({hasText:'10:00'}).click();
+ await expect(form.locator('[data-phone-surname]')).toHaveValue('');
+ page.once('dialog',async dialog=>{expect(dialog.message()).toContain('登記預約');await dialog.accept();});
+ await form.getByRole('button',{name:'確認登記',exact:true}).click();
+ await expect(modal).toBeHidden();
+ await expect(page.locator('#bookingAdminQueue [data-booking-id="'+savedId+'"]')).toBeVisible();
+ expect(calls.filter(b=>b.action==='admin.booking.participants.edit-list')).toHaveLength(1);
+ expect(requests().map(b=>b.action)).toEqual(['admin.booking.phone.slots','admin.booking.phone.create']);
+ expect(await page.evaluate(()=>Boolean(window.testMerchantLiffUsed))).toBe(false);
+});
+
+test('native registration discards an outstanding quote when workbench access ends',async({page})=>{
+ const serviceId='70000000-0000-4000-8000-000000000041';
+ const date=await page.evaluate(()=>new Date(Date.now()+86400000).toLocaleDateString('sv-SE',{timeZone:'Asia/Taipei'}));
+ const seen=Promise.withResolvers(), release=Promise.withResolvers(), completed=Promise.withResolvers();
+ const {queueTab,calls}=await openRootPending(page,{
+  catalog:{services:[{serviceId,title:'合成服務',serviceType:'腳底',isActive:true,durationMinutes:30,priceAmount:200}]},
+  onRegistration:async({ok,body})=>{
+   expect(body.action).toBe('admin.booking.phone.slots');
+   seen.resolve();
+   await release.promise;
+   try{await ok({totalDurationMinutes:30,storeServiceMinutes:0,slots:[
+    {startTime:'10:00',endTime:'10:30',startAt:date,endAt:date,available:true},
+   ]});}finally{completed.resolve();}
+  },
+ });
+ try{
+  await queueTab.click();
+  await page.getByRole('button',{name:'登記預約',exact:true}).click();
+  const modal=page.locator('#bookingAdminCrudModal'), form=modal.locator('[data-phone-booking-form]');
+  await form.locator('[data-phone-date]').fill(date);
+  await form.getByRole('button',{name:'增加 合成服務',exact:true}).click();
+  await seen.promise;
+  // The current app emits this when the native workbench loses access.
+  await page.evaluate(()=>window.dispatchEvent(new CustomEvent('native-admin:access-ended')));
+  release.resolve();
+  await completed.promise;
+  await expect(modal).toBeHidden();
+  await expect(form).toHaveCount(0);
+  expect(calls.filter(b=>b.action==='admin.booking.phone.create')).toHaveLength(0);
+ }finally{release.resolve();}
 });

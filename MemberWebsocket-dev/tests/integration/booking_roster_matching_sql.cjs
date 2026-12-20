@@ -1263,3 +1263,82 @@ test('AC-ADMIN-REGISTER-004/005: roster phone registration atomically stores nam
   await assert.rejects(create(nonce()),/BOOKING_ROSTER_DISABLED/);
  }finally{await h.db.close();}
 });
+
+test('AC-ROOT-REGISTER: native registration is atomic, same-shop, attributed to root, and replay-safe',async()=>{
+ const h=await require('./fixtures/admin-roster-registration.cjs')({secondShop:'root-registration-second'});
+ try {
+  const {db,q,t,s,root,owner,one,day,people,nonce,tech,part,create,secondShop:other}=h;
+  await db.exec(migration('20261205163260_root_merchant_entry_read_only.sql'));
+  await db.exec(migration('20261205164000_root_merchant_settings_authority.sql').split('-- Use the established narrow root summary')[0]);
+  for(const file of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql'])
+   await db.exec(migration(file));
+  await db.exec(migration('20261215071500_root_native_booking_technician_edit.sql')
+   .split('create function platform_private.root_booking_tech_access(')[1]
+   .split('create function public.platform_root_native_booking_technicians_update(')[0]
+   .replace(/^/,'create function platform_private.root_booking_tech_access('));
+  await db.exec(migration('20261215220000_root_native_booking_edit_list.sql'));
+  for(const schema of [s,other.runtime_schema]) await db.exec(`alter table ${schema}.bookings
+   add column if not exists cancellation_requested_at timestamptz,add column if not exists cancellation_reviewed_at timestamptz`);
+  const session='a'.repeat(64);
+  await db.query(`insert into platform_private.root_native_workbench_sessions
+    (session_hash,actor,issued_at,tenant_id,surface,expires_at) values($1,$2,clock_timestamp(),$3,'admin',clock_timestamp()+interval '5 minutes')`,[session,root,t.id]);
+  const register=async(request,selection=people,{shop=t.slug,hash=session,date=day,time='18:00',surname='測試',note='QA',phone=null}={})=>
+   db.transaction(async tx=>{
+    await tx.exec('set local role service_role');
+    return (await tx.query(`select public.platform_root_native_phone_booking_create($1,$2,$3,$4,$5,$6,'mr',$7,$8,$9,$10) v`,
+     [shop,hash,request,date,time,surname,phone,selection===null?[{serviceId:h.svc,quantity:1}]:null,selection,note])).rows[0].v;
+   });
+  await db.exec(migration('20261220123000_root_native_phone_registration.sql'));
+  const rid=nonce();
+  await assert.rejects(register(rid,people,{shop:other.slug}),/WORKBENCH_SESSION_INVALID/);
+  await assert.rejects(register(rid,people,{hash:'b'.repeat(64)}),/WORKBENCH_SESSION_INVALID/);
+  const saved=await register(rid);
+  const row=await h.state(saved.bookingId);
+  assert.equal(saved.status,'confirmed');
+  assert.equal(row.confirmed_by,root);
+  assert.equal(row.member_id,null);
+  assert.equal(row.roster_civil_date,true);
+  assert.equal((await one('select count(*)::int n from S.admins where line_user_id=$1',[root])).n,0);
+  assert.equal((await one('select count(*)::int n from S.booking_audit_events where target_id=$1 and actor_line_user_id=$2',[row.id,root])).n,1);
+  assert.equal((await one('select count(*)::int n from S.notice_outbox where booking_id=$1',[row.id])).n,0);
+  assert.equal((await register(rid)).bookingId,row.id);
+  await assert.rejects(register(rid,people,{note:'changed'}),/REQUEST_ID_CONFLICT/);
+  await assert.rejects(register(nonce(),[part('male',tech)]),/BOOKING_SLOT_TAKEN|BOOKING_TECHNICIAN_UNAVAILABLE/);
+  await assert.rejects(create(nonce(),people,root),/ADMIN_REQUIRED/);
+  await assert.rejects(create(rid,people,owner),/REQUEST_ID_CONFLICT/);
+  for(const command of [
+   'platform_private.phone_registration_roster_core(uuid,text,text,date,time,text,text,text,jsonb,text,boolean)',
+   s+'.phone_registration_legacy_core(text,text,date,time,text,text,text,jsonb,text,boolean)',
+  ])for(const role of ['anon','authenticated','service_role'])
+   assert.equal((await one("select has_function_privilege($1,$2,'execute') allowed",[role,command])).allowed,false);
+  await q('select platform_private.install_root_phone_registration($1)',[t.id]);
+  await q('update S.booking_settings set technician_hours_enabled=false where id=1');
+  assert.equal((await register(rid)).bookingId,row.id,'existing roster retry survives a configuration switch');
+  const legacy=nonce();
+  const simple=await register(legacy,null,{time:'20:00',phone:'0900000000'});
+  const simpleRow=await h.state(simple.bookingId);
+  assert.equal(simpleRow.confirmed_by,root);
+  assert.equal(simpleRow.roster_civil_date,false);
+  assert.equal((await register(legacy,null,{time:'20:00',phone:'0900000000'})).bookingId,simpleRow.id);
+  const readback=await one('select public.platform_root_native_booking_edit_list($1,$2,$3) v',[t.slug,session,day]).then(r=>r.v);
+  assert.deepEqual(readback.bookings.map(b=>b.bookingId),[row.id,simpleRow.id]);
+  for(const booking of readback.bookings){
+   assert.equal(booking.bookingSource,'phone');
+   assert.deepEqual(booking.editCapabilities,{technician:false,items:false});
+   assert.equal(Object.hasOwn(booking,'contactPhone'),false);
+  }
+  assert.equal(readback.groups[row.id].participants.length,2);
+  const permission=role=>one("select has_function_privilege($1,'public.platform_root_native_phone_booking_create(text,text,text,date,time,text,text,text,jsonb,jsonb,text)','execute') allowed",[role]).then(x=>x.allowed);
+  assert.equal(await permission('anon'),false);
+  assert.equal(await permission('authenticated'),false);
+  assert.equal(await permission('service_role'),true);
+  await q("update platform_private.tenants set features=features||'{\"booking\":false}' where id=$1",[t.id]);
+  await assert.rejects(register(rid),/PLATFORM_FEATURE_DISABLED/);
+  await q("update platform_private.tenants set features=features||'{\"booking\":true}',access_revoked_before=clock_timestamp() where id=$1",[t.id]);
+  await assert.rejects(register(rid),/BUSINESS_FORBIDDEN|WORKBENCH_SESSION_INVALID/);
+  await q("update platform_private.root_native_workbench_sessions set expires_at=clock_timestamp()-interval '1 second' where session_hash=$1",[session]);
+  await assert.rejects(register(rid),/WORKBENCH_SESSION_INVALID/);
+  assert.equal((await one('select count(*)::int n from S.bookings')).n,2);
+  assert.equal((await one('select count(*)::int n from '+other.runtime_schema+'.bookings')).n,0);
+ }finally{await h.db.close();}
+});

@@ -731,11 +731,11 @@
       els.bookingAdminQueueSubtab.hidden = !rootQueue;
       els.bookingAdminQueueSubtab.disabled = !rootQueue;
       els.bookingAdminQueueSubtab.classList.toggle('hidden', !rootQueue);
-      els.bookingAdminPhoneCreateButton.classList.add('hidden');
+      els.bookingAdminPhoneCreateButton.classList.toggle('hidden',!rootQueue);
       els.bookingAdminQueuePanel.querySelector('.booking-admin-filter')?.classList.add('hidden');
       els.bookingAdminQueuePanel.querySelector('.booking-admin-queue-modes')?.classList.add('hidden');
       els.bookingAdminStandardMode.querySelector('small').textContent = '確認會員線上預約';
-      els.bookingAdminQueuePanel.querySelector('.booking-admin-queue-toolbar small').textContent = '目前可確認待處理的會員線上預約，最多顯示 250 筆。';
+      els.bookingAdminQueuePanel.querySelector('.booking-admin-queue-toolbar small').textContent = '確認待處理的會員線上預約（最多 250 筆），或為這間商家登記預約。';
       els.bookingAdminRootPendingRefresh.classList.toggle('hidden', !rootQueue);
       els.rootBookingEditQuery.classList.toggle('hidden', !rootQueue);
       if (state.subtab==='queue') state.filter = 'pending';
@@ -823,6 +823,7 @@
   }
 
   function clearRootBookingQueue() {
+    if(els.bookingAdminCrudModalBody.querySelector('[data-native-phone-registration]')) closeModal(true);
     clearRootEditDay(true);
     state.rootQueueGeneration++;
     invalidateRootRead();
@@ -1364,7 +1365,8 @@
       }
       if (booking.riskError) setSyncStatus('預約資料已更新；爽約與預約限制暫時無法讀取。',true);
       else setSyncStatus(showSuccess ? '預約資料已更新' : `已同步 · ${new Date().toLocaleTimeString('zh-Hant-TW', { hour: '2-digit', minute: '2-digit' })}`);
-      if (!native && !parked && scope === window.BusinessContext?.generation && canConfigureBooking()) {
+      if (!parked && scope === window.BusinessContext?.generation && canConfigureBooking() &&
+          (!native || (rootPendingQueueAllowed() && window.NativeAdminWorkbench.getSession()))) {
         els.bookingAdminPhoneCreateButton.disabled = false;
       }
     } catch (error) {
@@ -2640,7 +2642,12 @@
   }
 
   function openPhoneBookingModal() {
-    if (els.bookingAdminPhoneCreateButton.disabled || !canConfigureBooking() || parkedBooking() || window.NativeAdminWorkbench) return;
+    const native = window.NativeAdminWorkbench;
+    const scope = window.BusinessContext?.generation;
+    const queueGeneration = state.rootQueueGeneration;
+    const nativeCurrent = () => !native || (rootBookingQueueVisible() && Boolean(native.getSession()) &&
+      scope === window.BusinessContext?.generation && queueGeneration === state.rootQueueGeneration);
+    if (els.bookingAdminPhoneCreateButton.disabled || !canConfigureBooking() || parkedBooking() || !nativeCurrent()) return;
     const services = (state.catalog.services || []).filter((service) =>
       service.isActive !== false && service.serviceId && service.serviceId !== STORE_SERVICE_ID
     );
@@ -2699,6 +2706,7 @@
       '<button class="button button-dark" type="submit" disabled>確認登記</button></div></form>',
     ].join('');
     const form = els.bookingAdminCrudModalBody.querySelector('[data-phone-booking-form]');
+    if (native) form.setAttribute('data-native-phone-registration','');
     const durationLabel = form.querySelector('[data-phone-duration]');
     const dateInput = form.querySelector('[data-phone-date]');
     const slotGrid = form.querySelector('[data-phone-slot-grid]');
@@ -2937,7 +2945,7 @@
         return sum + Number(service?.durationMinutes || 0) * quantity;
       }, 0)));
 
-    const canSubmit = () => (roster ? validPeople() : selected.size > 0) && !!selectedSlot && !loadingSlots && Number.isInteger(totalMinutes)
+    const canSubmit = () => nativeCurrent() && (roster ? validPeople() : selected.size > 0) && !!selectedSlot && !loadingSlots && Number.isInteger(totalMinutes)
       && quotedDate === dateInput.value && dateInput.validity.valid
       && totalMinutes > 0 && totalMinutes <= 1439 && !state.busy;
     const updateSubmit = () => { submit.disabled = !canSubmit(); };
@@ -3207,6 +3215,7 @@
       }
     };
     async function refreshSlots() {
+      if(!nativeCurrent()) return;
       const seq = ++slotRequestSequence;
       const date = dateInput.value;
       observedDate = date;
@@ -3225,7 +3234,7 @@
       if (!loadingSlots) return;
       try {
         const result = await bookingRequest('admin.booking.phone.slots', { bookingDate: date, ...quotePayload() });
-        if (seq !== slotRequestSequence || !form.isConnected || els.bookingAdminCrudModal.classList.contains('hidden')) return;
+        if (seq !== slotRequestSequence || !nativeCurrent() || !form.isConnected || els.bookingAdminCrudModal.classList.contains('hidden')) return;
         const total = Number(result.totalDurationMinutes);
         const store = Number(result.storeServiceMinutes);
         if (!Number.isInteger(total) || total < 1 || total > 1439 ||
@@ -3238,7 +3247,7 @@
         quotedDate = date;
         renderPhoneSlots(result.slots, date);
       } catch (error) {
-        if (seq !== slotRequestSequence || !form.isConnected || els.bookingAdminCrudModal.classList.contains('hidden')) return;
+        if (seq !== slotRequestSequence || !nativeCurrent() || !form.isConnected || els.bookingAdminCrudModal.classList.contains('hidden')) return;
         slotHint.textContent = error?.message || '無法取得可預約時段，請重新選擇日期。';
       } finally {
         if (seq === slotRequestSequence) {
@@ -3290,7 +3299,20 @@
       };
       await runModalAction(async () => {
         try {
-          await bookingRequest('admin.booking.phone.create', window.BookingPricePublishing?.payload(state.config,payload,services) || payload, true);
+          const result=await bookingRequest('admin.booking.phone.create', window.BookingPricePublishing?.payload(state.config,payload,services) || payload, true);
+          if(native){
+            if(!nativeCurrent() || !form.isConnected) return false;
+            if(typeof result?.bookingId!=='string'||!result.bookingId||result.status!=='confirmed')
+              throw clientError('API_RESPONSE_UNCERTAIN','無法核對登記結果，請先查當日預約。');
+            invalidateRootRead();
+            window.dispatchEvent(new CustomEvent('member-admin:native-booking-day-invalidated'));
+            els.rootBookingEditDate.value=payload.bookingDate;
+            const loaded=await loadRootEditDay(payload.bookingDate);
+            if(!nativeCurrent() || !form.isConnected) return false;
+            const visible=loaded && state.rootEditDay?.byId.has(result.bookingId);
+            showMessage(els.bookingAdminQueueMessage,visible?'已完成登記預約。':
+              '已完成登記，但目前沒有讀回該筆。請查詢當日預約，不用重送。',visible?'success':'error');
+          }
         } catch (error) {
           if (['PHONE_BOOKING_CONFLICT','BOOKING_SLOT_TAKEN','BOOKING_TECHNICIAN_UNAVAILABLE'].includes(error?.code)) refreshSlots();
           throw error;
@@ -4796,7 +4818,7 @@
     phoneMissingFields = undefined;
     dialog.classList.add('hidden');
     // A feature-level revocation can close this dialog before the catalog's access update.
-    if(dialog.dataset.serviceCatalogEditor==='true'||els.bookingAdminCrudModalBody.querySelector('[data-native-booking-edit]'))
+    if(dialog.dataset.serviceCatalogEditor==='true'||els.bookingAdminCrudModalBody.querySelector('[data-native-booking-edit],[data-native-phone-registration]'))
       els.bookingAdminCrudModalBody.replaceChildren();
     delete dialog.dataset.serviceCatalogEditor;
     delete dialog.dataset.bookingSettingsForm;

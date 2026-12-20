@@ -9,7 +9,7 @@ const { verifiedFrontdeskReplacements } = require('../supabase/functions/_shared
 let frontdeskMode = false;
 
 const source = fs.readFileSync(require('node:path').join(__dirname, '../supabase/functions/booking-api/index.ts'), 'utf8')
-  .replace(/^import .*\n/gm, '');
+  .replace(/^import .*\n/gm, '').replace(/^export default .+;$/gm, '');
 
 const fixtureIdentity = { lineUserId: 'fixture-user', displayName: 'Fixture' };
 const requireActiveAdminContract = async ({ supabase, identity, createError }) => {
