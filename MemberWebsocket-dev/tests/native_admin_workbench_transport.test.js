@@ -175,3 +175,32 @@ test('native booking editor day read uses only the selected merchant and request
  await api.request(action,{date,business:'other-shop',surface:'member',workbenchSession:'other',idToken:'other'});
  assert.deepEqual(sent,{action,date,business,surface:'admin',workbenchSession:'1'.repeat(64)});
 });
+
+test('native booking availability failures are read errors, not uncertain writes',async()=>{
+ const {api}=await fixture(async()=>{throw new TypeError('offline');});
+ await assert.rejects(api.request('admin.booking.phone.slots',{bookingDate:'2026-12-22'}),{code:'NETWORK_ERROR'});
+});
+
+test('native registration keeps the request ID and distinguishes a slot conflict from unknown outcome',async()=>{
+ const action='admin.booking.phone.create',requestId='PHONE-00000000-0000-4000-8000-000000000001';
+ for (const status of [408,502,409]) {
+  const {api}=await fixture(async(url,options)=>{
+   assert.equal(new URL(url).pathname,'/functions/v1/platform-api');
+   assert.deepEqual(JSON.parse(options.body),{action,business,surface:'admin',workbenchSession:'1'.repeat(64),requestId});
+   return Response.json({ok:false,error:{code:'PHONE_BOOKING_CONFLICT'}},{status});
+  });
+  await assert.rejects(api.request(action,{business:'another-shop',surface:'member',idToken:'untrusted',requestId}),{
+   code:status===409?'PHONE_BOOKING_CONFLICT':'API_RESPONSE_UNCERTAIN',
+  });
+ }
+});
+
+test('native registration never shows a late success after the merchant changes',async()=>{
+ const {promise,resolve}=Promise.withResolvers();
+ const {api,context}=await fixture(()=>promise);
+ const result=api.request('admin.booking.phone.create',{requestId:'PHONE-00000000-0000-4000-8000-000000000001'});
+ context.generation++;
+ resolve(Response.json({ok:true,data:{bookingId:'sample-id'}}));
+ await assert.rejects(result,{code:'API_RESPONSE_UNCERTAIN'});
+ assert.equal(api.getSession(),null);
+});

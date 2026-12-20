@@ -1,4 +1,5 @@
 import memberApi from '../api/index.ts';
+import bookingApi from '../booking-api/index.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2.57.0';
 import { createDeploymentLineVerifiers } from '../_shared/platform-auth.mjs';
 import { adminDayBookingCopy } from '../_shared/admin-booking-day-copy.ts';
@@ -29,6 +30,8 @@ export const handler = createPlatformHandler({
   db, allowedOrigins, publicSupabaseUrl:env('SUPABASE_PUBLIC_URL') || env('SUPABASE_URL'),
   encryptionKey:() => resolvePlatformEncryptionKey({configuredKey:env('PLATFORM_CREDENTIAL_ENCRYPTION_KEY'),db}),
   renderTechnicianReviewNotice,
+  readNativePhoneSlots: bookingApi.readNativePhoneSlots,
+  registerNativePhoneBooking: bookingApi.registerNativePhoneBooking,
   readNativeBookingDay: (tenant,date) => adminDayBookingCopy(
     db.schema('business_'+tenant.tenantId.replaceAll('-','')) as unknown as Parameters<typeof adminDayBookingCopy>[0],
     date,databaseError,(status,code,message)=>new PlatformError(status,code,message),

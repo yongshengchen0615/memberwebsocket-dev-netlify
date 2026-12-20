@@ -19,6 +19,7 @@
       browserAsset.searchParams.set('service-catalog-access', '20261214-2');
       browserAsset.searchParams.set('root-booking-service-items', '20261215-1');
       browserAsset.searchParams.set('root-booking-parity', '20261216-2');
+      browserAsset.searchParams.set('root-phone-registration', '20261220-1');
       browserAsset.searchParams.set('booking-read-timeout', '20261216-1');
       browserAsset.searchParams.set('member-cancellation-copy', '20261215-1');
       browserAsset.searchParams.set('compact-copy', '20261216-2');

@@ -142,7 +142,7 @@ test('group write reconciles a committed onsite retry without reapplying it',asy
 
 test('compatibility single create and edit also recover only owned single-member onsite bookings',async()=>{
  const source=fs.readFileSync(path.join(__dirname,'../supabase/functions/booking-api/index.ts'),'utf8');
- const code=stripTypeScriptTypes(source.replace(/^import .*;\r?\n/gm,''));
+ const code=stripTypeScriptTypes(source.replace(/^import .*;\r?\n/gm,'').replace(/^export default .+;$/gm,''));
  const policyCode=fs.readFileSync(path.join(__dirname,'../supabase/functions/_shared/booking-technician-eligibility.mjs'),'utf8').replace(/^export /gm,'');
  const findCommittedMemberOnsiteWrite=vm.runInNewContext(policyCode+'\nfindCommittedMemberOnsiteWrite');
  const member='30000000-0000-4000-8000-000000000001', bookingId='40000000-0000-4000-8000-000000000001';

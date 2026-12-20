@@ -4,7 +4,8 @@ import { businessResponse } from './business-policy.mjs';
 import { nativeBookingReads, nativeBookingWrites, nativeBookingInput, nativeCatalogReads, nativeCatalogWrites, nativeCatalogInput } from './native-booking-settings.mjs';
 import { nativeOfferInput, nativeOfferOutput, nativeOfferReads, nativeOfferWrites, nativeFixedInput, nativeFixedOutput, nativeFixedReads, nativeFixedWrites } from './native-offer-settings.mjs';
 import { adminPointSettingsClient } from './admin-point-settings.mjs';
-import { pricePublishTime } from './booking-price-publishing.mjs';
+import { bookingPriceOptions, pricePublishTime } from './booking-price-publishing.mjs';
+import { normalizeAdminPhoneRosterPeople } from './admin-phone-roster.mjs';
 import { validOperatorActionGrants } from './merchant-operator-policy.mjs';
 import { featureLineReady } from './merchant-onboarding.mjs';
 import { lineTokenAudienceHint, verifyMerchantAdminIdToken, canonicalMerchantAdminEndpoint } from './platform-auth.mjs';
@@ -188,7 +189,7 @@ const normalizeGrantInput = value => {
   if(Object.hasOwn(value,'technician'))grants.technician=value.technician;
   return grants;
 };
-export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdentity = verifyIdentity, trustedAdminChannelId = async () => null, trustedPlatformChannelId = async () => null, encryptionKey, allowedOrigins, fetchImpl = fetch, publicSupabaseUrl, verifiedMemberOaBindingsJson = '', allowedActions = null, readNativeBookingDay = /** @type {((tenant: {tenantId:string}, date: string)=>Promise<Record<string,unknown>>) | null} */ (null), readNativeMemberWorkspace = /** @type {((tenant: {tenantId:string, features:Record<string,boolean>},action: string, input: Record<string,unknown>)=>Promise<any>) | null} */ (null), renderTechnicianReviewNotice = /** @type {typeof import("./technician-review-notice.ts").renderTechnicianReviewNotice | null} */ (null) }) {
+export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdentity = verifyIdentity, trustedAdminChannelId = async () => null, trustedPlatformChannelId = async () => null, encryptionKey, allowedOrigins, fetchImpl = fetch, publicSupabaseUrl, verifiedMemberOaBindingsJson = '', allowedActions = null, readNativeBookingDay = /** @type {((tenant: {tenantId:string}, date: string)=>Promise<Record<string,unknown>>) | null} */ (null), readNativePhoneSlots = /** @type {((tenant: {tenantId:string}, input: Record<string,unknown>)=>Promise<Record<string,unknown>>) | null} */ (null), registerNativePhoneBooking = /** @type {((args:Record<string,unknown>, quote:Record<string,unknown>)=>Promise<Record<string,unknown>>) | null} */ (null), readNativeMemberWorkspace = /** @type {((tenant: {tenantId:string, features:Record<string,boolean>},action: string, input: Record<string,unknown>)=>Promise<any>) | null} */ (null), renderTechnicianReviewNotice = /** @type {typeof import("./technician-review-notice.ts").renderTechnicianReviewNotice | null} */ (null) }) {
   const moduleCredentials = async (current, feature) => {
     const stored=await db.rpc('platform_module_credentials',{p_tenant_id:current.id,p_feature:feature});
     if(stored.error)throw databaseError(stored.error);
@@ -346,6 +347,8 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         const bookingServiceRead=body.action==='admin.booking.participants.items.list';
         const bookingTechnicianEdit=body.action==='admin.booking.participants.technicians.update';
         const bookingTechnicianRead=body.action==='admin.booking.participants.technicians.list';
+        const readPhoneSlots=body.action==='admin.booking.phone.slots';
+        const writePhoneRegistration=body.action==='admin.booking.phone.create';
         const readBookingDay=body.action==='admin.booking.calendar.day-copy';
         const readPendingBookingConfirmations=body.action==='admin.booking.pending-confirmations';
         const writeBookingConfirm=body.action==='admin.booking.status.update'&&body.status==='confirmed';
@@ -364,8 +367,8 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         const writeModuleLine=['platform.line.save','platform.notifications.save'].includes(body.action);
         const readClientDisplay=body.action==='platform.client-display.get';
         const writeClientDisplay=body.action==='platform.title.save';
-        const readAdmin=body.surface==='admin'&&(bookingEditList||bookingServiceRead||bookingTechnicianRead||readCancellationQueue||readBookingDay||readPendingBookingConfirmations||readMembership||readMemberDirectEventTicket||readGrantPresets||readServiceGrantCatalog||readServiceGrantPreview||(ticketRule&&ticketRule[2]===false)||readModuleLine||readClientDisplay||['admin.bootstrap','admin.terms.list','admin.pointcards.list'].includes(body.action)||nativeOfferReads.has(body.action)||nativeFixedReads.has(body.action)||nativeBookingReads.has(body.action)||nativeCatalogReads.has(body.action)||readTechnician||readTechnicianReview);
-        const writeAdmin=body.surface==='admin'&&(bookingServiceEdit||bookingTechnicianEdit||writeCancellationDecision||writeBookingConfirm||writeBookingReject||writeMemberStatus||writeMemberDirectEventTicket||writeMemberRemoval||writeMemberLogout||writeMemberGrant||writeServiceGrant||writeGrantPreset||writeRosterProfile||discardRosterProfile||(ticketRule&&ticketRule[2]===true)||writeModuleLine||writeClientDisplay||['admin.member-tiers.save','admin.terms.draft.save','admin.terms.activate'].includes(body.action)
+        const readAdmin=body.surface==='admin'&&(readPhoneSlots||bookingEditList||bookingServiceRead||bookingTechnicianRead||readCancellationQueue||readBookingDay||readPendingBookingConfirmations||readMembership||readMemberDirectEventTicket||readGrantPresets||readServiceGrantCatalog||readServiceGrantPreview||(ticketRule&&ticketRule[2]===false)||readModuleLine||readClientDisplay||['admin.bootstrap','admin.terms.list','admin.pointcards.list'].includes(body.action)||nativeOfferReads.has(body.action)||nativeFixedReads.has(body.action)||nativeBookingReads.has(body.action)||nativeCatalogReads.has(body.action)||readTechnician||readTechnicianReview);
+        const writeAdmin=body.surface==='admin'&&(writePhoneRegistration||bookingServiceEdit||bookingTechnicianEdit||writeCancellationDecision||writeBookingConfirm||writeBookingReject||writeMemberStatus||writeMemberDirectEventTicket||writeMemberRemoval||writeMemberLogout||writeMemberGrant||writeServiceGrant||writeGrantPreset||writeRosterProfile||discardRosterProfile||(ticketRule&&ticketRule[2]===true)||writeModuleLine||writeClientDisplay||['admin.member-tiers.save','admin.terms.draft.save','admin.terms.activate'].includes(body.action)
           ||(pointsRoute&&body.action!=='admin.pointcards.list')||nativeOfferWrites.has(body.action)||nativeFixedWrites.has(body.action)||nativeBookingWrites.has(body.action)||nativeCatalogWrites.has(body.action)||offerCopy||writeTechnician);
         const isDesk=body.surface==='frontdesk'&&(readDesk||writeDesk);
         if(!isDesk&&!readAdmin&&!writeAdmin)
@@ -489,6 +492,75 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
             });
             if(updated.error)throw databaseError(updated.error);
             return json({ok:true,data:updated.data});
+          }
+          if(readPhoneSlots||writePhoneRegistration){
+            const fields=new Set(['action','business','surface','workbenchSession','bookingDate','expectedPrices',
+              'items','participants','contactSalutation',
+              ...(writePhoneRegistration?['requestId','startTime','contactSurname','contactPhone','adminNote']:[])]);
+            const plain=(value,keys)=>value&&typeof value==='object'&&!Array.isArray(value)&&
+              Object.keys(value).every(key=>keys.includes(key));
+            const itemFields=['serviceId','quantity'];
+            const validItems=items=>Array.isArray(items)&&items.length>=1&&items.length<=20&&
+              items.every(item=>plain(item,itemFields)&&typeof item.serviceId==='string'&&uuid.test(item.serviceId)&&
+                item.serviceId.toLowerCase()!=='00000000-0000-4000-8000-000000000010'&&item.quantity===1)&&
+              new Set(items.map(item=>item.serviceId.toLowerCase())).size===items.length;
+            if(!validBookingCopyDate(body.bookingDate)||Object.keys(body).some(key=>!fields.has(key)))
+              throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請確認登記預約的日期及項目。');
+            if(tenant.features?.booking!==true)
+              throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通預約功能。');
+            const input={bookingDate:body.bookingDate};
+            if(body.participants!==undefined){
+              if(body.items!==undefined||!['mr','ms'].includes(body.contactSalutation)||
+                !Array.isArray(body.participants)||body.participants.length<1||body.participants.length>10||
+                !body.participants.every(person=>plain(person,['gender','technicianId','items'])&&validItems(person.items)))
+                throw new PlatformError(400,'INVALID_BOOKING_PARTICIPANTS','請完整選擇每位預約人的性別、技師和項目。');
+              const selection=normalizeAdminPhoneRosterPeople(body.participants,{max:10,salutation:body.contactSalutation});
+              if('code' in selection)throw new PlatformError(400,selection.code,selection.message);
+              Object.assign(input,{contactSalutation:body.contactSalutation,participants:selection.participants});
+            }else{
+              if((readPhoneSlots&&body.contactSalutation!==undefined)||!validItems(body.items))
+                throw new PlatformError(400,'INVALID_BOOKING_ITEMS','請確認服務項目與數量。');
+              Object.assign(input,{items:body.items});
+            }
+            if(body.expectedPrices!==undefined){
+              try{bookingPriceOptions({expectedPrices:body.expectedPrices});}
+              catch{throw new PlatformError(400,'INVALID_BOOKING_PRICE_QUOTE','服務價格資料不正確，請重新整理。');}
+              Object.assign(input,{expectedPrices:body.expectedPrices});
+            }
+            if(writePhoneRegistration){
+              const request=/^PHONE-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+              if(typeof body.requestId!=='string'||!request.test(body.requestId))
+                throw new PlatformError(400,'INVALID_REQUEST_ID','操作識別碼不正確，請重新開啟登記表單。');
+              if(typeof body.startTime!=='string'||!/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(body.startTime))
+                throw new PlatformError(400,'INVALID_BOOKING_SLOT','請選擇正確的預約時間。');
+              const surname=body.contactSurname??'', phone=body.contactPhone??'', note=body.adminNote??'';
+              if(typeof surname!=='string'||surname.length>40||!['mr','ms'].includes(body.contactSalutation)||
+                typeof phone!=='string'||(phone!==''&&!/^\+?[0-9() -]{8,25}$/.test(phone)))
+                throw new PlatformError(400,'INVALID_BOOKING_CONTACT','請確認客人稱謂及選填的聯絡資料。');
+              if(typeof note!=='string'||note.length>500)
+                throw new PlatformError(400,'INVALID_BOOKING_NOTE','預約說明不得超過 500 字。');
+              if(!registerNativePhoneBooking||!uuid.test(tenant.tenantId))
+                throw new PlatformError(503,'PLATFORM_DATABASE_UNAVAILABLE','目前無法登記預約。');
+              const data=await registerNativePhoneBooking({p_slug:tenant.business,p_session_hash:digest,p_request_id:body.requestId,
+                p_booking_date:body.bookingDate,p_start_time:body.startTime+':00',p_contact_surname:surname,
+                p_contact_salutation:body.contactSalutation,p_contact_phone:phone||null,p_items:input.items??null,
+                p_participants:input.participants??null,p_admin_note:note},
+                input.expectedPrices===undefined?{}:{expectedPrices:input.expectedPrices});
+              return json({ok:true,data});
+            }
+            if(!readNativePhoneSlots||!uuid.test(tenant.tenantId))
+              throw new PlatformError(503,'PLATFORM_DATABASE_UNAVAILABLE','目前無法取得可預約時段。');
+            const data=await readNativePhoneSlots(tenant,input);
+            const confirmation=await db.rpc('platform_root_merchant_workbench_session',{
+              p_slug:tenant.business,p_surface:'admin',p_session_hash:digest,
+            });
+            if(confirmation.error)throw databaseError(confirmation.error);
+            const live=confirmation.data;
+            if(live?.tenantId!==tenant.tenantId||live.actor!==tenant.actor||live.business!==tenant.business)
+              throw new PlatformError(401,'WORKBENCH_SESSION_INVALID','工作台登入已失效，請重新開啟。');
+            if(live.features?.booking!==true)
+              throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通預約功能。');
+            return json({ok:true,data});
           }
           if(readBookingDay){
             const fields=['action','business','surface','workbenchSession','date'];

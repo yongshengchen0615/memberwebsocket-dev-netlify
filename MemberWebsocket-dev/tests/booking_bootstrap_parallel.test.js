@@ -42,7 +42,7 @@ test('authenticated booking bootstrap overlaps its independent reads while prese
     settingsClient: row => ({ maxAdvanceDays: row.max_advance_days }),
     serviceClient: row => row, hydrateBookings: async (_db, rows) => rows,
   };
-  const ts = readFunction('memberBookingRows', 'async function userCreate(') + readFunction('route', "serveBusiness('booking-api'");
+  const ts = readFunction('memberBookingRows', 'async function userCreate(') + readFunction('route', "async function handleRequest(");
   runInNewContext(stripTypeScriptTypes(ts) + '\nresult = route(db, { displayName: "會員" }, "member", "user.booking.bootstrap", { bookingId: "linked" });', ctx);
   try {
     await new Promise(setImmediate);
