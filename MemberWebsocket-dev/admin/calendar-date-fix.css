@@ -100,3 +100,33 @@
     padding-bottom: 13px;
   }
 }
+
+/* iOS WebKit paints full-width date controls wider when their native host
+   also has inline padding (WebKit #301648). Inset the value, not that host.
+   Keep the native date input, its focus area, and the existing picker button. */
+:is(.booking-admin-modal .booking-phone-date-field input[data-phone-date],
+    #eventTicketForm .date-input-shell input,
+    #calendarEditorModal .date-input-shell input)[type="date"] {
+  padding-inline: 0;
+}
+
+:is(.booking-admin-modal .booking-phone-date-field input[data-phone-date],
+    #eventTicketForm .date-input-shell input,
+    #calendarEditorModal .date-input-shell input)[type="date"]::-webkit-datetime-edit {
+  padding-inline: 10px;
+}
+
+@supports (-webkit-touch-callout: none) {
+  :is(.booking-admin-modal .booking-phone-date-field input[data-phone-date],
+      #eventTicketForm .date-input-shell input,
+      #calendarEditorModal .date-input-shell input)[type="date"]::-webkit-datetime-edit {
+    padding-inline: 0;
+  }
+
+  :is(.booking-admin-modal .booking-phone-date-field input[data-phone-date],
+      #eventTicketForm .date-input-shell input,
+      #calendarEditorModal .date-input-shell input)[type="date"]::-webkit-date-and-time-value {
+    box-sizing: border-box;
+    padding-inline: 10px;
+  }
+}

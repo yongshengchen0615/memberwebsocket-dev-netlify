@@ -49,7 +49,7 @@ test('shared membership assets use one cache version across every client entry',
 test('admin entry references current booking assets', () => {
   const html = read('admin/index.html');
   assert.ok(html.includes('calendar-responsive.css?v=calendar-responsive-20260914-mobile-fit-2'));
-  assert.ok(html.includes('calendar-date-fix.css?v=20260914-line-date-1'));
+  assert.ok(html.includes('calendar-date-fix.css?v=20261220-native-date-width-1'));
   assert.match(html, /\.\.\/member-system\.js\?v=[^"'\\s>]+/);
   assert.ok(html.includes('admin-session.js?v=admin-session-20260919-1'));
   assert.match(html, /\.\/app\.js\?v=[^"'\\s>]+/);
