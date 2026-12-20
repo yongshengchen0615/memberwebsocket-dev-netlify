@@ -78,3 +78,120 @@ html[data-theme="dark"] .frontdesk-edit-service-group.service-type-color-11 { --
 @media (prefers-reduced-motion: reduce) {
  .frontdesk-edit-fields .booking-required-field-outline { animation: none; }
 }
+
+/* The member booking flow separates available items from the current selection. */
+.frontdesk-service-listing {
+ display: grid; min-inline-size: 0; margin: .65rem 0; padding: .55rem .75rem;
+ border: 1px solid var(--theme-border,#bdc9c2); border-radius: .875rem;
+}
+.frontdesk-service-listing legend { padding: 0 .35rem; font-weight: 800; }
+.frontdesk-service-rows { display: grid; gap: .55rem; margin-block-start: .4rem; }
+.frontdesk-service-row {
+ display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: .65rem;
+ padding: .65rem; border: 1px solid var(--theme-border-strong,#bdc9c2);
+ border-radius: .875rem; background: var(--theme-surface-raised,#fff);
+}
+.frontdesk-service-text { display: grid; min-inline-size: 0; gap: .22rem; }
+.frontdesk-service-text small,.frontdesk-service-empty { color: var(--theme-text-muted,#41574e); }
+.frontdesk-service-row .frontdesk-service-add {
+ background: var(--ui-primary,#276553); border-color: var(--ui-primary,#276553);
+ color: var(--ui-primary-contrast,#fff); min-height: 44px;
+}
+.frontdesk-service-row .frontdesk-service-remove[aria-pressed="true"] {
+ background: var(--theme-danger-soft,#fceae7); border-color: var(--theme-danger,#9c3d31);
+ color: var(--theme-danger-text,#7b2920); box-shadow: none; min-height: 44px;
+}
+@media (max-width: 420px) {
+ .frontdesk-service-row { grid-template-columns: minmax(0,1fr); }
+ .frontdesk-service-row button { width: 100%; }
+}
+
+/* Match the user booking participant cards while preserving the scoped edit form. */
+.frontdesk-edit-fields .frontdesk-edit-participant-card {
+ --participant-rgb: 116 97 63;
+ background: rgb(var(--participant-rgb) / .16);
+ border-color: rgb(var(--participant-rgb) / .28);
+ border-inline-start: 4px solid rgb(var(--participant-rgb) / .78);
+ border-radius: 15px;
+}
+.frontdesk-edit-fields .frontdesk-edit-participant-card[data-edit-person="0"] { --participant-rgb: 131 113 94; }
+.frontdesk-edit-fields .frontdesk-edit-participant-card[data-edit-person="1"] { --participant-rgb: 88 116 138; }
+.frontdesk-edit-fields .frontdesk-edit-participant-card[data-edit-person="2"] { --participant-rgb: 91 128 107; }
+.frontdesk-edit-fields .frontdesk-edit-participant-card[data-edit-person="3"] { --participant-rgb: 129 102 123; }
+.frontdesk-edit-fields .frontdesk-edit-participant-card[data-edit-person="4"] { --participant-rgb: 142 123 79; }
+.frontdesk-edit-fields .frontdesk-edit-participant-card[data-edit-person="5"] { --participant-rgb: 78 123 125; }
+.frontdesk-edit-fields .frontdesk-edit-participant-card[data-edit-person="6"] { --participant-rgb: 144 104 96; }
+.frontdesk-edit-fields .frontdesk-edit-participant-card[data-edit-person="7"] { --participant-rgb: 99 109 137; }
+.frontdesk-edit-fields .frontdesk-edit-participant-card[data-edit-person="8"] { --participant-rgb: 114 129 86; }
+.frontdesk-edit-fields .frontdesk-edit-participant-card[data-edit-person="9"] { --participant-rgb: 132 103 116; }
+
+.frontdesk-edit-fields .frontdesk-edit-participant-card > summary {
+ background: transparent; align-items: center; gap: 12px; padding: 13px 14px;
+}
+.frontdesk-edit-fields .frontdesk-edit-participant-card > summary span { margin-inline-start: 0; }
+.frontdesk-participant-heading { display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
+.frontdesk-participant-heading > strong { display: flex; align-items: center; gap: 8px; color: var(--theme-text); }
+.frontdesk-participant-heading > strong::before {
+ content: ""; width: 9px; height: 9px; flex: 0 0 9px; border-radius: 50%;
+ background: rgb(var(--participant-rgb) / .92); box-shadow: 0 0 0 3px rgb(var(--participant-rgb) / .12);
+}
+.frontdesk-participant-warning { color: var(--theme-danger-text,#9c3d31); font-weight: 700; }
+.frontdesk-participant-chevron { display: block; flex: none; color: var(--theme-text); }
+.frontdesk-edit-participant-card[open] .frontdesk-participant-chevron { transform: rotate(180deg); }
+.frontdesk-edit-fields .frontdesk-edit-participant-card > fieldset {
+ background: transparent; border-top-color: rgb(var(--participant-rgb) / .24);
+}
+.frontdesk-edit-participant-card .frontdesk-service-listing,
+.frontdesk-edit-participant-card .frontdesk-service-row {
+ background: transparent; border-color: rgb(var(--participant-rgb) / .32);
+}
+.frontdesk-edit-participant-card .frontdesk-edit-service-group {
+ background: transparent; --edit-category-border: rgb(var(--participant-rgb) / .24);
+}
+.frontdesk-edit-participant-card .frontdesk-service-row .frontdesk-service-add {
+ background: rgb(var(--participant-rgb) / .18);
+ border-color: rgb(var(--participant-rgb) / .44); color: var(--theme-text,#25362c);
+}
+html[data-theme="dark"] .frontdesk-edit-participant-card .frontdesk-service-row .frontdesk-service-add {
+ background: rgb(var(--participant-rgb) / .24); border-color: rgb(var(--participant-rgb) / .52);
+}
+
+.frontdesk-edit-time-grid:not(:empty) {
+ display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: .55rem; min-width: 0;
+}
+.frontdesk-edit-time-grid .frontdesk-edit-time-button {
+ min-width: 0; min-height: 44px; padding: .45rem; border-radius: .75rem;
+ font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+.frontdesk-edit-time-grid .frontdesk-edit-time-button[aria-pressed="true"] {
+ background: var(--ui-primary,#276553); color: var(--ui-primary-contrast,#fff);
+ border-color: var(--ui-primary,#276553);
+}
+.frontdesk-edit-confirm-meta {
+ display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,8rem),1fr));
+ gap: .55rem; margin: 0; padding: .8rem; border-radius: .875rem;
+ background: var(--theme-surface-muted,#eef4f0);
+}
+.frontdesk-edit-confirm-meta dt { color: var(--theme-text-muted,#41574e); font-size: .82rem; }
+.frontdesk-edit-confirm-meta dd { margin: .15rem 0 0; font-weight: 800; overflow-wrap: anywhere; }
+@media (max-width: 720px) {
+ .frontdesk-edit-time-grid:not(:empty) { grid-template-columns: repeat(3,minmax(0,1fr)); }
+}
+@media (max-width: 420px) {
+ .frontdesk-edit-time-grid:not(:empty) { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+
+.frontdesk-edit-select-field label {
+ display: grid; gap: .4rem; font-weight: 750; min-inline-size: 0;
+}
+.frontdesk-edit-select-field select {
+ box-sizing: border-box; width: 100%; min-height: 44px; min-width: 0;
+ border: 1px solid var(--theme-border-strong,#bdc9c2); border-radius: .75rem;
+ padding: .55rem .65rem; color: var(--theme-text);
+ background: transparent; font: inherit; font-size: 1rem;
+}
+.frontdesk-edit-select-field option { color: var(--theme-text); background: var(--theme-surface-raised,#fff); }
+.frontdesk-edit-select-field select:disabled { color: var(--theme-text-muted,#41574e); opacity: 1; }
+.frontdesk-edit-select-field select:focus-visible {
+ outline: 3px solid var(--theme-focus-ring,#3d7967); outline-offset: 2px;
+}
