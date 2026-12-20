@@ -436,6 +436,8 @@ test('AC-SHARED-STAFF-010: pending pages are loaded manually with a tenant-scope
   await expect(list).not.toContainText('甲商家第二頁客戶');
 });
 
+test.describe('touch-enabled date widths',()=>{
+ test.use({hasTouch:true});
 for(const width of [320,390,768]) {
 test('date width '+width+' shared editor keeps the original date and sends same-day time, people and new technician to the selected shop',async({page})=>{
  const fixture=await setup(page,{width});
@@ -507,6 +509,7 @@ test('date width '+width+' shared editor keeps the original date and sends same-
  expect(sent.bookingDate).toBeUndefined();
 });
 }
+});
 
 test('merchant and technician tabs scope three reviewed states and preserve unassigned bookings',async({page})=>{
  const f=await setup(page,{width:320});

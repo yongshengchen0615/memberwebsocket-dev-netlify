@@ -2405,6 +2405,8 @@ async function openRootPending(page, {onRead, onConfirm, onDayCopy, onCancellati
  return {queueTab,calls,card,queueReads,refresh,count,reason,modifiedId};
 }
 
+test.describe('touch-enabled date widths',()=>{
+ test.use({hasTouch:true});
 for(const width of [320,390,768]) {
 test('date width root '+width+': date field fits and only explicit lookup queries',async({page})=>{
  const primary='70000000-0000-4000-8000-000000000042',other='70000000-0000-4000-8000-000000000044';
@@ -2445,6 +2447,7 @@ test('date width root '+width+': date field fits and only explicit lookup querie
  expect(calls.filter(c=>c.action==='admin.booking.participants.technicians.update')).toHaveLength(0);
 });
 }
+});
 
 test('native root saves both edits in ordinary per-person booking dialogs',async({page})=>{
  const startService='70000000-0000-4000-8000-000000000041',nextService='70000000-0000-4000-8000-000000000043';

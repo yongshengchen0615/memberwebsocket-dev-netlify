@@ -551,6 +551,8 @@ test('primary technician leave removes the card without removing a day with anot
  await expect(page.locator('#startDayBookingButton')).toBeEnabled();
 });
 
+test.describe('touch-enabled date widths',()=>{
+ test.use({hasTouch:true});
 for(const width of [320,390,768]) {
 test('date width member '+width+': roster-only date fits and opens its own detail',async({page})=>{
  const endpoint='https://fixture.supabase.co/functions/v1/booking-calendar-api';
@@ -589,6 +591,7 @@ test('date width member '+width+': roster-only date fits and opens its own detai
  expect(requests.filter(x=>x==='technician-leave')).toHaveLength(1);
 });
 }
+});
 
 test('AC-BOOK-MONTH-LEAVE-001: future date cards wait for confirmed monthly technician leave', async ({page}) => {
   await page.clock.setFixedTime(new Date('2026-12-26T04:00:00Z'));

@@ -1560,6 +1560,8 @@ test('FRONTDESK_PENDING_PAGES — merchant LINE queue opens without booking filt
  await expect(page.locator('#frontdeskBookingPages')).toBeHidden();
 });
 
+test.describe('touch-enabled date widths',()=>{
+ test.use({hasTouch:true});
 for(const width of [320,390,768]) {
 test('date width '+width+' frontdesk edits a confirmed booking, preserving the same payload after a lost response',async({page})=>{
  await page.setViewportSize({width,height:520});
@@ -1677,6 +1679,7 @@ test('date width '+width+' frontdesk edits a confirmed booking, preserving the s
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
 });
 }
+});
 
 test('adopted source booking link opens B pending queue, not A, and does not expose unrelated shops',async({page})=>{
  const calls=[];let pickedStatus='pending',grant=true;

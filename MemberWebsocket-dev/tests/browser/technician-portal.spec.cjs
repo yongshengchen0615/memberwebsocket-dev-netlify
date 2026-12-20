@@ -929,6 +929,8 @@ test('uncertain outcome clears the copied day and calendar markers until a fresh
   expect(fixture.requests.filter(x=>x.action==='technician.booking.month')).toHaveLength(2);
 });
 
+test.describe('touch-enabled date widths',()=>{
+ test.use({hasTouch:true});
 for(const width of [320,390,768]) {
 test('date width technician '+width+': date tap and keyboard month switching', async ({page})=>{
   const fixture=await mockPortal(page,{width});
@@ -958,6 +960,7 @@ test('date width technician '+width+': date tap and keyboard month switching', a
   await expect.poll(()=>fixture.requests.filter(x=>x.action==='technician.booking.month').length).toBe(2);
 });
 }
+});
 
 test('a superseded month response cannot mark another month or steal focus',async({page})=>{
   const fixture=await mockPortal(page);
