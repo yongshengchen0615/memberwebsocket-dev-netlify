@@ -2405,7 +2405,8 @@ async function openRootPending(page, {onRead, onConfirm, onDayCopy, onCancellati
  return {queueTab,calls,card,queueReads,refresh,count,reason,modifiedId};
 }
 
-test('native root restricts a required single booking to the primary without saving on open',async({page})=>{
+for(const width of [320,390,768]) {
+test('date width root '+width+': date field fits and only explicit lookup queries',async({page})=>{
  const primary='70000000-0000-4000-8000-000000000042',other='70000000-0000-4000-8000-000000000044';
  const date='2099-01-15',revision='2099-01-01T00:00:00.000Z';
  const technicians=[{technicianId:primary,name:'合成主技師',isActive:true},{technicianId:other,name:'合成其他技師',isActive:true}];
@@ -2418,11 +2419,22 @@ test('native root restricts a required single booking to the primary without sav
    settings:{requirePrimaryTechnician:true},primaryTechnicianId:primary,
   }),
  });
+ await page.setViewportSize({width,height:830});
  await queueTab.click();
  const query=page.getByRole('form',{name:'依日期查詢一般預約'});
- await query.getByLabel('預約日期').fill(date);
- await query.getByRole('button',{name:'查詢當日預約'}).click();
+ const dateInput=query.getByLabel('預約日期');
+ await dateInput.scrollIntoViewIfNeeded();
+ const bounds=await dateInput.boundingBox();
+ expect(bounds.x).toBeGreaterThanOrEqual(0);
+ expect(bounds.x+bounds.width).toBeLessThanOrEqual(width+.5);
+ expect(bounds.height).toBeGreaterThanOrEqual(44);
+ const reads=()=>calls.filter(c=>c.action==='admin.booking.participants.edit-list');
+ await dateInput.tap();
+ await dateInput.fill(date);
+ expect(reads()).toHaveLength(0);
+ await query.getByRole('button',{name:'查詢當日預約'}).press('Enter');
  await expect(page.getByText('已載入當日預約。')).toBeVisible();
+ expect(reads()).toHaveLength(1);
  await card.locator('summary').click();
  await card.getByRole('button',{name:'修改此位技師'}).click();
  const modal=page.locator('#bookingAdminCrudModal'), tech=modal.getByLabel('預約技師');
@@ -2432,6 +2444,7 @@ test('native root restricts a required single booking to the primary without sav
  await modal.getByRole('button',{name:'取消',exact:true}).click();
  expect(calls.filter(c=>c.action==='admin.booking.participants.technicians.update')).toHaveLength(0);
 });
+}
 
 test('native root saves both edits in ordinary per-person booking dialogs',async({page})=>{
  const startService='70000000-0000-4000-8000-000000000041',nextService='70000000-0000-4000-8000-000000000043';

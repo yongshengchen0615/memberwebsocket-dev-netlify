@@ -436,9 +436,10 @@ test('AC-SHARED-STAFF-010: pending pages are loaded manually with a tenant-scope
   await expect(list).not.toContainText('甲商家第二頁客戶');
 });
 
-test('shared editor keeps the original date and sends same-day time, people and new technician to the selected shop',async({page})=>{
- const fixture=await setup(page,{width:320});
- await page.setViewportSize({width:320,height:520});
+for(const width of [320,390,768]) {
+test('date width '+width+' shared editor keeps the original date and sends same-day time, people and new technician to the selected shop',async({page})=>{
+ const fixture=await setup(page,{width});
+ await page.setViewportSize({width,height:520});
  fixture.bookings['shop-a'][0].participants=[{position:1,technician:'甲技師',services:[{title:'腳底放鬆'}]}];
  fixture.editOptions={bookingId:bookingA,bookingDate:'2026-12-05',startTime:'09:00',
   updatedAt:fixture.bookings['shop-a'][0].updatedAt,maxPartySize:2,
@@ -452,6 +453,18 @@ test('shared editor keeps the original date and sends same-day time, people and 
  const editor=page.getByRole('dialog',{name:'修改預約'});
  await expect(editor).toContainText('原日期及預約狀態不變');
  await expect(editor.locator('input[type="date"]')).toHaveCount(0);
+ const dateLabel=editor.locator('.frontdesk-edit-heading').getByText('2026-12-05 09:00 ～ 10:00',{exact:true});
+ await expect(dateLabel).toHaveText('2026-12-05 09:00 ～ 10:00');
+ await dateLabel.scrollIntoViewIfNeeded();
+ const dateBounds=await dateLabel.boundingBox();
+ expect(dateBounds.x).toBeGreaterThanOrEqual(0);
+ expect(dateBounds.x+dateBounds.width).toBeLessThanOrEqual(width+.5);
+ if(await page.evaluate(()=>navigator.maxTouchPoints>0)) await dateLabel.tap();
+ else await dateLabel.click();
+ await expect(dateLabel).toHaveText('2026-12-05 09:00 ～ 10:00');
+ expect(fixture.requests.filter(x=>x.action==='shared-frontdesk.booking.edit.slots')).toHaveLength(0);
+ expect(fixture.requests.filter(x=>x.action==='shared-frontdesk.booking.edit.save')).toHaveLength(0);
+
  await editor.getByRole('button',{name:'甲技師',exact:true}).click();
  await editor.getByRole('button',{name:'增加預約人'}).click();
  // Skip an unfinished, collapsed guest by one real wheel gesture.
@@ -493,6 +506,7 @@ test('shared editor keeps the original date and sends same-day time, people and 
   participants:[{position:1,technicianId:vacationTech},{position:2,technicianId:null,gender:'female'}]});
  expect(sent.bookingDate).toBeUndefined();
 });
+}
 
 test('merchant and technician tabs scope three reviewed states and preserve unassigned bookings',async({page})=>{
  const f=await setup(page,{width:320});
