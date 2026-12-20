@@ -709,6 +709,92 @@ test('AC-ADMIN-REGISTER-005 — per-person choices are written together and surv
   expect(info.fixture.groups[created.bookingId].participants[1].technicianId).toBe(null);
 });
 
+for(const width of [320,390,768,1280]) test('AC-ADMIN-DATE-WIDTH-BOOKING-'+width+' — date aligns with adjacent booking sections',async({page:p})=>{
+  const realBrowser=typeof p.setViewportSize==='function';
+  if(realBrowser) await p.setViewportSize({width,height:760});
+  await booking(p,'bookingAdminQueueSubtab');
+  await click(p,'bookingAdminPhoneCreateButton');
+  const date=p.locator('[data-phone-date]');
+  await expect(date).toBeVisible();
+  await expect(date).toHaveAttribute('type','date');
+  // The DOM replay can verify native controls, but only Playwright has geometry.
+  if(!realBrowser) return;
+  const measures=await date.evaluate(input=>{
+    const row=input.closest('label');
+    const rect=node=>node.getBoundingClientRect();
+    const control=rect(input);
+    const siblings=[row.previousElementSibling,row.nextElementSibling];
+    return {
+      edges:siblings.map(node=>({left:Math.abs(control.left-rect(node).left),right:Math.abs(control.right-rect(node).right)})),
+      height:control.height,
+    };
+  });
+  expect(measures.edges.every(edge=>edge.left<=1 && edge.right<=1),JSON.stringify(measures)).toBe(true);
+  expect(measures.height).toBeGreaterThanOrEqual(44);
+});
+
+for(const width of [320,390,768,1280]) for(const kind of ['ticket','activity']) {
+  test('AC-ADMIN-DATE-WIDTH-'+kind.toUpperCase()+'-'+width+' — date fields align with their picker buttons',async({page:p})=>{
+    const realBrowser=typeof p.setViewportSize==='function';
+    if(realBrowser) await p.setViewportSize({width,height:760});
+    if(kind==='ticket') await openEvent(p);
+    else await openCalendar(p,'event');
+    const prefix=kind==='ticket'?'eventTicket':'calendarItem';
+    const start=p.locator('#'+prefix+'StartsOn');
+    const end=p.locator('#'+prefix+'EndsOn');
+    await start.fill(today());
+    await end.fill('');
+    await expect(start).toHaveValue(today());
+    await expect(end).toHaveValue('');
+    if(!realBrowser) return;
+    for(const date of [start,end]){
+      const marks=await date.evaluate(input=>{
+        const box=input.getBoundingClientRect();
+        const shell=input.closest('.date-input-shell').getBoundingClientRect();
+        const button=input.parentElement.querySelector('.date-picker-button').getBoundingClientRect();
+        return {fieldLeft:box.left,fieldRight:box.right,shellLeft:shell.left,shellRight:shell.right,
+          pickerLeft:button.left,pickerRight:button.right,stacked:button.top>=box.bottom-1};
+      });
+      expect(marks.fieldLeft,JSON.stringify(marks)).toBeGreaterThanOrEqual(marks.shellLeft-1);
+      expect(marks.fieldRight,JSON.stringify(marks)).toBeLessThanOrEqual(marks.shellRight+1);
+      if(marks.stacked){
+        expect(Math.abs(marks.fieldLeft-marks.pickerLeft)).toBeLessThanOrEqual(1);
+        expect(Math.abs(marks.fieldRight-marks.pickerRight)).toBeLessThanOrEqual(1);
+      }
+    }
+  });
+}
+
+for(const kind of ['booking','ticket','activity']){
+  test('AC-ADMIN-DATE-PADDING-'+kind.toUpperCase()+' — native date host avoids the iOS padded-width trigger',async({page:p})=>{
+    const realBrowser=typeof p.setViewportSize==='function';
+    if(realBrowser) await p.setViewportSize({width:390,height:760});
+    if(kind==='booking'){
+      await booking(p,'bookingAdminQueueSubtab');
+      await click(p,'bookingAdminPhoneCreateButton');
+    }else if(kind==='ticket') await openEvent(p);
+    else await openCalendar(p,'event');
+    const selector={
+      booking:'[data-phone-date]',
+      ticket:'#eventTicketStartsOn, #eventTicketEndsOn',
+      activity:'#calendarItemStartsOn, #calendarItemEndsOn',
+    }[kind];
+    const dates=p.locator(selector);
+    const count=kind==='booking'?1:2;
+    await expect(dates).toHaveCount(count);
+    for(let index=0;index<count;index++){
+      const date=dates.nth(index);
+      await expect(date).toBeVisible();
+      await expect(date).toHaveAttribute('type','date');
+      if(!realBrowser) continue;
+      // iOS WebKit #301648 miscalculates the outer width when padding
+      // belongs to the native date control. Geometry is asserted separately.
+      await expect(date).toHaveCSS('padding-left','0px');
+      await expect(date).toHaveCSS('padding-right','0px');
+    }
+  });
+}
+
 test('AC-ADMIN-REGISTER-008 — mobile date updates load one quote without selecting a time',async({page:p},info)=>{
   if (!p.mouse?.wheel) return;
   await p.setViewportSize({width:320,height:720});
