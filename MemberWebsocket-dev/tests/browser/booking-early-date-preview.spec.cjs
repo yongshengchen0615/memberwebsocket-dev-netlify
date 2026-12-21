@@ -12,7 +12,7 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
  const today=currentMonth+'-01',closed=currentMonth+'-12',open=currentMonth+'-15',secondOpen=currentMonth+'-16';
  const nextMonth=new Date(Date.UTC(Number(currentMonth.slice(0,4)),Number(currentMonth.slice(5)),1)).toISOString().slice(0,7);
  const pendingDate=nextMonth+'-02',otherMonthConfirmed=nextMonth+'-03';
- let pendingBookingGate=pendingLimitFixture?{blocked:true,limit:1,recordDates:[pendingDate]}:null;
+ let pendingBookingGate=pendingLimitFixture?{blocked:true,limit:2,recordDates:[pendingDate]}:null;
  await page.route(fixtureSite+'/**',async route=>{
   const p=new URL(route.request().url()).pathname;
   if(p==='/business-context.js'&&holdBusinessContext){
@@ -191,7 +191,28 @@ test('pending cap replaces available dates even before bootstrap and restores th
  try{
   await expect(page.locator('#bookingView')).toBeVisible();
   const notice=page.locator('#bookingPendingLimitNotice');
-  await expect(notice.getByText('待確認預約已達 1 筆上限')).toBeVisible();
+  const capStatus = notice.getByRole('heading',{name:'待確認預約已達 2 筆上限'});
+  await expect(capStatus).toBeVisible();
+  const colors = await capStatus.evaluate(node => {
+   const style = getComputedStyle(node);
+   const parseColor = (property, token) => {
+    const swatch = document.createElement('span');
+    swatch.style.setProperty(property, 'var(' + token + ')');
+    node.appendChild(swatch);
+    const value = getComputedStyle(swatch).getPropertyValue(property);
+    swatch.remove();
+    return value;
+   };
+   return {
+    foreground:style.color, background:style.backgroundColor,
+    expectedForeground:parseColor('color','--theme-warning-text'),
+    expectedBackground:parseColor('background-color','--theme-warning-soft'),
+    panelBackground:getComputedStyle(node.closest('section')).backgroundColor,
+   };
+  });
+  expect(colors.foreground).toBe(colors.expectedForeground);
+  expect(colors.background).toBe(colors.expectedBackground);
+  expect(colors.panelBackground).not.toBe(colors.expectedBackground);
   await expect(page.locator('#bookingDateList')).toBeHidden();
   await expect(page.locator('#calendarGrid .booking-date-item')).toHaveCount(0);
   await expect(page.locator('#bookingDatePreviewStatus')).toBeHidden();
@@ -200,6 +221,7 @@ test('pending cap replaces available dates even before bootstrap and restores th
   await notice.locator('[data-booking-record-date="'+h.open+'"]').click();
   await expect(page.locator('#bookingDayModal')).toBeVisible();
   await expect(page.locator('#bookingList')).toContainText('13:00');
+  await expect(page.locator('#bookingList .status-badge.status-confirmed')).toHaveText('已確認');
   await expect(page.locator('#startDayBookingButton')).toBeHidden();
   await page.locator('#closeBookingDayButton').click();
   h.setPendingGate({blocked:false,limit:1,recordDates:[]});
