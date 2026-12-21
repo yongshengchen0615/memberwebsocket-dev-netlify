@@ -2998,7 +2998,9 @@ for(const rejecting of [false,true])test('native root opens only the pending que
  expect(queueReads()).toHaveLength(1);
  await expect(card).toContainText('合成服務項目');
  await expect(card.getByRole('button',{name:'不通過',exact:true})).toHaveCount(0);
- await expect(card.locator('.booking-compact-copy-button')).toHaveCount(0);
+ await expect(card.locator('summary [data-booking-admin-action=copy-booking]')).toHaveCount(1);
+ await expect(card.locator(':scope > :not(summary) [data-booking-admin-action=copy-booking]')).toHaveCount(0);
+ expect(calls.filter(x=>x.action==='admin.booking.record.detail')).toHaveLength(0);
  // Registration is an explicit toolbar action, not part of loading the pending queue.
  await expect(page.locator('#bookingAdminPhoneCreateButton')).toBeVisible();
  expect(calls.filter(x=>x.action.startsWith('admin.booking.phone.'))).toHaveLength(0);
@@ -3407,7 +3409,7 @@ test('native root previews service time and points without changing member balan
   await installRootSettingsFixture(h.db);
   const features={membership:true,points:true,events:false,calendar:false,integrations:false,booking:true,testing:false,usage:false};
   const shop=await h.approve('U'+'2'.repeat(32),'native-service-preview',features);
-  for(const file of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql','20261212171000_root_native_service_item_grants.sql'])
+  for(const file of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql','20261212145000_root_native_member_manual_grant.sql','20261212171000_root_native_service_item_grants.sql','20261221040000_root_native_member_grant_notification.sql'])
    await h.db.exec(fs.readFileSync(path.join(root,'supabase/migrations',file),'utf8'));
   const schema='business_'+shop.id.replaceAll('-','');
   const one=async(sql,args=[])=>(await h.db.query(sql,args)).rows[0];
@@ -3489,7 +3491,7 @@ test('native root manual service-time grants require the selected merchant and p
   const first=await h.approve('U'+'2'.repeat(32),'native-manual-grants-one',features);
   const second=await h.approve('U'+'2'.repeat(32),'native-manual-grants-two',features);
   const read=name=>fs.readFileSync(path.join(root,'supabase/migrations',name),'utf8');
-  for(const file of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql','20261212145000_root_native_member_manual_grant.sql'])await h.db.exec(read(file));
+  for(const file of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql','20261212145000_root_native_member_manual_grant.sql','20261212171000_root_native_service_item_grants.sql','20261221040000_root_native_member_grant_notification.sql'])await h.db.exec(read(file));
   const business=first.slug,surface='admin',member='U'+'9'.repeat(32);
   const opened=await h.call({action:'platform.root.merchant-workbench.open',business,surface});
   expect(opened.status).toBe(200);
@@ -3510,7 +3512,9 @@ test('native root manual service-time grants require the selected merchant and p
   const schema='business_'+first.id.replaceAll('-','');
   const unauthorizedPoints={...payload,requestId:crypto.randomUUID(),points:[{cardId:'ROOT-GRANT-CARD',amount:5}]};
   expect((await call(unauthorizedPoints)).body.error.code).toBe('PLATFORM_FEATURE_DISABLED');
-  expect((await call({...payload,messagePresetId:'NO-LINE'})).status).toBe(400);
+  const invalidPreset=await call({...payload,messagePresetId:'NO-LINE'});
+  expect(invalidPreset.body,h.rpc.lastError?.message||JSON.stringify(invalidPreset.body)).toMatchObject({ok:false,error:{code:'MESSAGE_PRESET_NOT_AVAILABLE'}});
+  expect(invalidPreset.status).toBe(400);
   const grant=await call(payload);
   expect(grant.body,h.rpc.lastError?.message||JSON.stringify(grant.body)).toMatchObject({ok:true});
   expect((await call(payload)).status).toBe(200);
@@ -3527,7 +3531,7 @@ test('native root manual service-time grants require the selected merchant and p
   expect((await h.db.query('select count(*)::integer as count from '+schema+'.point_entries')).rows[0].count).toBe(0);
   const points=await call(unauthorizedPoints);
   expect(points.body,h.rpc.lastError?.message||JSON.stringify(points.body)).toMatchObject({ok:true,data:{applied:true}});
-  expect((await call(unauthorizedPoints)).body).toEqual(points.body);
+  expect((await call(unauthorizedPoints)).body).toMatchObject({ok:true,data:{applied:false,alreadyApplied:true}});
   expect((await h.db.query('select stamps from '+schema+'.point_balances')).rows).toEqual([{stamps:5}]);
   expect(await firstTotal()).toEqual({count:2,minutes:80});
   await h.db.query(`insert into ${schema}.calendar_items
@@ -3838,6 +3842,7 @@ test('native Member 360 selects services, confirms a preview and sends no LINE p
   if(b.action==='admin.bootstrap')return ok({authorization:'platform-root',business:{slug:shop,name:'商家'},
    role:'總管理員',features,memberPage,stats:{},members:[],tierSettings:[],cards:[],tickets:[],eventTickets:[],calendarItems:[],messagePresets:[]});
   if(b.action==='admin.members.list')return ok({members:[member],memberPage});
+  if(b.action==='admin.member-grants.notice-presets')return ok({presets:[]});
   if(b.action==='admin.member-records.list')return ok({member,records:{},counts:{}});
   if(b.action==='admin.pointcards.list')return ok({cards:[]});
   if(b.action==='admin.service-grants.catalog')return ok({services:[service]});
@@ -3862,7 +3867,10 @@ test('native Member 360 selects services, confirms a preview and sends no LINE p
  await expect(page.locator('#grantMode')).toBeVisible();
  await page.locator('#grantMode').selectOption('services');
  await page.locator('[data-service-grant-id="'+serviceId+'"]').check();
- await expect(page.locator('#grantMessageSection')).toBeHidden();
+ await expect(page.locator('#grantMessageSection')).toBeVisible();
+ await expect(page.locator('#grantMessagePreset')).toBeEnabled();
+ await expect(page.locator('#grantMessagePreset option')).toHaveCount(1);
+ await expect(page.locator('#grantMessagePreset')).toHaveValue('');
  await expect(page.locator('#saveGrantButton')).toBeDisabled();
  await page.locator('#previewServiceGrantButton').click();
  await expect(page.locator('#grantServicePreview')).toContainText('45 分鐘');
@@ -3907,6 +3915,7 @@ test('native root member 360 saves status on mobile without changing member deta
   if(b.action==='admin.bootstrap')return ok({authorization:'platform-root',business:{slug:shop,name:'狀態測試商家'},
    profile:{displayName:'狀態測試商家'},role:'總管理員',features,memberPage,stats:{},members:[],tierSettings:[],cards:[],tickets:[],eventTickets:[],calendarItems:[],messagePresets:[]});
   if(b.action==='admin.members.list')return ok({members:removed?[]:[nativeMember],memberPage:removed?{...memberPage,total:0}:memberPage});
+  if(b.action==='admin.member-grants.notice-presets')return ok({presets:[]});
   if(b.action==='admin.member-records.list')return ok({member:nativeMember,records:{},counts:{}});
   if(b.action==='admin.member-grants.add'){
    expect(b).toMatchObject({lineUserId:nativeMember.lineUserId,serviceTime:{minutes:40}});
@@ -3946,7 +3955,10 @@ test('native root member 360 saves status on mobile without changing member deta
  const grantButton=memberOverview.getByRole('button',{name:'＋ 發放',exact:true});
  await grantButton.click();
  await expect(page.locator('#grantModal')).toBeVisible();
- await expect(page.locator('#grantMessageSection')).toBeHidden();
+ await expect(page.locator('#grantMessageSection')).toBeVisible();
+ await expect(page.locator('#grantMessagePreset')).toBeEnabled();
+ await expect(page.locator('#grantMessagePreset option')).toHaveCount(1);
+ await expect(page.locator('#grantMessagePreset')).toHaveValue('');
  await expect(page.locator('#grantMode option[value="services"]')).toBeHidden();
  await page.locator('#closeGrantModal').click();
  expect(calls.filter(call=>call.action==='admin.member-grants.add')).toHaveLength(0);
@@ -5983,7 +5995,12 @@ test('native booking settings retain the real settings transactions without read
   expect(await liveTypeOrder()).toEqual(initialLiveOrder);
   expect(await catalogNotificationCount()).toBe(beforeCatalogNotification);
   expect(await liveSnapshot()).toEqual(originalSnapshot);
-  expect((await call('admin.booking.receipt.list')).status).toBe(403);
+  // Unlike legacy fixture calls, the scoped receipt route rejects extraneous idToken fields.
+  const blockedReceipt=await h.handler(new Request('https://backend.test',{method:'POST',
+   headers:{Origin:'https://allowed.test'},body:JSON.stringify({...selection,
+    workbenchSession:exchange.body.data.session,action:'admin.booking.receipt.list'})}));
+  expect(blockedReceipt.status).toBe(403);
+  expect(await blockedReceipt.json()).toMatchObject({ok:false,error:{code:'PLATFORM_FEATURE_DISABLED'}});
   expect(await realtimeCount()).toBe(previousEvents);
   expect(await queuedNotifications()).toBe(beforeQueued);
   expect((await h.db.query("SELECT features->>'booking' AS booking FROM platform_private.tenants WHERE id=$1",[first.id])).rows[0].booking).toBe('false');

@@ -88,16 +88,19 @@ export async function hydrateAdminBooking(supabase: SupabaseClient, bookingId: s
 }
 export async function editableBenefitContext(supabase: SupabaseClient, bookingId: string, makeError: MakeError, mapDatabaseError: MapError, expected: string | null = null) {
   const fields = "id,member_id,status,booking_date,cancellation_requested_at,cancellation_reviewed_at";
-  const query = supabase.from("bookings").select(expected ? fields + ",receipt_submission_id,request_id" : fields)
-    .eq("id", bookingId);
-  const guard = await (expected ? query.eq("updated_at", expected) : query).maybeSingle();
+  const guard = expected
+    ? await supabase.from("bookings")
+      .select("id,member_id,status,booking_date,cancellation_requested_at,cancellation_reviewed_at,receipt_submission_id,request_id")
+      .eq("id", bookingId).eq("updated_at", expected).maybeSingle()
+    : await supabase.from("bookings").select(fields).eq("id", bookingId).maybeSingle();
   if (guard.error) throw mapDatabaseError(guard.error);
   if (!guard.data) {
     if (expected) throw makeError(409,"BOOKING_CONFLICT","預約已更新，請重新載入後再修改。");
     throw makeError(404, "BOOKING_NOT_FOUND", "找不到這筆預約。");
   }
-  if (expected && (!guard.data.member_id || guard.data.receipt_submission_id ||
-    /^(?:PHONE-|receipt-register:)/.test(String(guard.data.request_id || "")))) {
+  if (expected && (!guard.data.member_id ||
+    ("receipt_submission_id" in guard.data && guard.data.receipt_submission_id) ||
+    /^(?:PHONE-|receipt-register:)/.test(String("request_id" in guard.data ? guard.data.request_id || "" : "")))) {
     throw makeError(409,"BOOKING_NOT_EDITABLE","這筆預約目前無法修改預約票券。");
   }
   if (!["pending","confirmed"].includes(String(guard.data.status || ""))) {
@@ -185,7 +188,7 @@ export function validateAdminBenefitChoices(requested: Array<{kind:"points"|"eve
   const eventLimit = selectionLimit(context.catalog?.eventTicketMaxPerDay);
   const pointLimit = selectionLimit(context.catalog?.pointTicketMaxPerRedemption);
   const dayRemaining = context.catalog?.eventTicketRemaining;
-  if (Number.isInteger(dayRemaining) && eventCount > dayRemaining) {
+  if (typeof dayRemaining === "number" && Number.isInteger(dayRemaining) && eventCount > dayRemaining) {
     throw makeError(409,"EVENT_TICKET_DAILY_LIMIT_REACHED","此預約日期的活動票券張數已達上限，請減少勾選。");
   }
   if (eventLimit > 0 && eventCount > eventLimit) {
