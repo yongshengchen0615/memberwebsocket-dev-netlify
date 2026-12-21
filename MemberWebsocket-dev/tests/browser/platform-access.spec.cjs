@@ -2603,7 +2603,18 @@ test('native root saves both edits in ordinary per-person booking dialogs',async
  await expect(card).toHaveAttribute('data-booking-end-time','10:45');
  expect(countWrites()).toBe(2);
  await query.getByRole('button',{name:'返回待確認'}).click();
- await expect(card.getByRole('region',{name:'逐位預約明細'})).toHaveCount(0);
+ // The pending list now has its own read-only participant summary. Returning
+ // must discard the dated projection and its edit controls, not all details.
+ await expect(card.locator('.booking-admin-status.status-pending')).toHaveText('待確認');
+ await expect(detail.getByText('預約項目：合成服務項目',{exact:true})).toBeVisible();
+ await expect(detail.getByText('預約技師：合成技師',{exact:true})).toBeVisible();
+ await expect(card).not.toContainText('合成新項目');
+ await expect(card).not.toContainText('合成新技師');
+ await expect(card).toHaveAttribute('data-booking-end-time','11:00');
+ await expect(tech).toHaveCount(0);
+ await expect(item).toHaveCount(0);
+ await expect(card.getByRole('button',{name:'確認預約',exact:true})).toBeVisible();
+ expect(countWrites()).toBe(2);
 });
 
 test('native root swaps two assigned technicians in a single booking write',async({page})=>{
