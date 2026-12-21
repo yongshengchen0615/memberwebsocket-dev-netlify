@@ -116,6 +116,14 @@
         </div>
         <div class="admin-calendar-weekdays" aria-hidden="true"><span>日</span><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span></div>
         <div id="bookingOverviewCalendarGrid" class="admin-calendar-grid" aria-live="polite" aria-label="預約專屬日曆"></div>
+        <section id="rootBookingCalendarTools" class="booking-admin-calendar-tools hidden" aria-label="預約日曆查詢工具" hidden>
+          <form id="rootBookingEditQuery" aria-label="依日期查詢一般預約">
+            <label>預約日期 <input id="rootBookingEditDate" type="date" required></label>
+            <button class="button button-outline" type="submit">查詢當日預約</button>
+            <button id="rootBookingEditReset" class="button button-outline" type="button">返回待確認</button>
+          </form>
+          <button id="bookingAdminRootPendingRefresh" class="button button-outline" type="button">更新待確認預約</button>
+        </section>
       </section>
 
       <section id="calendarLegacyClosures" aria-labelledby="calendarLegacyClosuresTitle" hidden>
@@ -358,12 +366,6 @@
           <section id="bookingAdminStandardQueueView" class="booking-admin-queue-view" role="tabpanel" aria-labelledby="bookingAdminStandardMode">
             <div class="booking-admin-queue-toolbar">
               <div><strong>一般預約</strong><small>依預約狀態篩選需要處理的會員預約。</small></div>
-              <button id="bookingAdminRootPendingRefresh" class="button button-outline hidden" type="button">更新待確認預約</button>
-              <form id="rootBookingEditQuery" class="hidden" aria-label="依日期查詢一般預約">
-                <label>預約日期 <input id="rootBookingEditDate" type="date" required></label>
-                <button class="button button-outline" type="submit">查詢當日預約</button>
-                <button id="rootBookingEditReset" class="button button-outline" type="button">返回待確認</button>
-              </form>
               <button id="bookingAdminPhoneCreateButton" class="button button-dark" type="button" disabled>登記預約</button>
               <div class="booking-admin-filter" role="group" aria-label="一般預約狀態篩選">
                 <button class="booking-admin-filter-button active" data-booking-filter="pending" type="button">待確認</button>
@@ -486,7 +488,7 @@
       'bookingTab','bookingPanel','bookingAdminSyncStatus','bookingAdminSettingsForm','bookingAdminStartTime','bookingAdminEndTime','bookingAdminSlotInterval','bookingAdminHoursPreview','bookingAdminAdvanceDays','bookingAdminMaxAdvanceDays','bookingAdminPendingBookingLimit','bookingAdminPhoneNumber','bookingAdminStoreServiceName','bookingAdminStoreServiceMinutes','bookingAdminSnapshotLocationRequired','bookingAdminNotice','bookingAdminOnsiteEditMessage','bookingAdminHolidayNotice','bookingAdminOutOfRangeNotice','bookingAdminMessagesForm','bookingAdminMessagesStatus','bookingAdminMessagesDraftStatus','bookingAdminMessagesSave','bookingAdminMessagesDiscard','bookingAdminPendingMessage','bookingAdminPendingMessagePreview','bookingAdminReminderMessage','bookingAdminReminderMessagePreview','bookingAdminSettingsMessage','bookingAdminDraftStatus','bookingAdminDiscardSettingsButton','bookingAdminSaveSettingsButton',
       'bookingAdminNewTypeButton','bookingAdminTypeMessage','bookingAdminTypeList','bookingAdminTypeEmpty','bookingAdminTypeOrderStatus','bookingAdminDiscardTypeOrderButton','bookingAdminSaveTypeOrderButton','bookingAdminServiceCount','bookingAdminPendingCount','bookingAdminAccessiblePendingCount','bookingAdminConfirmedCount',
       'bookingAdminSubtabs','bookingAdminTechnicianSubtabs','technicianPanel','technicianCatalogStatus','bookingAdminTechniciansSubtab','bookingAdminServicesSubtab','bookingAdminSettingsSubtab','bookingAdminMessagesSubtab','bookingAdminRiskSubtab','bookingAdminRiskPanel','bookingAdminRiskMount','bookingAdminRiskOpenAdvanceSettings','bookingAdminQueueSubtab','bookingAdminQueueSubtabCount','bookingAdminTechniciansPanel','bookingAdminServicesPanel','bookingAdminSettingsPanel','bookingAdminMessagesPanel','bookingAdminQueuePanel','bookingAdminStandardMode','bookingAdminAccessibleMode','bookingAdminStandardModeCount','bookingAdminAccessibleModeCount','bookingAdminStandardQueueView','bookingAdminNewServiceButton','bookingAdminBatchAddButton','bookingAdminBatchEditButton','bookingAdminBatchDeleteButton','bookingAdminServiceMessage','bookingAdminServiceList','bookingAdminPendingServiceEdits','bookingAdminPendingServiceRemovals','bookingAdminServiceEmpty','bookingAdminQueue','bookingAdminQueueMessage','bookingAdminQueueEmpty','bookingAdminPhoneCreateButton',
-      'bookingAdminRootPendingRefresh','rootBookingEditQuery','rootBookingEditDate','rootBookingEditReset','bookingAdminCrudModal','bookingAdminCrudModalTitle','bookingAdminCrudModalBody','bookingAdminCrudModalClose'
+      'rootBookingCalendarTools','bookingAdminRootPendingRefresh','rootBookingEditQuery','rootBookingEditDate','rootBookingEditReset','bookingAdminCrudModal','bookingAdminCrudModalTitle','bookingAdminCrudModalBody','bookingAdminCrudModalClose'
     ].forEach((id) => { els[id] = document.getElementById(id); });
   }
 
@@ -537,13 +539,23 @@
       setSubtab('queue');
       if (entering && rootPendingQueueAllowed()) void refreshRootQueue();
     });
+    const openStandardRootQueue = ({refreshOnEnter=true}={}) => {
+      if (!rootPendingQueueAllowed()) return false;
+      const entering = state.subtab !== 'queue';
+      if (entering) setSubtab('queue');
+      if (state.queueMode !== 'standard') setQueueMode('standard');
+      if (!rootBookingQueueVisible()) return false;
+      if (entering && refreshOnEnter) void refreshRootQueue();
+      return true;
+    };
     els.bookingAdminRootPendingRefresh.addEventListener('click', () => {
-      if (!rootPendingQueueAllowed()) return;
+      if (!openStandardRootQueue({refreshOnEnter:false})) return;
       if (ROOT_STATUS_FILTERS.has(state.filter)) void refreshRootStatus(true);
       else void refreshRootQueue(true);
     });
     els.rootBookingEditQuery.addEventListener('submit',event=>{
       event.preventDefault();
+      if (!openStandardRootQueue()) return;
       if (ROOT_STATUS_FILTERS.has(state.filter)) setFilter('pending');
       void loadRootEditDay(els.rootBookingEditDate.value);
     });
@@ -552,6 +564,7 @@
       renderBookings();
     });
     els.rootBookingEditReset.addEventListener('click',()=>{
+      if (!openStandardRootQueue()) return;
       clearRootEditDay(true);
       setFilter('pending');
     });
@@ -726,10 +739,8 @@
       els.bookingAdminQueueSubtab.classList.toggle('hidden', !rootQueue);
       els.bookingAdminPhoneCreateButton.classList.toggle('hidden',!rootQueue);
       els.bookingAdminQueuePanel.querySelector('.booking-admin-queue-modes')?.classList.toggle('hidden',!rootQueue || !snapshotModeAllowed());
-      els.bookingAdminStandardMode.querySelector('small').textContent = '確認會員線上預約';
-      els.bookingAdminQueuePanel.querySelector('.booking-admin-queue-toolbar small').textContent = '依狀態篩選或查詢當日預約，也可為這間商家登記預約。';
-      els.bookingAdminRootPendingRefresh.classList.toggle('hidden', !rootQueue);
-      els.rootBookingEditQuery.classList.toggle('hidden', !rootQueue);
+      els.rootBookingCalendarTools.hidden = !rootQueue;
+      els.rootBookingCalendarTools.classList.toggle('hidden', !rootQueue);
       if (state.subtab==='queue' && !wasQueue) clearRootStatus();
       if (state.subtab!=='queue' && (wasQueue || state.booking.bookings.length || state.rootQueueRead ||
         state.rootEditRead || state.rootEditDay || state.rootStatusRead || state.rootStatusResult)) clearRootBookingQueue();
@@ -3501,14 +3512,14 @@
             invalidate:()=>{ state.rootStatusResult=null; renderBookings(); },
             reloadHint:'結算已送出；請重新讀取目前分頁確認最新狀態。',
           };
-          if (canSettleNativeBooking(booking)) renderNativeCompletionAction(card,booking,origin);
-          renderNativeNoShowAction(card,booking,origin);
-          renderNativeDirectCancelAction(card,booking,origin);
           renderNativeBookingBenefitsAction(card,booking,origin);
+          renderNativeNoShowAction(card,booking,origin);
+          if (canSettleNativeBooking(booking)) renderNativeCompletionAction(card,booking,origin);
+          renderNativeDirectCancelAction(card,booking,origin);
         } else if(day){
           appendNote(card,booking.status==='confirmed'?'已確認':'待確認',false);
           if(hasStoredParticipants) card.append(renderParticipantDetails(booking,group,true));
-          if(booking.rootReview) renderRootPendingBooking(card,booking.rootReview,true);
+          if(booking.rootReview) renderRootPendingDecision(card,booking.rootReview,true);
           const origin={
             current:()=>state.rootEditDay===day && els.rootBookingEditDate.value===day.date,
             viewIsSelected:()=>els.rootBookingEditDate.value===day.date && !ROOT_STATUS_FILTERS.has(state.filter),
@@ -3516,12 +3527,18 @@
             invalidate:()=>{ state.rootEditRead=null; state.rootEditDay=null; renderBookings(); },
             reloadHint:'結算已送出；請重新查詢當日預約確認最新狀態。',
           };
-          if (canSettleNativeBooking(booking)) renderNativeCompletionAction(card,booking,origin);
-          renderNativeNoShowAction(card,booking,origin);
-          renderNativeDirectCancelAction(card,booking,origin);
           renderNativeBookingBenefitsAction(card,booking,origin);
+          renderNativeNoShowAction(card,booking,origin);
+          if (canSettleNativeBooking(booking)) renderNativeCompletionAction(card,booking,origin);
+          renderNativeDirectCancelAction(card,booking,origin);
         } else {
-          renderRootPendingBooking(card,booking);
+          const participants = Array.isArray(booking.participants) && booking.participants.length
+            ? booking.participants
+            : group.participants.map(person => ({...person, technicianName:booking.technicianName}));
+          const pendingGroup = {...group, participants};
+          card.append(renderBookingSummary(booking, pendingGroup, hasStoredParticipants, {pendingPreview:true}));
+          appendBookingRecordStatus(card,booking,pendingGroup,false);
+          const decisions = renderRootPendingDecision(card,booking);
           const viewIsSelected=()=>state.filter==='pending' && !state.rootEditDay && !state.rootEditRead;
           const origin={
             current:()=>viewIsSelected() && state.booking.bookings.includes(booking),viewIsSelected,
@@ -3531,8 +3548,12 @@
               renderBookings();renderStats();
             },
           };
-          renderNativeNoShowAction(card,booking,origin,true);
           renderNativeBookingBenefitsAction(card,booking,origin,true);
+          renderNativeNoShowAction(card,booking,origin,true);
+          if (decisions) {
+            const actions = decisions[0].parentElement;
+            actions.append(...decisions);
+          }
         }
         if (existingCard) existingCard.remove();
         retainedCards.add(card);
@@ -3795,25 +3816,9 @@
     if (cancellationPending) appendNote(card, '會員已提出取消申請，請至「取消申請」分頁選擇保留預約或確認取消；審核完成前不可修改、確認或完成此預約。', true);
   }
 
-  function renderRootPendingBooking(card, booking, actionsOnly=false) {
-    if(!actionsOnly){
-    const members = Array.isArray(booking.participants) ? booking.participants : [];
-    const serviceLine = person => (Array.isArray(person.items) ? person.items : [])
-      .map(item => String(item.serviceTitle || '服務項目') + (item.quantity>1 ? ' × '+item.quantity : '')).join('、');
-    const nextDay = booking.startAt && booking.endAt && booking.endAt.slice(0,10)>booking.startAt.slice(0,10);
-    appendNote(card, '時段：'+String(booking.startTime || '—').slice(0,5)+'–'+String(booking.endTime || '—').slice(0,5)+(nextDay ? '（隔日）' : ''), false);
-    appendNote(card, '預約人數：' + Math.max(1,Number(booking.partySize || 1)) + ' 位', false);
-    if (booking.memberDisplayName) appendNote(card, '會員名稱：' + booking.memberDisplayName, false);
-    if (members.length) members.forEach(person => {
-      const gender = person.gender==='male' ? '（男）' : person.gender==='female' ? '（女）' : '';
-      appendNote(card, '第 '+person.position+' 位'+gender+'：'+(person.technicianName || '現場安排')+'｜'+(serviceLine(person) || '未列項目'), false);
-      if (person.memberNote) appendNote(card, '預約人備註：' + person.memberNote, false);
-    });
-    else appendNote(card, (booking.technicianName || '現場安排') + '｜' + (serviceLine(booking) || '未列項目'), false);
-    if (booking.memberNote) appendNote(card, '會員備註：' + booking.memberNote, false);
-    }
+  function renderRootPendingDecision(card, booking, standalone=false) {
     if (booking.cancellationRequestedAt && !booking.cancellationReviewedAt) {
-      appendNote(card, '有待審核的取消申請，暫不能確認或拒絕。', true);
+      if (standalone) appendNote(card, '有待審核的取消申請，暫不能確認或拒絕。', true);
       return;
     }
     const note = document.createElement('label');
@@ -3827,7 +3832,7 @@
     const button = actionButton('確認預約','button button-dark',() => writeRootPendingDecision(booking, textarea.value, button));
     const actions = document.createElement('div');
     actions.className = 'booking-admin-actions';
-    actions.append(button);
+
     const reasons = Array.isArray(state.booking.rootRejectionReasons) ? state.booking.rootRejectionReasons : [];
     if (booking.rejectionEligible === true && reasons.length) {
       const reject = actionButton('拒絕預約','button button-danger',() => {
@@ -3864,7 +3869,9 @@
       });
       actions.append(reject);
     }
+    actions.append(button);
     card.append(note, actions);
+    return Array.from(actions.children);
   }
 
   async function writeRootPendingDecision(booking, adminNote, button, rejectionReason) {
@@ -3960,7 +3967,7 @@
     return `已設定｜預約前一天 ${time}（台灣時間）`;
   }
 
-  function renderBookingSummary(booking, group, hasStoredParticipants, {historyPreview=false,verifiedDetail=false}={}) {
+  function renderBookingSummary(booking, group, hasStoredParticipants, {historyPreview=false,verifiedDetail=false,pendingPreview=false}={}) {
     const summary = document.createElement('div');
     summary.className = 'booking-received-summary';
 
@@ -3979,20 +3986,26 @@
       idMeta.appendChild(copyIdButton);
     }
     memberMeta.appendChild(idMeta);
-    if (isPhoneBooking(booking)) {
-      memberMeta.append(summaryMetaItem('預約來源', isFrontdeskReplacement(booking) ? '櫃檯人員預約' : '管理端登記 · 非會員'));
+    if (pendingPreview) {
+      const partySize = Number(booking.partySize || group?.participants?.length || 1);
+      memberMeta.append(summaryMetaItem('預約人數', `${Math.max(1, partySize)} 位`));
+      if (booking.memberDisplayName) memberMeta.append(summaryMetaItem('LINE 名稱', booking.memberDisplayName));
     } else {
+      if (isPhoneBooking(booking)) {
+        memberMeta.append(summaryMetaItem('預約來源', isFrontdeskReplacement(booking) ? '櫃檯人員預約' : '管理端登記 · 非會員'));
+      } else {
+        memberMeta.append(
+          summaryMetaItem('LINE 名稱', String(booking.memberDisplayName || '未取得')),
+          summaryMetaItem('會員編號', String(booking.memberCode || '未取得')),
+          summaryMetaItem('LINE 預約提醒', bookingReminderSummary(booking)),
+        );
+      }
+      const bookingTotalMinutes = isPhoneBooking(booking) ? booking.totalDurationMinutes : (group?.totalDurationMinutes ?? booking.totalDurationMinutes);
       memberMeta.append(
-        summaryMetaItem('LINE 名稱', String(booking.memberDisplayName || '未取得')),
-        summaryMetaItem('會員編號', String(booking.memberCode || '未取得')),
-        summaryMetaItem('LINE 預約提醒', bookingReminderSummary(booking)),
+        summaryMetaItem('總服務時間', `${Math.max(0, Number(bookingTotalMinutes || 0))} 分鐘`),
+        summaryMetaItem('總金額', formatMoney(Number(group?.totalAmount ?? booking.totalAmount ?? 0))),
       );
     }
-    const bookingTotalMinutes = isPhoneBooking(booking) ? booking.totalDurationMinutes : (group?.totalDurationMinutes ?? booking.totalDurationMinutes);
-    memberMeta.append(
-      summaryMetaItem('總服務時間', `${Math.max(0, Number(bookingTotalMinutes || 0))} 分鐘`),
-      summaryMetaItem('總金額', formatMoney(Number(group?.totalAmount ?? booking.totalAmount ?? 0))),
-    );
     if(group?.serviceRecipientMemberCode)memberMeta.append(summaryMetaItem('實際受服務者',`${group.serviceRecipientName||'好友'} · ${group.serviceRecipientMemberCode}（好友代約）`));
     summary.appendChild(memberMeta);
 
@@ -4001,7 +4014,10 @@
     dateTime.textContent = `${formatBookingDateSummary(booking.bookingDate)} 營業班次 · ${String(booking.startTime || '—').slice(0, 5)}–${String(booking.endTime || '—').slice(0, 5)}${String(booking.endAt || '').slice(0, 10) > String(booking.startAt || '').slice(0, 10) ? '（隔日）' : ''}`;
     summary.appendChild(dateTime);
 
-    if (historyPreview && !verifiedDetail) {
+    if (pendingPreview) {
+      // The queue projection is enough for the layout, not for private contact or pricing.
+      summary.append(renderParticipantDetails(booking,group,hasStoredParticipants,{readOnly:true}));
+    } else if (historyPreview && !verifiedDetail) {
       summary.append(summaryMetaItem('預約項目',participantItemsLabel(bookingVisibleItems(booking)) || '—'));
     } else {
       // A staff-created occupied slot has no customer contact details.
@@ -4413,13 +4429,13 @@
     textarea.maxLength = 500;
     textarea.value = booking.adminNote || '';
     note.append(textarea);
-    card.append(note);
+    card.insertBefore(note,card.querySelector(':scope > .booking-admin-actions'));
     return textarea;
   }
 
   function renderNativeCompletionAction(card, booking, origin) {
     const textarea=nativeBookingNote(card,booking);
-    const actions = document.createElement('div');
+    const actions = card.querySelector(':scope > .booking-admin-actions') || document.createElement('div');
     actions.className = 'booking-admin-actions';
     const button = actionButton('確認服務完成', 'button button-dark', async () => {
       const generation = window.BusinessContext?.generation;
@@ -4440,7 +4456,7 @@
       } finally { button.disabled = false; }
     });
     actions.append(button);
-    card.append(actions);
+    if (!card.contains(actions)) card.append(actions);
   }
 
   function completionPreviewData(booking, group) {
@@ -4724,7 +4740,7 @@
     if(!rights||!canEditBooking(booking)||!booking.updatedAt||!(booking.bookingSource==='member'||(verifiedPending&&booking.status==='pending'&&!isPhoneBooking(booking)))||
         booking.receiptSubmissionId||String(booking.requestId||'').startsWith('receipt-register:')||
         booking.frontdeskReplacement===true)return;
-    const actions=card.querySelector('.booking-admin-actions')||document.createElement('div');
+    const actions=card.querySelector(':scope > .booking-admin-actions')||document.createElement('div');
     actions.className='booking-admin-actions';
     const button=actionButton('修改預約票券','button button-outline',()=>{
       const scope=window.BusinessContext?.generation, generation=state.rootQueueGeneration;
@@ -4748,7 +4764,7 @@
     if (booking.status!=='confirmed' || !canEditBooking(booking) || !booking.updatedAt ||
         booking.receiptSubmissionId || !['member','phone'].includes(booking.bookingSource)) return;
     const note=nativeBookingNote(card,booking);
-    const actions=card.querySelector('.booking-admin-actions') || document.createElement('div');
+    const actions=card.querySelector(':scope > .booking-admin-actions') || document.createElement('div');
     actions.className='booking-admin-actions';
     const button=actionButton(isPhoneBooking(booking)?'取消登記預約':'取消預約','button button-danger',async()=>{
       const scope=window.BusinessContext?.generation, generation=state.rootQueueGeneration;
@@ -4799,7 +4815,7 @@
     const textarea=nativeBookingNote(card,booking);
     let revision=0;
     card.addEventListener('toggle',()=>{ if (!card.open) revision++; });
-    const actions=card.querySelector('.booking-admin-actions') || document.createElement('div');
+    const actions=card.querySelector(':scope > .booking-admin-actions') || document.createElement('div');
     actions.className='booking-admin-actions';
     const submit=actionButton('無故未到','button button-danger',async()=>{
       if (submit.disabled || state.busy) return;

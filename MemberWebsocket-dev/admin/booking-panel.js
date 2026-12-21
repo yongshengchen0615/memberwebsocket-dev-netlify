@@ -25,6 +25,7 @@
       browserAsset.searchParams.set('service-catalog-access', '20261214-2');
       browserAsset.searchParams.set('root-booking-service-items', '20261215-1');
       browserAsset.searchParams.set('root-booking-parity', '20261216-2');
+      browserAsset.searchParams.set('root-general-queue-parity', '20261221-2');
       browserAsset.searchParams.set('root-phone-registration', '20261220-1');
       browserAsset.searchParams.set('root-booking-settlement', '20261221-2');
       browserAsset.searchParams.set('root-booking-no-show', '20261221-1');

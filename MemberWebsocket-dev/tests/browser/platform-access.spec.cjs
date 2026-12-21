@@ -2326,9 +2326,9 @@ test('native root confirms a fresh same-merchant pending booking without a merch
  }finally{await h.db.close();}
 });
 
-async function openRootPending(page, {onRead, onConfirm, onDayCopy, onCancellation, onStatusRecords, onRecordDetail, onFrontdeskPublic, onTechnicians, onServiceItems, onEditList, onRegistration, onCompletion, onNoShow, onDirectCancel, onBenefitsList, onBenefitsUpdate, onCorrection, onRisk, onSnapshot, catalog, resources, pricePublishing = false, featureOverrides = {}, failRisk = false, rejectTest = false} = {}) {
+async function openRootPending(page, {onRead, onConfirm, onDayCopy, onCancellation, onStatusRecords, onRecordDetail, onFrontdeskPublic, onTechnicians, onServiceItems, onEditList, onRegistration, onCompletion, onNoShow, onDirectCancel, onBenefitsList, onBenefitsUpdate, onCorrection, onRisk, onSnapshot, catalog, resources, pricePublishing = false, featureOverrides = {}, failRisk = false, rejectTest = false, shop = 'native-booking-confirm-ui'} = {}) {
  const reason={id:'custom_11111111-1111-4111-8111-111111111111',label:'暫時無法安排'};
- const calls=[], shop='native-booking-confirm-ui', id='70000000-0000-4000-8000-000000000021', updatedAt='2099-01-01T00:00:00.000Z';
+ const calls=[], id='70000000-0000-4000-8000-000000000021', updatedAt='2099-01-01T00:00:00.000Z';
  const modifiedId='70000000-0000-4000-8000-000000000022';
  const features={booking:true,membership:true,events:false,points:false,calendar:false,...featureOverrides};
  let confirmed=false;
@@ -2422,6 +2422,67 @@ async function openRootPending(page, {onRead, onConfirm, onDayCopy, onCancellati
  const count=page.locator('#bookingAdminQueueSubtabCount');
  return {queueTab,calls,card,queueReads,refresh,count,reason,modifiedId};
 }
+
+// Shared production UI with independent, isolated transports for each role.
+for (const width of [390,1280]) test('AC-QUEUE-PARITY '+width+': same merchant general-booking entry exposes the same visible controls',async({page,context})=>{
+ const {startFixture,fixture}=require('./admin-fixture.cjs');
+ const ordinaryHost=await startFixture();
+ const ordinary=await context.newPage();
+ try {
+  const scenario=fixture();
+  scenario.features={booking:true,membership:true,events:true,points:true,calendar:true};
+  ordinaryHost.sessions.set('queue-parity',scenario);
+  await ordinary.setViewportSize({width,height:844});
+  await ordinary.route(/https?:\/\/(?!127\.0\.0\.1)/,r=>r.abort());
+  await ordinary.goto(ordinaryHost.base+'/admin/?run=queue-parity&directAwardScope=1');
+  await expect(ordinary.locator('#adminView')).toBeVisible();
+  await ordinary.locator('#bookingTab').click();
+  await ordinary.locator('#bookingAdminQueueSubtab').click();
+  const {queueTab}=await openRootPending(page,{shop:'fixture-merchant',featureOverrides:{events:true,points:true,calendar:true}});
+  await page.setViewportSize({width,height:844});
+  await queueTab.click();
+  async function layout(p) {
+   const view=p.locator('#bookingAdminStandardQueueView');
+   await expect(view).toBeVisible();
+   return p.evaluate(()=>{
+    const isVisible=node=>Boolean(node.getClientRects().length)&&getComputedStyle(node).visibility!=='hidden';
+    const normalize=node=>node.textContent.trim().replace(/\s+/g,' ');
+    const mode=document.querySelector('#bookingAdminStandardMode small');
+    const bar=document.querySelector('.booking-admin-queue-toolbar');
+    return {mode:normalize(mode),hint:normalize(bar.querySelector('small')),
+     actions:Array.from(bar.querySelectorAll('button')).filter(isVisible).map(normalize)};
+   });
+  }
+  const [general,root]=await Promise.all([layout(ordinary),layout(page)]);
+  expect(general.actions).toContain('登記預約');
+  expect(general.actions).toContain('待確認');
+  expect(root).toEqual(general);
+ } finally {
+  await ordinary.close();
+  await ordinaryHost.close();
+ }
+});
+
+for(const navigation of ['date','back','refresh']) test('AC-QUEUE-CALENDAR-ENTRY: initial tab can open pending reviews via '+navigation,async({page})=>{
+ const {card,calls,queueReads,reason}=await openRootPending(page,{rejectTest:true,
+  onEditList:({ok,id,updatedAt})=>ok({bookings:[{bookingId:id,updatedAt,status:'pending',bookingDate:'2099-01-15',
+   startTime:'10:00',endTime:'11:00',memberDisplayName:'合成預約人'}],groups:{}}),
+ });
+ expect(queueReads()).toHaveLength(0);
+ const query=page.getByRole('form',{name:'依日期查詢一般預約'});
+ if(navigation==='date'){
+  await query.getByLabel('預約日期').fill('2099-01-15');
+  await query.getByRole('button',{name:'查詢當日預約'}).click();
+ }else if(navigation==='back') await query.getByRole('button',{name:'返回待確認'}).click();
+ else await page.getByRole('button',{name:'更新待確認預約'}).click();
+ await card.locator('summary').click();
+ await expect(card.getByRole('button',{name:'確認預約',exact:true})).toBeVisible();
+ await card.getByRole('button',{name:'拒絕預約',exact:true}).click();
+ await expect(card.getByLabel('拒絕原因').locator('option').filter({hasText:reason.label})).toHaveCount(1);
+ expect(queueReads()).toHaveLength(1);
+ expect(calls.filter(c=>c.action==='admin.booking.participants.edit-list')).toHaveLength(navigation==='date'?1:0);
+ expect(calls.filter(c=>c.action==='admin.booking.status.update')).toHaveLength(0);
+});
 
 test.describe('touch-enabled date widths',()=>{
  test.use({hasTouch:true});
@@ -2542,7 +2603,18 @@ test('native root saves both edits in ordinary per-person booking dialogs',async
  await expect(card).toHaveAttribute('data-booking-end-time','10:45');
  expect(countWrites()).toBe(2);
  await query.getByRole('button',{name:'返回待確認'}).click();
- await expect(card.getByRole('region',{name:'逐位預約明細'})).toHaveCount(0);
+ // The pending list now has its own read-only participant summary. Returning
+ // must discard the dated projection and its edit controls, not all details.
+ await expect(card.locator('.booking-admin-status.status-pending')).toHaveText('待確認');
+ await expect(detail.getByText('預約項目：合成服務項目',{exact:true})).toBeVisible();
+ await expect(detail.getByText('預約技師：合成技師',{exact:true})).toBeVisible();
+ await expect(card).not.toContainText('合成新項目');
+ await expect(card).not.toContainText('合成新技師');
+ await expect(card).toHaveAttribute('data-booking-end-time','11:00');
+ await expect(tech).toHaveCount(0);
+ await expect(item).toHaveCount(0);
+ await expect(card.getByRole('button',{name:'確認預約',exact:true})).toBeVisible();
+ expect(countWrites()).toBe(2);
 });
 
 test('native root swaps two assigned technicians in a single booking write',async({page})=>{
@@ -2988,6 +3060,24 @@ test('native root never uses merchant LINE rename lookup on entry or cached retu
  await expect(queueTab).toBeVisible();
  await expect(rename).toBeHidden();
  expect(calls.filter(c=>c.action.startsWith('platform.merchant-name.'))).toEqual([]);
+});
+
+test('AC-QUEUE-CARD: native pending renders shared summary and statuses without fetching contact',async({page})=>{
+ const {queueTab,card,calls}=await openRootPending(page);
+ await queueTab.click();
+ await expect(card).toBeVisible();
+ await expect(card.locator('.booking-received-phone, [data-booking-copy-phone]')).toHaveCount(0);
+ await card.locator('summary').click();
+ await expect(card.locator('.booking-received-summary .booking-received-datetime')).toContainText('10:00–11:00');
+ const participants=card.locator('.booking-received-summary .booking-group-admin-details');
+ await expect(participants).toContainText('合成技師');
+ await expect(participants).toContainText('合成服務項目');
+ await expect(card.locator('.booking-admin-booking-heading .status-pending')).toHaveText('待確認');
+ await expect(card.locator('.booking-received-phone')).toHaveCount(0);
+ await expect(card.locator('.booking-received-summary')).not.toContainText('總金額');
+ expect(calls.filter(x=>x.action==='admin.booking.record.detail')).toHaveLength(0);
+ await card.locator('summary').click();
+ await expect(card.locator('.booking-received-summary')).toBeHidden();
 });
 
 for(const rejecting of [false,true])test('native root opens only the pending queue and '+(rejecting?'rejects':'confirms')+' without merchant LINE on mobile',async({page})=>{
@@ -7855,6 +7945,28 @@ for(const scenario of ['register','dismiss','timeout']) test('native snapshot us
   await queue.getByRole('button',{name:'查看紀錄'}).click();
   await expect(page.locator('#accessibleAdminRecordImage')).toBeVisible();
  }
+});
+
+for(const fromCalendar of [false,true]) test('AC-QUEUE-ACTIONS: confirmed booking keeps shared action order, calendar='+fromCalendar,async({page})=>{
+ const id='70000000-0000-4000-8000-000000000069';
+ const booking={bookingId:id,status:'confirmed',bookingSource:'member',bookingDate:'2099-01-09',
+  startTime:'10:00',endTime:'10:30',updatedAt:'2099-01-08T02:00:00.123456Z',memberDisplayName:'合成待結算'};
+ const {queueTab,calls}=await openRootPending(page,{featureOverrides:{events:true},
+  onStatusRecords:({ok})=>ok({bookings:[booking]}),
+  onEditList:({ok})=>ok({bookings:[booking],groups:{}}),
+  onRecordDetail:({ok})=>ok({bookingId:id,updatedAt:booking.updatedAt,frontdeskReplacement:false,
+   contact:{bookingId:id},group:{partySize:0,participants:[]}})});
+ await queueTab.click();
+ if(fromCalendar){
+  const query=page.getByRole('form',{name:'依日期查詢一般預約'});
+  await query.getByLabel('預約日期').fill(booking.bookingDate);
+  await query.getByRole('button',{name:'查詢當日預約'}).click();
+ }else await page.locator('[data-booking-filter=confirmed]').click();
+ const card=page.locator('[data-booking-id="'+id+'"]');
+ await card.locator('summary').click();
+ await expect(card.locator(':scope > .booking-admin-actions')).toHaveCount(1);
+ await expect(card.locator(':scope > .booking-admin-actions button')).toHaveText(['修改預約票券','無故未到','確認服務完成','取消預約']);
+ expect(calls.some(c=>/^admin\.booking\.status\.(complete|cancel)/.test(c.action))).toBe(false);
 });
 
 for(const mode of ['active','disabled','uncertain']) test('native root dated confirmed booking offers the ordinary settlement action: '+mode,async({page})=>{
