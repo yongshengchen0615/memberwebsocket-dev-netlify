@@ -131,7 +131,7 @@ test('completion review styles target the body-mounted modal and preserve respon
 
 
 function render({ booking: value, group, services = [], types = [], primaryTechnicianId = 'main-tech', adminNote = '管理端補充' }) {
-  const start = source.indexOf('  function openCompletionPreview(booking, adminNote) {');
+  const start = source.indexOf('  function openCompletionPreview(');
   const end = source.indexOf('\n  async function bookingRiskRequest(', start);
   assert.ok(start >= 0 && end > start);
   const documentBody = {

@@ -23,6 +23,7 @@ test('native membership reads use the bound admin workbench, not caller scope or
   readNativeMemberWorkspace:async (tenant,action,input)=>{
    reads.push([tenant.tenantId,action,input]);afterRead?.();
    if(action==='admin.members.list')return {members:[],memberPage:{page:1}};
+   if(action==='admin.members.presence.list')return {members:[{lineUserId:member,isOnline:true,onlineSurfaces:['member']}]};
    return {member:{lineUserId:member},records:{bookings:[{title:'disabled module'}],presence:[]},counts:{bookings:1}};
   }
  });
@@ -34,6 +35,13 @@ test('native membership reads use the bound admin workbench, not caller scope or
  assert.equal(usage.status,200);
  assert.deepEqual((await usage.json()).data.records.bookings,[]);
  assert.deepEqual(reads,[[tenantId,'admin.members.list',{memberPage:1,memberPageSize:20,memberQuery:'測試',memberKind:'real'}],[tenantId,'admin.member-records.list',{lineUserId:member}]]);
+ const presence=await send({action:'admin.members.presence.list',lineUserIds:[member]});
+ assert.equal(presence.status,200);
+ assert.deepEqual((await presence.json()).data.members,[{lineUserId:member,isOnline:true,onlineSurfaces:['member']}]);
+ assert.deepEqual(reads.at(-1),[tenantId,'admin.members.presence.list',{lineUserIds:[member]}]);
+ for(const payload of [{lineUserIds:[member],runtimeSchema:'public'},{lineUserIds:Array(101).fill(member)},{lineUserIds:['invalid']}])
+  assert.equal((await send({action:'admin.members.presence.list',...payload})).status,400);
+ assert.equal((await send({action:'admin.members.presence.list',lineUserIds:[member],business:'other-merchant'})).status,401);
  assert.equal((await send({action:'admin.member-records.list',lineUserId:member,runtimeSchema:'public'})).status,400);
  assert.equal((await send({action:'admin.member-records.list',lineUserId:member,business:'other-merchant'})).status,401);
  assert.equal((await send({action:'admin.member-records.list',lineUserId:member,surface:'frontdesk'})).status,403);
@@ -43,12 +51,12 @@ test('native membership reads use the bound admin workbench, not caller scope or
  expectWrite=false;
  membership=false;
  assert.equal((await send({action:'admin.members.list',memberPage:1,memberPageSize:20})).status,403);
- assert.equal(reads.length,2);
+ assert.equal(reads.length,3);
  membership=true;
  afterRead=()=>{revoked=true;};
- const denied=await send({action:'admin.member-records.list',lineUserId:member});
+ const denied=await send({action:'admin.members.presence.list',lineUserIds:[member]});
  assert.equal(denied.status,403);
- assert.ok(!(await denied.text()).includes('disabled module'));
+ assert.ok(!(await denied.text()).includes(member));
 });
 
 test('native member read uses the actual records projection without fetching closed modules or a test account', async()=>{
@@ -60,7 +68,7 @@ test('native member read uses the actual records projection without fetching clo
  vm.runInContext(stripTypeScriptTypes(src),context);
  const member={id:'synthetic-member',line_user_id:'U'+'8'.repeat(32),member_code:'SYNTHETIC',display_name:'Fixture Member'};
  const queries=[];
- let testAccount=false;
+ let testAccount=false,includeBooking=false;
  const scopedDb={from(table){
   queries.push({table,filters:[],projection:'',memberships:[]});
   const log=queries.at(-1);
@@ -69,7 +77,10 @@ test('native member read uses the actual records projection without fetching clo
    order(){return q;},
    maybeSingle(){return Promise.resolve({data:testAccount && log.filters.some(([k,v])=>k==='is_test_account'&&v===false)?null:member,error:null});},
    then(resolve,reject){
-    const data=table==='event_ticket_claims'?[{event_ticket_id:'ticket-fixture',ticket_title:'不可見票券資料'}]:
+    const data=includeBooking&&table==='bookings'?[{id:'synthetic-booking',status:'completed'}]:
+     includeBooking&&table==='booking_completion_settlements'?[{booking_id:'synthetic-booking',service_minutes:60,
+      reward_details:[{pointCardId:'hidden-points-id'}],created_at:'2026-12-01T00:00:00Z'}]:
+     table==='event_ticket_claims'?[{event_ticket_id:'ticket-fixture',ticket_title:'不可見票券資料'}]:
      table==='calendar_items'?[{calendar_item_id:'calendar-fixture',source_event_ticket_id:'ticket-fixture',title:'可查看的日曆紀錄'}]:
      table==='audit_logs'?[{id:'record-fixture',action:'user.member.presence.online',detail:{surface:'member',sessionId:'not-for-native-display'},created_at:'2026-12-01T00:00:00Z'}]:[];
     return Promise.resolve({data,error:null}).then(resolve,reject);
@@ -95,6 +106,28 @@ test('native member read uses the actual records projection without fetching clo
  assert.equal(association.projection,'event_ticket_id');
  assert.deepEqual(association.filters,[['member_id',member.id]]);
  assert.deepEqual(queries.find(q=>q.table==='calendar_items').memberships,[['source_event_ticket_id',['ticket-fixture']]]);
+ queries.length=0;
+ const presenceQueries=[];
+ const presenceDb={from(table){
+  const query={table,filters:[]};presenceQueries.push(query);
+  const q={select(columns){query.columns=columns;return q;},in(k,v){query.filters.push([k,Array.from(v)]);return q;},
+    eq(k,v){query.filters.push([k,v]);return q;},is(){return q;},gte(){return q;},order(){return q;},
+    then(resolve,reject){return Promise.resolve({data:table==='members'?[member]:
+      [{member_id:member.id,surface:'member',last_seen_at:'2026-12-01T00:00:00Z',session_id:'SECRET'}],error:null}).then(resolve,reject);}};
+  return q;
+ }};
+ const presence=await read(presenceDb,'admin.members.presence.list',{lineUserIds:[member.line_user_id]},{membership:true});
+ assert.ok(presence.members[0].isOnline);
+ assert.equal(JSON.stringify(presence).includes('SECRET'),false);
+ assert.deepEqual(presenceQueries[0].filters,[['line_user_id',[member.line_user_id]],['is_test_account',false]]);
+ assert.equal(presenceQueries[1].columns,'member_id,surface,last_seen_at');
+ queries.length=0;includeBooking=true;
+ const noPoints=await read(scopedDb,'admin.member-records.list',{lineUserId:member.line_user_id},{membership:true,booking:true,points:false});
+ const settlementQuery=queries.find(q=>q.table==='booking_completion_settlements');
+ assert.equal(settlementQuery.projection,'booking_id,service_minutes,created_at');
+ assert.equal(noPoints.records.bookings[0].settlement.serviceMinutes,60);
+ assert.equal(noPoints.records.bookings[0].settlement.rewardDetails,null);
+ assert.doesNotMatch(JSON.stringify(noPoints),/hidden-points-id/);
  testAccount=true;
  await assert.rejects(read(scopedDb,'admin.member-records.list',{lineUserId:member.line_user_id},{membership:true}),
   e=>e.status===404&&e.code==='MEMBER_NOT_FOUND');

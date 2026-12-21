@@ -1,0 +1,101 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const migration = name => fs.readFileSync(path.resolve(__dirname, '../../supabase/migrations', name), 'utf8');
+
+test('selected root and ordinary admin share the no-show transaction without borrowing identity', async () => {
+  const h = await require('./fixtures/booking-event-setup.cjs')({ fullPlatform:true });
+  const {db,t,s,root,owner,q,make,memberLine}=h;
+  try {
+    const other=await h.approve(owner,'no-show-other');
+    await db.exec(migration('20261205163260_root_merchant_entry_read_only.sql'));
+    await db.exec(migration('20261205164000_root_merchant_settings_authority.sql').split('-- Use the established narrow root summary')[0]);
+    for(const file of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql'])
+      await db.exec(migration(file));
+    const techAccess=migration('20261215071500_root_native_booking_technician_edit.sql');
+    await db.exec(techAccess.slice(techAccess.indexOf('create function platform_private.root_booking_tech_access('),
+      techAccess.indexOf('create function public.',techAccess.indexOf('create function platform_private.root_booking_tech_access('))));
+    await db.exec(migration('20261215220000_root_native_booking_edit_list.sql'));
+    const file=path.resolve(__dirname,'../../supabase/migrations/20261221000000_root_native_booking_no_show.sql');
+    if(fs.existsSync(file))await db.exec(fs.readFileSync(file,'utf8'));
+    const hash='a'.repeat(64);
+    await db.query(`insert into platform_private.root_native_workbench_sessions
+      (session_hash,actor,issued_at,tenant_id,surface,expires_at)
+      values($1,$2,clock_timestamp(),$3,'admin',clock_timestamp()+interval '5 minutes')`,[hash,root,t.id]);
+    const id=await make();
+    const read=async booking=>(await q("select status,updated_at::text,no_show_by,admin_note from S.bookings where id=$1",[booking]))[0];
+    const original=await read(id);
+    const call=({slug=t.slug,token=hash,booking=id,expected=original.updated_at,note='已人工核對'}={})=>
+      db.transaction(async tx=>{
+        await tx.exec('set local role service_role');
+        return (await tx.query('select public.platform_root_native_booking_no_show($1,$2,$3,$4,$5) result',
+          [slug,token,booking,expected,note])).rows[0].result;
+      });
+    if(!fs.existsSync(file))await call();
+    await assert.rejects(call({slug:other.slug}),/WORKBENCH_SESSION_INVALID/);
+    await assert.rejects(call({booking:crypto.randomUUID()}),/BOOKING_NOT_FOUND/);
+    await assert.rejects(call({expected:'2020-01-01T00:00:00Z'}),/BOOKING_CONFLICT/);
+    await assert.rejects(call(),/BOOKING_NO_SHOW_TOO_EARLY/);
+    const past=(id,recent=false)=>db.transaction(async tx=>{
+      // Seed a historical booking, then restore both guards within this fixture transaction.
+      await tx.exec(`alter table ${s}.bookings disable trigger booking_enforce_advance_window;
+        alter table ${s}.bookings disable trigger bookings_zz_enforce_live_clock`);
+      if(recent)await tx.query(`with t as (select date_bin(interval '30 minutes',clock_timestamp() at time zone 'Asia/Taipei','2000-01-01'::timestamp)-interval '1 hour' ts)
+        update ${s}.bookings b set status='confirmed',booking_date=t.ts::date,start_time=t.ts::time,
+         end_time=(t.ts+make_interval(mins=>b.total_duration_minutes))::time from t where b.id=$1`,[id]);
+      else await tx.query(`update ${s}.bookings set status='confirmed',booking_date=(clock_timestamp() at time zone 'Asia/Taipei')::date-1 where id=$1`,[id]);
+      await tx.exec('set constraints all immediate');
+      await tx.exec(`alter table ${s}.bookings enable trigger booking_enforce_advance_window;
+        alter table ${s}.bookings enable trigger bookings_zz_enforce_live_clock`);
+    });
+    const grace=await make();
+    await past(grace,true);
+    const policy=await require('./fixtures/booking-risk-cases.cjs').helpers(h);
+    await policy.enable();
+    await policy.save({grace_minutes:90});
+    await assert.rejects(call({booking:grace,expected:(await read(grace)).updated_at}),/BOOKING_NO_SHOW_TOO_EARLY/);
+    assert.equal((await read(grace)).status,'confirmed');
+    assert.equal((await q('select count(*)::int n from S.booking_no_show_events where booking_id=$1',[grace]))[0].n,0);
+    await policy.save({enabled:false});
+    await past(id);
+    await q("update S.bookings set cancellation_requested_at=now(),cancellation_requested_by=$2,cancellation_source_status='confirmed' where id=$1",[id,memberLine]);
+    await assert.rejects(call({expected:(await read(id)).updated_at}),/BOOKING_CANCELLATION_PENDING/);
+    await q("update S.bookings set cancellation_requested_at=null,cancellation_requested_by=null,cancellation_source_status=null,cancellation_reviewed_at=now(),cancellation_reviewed_by=$2,cancellation_decision='rejected' where id=$1",[id,owner]);
+    const ready=await read(id);
+    await db.exec(`alter table ${s}.booking_participants add column if not exists gender text`);
+    const [actual]=await q('select booking_date::text,start_at::text,end_at::text from S.bookings where id=$1',[id]);
+    const summary=(await db.query('select public.platform_root_native_booking_edit_list($1,$2,$3) data',
+      [t.slug,hash,actual.booking_date])).rows[0].data.bookings.find(row=>row.bookingId===id);
+    assert.equal(summary.startAt,actual.start_at.replace(' ','T'));
+    assert.equal(summary.endAt,actual.end_at.replace(' ','T'));
+    await q("update platform_private.tenants set features=features||jsonb_build_object('booking',false) where id=$1",[t.id]);
+    await assert.rejects(call({expected:ready.updated_at}),/PLATFORM_FEATURE_DISABLED/);
+    await q("update platform_private.tenants set features=features||jsonb_build_object('booking',true) where id=$1",[t.id]);
+    await assert.rejects(db.transaction(async tx=>{
+      await tx.exec('set local role authenticated');
+      return tx.query('select public.platform_root_native_booking_no_show($1,$2,$3,$4,$5)',[t.slug,hash,id,ready.updated_at,'']);
+    }),/permission denied/);
+    assert.deepEqual(await call({expected:ready.updated_at}),{booking:{bookingId:id,status:'no_show'},alreadyApplied:false});
+    const marked=await read(id);
+    assert.equal(marked.status,'no_show');
+    assert.equal(marked.no_show_by,root);
+    assert.equal(marked.admin_note,'已人工核對');
+    assert.equal((await q('select count(*)::int n from S.booking_no_show_events where booking_id=$1',[id]))[0].n,1);
+    assert.equal((await call({expected:ready.updated_at})).alreadyApplied,true);
+    assert.deepEqual(await q("select actor_role,actor_line_user_id,metadata->>'authority' authority from S.booking_audit_events where action='BOOKING_NO_SHOW' and target_id=$1",[id]),[{actor_role:'system',actor_line_user_id:root,authority:'platform-root'}]);
+    assert.deepEqual(await q("select actor from platform_private.audit_events where action='ROOT_BOOKING_NO_SHOW' and tenant_id=$1 and detail->>'bookingId'=$2",[t.id,id]),[{actor:root}]);
+    assert.equal((await q('select count(*)::int n from S.booking_completion_settlements where booking_id=$1',[id]))[0].n,0);
+    assert.equal((await q("select count(*)::int n from S.notice_outbox where booking_id=$1 and event_key like '%no_show%'",[id]))[0].n,0);
+    const ordinary=await make();
+    await past(ordinary);
+    const ordinaryVersion=(await read(ordinary)).updated_at;
+    await assert.rejects(q("select S.admin_mark_booking_no_show($1,$2,$3,'')",[root,ordinary,ordinaryVersion]),/ADMIN_REQUIRED/);
+    assert.deepEqual((await q("select S.admin_mark_booking_no_show($1,$2,$3,'普通核對') result",[owner,ordinary,ordinaryVersion]))[0].result,{alreadyApplied:false});
+    assert.deepEqual(await q("select actor_role,actor_line_user_id from S.booking_audit_events where action='BOOKING_NO_SHOW' and target_id=$1",[ordinary]),[{actor_role:'admin',actor_line_user_id:owner}]);
+    const newer=await h.approve(owner,'no-show-newly-provisioned');
+    const signed=(await db.query('select pg_get_functiondef($1::regprocedure) definition',
+      [newer.runtime_schema+'.admin_mark_booking_no_show(text,uuid,timestamptz,text)'])).rows[0].definition;
+    assert.match(signed,/return platform_private.mark_booking_no_show/);
+  } finally {await db.close();}
+});

@@ -204,3 +204,17 @@ test('native registration never shows a late success after the merchant changes'
  await assert.rejects(result,{code:'API_RESPONSE_UNCERTAIN'});
  assert.equal(api.getSession(),null);
 });
+
+test('native booking settlement never retries or mistakes a gateway timeout for a rejected write', async () => {
+  const settle = 'admin.booking.status.complete';
+  for (const status of [408, 502, 503, 504, 409]) {
+    let sends = 0;
+    const code = 'BOOKING_CONFLICT';
+    const { api } = await fixture(async () => {
+      sends++;
+      return Response.json({ ok: false, error: { code } }, { status });
+    });
+    await assert.rejects(api.request(settle, {}), { code: status === 409 ? code : 'API_RESPONSE_UNCERTAIN' });
+    assert.equal(sends, 1);
+  }
+});

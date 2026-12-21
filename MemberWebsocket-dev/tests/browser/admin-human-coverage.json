@@ -167,6 +167,7 @@
   "frontdeskRequiredServiceAreaReview": "2026-12-20：兩種櫃檯的服務提示包含整個服務選單而不只標題。一般櫃檯用真實滾動檢查全區外框、沒有提早查時段，並覆蓋原有同類替換和改約重試；共用櫃檯驗相同選單、原日期與店別範圍。未改權限、API、SQL 或通知。",
   "participantEditServiceGroupsReview": "2026-12-20：一般管理端與總管商家工作台共用逐位修改項目，沿用會員分類色系並保留原勾選、數量、原提交順序及資格驗證。BOOKING_PARTICIPANTS 與原生總管改約旅程驗分組與既有保存、原人員及授權。未開放新操作。",
   "rootPhoneRegistrationReview": "2026-12-20：總管理員在選定商家的預約工作台沿用管理端原登記表單。platform-access.spec.cjs 另驗查詢、灰色時段、確認送出及撤權後清除未完成報價；一般管理端原有 AC-ADMIN-REGISTER-001/002、BOOKING_PHONE_CONFLICT、BOOKING_PHONE_SERVICE_DURATION 仍保留，沒有移除或更改原旅程 ID。",
+  "rootBookingSettlementReview": "2026-12-21：總管按日已確認會員預約沿用結算預覽，點開才讀當時價格、服務與票券；platform-access 三條路徑驗一般結算、停用會員確認、結果不明禁止重送。原 BOOKING_DISABLED_MEMBER_SETTLEMENT 兩條一般管理端旅程保留。快照與同版 TEST 發布尚待驗證。",
   "reviewedSources": {
     "admin/technician-portal-admin.js": "9e98c0ee2e7760496b41b7c1c03fb6279ce56f1219c4cb6c7d362a53dcdde434",
     "frontdesk-shared/app.js": "276cf5016efcb4c7e40be8bd0c2e2b5e8cdb70f63371a47110c3c6f0a5ec5fc0",
@@ -178,8 +179,8 @@
     "merchant-name-editor.css": "3cd520f804df4fd043903a8e61598f3e9f406d3160a70846ecb52424d6c86138",
     "admin/client-title-shortcut.js": "2bee11e771a126499f60e6ece1d02c92c8b849d7108ddafea6888576e797a7a0",
     "admin/booking-admin-ux.js": "da82c2bcbb7d8ece44e05d66bada9e20a384784e4346bdde50f6b9cb2897d1ee",
-    "admin/index.html": "bf7a7aa816c72b674b8291480a517a353a81e4abef97c29afb5f769df06c3980",
-    "admin/app.js": "6539a167fde9c8b5a66aba9bbb221a1f8e7c23003265a59c024bc55d700d4d6e",
+    "admin/index.html": "114ec138b66eedf2b05c5284d2e5d044ef4bf55fae46bd61b869fd140ff33e7f",
+    "admin/app.js": "9db90a9c7df914956c41d8c63a0fa1c99df5cf7ea656385af5f9ec8901b54f5b",
     "admin/member-workspace-tabs.js": "3dfa5e2758a2249c65326ead147a07440e1df2e01c87c828b9cefd8e66aea0a1",
     "admin/terms.js": "428cd037f1daa11ac92212bc918b44c675b943fec4ef3b6f9f4254e15dc8b6d6",
     "admin/grant-automation.js": "097b459e2c5116afed6b31f0cade7bcc82d45e68460927569f4e4a21636b1610",
@@ -189,13 +190,13 @@
     "admin/fixed-ticket-calendar-option.js": "4e5ba8dfb098237023694d2a5d4382f10d71d9cea2aaec54b4c971ded4b526cf",
     "admin/pointcard-redemption-limit.js": "33a207b12800ca75ea92a9112d16116d158e6a33e3d31a854db838fea58745d4",
     "admin/event-ticket-redemption-limit.js": "e7c7b020fd0d9fefec973dc7ed739e60d2d4961537a9cc28ed3308e0fda988e8",
-    "admin/booking-panel.js": "8313bc625e112ba6072be4dcc9a0ea20980018ac676a91c6b35d4118cde23371",
-    "admin/booking-panel-core.js": "b431a6d8ad3985ee6f1fc458c89912541430247d9b43fcf6297f645750d4e5c6",
+    "admin/booking-panel.js": "a9cd20a7f1fc405f70c4d0786cc9a763eef9fa6e280ed85bab4547e939f127c7",
+    "admin/booking-panel-core.js": "92f07757e3f347eab4a275eacc610e28bb350ecc2d62a402a44ccac8e629116a",
     "admin/booking-resources.js": "32a5268fc9fdadd804edf611083c0fa0a9e56f785466cc05c07bbd7d7c4e31d6",
     "admin/booking-always-open.js": "9cb236902a7f3f36cf3fe4c3f13fbbac622f000c72d36ec34f7d4dde08e6e54a",
-    "admin/booking-cancellation-sync.js": "5b1c9bd55b271d9ce2d40461b6eebbd054893923ed4e9fe96b6190df9f147b61",
+    "admin/booking-cancellation-sync.js": "f5621f52ea958d45712519f06d22fd871b66e97f7309d732a563d8ce097c3bc0",
     "admin/booking-receipt-admin.js": "a1fa4d5b78cc911fbfd0bc4137ada79b68ab8a2ffd5a4267b7d791c856331e41",
-    "admin/booking-accessible-admin.js": "3ea5cdad82911a79cc7c62ffee392a9e08561e0fb2985f97349fb97ba5c23e8f",
+    "admin/booking-accessible-admin.js": "f6d0c5a9b4bda99b3a99224a4e01228418efb9190e41161f64a12a0e4ff7d7c7",
     "admin/ticket-visibility.js": "974db8bd1819d720713299ea83bb48490702cd876ba7ce9522953423abcdb9d1",
     "admin/workspace.html": "8cc0df05267b9926f3e0d5b8dd232df95fc7ade40e11e94103adb7b14745b4ae",
     "platform/app.js": "873864e9721064a1dff8f8f7d7dbae66e4e8f1c903a9e52a1b6b4f798200c22e",
@@ -222,9 +223,9 @@
     "admin/calendar-navigation.js": "3d94aaea9de194fda7dd442a45615b38bd38343e6d31395644cfe64a3c8b13a1",
     "admin/calendar-navigation.css": "59e3ec124ff3cd337dec365bf766b3d807bc38617c1bc5e6bbdefb5d32581b39",
     "calendar/styles.css": "de9cc17dd8356ddf41855aef3c74d11113bd86392b2d3ab646c5972f0535ac9e",
-    "supabase/functions/api/index.ts": "d09908ddb35fa83633e804b2dafd340a02b6e2d7854b774218f0c7ee18050695",
+    "supabase/functions/api/index.ts": "575c47298257c408f4fb7f0633e1d40223edd3daf7509b44ac0a93cf1311406b",
     "supabase/functions/_shared/offer-accent.mjs": "803e42777a3076492f265f602cf91655dfb2410cafc53740c7570b9a6bb233ee",
-    "admin/booking-panel.css": "c8f02cbb401064866dc565a6a06457ef329a3e9f68ef72e63fe3c2ac1f76abec"
+    "admin/booking-panel.css": "e261231e422c1632d8786704a66dca5cd77594188306c82e7761001e3e9e72ea"
   },
   "features": [
     {

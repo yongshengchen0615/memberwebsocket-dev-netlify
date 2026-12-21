@@ -72,7 +72,7 @@ test('confirmation modal shows the note in the current single and group renderer
 test('individual notes have a bounded tenant-aware database contract and server hydration', () => {
   const migration = read('supabase/migrations/20261109115000_booking_participant_individual_notes.sql');
   const groupApi = read('supabase/functions/booking-group-api/index.ts');
-  const detailsApi = read('supabase/functions/booking-group-details-api/index.ts');
+  const detailsApi = read('supabase/functions/_shared/admin-booking-group-details.ts');
   const notification = read('supabase/functions/booking-line-notifications/booking-actions.ts');
   const admin = read('admin/booking-panel-core.js');
 

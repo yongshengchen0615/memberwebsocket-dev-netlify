@@ -1,7 +1,8 @@
 import { pendingBookingCapError } from "../_shared/member-pending-booking-cap.ts";
 import { SupabaseClient } from '../_shared/business-runtime.ts';
 import { formatBookingPhone } from '../_shared/booking-contact-phone.ts';
-import { adminBookingPersonGender } from '../_shared/booking-person-gender.mjs';
+import { contactClient, adminBookingContactClient } from '../_shared/admin-booking-contact.ts';
+export { contactClient };
 import { ApiError, asText, Json } from "./shared.ts";
 
 export function requireUuid(value: unknown): string {
@@ -93,25 +94,6 @@ function itemClient(row: any): Json {
   };
 }
 
-export function contactClient(row: any, redactFriendPhone = false): Json {
-  const source = asText(row.contact_source || "member", 20).toLowerCase() || "member";
-  const member = row.members || {};
-  const contactSurname = asText(row.contact_surname, 40)
-    || (source === "member" ? asText(member.surname, 40) : "");
-  const salutation = asText(row.contact_salutation, 10).toLowerCase()
-    || (source === "member" ? asText(member.salutation, 10).toLowerCase() : "");
-  const contactPhone = redactFriendPhone && row.service_recipient_member_id ? ""
-    : formatBookingPhone(asText(row.contact_phone, 30))
-      || (source === "member" ? formatBookingPhone(asText(member.phone, 30)) : "");
-  return {
-    bookingId: row.id,
-    contactSource: source,
-    contactSurname,
-    contactSalutation: salutation,
-    contactSalutationLabel: salutation === "mr" ? "先生" : salutation === "ms" ? "小姐" : "",
-    contactPhone,
-  };
-}
 
 export async function hydrateBooking(supabase: SupabaseClient, bookingId: string): Promise<Json> {
   const booking = await supabase.from("bookings").select("*, members!bookings_member_id_fkey(display_name,member_code,surname,salutation,phone)").eq("id", bookingId).single();
@@ -162,10 +144,7 @@ export async function contactsForIds(supabase: SupabaseClient, bookingIds: strin
   if (memberId) query = query.eq("member_id", memberId);
   const result = await query;
   if (result.error) throw mapDbError(result.error);
-  return (result.data || []).map((row: any) => ({
-    ...contactClient(row, Boolean(memberId)),
-    ...(!memberId ? { recordedContactSalutation: asText(row.contact_salutation, 10).toLowerCase(), ...adminBookingPersonGender(row) } : {}),
-  }));
+  return (result.data || []).map((row: any) => memberId ? contactClient(row, true) : adminBookingContactClient(row));
 }
 
 export function requestContact(body: Json): Json {

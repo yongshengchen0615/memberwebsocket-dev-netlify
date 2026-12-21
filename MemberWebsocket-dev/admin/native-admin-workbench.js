@@ -5,9 +5,10 @@
   const invalid = () => Object.assign(new Error('工作台登入已失效，請從總管理端重新開啟。'), {
     status: 401, code: 'WORKBENCH_SESSION_INVALID',
   });
-  const reads = new Set(['admin.bootstrap', 'admin.members.list', 'admin.member-records.list', 'admin.terms.list', 'admin.pointcards.list', 'admin.event-tickets.list', 'admin.calendar-items.list', 'admin.fixed-tickets.list', 'admin.booking.manage.bootstrap', 'admin.booking.resources.bootstrap', 'admin.booking.risk.get', 'admin.booking.pending-confirmations', 'admin.booking.participants.edit-list', 'admin.booking.calendar.day-copy', 'admin.booking.cancellation.queue', 'admin.booking.participants.technicians.list', 'admin.booking.participants.items.list', 'admin.booking.price.catalog', 'admin.booking.phone.slots',
+  const reads = new Set(['admin.bootstrap', 'admin.members.list', 'admin.members.presence.list', 'admin.member-records.list', 'admin.terms.list', 'admin.pointcards.list', 'admin.event-tickets.list', 'admin.calendar-items.list', 'admin.fixed-tickets.list', 'admin.booking.manage.bootstrap', 'admin.booking.resources.bootstrap', 'admin.booking.risk.get', 'admin.booking.pending-confirmations', 'admin.booking.participants.edit-list', 'admin.booking.calendar.day-copy', 'admin.booking.cancellation.queue', 'admin.booking.cancellation.records', 'admin.booking.status.records', 'admin.booking.record.detail', 'admin.booking.participants.technicians.list', 'admin.booking.participants.items.list', 'admin.booking.price.catalog', 'admin.booking.phone.slots', 'admin.booking.status.complete.preview',
+    'admin.booking.completed.preview', 'admin.booking.benefits.list', 'admin.booking.receipt.list', 'admin.booking.receipt.url', 'admin.booking.receipt.options',
     'admin.booking.technician-leave.calendar', 'admin.booking.legacy-closures.list',
-    'platform.technician.get', 'platform.technician.leave-policy.get', 'platform.technician.availability.get', 'platform.client-display.get', 'platform.native-line.get', 'admin.pointcard.settings.get', 'admin.event-ticket.settings.get', 'admin.ticket-visibility.get', 'admin.grant-message-presets.list', 'admin.member-event-tickets.catalog', 'admin.service-grants.catalog', 'admin.service-grants.preview']);
+    'platform.technician.get', 'platform.technician.leave-policy.get', 'platform.technician.availability.get', 'platform.client-display.get', 'platform.native-line.get', 'admin.pointcard.settings.get', 'admin.event-ticket.settings.get', 'admin.ticket-visibility.get', 'admin.grant-message-presets.list', 'admin.member-grants.notice-presets', 'admin.member-event-tickets.catalog', 'admin.service-grants.catalog', 'admin.service-grants.preview']);
   let current = null;
   let expiryTimer = null;
   let config = null;
@@ -16,7 +17,8 @@
     code: 'API_RESPONSE_UNCERTAIN',
   });
   const requiresConfirmation = action =>
-    action === 'admin.member-event-tickets.issue' || action === 'admin.booking.phone.create' || action === 'admin.booking.status.update' || action === 'admin.booking.cancellation.review' || action === 'admin.booking.participants.technicians.update' || action === 'admin.booking.participants.items.update';
+    action === 'admin.booking.receipt.register' || action === 'admin.booking.receipt.dismiss' ||
+    action === 'admin.member-event-tickets.issue' || action === 'admin.member-grants.add' || action === 'admin.service-grants.add' || action === 'admin.booking.phone.create' || action === 'admin.booking.status.update' || action === 'admin.booking.status.complete' || action === 'admin.booking.status.no-show' || action === 'admin.booking.status.cancel' || action === 'admin.booking.completed.correct' || action === 'admin.booking.benefits.update' || action === 'admin.booking.cancellation.review' || action === 'admin.booking.participants.technicians.update' || action === 'admin.booking.participants.items.update';
 
   async function post(action, payload, scope, key) {
     const endpoint = new URL(config.supabaseFunctionUrl);

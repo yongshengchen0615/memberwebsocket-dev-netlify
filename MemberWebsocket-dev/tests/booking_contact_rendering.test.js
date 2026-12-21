@@ -55,7 +55,9 @@ test('AC-002: new bookings do not offer a friend selector, and old delegated pho
   assert.doesNotMatch(group, /window\.MemberFriends|friendBookingRecipient/);
   assert.match(group, /contactSource: 'member'/);
   assert.match(groupApi, /contactPhone:r\.service_recipient_member_id\s*\?\s*""/);
-  assert.match(contactApi, /redactFriendPhone/);
+  assert.match(contactApi, /contactClient\(row, true\)/);
+  const contactProjection = fs.readFileSync(path.join(bookingDir, '..', 'supabase/functions/_shared/admin-booking-contact.ts'), 'utf8');
+  assert.match(contactProjection, /redactFriendPhone && row\.service_recipient_member_id/);
 });
 
 test('AC-004: retired delegated flows cannot create or modify a booking, but historical records keep their marker', () => {

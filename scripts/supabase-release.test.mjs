@@ -318,3 +318,17 @@ test('Mobilerun relay is not in the protected production release plan', () => {
     'every Mobilerun migration must be absent from the production release plan');
 
 });
+
+test('native root settlement and snapshot dismissal migrations are restricted to the protected TEST release plan', () => {
+  const root = path.resolve(import.meta.dirname, '..');
+  const testing = loadReleasePlan(root, 'testing');
+  const production = loadReleasePlan(root, 'production');
+  for (const filename of ['20261220153500_root_native_booking_completion.sql',
+    '20261220183000_root_native_receipt_dismiss.sql','20261220190000_root_native_snapshot_register.sql',
+    '20261221000000_root_native_booking_no_show.sql','20261221010000_root_native_booking_cancel.sql','20261221020000_root_native_booking_benefits.sql','20261221030000_root_native_completed_booking_correct.sql','20261221040000_root_native_member_grant_notification.sql']) {
+    assert.equal(testing.migrations.filter(m => m.filename === filename).length, 1);
+    assert.ok(!production.migrations.some(m => m.filename === filename));
+  }
+  assert.ok(testing.functions.includes('platform-api'));
+  assert.ok(testing.functions.includes('booking-receipt-api'));
+});

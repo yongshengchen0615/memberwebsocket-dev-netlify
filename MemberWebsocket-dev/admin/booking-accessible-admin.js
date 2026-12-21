@@ -1,11 +1,15 @@
 (() => {
   'use strict';
   const state = { submissions: [], records: [], filter: 'pending', selected: null, busy: false, generation: 0, options: null };
+  let recordsGeneration = 0, queueGeneration = 0, verifyBeforeWrite = false;
   const el = id => document.getElementById(id);
   async function request(action, payload = {}) {
     const session = window.MemberSystem?.getSession?.('admin');
     if (!session) throw new Error('管理端登入已失效，請重新登入。');
-    return window.MemberSystem.request(session.config, 'admin', session.idToken, action, session.config?.pricePublishing === true ? window.BookingPricePublishing.payload(session.config,payload,(state.options?.services || []).map(s=>({serviceId:s.id,priceAmount:s.price_amount,priceVersion:s.price_version}))) : payload);
+    const quote = session.config?.pricePublishing === true &&
+      (!window.NativeAdminWorkbench || action === 'admin.booking.receipt.register');
+    return window.MemberSystem.request(session.config, 'admin', session.idToken, action, quote
+      ? window.BookingPricePublishing.payload(session.config,payload,(state.options?.services || []).map(s=>({serviceId:s.id,priceAmount:s.price_amount,priceVersion:s.price_version}))) : payload);
   }
   function message(text, error = false) {
     const target = el('accessibleAdminMessage');
@@ -37,8 +41,11 @@
         <button class="accessible-admin-history-tab" type="button" role="tab" aria-selected="false" data-accessible-filter="completed">已完成 <b id="accessibleAdminCompletedFilterCount">0</b></button>
         <button class="accessible-admin-history-tab" type="button" role="tab" aria-selected="false" data-accessible-filter="all">全部 <b id="accessibleAdminAllFilterCount">0</b></button>
       </nav>
+      <p id="accessibleAdminQueueStatus" role="status" hidden></p>
+      <button id="accessibleAdminQueueReload" type="button" class="text-button" hidden>重新讀取快照</button>
       <div id="accessibleAdminQueueList" class="accessible-admin-queue-list"></div>`;
     panel.append(section);
+    el('accessibleAdminQueueReload').addEventListener('click', () => void refresh());
     section.querySelectorAll('[data-accessible-filter]').forEach(button => button.addEventListener('click', () => {
       state.filter = ['pending','completed','all'].includes(button.dataset.accessibleFilter) ? button.dataset.accessibleFilter : 'pending';
       renderQueue();
@@ -247,6 +254,7 @@
     return modal;
   }
   function closeRecord() {
+    recordsGeneration++;
     el('accessibleAdminRecordModal')?.classList.add('hidden');
     el('accessibleAdminRecordImage')?.removeAttribute('src');
   }
@@ -258,6 +266,7 @@
     item.append(small,strong); root.append(item);
   }
   async function openRecord(record) {
+    const generation = ++recordsGeneration;
     const modal = ensureRecordModal();
     const statusInfo = recordStatus(record);
     el('accessibleAdminRecordMember').textContent = `${record.memberName || '會員'} · ${record.memberCode || '無會員編號'}`;
@@ -299,12 +308,12 @@
     modal.classList.remove('hidden');
     try {
       const image = await request('admin.booking.receipt.url',{receiptId:record.receiptId});
-      if (el('accessibleAdminRecordModal')?.classList.contains('hidden')) return;
+      if (generation !== recordsGeneration || modal.classList.contains('hidden')) return;
       el('accessibleAdminRecordImage').src = image.signedUrl;
       el('accessibleAdminRecordImage').classList.remove('hidden');
       el('accessibleAdminRecordImageLoading').classList.add('hidden');
     } catch {
-      el('accessibleAdminRecordImageLoading').textContent = '目前無法載入收據快照。';
+      if (generation === recordsGeneration) el('accessibleAdminRecordImageLoading').textContent = '目前無法載入收據快照。';
     }
   }
   function ensureModal() {
@@ -654,9 +663,10 @@
     }
     el('accessibleAdminImage')?.removeAttribute('src');
     state.selected = null;
+    if (!force && verifyBeforeWrite) void refresh();
   }
   async function open(receipt) {
-    if (state.busy) return;
+    if (state.busy || verifyBeforeWrite) return;
     const modal = ensureModal();
     el('accessibleAdminForm').reset(); el('accessibleAdminNewFields').disabled = false;
     state.selected = receipt; state.options = null;
@@ -712,12 +722,30 @@
     el('accessibleAdminForm').setAttribute('aria-busy',String(value));
   }
   async function refresh() {
+    const native = Boolean(window.NativeAdminWorkbench);
+    const generation = ++queueGeneration;
+    const current = () => generation === queueGeneration &&
+      (!native || el('bookingAdminQueuePanel')?.getAttribute('data-queue-mode') === 'accessible');
+    const status = el('accessibleAdminQueueStatus'), reload = el('accessibleAdminQueueReload');
+    if (native && status && reload) {
+      status.hidden = false; status.textContent = '正在讀取快照審核…'; reload.hidden = true;
+    }
     try {
       const data = await request('admin.booking.receipt.list');
+      if (!current()) return;
+      if (native && status && reload) { status.hidden = true; reload.hidden = true; }
+      verifyBeforeWrite = false;
       state.submissions = Array.isArray(data.submissions) ? data.submissions : [];
       state.records = Array.isArray(data.accessibleRecords) ? data.accessibleRecords : state.submissions.map(receipt => ({...receipt,status:'awaiting_review',reviewStatus:'pending'}));
-      renderQueue();
-    } catch { /* Existing receipt refresh reports read errors. */ }
+      if (native) window.dispatchEvent(new CustomEvent('admin:accessible-receipts-updated',{
+        detail:{submissions:state.submissions,records:state.records},
+      }));
+      else renderQueue();
+    } catch {
+      if (native && current() && status && reload) {
+        status.textContent = '目前無法讀取快照審核。'; reload.hidden = false;
+      }
+    }
   }
   async function submit(event) {
     event.preventDefault();
@@ -750,12 +778,15 @@
     }
     const benefits = collectBenefits();
     if (pointBudgetExceeded()) { message('會員目前可用點數不足，請取消部分集點卡票券後再完成審核。',true); updatePointBudgetSummary(); return; }
+    const generation = state.generation;
+    let uncertainWrite = false;
     lock(true); const finishPending = window.AdminBookingUX?.begin?.(); message('正在審核票券、登記服務並結算，請稍候…');
     try {
       const result = await request('admin.booking.receipt.register',{
         receiptId:receipt.receiptId,expectedUpdatedAt:receipt.updatedAt,
         bookingDate:el('accessibleAdminDate').value,startTime:el('accessibleAdminTime').value,participants,benefits,adminNote:el('accessibleAdminNote').value,
       });
+      if (generation !== state.generation) return;
       const settlement = result.settlement || {};
       const points = (settlement.rewards || []).reduce((sum,reward) => sum+Math.max(0,Number(reward.points || 0)),0);
       const redemptions = Array.isArray(settlement.redemptions) ? settlement.redemptions.length : 0;
@@ -763,24 +794,58 @@
       state.selected = null;
       state.filter = 'completed';
       await refresh();
+      if (generation !== state.generation) return;
       el('accessibleAdminModal')?.classList.add('hidden');
       el('accessibleAdminImage')?.removeAttribute('src');
       window.dispatchEvent(new CustomEvent('member-admin:booking-snapshot-request'));
       window.dispatchEvent(new CustomEvent('member-admin:booking-registration-completed',{detail:{bookingId:result.bookingId}}));
-    } catch (error) { message(error.code === 'FEATURE_DISABLED' ? '這筆預約含有目前未開通的功能，請聯絡總管理員確認開通後再結算。' : error.code === 'API_RESPONSE_UNCERTAIN' ? '結果尚未確認。請用同一張收據重試；系統不會重複集點。' : error.message || '登記未完成。',true); }
-    finally { finishPending?.(); lock(false); if (!state.selected) { el('accessibleAdminSubmit').disabled=true; el('accessibleAdminDismiss').disabled=true; } }
+    } catch (error) {
+      if (generation !== state.generation) return;
+      uncertainWrite = Boolean(window.NativeAdminWorkbench && error.code === 'API_RESPONSE_UNCERTAIN');
+      message(uncertainWrite ? '結果尚未確認，請關閉視窗並回快照清單核對，不要直接重送。' :
+        error.code === 'FEATURE_DISABLED' ? '這筆預約含有目前未開通的功能，請聯絡總管理員確認開通後再結算。' :
+        error.code === 'API_RESPONSE_UNCERTAIN' ? '結果尚未確認。請用同一張收據重試；系統不會重複集點。' :
+        error.message || '登記未完成。',true);
+    } finally { finishPending?.(); finishWrite(generation,uncertainWrite); }
+  }
+  function finishWrite(generation,uncertainWrite) {
+    if (generation !== state.generation) return;
+    lock(false);
+    if (uncertainWrite || !state.selected) {
+      el('accessibleAdminSubmit').disabled=true; el('accessibleAdminDismiss').disabled=true;
+    }
+    if (uncertainWrite) { state.options=null; verifyBeforeWrite=true; }
   }
   async function dismiss() {
-    if (state.busy || !state.selected || !window.confirm('退回這張收據，請會員重新拍攝？本次不會新增點數與服務時間。')) return;
+    if (state.busy || !state.selected || !state.options || !window.confirm('退回這張收據，請會員重新拍攝？本次不會新增點數與服務時間。')) return;
+    const generation = state.generation;
+    let uncertainWrite = false;
     lock(true);
     const finishPending = window.AdminBookingUX?.begin?.();
     try {
       await request('admin.booking.receipt.dismiss',{receiptId:state.selected.receiptId,expectedUpdatedAt:state.selected.updatedAt});
+      if (generation !== state.generation) return;
       state.selected=null; state.filter='all'; await refresh();
+      if (generation !== state.generation) return;
       el('accessibleAdminModal')?.classList.add('hidden'); el('accessibleAdminImage')?.removeAttribute('src');
-    }
-    catch(error) { message(error.message || '目前無法退回收據。',true); }
-    finally { finishPending?.(); lock(false); if (!state.selected) { el('accessibleAdminSubmit').disabled=true; el('accessibleAdminDismiss').disabled=true; } }
+    } catch(error) {
+      if (generation !== state.generation) return;
+      uncertainWrite = Boolean(window.NativeAdminWorkbench && error.code === 'API_RESPONSE_UNCERTAIN');
+      message(uncertainWrite ? '結果尚未確認，請關閉視窗並回快照清單核對，不要直接重送。' :
+        error.message || '目前無法退回收據。',true);
+    } finally { finishPending?.(); finishWrite(generation,uncertainWrite); }
+  }
+  function clearNativeQueue() {
+    if (!window.NativeAdminWorkbench) return;
+    queueGeneration++; verifyBeforeWrite=false;
+    close(true); closeRecord();
+    if (el('accessibleAdminForm')) lock(false);
+    state.options=null; state.submissions=[]; state.records=[]; state.filter='pending';
+    // Remove private record text, not only image sources or visible rows.
+    el('accessibleAdminModal')?.remove(); el('accessibleAdminRecordModal')?.remove();
+    renderQueue();
+    if (el('accessibleAdminQueueStatus')) el('accessibleAdminQueueStatus').hidden=true;
+    if (el('accessibleAdminQueueReload')) el('accessibleAdminQueueReload').hidden=true;
   }
   document.addEventListener('business-access-revoked',event=>{
     if(event.target.id==='accessibleAdminModal')close(true);
@@ -791,7 +856,14 @@
     state.records = Array.isArray(event.detail?.records) ? event.detail.records : state.submissions.map(receipt => ({...receipt,status:'awaiting_review',reviewStatus:'pending'}));
     renderQueue();
   });
-  window.addEventListener('member-admin:booking-queue-mode-changed', syncQueueMode);
+  window.addEventListener('member-admin:booking-queue-mode-changed', event => {
+    syncQueueMode();
+    if (!window.NativeAdminWorkbench) return;
+    if (event.detail?.mode === 'accessible') void refresh();
+    else clearNativeQueue();
+  });
+  for (const name of ['native-admin:access-ended','member-admin-session-cleared','pagehide'])
+    window.addEventListener(name,clearNativeQueue);
   document.addEventListener('keydown', event => {
     if (event.key !== 'Escape') return;
     if (!el('accessibleAdminRecordModal')?.classList.contains('hidden')) closeRecord();

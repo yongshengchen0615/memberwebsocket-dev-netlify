@@ -5,6 +5,8 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { stripTypeScriptTypes } = require('node:module');
 const source = fs.readFileSync(path.join(__dirname,'../supabase/functions/booking-receipt-api/index.ts'),'utf8');
+const listSource=fs.readFileSync(path.join(__dirname,'../supabase/functions/_shared/admin-receipt-list.ts'),'utf8');
+const effectiveSettlementSource=listSource.slice(listSource.indexOf('function effectiveSettlement('),listSource.indexOf('export async function adminList('));
 const code = source.slice(source.indexOf('async function prepare('),source.indexOf('async function finalize('));
 const member = { id:'10000000-0000-4000-8000-000000000001' };
 const body = { bookingId:'30000000-0000-4000-8000-000000000001',requestId:'receipt-request',mimeType:'image/jpeg',sizeBytes:100 };
@@ -19,7 +21,7 @@ for (const status of ['pending_upload','awaiting_review','bound']) {
       crypto:require('node:crypto').webcrypto,extensionFor:() => 'jpg',
       ApiError:class extends Error {},dbError:(error) => error,
     });
-    vm.runInContext(stripTypeScriptTypes(source.slice(source.indexOf('function effectiveSettlement('),source.indexOf('async function adminList('))+code),context);
+    vm.runInContext(stripTypeScriptTypes(effectiveSettlementSource+code),context);
     const db = {
       rpc:async () => ({ data:{ status,receiptId:'receipt',objectPath:'object',alreadyPrepared:true },error:null }),
       storage:{ from:() => ({ createSignedUploadUrl:async (path,options) => { signed.push({ path,upsert:options.upsert }); return { data:{ token:'fixture',path } }; } }) },
@@ -39,7 +41,7 @@ for (const status of ['pending_upload','awaiting_review','bound']) {
 test('the member receipt list prefers the submitted snapshot over failed or pending replacements', async () => {
   const code = source.slice(source.indexOf('async function memberList('),source.indexOf('async function prepare('));
   const context = vm.createContext({localTaipeiNowMs:() => Date.now(),Date,ApiError:class extends Error {}});
-  vm.runInContext(stripTypeScriptTypes(source.slice(source.indexOf('function effectiveSettlement('),source.indexOf('async function adminList('))+code),context);
+  vm.runInContext(stripTypeScriptTypes(effectiveSettlementSource+code),context);
   const rows = [{id:body.bookingId,status:'confirmed',booking_receipts:[
     { receipt_id:'old',status:'awaiting_review',created_at:'2026-10-01T00:00:00Z' },
     { receipt_id:'pending',status:'pending_upload',created_at:'2026-10-02T00:00:00Z' },
@@ -55,7 +57,7 @@ test('the member receipt list prefers the submitted snapshot over failed or pend
 test('AC-SNAPSHOT-READ: standard receipt metadata does not query or return standalone snapshots', async () => {
   const code=source.slice(source.indexOf('async function memberList('),source.indexOf('async function prepare('));
   const context=vm.createContext({localTaipeiNowMs:()=>Date.now(),Date,ApiError:class extends Error{}});
-  vm.runInContext(stripTypeScriptTypes(source.slice(source.indexOf('function effectiveSettlement('),source.indexOf('async function adminList('))+code),context);
+  vm.runInContext(stripTypeScriptTypes(effectiveSettlementSource+code),context);
   const tables=[];
   const predicates=[];
   const q={select(){return q;},eq(...args){predicates.push(args);return q;},or(){return q;},in(){return q;},order(){return q;},limit:async()=>({data:[]}),single:async()=>({data:{snapshot_location_required:false}})};
@@ -76,7 +78,7 @@ test('AC-SNAPSHOT-SCOPES: mode, GPS check and notification have separate receipt
   const context=vm.createContext({localTaipeiNowMs:()=>Date.now(),Date,ApiError:class extends Error {
     constructor(status,code){super(code);this.status=status;this.code=code;}
   }});
-  vm.runInContext(stripTypeScriptTypes(source.slice(source.indexOf('function effectiveSettlement('),source.indexOf('async function adminList('))+code),context);
+  vm.runInContext(stripTypeScriptTypes(effectiveSettlementSource+code),context);
   const receiptId='BR-'+'a'.repeat(32), row={receipt_id:receiptId,status:'bound'};
   const calls=[];
   const tableNames=()=>calls.filter(([type])=>type==='from').map(([,name])=>name);
@@ -143,14 +145,14 @@ test('bound accessible receipt replay skips consumed benefit validation and reac
 
 
 test('accessible history preserves released ticket reason without exposing raw redemption metadata',async()=>{
-  const code=source.slice(source.indexOf('async function adminList('),source.indexOf('async function adminUrl('));
-  const context=vm.createContext({ApiError:class extends Error {}});vm.runInContext(stripTypeScriptTypes(source.slice(source.indexOf('function effectiveSettlement('),source.indexOf('async function adminList('))+code),context);
+  const code=listSource.slice(listSource.indexOf('async function adminList('));
+  const context=vm.createContext({ApiError:class extends Error {}});vm.runInContext(stripTypeScriptTypes(effectiveSettlementSource+code),context);
   const row={receipt_id:'QA-RECEIPT',booking_id:body.bookingId,status:'bound',bookings:{id:body.bookingId,status:'completed',booking_benefit_selections:[
     {benefit_kind:'points',title_snapshot:'QA coupon',status:'cancelled',result:{cancellationReason:'booking_services_changed',privateMetadata:'not-public'}},
     {benefit_kind:'event',title_snapshot:'QA used',status:'redeemed',result:null},
   ]}};
   let call=0;const q={select(){return q;},eq(){return q;},in(){return q;},order(){return q;},limit:async()=>({data:call++?[row]:[],error:null})};
-  const result=await context.adminList({from:()=>q});const benefits=result.accessibleRecords[0].benefits;
+  const result=await context.adminList({from:()=>q},(...args)=>new Error(args.join(':')));const benefits=result.accessibleRecords[0].benefits;
   assert.equal(benefits[0].cancellationReason,'booking_services_changed');assert.equal(benefits[1].cancellationReason,'');
   assert.equal(benefits[0].title,'QA coupon');assert.equal(Object.hasOwn(benefits[0],'result'),false);assert.equal(JSON.stringify(result).includes('privateMetadata'),false);
 });

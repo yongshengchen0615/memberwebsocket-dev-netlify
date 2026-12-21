@@ -259,6 +259,8 @@ test('cancellation review copies recorded gender without inferring it from the d
   await page.addScriptTag({ path: path.join(root, 'booking-copy-format.js') });
   await page.addScriptTag({ content: `
     (() => {
+      // Restore the source module's ordinary-admin context when running its extracted renderer.
+      const native = window.NativeAdminWorkbench;
       const formatMoney = () => 'NT$0';
       const bookingDateTime = () => '2026-12-04 10:00';
       ${functions}

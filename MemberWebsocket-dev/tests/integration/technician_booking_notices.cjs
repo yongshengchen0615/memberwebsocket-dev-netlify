@@ -392,6 +392,8 @@ test('verified desk and admin confirmations, and member cancellations, deliver s
         from platform_private.fixture_confirmation_grants g where g.actor=a and g.tenant_id=t$$;`);
   await db.exec(fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations/20261215103000_admin_booking_cancellation_technician_notices.sql'),'utf8'));
   const readMigration=name=>fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations',name),'utf8');
+  await db.exec(`create table if not exists platform_private.audit_events(actor text,tenant_id uuid,action text,detail jsonb)`);
+  await db.exec(readMigration('20261221010000_root_native_booking_cancel.sql'));
   const template=JSON.parse(readMigration('20261019024033_business_runtime.sql').split('$business_template$')[1]);
   const v1=template.functions.find(f=>f.name==='claim_booking_notifications').definition
     .replaceAll('public.',alias+'.')
@@ -490,5 +492,35 @@ test('verified desk and admin confirmations, and member cancellations, deliver s
   await db.query(`update ${alias}.notice_outbox set next_attempt_at='2001-01-01' where id=$1`,[adminCancelJob.id]);
   assert.deepEqual(await deliverAdminCancel(tenantA),{leaseExpired:true},'an expired worker lease cannot deliver');
 
+  const rootCancelVersion=(await db.query(`select updated_at::text from ${alias}.bookings where id=$1`,[rootBooking])).rows[0].updated_at;
+  const rootCancel=(slug='fixture-shop',key='fixture-session',version=rootCancelVersion)=>
+    db.query('select public.platform_root_native_booking_cancel($1,$2,$3,$4,$5) result',[slug,key,rootBooking,version,'root note']);
+  await assert.rejects(rootCancel('another-shop'),/WORKBENCH_SESSION_INVALID/);
+  await assert.rejects(rootCancel('fixture-shop','expired'),/WORKBENCH_SESSION_INVALID/);
+  await assert.rejects(rootCancel('fixture-shop','fixture-session','2001-02-03T00:00:00Z'),/BOOKING_CONFLICT/);
+  assert.deepEqual((await rootCancel()).rows[0].result,{booking:{bookingId:rootBooking,status:'cancelled'}});
+  await assert.rejects(rootCancel(),/BOOKING_CONFLICT|INVALID_BOOKING_TRANSITION/);
+  const rootCancelAudit=(await db.query(`select id,actor_role,actor_line_user_id,metadata->>'source' source
+    from ${alias}.booking_audit_events where target_id=$1 and action='BOOKING_CANCELLED'`,[rootBooking])).rows[0];
+  assert.equal(rootCancelAudit.actor_role,'system');
+  assert.equal(rootCancelAudit.actor_line_user_id,rootActor);
+  assert.equal(rootCancelAudit.source,'root-management-cancellation');
+  const rootCancelJobs=(await db.query(`select id,recipient from ${alias}.notice_outbox
+     where booking_id=$1 and event_key like 'admin-cancel:%'`,[rootBooking])).rows;
+  assert.deepEqual(rootCancelJobs.map(j=>j.recipient),[staffA]);
+  await claim(db,alias,rootCancelJobs[0].id);
+  const rootDeliver=async(tenant=tenantA)=>(await db.query('select public.platform_admin_technician_cancel_delivery($1,$2,$3) result',
+    [tenant,rootCancelJobs[0].id,1])).rows[0].result;
+  assert.equal((await rootDeliver())?.card?.kind,'admin-cancelled');
+  await db.exec("set timezone='America/Los_Angeles'");
+  assert.equal((await rootDeliver())?.card?.kind,'admin-cancelled','the worker resolves a root job even in a different database TimeZone');
+  await db.exec("set timezone='UTC'");
+  assert.doesNotMatch(JSON.stringify(await rootDeliver()),/root note|0900000000/);
+  assert.equal(await rootDeliver(tenantB),null);
+  const projected=async()=>(await db.query('select recipient from platform_private.admin_technician_cancel_projection($1,$2,$3)',[tenantA,rootBooking,rootCancelAudit.id])).rows;
+  assert.deepEqual(await projected(),[{recipient:staffA}]);
+  await db.query("delete from platform_private.audit_events where action='ROOT_BOOKING_CANCELLED' and detail->>'bookingId'=$1",[rootBooking]);
+  assert.deepEqual(await projected(),[],'a booking audit row without the matching root proof cannot deliver');
+  assert.equal(await rootDeliver(),null,'worker rechecks missing platform proof instead of releasing the payload');
  } finally {await db.close();}
 });

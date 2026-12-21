@@ -112,3 +112,17 @@ test('technician pending badge follows the exact review action grants and mercha
   assert.equal(businessBootstrap({},context).operatorCapabilities.technicianReview,expected);
  }
 });
+
+test('member 360 preserves booking settlement time but withholds point details when points is off',async()=>{
+ const {businessResponse}=await source();
+ const settlement={serviceMinutes:60,rewardDetails:[{pointCardId:'internal-card',pointCardTitle:'不應顯示的集點卡',points:1}],createdAt:'2026-01-01'};
+ const data={records:{bookings:[{bookingId:'one',settlement},{bookingId:'two',settlement:null}],pointCards:[{id:'secret'}],eventTickets:[{id:'still-visible'}]},counts:{bookings:2,pointCards:1,eventTickets:1}};
+ const action='admin.member-records.list';
+ assert.deepEqual(businessResponse(data,ctx,action),data,'all-enabled operator uses unchanged member history');
+ const hidden=businessResponse(data,{...ctx,features:{...ctx.features,points:false}},action);
+ assert.deepEqual(hidden.records.bookings,[{bookingId:'one',settlement:{...settlement,rewardDetails:null}},{bookingId:'two',settlement:null}]);
+ assert.equal(hidden.counts.bookings,2);assert.equal(hidden.counts.pointCards,0);
+ assert.deepEqual(hidden.records.pointCards,[]);assert.deepEqual(hidden.records.eventTickets,data.records.eventTickets);
+ assert.doesNotMatch(JSON.stringify(hidden),/internal-card|不應顯示/);
+ assert.equal(data.records.bookings[0].settlement.rewardDetails[0].points,1);
+});

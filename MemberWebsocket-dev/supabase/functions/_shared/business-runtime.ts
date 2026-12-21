@@ -1,3 +1,4 @@
+import { tenantStoragePath } from "./tenant-storage-path.ts";
 import { createClient as baseClient } from 'npm:@supabase/supabase-js@2.57.0';
 import { assertBusinessAction,assertBusinessRpc,businessResponse,actionFeatures,prepareBusinessAction,adminCanReviewTechnicians } from './business-policy.mjs';
 import { frontdeskRouteCredentials } from './frontdesk-default.mjs';
@@ -32,10 +33,6 @@ export const deploymentAdminChannelId = () => {
  return deployedAdminChannels.adminChannelId();
 };
 const control=()=>baseClient(rawEnv('SUPABASE_URL'),rawEnv('SUPABASE_SERVICE_ROLE_KEY'),{auth:{persistSession:false,autoRefreshToken:false}});
-const relative=(path:unknown,c:Context)=>{
- const p=String(path||'');if(!p||p.startsWith('/')||p.split('/').some(x=>x==='..'||x==='.')||p.includes('\\'))throw Error('INVALID_STORAGE_PATH');
- return c.id+'/'+p;
-};
 function storageAdapter(storage:any,c:Context){return new Proxy(storage,{get(target,key){
  if(c.authorizeExternal&&['createBucket','updateBucket','emptyBucket','deleteBucket'].includes(String(key)))
   return(...args:any[])=>c.authorizeExternal().then(()=>target[key](...args));
@@ -43,10 +40,10 @@ function storageAdapter(storage:any,c:Context){return new Proxy(storage,{get(tar
  return(bucket:string)=>{const client=target.from(bucket);return new Proxy(client,{get(object,method){
   const original=object[method];if(typeof original!=='function')return original;
   return(...args:any[])=>{
-   if(['remove','createSignedUrls'].includes(String(method)))args[0]=args[0].map((p:string)=>relative(p,c));
-   else if(['move','copy'].includes(String(method))){args[0]=relative(args[0],c);args[1]=relative(args[1],c);}
-   else if(String(method)==='list')args[0]=args[0]?relative(args[0],c):c.id;
-   else if(['upload','update','download','createSignedUrl','createSignedUploadUrl','getPublicUrl','info','exists'].includes(String(method)))args[0]=relative(args[0],c);
+   if(['remove','createSignedUrls'].includes(String(method)))args[0]=args[0].map((p:string)=>tenantStoragePath(p,c.id));
+   else if(['move','copy'].includes(String(method))){args[0]=tenantStoragePath(args[0],c.id);args[1]=tenantStoragePath(args[1],c.id);}
+   else if(String(method)==='list')args[0]=args[0]?tenantStoragePath(args[0],c.id):c.id;
+   else if(['upload','update','download','createSignedUrl','createSignedUploadUrl','getPublicUrl','info','exists'].includes(String(method)))args[0]=tenantStoragePath(args[0],c.id);
    if(c.authorizeExternal&&['upload','update','remove','move','copy','createSignedUploadUrl'].includes(String(method)))
     return c.authorizeExternal().then(()=>original.apply(object,args));
    return original.apply(object,args);
@@ -376,6 +373,29 @@ async function credentials(c:Context,feature?:string,identityOnly=false){
    }
   }
  }
+}
+// Server-only entry after a native grant has committed a fresh delivery proof.
+export async function withNativeGrantNotice<T>(
+ target:{tenantId:string,business:string},feature:'points'|'membership',required:string[],
+ authorizeWorkbench:()=>Promise<void>,run:()=>Promise<T>,
+):Promise<T>{
+ const verifyContext=async()=>{
+  await authorizeWorkbench();
+  const result=await control().rpc('platform_business_context_v2',{p_actor:null,p_slug:target.business});
+  const c=result.data as Context|null;
+  if(result.error||!c||c.id!==target.tenantId||c.slug!==target.business||c.status!=='active'||tenantExpired(c)||
+    c.runtime_schema!=='business_'+target.tenantId.replaceAll('-','')||!c.isolation_verified_at||
+    c.isolation_version!=='business-v1-20261019'||!Number.isSafeInteger(c.version)||
+    required.some(key=>c.features?.[key]!==true))throw Error('WORKBENCH_NOTICE_SCOPE_CHANGED');
+  return c;
+ };
+ const c=await verifyContext();
+ const version=c.version;
+ await credentials(c,feature);
+ c.authorizeExternal=async()=>{
+  if((await verifyContext()).version!==version)throw Error('WORKBENCH_NOTICE_SCOPE_CHANGED');
+ };
+ return scope.run(c,run);
 }
 export async function withBusinessModule<T>(feature:string,run:()=>Promise<T>):Promise<T>{
  const current=scope.getStore();if(!current)return run();

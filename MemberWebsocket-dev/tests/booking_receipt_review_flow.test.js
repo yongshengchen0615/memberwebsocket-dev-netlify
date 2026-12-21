@@ -68,8 +68,9 @@ test('completed bookings keep their secure receipt snapshot viewer after admin q
   assert.match(admin, /eventType\.startsWith\('booking\.receipt\.'\)/);
   assert.match(admin, /state\.refreshQueued = true/);
   assert.match(admin, /admin\.booking\.receipt\.url/);
-  assert.match(edge, /\.in\("status",\["awaiting_review","bound"\]\)/);
-  assert.match(edge, /createSignedUrl\(String\(result\.data\.object_path\),120\)/);
+  assert.match(read('supabase/functions/_shared/admin-receipt-url.ts'), /\.in\("status",\["awaiting_review","bound"\]\)/);
+  assert.match(read('supabase/functions/_shared/admin-receipt-url.ts'), /sign\(String\(result\.data\.object_path\),120\)/);
+  assert.match(edge, /=>supabase\.storage\.from\(BUCKET\)\.createSignedUrl\(path,expires\)/);
 });
 
 

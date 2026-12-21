@@ -8,6 +8,12 @@
     if (name === 'booking-panel-core.js' || name === 'booking-cancellation-sync.js') {
       const browserAsset = new URL(script.src);
       browserAsset.searchParams.set('frontdesk-copy-link', '20261216-2');
+      browserAsset.searchParams.set('root-cancellation-parity', '20261221-1');
+      browserAsset.searchParams.set('root-booking-copy', '20261221-1');
+      browserAsset.searchParams.set('root-collapsed-copy', '20261221-1');
+      browserAsset.searchParams.set('root-status-parity', '20261221-1');
+      browserAsset.searchParams.set('root-record-detail', '20261221-1');
+      if (name === 'booking-panel-core.js') browserAsset.searchParams.set('root-booking-benefits', '20261221-1');
       script.src = browserAsset.href;
     }
     if (name === 'booking-panel-core.js') {
@@ -20,6 +26,11 @@
       browserAsset.searchParams.set('root-booking-service-items', '20261215-1');
       browserAsset.searchParams.set('root-booking-parity', '20261216-2');
       browserAsset.searchParams.set('root-phone-registration', '20261220-1');
+      browserAsset.searchParams.set('root-booking-settlement', '20261221-2');
+      browserAsset.searchParams.set('root-booking-no-show', '20261221-1');
+      browserAsset.searchParams.set('root-order-correction', '20261221-1');
+      browserAsset.searchParams.set('root-direct-cancel', '20261221-1');
+      browserAsset.searchParams.set('root-snapshot-review', '20261221-1');
       browserAsset.searchParams.set('booking-read-timeout', '20261216-1');
       browserAsset.searchParams.set('member-cancellation-copy', '20261215-1');
       browserAsset.searchParams.set('compact-copy', '20261216-2');

@@ -4,19 +4,20 @@ const vm = require('node:vm');
 const { stripTypeScriptTypes } = require('node:module');
 const root = path.resolve(__dirname, '../..');
 const source = fs.readFileSync(path.join(root, 'supabase/functions/booking-receipt-api/index.ts'), 'utf8');
+const { tenantStoragePath } = require(path.join(root, 'supabase/functions/_shared/tenant-storage-path.ts'));
 const adapter = fs.readFileSync(path.join(root, 'supabase/functions/_shared/business-runtime.ts'), 'utf8');
 
 // Execute the production prepare function and storage namespace adapter. Only the
 // database/Storage transport is synthetic; signing binds each token to one path.
 module.exports = function fixture(tenantId = '', { status = 'pending_upload', signingError = false } = {}) {
   const context = vm.createContext({
-    asText: value => String(value || ''), ALLOWED_MIME: new Set(['image/jpeg', 'image/png']),
+    tenantStoragePath, asText: value => String(value || ''), ALLOWED_MIME: new Set(['image/jpeg', 'image/png']),
     MAX_FILE_BYTES: 5242880, BUCKET: 'booking-receipts', crypto: require('node:crypto').webcrypto,
     extensionFor: mime => mime === 'image/png' ? 'png' : 'jpg',
     normalizeAccessibleBenefits: value => value || [], dbError: error => error,
     ApiError: class extends Error { constructor(status, code, message) { super(message); this.status = status; this.code = code; } },
   });
-  vm.runInContext(stripTypeScriptTypes(adapter.slice(adapter.indexOf('const relative='), adapter.indexOf('export function createClient('))), context);
+  vm.runInContext(stripTypeScriptTypes(adapter.slice(adapter.indexOf('function storageAdapter('), adapter.indexOf('export function createClient('))), context);
   vm.runInContext(stripTypeScriptTypes(source.slice(source.indexOf('async function prepare('), source.indexOf('async function finalize('))), context);
   const signed = new Map(), calls = [], uploaded = new Map(); let storedPath = '';
   const storage = { from: bucket => ({ createSignedUploadUrl: async (objectPath, options) => {

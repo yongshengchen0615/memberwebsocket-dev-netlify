@@ -4,15 +4,15 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const root = path.join(__dirname, '..');
-const api = fs.readFileSync(path.join(root, 'supabase/functions/booking-cancellation-api/index.ts'), 'utf8');
+const api = fs.readFileSync(path.join(root, 'supabase/functions/_shared/admin-cancellation-records.ts'), 'utf8');
 const ui = fs.readFileSync(path.join(root, 'admin/booking-cancellation-sync.js'), 'utf8');
 const loader = fs.readFileSync(path.join(root, 'admin/booking-panel.js'), 'utf8');
 
 test('admin cancellation list returns contact and per-participant booking details', () => {
   assert.match(api, /contact_surname,contact_salutation,contact_phone/);
   assert.match(api, /members!bookings_member_id_fkey\(display_name,member_code,surname,salutation,phone\)/);
-  assert.match(api, /from\("booking_participants"\)/);
-  assert.match(api, /from\("booking_participant_items"\)/);
+  assert.match(api, /related\("booking_participants",/);
+  assert.match(api, /related\("booking_participant_items",/);
   assert.match(api, /technicianName:/);
   assert.match(api, /contactSurname,/);
   assert.match(api, /contactSalutation,/);

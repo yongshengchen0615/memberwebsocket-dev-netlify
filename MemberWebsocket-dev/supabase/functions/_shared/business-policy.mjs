@@ -174,6 +174,10 @@ export function businessResponse(data,context,action){
  }
  if(action==='admin.member-records.list'){
   out.records={...data.records};out.counts={...data.counts};
+  if(features.points!==true&&features.booking===true&&Array.isArray(out.records.bookings)){
+   out.records.bookings=out.records.bookings.map(row=>row?.settlement&&typeof row.settlement==='object'
+    ? {...row,settlement:{...row.settlement,rewardDetails:null}} : row);
+  }
   for(const [key,feature]of Object.entries({pointCards:'points',eventTickets:'events',calendar:'calendar',bookings:'booking',testAutomation:'testing'})){
    if(features[feature]!==true){out.records[key]=[];out.counts[key]=0;}
   }
