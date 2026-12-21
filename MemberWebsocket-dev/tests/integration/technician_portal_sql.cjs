@@ -47,6 +47,7 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   await executeMigration(h.db,'20261205090000_technician_review_provisioning.sql');
   await h.db.exec(operatorGuards.split('\n').filter(line=>!line.includes("('public.platform_") ||
     line.includes("('public.platform_technician_admin(") || line.includes("('public.platform_technician_review_provisioning(")).join('\n'));
+  await executeMigration(h.db,'20261221050000_technician_line_setting_acl.sql');
   // New tenants get the same guards via the actual provisioner, not only the migration sweep.
   const other=await h.approve(user('3'),'technician-other');
   const rpc=async(name,args,error)=>{
@@ -76,6 +77,16 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   assert.equal((await rpc('platform_technician_public',{p_slug:other.slug})).applicationPageTitle,null);
   assert.deepEqual((await h.db.query('select module_line from platform_private.tenants where id=$1',[t.id])).rows[0].module_line,sourceBefore);
   assert.deepEqual(await creds(2),{envelope});assert.equal(await creds(1),null);
+  // Denying the owner's independent LINE setting must not revoke technician
+  // operations, change the route, or let its configuration be saved.
+  await h.db.query(`insert into platform_private.merchant_setting_grants
+   (tenant_id,admin_line_user_id,member_line,client_title,version) values ($1,$2,false,true,1)`,[t.id,owner]);
+  assert.equal((await admin('get')).canEditSettings,false);
+  await admin('settings.save',{expectedVersion:2,settings:{...route,enabled:false}},owner,t.id,'MERCHANT_SETTING_FORBIDDEN');
+  assert.equal((await publicInfo()).enabled,true);
+  assert.deepEqual(await creds(2),{envelope});
+  await h.db.query('update platform_private.merchant_setting_grants set member_line=true,version=2 where tenant_id=$1 and admin_line_user_id=$2',[t.id,owner]);
+  assert.equal((await admin('get')).canEditSettings,true);
   await admin('settings.save',{expectedVersion:1,settings:route,envelope,botUserId:botId},user('3'),other.id,'TECHNICIAN_CHANNEL_CONFLICT');
   await admin('get',{},stranger,t.id,'BUSINESS_FORBIDDEN');
   await admin('get',{},owner,other.id,'BUSINESS_FORBIDDEN');

@@ -335,7 +335,8 @@
     "20261221010000_root_native_booking_cancel.sql",
     "20261221020000_root_native_booking_benefits.sql",
     "20261221030000_root_native_completed_booking_correct.sql",
-    "20261221040000_root_native_member_grant_notification.sql"],
+    "20261221040000_root_native_member_grant_notification.sql",
+    "20261221050000_technician_line_setting_acl.sql"],
   "testingOnlyFunctions": ["mobilerun-booking-relay"],
   "functions": [
     "api",

@@ -27,13 +27,24 @@
     technicianOpener: null,
     draftRosterContext: null,
     technicianEditor: null,
+    technicianAccessRevision: 0,
   };
 
   const STORE_SERVICE_ID = '00000000-0000-4000-8000-000000000010';
 
   const merchantBooking = () => Boolean(window.BusinessContext?.slug || state.config?.business);
 
-  function rosterEditable() { return bookingGranted() && window.BusinessWorkspace?.canManageTechnicianRoster?.() !== false; }
+  const merchantTechnicianContext=()=>merchantBooking()||window.BusinessWorkspace?.hasTechnicianMerchantScope?.()===true;
+
+  function technicianOperationsAvailable() {
+    return bookingGranted() && (!merchantTechnicianContext() ||
+      window.BusinessWorkspace?.allowsTechnicianOperations?.() === true);
+  }
+  function rosterEditable() {
+    return technicianOperationsAvailable() && (merchantTechnicianContext()
+      ? window.BusinessWorkspace?.canManageTechnicianRoster?.() === true
+      : window.BusinessWorkspace?.canManageTechnicianRoster?.() !== false);
+  }
   function bookingGranted() { return window.BusinessWorkspace?.allows?.('booking') !== false; }
 
   const ids = {
@@ -89,6 +100,18 @@
     state.initialized = true;
     bind();
     observeBookingPanel();
+    window.addEventListener('booking-admin:technicians-revoke', () => {
+      state.technicianAccessRevision++;
+      const parked = Boolean(state.draftRosterContext?.allowed());
+      if(!parked) {
+        document.getElementById(ids.technicianForm)?.reset();
+        document.getElementById(ids.technicianServices)?.replaceChildren();
+        closeTechnicianModal(true);
+      }
+      if(state.data)state.data.technicians=[];
+      renderPrimaryOptions();
+      renderTechnicians();
+    });
     window.addEventListener('member-admin:features-updated', () => {
       if (!bookingGranted()) {
         clearRevokedTechnicianData();
@@ -704,6 +727,8 @@
     state.loading = true;
     const catalogRevision = state.serviceCatalogRevision;
     const scopeGeneration = window.BusinessContext?.generation;
+    const technicianOperations = technicianOperationsAvailable();
+    const technicianAccessRevision = state.technicianAccessRevision;
     const button = document.getElementById('bookingAdminResourceRefreshButton');
     if (button) { button.disabled = true; button.textContent = '更新中…'; }
     try {
@@ -712,7 +737,7 @@
       if (!bookingGranted()) { state.data = null; return; }
       state.data = {
         settings: data.settings || {},
-        technicians: Array.isArray(data.technicians) ? data.technicians : [],
+        technicians: technicianOperations && technicianAccessRevision === state.technicianAccessRevision && technicianOperationsAvailable() && Array.isArray(data.technicians) ? data.technicians : [],
       };
       // A pre-save resource response can arrive after the newer catalog event.
       if (catalogRevision === state.serviceCatalogRevision && Array.isArray(data.services)) {
@@ -733,7 +758,8 @@
     } finally {
       state.loading = false;
       if (button) { button.disabled = state.savingSettings; button.textContent = '更新設定'; }
-      if(state.refreshAfterProvision){
+      if(state.refreshAfterProvision||(technicianOperationsAvailable()&&
+          (!technicianOperations||technicianAccessRevision!==state.technicianAccessRevision))){
         state.refreshAfterProvision=false;
         if(bookingGranted()&&scopeGeneration===window.BusinessContext?.generation)void refresh(false);
       }
@@ -1115,7 +1141,7 @@
   }
 
   function detailEditable(kind) {
-    return bookingGranted() && !window.NativeAdminWorkbench
+    return technicianOperationsAvailable() && !window.NativeAdminWorkbench
       && window.BusinessWorkspace?.canEditTechnicianDetails?.(kind) === true;
   }
 

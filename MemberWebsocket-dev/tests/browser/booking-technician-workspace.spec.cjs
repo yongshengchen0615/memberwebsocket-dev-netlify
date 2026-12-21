@@ -590,7 +590,8 @@ test('AC-LEAVE-POLICY-003: merchant can save multiple Taiwan windows, a month ho
  });
  await page.goto(host.base+'/admin/?run='+run);
  await expect(page.locator('#adminView')).toBeVisible();
- await page.evaluate(()=>window.BusinessWorkspace.apply({business:{slug:'shop-a',name:'QA 商家'},features:{booking:true}}));
+ // Match the authenticated merchant bootstrap: leave-policy editing needs the roster grant.
+ await page.evaluate(()=>window.BusinessWorkspace.apply({business:{slug:'shop-a',name:'QA 商家'},features:{booking:true},operatorCapabilities:{technicianRoster:true}}));
  await page.locator('#adminView > .surface-nav > #technicianTab').click();
  const panel=page.locator('[data-technician-leave-policy]');
  await expect(panel).toBeVisible();
@@ -760,7 +761,8 @@ test('application review removes a stopped entry in place without changing open 
   await page.goto(host.base+'/admin/?run='+run);
   await expect(page.locator('#adminView')).toBeVisible();
   await page.evaluate(()=>window.BusinessWorkspace.apply({business:{slug:'shop-a',name:'QA 商家'},
-    features:{membership:true,points:true,events:true,calendar:true,booking:true}}));
+    features:{membership:true,points:true,events:true,calendar:true,booking:true},
+    operatorCapabilities:{technicianReview:true,technicianRoster:true}}));
   await page.locator('#technicianTab').click();
   const unbound=page.locator('[data-technician-application="stopped-entry"]');
   const bound=page.locator('[data-technician-application="stopped-bound"]');
