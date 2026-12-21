@@ -260,3 +260,46 @@ test('profile and services share one editor without gaining roster controls',asy
  await expect(dialog.locator('#bookingAdminTechnicianGender')).toBeVisible();
  await expect(service).toHaveCount(0);
 });
+
+test('technician feature revoke closes editor and drops delayed roster while retaining service catalog',async({page},info)=>{
+ const data=fixture();data.features={membership:true,booking:true,technician:true};
+ const capabilities=data.operatorCapabilities={technicianRoster:true,technicianProfile:true,technicianServices:true,serviceCatalog:true};
+ host.sessions.set(info.testId,data);
+ let armed=false,started,release;
+ const waiting=new Promise(resolve=>{started=resolve;});
+ const gate=new Promise(resolve=>{release=resolve;});
+ await page.route('https://**',route=>route.abort());
+ await page.route(host.base+'/functions/v1/booking-group-api',async route=>{
+  const body=route.request().postDataJSON();
+  if(!armed||body.action!=='admin.booking.resources.bootstrap')return route.fallback();
+  armed=false;started();
+  await gate;
+  await route.fulfill({json:{ok:true,data:{settings:data.settings,technicians:[{...data.technicians[0],name:'QA stale roster'}],
+   services:data.services.filter(row=>row.isActive)}}});
+ });
+ await page.goto(host.base+'/admin/?run='+encodeURIComponent(info.testId));
+ await page.locator('#technicianTab').click();
+ await page.locator('#bookingAdminTechniciansSubtab').click();
+ const editor=page.locator('#bookingAdminTechnicianModal');
+ const list=page.locator('#bookingAdminTechnicianList');
+ await expect(list.getByRole('button',{name:/修改技師/}).first()).toBeVisible();
+ await list.getByRole('button',{name:/修改技師/}).first().click();
+ await expect(editor).toBeVisible();
+ await expect(page.locator('[data-technician-leave-policy]')).toBeVisible();
+ armed=true;
+ await page.locator('#bookingAdminResourceRefreshButton').evaluate(button=>button.click());
+ await waiting;
+ data.features={...data.features,technician:false};
+ await page.evaluate(snapshot=>window.BusinessWorkspace.apply(snapshot),{
+  features:data.features,business:{slug:'fixture-merchant',name:'測試商家'},operatorCapabilities:capabilities,
+ });
+ await expect(editor).toBeHidden();
+ await expect(page.locator('#bookingAdminTechniciansSubtab')).toBeHidden();
+ await expect(page.locator('[data-technician-leave-policy]')).toBeHidden();
+ await expect(page.locator('#bookingAdminServicesSubtab')).toBeVisible();
+ const late=page.waitForResponse(res=>res.request().method()==='POST'&&res.request().postDataJSON()?.action==='admin.booking.resources.bootstrap');
+ release();await late;
+ await expect(list.locator('.booking-admin-technician-row')).toHaveCount(0);
+ await expect(list.getByText('QA stale roster')).toHaveCount(0);
+ await expect(page.locator('#bookingAdminServicesSubtab')).toBeVisible();
+});
