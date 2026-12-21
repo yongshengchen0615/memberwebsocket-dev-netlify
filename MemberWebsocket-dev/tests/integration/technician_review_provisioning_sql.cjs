@@ -228,7 +228,37 @@ test('Owner technician roster and leave settings keep read and write permissions
   for(const [rpc,extra] of [['platform_technician_admin',{}],['platform_admin_technician_leave_policy',{}],['platform_admin_technician_availability',params]])
    assert.match((await r(rpc,'get',extra)).error?.message||'',/BUSINESS_FORBIDDEN/);
   assert.equal((await change(2,null,null)).error,null);
+  // The released RPC is a wrapper; install against the same wrapped and
+  // owner-scoped function chain, not the older standalone technician RPC.
+  await executeMigration(h.db,'20261216005500_technician_roster_profile_boundary.sql');
+  await executeMigration(h.db,'20261221050000_technician_line_setting_acl.sql');
+  const routeSave=(version,settings)=>r('platform_technician_admin','settings.save',{
+    p_body:{expectedVersion:version,settings,envelope,botUserId:botId}});
+  const saved=await routeSave(1,route);
+  assert.equal(saved.error,null);assert.equal(saved.data.version,2);
+  await h.db.query(`insert into platform_private.merchant_setting_grants
+   (tenant_id,admin_line_user_id,member_line,client_title,version) values ($1,$2,false,true,1)`,[t.id,owner]);
+  const baseline=await r('platform_technician_admin','get',{p_body:{}});
+  assert.equal(baseline.error,null);assert.equal(baseline.data.canEditSettings,false);
+  assert.equal(baseline.data.version,2);
+  const denied=await routeSave(2,{...route,enabled:false});
+  assert.match(denied.error?.message||'',/MERCHANT_SETTING_FORBIDDEN/);
+  const publicBefore=(await h.rpc('platform_technician_public',{p_slug:t.slug})).data;
+  assert.equal(publicBefore.enabled,true);
+  await h.db.query('update platform_private.merchant_setting_grants set member_line=true,version=2 where tenant_id=$1 and admin_line_user_id=$2',[t.id,owner]);
+  const recovered=await r('platform_technician_admin','get');
+  assert.equal(recovered.data.canEditSettings,true);assert.equal(recovered.data.version,2);
+  const final=await routeSave(2,{...route,enabled:false});
+  assert.equal(final.error,null);assert.equal(final.data.version,3);
+  assert.equal((await h.rpc('platform_technician_public',{p_slug:t.slug})).data.enabled,false);
+  const privileges=await h.db.query(`select has_function_privilege('anon','public.platform_technician_admin(text,uuid,timestamptz,text,jsonb)','execute') as wrapper,
+    has_function_privilege('authenticated','platform_private.operator_technician_admin_impl(text,uuid,timestamptz,text,jsonb,uuid)','execute') as implementation`);
+  assert.deepEqual(privileges.rows[0],{wrapper:false,implementation:false});
   assert.equal((await r('platform_technician_admin','get')).data?.canEditSettings,true);
   assert.equal((await r('platform_admin_technician_leave_policy','get')).data?.canSave,true);
+  assert.equal((await change(3,{booking:true},['booking.technician-review'])).error,null);
+  assert.equal((await r('platform_technician_admin','get')).data?.canEditSettings,false);
+  assert.match((await routeSave(3,route)).error?.message||'',/BUSINESS_FORBIDDEN/);
+  assert.equal((await change(4,null,null)).error,null);
  }finally{await h.db.close();}
 });
