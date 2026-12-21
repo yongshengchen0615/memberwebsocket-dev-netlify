@@ -163,30 +163,6 @@
 }
 /* Status filters share experience.css with accessible review. */
 
-#bookingPanel .booking-admin-calendar-tools {
-  display:grid;
-  justify-items:start;
-  gap:8px;
-  min-width:0;
-  padding:12px;
-  border-top:1px solid var(--theme-border);
-}
-#bookingPanel .booking-admin-calendar-tools[hidden] {display:none}
-#bookingPanel .booking-admin-calendar-tools form {
-  display:flex;
-  flex-wrap:wrap;
-  align-items:end;
-  gap:8px;
-  max-width:100%;
-  min-width:0;
-}
-#bookingPanel .booking-admin-calendar-tools label {min-width:0;max-width:100%}
-#bookingPanel .booking-admin-calendar-tools input[type="date"] {
-  box-sizing:border-box;
-  width:min(100%,12rem);
-  min-width:0;
-  min-height:44px;
-}
 
 
 /* Regular booking no-show status is distinct from cancellation. */

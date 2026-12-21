@@ -100,8 +100,6 @@
       refresh.textContent = '重新讀取取消預約';
       els.bookingCancellationReviewMessage.before(refresh);
       els.nativeRefresh = refresh;
-      els.rootRefresh = document.getElementById('bookingAdminRootPendingRefresh');
-      els.rootQuery = document.getElementById('rootBookingEditQuery');
       els.rootMessage = document.getElementById('bookingAdminQueueMessage');
       refresh.addEventListener('click', () => void refreshNative());
       for (const event of ['native-admin:access-ended','pagehide','member-admin-session-cleared',
@@ -315,7 +313,7 @@
         config = null;
         els.bookingCancellationReviewList.replaceChildren();
         clearMessage();
-        [els.rootRefresh,els.rootQuery,els.rootMessage,els.coreEmpty].forEach(element => element?.removeAttribute('data-cancellation-active'));
+        [els.rootMessage,els.coreEmpty].forEach(element => element?.removeAttribute('data-cancellation-active'));
 
       }
       if (!native && !els.coreQueue.children.length) els.coreEmpty.classList.remove('hidden');
@@ -329,7 +327,7 @@
     if (native) {
       window.dispatchEvent(new Event('member-admin:native-cancellation-opened'));
       els.filter.querySelectorAll('[data-booking-filter]').forEach(button=>button.classList.remove('active'));
-      [els.rootRefresh,els.rootQuery,els.rootMessage,els.coreEmpty].forEach(element => element?.setAttribute('data-cancellation-active',''));
+      [els.rootMessage,els.coreEmpty].forEach(element => element?.setAttribute('data-cancellation-active',''));
       if (nativeWrite) {
         nativeRevision++;
         els.bookingCancellationReviewList.replaceChildren();

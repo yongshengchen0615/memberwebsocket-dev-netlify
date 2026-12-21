@@ -3416,6 +3416,10 @@
       },
 
       onMonthChange(value) { state[settings.key] = value; settings.render(); },
+      onDateOpen(date) {
+        if (scope === 'booking' && window.NativeAdminWorkbench)
+          window.dispatchEvent(new CustomEvent('member-admin:booking-calendar-date-opened', { detail: { date } }));
+      },
       onCreate(date, opener) {
         if (scope === 'technician' || scope === 'booking'
           || (scope==='ticket'&&delegatedOfferScope('events')) || (scope==='activity'&&delegatedOfferScope('calendar'))) return;

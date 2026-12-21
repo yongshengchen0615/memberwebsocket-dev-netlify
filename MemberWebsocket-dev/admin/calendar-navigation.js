@@ -300,6 +300,7 @@
     if (date.slice(0, 7) !== ui.options.month.slice(0, 7)) ui.options.onMonthChange(date.slice(0, 7) + '-01');
     else render(ui);
     if (focusTitle) ui.dayTitle.focus({preventScroll:true});
+    ui.options.onDateOpen?.(date);
   }
   function render(ui) {
     const {grid, workspace, options} = ui;

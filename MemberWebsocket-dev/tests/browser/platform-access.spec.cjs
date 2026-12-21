@@ -2418,7 +2418,7 @@ async function openRootPending(page, {onRead, onConfirm, onDayCopy, onCancellati
  const queueReads=()=>calls.filter(x=>x.action==='admin.booking.pending-confirmations');
  expect(queueReads()).toHaveLength(0);
  const card=page.locator('[data-booking-id="'+id+'"]');
- const refresh=page.locator('#bookingAdminRootPendingRefresh');
+ const refresh=page.locator('[data-booking-filter=pending]');
  const count=page.locator('#bookingAdminQueueSubtabCount');
  return {queueTab,calls,card,queueReads,refresh,count,reason,modifiedId};
 }
@@ -2463,23 +2463,85 @@ for (const width of [390,1280]) test('AC-QUEUE-PARITY '+width+': same merchant g
  }
 });
 
+async function openRootCalendarDate(page,date,{tap=false}={}) {
+ const calendar=page.locator('#bookingOverviewCalendarWorkspace');
+ const month=calendar.getByLabel('預約選擇月份',{exact:true});
+ await month.fill(date.slice(0,7));
+ const day=calendar.locator('button[data-booking-calendar-date="'+date+'"]');
+ if(tap) await day.tap();
+ else await day.click();
+ await expect(calendar.locator('[data-calendar-day-view]')).toBeVisible();
+}
+test('AC-ROOT-CALENDAR-PARITY: shared calendar replaces duplicate root controls',async({page})=>{
+ const {card,calls,queueReads}=await openRootPending(page,{
+  onEditList:({ok,id,updatedAt,body})=>ok({bookings:[{bookingId:id,updatedAt,status:'pending',
+   bookingDate:body.date,startTime:'10:00',endTime:'10:30',memberDisplayName:'合成日期查詢結果'}],groups:{}}),
+ });
+ const calendar=page.locator('#bookingOverviewCalendarWorkspace');
+ await expect(calendar.getByRole('form',{name:'依日期查詢一般預約'})).toHaveCount(0);
+ for(const label of ['查詢當日預約','返回待確認','更新待確認預約'])
+  await expect(calendar.getByRole('button',{name:label,exact:true})).toHaveCount(0);
+ expect(queueReads()).toHaveLength(0);
+ const day=calendar.locator('button[data-booking-calendar-date]').filter({hasText:/^15$/}).first();
+ await day.click();
+ await expect(calendar.locator('[data-calendar-day-view]')).toBeVisible();
+ await expect(card).toContainText('合成日期查詢結果');
+ await page.locator('[data-booking-filter=pending]').click();
+ await expect(card).toContainText('合成預約人');
+ await expect(card).not.toContainText('合成日期查詢結果');
+ expect(calls.filter(c=>c.action==='admin.booking.participants.edit-list')).toHaveLength(1);
+});
+
+test('AC-ROOT-CALENDAR-PARITY: rapidly changing dates keeps only the latest results',async({page})=>{
+ const waitFirst=Promise.withResolvers(), firstStarted=Promise.withResolvers();
+ const first='2099-01-15', next='2099-01-16';
+ let seen=[];
+ const {card,queueReads}=await openRootPending(page,{
+  onEditList:async({ok,id,updatedAt,body})=>{
+   seen.push(body.date);
+   if(body.date===first){
+    firstStarted.resolve();
+    await waitFirst.promise;
+   }
+   return ok({bookings:[{bookingId:id,updatedAt,status:'confirmed',bookingDate:body.date,
+    startTime:'10:00',endTime:'10:30',memberDisplayName:body.date===first?'合成過期日期':'合成最新日期'}],groups:{}});
+  },
+ });
+ try {
+  await openRootCalendarDate(page,first);
+  await firstStarted.promise;
+  await page.locator('#bookingOverviewCalendarWorkspace [data-calendar-next-day]').click();
+  await expect(card).toContainText('合成最新日期');
+  const delivered=page.waitForResponse(res=>res.request().method()==='POST' &&
+   res.request().postDataJSON()?.action==='admin.booking.participants.edit-list' && res.request().postDataJSON()?.date===first);
+  waitFirst.resolve();
+  await delivered;
+  await expect(card).not.toContainText('合成過期日期');
+  expect(seen).toEqual([first,next]);
+  expect(queueReads()).toHaveLength(1);
+ } finally {
+  waitFirst.resolve();
+ }
+});
+
 for(const navigation of ['date','back','refresh']) test('AC-QUEUE-CALENDAR-ENTRY: initial tab can open pending reviews via '+navigation,async({page})=>{
  const {card,calls,queueReads,reason}=await openRootPending(page,{rejectTest:true,
   onEditList:({ok,id,updatedAt})=>ok({bookings:[{bookingId:id,updatedAt,status:'pending',bookingDate:'2099-01-15',
    startTime:'10:00',endTime:'11:00',memberDisplayName:'合成預約人'}],groups:{}}),
  });
  expect(queueReads()).toHaveLength(0);
- const query=page.getByRole('form',{name:'依日期查詢一般預約'});
- if(navigation==='date'){
-  await query.getByLabel('預約日期').fill('2099-01-15');
-  await query.getByRole('button',{name:'查詢當日預約'}).click();
- }else if(navigation==='back') await query.getByRole('button',{name:'返回待確認'}).click();
- else await page.getByRole('button',{name:'更新待確認預約'}).click();
+ const tab=page.locator('#bookingAdminQueueSubtab'), pending=page.locator('[data-booking-filter=pending]');
+ if(navigation==='date') await openRootCalendarDate(page,'2099-01-15');
+ else {
+  await tab.click();
+  await expect(card).toBeVisible();
+  if(navigation==='refresh') await pending.click();
+ }
  await card.locator('summary').click();
  await expect(card.getByRole('button',{name:'確認預約',exact:true})).toBeVisible();
  await card.getByRole('button',{name:'拒絕預約',exact:true}).click();
  await expect(card.getByLabel('拒絕原因').locator('option').filter({hasText:reason.label})).toHaveCount(1);
- expect(queueReads()).toHaveLength(1);
+ expect(queueReads()).toHaveLength(navigation==='refresh'?2:1);
  expect(calls.filter(c=>c.action==='admin.booking.participants.edit-list')).toHaveLength(navigation==='date'?1:0);
  expect(calls.filter(c=>c.action==='admin.booking.status.update')).toHaveLength(0);
 });
@@ -2487,7 +2549,7 @@ for(const navigation of ['date','back','refresh']) test('AC-QUEUE-CALENDAR-ENTRY
 test.describe('touch-enabled date widths',()=>{
  test.use({hasTouch:true});
 for(const width of [320,390,768]) {
-test('date width root '+width+': date field fits and only explicit lookup queries',async({page})=>{
+test('date width root '+width+': shared date field fits and only explicit date selection queries',async({page})=>{
  const primary='70000000-0000-4000-8000-000000000042',other='70000000-0000-4000-8000-000000000044';
  const date='2099-01-15',revision='2099-01-01T00:00:00.000Z';
  const technicians=[{technicianId:primary,name:'合成主技師',isActive:true},{technicianId:other,name:'合成其他技師',isActive:true}];
@@ -2502,18 +2564,14 @@ test('date width root '+width+': date field fits and only explicit lookup querie
  });
  await page.setViewportSize({width,height:830});
  await queueTab.click();
- const query=page.getByRole('form',{name:'依日期查詢一般預約'});
- const dateInput=query.getByLabel('預約日期');
- await dateInput.scrollIntoViewIfNeeded();
+ const reads=()=>calls.filter(c=>c.action==='admin.booking.participants.edit-list');
+ expect(reads()).toHaveLength(0);
+ await openRootCalendarDate(page,date,{tap:true});
+ const dateInput=page.locator('#bookingOverviewCalendarWorkspace [data-calendar-date-picker]');
  const bounds=await dateInput.boundingBox();
  expect(bounds.x).toBeGreaterThanOrEqual(0);
  expect(bounds.x+bounds.width).toBeLessThanOrEqual(width+.5);
- expect(bounds.height).toBeGreaterThanOrEqual(44);
- const reads=()=>calls.filter(c=>c.action==='admin.booking.participants.edit-list');
- await dateInput.tap();
- await dateInput.fill(date);
- expect(reads()).toHaveLength(0);
- await query.getByRole('button',{name:'查詢當日預約'}).press('Enter');
+ await expect(dateInput).toHaveValue(date);
  await expect(page.getByText('已載入當日預約。')).toBeVisible();
  expect(reads()).toHaveLength(1);
  await card.locator('summary').click();
@@ -2566,9 +2624,7 @@ test('native root saves both edits in ordinary per-person booking dialogs',async
  await expect(page.getByRole('tab',{name:'改派技師',exact:true})).toHaveCount(0);
  await expect(page.getByRole('tab',{name:'修改服務項目',exact:true})).toHaveCount(0);
  await queueTab.click();
- const query=page.getByRole('form',{name:'依日期查詢一般預約'});
- await query.getByLabel('預約日期').fill(date);
- await query.getByRole('button',{name:'查詢當日預約'}).click();
+ await openRootCalendarDate(page,date);
  await expect(page.getByText('已載入當日預約。')).toBeVisible();
  await card.locator('summary').click();
  const detail=card.getByRole('region',{name:'逐位預約明細'});
@@ -2602,7 +2658,7 @@ test('native root saves both edits in ordinary per-person booking dialogs',async
  await expect(detail.getByText('預約項目：合成新項目')).toBeVisible();
  await expect(card).toHaveAttribute('data-booking-end-time','10:45');
  expect(countWrites()).toBe(2);
- await query.getByRole('button',{name:'返回待確認'}).click();
+ await page.locator('[data-booking-filter=pending]').click();
  // The pending list now has its own read-only participant summary. Returning
  // must discard the dated projection and its edit controls, not all details.
  await expect(card.locator('.booking-admin-status.status-pending')).toHaveText('待確認');
@@ -2631,9 +2687,7 @@ test('native root swaps two assigned technicians in a single booking write',asyn
   }
  });
  await queueTab.click();
- const query=page.getByRole('form',{name:'依日期查詢一般預約'});
- await query.getByLabel('預約日期').fill(date);
- await query.getByRole('button',{name:'查詢當日預約'}).click();
+ await openRootCalendarDate(page,date);
  await expect(page.getByText('已載入當日預約。')).toBeVisible();
  await card.locator('summary').click();
  await card.getByRole('button',{name:'同時修改多人技師'}).click({timeout:3000});
@@ -2662,15 +2716,13 @@ test('ordinary native date results are discarded when leaving the booking queue'
   delivered.resolve();
  }});
  await queueTab.click();
- const query=page.getByRole('form',{name:'依日期查詢一般預約'});
- await query.getByLabel('預約日期').fill('2099-01-15');
- await query.getByRole('button',{name:'查詢當日預約'}).click();
+ await openRootCalendarDate(page,'2099-01-15');
  await entered.promise;
  await page.getByRole('tab',{name:'預約共用設定',exact:true}).click();
  gate.resolve();
  await delivered.promise;
  await queueTab.click();
- await expect(query.getByLabel('預約日期')).toHaveValue('');
+ await expect(page.locator('[data-booking-filter=pending]')).toHaveClass(/active/);
  await expect(page.locator('#bookingAdminQueue')).not.toContainText('不得重新出現的合成預約');
  await expect(page.locator('#bookingAdminQueue').getByRole('button',{name:'修改此位技師'})).toHaveCount(0);
 });
@@ -3148,7 +3200,7 @@ test('native root pending refresh reads only the queue, merges overlaps and pres
  });
  await expect.poll(()=>queueReads().length).toBe(2);
  release();
- await expect(refresh).toBeEnabled();
+ await expect(page.locator('#bookingAdminQueueMessage')).toContainText('待確認預約已更新');
  await expect(note).toHaveValue('未儲存的備註');
  expect(calls.slice(start).map(c=>c.action)).toEqual(Array(2).fill('admin.booking.pending-confirmations'));
 });
@@ -7958,9 +8010,7 @@ for(const fromCalendar of [false,true]) test('AC-QUEUE-ACTIONS: confirmed bookin
    contact:{bookingId:id},group:{partySize:0,participants:[]}})});
  await queueTab.click();
  if(fromCalendar){
-  const query=page.getByRole('form',{name:'依日期查詢一般預約'});
-  await query.getByLabel('預約日期').fill(booking.bookingDate);
-  await query.getByRole('button',{name:'查詢當日預約'}).click();
+  await openRootCalendarDate(page,booking.bookingDate);
  }else await page.locator('[data-booking-filter=confirmed]').click();
  const card=page.locator('[data-booking-id="'+id+'"]');
  await card.locator('summary').click();
@@ -7998,9 +8048,7 @@ for(const mode of ['active','disabled','uncertain']) test('native root dated con
   return ok({booking:{bookingId,status:'completed'},settlement:{serviceMinutes:30}});
  }});
  await queueTab.click();
- const query=page.getByRole('form',{name:'依日期查詢一般預約'});
- await query.getByLabel('預約日期').fill('2026-12-19');
- await query.getByRole('button',{name:'查詢當日預約'}).click();
+ await openRootCalendarDate(page,'2026-12-19');
  const card=page.locator('#bookingAdminQueue [data-booking-id="'+bookingId+'"]');
  await expect(card).toBeVisible();
  await card.locator('summary').click();
@@ -8151,9 +8199,7 @@ test('native booking no-show retains scope and requires manual confirmation: '+m
  });
  await queueTab.click();
  if(day){
-   const date=page.getByRole('form',{name:'依日期查詢一般預約'});
-   await date.getByLabel('預約日期').fill(booking.bookingDate);
-   await date.getByRole('button',{name:'查詢當日預約'}).click();
+   await openRootCalendarDate(page,booking.bookingDate);
  }else if(!pending)await page.locator('[data-booking-filter='+view+']').click();
  if(mode==='all'){
    for(const suffix of ['89','90','91']){
@@ -8226,9 +8272,7 @@ test('native direct cancellation confirms and retains selected merchant: '+mode,
  });
  await queueTab.click();
  if(mode==='dated'){
-  const date=page.getByRole('form',{name:'依日期查詢一般預約'});
-  await date.getByLabel('預約日期').fill(booking.bookingDate);
-  await date.getByRole('button',{name:'查詢當日預約'}).click();
+  await openRootCalendarDate(page,booking.bookingDate);
  }else await page.locator('[data-booking-filter=confirmed]').click();
  const card=page.locator('#bookingAdminQueue [data-booking-id="'+bookingId+'"]');
  await card.locator('summary').click();
@@ -8300,7 +8344,7 @@ test('native booking benefits use the ordinary ticket editor, scoped: '+mode,asy
   await expect(page.locator('#bookingAdminQueue [data-booking-id="'+id.slice(0,-1)+suffix+'"] [data-booking-benefits-action]')).toHaveCount(0);
  }
  if(mode==='confirmed'){
-  await page.locator('#bookingAdminRootPendingRefresh').click();
+  await page.locator('[data-booking-filter=confirmed]').click();
   await expect(page.locator('#bookingAdminQueueMessage')).toContainText('已更新');
   await card.locator('summary').click();
  }
@@ -8422,9 +8466,7 @@ test('native collapsed copy reads verified details only on explicit click: '+mod
  });
  await queueTab.click();
  if(mode==='day'){
-  const form=page.getByRole('form',{name:'依日期查詢一般預約'});
-  await form.getByLabel('預約日期').fill(booking.bookingDate);
-  await form.getByRole('button',{name:'查詢當日預約'}).click();
+  await openRootCalendarDate(page,booking.bookingDate);
  }else if(mode!=='pending')await page.locator(mode==='cancelled'?'[data-booking-filter=all]':'[data-booking-filter=confirmed]').click();
  const row=page.locator('#bookingAdminQueue [data-booking-id="'+bookingId+'"]');
  const copy=row.locator('summary .booking-copy-button');

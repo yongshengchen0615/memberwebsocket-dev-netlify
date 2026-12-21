@@ -29,6 +29,7 @@
     rootStatusResult: null,
     rootEditRead: null,
     rootEditDay: null,
+    rootEditSelectedDate: '',
     queueMode: 'standard',
     selected: new Set(),
     loading: false,
@@ -116,14 +117,6 @@
         </div>
         <div class="admin-calendar-weekdays" aria-hidden="true"><span>日</span><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span></div>
         <div id="bookingOverviewCalendarGrid" class="admin-calendar-grid" aria-live="polite" aria-label="預約專屬日曆"></div>
-        <section id="rootBookingCalendarTools" class="booking-admin-calendar-tools hidden" aria-label="預約日曆查詢工具" hidden>
-          <form id="rootBookingEditQuery" aria-label="依日期查詢一般預約">
-            <label>預約日期 <input id="rootBookingEditDate" type="date" required></label>
-            <button class="button button-outline" type="submit">查詢當日預約</button>
-            <button id="rootBookingEditReset" class="button button-outline" type="button">返回待確認</button>
-          </form>
-          <button id="bookingAdminRootPendingRefresh" class="button button-outline" type="button">更新待確認預約</button>
-        </section>
       </section>
 
       <section id="calendarLegacyClosures" aria-labelledby="calendarLegacyClosuresTitle" hidden>
@@ -488,7 +481,7 @@
       'bookingTab','bookingPanel','bookingAdminSyncStatus','bookingAdminSettingsForm','bookingAdminStartTime','bookingAdminEndTime','bookingAdminSlotInterval','bookingAdminHoursPreview','bookingAdminAdvanceDays','bookingAdminMaxAdvanceDays','bookingAdminPendingBookingLimit','bookingAdminPhoneNumber','bookingAdminStoreServiceName','bookingAdminStoreServiceMinutes','bookingAdminSnapshotLocationRequired','bookingAdminNotice','bookingAdminOnsiteEditMessage','bookingAdminHolidayNotice','bookingAdminOutOfRangeNotice','bookingAdminMessagesForm','bookingAdminMessagesStatus','bookingAdminMessagesDraftStatus','bookingAdminMessagesSave','bookingAdminMessagesDiscard','bookingAdminPendingMessage','bookingAdminPendingMessagePreview','bookingAdminReminderMessage','bookingAdminReminderMessagePreview','bookingAdminSettingsMessage','bookingAdminDraftStatus','bookingAdminDiscardSettingsButton','bookingAdminSaveSettingsButton',
       'bookingAdminNewTypeButton','bookingAdminTypeMessage','bookingAdminTypeList','bookingAdminTypeEmpty','bookingAdminTypeOrderStatus','bookingAdminDiscardTypeOrderButton','bookingAdminSaveTypeOrderButton','bookingAdminServiceCount','bookingAdminPendingCount','bookingAdminAccessiblePendingCount','bookingAdminConfirmedCount',
       'bookingAdminSubtabs','bookingAdminTechnicianSubtabs','technicianPanel','technicianCatalogStatus','bookingAdminTechniciansSubtab','bookingAdminServicesSubtab','bookingAdminSettingsSubtab','bookingAdminMessagesSubtab','bookingAdminRiskSubtab','bookingAdminRiskPanel','bookingAdminRiskMount','bookingAdminRiskOpenAdvanceSettings','bookingAdminQueueSubtab','bookingAdminQueueSubtabCount','bookingAdminTechniciansPanel','bookingAdminServicesPanel','bookingAdminSettingsPanel','bookingAdminMessagesPanel','bookingAdminQueuePanel','bookingAdminStandardMode','bookingAdminAccessibleMode','bookingAdminStandardModeCount','bookingAdminAccessibleModeCount','bookingAdminStandardQueueView','bookingAdminNewServiceButton','bookingAdminBatchAddButton','bookingAdminBatchEditButton','bookingAdminBatchDeleteButton','bookingAdminServiceMessage','bookingAdminServiceList','bookingAdminPendingServiceEdits','bookingAdminPendingServiceRemovals','bookingAdminServiceEmpty','bookingAdminQueue','bookingAdminQueueMessage','bookingAdminQueueEmpty','bookingAdminPhoneCreateButton',
-      'rootBookingCalendarTools','bookingAdminRootPendingRefresh','rootBookingEditQuery','rootBookingEditDate','rootBookingEditReset','bookingAdminCrudModal','bookingAdminCrudModalTitle','bookingAdminCrudModalBody','bookingAdminCrudModalClose'
+      'bookingAdminCrudModal','bookingAdminCrudModalTitle','bookingAdminCrudModalBody','bookingAdminCrudModalClose'
     ].forEach((id) => { els[id] = document.getElementById(id); });
   }
 
@@ -539,40 +532,29 @@
       setSubtab('queue');
       if (entering && rootPendingQueueAllowed()) void refreshRootQueue();
     });
-    const openStandardRootQueue = ({refreshOnEnter=true}={}) => {
-      if (!rootPendingQueueAllowed()) return false;
+    window.addEventListener('member-admin:booking-calendar-date-opened', (event) => {
+      const date = event.detail?.date;
+      if (!rootPendingQueueAllowed() || !/^\d{4}-\d{2}-\d{2}$/.test(date || '') ||
+        els.bookingPanel.hidden || els.bookingPanel.classList.contains('hidden')) return;
       const entering = state.subtab !== 'queue';
       if (entering) setSubtab('queue');
       if (state.queueMode !== 'standard') setQueueMode('standard');
-      if (!rootBookingQueueVisible()) return false;
-      if (entering && refreshOnEnter) void refreshRootQueue();
-      return true;
-    };
-    els.bookingAdminRootPendingRefresh.addEventListener('click', () => {
-      if (!openStandardRootQueue({refreshOnEnter:false})) return;
-      if (ROOT_STATUS_FILTERS.has(state.filter)) void refreshRootStatus(true);
-      else void refreshRootQueue(true);
-    });
-    els.rootBookingEditQuery.addEventListener('submit',event=>{
-      event.preventDefault();
-      if (!openStandardRootQueue()) return;
-      if (ROOT_STATUS_FILTERS.has(state.filter)) setFilter('pending');
-      void loadRootEditDay(els.rootBookingEditDate.value);
-    });
-    els.rootBookingEditDate.addEventListener('change',()=>{
+      const cancellationPanel = document.getElementById('bookingCancellationReview');
+      if (cancellationPanel && !cancellationPanel.classList.contains('hidden'))
+        window.dispatchEvent(new Event('member-admin:native-cancellation-closed'));
+      if (!rootBookingQueueVisible() || (state.rootEditSelectedDate === date && (state.rootEditRead || state.rootEditDay))) return;
       clearRootEditDay();
-      renderBookings();
-    });
-    els.rootBookingEditReset.addEventListener('click',()=>{
-      if (!openStandardRootQueue()) return;
-      clearRootEditDay(true);
       setFilter('pending');
+      state.rootEditSelectedDate = date;
+      if (entering) void refreshRootQueue();
+      void loadRootEditDay(date);
     });
     window.addEventListener('native-admin:access-ended', clearRootBookingQueue);
     if (window.NativeAdminWorkbench) {
       window.addEventListener('pagehide', clearRootBookingQueue);
       window.addEventListener('member-admin:native-cancellation-opened', () => {
-        if (!ROOT_STATUS_FILTERS.has(state.filter)) return;
+        if (!state.rootEditSelectedDate && !ROOT_STATUS_FILTERS.has(state.filter)) return;
+        clearRootEditDay();
         clearRootStatus();
         renderBookings();
       });
@@ -588,7 +570,17 @@
     els.bookingAdminCrudModalClose.addEventListener('click', closeModal);
     els.bookingAdminCrudModal.addEventListener('click', (event) => { if (event.target === els.bookingAdminCrudModal && window.matchMedia('(max-width:768px)').matches) closeModal(); });
     document.addEventListener('keydown', (event) => { if (event.key === 'Escape') closeModal(); });
-    document.querySelectorAll('[data-booking-filter]').forEach((button) => button.addEventListener('click', () => setFilter(button.dataset.bookingFilter || 'pending')));
+    document.querySelectorAll('[data-booking-filter]').forEach((button) => button.addEventListener('click', () => {
+      const filter = button.dataset.bookingFilter || 'pending';
+      const native = rootBookingQueueVisible();
+      if (native && button.classList.contains('active') && filter === state.filter && !state.rootEditSelectedDate) {
+        if (ROOT_STATUS_FILTERS.has(filter)) void refreshRootStatus(true);
+        else void refreshRootQueue(true);
+        return;
+      }
+      if (native && state.rootEditSelectedDate) clearRootEditDay();
+      setFilter(filter);
+    }));
     window.addEventListener('beforeunload', teardownRealtime);
     window.addEventListener('beforeunload', clearCatalogPriceRefresh);
     window.addEventListener('beforeunload', (event) => {
@@ -739,8 +731,6 @@
       els.bookingAdminQueueSubtab.classList.toggle('hidden', !rootQueue);
       els.bookingAdminPhoneCreateButton.classList.toggle('hidden',!rootQueue);
       els.bookingAdminQueuePanel.querySelector('.booking-admin-queue-modes')?.classList.toggle('hidden',!rootQueue || !snapshotModeAllowed());
-      els.rootBookingCalendarTools.hidden = !rootQueue;
-      els.rootBookingCalendarTools.classList.toggle('hidden', !rootQueue);
       if (state.subtab==='queue' && !wasQueue) clearRootStatus();
       if (state.subtab!=='queue' && (wasQueue || state.booking.bookings.length || state.rootQueueRead ||
         state.rootEditRead || state.rootEditDay || state.rootStatusRead || state.rootStatusResult)) clearRootBookingQueue();
@@ -785,15 +775,8 @@
     return rootPendingQueueAllowed() && state.subtab==='queue' && !els.bookingPanel.hidden && !els.bookingPanel.classList.contains('hidden');
   }
 
-  function syncRootRefresh() {
-    const isHistory=ROOT_STATUS_FILTERS.has(state.filter);
-    els.bookingAdminRootPendingRefresh.disabled = isHistory ? Boolean(state.rootStatusRead) : Boolean(state.rootQueueRead);
-    els.bookingAdminRootPendingRefresh.textContent = isHistory ? '更新目前篩選' : '更新待確認預約';
-  }
-
   function invalidateRootRead() {
     state.rootQueueRead = null;
-    syncRootRefresh();
   }
 
   function applyFilterStyle() {
@@ -809,7 +792,6 @@
     state.rootStatusResult=null;
     state.filter='pending';
     applyFilterStyle();
-    syncRootRefresh();
     clearMessage(els.bookingAdminQueueMessage);
   }
 
@@ -825,7 +807,6 @@
       read.snapshot===window.BusinessContext?.generation && rootStatusVisible();
     state.rootStatusRead=read;
     state.rootStatusResult=null;
-    syncRootRefresh();
     renderBookings();
     showMessage(els.bookingAdminQueueMessage,'正在讀取預約紀錄…','info');
     try {
@@ -846,23 +827,22 @@
     } finally {
       if (state.rootStatusRead===read) {
         state.rootStatusRead=null;
-        syncRootRefresh();
       }
     }
   }
 
-  function clearRootEditDay(resetDate=false) {
+  function clearRootEditDay() {
     state.rootEditRead=null;
     state.rootEditDay=null;
-    if(resetDate) els.rootBookingEditDate.value='';
+    state.rootEditSelectedDate='';
     if(els.bookingAdminCrudModalBody.querySelector('[data-native-booking-edit],[data-native-booking-settlement],[data-native-booking-no-show],[data-native-booking-benefits],[data-native-booking-correction]')) closeModal(true);
   }
 
   async function loadRootEditDay(date) {
-    if(!rootBookingQueueVisible() || !date || els.rootBookingEditDate.value!==date) return false;
+    if(!rootBookingQueueVisible() || !date || state.rootEditSelectedDate!==date) return false;
     const read={date,generation:window.BusinessContext?.generation,queue:state.rootQueueGeneration};
     const current=()=>state.rootEditRead===read && read.generation===window.BusinessContext?.generation &&
-      read.queue===state.rootQueueGeneration && rootBookingQueueVisible() && els.rootBookingEditDate.value===date;
+      read.queue===state.rootQueueGeneration && rootBookingQueueVisible() && state.rootEditSelectedDate===date;
     state.rootEditRead=read;
     try {
       const result=await window.NativeAdminWorkbench.request('admin.booking.participants.edit-list',{date});
@@ -888,7 +868,7 @@
 
   function clearRootBookingQueue() {
     if(els.bookingAdminCrudModalBody.querySelector('[data-native-phone-registration],[data-native-booking-benefits],[data-native-booking-correction]')) closeModal(true);
-    clearRootEditDay(true);
+    clearRootEditDay();
     state.rootQueueGeneration++;
     clearRootStatus();
     invalidateRootRead();
@@ -916,7 +896,6 @@
     if (state.rootQueueRead && state.rootQueueRead.scope === scope) return;
     const read = { scope };
     state.rootQueueRead = read;
-    syncRootRefresh();
     if (manual) clearMessage(els.bookingAdminQueueMessage);
     try {
       const result = await window.NativeAdminWorkbench.request('admin.booking.pending-confirmations', {});
@@ -3379,7 +3358,7 @@
               throw clientError('API_RESPONSE_UNCERTAIN','無法核對登記結果，請先查當日預約。');
             invalidateRootRead();
             window.dispatchEvent(new CustomEvent('member-admin:native-booking-day-invalidated'));
-            els.rootBookingEditDate.value=payload.bookingDate;
+            state.rootEditSelectedDate=payload.bookingDate;
             const loaded=await loadRootEditDay(payload.bookingDate);
             if(!nativeCurrent() || !form.isConnected) return false;
             const visible=loaded && state.rootEditDay?.byId.has(result.bookingId);
@@ -3521,8 +3500,8 @@
           if(hasStoredParticipants) card.append(renderParticipantDetails(booking,group,true));
           if(booking.rootReview) renderRootPendingDecision(card,booking.rootReview,true);
           const origin={
-            current:()=>state.rootEditDay===day && els.rootBookingEditDate.value===day.date,
-            viewIsSelected:()=>els.rootBookingEditDate.value===day.date && !ROOT_STATUS_FILTERS.has(state.filter),
+            current:()=>state.rootEditDay===day && state.rootEditSelectedDate===day.date,
+            viewIsSelected:()=>state.rootEditSelectedDate===day.date && !ROOT_STATUS_FILTERS.has(state.filter),
             refresh:()=>loadRootEditDay(day.date),
             invalidate:()=>{ state.rootEditRead=null; state.rootEditDay=null; renderBookings(); },
             reloadHint:'結算已送出；請重新查詢當日預約確認最新狀態。',
@@ -3695,7 +3674,7 @@
     const filter=state.filter;
     const current=()=>card.isConnected&&scope===window.BusinessContext?.generation&&
       generation===state.rootQueueGeneration&&rootBookingQueueVisible()&&state.queueMode==='standard'&&
-      filter===state.filter&&(day?state.rootEditDay?.date===day.date&&els.rootBookingEditDate.value===day.date:
+      filter===state.filter&&(day?state.rootEditDay?.date===day.date&&state.rootEditSelectedDate===day.date:
         ROOT_STATUS_FILTERS.has(filter)?rootStatusVisible():!state.rootEditDay&&!state.rootEditRead);
     const button=createBookingCopyButton(booking);
     button.classList.add('booking-compact-copy-button');
@@ -4157,14 +4136,14 @@
       if(result?.bookingId!==booking.bookingId)
         throw clientError('API_RESPONSE_UNCERTAIN','無法核對儲存結果，請查看更新後的預約。');
       closeModal(true);
-      if(await refresh() && rootBookingQueueVisible() && els.rootBookingEditDate.value===day.date)
+      if(await refresh() && rootBookingQueueVisible() && state.rootEditSelectedDate===day.date)
         showMessage(els.bookingAdminQueueMessage,'預約已更新。','success');
     } catch(error) {
       if(!relevant() || rootQueueDenied(error)) return;
       if(['BOOKING_CONFLICT','API_RESPONSE_UNCERTAIN','BOOKING_NOT_FOUND','BOOKING_CANCELLATION_PENDING'].includes(error?.code)){
         closeModal(true);
         await refresh();
-        if(rootBookingQueueVisible() && els.rootBookingEditDate.value===day.date)
+        if(rootBookingQueueVisible() && state.rootEditSelectedDate===day.date)
           showMessage(els.bookingAdminQueueMessage,error?.message||'請核對最新預約後再試。','error');
       } else showMessage(message,error?.message||'操作失敗。','error');
     } finally {state.busy=false;finishPending?.();}
@@ -5137,7 +5116,6 @@
       }
       state.filter=next;
       applyFilterStyle();
-      syncRootRefresh();
       if (ROOT_STATUS_FILTERS.has(next)) void refreshRootStatus();
       else renderBookings();
       return;
