@@ -92,7 +92,7 @@
       let lastCheck = 0;
       const revalidate = () => {
         if (!state.idToken || !document.documentElement.dataset.memberAdminReady ||
-            document.visibilityState === 'hidden' || Date.now() - lastCheck < 1000) return;
+            document.visibilityState === 'hidden' || navigator.onLine === false || Date.now() - lastCheck < 1000) return;
         lastCheck = Date.now();
         void refreshData(false).catch((error) => {
           // Authorization failures close the native view through
@@ -103,6 +103,7 @@
       };
       document.addEventListener('visibilitychange', revalidate);
       window.addEventListener('focus', revalidate);
+      window.addEventListener('online', revalidate);
     }
     boot();
   });

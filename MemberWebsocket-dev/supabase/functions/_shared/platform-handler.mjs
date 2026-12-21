@@ -3448,6 +3448,16 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         if(!validId(body.tenantId))throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請確認商家。');
         const params={p_actor:actor,p_tenant_id:body.tenantId};
         if(body.action==='platform.root.merchant-settings.list'){
+          if((body.live!==undefined&&typeof body.live!=='boolean')
+            ||(body.includeOwner!==undefined&&(body.live!==true||typeof body.includeOwner!=='boolean')))
+            throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請確認商家權限同步範圍。');
+          if(body.live===true){
+            const snapshot=await db.rpc('platform_root_merchant_operator_live_snapshot',{
+              ...params,p_include_owner:body.includeOwner===true,
+            });
+            if(snapshot.error)throw databaseError(snapshot.error);
+            return json({ok:true,data:snapshot.data});
+          }
           const result=await db.rpc('platform_root_merchant_settings_with_name',params);
           if(result.error)throw databaseError(result.error);
           return json({ok:true,data:{administrators:result.data||[]}});

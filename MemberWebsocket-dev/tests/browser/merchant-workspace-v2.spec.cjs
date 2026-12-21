@@ -88,12 +88,126 @@ test('AC-SYNC-004 — real browser keeps root review lists current when another 
   expect(manager.errors).toEqual([]);expect(root.errors).toEqual([]);
  }finally{await rootPage.close();await page.close();await h.db.close();}
 });
+for(const trigger of ['reconnect','foreground'])
+test('AC-OP-GRANT-SYNC-001 open root permission editor reconciles a committed change: '+trigger,async({page})=>{
+ test.setTimeout(45000);
+ const h=await setup({origins:[base]});
+ try{
+  await h.qualify();
+  const {tenant}=await h.review(await h.submit(h.owner,'grant-sync-shop','同步測試商家'));
+  for(const name of ['20261205162700_merchant_operator_action_grants.sql','20261211092000_merchant_owner_operation_grants.sql','20261221231000_root_merchant_operator_live_snapshot.sql'])
+    await h.db.exec(fs.readFileSync(path.join(root,'supabase/migrations',name),'utf8'));
+  await h.db.query(`insert into platform_private.merchant_admin_grants(tenant_id,login_line_user_id,display_name,role,state,version,feature_grants)
+    values($1,$2,'同步管理員','operator_admin','active',3,'{"points":true}')`,[tenant.id,h.other]);
+  const write=(expectedVersion,memberLineSettings)=>h.platformCall({
+    action:'platform.root.merchant-settings.save',tenantId:tenant.id,targetLineUserId:h.other,
+    expectedVersion,accessVersion:3,memberLineSettings,clientPageTitle:false,
+  },'root');
+  expect((await write(0,true)).status).toBe(200);
+  const browser=await wire(page,h,'root');
+  await page.goto(base+'/platform/');
+  await page.locator('#tenantList .tenant-card').filter({hasText:tenant.slug}).locator('[data-merchant-operator-open]').click();
+  const modal=page.getByRole('dialog',{name:'一般管理員審核與權限'});
+  const person=modal.locator(`[data-operator-line-user-id="${h.other}"]`);
+  await person.locator('summary').click();
+  const line=person.getByLabel('LINE 設定',{exact:true});
+  await expect(line).toBeChecked();
+  const before=browser.calls.filter(c=>c.action==='platform.root.merchant-settings.list').length;
+  const title=person.getByLabel('網頁抬頭',{exact:true});
+  if(trigger==='reconnect')await title.check();
+  // A second authenticated client commits via the real Edge handler and SQL.
+  expect((await write(1,false)).status).toBe(200);
+  if(trigger==='reconnect')await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+  await expect(line).not.toBeChecked({timeout:7500});
+  await expect(person).toHaveAttribute('open','');
+  if(trigger==='reconnect'){
+   await expect(title).toBeChecked();
+   await person.getByRole('button',{name:'更新核准功能',exact:true}).click();
+   await expect(person.getByRole('status')).toContainText('權限已儲存');
+   const payload=browser.calls.filter(c=>c.action==='platform.root.merchant-settings.save').at(-1);
+   expect(payload).toMatchObject({expectedVersion:2,accessVersion:3,memberLineSettings:false,clientPageTitle:true});
+  }
+  expect(browser.calls.filter(c=>c.action==='platform.root.merchant-settings.list').length).toBeGreaterThan(before);
+  expect(browser.errors).toEqual([]);
+ }finally{await page.close();await h.db.close();}
+});
+
+test('AC-OP-GRANT-SYNC-002 open root dialog refreshes the selected operator status without losing another draft',async({page})=>{
+ test.setTimeout(45000);
+ const h=await setup({origins:[base]});
+ try{
+  await h.qualify();
+  const {tenant}=await h.review(await h.submit(h.owner,'operator-sync-shop','操作同步商家'));
+  for(const name of ['20261205162700_merchant_operator_action_grants.sql','20261211092000_merchant_owner_operation_grants.sql','20261221231000_root_merchant_operator_live_snapshot.sql'])
+    await h.db.exec(fs.readFileSync(path.join(root,'supabase/migrations',name),'utf8'));
+  const editor='U'+'6'.repeat(32);
+  await h.db.query(`insert into platform_private.merchant_admin_grants(tenant_id,login_line_user_id,display_name,role,state,version,feature_grants)
+    values($1,$2,'甲管理員','operator_admin','active',3,'{"points":true}'),
+          ($1,$3,'乙管理員','operator_admin','active',4,'{"points":true}')`,[tenant.id,h.other,editor]);
+  const browser=await wire(page,h,'root');
+  await page.goto(base+'/platform/');
+  await page.locator('#tenantList .tenant-card').filter({hasText:tenant.slug}).locator('[data-merchant-operator-open]').click();
+  const dialog=page.getByRole('dialog',{name:'一般管理員審核與權限'});
+  const a=dialog.locator(`[data-operator-line-user-id="${h.other}"]`);
+  const b=dialog.locator(`[data-operator-line-user-id="${editor}"]`);
+  await a.locator('summary').click();
+  await b.locator('summary').click();
+  const draft=b.getByLabel('網頁抬頭',{exact:true});
+  await draft.check();
+  const suspend=await h.platformCall({action:'platform.root.merchant-operator.review',tenantId:tenant.id,targetLineUserId:h.other,
+    expectedVersion:3,decision:'suspended'},'root');
+  expect(suspend.status).toBe(200,JSON.stringify(suspend.body));
+  await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+  await expect(a.locator('[data-status]')).toHaveText('已停權',{timeout:7500});
+  await expect(a.getByLabel('網頁抬頭',{exact:true})).toHaveCount(0);
+  await expect(b).toHaveAttribute('open','');
+  await expect(draft).toBeChecked();
+  expect(browser.errors).toEqual([]);
+ }finally{await page.close();await h.db.close();}
+});
+
+test('AC-OP-GRANT-SYNC-003 expanded owner controls reconcile only this merchant and reject ordinary readers',async({page})=>{
+ test.setTimeout(45000);
+ const h=await setup({origins:[base]});
+ try{
+  await h.qualify();
+  const {tenant}=await h.review(await h.submit(h.owner,'owner-sync-shop','原申請同步商家'));
+  const {tenant:other}=await h.review(await h.submit(h.owner,'owner-sync-other','另一商家'));
+  for(const name of ['20261205162700_merchant_operator_action_grants.sql','20261211092000_merchant_owner_operation_grants.sql','20261221231000_root_merchant_operator_live_snapshot.sql'])
+    await h.db.exec(fs.readFileSync(path.join(root,'supabase/migrations',name),'utf8'));
+  const request={action:'platform.root.merchant-settings.list',tenantId:tenant.id,live:true,includeOwner:true};
+  expect((await h.platformCall(request,'manager')).status).toBe(403);
+  const write=(expectedVersion,actionGrants)=>h.platformCall({action:'platform.root.merchant-owner-permissions.save',
+    tenantId:tenant.id,targetLineUserId:h.owner,expectedVersion,featureGrants:{points:true},actionGrants},'root');
+  expect((await write(0,['points.grant'])).status).toBe(200);
+  const browser=await wire(page,h,'root');
+  await page.goto(base+'/platform/');
+  await page.locator('#tenantList .tenant-card').locator(`[data-merchant-operator-open="${tenant.id}"]`).click();
+  const modal=page.getByRole('dialog',{name:'一般管理員審核與權限'});
+  const owner=modal.locator(`[data-merchant-owner-line-user-id="${h.owner}"]`);
+  await owner.locator('summary').click();
+  await owner.getByRole('button',{name:'編輯個人功能權限'}).click();
+  await expect(owner.locator('input[value="points.grant"]')).toBeChecked();
+  expect((await write(1,['points.manage'])).status).toBe(200);
+  await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+  await expect(owner.locator('input[value="points.grant"]')).not.toBeChecked({timeout:7500});
+  await expect(owner.locator('input[value="points.manage"]')).toBeChecked();
+  await modal.getByRole('button',{name:'關閉一般管理員審核視窗'}).click();
+  await page.locator('#tenantList .tenant-card').locator(`[data-merchant-operator-open="${other.id}"]`).click();
+  await owner.locator('summary').click();
+  await owner.getByRole('button',{name:'編輯個人功能權限'}).click();
+  await expect(owner.locator('input[value="points.manage"]')).not.toBeChecked();
+  expect(browser.calls.some(c=>c.action===request.action&&c.tenantId===tenant.id&&c.includeOwner===true)).toBe(true);
+  expect(browser.errors).toEqual([]);
+ }finally{await page.close();await h.db.close();}
+});
+
 test('AC-SETTINGS-GRANT-003 — LINE and title are grouped within each approved administrator on mobile',async({page})=>{
  test.setTimeout(45000);const h=await setup({origins:[base]});
  try{
   await h.qualify();const {tenant:a}=await h.review(await h.submit(h.owner,'settings-scope-a','設定店家 A'));
   const {tenant:b}=await h.review(await h.submit(h.owner,'settings-scope-b','設定店家 B'));
-  for(const name of ['20261205162700_merchant_operator_action_grants.sql','20261211092000_merchant_owner_operation_grants.sql'])
+  for(const name of ['20261205162700_merchant_operator_action_grants.sql','20261211092000_merchant_owner_operation_grants.sql','20261221231000_root_merchant_operator_live_snapshot.sql'])
     await h.db.exec(fs.readFileSync(path.join(root,'supabase/migrations',name),'utf8'));
   const pending='U'+'5'.repeat(32);
   await h.db.query(`insert into platform_private.merchant_admin_grants(tenant_id,login_line_user_id,display_name,role,state,version,feature_grants)
@@ -593,7 +707,7 @@ test('Root edits only the original owner personal modules and grouped operations
   const {tenant:a}=await h.review(await h.submit(h.owner,'owner-scope-ui-a','原申請設定 A'));
   const {tenant:b}=await h.review(await h.submit(h.owner,'owner-scope-ui-b','原申請設定 B'));
   await h.db.query("update platform_private.tenants set features=features||'{\"membership\":true}'::jsonb where id=any($1::uuid[])",[[a.id,b.id]]);
-  for(const n of ['20261205162700_merchant_operator_action_grants.sql','20261211092000_merchant_owner_operation_grants.sql'])
+  for(const n of ['20261205162700_merchant_operator_action_grants.sql','20261211092000_merchant_owner_operation_grants.sql','20261221231000_root_merchant_operator_live_snapshot.sql'])
    await h.db.exec(fs.readFileSync(path.join(root,'supabase/migrations',n),'utf8'));
   const browser=await wire(page,h,'root');
   await page.setViewportSize({width:390,height:844});
