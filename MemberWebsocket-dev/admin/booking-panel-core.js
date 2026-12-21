@@ -539,14 +539,17 @@
       setSubtab('queue');
       if (entering && rootPendingQueueAllowed()) void refreshRootQueue();
     });
-    const openStandardRootQueue = () => {
+    const openStandardRootQueue = ({refreshOnEnter=true}={}) => {
       if (!rootPendingQueueAllowed()) return false;
-      if (state.subtab !== 'queue') setSubtab('queue');
+      const entering = state.subtab !== 'queue';
+      if (entering) setSubtab('queue');
       if (state.queueMode !== 'standard') setQueueMode('standard');
-      return rootBookingQueueVisible();
+      if (!rootBookingQueueVisible()) return false;
+      if (entering && refreshOnEnter) void refreshRootQueue();
+      return true;
     };
     els.bookingAdminRootPendingRefresh.addEventListener('click', () => {
-      if (!openStandardRootQueue()) return;
+      if (!openStandardRootQueue({refreshOnEnter:false})) return;
       if (ROOT_STATUS_FILTERS.has(state.filter)) void refreshRootStatus(true);
       else void refreshRootQueue(true);
     });

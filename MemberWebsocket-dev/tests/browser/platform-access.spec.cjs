@@ -2463,6 +2463,27 @@ for (const width of [390,1280]) test('AC-QUEUE-PARITY '+width+': same merchant g
  }
 });
 
+for(const navigation of ['date','back','refresh']) test('AC-QUEUE-CALENDAR-ENTRY: initial tab can open pending reviews via '+navigation,async({page})=>{
+ const {card,calls,queueReads,reason}=await openRootPending(page,{rejectTest:true,
+  onEditList:({ok,id,updatedAt})=>ok({bookings:[{bookingId:id,updatedAt,status:'pending',bookingDate:'2099-01-15',
+   startTime:'10:00',endTime:'11:00',memberDisplayName:'合成預約人'}],groups:{}}),
+ });
+ expect(queueReads()).toHaveLength(0);
+ const query=page.getByRole('form',{name:'依日期查詢一般預約'});
+ if(navigation==='date'){
+  await query.getByLabel('預約日期').fill('2099-01-15');
+  await query.getByRole('button',{name:'查詢當日預約'}).click();
+ }else if(navigation==='back') await query.getByRole('button',{name:'返回待確認'}).click();
+ else await page.getByRole('button',{name:'更新待確認預約'}).click();
+ await card.locator('summary').click();
+ await expect(card.getByRole('button',{name:'確認預約',exact:true})).toBeVisible();
+ await card.getByRole('button',{name:'拒絕預約',exact:true}).click();
+ await expect(card.getByLabel('拒絕原因').locator('option').filter({hasText:reason.label})).toHaveCount(1);
+ expect(queueReads()).toHaveLength(1);
+ expect(calls.filter(c=>c.action==='admin.booking.participants.edit-list')).toHaveLength(navigation==='date'?1:0);
+ expect(calls.filter(c=>c.action==='admin.booking.status.update')).toHaveLength(0);
+});
+
 test.describe('touch-enabled date widths',()=>{
  test.use({hasTouch:true});
 for(const width of [320,390,768]) {
