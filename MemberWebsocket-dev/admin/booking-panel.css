@@ -892,3 +892,6 @@
 [data-theme="dark"] .booking-phone-service-stack .selected-service-remove{
   color:var(--theme-danger-text,#ffab99);border-color:rgba(240,138,118,.24)
 }
+
+/* The native cancellation filters have their own read state and controls. */
+[data-cancellation-active] { display: none !important; }

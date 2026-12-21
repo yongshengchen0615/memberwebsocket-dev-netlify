@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  if (window.NativeAdminWorkbench) return;
+  const native = window.NativeAdminWorkbench;
 
   const FALLBACK_POLL_MS = 12000;
   const REALTIME_RECONCILE_MS = 120000;
@@ -23,6 +23,9 @@
   let requestRows = [];
   let cancelledRows = [];
   const els = {};
+  let nativeRevision = 0;
+  let nativeWrite = false;
+  let nativeRequestsLoaded = false;
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', waitForBookingPanel);
   else waitForBookingPanel();
@@ -90,6 +93,24 @@
     requestButton.addEventListener('click', () => activateMode(MODE_REQUESTS));
     cancelledButton.addEventListener('click', () => activateMode(MODE_CANCELLED));
     filter.querySelectorAll('[data-booking-filter]').forEach((button) => button.addEventListener('click', () => activateMode(MODE_CORE)));
+    if (native) {
+      const refresh = document.createElement('button');
+      refresh.type = 'button';
+      refresh.className = 'button button-outline';
+      refresh.textContent = '重新讀取取消預約';
+      els.bookingCancellationReviewMessage.before(refresh);
+      els.nativeRefresh = refresh;
+      els.rootRefresh = document.getElementById('bookingAdminRootPendingRefresh');
+      els.rootQuery = document.getElementById('rootBookingEditQuery');
+      els.rootMessage = document.getElementById('bookingAdminQueueMessage');
+      refresh.addEventListener('click', () => void refreshNative());
+      for (const event of ['native-admin:access-ended','pagehide','member-admin-session-cleared',
+        'member-admin:native-cancellation-closed']) window.addEventListener(event, resetNative);
+      window.addEventListener('member-admin:booking-queue-mode-changed', event => {
+        if (event.detail?.mode !== 'standard') resetNative();
+      });
+      return;
+    }
     document.getElementById('bookingAdminRefreshButton')?.addEventListener('click', () => window.setTimeout(() => refresh(false, true), 150));
     document.addEventListener('visibilitychange', onVisibilityChange);
     window.addEventListener('focus', onFocus);
@@ -220,6 +241,64 @@
     realtimeConnected = false;
   }
 
+  function resetNative() {
+    nativeRevision++;
+    requestRows = [];
+    cancelledRows = [];
+    nativeRequestsLoaded = false;
+    directMode = false;
+    config = null;
+    els.bookingCancellationReviewList.replaceChildren();
+    clearMessage();
+    activateMode(MODE_CORE);
+    updateFilterLabels();
+  }
+
+  function nativeVisible() {
+    const session = native.getSession();
+    return session && window.BusinessWorkspace?.allows('booking') === true && !els.filter.closest('.hidden, [hidden]') &&
+      activeMode !== MODE_CORE;
+  }
+
+  async function refreshNative(message = '') {
+    if (!nativeVisible() || nativeWrite) return;
+    const mode = activeMode;
+    const generation = window.BusinessContext?.generation;
+    const revision = ++nativeRevision;
+    const current = () => revision === nativeRevision &&
+      generation === window.BusinessContext?.generation && nativeVisible() && mode === activeMode;
+    config = native.getSession()?.config;
+    els.bookingCancellationReviewList.replaceChildren();
+    els.bookingCancellationReviewEmpty.classList.add('hidden');
+    els.bookingCancellationReviewCount.textContent = '—';
+    els.nativeRefresh.disabled = true;
+    showMessage('正在讀取取消預約…', 'info');
+    try {
+      const data = await native.request('admin.booking.cancellation.records', {
+        view: mode === MODE_REQUESTS ? 'requests' : 'history',
+      });
+      if (!current()) return;
+      if (!Array.isArray(data?.records) || !['direct','approval'].includes(data.cancellationMode) ||
+        data.records.some(row => !row?.bookingId || !row.updatedAt ||
+          !(mode === MODE_REQUESTS ? ['pending','confirmed'].includes(row.status) : row.status === 'cancelled')))
+        throw new Error('無法確認取消預約資料，請重新讀取。');
+      directMode = data.cancellationMode === 'direct';
+      if (mode === MODE_REQUESTS) {
+        requestRows = data.records;
+        nativeRequestsLoaded = true;
+      } else cancelledRows = data.records;
+      updateFilterLabels();
+      if (mode !== activeMode) return refreshNative(message);
+      renderActiveMode();
+      if (message) showMessage(message, 'success');
+      else clearMessage();
+    } catch (error) {
+      if (current()) showMessage(error?.message || '無法讀取取消預約，請重新讀取。', 'error');
+    } finally {
+      if (current()) els.nativeRefresh.disabled = nativeWrite;
+    }
+  }
+
   function activateMode(mode) {
     activeMode = [MODE_REQUESTS, MODE_CANCELLED].includes(mode) ? mode : MODE_CORE;
     els.requestButton.classList.toggle('active', activeMode === MODE_REQUESTS);
@@ -228,7 +307,18 @@
     if (activeMode === MODE_CORE) {
       els.bookingCancellationReview.classList.add('hidden');
       els.coreQueue.classList.remove('hidden');
-      if (!els.coreQueue.children.length) els.coreEmpty.classList.remove('hidden');
+      if (native) {
+        nativeRevision++;
+        requestRows = [];
+        cancelledRows = [];
+        nativeRequestsLoaded = false;
+        config = null;
+        els.bookingCancellationReviewList.replaceChildren();
+        clearMessage();
+        [els.rootRefresh,els.rootQuery,els.rootMessage,els.coreEmpty].forEach(element => element?.removeAttribute('data-cancellation-active'));
+
+      }
+      if (!native && !els.coreQueue.children.length) els.coreEmpty.classList.remove('hidden');
       return;
     }
 
@@ -236,8 +326,21 @@
     els.coreQueue.classList.add('hidden');
     els.coreEmpty.classList.add('hidden');
     els.bookingCancellationReview.classList.remove('hidden');
-    renderActiveMode();
-    refresh(false, activeMode === MODE_CANCELLED);
+    if (native) {
+      window.dispatchEvent(new Event('member-admin:native-cancellation-opened'));
+      els.filter.querySelectorAll('[data-booking-filter]').forEach(button=>button.classList.remove('active'));
+      [els.rootRefresh,els.rootQuery,els.rootMessage,els.coreEmpty].forEach(element => element?.setAttribute('data-cancellation-active',''));
+      if (nativeWrite) {
+        nativeRevision++;
+        els.bookingCancellationReviewList.replaceChildren();
+        els.bookingCancellationReviewEmpty.classList.add('hidden');
+        els.bookingCancellationReviewCount.textContent = '—';
+        showMessage('正在等待取消申請的處理結果…', 'info');
+      } else void refreshNative();
+    } else {
+      renderActiveMode();
+      refresh(false, activeMode === MODE_CANCELLED);
+    }
   }
 
   async function refresh(showSuccess, includeBookings) {
@@ -313,7 +416,7 @@
 
   function updateFilterLabels() {
     // Existing requests made before frontdesk activation can still be reviewed.
-    const showLegacyRequests = !directMode || requestRows.length > 0;
+    const showLegacyRequests = !directMode || requestRows.length > 0 || (native && !nativeRequestsLoaded);
     els.requestButton.hidden = !showLegacyRequests;
     els.requestButton.classList.toggle('hidden', !showLegacyRequests);
     const requestLabel = directMode ? '待處理取消' : '取消申請';
@@ -404,13 +507,15 @@
     article.dataset.bookingEndTime = String(row.endTime || '');
     article.dataset.bookingStartAt = String(row.startAt || '');
     article.dataset.bookingEndAt = String(row.endAt || '');
-    article.dataset.bookingCopyContactName = bookingContactName(row);
-    article.dataset.bookingCopyContactSalutation = globalThis.BookingCopyText?.bookingPersonSalutation?.(row) || '';
-    article.dataset.bookingCopyFirstParticipantGender = String(row.firstParticipantGender || '');
-    article.dataset.bookingFrontdeskReplacement = String(row.frontdeskReplacement === true);
-    article.dataset.bookingCopyPhone = row.frontdeskReplacement === true ? '' : String(row.contactPhone || '—');
-    article.dataset.bookingCopyGroup = JSON.stringify({ partySize: row.partySize || row.participants?.length || 1, participants: row.participants?.length ? row.participants : Number(row.partySize || 1) === 1 ? [{ position: 1, technicianName: row.technicianName || '現場安排', items: row.items || [] }] : [] });
-    article.dataset.bookingCopyItems = JSON.stringify(row.items || []);
+    if(!native){
+      article.dataset.bookingCopyContactName = bookingContactName(row);
+      article.dataset.bookingCopyContactSalutation = globalThis.BookingCopyText?.bookingPersonSalutation?.(row) || '';
+      article.dataset.bookingCopyFirstParticipantGender = String(row.firstParticipantGender || '');
+      article.dataset.bookingFrontdeskReplacement = String(row.frontdeskReplacement === true);
+      article.dataset.bookingCopyPhone = row.frontdeskReplacement === true ? '' : String(row.contactPhone || '—');
+      article.dataset.bookingCopyGroup = JSON.stringify({ partySize: row.partySize || row.participants?.length || 1, participants: row.participants?.length ? row.participants : Number(row.partySize || 1) === 1 ? [{ position: 1, technicianName: row.technicianName || '現場安排', items: row.items || [] }] : [] });
+      article.dataset.bookingCopyItems = JSON.stringify(row.items || []);
+    }
 
     const heading = document.createElement('div');
     heading.className = 'booking-admin-booking-heading';
@@ -456,9 +561,12 @@
 
     const gender = document.createElement('p');
     gender.className = 'booking-received-contact-gender';
-    gender.dataset.recordedContactSalutation = article.dataset.bookingCopyContactSalutation;
-    gender.dataset.firstParticipantGender = article.dataset.bookingCopyFirstParticipantGender;
-    gender.textContent = `預約人性別：${globalThis.BookingCopyText?.contactGenderLabel(gender.dataset.recordedContactSalutation) || '未填'}`;
+    const recordedSalutation=globalThis.BookingCopyText?.bookingPersonSalutation?.(row) || '';
+    if(!native){
+      gender.dataset.recordedContactSalutation = article.dataset.bookingCopyContactSalutation;
+      gender.dataset.firstParticipantGender = article.dataset.bookingCopyFirstParticipantGender;
+    }
+    gender.textContent = `預約人性別：${globalThis.BookingCopyText?.contactGenderLabel(recordedSalutation) || '未填'}`;
     summary.appendChild(gender);
 
     appendParticipants(summary, row.participants || [], row.firstParticipantGender);
@@ -469,8 +577,22 @@
     copyButton.dataset.bookingAdminAction = 'copy-booking';
     copyButton.textContent = '複製預約內容';
     copyButton.setAttribute('aria-label', `複製 ${bookingContactName(row)} 的預約內容`);
-    copyButton.addEventListener('click', () => copyBooking(copyButton, row));
-    summary.appendChild(copyButton);
+    if (native) {
+      const mode=activeMode,revision=nativeRevision,scope=window.BusinessContext?.generation;
+      const valid=()=>nativeVisible() && activeMode===mode && nativeRevision===revision &&
+        window.BusinessContext?.generation===scope && !nativeWrite;
+      if (window.BookingCopyFormat?.bindWorkbenchRecord(copyButton,{
+        bookingDate:row.bookingDate,startTime:row.startTime,endTime:row.endTime,startAt:row.startAt,endAt:row.endAt,
+        name:bookingContactName(row),phone:row.contactPhone,firstParticipantGender:row.firstParticipantGender,
+        partySize:row.partySize,participants:(row.participants||[]).map((person,index)=>({
+          ...person,memberNote:person.memberNote||(index===0?row.memberNote:''),
+        })),
+        adminNote:row.adminNote,omitContact:row.frontdeskReplacement===true,cancelled:row.status==='cancelled',
+      },valid)) summary.appendChild(copyButton);
+    } else {
+      copyButton.addEventListener('click', () => copyBooking(copyButton, row));
+      summary.appendChild(copyButton);
+    }
 
     article.appendChild(summary);
 
@@ -567,7 +689,7 @@
   }
 
   async function copyBooking(button, booking) {
-    if (button.disabled) return;
+    if (button.disabled || (native && (!nativeVisible() || !button.isConnected))) return;
     const originalLabel = button.textContent;
     button.disabled = true;
     try {
@@ -623,12 +745,45 @@
     if (!copied) throw new Error('COPY_FAILED');
   }
 
+  async function reviewNative(row, approving, actions) {
+    if (!nativeVisible() || nativeWrite || !actions.isConnected || activeMode !== MODE_REQUESTS) return;
+    const revision = nativeRevision;
+    const generation = window.BusinessContext?.generation;
+    const current = () => revision === nativeRevision &&
+      generation === window.BusinessContext?.generation && nativeVisible();
+    const decision = approving ? 'approved' : 'rejected';
+    nativeWrite = true;
+    els.nativeRefresh.disabled = true;
+    els.bookingCancellationReviewList.querySelectorAll('[data-booking-admin-action]').forEach(button => { button.disabled = true; });
+    showMessage('正在處理取消申請…', 'info');
+    let message = '';
+    try {
+      const result = await native.request('admin.booking.cancellation.review', {
+        bookingId:row.bookingId, expectedUpdatedAt:row.updatedAt, decision,
+      });
+      if (result?.booking?.bookingId !== row.bookingId || result.booking.decision !== decision ||
+        result.booking.status !== (approving ? 'cancelled' : row.status))
+        throw new Error('無法確認取消申請的結果。');
+      message = approving ? '已確認取消，原預約時段已重新開放。' : '已保留預約，取消申請已結束。';
+      if (generation === window.BusinessContext?.generation && native.getSession())
+        window.dispatchEvent(new Event('member-admin:native-booking-day-invalidated'));
+    } catch (error) {
+      if (current()) showMessage((error?.message || '無法確認處理結果。') + ' 請先重新讀取清單核對，不會自動重送。', 'error');
+    } finally {
+      nativeWrite = false;
+      if (nativeVisible() && (!current() || message)) void refreshNative(current() ? message : '');
+      else if (current()) els.nativeRefresh.disabled = false;
+    }
+  }
+
   async function review(row, action, actions) {
     const approving = action === 'admin.approve';
     const message = approving
       ? `確認取消 ${row.memberDisplayName || '此會員'} ${bookingDateTime(row)} 的預約？\n\n確認後原時段會重新開放。`
       : `確定保留 ${row.memberDisplayName || '此會員'} 的原預約？`;
+    if (native && (!nativeVisible() || nativeWrite || !actions.isConnected)) return;
     if (!window.confirm(message)) return;
+    if (native) return reviewNative(row, approving, actions);
     actions.querySelectorAll('button').forEach((button) => { button.disabled = true; });
     const finishPending = window.AdminBookingUX?.begin?.();
     try {

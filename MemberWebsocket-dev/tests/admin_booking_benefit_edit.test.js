@@ -20,14 +20,19 @@ test('admin booking ticket edits are atomic and concurrency guarded', () => {
 
 test('admin operations reuse canonical booking benefit eligibility and server-side validation', () => {
   const source = read('supabase/functions/booking-admin-operations/index.ts');
-  assert.match(source, /loadBookingBenefits/);
+  const shared = read('supabase/functions/_shared/admin-booking-benefits.ts');
+  assert.match(source, /import \{ editableBenefitContext, hydrateAdminBooking, validateAdminBenefitChoices \} from "\.\.\/_shared\/admin-booking-benefits\.ts"/);
+  assert.match(source, /await editableBenefitContext\(supabase, bookingId, makeBenefitError, mapDatabaseError\)/);
+  assert.match(source, /validateAdminBenefitChoices\(requested, context, makeBenefitError\)/);
+  assert.match(shared, /loadBookingBenefits/);
   assert.match(source, /admin\.booking\.benefits\.list/);
   assert.match(source, /admin\.booking\.benefits\.update/);
   assert.match(source, /admin_replace_booking_benefit_selections_request/);
   assert.match(source, /BOOKING_BENEFIT_SERVICE_REQUIRED/);
   assert.match(source, /POINT_TICKET_INSUFFICIENT_POINTS/);
   assert.match(source, /booking_benefit_selections_one_pending_ticket_idx/);
-  assert.match(source, /管理端不可代替會員領取/);
+  assert.match(shared, /管理端不可代替會員領取/);
+  assert.doesNotMatch(shared, /claim_event_ticket\(/);
   assert.doesNotMatch(source, /admin\.booking\.benefits\.update[\s\S]{0,4000}claim_event_ticket/);
 });
 

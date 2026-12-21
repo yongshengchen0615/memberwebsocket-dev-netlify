@@ -1293,14 +1293,15 @@ async function adminCreatePhoneBooking(supabase: SupabaseClient, identity: Ident
   return { bookingId: row.id, bookingSource: "phone", status: row.status };
 }
 
-async function adminBookings(supabase: SupabaseClient): Promise<Json[]> {
+type AdminBookingRecordView = "confirmed" | "completed" | "no_show" | "all";
+async function adminBookings(supabase: SupabaseClient, view?: AdminBookingRecordView): Promise<Json[]> {
   const today = taipeiDate();
-  const pending = await supabase.from("bookings")
+  const pending = !view || view === "all" ? await supabase.from("bookings")
     .select("*, members!bookings_member_id_fkey(display_name, member_code)")
     .eq("status", "pending")
     .order("booking_date", { ascending: true })
     .order("start_time", { ascending: true })
-    .limit(250);
+    .limit(250) : {data: [], error: null};
   if (pending.error) throw mapDatabaseError(pending.error);
 
   const recent = await supabase.from("bookings")
@@ -1312,18 +1313,31 @@ async function adminBookings(supabase: SupabaseClient): Promise<Json[]> {
   if (recent.error) throw mapDatabaseError(recent.error);
 
   // Include historical no-shows beyond the rolling seven-day operations view.
-  const noShows = await supabase.from("bookings")
+  const noShows = !view || view === "all" || view === "no_show" ? await supabase.from("bookings")
     .select("*, members!bookings_member_id_fkey(display_name, member_code)")
     .eq("status", "no_show")
     .order("booking_date", { ascending: false })
     .order("start_time", { ascending: false })
-    .limit(100);
+    .limit(100) : {data: [], error: null};
   if (noShows.error) throw mapDatabaseError(noShows.error);
 
   const rows = new Map<string, any>();
   for (const row of [...(pending.data || []), ...(recent.data || []), ...(noShows.data || [])]) rows.set(row.id, row);
   const sorted = [...rows.values()].sort((a, b) => `${a.booking_date} ${a.start_time}`.localeCompare(`${b.booking_date} ${b.start_time}`));
-  return await hydrateBookings(supabase, sorted);
+  if (!view) return await hydrateBookings(supabase, sorted);
+
+  // Preserve the ordinary 400-row recent window before filtering. Moving the
+  // filter before LIMIT could include rows not shown in the ordinary console.
+  const matching = view === "all" ? sorted : sorted.filter(row => row.status === view);
+  const bookings: Json[] = [];
+  for (let start = 0; start < matching.length; start += 40) {
+    for (const item of await hydrateBookings(supabase, matching.slice(start, start + 40))) {
+      // The status screen does not need stored client request identifiers.
+      const { requestId: _requestId, ...booking } = item;
+      bookings.push(booking);
+    }
+  }
+  return bookings;
 }
 
 async function adminBookingSummary(supabase: SupabaseClient, identity: Identity): Promise<Json> {
@@ -1750,4 +1764,15 @@ async function registerNativePhoneBooking(args: Json, quote: Json): Promise<Json
   return result.data;
 }
 
-export default { fetch: businessHandler('booking-api', handleRequest), readNativePhoneSlots, registerNativePhoneBooking };
+async function readNativeBookingStatusRecords(
+  supabase: SupabaseClient, view: AdminBookingRecordView,
+): Promise<Json[]> {
+  try {
+    return await adminBookings(supabase, view);
+  } catch (error) {
+    if (error instanceof ApiError) throw new PlatformError(error.status,error.code,error.message);
+    throw error;
+  }
+}
+
+export default { fetch: businessHandler('booking-api', handleRequest), readNativePhoneSlots, registerNativePhoneBooking, readNativeBookingStatusRecords };

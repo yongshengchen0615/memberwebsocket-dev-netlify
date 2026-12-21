@@ -2,7 +2,7 @@ import { completeBookingServiceTypes, compactBookingConditionNames } from "../_s
 import { operatorOfferFeature, saveOperatorOfferRules } from '../_shared/operator-offer-rules.mjs';
 import { PlatformError } from '../_shared/platform-policy.mjs';
 import { adminPointSettingsClient, isExpiredCard, mapTicketTemplate } from '../_shared/admin-point-settings.mjs';
-import { businessEnv, businessContext, businessFetch as fetch, businessHandler, deploymentAdminChannelId, memberSystemFooter } from '../_shared/business-runtime.ts';
+import { businessEnv, businessContext, businessFetch as fetch, businessHandler, deploymentAdminChannelId, memberSystemFooter, withNativeGrantNotice } from '../_shared/business-runtime.ts';
 import { syncRevision } from '../_shared/sync-revision.mjs';
 import { loadAdminOverviewStats } from '../_shared/admin-overview-stats.mjs';
 import { removeMember } from "../_shared/member-removal.ts";
@@ -738,14 +738,14 @@ async function membersPage(supabase: SupabaseClient, page = 1, pageSize = 100, q
   return { members, memberPage: { page: Math.min(safePage,totalPages), pageSize: safePageSize, total, totalPages, query: normalizedQuery, memberKind: isTestAccount ? "test" : "real" } };
 }
 
-async function memberPresenceForLineUserIds(supabase: SupabaseClient, lineUserIds: string[]): Promise<Json> {
+async function memberPresenceForLineUserIds(supabase: SupabaseClient, lineUserIds: string[], nativeRealOnly = false): Promise<Json> {
   const normalized = [...new Set(lineUserIds.map((value) => asText(value,120)).filter(Boolean))];
   if (normalized.length > 100) throw new ApiError(400,"INVALID_MEMBER_PRESENCE_REQUEST","一次最多查詢 100 位會員上線狀態。");
   if (!normalized.length) return { members:[],onlineWindowMs:PRESENCE_ONLINE_WINDOW_MS };
 
-  const membersResult = await supabase.from("members")
-    .select("id,line_user_id")
-    .in("line_user_id",normalized);
+  const lookup = supabase.from("members").select("id,line_user_id").in("line_user_id",normalized);
+  if(nativeRealOnly) lookup.eq("is_test_account",false);
+  const membersResult = await lookup;
   if (membersResult.error) throw mapDatabaseError(membersResult.error);
   const memberRows = membersResult.data || [];
   const memberIds = memberRows.map((row:any) => row.id);
@@ -803,7 +803,7 @@ async function adminMemberRecords(supabase: SupabaseClient, lineUserId: string, 
       ? supabase.from("event_ticket_claims").select("event_ticket_id").eq("member_id",member.id)
       : empty(),
     off("booking") ? empty() : supabase.from("bookings").select("id,request_id,service_id,technician_id,booking_date,start_time,end_time,start_at,end_at,status,member_note,total_duration_minutes,party_size,confirmed_at,rejected_at,cancelled_at,completed_at,cancellation_requested_at,cancellation_reviewed_at,cancellation_decision,created_at,updated_at").eq("member_id",member.id).order("booking_date",{ ascending:false }).order("start_time",{ ascending:false }),
-    off("booking") ? empty() : supabase.from("booking_completion_settlements").select("booking_id,service_minutes,reward_details,created_at").eq("member_id",member.id).order("created_at",{ ascending:false }),
+    off("booking") ? empty() : supabase.from("booking_completion_settlements").select(off("points") ? "booking_id,service_minutes,created_at" : "booking_id,service_minutes,reward_details,created_at").eq("member_id",member.id).order("created_at",{ ascending:false }),
     supabase.from("audit_logs").select("id,audit_id,action,detail,created_at").eq("target_type","member").eq("target_id",member.line_user_id).in("action",[...PRESENCE_ACTIONS]).order("created_at",{ ascending:false }),
     nativeFeatures ? empty() : supabase.from("automation_test_cases").select("id,run_id,case_order,case_key,name,domain,status,failure_code,failure_message,started_at,completed_at,duration_ms,created_at,updated_at").eq("member_id",member.id).order("created_at",{ ascending:false }).limit(100),
   ]);
@@ -1043,7 +1043,7 @@ async function adminMemberRecords(supabase: SupabaseClient, lineUserId: string, 
       cancellationDecision:row.cancellation_decision || "",
       settlement:settlement ? {
         serviceMinutes:Number(settlement.service_minutes || 0),
-        rewardDetails:settlement.reward_details || null,
+        rewardDetails:off("points") ? null : settlement.reward_details || null,
         createdAt:settlement.created_at || "",
       } : null,
       createdAt:row.created_at,
@@ -1710,7 +1710,7 @@ async function grantMessagePresets(supabase: SupabaseClient, includeArchived = t
 }
 
 type GrantNotificationResult = {
-  status: "sent" | "failed" | "skipped";
+  status: "sent" | "failed" | "skipped" | "unknown";
   message: string;
 };
 
@@ -1746,11 +1746,12 @@ async function grantAvailableTicketSection(
   memberId: string,
   tierKey: string,
   grantedCardIds: string[],
+  nativeVisibility?: {points:boolean;events:boolean},
 ): Promise<string> {
   const today = taipeiDate();
   const ticketBlocks: string[] = [];
 
-  const pointCardsResult = await supabase
+  const pointCardsResult = nativeVisibility?.points===false ? {data:[],error:null} : await supabase
     .from("point_cards")
     .select("id,card_id,title,status,expiry_mode,expires_on")
     .eq("status","active");
@@ -1758,7 +1759,7 @@ async function grantAvailableTicketSection(
 
   const activePointCards = (pointCardsResult.data || []).filter((row:any) => !isExpiredCard(row));
   const pointCardsToIssue = activePointCards.filter((row:any) => grantedCardIds.includes(String(row.card_id)));
-  if (pointCardsToIssue.length) {
+  if (!nativeVisibility && pointCardsToIssue.length) {
     await Promise.all(pointCardsToIssue.map(async (row:any) => {
       const issueResult = await supabase.rpc("issue_eligible_point_tickets",{ p_member_id:memberId,p_point_card_id:row.id });
       if (issueResult.error) throw mapDatabaseError(issueResult.error);
@@ -1788,7 +1789,7 @@ async function grantAvailableTicketSection(
     );
   }
 
-  const eventTicketsResult = await supabase
+  const eventTicketsResult = nativeVisibility?.events===false ? {data:[],error:null} : await supabase
     .from("event_tickets")
     .select("id,title,status,starts_on,ends_on,quota,allowed_tier_keys,created_at")
     .eq("status","active")
@@ -1850,6 +1851,12 @@ async function grantAvailableTicketSection(
     : "";
 }
 
+// Native dispatch is granted once by the committed award, with its own
+// stable request key. Legacy callers must retain their original no-abort path.
+function nativeGrantNoticeDeliveryOptions(retryKey?:string):{signal?:AbortSignal} {
+  return retryKey ? {signal:AbortSignal.timeout(6000)} : {};
+}
+
 async function pushGrantNotification(
   supabase: SupabaseClient,
   lineUserId: string,
@@ -1862,6 +1869,8 @@ async function pushGrantNotification(
   totalServiceMinutes: number,
   tierKey: string,
   tierLabel: string,
+  nativeRetryKey?: string,
+  nativeVisibility?: {points:boolean;events:boolean},
 ): Promise<GrantNotificationResult> {
   const token = await lineMessagingToken(supabase);
   if (!token) return { status:"failed",message:"LINE Messaging API 尚未設定。" };
@@ -1914,7 +1923,7 @@ async function pushGrantNotification(
   if (!sections.length) return { status:"skipped",message:"本次沒有需要推播的發放內容。" };
 
   try {
-    const ticketSection = await grantAvailableTicketSection(supabase,memberId,tierKey,cardIds);
+    const ticketSection = await grantAvailableTicketSection(supabase,memberId,tierKey,cardIds,nativeVisibility);
     if (ticketSection) sections.push(ticketSection);
   } catch {
     // 票券摘要屬於附加資訊；同步失敗時仍需送出主要發放通知，避免成功發放卻沒有 LINE 訊息。
@@ -1937,8 +1946,9 @@ async function pushGrantNotification(
       headers:{
         "Authorization":"Bearer " + token,
         "Content-Type":"application/json",
-        "X-Line-Retry-Key":crypto.randomUUID(),
+        "X-Line-Retry-Key":nativeRetryKey || crypto.randomUUID(),
       },
+      ...nativeGrantNoticeDeliveryOptions(nativeRetryKey),
       body:JSON.stringify(body),
     });
   } catch {
@@ -1952,7 +1962,8 @@ async function pushGrantNotification(
       result:"failed",
       detail:{ requestId:requestIdValue,reason:"network_error" },
     });
-    return { status:"failed",message:"發放已成功，但 LINE 推播連線失敗。" };
+    return nativeRetryKey ? {status:"unknown",message:"發放已完成，無法確認 LINE 通知；請勿重新發放。"}
+      : { status:"failed",message:"發放已成功，但 LINE 推播連線失敗。" };
   }
 
   const lineRequestId = response.headers.get("x-line-request-id") || "";
@@ -1968,6 +1979,8 @@ async function pushGrantNotification(
   });
 
   if (!response.ok) {
+    if(nativeRetryKey&&(response.status>=500||response.status===408))
+      return {status:"unknown",message:"發放已完成，無法確認 LINE 通知；請勿重新發放。"};
     return { status:"failed",message:"發放已成功，但 LINE 推播未送達。" };
   }
   return { status:"sent",message:"發放成功，LINE 通知已送出。" };
@@ -3375,6 +3388,8 @@ async function readNativeAdminMemberWorkspace(supabase:SupabaseClient,action:str
     if(action==='admin.members.list')
       return await membersPage(supabase,Number(body.memberPage??1),Number(body.memberPageSize??100),
         asText(body.memberQuery,100),'real',undefined,true);
+    if(action==='admin.members.presence.list')
+      return await memberPresenceForLineUserIds(supabase,body.lineUserIds as string[],true);
     if(action==='admin.member-records.list')
       return await adminMemberRecords(supabase,requireText(body.lineUserId,'會員識別',120),features);
     throw new ApiError(403,'WORKBENCH_ACTION_UNAVAILABLE','工作台未開放此操作。');
@@ -3384,4 +3399,36 @@ async function readNativeAdminMemberWorkspace(supabase:SupabaseClient,action:str
   }
 }
 
-export default { fetch: businessHandler('api', handleRequest, { maxRequestBytes: MAX_REQUEST_BYTES, allowedOrigins }), readNativeAdminMemberWorkspace };
+type NativeGrantNoticeProof = {
+  memberId:string; lineUserId:string; requestId:string;
+  points:{cardId:string;amount:number}[]; serviceMinutes:number; presetMessage:string;
+};
+
+async function readNativeGrantNoticePresets(supabase:SupabaseClient):Promise<Json> {
+  const rows=await supabase.from('grant_message_presets').select('preset_id,title,message')
+    .eq('status','active').order('sort_order',{ascending:true}).order('created_at',{ascending:true}).order('preset_id',{ascending:true});
+  if(rows.error)throw new PlatformError(503,'PLATFORM_DATABASE_UNAVAILABLE','無法讀取商家的預設訊息。');
+  return {presets:(rows.data||[]).map(row=>({presetId:row.preset_id,title:row.title,message:row.message,status:'active'}))};
+}
+
+async function sendNativeGrantNotice(
+ target:{tenantId:string,business:string},proof:NativeGrantNoticeProof,byService:boolean,authorize:()=>Promise<void>,
+):Promise<GrantNotificationResult>{
+ const feature=byService||!proof.points.length?'membership':'points';
+ const required=byService?['membership','points','booking']:proof.points.length?['membership','points']:['membership'];
+ return withNativeGrantNotice(target,feature,required,authorize,async()=>{
+  const scoped=createClient(env('SUPABASE_URL'),env('SUPABASE_SERVICE_ROLE_KEY'));
+  const row=await scoped.from('members').select('id,display_name')
+    .eq('id',proof.memberId).eq('line_user_id',proof.lineUserId).eq('is_test_account',false)
+    .eq('status','active').maybeSingle();
+  if(row.error||!row.data)return {status:'skipped',message:'發放已完成，目前無法確認會員通知資格。'};
+  const [settings,total]=await Promise.all([tierSettings(scoped),serviceMinutesForMembers(scoped,[row.data.id])]);
+  const minutes=total.get(row.data.id)||0,tier=tierForMinutes(settings,minutes);
+  return pushGrantNotification(scoped,proof.lineUserId,row.data.display_name||'會員',row.data.id,
+    proof.requestId,proof.points,proof.serviceMinutes,proof.presetMessage,minutes,tier.tier_key,tier.tier_label,proof.requestId,{
+      points:businessContext()?.features?.points===true,events:businessContext()?.features?.events===true,
+    });
+ });
+}
+
+export default { fetch: businessHandler('api', handleRequest, { maxRequestBytes: MAX_REQUEST_BYTES, allowedOrigins }), readNativeAdminMemberWorkspace, readNativeGrantNoticePresets, sendNativeGrantNotice };

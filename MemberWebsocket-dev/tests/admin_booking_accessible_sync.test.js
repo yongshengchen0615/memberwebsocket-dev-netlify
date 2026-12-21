@@ -121,6 +121,7 @@ test('accessible review keeps completed records with pending completed and all f
   const admin = read('admin/booking-accessible-admin.js');
   const receiptAdmin = read('admin/booking-receipt-admin.js');
   const receiptApi = read('supabase/functions/booking-receipt-api/index.ts');
+  const receiptList = read('supabase/functions/_shared/admin-receipt-list.ts');
   const css = read('admin/booking-accessible-admin.css');
   assert.match(admin, /data-accessible-filter="pending"/);
   assert.match(admin, /data-accessible-filter="completed"/);
@@ -129,20 +130,18 @@ test('accessible review keeps completed records with pending completed and all f
   assert.match(admin, /查看紀錄/);
   assert.match(admin, /openRecord\(receipt\)/);
   assert.match(receiptAdmin, /accessibleRecords/);
-  assert.match(receiptApi, /accessibleRecords/);
-  assert.match(receiptApi, /reviewStatus:status==="awaiting_review"\?"pending":status==="bound"\?"completed"/);
-  assert.match(receiptApi, /booking_completion_settlements/);
-  assert.match(receiptApi, /booking_benefit_selections/);
+  assert.match(receiptApi, /data=await adminList\(supabase,/);
+  assert.match(receiptList, /accessibleRecords/);
+  assert.match(receiptList, /reviewStatus:status==="awaiting_review"\?"pending":status==="bound"\?"completed"/);
+  assert.match(receiptList, /booking_completion_settlements/);
+  assert.match(receiptList, /booking_benefit_selections/);
   assert.match(css, /accessible-admin-history-tabs/);
   assert.match(css, /accessible-admin-record-detail/);
 });
 
 
 test('completed accessible review can reopen its bound receipt snapshot', () => {
-  const receiptApi = read('supabase/functions/booking-receipt-api/index.ts');
-  const start = receiptApi.indexOf('async function adminUrl');
-  const end = receiptApi.indexOf('function selectionLimit', start);
-  const adminUrl = receiptApi.slice(start, end);
+  const adminUrl = read('supabase/functions/_shared/admin-receipt-url.ts');
   assert.match(adminUrl, /eq\("submission_mode","accessible"\)/);
   assert.match(adminUrl, /in\("status",\["awaiting_review","bound"\]\)/);
   assert.doesNotMatch(adminUrl, /is\("booking_id",null\)/);

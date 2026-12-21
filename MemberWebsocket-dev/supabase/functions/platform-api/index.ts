@@ -1,3 +1,10 @@
+import { editableBenefitContext, validateAdminBenefitChoices } from '../_shared/admin-booking-benefits.ts';
+import { adminBookingRecordDetail } from '../_shared/admin-booking-record-detail.ts';
+import { adminCancellationRecords } from '../_shared/admin-cancellation-records.ts';
+import bookingReceiptApi from '../booking-receipt-api/index.ts';
+import { adminUrl as adminReceiptUrl } from '../_shared/admin-receipt-url.ts';
+import { tenantStoragePath } from '../_shared/tenant-storage-path.ts';
+import { adminList as adminReceiptList } from '../_shared/admin-receipt-list.ts';
 import memberApi from '../api/index.ts';
 import bookingApi from '../booking-api/index.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2.57.0';
@@ -36,6 +43,50 @@ export const handler = createPlatformHandler({
     db.schema('business_'+tenant.tenantId.replaceAll('-','')) as unknown as Parameters<typeof adminDayBookingCopy>[0],
     date,databaseError,(status,code,message)=>new PlatformError(status,code,message),
   ),
+  readNativeBookingBenefitCatalog: async (tenant,input) => {
+    const scoped = Object.assign(db.schema('business_'+tenant.tenantId.replaceAll('-','')), {
+      businessFeatures: tenant.features, businessEntitlements: tenant.entitlements,
+    }) as unknown as Parameters<typeof editableBenefitContext>[0];
+    const makeError=(status:number,code:string,message:string)=>new PlatformError(status,code,message);
+    const data=await editableBenefitContext(scoped,input.bookingId,makeError,databaseError,input.expectedUpdatedAt);
+    if (input.benefits) validateAdminBenefitChoices(input.benefits,data,makeError);
+    return {booking:{
+      bookingId:data.booking.bookingId,updatedAt:data.booking.updatedAt,status:data.booking.status,
+      items:data.booking.items,benefits:data.booking.benefits,
+    },catalog:data.catalog};
+  },
+  readNativeBookingRecordDetail: (tenant,input) => adminBookingRecordDetail(
+    db.schema('business_'+tenant.tenantId.replaceAll('-','')) as unknown as Parameters<typeof adminBookingRecordDetail>[0],
+    input,(status,code,message)=>new PlatformError(status,code,message),
+  ),
+  readNativeBookingStatusRecords: (tenant,view) => bookingApi.readNativeBookingStatusRecords(
+    db.schema('business_'+tenant.tenantId.replaceAll('-','')) as unknown as Parameters<typeof bookingApi.readNativeBookingStatusRecords>[0],
+    view,
+  ),
+  readNativeCancellationRecords: async (tenant,view) => {
+    const data=await adminCancellationRecords(
+      db.schema('business_'+tenant.tenantId.replaceAll('-','')) as unknown as Parameters<typeof adminCancellationRecords>[0],
+      (status,code,message)=>new PlatformError(status,code,message),view,
+    );
+    if(!Array.isArray(data.requests))throw new PlatformError(503,'PLATFORM_DATABASE_UNAVAILABLE','目前無法讀取取消紀錄。');
+    return data.requests;
+  },
+  registerNativeSnapshot: bookingReceiptApi.registerNativeSnapshot,
+  readNativeReceiptOptions: bookingReceiptApi.readNativeReceiptOptions,
+  readNativeReceiptUrl: (tenant,input) => adminReceiptUrl(
+    db.schema('business_'+tenant.tenantId.replaceAll('-','')),
+    input,
+    (path,expires)=>db.storage.from('booking-receipts').createSignedUrl(tenantStoragePath(path,tenant.tenantId),expires),
+    (status,code,message)=>new PlatformError(status,code,message),
+  ),
+  readNativeReceiptList: (tenant) => adminReceiptList(
+    db.schema('business_'+tenant.tenantId.replaceAll('-','')) as unknown as Parameters<typeof adminReceiptList>[0],
+    (status,code,message)=>new PlatformError(status,code,message),
+  ),
+  readNativeGrantNoticePresets:(tenant)=>memberApi.readNativeGrantNoticePresets(
+    db.schema('business_'+tenant.tenantId.replaceAll('-','')) as unknown as Parameters<typeof memberApi.readNativeGrantNoticePresets>[0],
+  ),
+  sendNativeGrantNotice:memberApi.sendNativeGrantNotice,
   readNativeMemberWorkspace: (tenant,action,input) => {
     // Platform handler only calls this after verifying the actual session.
     // The schema profile derives solely from that verified tenant UUID.

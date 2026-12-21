@@ -1,3 +1,4 @@
+import { directFrontdeskCancellationEnabled } from './frontdesk-cancellation-mode.mjs';
 import { validRelayDestination } from './mobilerun-route-input.mjs';
 import { validBookingCopyDate } from "./admin-booking-day-page.mjs";
 import { businessResponse } from './business-policy.mjs';
@@ -44,7 +45,49 @@ function nativePointsDto(data) {
     stats:{activeCardCount:projected.cards.filter(row=>row.status==='active'&&!row.expired).length}};
 }
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const correctionVersion=x=>nativeDate(x)&&validBookingCopyDate(x.slice(0,10))&&
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(x);
+const correctionSubMillis=value=>(/\.(\d{1,6})/.exec(value)?.[1]||'').padEnd(6,'0').slice(3);
+const sameCorrectionVersion=(left,right)=>Date.parse(left)===Date.parse(right)&&
+  correctionSubMillis(left)===correctionSubMillis(right);
+// Compare against the bounded, database-generated quote; JSON object ordering
+// can change in transport, but item ordering remains part of the quote.
+const matchesCorrectionQuote=(server,client)=>{
+  if(server===client)return true;
+  if(Array.isArray(server))return Array.isArray(client)&&server.length===client.length&&
+    server.every((item,index)=>matchesCorrectionQuote(item,client[index]));
+  if(!record(server)||!record(client))return false;
+  const keys=Object.keys(server);
+  return keys.length===Object.keys(client).length&&
+    keys.every(key=>Object.hasOwn(client,key)&&matchesCorrectionQuote(server[key],client[key]));
+};
+const correctionQuoteKeys=new Set(['before','after','serviceMinutesDelta','pointDeltas','friendBookingBonusMinutesDelta','alreadyApplied']);
+const validCorrectionQuote=value=>record(value)&&Object.keys(value).every(key=>correctionQuoteKeys.has(key))&&
+  [value.before,value.after].every(row=>record(row)&&Number.isSafeInteger(row.serviceMinutes)&&
+    row.serviceMinutes>=0&&Array.isArray(row.rewards)&&Array.isArray(row.friendRewards)&&Number.isSafeInteger(row.friendRewardMinutes))&&
+  value.serviceMinutesDelta===value.after.serviceMinutes-value.before.serviceMinutes&&
+  Array.isArray(value.pointDeltas)&&value.pointDeltas.every(row=>record(row)&&typeof row.memberId==='string'&&uuid.test(row.memberId)&&
+    typeof row.pointCardId==='string'&&uuid.test(row.pointCardId)&&typeof row.cardTitle==='string'&&Number.isSafeInteger(row.delta))&&
+  (value.friendBookingBonusMinutesDelta===undefined||Number.isSafeInteger(value.friendBookingBonusMinutesDelta))&&
+  (value.alreadyApplied===undefined||value.alreadyApplied===true);
 const SQL_ERRORS = {
+  MESSAGE_PRESET_NOT_AVAILABLE:[400,'選擇的預設訊息目前無法使用。'],
+  CORRECTION_CONTEXT_REQUIRED:[409,'原訂單的獎勵技師紀錄無法唯一確認，不能安全補正，請先核對歷史資料。'],
+  CORRECTION_REASON_REQUIRED:[400,'請填寫更正原因。'],
+  CORRECTION_PREVIEW_STALE:[409,'補正差額已變更，請重新預覽後確認。'],
+  BOOKING_COMPLETION_REQUIRES_SETTLEMENT:[409,'找不到原始結算，無法補正。'],
+  INVALID_REQUEST_ID:[400,'操作編號不正確，請重新開啟訂單。'],
+  REQUEST_ID_CONFLICT:[409,'這個操作編號已用於其他更正，請重新載入。'],
+  INVALID_SERVICE_TIME_BALANCE:[409,'更正後的服務時數不足，無法扣回。'],
+
+  INVALID_BOOKING_BENEFITS:[400,'預約票券資料格式不正確。'],
+  BOOKING_BENEFIT_NOT_AVAILABLE:[409,'其中一項預約優惠目前已不可使用，請更新預約後再試。'],
+  BOOKING_BENEFIT_LOCATION_REQUIRED:[409,'其中一張票券需要定位核銷，無法綁定至預約。'],
+  BOOKING_BENEFIT_ALREADY_RESERVED:[409,'其中一張票券已被另一筆預約選用。'],
+  POINT_TICKET_INSUFFICIENT_POINTS:[409,'會員目前可用點數不足，請減少選用票券。'],
+  INSUFFICIENT_POINTS:[409,'會員目前的可用點數不足，無法扣回。'],
+  EVENT_TICKET_DAILY_LIMIT_REACHED:[409,'此日活動票券張數已達上限。'],
+  TICKET_BATCH_LIMIT_EXCEEDED:[409,'選用的集點卡票券超過單次上限。'],
   BOOKING_SERVICE_CONFLICT:[409,'這個預約項目已變更，請重新載入。'],
   BOOKING_SERVICE_PRICE_DRAFT_IN_USE:[409,'請先撤回這個預約項目的預存調價，再移除項目。'],
   FRONTDESK_SHARE_UNAVAILABLE:[409,'無法選用此商家的共用通知，請確認來源仍開放且已授權。'],
@@ -81,6 +124,11 @@ const SQL_ERRORS = {
   BOOKING_TECHNICIAN_SERVICE_NOT_ALLOWED:[409,'指定技師無法提供這筆預約的服務。'],
   BOOKING_FEMALE_TECHNICIAN_REQUIRED:[409,'這個服務需指定女技師。'],
   BOOKING_PARTICIPANT_GENDER_REQUIRED:[409,'此服務需要有預約人的性別資料。'],
+  RECEIPT_NOT_FOUND:[404,'找不到這筆收據。'],
+  RECEIPT_NOT_PENDING:[409,'這筆快照已處理或不在待審狀態。'],
+  INVALID_BOOKING_TRANSITION:[409,'目前預約狀態不能取消，請重新載入。'],
+  BOOKING_NO_SHOW_TOO_EARLY:[409,'服務結束並超過適用寬限時間後才能標記無故未到。'],
+  BOOKING_NO_SHOW_NOT_ALLOWED:[409,'只有未進入快照審核的待確認或已確認預約可標記。'],
   BOOKING_NOT_FOUND:[404,'找不到這筆預約。'],
   CANCELLATION_NOT_PENDING:[409,'這筆預約目前沒有待確認的取消申請。'],
   INVALID_CANCELLATION_DECISION:[400,'請確認要取消或保留原預約。'],
@@ -137,6 +185,7 @@ const SQL_ERRORS = {
   REMOVAL_STORAGE_PENDING:[503,'會員已停用，私人檔案尚未清除，請重試移除。'],
   PLATFORM_MEMBER_REMOVAL_IN_PROGRESS:[409,'此會員資料正在移除，無法重新啟用。'],
   PLATFORM_FEATURE_DISABLED:[403,'此功能尚未核准。'], PLATFORM_RESUME_NOT_READY:[409,'商家尚未完成開通，無法復權。'], TENANT_EXPIRED:[403,'使用期限已到，請聯絡總管理員。'],
+  FEATURE_DISABLED:[403,'這次結算所需的會員或票券功能尚未開通。'],
   PLATFORM_DUPLICATE_SLUG:[409,'商家代碼已被使用。'], PLATFORM_REQUEST_CONFLICT:[409,'這個操作識別碼已用於其他內容。'],
   RELAY_CONFIG_CONFLICT:[409,'聊天室設定已有變動，請重新載入再儲存。'],
   RELAY_ROUTE_CHANGED:[409,'聊天室名單已有變動，請重新讀取設定。'],
@@ -167,6 +216,10 @@ const SQL_ERRORS = {
   SERVICE_COMPANION_REQUIRED:[400,'此加購項目需搭配主服務。'],
   INVALID_SERVICE_MINUTES:[400,'總服務時間須介於 1–1440 分鐘。'],
   SERVICE_NOT_AVAILABLE:[409,'服務項目已變更，請重新選擇。'],
+  BOOKING_DISABLED_MEMBER_CONFIRM_REQUIRED:[409,'會員已停用，請先確認是否不發放會員獎勵。'],
+  BOOKING_DISABLED_MEMBER_STATE_CHANGED:[409,'會員狀態已變更，請重新檢視預約。'],
+  RECEIPT_AWAITING_REVIEW_REQUIRED:[409,'收據狀態已變更，請重新載入。'],
+  MEMBERSHIP_REQUIRED:[409,'會員目前無法結算，請核對會員狀態。'],
   INVALID_SERVICE_ITEMS:[400,'請確認服務項目與數量。'],
   SERVICE_GRANT_PREVIEW_STALE:[409,'服務項目或集點規則已變更，請重新預覽。'],
   PLATFORM_REMOVAL_SCOPE_INVALID:[409,'資料歸屬無法安全確認，已停止移除。'],
@@ -189,7 +242,7 @@ const normalizeGrantInput = value => {
   if(Object.hasOwn(value,'technician'))grants.technician=value.technician;
   return grants;
 };
-export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdentity = verifyIdentity, trustedAdminChannelId = async () => null, trustedPlatformChannelId = async () => null, encryptionKey, allowedOrigins, fetchImpl = fetch, publicSupabaseUrl, verifiedMemberOaBindingsJson = '', allowedActions = null, readNativeBookingDay = /** @type {((tenant: {tenantId:string}, date: string)=>Promise<Record<string,unknown>>) | null} */ (null), readNativePhoneSlots = /** @type {((tenant: {tenantId:string}, input: Record<string,unknown>)=>Promise<Record<string,unknown>>) | null} */ (null), registerNativePhoneBooking = /** @type {((args:Record<string,unknown>, quote:Record<string,unknown>)=>Promise<Record<string,unknown>>) | null} */ (null), readNativeMemberWorkspace = /** @type {((tenant: {tenantId:string, features:Record<string,boolean>},action: string, input: Record<string,unknown>)=>Promise<any>) | null} */ (null), renderTechnicianReviewNotice = /** @type {typeof import("./technician-review-notice.ts").renderTechnicianReviewNotice | null} */ (null) }) {
+export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdentity = verifyIdentity, trustedAdminChannelId = async () => null, trustedPlatformChannelId = async () => null, encryptionKey, allowedOrigins, fetchImpl = fetch, publicSupabaseUrl, verifiedMemberOaBindingsJson = '', allowedActions = null, registerNativeSnapshot = /** @type {((tenant: {tenantId:string, features:Record<string,boolean>, entitlements:Record<string,unknown>}, args:Record<string,unknown>, review:Record<string,unknown>)=>Promise<Record<string,unknown>>) | null} */ (null), readNativeReceiptOptions = /** @type {((tenant: {tenantId:string, features:Record<string,boolean>, entitlements:Record<string,unknown>}, receiptId:string)=>Promise<Record<string,unknown>>) | null} */ (null), readNativeReceiptUrl = /** @type {((tenant: {tenantId:string}, input:Record<string,string>)=>Promise<Record<string,unknown>>) | null} */ (null), readNativeReceiptList = /** @type {((tenant: {tenantId:string})=>Promise<Record<string,unknown>>) | null} */ (null), readNativeBookingBenefitCatalog = /** @type {((tenant:{tenantId:string,features:Record<string,boolean>,entitlements:Record<string,unknown>},input:{bookingId:string,expectedUpdatedAt:string,benefits?:Array<{kind:'points'|'event',id:string}>})=>Promise<{booking:Record<string,unknown>,catalog:Record<string,unknown>}>) | null} */ (null), readNativeBookingRecordDetail = /** @type {((tenant:{tenantId:string},input:{bookingId:string,expectedUpdatedAt:string})=>Promise<Record<string,unknown>>) | null} */ (null), readNativeBookingStatusRecords = /** @type {((tenant:{tenantId:string},view:'confirmed'|'completed'|'no_show'|'all')=>Promise<unknown[]>) | null} */ (null), readNativeCancellationRecords = /** @type {((tenant:{tenantId:string},view:'requests'|'history')=>Promise<unknown[]>) | null} */ (null), readNativeBookingDay = /** @type {((tenant: {tenantId:string}, date: string)=>Promise<Record<string,unknown>>) | null} */ (null), readNativePhoneSlots = /** @type {((tenant: {tenantId:string}, input: Record<string,unknown>)=>Promise<Record<string,unknown>>) | null} */ (null), registerNativePhoneBooking = /** @type {((args:Record<string,unknown>, quote:Record<string,unknown>)=>Promise<Record<string,unknown>>) | null} */ (null), readNativeGrantNoticePresets = /** @type {((tenant:{tenantId:string})=>Promise<Record<string,unknown>>) | null} */ (null), sendNativeGrantNotice = /** @type {typeof import('../api/index.ts').default.sendNativeGrantNotice | null} */ (null), readNativeMemberWorkspace = /** @type {((tenant: {tenantId:string, features:Record<string,boolean>},action: string, input: Record<string,unknown>)=>Promise<any>) | null} */ (null), renderTechnicianReviewNotice = /** @type {typeof import("./technician-review-notice.ts").renderTechnicianReviewNotice | null} */ (null) }) {
   const moduleCredentials = async (current, feature) => {
     const stored=await db.rpc('platform_module_credentials',{p_tenant_id:current.id,p_feature:feature});
     if(stored.error)throw databaseError(stored.error);
@@ -338,9 +391,16 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           ['admin.ticket-visibility.save',['visibility','visibilityPolicy',true]],
         ]);
         const ticketRule=ticketRules.get(body.action);
-        const readMembership=['admin.members.list','admin.member-records.list'].includes(body.action);
+        const readMembership=['admin.members.list','admin.members.presence.list','admin.member-records.list'].includes(body.action);
         const writeMemberStatus=body.action==='admin.member.update';
         const readCancellationQueue=body.action==='admin.booking.cancellation.queue';
+        const readRecordDetail=body.action==='admin.booking.record.detail';
+        const readCompletedCorrection=body.action==='admin.booking.completed.preview';
+        const writeCompletedCorrection=body.action==='admin.booking.completed.correct';
+        const readBookingBenefits=body.action==='admin.booking.benefits.list';
+        const writeBookingBenefits=body.action==='admin.booking.benefits.update';
+        const readStatusRecords=body.action==='admin.booking.status.records';
+        const readCancellationRecords=body.action==='admin.booking.cancellation.records';
         const writeCancellationDecision=body.action==='admin.booking.cancellation.review';
         const bookingEditList=body.action==='admin.booking.participants.edit-list';
         const bookingServiceEdit=body.action==='admin.booking.participants.items.update';
@@ -351,6 +411,15 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         const writePhoneRegistration=body.action==='admin.booking.phone.create';
         const readBookingDay=body.action==='admin.booking.calendar.day-copy';
         const readPendingBookingConfirmations=body.action==='admin.booking.pending-confirmations';
+        const writeBookingReceiptRegister=body.action==='admin.booking.receipt.register';
+        const writeBookingReceiptDismiss=body.action==='admin.booking.receipt.dismiss';
+        const readBookingReceiptList=body.action==='admin.booking.receipt.list';
+        const readBookingReceiptUrl=body.action==='admin.booking.receipt.url';
+        const readBookingReceiptOptions=body.action==='admin.booking.receipt.options';
+        const readBookingCompletionPreview=body.action==='admin.booking.status.complete.preview';
+        const writeBookingCancel=body.action==='admin.booking.status.cancel';
+        const writeBookingNoShow=body.action==='admin.booking.status.no-show';
+        const writeBookingComplete=body.action==='admin.booking.status.complete';
         const writeBookingConfirm=body.action==='admin.booking.status.update'&&body.status==='confirmed';
         const writeBookingReject=body.action==='admin.booking.status.update'&&body.status==='rejected';
         const readMemberDirectEventTicket=body.action==='admin.member-event-tickets.catalog';
@@ -361,14 +430,15 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         const readServiceGrantCatalog=body.action==='admin.service-grants.catalog';
         const readServiceGrantPreview=body.action==='admin.service-grants.preview';
         const writeServiceGrant=body.action==='admin.service-grants.add';
+        const readNoticePresets=body.action==='admin.member-grants.notice-presets';
         const readGrantPresets=body.action==='admin.grant-message-presets.list';
         const writeGrantPreset=body.action==='admin.grant-message-presets.save';
         const readModuleLine=body.action==='platform.native-line.get';
         const writeModuleLine=['platform.line.save','platform.notifications.save'].includes(body.action);
         const readClientDisplay=body.action==='platform.client-display.get';
         const writeClientDisplay=body.action==='platform.title.save';
-        const readAdmin=body.surface==='admin'&&(readPhoneSlots||bookingEditList||bookingServiceRead||bookingTechnicianRead||readCancellationQueue||readBookingDay||readPendingBookingConfirmations||readMembership||readMemberDirectEventTicket||readGrantPresets||readServiceGrantCatalog||readServiceGrantPreview||(ticketRule&&ticketRule[2]===false)||readModuleLine||readClientDisplay||['admin.bootstrap','admin.terms.list','admin.pointcards.list'].includes(body.action)||nativeOfferReads.has(body.action)||nativeFixedReads.has(body.action)||nativeBookingReads.has(body.action)||nativeCatalogReads.has(body.action)||readTechnician||readTechnicianReview);
-        const writeAdmin=body.surface==='admin'&&(writePhoneRegistration||bookingServiceEdit||bookingTechnicianEdit||writeCancellationDecision||writeBookingConfirm||writeBookingReject||writeMemberStatus||writeMemberDirectEventTicket||writeMemberRemoval||writeMemberLogout||writeMemberGrant||writeServiceGrant||writeGrantPreset||writeRosterProfile||discardRosterProfile||(ticketRule&&ticketRule[2]===true)||writeModuleLine||writeClientDisplay||['admin.member-tiers.save','admin.terms.draft.save','admin.terms.activate'].includes(body.action)
+        const readAdmin=body.surface==='admin'&&(readBookingReceiptList||readBookingReceiptUrl||readBookingReceiptOptions||readBookingCompletionPreview||readPhoneSlots||bookingEditList||bookingServiceRead||bookingTechnicianRead||readRecordDetail||readCompletedCorrection||readBookingBenefits||readStatusRecords||readCancellationRecords||readCancellationQueue||readBookingDay||readPendingBookingConfirmations||readMembership||readMemberDirectEventTicket||readNoticePresets||readGrantPresets||readServiceGrantCatalog||readServiceGrantPreview||(ticketRule&&ticketRule[2]===false)||readModuleLine||readClientDisplay||['admin.bootstrap','admin.terms.list','admin.pointcards.list'].includes(body.action)||nativeOfferReads.has(body.action)||nativeFixedReads.has(body.action)||nativeBookingReads.has(body.action)||nativeCatalogReads.has(body.action)||readTechnician||readTechnicianReview);
+        const writeAdmin=body.surface==='admin'&&(writeBookingReceiptRegister||writeBookingReceiptDismiss||writePhoneRegistration||bookingServiceEdit||bookingTechnicianEdit||writeCancellationDecision||writeCompletedCorrection||writeBookingBenefits||writeBookingCancel||writeBookingNoShow||writeBookingComplete||writeBookingConfirm||writeBookingReject||writeMemberStatus||writeMemberDirectEventTicket||writeMemberRemoval||writeMemberLogout||writeMemberGrant||writeServiceGrant||writeGrantPreset||writeRosterProfile||discardRosterProfile||(ticketRule&&ticketRule[2]===true)||writeModuleLine||writeClientDisplay||['admin.member-tiers.save','admin.terms.draft.save','admin.terms.activate'].includes(body.action)
           ||(pointsRoute&&body.action!=='admin.pointcards.list')||nativeOfferWrites.has(body.action)||nativeFixedWrites.has(body.action)||nativeBookingWrites.has(body.action)||nativeCatalogWrites.has(body.action)||offerCopy||writeTechnician);
         const isDesk=body.surface==='frontdesk'&&(readDesk||writeDesk);
         if(!isDesk&&!readAdmin&&!writeAdmin)
@@ -393,6 +463,209 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         if(limit.error)throw databaseError(limit.error);
         if(!limit.data)throw new PlatformError(429,'RATE_LIMITED','操作過於頻繁，請稍後再試。');
         if(readAdmin||writeAdmin){
+          const snapshotConfig=async()=>{
+            const res=await db.rpc('platform_business_context_v2',{p_actor:null,p_slug:tenant.business});
+            if(res.error)throw databaseError(res.error);
+            const row=res.data;
+            if(!row||row.id!==tenant.tenantId||row.slug!==tenant.business||
+              row.runtime_schema!=='business_'+tenant.tenantId.replaceAll('-',''))
+              throw new PlatformError(403,'BUSINESS_FORBIDDEN','商家資料範圍已變更。');
+            const config=publicTenant(row);
+            if(!config.capabilities.dataPlaneVerified||config.features?.booking!==true||config.features?.points!==true)
+              throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通快照審核。');
+            return {version:config.version,features:config.features,entitlements:config.entitlements};
+          };
+          if(readCompletedCorrection||writeCompletedCorrection){
+            const apply=writeCompletedCorrection;
+            const fields=new Set(['action','business','surface','workbenchSession','bookingId','expectedUpdatedAt',
+              'requestId','reason','participants',...(apply?['expectedPreview']:[])]);
+            if(Object.keys(body).some(key=>!fields.has(key))||typeof body.bookingId!=='string'||!uuid.test(body.bookingId)||
+              !correctionVersion(body.expectedUpdatedAt)||typeof body.requestId!=='string'||!/^[A-Za-z0-9_-]{8,120}$/.test(body.requestId)||
+              typeof body.reason!=='string'||!body.reason.trim()||[...body.reason.trim()].length>500||body.reason.includes('\u0000')||
+              (apply&&(!validCorrectionQuote(body.expectedPreview)||Object.hasOwn(body.expectedPreview,'alreadyApplied'))))
+              throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請確認訂單版本、更正原因和補正預覽。');
+            const positions=new Set();
+            if(!Array.isArray(body.participants)||body.participants.length<1||body.participants.length>10||
+              body.participants.some(person=>{
+                if(!record(person)||Object.keys(person).some(key=>key!=='position'&&key!=='items')||
+                  !Number.isInteger(person.position)||person.position<1||person.position>10||positions.has(person.position)||
+                  !Array.isArray(person.items)||person.items.length>20)return true;
+                positions.add(person.position);
+                const services=new Set();
+                return person.items.some(item=>{
+                  if(!record(item)||Object.keys(item).some(key=>!['serviceId','quantity','minutes'].includes(key))||
+                    typeof item.serviceId!=='string'||!uuid.test(item.serviceId)||
+                    !Number.isInteger(item.quantity)||item.quantity<1||item.quantity>2||
+                    !Number.isInteger(item.minutes)||item.minutes<1||item.minutes>720)return true;
+                  const key=item.serviceId.toLowerCase();
+                  if(services.has(key))return true;
+                  services.add(key);return false;
+                });
+              }))throw new PlatformError(400,'INVALID_BOOKING_ITEMS','請確認實際服務項目、分鐘與數量。');
+            if(tenant.settingsOnly===true||tenant.features?.booking!==true)
+              throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通預約功能。');
+            const config=await db.rpc('platform_business_context_v2',{p_actor:null,p_slug:tenant.business});
+            if(config.error)throw databaseError(config.error);
+            const row=config.data;
+            if(!uuid.test(tenant.tenantId)||row?.id!==tenant.tenantId||row.slug!==tenant.business||
+              row.runtime_schema!=='business_'+tenant.tenantId.replaceAll('-',''))
+              throw new PlatformError(403,'BUSINESS_FORBIDDEN','商家資料範圍已變更。');
+            const cfg=publicTenant(row);
+            if(!cfg.capabilities.dataPlaneVerified||cfg.features.booking!==true)
+              throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通預約功能。');
+            if(!Number.isSafeInteger(cfg.version))
+              throw new PlatformError(503,'PLATFORM_DATABASE_UNAVAILABLE','目前無法確認商家設定版本。');
+            const bookingId=body.bookingId.toLowerCase(),expectedUpdatedAt=body.expectedUpdatedAt;
+            const participants=body.participants.map(person=>({position:person.position,
+              items:person.items.map(item=>({serviceId:item.serviceId.toLowerCase(),quantity:item.quantity,minutes:item.minutes}))}));
+            // The service-only transaction repeats session/config authorization and
+            // keeps calculation, locking, old ledger effects and the quote comparison together.
+            const result=await db.rpc('platform_root_native_completed_booking_correct',{
+              p_slug:tenant.business,p_session_hash:digest,p_booking:bookingId,p_expected:expectedUpdatedAt,
+              p_request_id:body.requestId,p_reason:body.reason.trim(),p_participants:participants,p_apply:apply,
+              p_expected_preview:apply?body.expectedPreview:null,p_expected_config_version:cfg.version,
+            });
+            if(result.error)throw databaseError(result.error);
+            const adjustment=result.data?.adjustment,booking=result.data?.booking;
+            const {alreadyApplied,...quoted}=record(adjustment)?adjustment:{};
+            if(!validCorrectionQuote(adjustment)||booking?.bookingId!==bookingId||booking.status!=='completed'||
+              typeof booking.memberId!=='string'||!uuid.test(booking.memberId)||!correctionVersion(booking.updatedAt)||
+              (!apply&&!sameCorrectionVersion(expectedUpdatedAt,booking.updatedAt))||
+              (apply&&!matchesCorrectionQuote(quoted,body.expectedPreview)))
+              throw new PlatformError(503,'API_RESPONSE_UNCERTAIN','無法確認補正結果，請先更新預約清單。');
+            return json({ok:true,data:{adjustment,booking:{bookingId,memberId:booking.memberId,
+              updatedAt:apply?booking.updatedAt:expectedUpdatedAt,status:booking.status}}});
+          }
+          if(readBookingBenefits||writeBookingBenefits){
+            const fields=new Set(['action','business','surface','workbenchSession','bookingId','expectedUpdatedAt',
+              ...(writeBookingBenefits?['benefits']:[])]);
+            const exactVersion=value=>nativeDate(value)&&validBookingCopyDate(value.slice(0,10))&&
+              /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(value);
+            const microsBelowMillisecond=value=>(/\.(\d{1,6})/.exec(value)?.[1]||'').padEnd(6,'0').slice(3);
+            const sameVersion=(left,right)=>Date.parse(left)===Date.parse(right)&&
+              microsBelowMillisecond(left)===microsBelowMillisecond(right);
+            if(Object.keys(body).some(key=>!fields.has(key))||typeof body.bookingId!=='string'||!uuid.test(body.bookingId)||
+              !exactVersion(body.expectedUpdatedAt))
+              throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請重新確認預約版本。');
+            const bookingId=body.bookingId.toLowerCase(),expectedUpdatedAt=body.expectedUpdatedAt;
+            const seen=new Set();
+            const benefits=writeBookingBenefits?body.benefits:undefined;
+            if(writeBookingBenefits&&(!Array.isArray(benefits)||benefits.length>20||benefits.some(item=>{
+              if(!record(item)||Object.keys(item).some(key=>key!=='kind'&&key!=='id')||!['points','event'].includes(item.kind)||
+                typeof item.id!=='string'||!item.id||item.id.length>160||item.id!==item.id.trim()||/[\x00-\x1f\x7f]/.test(item.id))return true;
+              const key=item.kind+':'+item.id;
+              if(seen.has(key))return true;
+              seen.add(key);return false;
+            })))throw new PlatformError(400,'INVALID_BOOKING_BENEFITS','請確認預約票券資料。');
+            const permits=scope=>scope?.settingsOnly!==true&&scope?.features?.booking===true&&
+              (scope.features.points===true||scope.features.events===true);
+            const getConfig=async()=>{
+              const result=await db.rpc('platform_business_context_v2',{p_actor:null,p_slug:tenant.business});
+              if(result.error)throw databaseError(result.error);
+              const row=result.data;
+              if(!uuid.test(tenant.tenantId)||row?.id!==tenant.tenantId||row.slug!==tenant.business||
+                row.runtime_schema!=='business_'+tenant.tenantId.replaceAll('-',''))
+                throw new PlatformError(403,'BUSINESS_FORBIDDEN','商家資料範圍已變更。');
+              const cfg=publicTenant(row);
+              if(!cfg.capabilities.dataPlaneVerified||!permits(cfg))
+                throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通預約票券。');
+              if(!Number.isSafeInteger(cfg.version))throw new PlatformError(503,'PLATFORM_DATABASE_UNAVAILABLE','無法確認商家設定版本。');
+              return cfg;
+            };
+            if(!permits(tenant))throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通預約票券。');
+            if(!readNativeBookingBenefitCatalog)throw new PlatformError(503,'PLATFORM_DATABASE_UNAVAILABLE','無法取得預約票券。');
+            const cfg=await getConfig();
+            // Intersection explicitly avoids revealing a kind if either current
+            // proof source denies it. Calendar reserved benefits are not editable.
+            const features={booking:true,calendar:false,points:tenant.features.points===true&&cfg.features.points===true,
+              events:tenant.features.events===true&&cfg.features.events===true};
+            if(!permits({features})||(benefits||[]).some(item=>features[item.kind==='points'?'points':'events']!==true))
+              throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家未開通所選票券類型。');
+            const loaded=await readNativeBookingBenefitCatalog({tenantId:tenant.tenantId,features,entitlements:cfg.entitlements},
+              {bookingId,expectedUpdatedAt,...(writeBookingBenefits?{benefits}:{})});
+            const current=await getConfig();
+            const verified=await db.rpc('platform_root_merchant_workbench_session',{
+              p_slug:tenant.business,p_surface:'admin',p_session_hash:digest,
+            });
+            if(verified.error)throw databaseError(verified.error);
+            const live=verified.data;
+            if(live?.tenantId!==tenant.tenantId||live.actor!==tenant.actor||live.business!==tenant.business)
+              throw new PlatformError(401,'WORKBENCH_SESSION_INVALID','工作台登入已失效，請重新開啟。');
+            if(!permits(live))throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通預約票券。');
+            if(current.version!==cfg.version||['points','events'].some(key=>
+              current.features[key]!==cfg.features[key]||live.features[key]!==tenant.features[key]))
+              throw new PlatformError(409,'BOOKING_CONFLICT','票券設定已變更，請更新預約清單。');
+            if(loaded?.booking?.bookingId!==bookingId||!exactVersion(loaded.booking.updatedAt)||
+              !Array.isArray(loaded.booking.benefits)||!Array.isArray(loaded.catalog?.items))
+              throw new PlatformError(503,'PLATFORM_DATABASE_UNAVAILABLE','目前無法確認預約票券。');
+            if(!sameVersion(expectedUpdatedAt,loaded.booking.updatedAt))
+              throw new PlatformError(409,'BOOKING_CONFLICT','預約已更新，請重新載入後再修改。');
+            if(!writeBookingBenefits)return json({ok:true,data:businessResponse({
+              ...loaded,booking:{...loaded.booking,updatedAt:expectedUpdatedAt},
+            },{features},body.action)});
+            const result=await db.rpc('platform_root_native_booking_benefits_update',{
+              p_slug:tenant.business,p_session_hash:digest,p_booking:bookingId,p_expected:expectedUpdatedAt,
+              p_selections:benefits,p_expected_config_version:cfg.version,
+            });
+            if(result.error){
+              if(result.error.message==='PLATFORM_CONFLICT')
+                throw new PlatformError(409,'BOOKING_CONFLICT','票券設定已變更，請更新預約清單。');
+              if(String(result.error.message||'').includes('booking_benefit_selections_one_pending_ticket_idx'))
+                throw new PlatformError(409,'BOOKING_BENEFIT_ALREADY_RESERVED','其中一張票券已被另一筆預約選用。');
+              throw databaseError(result.error);
+            }
+            const data=result.data;
+            if(data?.bookingId!==bookingId||!exactVersion(data.updatedAt)||sameVersion(data.updatedAt,expectedUpdatedAt))
+              throw new PlatformError(503,'API_RESPONSE_UNCERTAIN','無法確認是否已儲存，請先更新預約清單。');
+            return json({ok:true,data:{booking:{bookingId,updatedAt:data.updatedAt}}});
+          }
+          if(readRecordDetail||readStatusRecords||readCancellationRecords){
+            const fields=new Set(['action','business','surface','workbenchSession',
+              ...(readRecordDetail?['bookingId','expectedUpdatedAt']:['view'])]);
+            const validDetail=()=>typeof body.bookingId==='string'&&uuid.test(body.bookingId)&&
+              typeof body.expectedUpdatedAt==='string'&&
+              /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(body.expectedUpdatedAt)&&
+              Number.isFinite(Date.parse(body.expectedUpdatedAt));
+            if(Object.keys(body).some(key=>!fields.has(key))||
+              !(readRecordDetail?validDetail():readStatusRecords?['confirmed','completed','no_show','all'].includes(body.view):['requests','history'].includes(body.view)))
+              throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請確認預約與版本或選擇要查看的預約紀錄篩選。');
+            const permits=scope=>scope?.settingsOnly!==true&&scope?.features?.booking===true;
+            if(!permits(tenant))throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通預約功能。');
+            const readRecords=readStatusRecords?readNativeBookingStatusRecords:readNativeCancellationRecords;
+            if((readRecordDetail?!readNativeBookingRecordDetail:!readRecords)||!uuid.test(tenant.tenantId))
+              throw new PlatformError(503,'PLATFORM_DATABASE_UNAVAILABLE','目前無法讀取預約紀錄。');
+            const readConfig=async()=>{
+              const result=await db.rpc('platform_business_context_v2',{p_actor:null,p_slug:tenant.business});
+              if(result.error)throw databaseError(result.error);
+              const row=result.data;
+              if(row?.id!==tenant.tenantId||row?.slug!==tenant.business||
+                row.runtime_schema!=='business_'+tenant.tenantId.replaceAll('-',''))
+                throw new PlatformError(403,'BUSINESS_FORBIDDEN','商家資料範圍已變更。');
+              const config=publicTenant(row);
+              if(!config.capabilities.dataPlaneVerified||!permits(config))
+                throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通預約功能。');
+              return {version:config.version,cancellationMode:directFrontdeskCancellationEnabled(row)?'direct':'approval'};
+            };
+            const before=await readConfig();
+            const target={tenantId:tenant.tenantId};
+            const detail=readRecordDetail&&readNativeBookingRecordDetail
+              ? await readNativeBookingRecordDetail(target,{bookingId:body.bookingId,expectedUpdatedAt:body.expectedUpdatedAt}) : null;
+            const records=!readRecordDetail&&readRecords ? await readRecords(target,body.view) : null;
+            const after=await readConfig();
+            const session=await db.rpc('platform_root_merchant_workbench_session',{
+              p_slug:tenant.business,p_surface:'admin',p_session_hash:digest,
+            });
+            if(session.error)throw databaseError(session.error);
+            const live=session.data;
+            if(live?.tenantId!==tenant.tenantId||live.actor!==tenant.actor||live.business!==tenant.business)
+              throw new PlatformError(401,'WORKBENCH_SESSION_INVALID','工作台登入已失效，請重新開啟。');
+            if(!permits(live))throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通預約功能。');
+            if(before.version!==after.version||before.cancellationMode!==after.cancellationMode)
+              throw new PlatformError(409,'BOOKING_CONFLICT','預約設定已更新，請重新讀取。');
+            if(readRecordDetail) return json({ok:true,data:detail});
+            if(readStatusRecords) return json({ok:true,data:businessResponse({bookings:records},live,body.action)});
+            return json({ok:true,data:{records,cancellationMode:after.cancellationMode}});
+          }
           if(readCancellationQueue||writeCancellationDecision){
             const fields=['action','business','surface','workbenchSession',
               ...(writeCancellationDecision?['bookingId','expectedUpdatedAt','decision']:[])];
@@ -595,6 +868,139 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
             if(pending.error)throw databaseError(pending.error);
             return json({ok:true,data:pending.data});
           }
+          if(readBookingReceiptList||readBookingReceiptUrl||readBookingReceiptOptions){
+            const fields=new Set(['action','business','surface','workbenchSession',
+              ...(readBookingReceiptUrl?['receiptId','bookingId']:readBookingReceiptOptions?['receiptId']:[])]);
+            const selectedIds=['receiptId','bookingId'].filter(key=>Object.hasOwn(body,key));
+            const idKey=selectedIds[0];
+            // Receipt public IDs are BR-... text, unlike booking UUIDs.
+            const idFormat=idKey==='receiptId'?/^BR-[a-f0-9]{32}$/i:uuid;
+            if(Object.keys(body).some(key=>!fields.has(key))||
+              ((readBookingReceiptUrl||readBookingReceiptOptions)&&(selectedIds.length!==1||
+                typeof body[idKey]!=='string'||!idFormat.test(body[idKey]))))
+              throw new PlatformError(400,'PLATFORM_INVALID_INPUT','收據查詢條件不正確。');
+            const permitsSnapshot=scope=>scope?.settingsOnly!==true&&
+              scope?.features?.booking===true&&scope.features.points===true;
+            if(!permitsSnapshot(tenant))
+              throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通快照審核。');
+            const readReceipt=readBookingReceiptUrl?readNativeReceiptUrl:
+              readBookingReceiptOptions?readNativeReceiptOptions:readNativeReceiptList;
+            if(!readReceipt||!uuid.test(tenant.tenantId))
+              throw new PlatformError(503,'PLATFORM_DATABASE_UNAVAILABLE','目前無法讀取收據快照。');
+            const config=readBookingReceiptOptions?await snapshotConfig():null;
+            const data=readBookingReceiptUrl&&readNativeReceiptUrl
+              ? await readNativeReceiptUrl(tenant,{[idKey]:body[idKey]})
+              : config&&readNativeReceiptOptions
+                ? await readNativeReceiptOptions({tenantId:tenant.tenantId,...config},body.receiptId)
+                : await readNativeReceiptList?.(tenant);
+            if(config&&await payloadHash(config)!==await payloadHash(await snapshotConfig()))
+              throw new PlatformError(409,'BOOKING_CONFLICT','商家設定已更新，請重新開啟快照審核。');
+            const confirmation=await db.rpc('platform_root_merchant_workbench_session',{
+              p_slug:tenant.business,p_surface:'admin',p_session_hash:digest,
+            });
+            if(confirmation.error)throw databaseError(confirmation.error);
+            const live=confirmation.data;
+            if(live?.tenantId!==tenant.tenantId||live.actor!==tenant.actor||live.business!==tenant.business)
+              throw new PlatformError(401,'WORKBENCH_SESSION_INVALID','工作台登入已失效，請重新開啟。');
+            if(!permitsSnapshot(live))
+              throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通快照審核。');
+            return json({ok:true,data});
+          }
+          if(writeBookingReceiptDismiss||writeBookingReceiptRegister){
+            const fields=new Set(['action','business','surface','workbenchSession','receiptId','expectedUpdatedAt',
+              ...(writeBookingReceiptRegister?['bookingDate','startTime','participants','benefits','adminNote','expectedPrices','pricePublishing']:[])]);
+            const expected=body.expectedUpdatedAt;
+            if(Object.keys(body).some(key=>!fields.has(key))||
+              typeof body.receiptId!=='string'||!/^BR-[a-f0-9]{32}$/i.test(body.receiptId)||
+              !nativeDate(expected)||!validBookingCopyDate(expected.slice(0,10))||
+              !/T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2})$/.test(expected))
+              throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請重新確認快照版本。');
+            if(tenant.settingsOnly===true||tenant.features?.booking!==true||tenant.features?.points!==true)
+              throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通快照審核。');
+            if(writeBookingReceiptRegister){
+              if(!validBookingCopyDate(body.bookingDate)||typeof body.startTime!=='string'||
+                !/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(body.startTime)||
+                !Array.isArray(body.participants)||body.participants.length<1||body.participants.length>10||
+                (body.benefits!==undefined&&(!Array.isArray(body.benefits)||body.benefits.length>20))||
+                (body.adminNote!==undefined&&(typeof body.adminNote!=='string'||body.adminNote.length>500))||
+                (body.pricePublishing!==undefined&&body.pricePublishing!==true))
+                throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請重新確認服務日期、時間與預約人。');
+              try{bookingPriceOptions({expectedPrices:body.expectedPrices});}
+              catch{throw new PlatformError(400,'INVALID_BOOKING_PRICE_QUOTE','價格確認資料不完整，請重新載入。');}
+              if(tenant.features?.membership!==true)
+                throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通會員服務時數。');
+              if(!registerNativeSnapshot||!uuid.test(tenant.tenantId))
+                throw new PlatformError(503,'PLATFORM_DATABASE_UNAVAILABLE','目前無法登記快照。');
+              const config=await snapshotConfig();
+              const result=await registerNativeSnapshot({tenantId:tenant.tenantId,...config},{
+                p_slug:tenant.business,p_session_hash:digest,p_receipt_id:body.receiptId,p_expected:expected,
+                p_date:body.bookingDate,p_time:body.startTime,p_note:(body.adminNote??'').trim(),
+              },{participants:body.participants,benefits:body.benefits??[],expectedPrices:body.expectedPrices??[]});
+              if(result?.receiptId!==body.receiptId||typeof result.bookingId!=='string'||!uuid.test(result.bookingId))
+                throw new PlatformError(503,'API_RESPONSE_UNCERTAIN','無法確認是否已登記，請先查看快照審核清單。');
+              return json({ok:true,data:result});
+            }
+            const result=await db.rpc('platform_root_native_receipt_dismiss',{
+              p_slug:tenant.business,p_session_hash:digest,p_receipt_id:body.receiptId,p_expected:expected,
+            });
+            if(result.error)throw databaseError(result.error);
+            if(result.data!==true)
+              throw new PlatformError(503,'API_RESPONSE_UNCERTAIN','無法確認是否駁回，請先查看快照審核清單。');
+            return json({ok:true,data:{dismissed:true}});
+          }
+          if(writeBookingNoShow||writeBookingCancel){
+            const fields=new Set(['action','business','surface','workbenchSession','bookingId','expectedUpdatedAt','adminNote']);
+            const expected=body.expectedUpdatedAt;
+            if(Object.keys(body).some(key=>!fields.has(key))||typeof body.bookingId!=='string'||!uuid.test(body.bookingId)||
+              !nativeDate(expected)||!validBookingCopyDate(expected.slice(0,10))||
+              !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(expected)||
+              (body.adminNote!==undefined&&(typeof body.adminNote!=='string'||body.adminNote.length>500)))
+              throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請重新確認預約版本與備註。');
+            const permits=scope=>scope?.settingsOnly!==true&&scope?.features?.booking===true;
+            if(!permits(tenant))throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通預約功能。');
+            const context=await db.rpc('platform_business_context_v2',{p_actor:null,p_slug:tenant.business});
+            if(context.error)throw databaseError(context.error);
+            const row=context.data;
+            if(!uuid.test(tenant.tenantId)||row?.id!==tenant.tenantId||row.slug!==tenant.business||
+               row.runtime_schema!=='business_'+tenant.tenantId.replaceAll('-',''))
+              throw new PlatformError(403,'BUSINESS_FORBIDDEN','商家資料範圍已變更。');
+            const cfg=publicTenant(row);
+            if(!cfg.capabilities.dataPlaneVerified||!permits(cfg))
+              throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通預約功能。');
+            const bookingId=writeBookingCancel?body.bookingId.toLowerCase():body.bookingId;
+            const result=await db.rpc(writeBookingCancel?'platform_root_native_booking_cancel':'platform_root_native_booking_no_show',{
+              p_slug:tenant.business,p_session_hash:digest,p_booking:bookingId,p_expected:expected,p_note:(body.adminNote??'').trim(),
+            });
+            if(result.error)throw databaseError(result.error);
+            const status=writeBookingCancel?'cancelled':'no_show';
+            if(result.data?.booking?.bookingId!==bookingId||result.data.booking.status!==status||
+               (!writeBookingCancel&&typeof result.data.alreadyApplied!=='boolean'))
+              throw new PlatformError(503,'API_RESPONSE_UNCERTAIN',writeBookingCancel
+                ?'無法確認是否已取消，請先更新預約清單。':'無法確認是否已標記，請先更新預約清單。');
+            return json({ok:true,data:writeBookingCancel?{booking:{bookingId,status}}:result.data});
+          }
+          if(readBookingCompletionPreview||writeBookingComplete){
+            const fields=new Set(['action','business','surface','workbenchSession','bookingId',
+              'expectedUpdatedAt',...(writeBookingComplete?['adminNote','confirmDisabledMember']:[])]);
+            const expected=body.expectedUpdatedAt;
+            if(Object.keys(body).some(key=>!fields.has(key))||
+              typeof body.bookingId!=='string'||!uuid.test(body.bookingId)||
+              !nativeDate(expected)||!validBookingCopyDate(expected.slice(0,10))||
+              !/T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2})$/.test(expected)||
+              (body.adminNote!==undefined&&(typeof body.adminNote!=='string'||body.adminNote.length>500))||
+              (body.confirmDisabledMember!==undefined&&typeof body.confirmDisabledMember!=='boolean'))
+              throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請重新確認預約版本與結算資料。');
+            if(tenant.settingsOnly===true||tenant.features?.booking!==true)
+              throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通預約功能。');
+            const result=await db.rpc(readBookingCompletionPreview?
+              'platform_root_native_booking_completion_preview':'platform_root_native_booking_complete',{
+                p_slug:tenant.business,p_session_hash:digest,p_booking:body.bookingId,p_expected:expected,
+                ...(writeBookingComplete?{p_note:(body.adminNote??'').trim(),
+                  p_confirm_disabled:body.confirmDisabledMember===true}:{}),
+              });
+            if(result.error)throw databaseError(result.error);
+            return json({ok:true,data:result.data});
+          }
           if(writeBookingConfirm||writeBookingReject){
             const fields=new Set(['action','business','surface','workbenchSession','bookingId','status','expectedUpdatedAt','adminNote']);
             if(writeBookingReject)fields.add('rejectionReason');
@@ -622,7 +1028,8 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
             if(!readNativeMemberWorkspace||!uuid.test(tenant.tenantId))
               throw new PlatformError(503,'PLATFORM_DATABASE_UNAVAILABLE','無法確認會員工作台資料。');
             const directory=body.action==='admin.members.list';
-            const fields=directory?['memberPage','memberPageSize','memberQuery','memberKind']:['lineUserId'];
+            const presence=body.action==='admin.members.presence.list';
+            const fields=directory?['memberPage','memberPageSize','memberQuery','memberKind']:presence?['lineUserIds']:['lineUserId'];
             const allowed=new Set(['action','business','surface','workbenchSession',...fields]);
             if(Object.keys(body).some(key=>!allowed.has(key)))
               throw new PlatformError(400,'PLATFORM_INVALID_INPUT','會員查詢條件不正確。');
@@ -633,6 +1040,10 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
                 (input.memberQuery!==undefined&&(typeof input.memberQuery!=='string'||input.memberQuery.length>100))||
                 (input.memberKind!==undefined&&input.memberKind!=='real'))
                 throw new PlatformError(400,'PLATFORM_INVALID_INPUT','會員名冊分頁或條件不正確。');
+            }else if(presence){
+              if(!Array.isArray(input.lineUserIds)||input.lineUserIds.length>100||
+                input.lineUserIds.some(id=>typeof id!=='string'||!/^U[0-9a-f]{32}$/.test(id)))
+                throw new PlatformError(400,'PLATFORM_INVALID_INPUT','一次最多查詢 100 位會員上線狀態。');
             }else if(typeof input.lineUserId!=='string'||!/^U[0-9a-f]{32}$/.test(input.lineUserId)){
               throw new PlatformError(400,'PLATFORM_INVALID_INPUT','會員識別不正確。');
             }
@@ -650,11 +1061,58 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
               throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通會員卡。');
             return json({ok:true,data:businessResponse(data,live,body.action)});
           }
+          const verifyMemberGrantNotice=async(required)=>{
+            const live=await db.rpc('platform_root_merchant_workbench_session',{
+              p_slug:tenant.business,p_surface:'admin',p_session_hash:digest,
+            });
+            if(live.error)throw databaseError(live.error);
+            if(live.data?.tenantId!==tenant.tenantId||live.data.business!==tenant.business||live.data.actor!==tenant.actor)
+              throw new PlatformError(401,'WORKBENCH_SESSION_INVALID','工作台登入已失效。');
+            if(live.data.settingsOnly===true||required.some(feature=>live.data.features?.[feature]!==true))
+              throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通所需功能。');
+          };
+          const grantNotice=async(data,byService)=>{
+            if(data?.alreadyApplied===true||data?.applied===false)
+              return {status:'skipped',message:'此操作已處理，不重複發送 LINE 通知。'};
+            const proof=data?.notificationProof;
+            const unknown=()=>({status:'unknown',message:'發放已完成，無法確認 LINE 通知；請勿重新發放。'});
+            if(!sendNativeGrantNotice||data?.applied!==true||!record(proof)||proof.lineUserId!==body.lineUserId||
+              proof.requestId!==body.requestId.toLowerCase()||typeof proof.memberId!=='string'||!uuid.test(proof.memberId)||
+              typeof proof.presetMessage!=='string'||proof.presetMessage.length>4000||!Number.isSafeInteger(proof.serviceMinutes)||
+              proof.serviceMinutes<0||proof.serviceMinutes>1440||!Array.isArray(proof.points)||proof.points.length>20||
+              proof.points.some(item=>!record(item)||!nativeId(item.cardId)||!Number.isSafeInteger(item.amount)||item.amount<1||item.amount>100)||
+              (!proof.points.length&&!proof.serviceMinutes))return unknown();
+            const required=byService?['membership','points','booking']:proof.points.length?['membership','points']:['membership'];
+            const authorize=()=>verifyMemberGrantNotice(required);
+            try{
+              await authorize();
+              const result=await sendNativeGrantNotice({tenantId:tenant.tenantId,business:tenant.business},
+                {memberId:proof.memberId,lineUserId:proof.lineUserId,requestId:proof.requestId,
+                  points:proof.points.map(item=>({cardId:item.cardId,amount:item.amount})),
+                  serviceMinutes:proof.serviceMinutes,presetMessage:proof.presetMessage},byService,authorize);
+              return ['sent','failed','skipped','unknown'].includes(result?.status)&&typeof result.message==='string'
+                ? {status:result.status,message:result.message} : unknown();
+            }catch{return unknown();}
+          };
+          if(readNoticePresets){
+            if(Object.keys(body).some(key=>!['action','business','surface','workbenchSession'].includes(key)))
+              throw new PlatformError(400,'PLATFORM_INVALID_INPUT','預設訊息查詢條件不正確。');
+            if(tenant.settingsOnly===true||tenant.features?.membership!==true)
+              throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通會員卡。');
+            if(!readNativeGrantNoticePresets||!uuid.test(tenant.tenantId))
+              throw new PlatformError(503,'PLATFORM_DATABASE_UNAVAILABLE','無法讀取預設訊息。');
+            const result=await readNativeGrantNoticePresets({tenantId:tenant.tenantId});
+            await verifyMemberGrantNotice(['membership']);
+            if(!Array.isArray(result?.presets))throw new PlatformError(503,'PLATFORM_DATABASE_UNAVAILABLE','無法讀取預設訊息。');
+            return json({ok:true,data:{presets:result.presets.filter(row=>row?.status==='active'&&nativeId(row.presetId)&&
+              typeof row.title==='string'&&typeof row.message==='string').map(({presetId,title,message,status})=>({presetId,title,message,status}))}});
+          }
           if(readServiceGrantCatalog||readServiceGrantPreview||writeServiceGrant){
             const allowed=['action','business','surface','workbenchSession',...(readServiceGrantCatalog?[]:['lineUserId','items']),
-              ...(writeServiceGrant?['requestId','expectedPreview']:[])];
+              ...(writeServiceGrant?['requestId','expectedPreview','messagePresetId']:[])];
             if(Object.keys(body).some(key=>!allowed.includes(key))||
-               (writeServiceGrant&&(!uuid.test(body.requestId||'')||!record(body.expectedPreview)))||
+               (writeServiceGrant&&(!uuid.test(body.requestId||'')||!record(body.expectedPreview)||
+                 (body.messagePresetId!==undefined&&!nativeId(body.messagePresetId))))||
                (!readServiceGrantCatalog&&(typeof body.lineUserId!=='string'||!/^U[0-9a-f]{32}$/.test(body.lineUserId)||
                  !Array.isArray(body.items)||body.items.length<1||body.items.length>30||
                  body.items.some(item=>!record(item)||Object.keys(item).length!==2||
@@ -665,7 +1123,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
             const result=writeServiceGrant
               ?await db.rpc('platform_root_native_service_grant_add',{
                 p_slug:tenant.business,p_session_hash:digest,p_member:body.lineUserId,p_items:body.items,
-                p_request_id:body.requestId,p_expected_preview:body.expectedPreview,
+                p_request_id:body.requestId,p_expected_preview:body.expectedPreview,p_message_preset_id:body.messagePresetId??null,
               })
               :readServiceGrantCatalog
               ?await db.rpc('platform_root_native_service_grant_catalog',{p_slug:tenant.business,p_session_hash:digest})
@@ -673,14 +1131,21 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
                 p_slug:tenant.business,p_session_hash:digest,p_member:body.lineUserId,p_items:body.items,
               });
             if(result.error)throw databaseError(result.error);
-            return json({ok:true,data:writeServiceGrant?{grant:result.data}:readServiceGrantCatalog?result.data:{preview:result.data}});
+            if(writeServiceGrant){
+              if(!record(result.data)||typeof result.data.applied!=='boolean')
+                throw new PlatformError(503,'API_RESPONSE_UNCERTAIN','無法確認是否已發放，請先確認會員紀錄。');
+              const {notificationProof,...grant}=result.data;
+              return json({ok:true,data:{grant,notification:await grantNotice(result.data,true)}});
+            }
+            return json({ok:true,data:readServiceGrantCatalog?result.data:{preview:result.data}});
           }
           if(writeMemberGrant){
-            const fields=new Set(['action','business','surface','workbenchSession','lineUserId','requestId','points','serviceTime']);
+            const fields=new Set(['action','business','surface','workbenchSession','lineUserId','requestId','points','serviceTime','messagePresetId']);
             const {lineUserId,requestId,points,serviceTime}=body;
             const minutes=serviceTime?.minutes;
             if(Object.keys(body).some(key=>!fields.has(key))||typeof lineUserId!=='string'||!/^U[0-9a-f]{32}$/.test(lineUserId)||
                !uuid.test(requestId||'')||(points===undefined&&serviceTime===undefined)||
+               (body.messagePresetId!==undefined&&!nativeId(body.messagePresetId))||
                (serviceTime!==undefined&&(!record(serviceTime)||Object.keys(serviceTime).length!==1||
                  !Number.isSafeInteger(minutes)||minutes<1||minutes>1440))||
                (points!==undefined&&(!Array.isArray(points)||points.length<1||points.length>20||
@@ -692,10 +1157,13 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
               throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通所需的會員或集點功能。');
             const result=await db.rpc('platform_root_native_member_manual_grant',{
               p_slug:tenant.business,p_session_hash:digest,p_line_user_id:lineUserId,
-              p_request_id:requestId,p_points:points??null,p_minutes:minutes??null,
+              p_request_id:requestId,p_points:points??null,p_minutes:minutes??null,p_message_preset_id:body.messagePresetId??null,
             });
             if(result.error)throw databaseError(result.error);
-            return json({ok:true,data:result.data});
+            if(!record(result.data)||typeof result.data.applied!=='boolean')
+              throw new PlatformError(503,'API_RESPONSE_UNCERTAIN','無法確認是否已發放，請先確認會員紀錄。');
+            return json({ok:true,data:{applied:result.data.applied,alreadyApplied:result.data.alreadyApplied===true,
+              notification:await grantNotice(result.data,false)}});
           }
           if(readMemberDirectEventTicket||writeMemberDirectEventTicket){
             const fields=new Set(['action','business','surface','workbenchSession',...(writeMemberDirectEventTicket?['lineUserId','eventId','requestId','notifyLine']:[])]);

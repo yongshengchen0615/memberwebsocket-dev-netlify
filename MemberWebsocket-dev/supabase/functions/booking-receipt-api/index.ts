@@ -1,5 +1,9 @@
+import { scope } from "../_shared/business-scope.ts";
+import { PlatformError } from "../_shared/platform-policy.mjs";
+import { adminUrl } from "../_shared/admin-receipt-url.ts";
+import { adminList, effectiveSettlement } from "../_shared/admin-receipt-list.ts";
 import { bookingPriceOptions, withBookingPrices, bookingPriceError } from '../_shared/booking-price-publishing.mjs';
-import { businessEnv, serveBusiness } from '../_shared/business-runtime.ts';
+import { businessEnv, businessHandler } from '../_shared/business-runtime.ts';
 import { bookingTicketUsageError } from "../_shared/booking-ticket-usage.ts";
 import { readJsonObject } from "../_shared/request-body.ts";
 import { verifyLineIdTokenContract, requireActiveAdminContract } from "../_shared/auth-contract.ts";
@@ -387,187 +391,6 @@ async function finalize(supabase:SupabaseClient,identity:Identity,member:any,bod
   }
   return (finalized.data||{}) as Json;
 }
-function effectiveSettlement(booking:any):any {
-  if (Array.isArray(booking)) booking=booking[0];
-  const original=Array.isArray(booking?.booking_completion_settlements)?booking.booking_completion_settlements[0]:booking?.booking_completion_settlements;
-  const latest=(booking?.booking_completion_adjustments||[]).slice().sort((a:any,b:any)=>String(b.created_at).localeCompare(String(a.created_at))||String(b.id).localeCompare(String(a.id)))[0];
-  if (!latest) return original||null;
-  return {...original,service_minutes:latest.after_settlement?.serviceMinutes||0,reward_details:latest.after_settlement?.rewards||[],corrected_at:latest.created_at};
-}
-async function adminList(supabase:SupabaseClient):Promise<Json>{
-  const result=await supabase.from("booking_receipts")
-    .select("receipt_id,booking_id,status,created_at,updated_at,bound_at,actual_mime_type,actual_size_bytes")
-    .in("status",["awaiting_review","bound"])
-    .order("updated_at",{ascending:false})
-    .limit(200);
-  if(result.error) throw new ApiError(500,"DATABASE_ERROR","收據快照暫時無法讀取。");
-
-  const accessible=await supabase.from("booking_receipts")
-    .select(`
-      receipt_id,booking_id,status,failure_reason,requested_benefits,requested_booking_id,created_at,updated_at,bound_at,
-      members(display_name,member_code),
-      bookings!booking_receipts_booking_id_fkey(
-        id,booking_date,start_time,status,total_duration_minutes,completed_at,
-        booking_items(service_id,service_title,unit_duration_minutes,quantity,service_type),
-        booking_completion_settlements(service_minutes,reward_details,created_at),
-        booking_completion_adjustments(after_settlement,created_at,id),
-        booking_benefit_selections(benefit_kind,title_snapshot,status,redeemed_at,result)
-      )
-    `)
-    .eq("submission_mode","accessible")
-    .in("status",["awaiting_review","bound","failed"])
-    .order("updated_at",{ascending:false})
-    .limit(200);
-  if(accessible.error) throw new ApiError(500,"DATABASE_ERROR","快照審核紀錄暫時無法讀取。");
-
-  const accessibleRecords=(accessible.data||[]).map((row:any)=>{
-    const booking=Array.isArray(row.bookings)?row.bookings[0]||null:row.bookings||null;
-    const settlements=Array.isArray(booking?.booking_completion_settlements)
-      ? booking.booking_completion_settlements
-      : booking?.booking_completion_settlements ? [booking.booking_completion_settlements] : [];
-    const settlement=effectiveSettlement(booking)||settlements[0]||null;
-    const rewards=Array.isArray(settlement?.reward_details)?settlement.reward_details:[];
-    const points=rewards.reduce((sum:number,reward:any)=>sum+Math.max(0,Number(reward?.points||0)),0);
-    const services=(Array.isArray(booking?.booking_items)?booking.booking_items:[])
-      .filter((item:any)=>String(item?.service_id||"")!=="00000000-0000-4000-8000-000000000010")
-      .map((item:any)=>({
-        serviceId:String(item?.service_id||""),
-        title:String(item?.service_title||"服務項目"),
-        minutes:Math.max(0,Number(item?.unit_duration_minutes||0)),
-        quantity:Math.max(1,Number(item?.quantity||1)),
-        serviceType:String(item?.service_type||""),
-      }));
-    const benefits=(Array.isArray(booking?.booking_benefit_selections)?booking.booking_benefit_selections:[])
-      .filter((item:any)=>["points","event"].includes(String(item?.benefit_kind||"")))
-      .map((item:any)=>({
-        kind:String(item?.benefit_kind||""),
-        title:String(item?.title_snapshot||"預約票券"),
-        status:String(item?.status||""),
-        cancellationReason:String(item?.result?.cancellationReason||""),
-        redeemedAt:item?.redeemed_at||null,
-      }));
-    const status=String(row.status||"");
-    const dismissed=status==="failed"&&String(row.failure_reason||"")==="admin-dismissed";
-    return {
-      receiptId:String(row.receipt_id||""),
-      requestedBenefits:row.requested_benefits||[],requestedBookingId:row.requested_booking_id||"",
-      bookingId:String(row.booking_id||""),
-      status,
-      reviewStatus:status==="awaiting_review"?"pending":status==="bound"?"completed":dismissed?"dismissed":"failed",
-      failureReason:String(row.failure_reason||""),
-      createdAt:row.created_at,
-      updatedAt:row.updated_at,
-      completedAt:row.bound_at||booking?.completed_at||settlement?.created_at||null,
-      memberName:row.members?.display_name||"會員",
-      memberCode:row.members?.member_code||"",
-      bookingDate:booking?.booking_date||null,
-      startTime:booking?.start_time?String(booking.start_time).slice(0,5):"",
-      bookingStatus:String(booking?.status||""),
-      totalDurationMinutes:Math.max(0,Number(booking?.total_duration_minutes||0)),
-      serviceMinutes:Math.max(0,Number(settlement?.service_minutes||0)),
-      points,
-      services,
-      benefits,
-    };
-  });
-
-  const submissions=accessibleRecords
-    .filter((row:any)=>row.reviewStatus==="pending")
-    .map((row:any)=>({
-      receiptId:row.receiptId,
-      updatedAt:row.updatedAt,
-      createdAt:row.createdAt,
-      memberName:row.memberName,
-      memberCode:row.memberCode,requestedBenefits:row.requestedBenefits,requestedBookingId:row.requestedBookingId,
-    }));
-
-  return {
-    submissions,
-    accessibleRecords,
-    accessibleCounts:{
-      pending:accessibleRecords.filter((row:any)=>row.reviewStatus==="pending").length,
-      completed:accessibleRecords.filter((row:any)=>row.reviewStatus==="completed").length,
-      all:accessibleRecords.length,
-    },
-    receipts:(result.data||[]).map((row:any)=>({
-      receiptId:String(row.receipt_id||""),bookingId:String(row.booking_id||""),status:String(row.status||""),
-      boundAt:row.bound_at,mimeType:String(row.actual_mime_type||""),sizeBytes:Number(row.actual_size_bytes||0)
-    }))
-  };
-}
-async function adminUrl(supabase:SupabaseClient,body:Json):Promise<Json>{
-  const bookingId=asText(body.bookingId,80);
-  const receiptId=asText(body.receiptId,80);
-  if(!bookingId&&receiptId) {
-    const receipt=await supabase.from("booking_receipts").select("object_path,receipt_id,booking_id,status")
-      .eq("receipt_id",receiptId)
-      .eq("submission_mode","accessible")
-      .in("status",["awaiting_review","bound"])
-      .maybeSingle();
-    if(receipt.error) throw new ApiError(500,"DATABASE_ERROR","收據快照暫時無法讀取。");
-    if(!receipt.data) throw new ApiError(404,"RECEIPT_NOT_FOUND","找不到可查看的快照收據快照。");
-    const signed=await supabase.storage.from(BUCKET).createSignedUrl(receipt.data.object_path,120);
-    if(signed.error||!signed.data?.signedUrl) throw new ApiError(503,"RECEIPT_VIEW_UNAVAILABLE","目前無法建立安全檢視連結。");
-    return {
-      receiptId:receipt.data.receipt_id,
-      bookingId:String(receipt.data.booking_id||""),
-      status:String(receipt.data.status||""),
-      signedUrl:signed.data.signedUrl,
-      expiresInSeconds:120
-    };
-  }
-  const result=await supabase.from("booking_receipts").select("receipt_id,object_path,status,created_at,bound_at")
-    .eq("booking_id",bookingId).in("status",["awaiting_review","bound"])
-    .order("created_at",{ascending:false}).limit(1).maybeSingle();
-  if(result.error) throw new ApiError(500,"DATABASE_ERROR","收據快照暫時無法讀取。");
-  if(!result.data) throw new ApiError(404,"RECEIPT_NOT_FOUND","此預約沒有可查看的收據快照。");
-
-  const bookingResult=await supabase.from("bookings")
-    .select("id,member_id,booking_date,start_time,end_time,starts_next_day,status,completed_at,updated_at")
-    .eq("id",bookingId).maybeSingle();
-  if(bookingResult.error||!bookingResult.data) throw new ApiError(500,"DATABASE_ERROR","預約核對資料暫時無法讀取。");
-
-  const [memberResult,itemsResult]=await Promise.all([
-    supabase.from("members").select("member_code,display_name,surname,salutation").eq("id",bookingResult.data.member_id).maybeSingle(),
-    supabase.from("booking_items").select("service_title,quantity,unit_price_amount,service_type").eq("booking_id",bookingId).order("created_at",{ascending:true}),
-  ]);
-  if(memberResult.error||itemsResult.error) throw new ApiError(500,"DATABASE_ERROR","預約核對資料暫時無法讀取。");
-
-  const signed=await supabase.storage.from(BUCKET).createSignedUrl(String(result.data.object_path),120);
-  if(signed.error||!signed.data?.signedUrl) throw new ApiError(503,"RECEIPT_VIEW_UNAVAILABLE","目前無法建立安全檢視連結。");
-
-  const member:any=memberResult.data||{};
-  return {
-    receiptId:result.data.receipt_id,
-    signedUrl:signed.data.signedUrl,
-    expiresInSeconds:120,
-    boundAt:result.data.bound_at,
-    booking:{
-      bookingId:String(bookingResult.data.id||""),
-      bookingDate:String(bookingResult.data.booking_date||""),
-      startTime:String(bookingResult.data.start_time||"").slice(0,5),
-      endTime:String(bookingResult.data.end_time||"").slice(0,5),
-      startsNextDay:Boolean(bookingResult.data.starts_next_day),
-      status:String(bookingResult.data.status||""),
-      completedAt:bookingResult.data.completed_at,
-      updatedAt:bookingResult.data.updated_at,
-      member:{
-        memberCode:String(member.member_code||""),
-        displayName:String(member.display_name||""),
-        surname:String(member.surname||""),
-        salutation:String(member.salutation||""),
-      },
-      items:(itemsResult.data||[]).map((item:any)=>({
-        title:String(item.service_title||"預約項目"),
-        quantity:Math.max(1,Number(item.quantity||1)),
-        unitPriceAmount:Math.max(0,Number(item.unit_price_amount||0)),
-        serviceType:String(item.service_type||""),
-      })),
-    },
-  };
-}
-
-
 function selectionLimit(value: unknown): number {
   const parsed = Number(value ?? 0);
   return Number.isInteger(parsed) && parsed >= 0 && parsed <= 50 ? parsed : 1;
@@ -984,7 +807,7 @@ async function registrationOptions(supabase:SupabaseClient,body:Json):Promise<Js
   };
 }
 
-serveBusiness('booking-receipt-api',async(request:Request)=>{
+async function handleRequest(request:Request){
   const origin=request.headers.get("Origin");
   if(request.method==="OPTIONS") return new Response(null,{status:204,headers:corsHeaders(origin)});
   if(request.method!=="POST") return response(origin,{ok:false,error:{code:"METHOD_NOT_ALLOWED",message:"只支援 POST。"}},405);
@@ -1026,8 +849,10 @@ serveBusiness('booking-receipt-api',async(request:Request)=>{
       const identity=await resolveAdminIdentity(body);
       await requireActiveAdminContract({supabase,identity,createError:(status,code,message,details=null)=>new ApiError(status,code,message,details)});
       await consumeRateLimit(supabase,identity,action!=="admin.booking.receipt.list"&&action!=="admin.booking.receipt.options");
-      if(action==="admin.booking.receipt.list") data=await adminList(supabase);
-      else if(action==="admin.booking.receipt.url") data=await adminUrl(supabase,body);
+      if(action==="admin.booking.receipt.list") data=await adminList(supabase,(status,code,message)=>new ApiError(status,code,message));
+      else if(action==="admin.booking.receipt.url") data=await adminUrl(supabase,body,
+        (path,expires)=>supabase.storage.from(BUCKET).createSignedUrl(path,expires),
+        (status,code,message)=>new ApiError(status,code,message));
       else if(action==="admin.booking.receipt.options") data=await registrationOptions(supabase,body);
       else {
         const receiptId=asText(body.receiptId,80);
@@ -1067,4 +892,53 @@ serveBusiness('booking-receipt-api',async(request:Request)=>{
     const e=error instanceof ApiError?error:new ApiError(500,"INTERNAL_ERROR","收據服務暫時無法完成操作。");
     return response(origin,{ok:false,status:e.status,error:{code:e.code,message:e.message,details:e.details}},e.status);
   }
-});
+}
+
+type NativeReceiptTenant={tenantId:string;features:Record<string,boolean>;entitlements:Record<string,unknown>};
+function nativeReceiptScope(tenant:NativeReceiptTenant){
+  if(!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(tenant.tenantId))
+    throw new PlatformError(503,"PLATFORM_DATABASE_UNAVAILABLE","目前無法確認快照審核範圍。");
+  return {id:tenant.tenantId,runtime_schema:"business_"+tenant.tenantId.replaceAll("-",""),
+    features:tenant.features,entitlements:tenant.entitlements};
+}
+
+async function registerNativeSnapshot(tenant:NativeReceiptTenant,args:Json,review:Json):Promise<Json>{
+  const pricing={action:"admin.booking.receipt.register",expectedPrices:review.expectedPrices};
+  try{
+    // Tenant-only ticket preflight; the service RPC independently binds the
+    // workbench, receipt version and canonical effects in its transaction.
+    const benefits=await scope.run(nativeReceiptScope(tenant),()=>validateAccessibleBenefits(
+      dbClient(pricing),String(args.p_receipt_id),"",review.participants,review.benefits,
+    ));
+    const result=await dbClient(pricing).rpc("platform_root_native_snapshot_register",{
+      ...args,p_items:review.participants,p_benefits:benefits,
+    });
+    if(result.error){
+      const native:Record<string,[number,string]>={
+        WORKBENCH_SESSION_INVALID:[401,"工作台登入已失效，請重新開啟。"],
+        BUSINESS_FORBIDDEN:[403,"商家權限已更新，請重新開啟。"],
+        PLATFORM_ADMIN_REQUIRED:[403,"總管理員權限已更新。"],
+        PLATFORM_FEATURE_DISABLED:[403,"此商家尚未開通快照審核所需功能。"],
+      };
+      const reason=String(result.error.message||"");
+      if(Object.hasOwn(native,reason))throw new PlatformError(native[reason][0],reason,native[reason][1]);
+      throw dbError(result.error);
+    }
+    return result.data as Json;
+  }catch(error){
+    if(error instanceof ApiError)throw new PlatformError(error.status,error.code,error.message);
+    throw error;
+  }
+}
+
+async function readNativeReceiptOptions(tenant:NativeReceiptTenant,receiptId:string):Promise<Json>{
+  try{
+    return await scope.run(nativeReceiptScope(tenant),
+      ()=>registrationOptions(dbClient({action:"admin.booking.receipt.options"}),{receiptId}));
+  }catch(error){
+    if(error instanceof ApiError)throw new PlatformError(error.status,error.code,error.message);
+    throw error;
+  }
+}
+
+export default {fetch:businessHandler('booking-receipt-api',handleRequest),readNativeReceiptOptions,registerNativeSnapshot};
