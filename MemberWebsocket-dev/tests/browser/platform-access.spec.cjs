@@ -2423,6 +2423,17 @@ async function openRootPending(page, {onRead, onConfirm, onDayCopy, onCancellati
  return {queueTab,calls,card,queueReads,refresh,count,reason,modifiedId};
 }
 
+test('AC-OP-GRANT-SYNC-004 native merchant workbench revalidates on reconnection without opening a new session',async({page})=>{
+ const {calls}=await openRootPending(page);
+ const count=()=>calls.filter(c=>c.action==='admin.bootstrap').length;
+ const before=count();
+ await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+ await expect.poll(count).toBe(before+1);
+ expect(calls.filter(c=>c.action==='admin.bootstrap').every(c=>c.business==='native-booking-confirm-ui'&&
+  c.workbenchSession==='d'.repeat(64)&&c.idToken===undefined)).toBe(true);
+ await expect(page.locator('#adminView')).toBeVisible();
+});
+
 // Shared production UI with independent, isolated transports for each role.
 for (const width of [390,1280]) test('AC-QUEUE-PARITY '+width+': same merchant general-booking entry exposes the same visible controls',async({page,context})=>{
  const {startFixture,fixture}=require('./admin-fixture.cjs');

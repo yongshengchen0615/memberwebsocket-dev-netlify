@@ -2330,6 +2330,7 @@
   // AC-635-011..017: Root-only review list. No list is available before LINE
   // authentication, and notification-recipient verification never grants access.
   let refreshMerchantOperatorReview=()=>Promise.resolve();
+  let reconcileMerchantOperatorSettings=()=>Promise.resolve();
   let openMerchantOperatorReview=()=>{};
   let updateMerchantOperatorTenantButtons=()=>{};
   function installMerchantOperatorReview(){
@@ -2432,8 +2433,9 @@
     el('platformWorkspace')?.append(panel);
     let busy=false,operators=[],selectedTenantId='',selectedOwnerId='';
     const pendingPurges=new Map();
-    let settingsEpoch=0;
-    const settingsForms=new Map(),settingsMounts=new Map();
+    let settingsEpoch=0,settingsRead=null;
+    const settingsForms=new Map(),settingsMounts=new Map(),operatorCards=new Map();
+    let ownerCard=null;
     const permissionHeading='此管理員獨立功能權限';
     function createPermissionGroup(){
       const group=document.createElement('div');group.setAttribute('role','group');
@@ -2482,28 +2484,67 @@
           ||Object.keys(choices).some(key=>answer.grants[key]!==choices[key]))throw uncertainError();
         item.grants={...item.grants,...answer.grants};return true;
       }
-      return {labels,changed,save};
+      function reconcile(next){
+        if(!Number.isSafeInteger(next.grants?.version)||next.grants.version<item.grants?.version)return 'unchanged';
+        if(keys.includes('merchantName')!==(typeof next.grants.merchantName==='boolean'))return changed()?'draft':'replace';
+        const local=Object.fromEntries(keys.filter(key=>inputs[key].checked!==(item.grants?.[key]===true))
+          .map(key=>[key,inputs[key].checked]));
+        item=next;
+        // Each setting is a boolean. A remote change to a locally edited field
+        // either converges to the same value or leaves the local edit intact.
+        for(const key of keys)inputs[key].checked=Object.hasOwn(local,key)?local[key]:next.grants[key]===true;
+        return 'unchanged';
+      }
+      return {labels,changed,save,reconcile};
     }
     function clearSettingsForms(){
-      settingsEpoch++;settingsForms.clear();syncSettingsForms();
+      settingsEpoch++;settingsRead=null;settingsForms.clear();syncSettingsForms();
       settingsFeedback.textContent='';
     }
-    async function refreshSettingsGrants(tenantId){
-      clearSettingsForms();
+    async function refreshSettingsGrants(tenantId,{reconcile=false}={}){
+      if(reconcile){
+        if(busy||settingsRead||document.hidden||navigator.onLine===false)return;
+      }else clearSettingsForms();
       if(!tenantId||!panel.open||!state.idToken)return;
       const epoch=settingsEpoch,token=state.idToken;
       const current=()=>state.idToken===token&&panel.open&&selectedTenantId===tenantId&&settingsEpoch===epoch;
-      settingsFeedback.textContent='正在讀取 LINE 與網頁抬頭權限…';
+      const read={};settingsRead=read;
+      if(!reconcile)settingsFeedback.textContent='正在讀取 LINE 與網頁抬頭權限…';
       try{
-        const result=await request('platform.root.merchant-settings.list',{tenantId});
-        if(!current())return;
+        const wantOwner=reconcile&&ownerCard?.control.wantsSync()===true;
+        const result=await request('platform.root.merchant-settings.list',reconcile
+          ?{tenantId,live:true,...(wantOwner?{includeOwner:true}:{})}:{tenantId});
+        if(!current()||(reconcile&&(busy||document.hidden)))return;
+        if(reconcile){
+          if(result?.tenantId!==tenantId||!Array.isArray(result.operators)||
+            !Array.isArray(result.administrators)||result.operators.some(row=>row?.tenantId!==tenantId))throw uncertainError();
+          const previous=operators.filter(row=>row.tenantId===tenantId);
+          if(JSON.stringify(previous)!==JSON.stringify(result.operators)){
+            operators=operators.filter(row=>row.tenantId!==tenantId).concat(result.operators);
+            updateTenantButtons();
+            render({reconcile:true});
+          }
+          if(wantOwner)ownerCard?.control.applySnapshot(result.ownerPermissions);
+        }
         const administrators=Array.isArray(result?.administrators)?result.administrators:[];
+        const available=new Set();
+        let hasDraft=false;
         for(const item of administrators){
+          available.add(item.lineUserId);
+          const existing=settingsForms.get(item.lineUserId);
+          if(reconcile&&existing&&existing.accessVersion===item.accessVersion){
+            const resolution=existing.form.reconcile(item);
+            if(resolution==='draft')hasDraft=true;
+            if(resolution!=='replace')continue;
+          }
           settingsForms.set(item.lineUserId,{form:createSettingsForm(item,tenantId,current),accessVersion:item.accessVersion});
         }
+        for(const id of settingsForms.keys())if(!available.has(id))settingsForms.delete(id);
         syncSettingsForms();
-        settingsFeedback.textContent='';
-      }catch(error){if(current())settingsFeedback.textContent=error.message||'無法讀取 LINE 與網頁抬頭權限。';}
+        settingsFeedback.textContent=hasDraft?'權限已在其他視窗更新。此處保留你未儲存的修改；請先重新確認。':'';
+      }catch(error){
+        if(current())settingsFeedback.textContent=error.message||'無法讀取 LINE 與網頁抬頭權限。';
+      }finally{if(settingsRead===read)settingsRead=null;}
     }
     function buildGrantChoices(item){
       const features=document.createElement('div');features.className='features merchant-operator-features';
@@ -2689,7 +2730,7 @@
         &&value.tenantFeatures&&typeof value.tenantFeatures==='object'&&!Array.isArray(value.tenantFeatures)
         &&(value.featureGrants===null||value.featureGrants&&typeof value.featureGrants==='object'&&!Array.isArray(value.featureGrants))
         &&(value.actionGrants===null||Array.isArray(value.actionGrants));
-      let loaded=false;
+      let loaded=false,ownerSnapshot=null,ownerControls=null;
       function show(grants){
         if(!validate(grants))throw uncertainError();
         const inherited=grants.featureGrants===null;
@@ -2706,9 +2747,11 @@
         mountSettings(choices.features,ownerId,0);
         fields.append(save,restore);
         form.replaceChildren(fields);
+        ownerSnapshot=grants;
+        ownerControls={save,restore,choices,conflict:false};
         syncSettingsForms();
         async function apply(useMerchantDefaults){
-          if(busy||!current()||!fields.isConnected||group.hidden)return;
+          if(busy||!current()||!fields.isConnected||group.hidden||ownerControls?.conflict)return;
           const settings=useMerchantDefaults?null:currentSettingsForm(ownerId,0);
           const settingsChanged=settings?.changed()===true;
           const saveScope=useMerchantDefaults||choices.changed()||!settingsChanged;
@@ -2748,6 +2791,7 @@
       open.addEventListener('click',async()=>{
         if(busy||!current()||open.disabled)return;
         group.hidden=!group.hidden;open.setAttribute('aria-expanded',String(!group.hidden));
+        if(group.hidden&&ownerControls?.conflict){loaded=false;form.replaceChildren();settingsMounts.delete(ownerId);}
         if(group.hidden||loaded)return;
         open.disabled=true;status.textContent='正在讀取個人功能權限…';
         try{
@@ -2758,7 +2802,19 @@
           if(current())status.textContent=error.message||'無法讀取個人功能權限，請收合後重新開啟。';
         }finally{open.disabled=false;}
       });
-      return section;
+      return {section,wantsSync:()=>loaded&&!group.hidden&&current(),applySnapshot(next){
+        if(!loaded||group.hidden||!current()||!ownerControls)return;
+        if(next===null){
+          loaded=false;form.replaceChildren();settingsMounts.delete(ownerId);ownerControls=null;
+          status.textContent='此商家目前無法調整個人權限。';return;
+        }
+        if(!validate(next)||next.version<ownerSnapshot.version||JSON.stringify(next)===JSON.stringify(ownerSnapshot))return;
+        if(ownerControls.choices.changed()||currentSettingsForm(ownerId,0)?.changed()){
+          ownerControls.conflict=true;ownerControls.save.disabled=ownerControls.restore.disabled=true;
+          status.textContent='這位管理員的權限已變更。保留草稿；請核對後收合並重新開啟。';return;
+        }
+        show(next);status.textContent='';
+      }};
     }
     function updateTenantButtons(){
       for(const button of el('tenantList')?.querySelectorAll('[data-merchant-operator-open]')||[]){
@@ -2769,8 +2825,8 @@
         button.setAttribute('aria-label','一般管理員審核與權限'+(pending?'，待審 '+pending+' 位':'')+'，共 '+mine.length+' 筆申請紀錄');
       }
     }
-    function render(){
-      list.replaceChildren();settingsMounts.clear();
+    function render({reconcile=false}={}){
+      if(!reconcile){list.replaceChildren();settingsMounts.clear();operatorCards.clear();ownerCard=null;}
       if(!selectedTenantId)return;
       const mine=operators.filter(item=>item.tenantId===selectedTenantId&&item.lineUserId!==selectedOwnerId);
       counts.textContent='待審核 '+mine.filter(o=>o.status==='pending').length
@@ -2780,13 +2836,26 @@
       const rows=mine.filter(item=>filter.value==='all'||(filter.value==='current'?item.status!=='removed':item.status===filter.value));
       const showOwner=selectedOwnerId&&['all','current','active'].includes(filter.value);
       if(!rows.length&&!showOwner){
+        if(reconcile&&list.firstElementChild?.classList.contains('merchant-operator-empty')&&
+          list.firstElementChild.textContent===(mine.length===0?'此商家目前沒有一般管理員申請紀錄。':'此商家在所選狀態下沒有管理員。'))return;
+        list.replaceChildren();settingsMounts.clear();operatorCards.clear();ownerCard=null;
         const empty=document.createElement('p');empty.className='merchant-operator-empty';
         empty.textContent=mine.length===0?'此商家目前沒有一般管理員申請紀錄。':'此商家在所選狀態下沒有管理員。';
         list.append(empty);return;
       }
-      const section=document.createElement('section');section.dataset.merchantOperatorTenant=selectedTenantId;
-      section.className='merchant-operator-group';list.append(section);
-      if(showOwner){
+      let section=list.firstElementChild;
+      if(section?.dataset.merchantOperatorTenant!==selectedTenantId){
+        section=document.createElement('section');section.dataset.merchantOperatorTenant=selectedTenantId;
+        section.className='merchant-operator-group';list.replaceChildren(section);
+      }
+      const wanted=new Set();
+      let position=section.firstElementChild;
+      function place(card){
+        if(card!==position)section.insertBefore(card,position);
+        position=card.nextElementSibling;wanted.add(card);
+      }
+      if(showOwner&&ownerCard?.ownerId===selectedOwnerId)place(ownerCard.card);
+      else if(showOwner){
         const card=document.createElement('details');card.className='merchant-operator-person';
         card.dataset.merchantOwnerLineUserId=selectedOwnerId;
         const summary=document.createElement('summary');
@@ -2805,15 +2874,26 @@
           if(tenant)openGrantDialog(tenant);
         });
         const permissions=createPermissionGroup();
-        permissions.append(createOwnerPermissionsControl(ownerTenantId,selectedOwnerId));
+        const control=createOwnerPermissionsControl(ownerTenantId,selectedOwnerId);
+        permissions.append(control.section);
         content.append(grant,permissions);
-        card.append(summary,content);section.append(card);
-      }
+        ownerCard={card,ownerId:selectedOwnerId,control};
+        card.append(summary,content);place(card);
+      }else if(ownerCard){settingsMounts.delete(ownerCard.ownerId);ownerCard=null;}
       // The composite merchant + LINE user is authoritative; never review by display name.
+      const included=new Set();
       for(const item of rows){
+        included.add(item.lineUserId);
+        const existing=operatorCards.get(item.lineUserId);
+        const signature=JSON.stringify(item);
+        if(existing?.signature===signature){place(existing.card);continue;}
+        if(existing&&existing.status===item.status&&existing.role===item.role&&existing.dirty()){
+          existing.block();place(existing.card);continue;
+        }
+        if(existing)settingsMounts.delete(item.lineUserId);
         const card=document.createElement('details');card.className='merchant-operator-person';
         card.dataset.operatorLineUserId=item.lineUserId;
-        card.open=item.status==='pending';
+        card.open=existing?.card.open??(item.status==='pending');
         const summary=document.createElement('summary');
         const identity=document.createElement('span');identity.className='merchant-operator-identity';
         const person=document.createElement('strong');person.textContent=item.displayName||'LINE 管理員';
@@ -2922,8 +3002,19 @@
         }
         permissions.append(functionOperations);
         content.append(requested,permissions,actions,note);
-        card.append(summary,content);section.append(card);
+        card.append(summary,content);place(card);
+        operatorCards.set(item.lineUserId,{card,signature,status:item.status,role:item.role,
+          dirty:()=>grantsChanged()||currentSettingsForm(item.lineUserId,item.version)?.changed()===true,
+          block:()=>{
+            actions.querySelectorAll('button').forEach(button=>{button.disabled=true;});
+            note.textContent='這位管理員的權限已變更。保留草稿；請先核對再用「更新名單」。';
+          },
+        });
       }
+      for(const [id] of operatorCards){
+        if(!included.has(id)){operatorCards.delete(id);settingsMounts.delete(id);}
+      }
+      for(const child of Array.from(section.children))if(!wanted.has(child))child.remove();
       syncSettingsForms();
     }
     async function refresh(force=false){
@@ -2955,6 +3046,8 @@
     panel.addEventListener('close',()=>{if(panel.open)return;selectedTenantId='';selectedOwnerId='';clearSettingsForms();feedback.textContent='';});
     filter.addEventListener('change',render);
     reload.addEventListener('click',()=>void refresh());
+    reconcileMerchantOperatorSettings=()=>refreshSettingsGrants(selectedTenantId,{reconcile:true});
+    window.addEventListener('online',()=>{if(panel.open)void reconcileMerchantOperatorSettings();});
     refreshMerchantOperatorReview=refresh;
     updateMerchantOperatorTenantButtons=updateTenantButtons;
   }
@@ -3978,6 +4071,12 @@
       &&navigator.onLine!==false&&!state.busy&&!reviewBusy&&!reviewPending&&!rootDialogOpen();
   }
   async function refreshRoot({manual=false}={}){
+    if(!manual&&el('merchantOperatorReview')?.open){
+      // Reuse the existing foreground cadence; do not poll the global lists
+      // when the root is working inside one merchant's permission editor.
+      if(!state.busy&&!reviewBusy&&!reviewPending)await reconcileMerchantOperatorSettings();
+      return;
+    }
     if(!rootCanRefresh())return;
     const button=el('rootSyncNow'),status=el('rootSyncStatus');
     if(rootRefreshBusy){
