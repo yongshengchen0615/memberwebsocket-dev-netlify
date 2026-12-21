@@ -47,6 +47,17 @@ test('pending quota migration installs tenant policy, keeps legacy behavior, and
       await create(tenant,'first');
       await assert.rejects(create(tenant,'blocked'),/BOOKING_PENDING_LIMIT_REACHED/);
     });
+    await t.test('at a cap of two the third pending booking is rejected without hiding either record',async()=>{
+      const capMember='00000000-0000-4000-8000-000000000004';
+      assert.equal((await set(2))[0].cap,2);
+      await create('public','cap-2-first',capMember);
+      await create('public','cap-2-second',capMember);
+      await assert.rejects(create('public','cap-2-third',capMember),error=>
+        error.message==='BOOKING_PENDING_LIMIT_REACHED'&&error.detail==='2');
+      assert.deepEqual((await q('select request_id from bookings where member_id = $1 order by request_id',[capMember]))
+        .map(row=>row.request_id),['cap-2-first','cap-2-second']);
+      await set(1);
+    });
     await t.test('approval, rejection, and effective cancellation free capacity; requesting cancellation alone does not',async()=>{
       await q("update bookings set status='confirmed' where request_id='second'");
       await q("update bookings set cancellation_requested_at=current_timestamp where request_id='first'");

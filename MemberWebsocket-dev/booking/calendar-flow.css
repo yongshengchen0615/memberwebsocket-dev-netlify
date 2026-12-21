@@ -132,6 +132,15 @@ html[data-theme="dark"] .booking-day-footer .booking-day-out-of-range-notice {
 
 
 /* An authenticated month can be inspected while the service/eligibility batch arrives. */
+/* Only the cap status is a warning; dates and individual records keep their own styles. */
+#bookingPendingLimitTitle {
+  width: fit-content;
+  max-width: 100%;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: var(--theme-warning-soft);
+  color: var(--theme-warning-text);
+}
 .booking-date-preview-status { display: none; }
 .booking-options-loading, #retryBookingSlotsButton[hidden] { display: none !important; }
 #bookingView[data-booking-date-preview] .booking-options-loading { display: block !important; }
