@@ -2918,10 +2918,13 @@ test('native root status read failure can retry only the active view',async({pag
   return ok({bookings:[]});
  }});
  await queueTab.click();
- await page.locator('[data-booking-filter=completed]').click();
+ const completedFilter=page.getByRole('button',{name:'已完成',exact:true});
+ await completedFilter.click();
  await expect(page.locator('#bookingAdminQueueMessage')).toContainText('暫時無法讀取紀錄');
  await expect(page.locator('#bookingAdminQueueEmpty')).toBeHidden();
- await page.getByRole('button',{name:'更新目前篩選'}).click();
+ await expect(completedFilter).toHaveClass(/\bactive\b/);
+ expect(calls.filter(c=>c.action==='admin.booking.status.records').map(c=>c.view)).toEqual(['completed']);
+ await completedFilter.click();
  await expect(page.locator('#bookingAdminQueueEmpty')).toBeVisible();
  expect(calls.filter(c=>c.action==='admin.booking.status.records').map(c=>c.view)).toEqual(['completed','completed']);
 });
