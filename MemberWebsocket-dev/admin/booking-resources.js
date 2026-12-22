@@ -1584,7 +1584,7 @@
     if (!rosterEditable()) return;
     const technicianId = String(technician?.technicianId || '');
     const expectedUpdatedAt = String(technician?.updatedAt || '');
-    const primaryId = String((draft?draft.settings:state.data?.settings)?.primaryTechnicianId || '');
+    const primaryId = String(state.data?.settings?.primaryTechnicianId || '');
     if (!technicianId || !expectedUpdatedAt || state.disablingTechnicianId || state.restoringTechnicianId) return;
     if (technicianId === primaryId) {
       showMessage('主要技師不可直接停用，請先指定其他主要技師。', 'error');
