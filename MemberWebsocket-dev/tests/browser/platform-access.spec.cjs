@@ -641,6 +641,11 @@ test('root catalog, snapshot policy and technician scheduling remain merchant sc
  const h=await businessFixture(),requests=[];
  try{
   await installRootSettingsFixture(h.db);
+  for(const f of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql','20261205164280_root_native_booking_settings.sql',
+    '20261205164505_root_preconfigure_booking_basics.sql','20261205164506_root_preconfigure_booking_messages.sql','20261205164507_root_preconfigure_booking_risk.sql',
+    '20261223063100_booking_no_show_policy_public.sql','20261223063200_root_booking_no_show_optional_contact.sql'])
+    await h.db.exec(fs.readFileSync(path.resolve(root,'supabase/migrations',f),'utf8'));
+
   const other='U'+'2'.repeat(32);
   const first=await h.approve(other,'root-settings-catalog');
   const second=await h.approve(other,'root-settings-catalog-other');
@@ -1157,13 +1162,13 @@ test('root catalog, snapshot policy and technician scheduling remain merchant sc
   await riskForm.getByLabel('累計幾次開始限制').fill('2');
   await riskForm.getByLabel('限制期限數量').fill('3');
   await riskForm.getByRole('combobox',{name:'限制期限單位'}).selectOption('weeks');
-  await riskForm.getByLabel('到場寬限（分鐘）').fill('15');
-  await riskForm.getByLabel('顯示給用戶的聯絡方式').fill('請在營業時間聯絡櫃檯。');
+  await riskForm.getByLabel('超過預約時間多久（分鐘）').fill('15');
+  await expect(riskForm.getByLabel('顯示給用戶的聯絡方式')).toHaveCount(0);
   await riskForm.getByRole('button',{name:'儲存爽約限制'}).click();
   await expect(status).toHaveText('已儲存爽約限制。');
   const riskGet=(await h.call({action:'platform.root.merchant-entry.booking-no-show.get',business:first.slug})).body.data;
   expect(riskGet).toMatchObject({version:2,policy:{enabled:true,lookbackDays:60,thresholdCount:2,durationUnit:'weeks',
-    graceMinutes:15,contactText:'請在營業時間聯絡櫃檯。'}});
+    graceMinutes:15,contactText:''}});
   expect(riskGet).not.toHaveProperty('restrictions');
   expect(riskGet).not.toHaveProperty('events');
   const riskSave=requests.find(r=>r.action.endsWith('booking-no-show.save'));
@@ -5284,7 +5289,7 @@ const runNativeBookingSettings=focused=>async({page})=>{
     '20261205164507_root_preconfigure_booking_risk.sql','20261205164508_root_preconfigure_booking_snapshot_location.sql',
     '20261205164509_root_preconfigure_booking_type_names.sql','20261205164510_root_native_type_rename_snapshot_compat.sql',
     '20261205164511_root_preconfigure_new_booking_services.sql',
-    '20261205164512_root_preconfigure_booking_prices.sql']) await h.db.exec(read(f));
+    '20261205164512_root_preconfigure_booking_prices.sql','20261223063100_booking_no_show_policy_public.sql','20261223063200_root_booking_no_show_optional_contact.sql']) await h.db.exec(read(f));
   const flags={membership:true,points:false,events:true,calendar:true,integrations:false,booking:true,testing:false,usage:false};
   const first=await h.approve('U'+'2'.repeat(32),'native-booking-config-shop',flags);
   const other=await h.approve('U'+'2'.repeat(32),'native-booking-config-other',flags);
@@ -5599,7 +5604,7 @@ const runNativeBookingSettings=focused=>async({page})=>{
   expect(riskData).toMatchObject({settingsOnly:true,policy:{enabled:false}});
   expect(riskData).not.toHaveProperty('events');
   const riskChange={policy:{version:riskData.policy.version,enabled:true,threshold_count:'2',
-    lookback_days:'14',duration_count:'2',duration_unit:'weeks',grace_minutes:'15',contact_text:'電話聯絡店家'}};
+    lookback_days:'14',duration_count:'2',duration_unit:'weeks',grace_minutes:'15'}};
   const riskSaved=await check('admin.booking.risk.save',riskChange);
   expect(riskSaved.policy).toMatchObject({enabled:true,threshold_count:2});
   expect((await call('admin.booking.risk.save',riskChange)).body.error.code).toBe('BOOKING_CONFLICT');
@@ -8458,9 +8463,10 @@ test('native booking no-show retains scope and requires manual confirmation: '+m
  let sent=false,requestPolicy=false,release,signalRead;
  const fence=new Promise(resolve=>{release=resolve;});
  const policyRead=new Promise(resolve=>{signalRead=resolve;});
- const endAt=new Date(Date.now()+(mode==='early'?3600000:mode==='grace'?-60000:-7200000)).toISOString();
+ const startMs=Date.now()+(mode==='early'?3600000:mode==='grace'?-60000:mode==='pending'||mode==='confirmed'?-1200000:-7200000);
+ const startAt=new Date(startMs).toISOString(),endAt=new Date(startMs+1800000).toISOString();
  const booking={bookingId:id,updatedAt:version,bookingSource:'member',status:pending?'pending':'confirmed',
-  bookingDate:'2099-01-08',startTime:'10:00',endTime:'10:30',endAt,
+  bookingDate:'2099-01-08',startTime:'10:00',endTime:'10:30',startAt,endAt,
   memberDisplayName:'合成爽約驗證',partySize:1,editCapabilities:{items:false,technician:false}};
  const {queueTab,calls}=await openRootPending(page,{
   onStatusRecords:({ok,body})=>ok({bookings:sent||body.view==='no_show'?[]:body.view==='all'?[booking,

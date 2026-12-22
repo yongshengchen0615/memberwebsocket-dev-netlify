@@ -128,7 +128,7 @@ const SQL_ERRORS = {
   RECEIPT_NOT_FOUND:[404,'找不到這筆收據。'],
   RECEIPT_NOT_PENDING:[409,'這筆快照已處理或不在待審狀態。'],
   INVALID_BOOKING_TRANSITION:[409,'目前預約狀態不能取消，請重新載入。'],
-  BOOKING_NO_SHOW_TOO_EARLY:[409,'服務結束並超過適用寬限時間後才能標記無故未到。'],
+  BOOKING_NO_SHOW_TOO_EARLY:[409,'超過預約時間與適用寬限時間後才能標記無故未到。'],
   BOOKING_NO_SHOW_NOT_ALLOWED:[409,'只有未進入快照審核的待確認或已確認預約可標記。'],
   BOOKING_NOT_FOUND:[404,'找不到這筆預約。'],
   CANCELLATION_NOT_PENDING:[409,'這筆預約目前沒有待確認的取消申請。'],
@@ -2708,9 +2708,9 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         if(['platform.root.merchant-entry.booking-no-show.get','platform.root.merchant-entry.booking-no-show.save'].includes(body.action)){
           const params={...base};
           if(body.action.endsWith('.save')){
-            const keys=['enabled','thresholdCount','lookbackDays','durationCount','durationUnit','graceMinutes','contactText'],p=body.policy;
+            const keys=['enabled','thresholdCount','lookbackDays','durationCount','durationUnit','graceMinutes'],p=body.policy;
             if(!Number.isInteger(body.version)||body.version<1||body.version>2147483647||!p||Array.isArray(p)||typeof p!=='object'
-              ||Object.keys(p).length!==keys.length||!keys.every(k=>Object.hasOwn(p,k)))
+              ||Object.keys(p).some(k=>!keys.includes(k)&&k!=='contactText')||!keys.every(k=>Object.hasOwn(p,k)))
               throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請重新載入爽約與線上限制設定。');
             Object.assign(params,{p_version:body.version,p_policy:p});
           }

@@ -117,6 +117,8 @@ jobs:
             MemberWebsocket-dev/tests/integration/notification_routes.cjs \
             MemberWebsocket-dev/tests/integration/booking_notification_events.cjs \
             MemberWebsocket-dev/tests/integration/booking_no_show_policy.cjs \
+            MemberWebsocket-dev/tests/integration/booking_no_show_policy_public.cjs \
+            MemberWebsocket-dev/tests/integration/root_booking_no_show_policy_contact.cjs \
             MemberWebsocket-dev/tests/integration/booking_risk_boundaries.cjs \
             MemberWebsocket-dev/tests/integration/booking_risk_ui.cjs \
             MemberWebsocket-dev/tests/integration/booking_risk_workspace_ux.cjs \

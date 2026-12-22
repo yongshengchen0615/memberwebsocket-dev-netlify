@@ -434,10 +434,22 @@
   }
   function renderBookingRestriction() {
     document.getElementById('bookingRestrictionNotice')?.remove();
-    const r=state.data.bookingRestriction;if(r?.restricted!==true || Date.parse(r.expiresAt)<=currentServerTimeMs())return;
+    document.getElementById('bookingNoShowPolicy')?.remove();
+    const r=state.data.bookingRestriction,p=r?.policy;
+    const validActive=p?.enabled===true && Number.isInteger(p.thresholdCount) && p.thresholdCount>0 &&
+      Number.isInteger(p.lookbackDays) && p.lookbackDays>0 && Number.isInteger(p.durationCount) && p.durationCount>0 &&
+      Number.isInteger(p.graceMinutes) && p.graceMinutes>=0 && ['weeks','months'].includes(p.durationUnit);
+    if(validActive || p?.enabled===false){
+      const policy=document.createElement('section');policy.id='bookingNoShowPolicy';policy.className='booking-no-show-policy';
+      const heading=document.createElement('h3');heading.textContent='爽約制度';
+      const details=document.createElement('p');
+      details.textContent=validActive?'超過預約時間 '+p.graceMinutes+' 分鐘，可能被店家記為爽約。最近 '+p.lookbackDays+' 天內累計達 '+p.thresholdCount+' 次爽約，將限制線上預約 '+p.durationCount+' '+(p.durationUnit==='weeks'?'週':'個月')+'。':'爽約限制目前未啟用。';
+      policy.append(heading,details);els.bookingForm.before(policy);
+    }
+    if(r?.restricted!==true || Date.parse(r.expiresAt)<=currentServerTimeMs())return;
     const notice=document.createElement('section');notice.id='bookingRestrictionNotice';notice.setAttribute('role','status');
     const title=document.createElement('h3');title.textContent='線上預約暫時受限';
-    const text=document.createElement('p');text.textContent='到期時間：'+new Date(r.expiresAt).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'})+'。既有預約與會員權益仍可查詢。如需預約，請洽：'+(r.contactText||'店家客服或電話預約。');notice.append(title,text);
+    const text=document.createElement('p');text.textContent='到期時間：'+new Date(r.expiresAt).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'})+'。既有預約與會員權益仍可查詢。';notice.append(title,text);
     els.bookingForm.before(notice);
   }
   function renderMemberProfile(profile = state.profile || {}) {

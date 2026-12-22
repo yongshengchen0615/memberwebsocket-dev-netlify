@@ -354,7 +354,11 @@
     "20261222143000_mobilerun_immediate_stop_after_receipt.sql",
     "20261223040000_booking_calendar_month_limit.sql",
     "20261223041000_member_booking_working_staff_ids.sql",
-    "20261223043000_member_booking_technician_policy.sql"],
+    "20261223043000_member_booking_technician_policy.sql",
+    "20261223061000_booking_no_show_start_boundary.sql",
+    "20261223063000_technician_no_show_start_boundary.sql",
+    "20261223063100_booking_no_show_policy_public.sql",
+    "20261223063200_root_booking_no_show_optional_contact.sql"],
   "testingOnlyFunctions": ["mobilerun-booking-relay"],
   "functions": [
     "api",

@@ -225,3 +225,8 @@ html[data-theme="dark"] .booking-day-footer .booking-day-out-of-range-notice {
 .booking-date-technician-choices label { display:flex; align-items:center; gap:.4rem; max-width:100%; min-width:0; min-height:44px; overflow-wrap:anywhere; }
 .booking-date-technician-choices input { flex:none; margin:.25rem; }
 .booking-date-technician-filter p { margin:.35rem 0; font-size:.85rem; overflow-wrap:anywhere; }
+
+/* The actual current merchant policy is readable without opening a booking. */
+.booking-no-show-policy{box-sizing:border-box;min-width:0;max-width:100%;padding:12px 14px;margin:0 0 12px;border:1px solid var(--theme-border,#d2dfda);border-radius:12px;color:var(--theme-text,#17352e);overflow-wrap:anywhere;line-height:1.6}
+.booking-no-show-policy h3{font-size:15px;margin:0 0 4px}
+.booking-no-show-policy p{font-size:14px;margin:0}

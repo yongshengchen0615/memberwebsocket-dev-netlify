@@ -48,10 +48,11 @@ test('revoking no-show settings discards the draft and restores the current save
  await page.route('https://**',route=>route.abort());
  await page.goto(host.base+'/admin/?run='+encodeURIComponent(info.testId));
  await page.locator('#bookingTab').click();
- const risk=page.locator('#bookingAdminRiskSubtab'),contact=page.locator('#bookingRisk-contact_text');
+ const risk=page.locator('#bookingAdminRiskSubtab'),threshold=page.locator('#bookingRisk-threshold_count');
  await risk.click();
- await expect(contact).toHaveValue('舊聯絡方式');
- await contact.fill('不得保留的未儲存草稿');
+ await expect(page.locator('#bookingRisk-contact_text')).toHaveCount(0);
+ await expect(threshold).toHaveValue('3');
+ await threshold.fill('9');
  const grant=async risk=>{
   data.operatorCapabilities.bookingSettings.risk=risk;
   await page.evaluate(d=>window.BusinessWorkspace.apply(d),{features:data.features,business:{slug:'fixture-merchant',name:'測試商家'},operatorCapabilities:data.operatorCapabilities});
@@ -60,10 +61,11 @@ test('revoking no-show settings discards the draft and restores the current save
  await expect(risk).toBeHidden();
  await expect(page.locator('#bookingRiskSettings')).toHaveCount(0,{timeout:2500});
  await expect(page.locator('#bookingAdminQueueSubtab')).toHaveAttribute('aria-selected','true');
- data.noShowRisk.policy={...data.noShowRisk.policy,contact_text:'最新已儲存的聯絡方式',version:'new'};
+ data.noShowRisk.policy={...data.noShowRisk.policy,threshold_count:5,contact_text:'最新已儲存的聯絡方式',version:'new'};
  await grant(true);
  await risk.click();
- await expect(contact).toHaveValue('最新已儲存的聯絡方式');
+ await expect(threshold).toHaveValue('5');
+ await expect(page.locator('#bookingRisk-contact_text')).toHaveCount(0);
  expect(data.calls.filter(x=>x.action==='admin.booking.risk.get')).toHaveLength(1);
  expect(data.calls.some(x=>x.action==='admin.booking.risk.save')).toBe(false);
 });

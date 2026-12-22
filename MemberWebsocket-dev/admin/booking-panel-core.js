@@ -8,7 +8,7 @@
   const canConfigureBooking=()=>window.BusinessWorkspace?.canConfigure?.('booking') ?? (window.BusinessWorkspace?.allows('booking')!==false);
   const rootPendingQueueAllowed=()=>Boolean(window.NativeAdminWorkbench)&&window.BusinessWorkspace?.allows('booking')===true;
   const parkedBooking=()=>Boolean(window.NativeAdminWorkbench)&&window.BusinessWorkspace?.allows('booking')===false&&canConfigureBooking();
-  const NO_SHOW_EARLY_REASON = '服務結束後才能標記無故未到。';
+  const NO_SHOW_EARLY_REASON = '超過預約時間後才能標記無故未到。';
   const ROOT_STATUS_FILTERS = new Set(['confirmed','completed','no_show','all']);
   const STATUS_LABELS = { pending: '待確認', confirmed: '已確認', completed: '服務已完成', rejected: '未通過', cancelled: '已取消', no_show: '無故未到' };
   const WEEKDAY_LABELS = ['日', '一', '二', '三', '四', '五', '六'];
@@ -4717,11 +4717,11 @@
     if (booking.receiptSubmissionId || String(booking.requestId || '').startsWith('receipt-register:')) return '快照請使用獨立審核流程。';
     if (!['pending', 'confirmed'].includes(booking.status)) return '只有待確認或已確認的一般預約可標記。';
     if (booking.cancellationRequestedAt && !booking.cancellationReviewedAt) return '預約資料尚未更新，請重新讀取後再操作。';
-    const raw = String(booking.endAt || '');
-    const end = Date.parse(/(?:Z|[+-]\d{2}:?\d{2})$/.test(raw) ? raw : `${raw}+08:00`);
-    if (!raw || !Number.isFinite(end)) return '缺少有效服務結束時間，請先核對排程。';
+    const raw = String(booking.startAt || '');
+    const start = Date.parse(/(?:Z|[+-]\d{2}:?\d{2})$/.test(raw) ? raw : `${raw}+08:00`);
+    if (!raw || !Number.isFinite(start)) return '缺少有效預約開始時間，請先核對排程。';
     const grace = policy.enabled && Number.isInteger(policy.grace_minutes) && policy.grace_minutes >= 0 ? policy.grace_minutes : 0;
-    return end + grace * 60000 >= Date.now() ? grace > 0 ? `服務結束與 ${grace} 分鐘寬限後才能標記無故未到。` : NO_SHOW_EARLY_REASON : '';
+    return start + grace * 60000 >= Date.now() ? grace > 0 ? `超過預約時間 ${grace} 分鐘寬限後才能標記無故未到。` : NO_SHOW_EARLY_REASON : '';
   }
 
   function nativeBookingBenefitsRights(){
@@ -4859,7 +4859,7 @@
     const reason = noShowUnavailableReason(booking,policy);
     if (reason) { showMessage(els.bookingAdminQueueMessage, reason, 'error'); return; }
     els.bookingAdminCrudModalTitle.textContent = '確認標記無故未到';
-    const impact = policy?.enabled ? `爽約會依目前政策計次；服務結束後須經 ${Number(policy.grace_minutes) || 0} 分鐘寬限，達門檻時限制新的線上預約。` : '爽約政策目前停用；保留這筆爽約紀錄，不依政策執行限制。';
+    const impact = policy?.enabled ? `爽約會依目前政策計次；預約時間須超過 ${Number(policy.grace_minutes) || 0} 分鐘，達門檻時限制新的線上預約。` : '爽約政策目前停用；保留這筆爽約紀錄，不依政策執行限制。';
     els.bookingAdminCrudModalBody.innerHTML = `<form class="booking-admin-form"${native?' data-native-booking-no-show':''}><p>${escapeHtml(booking.memberDisplayName || '會員')} · ${escapeHtml(booking.memberCode || '')}</p><p>預約：${escapeHtml(booking.bookingId || '')}</p><p>${escapeHtml(booking.startAt || '')}–${escapeHtml(booking.endAt || '')}（台北）</p><p>確認此會員未到場？此操作不核銷票券、不扣點；僅解除本筆未使用票券的保留。</p><p>${escapeHtml(impact)}</p><label><input type="checkbox" required> 我已人工核對，確認這筆預約無故未到。</label><div data-modal-message class="form-message hidden"></div><div class="booking-admin-modal-actions"><button data-cancel type="button" class="button button-outline">返回</button><button type="submit" class="button button-danger">確認標記無故未到</button></div></form>`;
     const form = els.bookingAdminCrudModalBody.querySelector('form');
     form.querySelector('[data-cancel]').addEventListener('click', closeModal);

@@ -25,6 +25,24 @@ module.exports=async()=>{
   const db={
    query:(sql,args)=>client.query(sql,args?.map(value=>Array.isArray(value)?JSON.stringify(value):value)),exec:sql=>client.query(sql),connect,
    name,
+   // Same callback contract as PGlite; use an isolated physical session for
+   // SET LOCAL ROLE and fixture DDL, never leak the role to later assertions.
+   async transaction(callback){
+    const txClient=await connect();
+    const tx={query:(sql,args)=>txClient.query(sql,args?.map(value=>Array.isArray(value)?JSON.stringify(value):value)),exec:sql=>txClient.query(sql)};
+    try{
+     await txClient.query('begin');
+     const result=await callback(tx);
+     await txClient.query('commit');
+     return result;
+    }catch(error){
+     await txClient.query('rollback').catch(()=>{});
+     throw error;
+    }finally{
+     clients.delete(txClient);
+     await txClient.end();
+    }
+   },
    async backupRestore(){
     dump='/tmp/'+name+'.dump';
     await run('docker',['exec',container,'pg_dump','-U','postgres','--format=custom','--file='+dump,name]);
