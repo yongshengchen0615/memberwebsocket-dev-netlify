@@ -385,9 +385,12 @@
       const reusedStartupResult = reuseOpenDay && startupDay && (state.historyLoadedDate === state.historyDate || state.historyFailure);
       state.startupHistory = null;
       if (reusedStartupResult || !loadDayHistory()) renderBookings();
-      window.dispatchEvent(new CustomEvent('booking:record-data-changed'));
       applySelectionConstraints(false);
       window.dispatchEvent(new CustomEvent('booking:settings-updated', { detail: { settings: state.data.settings, today: state.data.today } }));
+      let pendingGateRefresh = null;
+      window.dispatchEvent(new CustomEvent('booking:record-data-changed', { detail: { waitUntil: promise => { pendingGateRefresh = promise; } } }));
+      if (pendingGateRefresh && await pendingGateRefresh === false) return false;
+      if (refreshSequence !== state.refreshSequence) return false;
       if (selectedItems().length && els.bookingDate.value) {
         const slotRefresh = loadSlots();
         state.slotRefreshPromise = slotRefresh;
