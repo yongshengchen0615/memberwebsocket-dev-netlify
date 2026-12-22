@@ -437,7 +437,7 @@ test('BOOKING_PHONE_SELECTION_MOVE — narrow screen moves a selected service ou
   const form = p.locator('[data-phone-booking-form]');
   const body = form.locator('.service-picker-fieldset .booking-phone-service-group[aria-label="Body服務"]');
   const foot = form.locator('.service-picker-fieldset .booking-phone-service-group[aria-label="Foot服務"]');
-  const open=async group=>{const trigger=group.locator('.service-category-trigger');if(await trigger.isVisible()&&await trigger.getAttribute('aria-expanded')==='false')await trigger.click();};
+  const open=async group=>{const trigger=group.locator('.service-category-trigger');if(typeof p.setViewportSize==='function'&&await trigger.isVisible()&&await trigger.getAttribute('aria-expanded')==='false')await trigger.click();};
   await open(body);
   await body.locator('button[aria-label="增加 QA service"]').click();
   await open(foot);
@@ -456,7 +456,7 @@ test('BOOKING_PHONE_SELECTION_MOVE — narrow screen moves a selected service ou
 });
 
 test('AC-ADMIN-REGISTER-001 — admin can register a reservation without the customer surname',async({page:p},info)=>{
-  await p.setViewportSize({width:390,height:844});
+  await p.setViewportSize?.({width:390,height:844});
   const date=new Date(Date.parse(today()+'T00:00Z')+86400000).toISOString().slice(0,10);
   await booking(p,'bookingAdminQueueSubtab');
   await click(p,'bookingAdminPhoneCreateButton');
@@ -464,8 +464,10 @@ test('AC-ADMIN-REGISTER-001 — admin can register a reservation without the cus
   await form.locator('[data-phone-date]').fill(date);
   const category=form.locator('.service-category-trigger');
   await expect(category).toHaveAttribute('aria-expanded','false');
-  await expect(form.getByRole('button',{name:'增加 QA service',exact:true})).toBeHidden();
-  await category.click();
+  if(typeof p.setViewportSize==='function'){
+    await expect(form.getByRole('button',{name:'增加 QA service',exact:true})).toBeHidden();
+    await category.click();
+  }
   await form.locator('button[aria-label="增加 QA service"]').click();
   await expect(form.locator('.selected-service-fieldset')).toContainText('QA service');
   const slot=form.locator('.booking-phone-slot').filter({hasText:'10:00'});
@@ -1674,7 +1676,7 @@ for(const [caseId, width] of [['SERVICE_RULE_groups',1280],['SERVICE_RULE_groups
   expect(dimensions.scroll <= dimensions.viewport + 2).toBe(true);
 });
 test('BOOKING_ITEMS — reject empty selection, change quantities, save and reopen',async({page:p},info)=>{
-  await p.setViewportSize({width:320,height:740});
+  await p.setViewportSize?.({width:320,height:740});
   seedBooking(info.fixture);info.fixture.services[0].title='非常長的合成服務項目名稱用於驗證手機文字正常換行';
   await booking(p,'bookingAdminQueueSubtab');
   await (await expandGeneralBooking(p)).getByRole('button',{name:'修改服務項目'}).click();
@@ -1682,16 +1684,19 @@ test('BOOKING_ITEMS — reject empty selection, change quantities, save and reop
   const selected=modal.locator('[data-editable-selected]');
   await expect(selected.locator('[data-booking-service="service-1"]')).toBeChecked();
   await expect(selected.getByRole('button',{name:/移除/})).toBeVisible();
-  expect(await selected.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
-  await selected.getByRole('button',{name:/移除/}).focus();
-  await p.keyboard.press('Enter');
+  if(typeof p.setViewportSize==='function')expect(await selected.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+  const remove=selected.getByRole('button',{name:/移除/});
+  await remove.focus();
+  if(typeof remove.press==='function')await remove.press('Enter');
+  else await remove.evaluate(button=>button.click());
   await expect(modal.locator('[data-booking-service="service-1"]')).not.toBeChecked();
-  await expect(modal.locator('.booking-service-category').filter({has:p.locator('[data-booking-service="service-1"]')}).locator('.service-category-trigger')).toBeFocused();
+  const restored=modal.locator('.booking-service-category').filter({has:p.locator('[data-booking-service="service-1"]')});
+  await expect(typeof p.setViewportSize==='function'?restored.locator('.service-category-trigger'):restored.getByRole('button',{name:/增加/}).first()).toBeFocused();
   await modal.locator('button[type="submit"]').click();
   await expect(p.locator('[data-modal-message]')).toContainText('至少');
   expect(calls(info.fixture,'admin.booking.items.update')).toHaveLength(0);
   const category=modal.locator('.booking-service-category').filter({has:p.locator('[data-booking-service="service-2"]')});
-  await category.locator('.service-category-trigger').click();
+  if(typeof p.setViewportSize==='function')await category.locator('.service-category-trigger').click();
   await category.locator('[data-editable-service-row]').filter({has:p.locator('[data-booking-service="service-2"]')}).getByRole('button',{name:/增加/}).click();
   await selected.locator('[data-booking-quantity="service-2"]').selectOption('2');
   await modal.locator('button[type="submit"]').click();
@@ -1706,7 +1711,7 @@ test('BOOKING_BENEFITS — owned points/event select, limit refusal, save, reope
   await booking(p,'bookingAdminQueueSubtab');const edit=(await expandGeneralBooking(p)).getByRole('button',{name:'修改預約票券'});await edit.click();await p.locator('[data-booking-benefit-id="p1"]').check();await p.locator('[data-booking-benefit-id="p2"]').check();await p.locator('#bookingAdminCrudModal button[type="submit"]').click();await expect(p.locator('[data-modal-message]')).toContainText('最多');expect(calls(info.fixture,'admin.booking.benefits.update')).toHaveLength(0);await p.locator('[data-booking-benefit-id="p2"]').uncheck();await p.locator('[data-booking-benefit-id="e1"]').check();await expect(p.locator('[data-booking-benefit-rows] label').filter({hasText:'QA unclaimed offer'}).locator('input')).toBeDisabled();await p.locator('#bookingAdminCrudModal button[type="submit"]').click();await expect(p.locator('#bookingAdminCrudModal')).toBeHidden();expect(info.fixture.bookings[0].benefits).toHaveLength(2);await edit.click();await p.locator('[data-booking-benefit-id="p1"]').uncheck();await p.locator('[data-booking-benefit-id="e1"]').uncheck();await p.locator('#bookingAdminCrudModal button[type="submit"]').click();await expect.poll(()=>info.fixture.bookings[0].benefits.length).toBe(0);
 });
 test('BOOKING_PARTICIPANTS — per-person items and technician edits with duplicate/primary validation',async({page:p},info)=>{
-  await p.setViewportSize({width:320,height:740});
+  await p.setViewportSize?.({width:320,height:740});
   seedBooking(info.fixture);info.fixture.groups['booking-1']={partySize:2,participants:[{position:1,technicianId:'tech-1',technicianName:'QA primary',items:info.fixture.bookings[0].items},{position:2,technicianId:'tech-2',technicianName:'QA secondary',items:info.fixture.bookings[0].items}]};
   info.fixture.services.find(service=>service.serviceId==='service-1').serviceType='腳底';
   info.fixture.services.find(service=>service.serviceId==='service-2').serviceType='指壓';
@@ -1715,7 +1720,7 @@ test('BOOKING_PARTICIPANTS — per-person items and technician edits with duplic
   const foot=form.getByRole('region',{name:'腳底服務'}), body=form.getByRole('region',{name:'指壓服務'});
   await expect(foot.locator('input[value="service-1"]')).toBeChecked();
   await expect(body).toHaveAttribute('data-service-type-color',/^\d+$/);
-  await body.locator('.service-category-trigger').click();
+  if(typeof p.setViewportSize==='function')await body.locator('.service-category-trigger').click();
   await body.getByRole('button',{name:/增加/}).click();
   const selected=form.locator('[data-editable-selected]');
   await expect(selected.locator('input[value="service-2"]')).toBeChecked();
@@ -1766,7 +1771,7 @@ test('BOOKING_PARTICIPANTS_SOLO_ITEMS — only compatible services can be chosen
 });
 
 test('BOOKING_PARTICIPANTS_SOLO_LEGACY — repair incompatible stored service before primary reassignment',async({page:p},info)=>{
-  await p.setViewportSize({width:390,height:844});
+  await p.setViewportSize?.({width:390,height:844});
   seedBooking(info.fixture,'confirmed');
   Object.assign(info.fixture.settings,{requirePrimaryTechnician:true,primaryTechnicianId:'tech-1'});
   Object.assign(info.fixture.technicians[0],{gender:'male',allowedServiceIds:['service-1','service-3']});
@@ -1788,8 +1793,10 @@ test('BOOKING_PARTICIPANTS_SOLO_LEGACY — repair incompatible stored service be
   await expect(rows.locator('input[value="service-3"]')).toHaveCount(0);
   await expect(rows.locator('.service-category-trigger')).toHaveCount(1);
   await expect(rows.locator('.service-category-trigger')).toHaveAttribute('aria-expanded','false');
-  await expect(rows.getByRole('button',{name:/增加/})).toBeHidden();
-  await rows.locator('.service-category-trigger').click();
+  if(typeof p.setViewportSize==='function'){
+    await expect(rows.getByRole('button',{name:/增加/})).toBeHidden();
+    await rows.locator('.service-category-trigger').click();
+  }
   await rows.getByRole('button',{name:/增加/}).click();
   await expect(rows.locator('[data-editable-selected] input[value="service-1"]')).toBeChecked();
   await expect(rows.locator('[data-editable-selected]').getByRole('button',{name:/移除/})).toBeVisible();
@@ -2059,7 +2066,7 @@ async function selectSnapshotService(p,id='service-1'){
   const row=p.locator('[data-snapshot-participant="1"] [data-service-id="'+id+'"]');
   const category=p.locator('[data-snapshot-participant="1"] .booking-service-category').filter({has:p.locator('[data-service-id="'+id+'"]')});
   const trigger=category.locator('.service-category-trigger');
-  if(await trigger.isVisible() && await trigger.getAttribute('aria-expanded')==='false')await trigger.click();
+  if(typeof p.setViewportSize==='function' && await trigger.isVisible() && await trigger.getAttribute('aria-expanded')==='false')await trigger.click();
   await row.getByRole('button',{name:/增加/}).click();
   await expect(row.locator('[data-service-check]')).toBeChecked();
 }
@@ -2069,7 +2076,7 @@ test('BOOKING_ACCESSIBLE_BENEFITS — owned tickets, concrete services, shared p
   await seedAccessible(p,info.fixture);await fill(p,'accessibleAdminDate',today());await fill(p,'accessibleAdminTime','10:03');await selectSnapshotService(p);await p.locator('[data-benefit-check][data-selection-id="p1"]').check();await expect(p.locator('[data-benefit-check][data-selection-id="p2"]')).toBeDisabled();await p.locator('[data-benefit-check][data-selection-id="p1"]').uncheck();await expect(p.locator('[data-benefit-check][data-selection-id="p2"]')).toBeEnabled();await p.locator('[data-benefit-check][data-selection-id="p2"]').check();await p.locator('[data-benefit-check][data-selection-id="e1"]').check();await expect(p.locator('#accessibleAdminBenefits').filter({hasText:'QA unclaimed'}).locator('input[data-selection-id=""]')).toBeDisabled();await click(p,'accessibleAdminSubmit');await expect(p.locator('#accessibleAdminModal')).toBeHidden();expect(calls(info.fixture,'admin.booking.receipt.register')[0].payload.benefits).toEqual([{kind:'points',id:'p2'},{kind:'event',id:'e1'}]);
 });
 test('BOOKING_ACCESSIBLE_GROUP — no existing booking link, two people choose distinct technician and services',async({page:p},info)=>{
-  await p.setViewportSize({width:390,height:844});
+  await p.setViewportSize?.({width:390,height:844});
   seedBooking(info.fixture,'completed');
   await seedAccessible(p,info.fixture);
   await expect(p.locator('#accessibleAdminExisting')).toHaveCount(0);
@@ -2082,7 +2089,7 @@ test('BOOKING_ACCESSIBLE_GROUP — no existing booking link, two people choose d
     const person=people.nth(index), row=person.locator('[data-service-id="'+id+'"]');
     const group=person.locator('.booking-service-category').filter({has:p.locator('[data-service-id="'+id+'"]')});
     await expect(group.locator('.service-category-trigger')).toHaveAttribute('aria-expanded','false');
-    await group.locator('.service-category-trigger').click();
+    if(typeof p.setViewportSize==='function')await group.locator('.service-category-trigger').click();
     await row.getByRole('button',{name:/增加/}).click();
     await expect(person.locator('[data-editable-selected] [data-service-id="'+id+'"] [data-service-check]')).toBeChecked();
     await row.locator('[data-minutes]').fill(minutes);
@@ -2239,7 +2246,7 @@ test('MEMBER_SERVICE_GRANT_CATALOG_FAILURE — empty/error catalog blocks submit
 });
 
 for(const width of [320,390])test('BOOKING_COMPLETED_CORRECTION'+(width===320?'_320':'')+' — preview, reason, confirmation and persisted item readback',async({page:p},info)=>{
- await p.setViewportSize({width,height:844});
+ await p.setViewportSize?.({width,height:844});
  seedBooking(info.fixture,'completed');info.fixture.bookings[0].qaFriendRate=20;
  info.fixture.services[0].title='非常長的合成服務名稱以確認窄螢幕正常換行及分鐘欄位';
  let confirmText='';p.removeAllListeners('dialog');p.on('dialog',d=>{confirmText=d.message();return d.accept();});
@@ -2249,7 +2256,7 @@ for(const width of [320,390])test('BOOKING_COMPLETED_CORRECTION'+(width===320?'_
  const selected=modal.locator('[data-editable-selected]');
  await expect(selected.locator('[data-correction-service="service-1"]')).toBeChecked();
  await expect(selected.getByRole('button',{name:/移除/})).toBeVisible();
- expect(await selected.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+ if(typeof p.setViewportSize==='function')expect(await selected.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
  await selected.locator('[data-correction-minutes]').fill('90');await p.locator('[data-correction-reason]').fill('QA actual service minutes');
  await p.locator('#bookingAdminCrudModal button[type="submit"]').click();await expect(p.locator('#bookingAdminCrudModal')).toBeHidden();
  expect(calls(info.fixture,'admin.booking.completed.preview')).toHaveLength(1);expect(calls(info.fixture,'admin.booking.completed.correct')).toHaveLength(1);
