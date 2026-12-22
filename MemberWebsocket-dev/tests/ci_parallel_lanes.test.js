@@ -58,10 +58,10 @@ test('browser baseline is sharded without filtering cases or increasing its time
   const browser = workflow.split('\n  browser-e2e:')[1].split('\n  browser-syntax:')[0];
   assert.match(browser, /timeout-minutes: 15\n/);
   assert.match(browser, /fail-fast: false\n/);
-  assert.match(browser, /shard: \[1, 2, 3\]/);
+  assert.match(browser, /shard: \[1, 2, 3, 4\]/);
   const commands = [...browser.matchAll(/^        run: (.+)$/gm)].map(match => match[1]);
   assert.deepEqual(commands.filter(command => command.startsWith('npm test')), [
-    'npm test -- --shard=${{ matrix.shard }}/3',
+    'npm test -- --shard=${{ matrix.shard }}/4',
   ], 'Each shard must run the complete unfiltered suite exactly once');
   assert.doesNotMatch(browser, /continue-on-error|--grep|--retries|--max-failures/);
 });
