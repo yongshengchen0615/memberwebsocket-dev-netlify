@@ -168,6 +168,19 @@ export async function relayTick({queue,phone,onReceiptDiagnostic,onQueueWait,onW
         }
         if(finished===true&&next==='sent'&&phase==='owned'&&device.state==='ready'){
           const finishedAt=now();
+          // An isolated, terminal success may stop immediately, but only
+          // after a fresh ready/nonbusy check and the server's atomic global
+          // queue reservation. Unknown outcomes keep the old idle path.
+          async function stopAfterReceipt(){
+            if(typeof queue.reserveStopAfterReceipt!=='function'||now()-started>12000)return false;
+            const verified=await phone.status();
+            if(verified.state!=='ready'||verified.busy!==false||now()-started>12000)return false;
+            if(await queue.reserveStopAfterReceipt(lease,snapshot.active.id)!==true)return false;
+            observePhase('receipt_to_stop_reservation',Math.round(now()-finishedAt));
+            await phone.stop();
+            return true;
+          }
+          if(snapshot.queued===0&&await stopAfterReceipt())return 'reserve_stop';
           let mayContinue=snapshot.queued>0;
           if(snapshot.queued===0&&device.busy===false&&snapshot.idleGraceElapsed===false){
             // Atomic same-tenant idle check detects any fresh arrival. It
@@ -179,6 +192,8 @@ export async function relayTick({queue,phone,onReceiptDiagnostic,onQueueWait,onW
           // This replaces the next scheduler's GET, not additional polling.
           if(mayContinue&&typeof queue.claimWarm==='function'&&now()-started<=12000){
             const fresh=await queue.snapshot(lease);
+            if(snapshot.queued>0&&fresh?.phase==='owned'&&!fresh.active&&fresh.queued===0
+              && await stopAfterReceipt())return 'reserve_stop';
             if(fresh?.phase==='owned'&&fresh.enabled===true&&!fresh.active&&fresh.queued>0&&now()-started<=12000){
               const confirmed=await phone.status();
               if(confirmed.state==='ready'&&confirmed.busy===false&&now()-started<=12000){

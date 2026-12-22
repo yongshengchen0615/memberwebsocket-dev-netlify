@@ -1335,6 +1335,7 @@ test('AC-RELAY-QUOTA-001 finite merchant quota reserves ordered destinations and
   // Warm claim after a true durable sent receipt must still follow the
   // global oldest eligible merchant, and retain current quota/route guards.
   await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261222122300_mobilerun_relay_warm_claim.sql'),'utf8'));
+  await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261222143000_mobilerun_immediate_stop_after_receipt.sql'),'utf8'));
   await db.query("update platform_private.mobilerun_booking_relay_jobs set status='cancelled',failure_reason='route_revoked' where status in ('queued','running','submitting')");
   await db.query("update platform_private.mobilerun_booking_relay_lanes set phase='off',lease_id=null,lease_until=null,idle_since=null");
   const bRoute=await get("select public.platform_mobilerun_route_settings($1,$2,'read',null,null,null,null) v",[root,B]);
@@ -1351,6 +1352,8 @@ test('AC-RELAY-QUOTA-001 finite merchant quota reserves ordered destinations and
   assert.equal(warmJob.bookingId,warmFirst);
   assert.equal(await get("select public.mobilerun_relay_worker($1,'record_task',$2,$3,'warm-first') v",[B,warmLease,warmJob.id]),true);
   const warm=(id=warmJob.id,token=warmLease,tenant=B)=>get('select public.mobilerun_relay_claim_warm($1,$2,$3) v',[tenant,token,id]);
+  const immediateStop=(id=warmJob.id,token=warmLease,tenant=B)=>get('select public.mobilerun_relay_stop_after_receipt($1,$2,$3) v',[tenant,token,id]);
+  assert.equal(await immediateStop(),false,'running job is not a durable final receipt');
   assert.equal(await warm(),null,'active original cannot claim next');
   await db.query("insert into business_0870f970075f444dba5388374ffc2706.bookings values($1,'pending')",[warmOther]);
   await enqueue(A,warmOther);
@@ -1358,20 +1361,36 @@ test('AC-RELAY-QUOTA-001 finite merchant quota reserves ordered destinations and
   assert.equal(await get("select public.mobilerun_relay_record_outcome($1,$2,$3,'sent',null) v",[B,warmLease,warmJob.id]),true);
   assert.equal(await warm(warmJob.id,'30000000-0000-4000-8000-000000000099'),null,'stale lease');
   assert.equal(await warm(warmJob.id,warmLease,A),null,'other merchant cannot use this lease or previous receipt');
+  assert.equal(await immediateStop(),false,'other merchant pending forbids stopping');
+  assert.equal(await immediateStop(warmJob.id,'30000000-0000-4000-8000-000000000099'),false,'stale lease cannot reserve stop');
+  assert.equal(await immediateStop(warmJob.id,warmLease,A),false,'other merchant cannot use this receipt or lease');
   assert.equal(await warm(),null,'older other shop must receive its normal turn');
   assert.equal((await jobs(B,warmNext))[0].status,'queued');
   // Simulate the other shop's cancellation, not as a production action.
   await db.query("update platform_private.mobilerun_booking_relay_jobs set status='cancelled',failure_reason='route_revoked' where tenant_id=$1 and booking_id=$2 and status='queued'",[A,warmOther]);
+  assert.equal(await immediateStop(),false,'same tenant remaining work forbids stop');
   const after=await warm();
   assert.equal(after.bookingId,warmNext);
   assert.equal(after.destination,rooms[0]);
   assert.ok(Number.isSafeInteger(after.queueElapsedMs));
+  assert.equal(await immediateStop(),false,'active newer work forbids stop');
   assert.equal(await warm(),null,'only one active entry; repeated claim blocked');
   assert.equal((await jobs(B,warmNext))[0].quota_state,'reserved','warm claim cannot spend reserved credit before confirmation');
   assert.equal(await get("select public.mobilerun_relay_worker($1,'record_task',$2,$3,'warm-next') v",[B,warmLease,after.id]),true);
   assert.equal(await get("select public.mobilerun_relay_record_outcome($1,$2,$3,'sent',null) v",[B,warmLease,after.id]),true);
   assert.equal((await jobs(B,warmNext))[0].quota_state,'charged');
   assert.equal(await warm(after.id),null,'no eligible queue, no replay or charge');
+  assert.equal(await worker('reserve_stop',null,warmLease),false,'ordinary fallback still requires idle grace');
+  assert.equal(await immediateStop(after.id),true,'durably confirmed final receipt reserves stop immediately');
+  assert.equal(await immediateStop(after.id),false,'repeat cannot reserve another stop');
+  assert.equal(await get('select phase v from platform_private.mobilerun_booking_relay_lanes where tenant_id=$1',[B]),'stopping');
+  const late='20000000-0000-4000-8000-000000000027';
+  await record(late);await audit(late,'BOOKING_REQUESTED');
+  assert.equal((await jobs(B,late))[0].status,'queued','late arrival remains queued while stopping');
+  assert.equal(await worker('claim',null,warmLease),null,'never send while stopping');
+  assert.equal(await get("select has_function_privilege('authenticated','public.mobilerun_relay_stop_after_receipt(uuid,uuid,uuid)','execute') v"),false);
+  assert.equal(await get("select has_function_privilege('anon','public.mobilerun_relay_stop_after_receipt(uuid,uuid,uuid)','execute') v"),false);
+  assert.equal(await get("select has_function_privilege('service_role','public.mobilerun_relay_stop_after_receipt(uuid,uuid,uuid)','execute') v"),true);
   assert.equal(await get("select has_function_privilege('authenticated','public.mobilerun_relay_claim_warm(uuid,uuid,uuid)','execute') v"),false);
 
 
