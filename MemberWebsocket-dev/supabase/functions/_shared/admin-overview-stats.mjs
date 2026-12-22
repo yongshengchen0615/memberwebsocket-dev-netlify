@@ -13,14 +13,6 @@ function checkedCount(result, name) {
 }
 
 export async function loadAdminOverviewStats(supabase, today) {
-  if (typeof today !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(today)) {
-    throw new Error('ADMIN_OVERVIEW_INVALID_DAY');
-  }
-  const midnight = new Date(today + 'T00:00:00+08:00');
-  if (!Number.isFinite(midnight.getTime())) throw new Error('ADMIN_OVERVIEW_INVALID_DAY');
-  const from = midnight.toISOString();
-  const until = new Date(midnight.getTime() + DAY_MS).toISOString();
-
   const [members, activeMembers, cards, events] = await Promise.all([
     supabase.from('members').select('id', { count: 'exact', head: true }).eq('is_test_account', false),
     supabase.from('members').select('id', { count: 'exact', head: true }).eq('is_test_account', false).eq('status', 'active'),
@@ -39,6 +31,19 @@ export async function loadAdminOverviewStats(supabase, today) {
   const activeMemberCount = checkedCount(activeMembers, 'active members');
   const activeCardCount = checkedCount(cards, 'point cards');
   const activeEventTicketCount = checkedCount(events, 'event tickets');
+
+  const todayPoints = await loadTodayPointGrants(supabase, today);
+  return { memberCount, activeMemberCount, activeCardCount, activeEventTicketCount, todayEntryCount: todayPoints };
+}
+
+export async function loadTodayPointGrants(supabase, today) {
+  if (typeof today !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(today)) {
+    throw new Error('ADMIN_OVERVIEW_INVALID_DAY');
+  }
+  const midnight = new Date(today + 'T00:00:00+08:00');
+  if (!Number.isFinite(midnight.getTime())) throw new Error('ADMIN_OVERVIEW_INVALID_DAY');
+  const from = midnight.toISOString();
+  const until = new Date(midnight.getTime() + DAY_MS).toISOString();
 
   // PostgREST does not guarantee SQL aggregates are enabled on the Data API.
   // Fetch the day's positive grant amounts in bounded pages, with stable ordering.
@@ -68,5 +73,16 @@ export async function loadAdminOverviewStats(supabase, today) {
     offset += PAGE_SIZE;
   }
 
-  return { memberCount, activeMemberCount, activeCardCount, activeEventTicketCount, todayEntryCount: todayPoints };
+  return todayPoints;
+}
+
+// Keep nav counts independent of the lazily opened queues. Select no row data.
+export async function loadAdminBookingBadgeCounts(supabase, includeSnapshots) {
+  const [pending, snapshots] = await Promise.all([
+    supabase.from('bookings').select('id',{count:'exact',head:true}).eq('status','pending'),
+    includeSnapshots ? supabase.from('booking_receipts').select('id',{count:'exact',head:true})
+      .eq('submission_mode','accessible').eq('status','awaiting_review').is('booking_id',null) : {count:0},
+  ]);
+  return {pendingCount:checkedCount(pending,'pending bookings'),
+    accessibleReceiptPendingCount:checkedCount(snapshots,'pending snapshot reviews')};
 }

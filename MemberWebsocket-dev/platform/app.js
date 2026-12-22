@@ -12,14 +12,16 @@
   const rootMerchantHref=(surface,merchant)=>'/platform/?'+new URLSearchParams({merchantView:surface,merchant});
   const rootWorkbenchSurface=!merchantEntry?currentQuery.get('openWorkbench'):null;
   const rootWorkbenchSlug=rootWorkbenchSurface!==null?currentQuery.get('merchant'):null;
+  const rootWorkbenchPrepare=currentQuery.get('prepareTechnicians')==='1';
+  const rootWorkbenchFeaturePreparation=currentQuery.get('prepareFeatures')==='1';
   let openingNativeMerchant=false;
-  async function openNativeMerchant(surface,business,{replace=false}={}) {
+  async function openNativeMerchant(surface,business,{replace=false,prepareTechnicians=false,prepareFeatures=false}={}) {
     if(openingNativeMerchant)return;
     const credential=state.idToken;
     if(!credential||!window.NativeMerchantWorkbench)throw Error('無法確認總管理員身分，請重新開啟。');
     openingNativeMerchant=true;
     try {
-      const path=await window.NativeMerchantWorkbench.prepare({business,surface,request});
+      const path=await window.NativeMerchantWorkbench.prepare({business,surface,request,prepareTechnicians,prepareFeatures});
       if(!workspaceAlive()||document.hidden||state.idToken!==credential){
         window.NativeMerchantWorkbench.discard();
         throw Error('商家入口已變更，請再開啟一次。');
@@ -3163,17 +3165,21 @@
       if(!merchantEntry&&rootCanEnterMerchant&&tenant.status==='active'&&!tenant.expired){
         const entryGroup=actionGroup('總管理員設定','tenant-settings-actions');
         const surfaces=[['admin','管理商家'],['frontdesk','櫃檯設定']];
-        for(const [surface,label] of surfaces){
+        if(tenant.features.booking===true&&tenant.features.technician===false)
+          surfaces.push(['admin','預存技師班表',true]);
+        if(['membership','points','events','calendar','booking'].some(feature=>tenant.features[feature]!==true))
+          surfaces.push(['admin','未開通功能預先設定',false,true]);
+        for(const [surface,label,prepareTechnicians,prepareFeatures] of surfaces){
           const entry=document.createElement('a');
           if(!window.NativeMerchantWorkbench)continue;
-          entry.href=window.NativeMerchantWorkbench.entry(tenant.slug,surface);entry.textContent=label;
+          entry.href=window.NativeMerchantWorkbench.entry(tenant.slug,surface,{prepareTechnicians,prepareFeatures});entry.textContent=label;
           entry.addEventListener('click',async event=>{
             if(event.defaultPrevented||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
             event.preventDefault();
             if(openingNativeMerchant)return;
             entry.setAttribute('aria-busy','true');
             el('platformStatus').textContent='正在開啟商家工作台…';
-            try{await openNativeMerchant(surface,tenant.slug);}
+            try{await openNativeMerchant(surface,tenant.slug,{prepareTechnicians,prepareFeatures});}
             catch(error){if(workspaceAlive())el('platformStatus').textContent=error?.message||'無法開啟商家工作台。';}
             finally{entry.removeAttribute('aria-busy');}
           });
@@ -4837,7 +4843,7 @@
       if(rootWorkbenchSurface!==null){
         clearLoginGate();
         el('platformStatus').textContent='正在確認總管理員與商家工作台權限…';
-        await openNativeMerchant(rootWorkbenchSurface,rootWorkbenchSlug,{replace:true});
+        await openNativeMerchant(rootWorkbenchSurface,rootWorkbenchSlug,{replace:true,prepareTechnicians:rootWorkbenchPrepare,prepareFeatures:rootWorkbenchFeaturePreparation});
         try{window.sessionStorage.removeItem(AUTO_LOGIN_ATTEMPT_KEY);}catch{}
         return;
       }

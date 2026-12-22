@@ -56,7 +56,8 @@
     messagesSaving: false,
   };
   const snapshotModeAllowed=()=>window.NativeAdminWorkbench
-    ? ['booking','membership','points'].every(feature=>window.BusinessWorkspace?.allows?.(feature)===true)
+    ? window.BusinessWorkspace?.allows?.('booking')===true
+      && ['points','events','calendar'].some(feature=>window.BusinessWorkspace?.allows?.(feature)===true)
     : ['points','events','calendar'].some(feature=>window.BusinessWorkspace?.allows?.(feature)!==false);
   const canConfigureSnapshot=()=>snapshotModeAllowed()||Boolean(window.NativeAdminWorkbench&&canConfigureBooking());
   const SETTINGS_INPUT_IDS = ['bookingAdminStartTime','bookingAdminEndTime','bookingAdminSlotInterval','bookingAdminAdvanceDays','bookingAdminMaxAdvanceDays','bookingAdminPendingBookingLimit','bookingAdminPhoneNumber','bookingAdminStoreServiceName','bookingAdminStoreServiceMinutes','bookingAdminSnapshotLocationRequired'];
@@ -593,6 +594,9 @@
     window.addEventListener('member-admin:booking-snapshot-request', handleOperationalSnapshotRequest);
     window.addEventListener('member-admin:booking-focus', handleOperationalBookingFocus);
     window.addEventListener('admin:accessible-receipts-updated', handleAccessibleReceiptsUpdated);
+    window.addEventListener('native-admin:booking-summary-updated', () => {
+      if(window.NativeAdminWorkbench)renderBookingPendingBadge(0,0,0);
+    });
   }
 
   function syncSnapshotModeAvailability() {
@@ -941,6 +945,12 @@
   }
 
   function renderBookingPendingBadge(unreadCount, pendingCount, accessiblePendingCount = state.accessiblePendingCount) {
+    if(window.NativeAdminWorkbench){
+      const {workbenchPendingBookings,workbenchPendingSnapshots}=document.documentElement.dataset;
+      if(workbenchPendingBookings!==undefined)pendingCount=workbenchPendingBookings;
+      if(workbenchPendingSnapshots!==undefined)accessiblePendingCount=workbenchPendingSnapshots;
+      if(window.BusinessWorkspace?.allows('booking')!==true)pendingCount=0;
+    }
     const unread = Math.max(0, Number(unreadCount || 0));
     const pending = Math.max(0, Number(pendingCount || 0));
     const receivedAccessiblePending = Math.max(0, Number(accessiblePendingCount || 0));

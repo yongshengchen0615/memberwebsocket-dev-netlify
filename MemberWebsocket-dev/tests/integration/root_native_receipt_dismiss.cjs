@@ -27,6 +27,7 @@ test('native root and ordinary admin dismiss only same-shop pending receipts via
     const av = await seed(a);
     const enabled=process.env.RECEIPT_DISMISS_BASELINE!=='1';
     if(enabled) await db.exec(read(candidate));
+    if(enabled && process.env.ROOT_RECEIPT_LEGACY!=='1') await db.exec(read('20261221233001_root_snapshot_dismiss_feature_parity.sql'));
     const native = ({slug=t.slug,token=hash,id=a,version=av,role='service_role'}={}) =>
       db.transaction(async tx=>{
         assert.ok(['service_role','anon','authenticated'].includes(role));
@@ -47,10 +48,16 @@ test('native root and ordinary admin dismiss only same-shop pending receipts via
     await assert.rejects(native({id:'BR-'+'3'.repeat(32)}),/RECEIPT_NOT_FOUND/);
     for(const role of ['anon','authenticated']) await assert.rejects(native({role}),/permission denied/);
     await assert.rejects(ordinary(a,av,root),/ADMIN_REQUIRED/);
-    await q("update platform_private.tenants set features=jsonb_set(features,'{points}','false') where id=$1",[t.id]);
+    const setFeatures = flags => q('update platform_private.tenants set features=features||$2::jsonb where id=$1',[t.id,JSON.stringify(flags)]);
+    await setFeatures({points:false,events:false,calendar:false,membership:false});
     await assert.rejects(native(),/PLATFORM_FEATURE_DISABLED/);
-    await q("update platform_private.tenants set features=jsonb_set(features,'{points}','true') where id=$1",[t.id]);
+    await setFeatures({booking:false,events:true});
+    await assert.rejects(native(),/PLATFORM_FEATURE_DISABLED/);
+    await setFeatures({booking:true});
     assert.equal(await native(),true);
+    await setFeatures({events:false,calendar:true});
+    const cv=await seed('BR-'+'c'.repeat(32));
+    assert.equal(await native({id:'BR-'+'c'.repeat(32),version:cv}),true);
     assert.equal(await native(),true);
     assert.equal(await ordinary(b,await seed(b)),true);
     assert.deepEqual(await q(`select receipt_id, status, failure_reason from S.booking_receipts

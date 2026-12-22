@@ -504,7 +504,7 @@
     const editable=()=>preconfiguring||rosterEditable();
     const scope=()=>({business:String(window.BusinessContext?.slug||state.config?.business||''),generation:window.BusinessContext?.generation,preconfiguring,accessRevision});
     function syncLeavePolicyLocation(){
-      const parked=Boolean(window.NativeAdminWorkbench&&roster?.dataset.catalogOnly==='true'&&window.BusinessWorkspace?.canConfigure?.('booking'));
+      const parked=Boolean(window.NativeAdminWorkbench&&roster?.dataset.catalogOnly==='true'&&window.BusinessWorkspace?.allowsTechnicianSchedulePreparation?.());
       if(parked!==preconfiguring){
         preconfiguring=parked;accessRevision++;panel.open=false;reset();
         if(parked)roster.insertBefore(panel,roster.firstChild);
@@ -1863,7 +1863,7 @@
     const retry=root.querySelector('[data-retry-roster]');
     const panel=root.querySelector('details'),body=panel.querySelector('div');
     const edit=root.querySelector('[data-closed-edit-profile]'),add=root.querySelector('[data-closed-add-profile]');
-    const parked=()=>roster.dataset.catalogOnly==='true'&&window.BusinessWorkspace?.canConfigure?.('booking')===true;
+    const parked=()=>roster.dataset.catalogOnly==='true'&&window.BusinessWorkspace?.allowsTechnicianSchedulePreparation?.()===true;
     const discard=root.querySelector('[data-discard-profile]'),keep=root.querySelector('[data-keep-profile]');
     let requestRevision=0, loaded=false, loading=false, technicianRows=[], services=[], discarding=false, armed=false;
     const selectedRow=()=>technicianRows.find(row=>row.technicianId===select.value);
@@ -1890,6 +1890,7 @@
     }};
     function sync(){
       root.hidden=!parked();
+      root.classList.toggle('hidden',root.hidden);
       if(root.hidden){
         requestRevision++;loaded=false;loading=false;
         if(select.value)state.stopAvailability?.();

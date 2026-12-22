@@ -125,7 +125,7 @@ test('booking nav badge counts both pending queues, not unrelated unread notific
   };
   const state = { accessiblePendingCount: 0 };
   let snapshotAllowed = true;
-  const render = vm.runInNewContext('(' + source + ')', { state, els, snapshotModeAllowed:()=>snapshotAllowed });
+  const render = vm.runInNewContext('(' + source + ')', { state, els, window:{}, snapshotModeAllowed:()=>snapshotAllowed });
 
   render(0, 13, 1);
   assert.equal(tab.dataset.badgeCount, '14');

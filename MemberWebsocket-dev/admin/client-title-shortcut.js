@@ -20,7 +20,9 @@
     let count=0;
     for(const option of versionSwitches){
       const key=option.dataset.versionFeature;
-      const visible=Boolean(merchant?.clientVersionVisibility)&&granted.has(key);
+      const native=window.NativeAdminWorkbench;
+      const activeInThisView=!native||native.isPreparingFeatures?.()===true||merchant?.features?.[key]===true;
+      const visible=Boolean(merchant?.clientVersionVisibility)&&granted.has(key)&&activeInThisView;
       option.parentElement.hidden=!visible;
       option.disabled=!visible;
       option.checked=merchant?.clientVersionVisibility?.[key]!==false;

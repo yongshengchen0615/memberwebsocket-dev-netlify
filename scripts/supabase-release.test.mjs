@@ -325,7 +325,8 @@ test('native root settlement and snapshot dismissal migrations are restricted to
   const production = loadReleasePlan(root, 'production');
   for (const filename of ['20261220153500_root_native_booking_completion.sql',
     '20261220183000_root_native_receipt_dismiss.sql','20261220190000_root_native_snapshot_register.sql',
-    '20261221000000_root_native_booking_no_show.sql','20261221010000_root_native_booking_cancel.sql','20261221020000_root_native_booking_benefits.sql','20261221030000_root_native_completed_booking_correct.sql','20261221040000_root_native_member_grant_notification.sql','20261221050000_technician_line_setting_acl.sql']) {
+    '20261221000000_root_native_booking_no_show.sql','20261221010000_root_native_booking_cancel.sql','20261221020000_root_native_booking_benefits.sql','20261221030000_root_native_completed_booking_correct.sql','20261221040000_root_native_member_grant_notification.sql','20261221050000_technician_line_setting_acl.sql',
+    '20261221233001_root_snapshot_dismiss_feature_parity.sql','20261221233101_root_snapshot_register_feature_parity.sql']) {
     assert.equal(testing.migrations.filter(m => m.filename === filename).length, 1);
     assert.ok(!production.migrations.some(m => m.filename === filename));
   }

@@ -157,3 +157,21 @@ test('AC-006: canonical admin API uses the shared statistics routine without cha
     assert.match(fs.readFileSync(path.resolve(__dirname, '../admin/app.js'), 'utf8'), new RegExp('state\\.stats\\.' + field));
   }
 });
+
+test('root badge uses exact status-only counts and skips private receipt count when unavailable', async () => {
+  const {loadAdminBookingBadgeCounts}=await import('../supabase/functions/_shared/admin-overview-stats.mjs');
+  const db=mockDatabase({
+    bookings:[{status:'pending'},{status:'pending'},{status:'confirmed'}],
+    booking_receipts:[
+      {submission_mode:'accessible',status:'awaiting_review',booking_id:null},
+      {submission_mode:'accessible',status:'awaiting_review',booking_id:'bound'},
+      {submission_mode:'other',status:'awaiting_review',booking_id:null},
+      {submission_mode:'accessible',status:'dismissed',booking_id:null},
+    ],
+  });
+  assert.deepEqual(await loadAdminBookingBadgeCounts(db,true),{pendingCount:2,accessibleReceiptPendingCount:1});
+  assert.equal(db.calls.every(x=>x.count===true),true);
+  db.calls.length=0;
+  assert.deepEqual(await loadAdminBookingBadgeCounts(db,false),{pendingCount:2,accessibleReceiptPendingCount:0});
+  assert.deepEqual(db.calls.map(c=>c.table),['bookings']);
+});
