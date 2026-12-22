@@ -92,7 +92,9 @@
         region.hidden=!region.hidden;
         toggle.setAttribute('aria-expanded',String(!region.hidden));
         if(region.hidden){
-          window.MerchantNotificationRecipients?.clear?.();region.replaceChildren();
+          // Stop proof timers while collapsed, but keep the test section and its
+          // pending operation ID alive until the same scope is revoked or left.
+          window.MerchantNotificationRecipients?.clear?.();
         }else renderPersonalNotice(region);
       });
     }
@@ -317,7 +319,7 @@
         if(testing||!panel.isConnected||!noticeTenant())return;
         const selected=noticeTenant(),epoch=generation;
         pending||={feature:'booking',purpose:'admin',expectedVersion:selected.version,requestId:crypto.randomUUID()};
-        testing=true;test.disabled=true;status.textContent='正在傳送測試通知給目前登入的管理員…';
+        testing=true;test.disabled=true;test.setAttribute('aria-busy','true');status.textContent='正在傳送測試通知給目前登入的管理員…';
         try{
           await request('platform.notification-recipient.test',pending);
           if(epoch!==generation || tenant?.id!==selected.id)return;
@@ -327,11 +329,12 @@
           if(!error.uncertain)pending=null;
           status.textContent=error.message||'測試通知失敗。';
         }finally{
-          testing=false;
+          testing=false;test.removeAttribute('aria-busy');
           if(epoch===generation&&panel.isConnected){
             const latest=noticeTenant();
             const route=latest?.moduleLine?.booking?.notifications?.admin;
             test.disabled=latest?.features?.booking!==true||route?.mode!=='custom';
+            test.dataset.selfNoticeRetry=String(Boolean(pending));
             test.textContent=pending?'重試相同測試操作':'傳送測試給我';
           }
         }
@@ -339,7 +342,9 @@
     }
     const route=current.moduleLine?.booking?.notifications?.admin;
     const ready=current.features?.booking===true&&route?.mode==='custom'&&/^[0-9]{5,30}$/.test(route.channelId||'');
-    panel.querySelector('[data-self-notice-test]').disabled=!ready;
+    const testButton=panel.querySelector('[data-self-notice-test]');
+    const inFlight=testButton.getAttribute('aria-busy')==='true';
+    testButton.disabled=!ready||inFlight;
     const status=panel.querySelector('[data-self-notice-status]');
     if(!ready){
       status.textContent=current.features?.booking!==true?'此商家尚未核准預約通知。'
@@ -348,7 +353,8 @@
       window.MerchantNotificationRecipients?.clear?.();
       return;
     }
-    status.textContent='管理員通知 Channel 已由總管理員設定。請先綁定自己的通知 LINE，再傳送測試。';
+    if(!inFlight&&testButton.dataset.selfNoticeRetry!=='true')
+      status.textContent='管理員通知 Channel 已由總管理員設定。請先綁定自己的通知 LINE，再傳送測試。';
     window.MerchantNotificationRecipients?.mount?.({root:panel,tenant:current,request});
   }
   function addField(form, key, labelText, secret = false) {

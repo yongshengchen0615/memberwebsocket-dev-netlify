@@ -202,6 +202,7 @@ test('coadmin with booking notice eligibility can bind and test without editable
    if(payload.action==='platform.notification-recipient.finish'){window.__bound=true;return Response.json({ok:true,data:{bound:true}});}
    if(payload.action==='platform.notification-recipient.test'){
     if(!window.__bound)throw Error('cannot test before binding');
+    if(window.__holdTest)return await new Promise(resolve=>{window.__releaseTest=()=>{window.__holdTest=false;resolve(Response.json({ok:false,error:{code:'PROVIDER_UNCERTAIN',message:'合成結果不明'}},{status:503}));};});
     return Response.json({ok:true,data:{accepted:true}});
    }
    throw Error('Unexpected action '+payload.action);
@@ -228,6 +229,25 @@ test('coadmin with booking notice eligibility can bind and test without editable
  await expect(section.getByText('LINE 已接受測試通知；請確認自己已綁定並收到訊息。')).toBeVisible();
  const calls=await page.evaluate(()=>window.__actions);
  expect(calls.filter(x=>x.action==='platform.notification-recipient.test').map(x=>[x.business,x.expectedVersion])).toEqual([['coadmin-shop',3]]);
+ // A second test request is pending while the operator closes and reopens
+ // the personal section. There must not be a second live request or a new ID.
+ await page.evaluate(()=>{window.__holdTest=true;});
+ await section.getByRole('button',{name:'傳送測試給我'}).click();
+ await expect.poll(()=>page.evaluate(()=>Boolean(window.__releaseTest))).toBe(true);
+ const pendingId=await page.evaluate(()=>window.__actions.filter(x=>x.action==='platform.notification-recipient.test').at(-1).requestId);
+ await toggle.click();
+ await expect(section).toBeHidden();
+ await toggle.click();
+ await expect(section.getByRole('button',{name:'傳送測試給我'})).toBeDisabled();
+ expect(await page.evaluate(()=>window.__actions.filter(x=>x.action==='platform.notification-recipient.test').length)).toBe(2);
+ await page.evaluate(()=>window.__releaseTest());
+ await expect(section.getByRole('button',{name:'重試相同測試操作'})).toBeEnabled();
+ await toggle.click();
+ await toggle.click();
+ await section.getByRole('button',{name:'重試相同測試操作'}).click();
+ await expect(section.getByText('LINE 已接受測試通知；請確認自己已綁定並收到訊息。')).toBeVisible();
+ const requests=await page.evaluate(()=>window.__actions.filter(x=>x.action==='platform.notification-recipient.test'));
+ expect(requests.map(x=>x.requestId).slice(1)).toEqual([pendingId,pendingId]);
  await page.evaluate(()=>{window.__allowed=false;window.dispatchEvent(new Event('focus'));});
  await expect(toggle).toHaveCount(0);
  await expect(section).toHaveCount(0);
