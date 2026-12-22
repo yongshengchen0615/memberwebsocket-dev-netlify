@@ -8102,6 +8102,8 @@ test('native root registers through the ordinary form for the selected merchant'
  const requests=()=>calls.filter(b=>b.action.startsWith('admin.booking.phone.'));
  expect(requests()).toHaveLength(0);
  await dateInput.fill(date);
+ await expect(form.locator('.service-category-trigger')).toHaveAttribute('aria-expanded','false');
+ await form.locator('.service-category-trigger').click();
  await form.getByRole('button',{name:'增加 合成服務',exact:true}).click();
  await expect(form.locator('.booking-phone-slot').filter({hasText:'09:00'})).toBeDisabled();
  await form.locator('.booking-phone-slot').filter({hasText:'10:00'}).click();
@@ -8135,7 +8137,9 @@ test('native registration discards an outstanding quote when workbench access en
   await page.getByRole('button',{name:'登記預約',exact:true}).click();
   const modal=page.locator('#bookingAdminCrudModal'), form=modal.locator('[data-phone-booking-form]');
   await form.locator('[data-phone-date]').fill(date);
-  await form.getByRole('button',{name:'增加 合成服務',exact:true}).click();
+  await expect(form.locator('.service-category-trigger')).toHaveAttribute('aria-expanded','false');
+ await form.locator('.service-category-trigger').click();
+ await form.getByRole('button',{name:'增加 合成服務',exact:true}).click();
   await seen.promise;
   // The current app emits this when the native workbench loses access.
   await page.evaluate(()=>window.dispatchEvent(new CustomEvent('native-admin:access-ended')));

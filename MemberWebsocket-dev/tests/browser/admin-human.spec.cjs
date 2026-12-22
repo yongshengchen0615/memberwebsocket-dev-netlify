@@ -435,28 +435,39 @@ test('BOOKING_PHONE_SELECTION_MOVE — narrow screen moves a selected service ou
   await booking(p,'bookingAdminQueueSubtab');
   await click(p,'bookingAdminPhoneCreateButton');
   const form = p.locator('[data-phone-booking-form]');
-  const body = form.locator('.booking-phone-service-group[aria-label="Body服務"]');
-  const foot = form.locator('.booking-phone-service-group[aria-label="Foot服務"]');
+  const body = form.locator('.service-picker-fieldset .booking-phone-service-group[aria-label="Body服務"]');
+  const foot = form.locator('.service-picker-fieldset .booking-phone-service-group[aria-label="Foot服務"]');
+  const open=async group=>{const trigger=group.locator('.service-category-trigger');if(await trigger.isVisible()&&await trigger.getAttribute('aria-expanded')==='false')await trigger.click();};
+  await open(body);
   await body.locator('button[aria-label="增加 QA service"]').click();
+  await open(foot);
   await foot.locator('button[aria-label="增加 QA Foot service"]').click();
   await expect(foot).toBeHidden();
   const selectedTitles = () => form.evaluate(el => Array.from(el.querySelectorAll('.booking-phone-selected-item strong'),
     title => title.textContent).join('|'));
   await expect.poll(selectedTitles).toBe('QA service|QA Foot service');
+  await open(body);
   await expect(body.locator('button[aria-label="增加 QA second service"]')).toBeVisible();
   await form.locator('button[aria-label="移除 QA Foot service"]').click();
+  await open(foot);
   await expect(foot.locator('button[aria-label="增加 QA Foot service"]')).toBeVisible();
   await expect.poll(selectedTitles).toBe('QA service');
   expect(calls(info.fixture,'admin.booking.phone.create')).toHaveLength(0);
 });
 
 test('AC-ADMIN-REGISTER-001 — admin can register a reservation without the customer surname',async({page:p},info)=>{
+  await p.setViewportSize({width:390,height:844});
   const date=new Date(Date.parse(today()+'T00:00Z')+86400000).toISOString().slice(0,10);
   await booking(p,'bookingAdminQueueSubtab');
   await click(p,'bookingAdminPhoneCreateButton');
   const form=p.locator('[data-phone-booking-form]');
   await form.locator('[data-phone-date]').fill(date);
+  const category=form.locator('.service-category-trigger');
+  await expect(category).toHaveAttribute('aria-expanded','false');
+  await expect(form.getByRole('button',{name:'增加 QA service',exact:true})).toBeHidden();
+  await category.click();
   await form.locator('button[aria-label="增加 QA service"]').click();
+  await expect(form.locator('.selected-service-fieldset')).toContainText('QA service');
   const slot=form.locator('.booking-phone-slot').filter({hasText:'10:00'});
   await expect(slot).toBeEnabled();
   await slot.click();
@@ -840,6 +851,7 @@ test('AC-ADMIN-REGISTER-008 — mobile date updates load one quote without selec
   await click(p,'bookingAdminPhoneCreateButton');
   const form=p.locator('[data-phone-booking-form]');
   const dateInput=form.locator('[data-phone-date]');
+  await form.locator('.service-category-trigger').click();
   await form.locator('button[aria-label="增加 QA service"]').click();
   await expect(form.locator('[data-phone-slot-grid] button:not(:disabled)').first()).toBeEnabled();
   const nextDate=new Date(Date.parse(today()+'T00:00Z')+86400000).toISOString().slice(0,10);
@@ -898,10 +910,10 @@ test('BOOKING_PHONE_CONFLICT — occupied slot is grey and disabled; cancel then
   await form.locator('[data-phone-date]').fill(date);
   await form.locator('button[aria-label="增加 QA service"]').click();
   await expect(form.locator('[data-phone-duration]')).toContainText('總服務時間：40 分鐘（項目 30 分鐘＋店內服務 10 分鐘');
-  const group = form.locator('.booking-phone-service-group').filter({ hasText: 'Body' });
+  const group = form.locator('.service-picker-fieldset .booking-phone-service-group').filter({ hasText: 'Body' });
   const expectedColor = await p.evaluate(() => String(window.BookingServiceTypeColor.slot('Body')));
   await expect(group).toHaveAttribute('data-service-type-color', expectedColor);
-  await expect(form.locator('.booking-phone-selected-item')).toHaveAttribute('data-service-type-color', expectedColor);
+  await expect(form.locator('.selected-service-fieldset .booking-phone-service-group')).toHaveAttribute('data-service-type-color', expectedColor);
   const previewCount = calls(info.fixture,'admin.booking.phone.slots').length;
   await form.locator('button[aria-label="增加 QA second service"]').click();
   await expect(form.locator('[data-phone-service-message]')).toContainText('相同類型「Body」');
@@ -2226,7 +2238,7 @@ test('MEMBER_SERVICE_GRANT_CATALOG_FAILURE — empty/error catalog blocks submit
   await select(p,'grantMode','manual');await expect(p.locator('#grantServiceFields')).toBeHidden();await select(p,'grantMode','services');await expect(p.locator('#grantServiceList [data-service-grant-id]')).toHaveCount(2);expect(info.fixture.grants).toHaveLength(0);
 });
 
-for(const width of [320,390])test('BOOKING_COMPLETED_CORRECTION_'+width+' — preview, reason, confirmation and persisted item readback',async({page:p},info)=>{
+for(const width of [320,390])test('BOOKING_COMPLETED_CORRECTION'+(width===320?'_320':'')+' — preview, reason, confirmation and persisted item readback',async({page:p},info)=>{
  await p.setViewportSize({width,height:844});
  seedBooking(info.fixture,'completed');info.fixture.bookings[0].qaFriendRate=20;
  info.fixture.services[0].title='非常長的合成服務名稱以確認窄螢幕正常換行及分鐘欄位';
