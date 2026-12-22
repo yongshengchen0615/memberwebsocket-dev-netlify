@@ -1,6 +1,8 @@
 // Render a LINE booking participant's gender and unassigned female-technician
 // requirement from the persisted booking. Never infer gender from the login
 // account, an item name, or client-supplied notification text.
+import { adminBookingPersonGender } from '../_shared/booking-person-gender.mjs';
+
 const ORDINALS = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
 const HEADING = /^第([一二三四五六七八九十]|\s*\d+\s*)位預約$/;
 const STORE_SERVICE = '00000000-0000-4000-8000-000000000010';
@@ -36,6 +38,21 @@ export function renderBookingLineParticipantDisplay(message, participants) {
   if (!people.size) return original;
 
   const lines = original.replace(/\r\n?/g, '\n').split('\n');
+  // Old single-person notices may have an ungrouped technician line.
+  // Correct that exact recorded assignment in place; never append a
+  // contradictory second assignment, or relabel a named technician.
+  if (participants.length === 1 && participants[0].legacy_single === true &&
+      people.get(1)?.femaleOnsite && !lines.some(line => positionOf(line) !== null) &&
+      lines.some(line => /^預約技師：/.test(line.trim()))) {
+    let replacement = false;
+    return lines.map(line => {
+      const trimmed = line.trim();
+      if (trimmed === '【櫃檯新增的預約資料】') replacement = true;
+      if (trimmed === '【原預約資料】') replacement = false;
+      return !replacement && /^預約技師：現場安排\s*$/.test(trimmed)
+        ? '預約技師：現場安排女技師' : line;
+    }).join('\n').trim();
+  }
   const output = [];
   const seen = new Set();
   let isReplacementSection = false;
@@ -109,6 +126,28 @@ export async function loadBookingLineParticipantDisplay(db, bookingId) {
     .eq('booking_id', bookingId).order('position', {ascending: true});
   if (rows.error) throw new Error('LINE_PARTICIPANT_GENDER_UNAVAILABLE');
   const people = Array.isArray(rows.data) ? rows.data : [];
+  if (!people.length) {
+    // Legacy single-person bookings have no participant rows. Use only
+    // this tenant's persisted booking and the same verified gender resolver
+    // as the administrator copy; no inference from the notice text.
+    const legacy = await db.from('bookings')
+      .select('id,party_size,technician_id,contact_source,contact_salutation,service_recipient_member_id,members!bookings_member_id_fkey(salutation),recipient:members!bookings_service_recipient_member_id_fkey(salutation)')
+      .eq('id', bookingId);
+    if (legacy.error) throw new Error('LINE_LEGACY_BOOKING_UNAVAILABLE');
+    const booking = legacy.data?.[0];
+    if (!booking || Number(booking.party_size || 1) !== 1 || booking.technician_id ||
+        adminBookingPersonGender(booking).firstParticipantGender !== 'female') return people;
+    const selected = await db.from('booking_items').select('service_id').eq('booking_id',bookingId);
+    if (selected.error) throw new Error('LINE_PARTICIPANT_SERVICES_UNAVAILABLE');
+    const ids = [...new Set((selected.data || []).map(row => row.service_id)
+      .filter(id => id && key(id) !== STORE_SERVICE))];
+    if (!ids.length) return people;
+    const services = await db.from('booking_services').select('id,female_requires_female_technician').in('id',ids);
+    if (services.error) throw new Error('LINE_FEMALE_TECHNICIAN_POLICY_UNAVAILABLE');
+    return (services.data || []).some(row => row.female_requires_female_technician === true)
+      ? [{position:1,gender:'female',technician_id:null,female_technician_required:true,legacy_single:true}] : people;
+  }
+
   const unassignedWomen = people.filter(person => person.gender === 'female' && !person.technician_id && person.id);
   if (!unassignedWomen.length) return people;
 
