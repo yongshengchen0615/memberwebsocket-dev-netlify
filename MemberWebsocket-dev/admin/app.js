@@ -144,10 +144,13 @@
       if (reconnected) {
         await refreshData(false);
       } else {
-        const {revision} = await window.MemberSystem.request(state.config, 'admin', state.idToken, 'admin.sync.status', {});
-        if (!nativeSyncActive()) return;
+        const observedAt=Date.now(), config=state.config, token=state.idToken;
+        const current=await window.MemberSystem.request(config, 'admin', token, 'admin.sync.status', {});
+        if (!nativeSyncActive() || config!==state.config || token!==state.idToken) return;
+        const {revision}=current;
         if (typeof revision !== 'string' || !revision) throw new Error('無法確認同步版本。');
         if (revision !== nativeSyncRevision) await refreshData(false);
+        else window.BusinessWorkspace?.observeNativeMerchantUsage(config.business,current.merchantUsage,observedAt);
       }
     } catch (error) {
       delay = 60_000;

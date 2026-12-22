@@ -35,6 +35,7 @@ for (const feature of ['points', 'events', 'calendar', 'none', 'membership', 'po
     if (closedTechnicians) features.technician=false;
     else if (!closedFeatures && feature !== 'none') features[live?'points':feature] = true;
     let revision = '1';
+    let forwardingAvailable=2;
     let draftRow={technicianId:'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',name:'合成預存技師',gender:'male',sortOrder:1,isActive:true,allowedServiceIds:['bbbbbbbb-bbbb-4bbb-abbb-bbbbbbbbbbbb'],pendingActivation:true,updatedAt:'2026-12-01T00:00:00Z'};
     let workStartTime='09:00';
     let resourceSettings={updatedAt:'2026-12-01T00:00:00Z',maxPartySize:2,primaryTechnicianId:'',requirePrimaryTechnician:false,allowMemberOnsiteFemale:true,allowMemberOnsiteGeneral:true};
@@ -72,12 +73,12 @@ for (const feature of ['points', 'events', 'calendar', 'none', 'membership', 'po
       if(body.action==='admin.sync.status') {
         if(revision==='revoked') return route.fulfill({status:401,
           json:{ok:false,error:{code:'WORKBENCH_SESSION_INVALID'}},headers:{'Access-Control-Allow-Origin':base}});
-        return ok({revision});
+        return ok({revision, ...(live?{merchantUsage:{expiresAt:null,forwardingQuota:{unlimited:false,available:forwardingAvailable,reserved:0}}}:{})});
       }
       if(body.action==='admin.bootstrap') return ok({authorization:'platform-root',business:{slug:business,name:'合成商家'},
         role:'總管理員',features,...(feature==='closed-all-tiers'?{entitlements:{membershipTierEnabled:false,membershipTiers:[]}}:{}),configurableFeatures:{booking:true,membership:feature!=='closed-all-tiers',points:true,events:true,eventDefinitions:true,activityDefinitions:true},memberPage:{page:1,pageSize:100,total:0,totalPages:1},syncRevision:revision,stats:{todayEntryCount:revision==='1'?7:9},
         bookingSummary:{pendingCount:revision==='1'?2:4,confirmedCount:revision==='1'?6:8,accessibleReceiptPendingCount:feature==='none'||closedTechnicians?0:3},
-        members:[],tierSettings:[],cards:[],tickets:[],eventTickets:[],calendarItems:[],messagePresets:[]});
+        members:[],tierSettings:[],cards:[],tickets:[],eventTickets:[],calendarItems:[],messagePresets:[],...(live?{merchantUsage:{expiresAt:null,forwardingQuota:{unlimited:false,available:forwardingAvailable,reserved:0}}}:{})});
       if(body.action==='admin.booking.manage.bootstrap'||body.action==='admin.booking.resources.bootstrap')
         return ok({services:(closedTechnicians||closedFeatures)?[{serviceId:'bbbbbbbb-bbbb-4bbb-abbb-bbbbbbbbbbbb',name:'合成項目',isActive:true}]:[],technicians:body.action==='admin.booking.resources.bootstrap'&&(closedTechnicians||closedFeatures)?[...(draftRow?[draftRow]:[]),liveTechnician]:[],config:{},settings:body.action==='admin.booking.resources.bootstrap'?resourceSettings:{},bookings:[]});
       if(body.action==='admin.booking.resources.settings.save'){
@@ -258,13 +259,19 @@ for (const feature of ['points', 'events', 'calendar', 'none', 'membership', 'po
     else {await expect(page.locator('#bookingAdminAccessiblePendingCount')).toBeVisible();await expect(page.locator('#bookingAdminAccessiblePendingCount')).toHaveText('3');}
     expect(seen.some(x=>x.action==='admin.booking.receipt.list')).toBe(false);
     if (live) {
+      const usage=page.locator('[data-merchant-usage-summary]');
+      await expect(usage).toContainText('剩 2 點');
+      forwardingAvailable=1;
       await page.clock.fastForward(31_000);
       await expect.poll(()=>seen.filter(x=>x.action==='admin.sync.status').length).toBe(1);
       expect(seen.filter(x=>x.action==='admin.bootstrap')).toHaveLength(1);
+      await expect(usage).toContainText('剩 1 點');
+      forwardingAvailable=0;
       revision='2';
       await page.clock.fastForward(31_000);
       await expect(page.locator('#bookingTab .booking-nav-count')).toHaveText('7');
       await expect(page.locator('#todayEntryCount')).toHaveText('9');
+      await expect(usage).toContainText('剩 0 點');
       await expect(page.locator('#bookingAdminPendingCount')).toHaveText('4');
       await expect(page.locator('#bookingAdminConfirmedCount')).toHaveText('8');
       expect(seen.filter(x=>x.action==='admin.bootstrap')).toHaveLength(2);
@@ -272,6 +279,7 @@ for (const feature of ['points', 'events', 'calendar', 'none', 'membership', 'po
       revision='revoked';
       await page.clock.fastForward(31_000);
       await expect(page.locator('#adminView')).toBeHidden();
+      await expect(usage).toHaveCount(0);
       expect(await page.evaluate(()=>[...['workbenchPendingBookings','workbenchPendingSnapshots','workbenchConfirmedBookings'].map(key=>document.documentElement.dataset[key]??null)])).toEqual([null,null,null]);
       const calls=seen.length;
       await page.clock.fastForward(40_000);

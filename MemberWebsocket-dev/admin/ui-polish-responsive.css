@@ -271,3 +271,6 @@
     line-height: 1.4;
   }
 }
+
+/* Scoped, read-only business usage; keep inside the existing context block. */
+#businessWorkspaceStatus [data-merchant-usage-summary]{display:block;min-width:0;max-width:100%;overflow-wrap:anywhere;line-height:1.45;margin-top:4px}

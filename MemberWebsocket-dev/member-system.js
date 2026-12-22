@@ -788,6 +788,10 @@
           if (clientType==='admin' && active===sessions.get(clientType))
             emitRealtimeEvent('member-system:technician-review-count',{business:config.business,count,observedAt:started});
         };
+        const reportMerchantUsage=usage=>{
+          if(clientType==='admin'&&active===sessions.get(clientType))
+            emitRealtimeEvent('member-system:merchant-usage',{business:config.business,usage,observedAt:started});
+        };
         try {
           probes++;
           const action = clientType === 'admin' ? 'admin.sync.status' : 'user.' + clientType + '.sync.status';
@@ -812,6 +816,7 @@
             consumeDataDeadline(active, observedDeadline);
           }
           reportTechnicianCount(current.pendingTechnicianReviewCount);
+          if(Object.hasOwn(current,'merchantUsage'))reportMerchantUsage(current.merchantUsage);
           failures = 0; status('SUBSCRIBED');
           emitRealtimeEvent('member-system:sync-metrics', {clientType,transport:'authenticated-revision',durationMs:Date.now()-started,changed,probes,refreshes});
         } catch (error) {
@@ -819,7 +824,7 @@
             try { await window.BusinessContext?.refresh?.(active.config); } catch (_) {}
           }
           if (!stale()) {
-            if (error?.status===401||error?.status===403) reportTechnicianCount(null);
+            if (error?.status===401||error?.status===403) {reportTechnicianCount(null);reportMerchantUsage(null);}
             failures++; status('CHANNEL_ERROR');
           }
         }

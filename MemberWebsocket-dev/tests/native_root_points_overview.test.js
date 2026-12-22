@@ -8,8 +8,11 @@ test('root bootstrap shows only the verified shop’s current points overview', 
   let points = true, settingsOnly = false, expireAfterTotal = false, expired = false, booking = true, events = false;
   const reads = [];
   const revisionReads = [];
+  let quotaAvailable=2;
+  const quotaReads=[];
   const handler = createPlatformHandler({
     allowedOrigins: new Set([origin]),
+    publicSupabaseUrl:'https://bmwhojszsnxliekkhrka.supabase.co',
     verifyIdentity: () => assert.fail('must not impersonate merchant administrator'),
     readNativeSyncRevision: async tenant => {
       assert.equal(tenant.tenantId,tenantId);
@@ -28,6 +31,10 @@ test('root bootstrap shows only the verified shop’s current points overview', 
     },
     db: { async rpc(name, args) {
       if (name==='consume_api_rate_limit') return {data:true};
+      if(name==='platform_mobilerun_merchant_usage'){
+        assert.deepEqual(args,{p_tenant:tenantId});quotaReads.push(args.p_tenant);
+        return {data:{expiresAt:null,forwardingQuota:{unlimited:false,available:quotaAvailable,reserved:0,revision:'not-for-workbench'}}};
+      }
       assert.equal(args.p_slug,business);
       if (name==='platform_root_merchant_workbench_session')
         return expired ? {error:{message:'WORKBENCH_SESSION_INVALID'}} :
@@ -47,11 +54,13 @@ test('root bootstrap shows only the verified shop’s current points overview', 
   const result=(await ok.json()).data;
   assert.equal(result.stats.todayEntryCount,7);
   assert.equal(result.syncRevision,'revision-1');
+  assert.deepEqual(result.merchantUsage,{expiresAt:null,forwardingQuota:{unlimited:false,available:2,reserved:0}});
   assert.deepEqual(result.bookingSummary,{pendingCount:2,accessibleReceiptPendingCount:3,confirmedCount:6});
   assert.deepEqual(reads,[tenantId]);
-  points=false;
+  points=false;quotaAvailable=1;
   const revision=await send('admin.sync.status');
-  assert.deepEqual((await revision.json()).data,{revision:'revision-2'});
+  assert.deepEqual((await revision.json()).data,{revision:'revision-2',merchantUsage:{expiresAt:null,forwardingQuota:{unlimited:false,available:1,reserved:0}}});
+  assert.deepEqual(quotaReads,[tenantId,tenantId]);
   assert.deepEqual(revisionReads,[true,false]);
   assert.deepEqual(reads,[tenantId]);
   const onlyBooking=(await (await send()).json()).data;
@@ -67,7 +76,8 @@ test('root bootstrap shows only the verified shop’s current points overview', 
   assert.deepEqual(reads,[tenantId]);
   settingsOnly=false; expireAfterTotal=true;
   assert.equal((await send()).status,401);
-  const called=revisionReads.length;
+  const called=revisionReads.length;const quotaCalled=quotaReads.length;
   assert.equal((await send('admin.sync.status')).status,401);
   assert.equal(revisionReads.length,called);
+  assert.equal(quotaReads.length,quotaCalled);
 });

@@ -1,3 +1,4 @@
+import { readMerchantForwardingUsage } from './merchant-forwarding-usage.mjs';
 import { directFrontdeskCancellationEnabled } from './frontdesk-cancellation-mode.mjs';
 import { validRelayDestination } from './mobilerun-route-input.mjs';
 import { validBookingCopyDate } from "./admin-booking-day-page.mjs";
@@ -187,7 +188,10 @@ const SQL_ERRORS = {
   PLATFORM_FEATURE_DISABLED:[403,'此功能尚未核准。'], PLATFORM_RESUME_NOT_READY:[409,'商家尚未完成開通，無法復權。'], TENANT_EXPIRED:[403,'使用期限已到，請聯絡總管理員。'],
   FEATURE_DISABLED:[403,'這次結算所需的會員或票券功能尚未開通。'],
   PLATFORM_DUPLICATE_SLUG:[409,'商家代碼已被使用。'], PLATFORM_REQUEST_CONFLICT:[409,'這個操作識別碼已用於其他內容。'],
-  RELAY_CONFIG_CONFLICT:[409,'聊天室設定已有變動，請重新載入再儲存。'],
+  RELAY_CONFIG_CONFLICT:[409,'聊天室或轉傳額度已有變動，請重新載入再儲存。'],
+  RELAY_QUOTA_INVALID:[400,'請輸入有效的轉傳點數。'],
+  RELAY_QUOTA_BELOW_RESERVED:[409,'設定點數不可少於正在保留或送出中的點數。'],
+  RELAY_QUOTA_RESERVATION_MISSING:[409,'轉傳點數保留狀態不明，請重新讀取。'],
   RELAY_ROUTE_CHANGED:[409,'聊天室名單已有變動，請重新讀取設定。'],
   RELAY_CONTACT_GRANTS_REQUIRED:[409,'請先確認每個聊天室有有效的收件授權。'],
   RELAY_UNSUPPORTED_SHOP:[409,'此商家目前無法切換轉傳。'],
@@ -465,7 +469,11 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         if(body.action==='admin.sync.status'){
           if(!readNativeSyncRevision||!uuid.test(tenant.tenantId))
             throw new PlatformError(503,'SYNC_UNAVAILABLE','同步服務暫時無法使用。');
-          return json({ok:true,data:{revision:await readNativeSyncRevision(tenant)}});
+          const [revision,merchantUsage]=await Promise.all([
+            readNativeSyncRevision(tenant),
+            readMerchantForwardingUsage({db,verified:true,tenantId:tenant.tenantId,projectUrl:publicSupabaseUrl,expiresAt:tenant.expiresAt}),
+          ]);
+          return json({ok:true,data:{revision,...(merchantUsage===null?{}:{merchantUsage})}});
         }
         if(readAdmin||writeAdmin){
           const snapshotFeatureEnabled=features=>features?.booking===true&&
@@ -1674,6 +1682,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
               f?.points===true?points('admin.pointcards.list',{}).then(nativePointsDto):{},
               f?.events===true?offers('admin.event-tickets.list'):{},
               f?.calendar===true?offers('admin.calendar-items.list'):{},
+              readMerchantForwardingUsage({db,verified:true,tenantId:tenant.tenantId,projectUrl:publicSupabaseUrl,expiresAt:tenant.expiresAt}).then(merchantUsage=>({merchantUsage})),
             ]);
             if(mayReadPoints||mayReadBooking){
               const confirmed=await db.rpc('platform_root_merchant_workbench_session',{
@@ -3377,12 +3386,30 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
       if (auth.data !== true) throw new PlatformError(403,'PLATFORM_ADMIN_REQUIRED','僅總管理員可管理商家。');
       if (['platform.root.mobilerun.settings.read','platform.root.mobilerun.settings.save',
         'platform.root.mobilerun.reports','platform.root.mobilerun.settings.activation',
-        'platform.root.mobilerun.settings.saveEnabled'].includes(body.action)) {
+        'platform.root.mobilerun.settings.saveEnabled','platform.root.mobilerun.quota'].includes(body.action)) {
         if(publicSupabaseUrl!=='https://bmwhojszsnxliekkhrka.supabase.co')
           throw new PlatformError(404,'ACTION_NOT_FOUND','LINE 轉傳設定僅在測試環境開放。');
         const invalid=()=>new PlatformError(400,'RELAY_ROUTE_INVALID','請確認商家、聊天室及轉傳設定。');
         const tenantId=body.tenantId??null;
         if(tenantId!==null&&!validId(tenantId))throw invalid();
+        if(body.includeQuota!==undefined&&typeof body.includeQuota!=='boolean')throw invalid();
+        if(body.action==='platform.root.mobilerun.quota'){
+          const {operation,value,revision=null}=body;
+          if(!tenantId||!['set','topup'].includes(operation)||!Number.isInteger(value)||value<0||value>2147483647
+            ||(operation==='topup'&&value===0)||(revision!==null&&!validId(revision)))throw invalid();
+          const quota=await db.rpc('platform_mobilerun_quota_settings',{
+            p_actor:actor,p_tenant:tenantId,p_action:operation,p_value:value,p_expected_revision:revision
+          });
+          if(quota.error)throw databaseError(quota.error);
+          return json({ok:true,data:quota.data});
+        }
+        const withQuota=async(data)=>{
+          if(body.includeQuota!==true||!tenantId)return data;
+          const quota=await db.rpc('platform_mobilerun_quota_settings',{
+            p_actor:actor,p_tenant:tenantId,p_action:'read',p_value:null,p_expected_revision:null
+          });
+          return {...data,quota:quota.error?null:quota.data};
+        };
         if(body.action==='platform.root.mobilerun.reports'){
           const chat=body.chat??null,before=body.before??null,beforeId=body.beforeId??null;
           if(!tenantId||(chat!==null&&!validRelayDestination(chat))||(before===null)!==(beforeId===null)
@@ -3395,14 +3422,17 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         }
         if(body.action==='platform.root.mobilerun.settings.saveEnabled'){
           const {names,epoch=null,revision=null}=body;
+          const explicitSwitch=Object.hasOwn(body,'enabled');
           if(!tenantId||(epoch!==null&&!validId(epoch))||(revision!==null&&!validId(revision))
             ||!Array.isArray(names)||names.length>20||names.some(name=>!validRelayDestination(name))
-            ||new Set(names).size!==names.length)throw invalid();
-          const r=await db.rpc('platform_mobilerun_save_enabled_route',{
-            p_actor:actor,p_tenant:tenantId,p_epoch:epoch,p_revision:revision,p_names:names
-          });
+            ||new Set(names).size!==names.length
+            ||(explicitSwitch&&(typeof body.enabled!=='boolean'||(body.enabled&&names.length===0))))throw invalid();
+          const args={p_actor:actor,p_tenant:tenantId,p_epoch:epoch,p_revision:revision,p_names:names};
+          const r=explicitSwitch
+            ?await db.rpc('platform_mobilerun_save_route_switch',{...args,p_enabled:body.enabled})
+            :await db.rpc('platform_mobilerun_save_enabled_route',args);
           if(r.error)throw databaseError(r.error);
-          return json({ok:true,data:r.data});
+          return json({ok:true,data:await withQuota(r.data)});
         }
         if(body.action==='platform.root.mobilerun.settings.activation'){
           const confirmed=body.confirmRecipients===true;
@@ -3435,7 +3465,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           p_actor:actor,p_tenant:tenantId,p_action:save?'save':'read',p_mode:mode,p_epoch:epoch,p_revision:revision,p_names:names
         });
         if(r.error)throw databaseError(r.error);
-        return json({ok:true,data:r.data});
+        return json({ok:true,data:await withQuota(r.data)});
       }
       if (body.action === 'platform.root.merchant-name.save') return await renameMerchant(true,body.tenantId);
       if (sharedFrontdeskRootAction(body.action))
