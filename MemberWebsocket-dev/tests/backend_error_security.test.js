@@ -177,7 +177,7 @@ test('AC-003: schema cache diagnostics preserve the safe class without logging p
   assert.equal(edge.run({code:'PGRST202',message:'private-database-value',hint:'private-database-hint'}).status,503);
   assert.doesNotMatch(require('node:util').inspect(edge.logs),/private-database/);
 });
-for(const endpoint of ['booking-api','booking-admin-api','booking-admin-operations','booking-contact-api','booking-group-api','booking-cancellation-api']){
+for(const endpoint of ['booking-api','booking-admin-api','booking-admin-operations','booking-contact-api','booking-group-api']){
   test(`AC-003: ${endpoint} audit failure remains observable without raw DB content`,async()=>{
     const edge=diagnosticFunction(endpoint,'audit');
     const db={from:()=>({insert:async()=>({error:{message:'private-audit-value'}})})};
@@ -185,3 +185,12 @@ for(const endpoint of ['booking-api','booking-admin-api','booking-admin-operatio
     assert.ok(edge.logs.length>0);assert.doesNotMatch(require('node:util').inspect(edge.logs),/private-audit-value|synthetic-user/);
   });
 }
+
+
+test('AC-003: retirement of cancellation approval keeps atomic audit failures private at the Edge boundary',()=>{
+ const edge=diagnosticFunction('booking-cancellation-api','canonicalCancellationError');
+ const error=edge.run({message:'private-audit-value'});
+ assert.equal(error.status,500);
+ assert.doesNotMatch(require('node:util').inspect(error),/private-audit-value/);
+ assert.doesNotMatch(require('node:util').inspect(edge.logs),/private-audit-value/);
+});

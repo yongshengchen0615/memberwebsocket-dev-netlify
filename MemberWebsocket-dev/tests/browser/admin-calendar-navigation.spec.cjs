@@ -522,3 +522,24 @@ test('AC-DAY-COPY-003: an open day discards stale copied text when booking data 
  expect(text).not.toMatch(/原預約|已更新時段/);
  expect(reads).toBe(3);
 });
+
+test('retired cancellation application preserves the original active booking, not a cancellation marker or cancelled slot', async ({page}, info) => {
+  await open(page, info, 'bookingTab');
+  const rows = [
+    {bookingId:'restored-pending',bookingDate:'2027-01-01',startTime:'09:00',endTime:'10:00',memberDisplayName:'原待確認預約',status:'pending',cancellationRequestedAt:null,cancellationReviewedAt:'2026-12-22T08:43:00Z'},
+    {bookingId:'restored-confirmed',bookingDate:'2027-01-01',startTime:'11:00',endTime:'12:00',memberDisplayName:'原已確認預約',status:'confirmed',cancellationRequestedAt:null,cancellationReviewedAt:'2026-12-22T08:43:00Z'},
+    {bookingId:'actual-cancelled',bookingDate:'2027-01-01',startTime:'13:00',endTime:'14:00',memberDisplayName:'實際已取消預約',status:'cancelled',cancelledAt:'2026-12-22T09:00:00Z',cancellationRequestedAt:'2026-12-22T09:00:00Z',cancellationReviewedAt:'2026-12-22T09:00:00Z'},
+  ];
+  await page.evaluate(bookings=>window.dispatchEvent(new CustomEvent('member-admin:booking-snapshot',{detail:{bookings}})), rows);
+  const workspace=page.locator('#bookingOverviewCalendarWorkspace');
+  await workspace.locator('[data-calendar-month-picker]').fill('2027-01');
+  await expect(workspace.locator('[data-booking-calendar-id="restored-pending"]')).toHaveClass(/status-pending/);
+  await expect(workspace.locator('[data-booking-calendar-id="restored-confirmed"]')).toHaveClass(/status-confirmed/);
+  await expect(workspace.locator('[data-booking-calendar-id="actual-cancelled"]')).toHaveCount(0);
+  await workspace.locator('button[data-booking-calendar-date="2027-01-01"]').click();
+  const day=workspace.locator('[data-calendar-day-view]');
+  await expect(day.locator('[data-calendar-entry="restored-pending"]')).toContainText('待確認');
+  await expect(day.locator('[data-calendar-entry="restored-confirmed"]')).toContainText('已確認');
+  await expect(day).not.toContainText('取消申請');
+  await expect(day.locator('[data-calendar-entry="actual-cancelled"]')).toHaveCount(0);
+});

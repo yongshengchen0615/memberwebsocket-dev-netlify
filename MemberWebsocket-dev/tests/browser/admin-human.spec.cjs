@@ -1349,11 +1349,14 @@ test('BOOKING_LINE_COPY_LINK — authorized LIFF fallback opens only its booking
     });
     target.searchParams.set('bookingAction',mode);
     await p.goto(target.href);
-    await expect(card).toHaveAttribute('data-booking-copy-cancellation','true');
+    await expect(card).toHaveAttribute('data-booking-id',id);
+    if(cancelled) await expect(card).toHaveAttribute('data-booking-copy-cancellation','true');
+    else expect(await card.getAttribute('data-booking-copy-cancellation')).toBeNull();
     expect(await p.evaluate(()=>window.lastCopied)).toBeUndefined();
     await card.locator('.booking-received-summary .booking-copy-button').click();
-    await expect.poll(()=>p.evaluate(()=>window.lastCopied))
-      .toMatch(/^------取消預約-----\n日期：[0-9-]+\n時間：10:00\n預約人：QA先生\n電話：0912345678/);
+    await expect.poll(()=>p.evaluate(()=>window.lastCopied)).toMatch(cancelled
+      ? /^------取消預約-----\n日期：[0-9-]+\n時間：10:00\n預約人：QA先生\n電話：0912345678/
+      : /^日期：[0-9-]+\n時間：10:00/);
   }
 
   // A stale completed-cancellation link cannot label a pending booking as cancelled.
@@ -1738,8 +1741,17 @@ test('BOOKING_PARTICIPANTS_SOLO_LEGACY — repair incompatible stored service be
   expect(info.fixture.groups['booking-1'].participants[0].technicianId).toBe('tech-1');
 });
 
-for(const action of ['approve','reject'])test('BOOKING_CANCELLATION_'+action+' — review request and verify resulting queue',async({page:p},info)=>{
-  seedBooking(info.fixture,'confirmed');info.fixture.bookings[0].cancellationRequestedAt=version;await booking(p,'bookingAdminQueueSubtab');await p.locator('[data-booking-filter="confirmed"]').click();await expect(p.locator('#bookingAdminQueue')).toContainText('取消申請');await expect((await expandGeneralBooking(p)).locator('[data-booking-benefits-action]')).toHaveCount(0);await click(p,'bookingCancellationRequestFilter');await p.locator('[data-booking-admin-action="'+action+'-cancellation"]').click();await expect.poll(()=>calls(info.fixture,'admin.'+action).length).toBe(1);expect(info.fixture.bookings[0].status).toBe(action==='approve'?'cancelled':'confirmed');await expect(p.locator('#bookingCancellationReviewEmpty')).toBeVisible();
+for(const status of ['pending','confirmed'])test('BOOKING_CANCELLATION_RETIRED_'+status+' — withdrawn legacy application preserves booking, no review UI or write',async({page:p},info)=>{
+  seedBooking(info.fixture,status);
+  Object.assign(info.fixture.bookings[0],{cancellationRequestedAt:version,cancellationReviewedAt:version,cancellationDecision:null});
+  await booking(p,'bookingAdminQueueSubtab');
+  await p.locator('[data-booking-filter="'+status+'"]').click();
+  await expect(p.locator('#bookingCancellationRequestFilter')).toHaveCount(0);
+  await expect(p.locator('#bookingCancelledFilter')).toBeVisible();
+  await expect(p.locator('#bookingAdminQueue')).not.toContainText('取消申請');
+  expect(info.fixture.bookings[0].status).toBe(status);
+  expect(calls(info.fixture,'admin.approve')).toHaveLength(0);
+  expect(calls(info.fixture,'admin.reject')).toHaveLength(0);
 });
 test('BOOKING_RECEIPT — open signed receipt, inspect summary, close and clear URL',async({page:p},info)=>{
   seedBooking(info.fixture);info.fixture.receipts=[{receiptId:'r1',bookingId:'booking-1',status:'bound',boundAt:version}];await booking(p,'bookingAdminQueueSubtab');await (await expandGeneralBooking(p)).locator('[data-admin-booking-receipt-control]').click();await expect(p.locator('#adminBookingReceiptModal')).toBeVisible();await expect(p.locator('#adminBookingReceiptImage')).toHaveAttribute('src','https://fixture.supabase.co/storage/v1/object/sign/booking-receipts/qa.svg?token=fixture');await click(p,'adminBookingReceiptClose');await expect(p.locator('#adminBookingReceiptModal')).toBeHidden();expect(calls(info.fixture,'admin.booking.receipt.url')).toHaveLength(1);await expect(p.locator('#adminBookingReceiptImage')).not.toHaveAttribute('src','https://fixture.supabase.co/storage/v1/object/sign/booking-receipts/qa.svg?token=fixture');
@@ -2162,11 +2174,11 @@ test('BOOKING_COMPLETED_CORRECTION — preview, reason, confirmation and persist
  expect(info.fixture.bookings[0].items[0].unitDurationMinutes).toBe(90);expect(info.fixture.bookings[0].status).toBe('completed');
  if(typeof p.screenshot==='function')await info.attach('completed-correction',{body:await p.screenshot({fullPage:true}),contentType:'image/png'});
 });
-for(const width of [390,1280])test('BOOKING_CANCELLATION_COPY_'+width+' — actual cancellation queue copy and overnight label do not mutate bookings',async({page:p},info)=>{
- if(typeof p.setViewportSize==='function')await p.setViewportSize({width,height:844});seedBooking(info.fixture,'confirmed');Object.assign(info.fixture.bookings[0],{bookingDate:'2026-12-31',startTime:'23:30',endTime:'00:00',startAt:'2026-12-31T23:30:00',endAt:'2027-01-01T00:00:00',cancellationRequestedAt:version});
- await booking(p,'bookingAdminQueueSubtab');await click(p,'bookingCancellationRequestFilter');await p.locator('#bookingCancellationReviewList .booking-copy-button').click();
+for(const width of [390,1280])test('BOOKING_CANCELLATION_COPY_'+width+' — actual cancelled history copy and overnight label do not mutate bookings',async({page:p},info)=>{
+ if(typeof p.setViewportSize==='function')await p.setViewportSize({width,height:844});seedBooking(info.fixture,'cancelled');Object.assign(info.fixture.bookings[0],{bookingDate:'2026-12-31',startTime:'23:30',endTime:'00:00',startAt:'2026-12-31T23:30:00',endAt:'2027-01-01T00:00:00',cancelledAt:version,cancellationReviewedAt:version});
+ await booking(p,'bookingAdminQueueSubtab');await click(p,'bookingCancelledFilter');await p.locator('#bookingCancellationReviewList .booking-copy-button').click();
  const text=await p.evaluate(()=>navigator.clipboard.readText());expect(text).toContain('日期：2026-12-31');expect(text).toContain('時間：23:30');expect(text).not.toContain('00:00');expect(text).toContain('預約人：QA先生');expect(text).toContain('QA service');
- expect(calls(info.fixture,'admin.approve')).toHaveLength(0);expect(calls(info.fixture,'admin.reject')).toHaveLength(0);expect(info.fixture.bookings[0].status).toBe('confirmed');
+ expect(calls(info.fixture,'admin.approve')).toHaveLength(0);expect(calls(info.fixture,'admin.reject')).toHaveLength(0);expect(info.fixture.bookings[0].status).toBe('cancelled');
  if(typeof p.screenshot==='function')await info.attach('cancel-copy-layout',{body:await p.screenshot({fullPage:true}),contentType:'image/png'});
 });
 

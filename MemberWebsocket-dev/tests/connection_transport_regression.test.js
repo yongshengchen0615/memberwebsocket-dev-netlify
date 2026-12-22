@@ -529,7 +529,7 @@ for (const data of [{}, { request: {} }, { request: { bookingId: 'other-booking'
 
 test('CRUD-LOG AC-001 loaded member UI: failed readback after cancellation acknowledgment stays uncertain and forwards test session', async () => {
   const h = activeBookingHarness(async call => {
-    if (call.body.action === 'member.request') return { ok: true, status: 200, json: async () => ({ ok: true, data: { request: { bookingId: 'booking-A' } } }) };
+    if (call.body.action === 'member.request') return { ok: true, status: 200, json: async () => ({ ok: true, data: { directCancelled: true, request: { bookingId: 'booking-A' } } }) };
     throw new TypeError('readback disconnected');
   });
   h.window.TestModeClient = { payload: body => ({ ...body, testSessionToken: 'synthetic-session' }) };
@@ -537,4 +537,26 @@ test('CRUD-LOG AC-001 loaded member UI: failed readback after cancellation ackno
   assert.equal(h.calls.length, 2);
   assert.equal(h.calls[0].body.testSessionToken, 'synthetic-session');
   assert.equal(h.timers.size, 0);
+});
+
+test('member direct cancellation rejects an obsolete approval response without readback or retry', async () => {
+  const h = activeBookingHarness(async call => ({ ok: true, status: 200, json: async () => ({ ok: true, data:
+    { directCancelled: false, request: { bookingId: 'booking-A' } } }) }));
+  await assert.rejects(h.request('user.booking.cancel', {bookingId:'booking-A',activeHistory:true}), {code:'API_RESPONSE_UNCERTAIN'});
+  assert.equal(h.calls.length, 1);
+});
+
+test('member cancellation records never turn legacy applications into completed cancellations', async () => {
+  const h = activeBookingHarness(async call => ({ok:true,status:200,json:async()=>({ok:true,data:
+    call.body.action === 'member.list'
+      ? {cancellationMode:'direct',requests:[{bookingId:'legacy-pending'},{bookingId:'cancelled'}]}
+      : {bookings:[{bookingId:'legacy-pending',status:'confirmed'},{bookingId:'cancelled',status:'cancelled'},{bookingId:'restored',status:'confirmed'}]}
+  })}));
+  const data = await h.request('user.booking.bootstrap');
+  assert.equal(data.cancellationMode,'direct');
+  assert.equal(data.bookings.length,2);
+  assert.equal(data.bookings[0].bookingId,'cancelled');
+  assert.equal(data.bookings[0].status,'cancelled');
+  assert.equal(data.bookings[1].bookingId,'restored');
+  assert.equal(data.bookings[1].status,'confirmed');
 });

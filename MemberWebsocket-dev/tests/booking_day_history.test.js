@@ -23,7 +23,7 @@ function harness(source, start, end, globals = {}) {
   const ctx = vm.createContext({ApiError, Date, mapDatabaseError: value => value, mapDbError: value => value,
     asText: (text, size) => String(text ?? '').trim().slice(0, size),
     hydrateBookings: (_db, rows) => rows, requireDate: value => value,
-    dateValue: value => value, businessContext:()=>null, directFrontdeskCancellationEnabled:()=>false,
+    dateValue: value => value, businessContext:()=>({features:{booking:true,frontdesk:false}}), directFrontdeskCancellationEnabled:require('../supabase/functions/_shared/frontdesk-cancellation-mode.mjs').directFrontdeskCancellationEnabled,
     activeMemberBookingQuery:require('../supabase/functions/_shared/member-active-bookings.mjs').activeMemberBookingQuery, ...globals});
   vm.runInContext(stripTypeScriptTypes(source.slice(startAt, endAt)), ctx);
   return ctx;
@@ -120,7 +120,7 @@ test('AC-ACTIVE-001: browser history query limits the authenticated day to pendi
   const ctx = harness(bookingApi,'async function memberBookingRows(','\nasync function userCreate(');
   const {db,calls}=dbWithRows([{status:'pending'},{status:'confirmed'}]);
   const data=await ctx.userDayHistory(db,{id:'real'},{bookingDate:date,activeHistory:true,memberId:'wrong'});
-  assert.equal(data.cancellationMode,'approval');
+  assert.equal(data.cancellationMode,'direct');
   assert.deepEqual(calls.filter(([op])=>['eq','in','or'].includes(op)),[
     ['eq','member_id','real'],['eq','booking_date',date],['in','status',['pending','confirmed']],
     ['or','cancellation_requested_at.is.null,cancellation_reviewed_at.not.is.null'],
@@ -131,4 +131,37 @@ test('same already-authorized operations serve all new views', () => {
   assert.match(bookingApi,/const member = await requireJoinedMember\(supabase, identity\);[\s\S]{0,260}body\.view === "day-history"/);
   assert.match(groupApi,/const m=await member\(s,i\);[\s\S]{0,160}body\.view === "day-history"/);
   assert.match(cancellationApi,/const member = await requireMember\(supabase, identity\);[\s\S]{0,140}memberList\(supabase, member, body\)/);
+});
+
+
+test('AC-DIRECT-003: legacy member.request transport only calls the canonical direct cancellation RPC for a verified booking merchant',async()=>{
+  const id='authenticated-member',bookingId='selected-booking',expectedUpdatedAt='2026-12-04T00:00:00Z',identity={lineUserId:'actor'};
+  let tenant={features:{booking:true,frontdesk:false},module_line:{booking:{frontdesk:{enabled:false}}}};
+  const ctx=harness(cancellationApi,'async function memberRequest(','\nasync function route(',{
+    businessContext:()=>tenant,requireUuid:value=>value,cancellationClient:x=>x,
+    canonicalCancellationError:e=>e,
+    audit:()=>assert.fail('canonical transaction owns audit'),
+  });
+  const writes=[],eq=[];
+  let row={id:bookingId,member_id:id,status:'cancelled'};
+  const db={rpc(name,args){writes.push({name,args});return Promise.resolve({data:{alreadyCancelled:true},error:null});},
+    from(table){assert.equal(table,'bookings');const q={select:()=>q,eq(key,value){eq.push([key,value]);return q;},maybeSingle:async()=>({data:row,error:null})};return q;}};
+  const body={bookingId,expectedUpdatedAt,memberId:'different-member',cancellationMode:'approval'};
+  for(const frontdesk of [false,true]){
+    tenant={features:{booking:true,frontdesk},module_line:{booking:{frontdesk:{enabled:frontdesk}}}};
+    const result=await ctx.memberRequest(db,identity,{id},body);
+    assert.equal(result.directCancelled,true);
+    assert.equal(result.alreadyCancelled,true);
+    assert.equal(writes.at(-1).name,'platform_member_direct_cancel_booking');
+    assert.equal(writes.at(-1).args.p_member_id,id);
+    assert.equal(writes.at(-1).args.p_expected_updated_at,expectedUpdatedAt);
+    assert.deepEqual(eq.slice(-2),[['id',bookingId],['member_id',id]]);
+  }
+  tenant={features:{booking:false}};
+  await assert.rejects(ctx.memberRequest(db,identity,{id},body),{code:'FEATURE_DISABLED'});
+  assert.equal(writes.length,2);
+  tenant={features:{booking:true}};
+  row={...row,status:'confirmed'};
+  await assert.rejects(ctx.memberRequest(db,identity,{id},body),{code:'API_RESPONSE_UNCERTAIN'});
+  assert.equal(writes.length,3);
 });

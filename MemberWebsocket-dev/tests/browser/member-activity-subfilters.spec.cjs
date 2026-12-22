@@ -102,6 +102,25 @@ for (const [device, viewport] of [['desktop',{width:1440,height:1000}],['mobile'
       await info.attach('activity-'+device,{body:await page.screenshot({fullPage:true}),contentType:'image/png'});
     });
 
+    test('withdrawn application remains original booking; actual cancellation stays administrator history',async({page},info)=>{
+      info.activityRows.bookings=[
+        {status:'confirmed',cancellationRequestedAt:null,cancellationReviewedAt:'2026-11-17T15:00:00Z',title:'撤回舊申請的預約',occurredAt:'2026-11-17T15:00:00Z'},
+        {status:'cancelled',cancelledAt:'2026-11-17T16:00:00Z',cancellationRequestedAt:'2026-11-17T16:00:00Z',cancellationReviewedAt:'2026-11-17T16:00:00Z',title:'實際取消的預約',occurredAt:'2026-11-17T16:00:00Z'}
+      ];
+      await page.locator('[data-record-filter="bookings"]').click();
+      await page.evaluate(()=>window.activityRefresh());
+      const records=page.locator('#memberRecordsList');
+      const subtype=page.locator('#memberRecordsSubfilter');
+      await expect(records.locator('article')).toHaveCount(2);
+      await subtype.selectOption('cancelled');
+      await expect(records.locator('article')).toHaveCount(1);
+      await expect(records).toContainText('實際取消的預約');
+      await expect(records).not.toContainText('撤回舊申請的預約');
+      await subtype.selectOption('confirmed');
+      await expect(records).toContainText('撤回舊申請的預約');
+      await expect(records).not.toContainText('取消申請：');
+    });
+
     test('AC-003: realtime preserves subtype and switching member clears it and prior records', async ({page},info) => {
       await page.locator('[data-record-filter="presence"]').click();
       await page.locator('#memberRecordsSubfilter').selectOption('online');

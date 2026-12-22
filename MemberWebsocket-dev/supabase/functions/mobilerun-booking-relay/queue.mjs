@@ -78,7 +78,14 @@ export async function relayTick({queue,phone,onReceiptDiagnostic,onQueueWait}) {
     const [device,initial]=await Promise.all([phone.status(),queue.snapshot(lease)]);
     let snapshot=initial;
     if(device.busy===false&&device.state==='ready'&&snapshot.phase==='starting'){
-      if(!await queue.reconcileDevice(lease,device.state))return 'changed';
+      // At startup, reconcile readiness and reserve a stop in one atomic
+      // global queue check. A cancellation during boot can leave no work.
+      const resolution=await queue.reconcileReady(lease);
+      if(resolution==='stopping'){
+        await phone.stop();
+        return 'reserve_stop';
+      }
+      if(resolution!=='owned')return 'changed';
       // Re-read under this lease; never claim using the pre-transition queue state.
       // This removes a scheduler interval when this worker sees our phone become ready.
       snapshot=await queue.snapshot(lease);

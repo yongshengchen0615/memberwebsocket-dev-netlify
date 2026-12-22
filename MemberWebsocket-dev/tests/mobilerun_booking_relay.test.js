@@ -47,6 +47,7 @@ test('AC-004 a two-booking burst boots once, then sends both before it can stop'
   release:async()=>{leaseFree=true;},
   snapshot:async()=>({queued:list.length,active,phase,enabled:true,idleGraceElapsed:grace}),
   reserveResume:async()=>{assert.equal(phase,'off');phase='starting';return true;},
+  reconcileReady:async()=>{phase=list.length||active?'owned':'stopping';return phase;},
   reconcileDevice:async(_lease,state)=>{phase=state==='stopped'?'off':'owned';return true;},
   markIdle:async()=>list.length===0&&!active,
   claim:async()=>{const reference=list.shift();active={id:reference,reference,destination:'櫃檯通知(測試)',state:'submitting'};return {...active,booking:{...seed,reference}};},
@@ -235,7 +236,7 @@ test('AC-888 reconciliation cannot dispatch without a fresh, owned, enabled lane
   const queue={
    acquire:async()=> 'lease',
    snapshot:async()=>++reads===1?{phase:'starting',enabled:true,queued:1}:fresh,
-   reconcileDevice:async()=>true,
+   reconcileReady:async()=>'owned',
    claim:async()=>assert.fail('must not claim'),
    release:async()=>{release++;},
   };
@@ -380,4 +381,23 @@ test('queue wait observation emits only a valid duration and cannot block dispat
   assert.equal(released,1);
  }
  assert.deepEqual(seen,[0,1250]);
+});
+
+test('AC-RELAY-START-EMPTY: newly ready phone with cancelled last booking stops in the same lease; pending other shop stays owned',async()=>{
+ const {relayTick}=await load();
+ for(const resolution of ['stopping','owned','changed']){
+  const journal=[];let snapshots=0;
+  const queue={
+   acquire:async()=>'lease',release:async l=>journal.push(['release',l]),
+   snapshot:async()=>{snapshots++;return {phase:snapshots===1?'starting':'owned',enabled:true,queued:0,active:null,idleGraceElapsed:false};},
+   reconcileReady:async l=>{journal.push(['recheck-global-start',l]);return resolution==='changed'?null:resolution;},
+   reconcileDevice:async()=>assert.fail('startup uses atomic global reconciliation'),
+   markIdle:async()=>assert.fail('startup does not wait an idle grace'),
+   claim:async()=>assert.fail('cancelled booking must not be sent'),
+  };
+  const phone={status:async()=>({state:'ready',busy:false}),stop:async()=>journal.push(['stop'])};
+  assert.equal(await relayTick({queue,phone}),resolution==='stopping'?'reserve_stop':resolution==='owned'?'reconciled':'changed');
+  assert.deepEqual(journal,[['recheck-global-start','lease'],...(resolution==='stopping'?[['stop']]:[]),['release','lease']]);
+  assert.equal(snapshots,resolution==='owned'?2:1);
+ }
 });

@@ -10,8 +10,8 @@ export const frontdeskRouteForStore = (context: any):string =>
 const STORE = '00000000-0000-4000-8000-000000000010';
 export async function loadAdminCopyText(db: any, bookingId: string): Promise<{copyText:string;status:string}> {
   const [booking, participants] = await Promise.all([
-    db.from('bookings').select('id,status,booking_date,start_at,end_at,start_time,end_time,contact_source,contact_surname,contact_salutation,contact_phone,service_recipient_member_id,admin_note,members!bookings_member_id_fkey(surname,salutation,phone),recipient:members!bookings_service_recipient_member_id_fkey(salutation)').eq('id',bookingId).single(),
-    db.from('booking_participants').select('id,position,gender,member_note,booking_technicians(name)').eq('booking_id',bookingId).order('position',{ascending:true}),
+    db.from('bookings').select('id,status,booking_date,start_at,end_at,start_time,end_time,contact_source,contact_surname,contact_salutation,contact_phone,service_recipient_member_id,admin_note,technician_id,booking_technicians(name),members!bookings_member_id_fkey(surname,salutation,phone),recipient:members!bookings_service_recipient_member_id_fkey(salutation)').eq('id',bookingId).single(),
+    db.from('booking_participants').select('id,position,gender,technician_id,member_note,booking_technicians(name)').eq('booking_id',bookingId).order('position',{ascending:true}),
   ]);
   if(booking.error || !booking.data || participants.error) throw new Error('BOOKING_COPY_UNAVAILABLE');
   const b=booking.data, people=participants.data || [], ids=people.map((p:any)=>p.id);
@@ -20,14 +20,24 @@ export async function loadAdminCopyText(db: any, bookingId: string): Promise<{co
   if(source.error) throw new Error('BOOKING_COPY_UNAVAILABLE');
   const items=(source.data || []).filter((x:any)=>x.service_id!==STORE);
   const mapItem=(x:any)=>({serviceTitle:x.service_title,quantity:x.quantity});
-  const group=ids.length ? people.map((p:any)=>({position:Number(p.position),gender:p.gender,technicianName:p.booking_technicians?.name || '現場安排',memberNote:p.member_note || '',items:items.filter((x:any)=>x.participant_id===p.id).map(mapItem)}))
-    : [{technicianName:'現場安排',items:items.map(mapItem)}];
+  const {firstParticipantGender}=adminBookingPersonGender(b);
+  const legacyFemaleOnsite=ids.length===0&&firstParticipantGender==='female'&&!b.technician_id&&!b.booking_technicians?.name;
+  const femaleOnsite=new Set(people.filter((p:any)=>p.gender==='female'&&!p.technician_id&&!p.booking_technicians?.name).map((p:any)=>p.id));
+  const onsiteServices=[...new Set(items.filter((item:any)=>(legacyFemaleOnsite||femaleOnsite.has(item.participant_id))&&item.service_id).map((item:any)=>item.service_id))];
+  let restricted=new Set<string>();
+  if(onsiteServices.length){
+    const rules=await db.from('booking_services').select('id,female_requires_female_technician').in('id',onsiteServices);
+    if(rules.error)throw new Error('BOOKING_COPY_UNAVAILABLE');
+    restricted=new Set((rules.data||[]).filter((row:any)=>row.female_requires_female_technician===true).map((row:any)=>String(row.id)));
+  }
+  const femaleRequired=new Set(items.filter((item:any)=>femaleOnsite.has(item.participant_id)&&restricted.has(String(item.service_id))).map((item:any)=>item.participant_id));
+  const group=ids.length ? people.map((p:any)=>({position:Number(p.position),gender:p.gender,technicianName:p.booking_technicians?.name || (femaleRequired.has(p.id)?'現場安排女技師':'現場安排'),memberNote:p.member_note || '',items:items.filter((x:any)=>x.participant_id===p.id).map(mapItem)}))
+    : [{technicianName:b.booking_technicians?.name || (legacyFemaleOnsite&&restricted.size?'現場安排女技師':'現場安排'),items:items.map(mapItem)}];
   const fallback=(b.contact_source || 'member')==='member' ? b.members || {} : {};
   const surname=String(b.contact_surname || fallback.surname || '').trim();
   const salutation=b.contact_salutation || fallback.salutation;
   const label=salutation==='mr' ? '先生' : salutation==='ms' ? '小姐' : '';
   const format=(globalThis as any).BookingCopyText.formatClipboard;
-  const {firstParticipantGender}=adminBookingPersonGender(b);
   return {status:b.status,copyText:format({bookingDate:b.booking_date,startAt:b.start_at,endAt:b.end_at,startTime:b.start_time,endTime:b.end_time,
     name:surname && label ? surname+label : '未取得預約人資料',phone:b.contact_phone || fallback.phone || '—',partySize:group.length,firstParticipantGender,participants:group,adminNote:b.admin_note||''})};
 }

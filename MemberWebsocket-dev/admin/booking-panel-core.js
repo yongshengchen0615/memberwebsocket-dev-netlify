@@ -3435,8 +3435,6 @@
     const action=query.get('bookingAction');
     if (action==='copy-cancelled') return booking.status==='cancelled'&&
       booking.cancellationDecision==='approved'&&Boolean(booking.cancelledAt);
-    if (action==='copy-cancel-requested') return (booking.status==='pending'||booking.status==='confirmed')&&
-      Boolean(booking.cancellationRequestedAt)&&!booking.cancellationReviewedAt;
     return false;
   }
 
@@ -3807,12 +3805,12 @@
     if (booking.adminNote) appendNote(card, `管理端說明：${booking.adminNote}`, true);
     if (booking.rejectionReason) appendNote(card, '拒絕原因：' + (booking.rejectionReasonLabel || ({technician_leave:'預約中有休假技師',unrecorded_phone_booking:'該時段已被現場人員預約但未登記'}[booking.rejectionReason] || booking.rejectionReason)), true);
     const cancellationPending = Boolean(booking.cancellationRequestedAt && !booking.cancellationReviewedAt);
-    if (cancellationPending) appendNote(card, '會員已提出取消申請，請至「取消申請」分頁選擇保留預約或確認取消；審核完成前不可修改、確認或完成此預約。', true);
+    if (cancellationPending) appendNote(card, '預約資料尚未更新，請重新讀取後再操作。', true);
   }
 
   function renderRootPendingDecision(card, booking, standalone=false) {
     if (booking.cancellationRequestedAt && !booking.cancellationReviewedAt) {
-      if (standalone) appendNote(card, '有待審核的取消申請，暫不能確認或拒絕。', true);
+      if (standalone) appendNote(card, '預約資料尚未更新，請重新讀取後再操作。', true);
       return;
     }
     const note = document.createElement('label');
@@ -4715,7 +4713,7 @@
   function noShowUnavailableReason(booking, policy = {}) {
     if (booking.receiptSubmissionId || String(booking.requestId || '').startsWith('receipt-register:')) return '快照請使用獨立審核流程。';
     if (!['pending', 'confirmed'].includes(booking.status)) return '只有待確認或已確認的一般預約可標記。';
-    if (booking.cancellationRequestedAt && !booking.cancellationReviewedAt) return '請先處理取消申請。';
+    if (booking.cancellationRequestedAt && !booking.cancellationReviewedAt) return '預約資料尚未更新，請重新讀取後再操作。';
     const raw = String(booking.endAt || '');
     const end = Date.parse(/(?:Z|[+-]\d{2}:?\d{2})$/.test(raw) ? raw : `${raw}+08:00`);
     if (!raw || !Number.isFinite(end)) return '缺少有效服務結束時間，請先核對排程。';

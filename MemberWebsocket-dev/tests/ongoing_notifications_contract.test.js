@@ -24,3 +24,27 @@ test('linked member booking detail fails closed for forged or another member boo
  const own={id,member_id:'own',status:'cancelled'},db=dbFixture({bookings:[own]});
  assert.equal((await linkedBooking(db,id,'own')).status,'cancelled');await assert.rejects(linkedBooking(db,id,'foreign'),/BOOKING_NOT_FOUND/);await assert.rejects(linkedBooking(db,'invalid','own'),/INVALID_BOOKING_ID/);
 });
+test('administrator copy labels female onsite assignment using recorded service rules, not gender alone',async()=>{
+ const {loadAdminCopyText}=await load('supabase/functions/booking-line-notifications/booking-actions.ts');
+ const db=dbFixture({bookings:[{id,status:'pending',booking_date:'2026-10-14',start_time:'10:00:00',contact_source:'member',members:{surname:'王',salutation:'ms',phone:'0912000000'}}],booking_participants:[
+  {booking_id:id,id:'p1',position:1,gender:'female',technician_id:null},
+  {booking_id:id,id:'p2',position:2,gender:'female',technician_id:null},
+  {booking_id:id,id:'p3',position:3,gender:'female',technician_id:'t3',booking_technicians:{name:'06'}}],
+  booking_participant_items:[{participant_id:'p1',service_id:'s1',service_title:'肩頸',quantity:1},{participant_id:'p2',service_id:'s2',service_title:'腳底',quantity:1},{participant_id:'p3',service_id:'s1',service_title:'肩頸',quantity:1}],
+  booking_services:[{id:'s1',female_requires_female_technician:true},{id:'s2',female_requires_female_technician:false}]});
+ const {copyText}=await loadAdminCopyText(db,id);
+ assert.match(copyText,/第一位預約[\s\S]*?預約技師：現場安排女技師\n/);
+ assert.match(copyText,/第二位預約[\s\S]*?預約技師：現場安排\n/);
+ assert.match(copyText,/第三位預約[\s\S]*?預約技師：06$/);
+});
+
+test('legacy one-person copy keeps recorded contact gender, restricted onsite and named technician',async()=>{
+ const {loadAdminCopyText}=await load('supabase/functions/booking-line-notifications/booking-actions.ts');
+ const booking={id,status:'pending',booking_date:'2026-10-14',start_time:'10:00:00',contact_source:'member',contact_surname:'王',contact_salutation:'ms',members:{surname:'王',salutation:'mr',phone:'0912000000'}};
+ const tables={bookings:[booking],booking_items:[{booking_id:id,service_id:'s1',service_title:'肩頸',quantity:1}],booking_services:[{id:'s1',female_requires_female_technician:true}]};
+ assert.match((await loadAdminCopyText(dbFixture(tables),id)).copyText,/預約技師：現場安排女技師/);
+ booking.technician_id='t1';booking.booking_technicians={name:'06'};
+ assert.match((await loadAdminCopyText(dbFixture(tables),id)).copyText,/預約技師：06/);
+ booking.technician_id=null;booking.booking_technicians=null;tables.booking_services[0].female_requires_female_technician=false;
+ assert.match((await loadAdminCopyText(dbFixture(tables),id)).copyText,/預約技師：現場安排$/);
+});

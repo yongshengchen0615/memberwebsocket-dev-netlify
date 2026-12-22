@@ -18,6 +18,7 @@
     slotRequestSequence: 0,
     submitting: false,
     pendingBookingWrite: null,
+    cancellationWrites: new Set(),
     editing: null,
     legacyReminderTime: null,
     realtimeUnsubscribe: null,
@@ -44,7 +45,6 @@
     rejected: '未通過',
     cancelled: '已取消',
     no_show: '無故未到',
-    cancel_requested: '取消待確認',
   };
 
   window.addEventListener('DOMContentLoaded', () => {
@@ -1524,11 +1524,10 @@
         const cancelButton = document.createElement('button');
         cancelButton.type = 'button';
         cancelButton.className = 'text-danger-button';
-        cancelButton.textContent = state.data.cancellationMode === 'direct' ? '取消預約' : '申請取消';
-        if (state.data.cancellationMode === 'unavailable') {
+        cancelButton.textContent = '取消預約';
+        if (state.data.cancellationMode !== 'direct' || state.cancellationWrites.has(booking.bookingId)) {
           cancelButton.disabled = true;
-          cancelButton.textContent = '取消功能暫時無法確認';
-          cancelButton.title = '目前無法確認商家的取消方式，請重新整理後重試。';
+          cancelButton.title = '目前無法確認取消狀態，請重新整理確認後重試。';
         }
         cancelButton.addEventListener('click', () => cancelBooking(booking, cancelButton));
         const editButton = document.createElement('button');
@@ -1601,7 +1600,7 @@
 
   function bookingDisplayStatus(booking) {
     const cancellationPending = Boolean(booking?.cancellationRequestedAt && !booking?.cancellationReviewedAt);
-    return cancellationPending ? 'cancel_requested' : String(booking?.status || '');
+    return cancellationPending && booking.status !== 'cancelled' ? '' : String(booking?.status || '');
   }
 
   function isActiveBooking(booking) {
@@ -1688,26 +1687,31 @@
   }
 
   async function cancelBooking(booking, button) {
+    if (state.data.cancellationMode !== 'direct' || state.cancellationWrites.has(booking.bookingId)) return;
     if (!window.confirm(`確定取消 ${bookingDisplayTitle(booking)} ${booking.startAt?.slice(0, 10) || booking.bookingDate} ${booking.startTime}–${booking.endAt?.slice(0, 10) || booking.bookingDate} ${booking.endTime} 的預約嗎？`)) return;
     const managementStatus = els.bookingManagementStatus;
     if (managementStatus) { managementStatus.textContent = ''; managementStatus.hidden = true; }
+    state.cancellationWrites.add(booking.bookingId);
     button.disabled = true;
     const originalLabel = button.textContent;
-    const directMode = state.data.cancellationMode === 'direct';
-    button.textContent = directMode ? '取消預約中…' : '取消申請送出中…';
-    const finishFeedback = window.AsyncActionFeedback?.begin(directMode
-      ? '正在取消預約並更新時段…' : '正在送出取消申請並更新預約…');
+    button.textContent = '取消預約中…';
+    const finishFeedback = window.AsyncActionFeedback?.begin('正在取消預約並更新時段…');
     try {
       const result = await window.BookingSystem.request(state.config, 'member', state.idToken, 'user.booking.cancel', {
         bookingId: booking.bookingId, expectedUpdatedAt: booking.updatedAt, activeHistory: true,
       });
+      if (result?.directCancelled !== true) {
+        const error = new Error('無法確認預約是否已取消；請先重新整理確認，請勿重複送出。');
+        error.code = 'API_RESPONSE_UNCERTAIN';
+        throw error;
+      }
+      // Ignore a bootstrap issued before this confirmed write.
+      state.refreshSequence += 1;
       if (state.data?.historyMode === 'by-date') state.historyRequest = null;
       state.data.bookings = (state.data.bookings || []).filter(item => item.bookingId !== booking.bookingId);
       renderBookings();
       window.dispatchEvent(new CustomEvent('booking:record-data-changed'));
-      const message = result.directCancelled === true
-        ? '預約已取消，原時段已釋出；取消通知將依商家櫃檯設定發送。'
-        : '已送出取消申請，等待管理端確認；確認前原預約時段仍會保留。';
+      const message = '預約已取消，原時段已釋出；系統將通知管理員。';
       showFormMessage(message, 'success');
       if (managementStatus && state.historyDate === booking.bookingDate) {
         managementStatus.className = 'form-message success';
@@ -1716,9 +1720,14 @@
       }
       if (selectedItems().length && els.bookingDate.value === booking.bookingDate) await loadSlots();
     } catch (error) {
-      button.disabled = false;
+      const uncertain = ['API_RESPONSE_UNCERTAIN', 'API_TIMEOUT', 'REQUEST_SCOPE_CHANGED',
+        'SESSION_REVOKED', 'SESSION_REPLACED', 'MEMBER_REMOVED', 'SYSTEM_MAINTENANCE'].includes(error?.code);
+      if (!uncertain) state.cancellationWrites.delete(booking.bookingId);
+      button.disabled = uncertain;
       button.textContent = originalLabel;
-      const message = error?.message || '目前無法取消預約。';
+      const message = uncertain
+        ? '目前無法確認取消結果，請先重新整理確認，請勿重複送出。'
+        : error?.message || '目前無法取消預約。';
       showFormMessage(message, 'error');
       if (managementStatus && state.historyDate === booking.bookingDate) {
         managementStatus.className = 'form-message error';

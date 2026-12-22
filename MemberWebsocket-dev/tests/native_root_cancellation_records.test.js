@@ -45,7 +45,7 @@ test('native cancellation records are lazy, read-only and returned only under th
  current={...current,module_line:{}};
  const request=await send({view:'requests'});
  assert.equal(request.status,200);
- assert.equal((await request.json()).data.cancellationMode,'approval');
+ assert.equal((await request.json()).data.cancellationMode,'direct');
  afterRead=()=>{current={...current,version:2}};
  assert.equal((await send()).status,409);
  afterRead=()=>{scope={...scope,business:'other-shop'};};
