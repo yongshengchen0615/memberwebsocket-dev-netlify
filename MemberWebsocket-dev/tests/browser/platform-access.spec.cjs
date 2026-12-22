@@ -2339,7 +2339,7 @@ test('native root confirms a fresh same-merchant pending booking without a merch
  }finally{await h.db.close();}
 });
 
-async function openRootPending(page, {onRead, onConfirm, onDayCopy, onCancellation, onStatusRecords, onRecordDetail, onFrontdeskPublic, onTechnicians, onServiceItems, onEditList, onRegistration, onCompletion, onNoShow, onDirectCancel, onBenefitsList, onBenefitsUpdate, onCorrection, onRisk, onSnapshot, catalog, resources, pricePublishing = false, featureOverrides = {}, failRisk = false, rejectTest = false, bookingSummary = null, syncRevision = null, shop = 'native-booking-confirm-ui'} = {}) {
+async function openRootPending(page, {onRead, onConfirm, onDayCopy, onCancellation, onStatusRecords, onRecordDetail, onFrontdeskPublic, onTechnicians, onServiceItems, onEditList, onRegistration, onCompletion, onNoShow, onDirectCancel, onBenefitsList, onBenefitsUpdate, onCorrection, onRisk, onSnapshot, catalog, resources, pricePublishing = false, featureOverrides = {}, failRisk = false, rejectTest = false, bookingSummary = null, syncRevision = null, relayRevision = null, onRelayRooms = null, shop = 'native-booking-confirm-ui'} = {}) {
  const reason={id:'custom_11111111-1111-4111-8111-111111111111',label:'暫時無法安排'};
  const calls=[], id='70000000-0000-4000-8000-000000000021', updatedAt='2099-01-01T00:00:00.000Z';
  const modifiedId='70000000-0000-4000-8000-000000000022';
@@ -2372,7 +2372,9 @@ async function openRootPending(page, {onRead, onConfirm, onDayCopy, onCancellati
   expect(b).toMatchObject({business:shop,surface:'admin',workbenchSession:'d'.repeat(64)});
   expect(b).not.toHaveProperty('idToken');
   if(b.action==='admin.bootstrap')return ok({authorization:'platform-root',business:{slug:shop,name:'測試商家'},
-   role:'總管理員',features,...(syncRevision?{syncRevision:syncRevision()}:{}),...(bookingSummary?{bookingSummary:bookingSummary({confirmed})}:{}),memberPage:{page:1,pageSize:100,total:0,totalPages:1},stats:{},members:[],tierSettings:[],cards:[],tickets:[],eventTickets:[],calendarItems:[],messagePresets:[]});
+   role:'總管理員',features,...(syncRevision?{syncRevision:syncRevision()}:{}),...(relayRevision?{relayDeliveryRevision:relayRevision()}:{}),...(bookingSummary?{bookingSummary:bookingSummary({confirmed})}:{}),memberPage:{page:1,pageSize:100,total:0,totalPages:1},stats:{},members:[],tierSettings:[],cards:[],tickets:[],eventTickets:[],calendarItems:[],messagePresets:[]});
+  if(b.action==='admin.booking.relay.sent-rooms'&&onRelayRooms)return onRelayRooms({r,ok,body:b});
+  if(b.action==='admin.sync.status'&&relayRevision)return ok({revision:syncRevision?.()||'native',relayDeliveryRevision:relayRevision()});
   if(b.action==='platform.native-line.get')return ok({authorization:'platform-root',permissions:{memberLineSettings:true},
    tenant:{slug:shop,name:'測試商家',features,version:1,status:'active',expired:false}});
   if(b.action==='admin.booking.manage.bootstrap')return ok({settings:{},services:[],serviceTypes:[],pointCards:[],...catalog});
@@ -2436,6 +2438,66 @@ async function openRootPending(page, {onRead, onConfirm, onDayCopy, onCancellati
  return {queueTab,calls,card,queueReads,refresh,count,reason,modifiedId};
 }
 
+test('AC-RELAY-ROOT-ROOMS-003: root compact records batch successful names by event; disabling forwarding clears labels',async({page})=>{
+ const createdId='70000000-0000-4000-8000-000000000021',cancelledId='70000000-0000-4000-8000-000000000036';
+ const anotherId='70000000-0000-4000-8000-000000000022';
+ let marker='relay-1';
+ const {queueTab,calls}=await openRootPending(page,{rejectTest:true,syncRevision:()=> 'native-1',relayRevision:()=>marker,
+  onRelayRooms:({ok,body})=>ok({revision:marker,rooms:body.bookingIds.includes(createdId)?{
+   [createdId]:{created:['收件 A','超長聊天室名稱'.repeat(10)],cancelled:['不應顯示的取消']},
+  }:{[cancelledId]:{created:['不應顯示的新預約'],cancelled:['已取消 A']}}}),
+  onCancellation:({ok})=>ok({cancellationMode:'direct',records:[{bookingId:cancelledId,updatedAt:'2099-01-08T02:00:00Z',status:'cancelled',memberDisplayName:'合成取消人'}]}),
+ });
+ const relayCalls=()=>calls.filter(c=>c.action==='admin.booking.relay.sent-rooms');
+ await queueTab.click();
+ const queue=page.locator('#bookingAdminQueue');
+ const card=queue.locator('[data-booking-id="'+createdId+'"]');
+ const label=card.locator('summary .booking-relay-sent-rooms');
+ await expect(label).toContainText('已轉傳：收件 A');
+ await expect(label).not.toContainText('取消');
+ await expect(queue.locator('[data-booking-id="'+anotherId+'"] .booking-relay-sent-rooms')).toHaveCount(0);
+ expect(relayCalls()).toHaveLength(1);
+ expect(relayCalls()[0].bookingIds.sort()).toEqual([createdId,anotherId].sort());
+ expect(await card.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+ await page.evaluate(()=>window.NativeBookingRelayRooms.refresh());
+ expect(relayCalls()).toHaveLength(1);
+ await page.locator('#bookingCancelledFilter').click();
+ const cancellation=page.locator('#bookingCancellationReviewList [data-booking-id="'+cancelledId+'"]');
+ await expect(cancellation.locator('summary .booking-relay-sent-rooms')).toHaveText('已轉傳：已取消 A');
+ await expect(cancellation).not.toContainText('不應顯示的新預約');
+ expect(relayCalls()).toHaveLength(2);
+ marker=null;
+ await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+ await expect(cancellation.locator('summary .booking-relay-sent-rooms')).toHaveCount(0);
+ await expect(page.locator('.booking-relay-sent-rooms')).toHaveCount(0);
+ expect(relayCalls()).toHaveLength(2);
+});
+
+test('AC-RELAY-ROOT-ROOMS-004: each root historical status and date summary reuses the successful-event room projection',async({page})=>{
+ const id='70000000-0000-4000-8000-000000000036';
+ const row={bookingId:id,updatedAt:'2099-01-08T02:00:00Z',bookingDate:'2099-01-15',startTime:'10:00',endTime:'10:30',memberDisplayName:'合成名單',partySize:1};
+ let marker='relay-1',created=['A'];
+ const {queueTab,calls}=await openRootPending(page,{syncRevision:()=> 'native-1',relayRevision:()=>marker,
+  onRelayRooms:({ok,body})=>ok({revision:marker,rooms:body.bookingIds.includes(id)?{[id]:{created,cancelled:['取消 B']}}:{}}),
+  onStatusRecords:({ok,body})=>ok({bookings:[{...row,status:body.view==='all'?'cancelled':body.view}]}),
+  onEditList:({ok})=>ok({bookings:[{...row,status:'confirmed'}],groups:{}}),
+ });
+ await queueTab.click();
+ const card=page.locator('#bookingAdminQueue [data-booking-id="'+id+'"]');
+ const label=card.locator('summary .booking-relay-sent-rooms');
+ for(const filter of ['confirmed','completed','no_show','all']){
+  await page.locator('[data-booking-filter="'+filter+'"]').click();
+  await expect(label).toHaveText(filter==='all'?'已轉傳：取消 B':'已轉傳：A');
+ }
+ await openRootCalendarDate(page,'2099-01-15');
+ await expect(label).toHaveText('已轉傳：A');
+ const readsBefore=calls.filter(c=>c.action==='admin.booking.relay.sent-rooms').length;
+ created=['A','新增 C'];marker='relay-2';
+ await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+ await expect(label).toHaveText('已轉傳：A、新增 C');
+ expect(calls.filter(c=>c.action==='admin.booking.relay.sent-rooms').length).toBe(readsBefore+1);
+});
+
 test('AC-OP-GRANT-SYNC-004 native merchant workbench revalidates on reconnection without opening a new session',async({page})=>{
  const {calls}=await openRootPending(page);
  const count=()=>calls.filter(c=>c.action==='admin.bootstrap').length;
@@ -2460,6 +2522,7 @@ for (const width of [390,1280]) test('AC-QUEUE-PARITY '+width+': same merchant g
   await ordinary.route(/https?:\/\/(?!127\.0\.0\.1)/,r=>r.abort());
   await ordinary.goto(ordinaryHost.base+'/admin/?run=queue-parity&directAwardScope=1');
   await expect(ordinary.locator('#adminView')).toBeVisible();
+  expect(await ordinary.evaluate(()=>window.NativeBookingRelayRooms===undefined)).toBe(true);
   await ordinary.locator('#bookingTab').click();
   await ordinary.locator('#bookingAdminQueueSubtab').click();
   const {queueTab}=await openRootPending(page,{shop:'fixture-merchant',featureOverrides:{events:true,points:true,calendar:true}});
@@ -7758,7 +7821,7 @@ test('native member grant presets can be edited without enabling member or sendi
  }finally{await h.db.close();}
 });
 
-test('AC-895-001 root relay editor edits only the opened merchant and loads reports on demand',async({page})=>{
+test('AC-895-001 root relay editor edits only the opened merchant without querying records',async({page})=>{
  await page.setViewportSize({width:375,height:780});
  await page.setContent('<dialog id="relay"></dialog>');
  await page.addScriptTag({content:fs.readFileSync(path.join(root,'platform/mobilerun-settings.js'),'utf8')});
@@ -7784,8 +7847,9 @@ test('AC-895-001 root relay editor edits only the opened merchant and loads repo
  expect(await page.evaluate(()=>window.relayCalls)).toEqual([{
   action:'platform.root.mobilerun.settings.read',body:{tenantId:'fixture-shop',includeQuota:true},
  }]);
- await page.getByRole('button',{name:'查詢轉傳紀錄'}).click();
- await expect(page.getByText('聊天室名稱重複',{exact:true})).toBeVisible();
+ await expect(page.getByText('最近轉傳紀錄',{exact:true})).toHaveCount(0);
+ await expect(page.getByRole('button',{name:'查詢轉傳紀錄'})).toHaveCount(0);
+ expect(await page.evaluate(()=>window.relayCalls.some(c=>c.action.endsWith('.reports')))).toBe(false);
  await page.getByRole('button',{name:'新增聊天室'}).click();
  await page.getByRole('textbox',{name:'聊天室 2',exact:true}).fill('乙櫃檯');
  await page.getByRole('button',{name:'儲存並啟用轉傳'}).click();

@@ -149,6 +149,7 @@
         if (!nativeSyncActive() || config!==state.config || token!==state.idToken) return;
         const {revision}=current;
         if (typeof revision !== 'string' || !revision) throw new Error('無法確認同步版本。');
+        window.NativeBookingRelayRooms?.setRevision(config.business,window.BusinessContext?.generation,current.relayDeliveryRevision);
         if (revision !== nativeSyncRevision) await refreshData(false);
         else window.BusinessWorkspace?.observeNativeMerchantUsage(config.business,current.merchantUsage,observedAt);
       }
@@ -200,6 +201,7 @@
     window.addEventListener('native-admin:access-ended', (event) => {
       stopNativeSyncTimer();
       nativeSyncRevision = '';
+      window.NativeBookingRelayRooms?.clear();
       nativeReconnectQueued = false;
       stopMemberPresencePolling();
       clearNativeMemberReads();
@@ -929,6 +931,7 @@
     if(result.authorization==='platform-root') {
       nativeSyncRevision = typeof result.syncRevision === 'string' ? result.syncRevision : '';
       setNativeBookingBadge(result.features?.booking===true?result.bookingSummary:undefined);
+      window.NativeBookingRelayRooms?.setRevision(state.config.business,window.BusinessContext?.generation,result.relayDeliveryRevision);
       if(!state.writeConfirmationRequired) {
         els.refreshButton.classList.toggle('hidden',result.features?.membership!==true);
         els.refreshButton.textContent='重新整理';

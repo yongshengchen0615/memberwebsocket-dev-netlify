@@ -45,28 +45,22 @@ for(const prior of ['legacy','route_required','authorization_required']){
  });
 }
 
-test('relay report distinguishes a blocked destination from unknown delivery',async({page})=>{
+test('relay settings no longer load or display recent delivery records',async({page})=>{
  await page.setContent('<dialog id="relay"></dialog>');
  await page.addScriptTag({content:fs.readFileSync(path.join(root,'platform/mobilerun-settings.js'),'utf8')});
  await page.evaluate(()=>{
+  window.relayCalls=[];
   window.RootMobilerunSettings.open(document.querySelector('#relay'),async(action,body)=>{
-   if(!action.endsWith('.reports'))return {mode:'dedicated',configured:true,names:['合成甲','合成乙','合成丙']};
-   if(body.tenantId!=='fixture-selected-shop')throw new Error('Wrong merchant');
-   return {rows:[
-    {destination:'合成甲',status:'review',reason:'contact_authorization_missing'},
-    {destination:'合成乙',status:'review',reason:'uncertain'},
-    {destination:'合成丙',status:'sent'},
-   ].map(row=>({...row,eventKind:'created',eventProgress:{total:3,sent:1,pending:0,complete:false}}))};
+   window.relayCalls.push({action,body});
+   if(action.endsWith('.reports'))throw new Error('settings must not request delivery records');
+   return {mode:'dedicated',configured:true,names:['合成甲','合成乙','合成丙']};
   },{id:'fixture-selected-shop',name:'測試商家'});
  });
- await page.getByRole('button',{name:'查詢轉傳紀錄'}).click();
- const blocked=page.locator('section li').filter({hasText:'合成甲'});
- const uncertain=page.locator('section li').filter({hasText:'合成乙'});
- await expect(blocked).toContainText('未授權收件，未送出');
- await expect(blocked).not.toContainText('無法確認送出');
- await expect(uncertain).toContainText('無法確認送出，不自動重送');
- await expect(page.locator('section li').filter({hasText:'合成丙'})).toContainText('已送出');
- await expect(blocked).toContainText('有聊天室未送出（1/3）');
+ await expect(page.getByRole('textbox',{name:'聊天室 1',exact:true})).toHaveValue('合成甲');
+ await expect(page.getByText('最近轉傳紀錄',{exact:true})).toHaveCount(0);
+ await expect(page.getByRole('button',{name:'查詢轉傳紀錄'})).toHaveCount(0);
+ await expect(page.getByRole('button',{name:'載入更早紀錄'})).toHaveCount(0);
+ expect(await page.evaluate(()=>window.relayCalls)).toEqual([{action:'platform.root.mobilerun.settings.read',body:{tenantId:'fixture-selected-shop',includeQuota:true}}]);
 });
 
 test('AC-RELAY-SWITCH-002 explicit merchant switch preserves room names and does not write until save',async({page})=>{
@@ -101,36 +95,80 @@ test('AC-RELAY-SWITCH-002 explicit merchant switch preserves room names and does
  ]);
 });
 
-test('AC-RELAY-QUOTA-002 root quota distinguishes exhausted from unlimited and top-up uses the selected revision',async({page})=>{
+test('AC-RELAY-QUOTA-002 root adjusts one amount and toggles unlimited without overwriting finite balance',async({page})=>{
  await page.setViewportSize({width:320,height:740});
  await page.setContent('<dialog id="relay"></dialog>');
  await page.addStyleTag({content:fs.readFileSync(path.join(root,'platform/platform.css'),'utf8')});
  await page.addScriptTag({content:fs.readFileSync(path.join(root,'platform/mobilerun-settings.js'),'utf8')});
  await page.evaluate(()=>{
-  window.relayCalls=[];let quota={unlimited:false,remaining:0,reserved:0,available:0,revision:'q1'};
+  window.relayCalls=[];let seq=1,quota={unlimited:false,remaining:0,reserved:0,available:0,revision:'q1'};
   window.RootMobilerunSettings.open(document.querySelector('#relay'),async(action,body)=>{
    window.relayCalls.push({action,body});
    if(action.endsWith('.quota')){
-    if(body.operation==='topup')quota={...quota,remaining:body.value,available:body.value,revision:'q2'};
-    if(body.operation==='set')quota={...quota,unlimited:body.value===0,remaining:null,available:null,revision:'q3'};
-    return quota;
+    if(body.revision!==quota.revision)throw new Error('版本衝突');
+    if(body.operation==='increase')quota.remaining+=body.value;
+    else if(body.operation==='decrease')quota.remaining-=body.value;
+    else if(body.operation==='unlimited-on')quota.unlimited=true;
+    else if(body.operation==='unlimited-off')quota.unlimited=false;
+    else throw new Error('Deprecated direct setter');
+    quota.available=quota.unlimited?null:quota.remaining-quota.reserved;
+    quota.revision='q'+(++seq);
+    return {...quota};
    }
-   return {configured:true,mode:'dedicated',names:['合成甲'],epoch:'e1',revision:'r1',activation:{state:'active',enabled:true},quota};
+   return {configured:true,mode:'dedicated',names:['合成甲'],epoch:'e1',revision:'r1',activation:{state:'active',enabled:true},quota:{...quota}};
   },{id:'fixture-selected-shop',name:'測試商家'});
  });
+ const points=page.getByRole('spinbutton',{name:'調整點數'}),increase=page.getByRole('button',{name:'增加',exact:true}),
+  decrease=page.getByRole('button',{name:'扣除',exact:true}),unlimited=page.getByRole('checkbox',{name:'不限轉傳'});
+ const calls=()=>page.evaluate(()=>window.relayCalls.filter(c=>c.action.endsWith('.quota')).map(c=>c.body));
  await expect(page.getByText('可轉傳點數：剩 0 點',{exact:true})).toBeVisible();
- await page.getByRole('spinbutton',{name:'手動補點'}).fill('2');
- await page.getByRole('button',{name:'補充點數'}).click();
- await expect(page.getByText('可轉傳點數：剩 2 點',{exact:true})).toBeVisible();
- await page.getByRole('spinbutton',{name:'設定轉傳額度（0＝不限）'}).fill('0');
- await page.getByRole('button',{name:'儲存額度'}).click();
- await expect(page.getByText('可轉傳點數：不限',{exact:true})).toBeVisible();
- await expect(page.getByRole('button',{name:'補充點數'})).toBeDisabled();
- expect(await page.evaluate(()=>window.relayCalls.filter(c=>c.action.endsWith('.quota')).map(c=>c.body))).toEqual([
-  {tenantId:'fixture-selected-shop',operation:'topup',value:2,revision:'q1'},
-  {tenantId:'fixture-selected-shop',operation:'set',value:0,revision:'q2'}
+ await expect(page.getByRole('spinbutton')).toHaveCount(1);
+ await expect(page.getByRole('button',{name:'儲存額度'})).toHaveCount(0);
+ await expect(decrease).toBeDisabled();
+ await points.fill('-1');await increase.click();await expect(page.getByText('請輸入有效的整數點數。')).toBeVisible();expect(await calls()).toHaveLength(0);
+ await points.fill('0');await increase.click();expect(await calls()).toHaveLength(0);
+ await points.fill('12');await increase.click();await expect(page.getByText('可轉傳點數：剩 12 點',{exact:true})).toBeVisible();
+ await expect(points).toHaveValue('');
+ await points.fill('15');await decrease.click();await expect(page.getByText('扣除點數不能超過可用點數。')).toBeVisible();expect(await calls()).toHaveLength(1);
+ await points.fill('3');await decrease.click();await expect(page.getByText('可轉傳點數：剩 9 點',{exact:true})).toBeVisible();
+ await unlimited.check();await expect(page.getByText('可轉傳點數：不限',{exact:true})).toBeVisible();await expect(points).toBeHidden();
+ await unlimited.uncheck();await expect(page.getByText('可轉傳點數：剩 9 點',{exact:true})).toBeVisible();await expect(points).toBeVisible();
+ await points.fill('9');await decrease.click();await expect(page.getByText('可轉傳點數：剩 0 點',{exact:true})).toBeVisible();await expect(decrease).toBeDisabled();
+ expect(await calls()).toEqual([
+  {tenantId:'fixture-selected-shop',operation:'increase',value:12,revision:'q1'},
+  {tenantId:'fixture-selected-shop',operation:'decrease',value:3,revision:'q2'},
+  {tenantId:'fixture-selected-shop',operation:'unlimited-on',value:0,revision:'q3'},
+  {tenantId:'fixture-selected-shop',operation:'unlimited-off',value:0,revision:'q4'},
+  {tenantId:'fixture-selected-shop',operation:'decrease',value:9,revision:'q5'}
  ]);
  expect(await page.evaluate(()=>window.relayCalls.some(c=>c.action.endsWith('.saveEnabled')))).toBe(false);
  await expect(page.getByRole('textbox',{name:'聊天室 1',exact:true})).toHaveValue('合成甲');
  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});
+
+test('quota uncertain result requires reread and revoked merchant clears late response',async({page})=>{
+ await page.setContent('<dialog id="relay"></dialog>');
+ await page.addScriptTag({content:fs.readFileSync(path.join(root,'platform/mobilerun-settings.js'),'utf8')});
+ await page.evaluate(()=>{
+  window.relayCalls=[];let n=0;
+  window.RootMobilerunSettings.open(document.querySelector('#relay'),async(action,body)=>{
+   window.relayCalls.push({action,body});
+   if(action.endsWith('.quota')){
+    if(++n===1)throw new Error('無法確認儲存結果');
+    return await new Promise(resolve=>{window.resolveQuota=resolve;});
+   }
+   return {configured:true,mode:'dedicated',names:['合成甲'],epoch:'e1',revision:'r1',
+    activation:{state:'active',enabled:true},quota:{unlimited:false,remaining:n?8:5,available:n?8:5,reserved:0,revision:n?'q2':'q1'}};
+  },{id:'fixture-selected-shop',name:'測試商家'});
+ });
+ const field=page.getByRole('spinbutton',{name:'調整點數'}),add=page.getByRole('button',{name:'增加',exact:true});
+ await expect(page.getByText('可轉傳點數：剩 5 點',{exact:true})).toBeVisible();
+ await field.fill('3');await add.click();
+ await expect(page.getByText('無法確認儲存結果',{exact:true})).toBeVisible();await expect(add).toBeDisabled();
+ expect(await page.evaluate(()=>window.relayCalls.filter(c=>c.action.endsWith('.quota')).length)).toBe(1);
+ await page.getByRole('button',{name:'重新讀取'}).click();await expect(page.getByText('可轉傳點數：剩 8 點',{exact:true})).toBeVisible();
+ await expect(field).toHaveValue('');await field.fill('1');await add.click();
+ await expect(add).toBeDisabled();
+ await page.evaluate(()=>{window.RootMobilerunSettings.sync([],false);window.resolveQuota({unlimited:false,remaining:9,available:9,reserved:0,revision:'q3'});});
+ await expect(page.locator('#relay')).toBeHidden();await expect(page.locator('#relay')).toBeEmpty();
 });

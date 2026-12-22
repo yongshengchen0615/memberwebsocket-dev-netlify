@@ -11,6 +11,7 @@
       browserAsset.searchParams.set('root-cancellation-parity', '20261221-1');
       browserAsset.searchParams.set('root-booking-copy', '20261221-1');
       browserAsset.searchParams.set('root-collapsed-copy', '20261221-1');
+      browserAsset.searchParams.set('root-relay-rooms','20261222-1');
       browserAsset.searchParams.set('root-status-parity', '20261221-1');
       browserAsset.searchParams.set('root-record-detail', '20261221-1');
       browserAsset.searchParams.set('root-calendar-parity', '20261221-1');

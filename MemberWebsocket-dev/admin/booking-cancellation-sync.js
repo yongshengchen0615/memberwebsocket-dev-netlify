@@ -475,6 +475,7 @@
     if (emptyParagraph) emptyParagraph.textContent = emptyText;
     els.bookingCancellationReviewEmpty.classList.toggle('hidden', rows.length > 0);
     rows.forEach((row) => els.bookingCancellationReviewList.appendChild(cardFactory(row,openStates.get(String(row.bookingId || '')))));
+    window.NativeBookingRelayRooms?.refresh();
   }
 
   function cancelledCard(row, wasOpen) {
@@ -509,6 +510,7 @@
     }
     article.append(compact);
     article.dataset.bookingId = String(row.bookingId || '');
+    if (native) article.dataset.relayEventKind = 'cancelled';
     article.dataset.bookingDate = String(row.bookingDate || '');
     article.dataset.bookingStartTime = String(row.startTime || '');
     article.dataset.bookingEndTime = String(row.endTime || '');

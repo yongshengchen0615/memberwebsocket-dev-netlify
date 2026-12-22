@@ -353,3 +353,19 @@ html[data-workspace="merchant"] input::placeholder,html[data-workspace="merchant
 .root-mobilerun-settings li{padding:12px;border:1px solid var(--platform-border-strong);border-radius:8px}
 .root-mobilerun-settings li p{margin:.35em 0}
 .root-mobilerun-settings .form-actions{flex-wrap:wrap}
+.root-mobilerun-settings .mobilerun-section{border:1px solid var(--platform-border-strong);border-radius:12px;padding:12px;min-width:0}
+.root-mobilerun-settings .mobilerun-section h3{margin:0;font-size:1.05rem}
+.root-mobilerun-settings .mobilerun-introduction,.root-mobilerun-settings .mobilerun-section .hint{margin:0}
+.root-mobilerun-settings .mobilerun-dispatch-status{margin:0;padding:8px 10px;border-radius:8px;background:var(--platform-surface-raised);overflow-wrap:anywhere}
+.root-mobilerun-settings #rootMerchantRelayDispatch{display:inline-block;margin-block:2px;padding:3px 8px;border-radius:999px;border:1px solid var(--platform-border-strong);font-weight:700}
+.root-mobilerun-settings #rootMerchantRelayDispatch[data-state="active"]{border-color:var(--platform-positive,#26804a);color:var(--platform-positive-text,#1b5034)}
+.root-mobilerun-settings #rootMerchantRelayDispatch[data-state="off"]{color:var(--platform-text-muted,#59656f)}
+
+.root-mobilerun-settings .mobilerun-quota-summary{margin:0;font-size:1.18rem;font-weight:700}
+.root-mobilerun-settings .mobilerun-quota-summary[data-exhausted="true"]{color:var(--platform-danger-text,#b42318)}
+.root-mobilerun-settings .mobilerun-quota-summary span{display:inline-block;font-size:.85rem;font-weight:400;margin-inline-start:.25rem}
+.root-mobilerun-settings .mobilerun-quota-adjust{display:grid;gap:8px;min-width:0}
+.root-mobilerun-settings .mobilerun-quota-adjust[hidden]{display:none}
+.root-mobilerun-settings .mobilerun-quota-adjust input{width:100%;min-width:0;box-sizing:border-box}
+.root-mobilerun-settings .mobilerun-quota-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.root-mobilerun-settings .mobilerun-quota-actions button{min-width:0;min-height:44px;white-space:normal}

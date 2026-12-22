@@ -916,6 +916,7 @@
       state.booking.bookings = result.bookings;
       if (changed) renderBookings();
       else if (!ROOT_STATUS_FILTERS.has(state.filter)) els.bookingAdminQueueEmpty.classList.toggle('hidden', (state.rootEditDay?.bookings||result.bookings).length > 0);
+      window.NativeBookingRelayRooms?.refresh();
       renderStats();
       if (manual) showMessage(els.bookingAdminQueueMessage, '待確認預約已更新。', 'success');
       return true;
@@ -3480,6 +3481,7 @@
       const card = document.createElement('details');
       card.className = 'booking-admin-booking booking-summary-normalized booking-general-collapsible';
       card.dataset.bookingId = bookingId;
+      if (window.NativeAdminWorkbench) card.dataset.relayEventKind = booking.status==='cancelled'?'cancelled':'created';
       if (copyBusiness) card.dataset.bookingCopyBusiness = copyBusiness;
       const query = new URLSearchParams(window.location.search);
       const linked = query.get('bookingId') === bookingId;
@@ -3657,6 +3659,7 @@
       if (!retainedCards.has(card)) card.remove();
     });
     state.bookingRenderSignatures = nextSignatures;
+    window.NativeBookingRelayRooms?.refresh();
     if((nativeBenefitsCurrent&&!nativeBenefitsCurrent())||(nativeCorrectionCurrent&&!nativeCorrectionCurrent()))closeModal(true);
   }
 
