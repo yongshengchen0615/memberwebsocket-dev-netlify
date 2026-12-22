@@ -12,14 +12,14 @@
     const sequence = ++scrollSequence;
     window.requestAnimationFrame(() => {
       if (sequence !== scrollSequence || !heading.isConnected || !isCurrent() ||
-          heading.closest('.hidden, [hidden], .participant-card:not([open])')) return;
+          heading.closest('.hidden, [hidden], .participant-card:not([open]), .frontdesk-edit-participant-card:not([open])')) return;
       // Keyboard users may lose their focused Add button during a successful
       // re-render. Restore focus in-place, without taking it from a notice.
       if (restoreFocus && document.activeElement === document.body) {
         heading.tabIndex = -1;
         heading.focus({ preventScroll: true });
       }
-      const body = heading.closest('.booking-selection-modal-body, #bookingAdminCrudModal .booking-admin-modal-card');
+      const body = heading.closest('.booking-selection-modal-body, #bookingAdminCrudModal .booking-admin-modal-card, .frontdesk-edit-fields');
       if (body) {
         const offset = heading.getBoundingClientRect().top - body.getBoundingClientRect().top;
         if (offset >= 0 && offset <= 9) return; // Already aligned with the 8px scroll margin.
@@ -42,15 +42,16 @@
     trigger?.setAttribute('aria-expanded', String(expanded));
   }
 
-  function enhance(container, participantIndex, { localState = false } = {}) {
+  function enhance(container, participantIndex, { localState = false, selectionState = null } = {}) {
     if (!container) return;
     const scope = String(participantIndex);
     // An admin card retains its picker DOM, so its state can die with the
     // modal. Member cards are recreated and still use their indexed state.
     let localCategory = '';
-    const getOpen = () => localState ? localCategory : openByParticipant.get(scope);
+    const getOpen = () => selectionState ? selectionState.openCategory : localState ? localCategory : openByParticipant.get(scope);
     const setOpen = (category) => {
-      if (localState) localCategory = category;
+      if (selectionState) selectionState.openCategory = category;
+      else if (localState) localCategory = category;
       else openByParticipant.set(scope, category);
     };
     const sections = Array.from(container.children).filter((node) => node.classList?.contains('service-type-group'));

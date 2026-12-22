@@ -22,6 +22,7 @@
   };
   const makeSelection=(p={})=>({
    position:p.position,gender:p.gender??'',existing:!!p.position,technicianId:p.technicianId||null,
+   categoryState:{openCategory:''},
    originalItems:new Map((p.items||[]).map(item=>[item.serviceId,item])),
    items:new Map((p.items||[]).map(item=>[item.serviceId,{...item}])),
   });
@@ -214,8 +215,11 @@
      const current=peopleFields.querySelector('[data-edit-person="'+index+'"]');
      const next=[...(current?.querySelectorAll('button[data-edit-service],select[data-edit-input]')||[])].find(b=>
       serviceFocus?b.dataset.editService===serviceFocus:fieldFocus&&b.dataset.editInput===fieldFocus);
-     next?.focus({preventScroll:true});
-     if(revealFocus)next?.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});
+     const category=next?.closest('.booking-service-category[data-service-category-open="false"]');
+     const focus=category&&window.matchMedia?.('(max-width: 768px)')?.matches
+      ?category.querySelector('.service-category-trigger'):next;
+     focus?.focus({preventScroll:true});
+     if(revealFocus)focus?.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});
     }
     function appendSelect(kind,label,heading,choices,value,disabled,onChange){
      const row=node('div');row.className='frontdesk-edit-select-field';
@@ -289,6 +293,8 @@
      const listing=node('fieldset');listing.className='frontdesk-service-listing';listing.disabled=genderPending;
      const listingName=selected?'目前選擇':'可選項目';
      listing.append(node('legend',listingName));
+     const catalog=selected?listing:node('div');
+     if(!selected){catalog.className='service-picker';listing.append(catalog);}
      let hasItems=false;
      for(const {title:category,services:allServices} of groups.values()){
       const services=allServices.filter(service=>p.items.has(service.id)===selected);
@@ -297,6 +303,11 @@
       const section=node('section'), items=node('div');items.className='frontdesk-service-rows';
       const color=window.BookingServiceTypeColor?.slot(category);
       section.className='frontdesk-edit-service-group'+(Number.isInteger(color)?' service-type-color-'+color:'');
+      if(!selected){
+       section.classList.add('service-type-group','booking-service-category');
+       section.dataset.serviceCategory=categoryKey(category);
+       items.classList.add('service-picker');
+      }
       section.setAttribute('aria-label',category+'服務');
       section.append(node('strong',category+'（'+services.length+'）'),items);
       for(const service of services){
@@ -333,8 +344,9 @@
        card.append(content,action);
        items.append(card);
       }
-      listing.append(section);
+      catalog.append(section);
      }
+     if(!selected)window.BookingServiceCategoryPicker?.enhance(catalog,index,{localState:true,selectionState:p.categoryState});
      if(!hasItems){
       const empty=node('p',selected?'尚未選擇預約項目':'目前沒有其他可加入的項目');
       empty.className='frontdesk-service-empty';listing.append(empty);
