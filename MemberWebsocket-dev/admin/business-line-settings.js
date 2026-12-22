@@ -28,7 +28,7 @@
   const canConfigureLine=(feature,current)=>current?.features?.[feature]===true
     || (!adapter && Boolean(window.NativeAdminWorkbench) && Array.isArray(current?.configurableLineFeatures)
       && current.configurableLineFeatures.includes(feature));
-  let ownerFeatureFence = null;
+  let ownerFeatureFence = null, personalNotice = null, observedBooking = null;
   const revokedCodes=new Set(['AUTH_REQUIRED','AUTH_INVALID','TENANT_REAUTH_REQUIRED','TENANT_EXPIRED','TENANT_SUSPENDED','FEATURE_DISABLED','BUSINESS_FORBIDDEN','MERCHANT_SETTING_FORBIDDEN','PLATFORM_APPLICATION_NOT_APPROVED','PLATFORM_APPLICATION_NOT_FOUND','PLATFORM_QUALIFICATION_REQUIRED','PLATFORM_QUALIFICATION_SUSPENDED']);
   const find = id => adapter?.root.querySelector('#' + id) || (!adapter ? document.getElementById(id) : null);
   const navNode = () => adapter ? adapter.root.querySelector('[data-line-feature-nav]') : find('businessLineFeatureNav');
@@ -63,6 +63,41 @@
     }
     link.href='/admin/?'+new URLSearchParams({settings:'shared',merchant:business});
   }
+  function clearDelegatedNotice() {
+    const toggle=document.querySelector('[data-personal-admin-notice-toggle]');
+    const region=document.querySelector('[data-delegated-admin-notice]');
+    if(region?.querySelector('[data-merchant-recipient-binding]'))window.MerchantNotificationRecipients?.clear?.();
+    toggle?.remove();region?.remove();
+  }
+  function noticeTenant() {
+    if(!delegated)return tenant;
+    if(!personalNotice||!tenant)return null;
+    return {...tenant,features:{booking:true},moduleLine:{booking:{notifications:{admin:personalNotice}}}};
+  }
+  function syncDelegatedNotice() {
+    const status=document.getElementById('businessWorkspaceStatus');
+    if(!status||!delegated||!personalNotice||!tenant){clearDelegatedNotice();return;}
+    let toggle=status.querySelector('[data-personal-admin-notice-toggle]');
+    let region=document.querySelector('[data-delegated-admin-notice]');
+    if(!toggle||!region){
+      clearDelegatedNotice();
+      toggle=node('button','管理員通知｜綁定與測試','button button-outline');
+      toggle.type='button';toggle.dataset.personalAdminNoticeToggle='true';
+      toggle.setAttribute('aria-expanded','false');toggle.setAttribute('aria-controls','delegatedPersonalNotice');
+      region=node('section','','business-line-settings');
+      region.id='delegatedPersonalNotice';region.dataset.delegatedAdminNotice='true';region.hidden=true;
+      status.append(toggle);status.after(region);
+      toggle.addEventListener('click',()=>{
+        if(!personalNotice||!tenant||!region.isConnected)return;
+        region.hidden=!region.hidden;
+        toggle.setAttribute('aria-expanded',String(!region.hidden));
+        if(region.hidden){
+          window.MerchantNotificationRecipients?.clear?.();region.replaceChildren();
+        }else renderPersonalNotice(region);
+      });
+    }
+    if(!region.hidden)renderPersonalNotice(region);
+  }
   function ownerFeatures(scope,version,snapshot) {
     // This is tenant feature state, not the personal settings ACL. Hiding
     // the editor must never erase a known module revocation.
@@ -83,7 +118,7 @@
   }
   function clear({preserveAdminNotice=false,preserveLookup=false}={}) {
     generation++;settingsApproved=false;
-    if(!preserveAdminNotice)syncAdminNoticeShortcut('',false);
+    if(!preserveAdminNotice){syncAdminNoticeShortcut('',false);clearDelegatedNotice();personalNotice=null;observedBooking=null;}
     if(!adapter && tenant?.slug)window.BusinessWorkspace?.setLineSettingsAccess?.(tenant.slug,false);
     for(const view of views.values())discard(view);views.clear();
     if(!preserveAdminNotice){
@@ -262,6 +297,11 @@
       container.querySelector('[data-merchant-admin-self-notice]')?.remove();
       return;
     }
+    renderPersonalNotice(container);
+  }
+  function renderPersonalNotice(container) {
+    const current=noticeTenant();
+    if(!current)return;
     let panel=container.querySelector('[data-merchant-admin-self-notice]');
     if(!panel){
       panel=node('section','','business-line-settings');
@@ -274,8 +314,8 @@
       container.prepend(panel);
       let pending=null,testing=false;
       test.onclick=async()=>{
-        if(testing||!tenant||!panel.isConnected)return;
-        const selected=tenant,epoch=generation;
+        if(testing||!panel.isConnected||!noticeTenant())return;
+        const selected=noticeTenant(),epoch=generation;
         pending||={feature:'booking',purpose:'admin',expectedVersion:selected.version,requestId:crypto.randomUUID()};
         testing=true;test.disabled=true;status.textContent='正在傳送測試通知給目前登入的管理員…';
         try{
@@ -289,26 +329,27 @@
         }finally{
           testing=false;
           if(epoch===generation&&panel.isConnected){
-            const route=tenant?.moduleLine?.booking?.notifications?.admin;
-            test.disabled=tenant?.features?.booking!==true||route?.mode!=='custom';
+            const latest=noticeTenant();
+            const route=latest?.moduleLine?.booking?.notifications?.admin;
+            test.disabled=latest?.features?.booking!==true||route?.mode!=='custom';
             test.textContent=pending?'重試相同測試操作':'傳送測試給我';
           }
         }
       };
     }
-    const route=tenant?.moduleLine?.booking?.notifications?.admin;
-    const ready=tenant?.features?.booking===true&&route?.mode==='custom'&&/^[0-9]{5,30}$/.test(route.channelId||'');
+    const route=current.moduleLine?.booking?.notifications?.admin;
+    const ready=current.features?.booking===true&&route?.mode==='custom'&&/^[0-9]{5,30}$/.test(route.channelId||'');
     panel.querySelector('[data-self-notice-test]').disabled=!ready;
     const status=panel.querySelector('[data-self-notice-status]');
     if(!ready){
-      status.textContent=tenant?.features?.booking!==true?'此商家尚未核准預約通知。'
+      status.textContent=current.features?.booking!==true?'此商家尚未核准預約通知。'
         :route?.mode==='disabled'?'總管理員已停用此商家的管理員通知。'
         :'總管理員尚未完成此商家的通知 Channel 設定。';
       window.MerchantNotificationRecipients?.clear?.();
       return;
     }
     status.textContent='管理員通知 Channel 已由總管理員設定。請先綁定自己的通知 LINE，再傳送測試。';
-    window.MerchantNotificationRecipients?.mount?.({root:panel,tenant,request});
+    window.MerchantNotificationRecipients?.mount?.({root:panel,tenant:current,request});
   }
   function addField(form, key, labelText, secret = false) {
     const label = node('label', labelText), input = node('input');
@@ -708,6 +749,8 @@
           settingsApproved&&Object.keys(modules).some(key=>grants[key]===true));
         // Recipient binding/test is not a member-facing configuration right.
         syncAdminNoticeShortcut(business,result.owner===true);
+        personalNotice=delegated&&observedBooking!==false&&result.personalBookingNotice?result.personalBookingNotice:null;
+        syncDelegatedNotice();
       }
       if(force && !source){
         shared?.dirty.clear();shared?.derived.clear();
@@ -737,8 +780,14 @@
     // Operational grants and configuration grants are separate for invited
     // admins. For the owner only, runtime exposes the tenant’s own enabled
     // features: apply revocations immediately, but never grant from this path.
-    if(!tenant&&!adapter)return load();
     const scope=data.business?.slug||window.MemberAdminSession?.get()?.config.business;
+    const priorBooking=observedBooking;
+    if(!adapter&&data.features&&scope)observedBooking=data.features.booking===true;
+    if(!tenant&&!adapter)return load();
+    if(!adapter&&delegated&&scope===tenant?.slug&&observedBooking!==priorBooking){
+      if(observedBooking===false){personalNotice=null;clearDelegatedNotice();}
+      else if(observedBooking===true)void load();
+    }
     if(!adapter&&!delegated&&scope===tenant?.slug&&data.features){
       const tightened=ownerFeatures(scope,Number(tenant.version),data.features);
       if(settingsApproved&&JSON.stringify(tightened)!==JSON.stringify(grants)){

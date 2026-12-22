@@ -349,3 +349,35 @@ test('AC-ADMIN-CONFIRM: canonical member notice survives the atomic management t
   assert.equal((await h.q("select count(*)::int n from S.booking_audit_events where target_id=$1 and action='BOOKING_CONFIRMED' and actor_role='admin'",[b]))[0].n,1);
  }finally{await h.db.close();}
 });
+
+test('coadmin new booking routes independently to owner and two approved booking operators; revoked/no-booking operators cannot deliver',async()=>{
+ const h=await setup({fullPlatform:true});
+ try{
+  const b='U'+'5'.repeat(32),c='U'+'6'.repeat(32),d='U'+'7'.repeat(32),channel='2010123456';
+  const {key}=require('./platform-fixture.cjs');
+  const {sealCredentials}=await import('../../supabase/functions/_shared/platform-crypto.mjs');
+  const envelope=await sealCredentials(h.t.id+':booking:notify:admin',
+    {channelAccessToken:'synthetic-booking-notify-token-123456789'},key);
+  await h.db.query("insert into platform_private.module_notification_routes(tenant_id,feature,purpose,mode,channel_id,verified_at,envelope) values($1,'booking','admin','custom',$2,clock_timestamp(),$3) on conflict(tenant_id,feature,purpose) do update set mode='custom',channel_id=excluded.channel_id,verified_at=excluded.verified_at,envelope=excluded.envelope",[h.t.id,channel,envelope]);
+  await h.db.query("insert into platform_private.merchant_notification_login(tenant_id,messaging_channel_id,login_channel_id,login_liff_id,configured_by) values($1,$2,'2099999999','2099999999-test',$3)",[h.t.id,channel,owner]);
+  for(const [actor,grant] of [[b,{booking:true}],[c,{booking:true}],[d,{membership:true}]]){
+   await h.db.query("insert into platform_private.merchant_admin_grants(tenant_id,login_line_user_id,display_name,role,state) values($1,$2,'Synthetic coadmin','notification_admin','pending')",[h.t.id,actor]);
+   await h.db.query("select public.platform_root_review_merchant_operator($1,$2,$3,1,'active',$4)",[h.root,h.t.id,actor,grant]);
+  }
+  const bookingId=await h.make();
+  const rows=await h.q("select recipient,event_key from S.notice_outbox where booking_id=$1 and channel='admin'",[bookingId]);
+  for(const actor of [owner,b,c])assert.equal(rows.filter(r=>r.recipient===actor).length,1,'new booking queued once per operator');
+  const resolve=async(actor)=>(await h.db.query('select public.platform_notification_delivery_recipient($1,$2,$3) result',[h.t.id,actor,channel])).rows[0].result;
+  assert.equal(await resolve(b),null,'an unbound operator must not receive a notification');
+  for(const [actor,recipient] of [[owner,'U'+'a'.repeat(32)],[b,'U'+'b'.repeat(32)],[c,'U'+'c'.repeat(32)],[d,'U'+'d'.repeat(32)]]){
+   await h.db.query('insert into platform_private.merchant_notification_recipients(tenant_id,login_line_user_id,messaging_channel_id,notification_line_user_id) values($1,$2,$3,$4)',[h.t.id,actor,channel,recipient]);
+   const delivered=await resolve(actor);
+   if(actor===d)assert.equal(delivered,null,'binding alone cannot grant booking notice access');
+   else assert.equal(delivered?.recipientId,recipient,'maps to that operator’s own verified recipient');
+  }
+  assert.equal((await h.db.query('select public.platform_notification_admin_fanout($1) n',[h.t.id])).rows[0].n,0,'operator new booking must not be duplicated by notification-only fanout');
+  await h.db.query("update platform_private.merchant_admin_grants set state='suspended',revoked_before=clock_timestamp() where tenant_id=$1 and login_line_user_id=$2",[h.t.id,c]);
+  assert.equal(await resolve(c),null,'revoked operator queued notice fails closed at delivery');
+  assert.ok(await resolve(b),'other operator remains independently eligible');
+ }finally{await h.db.close();}
+});

@@ -2195,7 +2195,25 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
       }
       if (body.action === 'platform.settings.access') {
         const settings=await scopedSettings();
-        return json({ok:true,data:{tenant:scopedSettingsView(settings.tenant,settings),permissions:settings.permissions,owner:settings.owner}});
+        let personalBookingNotice;
+        // Collaborators may bind their own notification identity independently of the
+        // member LINE configuration grant. The existing recipient status RPC checks
+        // the selected tenant, current booking grant and actor before returning anything.
+        if(!settings.owner && settings.tenant.features?.booking===true){
+          const recipient=await db.rpc('platform_notification_recipient_status',{
+            p_actor:actor,p_tenant_id:settings.tenant.id,p_issued_at:new Date(identity.issuedAtMs).toISOString()
+          });
+          if(!recipient.error && recipient.data){
+            const route=publicTenant(settings.tenant).moduleLine?.booking?.notifications?.admin;
+            // Return only the already-authorized channel identifier needed by the
+            // shared binding UI. Never return login credentials or other recipients.
+            personalBookingNotice=route?.mode==='custom'&&/^\d{5,30}$/.test(route.channelId||'')
+              ? {mode:'custom',channelId:route.channelId}
+              : {mode:route?.mode==='disabled'?'disabled':'unconfigured'};
+          }
+        }
+        return json({ok:true,data:{tenant:scopedSettingsView(settings.tenant,settings),permissions:settings.permissions,owner:settings.owner,
+          ...(personalBookingNotice?{personalBookingNotice}:{})}});
       }
       if (body.action === 'platform.application.bootstrap') {
         const workspace=await mine();
