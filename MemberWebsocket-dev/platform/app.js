@@ -1040,7 +1040,7 @@
   const rootNoShowNumeric=['thresholdCount','lookbackDays','durationCount','graceMinutes'];
   function updateRootNoShowRequired(){
     const f=el('rootMerchantNoShowForm').elements;
-    for(const key of [...rootNoShowNumeric,'durationUnit','contactText'])f[key].required=f.enabled.checked;
+    for(const key of [...rootNoShowNumeric,'durationUnit'])f[key].required=f.enabled.checked;
   }
   async function rootNoShowRequest(event,write=false){
     event.preventDefault();
@@ -1050,7 +1050,7 @@
     const load=el('rootMerchantLoadNoShow'),status=el('rootMerchantSettingsStatus'),payload={business:rootMerchantSlug};
     if(write){
       if(form.hidden||!snap.noShow||document.hidden)return;
-      const policy={enabled:f.enabled.checked,contactText:f.contactText.value,durationUnit:f.durationUnit.value||null};
+      const policy={enabled:f.enabled.checked,durationUnit:f.durationUnit.value||null};
       for(const key of rootNoShowNumeric)policy[key]=f[key].value===''?null:f[key].valueAsNumber;
       Object.assign(payload,{version:snap.noShow.version,policy});
     }
@@ -1064,7 +1064,7 @@
         const p=data.policy;
         if(!p)throw new Error('無法載入爽約政策。');
         f.enabled.checked=p.enabled===true;
-        for(const key of [...rootNoShowNumeric,'durationUnit','contactText'])f[key].value=p[key]??'';
+        for(const key of [...rootNoShowNumeric,'durationUnit'])f[key].value=p[key]??'';
         updateRootNoShowRequired();form.hidden=false;
       }
       status.textContent=write?'已儲存爽約限制。':'已載入爽約限制。';

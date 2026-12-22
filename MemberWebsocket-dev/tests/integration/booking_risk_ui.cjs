@@ -25,10 +25,12 @@ test('AC-173 UI: blank policy remains off; enabling requires chosen values and r
   w.document.querySelector('[name=enabled]').checked=true;
   w.document.querySelector('form').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));assert.equal(calls.length,0);
   assert.ok(w.document.querySelector('[role=status]').textContent.includes('完整設定'));
-  const values={threshold_count:'3',lookback_days:'90',duration_count:'2',duration_unit:'weeks',grace_minutes:'15',contact_text:'合成客服'};
+  assert.equal(w.document.querySelector('[name=contact_text]'),null);
+ assert.doesNotMatch(w.document.querySelector('main').textContent,/客服聯絡方式/);
+ const values={threshold_count:'3',lookback_days:'90',duration_count:'2',duration_unit:'weeks',grace_minutes:'15'};
   for(const [key,value]of Object.entries(values))w.document.querySelector(`[name=${key}]`).value=value;
   w.document.querySelector('form').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));await new Promise(r=>setImmediate(r));
-  assert.equal(calls[0].action,'save');assert.equal(calls[0].body.policy.duration_unit,'weeks');assert.equal(calls[0].body.policy.enabled,true);
+  assert.equal(calls[0].action,'save');assert.equal(calls[0].body.policy.duration_unit,'weeks');assert.equal(calls[0].body.policy.enabled,true);assert.equal(Object.hasOwn(calls[0].body.policy,'contact_text'),false);
   [...w.document.querySelectorAll('button')].find(b=>b.textContent==='撤銷誤判').click();assert.equal(calls.length,1);
   assert.ok(w.document.querySelector('[role=status]').textContent.includes('原因'));
  }finally{w.close();}
