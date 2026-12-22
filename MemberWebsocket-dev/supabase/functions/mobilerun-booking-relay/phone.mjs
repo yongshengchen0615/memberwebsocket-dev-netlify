@@ -5,6 +5,22 @@ const DEVICE_ID=/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
 const TASK_ID=/^[A-Za-z0-9-]{1,100}$/;
 const DESTINATION='櫃檯通知(測試)';
 
+// Provider task details already returned by the verified terminal GET.
+// Never log raw task, timestamps, IDs or output. creditsUsed is the provider's
+// per-task value, not a claim about the separate phone-minute billing.
+function terminalMetrics(task) {
+  if(task.terminal!==true)return undefined;
+  const metrics={};
+  const iso=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.test(value)?Date.parse(value):NaN;
+  const duration=(a,b)=>{const ms=iso(b)-iso(a);return Number.isSafeInteger(ms)&&ms>=0&&ms<=86400000?ms:undefined;};
+  const queueMs=duration(task.createdAt,task.claimedAt),runMs=duration(task.claimedAt,task.finishedAt);
+  if(queueMs!==undefined)metrics.providerQueueMs=queueMs;
+  if(runMs!==undefined)metrics.providerRunMs=runMs;
+  if(Number.isSafeInteger(task.steps)&&task.steps>=0&&task.steps<=1000000)metrics.steps=task.steps;
+  if(typeof task.creditsUsed==='number'&&Number.isFinite(task.creditsUsed)&&task.creditsUsed>=0&&task.creditsUsed<=10000000)metrics.taskCredits=task.creditsUsed;
+  return Object.keys(metrics).length?metrics:undefined;
+}
+
 /** @param {{key:string|undefined,deviceId:string,fetchImpl?:typeof fetch,
  * now?:(()=>number),onObservation?:((event:{stage:string,elapsedMs:number,outcome:'ok'|'error'})=>void),
  * authorizeDestination?:((entry:{id:string,destination:string,dispatchLease:string,ordinaryFormat?:boolean})=>boolean|Promise<boolean>)|null}} options */
@@ -91,7 +107,8 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
       return await observe('terminal_inspect_api',async()=>{
         const r=await call('/tasks/'+id);
         if(r?.task?.id!==id||r.task.deviceId!==deviceId)throw Error('RELAY_TASK_DEVICE_MISMATCH');
-        return {terminal:r.task.terminal===true,status:r.task.status,output:r.task.output};
+        const metrics=terminalMetrics(r.task);
+        return {terminal:r.task.terminal===true,status:r.task.status,output:r.task.output,...(metrics?{metrics}:{})};
       },result=>result.terminal);
     },
   };

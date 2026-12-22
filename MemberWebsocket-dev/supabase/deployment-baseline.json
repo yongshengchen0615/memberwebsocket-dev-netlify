@@ -347,7 +347,10 @@
     "20261222084303_mobilerun_cancelled_live_guard.sql",
     "20261222105300_mobilerun_cancel_per_delivered_room.sql",
     "20261222114000_mobilerun_quota_delta.sql",
-    "20261222114100_mobilerun_root_sent_room_history.sql"],
+    "20261222114100_mobilerun_root_sent_room_history.sql",
+    "20261222122200_mobilerun_device_webhook_wake.sql",
+    "20261222122300_mobilerun_relay_warm_claim.sql",
+    "20261222122400_mobilerun_relay_phase_observation.sql"],
   "testingOnlyFunctions": ["mobilerun-booking-relay"],
   "functions": [
     "api",

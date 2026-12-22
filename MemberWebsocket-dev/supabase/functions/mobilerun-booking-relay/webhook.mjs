@@ -5,7 +5,11 @@ const taskIdPattern=/^[A-Za-z0-9-]{1,100}$/;
 const terminalTypes=new Set(['task.run.completed','task.run.failed','task.run.cancelled']);
 const bodyLimit=65536;
 const empty=status=>new Response(null,{status});
-export async function handleRelayWebhook(request,{secret,ownerId,accept,now=Date.now()}){
+// State events are latency hints only; don't wake from old-but-re-signed deliveries.
+const freshTime=(value,now)=>typeof value==='string'&&
+ /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.test(value)&&
+ Math.abs(now-Date.parse(value))<=300000;
+export async function handleRelayWebhook(request,{secret,ownerId,deviceId,accept,acceptDevice,now=Date.now()}){
  if(!secret||!ownerId)return empty(503);
  if(request.method!=='POST')return empty(405);
  const header=request.headers.get('X-Mobilerun-Timestamp')??'';
@@ -37,8 +41,19 @@ export async function handleRelayWebhook(request,{secret,ownerId,accept,now=Date
  if(event.type==='webhook.test'&&/^test_[a-f0-9]{16}$/.test(event.id??'')){
    return empty(event.ownerId===ownerId?204:403);
  }
- if(!eventIdPattern.test(event.id??''))return empty(400);
- if(event.ownerId!==ownerId||!terminalTypes.has(event.type))return empty(204);
+ if(typeof event.id!=='string'||!eventIdPattern.test(event.id))return empty(400);
+ if(event.ownerId!==ownerId)return empty(204);
+ if(event.type==='device.state.changed'){
+   const data=event.data;
+   if(!deviceId||typeof acceptDevice!=='function'||!data||typeof data!=='object'||Array.isArray(data)||
+      data.id!==deviceId||!eventIdPattern.test(data.id)||!['ready','stopped'].includes(data.state)||
+      (data.previousState!==undefined&&(typeof data.previousState!=='string'||!data.previousState.length||data.previousState.length>40))||
+      !freshTime(event.occurredAt,now)||!freshTime(data.updatedAt,now))return empty(204);
+   // Only the signed stable event ID is persisted. Never pass device state to the worker.
+   try{await acceptDevice({eventId:event.id});}catch{return empty(503);}
+   return empty(202);
+ }
+ if(!terminalTypes.has(event.type))return empty(204);
  const taskId=event.data?.taskId??event.data?.task?.id??event.data?.id;
  if(!taskIdPattern.test(taskId??''))return empty(204);
  // Persist only these identifiers. Success must be checked with the status API by the worker.

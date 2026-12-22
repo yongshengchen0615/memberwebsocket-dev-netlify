@@ -71,16 +71,59 @@ export function nextRelayAction({device,queued,active,idleGraceElapsed=false,own
 // Each adapter write must use the lease and compare expected state on the server.
 // Only an atomic claim may move a queued entry to submitting; a lost provider
 // response leaves the entry reviewable, never put back automatically.
-export async function relayTick({queue,phone,onReceiptDiagnostic,onQueueWait}) {
+export async function relayTick({queue,phone,onReceiptDiagnostic,onQueueWait,onWarmContinuation,onPhaseObservation,onTaskMetrics,now=()=>performance.now()}) {
+  const started=now();
+  const observePhase=(stage,elapsedMs)=>{
+    if(Number.isSafeInteger(elapsedMs)&&elapsedMs>=0){
+      try{onPhaseObservation?.({stage,elapsedMs});}catch{}
+    }
+  };
   const lease=await queue.acquire();
   if(!lease)return 'lease_busy';
+  // Both normal and warm claims go through the exact same payload validation,
+  // destination authorization and ambiguous-submit handling. Never replay.
+  async function dispatchClaimed(entry) {
+    if(!entry)return 'changed';
+    if(Number.isSafeInteger(entry.queueElapsedMs)&&entry.queueElapsedMs>=0){
+      // A logging failure must not prevent sending or releasing the lease.
+      try{onQueueWait?.(entry.queueElapsedMs);}catch{}
+    }
+    if(!entry.booking){
+      if(entry.blocked===true){
+        await queue.finish(lease,entry.id,'cancelled','route_revoked');
+        return 'cancelled';
+      }
+      await queue.finish(lease,entry.id,'review');
+      return 'review';
+    }
+    let body;
+    try{body=formatRelayBooking(entry.booking,{allowContact:entry.allowContact===true,allowNotes:entry.allowNotes===true,ordinaryFormat:entry.ordinaryFormat===true,frontdeskFormat:entry.frontdeskFormat===true});}
+    catch{await queue.finish(lease,entry.id,'review');return 'review';}
+    try{
+      const taskId=await phone.submit(entry,body);
+      if(!taskId)throw Error('RELAY_UNKNOWN_SUBMISSION');
+      if(!await queue.recordTask(lease,entry.id,taskId))throw Error('RELAY_TASK_NOT_RECORDED');
+    }catch(error){
+      if(error?.message==='RELAY_DESTINATION_UNAUTHORIZED'){
+        await queue.finish(lease,entry.id,'cancelled','route_revoked');
+        return 'cancelled';
+      }
+      await queue.finish(lease,entry.id,'review');
+      return 'review';
+    }
+
+    return 'claim';
+  }
   try{
     const [device,initial]=await Promise.all([phone.status(),queue.snapshot(lease)]);
     let snapshot=initial;
     if(device.busy===false&&device.state==='ready'&&snapshot.phase==='starting'){
       // At startup, reconcile readiness and reserve a stop in one atomic
       // global queue check. A cancellation during boot can leave no work.
-      const resolution=await queue.reconcileReady(lease);
+      const observed=await queue.reconcileReady(lease);
+      const resolution=typeof observed==='string'?observed:observed?.phase;
+      if(resolution==='owned'||resolution==='stopping')
+        observePhase('reserve_start_to_observed_ready',observed?.phaseElapsedMs);
       if(resolution==='stopping'){
         await phone.stop();
         return 'reserve_stop';
@@ -94,7 +137,10 @@ export async function relayTick({queue,phone,onReceiptDiagnostic,onQueueWait}) {
     const phase=snapshot.phase;
     if(device.busy===false&&device.state==='stopped'&&
       (phase==='stopping'||phase==='owned')&&!snapshot.active){
-      return await queue.reconcileDevice(lease,device.state)?'reconciled':'changed';
+      const observed=await queue.reconcileDevice(lease,device.state);
+      const changed=observed===true||observed?.changed===true;
+      if(changed&&phase==='stopping')observePhase('reserve_stop_to_observed_stopped',observed?.phaseElapsedMs);
+      return changed?'reconciled':'changed';
     }
     if(phase==='starting'||phase==='stopping'||phase==='review')return 'wait';
     if(phase!=='off'&&phase!=='owned')return 'wait';
@@ -109,35 +155,7 @@ export async function relayTick({queue,phone,onReceiptDiagnostic,onQueueWait}) {
       // Do not repeat on network ambiguity; future ticks reconcile device state.
       await phone.resume();
     }else if(action==='claim'){
-      const entry=await queue.claim(lease);
-      if(!entry)return 'changed';
-      if(Number.isSafeInteger(entry.queueElapsedMs)&&entry.queueElapsedMs>=0){
-        // A logging failure must not prevent sending or releasing the lease.
-        try{onQueueWait?.(entry.queueElapsedMs);}catch{}
-      }
-      if(!entry.booking){
-        if(entry.blocked===true){
-          await queue.finish(lease,entry.id,'cancelled','route_revoked');
-          return 'cancelled';
-        }
-        await queue.finish(lease,entry.id,'review');
-        return 'review';
-      }
-      let body;
-      try{body=formatRelayBooking(entry.booking,{allowContact:entry.allowContact===true,allowNotes:entry.allowNotes===true,ordinaryFormat:entry.ordinaryFormat===true,frontdeskFormat:entry.frontdeskFormat===true});}
-      catch{await queue.finish(lease,entry.id,'review');return 'review';}
-      try{
-        const taskId=await phone.submit(entry,body);
-        if(!taskId)throw Error('RELAY_UNKNOWN_SUBMISSION');
-        if(!await queue.recordTask(lease,entry.id,taskId))throw Error('RELAY_TASK_NOT_RECORDED');
-      }catch(error){
-        if(error?.message==='RELAY_DESTINATION_UNAUTHORIZED'){
-          await queue.finish(lease,entry.id,'cancelled','route_revoked');
-          return 'cancelled';
-        }
-        await queue.finish(lease,entry.id,'review');
-        return 'review';
-      }
+      return await dispatchClaimed(await queue.claim(lease));
     }else if(action==='inspect'){
       const task=await phone.inspect(snapshot.active.taskId);
       const next=classifyRelayTask(snapshot.active,task);
@@ -145,11 +163,37 @@ export async function relayTick({queue,phone,onReceiptDiagnostic,onQueueWait}) {
         const diagnostic=relayReceiptDiagnostic(snapshot.active,task);
         const finished=await queue.finish(lease,snapshot.active.id,next,relayTaskReviewReason(snapshot.active,task));
         if(diagnostic)onReceiptDiagnostic?.(diagnostic);
-        if(finished===true&&next==='sent'&&phase==='owned'&&device.state==='ready'&&device.busy===false&&
-          snapshot.queued===0&&snapshot.idleGraceElapsed===false){
-          // This RPC rechecks the live lane for new work. Stop is still a separate
-          // delayed reservation with the cross-shop queue check.
-          await queue.markIdle(lease);
+        if(finished===true&&task.metrics){
+          try{onTaskMetrics?.({outcome:next,...task.metrics});}catch{}
+        }
+        if(finished===true&&next==='sent'&&phase==='owned'&&device.state==='ready'){
+          const finishedAt=now();
+          let mayContinue=snapshot.queued>0;
+          if(snapshot.queued===0&&device.busy===false&&snapshot.idleGraceElapsed===false){
+            // Atomic same-tenant idle check detects any fresh arrival. It
+            // cannot reserve a stop; the later global guard still does that.
+            mayContinue=await queue.markIdle(lease)===false;
+          }
+          // Same lease, at most ONE more claim. Keep enough of the existing
+          // 45-second lease for the provider POST; never add a polling loop.
+          // This replaces the next scheduler's GET, not additional polling.
+          if(mayContinue&&typeof queue.claimWarm==='function'&&now()-started<=12000){
+            const fresh=await queue.snapshot(lease);
+            if(fresh?.phase==='owned'&&fresh.enabled===true&&!fresh.active&&fresh.queued>0&&now()-started<=12000){
+              const confirmed=await phone.status();
+              if(confirmed.state==='ready'&&confirmed.busy===false&&now()-started<=12000){
+                const entry=await queue.claimWarm(lease,snapshot.active.id);
+                if(entry){
+                  const result=await dispatchClaimed(entry);
+                  try{
+                    const elapsedMs=Math.round(now()-finishedAt);
+                    if(Number.isSafeInteger(elapsedMs)&&elapsedMs>=0)
+                      onWarmContinuation?.({elapsedMs,outcome:result});
+                  }catch{/* Observations cannot affect delivery. */}
+                }
+              }
+            }
+          }
         }
       }
     }else if(action==='review'){

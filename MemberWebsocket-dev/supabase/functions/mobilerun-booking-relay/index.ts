@@ -3,6 +3,7 @@ import { relayTick } from './queue.mjs';
 import { mobilerunPhone } from './phone.mjs';
 import { handleRelayWebhook } from './webhook.mjs';
 
+const deviceId='aa76b478-5d29-4ef0-81da-f5a2ec2f5dc2';
 const refOf = (id: string) => 'TEST-' + id.replaceAll('-', '').slice(0,16).toUpperCase();
 const respond = (status: number) => new Response(null,{status});
 async function equal(expected: string, actual: string) {
@@ -27,7 +28,7 @@ Deno.serve(async request => {
     if (error) throw Error('RELAY_DB_CALL_FAILED');
     return data;
   };
-  async function run() {
+  async function run(deviceHint=false) {
     const id = await rpc('mobilerun_relay_next_tenant');
     if (!id) return;
     const call = (p_action: string,p_lease: string|null=null,p_job: string|null=null,p_value: string|null=null) =>
@@ -37,6 +38,20 @@ Deno.serve(async request => {
     const authorizeDispatch = (entry: {dispatchLease:string,id:string,destination:string,ordinaryFormat?:boolean}) =>
       rpc('mobilerun_relay_authorize_dispatch',{p_tenant:id,p_lease:entry.dispatchLease,p_job:entry.id,
         p_chat:entry.destination,p_has_contact:entry.ordinaryFormat===true});
+    const claimEntry = async (l: string, finished?:string) => {
+      const job=finished?await rpc('mobilerun_relay_claim_warm',{p_tenant:id,p_lease:l,p_finished:finished}):await call('claim',l);
+      if(!job)return null;
+      const reference=refOf(job.id);
+      const source=await rpc('mobilerun_relay_claimed_payload',{p_tenant:id,p_lease:l,p_job:job.id});
+      const {contact,frontdeskContact,...facts}=source??{};
+      // Contact requires a live lease and a current grant for this job and destination.
+      const ordinaryFormat=Boolean(contact);
+      const frontdeskFormat=ordinaryFormat&&frontdeskContact===true;
+      const booking=source?{...facts,reference,eventKind:job.eventKind,
+        name:ordinaryFormat?contact.name:'（姓名未轉傳）',phone:ordinaryFormat?contact.phone:'（電話未轉傳）'}:null;
+      const blocked=!source && !await authorize(l,job.id,job.destination);
+      return {...job,reference,booking,ordinaryFormat,frontdeskFormat,allowContact:true,blocked,dispatchLease:l};
+    };
     const queue = {
       acquire: () => call('acquire'),
       release: (l: string) => call('release',l),
@@ -46,48 +61,47 @@ Deno.serve(async request => {
         if (state.active) Object.assign(state.active,{reference:refOf(state.active.id)});
         return state;
       },
-      reserveResume: (l: string) => call('resume',l),
-      claim: async (l: string) => {
-        const job=await call('claim',l);
-        if(!job)return null;
-        const reference=refOf(job.id);
-        const source=await rpc('mobilerun_relay_claimed_payload',{p_tenant:id,p_lease:l,p_job:job.id});
-        const {contact,frontdeskContact,...facts}=source??{};
-        // Contact requires a live lease and a current grant for this job and destination.
-        const ordinaryFormat=Boolean(contact);
-        const frontdeskFormat=ordinaryFormat&&frontdeskContact===true;
-        const booking=source?{...facts,reference,eventKind:job.eventKind,
-          name:ordinaryFormat?contact.name:'（姓名未轉傳）',phone:ordinaryFormat?contact.phone:'（電話未轉傳）'}:null;
-        const blocked=!source && !await authorize(l,job.id,job.destination);
-        return {...job,reference,booking,ordinaryFormat,frontdeskFormat,allowContact:true,blocked,dispatchLease:l};
-      },
+      // Device callbacks only reconcile existing managed phones; never reserve a fresh boot.
+      reserveResume: (l: string) => deviceHint?Promise.resolve(false):call('resume',l),
+      claim: (l: string)=>claimEntry(l),
+      claimWarm: (l: string,finished:string)=>claimEntry(l,finished),
       recordTask: (l: string,j: string,task: string) => call('record_task',l,j,task),
       finish: (l: string,j: string,status: string,reason: string|null=null) =>
         rpc('mobilerun_relay_record_outcome',{p_tenant:id,p_lease:l,p_job:j,p_status:status,
           p_reason:reason??(status==='review'?'uncertain':null)}),
       markIdle: (l: string) => call('mark_idle',l),
       reserveStopIfEmpty: (l: string) => call('reserve_stop',l),
-      reconcileReady: (l: string) => call('reconcile_start',l,null,'ready'),
-      reconcileDevice: (l: string,state: string) => call('reconcile',l,null,state),
+      reconcileReady: (l: string) => call('reconcile_start',l,null,'ready_observed'),
+      reconcileDevice: (l: string,state: string) => call('reconcile',l,null,state==='stopped'?'stopped_observed':state),
     };
-    const phone=mobilerunPhone({key:Deno.env.get('MOBILERUN_API_KEY'),deviceId:'aa76b478-5d29-4ef0-81da-f5a2ec2f5dc2',
+    const phone=mobilerunPhone({key:Deno.env.get('MOBILERUN_API_KEY'),deviceId,
       authorizeDestination: async entry=>await authorizeDispatch(entry)===true,
       onObservation: ({stage,elapsedMs,outcome})=>console.info(JSON.stringify({event:'mobilerun_relay_api_timing',stage,elapsedMs,outcome}))});
     await relayTick({queue,phone,
+      onWarmContinuation:({elapsedMs,outcome}:{elapsedMs:number,outcome:string})=>console.info(JSON.stringify({event:'mobilerun_relay_warm_continuation',stage:'receipt_to_next_dispatch',elapsedMs,outcome})),
       onQueueWait:(elapsedMs: number)=>console.info(JSON.stringify({event:'mobilerun_relay_queue_wait',stage:'enqueue_to_claim',elapsedMs})),
+      onTaskMetrics: ({outcome,providerQueueMs,providerRunMs,steps,taskCredits}: {outcome:string,providerQueueMs?:number,providerRunMs?:number,steps?:number,taskCredits?:number})=>console.info(JSON.stringify({event:'mobilerun_relay_provider_task_metrics',outcome,providerQueueMs,providerRunMs,steps,taskCredits})),
+      onPhaseObservation: ({stage,elapsedMs}: {stage:string,elapsedMs:number})=>console.info(JSON.stringify({event:'mobilerun_relay_phase_timing',stage,elapsedMs})),
       onReceiptDiagnostic:(reason: string)=>console.warn('Mobilerun relay delivery review:',reason)});
   }
   try{
     if (workerHeader!==null){await run();return respond(204);}
+    function wakeWorker(deviceHint=false) {
+      const pending=run(deviceHint).catch(()=>console.error('Mobilerun relay callback reconciliation deferred.'));
+      (globalThis as unknown as {EdgeRuntime:{waitUntil:(task:Promise<void>)=>void}}).EdgeRuntime.waitUntil(pending);
+    }
     return await handleRelayWebhook(request,{
-      secret:Deno.env.get('MOBILERUN_RELAY_WEBHOOK_SECRET'),ownerId:Deno.env.get('MOBILERUN_RELAY_OWNER_ID'),
+      secret:Deno.env.get('MOBILERUN_RELAY_WEBHOOK_SECRET'),ownerId:Deno.env.get('MOBILERUN_RELAY_OWNER_ID'),deviceId,
       accept:async ({taskId}: {taskId:string}) => {
         // Authenticate the provider first; an incoming request cannot select a merchant.
         const wake=await rpc('mobilerun_relay_webhook_wake_task',{p_task:taskId});
-        if(wake) {
-          const pending=run().catch(()=>console.error('Mobilerun relay callback reconciliation deferred.'));
-          (globalThis as unknown as {EdgeRuntime:{waitUntil:(task:Promise<void>)=>void}}).EdgeRuntime.waitUntil(pending);
-        }
+        if(wake)wakeWorker();
+      },
+      acceptDevice:async ({eventId}: {eventId:string}) => {
+        // A durable unique ID is inserted before acknowledging. The RPC checks
+        // for existing owned work; no callback can choose a tenant or device state.
+        const wake=await rpc('mobilerun_relay_webhook_wake_device',{p_event:eventId});
+        if(wake)wakeWorker(true);
       }
     });
   }catch{

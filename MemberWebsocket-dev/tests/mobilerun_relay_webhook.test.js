@@ -44,4 +44,35 @@ test('AC-RELAY-MULTI-005 only authenticated task IDs reach shared worker callbac
  assert.match(source,/const id = await rpc\('mobilerun_relay_next_tenant'\);/);
  assert.match(source,/handleRelayWebhook\(request,[\s\S]*accept:async \(\{taskId\}[\s\S]*rpc\('mobilerun_relay_webhook_wake_task',\{p_task:taskId\}\)/);
  assert.doesNotMatch(source,/rpc\('mobilerun_relay_(?:test_tenant|webhook_wake)'/);
+ assert.match(source,/rpc\('mobilerun_relay_webhook_wake_device',\{p_event:eventId\}\);\s*if\(wake\)wakeWorker\(true\)/);
+ assert.match(source,/reserveResume: \(l: string\) => deviceHint\?Promise.resolve\(false\):call\('resume',l\)/);
+});
+
+test('AC-RELAY-DEVICE-001 accepts only fresh signed state hints about the configured device',async()=>{
+ const {handleRelayWebhook}=await import('../supabase/functions/mobilerun-booking-relay/webhook.mjs');
+ const deviceId='aa76b478-5d29-4ef0-81da-f5a2ec2f5dc2',timestamp=new Date(now).toISOString();
+ const deviceEvent={...event,occurredAt:timestamp,type:'device.state.changed',data:{id:deviceId,state:'ready',previousState:'starting',updatedAt:timestamp,opaque:'not persisted'}};
+ const accepted=[];
+ const opts={secret,ownerId:event.ownerId,deviceId,now,accept:async()=>assert.fail('must not use task callback'),acceptDevice:async hint=>accepted.push(hint)};
+ const send=(value,extra={})=>handleRelayWebhook(req(JSON.stringify(value)),{...opts,...extra});
+ assert.equal((await send(deviceEvent)).status,202);
+ assert.equal((await send({...deviceEvent,data:{...deviceEvent.data,state:'stopped',previousState:'ready'}})).status,202);
+ assert.deepEqual(accepted,[{eventId:event.id},{eventId:event.id}]);
+ for(const change of [
+  {...deviceEvent,ownerId:'foreign'},
+  {...deviceEvent,occurredAt:new Date(now-300001).toISOString()},
+  {...deviceEvent,occurredAt:new Date(now+300001).toISOString()},
+  {...deviceEvent,occurredAt:undefined},
+  {...deviceEvent,data:{...deviceEvent.data,id:'10000000-0000-4000-8000-000000000099'}},
+  {...deviceEvent,data:{...deviceEvent.data,state:'starting'}},
+  {...deviceEvent,data:{...deviceEvent.data,updatedAt:new Date(now-300001).toISOString()}},
+  {...deviceEvent,data:{...deviceEvent.data,updatedAt:'not-a-timestamp'}},
+  {...deviceEvent,data:{...deviceEvent.data,previousState:{}}},
+  {...deviceEvent,data:[]}
+ ])assert.equal((await send(change)).status,204);
+ assert.equal(accepted.length,2);
+ assert.equal((await send({...deviceEvent,id:[event.id]})).status,400);
+ assert.equal((await handleRelayWebhook(req(JSON.stringify(deviceEvent)+' ',now,JSON.stringify(deviceEvent)),opts)).status,400);
+ assert.equal((await send(deviceEvent,{acceptDevice:async()=>{throw Error('store unavailable');}})).status,503);
+ assert.equal((await send(deviceEvent,{deviceId:undefined})).status,204);
 });
