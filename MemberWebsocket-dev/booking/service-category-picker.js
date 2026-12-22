@@ -168,7 +168,9 @@
       if (focusedEntry) {
         const section = focusedEntry.row.closest('.booking-service-category');
         const collapsed = section?.dataset.serviceCategoryOpen === 'false' && window.matchMedia?.('(max-width: 768px)')?.matches;
-        (collapsed ? section.querySelector('.service-category-trigger') : focusedEntry.action)?.focus({ preventScroll: true });
+        const target = collapsed ? section.querySelector('.service-category-trigger') : focusedEntry.action;
+        target?.focus({ preventScroll: true });
+        target?.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: 'auto' });
       }
     }
     for (const [order, entry] of entries.entries()) {

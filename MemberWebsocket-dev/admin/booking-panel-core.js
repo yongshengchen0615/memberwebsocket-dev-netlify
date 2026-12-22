@@ -2333,11 +2333,12 @@
     if (!services.length) return window.alert('目前沒有可供管理員選擇的服務項目。');
     const current = new Map(bookingVisibleItems(booking).map((item) => [item.serviceId, Number(item.quantity || 1)]));
     els.bookingAdminCrudModalTitle.textContent = `現場改單｜${booking.memberDisplayName || '會員'}`;
-    els.bookingAdminCrudModalBody.innerHTML = `<form class="booking-admin-form"><p class="booking-admin-time">只修改這筆預約的實際服務項目與數量；原預約日期與時段會保留，不會重新排程。</p><div data-booking-item-rows style="display:grid;gap:10px"></div><div data-modal-message class="form-message hidden"></div><div class="booking-admin-modal-actions"><button data-cancel class="button button-outline" type="button">取消</button><button class="button button-dark" type="submit">儲存現場改單</button></div></form>`;
+    els.bookingAdminCrudModalBody.innerHTML = `<form class="booking-admin-form booking-participant-items-form"><p class="booking-admin-time">只修改這筆預約的實際服務項目與數量；原預約日期與時段會保留，不會重新排程。</p><div data-booking-item-rows style="display:grid;gap:10px"></div><div data-modal-message class="form-message hidden"></div><div class="booking-admin-modal-actions"><button data-cancel class="button button-outline" type="button">取消</button><button class="button button-dark" type="submit">儲存現場改單</button></div></form>`;
     const form = els.bookingAdminCrudModalBody.querySelector('form');
     const rows = form.querySelector('[data-booking-item-rows]');
+    const editableRows = [];
     services.forEach((service) => {
-      const row = document.createElement('label');
+      const row = document.createElement('div');
       row.className = 'booking-admin-toggle';
       row.style.alignItems = 'center';
       const checkbox = document.createElement('input');
@@ -2356,12 +2357,13 @@
       quantity.disabled = !checkbox.checked;
       checkbox.addEventListener('change', () => { quantity.disabled = !checkbox.checked; });
       row.append(checkbox, text, quantity);
-      rows.appendChild(row);
+      editableRows.push({category:service.serviceType,title:title.textContent,row,check:checkbox});
     });
+    window.BookingServiceCategoryPicker.mountEditableRows(rows,editableRows,0);
     form.querySelector('[data-cancel]').addEventListener('click', closeModal);
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
-      const items = [...form.querySelectorAll('[data-booking-service]:checked')].map((checkbox) => ({
+      const items = [...form.querySelectorAll('[data-booking-service]:checked')].sort((a,b)=>Number(a.dataset.editableOrder)-Number(b.dataset.editableOrder)).map((checkbox) => ({
         serviceId: checkbox.dataset.bookingService,
         quantity: Number(form.querySelector(`[data-booking-quantity="${checkbox.dataset.bookingService}"]`)?.value || 1),
       }));
