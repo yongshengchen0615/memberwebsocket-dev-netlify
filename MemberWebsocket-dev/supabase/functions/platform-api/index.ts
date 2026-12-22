@@ -1,3 +1,5 @@
+import { readScopedSyncRevision } from '../_shared/sync-revision.mjs';
+import { loadAdminBookingBadgeCounts, loadTodayPointGrants } from '../_shared/admin-overview-stats.mjs';
 import { editableBenefitContext, validateAdminBenefitChoices } from '../_shared/admin-booking-benefits.ts';
 import { adminBookingRecordDetail } from '../_shared/admin-booking-record-detail.ts';
 import { adminCancellationRecords } from '../_shared/admin-cancellation-records.ts';
@@ -33,10 +35,33 @@ const lineVerifiers = createDeploymentLineVerifiers({
     return result.data.adminLiffId;
   },
 });
+function taipeiDay() {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone:'Asia/Taipei', year:'numeric', month:'2-digit', day:'2-digit',
+  }).formatToParts(new Date());
+  const day = (part:string) => parts.find(x=>x.type===part)?.value;
+  return `${day('year')}-${day('month')}-${day('day')}`;
+}
+
 export const handler = createPlatformHandler({
   db, allowedOrigins, publicSupabaseUrl:env('SUPABASE_PUBLIC_URL') || env('SUPABASE_URL'),
   encryptionKey:() => resolvePlatformEncryptionKey({configuredKey:env('PLATFORM_CREDENTIAL_ENCRYPTION_KEY'),db}),
   renderTechnicianReviewNotice,
+  readNativeBookingSummary: (tenant,includeSnapshots) => loadAdminBookingBadgeCounts(
+    db.schema('business_'+tenant.tenantId.replaceAll('-','')),includeSnapshots,taipeiDay()),
+  readNativeTodayPoints: tenant => loadTodayPointGrants(
+    db.schema('business_'+tenant.tenantId.replaceAll('-','')), taipeiDay()),
+  readNativeSyncRevision: async tenant => {
+    const day = taipeiDay();
+    const grants = Object.entries(tenant.features ?? {}).sort(([a],[b])=>a.localeCompare(b));
+    if (tenant.settingsOnly === true) return JSON.stringify(['settings', day, grants]);
+    const scoped = Object.assign(db.schema('business_'+tenant.tenantId.replaceAll('-','')), {
+      businessFeatures: tenant.features, businessEntitlements: tenant.entitlements,
+    });
+    const { revision } = await readScopedSyncRevision(scoped, 'admin',
+      (status:number,code:string,message:string)=>new PlatformError(status,code,message));
+    return JSON.stringify([revision, day, grants]);
+  },
   readNativePhoneSlots: bookingApi.readNativePhoneSlots,
   registerNativePhoneBooking: bookingApi.registerNativePhoneBooking,
   readNativeBookingDay: (tenant,date) => adminDayBookingCopy(

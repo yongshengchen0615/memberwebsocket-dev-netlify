@@ -30,6 +30,11 @@
   let memberPresencePollQueued = false;
   let memberPresencePageVersion = 0;
   const memberPresenceObservations = new Map();
+  let nativeSyncTimer = null;
+  let nativeSyncPending = false;
+  let nativeReconnectQueued = false;
+  let nativeSyncLastCheck = 0;
+  let nativeSyncRevision = '';
   let adminRefreshPromise = null;
   let adminRefreshQueued = false;
   let adminRefreshBusy = false;
@@ -74,6 +79,7 @@
       // revalidates authorization before the admin UI is shown again.
       delete document.documentElement.dataset.memberAdminReady;
       stopLoginProgress();
+      stopNativeSyncTimer();
       if (typeof stopAdminRealtime === 'function') stopAdminRealtime();
       stopAdminRealtime = null;
       stopMemberPresencePolling();
@@ -89,24 +95,74 @@
       if (event.persisted) void resumeAdminFromBfcache();
     });
     if (window.NativeAdminWorkbench) {
-      let lastCheck = 0;
-      const revalidate = () => {
-        if (!state.idToken || !document.documentElement.dataset.memberAdminReady ||
-            document.visibilityState === 'hidden' || navigator.onLine === false || Date.now() - lastCheck < 1000) return;
-        lastCheck = Date.now();
-        void refreshData(false).catch((error) => {
-          // Authorization failures close the native view through
-          // native-admin:access-ended. A network outage must not sign in
-          // through another LINE audience or reset an in-progress draft.
-          if (state.idToken) setSyncStatus(error.message || '無法重新確認工作台權限，請重試。', true);
-        });
-      };
-      document.addEventListener('visibilitychange', revalidate);
-      window.addEventListener('focus', revalidate);
-      window.addEventListener('online', revalidate);
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') stopNativeSyncTimer();
+        else void reconcileNativeAdmin();
+      });
+      window.addEventListener('focus', () => void reconcileNativeAdmin());
+      window.addEventListener('online', () => void reconcileNativeAdmin(true));
     }
     boot();
   });
+
+  function stopNativeSyncTimer() {
+    if (nativeSyncTimer !== null) window.clearTimeout(nativeSyncTimer);
+    nativeSyncTimer = null;
+  }
+
+  function nativeSyncActive() {
+    return Boolean(window.NativeAdminWorkbench && state.idToken &&
+      document.documentElement.dataset.memberAdminReady === 'true' &&
+      document.visibilityState !== 'hidden' && navigator.onLine !== false && !isBackgroundE2ERunner());
+  }
+
+  function scheduleNativeSync(delay = 30_000) {
+    stopNativeSyncTimer();
+    if (!nativeSyncActive()) return;
+    // timer-policy: heartbeat; reason=discover shop revisions without monitoring private realtime channels or reloading unchanged data; cleanup=visibilitychange,pagehide,access-ended; test=tests/browser/root-snapshot-parity.spec.cjs
+    nativeSyncTimer = window.setTimeout(() => void reconcileNativeAdmin(), delay);
+  }
+
+  async function reconcileNativeAdmin(reconnected = false) {
+    if (!nativeSyncActive()) return;
+    if (nativeSyncPending) {
+      if (reconnected) nativeReconnectQueued = true;
+      return;
+    }
+    if (!reconnected && Date.now() - nativeSyncLastCheck < 1000) {
+      if (nativeSyncTimer === null) scheduleNativeSync();
+      return;
+    }
+    stopNativeSyncTimer();
+    nativeSyncPending = true;
+    nativeSyncLastCheck = Date.now();
+    let delay = 30_000;
+    try {
+      // A real reconnect must reconcile the merchant's authority and the
+      // workbench data even when the last revision check was recent. The
+      // periodic/focus path still reads only the lightweight revision.
+      if (reconnected) {
+        await refreshData(false);
+      } else {
+        const {revision} = await window.MemberSystem.request(state.config, 'admin', state.idToken, 'admin.sync.status', {});
+        if (!nativeSyncActive()) return;
+        if (typeof revision !== 'string' || !revision) throw new Error('無法確認同步版本。');
+        if (revision !== nativeSyncRevision) await refreshData(false);
+      }
+    } catch (error) {
+      delay = 60_000;
+      if (nativeSyncActive()) setSyncStatus(error.message || '無法重新確認工作台資料，請重試。', true);
+    } finally {
+      nativeSyncPending = false;
+      if (nativeReconnectQueued && nativeSyncActive()) {
+        nativeReconnectQueued = false;
+        void reconcileNativeAdmin(true);
+      } else {
+        nativeReconnectQueued = false;
+        scheduleNativeSync(delay);
+      }
+    }
+  }
 
   function bindEvents() {
     prepareGrantPointEditor();
@@ -139,14 +195,25 @@
       window.location.assign('/platform/');
     });
     window.addEventListener('native-admin:access-ended', (event) => {
+      stopNativeSyncTimer();
+      nativeSyncRevision = '';
+      nativeReconnectQueued = false;
       stopMemberPresencePolling();
       clearNativeMemberReads();
+      setNativeBookingBadge();
       clearBookingDayCopy();
       state.idToken = '';
       window.MemberAdminSession?.clear();
       delete document.documentElement.dataset.memberAdminReady;
       for (const node of document.querySelectorAll('[role="dialog"]')) node.classList.add('hidden');
       handleBootError(event.detail);
+    });
+    window.addEventListener('native-admin:booking-committed', () => {
+      // Read the verified shop's aggregate again after a confirmed commit.
+      // Do not subtract from a possibly stale badge or count a paged queue.
+      if (!window.NativeAdminWorkbench || !state.idToken ||
+          document.documentElement.dataset.memberAdminReady !== 'true') return;
+      void refreshData(false).catch(() => {});
     });
     els.membersTab.addEventListener('click', () => switchPanel('members'));
     els.cardsTab.addEventListener('click', () => switchPanel('cards'));
@@ -595,6 +662,8 @@
       setView('admin');
       document.documentElement.dataset.memberAdminReady = 'true';
       window.dispatchEvent(new Event('member-admin-ready'));
+      if (native) restoreNativeMemberWorkspace();
+      scheduleNativeSync();
       if (!isBackgroundE2ERunner()) {
         if (!window.NativeAdminWorkbench) {
           stopAdminRealtime = window.MemberSystem.subscribeRealtime(state.config, 'admin', handleAdminRealtimeUpdate);
@@ -628,6 +697,7 @@
       document.documentElement.dataset.memberAdminReady = 'true';
       if (window.NativeAdminWorkbench) restoreNativeMemberWorkspace();
       window.dispatchEvent(new Event('member-admin-ready'));
+      scheduleNativeSync();
       if (!isBackgroundE2ERunner()) {
         if (!window.NativeAdminWorkbench) {
           stopAdminRealtime = window.MemberSystem.subscribeRealtime(state.config, 'admin', handleAdminRealtimeUpdate);
@@ -817,6 +887,16 @@
     }
   }
 
+  function setNativeBookingBadge(summary) {
+    const root=document.documentElement;
+    for(const [field,key] of [['pendingCount','workbenchPendingBookings'],['accessibleReceiptPendingCount','workbenchPendingSnapshots'],['confirmedCount','workbenchConfirmedBookings']]){
+      const value=summary?.[field];
+      if(Number.isSafeInteger(value)&&value>=0)root.dataset[key]=String(value);
+      else delete root.dataset[key];
+    }
+    window.dispatchEvent(new Event('native-admin:booking-summary-updated'));
+  }
+
   function applyAdminBootstrap(result, requestStartedAt) {
     // Reconciliation updates lists and grants, not an editor's unsaved draft.
     // Keep its original optimistic version so a conflicting save still fails.
@@ -844,6 +924,8 @@
     applyAdminEntitlementControls();
     syncOfferRuleControls('events');syncOfferRuleControls('calendar');
     if(result.authorization==='platform-root') {
+      nativeSyncRevision = typeof result.syncRevision === 'string' ? result.syncRevision : '';
+      setNativeBookingBadge(result.features?.booking===true?result.bookingSummary:undefined);
       if(!state.writeConfirmationRequired) {
         els.refreshButton.classList.toggle('hidden',result.features?.membership!==true);
         els.refreshButton.textContent='重新整理';

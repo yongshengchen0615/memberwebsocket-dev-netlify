@@ -14,7 +14,7 @@ test('native receipt list is a bounded on-demand read in the live admin merchant
   const version=1;
   const signedUrl = 'https://fixture.test/synthetic-private-url';
   const data = { submissions: [{ receiptId: 'synthetic-receipt' }], accessibleRecords: [], receipts: [] };
-  let settingsOnly = false, points = true, booking = true, afterRead = null, next = {};
+  let settingsOnly = false, points = true, booking = true, events = false, calendar = false, afterRead = null, next = {};
   const handler = createPlatformHandler({
     allowedOrigins: new Set([origin]),
     verifyIdentity: () => assert.fail('no general merchant login for root workspace reads'),
@@ -32,7 +32,7 @@ test('native receipt list is a bounded on-demand read in the live admin merchant
     },
     readNativeReceiptOptions: async (tenant, id) => {
       optionsReads.push([tenant.tenantId,id]);
-      assert.equal(tenant.features.events,false);
+      assert.equal(tenant.features.events,events);
       assert.equal(tenant.entitlements.membershipTierEnabled,false);
       assert.deepEqual(tenant.entitlements.disabledEventTicketTypes,['birthday']);
       if(afterRead) next=afterRead;
@@ -44,13 +44,13 @@ test('native receipt list is a bounded on-demand read in the live admin merchant
         assert.match(args.p_session_hash, /^[a-f0-9]{64}$/);
         assert.notEqual(args.p_session_hash, workbenchSession);
         if (args.p_slug !== business || next.expired) return { error: { message: 'WORKBENCH_SESSION_INVALID' } };
-        return { data: { tenantId, actor, business, settingsOnly, features: { booking, points }, ...next } };
+        return { data: { tenantId, actor, business, settingsOnly, features: { booking, points, events, calendar }, ...next } };
       }
       if (name === 'platform_business_context_v2') {
         assert.deepEqual(args,{p_actor:null,p_slug:business});
         return {data:{id:tenantId,slug:business,status:'active',version:next.version??version,
           runtime_schema:'business_'+tenantId.replaceAll('-',''),isolation_verified_at:'2025-01-01',
-          isolation_version:'business-v1-20261019',features:{booking,points,events:false},entitlements:{
+          isolation_version:'business-v1-20261019',features:{booking,points,events,calendar},entitlements:{
             ...DEFAULT_ENTITLEMENTS,membershipTierEnabled:false,
             disabledEventTicketTypes:next.disabledEventTicketTypes??['birthday'],
           }}};
@@ -142,6 +142,18 @@ test('native receipt list is a bounded on-demand read in the live admin merchant
   const revoked=await options({receiptId});
   assert.equal(revoked.status,403);
   assert.doesNotMatch(await revoked.text(),/fixture-service/);
+  next = {}; afterRead = null; points = false;
+  events = true;
+  assert.equal((await send()).status, 200, 'booking and events alone admit snapshot review');
+  assert.equal((await url({receiptId})).status, 200, 'events-only shop can preview a receipt');
+  assert.equal((await options({receiptId})).status, 200, 'events-only shop can read snapshot review options');
+  events = false; calendar = true;
+  assert.equal((await send()).status, 200, 'booking and calendar alone admit snapshot review');
+  assert.equal((await options({receiptId})).status, 200, 'calendar-only shop can read snapshot review options');
+  afterRead = {features: {booking: true, points: false, events: false, calendar: false}};
+  assert.equal((await send()).status, 403, 'revoked snapshot access discards the in-flight read');
+  next = {}; afterRead = null; booking = false;
+  assert.equal((await send()).status, 403, 'calendar alone cannot open booking review');
   assert.deepEqual(new Set(limits), new Set([false]));
 });
 

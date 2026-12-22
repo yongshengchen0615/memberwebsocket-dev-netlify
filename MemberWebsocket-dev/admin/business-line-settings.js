@@ -25,8 +25,10 @@
   let grants = {}, tenant = null, loading = false, saving = false, activeFeature = null, navSignature = '';
   let adapter = null, generation = 0, shared = null, settingsApproved = false, delegated = false;
   const views = new Map();
+  const nativeFeaturePreparation=()=>!adapter&&Boolean(window.NativeAdminWorkbench?.getSession?.()||window.NativeAdminWorkbench?.isPreparingFeatures?.());
+  const nativeTechnicianPreparation=()=>!adapter&&(nativeFeaturePreparation()||window.NativeAdminWorkbench?.isPreparingTechnicianSchedule?.()===true);
   const canConfigureLine=(feature,current)=>current?.features?.[feature]===true
-    || (!adapter && Boolean(window.NativeAdminWorkbench) && Array.isArray(current?.configurableLineFeatures)
+    || (nativeFeaturePreparation() && Array.isArray(current?.configurableLineFeatures)
       && current.configurableLineFeatures.includes(feature));
   let ownerFeatureFence = null, personalNotice = null, observedBooking = null;
   const revokedCodes=new Set(['AUTH_REQUIRED','AUTH_INVALID','TENANT_REAUTH_REQUIRED','TENANT_EXPIRED','TENANT_SUSPENDED','FEATURE_DISABLED','BUSINESS_FORBIDDEN','MERCHANT_SETTING_FORBIDDEN','PLATFORM_APPLICATION_NOT_APPROVED','PLATFORM_APPLICATION_NOT_FOUND','PLATFORM_QUALIFICATION_REQUIRED','PLATFORM_QUALIFICATION_SUSPENDED']);
@@ -665,12 +667,17 @@
   function renderNav() {
     const nav = navNode();
     if (!nav) return;
-    const signature = [...views.keys()].join('|');
+    const featureLabel=(feature,view)=>{
+      const enabled=feature==='technician'?
+        tenant?.features?.booking===true&&tenant?.features?.technician!==false:tenant?.features?.[feature]===true;
+      return nativeFeaturePreparation()&&!enabled?view.label+'（未啟用）':view.label;
+    };
+    const signature = [...views.entries()].map(([feature,view])=>feature+':'+featureLabel(feature,view)).join('|');
     if (signature !== navSignature) {
       navSignature = signature;
       nav.replaceChildren();
       for (const [feature, view] of views) {
-        const button = node('button',view.label);
+        const button = node('button',featureLabel(feature,view));
         button.id=domId('businessLineFeatureTab-'+feature);button.type='button';button.setAttribute('role','tab');
         button.setAttribute('aria-controls',view.section.id);
         button.onclick=()=>selectFeature(feature);
@@ -693,7 +700,7 @@
     for (const [feature, [panelName, label, path, key]] of Object.entries(modules)) {
       const required = feature==='technician' ? 'booking' : feature;
       const technicianOpen=tenant?.features?.booking===true&&tenant.features.technician!==false&&grants.technician!==false;
-      const stageTechnician=feature==='technician'&&!technicianOpen&&!adapter&&Boolean(window.NativeAdminWorkbench)&&canConfigureLine('booking',tenant);
+      const stageTechnician=feature==='technician'&&!technicianOpen&&nativeTechnicianPreparation()&&canConfigureLine('booking',tenant);
       const allowed = settingsApproved && grants[required] === true
         && (feature==='technician'?Boolean(window.TechnicianPortalAdmin)&&(technicianOpen||stageTechnician):canConfigureLine(feature,tenant));
       if (!allowed || !path) { if(views.has(feature))discard(views.get(feature)); views.delete(feature); continue; }
@@ -748,7 +755,7 @@
       grants=!settingsApproved?{}:delegated?{...result.tenant.features}
         :ownerFeatures(business,serverVersion,result.tenant.features||{});
       tenant={...(tenant&&serverVersion<priorVersion?tenant:result.tenant),settingsPermissions:result.permissions};
-      if(settingsApproved && result.authorization==='platform-root' && !adapter && window.NativeAdminWorkbench)
+      if(settingsApproved && result.authorization==='platform-root' && nativeFeaturePreparation())
         for(const key of Object.keys(modules))if(key!=='technician' && canConfigureLine(key,tenant))grants[key]=true;
       if(!adapter){
         window.BusinessWorkspace?.setLineSettingsAccess?.(business,

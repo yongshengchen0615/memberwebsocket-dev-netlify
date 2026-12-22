@@ -11,7 +11,7 @@ assert.ok(startPosition>0&&endPosition>startPosition,'platform must retain a nam
 const featureSelection=source.split('\n').filter(line=>/^  const visibleFeature(?:Keys|Entries)=/.test(line)).join('\n');
 const startExpression=featureSelection+'\n('+source.slice(startPosition,endPosition).trim()+')';
 
-function entry({merchantEntry, inClient=false, returned=false, rejected=false, loggedIn=true, idToken='synthetic-line-id-token',version=1,business='',configuredLiff,globalLiffId='2010791619-testAdmin',platformLiffId='2012065297-testPlatform',rootMerchantSurface=null,rootWorkbenchSurface=null,rootWorkbenchSlug=null}={}) {
+function entry({merchantEntry, inClient=false, returned=false, rejected=false, loggedIn=true, idToken='synthetic-line-id-token',version=1,business='',configuredLiff,globalLiffId='2010791619-testAdmin',platformLiffId='2012065297-testPlatform',rootMerchantSurface=null,rootWorkbenchSurface=null,rootWorkbenchSlug=null,rootWorkbenchPrepare=false,rootWorkbenchFeaturePreparation=false}={}) {
   const calls=[];
   const status={textContent:''};
   const featureFields={append(){}};
@@ -35,7 +35,7 @@ function entry({merchantEntry, inClient=false, returned=false, rejected=false, l
   const context={
     window,URL,AbortSignal,Promise,Date,setTimeout,clearTimeout,
     fetch:async url=>{calls.push(['fetch-config',url]);return{ok:true,json:async()=>({merchantApprovalVersion:version,adminLiffId:'2010791619-testAdmin',platformLiffId})};},
-    merchantEntry, rootMerchantSurface, rootWorkbenchSurface, rootWorkbenchSlug, rootBrowseReady:false, rejectedLoginReturn:rejected, refreshTimer:null,
+    merchantEntry, rootMerchantSurface, rootWorkbenchSurface, rootWorkbenchSlug, rootWorkbenchPrepare, rootWorkbenchFeaturePreparation, rootBrowseReady:false, rejectedLoginReturn:rejected, refreshTimer:null,
     state:{config:null,idToken:'',features:{}},
     isV2:()=>version===2,isAccount:()=>false,selectedBusiness:business,
     el:id=>elements[id]||status,
@@ -47,7 +47,7 @@ function entry({merchantEntry, inClient=false, returned=false, rejected=false, l
     renderMine:()=>calls.push(['render-merchant']),
     clearLoginGate:()=>calls.push(['authorized-ui']),
     openRootMerchantEntry:async()=>{calls.push(['root-single-merchant']);},
-    openNativeMerchant:async(surface,shop,options)=>{calls.push(['native-handoff',surface,shop,options.replace]);},
+    openNativeMerchant:async(surface,shop,options)=>{calls.push(['native-handoff',surface,shop,options.replace,options.prepareTechnicians,options.prepareFeatures]);},
     refresh:async()=>{calls.push(['refresh-root']);return {profile:{displayName:'測試總管理員'},features:{}};},
     refreshMerchantOperatorReview:async()=>{calls.push(['refresh-operators']);},
     loadRootDesk:async()=>{calls.push(['load-root-desk']);},
@@ -155,11 +155,30 @@ test('native merchant deep link requests the chosen surface only after fresh pla
  const target={merchantEntry:false,rootWorkbenchSurface:'frontdesk',rootWorkbenchSlug:'merchant-a'};
  const verified=entry({...target,inClient:true});
  await verified.run();
- assert.deepEqual(verified.calls.filter(([name])=>name==='native-handoff'),[['native-handoff','frontdesk','merchant-a',true]]);
+ assert.deepEqual(verified.calls.filter(([name])=>name==='native-handoff'),[['native-handoff','frontdesk','merchant-a',true,false,false]]);
  assert.ok(names(verified).indexOf('token')<names(verified).indexOf('native-handoff'));
  assert.ok(!names(verified).includes('refresh-root'));
  const cold=entry(target);
  await cold.run();
  assert.ok(names(cold).includes('fresh-login'));
+ assert.ok(!names(cold).includes('native-handoff'));
+});
+
+test('technician preparation uses the same verified root handoff with an explicit view',async()=>{
+ const target={merchantEntry:false,rootWorkbenchSurface:'admin',rootWorkbenchSlug:'merchant-a',rootWorkbenchPrepare:true};
+ const verified=entry({...target,inClient:true});
+ await verified.run();
+ assert.deepEqual(verified.calls.filter(([name])=>name==='native-handoff'),[['native-handoff','admin','merchant-a',true,true,false]]);
+ assert.ok(names(verified).indexOf('token')<names(verified).indexOf('native-handoff'));
+});
+
+test('disabled feature preparation passes its view only after fresh platform identity',async()=>{
+ const target={merchantEntry:false,rootWorkbenchSurface:'admin',rootWorkbenchSlug:'merchant-a',rootWorkbenchFeaturePreparation:true};
+ const verified=entry({...target,inClient:true});
+ await verified.run();
+ assert.deepEqual(verified.calls.filter(([name])=>name==='native-handoff'),[['native-handoff','admin','merchant-a',true,false,true]]);
+ assert.ok(names(verified).indexOf('token')<names(verified).indexOf('native-handoff'));
+ const cold=entry(target);
+ await cold.run();
  assert.ok(!names(cold).includes('native-handoff'));
 });
