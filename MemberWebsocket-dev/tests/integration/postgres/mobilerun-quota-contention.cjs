@@ -74,5 +74,22 @@ test('PostgreSQL 17 AC-RELAY-QUOTA-005 parallel events and terminal receipts can
  const restored=await quota(a,'unlimited-off',0,state.revision);
  assert.deepEqual([restored.remaining,restored.reserved,restored.available],[1,1,0]);
  assert.equal((await a.query('select count(*)::int n from platform_private.mobilerun_merchant_quotas where remaining<reserved or reserved<0')).rows[0].n,0);
+ // Two native PostgreSQL connections race a last-receipt stop reservation
+ // against a new authorized booking. Whichever wins the queue fence, the
+ // arrival survives and cannot start while a stop is in flight.
+ await db.exec(migrate('20261222143000_mobilerun_immediate_stop_after_receipt.sql'));
+ const finalJob=await worker(a,'claim',lease);assert.ok(finalJob);
+ assert.equal(await worker(a,'record_task',lease,finalJob.id,'synthetic-final-task'),true);
+ assert.equal(await q(a,"select public.mobilerun_relay_record_outcome($1,$2,$3,'sent',null) v",[tenant,lease,finalJob.id]),true);
+ const drained=await quota(a);
+ await quota(a,'increase',2,drained.revision);
+ const stop=c=>q(c,'select public.mobilerun_relay_stop_after_receipt($1,$2,$3) v',[tenant,lease,finalJob.id]);
+ const [reserved,arrived]=await Promise.all([stop(a),event(b)]);
+ assert.equal(arrived,true);
+ assert.equal((await a.query("select count(*)::int n from platform_private.mobilerun_booking_relay_jobs where tenant_id=$1 and status='queued'",[tenant])).rows[0].n,2);
+ assert.equal(await q(a,'select phase v from platform_private.mobilerun_booking_relay_lanes where tenant_id=$1',[tenant]),reserved?'stopping':'owned');
+ if(reserved)assert.equal(await worker(a,'claim',lease),null,'arrival must wait until stop reconciliation');
+ assert.equal(await stop(b),false,'cannot reserve stop again when new jobs are queued');
+
 
 });

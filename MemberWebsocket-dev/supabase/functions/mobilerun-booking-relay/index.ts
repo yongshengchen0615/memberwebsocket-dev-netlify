@@ -71,6 +71,8 @@ Deno.serve(async request => {
           p_reason:reason??(status==='review'?'uncertain':null)}),
       markIdle: (l: string) => call('mark_idle',l),
       reserveStopIfEmpty: (l: string) => call('reserve_stop',l),
+      reserveStopAfterReceipt: (l: string,j: string) =>
+        rpc('mobilerun_relay_stop_after_receipt',{p_tenant:id,p_lease:l,p_finished:j}),
       reconcileReady: (l: string) => call('reconcile_start',l,null,'ready_observed'),
       reconcileDevice: (l: string,state: string) => call('reconcile',l,null,state==='stopped'?'stopped_observed':state),
     };

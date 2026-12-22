@@ -523,3 +523,55 @@ test('AC-888 provider task metrics emit once only after durable terminal outcome
   assert.equal(finishCalls,terminal?1:0);assert.equal(releaseCalls,1);
  }
 });
+
+test('AC-888 immediate stop after verified durable final receipt; fresh provider and global reservation still required',async()=>{
+ const {relayTick}=await load();
+ const active={id:'final-receipt',state:'running',taskId:'task-final',reference:seed.reference,destination:'合成櫃檯'};
+ for(const scenario of [
+  {name:'confirmed final',durable:true,ready:{state:'ready',busy:false},reserved:true,expect:['sent','status:2','reserve','stop','release']},
+  {name:'arrival before reservation',durable:true,ready:{state:'ready',busy:false},reserved:false,expect:['sent','status:2','reserve','mark','release']},
+  {name:'fresh busy',durable:true,ready:{state:'ready',busy:true},expect:['sent','status:2','mark','release']},
+  {name:'fresh different state',durable:true,ready:{state:'assigned',busy:false},expect:['sent','status:2','mark','release']},
+  {name:'unknown receipt',durable:true,outcome:'uncertain',expect:['review','release']},
+  {name:'not persisted',durable:false,expect:['sent','release']},
+  {name:'stop outcome unknown',durable:true,ready:{state:'ready',busy:false},reserved:true,stopError:true,expect:['sent','status:2','reserve','stop','release']},
+ ]){
+  const calls=[];let statusReads=0;const metrics=[];
+  const queue={ acquire:async()=> 'lease',snapshot:async()=>({phase:'owned',enabled:true,active,queued:0,idleGraceElapsed:false}),
+   finish:async(l,j,next)=>{assert.equal(l,'lease');assert.equal(j,active.id);calls.push(next);return scenario.durable;},
+   markIdle:async()=>{calls.push('mark');return !scenario.reserved;},
+   reserveStopAfterReceipt:async(l,j)=>{assert.equal(l,'lease');assert.equal(j,active.id);calls.push('reserve');return scenario.reserved;},
+   reserveStopIfEmpty:async()=>assert.fail('must not use ordinary grace bypass'),
+   release:async()=>calls.push('release')};
+  const phone={status:async()=>{if(++statusReads===1)return {state:'ready',busy:false};calls.push('status:2');return scenario.ready;},
+   inspect:async()=>({terminal:true,status:'completed',output:{outcome:scenario.outcome??'sent_observed',chat:active.destination,reference:active.reference}}),
+   stop:async()=>{calls.push('stop');if(scenario.stopError)throw Error('unknown stop result');}};
+  const run=()=>relayTick({queue,phone,onPhaseObservation:m=>metrics.push(m)});
+  if(scenario.stopError)await assert.rejects(run,/unknown stop result/);
+  else assert.equal(await run(),scenario.reserved?'reserve_stop':'inspect');
+  assert.deepEqual(calls,scenario.expect,scenario.name);
+  assert.equal(metrics.filter(m=>m.stage==='receipt_to_stop_reservation').length,scenario.reserved?1:0);
+ }
+});
+
+test('AC-888 stale queued snapshot can stop only when fresh snapshot is drained, otherwise guarded warm path retains priority',async()=>{
+ const {relayTick}=await load();
+ const active={id:'receipt',state:'running',taskId:'task',reference:seed.reference,destination:'合成櫃檯'};
+ for(const queued of [0,1]){
+  const calls=[];let reads=0,statusReads=0;
+  const queue={
+   acquire:async()=> 'lease',release:async()=>calls.push('release'),
+   snapshot:async()=>++reads===1?{phase:'owned',enabled:true,active,queued:1,idleGraceElapsed:false}:{phase:'owned',enabled:true,active:null,queued,idleGraceElapsed:false},
+   finish:async()=>{calls.push('finish');return true;},
+   markIdle:async()=>assert.fail('stale prior nonempty snapshot cannot mark idle blindly'),
+   claimWarm:async()=>{calls.push('warm');return null;},
+   reserveStopAfterReceipt:async()=>{calls.push('reserve');return true;},
+  };
+  const phone={status:async()=>{statusReads++;return {state:'ready',busy:false};},
+   inspect:async()=>({terminal:true,status:'completed',output:{outcome:'sent_observed',reference:active.reference,chat:active.destination}}),
+   stop:async()=>calls.push('stop')};
+  assert.equal(await relayTick({queue,phone}),queued?'inspect':'reserve_stop');
+  assert.deepEqual(calls,queued?['finish','warm','release']:['finish','reserve','stop','release']);
+  assert.equal(reads,2);assert.equal(statusReads,2);
+ }
+});

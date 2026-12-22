@@ -350,7 +350,8 @@
     "20261222114100_mobilerun_root_sent_room_history.sql",
     "20261222122200_mobilerun_device_webhook_wake.sql",
     "20261222122300_mobilerun_relay_warm_claim.sql",
-    "20261222122400_mobilerun_relay_phase_observation.sql"],
+    "20261222122400_mobilerun_relay_phase_observation.sql",
+    "20261222143000_mobilerun_immediate_stop_after_receipt.sql"],
   "testingOnlyFunctions": ["mobilerun-booking-relay"],
   "functions": [
     "api",
