@@ -904,3 +904,152 @@ test('legacy dedicated rooms can be explicitly authorized without touching dispa
   await assert.rejects(consent(),/RELAY_ROUTE_CHANGED/);
  }finally{await db.close();}
 });
+
+test('AC-RELAY-SWITCH-001 retains ordered rooms while disabled, fences queued and stale saves for legacy and native shops',async()=>{
+ const db=new PGlite(),root='U'+'a'.repeat(32),staff='U'+'b'.repeat(32);
+ const schema='business_'+B.replaceAll('-','');
+ try{
+  await db.exec(`create role anon; create role authenticated; create role service_role; create schema platform_private;
+   create table platform_private.tenants(id uuid primary key,runtime_schema text,slug text,status text,name text,expires_at timestamptz);
+   create table public.admins(id uuid primary key,line_user_id text,role text,status text);
+   create table platform_private.super_admins(admin_id uuid,line_user_id text,singleton boolean,enabled boolean);
+   create schema ${schema};
+   create table ${schema}.booking_audit_events(actor_role text,result text,target_type text,action text,target_id text);`);
+  for(const migration of [sql,cancelSql,routingSql])await db.exec(migration);
+  for(const file of ['20261218085800_mobilerun_contact_authorization.sql','20261219000500_mobilerun_multishop_event_scope.sql','20261219001000_mobilerun_shared_device.sql','20261219003000_mobilerun_shop_activation.sql','20261219004000_mobilerun_shop_status.sql','20261219004500_mobilerun_self_serve_activation.sql','20261219071000_mobilerun_legacy_contact_confirmation.sql','20261219083630_mobilerun_save_and_enable_route.sql','20261222073300_mobilerun_explicit_route_switch.sql'])
+   await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations',file),'utf8'));
+  const get=async(q,args=[])=>(await db.query(q,args)).rows[0]?.v;
+  await db.query("insert into platform_private.tenants values($1,'business_0870f970075f444dba5388374ffc2706','m-ff3d6e0d817f4cb2adb813d01b798e61','active','既有店',null),($2,$3,'native-shop','active','新店',null)",[A,B,schema]);
+  await db.query("insert into public.admins values($1,$3,'admin','active'),($2,$4,'admin','active')",[A,B,root,staff]);
+  await db.query('insert into platform_private.super_admins values($1,$2,true,true)',[A,root]);
+  await db.query('insert into platform_private.mobilerun_booking_relay_lanes(tenant_id,enabled) values($1,true)',[A]);
+  const old=(t,n)=>get('select public.platform_mobilerun_save_enabled_route($1,$2,null,null,$3) v',[root,t,n]);
+  const rooms=['合成甲','合成乙'];
+  const a=await old(A,rooms),b=await old(B,rooms);
+  const save=(actor,t,state,names,on)=>get('select public.platform_mobilerun_save_route_switch($1,$2,$3,$4,$5,$6) v',[actor,t,state.epoch,state.revision,names,on]);
+  const enqueue=(t,id)=>get("select platform_private.mobilerun_relay_enqueue_snapshot($1,$2,now(),'created','{}',false) v",[t,id]);
+  assert.equal(await enqueue(A,first),true);assert.equal(await enqueue(B,first),true);
+  await db.query("update platform_private.mobilerun_booking_relay_jobs set status='running',provider_task_id='synthetic-active' where tenant_id=$1 and chat_name='合成甲'",[A]);
+  await assert.rejects(save(staff,A,a,rooms,false),/PLATFORM_ADMIN_REQUIRED/);
+  await assert.rejects(save(root,A,a,rooms,null),/RELAY_ROUTE_INVALID/);
+  const offA=await save(root,A,a,rooms,false);
+  assert.equal(offA.mode,'off');assert.deepEqual(offA.names,rooms);
+  assert.equal(await get("select count(*)::int v from platform_private.mobilerun_booking_relay_jobs where tenant_id=$1 and status='cancelled'",[A]),1);
+  assert.equal(await get("select count(*)::int v from platform_private.mobilerun_booking_relay_jobs where tenant_id=$1 and status='running'",[A]),1);
+  assert.equal(await enqueue(A,second),false,'legacy fallback must not enqueue while switched off');
+  assert.equal(await get("select count(*)::int v from platform_private.mobilerun_booking_relay_jobs where tenant_id=$1 and status='queued'",[B]),2,'other merchant untouched');
+  await assert.rejects(save(root,A,a,rooms,true),/RELAY_CONFIG_CONFLICT/);
+  const offB=await save(root,B,b,rooms,false);
+  assert.deepEqual(offB.names,rooms);assert.equal(offB.activation.enabled,false);
+  assert.equal(await get("select count(*)::int v from platform_private.mobilerun_booking_relay_jobs where tenant_id=$1 and status='cancelled'",[B]),2);
+  assert.equal(await enqueue(B,second),false);
+  await assert.rejects(save(root,B,offB,[],true),/RELAY_ROUTE_INVALID/);
+  const onA=await save(root,A,offA,rooms,true),onB=await save(root,B,offB,rooms,true);
+  assert.equal(onA.mode,'dedicated');assert.equal(onB.activation.enabled,true);
+  assert.equal(await get("select count(*)::int v from platform_private.mobilerun_booking_relay_jobs where booking_id=$1",[second]),0,'disabled events never backfill');
+  assert.equal(await enqueue(A,third),true);assert.equal(await enqueue(B,third),true);
+  assert.equal(await get("select count(*)::int v from platform_private.mobilerun_booking_relay_jobs where booking_id=$1 and status='queued'",[third]),4);
+  assert.equal(await get("select has_function_privilege('authenticated','public.platform_mobilerun_save_route_switch(text,uuid,uuid,uuid,text[],boolean)','execute') v"),false);
+ }finally{await db.close();}
+});
+
+test('AC-RELAY-QUOTA-001 finite merchant quota reserves ordered destinations and charges only confirmed sends',async()=>{
+ const db=new PGlite(),root='U'+'a'.repeat(32),staff='U'+'b'.repeat(32),schema='business_'+B.replaceAll('-','');
+ const next='20000000-0000-4000-8000-000000000004',later='20000000-0000-4000-8000-000000000005';
+ try{
+  await db.exec(`create role anon; create role authenticated; create role service_role; create schema platform_private;
+   create table platform_private.tenants(id uuid primary key,runtime_schema text,slug text,status text,name text,expires_at timestamptz);
+   create table public.admins(id uuid primary key,line_user_id text,role text,status text);
+   create table platform_private.super_admins(admin_id uuid,line_user_id text,singleton boolean,enabled boolean);
+   create schema ${schema}; create table ${schema}.booking_audit_events(actor_role text,result text,target_type text,action text,target_id text);`);
+  for(const migration of [sql,cancelSql,routingSql])await db.exec(migration);
+  for(const file of ['20261218085800_mobilerun_contact_authorization.sql','20261219000500_mobilerun_multishop_event_scope.sql','20261219001000_mobilerun_shared_device.sql','20261219002000_mobilerun_multishop_payload.sql','20261219003000_mobilerun_shop_activation.sql','20261219004000_mobilerun_shop_status.sql','20261219004500_mobilerun_self_serve_activation.sql','20261219071000_mobilerun_legacy_contact_confirmation.sql','20261219083630_mobilerun_save_and_enable_route.sql','20261219103200_mobilerun_contact_failure_reason.sql','20261222073300_mobilerun_explicit_route_switch.sql','20261222074000_mobilerun_merchant_forwarding_quota.sql']){
+   if(file==='20261219103200_mobilerun_contact_failure_reason.sql')await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261219003500_mobilerun_queue_cleanup.sql'),'utf8'));
+   await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations',file),'utf8'));
+  }
+  const get=async(q,args=[])=>(await db.query(q,args)).rows[0]?.v;
+  await db.query("insert into platform_private.tenants values($1,'business_0870f970075f444dba5388374ffc2706','m-ff3d6e0d817f4cb2adb813d01b798e61','active','既有店',null),($2,$3,'native','active','新店',null)",[A,B,schema]);
+  await db.query("insert into public.admins values($1,$3,'admin','active'),($2,$4,'admin','active')",[A,B,root,staff]);
+  await db.query('insert into platform_private.super_admins values($1,$2,true,true)',[A,root]);
+  await db.query('insert into platform_private.mobilerun_booking_relay_lanes(tenant_id,enabled) values($1,true)',[A]);
+  const rooms=['Z先設定','A後設定'];
+  await get('select public.platform_mobilerun_save_enabled_route($1,$2,null,null,$3) v',[root,B,rooms]);
+  await get('select public.platform_mobilerun_save_enabled_route($1,$2,null,null,$3) v',[root,A,rooms]);
+  const quota=(actor,t,action='read',value=null,rev=null)=>get('select public.platform_mobilerun_quota_settings($1,$2,$3,$4,$5) v',[actor,t,action,value,rev]);
+  const read=(t=B)=>quota(root,t);
+  const enqueue=(t,id)=>get("select platform_private.mobilerun_relay_enqueue_snapshot($1,$2,now(),'created','{}',false) v",[t,id]);
+  const jobs=async(t,id)=>(await db.query('select chat_name,status,failure_reason,quota_state from platform_private.mobilerun_booking_relay_jobs where tenant_id=$1 and booking_id=$2 order by chat_name desc',[t,id])).rows;
+  const balance=async(r,res,avail)=>{const q=await read();assert.deepEqual([q.remaining,q.reserved,q.available],[r,res,avail]);return q;};
+  assert.equal((await read()).unlimited,true);
+  await assert.rejects(quota(staff,B,'set',1),/PLATFORM_ADMIN_REQUIRED/);
+  await assert.rejects(quota(root,B,'set',-1),/RELAY_QUOTA_INVALID/);
+  const q1=await quota(root,B,'set',1);assert.equal(q1.unlimited,false);
+  await enqueue(B,first);await balance(1,1,0);
+  assert.deepEqual(await jobs(B,first),[
+   {chat_name:rooms[0],status:'queued',failure_reason:null,quota_state:'reserved'},
+   {chat_name:rooms[1],status:'cancelled',failure_reason:'quota_exhausted',quota_state:null}
+  ]);
+  assert.equal(await enqueue(B,first),false,'duplicate event cannot reserve again');
+  await enqueue(B,second);await balance(1,1,0);
+  assert.ok((await jobs(B,second)).every(j=>j.status==='cancelled'&&j.failure_reason==='quota_exhausted'));
+  await enqueue(A,second);assert.ok((await jobs(A,second)).every(j=>j.status==='queued'&&j.quota_state===null));
+  await db.query("update platform_private.mobilerun_booking_relay_jobs set status='cancelled',failure_reason='route_revoked' where tenant_id=$1 and booking_id=$2 and chat_name=$3",[B,first,rooms[0]]);
+  const released=await balance(1,0,1);
+  await enqueue(B,third);await balance(1,1,0);
+  await db.query("update platform_private.mobilerun_booking_relay_jobs set status='running',provider_task_id='synthetic-sent' where tenant_id=$1 and booking_id=$2 and chat_name=$3",[B,third,rooms[0]]);
+  await balance(1,1,0);
+  await db.query("update platform_private.mobilerun_booking_relay_jobs set status='sent' where tenant_id=$1 and booking_id=$2 and chat_name=$3",[B,third,rooms[0]]);
+  const depleted=await balance(0,0,0);
+  await db.query("update platform_private.mobilerun_booking_relay_jobs set status='sent' where tenant_id=$1 and booking_id=$2 and chat_name=$3",[B,third,rooms[0]]);
+  await balance(0,0,0);
+  await assert.rejects(quota(root,B,'topup',2,released.revision),/RELAY_CONFIG_CONFLICT/);
+  await quota(root,B,'topup',2,depleted.revision);
+  await balance(2,0,2);await enqueue(B,next);await balance(2,2,0);
+  await db.query("update platform_private.mobilerun_booking_relay_jobs set status='review',failure_reason='uncertain' where tenant_id=$1 and booking_id=$2 and chat_name=$3",[B,next,rooms[0]]);
+  await balance(2,2,0);
+  await db.query("update platform_private.mobilerun_booking_relay_jobs set status='sent' where tenant_id=$1 and booking_id=$2 and chat_name=$3",[B,next,rooms[1]]);
+  const unknown=await balance(1,1,0);await enqueue(B,later);await balance(1,1,0);
+  assert.ok((await jobs(B,later)).every(j=>j.status==='cancelled'));
+  const unlimited=await quota(root,B,'set',0,(await read()).revision);assert.equal(unlimited.unlimited,true);assert.equal(unlimited.reserved,1);
+  assert.equal((await read(A)).unlimited,true);
+  // Existing queued messages admitted under unlimited, before a finite setting,
+  // are fenced by the new balance without changing any already sent history.
+  const finiteA=await quota(root,A,'set',1);
+  assert.deepEqual([finiteA.remaining,finiteA.reserved,finiteA.available],[1,1,0]);
+  assert.deepEqual((await jobs(A,second)).map(j=>[j.chat_name,j.status,j.failure_reason]),[
+   [rooms[0],'queued',null],[rooms[1],'cancelled','quota_exhausted']
+  ]);
+  assert.equal((await read(B)).unlimited,true,'other merchant quota is intact');
+  const backToFinite=await quota(root,B,'set',1,unlimited.revision);
+  assert.deepEqual([backToFinite.remaining,backToFinite.reserved,backToFinite.available],[1,1,0]);
+  const refill=await quota(root,B,'topup',1,backToFinite.revision);
+  assert.deepEqual([refill.remaining,refill.reserved,refill.available],[2,1,1]);
+  assert.ok((await jobs(B,later)).every(j=>j.status==='cancelled'),'manual credits cannot replay old events');
+  assert.equal(await get("select count(*)::int v from platform_private.mobilerun_merchant_quota_changes where tenant_id=$1 and action='topup'",[B]),2);
+  assert.equal(await get("select has_function_privilege('authenticated','public.platform_mobilerun_quota_settings(text,uuid,text,integer,uuid)','execute') v"),false);
+  const usage=await get('select public.platform_mobilerun_merchant_usage($1) v',[B]);
+  assert.deepEqual(usage,{expiresAt:null,forwardingQuota:{unlimited:false,available:1,reserved:1}});
+  assert.equal(Object.hasOwn(usage.forwardingQuota,'revision'),false,'ordinary display must not return an editable revision');
+  const empty='10000000-0000-4000-8000-000000000003';
+  await db.query("insert into platform_private.tenants values($1,null,'empty','active','空商家',null)",[empty]);
+  assert.deepEqual(await get('select public.platform_mobilerun_merchant_usage($1) v',[empty]),{expiresAt:null,forwardingQuota:null});
+  assert.equal(await get("select has_function_privilege('authenticated','public.platform_mobilerun_merchant_usage(uuid)','execute') v"),false);
+  const cancelled='20000000-0000-4000-8000-000000000006';
+  assert.equal(await enqueue(B,cancelled),true);await balance(2,2,0);
+  assert.equal(await get("select platform_private.mobilerun_relay_enqueue_snapshot($1,$2,now(),'cancelled','{}',false) v",[B,cancelled]),false);
+  await balance(2,1,1);
+  assert.equal(await get("select count(*)::int v from platform_private.mobilerun_booking_relay_jobs where tenant_id=$1 and booking_id=$2 and event_kind='cancelled'",[B,cancelled]),0);
+  assert.ok((await jobs(B,cancelled)).every(j=>j.status==='cancelled'));
+  const claimedBooking='20000000-0000-4000-8000-000000000007',lease='30000000-0000-4000-8000-000000000001';
+  assert.equal(await enqueue(B,claimedBooking),true);
+  await db.query("update platform_private.mobilerun_booking_relay_lanes set phase='owned',lease_id=$2,lease_until=clock_timestamp()+interval '1 minute' where tenant_id=$1",[B,lease]);
+  const claimed=await get('select platform_private.mobilerun_relay_claim($1,$2) v',[B,lease]);assert.ok(claimed);
+  const authorize=()=>get('select public.mobilerun_relay_authorize_destination($1,$2,$3,$4) v',[B,lease,claimed,rooms[0]]);
+  assert.equal(await authorize(),true);
+  assert.equal(await get("select platform_private.mobilerun_relay_enqueue_snapshot($1,$2,now(),'cancelled','{}',false) v",[B,claimedBooking]),false);
+  assert.equal(await authorize(),false,'final submit check must reject a booking cancelled after claim');
+  assert.equal(await get("select public.mobilerun_relay_record_outcome($1,$2,$3,'cancelled','route_revoked') v",[B,lease,claimed]),true);
+  assert.equal((await jobs(B,claimedBooking))[0].failure_reason,'booking_cancelled');
+  await balance(2,1,1);
+ }finally{await db.close();}
+});

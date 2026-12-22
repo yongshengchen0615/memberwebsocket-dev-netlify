@@ -7651,7 +7651,7 @@ test('AC-895-001 root relay editor edits only the opened merchant and loads repo
  await expect(page.getByLabel('設定對象')).toHaveCount(0);
  await expect(page.getByLabel('轉傳方式')).toHaveCount(0);
  expect(await page.evaluate(()=>window.relayCalls)).toEqual([{
-  action:'platform.root.mobilerun.settings.read',body:{tenantId:'fixture-shop'},
+  action:'platform.root.mobilerun.settings.read',body:{tenantId:'fixture-shop',includeQuota:true},
  }]);
  await page.getByRole('button',{name:'查詢轉傳紀錄'}).click();
  await expect(page.getByText('聊天室名稱重複',{exact:true})).toBeVisible();
@@ -7789,8 +7789,8 @@ test('AC-RELAY-MULTI-008 root uses the same save action to enable or clear routi
   let state='authorization_required',names=['甲櫃檯'];
   const request=async(action,body)=>{
    window.relayCalls.push({action,body});
-   if(action.endsWith('.saveEnabled')){names=body.names;state=names.length?'active':'route_required';}
-   return {mode:names.length?'dedicated':'off',configured:true,names,revision:'v2',epoch:'e2',
+   if(action.endsWith('.saveEnabled')){names=body.names;state=body.enabled?'active':'route_required';}
+   return {mode:state==='route_required'?'off':'dedicated',configured:true,names,revision:'v2',epoch:'e2',
     testDispatchAvailable:state==='active',activation:{state,enabled:state==='active'}};
   };
   window.RootMobilerunSettings.open(document.querySelector('#relay'),request,{id:'fixture-new-shop',name:'新商家'});
@@ -7803,6 +7803,7 @@ test('AC-RELAY-MULTI-008 root uses the same save action to enable or clear routi
  await field.fill('未儲存的聊天室');
  expect(await page.evaluate(()=>window.relayCalls.some(c=>c.action.endsWith('.saveEnabled')))).toBe(false);
  await field.fill('甲櫃檯');
+ await page.getByRole('checkbox',{name:'啟用 LINE 預約轉傳'}).check();
  await save.click();
  await expect(page.locator('#rootMerchantRelayDispatch')).toHaveText('轉傳已開通');
  await expect(page.getByRole('button',{name:'停止轉傳',exact:true})).toHaveCount(0);
@@ -7810,7 +7811,7 @@ test('AC-RELAY-MULTI-008 root uses the same save action to enable or clear routi
  await page.getByRole('button',{name:'儲存聊天室設定'}).click();
  await expect(page.locator('#rootMerchantRelayDispatch')).toHaveText('已停用');
  await expect(field).toHaveCount(0);
- expect(await page.evaluate(()=>window.relayCalls.filter(c=>c.action.endsWith('.saveEnabled')).map(c=>c.body.names))).toEqual([['甲櫃檯'],[]]);
+ expect(await page.evaluate(()=>window.relayCalls.filter(c=>c.action.endsWith('.saveEnabled')).map(c=>[c.body.names,c.body.enabled]))).toEqual([[['甲櫃檯'],true],[[],false]]);
  expect(await page.evaluate(()=>window.relayCalls.some(c=>c.action.endsWith('.activation')))).toBe(false);
 });
 
@@ -7857,7 +7858,7 @@ test('AC-RELAY-LIST-001 edits individual chat rows locally, saves once, and lets
  await expect(names.nth(1)).toHaveValue('丙櫃檯');
  await save.click();
  await expect(page.getByRole('status').filter({hasText:'已儲存並啟用轉傳'})).toBeVisible();
- expect(await writes()).toEqual(Array(2).fill({tenantId:'shop-one',names:['新甲櫃檯','丙櫃檯'],epoch:'e1',revision:'v1'}));
+ expect(await writes()).toEqual(Array(2).fill({tenantId:'shop-one',names:['新甲櫃檯','丙櫃檯'],epoch:'e1',revision:'v1',enabled:true,includeQuota:true}));
  expect(await list.evaluate(el=>el.scrollWidth)).toBeLessThanOrEqual(await list.evaluate(el=>el.clientWidth+1));
 });
 

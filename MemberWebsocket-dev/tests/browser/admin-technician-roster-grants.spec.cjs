@@ -303,3 +303,31 @@ test('technician feature revoke closes editor and drops delayed roster while ret
  await expect(list.getByText('QA stale roster')).toHaveCount(0);
  await expect(page.locator('#bookingAdminServicesSubtab')).toBeVisible();
 });
+
+test('AC-RELAY-QUOTA-003 ordinary admin workbench displays read-only expiry and current merchant available credits',async({page},info)=>{
+ const data=fixture();data.features={membership:true,booking:true};
+ data.business={slug:'fixture-merchant',name:'合成商家'};
+ data.merchantUsage={expiresAt:'2027-01-01T04:00:00Z',forwardingQuota:{unlimited:false,available:0,reserved:1}};
+ host.sessions.set(info.testId,data);
+ await page.setViewportSize({width:320,height:700});
+ await page.route('https://**',route=>route.abort());
+ await page.goto(host.base+'/admin/?run='+encodeURIComponent(info.testId));
+ const summary=page.locator('[data-merchant-usage-summary]');
+ await expect(summary).toContainText('使用期限：');
+ await expect(summary).toContainText('2027');
+ await expect(summary).toContainText('可轉傳點數：剩 0 點');
+ await expect(summary.locator('button,input')).toHaveCount(0);
+ const emit=(business,usage,offset=0)=>page.evaluate(({business,usage,offset})=>window.dispatchEvent(new CustomEvent('member-system:merchant-usage',{detail:{business,usage,observedAt:Date.now()+offset}})),{business,usage,offset});
+ await emit('other-merchant',{expiresAt:null,forwardingQuota:{unlimited:true,available:null,reserved:0}});
+ await expect(summary).toContainText('剩 0 點');
+ await emit(data.business.slug,{expiresAt:null,forwardingQuota:{unlimited:false,available:2,reserved:0}});
+ await expect(summary).toContainText('剩 2 點');
+ await expect(summary).toContainText('使用期限：無期限');
+ await emit(data.business.slug,{expiresAt:null,forwardingQuota:{unlimited:false,available:0,reserved:0}},-60000);
+ await expect(summary).toContainText('剩 2 點');
+ await emit(data.business.slug,{expiresAt:null,forwardingQuota:null},50);
+ await expect(summary).not.toContainText('可轉傳點數');
+ await expect(summary).toContainText('使用期限：無期限');
+ await page.evaluate(()=>window.dispatchEvent(new Event('member-admin-session-cleared')));
+ await expect(summary).toHaveCount(0);
+});

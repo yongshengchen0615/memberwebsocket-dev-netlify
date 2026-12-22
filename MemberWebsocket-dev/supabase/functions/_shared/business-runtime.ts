@@ -1,4 +1,5 @@
 import { tenantStoragePath } from "./tenant-storage-path.ts";
+import { readMerchantForwardingUsage } from './merchant-forwarding-usage.mjs';
 import { createClient as baseClient } from 'npm:@supabase/supabase-js@2.57.0';
 import { assertBusinessAction,assertBusinessRpc,businessResponse,actionFeatures,prepareBusinessAction,adminCanReviewTechnicians } from './business-policy.mjs';
 import { frontdeskRouteCredentials } from './frontdesk-default.mjs';
@@ -529,6 +530,8 @@ export function businessHandler(name:string,handler:(request:Request)=>Response|
     const payload=await response.clone().json();
     const data=payload?.data;
     if(payload?.ok===true&&typeof data?.revision==='string'){
+     const usage=readMerchantForwardingUsage({db:control(),verified:Boolean(c.verifiedAdmin),tenantId:c.id,
+      projectUrl:rawEnv('SUPABASE_PUBLIC_URL')||rawEnv('SUPABASE_URL'),expiresAt:c.expires_at});
      const allowed=adminCanReviewTechnicians(c);
      // Revision observes grant changes, not application counts: a new
      // application must not reload the unrelated membership or booking panels.
@@ -541,11 +544,17 @@ export function businessHandler(name:string,handler:(request:Request)=>Response|
        if(!result.error&&Number.isSafeInteger(result.data)&&result.data>=0)data.pendingTechnicianReviewCount=result.data;
       }catch{/* Older backends or brief count failure do not block existing sync. */}
      }
+     data.merchantUsage=await usage;
      return new Response(JSON.stringify(payload),{status:response.status,headers:response.headers});
     }
    }
    if((['admin.bootstrap','admin.summary','admin.pointcards.list','admin.event-tickets.list','admin.integration-overview','admin.member-records.list','user.booking.benefits'].includes(action)||action.startsWith('admin.booking.'))&&response.ok){
-    const payload=await response.clone().json();if(payload.ok&&payload.data){payload.data=businessResponse(payload.data,c,action);return new Response(JSON.stringify(payload),{status:response.status,headers:response.headers});}
+    const payload=await response.clone().json();if(payload.ok&&payload.data){
+     payload.data=businessResponse(payload.data,c,action);
+     if(action==='admin.bootstrap'&&c.verifiedAdmin)payload.data.merchantUsage=await readMerchantForwardingUsage({
+      db:control(),verified:true,tenantId:c.id,projectUrl:rawEnv('SUPABASE_PUBLIC_URL')||rawEnv('SUPABASE_URL'),expiresAt:c.expires_at});
+     return new Response(JSON.stringify(payload),{status:response.status,headers:response.headers});
+    }
    }
    return response;
   }catch(error){
