@@ -189,7 +189,7 @@
       for (const node of document.querySelectorAll('[role="dialog"]')) node.classList.add('hidden');
       handleBootError(event.detail);
     });
-    window.addEventListener('native-admin:snapshot-resolved', () => {
+    window.addEventListener('native-admin:booking-committed', () => {
       // Read the verified shop's aggregate again after a confirmed commit.
       // Do not subtract from a possibly stale badge or count a paged queue.
       if (!window.NativeAdminWorkbench || !state.idToken ||
@@ -643,6 +643,7 @@
       setView('admin');
       document.documentElement.dataset.memberAdminReady = 'true';
       window.dispatchEvent(new Event('member-admin-ready'));
+      if (native) restoreNativeMemberWorkspace();
       scheduleNativeSync();
       if (!isBackgroundE2ERunner()) {
         if (!window.NativeAdminWorkbench) {

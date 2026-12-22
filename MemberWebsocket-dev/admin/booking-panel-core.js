@@ -3892,6 +3892,7 @@
       renderBookings();
       renderStats();
       showMessage(els.bookingAdminQueueMessage,'已'+decision+'預約。','success');
+      window.dispatchEvent(new Event('native-admin:booking-committed'));
       await Promise.all([refreshRootQueue(),state.rootEditDay&&loadRootEditDay(state.rootEditDay.date)]);
       if(isCurrent()) showMessage(els.bookingAdminQueueMessage,'已'+decision+'預約。','success');
     } catch (error) {

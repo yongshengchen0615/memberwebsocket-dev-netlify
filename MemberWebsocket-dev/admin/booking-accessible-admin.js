@@ -791,7 +791,7 @@
       const points = (settlement.rewards || []).reduce((sum,reward) => sum+Math.max(0,Number(reward.points || 0)),0);
       const redemptions = Array.isArray(settlement.redemptions) ? settlement.redemptions.length : 0;
       message(`已登記完成：會員服務 ${Number(settlement.serviceMinutes || 0)} 分鐘，獲得 ${points} 點，核銷 ${redemptions} 張票券${result.alreadyApplied ? '（原登記已完成，未重複結算）' : ''}。`);
-      if (window.NativeAdminWorkbench) window.dispatchEvent(new Event('native-admin:snapshot-resolved'));
+      if (window.NativeAdminWorkbench) window.dispatchEvent(new Event('native-admin:booking-committed'));
       state.selected = null;
       state.filter = 'completed';
       await refresh();
@@ -826,7 +826,7 @@
     try {
       await request('admin.booking.receipt.dismiss',{receiptId:state.selected.receiptId,expectedUpdatedAt:state.selected.updatedAt});
       if (generation !== state.generation) return;
-      if (window.NativeAdminWorkbench) window.dispatchEvent(new Event('native-admin:snapshot-resolved'));
+      if (window.NativeAdminWorkbench) window.dispatchEvent(new Event('native-admin:booking-committed'));
       state.selected=null; state.filter='all'; await refresh();
       if (generation !== state.generation) return;
       el('accessibleAdminModal')?.classList.add('hidden'); el('accessibleAdminImage')?.removeAttribute('src');

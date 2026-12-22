@@ -2359,7 +2359,7 @@ async function openRootPending(page, {onRead, onConfirm, onDayCopy, onCancellati
   expect(b).toMatchObject({business:shop,surface:'admin',workbenchSession:'d'.repeat(64)});
   expect(b).not.toHaveProperty('idToken');
   if(b.action==='admin.bootstrap')return ok({authorization:'platform-root',business:{slug:shop,name:'測試商家'},
-   role:'總管理員',features,...(bookingSummary?{bookingSummary:bookingSummary()}:{}),memberPage:{page:1,pageSize:100,total:0,totalPages:1},stats:{},members:[],tierSettings:[],cards:[],tickets:[],eventTickets:[],calendarItems:[],messagePresets:[]});
+   role:'總管理員',features,...(bookingSummary?{bookingSummary:bookingSummary({confirmed})}:{}),memberPage:{page:1,pageSize:100,total:0,totalPages:1},stats:{},members:[],tierSettings:[],cards:[],tickets:[],eventTickets:[],calendarItems:[],messagePresets:[]});
   if(b.action==='platform.native-line.get')return ok({authorization:'platform-root',permissions:{memberLineSettings:true},
    tenant:{slug:shop,name:'測試商家',features,version:1,status:'active',expired:false}});
   if(b.action==='admin.booking.manage.bootstrap')return ok({settings:{},services:[],serviceTypes:[],pointCards:[],...catalog});
@@ -3147,10 +3147,12 @@ test('AC-QUEUE-CARD: native pending renders shared summary and statuses without 
 });
 
 for(const rejecting of [false,true])test('native root opens only the pending queue and '+(rejecting?'rejects':'confirms')+' without merchant LINE on mobile',async({page})=>{
- const {queueTab,calls,card,queueReads,count,reason,modifiedId}=await openRootPending(page,{rejectTest:rejecting});
+ const {queueTab,calls,card,queueReads,count,reason,modifiedId}=await openRootPending(page,{rejectTest:rejecting,featureOverrides:{points:true},bookingSummary:({confirmed})=>({
+  pendingCount:(rejecting?2:1)-(confirmed?1:0),accessibleReceiptPendingCount:3,
+ })});
  await queueTab.click();
  await card.locator('summary').click();
- await expect(count).toHaveText(rejecting?'（2）':'（1）');
+ await expect(count).toHaveText(rejecting?'（5）':'（4）');
  expect(queueReads()).toHaveLength(1);
  await expect(card).toContainText('合成服務項目');
  await expect(card.getByRole('button',{name:'不通過',exact:true})).toHaveCount(0);
@@ -3190,8 +3192,11 @@ for(const rejecting of [false,true])test('native root opens only the pending que
  expect(calls.filter(x=>x.action==='admin.booking.status.update')).toHaveLength(1);
  expect(await page.evaluate(()=>Boolean(window.testMerchantLiffUsed))).toBe(false);
  await expect.poll(()=>queueReads().length).toBe(2);
- await expect(count).toHaveText(rejecting?'（1）':'');
- await expect(page.locator('#bookingTab')).toHaveAttribute('data-badge-count',rejecting?'1':'0');
+ await expect(count).toHaveText(rejecting?'（4）':'（3）');
+ await expect(page.locator('#bookingTab')).toHaveAttribute('data-badge-count',rejecting?'4':'3');
+ await expect(page.locator('#bookingAdminStandardModeCount')).toHaveText(rejecting?'1':'0');
+ await expect(page.locator('#bookingAdminAccessibleModeCount')).toHaveText('3');
+ expect(calls.filter(x=>x.action==='admin.bootstrap')).toHaveLength(2);
 });
 
 
@@ -4352,9 +4357,8 @@ test('native admin mounts the original workbench and saves terms with no merchan
  await expect(page.locator('#roleLabel')).toHaveText('總管理員');
  await expect(page.locator('#memberDirectoryTab')).toBeVisible();
  await expect(page.locator('#memberUsageTab')).toBeVisible();
- expect(calls.filter(call=>call.action==='admin.members.list')).toHaveLength(0);
- await page.locator('#memberDirectoryTab').click();
  await expect(page.locator('#memberTableBody')).toContainText('名冊測試會員');
+ expect(calls.filter(call=>call.action==='admin.members.list')).toHaveLength(1);
  await expect(page.locator('#memberTableBody').getByRole('button',{name:'強制下線'})).toBeVisible();
 
  await page.locator('#memberSearch').fill('名冊');
