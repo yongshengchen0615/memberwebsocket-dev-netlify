@@ -402,15 +402,16 @@ async function loadTechnicianLeave(supabase: SupabaseClient, month: string): Pro
   const working = result.data.working;
   const workingTechniciansByDate = working && typeof working === "object" && !Array.isArray(working)
     ? projectNames(working) : undefined;
-  const selectable = result.data.selectable;
-  const selectableTechnicianIdsByDate = selectable && typeof selectable === "object" && !Array.isArray(selectable)
-    ? Object.fromEntries(Object.entries(selectable).flatMap(([date, ids]) => {
+  const projectIds = (source: unknown) => source && typeof source === "object" && !Array.isArray(source)
+    ? Object.fromEntries(Object.entries(source).flatMap(([date, ids]) => {
       if (!safeLeaveDate(date) || date < startDate || date > endDate || !Array.isArray(ids)) return [];
       const safeIds = [...new Set(ids.filter((id): id is string => typeof id === "string" &&
         /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)))];
       return [[date,safeIds]];
     })) : undefined;
-  return { month, technicianLeave: [], bookableTechniciansByDate, workingTechniciansByDate, selectableTechnicianIdsByDate };
+  const selectableTechnicianIdsByDate = projectIds(result.data.selectable);
+  const workingTechnicianIdsByDate = projectIds(result.data.workingIds);
+  return { month, technicianLeave: [], bookableTechniciansByDate, workingTechniciansByDate, selectableTechnicianIdsByDate, workingTechnicianIdsByDate };
 }
 
 serveBusiness('booking-calendar-api',async (request) => {

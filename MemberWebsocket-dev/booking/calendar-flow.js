@@ -37,6 +37,11 @@
     bookableTechniciansByDate: new Map(),
     workingTechniciansByDate: null,
     selectableTechniciansByDate: null,
+    workingTechnicianIdsByDate: null,
+    dateFilterRoster: [],
+    dateFilterSelected: new Set(),
+    dateFilterLimit: 1,
+    dateFilterAvailable: false,
     hoursByDate: new Map(),
     legacyHours: null,
     pendingBookingGate: null,
@@ -51,6 +56,7 @@
       'bookingView', 'calendarMonthLabel', 'calendarGrid', 'previousMonthButton', 'nextMonthButton',
       'bookingDateList', 'bookingDateInstructions', 'bookingDatePreviewStatus', 'bookingPendingLimitNotice', 'bookingPendingLimitTitle',
       'bookingPendingLimitRecords', 'bookingPendingLimitMore', 'bookingPendingLimitRefreshStatus',
+      'bookingDateTechnicianFilter', 'bookingDateTechnicianChoices', 'bookingDateTechnicianLimit', 'bookingDateTechnicianClear',
       'bookingDateCount', 'bookingDateListStatus', 'bookingTechnicianLeaveStatus', 'retryBookingDateListButton', 'bookingDateListPhone',
       'appointmentPanel', 'appointmentModalTitle', 'selectedDateSummary', 'closeAppointmentButton',
       'bookingDate', 'servicePicker', 'selectedServiceList', 'bookingList', 'bookingConfirmModal',
@@ -61,6 +67,7 @@
     if (!els.calendarGrid || !els.bookingDate || !els.servicePicker || !els.appointmentPanel) return;
 
     ensureHolidayUi();
+    els.bookingDateTechnicianClear?.addEventListener('click', () => { state.dateFilterSelected.clear(); renderCalendar(); });
     els.retryBookingDateListButton?.addEventListener('click', () => void loadMonthOccupancy());
     window.addEventListener('booking:pending-limit-reached', () => {
       setPendingBookingGate({blocked: true, limit: state.pendingBookingGate?.limit || 0,
@@ -111,6 +118,7 @@
     });
 
     window.addEventListener('booking:settings-updated', (event) => {
+      updateDateFilterRoster(event.detail || {});
       applyGlobalSettings(event.detail || {});
       if (!currentStartupCalendar()) scheduleMonthOccupancyReload();
     });
@@ -501,9 +509,71 @@
     return false;
   }
 
+  function updateDateFilterRoster(detail) {
+    const cfg = detail.settings || {};
+    if (cfg.primaryTechnicianId || cfg.requirePrimaryTechnician === true) {
+      state.dateFilterAvailable = false;
+      state.dateFilterRoster = [];
+      state.dateFilterSelected.clear();
+      return;
+    }
+    if (!Array.isArray(detail.technicians)) return;
+    state.dateFilterAvailable = cfg.requirePrimaryTechnician === false && !cfg.primaryTechnicianId;
+    const seen = new Set();
+    state.dateFilterRoster = state.dateFilterAvailable ? detail.technicians.filter(tech =>
+      tech?.isActive === true && typeof tech.technicianId === 'string' && tech.technicianId &&
+      typeof tech.name === 'string' && tech.name.trim() && !seen.has(tech.technicianId) && seen.add(tech.technicianId)) : [];
+    state.dateFilterLimit = Math.max(1, Math.min(10, Math.trunc(Number(cfg.maxPartySize) || 1)));
+    const selection = [...state.dateFilterSelected].filter(id => seen.has(id)).slice(0, state.dateFilterLimit);
+    state.dateFilterSelected = new Set(selection);
+  }
+
+  function renderDateFilter() {
+    if (!els.bookingDateTechnicianFilter || !els.bookingDateTechnicianChoices) return;
+    const shown = state.dateFilterAvailable && Boolean(state.dateFilterRoster.length);
+    els.bookingDateTechnicianFilter.hidden = !shown;
+    if (!shown) {
+      els.bookingDateTechnicianChoices.replaceChildren();
+      return;
+    }
+    const existing = [...els.bookingDateTechnicianChoices.querySelectorAll('input')];
+    const sameRoster = existing.length === state.dateFilterRoster.length && existing.every((input,i) =>
+      input.value === state.dateFilterRoster[i].technicianId && input.dataset.label === state.dateFilterRoster[i].name);
+    if (!sameRoster) {
+      els.bookingDateTechnicianChoices.replaceChildren(...state.dateFilterRoster.map(tech => {
+        const label = document.createElement('label');
+        const input = document.createElement('input');
+        input.type = 'checkbox';
+        input.value = tech.technicianId;
+        input.dataset.label = tech.name;
+        input.addEventListener('change', () => {
+          if (!input.checked) state.dateFilterSelected.delete(input.value);
+          else if (state.dateFilterSelected.size < state.dateFilterLimit) state.dateFilterSelected.add(input.value);
+          renderCalendar();
+        });
+        label.append(input, document.createTextNode(tech.name));
+        return label;
+      }));
+    }
+    for (const input of els.bookingDateTechnicianChoices.querySelectorAll('input')) {
+      input.checked = state.dateFilterSelected.has(input.value);
+      input.disabled = !input.checked && state.dateFilterSelected.size >= state.dateFilterLimit;
+    }
+    els.bookingDateTechnicianLimit.textContent = `已選 ${state.dateFilterSelected.size} / ${state.dateFilterLimit} 位；只篩選同日上班，不代表有空位。`;
+    els.bookingDateTechnicianClear.disabled = state.dateFilterSelected.size === 0;
+  }
+
+  function dateMatchesTechnicians(date) {
+    if (!state.dateFilterSelected.size) return true;
+    if (state.technicianLeaveMonth !== state.month || !state.workingTechnicianIdsByDate) return false;
+    const working = state.workingTechnicianIdsByDate[date];
+    return Array.isArray(working) && [...state.dateFilterSelected].every(id => working.includes(id));
+  }
+
   function renderCalendar() {
     if (typeof document === 'undefined' || !els.calendarGrid) return;
     const restoreCalendar = renderPendingBookingGate();
+    renderDateFilter();
     updateDayAction();
     if (state.pendingBookingGate?.blocked) {
       els.calendarGrid.replaceChildren();
@@ -524,7 +594,7 @@
     if (confirmed && !waitingForLeave) {
       for (let day = 1; day <= dayCount; day += 1) {
         const date = `${state.month}-${String(day).padStart(2,'0')}`;
-        if (!bookingBlockReason(date) || isRosterOnlyDate(date)) cards.push(dateCard(date));
+        if ((!bookingBlockReason(date) || isRosterOnlyDate(date)) && dateMatchesTechnicians(date)) cards.push(dateCard(date));
       }
     }
     els.calendarGrid.replaceChildren(...cards);
@@ -538,6 +608,9 @@
       els.bookingDateListStatus.textContent = failed ? '目前無法取得可預約日期，請再試一次。'
         : !confirmed ? '正在載入可預約日期…'
         : waitingForLeave ? '本月技師休假尚未確認，暫未開放線上預約。'
+        : state.dateFilterSelected.size && (state.technicianLeaveMonth !== state.month || !state.workingTechnicianIdsByDate)
+          ? (state.technicianLeaveErrorMonth === state.month || state.technicianLeaveUnsupportedMonth === state.month || state.technicianLeaveMonth === state.month ? '目前無法確認技師上班日期，請清除篩選或重新載入。' : '正在確認技師上班日期…')
+        : state.dateFilterSelected.size && !cards.length ? '沒有符合的預約日期'
         : openCards ? '選好服務後，才會確認實際時段是否有空位。'
         : cards.length ? '有技師上班的日期會顯示，但目前沒有可線上預約的時段。' : '這個月沒有開放線上預約的日期。';
     }
@@ -802,6 +875,10 @@
     state.bookableTechniciansByDate.clear();
     state.workingTechniciansByDate = null;
     state.selectableTechniciansByDate = null;
+    state.workingTechnicianIdsByDate = null;
+    state.dateFilterRoster = [];
+    state.dateFilterSelected.clear();
+    state.dateFilterAvailable = false;
     state.hoursByDate.clear();
     state.legacyHours = null;
     state.technicianLeaveErrorMonth = '';
@@ -960,7 +1037,7 @@
         && !state.holidaysByDate.has(date));
       if (result.technicianLeaveSupported === true && !state.pendingBookingGate?.blocked
           && !state.monthsWaitingForTechnicianLeave.has(month)
-          && (els.calendarGrid.childElementCount || couldShowWorkingStaff))
+          && (els.calendarGrid.childElementCount || couldShowWorkingStaff || state.dateFilterSelected.size))
         void loadMonthTechnicianLeave(config, idToken, testSessionToken, month, requestSeq, assertScope);
       return true;
     } catch (_) {
@@ -1005,6 +1082,7 @@
       state.bookableTechniciansByDate = entries(result.bookableTechniciansByDate);
       state.workingTechniciansByDate = isNameMap(result.workingTechniciansByDate) ? entries(result.workingTechniciansByDate) : null;
       state.selectableTechniciansByDate = result.selectableTechnicianIdsByDate ?? null;
+      state.workingTechnicianIdsByDate = isNameMap(result.workingTechnicianIdsByDate) ? result.workingTechnicianIdsByDate : null;
       state.technicianLeaveErrorMonth = '';
     } catch (_) {
       if (!current()) return;
@@ -1012,6 +1090,7 @@
       state.bookableTechniciansByDate.clear();
       state.workingTechniciansByDate = null;
       state.selectableTechniciansByDate = null;
+      state.workingTechnicianIdsByDate = null;
       state.technicianLeaveErrorMonth = month;
     }
     publishDatedTechnicians(els.bookingDate.value);
@@ -1020,7 +1099,7 @@
     const displayed = new Set(cards.map(card => card.dataset.date));
     // Date-list changes (not ordinary badge refreshes) can add an informational
     // card without changing slot eligibility. Preserve focus on other updates.
-    if (rosterOnlyDates.some(date => !displayed.has(date)) ||
+    if (state.dateFilterSelected.size || rosterOnlyDates.some(date => !displayed.has(date)) ||
         cards.some(card => bookingBlockReason(card.dataset.date) && !isRosterOnlyDate(card.dataset.date))) renderCalendar();
     else for (const card of cards) updateTechnicianBadges(card);
     renderTechnicianLeaveStatus();

@@ -386,7 +386,7 @@
       state.startupHistory = null;
       if (reusedStartupResult || !loadDayHistory()) renderBookings();
       applySelectionConstraints(false);
-      window.dispatchEvent(new CustomEvent('booking:settings-updated', { detail: { settings: state.data.settings, today: state.data.today } }));
+      window.dispatchEvent(new CustomEvent('booking:settings-updated', { detail: { settings: state.data.settings, today: state.data.today, technicians: state.data.technicians } }));
       let pendingGateRefresh = null;
       window.dispatchEvent(new CustomEvent('booking:record-data-changed', { detail: { waitUntil: promise => { pendingGateRefresh = promise; } } }));
       if (pendingGateRefresh && await pendingGateRefresh === false) return false;
@@ -901,7 +901,7 @@
       syncServerClock(result.serverNow);
       if (result.settings) {
         state.data.settings = { ...state.data.settings, ...result.settings };
-        window.dispatchEvent(new CustomEvent('booking:settings-updated', { detail: { settings: state.data.settings, today: state.data.today } }));
+        window.dispatchEvent(new CustomEvent('booking:settings-updated', { detail: { settings: state.data.settings, today: state.data.today, technicians: state.data.technicians } }));
       }
       // Settings received with the result can close an out-of-policy date.
       if (!current()) return;

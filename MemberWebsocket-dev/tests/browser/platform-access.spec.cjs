@@ -5273,7 +5273,9 @@ test('native merchant offer forms use exact tenant definitions and keep ticket c
 });
 
 test('native booking settings retain the real settings transactions without reading operational records',async({page})=>{
- test.setTimeout(45000);
+ // Added month-policy transactions and retained all original UI journeys;
+ // allow their extra work in the suite budget, not a longer locator wait.
+ test.setTimeout(60000);
  const h=await businessFixture();
  try{
   await installRootSettingsFixture(h.db);
