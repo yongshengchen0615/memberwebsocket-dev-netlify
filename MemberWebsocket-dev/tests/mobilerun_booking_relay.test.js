@@ -401,3 +401,125 @@ test('AC-RELAY-START-EMPTY: newly ready phone with cancelled last booking stops 
   assert.equal(snapshots,resolution==='owned'?2:1);
  }
 });
+
+test('AC-888 warm successful receipt may await at most one new authorized claim under same lease',async()=>{
+ const {relayTick}=await load();
+ const active={id:'first',state:'running',taskId:'task-first',reference:seed.reference,destination:'甲群'};
+ for(const scenario of [
+  {name:'sent',fresh:{phase:'owned',enabled:true,queued:2,active:null},allow:true,expect:['sent','warm','submit','record','release']},
+  {name:'cross-shop older / revoked',fresh:{phase:'owned',enabled:true,queued:2,active:null},allow:false,expect:['sent','warm','release']},
+  {name:'fresh disabled',fresh:{phase:'owned',enabled:false,queued:2,active:null},allow:true,expect:['sent','release']},
+  {name:'fresh busy',fresh:{phase:'owned',enabled:true,queued:2,active:null},busyAfter:true,allow:true,expect:['sent','release']},
+  {name:'fresh not ready',fresh:{phase:'owned',enabled:true,queued:2,active:null},stateAfter:'stopped',allow:true,expect:['sent','release']},
+  {name:'empty',fresh:{phase:'owned',enabled:true,queued:0,active:null},allow:true,expect:['sent','release']},
+  {name:'unknown receipt',outcome:'uncertain',fresh:{phase:'owned',enabled:true,queued:2,active:null},allow:true,expect:['review','release']},
+  {name:'failed durable outcome',durable:false,fresh:{phase:'owned',enabled:true,queued:2,active:null},allow:true,expect:['sent','release']},
+  {name:'slow inspection',slow:true,fresh:{phase:'owned',enabled:true,queued:2,active:null},allow:true,expect:['sent','release']},
+  {name:'submit unknown never replay',fresh:{phase:'owned',enabled:true,queued:2,active:null},allow:true,submitUnknown:true,expect:['sent','warm','submit','review','release']},
+  {name:'dispatch revoked never send again',fresh:{phase:'owned',enabled:true,queued:2,active:null},allow:true,submitRevoked:true,expect:['sent','warm','submit','cancelled','release']},
+ ]){
+  const calls=[];let snapshots=0,statuses=0,elapsed=0;
+  const queue={
+   acquire:async()=> 'lease',release:async l=>{assert.equal(l,'lease');calls.push('release');},
+   snapshot:async l=>{assert.equal(l,'lease');return ++snapshots===1?{phase:'owned',enabled:true,queued:2,active,idleGraceElapsed:false}:scenario.fresh;},
+   finish:async(l,id,status)=>{assert.equal(l,'lease');calls.push(status);return scenario.durable!==false;},
+   claim:async()=>assert.fail('warm continuation must not use unguarded claim'),
+   claimWarm:async(l,finished)=>{assert.equal(l,'lease');assert.equal(finished,active.id);calls.push('warm');return scenario.allow?{id:'second',booking:{...seed,reference:'TEST-11223345'},destination:'甲群',reference:'TEST-11223345'}:null;},
+   recordTask:async(l,id)=>{assert.equal(l,'lease');assert.equal(id,'second');calls.push('record');return true;},
+   markIdle:async()=>assert.fail('queued work must not be marked idle'),
+   reserveStopIfEmpty:async()=>assert.fail('warm path must not stop'),
+  };
+  const phone={
+   status:async()=>++statuses===1?{state:'ready',busy:false}:{state:scenario.stateAfter??'ready',busy:scenario.busyAfter===true},
+   inspect:async()=>{if(scenario.slow)elapsed=13000;return {terminal:true,status:'completed',output:{outcome:scenario.outcome??'sent_observed',reference:active.reference,chat:active.destination}};},
+   submit:async entry=>{assert.equal(entry.id,'second');calls.push('submit');if(scenario.submitUnknown)throw Error('unknown');if(scenario.submitRevoked)throw Error('RELAY_DESTINATION_UNAUTHORIZED');return 'new-task';},
+  };
+  assert.equal(await relayTick({queue,phone,now:()=>elapsed}),'inspect');
+  assert.deepEqual(calls,scenario.expect,scenario.name);
+  assert.ok(statuses<=2,scenario.name);
+ }
+});
+
+test('AC-888 a late same-shop arrival after receipt avoids idle when guarded claim succeeds; observe only duration and outcome',async()=>{
+ const {relayTick}=await load();
+ const active={id:'first',state:'running',taskId:'first-task',reference:seed.reference,destination:'甲群'};
+ let snapshots=0,elapsed=0,attempts=0,marks=0,release=0;const metrics=[];
+ const queue={
+  acquire:async()=> 'lease',release:async()=>{release++;},
+  snapshot:async()=>++snapshots===1?{phase:'owned',enabled:true,queued:0,active,idleGraceElapsed:false}:{phase:'owned',enabled:true,queued:1,active:null},
+  finish:async()=>{elapsed+=5;return true;},
+  markIdle:async()=>{marks++;elapsed+=5;return false;}, // a late arrival prevented idle
+  claimWarm:async(_l,finished)=>{assert.equal(finished,active.id);elapsed+=5;return {id:'second',booking:seed,destination:'甲群',reference:seed.reference};},
+  recordTask:async()=>{elapsed+=5;return true;},
+  reserveStopIfEmpty:async()=>assert.fail('cannot stop with a new arrival'),
+ };
+ const phone={
+  status:async()=>{elapsed+=5;return {state:'ready',busy:false};},
+  inspect:async()=>({terminal:true,status:'completed',output:{outcome:'sent_observed',reference:active.reference,chat:active.destination}}),
+  submit:async()=>{attempts++;elapsed+=5;return 'second-task';},
+ };
+ assert.equal(await relayTick({queue,phone,now:()=>elapsed,onWarmContinuation:event=>{metrics.push(event);throw Error('logging unavailable');}}),'inspect');
+ assert.deepEqual(metrics,[{elapsedMs:25,outcome:'claim'}]);
+ assert.deepEqual([marks,attempts,release,snapshots],[1,1,1,2]);
+});
+
+test('AC-RELAY-PHASE-TIMING-001: report only successful durable readiness/stopping observations and never block phone lifecycle',async()=>{
+ const {relayTick}=await load();
+ for(const [phase,result,elapsed,expected,stage] of [
+  ['starting','owned',1600,'reconciled','reserve_start_to_observed_ready'],
+  ['starting','stopping',1800,'reserve_stop','reserve_start_to_observed_ready'],
+  ['starting','changed',2100,'changed',null],
+  ['starting','owned',undefined,'reconciled',null],
+  ['starting','owned',-1,'reconciled',null],
+  ['starting','owned','10','reconciled',null],
+  ['stopping',true,800,'reconciled','reserve_stop_to_observed_stopped'],
+  ['stopping',false,900,'changed',null],
+  ['owned',true,900,'reconciled',null],
+  ['stopping',true,Infinity,'reconciled',null],
+ ]){
+  let snapshots=0,stopped=0,released=0;
+  const observations=[];
+  const queue={
+   acquire:async()=> 'lease',
+   release:async()=>{released++},
+   snapshot:async()=>({phase:snapshots++===0?phase:'owned',enabled:true,queued:0,active:null}),
+   reconcileReady:async()=>({phase:result,phaseElapsedMs:elapsed}),
+   reconcileDevice:async()=>({changed:result,phaseElapsedMs:elapsed}),
+  };
+  const phone={status:async()=>({state:phase==='starting'?'ready':'stopped',busy:false}),stop:async()=>{stopped++}};
+  assert.equal(await relayTick({queue,phone,onPhaseObservation:observation=>{observations.push(observation);throw Error('logger unavailable');}}),expected);
+  assert.deepEqual(observations,stage?[{stage,elapsedMs:elapsed}]:[]);
+  assert.equal(stopped,phase==='starting'&&result==='stopping'?1:0);
+  assert.equal(released,1);
+ }
+});
+
+test('AC-888 provider terminal response includes bounded aggregate runtime, steps and task credits without exposing raw task data',async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const id='10000000-0000-4000-8000-000000000098';
+ let calls=0;
+ const phone=mobilerunPhone({key:'mock',deviceId:id,fetchImpl:async()=>{
+  calls++;
+  const fields=calls===1?{terminal:false,status:'running'}:calls===2?{terminal:true,status:'completed',createdAt:'2026-12-22T00:00:00Z',claimedAt:'2026-12-22T00:00:03Z',finishedAt:'2026-12-22T00:00:10Z',steps:6,creditsUsed:0.3}:{terminal:true,status:'failed',createdAt:'bad',claimedAt:'2026-12-22T00:00:10Z',finishedAt:'2026-12-22T00:00:09Z',steps:-2,creditsUsed:'9'};
+  return new Response(JSON.stringify({task:{id:'known',deviceId:id,...fields,task:'private text',output:{outcome:'uncertain'}}}));
+ }});
+ assert.equal((await phone.inspect('known')).metrics,undefined);
+ const receipt=await phone.inspect('known');
+ assert.deepEqual(receipt.metrics,{providerQueueMs:3000,providerRunMs:7000,steps:6,taskCredits:0.3});
+ assert.equal(JSON.stringify(receipt.metrics).includes('private'),false);
+ assert.equal((await phone.inspect('known')).metrics,undefined);
+ assert.equal(calls,3);
+});
+
+test('AC-888 provider task metrics emit once only after durable terminal outcome; logging cannot cause resubmission',async()=>{
+ const {relayTick}=await load();
+ const active={id:'first',state:'running',taskId:'task-first',reference:seed.reference,destination:'甲群'};
+ for(const [durable,terminal,outcome,expected] of [[true,true,'sent_observed','sent'],[true,true,'uncertain','review'],[false,true,'sent_observed',null],[true,false,'sent_observed',null]]){
+  const metrics=[];let finishCalls=0,releaseCalls=0;
+  const queue={acquire:async()=> 'lease',snapshot:async()=>({phase:'owned',active,queued:0,idleGraceElapsed:false}),finish:async()=>{finishCalls++;return durable;},markIdle:async()=>true,release:async()=>{releaseCalls++;}};
+  const phone={status:async()=>({state:'ready',busy:false}),inspect:async()=>({terminal,status:terminal?'completed':'running',output:{outcome,chat:active.destination,reference:active.reference},metrics:{providerRunMs:8000,steps:4,taskCredits:0.2}}),submit:async()=>assert.fail('metrics are not authorization')};
+  assert.equal(await relayTick({queue,phone,onTaskMetrics:m=>{metrics.push(m);throw Error('log error');}}),'inspect');
+  assert.deepEqual(metrics,expected?[{outcome:expected,providerRunMs:8000,steps:4,taskCredits:0.2}]:[]);
+  assert.equal(finishCalls,terminal?1:0);assert.equal(releaseCalls,1);
+ }
+});

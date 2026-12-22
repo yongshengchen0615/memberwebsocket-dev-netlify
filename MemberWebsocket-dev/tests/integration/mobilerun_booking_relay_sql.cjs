@@ -763,7 +763,7 @@ for(const agedQueue of [false,true])test('AC-RELAY-MULTI-009 new-shop audits, ro
    returns bigint language sql as $$ insert into net.calls values($2); select 1::bigint $$;
    insert into vault.decrypted_secrets values('mobilerun_relay_worker_secret','synthetic-worker-secret');`);
   for(const migration of [sql,cancelSql,routingSql])await db.exec(migration);
-  for(const file of ['20261218085800_mobilerun_contact_authorization.sql','20261219000500_mobilerun_multishop_event_scope.sql','20261219001000_mobilerun_shared_device.sql','20261219001500_mobilerun_shared_dispatch.sql','20261219002000_mobilerun_multishop_payload.sql','20261219002500_mobilerun_connect_shared_worker.sql','20261219003000_mobilerun_shop_activation.sql','20261219003500_mobilerun_queue_cleanup.sql','20261219004000_mobilerun_shop_status.sql','20261219004500_mobilerun_self_serve_activation.sql','20261219071000_mobilerun_legacy_contact_confirmation.sql','20261219083630_mobilerun_save_and_enable_route.sql','20261219103200_mobilerun_contact_failure_reason.sql','20261219113200_mobilerun_recent_room_queue.sql','20261220003000_mobilerun_relay_queue_wait_observation.sql','20261222084301_mobilerun_female_onsite_snapshot.sql']){
+  for(const file of ['20261218085800_mobilerun_contact_authorization.sql','20261219000500_mobilerun_multishop_event_scope.sql','20261219001000_mobilerun_shared_device.sql','20261219001500_mobilerun_shared_dispatch.sql','20261219002000_mobilerun_multishop_payload.sql','20261219002500_mobilerun_connect_shared_worker.sql','20261219003000_mobilerun_shop_activation.sql','20261219003500_mobilerun_queue_cleanup.sql','20261219004000_mobilerun_shop_status.sql','20261219004500_mobilerun_self_serve_activation.sql','20261219071000_mobilerun_legacy_contact_confirmation.sql','20261219083630_mobilerun_save_and_enable_route.sql','20261219103200_mobilerun_contact_failure_reason.sql','20261219113200_mobilerun_recent_room_queue.sql','20261220003000_mobilerun_relay_queue_wait_observation.sql','20261222084301_mobilerun_female_onsite_snapshot.sql','20261222122200_mobilerun_device_webhook_wake.sql']){
    await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations',file),'utf8'));
   }
   const get=async(q,args=[])=>(await db.query(q,args)).rows[0]?.v;
@@ -809,6 +809,13 @@ for(const agedQueue of [false,true])test('AC-RELAY-MULTI-009 new-shop audits, ro
   assert.deepEqual((await db.query('select body from net.calls')).rows,[{body:{}}]);
   const worker=(tenant,action,lease=null,id=null,val=null)=>get('select public.mobilerun_relay_worker($1,$2,$3,$4,$5) v',[tenant,action,lease,id,val]);
   const next=()=>get('select public.mobilerun_relay_next_tenant() v');
+  // Device callbacks never select a tenant, mark a task, or initiate a new boot.
+  const hint=id=>get('select public.mobilerun_relay_webhook_wake_device($1) v',[id]);
+  const allOff=crypto.randomUUID(),leaseHeld=crypto.randomUUID(),ready=crypto.randomUUID();
+  assert.equal(await hint(allOff),false,'queued but all lanes off: do not boot from callback');
+  assert.equal(await get("select count(*)::int v from platform_private.mobilerun_device_webhook_receipts where event_id=$1",[allOff]),1);
+  assert.equal(await get("select has_function_privilege('authenticated','public.mobilerun_relay_webhook_wake_device(uuid)','execute') v"),false);
+  assert.equal(await get("select has_table_privilege('service_role','platform_private.mobilerun_device_webhook_receipts','select') v"),false);
   if(agedQueue)await db.query("update platform_private.mobilerun_contact_grants set granted_at=clock_timestamp()-interval '10 minutes' where tenant_id=$1",[B]);
   // Arrange a deterministic A/B/A/B sequence within merchant B, after each grant starts.
   await db.query(`with q as (
@@ -819,14 +826,24 @@ for(const agedQueue of [false,true])test('AC-RELAY-MULTI-009 new-shop audits, ro
    from q where j.id=q.id`,[B,agedQueue]);
   const completed=new Map();
   const bRoomOrder=[];
-  const lease=await worker(A,'acquire');
+  let lease=await worker(A,'acquire');
   assert.equal(await worker(A,'resume',lease),true);
+  await worker(A,'release',lease);
+  assert.equal(await hint(crypto.randomUUID()),true,'starting owner is eligible for readiness reconciliation');
+  assert.equal(await next(),A,'starting owner outranks other queued merchants');
+  lease=await worker(A,'acquire');
+  assert.equal(await hint(leaseHeld),false,'live lease owns transitions');
   assert.equal(await worker(A,'reconcile',lease,null,'ready'),true);
   await worker(A,'release',lease);
+  const originalPriority=await next();
+  assert.equal(await hint(ready),true);
+  assert.equal(await hint(ready),false,'duplicate receipt is durably suppressed');
+  assert.equal(await hint(allOff),false,'previously ignored receipt cannot become a new wake');
+  assert.equal(await next(),originalPriority,'callback cannot alter cross-shop scheduler priority');
   for(let n=0;n<6;n++){
    const tenant=await next();
    assert.ok(tenant);
-   const key=await worker(tenant,'acquire');
+   let key=await worker(tenant,'acquire');
    const job=await worker(tenant,'claim',key);
    assert.ok(job);
    assert.ok(Number.isSafeInteger(job.queueElapsedMs) && job.queueElapsedMs>=0,'claim returns a non-negative integer queue duration');
@@ -843,12 +860,26 @@ for(const agedQueue of [false,true])test('AC-RELAY-MULTI-009 new-shop audits, ro
    assert.equal(job.eventKind,prior.length?'cancelled':'created');
    completed.set(dest,[...prior,job.eventKind]);
    assert.equal(await worker(tenant,'record_task',key,job.id,'synthetic-receipt-'+n),true);
+   if(n===0){
+    await worker(tenant,'release',key);
+    const activeHint=crypto.randomUUID();
+    assert.equal(await hint(activeHint),true,'active running task can be reconciled');
+    assert.equal(await get('select webhook_seen v from platform_private.mobilerun_booking_relay_jobs where id=$1',[job.id]),false,'device event cannot substitute task receipt');
+    assert.equal(await next(),tenant,'active task takes precedence');
+    key=await worker(tenant,'acquire');
+   }
    assert.equal(await get('select public.mobilerun_relay_webhook_wake_task($1) v',['synthetic-receipt-'+n]),true);
    await db.query("update platform_private.mobilerun_booking_relay_lanes set idle_since=now()-interval '2 min' where tenant_id=$1",[tenant]);
    assert.equal(await worker(tenant,'reserve_stop',key),false);
    assert.equal(await worker(tenant,'finish',key,job.id,'sent'),true);
    assert.equal(await worker(tenant,'reserve_stop',key),n===5);
-   if(n===5)assert.equal(await worker(tenant,'reconcile',key,null,'stopped'),true);
+   if(n===5){
+    await worker(tenant,'release',key);
+    assert.equal(await hint(crypto.randomUUID()),true,'stopping owner is eligible for stopped reconciliation');
+    assert.equal(await next(),tenant);
+    key=await worker(tenant,'acquire');
+    assert.equal(await worker(tenant,'reconcile',key,null,'stopped'),true);
+   }
    await worker(tenant,'release',key);
   }
   assert.deepEqual(bRoomOrder,agedQueue
@@ -857,6 +888,11 @@ for(const agedQueue of [false,true])test('AC-RELAY-MULTI-009 new-shop audits, ro
   agedQueue?'aged waiting rooms keep FIFO priority':'finish queued work in the last confirmed room before moving');
   assert.deepEqual([...completed.keys()].sort(),[A+':甲店櫃檯',B+':乙店主管',B+':乙店櫃檯'].sort());
   assert.equal(await next(),null);
+  assert.equal(await hint(crypto.randomUUID()),false,'no owned lane and no pending jobs');
+  await db.query("insert into platform_private.mobilerun_device_webhook_receipts values($1,clock_timestamp()-interval '26 hours')",[first]);
+  assert.equal(await hint(crypto.randomUUID()),false);
+  assert.equal(await get("select count(*)::int v from platform_private.mobilerun_device_webhook_receipts where event_id=$1",[first]),0,'bounded retention prunes old receipts without an extra timer');
+  assert.equal(await get("select count(*)::int v from platform_private.mobilerun_device_webhook_receipts where event_id=$1",[ready]),1);
   assert.equal(await get("select count(*)::int v from platform_private.mobilerun_booking_relay_jobs where status='sent' and booking_id=$1",[first]),6);
   assert.equal(await get("select count(*)::int v from platform_private.mobilerun_booking_relay_jobs"),6);
  }finally{await db.close();}
@@ -981,7 +1017,7 @@ test('AC-RELAY-QUOTA-001 finite merchant quota reserves ordered destinations and
    create table ${schema}.booking_services(id uuid,female_requires_female_technician boolean);
    create table ${schema}.members(id uuid,salutation text);`);
   for(const migration of [sql,cancelSql,routingSql])await db.exec(migration);
-  for(const file of ['20261218085800_mobilerun_contact_authorization.sql','20261219000500_mobilerun_multishop_event_scope.sql','20261219001000_mobilerun_shared_device.sql','20261219002000_mobilerun_multishop_payload.sql','20261219003000_mobilerun_shop_activation.sql','20261219004000_mobilerun_shop_status.sql','20261219004500_mobilerun_self_serve_activation.sql','20261219071000_mobilerun_legacy_contact_confirmation.sql','20261219083630_mobilerun_save_and_enable_route.sql','20261219103200_mobilerun_contact_failure_reason.sql','20261220003000_mobilerun_relay_queue_wait_observation.sql','20261222073300_mobilerun_explicit_route_switch.sql','20261222074000_mobilerun_merchant_forwarding_quota.sql','20261222084301_mobilerun_female_onsite_snapshot.sql','20261222084302_mobilerun_start_empty_stop.sql','20261222084303_mobilerun_cancelled_live_guard.sql','20261222105300_mobilerun_cancel_per_delivered_room.sql']){
+  for(const file of ['20261218085800_mobilerun_contact_authorization.sql','20261219000500_mobilerun_multishop_event_scope.sql','20261219001000_mobilerun_shared_device.sql','20261219002000_mobilerun_multishop_payload.sql','20261219003000_mobilerun_shop_activation.sql','20261219004000_mobilerun_shop_status.sql','20261219004500_mobilerun_self_serve_activation.sql','20261219071000_mobilerun_legacy_contact_confirmation.sql','20261219083630_mobilerun_save_and_enable_route.sql','20261219103200_mobilerun_contact_failure_reason.sql','20261220003000_mobilerun_relay_queue_wait_observation.sql','20261222073300_mobilerun_explicit_route_switch.sql','20261222074000_mobilerun_merchant_forwarding_quota.sql','20261222084301_mobilerun_female_onsite_snapshot.sql','20261222084302_mobilerun_start_empty_stop.sql','20261222084303_mobilerun_cancelled_live_guard.sql','20261222105300_mobilerun_cancel_per_delivered_room.sql','20261222122400_mobilerun_relay_phase_observation.sql']){
    if(file==='20261219103200_mobilerun_contact_failure_reason.sql')await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261219003500_mobilerun_queue_cleanup.sql'),'utf8'));
    await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations',file),'utf8'));
   }
@@ -1146,13 +1182,18 @@ test('AC-RELAY-QUOTA-001 finite merchant quota reserves ordered destinations and
   await db.query("update platform_private.mobilerun_booking_relay_jobs set status='cancelled',failure_reason='route_revoked' where tenant_id=$1 and status='queued'",[A]);
   const bootEmpty='20000000-0000-4000-8000-000000000009';
   await beginBoot(bootEmpty);
-  assert.equal(await worker('reconcile_start','ready'),'stopping','empty global queue skips idle countdown');
+  const startupObserved=await worker('reconcile_start','ready_observed');
+  assert.equal(startupObserved.phase,'stopping','empty global queue skips idle countdown');
+  assert.ok(Number.isSafeInteger(startupObserved.phaseElapsedMs)&&startupObserved.phaseElapsedMs>=0);
   assert.equal(await worker('reconcile_start','ready'),null,'same startup cannot reserve a second stop');
   const laterJob='20000000-0000-4000-8000-000000000010';
   await record(laterJob);await audit(laterJob,'BOOKING_REQUESTED');
   assert.equal((await jobs(B,laterJob))[0].status,'queued','arrival during stop reservation remains queued');
   assert.equal((await worker('snapshot')).phase,'stopping');
-  assert.equal(await worker('reconcile','stopped'),true);
+  const stopObserved=await worker('reconcile','stopped_observed');
+  assert.equal(stopObserved.changed,true);
+  assert.ok(Number.isSafeInteger(stopObserved.phaseElapsedMs)&&stopObserved.phaseElapsedMs>=0);
+  assert.deepEqual(await worker('reconcile','stopped_observed'),{changed:false});
   assert.equal(await worker('resume'),true,'new work can wake after the observed stop');
   // Latest acceptance: cancellation is independently decided by each room.
   await cancelDirect(laterJob);
@@ -1291,6 +1332,48 @@ test('AC-RELAY-QUOTA-001 finite merchant quota reserves ordered destinations and
   await assert.rejects(quota(root,A,'unlimited-off',0,activeQuota.revision),/RELAY_QUOTA_BELOW_RESERVED/);
   assert.deepEqual(await read(A),activeQuota,'failed switch rolls back flag and revision');
   assert.ok((await jobs(A,active)).some(j=>j.status==='running'&&j.quota_state===null));
+  // Warm claim after a true durable sent receipt must still follow the
+  // global oldest eligible merchant, and retain current quota/route guards.
+  await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261222122300_mobilerun_relay_warm_claim.sql'),'utf8'));
+  await db.query("update platform_private.mobilerun_booking_relay_jobs set status='cancelled',failure_reason='route_revoked' where status in ('queued','running','submitting')");
+  await db.query("update platform_private.mobilerun_booking_relay_lanes set phase='off',lease_id=null,lease_until=null,idle_since=null");
+  const bRoute=await get("select public.platform_mobilerun_route_settings($1,$2,'read',null,null,null,null) v",[root,B]);
+  await get('select public.platform_mobilerun_save_enabled_route($1,$2,$3,$4,$5) v',[root,B,bRoute.epoch,bRoute.revision,[rooms[0]]]);
+  const bQuota=await read(B);
+  await quota(root,B,'increase',5,bQuota.revision);
+  const warmFirst='20000000-0000-4000-8000-000000000024',warmOther='20000000-0000-4000-8000-000000000025',warmNext='20000000-0000-4000-8000-000000000026';
+  await record(warmFirst);await audit(warmFirst,'BOOKING_REQUESTED');
+  const warmLease=await worker('acquire');
+  assert.ok(warmLease);
+  assert.equal(await worker('resume',null,warmLease),true);
+  assert.equal(await worker('reconcile_start','ready',warmLease),'owned');
+  const warmJob=await worker('claim',null,warmLease);
+  assert.equal(warmJob.bookingId,warmFirst);
+  assert.equal(await get("select public.mobilerun_relay_worker($1,'record_task',$2,$3,'warm-first') v",[B,warmLease,warmJob.id]),true);
+  const warm=(id=warmJob.id,token=warmLease,tenant=B)=>get('select public.mobilerun_relay_claim_warm($1,$2,$3) v',[tenant,token,id]);
+  assert.equal(await warm(),null,'active original cannot claim next');
+  await db.query("insert into business_0870f970075f444dba5388374ffc2706.bookings values($1,'pending')",[warmOther]);
+  await enqueue(A,warmOther);
+  await record(warmNext);await audit(warmNext,'BOOKING_REQUESTED');
+  assert.equal(await get("select public.mobilerun_relay_record_outcome($1,$2,$3,'sent',null) v",[B,warmLease,warmJob.id]),true);
+  assert.equal(await warm(warmJob.id,'30000000-0000-4000-8000-000000000099'),null,'stale lease');
+  assert.equal(await warm(warmJob.id,warmLease,A),null,'other merchant cannot use this lease or previous receipt');
+  assert.equal(await warm(),null,'older other shop must receive its normal turn');
+  assert.equal((await jobs(B,warmNext))[0].status,'queued');
+  // Simulate the other shop's cancellation, not as a production action.
+  await db.query("update platform_private.mobilerun_booking_relay_jobs set status='cancelled',failure_reason='route_revoked' where tenant_id=$1 and booking_id=$2 and status='queued'",[A,warmOther]);
+  const after=await warm();
+  assert.equal(after.bookingId,warmNext);
+  assert.equal(after.destination,rooms[0]);
+  assert.ok(Number.isSafeInteger(after.queueElapsedMs));
+  assert.equal(await warm(),null,'only one active entry; repeated claim blocked');
+  assert.equal((await jobs(B,warmNext))[0].quota_state,'reserved','warm claim cannot spend reserved credit before confirmation');
+  assert.equal(await get("select public.mobilerun_relay_worker($1,'record_task',$2,$3,'warm-next') v",[B,warmLease,after.id]),true);
+  assert.equal(await get("select public.mobilerun_relay_record_outcome($1,$2,$3,'sent',null) v",[B,warmLease,after.id]),true);
+  assert.equal((await jobs(B,warmNext))[0].quota_state,'charged');
+  assert.equal(await warm(after.id),null,'no eligible queue, no replay or charge');
+  assert.equal(await get("select has_function_privilege('authenticated','public.mobilerun_relay_claim_warm(uuid,uuid,uuid)','execute') v"),false);
+
 
 
  }finally{await db.close();}
@@ -1341,4 +1424,64 @@ test('AC-RELAY-ROOT-ROOMS-001: only named confirmed sends for selected merchant 
   for(const role of ['anon','authenticated'])assert.equal(await get("select has_function_privilege($1,'public.platform_root_mobilerun_sent_rooms(text,text,uuid[])','execute') v",[role]),false);
   assert.equal(await get("select has_function_privilege('service_role','public.platform_root_mobilerun_sent_rooms(text,text,uuid[])','execute') v"),true);
  } finally {await db.close();}
+});
+
+test('AC-RELAY-PHASE-TIMING-002: phase stamps survive lease updates and measure only actual durable observations',async()=>{
+ const db=new PGlite();
+ try{
+  await db.exec('create role anon; create role authenticated; create role service_role; create schema platform_private; create table platform_private.tenants(id uuid primary key,runtime_schema text,slug text);');
+  for(const migration of [sql,cancelSql,routingSql])await db.exec(migration);
+  const migration=name=>readFileSync(resolve(__dirname,'../../supabase/migrations',name),'utf8');
+  await db.exec("create function platform_private.mobilerun_queue_disposition(platform_private.mobilerun_booking_relay_jobs) returns text language sql stable as $$select null::text$$");
+  await db.exec(migration('20261220003000_mobilerun_relay_queue_wait_observation.sql'));
+  await db.exec(migration('20261222084302_mobilerun_start_empty_stop.sql'));
+  await db.query('insert into platform_private.tenants(id) values($1),($2)',[A,B]);
+  await db.query("insert into platform_private.mobilerun_booking_relay_lanes(tenant_id,enabled,phase) values($1,true,'starting'),($2,true,'off')",[A,B]);
+  await db.exec(migration('20261222122400_mobilerun_relay_phase_observation.sql'));
+  const get=async(q,args=[])=>(await db.query(q,args)).rows[0]?.v;
+  const run=(tenant,action,lease=null,value=null)=>get('select public.mobilerun_relay_worker($1,$2,$3,null,$4) v',[tenant,action,lease,value]);
+  const stamp=t=>get('select phase_changed_at::text v from platform_private.mobilerun_booking_relay_lanes where tenant_id=$1',[t]);
+  const oldLease=await run(A,'acquire');
+  assert.equal(await stamp(A),null,'migration and lease renewal never invent a preexisting reservation time');
+  assert.deepEqual(await run(A,'reconcile_start',oldLease,'ready_observed'),{phase:'stopping'},'old unknown boot duration omitted');
+  const stopStamp=await stamp(A);assert.ok(stopStamp);
+  assert.equal(await run(A,'reconcile','30000000-0000-4000-8000-000000000099','stopped_observed'),null,'wrong lease cannot reconcile');
+  assert.equal(await stamp(A),stopStamp);
+  assert.equal(await run(A,'release',oldLease),true);
+  const lease=await run(A,'acquire');
+  assert.equal(await stamp(A),stopStamp,'release and acquire do not change the stop timestamp');
+  const observed=await run(A,'reconcile',lease,'stopped_observed');
+  assert.equal(observed.changed,true);assert.ok(Number.isSafeInteger(observed.phaseElapsedMs)&&observed.phaseElapsedMs>=0);
+  const offStamp=await stamp(A);assert.notEqual(offStamp,stopStamp);
+  const expectedMs=async(before,after)=>Number(await get('select floor(extract(epoch from ($2::timestamptz-$1::timestamptz))*1000)::bigint v',[before,after]));
+  assert.equal(observed.phaseElapsedMs,await expectedMs(stopStamp,offStamp),'measurement is exactly the durable database transition interval');
+  assert.deepEqual(await run(A,'reconcile',lease,'stopped_observed'),{changed:false});
+  assert.equal(await stamp(A),offStamp);
+  // Known boot: repeated phase/idle writes cannot reset the reservation.
+  await db.query("update platform_private.mobilerun_booking_relay_lanes set phase='starting' where tenant_id=$1",[A]);
+  const startStamp=await stamp(A);assert.ok(startStamp);
+  await db.query("update platform_private.mobilerun_booking_relay_lanes set phase='starting',idle_since=clock_timestamp() where tenant_id=$1",[A]);
+  assert.equal(await stamp(A),startStamp);
+  const startObserved=await run(A,'reconcile_start',lease,'ready_observed');
+  assert.equal(startObserved.phase,'stopping');
+  assert.equal(startObserved.phaseElapsedMs,await expectedMs(startStamp,await stamp(A)));
+  assert.equal(await run(A,'reconcile',lease,'stopped'),true);
+  // Legacy return shapes remain the original primitives.
+  await db.query("update platform_private.mobilerun_booking_relay_lanes set phase='starting' where tenant_id=$1",[A]);
+  assert.equal(await run(A,'reconcile_start',lease,'ready'),'stopping');
+  assert.equal(await run(A,'reconcile',lease,'stopped'),true);
+  await db.query("update platform_private.mobilerun_booking_relay_lanes set phase='owned' where tenant_id=$1",[A]);
+  assert.deepEqual(await run(A,'reconcile',lease,'stopped_observed'),{changed:true},'unexpected stop without reservation is unmeasured');
+  // The trigger protects timestamps on repeated updates. Simulate an invalid
+  // historic clock only through a deliberately disabled trigger in this fixture.
+  for(const invalid of ['infinity','2099-01-01T00:00:00Z']){
+   await db.query("update platform_private.mobilerun_booking_relay_lanes set phase='starting' where tenant_id=$1",[A]);
+   await db.exec('alter table platform_private.mobilerun_booking_relay_lanes disable trigger mobilerun_relay_stamp_phase');
+   await db.query('update platform_private.mobilerun_booking_relay_lanes set phase_changed_at=$2 where tenant_id=$1',[A,invalid]);
+   await db.exec('alter table platform_private.mobilerun_booking_relay_lanes enable trigger mobilerun_relay_stamp_phase');
+   assert.deepEqual(await run(A,'reconcile_start',lease,'ready_observed'),{phase:'stopping'});
+   assert.equal(await run(A,'reconcile',lease,'stopped'),true);
+  }
+  assert.equal(await get("select has_function_privilege('authenticated','platform_private.mobilerun_relay_stamp_phase()','execute') v"),false);
+ }finally{await db.close();}
 });
