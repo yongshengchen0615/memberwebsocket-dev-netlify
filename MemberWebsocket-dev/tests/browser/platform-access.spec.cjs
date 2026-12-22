@@ -7852,14 +7852,14 @@ test('AC-895-001 root relay editor edits only the opened merchant without queryi
  expect(await page.evaluate(()=>window.relayCalls.some(c=>c.action.endsWith('.reports')))).toBe(false);
  await page.getByRole('button',{name:'新增聊天室'}).click();
  await page.getByRole('textbox',{name:'聊天室 2',exact:true}).fill('乙櫃檯');
- await page.getByRole('button',{name:'儲存並啟用轉傳'}).click();
+ await page.getByRole('button',{name:'儲存',exact:true}).click();
  await expect(page.getByRole('status').filter({hasText:'已儲存並啟用轉傳'})).toBeVisible();
  expect(await page.evaluate(()=>window.relayCalls.find(c=>c.action.endsWith('.saveEnabled')).body)).toMatchObject({
   tenantId:'fixture-shop',names:['甲櫃檯','乙櫃檯'],epoch:'e1',revision:'v1',
  });
  await page.getByRole('button',{name:'刪除',exact:true}).last().click();
  await page.getByRole('button',{name:'刪除',exact:true}).last().click();
- await page.getByRole('button',{name:'儲存聊天室設定'}).click();
+ await page.getByRole('button',{name:'儲存',exact:true}).click();
  await expect(page.getByRole('status').filter({hasText:'這間商家不會轉傳新的預約通知'})).toBeVisible();
  expect(await page.evaluate(()=>window.relayCalls.filter(c=>c.action.endsWith('.saveEnabled')).at(-1).body)).toMatchObject({
   tenantId:'fixture-shop',names:[],epoch:'e2',revision:'v2',
@@ -7940,7 +7940,7 @@ test('AC-895-003 relay editor clears an in-flight result when the merchant is no
   window.RootMobilerunSettings.open(panel,()=>new Promise(resolve=>{window.finishRelayRead=resolve;}),
    {id:'fixture-first',name:'商家甲'});
  });
- await expect(page.getByRole('button',{name:'儲存聊天室設定'})).toBeDisabled();
+ await expect(page.getByRole('button',{name:'儲存',exact:true})).toBeDisabled();
  await page.evaluate(()=>{
   window.RootMobilerunSettings.sync([],true);
   window.finishRelayRead({mode:'dedicated',names:['不能顯示的舊聊天室']});
@@ -7965,8 +7965,8 @@ test('AC-895-004 saving a chat does not indicate forwarding for an unsupported m
  await expect(page.locator('#rootMerchantRelayDispatch')).toHaveText('尚未開放');
  await page.getByRole('button',{name:'新增聊天室'}).click();
  await page.getByRole('textbox',{name:'聊天室 1',exact:true}).fill('甲櫃檯');
- await page.getByRole('button',{name:'儲存並啟用轉傳'}).click();
- await expect(page.locator('#relay form').getByRole('status')).toHaveText('此商家無法開通轉傳。');
+ await page.getByRole('button',{name:'儲存',exact:true}).click();
+ await expect(page.locator('#relay .mobilerun-settings-footer').getByRole('status')).toHaveText('此商家無法開通轉傳。');
  await expect(page.locator('#rootMerchantRelayDispatch')).toHaveText('尚未開放');
  expect(await page.evaluate(()=>window.relayCalls.map(call=>[call.action,call.body.tenantId]))).toEqual([
   ['platform.root.mobilerun.settings.read','fixture-new-shop'],
@@ -7991,7 +7991,7 @@ test('AC-RELAY-MULTI-008 root uses the same save action to enable or clear routi
   window.RootMobilerunSettings.open(document.querySelector('#relay'),request,{id:'fixture-new-shop',name:'新商家'});
  });
  const field=page.getByRole('textbox',{name:'聊天室 1',exact:true});
- const save=page.getByRole('button',{name:'儲存並啟用轉傳'});
+ const save=page.getByRole('button',{name:'儲存',exact:true});
  await expect(page.locator('#rootMerchantRelayDispatch')).toHaveText('等待收件授權');
  await expect(page.getByRole('button',{name:'停止轉傳',exact:true})).toBeHidden();
  await page.getByRole('button',{name:'修改',exact:true}).click();
@@ -8003,7 +8003,7 @@ test('AC-RELAY-MULTI-008 root uses the same save action to enable or clear routi
  await expect(page.locator('#rootMerchantRelayDispatch')).toHaveText('轉傳已開通');
  await expect(page.getByRole('button',{name:'停止轉傳',exact:true})).toHaveCount(0);
  await page.getByRole('button',{name:'刪除',exact:true}).click();
- await page.getByRole('button',{name:'儲存聊天室設定'}).click();
+ await page.getByRole('button',{name:'儲存',exact:true}).click();
  await expect(page.locator('#rootMerchantRelayDispatch')).toHaveText('已停用');
  await expect(field).toHaveCount(0);
  expect(await page.evaluate(()=>window.relayCalls.filter(c=>c.action.endsWith('.saveEnabled')).map(c=>[c.body.names,c.body.enabled]))).toEqual([[['甲櫃檯'],true],[[],false]]);
@@ -8039,7 +8039,7 @@ test('AC-RELAY-LIST-001 edits individual chat rows locally, saves once, and lets
  await rows.nth(1).getByRole('button',{name:'刪除',exact:true}).click();
  await page.getByRole('button',{name:'新增聊天室'}).click();
  await expect(names.nth(1)).toBeFocused();
- const save=page.getByRole('button',{name:'儲存並啟用轉傳'});
+ const save=page.getByRole('button',{name:'儲存',exact:true});
  const writes=()=>page.evaluate(()=>window.relayCalls.filter(c=>c.action.endsWith('.saveEnabled')).map(c=>c.body));
  await save.click();
  await expect(page.getByRole('status').filter({hasText:'請填寫每個聊天室的完整名稱'})).toBeVisible();
@@ -8836,4 +8836,44 @@ test('native Member 360 grant notifies without conflating award: '+mode,async({p
   await expect(notice).toContainText(mode==='services'?'LINE 通知發送失敗':mode==='catalog-error'?'LINE 通知未送出':'LINE 通知已送出');
  }
  expect(calls.filter(b=>['admin.service-grants.add','admin.member-grants.add'].includes(b.action))).toHaveLength(1);
+});
+
+test('AC-895-ROUND2 existing chat names cancel back to the prior value and the single save sits below quota',async({page})=>{
+ await page.setViewportSize({width:320,height:740});
+ await page.setContent('<dialog id="relay" class="root-mobilerun-settings"></dialog>');
+ await page.addStyleTag({content:fs.readFileSync(path.join(root,'platform/platform.css'),'utf8')});
+ await page.addScriptTag({content:fs.readFileSync(path.join(root,'platform/mobilerun-settings.js'),'utf8')});
+ await page.evaluate(()=>{
+  window.relayCalls=[];
+  let names=['甲櫃檯','乙櫃檯'],enabled=true;
+  window.RootMobilerunSettings.open(document.querySelector('#relay'),async(action,body)=>{
+   window.relayCalls.push({action,body});
+   if(action.endsWith('.saveEnabled')){names=body.names;enabled=body.enabled;}
+   return {names,mode:'dedicated',configured:true,revision:'v1',epoch:'e1',testDispatchAvailable:true,
+    activation:{state:enabled?'active':'inactive',enabled},quota:{unlimited:false,available:3,reserved:0,revision:'q'}};
+  },{id:'shop-one',name:'商家甲'});
+ });
+ const dialog=page.locator('#relay'),rows=dialog.getByRole('listitem');
+ const field=rows.first().getByRole('textbox');
+ const writes=()=>page.evaluate(()=>window.relayCalls.filter(c=>c.action.endsWith('.saveEnabled')).map(c=>c.body));
+ await expect(field).toHaveValue('甲櫃檯');await expect(field).not.toBeEditable();
+ await rows.first().getByRole('button',{name:'修改',exact:true}).click();
+ await expect(field).toBeEditable();await field.fill('暫時名稱');
+ await rows.first().getByRole('button',{name:'取消修改',exact:true}).click();
+ await expect(field).toHaveValue('甲櫃檯');await expect(field).not.toBeEditable();
+ await expect(rows.nth(1).getByRole('textbox')).toHaveValue('乙櫃檯');expect(await writes()).toHaveLength(0);
+ await rows.first().getByRole('button',{name:'修改',exact:true}).click();await field.fill('新甲櫃檯');
+ await rows.first().getByRole('button',{name:'完成修改',exact:true}).click();await expect(field).not.toBeEditable();
+ await rows.first().getByRole('button',{name:'修改',exact:true}).click();await field.fill('第二次暫改');
+ await rows.first().getByRole('button',{name:'取消修改',exact:true}).click();await expect(field).toHaveValue('新甲櫃檯');
+ const save=dialog.getByRole('button',{name:'儲存',exact:true}),reload=dialog.getByRole('button',{name:'重新讀取',exact:true});
+ await expect(save).toHaveCount(1);await expect(reload).toHaveCount(1);
+ for(const width of [320,375,768,1280]){
+  await page.setViewportSize({width,height:740});
+  expect(await dialog.evaluate(el=>{const quota=el.querySelector('.mobilerun-quota-section'),footer=el.querySelector('.form-actions');return !!(quota.compareDocumentPosition(footer)&Node.DOCUMENT_POSITION_FOLLOWING)&&el.scrollWidth<=el.clientWidth+1;})).toBe(true);
+ }
+ await dialog.getByRole('checkbox',{name:'啟用 LINE 預約轉傳'}).uncheck();await save.click();
+ await expect(dialog.getByRole('status').filter({hasText:'已儲存，這間商家不會轉傳'})).toBeVisible();
+ expect(await writes()).toEqual([{tenantId:'shop-one',epoch:'e1',revision:'v1',names:['新甲櫃檯','乙櫃檯'],enabled:false,includeQuota:true}]);
+ await reload.click();await expect(field).toHaveValue('新甲櫃檯');await expect(field).not.toBeEditable();
 });

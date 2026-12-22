@@ -352,7 +352,9 @@ html[data-workspace="merchant"] input::placeholder,html[data-workspace="merchant
 .root-mobilerun-settings ul{list-style:none;padding:0;margin:0;display:grid;gap:8px}
 .root-mobilerun-settings li{padding:12px;border:1px solid var(--platform-border-strong);border-radius:8px}
 .root-mobilerun-settings li p{margin:.35em 0}
-.root-mobilerun-settings .form-actions{flex-wrap:wrap}
+.root-mobilerun-settings .form-actions{flex-wrap:wrap;gap:8px}
+.root-mobilerun-settings .mobilerun-settings-footer{margin-top:16px;padding-top:12px;border-top:1px solid var(--platform-border-strong);min-width:0}
+.root-mobilerun-settings .mobilerun-settings-footer [role="status"]{margin:0;overflow-wrap:anywhere}
 .root-mobilerun-settings .mobilerun-section{border:1px solid var(--platform-border-strong);border-radius:12px;padding:12px;min-width:0}
 .root-mobilerun-settings .mobilerun-section h3{margin:0;font-size:1.05rem}
 .root-mobilerun-settings .mobilerun-introduction,.root-mobilerun-settings .mobilerun-section .hint{margin:0}
