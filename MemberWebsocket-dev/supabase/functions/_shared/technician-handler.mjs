@@ -30,7 +30,7 @@ const errors = [
   ['TECHNICIAN_BOOKING_NOT_AVAILABLE',404,'找不到可由你處理的預約。'],
   ['BOOKING_CANCELLATION_PENDING',409,'這筆預約正在處理取消，請聯絡管理員。'],
   ['BOOKING_NOT_FINISHED_YET',409,'預約時段尚未結束，無法確認完成。'],
-  ['BOOKING_NO_SHOW_TOO_EARLY',409,'服務結束與商家設定的寬限時間過後，才能標記無故未到。'],
+  ['BOOKING_NO_SHOW_TOO_EARLY',409,'超過預約時間與商家設定的寬限時間後，才能標記無故未到。'],
   ['BOOKING_NO_SHOW_NOT_ALLOWED',409,'這筆預約不能標記無故未到，請重新整理。'],
   // Specific roster failures must not be swallowed by the generic suffix.
   ['TECHNICIAN_PAIRING_BOOKING_CONFLICT',409,'這位技師已有未完成的預約，請先處理，再取消分配、移除或更換配對。'],

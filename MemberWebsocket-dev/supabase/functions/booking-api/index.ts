@@ -112,7 +112,7 @@ function mapDatabaseError(error: unknown): ApiError {
     ["INVALID_APPEAL_REASON",400,"INVALID_RISK_ACTION_REASON","請填寫 1–500 字的撤銷或解除原因。"],
     ["booking_no_show_policy",400,"INVALID_BOOKING_POLICY","請完整設定計次期間、門檻、限制期限、寬限與聯絡方式。"],
     ["INVALID_BOOKING_ID",400,"INVALID_BOOKING_ID","預約識別格式不正確。"],
-    ["BOOKING_NO_SHOW_TOO_EARLY",409,"BOOKING_NO_SHOW_TOO_EARLY","服務結束後才能標記無故未到。"],
+    ["BOOKING_NO_SHOW_TOO_EARLY",409,"BOOKING_NO_SHOW_TOO_EARLY","超過預約時間與適用寬限後才能標記無故未到。"],
     ["BOOKING_NO_SHOW_NOT_ALLOWED",409,"BOOKING_NO_SHOW_NOT_ALLOWED","只有待確認的一般預約可標記無故未到，請重新整理。"],
     ["TECHNICIAN_BOOKING_CONFLICT",409,"BOOKING_TECHNICIAN_UNAVAILABLE","此時段不在技師可服務時間內，請重新選擇。"],
     ["BOOKING_ROSTER_REQUIRED",409,"BOOKING_ROSTER_REQUIRED","預約已改用技師班表，請重新整理再選擇技師。"],

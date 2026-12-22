@@ -6318,7 +6318,7 @@
       .filter(card => !String(card.textContent || '').includes('無故未到')).length;
     document.querySelector('[data-booking-filter="pending"]')?.click();
     const invalid = Array.from(document.querySelectorAll('[data-no-show-id]')).filter(button =>
-      button.disabled && (button.title === '服務結束後才能標記無故未到。'
+      button.disabled && (button.title === '超過預約時間後才能標記無故未到。'
         || button.getAttribute('aria-label')?.includes('服務結束後才能'))).length;
     const actual = {selected,wrongStatuses,invalidEarlyLabels:invalid};
     return selected && wrongStatuses === 0 && invalid === 0
