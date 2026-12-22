@@ -897,3 +897,11 @@
 
 /* The native cancellation filters have their own read state and controls. */
 [data-cancellation-active] { display: none !important; }
+
+/* Root-only successful room labels stay within the compact summary width. */
+:is(#bookingAdminQueue,#bookingCancellationReviewList) .booking-general-compact-summary > .booking-relay-sent-rooms {
+  display: block;
+  margin: 4px 0 0;
+  font-size: .85em;
+  overflow-wrap: anywhere;
+}

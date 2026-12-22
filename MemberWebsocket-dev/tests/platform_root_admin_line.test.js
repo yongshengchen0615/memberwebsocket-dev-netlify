@@ -223,15 +223,22 @@ test('AC-885-008 relay settings RPCs are TEST-only and require the current platf
  assert.deepEqual(await disabled.json(),{ok:true,data:{mode:'off',names:['驗收櫃檯'],activation:{enabled:false}}});
  assert.deepEqual(calls.at(-1),{name:'platform_mobilerun_save_route_switch',args:{p_actor:actor,p_tenant:tenant,p_epoch:null,p_revision:null,p_names:['驗收櫃檯'],p_enabled:false}});
  const quota='platform.root.mobilerun.quota';
- const topup={tenantId:tenant,operation:'topup',value:2,revision:tenant};
+ const topup={tenantId:tenant,operation:'increase',value:2,revision:tenant};
  assert.equal((await run(testUrl,false,quota,topup)).status,403);
  assert.equal((await run('https://production.fixture.test',true,quota,topup)).status,404);
  assert.equal((await run(testUrl,true,quota,{...topup,value:-1})).status,400);
  assert.equal((await run(testUrl,true,quota,{...topup,value:2.5})).status,400);
  assert.equal((await run(testUrl,true,quota,{...topup,revision:'bad'})).status,400);
+ for(const [operation,value] of [['set',2],['topup',2],['increase',0],['decrease',0],['decrease',-1],['unlimited-on',1],['unlimited-off',1],['increase',2147483648]]) {
+   assert.equal((await run(testUrl,true,quota,{...topup,operation,value})).status,400);
+ }
  assert.ok(calls.every(x=>x.name!=='platform_mobilerun_quota_settings'));
  assert.equal((await run(testUrl,true,quota,topup)).status,200);
- assert.deepEqual(calls.at(-1),{name:'platform_mobilerun_quota_settings',args:{p_actor:actor,p_tenant:tenant,p_action:'topup',p_value:2,p_expected_revision:tenant}});
+ assert.deepEqual(calls.at(-1),{name:'platform_mobilerun_quota_settings',args:{p_actor:actor,p_tenant:tenant,p_action:'increase',p_value:2,p_expected_revision:tenant}});
+ for(const [operation,value] of [['decrease',2],['unlimited-on',0],['unlimited-off',0]]) {
+   assert.equal((await run(testUrl,true,quota,{...topup,operation,value})).status,200);
+   assert.equal(calls.at(-1).args.p_action,operation);
+ }
  const readQuota=await run(testUrl,true,'platform.root.mobilerun.settings.read',{tenantId:tenant,includeQuota:true});
  assert.equal(readQuota.status,200);
  assert.deepEqual((await readQuota.json()).data.quota,{unlimited:false,remaining:2,reserved:1,available:1,revision:tenant});

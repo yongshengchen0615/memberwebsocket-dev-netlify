@@ -404,6 +404,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         const readBookingBenefits=body.action==='admin.booking.benefits.list';
         const writeBookingBenefits=body.action==='admin.booking.benefits.update';
         const readStatusRecords=body.action==='admin.booking.status.records';
+        const readSentRooms=body.action==='admin.booking.relay.sent-rooms';
         const readCancellationRecords=body.action==='admin.booking.cancellation.records';
         const writeCancellationDecision=body.action==='admin.booking.cancellation.review';
         const bookingEditList=body.action==='admin.booking.participants.edit-list';
@@ -441,7 +442,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         const writeModuleLine=['platform.line.save','platform.notifications.save'].includes(body.action);
         const readClientDisplay=body.action==='platform.client-display.get';
         const writeClientDisplay=body.action==='platform.title.save';
-        const readAdmin=body.surface==='admin'&&(readBookingReceiptList||readBookingReceiptUrl||readBookingReceiptOptions||readBookingCompletionPreview||readPhoneSlots||bookingEditList||bookingServiceRead||bookingTechnicianRead||readRecordDetail||readCompletedCorrection||readBookingBenefits||readStatusRecords||readCancellationRecords||readCancellationQueue||readBookingDay||readPendingBookingConfirmations||readMembership||readMemberDirectEventTicket||readNoticePresets||readGrantPresets||readServiceGrantCatalog||readServiceGrantPreview||(ticketRule&&ticketRule[2]===false)||readModuleLine||readClientDisplay||['admin.bootstrap','admin.sync.status','admin.terms.list','admin.pointcards.list'].includes(body.action)||nativeOfferReads.has(body.action)||nativeFixedReads.has(body.action)||nativeBookingReads.has(body.action)||nativeCatalogReads.has(body.action)||readTechnician||readTechnicianReview);
+        const readAdmin=body.surface==='admin'&&(readBookingReceiptList||readBookingReceiptUrl||readBookingReceiptOptions||readBookingCompletionPreview||readPhoneSlots||bookingEditList||bookingServiceRead||bookingTechnicianRead||readRecordDetail||readCompletedCorrection||readBookingBenefits||readStatusRecords||readSentRooms||readCancellationRecords||readCancellationQueue||readBookingDay||readPendingBookingConfirmations||readMembership||readMemberDirectEventTicket||readNoticePresets||readGrantPresets||readServiceGrantCatalog||readServiceGrantPreview||(ticketRule&&ticketRule[2]===false)||readModuleLine||readClientDisplay||['admin.bootstrap','admin.sync.status','admin.terms.list','admin.pointcards.list'].includes(body.action)||nativeOfferReads.has(body.action)||nativeFixedReads.has(body.action)||nativeBookingReads.has(body.action)||nativeCatalogReads.has(body.action)||readTechnician||readTechnicianReview);
         const writeAdmin=body.surface==='admin'&&(writeBookingReceiptRegister||writeBookingReceiptDismiss||writePhoneRegistration||bookingServiceEdit||bookingTechnicianEdit||writeCancellationDecision||writeCompletedCorrection||writeBookingBenefits||writeBookingCancel||writeBookingNoShow||writeBookingComplete||writeBookingConfirm||writeBookingReject||writeMemberStatus||writeMemberDirectEventTicket||writeMemberRemoval||writeMemberLogout||writeMemberGrant||writeServiceGrant||writeGrantPreset||writeRosterProfile||discardRosterProfile||(ticketRule&&ticketRule[2]===true)||writeModuleLine||writeClientDisplay||['admin.member-tiers.save','admin.terms.draft.save','admin.terms.activate'].includes(body.action)
           ||(pointsRoute&&body.action!=='admin.pointcards.list')||nativeOfferWrites.has(body.action)||nativeFixedWrites.has(body.action)||nativeBookingWrites.has(body.action)||nativeCatalogWrites.has(body.action)||offerCopy||writeTechnician);
         const isDesk=body.surface==='frontdesk'&&(readDesk||writeDesk);
@@ -466,14 +467,37 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         });
         if(limit.error)throw databaseError(limit.error);
         if(!limit.data)throw new PlatformError(429,'RATE_LIMITED','操作過於頻繁，請稍後再試。');
+        // A TEST-only root session, not an ordinary admin DTO. The RPC also
+        // revalidates the selected merchant workbench before reading room names.
+        const rootSentRooms=async(ids=[])=>{
+          if(publicSupabaseUrl!=='https://bmwhojszsnxliekkhrka.supabase.co'||tenant.settingsOnly===true||tenant.features?.booking!==true)
+            return {revision:null,rooms:{}};
+          const result=await db.rpc('platform_root_mobilerun_sent_rooms',{
+            p_slug:tenant.business,p_session_hash:digest,p_bookings:ids,
+          });
+          if(result.error)throw databaseError(result.error);
+          if(!result.data||!(result.data.revision===null||typeof result.data.revision==='string')||
+            !result.data.rooms||typeof result.data.rooms!=='object'||Array.isArray(result.data.rooms))
+            throw new PlatformError(503,'PLATFORM_DATABASE_UNAVAILABLE','目前無法讀取轉傳紀錄。');
+          return result.data;
+        };
+        const rootRelayMarker=()=>rootSentRooms().then(data=>data.revision).catch(()=>null);
+        if(readSentRooms){
+          const fields=new Set(['action','business','surface','workbenchSession','bookingIds']);
+          if(Object.keys(body).some(key=>!fields.has(key))||!Array.isArray(body.bookingIds)||
+            body.bookingIds.length<1||body.bookingIds.length>200||body.bookingIds.some(id=>typeof id!=='string'||!uuid.test(id)))
+            throw new PlatformError(400,'PLATFORM_INVALID_INPUT','預約轉傳紀錄查詢條件不正確。');
+          return json({ok:true,data:await rootSentRooms([...new Set(body.bookingIds)])});
+        }
         if(body.action==='admin.sync.status'){
           if(!readNativeSyncRevision||!uuid.test(tenant.tenantId))
             throw new PlatformError(503,'SYNC_UNAVAILABLE','同步服務暫時無法使用。');
-          const [revision,merchantUsage]=await Promise.all([
+          const [revision,relayDeliveryRevision,merchantUsage]=await Promise.all([
             readNativeSyncRevision(tenant),
+            rootRelayMarker(),
             readMerchantForwardingUsage({db,verified:true,tenantId:tenant.tenantId,projectUrl:publicSupabaseUrl,expiresAt:tenant.expiresAt}),
           ]);
-          return json({ok:true,data:{revision,...(merchantUsage===null?{}:{merchantUsage})}});
+          return json({ok:true,data:{revision,...(relayDeliveryRevision?{relayDeliveryRevision}:{}),...(merchantUsage===null?{}:{merchantUsage})}});
         }
         if(readAdmin||writeAdmin){
           const snapshotFeatureEnabled=features=>features?.booking===true&&
@@ -1664,8 +1688,10 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           }
           // Capture the invalidation marker before reading the dashboard, so
           // writes racing the reads remain visible at the next reconciliation.
-          const syncRevision=body.action==='admin.bootstrap'&&readNativeSyncRevision&&uuid.test(tenant.tenantId)
-            ?await readNativeSyncRevision(tenant).catch(()=>undefined):undefined;
+          const [syncRevision,relayDeliveryRevision]=body.action==='admin.bootstrap'?await Promise.all([
+            readNativeSyncRevision&&uuid.test(tenant.tenantId)?readNativeSyncRevision(tenant).catch(()=>undefined):undefined,
+            rootRelayMarker(),
+          ]):[];
           const native=await db.rpc('platform_root_native_admin_settings',{
             p_slug:tenant.business,p_session_hash:digest,p_action:body.action,p_input:input,
           });
@@ -1698,7 +1724,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
                 throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','商家功能設定已更新，請重新開啟。');
             }
             const data=panels.reduce((prev,panel)=>({...prev,...panel,stats:{...prev.stats,...panel.stats}}),native.data);
-            return json({ok:true,data:{...data,syncRevision,configurableFeatures:{...data.configurableFeatures,membership:data.tierSettingsPending===true,booking:true,events:true,eventDefinitions:true,activityDefinitions:true}}});
+            return json({ok:true,data:{...data,syncRevision,...(relayDeliveryRevision?{relayDeliveryRevision}:{}),configurableFeatures:{...data.configurableFeatures,membership:data.tierSettingsPending===true,booking:true,events:true,eventDefinitions:true,activityDefinitions:true}}});
           }
           return json({ok:true,data:native.data});
         }
@@ -3396,8 +3422,8 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         if(body.includeQuota!==undefined&&typeof body.includeQuota!=='boolean')throw invalid();
         if(body.action==='platform.root.mobilerun.quota'){
           const {operation,value,revision=null}=body;
-          if(!tenantId||!['set','topup'].includes(operation)||!Number.isInteger(value)||value<0||value>2147483647
-            ||(operation==='topup'&&value===0)||(revision!==null&&!validId(revision)))throw invalid();
+          if(!tenantId||!['increase','decrease','unlimited-on','unlimited-off'].includes(operation)||!Number.isInteger(value)||value<0||value>2147483647
+            ||(['increase','decrease'].includes(operation)?value===0:value!==0)||(revision!==null&&!validId(revision)))throw invalid();
           const quota=await db.rpc('platform_mobilerun_quota_settings',{
             p_actor:actor,p_tenant:tenantId,p_action:operation,p_value:value,p_expected_revision:revision
           });

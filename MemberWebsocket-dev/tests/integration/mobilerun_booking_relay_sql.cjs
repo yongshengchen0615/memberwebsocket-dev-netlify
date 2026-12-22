@@ -1234,5 +1234,111 @@ test('AC-RELAY-QUOTA-001 finite merchant quota reserves ordered destinations and
   await claimSent(routeChanged);
   assert.equal((await roomsFor(routeChanged)).filter(j=>j.event_kind==='cancelled'&&j.quota_state==='charged').length,1);
 
+  // AC-RELAY-QUOTA-DELTA: the legacy zero/unlimited switch discarded the
+  // underlying balance. Upgrade with an outstanding reserved job.
+  const legacyJob='20000000-0000-4000-8000-000000000022';
+  await quota(root,A,'set',1,(await read(A)).revision);
+  await db.query("insert into business_0870f970075f444dba5388374ffc2706.bookings values($1,'pending')",[legacyJob]);
+  await enqueue(A,legacyJob);
+  assert.equal((await read(A)).reserved,1);
+  await quota(root,A,'set',0,(await read(A)).revision);
+  await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261222114000_mobilerun_quota_delta.sql'),'utf8'));
+  const legacy=await read(A);
+  assert.equal(legacy.unlimited,true);assert.equal(legacy.reserved,1);
+  assert.equal(await get('select remaining v from platform_private.mobilerun_merchant_quotas where tenant_id=$1',[A]),1);
+  await db.query("update platform_private.mobilerun_booking_relay_jobs set status='sent' where tenant_id=$1 and booking_id=$2 and chat_name=$3",[A,legacyJob,rooms[0]]);
+  assert.equal(await get('select remaining v from platform_private.mobilerun_merchant_quotas where tenant_id=$1',[A]),0);
+  const finiteAgain=await quota(root,A,'unlimited-off',0,(await read(A)).revision);
+  assert.deepEqual([finiteAgain.remaining,finiteAgain.reserved,finiteAgain.available],[0,0,0]);
+  for(const [op,val] of [['set',5],['topup',5],['increase',0],['decrease',0],['increase',-1],['unlimited-on',1]]) {
+   await assert.rejects(quota(root,B,op,val,(await read()).revision),/RELAY_QUOTA_INVALID/);
+  }
+  await assert.rejects(quota(staff,B,'increase',1,(await read()).revision),/PLATFORM_ADMIN_REQUIRED/);
+  const start=await read();
+  const increased=await quota(root,B,'increase',3,start.revision);
+  assert.equal(increased.remaining,start.remaining+3);
+  await assert.rejects(quota(root,B,'decrease',1,start.revision),/RELAY_CONFIG_CONFLICT/);
+  await assert.rejects(quota(root,B,'decrease',increased.available+1,increased.revision),/RELAY_QUOTA_BELOW_RESERVED/);
+  await assert.rejects(quota(root,B,'increase',2147483647,increased.revision),/RELAY_QUOTA_INVALID/);
+  const decreased=await quota(root,B,'decrease',2,increased.revision);
+  assert.equal(decreased.remaining,increased.remaining-2);
+  const toggle=await quota(root,B,'unlimited-on',0,decreased.revision);
+  assert.equal(toggle.unlimited,true);assert.equal(toggle.remaining,null);
+  assert.equal(toggle.reserved,decreased.reserved);
+  await assert.rejects(quota(root,B,'increase',1,toggle.revision),/RELAY_QUOTA_INVALID/);
+  await assert.rejects(quota(root,B,'decrease',1,toggle.revision),/RELAY_QUOTA_INVALID/);
+  // Previously reserved unknown outcome is still charged exactly once.
+  await db.query("update platform_private.mobilerun_booking_relay_jobs set status='sent',failure_reason=null where id=$1",[pending.id]);
+  assert.equal(await get('select remaining v from platform_private.mobilerun_merchant_quotas where tenant_id=$1',[B]),decreased.remaining-1);
+  await db.query("update platform_private.mobilerun_booking_relay_jobs set status='sent' where id=$1",[pending.id]);
+  assert.equal(await get('select remaining v from platform_private.mobilerun_merchant_quotas where tenant_id=$1',[B]),decreased.remaining-1);
+  const unlimitedJob='20000000-0000-4000-8000-000000000021';
+  await record(unlimitedJob);await audit(unlimitedJob,'BOOKING_REQUESTED');
+  assert.ok((await roomsFor(unlimitedJob)).every(j=>j.quota_state===null));
+  await db.query("update platform_private.mobilerun_booking_relay_jobs set status='sent' where tenant_id=$1 and booking_id=$2",[B,unlimitedJob]);
+  assert.equal(await get('select remaining v from platform_private.mobilerun_merchant_quotas where tenant_id=$1',[B]),decreased.remaining-1);
+  const restored=await quota(root,B,'unlimited-off',0,(await read()).revision);
+  assert.equal(restored.remaining,decreased.remaining-1);
+  assert.equal(restored.reserved,decreased.reserved-1);
+  assert.equal(await get("select count(*)::int v from platform_private.mobilerun_merchant_quota_changes where tenant_id=$1 and action in ('increase','decrease','unlimited-on','unlimited-off')",[B]),4);
+  assert.equal(await get('select count(*)::int v from platform_private.mobilerun_merchant_quotas where remaining<reserved or reserved<0'),0);
+  const active='20000000-0000-4000-8000-000000000023';
+  await quota(root,A,'unlimited-on',0,(await read(A)).revision);
+  await db.query("insert into business_0870f970075f444dba5388374ffc2706.bookings values($1,'pending')",[active]);
+  await enqueue(A,active);
+  await db.query("update platform_private.mobilerun_booking_relay_jobs set status='running',provider_task_id='synthetic-active' where tenant_id=$1 and booking_id=$2 and chat_name=$3",[A,active,rooms[0]]);
+  const activeQuota=await read(A);
+  await assert.rejects(quota(root,A,'unlimited-off',0,activeQuota.revision),/RELAY_QUOTA_BELOW_RESERVED/);
+  assert.deepEqual(await read(A),activeQuota,'failed switch rolls back flag and revision');
+  assert.ok((await jobs(A,active)).some(j=>j.status==='running'&&j.quota_state===null));
+
+
  }finally{await db.close();}
+});
+
+test('AC-RELAY-ROOT-ROOMS-001: only named confirmed sends for selected merchant and booking, by event; disabled and revoked scopes clear',async()=>{
+ const db=new PGlite();
+ try {
+  await db.exec(`create role anon; create role authenticated; create role service_role;
+   create schema platform_private;
+   create table platform_private.mobilerun_booking_relay_lanes(tenant_id uuid primary key, enabled boolean not null);
+   create table platform_private.mobilerun_route_modes(tenant_id uuid primary key,mode text,epoch uuid);
+   create table platform_private.mobilerun_booking_relay_jobs(id uuid primary key default gen_random_uuid(),tenant_id uuid,booking_id uuid,
+      event_kind text,status text,chat_name text,acceptance_only boolean default false,updated_at timestamptz default clock_timestamp());
+   create function public.platform_root_merchant_workbench_session(p_slug text,p_surface text,p_session_hash text) returns jsonb
+   language plpgsql as $fn$ begin
+    if p_surface<>'admin' or p_session_hash<>'root' or p_slug not in ('alpha','beta','disabled') then raise exception 'WORKBENCH_SESSION_INVALID';end if;
+    return jsonb_build_object('tenantId',case when p_slug='beta' then '10000000-0000-4000-8000-000000000002' else '10000000-0000-4000-8000-000000000001' end,'business',p_slug,'features',jsonb_build_object('booking',p_slug<>'disabled'));
+   end $fn$;`);
+  await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261222114100_mobilerun_root_sent_room_history.sql'),'utf8'));
+  const get=async(q,args=[])=>(await db.query(q,args)).rows[0]?.v;
+  await db.query("insert into platform_private.mobilerun_booking_relay_lanes values($1,true),($2,true)",[A,B]);
+  await db.query("insert into platform_private.mobilerun_route_modes values($1,'dedicated',gen_random_uuid()),($2,'dedicated',gen_random_uuid())",[A,B]);
+  const load=(slug='alpha',ids=[first],session='root')=>get("select public.platform_root_mobilerun_sent_rooms($1,$2,$3) v",[slug,session,ids]);
+  const insert=(tenant,booking,event,status,name,acceptance=false)=>db.query('insert into platform_private.mobilerun_booking_relay_jobs(tenant_id,booking_id,event_kind,status,chat_name,acceptance_only) values($1,$2,$3,$4,$5,$6)',[tenant,booking,event,status,name,acceptance]);
+  const marker=(await load('alpha',[])).revision;
+  assert.equal(typeof marker,'string');
+  await insert(A,first,'created','sent','A 已收到');
+  await insert(A,first,'created','sent','A 已收到');
+  await insert(A,first,'created','queued','B 待送');
+  await insert(A,first,'created','review','未知結果');
+  await insert(A,first,'created','cancelled','失敗');
+  await insert(A,first,'created','sent','測試',true);
+  await insert(A,first,'created','sent',null);
+  await insert(A,first,'cancelled','sent','A 取消');
+  await insert(A,second,'created','sent','非指定預約');
+  await insert(B,first,'created','sent','其他商家');
+  const result=await load();
+  assert.notEqual(result.revision,marker);
+  assert.deepEqual(result.rooms,{[first]:{created:['A 已收到'],cancelled:['A 取消']}});
+  assert.deepEqual((await load('beta')).rooms,{[first]:{created:['其他商家']}});
+  assert.deepEqual((await load('alpha',[third])).rooms,{});
+  assert.deepEqual((await load('alpha',[])).rooms,{});
+  await db.query("update platform_private.mobilerun_route_modes set mode='off' where tenant_id=$1",[A]);
+  assert.deepEqual(await load(),{revision:null,rooms:{}});
+  assert.deepEqual(await load('disabled'),{revision:null,rooms:{}});
+  await assert.rejects(load('alpha',[first],'ordinary'),/WORKBENCH_SESSION_INVALID/);
+  for(const role of ['anon','authenticated'])assert.equal(await get("select has_function_privilege($1,'public.platform_root_mobilerun_sent_rooms(text,text,uuid[])','execute') v",[role]),false);
+  assert.equal(await get("select has_function_privilege('service_role','public.platform_root_mobilerun_sent_rooms(text,text,uuid[])','execute') v"),true);
+ } finally {await db.close();}
 });
