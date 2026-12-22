@@ -182,7 +182,7 @@
     "merchant-name-editor.css": "3cd520f804df4fd043903a8e61598f3e9f406d3160a70846ecb52424d6c86138",
     "admin/client-title-shortcut.js": "2bee11e771a126499f60e6ece1d02c92c8b849d7108ddafea6888576e797a7a0",
     "admin/booking-admin-ux.js": "da82c2bcbb7d8ece44e05d66bada9e20a384784e4346bdde50f6b9cb2897d1ee",
-    "admin/index.html": "86867250a33b446f224df5e971771fbe7dec6eab99ec92bed93e9441641ef15f",
+    "admin/index.html": "cfb5775b1c632169ca231d569f009112e2d43d2b3f298e21ecdb02783c1ebba0",
     "admin/app.js": "b032632323735aea439c93369ee194c56668524c56268b2577e6c0440c2b25f7",
     "admin/member-workspace-tabs.js": "3dfa5e2758a2249c65326ead147a07440e1df2e01c87c828b9cefd8e66aea0a1",
     "admin/terms.js": "428cd037f1daa11ac92212bc918b44c675b943fec4ef3b6f9f4254e15dc8b6d6",
@@ -201,11 +201,11 @@
     "admin/booking-receipt-admin.js": "a1fa4d5b78cc911fbfd0bc4137ada79b68ab8a2ffd5a4267b7d791c856331e41",
     "admin/booking-accessible-admin.js": "f6d0c5a9b4bda99b3a99224a4e01228418efb9190e41161f64a12a0e4ff7d7c7",
     "admin/ticket-visibility.js": "974db8bd1819d720713299ea83bb48490702cd876ba7ce9522953423abcdb9d1",
-    "admin/workspace.html": "b08d902dec8066107ad6534787cf6ad7f13738a3430449b47827aa066ac15b0e",
+    "admin/workspace.html": "8fb73818f8834145b254828eb9759045ced902169482765f2f66ca6f6b6b8c72",
     "platform/app.js": "e8a4b5f3bd3531df6fee30078da9139e9a6d0da5320f250e271305d92c3f3f1b",
     "admin/business-workspace.js": "ded263265e22228d35e46b85671cc589c7c6b227904a1374e945e94e5e0dd29a",
     "business-context.js": "ad86aa4d2c42b47c3e491261cc24f9167b067c5b5e07119689075b21a9ce5d5b",
-    "admin/business-line-settings.js": "d3d5734eed622d9325330c6e384f6e8fee543ff1fdb4baf1b65165eab22bc5e0",
+    "admin/business-line-settings.js": "091c0efef3b122ef798dccec4819da64ab53296a87665bb3426dc52af53c64fd",
     "admin/booking-risk.js": "d1cd70499bf8c26ef83208e8136ce7ab29b8d7aa11e9305b7de0fb03cc0ffb02",
     "platform/index.html": "b5f487f0e2877207d14302fd02f68bb8a562a7afa5bc77d74fa1b7e69b11348e",
     "admin/productized-workspace.js": "5a181fdd7128fb07ab4b8fc17f8e6ea17298cabbe12367b3a4605c672a3b6f5b",
@@ -1114,5 +1114,6 @@
   "rootWorkbenchRenameScopeReview": "2026-12-14 總管理員選店工作台不以暫時工作階段標記查詢一般管理員改名權限。僅在改名按鈕具備 hidden 屬性時覆寫主題的顯示樣式。platform-access.spec.cjs 檢查進入與快取返回，merchant-workspace-v2.spec.cjs 的 AC-MERCHANT-NAME-004、005 覆核平台及一般管理員原有改名流程。未更動權限、路由或資料模型。",
   "serviceCatalogActionVisibilityReview": "2026-12-14：缺少既有預約設定操作權限時，預約項目目錄保留唯讀資料；不顯示類型、排序、批次、價格及編輯入口，撤權清除草稿與視窗。技師審核及總管理預存保持原行為。",
   "technicianSharedEditorReview": "2026-12-16：共用技師細項入口、服務分組、授權撤回及班表資料邊界；既有 LINE、預約逾時與舊新增流程保留。",
-  "operatorTechnicianRosterReview": "2026-12-14：操作細項關閉技師名冊時保留可讀名冊和獨立申請審核，移除名冊管理與人數／主要技師設定入口。瀏覽器驗證授權開啟時仍可編輯、關閉時即時收起名冊編輯器；保留總管理員班表預存機制及既有後端授權。"
+  "operatorTechnicianRosterReview": "2026-12-14：操作細項關閉技師名冊時保留可讀名冊和獨立申請審核，移除名冊管理與人數／主要技師設定入口。瀏覽器驗證授權開啟時仍可編輯、關閉時即時收起名冊編輯器；保留總管理員班表預存機制及既有後端授權。",
+  "coadminNoticeBindingReview": "2026-12-22｜共同管理員個人 LINE 通知不再依賴商家擁有者或會員 LINE 修改權；既有原申請人入口與其餘會員、預約、點數、活動工作旅程維持。已新增 merchant-recipient-simple-binding.spec.cjs 的共同管理員實際按鈕、綁定、試送、撤權個案與 booking_notification_events.cjs 合成資料三人收件及負向檢查，保留 root_owned_admin_line_permissions.test.js 的限制。未開通及撤權不得取得本人通知資格；不增正式 LINE 發送。此處是變更盤點，不代表 CI 或 TEST 部署紀錄。 13:30 審查提出收合中不確定通知試送之重複風險，Chromium 先 RED 後 GREEN：收合停止驗證計時但保留同一個 panel、in-flight 及 retry requestId，撤權清除整個區域。"
 }

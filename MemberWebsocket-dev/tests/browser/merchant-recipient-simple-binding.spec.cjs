@@ -4,9 +4,9 @@ let server,base;
 const script=path.resolve(__dirname,'../../admin/merchant-notification-recipients.js');
 test.beforeAll(async()=>{
  server=http.createServer((req,res)=>{
-  if(req.url==='/binding.js'){
+  if(req.url==='/binding.js'||req.url==='/line-settings.js'){
    res.setHeader('Content-Type','text/javascript; charset=utf-8');
-   return res.end(fs.readFileSync(script));
+   return res.end(fs.readFileSync(req.url==='/binding.js'?script:path.resolve(__dirname,'../../admin/business-line-settings.js')));
   }
   res.setHeader('Content-Type','text/html; charset=utf-8');
   res.end('<!doctype html><html lang="zh-Hant"><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"><footer data-shared-actions></footer></div></body></html>');
@@ -179,4 +179,76 @@ test('AC-RECIPIENT-SIMPLE-010: reopening a bound merchant keeps the pending repl
  await page.evaluate(()=>{window.__proof='verified';window.dispatchEvent(new Event('focus'));});
  await expect(section.locator('[role=status]').first()).toContainText('已綁定');
  expect(await page.evaluate(()=>window.__finishCount)).toBe(1);
+});
+
+
+test('coadmin with booking notice eligibility can bind and test without editable LINE privileges; revocation clears the panel',async({page})=>{
+ await page.setViewportSize({width:390,height:850});
+ await page.goto(base+'/');
+ await page.evaluate(()=>{
+  document.getElementById('root').innerHTML='<div id="businessWorkspaceStatus"></div><nav id="businessLineFeatureNav"></nav><div id="businessLineFeatureContent"></div><p id="businessLineLoadStatus"></p>';
+  window.__allowed=true;window.__actions=[];window.__bound=false;window.__proof="pending";window.open=()=>null;
+  window.MemberAdminSession={get:()=>({config:{business:'coadmin-shop',supabaseFunctionUrl:'https://fixture.invalid/functions/v1/api',supabasePublishableKey:'synthetic'},idToken:'synthetic'})};
+  window.fetch=async(url,options)=>{
+   const payload=JSON.parse(options.body);window.__actions.push(payload);
+   if(payload.action==='platform.settings.access')return Response.json({ok:true,data:{
+    tenant:{id:'11111111-1111-4111-8111-111111111122',slug:'coadmin-shop',status:'active',version:3},
+    owner:false,permissions:{memberLineSettings:false,clientPageTitle:false},
+    ...(window.__allowed?{personalBookingNotice:{mode:'custom',channelId:'2010123456'}}:{})
+   }});
+   if(payload.action==='platform.notification-recipient.status')return Response.json({ok:true,data:{configured:true,bound:window.__bound,messagingChannelId:'2010123456',loginLiffId:'2010123456-recipient'}});
+   if(payload.action==='platform.notification-recipient.begin')return Response.json({ok:true,data:{challenge:'12345678-1234-4234-8234-123456789abc',expiresInSeconds:300,loginUrl:'https://liff.line.me/2010123456-recipient/?challenge=12345678-1234-4234-8234-123456789abc'}});
+   if(payload.action==='platform.notification-recipient.progress')return Response.json({ok:true,data:{state:window.__proof}});
+   if(payload.action==='platform.notification-recipient.finish'){window.__bound=true;return Response.json({ok:true,data:{bound:true}});}
+   if(payload.action==='platform.notification-recipient.test'){
+    if(!window.__bound)throw Error('cannot test before binding');
+    if(window.__holdTest)return await new Promise(resolve=>{window.__releaseTest=()=>{window.__holdTest=false;resolve(Response.json({ok:false,error:{code:'PROVIDER_UNCERTAIN',message:'合成結果不明'}},{status:503}));};});
+    return Response.json({ok:true,data:{accepted:true}});
+   }
+   throw Error('Unexpected action '+payload.action);
+  };
+ });
+ await page.addScriptTag({url:base+'/binding.js'});
+ await page.addScriptTag({url:base+'/line-settings.js'});
+ await page.evaluate(()=>window.BusinessLineSettings.apply({features:{booking:true},business:{slug:'coadmin-shop'}}));
+ const toggle=page.getByRole('button',{name:'管理員通知｜綁定與測試'});
+ await expect(toggle).toBeVisible();
+ await toggle.click();
+ const section=page.locator('[data-merchant-admin-self-notice]');
+ await expect(section.locator('[data-merchant-recipient-binding]')).toBeVisible();
+ await expect(section.getByRole('button',{name:'開始綁定通知 LINE'})).toBeEnabled();
+ await expect(section.getByRole('button',{name:'傳送測試給我'})).toBeEnabled();
+ await expect(section.locator('[data-recipient-login-config], [data-merchant-admins]')).toHaveCount(0);
+ await section.getByRole('button',{name:'開始綁定通知 LINE'}).click();
+ await expect(section.getByRole('link',{name:'開啟 LINE 驗證'})).toBeVisible();
+ await page.evaluate(()=>{window.__proof='verified';window.dispatchEvent(new Event('focus'));});
+ await expect(section.locator('[data-merchant-recipient-binding]')).toContainText('通知 LINE 已綁定');
+ await expect(section.locator('[data-recipient-countdown]')).toBeHidden();
+ expect(await page.evaluate(()=>window.__actions.filter(x=>x.action==='platform.notification-recipient.finish').length)).toBe(1);
+ await section.getByRole('button',{name:'傳送測試給我'}).click();
+ await expect(section.getByText('LINE 已接受測試通知；請確認自己已綁定並收到訊息。')).toBeVisible();
+ const calls=await page.evaluate(()=>window.__actions);
+ expect(calls.filter(x=>x.action==='platform.notification-recipient.test').map(x=>[x.business,x.expectedVersion])).toEqual([['coadmin-shop',3]]);
+ // A second test request is pending while the operator closes and reopens
+ // the personal section. There must not be a second live request or a new ID.
+ await page.evaluate(()=>{window.__holdTest=true;});
+ await section.getByRole('button',{name:'傳送測試給我'}).click();
+ await expect.poll(()=>page.evaluate(()=>Boolean(window.__releaseTest))).toBe(true);
+ const pendingId=await page.evaluate(()=>window.__actions.filter(x=>x.action==='platform.notification-recipient.test').at(-1).requestId);
+ await toggle.click();
+ await expect(section).toBeHidden();
+ await toggle.click();
+ await expect(section.getByRole('button',{name:'傳送測試給我'})).toBeDisabled();
+ expect(await page.evaluate(()=>window.__actions.filter(x=>x.action==='platform.notification-recipient.test').length)).toBe(2);
+ await page.evaluate(()=>window.__releaseTest());
+ await expect(section.getByRole('button',{name:'重試相同測試操作'})).toBeEnabled();
+ await toggle.click();
+ await toggle.click();
+ await section.getByRole('button',{name:'重試相同測試操作'}).click();
+ await expect(section.getByText('LINE 已接受測試通知；請確認自己已綁定並收到訊息。')).toBeVisible();
+ const requests=await page.evaluate(()=>window.__actions.filter(x=>x.action==='platform.notification-recipient.test'));
+ expect(requests.map(x=>x.requestId).slice(1)).toEqual([pendingId,pendingId]);
+ await page.evaluate(()=>{window.__allowed=false;window.dispatchEvent(new Event('focus'));});
+ await expect(toggle).toHaveCount(0);
+ await expect(section).toHaveCount(0);
 });
