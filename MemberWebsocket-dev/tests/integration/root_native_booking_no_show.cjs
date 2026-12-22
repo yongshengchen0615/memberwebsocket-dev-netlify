@@ -19,6 +19,8 @@ test('selected root and ordinary admin share the no-show transaction without bor
     await db.exec(migration('20261215220000_root_native_booking_edit_list.sql'));
     const file=path.resolve(__dirname,'../../supabase/migrations/20261221000000_root_native_booking_no_show.sql');
     if(fs.existsSync(file))await db.exec(fs.readFileSync(file,'utf8'));
+    const next=path.resolve(__dirname,'../../supabase/migrations/20261223061000_booking_no_show_start_boundary.sql');
+    await db.exec(fs.readFileSync(next,'utf8'));
     const hash='a'.repeat(64);
     await db.query(`insert into platform_private.root_native_workbench_sessions
       (session_hash,actor,issued_at,tenant_id,surface,expires_at)
@@ -53,10 +55,32 @@ test('selected root and ordinary admin share the no-show transaction without bor
     await past(grace,true);
     const policy=await require('./fixtures/booking-risk-cases.cjs').helpers(h);
     await policy.enable();
-    await policy.save({grace_minutes:90});
+    await policy.save({grace_minutes:180});
     await assert.rejects(call({booking:grace,expected:(await read(grace)).updated_at}),/BOOKING_NO_SHOW_TOO_EARLY/);
     assert.equal((await read(grace)).status,'confirmed');
     assert.equal((await q('select count(*)::int n from S.booking_no_show_events where booking_id=$1',[grace]))[0].n,0);
+    // The new boundary is independent of service duration; seed an in-progress
+    // appointment in the isolated fixture without changing production guards.
+    const seedInProgress=async inProgress=>db.transaction(async tx=>{
+      await tx.exec(`alter table ${s}.bookings disable trigger booking_enforce_advance_window;
+        alter table ${s}.bookings disable trigger bookings_zz_enforce_live_clock`);
+      await tx.query(`with t as (select date_bin(interval '5 minutes',clock_timestamp() at time zone 'Asia/Taipei','2000-01-01'::timestamp)-interval '10 minutes' ts)
+        update ${s}.bookings b set status='confirmed',booking_date=t.ts::date,start_time=t.ts::time,
+          end_time=(t.ts+make_interval(mins=>b.total_duration_minutes))::time from t where b.id=$1`,[inProgress]);
+      await tx.exec('set constraints all immediate');
+      await tx.exec(`alter table ${s}.bookings enable trigger booking_enforce_advance_window;
+        alter table ${s}.bookings enable trigger bookings_zz_enforce_live_clock`);
+    });
+    const inProgress=await make(); await seedInProgress(inProgress);
+    await policy.save({grace_minutes:5,threshold_count:100});
+    const [times]=await q("select start_at < timezone('Asia/Taipei',clock_timestamp()) as started,end_at > timezone('Asia/Taipei',clock_timestamp()) as unfinished from S.bookings where id=$1",[inProgress]);
+    assert.deepEqual(times,{started:true,unfinished:true});
+    assert.deepEqual(await call({booking:inProgress,expected:(await read(inProgress)).updated_at}),{booking:{bookingId:inProgress,status:'no_show'},alreadyApplied:false});
+    const [event]=await q("select e.occurred_at=(b.start_at at time zone 'Asia/Taipei') as at_start from S.booking_no_show_events e join S.bookings b on b.id=e.booking_id where e.booking_id=$1",[inProgress]);
+    assert.equal(event.at_start,true,'new events must count now, never at a future service end');
+    const ordinaryInProgress=await make();await seedInProgress(ordinaryInProgress);
+    const ordinaryInProgressVersion=(await read(ordinaryInProgress)).updated_at;
+    assert.deepEqual((await q("select S.admin_mark_booking_no_show($1,$2,$3,'普通核對') result",[owner,ordinaryInProgress,ordinaryInProgressVersion]))[0].result,{alreadyApplied:false});
     await policy.save({enabled:false});
     await past(id);
     await q("update S.bookings set cancellation_requested_at=now(),cancellation_requested_by=$2,cancellation_source_status='confirmed' where id=$1",[id,memberLine]);
@@ -97,5 +121,8 @@ test('selected root and ordinary admin share the no-show transaction without bor
     const signed=(await db.query('select pg_get_functiondef($1::regprocedure) definition',
       [newer.runtime_schema+'.admin_mark_booking_no_show(text,uuid,timestamptz,text)'])).rows[0].definition;
     assert.match(signed,/return platform_private.mark_booking_no_show/);
+    const futureRisk=(await db.query('select pg_get_functiondef($1::regprocedure) definition',[newer.runtime_schema+'.booking_record_no_show()'])).rows[0].definition;
+    assert.match(futureRisk,/new\.start_at at time zone 'Asia\/Taipei'/i);
+    assert.doesNotMatch(futureRisk,/new\.end_at/);
   } finally {await db.close();}
 });
