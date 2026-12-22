@@ -1933,6 +1933,99 @@
     ];
   }
 
+  function canConfigureMemberTechnicians(member) {
+    return Boolean(member?.membershipStatus === 'active' && window.BusinessWorkspace?.allows('membership','booking') === true
+      && window.BusinessWorkspace?.canReadMemberRecords?.() !== false
+      && window.BusinessWorkspace?.canUseBookingSetting?.('shared') !== false);
+  }
+
+  function memberTechnicianEditor(member, actions) {
+    if(!canConfigureMemberTechnicians(member)) return null;
+    const open=actionButton('可預約技師','member-booking-technicians',member.lineUserId);
+    open.className='button button-outline member-records-action-secondary';
+    open.setAttribute('aria-expanded','false');
+    const panel=document.createElement('section');
+    panel.className='member-technician-policy';
+    panel.hidden=true;
+    panel.setAttribute('aria-label','指定會員可預約技師');
+    open.addEventListener('click',async()=>{
+      if(!canConfigureMemberTechnicians(member))return;
+      if(!panel.hidden){panel.hidden=true;open.setAttribute('aria-expanded','false');return;}
+      const scope={config:state.config,token:state.idToken,generation:window.BusinessContext?.generation};
+      const current=()=>panel.isConnected&&!panel.hidden&&!els.memberRecordsModal.classList.contains('hidden')
+        &&state.config===scope.config&&state.idToken===scope.token&&window.BusinessContext?.generation===scope.generation
+        &&state.memberRecords.lineUserId===member.lineUserId&&canConfigureMemberTechnicians(member);
+      const request=(action,data={})=>window.MemberSystem.request(scope.config,'admin',scope.token,action,{lineUserId:member.lineUserId,...data});
+      const status=document.createElement('p');status.setAttribute('role','status');status.textContent='正在讀取…';
+      panel.replaceChildren(status);panel.hidden=false;open.setAttribute('aria-expanded','true');
+      open.disabled=true;
+      try{
+        const result=await request('admin.booking.member-technicians.get');
+        if(!current())return;
+        const record=result?.member;
+        if(record?.lineUserId!==member.lineUserId||!record.updatedAt||!Array.isArray(result.technicians)
+            ||!(record.allowedTechnicianIds===null||Array.isArray(record.allowedTechnicianIds)))throw new Error('無法確認會員技師設定，請重新讀取。');
+        const form=document.createElement('form');
+        const title=document.createElement('h4');title.textContent='可預約技師';
+        const label=document.createElement('label');
+        const enable=document.createElement('input');enable.type='checkbox';enable.checked=record.allowedTechnicianIds!==null;
+        label.append(enable,document.createTextNode('只允許預約以下技師'));
+        const help=document.createElement('p');help.textContent='不勾選限制代表不限。啟用限制後，會員必須指定允許的技師；若沒有選擇任何技師，會員將無法線上預約。';
+        const choices=document.createElement('fieldset');choices.setAttribute('aria-label','允許的技師');
+        const selected=new Set(record.allowedTechnicianIds||[]);
+        const seen=new Set();
+        for(const item of result.technicians){
+          if(typeof item?.technicianId!=='string'||!item.technicianId||typeof item.name!=='string'||seen.has(item.technicianId))continue;
+          seen.add(item.technicianId);
+          const row=document.createElement('label');
+          const check=document.createElement('input');check.type='checkbox';check.value=item.technicianId;check.checked=selected.has(item.technicianId);
+          row.append(check,document.createTextNode(item.name));choices.append(row);
+        }
+        const missing=[...selected].filter(id=>!seen.has(id)).length;
+        if(missing){const info=document.createElement('p');info.textContent=`原有 ${missing} 位技師目前未開放，儲存時只保留目前選擇的技師。`;choices.append(info);}
+        choices.disabled=!enable.checked;
+        enable.addEventListener('change',()=>{choices.disabled=!enable.checked;});
+        const save=document.createElement('button');save.type='submit';save.className='button button-dark';save.textContent='儲存';
+        const cancel=document.createElement('button');cancel.type='button';cancel.className='button button-light';cancel.textContent='取消';
+        cancel.addEventListener('click',()=>{panel.hidden=true;open.setAttribute('aria-expanded','false');open.focus();});
+        const buttons=document.createElement('div');buttons.className='member-records-overview-actions';buttons.append(save,cancel);
+        form.append(title,label,help,choices,buttons,status);panel.replaceChildren(form);status.textContent='';
+        let expectedUpdatedAt=record.updatedAt;
+        form.addEventListener('submit',async event=>{
+          event.preventDefault();
+          if(!current()||save.disabled||requireRefreshBeforeWrite(status))return;
+          const ids=enable.checked?[...choices.querySelectorAll('input:checked')].map(input=>input.value):null;
+          save.disabled=true;cancel.disabled=true;enable.disabled=true;choices.disabled=true;open.disabled=true;
+          status.textContent='正在儲存…';
+          try{
+            const saved=await request('admin.booking.member-technicians.save',{expectedUpdatedAt,allowedTechnicianIds:ids});
+            if(!current())return;
+            if(saved?.member?.lineUserId!==member.lineUserId||!saved.member.updatedAt||
+              JSON.stringify(saved.member.allowedTechnicianIds)!==JSON.stringify(ids))
+              throw Object.assign(new Error('無法確認儲存結果，請重新讀取。'),{code:'API_RESPONSE_UNCERTAIN'});
+            expectedUpdatedAt=saved.member.updatedAt;
+            member.updatedAt=expectedUpdatedAt;
+            if(state.memberRecords.member?.lineUserId===member.lineUserId)state.memberRecords.member.updatedAt=expectedUpdatedAt;
+            status.textContent='已儲存。';
+            save.disabled=false;
+          }catch(error){
+            if(!current())return;
+            handleActionError(error,status);
+            // Any failed save may have a stale version. Reopen to check before retrying.
+            save.disabled=true;
+          }finally{
+            if(current()){cancel.disabled=false;enable.disabled=false;choices.disabled=!enable.checked;open.disabled=false;}
+          }
+        });
+        enable.focus();
+      }catch(error){
+        if(current())status.textContent=error?.message||'無法讀取，請重新開啟設定。';
+      }finally{open.disabled=false;}
+    });
+    actions.append(open);
+    return panel;
+  }
+
   function renderMemberRecordsOverview() {
     if (!els.memberRecordsOverview) return;
     const member = state.memberRecords.member;
@@ -2038,6 +2131,7 @@
         actions.append(eventAwardAction);
       }
     };
+    const technicianEditor=memberTechnicianEditor(member,actions);
     if(window.NativeAdminWorkbench){
       if(window.BusinessWorkspace?.allows('membership')===true && canUseMemberAction('status'))actions.append(statusAction);
       if(canUseMemberAction('forceLogout')){
@@ -2052,7 +2146,7 @@
       if(member.status==='active' && canUseMemberAction('manualGrant'))actions.append(grantAction);
       appendAwardAction();
       if(member.memberCode && canUseMemberAction('remove'))actions.append(removeAction);
-      els.memberRecordsOverview.replaceChildren(hero,metricGrid,actions);
+      els.memberRecordsOverview.replaceChildren(hero,metricGrid,actions,...(technicianEditor?[technicianEditor]:[]));
       return;
     }
 
@@ -2062,7 +2156,7 @@
     if(mayRemove)actions.append(removeAction);
 
     appendAwardAction();
-    els.memberRecordsOverview.replaceChildren(hero, metricGrid, actions);
+    els.memberRecordsOverview.replaceChildren(hero, metricGrid, actions,...(technicianEditor?[technicianEditor]:[]));
   }
 
   const nativeMemberRemovalRequests=new Map();

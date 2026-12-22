@@ -1,3 +1,4 @@
+import { memberTechnicianIds, memberTechnicianAllowed, restrictTechnicianDateProjection } from '../_shared/member-booking-technician-policy.mjs';
 import { latestBookingDate as bookingHorizonEnd } from "../_shared/booking-date-horizon.mjs";
 import { activeMemberBookingQuery } from "../_shared/member-active-bookings.mjs";
 import { businessEnv, serveBusiness } from '../_shared/business-runtime.ts';
@@ -110,9 +111,9 @@ async function consumeRateLimit(supabase: SupabaseClient, identity: Identity): P
   if (!data) throw new ApiError(429, "RATE_LIMITED", "請求過於密集，請稍後再試。");
 }
 
-async function requireJoinedMember(supabase: SupabaseClient, identity: Identity): Promise<{ id: string; membership_status: string; status: string }> {
+async function requireJoinedMember(supabase: SupabaseClient, identity: Identity): Promise<{ id: string; membership_status: string; status: string; booking_allowed_technician_ids?: string[] | null }> {
   const result = await supabase.from("members")
-    .select("id,membership_status,status")
+    .select("id,membership_status,status,booking_allowed_technician_ids")
     .eq("line_user_id", identity.lineUserId)
     .maybeSingle();
   if (result.error) throw new ApiError(503, "DATABASE_ERROR", "會員資料暫時無法確認。");
@@ -230,12 +231,12 @@ async function loadMemberPendingBookingGate(supabase: SupabaseClient, memberId: 
   return { blocked, limit, recordDates, records, ...(moreRecords ? { moreRecords: true } : {}) };
 }
 
-async function loadCalendar(supabase: SupabaseClient, month: string, memberId: string): Promise<Json> {
+async function loadCalendar(supabase: SupabaseClient, month: string, memberId: string, allowed: Set<string> | null = null): Promise<Json> {
   const startDate = `${month}-01`;
   const endDate = nextMonthStart(month);
-  const [settingsResult, tierResult, holidaysResult, rows, leave] = await Promise.all([
+  const [settingsResult, tierResult, holidaysResult, rows, leave, restrictedRoster] = await Promise.all([
     supabase.from("booking_settings")
-      .select("min_advance_days,max_advance_days,max_advance_months,booking_notice,holiday_notice,out_of_range_notice,work_start_time,work_end_time,phone_booking_number,require_primary_technician,technician_hours_enabled,pending_booking_limit")
+      .select("min_advance_days,max_advance_days,max_advance_months,booking_notice,holiday_notice,out_of_range_notice,work_start_time,work_end_time,phone_booking_number,require_primary_technician,primary_technician_id,technician_hours_enabled,pending_booking_limit")
       .eq("id", 1)
       .maybeSingle().then(async result => ({
         ...result,
@@ -253,6 +254,7 @@ async function loadCalendar(supabase: SupabaseClient, month: string, memberId: s
       .limit(HOLIDAY_LIMIT + 1),
     loadMemberMonthTimes(supabase, memberId, startDate, endDate),
     loadTechnicianClosedDates(supabase, startDate, endDate),
+    allowed === null ? null : loadTechnicianLeave(supabase,month,allowed),
   ]);
   if (settingsResult.error || !settingsResult.data) {
     throw new ApiError(503, "BOOKING_SETTINGS_MISSING", "預約共用設定暫時無法載入。");
@@ -308,6 +310,19 @@ async function loadCalendar(supabase: SupabaseClient, month: string, memberId: s
   const latestBookingDate = bookingHorizonEnd(today, maxAdvanceDays, settingsResult.data.max_advance_months) || null;
   const primaryTechnicianLeaveDates = leave.primaryDates.filter(date => date >= today);
   const allTechnicianLeaveDates = leave.allDates.filter(date => date >= today);
+  // Apply the authenticated member restriction before showing the first date
+  // cards. The normal unconfigured path keeps its existing parallel reads.
+  if (restrictedRoster !== null) {
+    const required = settingsResult.data.require_primary_technician !== false;
+    const primary = settingsResult.data.primary_technician_id;
+    const closed = new Set(allTechnicianLeaveDates);
+    for(let date=startDate;date<endDate;date=addDays(date,1)){
+      if(date<today)continue;
+      const candidates = restrictedRoster.selectableTechnicianIdsByDate?.[date] || [];
+      if (!candidates.length || required && (!memberTechnicianAllowed(allowed,primary) || !candidates.includes(primary))) closed.add(date);
+    }
+    allTechnicianLeaveDates.splice(0,allTechnicianLeaveDates.length,...[...closed].sort());
+  }
   return {
     month,
     today,
@@ -318,7 +333,7 @@ async function loadCalendar(supabase: SupabaseClient, month: string, memberId: s
     primaryTechnicianLeaveDates,
     allTechnicianLeaveDates,
     settings: { minAdvanceDays, maxAdvanceDays, bookingNotice, holidayNotice, outOfRangeNotice, phoneBookingNumber: String(settingsResult.data.phone_booking_number || ""),
-      maxAdvanceMonths: settingsResult.data.max_advance_months ?? null, latestBookingDate,
+      maxAdvanceMonths: settingsResult.data.max_advance_months ?? null, latestBookingDate, memberTechnicianRestricted: allowed !== null,
       ...(settingsResult.data.technician_hours_enabled === true ? {rosterHours:leave.rosterHours} : {
         legacyHours: {
           startTime: String(settingsResult.data.work_start_time || "").slice(0,5),
@@ -374,7 +389,7 @@ function safeTechnicianDisplayName(value: unknown): string {
     : "";
 }
 
-async function loadTechnicianLeave(supabase: SupabaseClient, month: string): Promise<Json> {
+async function loadTechnicianLeave(supabase: SupabaseClient, month: string, allowed: Set<string> | null = null): Promise<Json> {
   // Work in Taipei civil days, including yesterday for an open overnight
   // business day. Never browse historical leave data through this surface.
   const first = `${month}-01`;
@@ -389,6 +404,7 @@ async function loadTechnicianLeave(supabase: SupabaseClient, month: string): Pro
   });
   if (result.error || !Array.isArray(result.data?.leave))
     throw new ApiError(503, "TECHNICIAN_LEAVE_UNAVAILABLE", "可預約技師名單暫時無法載入。");
+  const projection = allowed === null ? result.data : restrictTechnicianDateProjection(result.data,allowed);
   // Keep the old response key empty for cached clients. Leave names and
   // ranges remain internal; members receive bookable staff only.
   const projectNames = (source: unknown) => Object.fromEntries(
@@ -398,8 +414,8 @@ async function loadTechnicianLeave(supabase: SupabaseClient, month: string): Pro
       return safeNames.length ? [[date, safeNames]] : [];
     }),
   );
-  const bookableTechniciansByDate = projectNames(result.data.available);
-  const working = result.data.working;
+  const bookableTechniciansByDate = projectNames(projection.available);
+  const working = projection.working;
   const workingTechniciansByDate = working && typeof working === "object" && !Array.isArray(working)
     ? projectNames(working) : undefined;
   const projectIds = (source: unknown) => source && typeof source === "object" && !Array.isArray(source)
@@ -409,8 +425,8 @@ async function loadTechnicianLeave(supabase: SupabaseClient, month: string): Pro
         /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)))];
       return [[date,safeIds]];
     })) : undefined;
-  const selectableTechnicianIdsByDate = projectIds(result.data.selectable);
-  const workingTechnicianIdsByDate = projectIds(result.data.workingIds);
+  const selectableTechnicianIdsByDate = projectIds(projection.selectable);
+  const workingTechnicianIdsByDate = projectIds(projection.workingIds);
   return { month, technicianLeave: [], bookableTechniciansByDate, workingTechniciansByDate, selectableTechnicianIdsByDate, workingTechnicianIdsByDate };
 }
 
@@ -445,9 +461,10 @@ serveBusiness('booking-calendar-api',async (request) => {
     }
     await consumeRateLimit(supabase, identity);
     const member = await requireJoinedMember(supabase, identity);
+    const allowed = member.booking_allowed_technician_ids == null ? null : memberTechnicianIds(member);
     const data = body.view === "technician-leave"
-      ? await loadTechnicianLeave(supabase, month)
-      : await loadCalendar(supabase, month, member.id);
+      ? await loadTechnicianLeave(supabase, month,allowed)
+      : await loadCalendar(supabase, month, member.id, allowed);
     return response(origin, { ok: true, data });
   } catch (error) {
     return errorResponse(origin, error);

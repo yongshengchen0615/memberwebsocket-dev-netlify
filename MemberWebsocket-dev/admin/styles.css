@@ -1577,3 +1577,10 @@ html[data-theme] .tier-combined-card {
   margin: 0;
 }
 #directEventAwardForm .direct-award-notify span { min-width: 0; overflow-wrap: anywhere; }
+
+.member-technician-policy { grid-column:1 / -1; min-width:0; padding:12px; border:1px solid var(--line, #b6b6b6); border-radius:12px; }
+.member-technician-policy[hidden] { display:none; }
+.member-technician-policy fieldset { display:flex; flex-wrap:wrap; gap:8px 16px; min-width:0; margin:8px 0; }
+.member-technician-policy label { display:inline-flex; align-items:center; gap:8px; min-height:44px; max-width:100%; overflow-wrap:anywhere; }
+.member-technician-policy label input { flex:none; }
+.member-technician-policy p { overflow-wrap:anywhere; }

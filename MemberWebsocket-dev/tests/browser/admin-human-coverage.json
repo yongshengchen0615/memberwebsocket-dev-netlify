@@ -195,9 +195,9 @@
     "merchant-name-editor.js": "c9e8a6b5bc40472bd53d9d57244d51bb7e850901dd41e475ff34f47b8214863d",
     "merchant-name-editor.css": "3cd520f804df4fd043903a8e61598f3e9f406d3160a70846ecb52424d6c86138",
     "admin/client-title-shortcut.js": "e58a075b65e2ad51f2f92b52c9aec6e6127a3c135f791b98bca52fe1a55238a4",
-    "admin/booking-admin-ux.js": "da82c2bcbb7d8ece44e05d66bada9e20a384784e4346bdde50f6b9cb2897d1ee",
-    "admin/index.html": "31c0c094014e059e982534efa83a6842a8a06600dcaf11616aedcf4f1f20db5d",
-    "admin/app.js": "07dbe5b875fcd6395ebfb661eafd388362612bb1c4ceffd859aa9d782c6a9991",
+    "admin/booking-admin-ux.js": "392b8dd3e4e82c06d553e22e5eb92a630668de5c8dbf3c92bcedde9afed306fa",
+    "admin/index.html": "2190eead2d7410718bd853bc805805d2d8b4601ed4a63a1ff6e1c38a17a0b958",
+    "admin/app.js": "570226bf07f923abfb244ff7e13b38cb28cdb24bccc6273c0920bfc4eaa5dbc8",
     "admin/member-workspace-tabs.js": "3dfa5e2758a2249c65326ead147a07440e1df2e01c87c828b9cefd8e66aea0a1",
     "admin/terms.js": "428cd037f1daa11ac92212bc918b44c675b943fec4ef3b6f9f4254e15dc8b6d6",
     "admin/grant-automation.js": "097b459e2c5116afed6b31f0cade7bcc82d45e68460927569f4e4a21636b1610",
@@ -266,9 +266,10 @@
     {
       "id": "member.03",
       "module": "member",
-      "name": "會員 360 概況、電話與生日基本資料及管理入口；「使用紀錄」工作區的會員篩選、歷程分類與操作",
+      "name": "會員 360 概況、電話與生日基本資料及管理入口、指定可預約技師；「使用紀錄」工作區的會員篩選、歷程分類與操作",
       "cases": [
         "MEMBER_360",
+        "MEMBER_TECHNICIAN_POLICY",
         "RUNNER_ADMIN_MEMBER_MODALS",
         "RUNNER_MEMBER_MODAL_FAILURE"
       ]
@@ -1136,4 +1137,5 @@
   "coadminNoticeBindingReview": "2026-12-22｜共同管理員個人 LINE 通知不再依賴商家擁有者或會員 LINE 修改權；既有原申請人入口與其餘會員、預約、點數、活動工作旅程維持。已新增 merchant-recipient-simple-binding.spec.cjs 的共同管理員實際按鈕、綁定、試送、撤權個案與 booking_notification_events.cjs 合成資料三人收件及負向檢查，保留 root_owned_admin_line_permissions.test.js 的限制。未開通及撤權不得取得本人通知資格；不增正式 LINE 發送。此處是變更盤點，不代表 CI 或 TEST 部署紀錄。 13:30 審查提出收合中不確定通知試送之重複風險，Chromium 先 RED 後 GREEN：收合停止驗證計時但保留同一個 panel、in-flight 及 retry requestId，撤權清除整個區域。",
   "lineMerchantScenarioReview": "2026-12-22：商家 LINE 設定僅新增同商家已驗證名稱投影與唯讀通知情境；權限、LIFF、通知 Channel、個人綁定、發送及重試原規則不改，原 62 個管理端操作旅程不移除。新增同店更名、舊版回覆、切店、窄畫面及中央商家列表實際隔離後端測試。完整同版回歸、CI、審查與 TEST 發布仍須另行確認。"
 ,
-  "bookingCalendarMonthReview": "2026-12-23 #894：維持原 BOOKING_SHARED_SETTINGS 旅程及原夜間工作、時段、定位、電話設定，新加曆月上限欄位，測設定 1、儲存後重整仍為 1。總管原生設定交易另測空值、0、舊版省略、權限、版本衝突，既有測試未移除。完整同版回歸及部署仍待。"}
+  "bookingCalendarMonthReview": "2026-12-23 #894：維持原 BOOKING_SHARED_SETTINGS 旅程及原夜間工作、時段、定位、電話設定，新加曆月上限欄位，測設定 1、儲存後重整仍為 1。總管原生設定交易另測空值、0、舊版省略、權限、版本衝突，既有測試未移除。完整同版回歸及部署仍待。",
+  "memberTechnicianPolicyReview": "2026-12-23 #894：新增 MEMBER_TECHNICIAN_POLICY 320px 會員360旅程，儲存指定技師、讀回、恢復不限；原 MEMBER_360 及狀態、發放、歷史測試保留。同店總管原生交易、版本衝突及權限另驗證。"}

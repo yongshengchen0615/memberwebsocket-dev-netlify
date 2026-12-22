@@ -268,6 +268,7 @@ test('AC-LEAD: merchant approval provisions the real legacy installer chain afte
     await h.db.exec(read('20261205164540_member_booking_edit_comparison.sql').split('do $projection$')[0]);
     const before = await h.approve('U'+'e'.repeat(32),'existing-reminder-shop');
     await h.db.exec(read('20261205164553_booking_reminder_lead_hours.sql'));
+    await h.db.exec(read('20261223043000_member_booking_technician_policy.sql').split('-- Root workbench:')[0]);
     const fresh = await h.approve('U'+'f'.repeat(32),'new-reminder-shop');
     await h.db.query('select public.platform_provision_business($1)', [fresh.id]);
     for (const shop of [before,fresh]) {
@@ -279,6 +280,7 @@ test('AC-LEAD: merchant approval provisions the real legacy installer chain afte
       const relative = await exact(update+',integer)');
       assert.match(legacy,/NULL::integer/i);
       assert.match(relative,/platform_private\.assert_member_booking_technicians_available\(/);
+      assert.match(relative,/assert_member_booking_technician_policy\(/);
       assert.ok(relative.includes(shop.id),'new reminder path must retain the right merchant suspension check');
       assert.match(relative,/platform_private\.member_booking_edit_store\(/);
       assert.ok(relative.includes(s+'.bookings'),'comparison must stay in the provisioned merchant');
@@ -301,6 +303,28 @@ test('AC-LEAD: merchant approval provisions the real legacy installer chain afte
       assert.ok(booking.id);
       assert.equal(booking.reminder_lead_hours,3);
       assert.equal((await reserve('BOOK-provisioned-reminder',5)).id,booking.id);
+      const readPolicy=()=>one(`select ${s}.admin_member_booking_technician_policy($1,$2,false,null,null) as policy`,[memberLine,memberLine]).then(x=>x.policy);
+      const savePolicy=(ids,version)=>one(`select ${s}.admin_member_booking_technician_policy($1,$2,true,$3::timestamptz,$4::jsonb) as policy`,
+        [memberLine,memberLine,version,JSON.stringify(ids)]).then(x=>x.policy);
+      const initialPolicy=await readPolicy();
+      assert.equal(initialPolicy.member.allowedTechnicianIds,null);
+      const otherTech=(await one(`insert into ${s}.booking_technicians(name,is_active) values('Different QA',true) returning id`)).id;
+      const restricted=await savePolicy([otherTech],initialPolicy.member.updatedAt);
+      assert.deepEqual(restricted.member.allowedTechnicianIds,[otherTech]);
+      await assert.rejects(savePolicy([tech],initialPolicy.member.updatedAt),/PLATFORM_CONFLICT/);
+      await assert.rejects(savePolicy(['90000000-0000-4000-8000-000000000001'],restricted.member.updatedAt),/PLATFORM_INVALID_INPUT/);
+      await assert.rejects(reserve('BOOK-disallowed-roster',6),/MEMBER_TECHNICIAN_RESTRICTED/);
+      assert.equal((await one(`select count(*)::int n from ${s}.bookings where request_id='BOOK-disallowed-roster'`)).n,0);
+      assert.equal((await reserve('BOOK-provisioned-reminder',5)).id,booking.id,'old replay retains original booking');
+      const allowed=await savePolicy([tech],restricted.member.updatedAt);
+      assert.deepEqual(allowed.member.allowedTechnicianIds,[tech]);
+      const allowedBooking=await reserve('BOOK-allowed-roster',7);
+      assert.ok(allowedBooking.id);
+      const cleared=await savePolicy(null,allowed.member.updatedAt);
+      assert.equal(cleared.member.allowedTechnicianIds,null);
+      const privilege=await one("select has_function_privilege('anon',$1,'EXECUTE') anon,has_function_privilege('authenticated',$1,'EXECUTE') auth,has_function_privilege('service_role',$1,'EXECUTE') service",[s+'.admin_member_booking_technician_policy(text,text,boolean,timestamptz,jsonb)']);
+      assert.deepEqual(privilege,{anon:false,auth:false,service:true});
+
       await one(`insert into platform_private.technician_applications(tenant_id,technician_id,status,reapply_allowed)
         values($1,$2,'suspended',false)`,[shop.id,tech]);
       await assert.rejects(reserve('BOOK-suspended-reminder',6),/BOOKING_TECHNICIAN_UNAVAILABLE/);

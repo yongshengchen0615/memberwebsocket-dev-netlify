@@ -47,7 +47,7 @@
     'admin.member-records.list', 'admin.pointcards.list', 'admin.event-tickets.list',
     'admin.calendar-items.list', 'admin.summary', 'admin.integration-overview',
     'admin.ticket-visibility.get', 'admin.service-grants.catalog', 'admin.service-grants.preview',
-    'admin.booking.receipt.list', 'admin.booking.receipt.options',
+    'admin.booking.receipt.list', 'admin.booking.receipt.options', 'admin.booking.member-technicians.get',
     'member.friend.list', 'member.received-bookings.list', 'member.invitation.summary', 'event.today-usable',
     'points.transfer.options', 'points.transfer.receiver',
   ]);
@@ -512,6 +512,9 @@
   }
 
   function requestEndpoint(config, clientType, action) {
+    if (clientType === 'admin' && ['admin.booking.member-technicians.get','admin.booking.member-technicians.save'].includes(action)) {
+      return String(config.supabaseUrl || '').replace(/\/$/, '') + '/functions/v1/booking-admin-api';
+    }
     if (clientType === 'admin' && action === 'admin.member-grants.add') {
       return String(config.supabaseUrl || '').replace(/\/$/, '') + '/functions/v1/grant-automation';
     }

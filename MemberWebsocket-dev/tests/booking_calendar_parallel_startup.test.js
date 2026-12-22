@@ -171,3 +171,30 @@ test('pending capacity projection matches the write guard without exposing other
  readFailure=true;
  await assert.rejects(run('member-a',1),error=>error.code==='PENDING_BOOKING_LIMIT_UNAVAILABLE');
 });
+
+test('restricted calendar hides days without assigned on-duty staff and never returns a forbidden name or id',async()=>{
+ const policy=require('../supabase/functions/_shared/member-booking-technician-policy.mjs');
+ const a='10000000-0000-4000-8000-000000000001', b='10000000-0000-4000-8000-000000000002';
+ const ctx={...policy,bookingHorizonEnd:require('../supabase/functions/_shared/booking-date-horizon.mjs').latestBookingDate,Date,Intl,serveBusiness(){},
+  currentBusinessDate:()=> '2026-12-01',activeMemberBookingQuery:require('../supabase/functions/_shared/member-active-bookings.mjs').activeMemberBookingQuery};
+ vm.createContext(ctx);vm.runInContext(stripTypeScriptTypes(source),ctx);ctx.taipeiDate=()=> '2026-12-01';
+ let required=false;
+ const roster={leave:[],available:{'2026-12-01':['10'],'2026-12-02':['20 SECRET']},
+  working:{'2026-12-01':['10'],'2026-12-02':['20 SECRET']},
+  workingIds:{'2026-12-01':[a],'2026-12-02':[b]},selectable:{'2026-12-01':[a],'2026-12-02':[b]}};
+ const db={from(table){
+   const data=table==='booking_settings'?{...result.booking_settings.data,require_primary_technician:required,primary_technician_id:b}:[];
+   const q={maybeSingle:()=>Promise.resolve({data}),then:(x,y)=>Promise.resolve({data}).then(x,y)};
+   for(const key of ['select','eq','in','lt','gte','or','order','limit','range'])q[key]=()=>q;return q;
+ },rpc:async(name)=>({data:name==='platform_member_booking_date_technicians'?roster:name==='member_booking_tier_privileges'?{}:{primaryDates:[],allDates:[]}})};
+ const allowed=new Set([a]);
+ const data=await ctx.loadCalendar(db,'2026-12','verified',allowed);
+ assert.ok(!data.allTechnicianLeaveDates.includes('2026-12-01'));
+ assert.ok(data.allTechnicianLeaveDates.includes('2026-12-02'));
+ const names=await ctx.loadTechnicianLeave(db,'2026-12',allowed);
+ assert.doesNotMatch(JSON.stringify(names),/20 SECRET|10000000-0000-4000-8000-000000000002/);
+ assert.deepEqual(Array.from(names.workingTechnicianIdsByDate['2026-12-01']),[a]);
+ required=true;
+ const blocked=await ctx.loadCalendar(db,'2026-12','verified',allowed);
+ assert.ok(blocked.allTechnicianLeaveDates.includes('2026-12-01'));
+});

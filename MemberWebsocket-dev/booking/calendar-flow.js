@@ -42,6 +42,7 @@
     dateFilterSelected: new Set(),
     dateFilterLimit: 1,
     dateFilterAvailable: false,
+    memberTechnicianRestricted: false,
     hoursByDate: new Map(),
     legacyHours: null,
     pendingBookingGate: null,
@@ -278,6 +279,7 @@
 
   function applyGlobalSettings(detail) {
     const today = String(detail.today || state.today || taipeiDate()).slice(0, 10);
+    if(typeof detail.settings?.memberTechnicianRestricted==='boolean')state.memberTechnicianRestricted=detail.settings.memberTechnicianRestricted;
     const rawDays = Number(detail.settings?.minAdvanceDays ?? state.minAdvanceDays ?? 0);
     const rawMaxDays = Number(detail.settings?.maxAdvanceDays ?? state.maxAdvanceDays ?? 0);
     const minAdvanceDays = Number.isInteger(rawDays) && rawDays >= 0 && rawDays <= 365 ? rawDays : 0;
@@ -512,6 +514,13 @@
   function updateDateFilterRoster(detail) {
     const cfg = detail.settings || {};
     if (cfg.primaryTechnicianId || cfg.requirePrimaryTechnician === true) {
+      if(state.dateFilterAvailable){
+        state.technicianLeaveMonth='';
+        state.workingTechniciansByDate=null;
+        state.workingTechnicianIdsByDate=null;
+        state.selectableTechniciansByDate=null;
+        state.bookableTechniciansByDate.clear();
+      }
       state.dateFilterAvailable = false;
       state.dateFilterRoster = [];
       state.dateFilterSelected.clear();
@@ -519,11 +528,21 @@
     }
     if (!Array.isArray(detail.technicians)) return;
     state.dateFilterAvailable = cfg.requirePrimaryTechnician === false && !cfg.primaryTechnicianId;
+    const previousIds=state.dateFilterRoster.map(tech=>tech.technicianId).join(',');
     const seen = new Set();
     state.dateFilterRoster = state.dateFilterAvailable ? detail.technicians.filter(tech =>
       tech?.isActive === true && typeof tech.technicianId === 'string' && tech.technicianId &&
       typeof tech.name === 'string' && tech.name.trim() && !seen.has(tech.technicianId) && seen.add(tech.technicianId)) : [];
     state.dateFilterLimit = Math.max(1, Math.min(10, Math.trunc(Number(cfg.maxPartySize) || 1)));
+    if(previousIds && previousIds!==state.dateFilterRoster.map(tech=>tech.technicianId).join(',')){
+      // A verified roster revision can remove staff. Never show old names
+      // while the existing month refresh obtains the new authorised map.
+      state.technicianLeaveMonth='';
+      state.workingTechniciansByDate=null;
+      state.workingTechnicianIdsByDate=null;
+      state.selectableTechniciansByDate=null;
+      state.bookableTechniciansByDate.clear();
+    }
     const selection = [...state.dateFilterSelected].filter(id => seen.has(id)).slice(0, state.dateFilterLimit);
     state.dateFilterSelected = new Set(selection);
   }
@@ -610,7 +629,7 @@
         : waitingForLeave ? '本月技師休假尚未確認，暫未開放線上預約。'
         : state.dateFilterSelected.size && (state.technicianLeaveMonth !== state.month || !state.workingTechnicianIdsByDate)
           ? (state.technicianLeaveErrorMonth === state.month || state.technicianLeaveUnsupportedMonth === state.month || state.technicianLeaveMonth === state.month ? '目前無法確認技師上班日期，請清除篩選或重新載入。' : '正在確認技師上班日期…')
-        : state.dateFilterSelected.size && !cards.length ? '沒有符合的預約日期'
+        : (state.dateFilterSelected.size || state.memberTechnicianRestricted) && !cards.length ? '沒有符合的預約日期'
         : openCards ? '選好服務後，才會確認實際時段是否有空位。'
         : cards.length ? '有技師上班的日期會顯示，但目前沒有可線上預約的時段。' : '這個月沒有開放線上預約的日期。';
     }
@@ -879,6 +898,7 @@
     state.dateFilterRoster = [];
     state.dateFilterSelected.clear();
     state.dateFilterAvailable = false;
+    state.memberTechnicianRestricted = false;
     state.hoursByDate.clear();
     state.legacyHours = null;
     state.technicianLeaveErrorMonth = '';

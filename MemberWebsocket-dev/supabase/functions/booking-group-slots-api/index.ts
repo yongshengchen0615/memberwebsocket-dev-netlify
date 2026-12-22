@@ -1,3 +1,4 @@
+import { memberTechnicianIds, memberTechnicianAllowed, filterMemberTechnicians } from '../_shared/member-booking-technician-policy.mjs';
 import { latestBookingDate as bookingHorizonEnd } from "../_shared/booking-date-horizon.mjs";
 import { readBookingRosterSlots } from "../_shared/booking-roster-slots.ts";
 import { buildTechnicianAvailability } from '../_shared/technician-availability.mjs';
@@ -119,7 +120,7 @@ async function consumeRateLimit(supabase: ReturnType<typeof db>, lineUserId: str
 }
 
 async function activeMember(supabase: ReturnType<typeof db>, lineUserId: string) {
-  const result = await supabase.from("members").select("id,membership_status,status,salutation").eq("line_user_id", lineUserId).maybeSingle();
+  const result = await supabase.from("members").select("id,membership_status,status,salutation,booking_allowed_technician_ids").eq("line_user_id", lineUserId).maybeSingle();
   if (result.error) throw new ApiError(500, "DATABASE_ERROR", "無法確認會員資料。");
   if (!result.data || result.data.membership_status !== "active") throw new ApiError(403, "MEMBERSHIP_REQUIRED", "請先加入會員。");
   if (result.data.status !== "active") throw new ApiError(403, "MEMBER_DISABLED", "會員目前已停用。");
@@ -133,7 +134,7 @@ async function isActiveBookingHoliday(supabase: ReturnType<typeof db>, date: str
   return Boolean(result.data?.length);
 }
 
-async function normalizeGroup(supabase: ReturnType<typeof db>, body: Json, salutation = "", useMemberRoster = false) {
+async function normalizeGroup(supabase: ReturnType<typeof db>, body: Json, salutation = "", useMemberRoster = false, allowed: Set<string> | null = null) {
   const settingsFields = "max_party_size,primary_technician_id,require_primary_technician,min_advance_days,max_advance_days,max_advance_months,work_start_time,work_end_time,slot_interval_minutes,slot_buffer_minutes,max_end_overrun_minutes,technician_hours_enabled";
   // Keep both projections literal so PostgREST infers the selected columns.
   const settingsQuery = supabase.from("booking_settings");
@@ -159,8 +160,9 @@ async function normalizeGroup(supabase: ReturnType<typeof db>, body: Json, salut
   if (settings.require_primary_technician !== false && !primaryId) throw new ApiError(409, "BOOKING_PRIMARY_TECHNICIAN_MISSING", "管理端尚未設定主要技師。");
 
   if (techResult.error) throw new ApiError(500, "DATABASE_ERROR", "無法讀取技師設定。");
-  const activeTechnicians = new Set((techResult.data || []).map((row: any) => String(row.id)));
-  const technicianMap = new Map((techResult.data || []).map((row: any) => [String(row.id), row]));
+  const permitted = allowed === null ? techResult.data || [] : filterMemberTechnicians(techResult.data || [], allowed);
+  const activeTechnicians = new Set(permitted.map((row: any) => String(row.id)));
+  const technicianMap = new Map(permitted.map((row: any) => [String(row.id), row]));
   if (settings.require_primary_technician !== false && !activeTechnicians.has(primaryId)) throw new ApiError(409, "BOOKING_PRIMARY_TECHNICIAN_DISABLED", "主要技師目前未開放預約。");
 
   const serviceIds = new Set<string>();
@@ -172,6 +174,7 @@ async function normalizeGroup(supabase: ReturnType<typeof db>, body: Json, salut
       throw new ApiError(400, "INVALID_BOOKING_ITEMS", "每一位預約人都至少要選擇一個項目。");
     }
     const technicianId = optionalUuid(participant.technicianId, "技師");
+    if (allowed !== null && !memberTechnicianAllowed(allowed,technicianId)) throw new ApiError(409,"MEMBER_TECHNICIAN_RESTRICTED","請選擇商家為你開放的技師。");
     if (technicianId) {
       if (!activeTechnicians.has(technicianId)) throw new ApiError(409, "BOOKING_TECHNICIAN_DISABLED", "選擇的技師目前未開放預約。");
       if (selectedTechnicians.has(technicianId)) throw new ApiError(400, "DUPLICATE_PARTICIPANT_TECHNICIAN", "同一位技師不能同時安排給兩位預約人。");
@@ -239,7 +242,7 @@ async function normalizeGroup(supabase: ReturnType<typeof db>, body: Json, salut
   const storeServiceMinutes = Number(storeService.duration_minutes || 0);
   const totalDurationMinutes = maxParticipantServiceMinutes + storeServiceMinutes;
   if (totalDurationMinutes < 1 || totalDurationMinutes > 1440) throw new ApiError(400, "INVALID_BOOKING_DURATION", "預約總時間不正確。");
-  return { settings, primaryId, participants: normalized, assignments, totalDurationMinutes, totalAmount, storeServiceMinutes, staffParticipants, activeTechnicians:techResult.data||[] };
+  return { settings, primaryId, participants: normalized, assignments, totalDurationMinutes, totalAmount, storeServiceMinutes, staffParticipants, activeTechnicians:permitted };
 }
 
 async function slots(supabase: ReturnType<typeof db>, member: any, body: Json, origin?: string | null, useMemberRoster = false) {
@@ -247,7 +250,7 @@ async function slots(supabase: ReturnType<typeof db>, member: any, body: Json, o
     throw new ApiError(400,"BOOKING_DELEGATION_DISABLED","已停止受理代約，請由受服務人本人預約。");
   }
   const [group, tierResult] = await Promise.all([
-    normalizeGroup(supabase, body, member.salutation || "", useMemberRoster),
+    normalizeGroup(supabase, body, member.salutation || "", useMemberRoster, member?.booking_allowed_technician_ids == null ? null : memberTechnicianIds(member)),
     supabase.rpc("member_booking_tier_privileges", {p_member_id:member.id}),
   ]);
   if (tierResult.error) throw new ApiError(503, "TIER_PRIVILEGES_UNAVAILABLE", "會員階級預約限制暫時無法載入。");

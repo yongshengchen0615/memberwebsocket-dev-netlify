@@ -1,3 +1,4 @@
+import { memberTechnicianIds, memberTechnicianAllowed, filterMemberTechnicians } from '../_shared/member-booking-technician-policy.mjs';
 import { latestBookingDate as bookingHorizonEnd } from "../_shared/booking-date-horizon.mjs";
 import { normalizeBookingReminder, bookingReminderMatches } from "../_shared/booking-reminder-preference.mjs";
 import { createClient as createControlClient } from 'npm:@supabase/supabase-js@2.57.0';
@@ -66,6 +67,7 @@ function mapDbError(error: any): ApiError {
   const rules: Array<[string, number, string, string]> = [
     ["INVALID_TECHNICIAN_GENDER",400,"INVALID_TECHNICIAN_GENDER","請選擇技師性別。"],
     ["BOOKING_ONSITE_UNAVAILABLE",409,"BOOKING_ONSITE_UNAVAILABLE","現場安排條件已變更，請重新整理並選擇可服務的技師。"],
+    ["MEMBER_TECHNICIAN_RESTRICTED",409,"MEMBER_TECHNICIAN_RESTRICTED","請選擇商家為你開放的技師。"],
     ["BOOKING_TECHNICIAN_UNAVAILABLE",409,"BOOKING_TECHNICIAN_UNAVAILABLE","此時段不在技師可服務時間內，請重新選擇。"],
     ["REQUEST_ID_CONFLICT",409,"REQUEST_ID_CONFLICT","同一操作識別不可更換受服務者。"],
     ["BOOKING_RESTRICTED",403,"BOOKING_RESTRICTED","目前暫停線上預約，請重新整理查看到期時間與聯絡方式。"],
@@ -273,7 +275,8 @@ async function normalizeGroup(s: SupabaseClient, m: any, body: Json, recipientSa
   if (raw.length < 1 || raw.length > Number(cfg.max_party_size || 1)) throw new ApiError(400,"INVALID_PARTY_SIZE","預約人數超出目前允許範圍。");
   const primaryId = optionalUuid(cfg.primary_technician_id,"主要技師");
   if (cfg.require_primary_technician !== false && !primaryId) throw new ApiError(409,"BOOKING_PRIMARY_TECHNICIAN_MISSING","管理端尚未設定主要技師。");
-  const active = await activeTechs(s, memberRead), techMap = new Map(active.map((x:any)=>[String(x.id),x]));
+  const allowed = m?.booking_allowed_technician_ids == null ? null : memberTechnicianIds(m);
+  const active = allowed === null ? await activeTechs(s, memberRead) : filterMemberTechnicians(await activeTechs(s, true), allowed), techMap = new Map(active.map((x:any)=>[String(x.id),x]));
   if (cfg.require_primary_technician !== false && !techMap.has(primaryId)) throw new ApiError(409,"BOOKING_PRIMARY_TECHNICIAN_DISABLED","主要技師目前未開放預約。");
 
   const serviceIds = new Set<string>(), selectedTechs = new Set<string>(), normalized:Json[] = [];
@@ -281,6 +284,7 @@ async function normalizeGroup(s: SupabaseClient, m: any, body: Json, recipientSa
   for (const p of raw) {
     if (!p || !Array.isArray(p.items) || p.items.length < 1 || p.items.length > 20) throw new ApiError(400,"INVALID_BOOKING_ITEMS","每一位預約人都至少要選擇一個項目。");
     const techId = optionalUuid(p.technicianId,"技師");
+    if (allowed !== null && !memberTechnicianAllowed(allowed,techId)) throw new ApiError(409,"MEMBER_TECHNICIAN_RESTRICTED","請選擇商家為你開放的技師。");
     if (techId) {
       if (!techMap.has(techId)) throw new ApiError(409,"BOOKING_TECHNICIAN_DISABLED","選擇的技師目前未開放預約。");
       if (selectedTechs.has(techId)) throw new ApiError(400,"DUPLICATE_PARTICIPANT_TECHNICIAN","同一位技師不能同時安排給兩位預約人。");
@@ -375,13 +379,15 @@ async function memberBootstrap(s: SupabaseClient, m: any, body:Json = {}) {
   const query = settingsOnly ? null : s.from("bookings").select("id").eq("member_id",m.id);
   const recent = query && (body.activeHistory === true ? activeMemberBookingQuery(query) : query)
     .order("created_at",{ascending:false}).limit(50);
-  const [cfg,techs,br] = await Promise.all([
+  const [cfg,unfilteredTechs,br] = await Promise.all([
     settings(s), activeTechs(s, true),
     recent,
   ]);
   if (br?.error) throw mapDbError(br.error);
+  const allowed = m?.booking_allowed_technician_ids == null ? null : memberTechnicianIds(m);
+  const techs = allowed === null ? unfilteredTechs : filterMemberTechnicians(unfilteredTechs,allowed);
   const ids=(br?.data||[]).map((x:any)=>x.id), groups=await groupData(s,ids);
-  return { settings:{ maxPartySize:Number(cfg.max_party_size||1), requirePrimaryTechnician:cfg.require_primary_technician !== false,primaryTechnicianId:cfg.primary_technician_id||"", allowMemberOnsiteFemale:cfg.allow_member_onsite_female,allowMemberOnsiteGeneral:cfg.allow_member_onsite_general, updatedAt:cfg.updated_at }, technicians:techs.map(techClient), bookingGroups:Object.fromEntries([...groups.entries()]), ...(settingsOnly ? {historyMode:"settings-only"} : {}) };
+  return { settings:{ maxPartySize:Number(cfg.max_party_size||1), requirePrimaryTechnician:cfg.require_primary_technician !== false,primaryTechnicianId:cfg.primary_technician_id||"", memberTechnicianRestricted:allowed!==null,allowMemberOnsiteFemale:allowed===null?cfg.allow_member_onsite_female:false,allowMemberOnsiteGeneral:allowed===null?cfg.allow_member_onsite_general:false, updatedAt:cfg.updated_at }, technicians:techs.map(techClient), bookingGroups:Object.fromEntries([...groups.entries()]), ...(settingsOnly ? {historyMode:"settings-only"} : {}) };
 }
 
 async function slots(s: SupabaseClient, m: any, body: Json) {

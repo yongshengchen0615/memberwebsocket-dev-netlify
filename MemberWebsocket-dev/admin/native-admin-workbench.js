@@ -7,7 +7,7 @@
   });
   const reads = new Set(['admin.bootstrap', 'admin.sync.status', 'admin.members.list', 'admin.members.presence.list', 'admin.member-records.list', 'admin.terms.list', 'admin.pointcards.list', 'admin.event-tickets.list', 'admin.calendar-items.list', 'admin.fixed-tickets.list', 'admin.booking.manage.bootstrap', 'admin.booking.resources.bootstrap', 'admin.booking.risk.get', 'admin.booking.pending-confirmations', 'admin.booking.participants.edit-list', 'admin.booking.calendar.day-copy', 'admin.booking.cancellation.queue', 'admin.booking.cancellation.records', 'admin.booking.status.records', 'admin.booking.relay.sent-rooms', 'admin.booking.record.detail', 'admin.booking.participants.technicians.list', 'admin.booking.participants.items.list', 'admin.booking.price.catalog', 'admin.booking.phone.slots', 'admin.booking.status.complete.preview',
     'admin.booking.completed.preview', 'admin.booking.benefits.list', 'admin.booking.receipt.list', 'admin.booking.receipt.url', 'admin.booking.receipt.options',
-    'admin.booking.technician-leave.calendar', 'admin.booking.legacy-closures.list',
+    'admin.booking.technician-leave.calendar', 'admin.booking.legacy-closures.list', 'admin.booking.member-technicians.get',
     'platform.technician.get', 'platform.technician.leave-policy.get', 'platform.technician.availability.get', 'platform.client-display.get', 'platform.native-line.get', 'admin.pointcard.settings.get', 'admin.event-ticket.settings.get', 'admin.ticket-visibility.get', 'admin.grant-message-presets.list', 'admin.member-grants.notice-presets', 'admin.member-event-tickets.catalog', 'admin.service-grants.catalog', 'admin.service-grants.preview']);
   let current = null;
   let expiryTimer = null;

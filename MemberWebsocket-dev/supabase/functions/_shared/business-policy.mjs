@@ -18,6 +18,7 @@ function primaryFeatures(action,body={}) {
  if(action==='admin.service-grants.add'||action==='admin.service-grants.catalog'||action==='admin.service-grants.preview')return ['membership','points','booking'];
  // Private roster labels are granted by booking, not the marketing calendar/holiday-only UI.
  if(action==='admin.booking.technician-leave.calendar')return ['booking'];
+ if(action==='admin.booking.member-technicians.get'||action==='admin.booking.member-technicians.save')return ['booking','membership'];
  if(action.startsWith('admin.booking.')||action.startsWith('user.booking.'))return ['booking'];
  if(/^admin\.(test-|e2e-)/.test(action)||action.startsWith('test-mode.')||action.startsWith('user.qa.'))return ['testing'];
  // Retired standalone audit has no grantable business action, even for legacy usage grants.
