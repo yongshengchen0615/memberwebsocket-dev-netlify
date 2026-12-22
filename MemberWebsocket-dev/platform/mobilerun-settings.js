@@ -47,7 +47,7 @@
     dispatchStatus.append(node('strong','轉傳狀態：'));
     const dispatchValue=node('span','讀取中');dispatchValue.id='rootMerchantRelayDispatch';
     dispatchValue.setAttribute('aria-live','polite');dispatchStatus.append(dispatchValue);
-    const form=node('form');form.className='mobilerun-section';
+    const form=node('form');form.className='mobilerun-section';form.id='rootMerchantRelayForm';
     form.append(node('h3','轉傳設定'),dispatchStatus);
     const enabled=input(form,'啟用 LINE 預約轉傳','input',{type:'checkbox',disabled:true});
     enabled.parentElement.className='mobilerun-confirm';
@@ -59,9 +59,10 @@
     form.append(listTitle,roomHint,rooms,empty);
     const add=button(form,'新增聊天室');add.classList.add('mobilerun-room-add');
     const listHint=node('p');listHint.className='hint';form.append(listHint);
-    const info=live(form),actions=node('div');
-    actions.className='form-actions';form.append(actions);
-    const reload=button(actions,'重新讀取'),save=button(actions,'儲存並啟用轉傳','submit');
+    const footer=node('footer'),info=live(footer),actions=node('div');
+    footer.className='mobilerun-settings-footer';actions.className='form-actions';footer.append(actions);
+    const reload=button(actions,'重新讀取'),save=button(actions,'儲存','submit');
+    save.setAttribute('form',form.id);
     const quotaSection=node('section');quotaSection.className='mobilerun-section mobilerun-quota-section';
     quotaSection.append(node('h3','轉傳點數額度'));
     const quotaSummary=node('p','額度讀取中');quotaSummary.className='mobilerun-quota-summary';
@@ -76,7 +77,7 @@
     const quotaHint=node('p','每個聊天室確認送達扣 1 點；尚未確認先保留點數。有限額剩 0 點時停止轉傳。');quotaHint.className='hint';
     quotaSection.append(quotaAdjust,quotaHint);
     const quotaInfo=live(quotaSection);
-    panel.replaceChildren(header,introduction,form,quotaSection);
+    panel.replaceChildren(header,introduction,form,quotaSection,footer);
     panel.setAttribute('aria-labelledby',heading.id);
     const state={panel,tenantId,heading,current:null,fetchSequence:0,busy:false,switchTouched:false,quota:null};
     view=state;
@@ -97,7 +98,6 @@
     }
     function changed() {
       info.textContent='';
-      syncSaveLabel();
     }
     let roomId=0;
     function addRoom(name='',editing=false) {
@@ -107,12 +107,20 @@
       const field=Object.assign(node('input'),{type:'text',value:name,maxLength:maxRoomNameLength,spellcheck:false,readOnly:!editing});
       label.append(caption,field);row.append(label);
       const controls=node('div');controls.className='mobilerun-room-actions';row.append(controls);
-      const edit=button(controls,editing?'完成修改':'修改'),remove=button(controls,'刪除');
+      const edit=button(controls,editing?'完成修改':'修改'),cancel=button(controls,'取消修改'),remove=button(controls,'刪除');
+      let original=name,newRow=editing&&name==='';
+      cancel.hidden=!editing;
+      function setEditing(value){
+        field.readOnly=!value;edit.textContent=value?'完成修改':'修改';cancel.hidden=!value;
+      }
       row.addEventListener('input',changed);
       edit.addEventListener('click',()=>{
-        field.readOnly=!field.readOnly;
-        edit.textContent=field.readOnly?'修改':'完成修改';
-        if(!field.readOnly)field.focus();
+        if(field.readOnly){original=field.value;setEditing(true);field.focus();}
+        else{newRow=false;setEditing(false);edit.focus();changed();}
+      });
+      cancel.addEventListener('click',()=>{
+        if(newRow){remove.click();return;}
+        field.value=original;setEditing(false);changed();edit.focus();
       });
       remove.addEventListener('click',()=>{
         const sibling=row.nextElementSibling||row.previousElementSibling;
@@ -132,15 +140,12 @@
     });
 
     enabled.addEventListener('change',()=>{state.switchTouched=true;changed();});
-    function syncSaveLabel() {
-      save.textContent=enabled.checked&&draft().length?'儲存並啟用轉傳':'儲存聊天室設定';
-    }
     function lock(busy) {
       state.busy=busy;
       save.disabled=enabled.disabled=busy||!state.current;
       updateRoomControls();
       reload.disabled=close.disabled=busy;
-      syncSaveLabel();syncQuotaControls();
+      syncQuotaControls();
     }
     function syncQuotaControls() {
       const locked=state.busy||!state.quota;
@@ -213,7 +218,6 @@
         dispatchValue.textContent=activationLabels[data.activation.state];
       }
       dispatchValue.dataset.state=data.mode==='off'?'off':dispatchValue.textContent===activationLabels.active?'active':'pending';
-      syncSaveLabel();
       listHint.textContent=data.mode==='shared'
         ? '目前沿用舊共用設定。未儲存前不會更動收件人；此處只顯示該商家的專用名單。儲存後會改用此名單；沒有聊天室或關閉轉傳則停用。'
         : data.configured===false

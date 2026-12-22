@@ -25,17 +25,17 @@ for(const prior of ['legacy','route_required','authorization_required']){
    await page.getByRole('button',{name:'新增聊天室'}).click();
    await page.getByRole('textbox',{name:'聊天室 1',exact:true}).fill('合成櫃檯');
   }
-  const save=page.getByRole('button',{name:'儲存並啟用轉傳'});
+  const save=page.getByRole('button',{name:'儲存',exact:true});
   await expect(save).toBeEnabled();
   await expect(page.getByText(/儲存後會向這些聊天室轉傳/)).toBeVisible();
   await expect(page.getByRole('checkbox',{name:'啟用 LINE 預約轉傳'})).toBeChecked();
   await expect(page.getByRole('button',{name:'停止轉傳',exact:true})).toHaveCount(0);
   await save.click();
-  await expect(page.locator('#relay form').getByRole('status')).toContainText('不會補送');
+  await expect(page.locator('#relay .mobilerun-settings-footer').getByRole('status')).toContainText('不會補送');
   await expect(page.getByRole('button',{name:'停止轉傳',exact:true})).toHaveCount(0);
   await expect(page.locator('#rootMerchantRelayDispatch')).toHaveText('轉傳已開通');
   await page.getByRole('button',{name:'刪除',exact:true}).click();
-  await page.getByRole('button',{name:'儲存聊天室設定'}).click();
+  await page.getByRole('button',{name:'儲存',exact:true}).click();
   await expect(page.locator('#rootMerchantRelayDispatch')).toHaveText('已停用');
   expect(await page.evaluate(()=>window.relayCalls.slice(1))).toEqual([
    {action:'platform.root.mobilerun.settings.saveEnabled',body:{tenantId:'fixture-selected-shop',names:['合成櫃檯'],
@@ -79,7 +79,7 @@ test('AC-RELAY-SWITCH-002 explicit merchant switch preserves room names and does
  await expect(toggle).toBeChecked();
  await toggle.uncheck();
  expect(await page.evaluate(()=>window.relayCalls.length)).toEqual(1);
- await page.getByRole('button',{name:'儲存聊天室設定'}).click();
+ await page.getByRole('button',{name:'儲存',exact:true}).click();
  await expect(page.locator('#rootMerchantRelayDispatch')).toHaveText('已停用');
  await expect(toggle).not.toBeChecked();
  await expect(page.getByRole('textbox',{name:'聊天室 1',exact:true})).toHaveValue('合成甲');
@@ -87,7 +87,7 @@ test('AC-RELAY-SWITCH-002 explicit merchant switch preserves room names and does
  await page.getByRole('button',{name:'重新讀取'}).click();
  await expect(toggle).not.toBeChecked();
  await toggle.check();
- await page.getByRole('button',{name:'儲存並啟用轉傳'}).click();
+ await page.getByRole('button',{name:'儲存',exact:true}).click();
  await expect(page.locator('#rootMerchantRelayDispatch')).toHaveText('轉傳已開通');
  expect(await page.evaluate(()=>window.relayCalls.filter(c=>c.action.endsWith('.saveEnabled')).map(c=>c.body))).toEqual([
   {tenantId:'fixture-selected-shop',epoch:'e1',revision:'r1',names:['合成甲','合成乙'],enabled:false,includeQuota:true},
