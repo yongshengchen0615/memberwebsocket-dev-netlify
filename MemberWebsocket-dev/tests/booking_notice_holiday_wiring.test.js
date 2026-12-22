@@ -30,7 +30,7 @@ assert.match(calendarFlow, /休假日，無法預約/);
 assert.match(calendarFlow, /showHolidayNotice/);
 assert.match(calendarFlow, /textContent = description/);
 assert.match(calendarFlow, /accent: safeHolidayAccent\(raw\?\.accent\)/);
-assert.match(calendarFlow, /if \(\(!bookingBlockReason\(date\) \|\| isRosterOnlyDate\(date\)\) && dateMatchesTechnicians\(date\)\) cards\.push\(dateCard\(date\)\)/);
+assert.match(calendarFlow, /if \(!dateMatchesTechnicians\(date\)\) continue;\s*if \(!bookingBlockReason\(date\) \|\| isRosterOnlyDate\(date\)\) cards\.push\(dateCard\(date\)\)/);
 assert.match(calendarFlow, /function isRosterOnlyDate[\s\S]*!state.holidaysByDate.has\(date\)/);
 assert.match(calendarFlow, /applyHolidayAccent\(item, holiday\.accent\)/);
 assert.match(calendarFlow, /\$\{item\.startTime\}–\$\{item\.endTime\}/);
