@@ -602,9 +602,11 @@ jobs:
           grep -q 'admin.booking.services.batch' MemberWebsocket-dev/admin/booking-panel-core.js
           grep -q 'booking-admin-api' MemberWebsocket-dev/admin/booking-panel-core.js
           ! grep -q '項目類型（每行一個）' MemberWebsocket-dev/admin/booking-panel-core.js
-          grep -q 'booking-cancellation-api' MemberWebsocket-dev/admin/booking-cancellation-sync.js
-          grep -q 'admin.approve' MemberWebsocket-dev/admin/booking-cancellation-sync.js
-          grep -q 'admin.reject' MemberWebsocket-dev/admin/booking-cancellation-sync.js
+          grep -q 'admin.booking.cancellation.records' MemberWebsocket-dev/admin/booking-cancellation-sync.js
+          grep -q 'bookingCancelledFilter' MemberWebsocket-dev/admin/booking-cancellation-sync.js
+          ! grep -q 'admin.approve' MemberWebsocket-dev/admin/booking-cancellation-sync.js
+          ! grep -q 'admin.reject' MemberWebsocket-dev/admin/booking-cancellation-sync.js
+          grep -q 'CANCELLATION_APPROVAL_RETIRED' MemberWebsocket-dev/supabase/functions/booking-cancellation-api/index.ts
           grep -q 'totalAmount()' MemberWebsocket-dev/booking/app.js
           grep -q 'STORE_SERVICE_ID' MemberWebsocket-dev/booking/app.js
           grep -q 'duplicateTypeGroups' MemberWebsocket-dev/booking/app.js
