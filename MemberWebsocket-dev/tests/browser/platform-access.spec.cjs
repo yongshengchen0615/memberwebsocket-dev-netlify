@@ -2861,9 +2861,11 @@ test('native root sees shared cancellation history in the ordinary booking filte
   writeText:async value=>{(window.fixtureCancellationCopies ||= []).push(value);},
  }}));
  const bookingId='70000000-0000-4000-8000-000000000037';
- const {queueTab,calls}=await openRootPending(page,{onCancellation:({ok,body})=>{
+ let reads=0;
+ const {queueTab,calls}=await openRootPending(page,{onCancellation:({ok,body,r})=>{
   expect(body.action).toBe('admin.booking.cancellation.records');
   expect(body.view).toBe('history');
+  if (++reads===3) return r.fulfill({status:503,contentType:'text/plain',body:'synthetic unavailable'});
   return ok({cancellationMode:'direct',records:[{bookingId,status:'cancelled',bookingDate:'2099-01-09',
     startTime:'10:00',memberDisplayName:'合成歷史會員',contactSurname:'王',contactSalutation:'mr',contactPhone:'0900000000',partySize:1,
     participants:[{position:1,technicianName:'合成技師',items:[{serviceTitle:'合成服務',unitDurationMinutes:30,quantity:1}]}],
@@ -2889,6 +2891,32 @@ test('native root sees shared cancellation history in the ordinary booking filte
  expect(content).toContain('預約人：王先生\n電話：0900000000');
  expect(content).toMatch(/\n\nhttps:\/\/liff.line.me\/2010791619-rootfixture\?business=native-booking-confirm-ui$/);
  expect(calls.filter(c=>c.action==='admin.booking.group.details')).toHaveLength(0);
+ // An unrelated booking revision refreshes the same immutable history row.
+ // The actual rendered button must remain usable without a manual refresh.
+ await page.evaluate(()=>window.dispatchEvent(new CustomEvent('native-admin:booking-summary-updated',{
+  detail:{revision:'unrelated-booking-update',business:window.NativeAdminWorkbench.getSession().config.business,
+   generation:window.BusinessContext.generation}
+ })));
+ await expect.poll(()=>calls.filter(c=>c.action==='admin.booking.cancellation.records').length).toBe(2);
+ await expect(page.getByRole('button',{name:'重新讀取取消預約'})).toBeEnabled();
+ await copy.click();
+ await expect.poll(()=>page.evaluate(()=>window.fixtureCancellationCopies?.length||0)).toBe(2);
+ expect(await page.evaluate(()=>window.fixtureCancellationCopies[1])).toBe(content);
+ const signal=revision=>page.evaluate(revision=>window.dispatchEvent(new CustomEvent('native-admin:booking-summary-updated',{
+  detail:{revision,business:window.NativeAdminWorkbench.getSession().config.business,
+   generation:window.BusinessContext.generation}
+ })),revision);
+ await signal('unavailable-history');
+ await expect(page.locator('#bookingCancellationReviewMessage')).toBeVisible();
+ await expect(page.getByRole('button',{name:'重新讀取取消預約'})).toBeEnabled();
+ await copy.click();
+ expect(await page.evaluate(()=>window.fixtureCancellationCopies.length)).toBe(2);
+ await signal('history-recovered');
+ await expect.poll(()=>reads).toBe(4);
+ await expect(page.locator('#bookingCancellationReviewMessage')).toBeHidden();
+ await copy.click();
+ await expect.poll(()=>page.evaluate(()=>window.fixtureCancellationCopies?.length||0)).toBe(3);
+ expect(await page.evaluate(()=>window.fixtureCancellationCopies[2])).toBe(content);
  await expect(filter).toContainText('取消預約');
  await page.getByRole('tab',{name:'預約共用設定',exact:true}).click();
  await expect(card).toHaveCount(0);

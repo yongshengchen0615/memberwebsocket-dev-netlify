@@ -21,6 +21,10 @@
   let cancelledRows = [];
   const els = {};
   let nativeRevision = 0;
+  // Read revisions guard async responses; rendered revisions guard the currently
+  // displayed clipboard bindings. An unchanged background read is not a rerender.
+  let nativeRenderedRevision = 0;
+  let nativeCopyReadable = false;
   let nativeRead = null;
   let nativeLastSignal = null;
   let nativeNeedsRefresh = false;
@@ -233,6 +237,7 @@
 
   function resetNative() {
     nativeRevision++;
+    nativeCopyReadable = false;
     nativeRead = null;
     nativeLastSignal = null;
     nativeNeedsRefresh = false;
@@ -302,14 +307,20 @@
         data.records.some(row => !row?.bookingId || !row.updatedAt ||
           row.status !== 'cancelled'))
         throw new Error('無法確認取消預約資料，請重新讀取。');
-      const unchanged = background && JSON.stringify(cancelledRows) === JSON.stringify(data.records);
+      const unchanged = background && nativeCopyReadable && JSON.stringify(cancelledRows) === JSON.stringify(data.records);
+      nativeCopyReadable = true;
       cancelledRows = data.records;
       updateFilterLabels();
       if (!unchanged || els.bookingCancellationReviewCount.textContent === '—') renderActiveMode();
       if (message) showMessage(message, 'success');
       else clearMessage();
     } catch (error) {
-      if (current()) showMessage(error?.message || '無法讀取取消預約，請重新讀取。', 'error');
+      if (current()) {
+        // A rejected refresh cannot authorize copying previously rendered data.
+        nativeCopyReadable = false;
+        nativeRenderedRevision++;
+        showMessage(error?.message || '無法讀取取消預約，請重新讀取。', 'error');
+      }
     } finally {
       const active = sameView();
       if (nativeRead === read) nativeRead = null;
@@ -333,6 +344,7 @@
       els.coreQueue.classList.remove('hidden');
       if (native) {
         nativeRevision++;
+        nativeCopyReadable = false;
         nativeRead = null;
         nativeNeedsRefresh = false;
         cancelledRows = [];
@@ -454,6 +466,7 @@
   }
 
   function renderRows(rows, emptyText, cardFactory) {
+    if (native) nativeRenderedRevision++;
     els.bookingCancellationReviewList.replaceChildren();
     els.bookingCancellationReviewCount.textContent = `${rows.length} 筆`;
     const emptyParagraph = els.bookingCancellationReviewEmpty.querySelector('p');
@@ -550,8 +563,8 @@
     copyButton.textContent = '複製預約內容';
     copyButton.setAttribute('aria-label', `複製 ${bookingContactName(row)} 的預約內容`);
     if (native) {
-      const mode=activeMode,revision=nativeRevision,scope=window.BusinessContext?.generation;
-      const valid=()=>nativeVisible() && activeMode===mode && nativeRevision===revision &&
+      const mode=activeMode,revision=nativeRenderedRevision,scope=window.BusinessContext?.generation;
+      const valid=()=>nativeCopyReadable && nativeVisible() && activeMode===mode && nativeRenderedRevision===revision &&
         window.BusinessContext?.generation===scope;
       if (window.BookingCopyFormat?.bindWorkbenchRecord(copyButton,{
         bookingDate:row.bookingDate,startTime:row.startTime,endTime:row.endTime,startAt:row.startAt,endAt:row.endAt,
