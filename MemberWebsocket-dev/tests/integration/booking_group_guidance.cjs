@@ -90,6 +90,9 @@ test('AC-001: other participants with no selected services show a small warning 
     assert.equal(f.warning(1)?.textContent, '還未選擇預約項目');
     assert.ok(f.warning(1)?.closest('summary strong'), 'Warning must be beside the participant title');
 
+    const secondGender = f.card(1).querySelector('.participant-gender-field select');
+    secondGender.value = 'female';
+    secondGender.dispatchEvent(new f.w.Event('change', { bubbles: true }));
     f.card(1).querySelector('.service-add-button').click();
     assert.equal(f.warning(1)?.hidden, true, 'Warning clears as soon as services are selected');
     f.card(1).querySelector('.selected-service-remove').click();
@@ -329,4 +332,22 @@ test('AC-571: selecting a restricted service after a male therapist prompts and 
   } finally {
     w.close();
   }
+});
+
+test('AC-BOOKING-GENDER-GATE-ROUND2: a newly added participant cannot select technician or service before gender', async () => {
+  const f = await setup();
+  try {
+    const person = () => f.card(1);
+    const gender = () => person().querySelector('.participant-gender-field select');
+    const technician = () => person().querySelector('.participant-technician-field select');
+    const catalog = () => person().querySelector('.service-picker-fieldset');
+    assert.equal(gender().value, '');
+    assert.equal(technician().disabled, true, 'Technician is locked until sex is selected');
+    assert.equal(catalog().disabled, true, 'Service picker must be locked too');
+    gender().value = 'female';
+    gender().dispatchEvent(new f.w.Event('change', { bubbles: true }));
+    assert.equal(technician().disabled, false);
+    assert.equal(catalog().disabled, false);
+    assert.equal(f.card(0).querySelector('.participant-gender-field select').value, '', 'Other participants are unchanged');
+  } finally { f.dom.window.close(); }
 });

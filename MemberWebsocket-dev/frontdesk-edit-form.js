@@ -234,6 +234,11 @@
     appendSelect('gender','預約人性別',p.existing?'此位預約人性別':'此位預約人性別（必選）',[
      ['',p.existing?'原預約未提供':'請選擇性別'],['male','男性'],['female','女性'],
     ],['male','female'].includes(p.gender)?p.gender:'',p.existing,gender=>{p.gender=gender;refresh();});
+    const genderPending=!p.existing&&!['male','female'].includes(p.gender);
+    if(genderPending){
+     const hint=node('p','請先選擇此位預約人性別，再選擇技師及服務項目。');
+     hint.className='frontdesk-service-empty';person.append(hint);
+    }
     const requiringPrimary=soloPrimary();
     if(index===0&&reassignmentNotice){
      const notice=node('p',reassignmentNotice);notice.dataset.primaryReassignmentNotice='';
@@ -250,7 +255,7 @@
      choiceRows.unshift([p.technicianId,'原預約技師（目前不在可選名單）']);
     }
     const technicianField=appendSelect('technician','預約技師','預約技師',choiceRows,p.technicianId||'',
-     requiringPrimary&&!techChoices.length,value=>{
+     genderPending||(requiringPrimary&&!techChoices.length),value=>{
       if(value&&!techChoices.some(([id])=>id===value))return;
       if(!value&&requiringPrimary)return;
       if(index===0)reassignmentNotice='';
@@ -281,7 +286,7 @@
      group.services.push(item);groups.set(key,group);
     }
     for(const selected of [false,true]){
-     const listing=node('fieldset');listing.className='frontdesk-service-listing';
+     const listing=node('fieldset');listing.className='frontdesk-service-listing';listing.disabled=genderPending;
      const listingName=selected?'目前選擇':'可選項目';
      listing.append(node('legend',listingName));
      let hasItems=false;
@@ -302,6 +307,7 @@
        const meta=[service.durationMinutes&&'服務 '+service.durationMinutes+' 分鐘',isAddon(service)&&'加購／需搭配一般項目',entry?.quantity>1&&'原預約 '+entry.quantity+' 份'].filter(Boolean).join(' · ');
        if(meta)content.append(node('small',meta));
        const action=choice(selected?'移除':'增加',selected,event=>{
+        if(genderPending)return;
         const existing=selectedServices(p);
         if(p.items.has(service.id)){
          const remaining=existing.filter(item=>item.id!==service.id);

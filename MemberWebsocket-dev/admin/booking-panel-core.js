@@ -2786,6 +2786,7 @@
     const primaryIsActive = primaryId && technicians.some(tech => String(tech.technicianId || tech.id || '') === primaryId);
     const people = [makePerson('male', roster && primaryIsActive ? primaryId : '')];
     const selected = people[0].items;
+    const genderPending = person => Boolean(person && people.length > 1 && !['male', 'female'].includes(person.gender));
     const salutationLabel = salutationInput.closest('label');
     const peopleList = form.querySelector('[data-phone-people]');
     const addPerson = form.querySelector('[data-phone-add-person]');
@@ -2886,8 +2887,9 @@
         }
         if (locked && !primaryStaff) putOption(staff, '', '主要技師目前無法預約');
         staff.value = person.technician;
-        staff.disabled = locked;
+        staff.disabled = locked || genderPending(person);
         staff.addEventListener('change', () => {
+          if (genderPending(person)) return;
           person.technician = staff.value;
           updatePeople();
           refreshSlots();
@@ -2902,6 +2904,12 @@
           staff.classList.add('booking-required-field-outline');
           row.appendChild(notice);
         }
+        if (genderPending(person)) {
+          const hint = document.createElement('p');
+          hint.className = 'booking-phone-help';
+          hint.textContent = '請先選擇此位預約人性別，再選擇技師及服務項目。';
+          row.appendChild(hint);
+        }
         row.appendChild(staff);
         if (!person.picker) {
           const template = document.createElement('template');
@@ -2914,6 +2922,7 @@
           row.appendChild(person.picker.section);
           person.picker.renderCatalog();
         }
+        for (const fieldset of person.picker.section.querySelectorAll('fieldset')) fieldset.disabled = genderPending(person);
         if (index) {
           const remove = document.createElement('button');
           remove.type = 'button';
@@ -3179,6 +3188,7 @@
           add.textContent = '增加';
           add.setAttribute('aria-label', '增加 ' + service.title);
           const addSelected = (focusSelected) => {
+            if (genderPending(person)) return;
             clearDuplicate();
             if (selected.has(service.serviceId) || !serviceAllowedForPerson(person, service)) return;
             if (service.requiresCompanionService && !hasCompanion()) {
@@ -3191,6 +3201,7 @@
             refreshSlots();
           };
           add.addEventListener('click', () => {
+            if (genderPending(person)) return;
             clearDuplicate();
             if (service.requiresCompanionService && !hasCompanion()) {
               return showMessage(serviceMessage, '加購項目需要先選擇一般預約項目。', 'error');

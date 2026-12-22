@@ -672,8 +672,14 @@ test('AC-ADMIN-REGISTER-005 — per-person choices are written together and surv
   // This journey also runs in the DOM harness, without native combobox role lookup.
   const gender=second.locator('select[aria-label="第 2 位預約人的性別"]');
   const staff=second.locator('[data-phone-technician]');
+  await expect(staff).toBeDisabled();
+  await expect(second.locator('.service-picker-fieldset')).toHaveAttribute('disabled','');
+  if (p.mouse?.wheel) await expect(second.locator('button[aria-label="增加 QA service"]')).toBeDisabled();
   await checkMissed(gender,/第 2 位.*性別/);
   await gender.selectOption('female');
+  await expect(staff).toBeEnabled();
+  await expect(second.locator('.service-picker-fieldset')).not.toHaveAttribute('disabled','');
+  if (p.mouse?.wheel) await expect(second.locator('button[aria-label="增加 QA service"]')).toBeEnabled();
   await checkMissed(staff,/第 2 位.*技師/);
   await staff.selectOption('$onsite');
   const serviceField=second.locator('.service-picker-fieldset');
