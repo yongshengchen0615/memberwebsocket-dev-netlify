@@ -388,6 +388,7 @@
       memberNote: String(card.querySelector('[data-member-note]')?.value || '').trim(),
       items: [...card.querySelectorAll('[data-snapshot-service]')]
         .filter(row => row.querySelector('[data-service-check]')?.checked)
+        .sort((a,b)=>Number(a.querySelector('[data-service-check]').dataset.editableOrder)-Number(b.querySelector('[data-service-check]').dataset.editableOrder))
         .map(row => ({
           serviceId: String(row.dataset.serviceId || ''),
           minutes: Number(row.querySelector('[data-minutes]')?.value),
@@ -423,11 +424,12 @@
       tech.value = [...tech.options].some(option => option.value === desired) ? desired : '';
       techField.append(tech);
       const itemsRoot = document.createElement('div');
-      itemsRoot.className = 'accessible-admin-service-list';
+      itemsRoot.className = 'accessible-admin-service-list booking-participant-items-form';
+      const editableRows = [];
       const selected = new Map((draft.items || []).map(item => [String(item.serviceId || ''), item]));
       (options.services || []).forEach(service => {
         const row = document.createElement('div'); row.className = 'accessible-admin-item'; row.dataset.snapshotService = ''; row.dataset.serviceId = service.id;
-        const choice = document.createElement('label'); choice.className = 'accessible-admin-service-choice';
+        const choice = document.createElement('div'); choice.className = 'accessible-admin-service-choice';
         const check = document.createElement('input'); check.type = 'checkbox'; check.dataset.serviceCheck = ''; check.checked = selected.has(String(service.id));
         const rule = (options.rewardRules || []).find(rule => String(rule.serviceType).trim().toLowerCase() === String(service.service_type || '').trim().toLowerCase());
         const copy = document.createElement('span'); copy.className = 'accessible-admin-service-copy';
@@ -435,7 +437,7 @@
         const meta = document.createElement('small');
         meta.dataset.businessRequires='booking membership points';
         meta.textContent = `${service.service_type || '未分類'} · ${service.counts_toward_membership === false ? '不累計會員時間與點數' : rule ? `每 ${rule.minutesPerPoint} 分鐘集 1 點 · ${rule.cardTitle}` : '未設定集點規則，只記錄服務時間'}`;
-        copy.append(title,meta); choice.append(check,copy);
+        copy.append(title,meta); choice.append(copy);
         const minutesLabel = document.createElement('label'); minutesLabel.textContent = '每次實際分鐘';
         const minutes = document.createElement('input'); minutes.type='number'; minutes.min='1'; minutes.max='720'; minutes.step='1'; minutes.value=String(selected.get(String(service.id))?.minutes ?? service.duration_minutes ?? 30); minutes.dataset.minutes=''; minutes.disabled=!check.checked; minutesLabel.append(minutes);
         const quantityLabel = document.createElement('label'); quantityLabel.textContent = '次數';
@@ -444,8 +446,11 @@
           minutes.disabled=!check.checked; quantity.disabled=!check.checked; minutes.required=check.checked; quantity.required=check.checked;
           renderBenefits();
         });
-        row.append(choice,minutesLabel,quantityLabel); itemsRoot.append(row);
+        row.append(check,choice,minutesLabel,quantityLabel);
+        editableRows.push({category:service.service_type,title:title.textContent,row,check});
       });
+
+      window.BookingServiceCategoryPicker.mountEditableRows(itemsRoot,editableRows,index);
 
       const noteField = document.createElement('label');
       noteField.className = 'accessible-admin-field';

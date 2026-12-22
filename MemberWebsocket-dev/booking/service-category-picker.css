@@ -34,18 +34,18 @@
 .service-category-trigger { display: none; }
 
 @media (max-width: 768px) {
-  :is(#appointmentPanel, #bookingAdminCrudModal, .frontdesk-edit-fields) :is(.service-category-trigger, .service-picker-fieldset > legend) {
+  :is(#appointmentPanel, #bookingAdminCrudModal, #accessibleAdminModal, .frontdesk-edit-fields) :is(.service-category-trigger, .service-picker-fieldset > legend) {
     scroll-margin-block-start: 8px;
   }
 
-  :is(#appointmentPanel, #bookingAdminCrudModal, .frontdesk-edit-fields) .service-picker.booking-service-category-grid {
+  :is(#appointmentPanel, #bookingAdminCrudModal, #accessibleAdminModal, .frontdesk-edit-fields) .service-picker.booking-service-category-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: start;
     gap: 8px;
   }
 
-  :is(#appointmentPanel, #bookingAdminCrudModal, .frontdesk-edit-fields) .booking-service-category-grid > .booking-service-category {
+  :is(#appointmentPanel, #bookingAdminCrudModal, #accessibleAdminModal, .frontdesk-edit-fields) .booking-service-category-grid > .booking-service-category {
     min-width: 0;
     margin: 0;
     padding: 0;
@@ -54,16 +54,16 @@
     box-shadow: none;
   }
 
-  :is(#appointmentPanel, #bookingAdminCrudModal, .frontdesk-edit-fields) .booking-service-category-grid > .booking-service-category[data-service-category-open="true"] {
+  :is(#appointmentPanel, #bookingAdminCrudModal, #accessibleAdminModal, .frontdesk-edit-fields) .booking-service-category-grid > .booking-service-category[data-service-category-open="true"] {
     grid-column: 1 / -1;
   }
 
-  :is(#appointmentPanel, #bookingAdminCrudModal, .frontdesk-edit-fields) .booking-service-category-grid > .booking-service-category > strong,
-  :is(#appointmentPanel, #bookingAdminCrudModal, .frontdesk-edit-fields) .booking-service-category[data-service-category-open="false"] > .service-type-reward {
+  :is(#appointmentPanel, #bookingAdminCrudModal, #accessibleAdminModal, .frontdesk-edit-fields) .booking-service-category-grid > .booking-service-category > strong,
+  :is(#appointmentPanel, #bookingAdminCrudModal, #accessibleAdminModal, .frontdesk-edit-fields) .booking-service-category[data-service-category-open="false"] > .service-type-reward {
     display: none;
   }
 
-  :is(#appointmentPanel, #bookingAdminCrudModal, .frontdesk-edit-fields) .booking-service-category > .service-category-trigger {
+  :is(#appointmentPanel, #bookingAdminCrudModal, #accessibleAdminModal, .frontdesk-edit-fields) .booking-service-category > .service-category-trigger {
     display: flex;
     width: 100%;
     min-height: 48px;
@@ -83,39 +83,39 @@
     cursor: pointer;
   }
 
-  :is(#appointmentPanel, #bookingAdminCrudModal, .frontdesk-edit-fields) .service-category-trigger > span:first-child {
+  :is(#appointmentPanel, #bookingAdminCrudModal, #accessibleAdminModal, .frontdesk-edit-fields) .service-category-trigger > span:first-child {
     min-width: 0;
     overflow-wrap: anywhere;
   }
-  :is(#appointmentPanel, #bookingAdminCrudModal, .frontdesk-edit-fields) .service-category-trigger:focus-visible {
+  :is(#appointmentPanel, #bookingAdminCrudModal, #accessibleAdminModal, .frontdesk-edit-fields) .service-category-trigger:focus-visible {
     outline: 3px solid var(--theme-focus-ring);
     outline-offset: 2px;
   }
-  :is(#appointmentPanel, #bookingAdminCrudModal, .frontdesk-edit-fields) .service-category-chevron {
+  :is(#appointmentPanel, #bookingAdminCrudModal, #accessibleAdminModal, .frontdesk-edit-fields) .service-category-chevron {
     flex: 0 0 auto;
     transition: transform .15s ease;
     font-size: 18px;
   }
-  :is(#appointmentPanel, #bookingAdminCrudModal, .frontdesk-edit-fields) .booking-service-category[data-service-category-open="true"] > .service-category-trigger {
+  :is(#appointmentPanel, #bookingAdminCrudModal, #accessibleAdminModal, .frontdesk-edit-fields) .booking-service-category[data-service-category-open="true"] > .service-category-trigger {
     border-color: var(--theme-accent);
     background: var(--theme-surface-muted);
   }
-  :is(#appointmentPanel, #bookingAdminCrudModal, .frontdesk-edit-fields) .booking-service-category[data-service-category-open="true"] .service-category-chevron {
+  :is(#appointmentPanel, #bookingAdminCrudModal, #accessibleAdminModal, .frontdesk-edit-fields) .booking-service-category[data-service-category-open="true"] .service-category-chevron {
     transform: rotate(180deg);
   }
-  :is(#appointmentPanel, #bookingAdminCrudModal, .frontdesk-edit-fields) .booking-service-category[data-service-category-open="false"] > .service-picker {
+  :is(#appointmentPanel, #bookingAdminCrudModal, #accessibleAdminModal, .frontdesk-edit-fields) .booking-service-category[data-service-category-open="false"] > .service-picker {
     display: none;
   }
-  :is(#appointmentPanel, #bookingAdminCrudModal, .frontdesk-edit-fields) .booking-service-category[data-service-category-open="true"] > .service-picker {
+  :is(#appointmentPanel, #bookingAdminCrudModal, #accessibleAdminModal, .frontdesk-edit-fields) .booking-service-category[data-service-category-open="true"] > .service-picker {
     display: grid;
     margin-top: 8px;
     padding: 6px 2px 8px;
   }
-  :is(#appointmentPanel, #bookingAdminCrudModal, .frontdesk-edit-fields) .booking-service-category[data-service-category-open="true"] > .service-type-reward {
+  :is(#appointmentPanel, #bookingAdminCrudModal, #accessibleAdminModal, .frontdesk-edit-fields) .booking-service-category[data-service-category-open="true"] > .service-type-reward {
     display: grid;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  :is(#appointmentPanel, #bookingAdminCrudModal, .frontdesk-edit-fields) .service-category-chevron { transition: none; }
+  :is(#appointmentPanel, #bookingAdminCrudModal, #accessibleAdminModal, .frontdesk-edit-fields) .service-category-chevron { transition: none; }
 }

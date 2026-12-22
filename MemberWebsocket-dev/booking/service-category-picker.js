@@ -107,5 +107,89 @@
     }
   }
 
-  window.BookingServiceCategoryPicker = { enhance, scrollToStart };
+  // Move existing editor rows between the available and selected sections.
+  // Their native inputs and listeners remain the source of truth: duration,
+  // quantity, server payloads and permission checks stay with each editor.
+  function mountEditableRows(container, entries, participantIndex) {
+    const selectionState = {};
+    const create = (tag, className, text) => {
+      const element = document.createElement(tag);
+      if (className) element.className = className;
+      if (text) element.textContent = text;
+      return element;
+    };
+
+    function render(focusedEntry) {
+      let availableCatalog;
+      container.replaceChildren();
+      container.classList.add('booking-editable-service-stack');
+      for (const selected of [false, true]) {
+        const field = create('fieldset', 'booking-editable-service-list');
+        if (selected) field.dataset.editableSelected = '';
+        field.append(create('legend', '', selected ? '目前選擇' : '可選項目'));
+        const catalog = create('div', 'service-picker');
+        if (!selected) availableCatalog = catalog;
+        field.append(catalog);
+        container.append(field);
+        const groups = new Map();
+        for (const entry of entries) {
+          if (entry.check.checked !== selected) continue;
+          const name = String(entry.category || '').trim() || '其他';
+          const key = window.BookingServiceTypeColor?.normalize(name) || name.toLowerCase();
+          if (!groups.has(key)) groups.set(key, { name, entries: [] });
+          groups.get(key).entries.push(entry);
+        }
+        for (const [key, group] of groups) {
+          const section = create('section', 'booking-phone-service-group service-type-group');
+          const options = create('div', 'service-picker booking-editable-service-options');
+          if (!selected) {
+            section.classList.add('booking-service-category');
+            section.dataset.serviceCategory = key;
+          }
+          const color = window.BookingServiceTypeColor?.slot(group.name);
+          if (Number.isInteger(color)) {
+            section.dataset.serviceTypeColor = String(color);
+            section.classList.add('booking-phone-type-' + color);
+          }
+          section.setAttribute('aria-label', group.name + '服務');
+          section.append(create('strong', '', group.name + '（' + group.entries.length + '）'), options);
+          for (const entry of group.entries) {
+            entry.action.textContent = selected ? '移除' : '增加';
+            entry.action.setAttribute('aria-label', entry.action.textContent + ' ' + entry.title);
+            entry.action.className = selected ? 'selected-service-remove' : 'service-add-button';
+            entry.row.classList.toggle('is-selected', selected);
+            options.append(entry.row);
+          }
+          catalog.append(section);
+        }
+        if (!groups.size) field.append(create('p', 'booking-editable-service-empty', selected ? '尚未選擇預約項目' : '目前沒有其他可加入的項目'));
+      }
+      enhance(availableCatalog, participantIndex, { localState: true, selectionState });
+      if (focusedEntry) {
+        const section = focusedEntry.row.closest('.booking-service-category');
+        const collapsed = section?.dataset.serviceCategoryOpen === 'false' && window.matchMedia?.('(max-width: 768px)')?.matches;
+        (collapsed ? section.querySelector('.service-category-trigger') : focusedEntry.action)?.focus({ preventScroll: true });
+      }
+    }
+    for (const [order, entry] of entries.entries()) {
+      entry.check.dataset.editableOrder = String(order);
+      entry.row.dataset.editableServiceRow = '';
+      entry.row.classList.add('booking-editable-service-row');
+      entry.check.hidden = true;
+      entry.check.tabIndex = -1;
+      entry.action = create('button', '');
+      entry.action.type = 'button';
+      entry.action.addEventListener('click', () => {
+        if (entry.check.disabled) return;
+        entry.check.checked = !entry.check.checked;
+        entry.check.dispatchEvent(new Event('input', { bubbles: true }));
+        entry.check.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      entry.row.append(entry.action);
+      entry.check.addEventListener('change', () => render(document.activeElement === entry.action ? entry : null));
+    }
+    render();
+  }
+
+  window.BookingServiceCategoryPicker = { enhance, scrollToStart, mountEditableRows };
 })();

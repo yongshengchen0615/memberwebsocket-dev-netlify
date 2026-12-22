@@ -1,4 +1,5 @@
 {
+  "bookingEditableServiceCategoryReview": "2026-12-23 第二輪開發中：一般／總管理員已確認逐位項目及完成補正沿用會員分類、可選及已選分區、增加/移除按鈕；原服務資格、數量、實際分鐘、預覽與已確認/不明/撤權/延遲回覆保持。先 RED 後一般 3/3、總管逐位與完成補正 9/9；快照多人、票券與失敗回復 5/5、DOM 與依賴/權限 28/28；原有 payload、流程與測試斷言保留。剩完整同版回歸及各端裝置、PR/CI/TEST，不是整卡完成。",
   "bookingPartyGenderAndFrontdeskCategoryReview": "2026-12-23 第二輪開發中：AC-BOOKING-GENDER-GATE-ROUND2、AC-FRONTDESK-GENDER-GATE-ROUND2、AC-ADMIN-REGISTER-005 分別驗多人缺性別先鎖技師和服務；既有櫃檯性別唯讀與原操作保留。AC-FRONTDESK-CATEGORY-ROUND2 及一般/共用櫃檯 320/390/768、同類替換與人員移除，均使用正式共用分類元件及實際增加/移除。其他管理端已完成更正、快照與逐位修改仍待同卡後續，不宣稱整卡通過。",
   "rootSharedCalendarParityReview": "2026-12-21 第二輪：AC-ROOT-CALENDAR-PARITY 以共用日曆取代總管重複日期欄及三個按鈕；共用日期進入待確認、讀同商家日期資料，回原篩選不保留舊內容。沿用既有日期查閱、複製及操作授權，保留兩角色同版面測試與 320/390/768 觸控回歸。",
   "rootGeneralQueueParityReview": "2026-12-21：AC-QUEUE-PARITY 390／1280 比對兩角色標準預約入口、AC-QUEUE-CARD 驗待確認共用卡片且不預載聯絡資料、AC-QUEUE-ACTIONS 驗已確認操作及順序。AC-QUEUE-CALENDAR-ENTRY 驗直接查日期或返回可取得待確認與拒絕原因，手動刷新只讀一次。保留真總管身分、商家、原日曆查詢、權限及同版操作；原一般管理端人工旅程不更動。",
@@ -195,7 +196,7 @@
     "merchant-name-editor.css": "3cd520f804df4fd043903a8e61598f3e9f406d3160a70846ecb52424d6c86138",
     "admin/client-title-shortcut.js": "e58a075b65e2ad51f2f92b52c9aec6e6127a3c135f791b98bca52fe1a55238a4",
     "admin/booking-admin-ux.js": "da82c2bcbb7d8ece44e05d66bada9e20a384784e4346bdde50f6b9cb2897d1ee",
-    "admin/index.html": "8137d51265ecb843ccecf7e0bca0a1b352d1e066887aaf9020a9d5490dcf9bd3",
+    "admin/index.html": "1ebdad751e7de2e3a85e6192592d1a5d04a68c9f08da8f0a5936dcd2959b5068",
     "admin/app.js": "07dbe5b875fcd6395ebfb661eafd388362612bb1c4ceffd859aa9d782c6a9991",
     "admin/member-workspace-tabs.js": "3dfa5e2758a2249c65326ead147a07440e1df2e01c87c828b9cefd8e66aea0a1",
     "admin/terms.js": "428cd037f1daa11ac92212bc918b44c675b943fec4ef3b6f9f4254e15dc8b6d6",
@@ -206,13 +207,13 @@
     "admin/fixed-ticket-calendar-option.js": "4e5ba8dfb098237023694d2a5d4382f10d71d9cea2aaec54b4c971ded4b526cf",
     "admin/pointcard-redemption-limit.js": "33a207b12800ca75ea92a9112d16116d158e6a33e3d31a854db838fea58745d4",
     "admin/event-ticket-redemption-limit.js": "e7c7b020fd0d9fefec973dc7ed739e60d2d4961537a9cc28ed3308e0fda988e8",
-    "admin/booking-panel.js": "c770318b858967a3264d171d9001a5940f8b79a64d2d920062cc5cc823cb95ca",
-    "admin/booking-panel-core.js": "66a94cb79fcd38812a0c392086ed3a262208d42c13b491dff07b4664d2bf0ce7",
+    "admin/booking-panel.js": "55dfd1ea7169b856f1dc9ea080a362d854d2ebcbd5bfcebd99459b54f62a2aa9",
+    "admin/booking-panel-core.js": "52429711fcea5fdea0f43c45f356382bb717eaa2b7ae4d031749182b223b8073",
     "admin/booking-resources.js": "9e3186cdca267bd219ab6a59df60adcd27aa57759aa53186ad77950d15425663",
     "admin/booking-always-open.js": "9cb236902a7f3f36cf3fe4c3f13fbbac622f000c72d36ec34f7d4dde08e6e54a",
     "admin/booking-cancellation-sync.js": "f54ba76f93a866ccd8161f4aa8807753a4619566e756d94fc2bdc37e869c3f61",
     "admin/booking-receipt-admin.js": "a1fa4d5b78cc911fbfd0bc4137ada79b68ab8a2ffd5a4267b7d791c856331e41",
-    "admin/booking-accessible-admin.js": "8bad14fe3efa173d4a5b000c2985224ad8efdee647ac8148ffc5bedf257df08f",
+    "admin/booking-accessible-admin.js": "3605a573938a7cc6c75266664d2686632fd413176241b94bb91982a8f64cb163",
     "admin/ticket-visibility.js": "974db8bd1819d720713299ea83bb48490702cd876ba7ce9522953423abcdb9d1",
     "admin/workspace.html": "1466ffef541c74201ee2e39806c4f260f9191caf70ced66fc8688e17222687b2",
     "platform/app.js": "1cf610eacc1d238232a0b79a2da030d8e93e521a179527e108ddf1453d74aeb4",
@@ -242,7 +243,7 @@
     "calendar/styles.css": "de9cc17dd8356ddf41855aef3c74d11113bd86392b2d3ab646c5972f0535ac9e",
     "supabase/functions/api/index.ts": "575c47298257c408f4fb7f0633e1d40223edd3daf7509b44ac0a93cf1311406b",
     "supabase/functions/_shared/offer-accent.mjs": "803e42777a3076492f265f602cf91655dfb2410cafc53740c7570b9a6bb233ee",
-    "admin/booking-panel.css": "72ca274d3ecaed5c67e7b425af442d4ea3473885fdde6358e9084473689ac4d7"
+    "admin/booking-panel.css": "92dd1040d07859f995ab3b90c815f9ccc1a65da2ba91836af009ff86f99ac521"
   },
   "features": [
     {

@@ -347,7 +347,7 @@ async function receiptFixture(holdWrite=false){
   if(action==='admin.booking.receipt.register'){submitted=body;if(holdWrite)return new Promise((_resolve,reject)=>{finish=()=>reject(Error('delayed failure'));});return{settlement:{}};}
   return{};
  }};
- w.eval(fs.readFileSync(path.join(root,'admin/business-workspace.js'),'utf8'));w.eval(fs.readFileSync(path.join(root,'admin/booking-accessible-admin.js'),'utf8'));
+ w.eval(fs.readFileSync(path.join(root,'admin/business-workspace.js'),'utf8'));w.eval(fs.readFileSync(path.join(root,'booking/service-type-color.js'),'utf8'));w.eval(fs.readFileSync(path.join(root,'booking/service-category-picker.js'),'utf8'));w.eval(fs.readFileSync(path.join(root,'admin/booking-accessible-admin.js'),'utf8'));
  const apply=patch=>{features={...features,...patch};w.BusinessWorkspace.apply({features});};apply({});
  w.dispatchEvent(new w.CustomEvent('admin:accessible-receipts-updated',{detail:{submissions:[{receiptId:'r1',createdAt:'2026-11-06T00:00:00Z',memberName:'Synthetic'}]}}));
  w.document.querySelector('.accessible-admin-review-button').click();await tick();await tick();

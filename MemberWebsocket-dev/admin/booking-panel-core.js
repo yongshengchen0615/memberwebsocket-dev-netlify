@@ -2621,7 +2621,7 @@
 
   function openCompletedBookingModal(booking, group, native = null) {
     els.bookingAdminCrudModalTitle.textContent = '更正已完成訂單';
-    els.bookingAdminCrudModalBody.innerHTML = '<form class="booking-admin-form"><p>填寫每位客人的實際項目與分鐘。系統會預覽點數及會員服務時間的差額，確認後追加補正紀錄。</p><fieldset data-correction-fields><div data-correction-people></div><label>更正原因<input data-correction-reason required maxlength="500"></label></fieldset><div data-correction-preview role="status" aria-live="polite"></div><div data-modal-message class="form-message hidden"></div><div class="booking-admin-modal-actions"><button data-cancel class="button button-outline" type="button">取消</button><button class="button button-dark" type="submit">預覽並確認補正</button></div></form>';
+    els.bookingAdminCrudModalBody.innerHTML = '<form class="booking-admin-form booking-participant-items-form"><p>填寫每位客人的實際項目與分鐘。系統會預覽點數及會員服務時間的差額，確認後追加補正紀錄。</p><fieldset data-correction-fields><div data-correction-people></div><label>更正原因<input data-correction-reason required maxlength="500"></label></fieldset><div data-correction-preview role="status" aria-live="polite"></div><div data-modal-message class="form-message hidden"></div><div class="booking-admin-modal-actions"><button data-cancel class="button button-outline" type="button">取消</button><button class="button button-dark" type="submit">預覽並確認補正</button></div></form>';
     const form = els.bookingAdminCrudModalBody.querySelector('form');
     if(native){form.dataset.nativeBookingCorrection='true';nativeCorrectionCurrent=native.current;}
     const applicable=()=>!native||(native.current()&&form.isConnected&&!els.bookingAdminCrudModal.classList.contains('hidden'));
@@ -2636,24 +2636,29 @@
       const existing = new Map((person.items || []).map(item => [item.serviceId,item]));
       const services = new Map((state.catalog.services || []).map(service => [service.serviceId,service]));
       for (const item of person.items || []) if (!services.has(item.serviceId)) services.set(item.serviceId,{serviceId:item.serviceId,title:item.serviceTitle,durationMinutes:item.unitDurationMinutes});
+      const editableRows = [];
+      const editor = document.createElement('div');
       services.forEach(service => {
         if (service.serviceId === STORE_SERVICE_ID) return;
         const old = existing.get(service.serviceId);
-        const row = document.createElement('label'); row.className='booking-admin-toggle';
+        const row = document.createElement('div'); row.className='booking-admin-toggle';
         const check = document.createElement('input'); check.type='checkbox'; check.dataset.correctionService=service.serviceId; check.checked=Boolean(old);
         const title = document.createElement('span'); title.textContent=service.title || old?.serviceTitle || '服務項目';
         const minutes = document.createElement('input'); minutes.type='number'; minutes.min='1'; minutes.max='720'; minutes.step='1'; minutes.dataset.correctionMinutes=''; minutes.value=String(old?.unitDurationMinutes || service.durationMinutes || 30); minutes.setAttribute('aria-label',`${title.textContent} 實際分鐘`);
         const quantity = document.createElement('select'); quantity.dataset.correctionQuantity=''; quantity.append(new Option('1 份','1'),new Option('2 份','2')); quantity.value=String(old?.quantity || 1); quantity.setAttribute('aria-label',`${title.textContent} 數量`);
         const sync=()=>{minutes.disabled=quantity.disabled=!check.checked;}; check.addEventListener('change',sync); sync();
-        row.append(check,title,minutes,quantity); section.append(row);
+        row.append(check,title,minutes,quantity);
+        editableRows.push({category:service.serviceType || old?.serviceType || '其他',title:title.textContent,row,check});
       });
+      section.append(editor);
+      window.BookingServiceCategoryPicker.mountEditableRows(editor,editableRows,index);
       form.querySelector('[data-correction-people]').append(section);
     });
     form.addEventListener('input',()=>{requestId='';form.querySelector('[data-correction-preview]').textContent='';});
     form.querySelector('[data-cancel]').addEventListener('click',closeModal);
     form.addEventListener('submit',async event=>{
       event.preventDefault(); if(state.busy||!applicable()) return;
-      const participants=[...form.querySelectorAll('[data-correction-position]')].map(section=>({position:Number(section.dataset.correctionPosition),items:[...section.querySelectorAll('[data-correction-service]:checked')].map(check=>({serviceId:check.dataset.correctionService,minutes:Number(check.parentElement.querySelector('[data-correction-minutes]').value),quantity:Number(check.parentElement.querySelector('[data-correction-quantity]').value)}))}));
+      const participants=[...form.querySelectorAll('[data-correction-position]')].map(section=>({position:Number(section.dataset.correctionPosition),items:[...section.querySelectorAll('[data-correction-service]:checked')].sort((a,b)=>Number(a.dataset.editableOrder)-Number(b.dataset.editableOrder)).map(check=>({serviceId:check.dataset.correctionService,minutes:Number(check.parentElement.querySelector('[data-correction-minutes]').value),quantity:Number(check.parentElement.querySelector('[data-correction-quantity]').value)}))}));
       const reason=form.querySelector('[data-correction-reason]').value.trim();
       const payload={bookingId:booking.bookingId,expectedUpdatedAt:booking.updatedAt,participants,reason,requestId:requestId||(requestId='correction_'+crypto.randomUUID().replaceAll('-',''))};
       const fields=form.querySelector('[data-correction-fields]'); fields.disabled=true; state.busy=true;
@@ -4223,30 +4228,11 @@
       if (!services.length) form.querySelector('button[type="submit"]').disabled = true;
     }
 
-    const serviceGroups = new Map();
     const checkboxes = [];
+    const editableRows = [];
     services.forEach((service) => {
       const name = String(service.serviceType || '').trim() || '其他';
-      const palette = window.BookingServiceTypeColor;
-      const key = palette?.normalize(name) || name.toLowerCase();
-      let section = serviceGroups.get(key);
-      if (!section) {
-        section = document.createElement('section');
-        section.className = 'booking-phone-service-group';
-        section.setAttribute('aria-label', name + '服務');
-        const slot = palette?.slot(name);
-        if (Number.isInteger(slot)) {
-          section.dataset.serviceTypeColor = String(slot);
-          section.classList.add('booking-phone-type-' + slot);
-        }
-        const heading = document.createElement('strong');
-        heading.textContent = name;
-        section.append(heading);
-        rows.append(section);
-        serviceGroups.set(key, section);
-      }
-
-      const row = document.createElement('label');
+      const row = document.createElement('div');
       row.className = 'booking-admin-toggle';
       row.style.alignItems = 'center';
       const checkbox = document.createElement('input');
@@ -4262,19 +4248,21 @@
       const quantity = document.createElement('select');
       quantity.innerHTML = '<option value="1">1 份</option><option value="2">2 份</option>';
       quantity.value = String(current.get(checkbox.value) || 1);
+      quantity.setAttribute('aria-label', title.textContent + ' 數量');
       quantity.disabled = !checkbox.checked;
       checkbox.addEventListener('change', () => { quantity.disabled = !checkbox.checked; });
       row.append(checkbox, text, quantity);
-      section.append(row);
+      editableRows.push({ category:name, title:title.textContent, row, check:checkbox });
       checkboxes.push(checkbox);
     });
+    window.BookingServiceCategoryPicker.mountEditableRows(rows, editableRows, participantIndex);
 
     form.querySelector('[data-cancel]').addEventListener('click', closeModal);
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
       const selected = checkboxes.filter(checkbox => checkbox.checked).map((checkbox) => ({
         serviceId: checkbox.value,
-        quantity: Number(checkbox.closest('label')?.querySelector('select')?.value || 1),
+        quantity: Number(checkbox.closest('[data-editable-service-row]')?.querySelector('select')?.value || 1),
       }));
       if (!selected.length) return showMessage(form.querySelector('[data-modal-message]'), '請至少選擇一個預約項目。', 'error');
 

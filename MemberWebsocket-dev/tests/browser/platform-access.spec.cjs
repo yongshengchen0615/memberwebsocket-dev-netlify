@@ -2738,8 +2738,12 @@ test('native root saves both edits in ordinary per-person booking dialogs',async
  await item.click();
  const foot=modal.getByRole('region',{name:'腳底服務'}), body=modal.getByRole('region',{name:'指壓服務'});
  await expect(foot).toHaveAttribute('data-service-type-color',/^\d+$/);
- await foot.locator('input[value="'+startService+'"]').uncheck();
- await body.locator('input[value="'+nextService+'"]').check();
+ await expect(modal.locator('[data-editable-selected]').locator('input[value="'+startService+'"]')).toBeChecked();
+ await foot.getByRole('button',{name:'移除 合成原項目'}).click();
+ const bodyTrigger=body.locator('.service-category-trigger');
+ if(await bodyTrigger.isVisible()) await bodyTrigger.click();
+ await body.getByRole('button',{name:'增加 合成新項目'}).click();
+ await expect(modal.locator('[data-editable-selected]').locator('input[value="'+nextService+'"]')).toBeChecked();
  page.once('dialog',dialog=>dialog.accept());
  await modal.getByRole('button',{name:'儲存修改'}).click();
  await expect(detail.getByText('預約項目：合成新項目')).toBeVisible();
@@ -8195,7 +8199,10 @@ for(const scenario of ['register','dismiss','timeout','events-register','calenda
  if(dismissOnly){page.once('dialog',d=>d.accept());await dismiss.click();}
  else {
   await modal.getByLabel('開始時間').fill('10:00');
-  await modal.locator('[data-service-check]').check();
+  const trigger=modal.locator('.service-category-trigger');
+  if(await trigger.isVisible())await trigger.click();
+  await modal.getByRole('button',{name:/增加/}).click();
+  await expect(modal.locator('[data-service-check]')).toBeChecked();
   expect(await modal.locator('form :invalid').evaluateAll(nodes=>nodes.map(n=>[n.id,n.value,n.validationMessage]))).toEqual([]);
   page.once('dialog',d=>d.accept());
   await submit.click();

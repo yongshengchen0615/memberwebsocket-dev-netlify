@@ -1581,7 +1581,7 @@ for(const width of [390,1280])test('BOOKING_COMPLETION_REVIEW_'+width+' — book
 
 for(const mode of ['register','dismiss'])test('BOOKING_ACCESSIBLE_'+mode+' — receipt review, submit, history and filters',async({page:p},info)=>{
   const receipt={receiptId:'receipt-1',memberId:'member-1',memberName:'QA Member',memberCode:'TEST1',createdAt:version,updatedAt:version,status:'awaiting_review',reviewStatus:'pending'};info.fixture.submissions=[receipt];info.fixture.accessibleRecords=[receipt];await booking(p,'bookingAdminQueueSubtab');await click(p,'bookingAdminAccessibleMode');await p.locator('#accessibleAdminQueueList button').click();await expect(p.locator('#accessibleAdminModal')).toBeVisible();
-  if(mode==='dismiss')await click(p,'accessibleAdminDismiss');else{await p.locator('[data-service-check]').first().check();await p.locator('[data-minutes]').first().fill('60');await fill(p,'accessibleAdminDate',today());await fill(p,'accessibleAdminTime','10:03');await fill(p,'accessibleAdminNote','QA review');await click(p,'accessibleAdminSubmit');}
+  if(mode==='dismiss')await click(p,'accessibleAdminDismiss');else{await selectSnapshotService(p);await p.locator('[data-snapshot-participant="1"] [data-service-id="service-1"] [data-minutes]').fill('60');await fill(p,'accessibleAdminDate',today());await fill(p,'accessibleAdminTime','10:03');await fill(p,'accessibleAdminNote','QA review');await click(p,'accessibleAdminSubmit');}
   await expect(p.locator('#accessibleAdminModal')).toBeHidden();expect(calls(info.fixture,'admin.booking.receipt.'+mode)).toHaveLength(1);
   if(mode==='register'){await expect(p.locator('#accessibleAdminQueueList')).toContainText('60 分鐘');await p.locator('#accessibleAdminQueueList button').click();await expect(p.locator('#accessibleAdminRecordStats')).toContainText('60 分鐘');await click(p,'accessibleAdminRecordClose');}
   for(const f of ['pending','completed','all']){await p.locator('[data-accessible-filter="'+f+'"]').click();await expect(p.locator('[data-accessible-filter="'+f+'"]').first()).toHaveAttribute('aria-selected','true');}
@@ -1716,6 +1716,7 @@ test('BOOKING_PARTICIPANTS_SOLO_ITEMS — only compatible services can be chosen
 });
 
 test('BOOKING_PARTICIPANTS_SOLO_LEGACY — repair incompatible stored service before primary reassignment',async({page:p},info)=>{
+  await p.setViewportSize({width:390,height:844});
   seedBooking(info.fixture,'confirmed');
   Object.assign(info.fixture.settings,{requirePrimaryTechnician:true,primaryTechnicianId:'tech-1'});
   Object.assign(info.fixture.technicians[0],{gender:'male',allowedServiceIds:['service-1','service-3']});
@@ -1735,7 +1736,13 @@ test('BOOKING_PARTICIPANTS_SOLO_LEGACY — repair incompatible stored service be
   await expect(modal).toBeVisible();
   await expect(rows.locator('input[value="service-2"]')).toHaveCount(0);
   await expect(rows.locator('input[value="service-3"]')).toHaveCount(0);
-  await rows.locator('input[value="service-1"]').check();
+  await expect(rows.locator('.service-category-trigger')).toHaveCount(1);
+  await expect(rows.locator('.service-category-trigger')).toHaveAttribute('aria-expanded','false');
+  await expect(rows.getByRole('button',{name:/增加/})).toBeHidden();
+  await rows.locator('.service-category-trigger').click();
+  await rows.getByRole('button',{name:/增加/}).click();
+  await expect(rows.locator('[data-editable-selected] input[value="service-1"]')).toBeChecked();
+  await expect(rows.locator('[data-editable-selected]').getByRole('button',{name:/移除/})).toBeVisible();
   await modal.locator('button[type="submit"]').click();
   await expect(modal).toBeHidden();
   expect(info.fixture.groups['booking-1'].participants[0].technicianId).toBe('tech-2');
@@ -1998,12 +2005,21 @@ for(const [key,action] of [['ADMIN_CALENDAR_CRUD','admin.calendar-items.save'],[
   expect(result.status,JSON.stringify(result)).toBe('failed');expect(result.actual.updated).toBe(false);expect(info.fixture.calendarItems).toHaveLength(0);expect(info.fixture.templates).toHaveLength(0);expect(info.fixture.cards).toHaveLength(2);
 });
 
+async function selectSnapshotService(p,id='service-1'){
+  const row=p.locator('[data-snapshot-participant="1"] [data-service-id="'+id+'"]');
+  const category=p.locator('[data-snapshot-participant="1"] .booking-service-category').filter({has:p.locator('[data-service-id="'+id+'"]')});
+  const trigger=category.locator('.service-category-trigger');
+  if(await trigger.isVisible() && await trigger.getAttribute('aria-expanded')==='false')await trigger.click();
+  await row.getByRole('button',{name:/增加/}).click();
+  await expect(row.locator('[data-service-check]')).toBeChecked();
+}
 async function seedAccessible(p,s){const r={receiptId:'receipt-qa',memberId:'member-1',memberName:'QA Member',memberCode:'TEST1',status:'awaiting_review',reviewStatus:'pending',createdAt:version,updatedAt:version};s.submissions=[r];s.accessibleRecords=[r];await booking(p,'bookingAdminQueueSubtab');await click(p,'bookingAdminAccessibleMode');await p.locator('#accessibleAdminQueueList button').click();await expect(p.locator('#accessibleAdminModal')).toBeVisible();}
 test('BOOKING_ACCESSIBLE_BENEFITS — owned tickets, concrete services, shared point budget and review payload',async({page:p},info)=>{
   info.fixture.benefitCatalog={pointTicketMaxPerRedemption:0,eventTicketMaxPerDay:1,items:[{kind:'points',selectionId:'p1',id:'p1',selectable:true,title:'QA points A',cardId:'card-1',pointCost:3,pointBalance:5,requiredServiceIds:['service-1']},{kind:'points',selectionId:'p2',id:'p2',selectable:true,title:'QA points B',cardId:'card-1',pointCost:3,pointBalance:5},{kind:'event',selectionId:'e1',id:'e1',selectable:true,title:'QA owned event'},{kind:'event',selectionId:'',id:'offer',selectable:true,title:'QA unclaimed'}]};
-  await seedAccessible(p,info.fixture);await fill(p,'accessibleAdminDate',today());await fill(p,'accessibleAdminTime','10:03');await p.locator('[data-service-check]').first().check();await p.locator('[data-benefit-check][data-selection-id="p1"]').check();await expect(p.locator('[data-benefit-check][data-selection-id="p2"]')).toBeDisabled();await p.locator('[data-benefit-check][data-selection-id="p1"]').uncheck();await expect(p.locator('[data-benefit-check][data-selection-id="p2"]')).toBeEnabled();await p.locator('[data-benefit-check][data-selection-id="p2"]').check();await p.locator('[data-benefit-check][data-selection-id="e1"]').check();await expect(p.locator('#accessibleAdminBenefits').filter({hasText:'QA unclaimed'}).locator('input[data-selection-id=""]')).toBeDisabled();await click(p,'accessibleAdminSubmit');await expect(p.locator('#accessibleAdminModal')).toBeHidden();expect(calls(info.fixture,'admin.booking.receipt.register')[0].payload.benefits).toEqual([{kind:'points',id:'p2'},{kind:'event',id:'e1'}]);
+  await seedAccessible(p,info.fixture);await fill(p,'accessibleAdminDate',today());await fill(p,'accessibleAdminTime','10:03');await selectSnapshotService(p);await p.locator('[data-benefit-check][data-selection-id="p1"]').check();await expect(p.locator('[data-benefit-check][data-selection-id="p2"]')).toBeDisabled();await p.locator('[data-benefit-check][data-selection-id="p1"]').uncheck();await expect(p.locator('[data-benefit-check][data-selection-id="p2"]')).toBeEnabled();await p.locator('[data-benefit-check][data-selection-id="p2"]').check();await p.locator('[data-benefit-check][data-selection-id="e1"]').check();await expect(p.locator('#accessibleAdminBenefits').filter({hasText:'QA unclaimed'}).locator('input[data-selection-id=""]')).toBeDisabled();await click(p,'accessibleAdminSubmit');await expect(p.locator('#accessibleAdminModal')).toBeHidden();expect(calls(info.fixture,'admin.booking.receipt.register')[0].payload.benefits).toEqual([{kind:'points',id:'p2'},{kind:'event',id:'e1'}]);
 });
 test('BOOKING_ACCESSIBLE_GROUP — no existing booking link, two people choose distinct technician and services',async({page:p},info)=>{
+  await p.setViewportSize({width:390,height:844});
   seedBooking(info.fixture,'completed');
   await seedAccessible(p,info.fixture);
   await expect(p.locator('#accessibleAdminExisting')).toHaveCount(0);
@@ -2012,10 +2028,15 @@ test('BOOKING_ACCESSIBLE_GROUP — no existing booking link, two people choose d
   await expect(people).toHaveCount(2);
   await people.nth(0).locator('[data-technician-select]').selectOption('tech-1');
   await people.nth(1).locator('[data-technician-select]').selectOption('tech-2');
-  await people.nth(0).locator('[data-service-check]').first().check();
-  await people.nth(1).locator('[data-service-check]').nth(1).check();
-  await people.nth(0).locator('[data-minutes]').first().fill('60');
-  await people.nth(1).locator('[data-minutes]').nth(1).fill('90');
+  for(const [index,id,minutes] of [[0,'service-1','60'],[1,'service-2','90']]){
+    const person=people.nth(index), row=person.locator('[data-service-id="'+id+'"]');
+    const group=person.locator('.booking-service-category').filter({has:p.locator('[data-service-id="'+id+'"]')});
+    await expect(group.locator('.service-category-trigger')).toHaveAttribute('aria-expanded','false');
+    await group.locator('.service-category-trigger').click();
+    await row.getByRole('button',{name:/增加/}).click();
+    await expect(person.locator('[data-editable-selected] [data-service-id="'+id+'"] [data-service-check]')).toBeChecked();
+    await row.locator('[data-minutes]').fill(minutes);
+  }
   await people.nth(0).locator('[data-member-note]').fill('A note');
   await people.nth(1).locator('[data-member-note]').fill('B note');
   await fill(p,'accessibleAdminDate',today());await fill(p,'accessibleAdminTime','10:03');
@@ -2034,7 +2055,7 @@ test('BOOKING_ACCESSIBLE_GROUP — no existing booking link, two people choose d
 
 async function prepareAccessibleReview(p,s){
   await seedAccessible(p,s);await expect(p.locator('#accessibleAdminImage')).toHaveAttribute('src','https://fixture.supabase.co/storage/v1/object/sign/booking-receipts/qa.svg?token=fixture');
-  await p.locator('[data-service-check]').first().check();await p.locator('[data-minutes]').first().fill('60');
+  await selectSnapshotService(p);await p.locator('[data-snapshot-participant="1"] [data-service-id="service-1"] [data-minutes]').fill('60');
   await fill(p,'accessibleAdminDate',today());await fill(p,'accessibleAdminTime','10:03');await fill(p,'accessibleAdminNote','QA review retained');
 }
 for(const code of ['BOOKING_CONFLICT','ADMIN_REQUIRED','API_RESPONSE_UNCERTAIN'])test('BOOKING_ACCESSIBLE_FAILURE_'+code+' — rejected review preserves receipt and form without a settlement',async({page:p},info)=>{
@@ -2168,11 +2189,16 @@ test('MEMBER_SERVICE_GRANT_CATALOG_FAILURE — empty/error catalog blocks submit
 });
 
 test('BOOKING_COMPLETED_CORRECTION — preview, reason, confirmation and persisted item readback',async({page:p},info)=>{
+ await p.setViewportSize({width:390,height:844});
  seedBooking(info.fixture,'completed');info.fixture.bookings[0].qaFriendRate=20;
  let confirmText='';p.removeAllListeners('dialog');p.on('dialog',d=>{confirmText=d.message();return d.accept();});
  await booking(p,'bookingAdminQueueSubtab');await p.locator('[data-booking-filter="completed"]').click();
  await (await expandGeneralBooking(p)).getByRole('button',{name:'更正已完成訂單'}).click();
- await p.locator('[data-correction-service="service-1"]').check();await p.locator('[data-correction-minutes]').first().fill('90');await p.locator('[data-correction-reason]').fill('QA actual service minutes');
+ const modal=p.locator('#bookingAdminCrudModal');
+ const selected=modal.locator('[data-editable-selected]');
+ await expect(selected.locator('[data-correction-service="service-1"]')).toBeChecked();
+ await expect(selected.getByRole('button',{name:/移除/})).toBeVisible();
+ await selected.locator('[data-correction-minutes]').fill('90');await p.locator('[data-correction-reason]').fill('QA actual service minutes');
  await p.locator('#bookingAdminCrudModal button[type="submit"]').click();await expect(p.locator('#bookingAdminCrudModal')).toBeHidden();
  expect(calls(info.fixture,'admin.booking.completed.preview')).toHaveLength(1);expect(calls(info.fixture,'admin.booking.completed.correct')).toHaveLength(1);
  expect(calls(info.fixture,'admin.booking.completed.correct')[0].payload.reason).toBe('QA actual service minutes');expect(calls(info.fixture,'admin.booking.completed.correct')[0].payload.expectedPreview.serviceMinutesDelta).toBe(60);
