@@ -320,8 +320,42 @@ test('AC-LEAD: merchant approval provisions the real legacy installer chain afte
       assert.deepEqual(allowed.member.allowedTechnicianIds,[tech]);
       const allowedBooking=await reserve('BOOK-allowed-roster',7);
       assert.ok(allowedBooking.id);
-      const cleared=await savePolicy(null,allowed.member.updatedAt);
+      const empty=await savePolicy([],allowed.member.updatedAt);
+      assert.deepEqual(empty.member.allowedTechnicianIds,[]);
+      await assert.rejects(reserve('BOOK-no-allowed-staff',8),/MEMBER_TECHNICIAN_RESTRICTED/);
+      const cleared=await savePolicy(null,empty.member.updatedAt);
       assert.equal(cleared.member.allowedTechnicianIds,null);
+      // Native PostgreSQL verifies an actual concurrent policy commit while an
+      // online request is in flight. The local PGlite fixture still runs every
+      // non-concurrent assertion; no live project participates.
+      if(pg){
+       const control=await pg.db.connect(),writer=await pg.db.connect();
+       const pid=(await writer.query('select pg_backend_pid() pid')).rows[0].pid;
+       let pending;
+       await control.query('begin');
+       try {
+        await control.query(`select ${s}.admin_member_booking_technician_policy($1,$2,true,$3,$4::jsonb)`,
+         [memberLine,memberLine,cleared.member.updatedAt,JSON.stringify([otherTech])]);
+        pending=writer.query(`select b.id from ${s}.create_group_booking_with_benefits_reminder_v2(
+          $1,$2::uuid,(now() at time zone 'Asia/Taipei')::date+9,'10:00'::time,$3::jsonb,
+          '','member','','','','[]'::jsonb,true,'18:00'::time,3) b`,
+          ['BOOK-concurrent-policy',member,JSON.stringify([{technicianId:tech,items:[{serviceId:service,quantity:1}]}])]).then(()=>null,error=>error);
+        let waited=false;
+        for(let n=0;n<150;n++){
+         if((await one('select wait_event_type from pg_stat_activity where pid=$1',[pid]))?.wait_event_type==='Lock'){waited=true;break;}
+        }
+        assert.equal(waited,true,'the booking must serialize behind the member policy update');
+        await control.query('commit');
+        const rejection=await pending;
+        assert.match(String(rejection?.message),/MEMBER_TECHNICIAN_RESTRICTED/);
+        assert.equal((await one(`select count(*)::int n from ${s}.bookings where request_id='BOOK-concurrent-policy'`)).n,0);
+       } finally {
+        await control.query('rollback');
+        if(pending)await pending;
+       }
+       const state=await readPolicy();
+       await savePolicy(null,state.member.updatedAt);
+      }
       const privilege=await one("select has_function_privilege('anon',$1,'EXECUTE') anon,has_function_privilege('authenticated',$1,'EXECUTE') auth,has_function_privilege('service_role',$1,'EXECUTE') service",[s+'.admin_member_booking_technician_policy(text,text,boolean,timestamptz,jsonb)']);
       assert.deepEqual(privilege,{anon:false,auth:false,service:true});
 

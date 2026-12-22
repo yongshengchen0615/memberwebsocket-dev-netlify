@@ -191,6 +191,8 @@ test('restricted calendar hides days without assigned on-duty staff and never re
  const data=await ctx.loadCalendar(db,'2026-12','verified',allowed);
  assert.ok(!data.allTechnicianLeaveDates.includes('2026-12-01'));
  assert.ok(data.allTechnicianLeaveDates.includes('2026-12-02'));
+ assert.ok(data.memberTechnicianRoster,'the restricted first calendar reuses its authorized roster projection');
+ assert.doesNotMatch(JSON.stringify(data.memberTechnicianRoster),/20 SECRET|10000000-0000-4000-8000-000000000002/);
  const names=await ctx.loadTechnicianLeave(db,'2026-12',allowed);
  assert.doesNotMatch(JSON.stringify(names),/20 SECRET|10000000-0000-4000-8000-000000000002/);
  assert.deepEqual(Array.from(names.workingTechnicianIdsByDate['2026-12-01']),[a]);

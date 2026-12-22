@@ -18,6 +18,7 @@
   const els = {};
   const directAwardPending = new Map();
   let directAward = null;
+  let memberTechnicianView = null;
   const LOGIN_PROGRESS_TICK_MS = 650;
   const MEMBER_PRESENCE_POLL_MS = 15_000;
   const STORE_SERVICE_ID = '00000000-0000-4000-8000-000000000010';
@@ -1614,6 +1615,7 @@
   }
 
   function closeMemberRecordsModal() {
+    memberTechnicianView=null;
     closeDirectEventAward();
     els.memberRecordsModal.classList.add('hidden');
   }
@@ -1940,7 +1942,13 @@
   }
 
   function memberTechnicianEditor(member, actions) {
-    if(!canConfigureMemberTechnicians(member)) return null;
+    if(!canConfigureMemberTechnicians(member)) { memberTechnicianView=null;return null; }
+    const existing=memberTechnicianView;
+    if(existing && existing.lineUserId===member.lineUserId && existing.config===state.config
+        && existing.token===state.idToken && existing.generation===window.BusinessContext?.generation){
+      actions.append(existing.open);
+      return existing.panel;
+    }
     const open=actionButton('可預約技師','member-booking-technicians',member.lineUserId);
     open.className='button button-outline member-records-action-secondary';
     open.setAttribute('aria-expanded','false');
@@ -1948,13 +1956,14 @@
     panel.className='member-technician-policy';
     panel.hidden=true;
     panel.setAttribute('aria-label','指定會員可預約技師');
+    memberTechnicianView={open,panel,lineUserId:member.lineUserId,config:state.config,token:state.idToken,generation:window.BusinessContext?.generation};
     open.addEventListener('click',async()=>{
       if(!canConfigureMemberTechnicians(member))return;
       if(!panel.hidden){panel.hidden=true;open.setAttribute('aria-expanded','false');return;}
       const scope={config:state.config,token:state.idToken,generation:window.BusinessContext?.generation};
-      const current=()=>panel.isConnected&&!panel.hidden&&!els.memberRecordsModal.classList.contains('hidden')
+      const current=()=>memberTechnicianView?.panel===panel&&panel.isConnected&&!panel.hidden&&!els.memberRecordsModal.classList.contains('hidden')
         &&state.config===scope.config&&state.idToken===scope.token&&window.BusinessContext?.generation===scope.generation
-        &&state.memberRecords.lineUserId===member.lineUserId&&canConfigureMemberTechnicians(member);
+        &&state.memberRecords.lineUserId===member.lineUserId&&canConfigureMemberTechnicians(state.memberRecords.member);
       const request=(action,data={})=>window.MemberSystem.request(scope.config,'admin',scope.token,action,{lineUserId:member.lineUserId,...data});
       const status=document.createElement('p');status.setAttribute('role','status');status.textContent='正在讀取…';
       panel.replaceChildren(status);panel.hidden=false;open.setAttribute('aria-expanded','true');
@@ -2029,7 +2038,7 @@
   function renderMemberRecordsOverview() {
     if (!els.memberRecordsOverview) return;
     const member = state.memberRecords.member;
-    if (!member) { els.memberRecordsOverview.replaceChildren(); return; }
+    if (!member) { memberTechnicianView=null;els.memberRecordsOverview.replaceChildren(); return; }
     const counts = memberRecordCounts();
     const metrics = [
       ['會員等級', String(member.tier || '銅級會員')],

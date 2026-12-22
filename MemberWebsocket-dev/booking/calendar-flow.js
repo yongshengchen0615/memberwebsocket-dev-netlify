@@ -7,6 +7,7 @@
     today: '',
     minAdvanceDays: 0,
     maxAdvanceDays: 0,
+    maxAdvanceMonths: null,
     minimumDate: '',
     maximumDate: '',
     phoneBookingNumber: '',
@@ -287,13 +288,15 @@
     state.today = /^\d{4}-\d{2}-\d{2}$/.test(today) ? today : taipeiDate();
     state.minAdvanceDays = minAdvanceDays;
     state.maxAdvanceDays = maxAdvanceDays;
+    const hasMonthRule=Object.hasOwn(detail.settings || {},'maxAdvanceMonths');
+    if(hasMonthRule)state.maxAdvanceMonths=detail.settings.maxAdvanceMonths;
     if (detail.settings?.phoneBookingNumber !== undefined) state.phoneBookingNumber = safePhoneBookingNumber(detail.settings.phoneBookingNumber);
     if (typeof detail.settings?.holidayNotice === 'string') state.holidayNotice = detail.settings.holidayNotice.slice(0, 400);
     if (typeof detail.settings?.outOfRangeNotice === 'string') state.outOfRangeNotice = detail.settings.outOfRangeNotice.slice(0, 400);
     state.minimumDate = addDays(state.today, minAdvanceDays);
     const authorizedEnd = detail.settings?.latestBookingDate;
-    state.maximumDate = typeof authorizedEnd === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(authorizedEnd)
-      ? authorizedEnd : detail.settings?.maxAdvanceMonths != null ? addDays(state.today, -1)
+    state.maximumDate = (state.maxAdvanceMonths == null || hasMonthRule) && typeof authorizedEnd === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(authorizedEnd)
+      ? authorizedEnd : state.maxAdvanceMonths != null ? addDays(state.today, -1)
         : state.maxAdvanceDays > 0 ? addDays(state.today, state.maxAdvanceDays) : '';
     if (state.selectedDate && (state.selectedDate < state.minimumDate ||
       (state.maximumDate && state.selectedDate > state.maximumDate) || state.holidaysByDate.has(state.selectedDate))) {
@@ -899,6 +902,7 @@
     state.dateFilterSelected.clear();
     state.dateFilterAvailable = false;
     state.memberTechnicianRestricted = false;
+    state.maxAdvanceMonths = null;
     state.hoursByDate.clear();
     state.legacyHours = null;
     state.technicianLeaveErrorMonth = '';
@@ -980,6 +984,19 @@
       if ((wasBlocked || state.pendingBookingGate?.limit > 0) && typeof result.pendingBookingGate?.blocked !== 'boolean')
         throw new Error('PENDING_BOOKING_LIMIT_UNAVAILABLE');
       setPendingBookingGate(result.pendingBookingGate);
+      let rosterAlreadyLoaded=false;
+      if(result.settings?.memberTechnicianRestricted===true && result.memberTechnicianRoster){
+        applyMonthTechnicianRoster(result.memberTechnicianRoster,month);
+        rosterAlreadyLoaded=true;
+      } else if(result.settings?.memberTechnicianRestricted===true){
+        // Older response lacks the paired projection. Do not retain names
+        // from a previous unrestricted visit while its scoped read is made.
+        state.technicianLeaveMonth='';
+        state.workingTechniciansByDate=null;
+        state.workingTechnicianIdsByDate=null;
+        state.selectableTechniciansByDate=null;
+        state.bookableTechniciansByDate.clear();
+      }
       if (result.settings || result.today) {
         applyGlobalSettings({ settings: result.settings || {}, today: result.today || state.today });
       }
@@ -990,9 +1007,9 @@
       if (typeof result.earliestBookingDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(result.earliestBookingDate)) {
         state.minimumDate = result.earliestBookingDate;
       }
-      if (typeof result.latestBookingDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(result.latestBookingDate)) {
+      if ((state.maxAdvanceMonths == null || Object.hasOwn(result.settings || {},'maxAdvanceMonths')) && typeof result.latestBookingDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(result.latestBookingDate)) {
         state.maximumDate = result.latestBookingDate;
-      } else if (Object.hasOwn(result.settings || {}, 'maxAdvanceDays') && Number(result.settings.maxAdvanceDays) === 0) {
+      } else if (state.maxAdvanceMonths == null && Object.hasOwn(result.settings || {}, 'maxAdvanceDays') && Number(result.settings.maxAdvanceDays) === 0) {
         state.maximumDate = '';
       }
 
@@ -1055,7 +1072,8 @@
       const couldShowWorkingStaff = [...state.allTechnicianLeaveDates].some(date => date.startsWith(month + '-')
         && date >= state.today && date >= state.minimumDate && (!state.maximumDate || date <= state.maximumDate)
         && !state.holidaysByDate.has(date));
-      if (result.technicianLeaveSupported === true && !state.pendingBookingGate?.blocked
+      if (rosterAlreadyLoaded) publishDatedTechnicians(els.bookingDate.value);
+      if (!rosterAlreadyLoaded && result.technicianLeaveSupported === true && !state.pendingBookingGate?.blocked
           && !state.monthsWaitingForTechnicianLeave.has(month)
           && (els.calendarGrid.childElementCount || couldShowWorkingStaff || state.dateFilterSelected.size))
         void loadMonthTechnicianLeave(config, idToken, testSessionToken, month, requestSeq, assertScope);
@@ -1081,29 +1099,33 @@
     window.dispatchEvent(new CustomEvent('booking:date-technicians-updated',{detail:{date,technicianIds}}));
   }
 
+  function applyMonthTechnicianRoster(result,month) {
+    if (result.month !== month || !Array.isArray(result.technicianLeave)) throw new Error('TECHNICIAN_LEAVE_UNAVAILABLE');
+
+    const safeName = (value) => typeof value === 'string'
+      ? Array.from(value.replace(/[\u0000-\u001f\u007f-\u009f]/g, '').trim()).slice(0, 120).join('')
+      : '';
+    const isNameMap = value => value && typeof value === 'object' && !Array.isArray(value);
+    const entries = value => new Map(Object.entries(isNameMap(value) ? value : {}).flatMap(([date,names]) => {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !date.startsWith(month + '-') || !Array.isArray(names)) return [];
+      const safe = [...new Set(names.map(safeName).filter(Boolean))];
+      return safe.length ? [[date,safe]] : [];
+    }));
+    state.technicianLeaveMonth = month;
+    state.bookableTechniciansByDate = entries(result.bookableTechniciansByDate);
+    state.workingTechniciansByDate = isNameMap(result.workingTechniciansByDate) ? entries(result.workingTechniciansByDate) : null;
+    state.selectableTechniciansByDate = result.selectableTechnicianIdsByDate ?? null;
+    state.workingTechnicianIdsByDate = isNameMap(result.workingTechnicianIdsByDate) ? result.workingTechnicianIdsByDate : null;
+    state.technicianLeaveErrorMonth = '';
+  }
+
   async function loadMonthTechnicianLeave(config, idToken, testSessionToken, month, requestSeq, assertScope) {
     const current = () => requestSeq === state.occupancyRequestSeq && month === state.month;
     try {
       const result = await requestMonthOnce(config, idToken, testSessionToken, month, 'technician-leave');
       assertScope?.();
       if (!current()) return;
-      if (result.month !== month || !Array.isArray(result.technicianLeave)) throw new Error('TECHNICIAN_LEAVE_UNAVAILABLE');
-
-      const safeName = (value) => typeof value === 'string'
-        ? Array.from(value.replace(/[\u0000-\u001f\u007f-\u009f]/g, '').trim()).slice(0, 120).join('')
-        : '';
-      const isNameMap = value => value && typeof value === 'object' && !Array.isArray(value);
-      const entries = value => new Map(Object.entries(isNameMap(value) ? value : {}).flatMap(([date,names]) => {
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !date.startsWith(month + '-') || !Array.isArray(names)) return [];
-        const safe = [...new Set(names.map(safeName).filter(Boolean))];
-        return safe.length ? [[date,safe]] : [];
-      }));
-      state.technicianLeaveMonth = month;
-      state.bookableTechniciansByDate = entries(result.bookableTechniciansByDate);
-      state.workingTechniciansByDate = isNameMap(result.workingTechniciansByDate) ? entries(result.workingTechniciansByDate) : null;
-      state.selectableTechniciansByDate = result.selectableTechnicianIdsByDate ?? null;
-      state.workingTechnicianIdsByDate = isNameMap(result.workingTechnicianIdsByDate) ? result.workingTechnicianIdsByDate : null;
-      state.technicianLeaveErrorMonth = '';
+      applyMonthTechnicianRoster(result,month);
     } catch (_) {
       if (!current()) return;
       state.technicianLeaveMonth = '';
