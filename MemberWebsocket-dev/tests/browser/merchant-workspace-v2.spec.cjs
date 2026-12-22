@@ -783,12 +783,17 @@ test('AC-MERCHANT-NAME-004 — root selects the merchant, retries the same write
   await configureRootAdminForBrowser(h,a.slug);
   await ownerPage.goto(base+'/admin/workspace.html?business='+a.slug);
   await expect(ownerPage.locator('#merchantInfo')).toContainText('甲商家新名稱');
+  await ownerPage.locator('#merchantLineSettingsTab').click();
+  await expect(ownerPage.locator('#merchantSimpleLine [data-line-merchant-name]:visible')).toHaveText('甲商家新名稱');
+  await ownerPage.locator('#merchantOverviewTab').click();
   await ownerPage.locator('#merchantWorkspace').getByRole('button',{name:'修改商家名稱'}).click();
   const ownerDialog=ownerPage.getByRole('dialog',{name:'修改商家名稱'});
   await ownerDialog.getByLabel('商家名稱',{exact:true}).fill('管理員修正名稱');
   await ownerDialog.getByRole('button',{name:'儲存商家名稱'}).click();
   await expect(ownerDialog).toBeHidden();
   await expect(ownerPage.locator('#merchantInfo')).toContainText('管理員修正名稱');
+  await ownerPage.locator('#merchantLineSettingsTab').click();
+  await expect(ownerPage.locator('#merchantSimpleLine [data-line-merchant-name]:visible')).toHaveText('管理員修正名稱');
   expect(new URL(ownerPage.url()).searchParams.get('business')).toBe(a.slug);
   expect(owner.calls.filter(c=>c.action==='platform.merchant-name.save')).toHaveLength(1);
   expect(reviewer.errors).toEqual([]);expect(owner.errors).toEqual([]);
@@ -878,4 +883,32 @@ test('AC-QUAL-REMOVE — root removal is explicit, idempotent after a lost respo
   await expect(row.getByRole('button',{name:'核准資格'})).toBeVisible();
   expect(one.errors).toEqual([]);expect(two.errors).toEqual([]);
  }finally{await applicant.close();await h.db.close();}
+});
+
+test('LINE merchant picker and heading follow the current verified merchant name rather than original application name',async({page})=>{
+ test.setTimeout(60000);
+ const h=await setup({origins:[base]});
+ try{
+  await h.qualify();
+  const a=(await h.review(await h.submit(h.owner,'line-name-a','原申請甲店'),'approved',h.features(['points']))).tenant;
+  const b=(await h.review(await h.submit(h.owner,'line-name-b','乙店'),'approved',h.features(['points']))).tenant;
+  // Central settings are available before operational login configuration.
+  const observed=await wire(page,h);
+  await page.goto(base+'/admin/?settings=shared&merchant='+a.slug);
+  await expect(page.locator('#merchantUnifiedLineStatus')).toContainText('目前編輯：原申請甲店');
+  const read=await h.platformCall({action:'platform.application.bootstrap',business:a.slug},'manager');
+  const result=await h.platformCall({action:'platform.root.merchant-name.save',tenantId:a.id,
+    expectedVersion:read.body.data.tenant.version,name:'改名甲店',requestId:crypto.randomUUID()},'root');
+  expect(result.status).toBe(200);
+  await page.locator('#refreshApplication').click();
+  await expect(page.locator('#merchantUnifiedLineStatus')).toContainText('目前編輯：改名甲店');
+  await expect(page.locator('#merchantSharedBusinessSelect option:checked')).toContainText('改名甲店');
+  await expect(page.locator('#merchantCentralLineMount [data-line-merchant-name]:visible')).toHaveText('改名甲店');
+  await page.locator('#merchantSharedBusinessSelect').selectOption(b.slug);
+  await expect(page.locator('#merchantUnifiedLineStatus')).toContainText('目前編輯：乙店');
+  await page.locator('#merchantSharedBusinessSelect').selectOption(a.slug);
+  await expect(page.locator('#merchantUnifiedLineStatus')).toContainText('目前編輯：改名甲店');
+  expect(observed.calls.filter(c=>c.action==='platform.notifications.save'||c.action==='platform.shared-login.save')).toHaveLength(0);
+  expect(observed.errors).toEqual([]);
+ }finally{await page.close();await h.db.close();}
 });

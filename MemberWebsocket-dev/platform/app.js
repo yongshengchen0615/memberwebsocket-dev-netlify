@@ -3734,10 +3734,16 @@
     const select=el('merchantSharedBusinessSelect');
     if(!select || !isAccount())return;
     const active=state.ownerApplications.filter(configurableMerchant);
-    select.replaceChildren(new Option('請先選擇商家',''),...active.map(item=>new Option(item.businessName+' · '+item.slug,item.slug)));
+    select.replaceChildren(new Option('請先選擇商家',''),...active.map(item=>new Option((item.tenant?.name||item.businessName)+' · '+item.slug,item.slug)));
     const available=active.some(item=>item.slug===centralMerchantSlug);
     if(centralMerchantSlug && !available) resetCentralMerchant('所選商家的管理權限已變更，已關閉設定；請重新選擇已核准的商家。');
     select.value=available?centralMerchantSlug:'';
+    if(centralMerchantTenant&&available){
+      const current=active.find(item=>item.slug===centralMerchantSlug)?.tenant;
+      const verified=window.BusinessLineSettings?.applyVerifiedName?.(current);
+      const chosen=select.options[select.selectedIndex];
+      if(chosen&&verified?.slug===centralMerchantSlug)chosen.textContent=verified.name+' · '+verified.slug;
+    }
     select.disabled=!active.length;
     if(!active.length && el('merchantUnifiedLineStatus')) el('merchantUnifiedLineStatus').textContent='目前沒有可設定的商家；請先確認商家已核准且未停用。';
   }
@@ -3762,7 +3768,7 @@
     resetCentralMerchant();
     const epoch=centralMerchantEpoch,select=el('merchantSharedBusinessSelect');
     centralMerchantSlug=slug;select.value=slug;
-    el('merchantUnifiedLineStatus').textContent='正在載入「'+option.businessName+'」的設定…';
+    el('merchantUnifiedLineStatus').textContent='正在載入「'+(option.tenant?.name||option.businessName)+'」的設定…';
     if(focus)el('merchantUnifiedLineSettings')?.scrollIntoView?.({block:'start',behavior:'smooth'});
     try {
       const result=await request('platform.application.bootstrap',{business:slug});
@@ -3775,6 +3781,12 @@
       if(!lineRoot || !sharedRoot || !window.BusinessLineSettings?.mount)throw Error('會員端 LINE 設定元件尚未載入，請重新整理。');
       window.BusinessLineSettings.mount({root:lineRoot,sharedRoot,data:{tenant},
         request:(action,payload)=>request(action,{...payload,business:slug}),
+        onNameUpdate:updated=>{
+          if(!workspaceAlive()||epoch!==centralMerchantEpoch||centralMerchantSlug!==slug||updated.id!==centralMerchantTenant?.id)return;
+          el('merchantUnifiedLineStatus').textContent='目前編輯：'+updated.name+'（'+slug+'）。會員端 LINE 設定僅套用於這間商家。';
+          const chosen=Array.from(select.options).find(item=>item.value===slug);
+          if(chosen)chosen.textContent=updated.name+' · '+slug;
+        },
         onUpdate:updated=>{
           if(!workspaceAlive()||epoch!==centralMerchantEpoch||centralMerchantSlug!==slug)return;
           centralMerchantTenant=updated;
@@ -3782,7 +3794,7 @@
             ? {...item,tenant:{...item.tenant,...updated}}:item);
         }});
       lineRoot.hidden=tenant.settingsPermissions?.memberLineSettings===false;
-      el('merchantUnifiedLineStatus').textContent='目前編輯：'+option.businessName+'（'+slug+'）。會員端 LINE 設定僅套用於這間商家。';
+      el('merchantUnifiedLineStatus').textContent='目前編輯：'+tenant.name+'（'+slug+'）。會員端 LINE 設定僅套用於這間商家。';
       try {const url=new URL(location.href);url.searchParams.set('settings','shared');url.searchParams.set('merchant',slug);history.replaceState(history.state,'',url.href);}catch{}
     } catch(error) {
       if(!workspaceAlive()||epoch!==centralMerchantEpoch)return;
@@ -4512,6 +4524,7 @@
       window.MerchantNameEditor?.connect({button:el('merchantNameWorkspaceButton'),key:token+':'+tenant.slug,
         scope:tenant.slug,request,valid:()=>workspaceAlive()&&state.idToken===token&&state.merchant?.slug===tenant.slug,
         onSaved:updated=>{
+          window.BusinessLineSettings?.applyVerifiedName?.(updated);
           if(el('merchantInfo'))el('merchantInfo').textContent=updated.name+' · '+updated.slug+' · '+
             (state.merchant?.credentialsConfigured?'LINE 憑證已保存':'尚未設定 LINE 憑證');
           void refreshMine();
