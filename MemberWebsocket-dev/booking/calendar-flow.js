@@ -616,7 +616,8 @@
     if (confirmed && !waitingForLeave) {
       for (let day = 1; day <= dayCount; day += 1) {
         const date = `${state.month}-${String(day).padStart(2,'0')}`;
-        if ((!bookingBlockReason(date) || isRosterOnlyDate(date)) && dateMatchesTechnicians(date)) cards.push(dateCard(date));
+        if (!dateMatchesTechnicians(date)) continue;
+        if (!bookingBlockReason(date) || isRosterOnlyDate(date)) cards.push(dateCard(date));
       }
     }
     els.calendarGrid.replaceChildren(...cards);

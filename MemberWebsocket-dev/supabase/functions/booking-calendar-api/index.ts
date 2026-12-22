@@ -390,7 +390,9 @@ function safeTechnicianDisplayName(value: unknown): string {
     : "";
 }
 
-async function loadTechnicianLeave(supabase: SupabaseClient, month: string, allowed: Set<string> | null = null): Promise<Json> {
+type TechnicianLeaveProjection = Json & { selectableTechnicianIdsByDate?: Record<string, string[]> };
+
+async function loadTechnicianLeave(supabase: SupabaseClient, month: string, allowed: Set<string> | null = null): Promise<TechnicianLeaveProjection> {
   // Work in Taipei civil days, including yesterday for an open overnight
   // business day. Never browse historical leave data through this surface.
   const first = `${month}-01`;
@@ -419,7 +421,7 @@ async function loadTechnicianLeave(supabase: SupabaseClient, month: string, allo
   const working = projection.working;
   const workingTechniciansByDate = working && typeof working === "object" && !Array.isArray(working)
     ? projectNames(working) : undefined;
-  const projectIds = (source: unknown) => source && typeof source === "object" && !Array.isArray(source)
+  const projectIds = (source: unknown): Record<string, string[]> | undefined => source && typeof source === "object" && !Array.isArray(source)
     ? Object.fromEntries(Object.entries(source).flatMap(([date, ids]) => {
       if (!safeLeaveDate(date) || date < startDate || date > endDate || !Array.isArray(ids)) return [];
       const safeIds = [...new Set(ids.filter((id): id is string => typeof id === "string" &&
