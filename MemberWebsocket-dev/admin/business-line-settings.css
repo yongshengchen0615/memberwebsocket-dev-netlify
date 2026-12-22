@@ -182,3 +182,15 @@ html[data-workspace="merchant"]:not([data-theme]){
   border-radius:8px;background:var(--theme-danger-soft,#f8e8e3);color:var(--theme-danger-text,#9c3d31);
   font-weight:650;overflow-wrap:anywhere
 }
+
+/* Read-only, role-specific scenarios; no additional notification controls. */
+.business-line-settings .business-line-merchant{overflow-wrap:anywhere;min-width:0;color:var(--theme-text-muted)}
+.business-line-merchant strong{color:var(--theme-text)}
+.business-line-scenario-guide{display:grid;gap:10px;min-width:0;margin:12px 0}
+.business-line-scenario-guide h3,.business-line-scenario-card h4{margin:0}
+.business-line-scenario-card{min-width:0;padding:12px;border:1px solid var(--theme-border);border-radius:12px;background:var(--theme-surface-muted);overflow-wrap:anywhere}
+.business-line-scenario-card dl{display:grid;gap:8px;margin:10px 0 0}
+.business-line-scenario-card dl>div{display:grid;grid-template-columns:minmax(0,5em) minmax(0,1fr);gap:8px;align-items:start}
+.business-line-scenario-card dt{font-weight:700;color:var(--theme-positive-text)}
+.business-line-scenario-card dd{margin:0;color:var(--theme-text);min-width:0;line-height:1.5}
+@media(max-width:360px){.business-line-scenario-card dl>div{grid-template-columns:minmax(0,1fr);gap:2px}}

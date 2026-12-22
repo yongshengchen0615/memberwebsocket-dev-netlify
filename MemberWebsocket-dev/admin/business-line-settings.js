@@ -22,6 +22,46 @@
     booking: '線上預約入口：設定預約 LIFF；預約管理員通知與會員通知可分開設定。',
     technician: '技師申請入口：設定專用 LIFF、技師申請官方帳號與通知通道。',
   };
+  // Examples describe existing delivery conditions, not new notification
+  // triggers. In particular, activating a membership does not itself push
+  // a message to administrators.
+  const notificationScenarios = {
+    membership: [
+      ['首次入會', '用戶完成加入會員的程序。', '目前不會自動通知管理員。', '重整、重試或再次開啟會員卡不會因此額外推播。'],
+      ['會員權益發放', '一般管理員成功發放服務時數，符合該發放流程的通知條件。', '實際獲得權益的同商家會員。', '選擇不通知、測試帳號、相同請求重試或此用途停用。'],
+    ],
+    points: [
+      ['集點發放', '一般管理員成功發放集點卡點數，符合該發放流程的通知條件。', '本次收到點數的同商家會員。', '僅查詢點數、未成功發放、測試帳號、已處理的相同操作或停用通知。'],
+    ],
+    events: [
+      ['活動與票券', '建立活動、領取票券及發放依各自活動規則處理。', '符合活動條件的同商家會員；僅既有流程實際提供通知時才推播。', '單純建立或查看活動、票券，不等於已發送 LINE 通知。'],
+    ],
+    calendar: [
+      ['活動日曆', '會員查看已公開的活動日期。', '沒有自動 LINE 推播；會員在日曆查看。', '新增或編輯日期不會因此自動推播。'],
+    ],
+    booking: [
+      ['管理員預約通知', '用戶送出新預約或直接取消預約。', '同商家符合通知資格、已綁定個人通知 LINE 的管理員。', '未綁定、未開通、通知停用或重複事件；不因查看預約而通知。'],
+      ['會員預約通知', '符合既有預約確認、未通過、提醒等通知條件。', '該筆預約的會員。', '通知停用、未達提醒條件、已處理的相同事件；用戶自行取消不另發會員通知。'],
+    ],
+    technician: [
+      ['技師審核通知', '管理員審核技師申請，且符合通知設定。', '接受審核的該位技師。', '未審核或未設定有效通知通道；技師仍可在入口查看結果。'],
+    ],
+  };
+  function notificationGuide(feature) {
+    const region=node('section','','business-line-scenario-guide');
+    region.dataset.lineNotificationScenario=feature;
+    region.append(node('h3','通知情境'));
+    for(const [title,trigger,recipient,excluded] of notificationScenarios[feature]||[]){
+      const card=node('article','','business-line-scenario-card');
+      card.append(node('h4',title));
+      const list=node('dl');
+      for(const [label,description] of [['觸發',trigger],['收件者',recipient],['不通知',excluded]]){
+        const row=node('div');row.append(node('dt',label),node('dd',description));list.append(row);
+      }
+      card.append(list);region.append(card);
+    }
+    return region;
+  }
   let grants = {}, tenant = null, loading = false, saving = false, activeFeature = null, navSignature = '';
   let adapter = null, generation = 0, shared = null, settingsApproved = false, delegated = false;
   const views = new Map();
@@ -30,7 +70,7 @@
   const canConfigureLine=(feature,current)=>current?.features?.[feature]===true
     || (nativeFeaturePreparation() && Array.isArray(current?.configurableLineFeatures)
       && current.configurableLineFeatures.includes(feature));
-  let ownerFeatureFence = null, personalNotice = null, observedBooking = null;
+  let ownerFeatureFence = null, personalNotice = null, observedBooking = null, merchantNameView = null;
   const revokedCodes=new Set(['AUTH_REQUIRED','AUTH_INVALID','TENANT_REAUTH_REQUIRED','TENANT_EXPIRED','TENANT_SUSPENDED','FEATURE_DISABLED','BUSINESS_FORBIDDEN','MERCHANT_SETTING_FORBIDDEN','PLATFORM_APPLICATION_NOT_APPROVED','PLATFORM_APPLICATION_NOT_FOUND','PLATFORM_QUALIFICATION_REQUIRED','PLATFORM_QUALIFICATION_SUSPENDED']);
   const find = id => adapter?.root.querySelector('#' + id) || (!adapter ? document.getElementById(id) : null);
   const navNode = () => adapter ? adapter.root.querySelector('[data-line-feature-nav]') : find('businessLineFeatureNav');
@@ -120,6 +160,19 @@
     }
     return {...ownerFeatureFence.features};
   }
+  // Only verified same-merchant settings/rename responses may advance the
+  // display name. A rename changes neither the configuration version used
+  // for writes nor the user's credentials or notification bindings.
+  function applyVerifiedName(row) {
+    if(!tenant || row?.id!==tenant.id || row.slug!==tenant.slug
+      || typeof row.name!=='string' || !row.name.trim() || !Number.isSafeInteger(row.version))return;
+    if(merchantNameView && merchantNameView.id===row.id && row.version<merchantNameView.version)return merchantNameView;
+    const changed=merchantNameView?.name!==row.name || merchantNameView?.id!==row.id;
+    merchantNameView={id:row.id,slug:row.slug,name:row.name,version:row.version};
+    if(changed)adapter?.onNameUpdate?.(merchantNameView);
+    for(const view of views.values())if(view.merchantName)view.merchantName.textContent=row.name;
+    return merchantNameView;
+  }
   function clear({preserveAdminNotice=false,preserveLookup=false}={}) {
     generation++;settingsApproved=false;
     if(!preserveAdminNotice){syncAdminNoticeShortcut('',false);clearDelegatedNotice();personalNotice=null;observedBooking=null;}
@@ -131,7 +184,7 @@
     }
     if(shared){for(const input of shared.form.querySelectorAll('input'))input.value='';shared.pending=null;shared.section.remove();shared=null;}
     navNode()?.replaceChildren();grants={};activeFeature=null;navSignature='';saving=false;loading=false;
-    if(!preserveLookup){tenant=null;adapter=null;delegated=false;ownerFeatureFence=null;}
+    if(!preserveLookup){tenant=null;adapter=null;delegated=false;ownerFeatureFence=null;merchantNameView=null;}
   }
   function revoke(error) {
     if(!revokedCodes.has(error.code))return false;
@@ -151,7 +204,7 @@
     adapter={...options,business:next.slug};
     settingsApproved=next.settingsPermissions?.memberLineSettings!==false;
     const available=ownerFeatures(next.slug,Number(next.version),next.features||{});
-    grants=settingsApproved?available:{};tenant=next;
+    grants=settingsApproved?available:{};tenant=next;applyVerifiedName(next);
     if(next.status==='suspended'||next.expired){revoke({code:'BUSINESS_FORBIDDEN',message:'此商家的 LINE 設定權限尚未開放。'});return;}
     const created=render();for(const view of views.values())if(!created.has(view))update(view);lock();
   }
@@ -710,9 +763,12 @@
       const section = node('section', '', 'business-line-settings'); section.dataset.businessLineFeature = feature;
       section.id=domId('businessLineSection-'+feature);section.setAttribute('role','tabpanel');section.setAttribute('aria-labelledby',domId('businessLineFeatureTab-'+feature));
       section.append(node('h2', label + '｜LINE 設定'));
-      section.append(node('p', featureGuides[feature]));
+      const merchantName=node('strong',merchantNameView?.name||tenant.name||tenant.slug);
+      merchantName.dataset.lineMerchantName='true';
+      const merchantLabel=node('p','商家：','business-line-merchant');merchantLabel.append(merchantName);section.append(merchantLabel);
+      section.append(node('p', featureGuides[feature]),notificationGuide(feature));
       const status = node('p'); status.setAttribute('role','status'); status.setAttribute('aria-live','polite');
-      const view = {feature, label, path, key, section, status, dirty:new Set(),derived:new Set(), links:node('div','','business-client-links')};
+      const view = {feature, label, path, key, section, status, merchantName, dirty:new Set(),derived:new Set(), links:node('div','','business-client-links')};
       if(feature==='technician'){
         view.stageTechnician=stageTechnician;
         container.append(section); views.set(feature,view);created.add(view);
@@ -755,6 +811,7 @@
       grants=!settingsApproved?{}:delegated?{...result.tenant.features}
         :ownerFeatures(business,serverVersion,result.tenant.features||{});
       tenant={...(tenant&&serverVersion<priorVersion?tenant:result.tenant),settingsPermissions:result.permissions};
+      applyVerifiedName(result.tenant);
       if(settingsApproved && result.authorization==='platform-root' && nativeFeaturePreparation())
         for(const key of Object.keys(modules))if(key!=='technician' && canConfigureLine(key,tenant))grants[key]=true;
       if(!adapter){
@@ -797,6 +854,11 @@
     const priorBooking=observedBooking;
     if(!adapter&&data.features&&scope)observedBooking=data.features.booking===true;
     if(!tenant&&!adapter)return load();
+    // Ordinary admin's existing same-tenant realtime bootstrap carries the
+    // name but not its version; re-read authorized settings only on mismatch.
+    // Never overwrite the verified display with an unversioned event.
+    if(!adapter && scope===tenant?.slug && settingsApproved && typeof data.business?.name==='string'
+      && data.business.name!==merchantNameView?.name)void load();
     if(!adapter&&delegated&&scope===tenant?.slug&&observedBooking!==priorBooking){
       if(observedBooking===false){personalNotice=null;clearDelegatedNotice();}
       else if(observedBooking===true)void load();
@@ -821,5 +883,5 @@
   const hasUnsaved=()=>Boolean(shared?.dirty.size || shared?.pending || pendingOperation()
     || [...views.values()].some(view=>view.technician?.hasUnsaved() || view.dirty.size>0 || view.derived.size>0
       || [...(view.routes?.values()||[])].some(route=>route.dirty)));
-  window.BusinessLineSettings = Object.freeze({apply,select:selectFeature,mount,clear,hasUnsaved});
+  window.BusinessLineSettings = Object.freeze({apply,applyVerifiedName,select:selectFeature,mount,clear,hasUnsaved});
 })();

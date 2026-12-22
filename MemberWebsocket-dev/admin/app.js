@@ -4940,7 +4940,7 @@
           if(!res.ok||!body?.ok)throw Object.assign(new Error(body?.error?.message||'商家設定未完成。'),{status:res.status});
           return body.data;
         },
-        onSaved:updated=>{if(renameStatus){renameStatus.hidden=false;renameStatus.textContent='已更新商家名稱：'+updated.name;}},
+        onSaved:updated=>{window.BusinessLineSettings?.applyVerifiedName?.(updated);if(renameStatus){renameStatus.hidden=false;renameStatus.textContent='已更新商家名稱：'+updated.name;}},
       });
     }else {
       window.MerchantNameEditor?.unmount(renameButton);
