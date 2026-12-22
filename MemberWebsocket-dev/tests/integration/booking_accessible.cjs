@@ -129,7 +129,7 @@ test('admin receipt queue registers actual minutes with one locked submission an
       if(action.endsWith('.list')) return {submissions:[],accessibleRecords:completedRecord?[completedRecord]:[]};
       return {submissions:[]};
     }};
-    w.eval(read('admin/booking-accessible-admin.js')); await tick();
+    w.eval(read('booking/service-type-color.js')); w.eval(read('booking/service-category-picker.js')); w.eval(read('admin/booking-accessible-admin.js')); await tick();
     w.dispatchEvent(new w.CustomEvent('admin:accessible-receipts-updated',{detail:{submissions:[receipt]}}));
     w.document.querySelector('#accessibleAdminQueueList button').click(); await tick();
     assert.match(w.document.getElementById('accessibleAdminMessage').textContent,/未設定服務集點規則/);

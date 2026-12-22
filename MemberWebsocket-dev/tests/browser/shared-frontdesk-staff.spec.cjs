@@ -32,6 +32,8 @@ test.beforeAll(async () => {
     '/frontdesk-edit-form.css':['frontdesk-edit-form.css','text/css'],
     '/booking/contact-phone.js':['booking/contact-phone.js','application/javascript'],
     '/booking/service-type-color.js':['booking/service-type-color.js','application/javascript'],
+    '/booking/service-category-picker.js':['booking/service-category-picker.js','application/javascript'],
+    '/booking/service-category-picker.css':['booking/service-category-picker.css','text/css'],
     '/booking/required-scroll.js':['booking/required-scroll.js','application/javascript'],
     '/frontdesk-conflict-cadence.js':['frontdesk-conflict-cadence.js','application/javascript'],
     '/frontdesk-technician-tabs.js':['frontdesk-technician-tabs.js','application/javascript'],
@@ -503,6 +505,10 @@ test('date width '+width+' shared editor keeps the original date and sends same-
  const second=editor.getByRole('group',{name:'第 2 位預約'});
  await second.getByRole('combobox',{name:'預約人性別',exact:true}).selectOption('female');
  const serviceArea=guestCard.getByRole('group',{name:'選擇服務項目'});
+ const categoryTrigger=serviceArea.locator('.service-category-trigger').filter({hasText:'腳底'});
+ await expect(categoryTrigger).toHaveAttribute('aria-expanded','false');
+ await categoryTrigger.click();
+ await expect(categoryTrigger).toHaveAttribute('aria-expanded','true');
  await expect(serviceArea.getByRole('button',{name:/^(增加|移除) 腳底放鬆$/})).toBeVisible();
  await serviceArea.getByRole('button',{name:/^(增加|移除) 腳底放鬆$/}).click();
  await editor.getByRole('button',{name:'查看可預約時段'}).click();
@@ -678,6 +684,7 @@ test('AC-DESK-SERVICE-002: shared same-type replacement stays on the selected pe
  const first=form.getByRole('group',{name:'第 1 位預約'});
  await form.getByRole('button',{name:'查看可預約時段'}).click();
  await form.getByRole('button',{name:'10:30 ～ 11:30'}).click();
+ await first.locator('.service-category-trigger').filter({hasText:'腳底'}).click();
  await first.getByRole('button',{name:/^(增加|移除) 深層腳底$/}).click();
  await expect(first.getByRole('button',{name:/^(增加|移除) 深層腳底$/})).toHaveAttribute('aria-pressed','true');
  await expect(first.getByRole('button',{name:/^(增加|移除) 腳底按摩$/})).toHaveAttribute('aria-pressed','false');

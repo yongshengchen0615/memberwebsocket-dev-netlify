@@ -11,7 +11,7 @@ test.beforeAll(async()=>{server=http.createServer((req,res)=>{
   return res.end(fs.readFileSync(path.resolve(__dirname,'../../member-system.js')));
  }
  if(route==='/config/config.json'){res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({supabaseUrl:'https://fixture.supabase.co',supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api',supabasePublishableKey:'synthetic-public'}));}
- const file={'/frontdesk/':'frontdesk/index.html','/frontdesk/app.js':'frontdesk/app.js','/frontdesk-browser-idle.js':'frontdesk-browser-idle.js','/frontdesk-edit-form.js':'frontdesk-edit-form.js','/frontdesk-member-edit-comparison.js':'frontdesk-member-edit-comparison.js','/frontdesk-edit-form.css':'frontdesk-edit-form.css','/booking/service-type-color.js':'booking/service-type-color.js','/booking/contact-phone.js':'booking/contact-phone.js','/booking/required-scroll.js':'booking/required-scroll.js','/frontdesk-conflict-cadence.js':'frontdesk-conflict-cadence.js','/frontdesk-technician-tabs.js':'frontdesk-technician-tabs.js','/frontdesk-technician-tabs.css':'frontdesk-technician-tabs.css','/frontdesk/theme-toggle.js':'frontdesk/theme-toggle.js','/theme.js':'theme.js','/frontdesk/styles.css':'frontdesk/styles.css','/frontdesk/workspace-polish.css':'frontdesk/workspace-polish.css','/admin/frontdesk-settings.js':'admin/frontdesk-settings.js','/theme.css':'theme.css','/theme.js':'theme.js',
+ const file={'/frontdesk/':'frontdesk/index.html','/frontdesk/app.js':'frontdesk/app.js','/frontdesk-browser-idle.js':'frontdesk-browser-idle.js','/frontdesk-edit-form.js':'frontdesk-edit-form.js','/frontdesk-member-edit-comparison.js':'frontdesk-member-edit-comparison.js','/frontdesk-edit-form.css':'frontdesk-edit-form.css','/booking/service-type-color.js':'booking/service-type-color.js','/booking/service-category-picker.js':'booking/service-category-picker.js','/booking/service-category-picker.css':'booking/service-category-picker.css','/booking/contact-phone.js':'booking/contact-phone.js','/booking/required-scroll.js':'booking/required-scroll.js','/frontdesk-conflict-cadence.js':'frontdesk-conflict-cadence.js','/frontdesk-technician-tabs.js':'frontdesk-technician-tabs.js','/frontdesk-technician-tabs.css':'frontdesk-technician-tabs.css','/frontdesk/theme-toggle.js':'frontdesk/theme-toggle.js','/theme.js':'theme.js','/frontdesk/styles.css':'frontdesk/styles.css','/frontdesk/workspace-polish.css':'frontdesk/workspace-polish.css','/admin/frontdesk-settings.js':'admin/frontdesk-settings.js','/theme.css':'theme.css','/theme.js':'theme.js',
  '/admin/frontdesk-settings/':'admin/frontdesk-settings/index.html',
  '/admin/frontdesk-settings/frontdesk-settings-page.js':'admin/frontdesk-settings/frontdesk-settings-page.js',
  '/admin/frontdesk-settings/frontdesk-settings-page.css':'admin/frontdesk-settings/frontdesk-settings-page.css'}[route];
@@ -1632,6 +1632,15 @@ test('date width '+width+' frontdesk edits a confirmed booking, preserving the s
  await expect(current.getByRole('button',{name:/移除.*腳底按摩/})).toBeVisible();
  await expect(available.getByRole('button',{name:/增加.*腳底按摩/})).toHaveCount(0);
  await form.locator('[data-edit-person="0"]').getByRole('combobox',{name:'預約技師',exact:true}).selectOption('tech-b');
+ const openCategory=async (section,name)=>{
+  const trigger=section.getByRole('region',{name:name+'服務'}).locator('.service-category-trigger');
+  if(await trigger.getAttribute('aria-expanded')==='false')await trigger.click();
+  await expect(trigger).toHaveAttribute('aria-expanded','true');
+ };
+ await expect(available.locator('.booking-service-category-grid')).toHaveCSS('grid-template-columns',/\S+ \S+/);
+ await expect(available.getByRole('region',{name:'腳底服務'}).locator('.service-category-trigger')).toHaveAttribute('aria-expanded','false');
+ await expect(available.locator('button[data-edit-service="same"]')).toBeHidden();
+ await openCategory(available,'腳底');
  const repeated=form.getByRole('button',{name:/^(增加|移除) 加強腳底$/});
  if(width===320){
   await repeated.scrollIntoViewIfNeeded();
@@ -1653,9 +1662,12 @@ test('date width '+width+' frontdesk edits a confirmed booking, preserving the s
  await expect(repeated).toHaveAttribute('aria-pressed','true');
  await expect(current.getByRole('region',{name:'腳底服務'})).toHaveClass(/service-type-color-\d+/);
  await repeated.click();
+ await openCategory(available,'熱敷');
  await form.getByRole('button',{name:/^(增加|移除) 加購熱敷$/}).click();
  await expect(form.getByText('這是加購項目，請先選擇一項一般服務。')).toBeVisible();
+ await openCategory(available,'身體');
  await form.getByRole('button',{name:/^(增加|移除) 身體指壓$/}).click();
+ await openCategory(available,'腳底');
  await form.getByRole('button',{name:/^(增加|移除) 腳底按摩$/}).click();
  await repeated.click();
  await form.getByRole('button',{name:'增加預約人',exact:true}).click();
@@ -1679,6 +1691,8 @@ test('date width '+width+' frontdesk edits a confirmed booking, preserving the s
  const extra=form.getByRole('group',{name:'第 2 位預約'});
  await extra.getByRole('combobox',{name:'預約人性別',exact:true}).selectOption('female');
  const serviceArea=guestCard.locator('[data-edit-required="service"]');
+ await expect(serviceArea.getByRole('region',{name:'腳底服務'}).locator('.service-category-trigger')).toHaveAttribute('aria-expanded','false');
+ await openCategory(serviceArea,'腳底');
  await expect(serviceArea.getByRole('button',{name:/^(增加|移除) 腳底按摩$/})).toBeVisible();
  await body.evaluate(el=>{
   const section=el.querySelector('[data-edit-person="1"] [data-edit-required="service"]');

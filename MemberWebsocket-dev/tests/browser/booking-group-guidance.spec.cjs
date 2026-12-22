@@ -150,6 +150,9 @@ test('mobile group booking scrolls expanded technician field into view and highl
 
   // AC-007: add a service using a keyboard. The old button is removed
   // during the real participant re-render; the new fieldset legend is live.
+  await expect(second.locator('.participant-technician-field select')).toBeDisabled();
+  await expect(second.locator('.service-category-trigger')).toBeDisabled();
+  await second.locator('.participant-gender-field select').selectOption('female');
   await second.locator('.service-category-trigger').click();
   const add = second.getByRole('button', { name: /增加 測試服務/ });
   await add.focus();
@@ -166,6 +169,10 @@ test('mobile group booking scrolls expanded technician field into view and highl
   await expect(legend).toBeFocused();
   await expect.poll(offset).toBeGreaterThanOrEqual(0);
   await expect.poll(offset).toBeLessThan(24);
+  // A guest can clear their gender after selecting a service; the existing
+  // selection is retained while further edits are gated.
+  await second.locator('.participant-gender-field select').selectOption('');
+  await expect(second.locator('.selected-service-item')).toContainText('測試服務');
   const rebound=container.locator('.booking-required-scroll-notice');
   async function scrollPast(field) {
     await field.evaluate(node=>{
@@ -1033,9 +1040,14 @@ for (const [grouped,missing,jumpToGuest] of [
       await second.getByRole('button',{name:/增加 測試服務/}).click();
       await page.locator('.participant-add-button').click();
     }
-    if(missing!=='gender')await target.locator('.participant-gender-field select').selectOption('male');
-    if(missing!=='technician')await target.locator('.participant-technician-field select').selectOption('two');
-    if(missing!=='service')await target.getByRole('button',{name:/增加 測試服務/}).click();
+    if(missing==='gender'){
+      await expect(target.locator('.participant-technician-field select')).toBeDisabled();
+      await expect(target.getByRole('button',{name:/增加 測試服務/})).toBeDisabled();
+    }else{
+      await target.locator('.participant-gender-field select').selectOption('male');
+      if(missing!=='technician')await target.locator('.participant-technician-field select').selectOption('two');
+      if(missing!=='service')await target.getByRole('button',{name:/增加 測試服務/}).click();
+    }
     await first.locator('summary').evaluate(el=>el.click());
     await expect(target).not.toHaveAttribute('open','');
     // Wait for the manual card switch's smooth scroll. Otherwise under load

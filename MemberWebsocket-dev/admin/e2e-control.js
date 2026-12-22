@@ -5022,7 +5022,7 @@
       preferredServiceId
       && String(input.dataset?.bookingService || input.value || '') === preferredServiceId
     ) || checkedInputs[0] || null;
-    const quantity = checked?.closest('label')?.querySelector('select');
+    const quantity = (checked?.closest('[data-editable-service-row]') || checked?.closest('label'))?.querySelector('select');
     if (!checked) throw new Error('管理端修改預約沒有可調整的已選服務項目。');
     const beforeQuantity = Number(quantity?.value || 1);
     const removingItem = mutationMode === 'remove-item';
@@ -5031,10 +5031,14 @@
     const serviceId = String(checked.dataset?.bookingService || checked.value || '');
     const participantEditor = Boolean(form.querySelector('[data-participant-item-rows]'));
     if (removingItem) {
-      checked.checked = false;
-      checked.dispatchEvent(new Event('input', { bubbles: true }));
-      checked.dispatchEvent(new Event('change', { bubbles: true }));
-      await adminHumanPause(80, 220);
+      const remove = checked.closest('[data-editable-service-row]')?.querySelector('button.selected-service-remove');
+      if (remove) await adminHumanClick(remove, '移除服務項目');
+      else {
+        checked.checked = false;
+        checked.dispatchEvent(new Event('input', { bubbles: true }));
+        checked.dispatchEvent(new Event('change', { bubbles: true }));
+        await adminHumanPause(80, 220);
+      }
     } else {
       await adminHumanSelect(quantity, String(afterQuantity), '服務數量');
     }
@@ -7210,12 +7214,12 @@
     if (!modal) throw new Error('快照審核視窗未開啟。');
     if (!await waitFor(() => {
       const submit = document.getElementById('accessibleAdminSubmit');
-      return submit && !submit.disabled && document.querySelectorAll('#accessibleAdminItems [data-service-check]').length ? submit : null;
+      return submit && !submit.disabled && document.querySelectorAll('#accessibleAdminParticipants [data-service-check]').length ? submit : null;
     }, 10000)) {
       throw new Error('快照審核服務選項尚未載入完成。');
     }
 
-    const serviceRows = Array.from(document.querySelectorAll('#accessibleAdminItems .accessible-admin-item'));
+    const serviceRows = Array.from(document.querySelectorAll('#accessibleAdminParticipants .accessible-admin-item'));
     const rewardRow = serviceRows.find((row) => /每\s+\d+\s+分鐘集\s+1\s+點/.test(String(row.textContent || '')));
     if (!rewardRow) {
       return fail('目前服務資料沒有可驗證自動集點的服務類型，無法宣告快照點數結算 E2E 完整。', {
@@ -7228,7 +7232,13 @@
       throw new Error('快照審核的自動集點分鐘規則超出可測試範圍。');
     }
     const serviceCheck = rewardRow.querySelector('[data-service-check]');
-    await adminHumanClick(serviceCheck, '實際完成服務');
+    if (!serviceCheck.checked) {
+      const category = rewardRow.closest('.booking-service-category');
+      const trigger = category?.querySelector('.service-category-trigger');
+      if (trigger && trigger.getAttribute('aria-expanded') === 'false' && trigger.getClientRects().length)
+        await adminHumanClick(trigger, '展開服務類型');
+      await adminHumanClick(rewardRow.querySelector('.service-add-button') || serviceCheck, '實際完成服務');
+    }
     await adminHumanTextInput(rewardRow.querySelector('[data-minutes]'), String(rewardMinutes), '實際服務分鐘');
     await adminHumanTextInput(rewardRow.querySelector('[data-quantity]'), '1', '服務次數');
 

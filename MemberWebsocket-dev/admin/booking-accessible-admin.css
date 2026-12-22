@@ -831,3 +831,9 @@
   .accessible-admin-record-stats{grid-template-columns:1fr}
   .accessible-admin-record-section-heading{display:grid}
 }
+
+/* Use the same compact service category and selected rows as booking edits. */
+#accessibleAdminModal .booking-editable-service-row>.accessible-admin-service-choice{grid-column:1;grid-row:1;min-width:0;overflow-wrap:anywhere}
+#accessibleAdminModal .booking-editable-service-row:not(.is-selected)>label{display:none}
+#accessibleAdminModal .booking-editable-service-row.is-selected>label{grid-column:1/-1;min-width:0;width:100%}
+#accessibleAdminModal .booking-editable-service-row.is-selected>label>input{min-height:44px;width:100%;min-width:0}

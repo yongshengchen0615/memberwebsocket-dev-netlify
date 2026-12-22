@@ -249,27 +249,44 @@ async function fixture(mode) {
     }
     const secondAdd = cards()[1].querySelector('.service-add-button');
     assert.ok(secondAdd, 'Second participant must be able to choose a service');
+    assert.equal(secondAdd.matches(':disabled'), true, 'Must select gender before service');
     secondAdd.click();
+    assert.equal(cards()[1].querySelectorAll('.selected-service-item').length, 0, 'Disabled selection never changes the order');
+    chooseGender(1, 'female');
+    cards()[1].querySelector('.service-add-button').click();
     await waitForSlotIdle();
     assert.equal(el('slotHint').textContent, incompleteHint, 'Third participant still has no items');
     assert.equal(slotCalls(), callsBeforeIncomplete, 'Incomplete selection must not issue slot queries');
     assertOnlyExpanded(1, 'Adding an item preserves the active participant');
     assert.match(cards()[1].querySelector('.selected-service-list').textContent, /腳底40/);
-    chooseGender(1, 'female');
     await waitForSlotIdle();
     assert.equal(slotCalls(), callsBeforeIncomplete, 'The third participant is still unfinished');
     cards()[2].querySelector('summary').click();
     assertOnlyExpanded(2, 'Opening third participant closes second');
+    assert.equal(genderField(2).value, '', 'A companion does not inherit another participant’s gender');
+    assert.equal(cards()[2].querySelector('.service-add-button').matches(':disabled'), true);
     cards()[2].querySelector('.service-add-button').click();
     await waitForSlotIdle();
-    assert.equal(genderField(2).value, '', 'A companion does not inherit another participant’s gender');
-    assert.equal(el('slotHint').textContent, '第三位預約尚未選擇性別。');
-    assert.equal(slotCalls(), callsBeforeIncomplete, 'All services without all genders must not trigger availability');
+    assert.equal(cards()[2].querySelectorAll('.selected-service-item').length, 0);
+    assert.equal(slotCalls(), callsBeforeIncomplete, 'An unfinished gender must not trigger availability');
     chooseGender(2, 'male');
+    cards()[2].querySelector('.service-add-button').click();
     await waitForSlotIdle();
     assert.ok(slotCalls() > callsBeforeIncomplete, 'All selected participants trigger real availability lookup');
     assert.deepEqual(slotRequests.at(-1).participants.map(p => p.gender), ['male', 'female', 'male']);
     assert.ok(el('slotGrid').querySelector('button'), 'A genuinely available time should be displayed');
+    // A person who clears their gender after selecting items retains the
+    // draft but cannot start a new quote or keep stale available slots.
+    const callsBeforeClearingGender = slotCalls();
+    chooseGender(2, '');
+    await waitForSlotIdle();
+    assert.match(cards()[2].querySelector('.selected-service-list').textContent, /腳底40/);
+    assert.equal(el('slotHint').textContent, '第三位預約尚未選擇性別。');
+    assert.equal(el('slotGrid').children.length, 0);
+    assert.equal(slotCalls(), callsBeforeClearingGender, 'All services without all genders must not trigger availability');
+    chooseGender(2, 'male');
+    await waitForSlotIdle();
+    assert.ok(el('slotGrid').querySelector('button'), 'Re-selecting gender must restore real availability');
     returnEmptyGroupSlots = true;
     el('bookingDate').dispatchEvent(new w.Event('change', { bubbles: true }));
     await waitForSlotIdle();

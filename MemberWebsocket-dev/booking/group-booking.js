@@ -439,6 +439,10 @@
     if (initial || !previous.length) state.participantTechnicians[0] = initialTechnicianId();
   }
 
+  function mustSelectParticipantGender(index) {
+    return state.partySize > 1 && !['male', 'female'].includes(state.participantGenders[index]);
+  }
+
   function renderParticipantCards() {
     applyFirstTechnicianDefault();
     if (requiresSinglePrimary()) {
@@ -489,6 +493,13 @@
       const body = document.createElement('div');
       body.className = 'participant-card-body';
       body.appendChild(createParticipantGenderField(index));
+      const genderPending = mustSelectParticipantGender(index);
+      if (genderPending) {
+        const hint = document.createElement('p');
+        hint.className = 'slot-hint';
+        hint.textContent = '請先選擇此位預約人性別，再選擇技師及服務項目。';
+        body.appendChild(hint);
+      }
       const technicianField = createTechnicianField(index);
       if (index === 0 && state.primaryReassignmentNotice) {
         const notice = document.createElement('p');
@@ -507,6 +518,9 @@
         if (state.primarySelected) body.appendChild(state.primarySelected);
       } else {
         body.appendChild(createExtraServicePicker(index));
+      }
+      for (const fieldset of body.querySelectorAll('.service-picker-fieldset, .selected-service-fieldset')) {
+        fieldset.disabled = genderPending;
       }
       body.appendChild(createParticipantNoteField(index));
       details.appendChild(body);
@@ -810,13 +824,12 @@
     select.setAttribute('aria-label', `${participantLabel(index)}預約技師`);
 
     const locked = requiresSinglePrimary();
-    select.disabled = locked;
+    select.disabled = locked || mustSelectParticipantGender(index);
     const canOnsite=onsiteOptionAllowed(index);
     if (hasOnsitePolicy() || locked) {
       const placeholder=document.createElement('option');
       placeholder.value='';placeholder.disabled=!state.participantTechnicians[index] && !state.participantOnsite[index];
-      // Missing service or gender only affects the onsite option, not
-      // whether a currently eligible named technician can be picked.
+      // Keep eligible choices visible; a missing party member gender locks the control.
       if (currentDatedRoster()?.ids === null) placeholder.textContent = '正在確認當天技師名單';
       else if (locked) placeholder.textContent = '主要技師目前無法預約';
       else if (canOnsite || hasSelectableTechnician(index)) placeholder.textContent = '請選擇技師';
@@ -851,6 +864,7 @@
       wrap.appendChild(note);
     }
     select.addEventListener('change', () => {
+      if (mustSelectParticipantGender(index)) return;
       if (index === 0) {
         state.primaryReassignmentNotice = '';
         state.firstTechnicianManuallySelected = true;
@@ -1018,7 +1032,7 @@
     addButton.textContent = '增加';
     addButton.setAttribute('aria-label', `${participantLabel(index)}增加 ${service.title}`);
     addButton.addEventListener('click', (event) => {
-      if (!technicianOffersService(technicianById(state.participantTechnicians[index]), service.serviceId)) return;
+      if (mustSelectParticipantGender(index) || !technicianOffersService(technicianById(state.participantTechnicians[index]), service.serviceId)) return;
       if (!confirmExtraServiceSelection(service, selections)) return;
       const restoreFocus = event.detail === 0 && document.activeElement === addButton;
       clearParticipantFormMessage();

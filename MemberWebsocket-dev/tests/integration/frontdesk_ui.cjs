@@ -673,3 +673,50 @@ test('AC-FMR-001/002: frontdesk separates new and member-modified bookings with 
   assert(!options.includes('修改後時段無法安排'),'modification reason must not leak');
  }finally{w.close();}
 });
+
+test('AC-FRONTDESK-GENDER-GATE-ROUND2: new guest needs gender before technician and service; original legacy sex stays read-only',()=>{
+ const dom=new JSDOM('<body></body>',{url:'https://desk.test/',runScripts:'outside-only'}),w=dom.window;
+ try{
+  w.HTMLElement.prototype.scrollIntoView=function(){};
+  w.eval(fs.readFileSync(path.join(__dirname,'../../frontdesk-edit-form.js'),'utf8'));
+  const node=(tag,txt)=>{const e=w.document.createElement(tag);if(txt!=null)e.textContent=txt;return e};
+  const {form}=w.FrontdeskBookingEditForm({node,options:{bookingDate:'2099-01-02',maxPartySize:2,technicians:[{id:'a',name:'技師甲'},{id:'b',name:'技師乙'}],services:[{id:'foot',name:'腳底',type:'腳底',active:true}],participants:[{position:1,technicianId:'a',items:[{serviceId:'foot',quantity:1}]}]},feedback:node('p'),close:()=>{},loadSlots:()=>{throw Error('unexpected slot lookup')}});
+  w.document.body.append(form);
+  const card=i=>form.querySelector('[data-edit-person="'+i+'"]');
+  assert.equal(card(0).querySelector('[data-edit-input="gender"]').disabled,true);
+  assert.equal(card(0).querySelector('[data-edit-input="technician"]').disabled,false);
+  form.querySelector('[data-edit-add-person]').click();
+  const gender=()=>card(1).querySelector('[data-edit-input="gender"]');
+  const staff=()=>card(1).querySelector('[data-edit-input="technician"]');
+  const service=()=>card(1).querySelector('[data-edit-service="foot"]');
+  assert.equal(gender().value,'');
+  assert.equal(staff().disabled,true);
+  assert.equal(service().matches(':disabled'),true);
+  gender().value='female';gender().dispatchEvent(new w.Event('change',{bubbles:true}));
+  assert.equal(staff().disabled,false);
+  assert.equal(service().matches(':disabled'),false);
+  assert.equal(card(0).querySelector('[data-edit-input="technician"]').value,'a');
+ }finally{w.close()}
+});
+
+test('AC-FRONTDESK-CATEGORY-ROUND2: category presentation opens one group per guest and survives an item selection',()=>{
+ const dom=new JSDOM('<body></body>',{url:'https://desk.test/',runScripts:'outside-only',pretendToBeVisual:true}),w=dom.window;
+ try{
+  w.matchMedia=()=>({matches:true});w.HTMLElement.prototype.scrollIntoView=function(){};
+  for(const file of ['booking/service-category-picker.js','frontdesk-edit-form.js'])w.eval(fs.readFileSync(path.join(__dirname,'../../'+file),'utf8'));
+  const node=(tag,txt)=>{const e=w.document.createElement(tag);if(txt!=null)e.textContent=txt;return e};
+  const {form}=w.FrontdeskBookingEditForm({node,options:{bookingDate:'2099-01-02',maxPartySize:2,technicians:[{id:'a',name:'技師甲'}],services:[{id:'foot',name:'腳底',type:'腳底',active:true},{id:'foot2',name:'深層腳底',type:'腳底',active:true},{id:'body',name:'指壓',type:'身體',active:true}],participants:[{position:1,gender:'female',technicianId:'a',items:[{serviceId:'body',quantity:1}]}]},feedback:node('p'),close:()=>{},loadSlots:()=>{throw Error('unexpected slot lookup')}});
+  w.document.body.append(form);
+  const card=()=>form.querySelector('[data-edit-person="0"]');
+  const category=()=>card().querySelector('.frontdesk-service-listing .service-category-trigger');
+  assert.ok(category(),'available services must use category triggers');
+  assert.equal(category().getAttribute('aria-expanded'),'false');assert.match(category().textContent,/腳底（2）/);
+  category().click();assert.equal(category().getAttribute('aria-expanded'),'true');
+  card().querySelector('[data-edit-service="foot"]').click();
+  assert.equal(category().getAttribute('aria-expanded'),'true');assert.match(category().textContent,/腳底（1）/);
+  assert.equal(card().querySelector('[data-edit-service="foot"]').getAttribute('aria-pressed'),'true');
+  form.querySelector('[data-edit-add-person]').click();
+  const guest=form.querySelector('[data-edit-person="1"]');
+  assert.equal(guest.querySelector('.service-category-trigger').getAttribute('aria-expanded'),'false');
+ }finally{w.close()}
+});
