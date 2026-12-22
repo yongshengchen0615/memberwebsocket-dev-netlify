@@ -13,14 +13,6 @@ function checkedCount(result, name) {
 }
 
 export async function loadAdminOverviewStats(supabase, today) {
-  if (typeof today !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(today)) {
-    throw new Error('ADMIN_OVERVIEW_INVALID_DAY');
-  }
-  const midnight = new Date(today + 'T00:00:00+08:00');
-  if (!Number.isFinite(midnight.getTime())) throw new Error('ADMIN_OVERVIEW_INVALID_DAY');
-  const from = midnight.toISOString();
-  const until = new Date(midnight.getTime() + DAY_MS).toISOString();
-
   const [members, activeMembers, cards, events] = await Promise.all([
     supabase.from('members').select('id', { count: 'exact', head: true }).eq('is_test_account', false),
     supabase.from('members').select('id', { count: 'exact', head: true }).eq('is_test_account', false).eq('status', 'active'),
@@ -39,6 +31,19 @@ export async function loadAdminOverviewStats(supabase, today) {
   const activeMemberCount = checkedCount(activeMembers, 'active members');
   const activeCardCount = checkedCount(cards, 'point cards');
   const activeEventTicketCount = checkedCount(events, 'event tickets');
+
+  const todayPoints = await loadTodayPointGrants(supabase, today);
+  return { memberCount, activeMemberCount, activeCardCount, activeEventTicketCount, todayEntryCount: todayPoints };
+}
+
+export async function loadTodayPointGrants(supabase, today) {
+  if (typeof today !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(today)) {
+    throw new Error('ADMIN_OVERVIEW_INVALID_DAY');
+  }
+  const midnight = new Date(today + 'T00:00:00+08:00');
+  if (!Number.isFinite(midnight.getTime())) throw new Error('ADMIN_OVERVIEW_INVALID_DAY');
+  const from = midnight.toISOString();
+  const until = new Date(midnight.getTime() + DAY_MS).toISOString();
 
   // PostgREST does not guarantee SQL aggregates are enabled on the Data API.
   // Fetch the day's positive grant amounts in bounded pages, with stable ordering.
@@ -68,5 +73,28 @@ export async function loadAdminOverviewStats(supabase, today) {
     offset += PAGE_SIZE;
   }
 
-  return { memberCount, activeMemberCount, activeCardCount, activeEventTicketCount, todayEntryCount: todayPoints };
+  return todayPoints;
+}
+
+// Keep the normal root workbench counts independent of the lazily opened
+// queues. Snapshot and pending counts are exact; the confirmed card has the
+// same ordinary admin seven-day-to-future 400-row operational window.
+// The recent projection reads status only, never contacts or booking details.
+export async function loadAdminBookingBadgeCounts(supabase, includeSnapshots, today) {
+  if (typeof today !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(today)) throw new Error('ADMIN_OVERVIEW_INVALID_DAY');
+  const lower = new Date(today + 'T00:00:00Z');
+  if (!Number.isFinite(lower.getTime()) || lower.toISOString().slice(0,10)!==today) throw new Error('ADMIN_OVERVIEW_INVALID_DAY');
+  lower.setUTCDate(lower.getUTCDate()-7);
+  const [pending, snapshots, recent] = await Promise.all([
+    supabase.from('bookings').select('id',{count:'exact',head:true}).eq('status','pending'),
+    includeSnapshots ? supabase.from('booking_receipts').select('id',{count:'exact',head:true})
+      .eq('submission_mode','accessible').eq('status','awaiting_review').is('booking_id',null) : {count:0},
+    supabase.from('bookings').select('status').gte('booking_date',lower.toISOString().slice(0,10))
+      .order('booking_date',{ascending:true}).order('start_time',{ascending:true}).order('id',{ascending:true}).limit(400),
+  ]);
+  if(recent.error) throw recent.error;
+  if(!Array.isArray(recent.data)) throw new Error('ADMIN_OVERVIEW_CONFIRMED_UNAVAILABLE');
+  return {pendingCount:checkedCount(pending,'pending bookings'),
+    accessibleReceiptPendingCount:checkedCount(snapshots,'pending snapshot reviews'),
+    confirmedCount:recent.data.filter(row=>row?.status==='confirmed').length};
 }

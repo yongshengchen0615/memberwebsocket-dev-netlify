@@ -14,7 +14,7 @@ function mockDatabase(data = {}, errors = {}) {
       const call = { table, filters: [], orFilters: [], orders: [], range: null, count: false };
       calls.push(call);
       const q = {
-        select(_fields, options = {}) { call.count = options.count === 'exact' && options.head === true; return q; },
+        select(fields, options = {}) { call.fields=fields; call.count = options.count === 'exact' && options.head === true; return q; },
         eq(key, value) { call.filters.push([key, 'eq', value]); return q; },
         is(key, value) { call.filters.push([key, 'is', value]); return q; },
         gt(key, value) { call.filters.push([key, 'gt', value]); return q; },
@@ -23,6 +23,7 @@ function mockDatabase(data = {}, errors = {}) {
         or(value) { call.orFilters.push(value); return q; },
         order(key, opts = {}) { call.orders.push([key, opts.ascending !== false]); return q; },
         range(a, b) { call.range = [a, b]; return q; },
+        limit(n) { call.range = [0, n-1]; return q; },
         then(resolve, reject) {
           const matches = (row, key, operator, value) => {
             if (operator === 'is') return value === null || value === 'null' ? row[key] == null : row[key] === value;
@@ -156,4 +157,38 @@ test('AC-006: canonical admin API uses the shared statistics routine without cha
   for (const field of ['memberCount', 'activeMemberCount', 'activeCardCount', 'activeEventTicketCount', 'todayEntryCount']) {
     assert.match(fs.readFileSync(path.resolve(__dirname, '../admin/app.js'), 'utf8'), new RegExp('state\\.stats\\.' + field));
   }
+});
+
+test('root badge uses exact status-only counts and skips private receipt count when unavailable', async () => {
+  const {loadAdminBookingBadgeCounts}=await import('../supabase/functions/_shared/admin-overview-stats.mjs');
+  const db=mockDatabase({
+    bookings:[{status:'pending',booking_date:'2026-12-20',start_time:'09:00'},{status:'pending',booking_date:'2026-12-20',start_time:'10:00'},{status:'confirmed',booking_date:'2026-12-16',start_time:'09:00'},{status:'confirmed',booking_date:'2026-12-10',start_time:'09:00'}],
+    booking_receipts:[
+      {submission_mode:'accessible',status:'awaiting_review',booking_id:null},
+      {submission_mode:'accessible',status:'awaiting_review',booking_id:'bound'},
+      {submission_mode:'other',status:'awaiting_review',booking_id:null},
+      {submission_mode:'accessible',status:'dismissed',booking_id:null},
+    ],
+  });
+  assert.deepEqual(await loadAdminBookingBadgeCounts(db,true,'2026-12-22'),{pendingCount:2,accessibleReceiptPendingCount:1,confirmedCount:1});
+  assert.equal(db.calls.filter(x=>x.count).length,2);
+  const recent=db.calls.find(x=>!x.count);
+  assert.equal(recent.fields,'status');
+  assert.deepEqual(recent.filters,[['booking_date','gte','2026-12-15']]);
+  assert.deepEqual(recent.range,[0,399]);
+  assert.deepEqual(recent.orders,[['booking_date',true],['start_time',true],['id',true]]);
+  db.calls.length=0;
+  assert.deepEqual(await loadAdminBookingBadgeCounts(db,false,'2026-12-22'),{pendingCount:2,accessibleReceiptPendingCount:0,confirmedCount:1});
+  assert.deepEqual(db.calls.map(c=>c.table),['bookings','bookings']);
+});
+
+
+test('root confirmed overview applies the ordinary recent LIMIT before filtering status',async()=>{
+  const {loadAdminBookingBadgeCounts}=await import('../supabase/functions/_shared/admin-overview-stats.mjs');
+  const bookings=Array.from({length:400},(_,i)=>({id:String(i).padStart(3,'0'),status:'completed',booking_date:'2026-12-15',start_time:'09:00'}));
+  bookings.unshift({id:'400',status:'confirmed',booking_date:'2026-12-15',start_time:'09:00'});
+  const db=mockDatabase({bookings});
+  const result=await loadAdminBookingBadgeCounts(db,false,'2026-12-22');
+  assert.equal(result.confirmedCount,0,'the 401st row is outside the ordinary view');
+  await assert.rejects(loadAdminBookingBadgeCounts(db,false,'2026-02-30'),/INVALID_DAY/);
 });

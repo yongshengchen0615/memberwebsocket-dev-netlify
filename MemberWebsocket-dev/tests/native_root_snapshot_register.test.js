@@ -45,9 +45,14 @@ test('root snapshot registration sends only the verified shop, session and revie
   assert.equal((await send({business:'another-shop'})).status,401);
   assert.equal((await send({surface:'frontdesk'})).status,403);
   features.membership=false;
-  assert.equal((await send()).status,403);
-  features.membership=true;
+  features.points=false;
+  assert.equal((await send()).status,403,'no snapshot module is enabled');
   assert.equal(calls.length,1);
+  features.events=true;
+  outcome={receiptId,bookingId:serviceId,settlement:{serviceMinutes:0,rewards:[]}};
+  assert.equal((await send()).status,200,'events-only neutral registration reaches the same canonical transaction');
+  assert.equal(calls.length,2);
+  assert.equal(calls[1].tenant.features.points,false);
   outcome={receiptId:'BR-'+'f'.repeat(32),bookingId:serviceId};
   assert.equal((await send()).status,503);
 });

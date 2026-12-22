@@ -56,7 +56,8 @@
     messagesSaving: false,
   };
   const snapshotModeAllowed=()=>window.NativeAdminWorkbench
-    ? ['booking','membership','points'].every(feature=>window.BusinessWorkspace?.allows?.(feature)===true)
+    ? window.BusinessWorkspace?.allows?.('booking')===true
+      && ['points','events','calendar'].some(feature=>window.BusinessWorkspace?.allows?.(feature)===true)
     : ['points','events','calendar'].some(feature=>window.BusinessWorkspace?.allows?.(feature)!==false);
   const canConfigureSnapshot=()=>snapshotModeAllowed()||Boolean(window.NativeAdminWorkbench&&canConfigureBooking());
   const SETTINGS_INPUT_IDS = ['bookingAdminStartTime','bookingAdminEndTime','bookingAdminSlotInterval','bookingAdminAdvanceDays','bookingAdminMaxAdvanceDays','bookingAdminPendingBookingLimit','bookingAdminPhoneNumber','bookingAdminStoreServiceName','bookingAdminStoreServiceMinutes','bookingAdminSnapshotLocationRequired'];
@@ -378,7 +379,7 @@
 
     const roster = document.getElementById('technicianRosterRoot');
     if (roster) {
-      const catalogOnly=roster.dataset.catalogOnly==='true';
+      const catalogOnly=roster.dataset.catalogOnly==='true'&&roster.dataset.rootDraftRoster!=='true';
       roster.innerHTML = `
         <nav id="bookingAdminTechnicianSubtabs" class="booking-admin-filter booking-admin-subtabs booking-admin-technician-subtabs" role="tablist" aria-label="技師管理分類">
           <button id="bookingAdminTechniciansSubtab" ${catalogOnly?'hidden disabled':''} class="booking-admin-filter-button active" type="button" role="tab" aria-selected="true" aria-controls="bookingAdminTechniciansPanel">技師設定</button>
@@ -593,6 +594,9 @@
     window.addEventListener('member-admin:booking-snapshot-request', handleOperationalSnapshotRequest);
     window.addEventListener('member-admin:booking-focus', handleOperationalBookingFocus);
     window.addEventListener('admin:accessible-receipts-updated', handleAccessibleReceiptsUpdated);
+    window.addEventListener('native-admin:booking-summary-updated', () => {
+      if(window.NativeAdminWorkbench)renderBookingPendingBadge(0,0,0);
+    });
   }
 
   function syncSnapshotModeAvailability() {
@@ -603,7 +607,7 @@
       const node=document.getElementById(id);
       if (!node) continue;
       const visible=id==='bookingAdminSnapshotSettings'?canConfigureSnapshot():allowed;
-      node.hidden=!visible || Boolean(window.NativeAdminWorkbench && node.hasAttribute('data-booking-customer-count'));
+      node.hidden=!visible;
       node.classList.toggle('hidden',!visible);
     }
     if (els.bookingAdminAccessibleMode) els.bookingAdminAccessibleMode.disabled=!allowed;
@@ -705,8 +709,11 @@
 
   function setSubtab(subtab) {
     const native = Boolean(window.NativeAdminWorkbench);
-    if(native)for(const row of els.bookingPanel.querySelectorAll('[data-booking-customer-count]'))row.hidden=true;
     const parked = parkedBooking();
+    if(native)for(const row of els.bookingPanel.querySelectorAll('[data-booking-customer-count]')){
+      const hidden=parked||(row.id==='bookingAdminAccessibleStat'&&!snapshotModeAllowed());
+      row.hidden=hidden;row.classList.toggle('hidden',hidden);
+    }
     const notice = document.getElementById('closedBookingSettingsNotice');
     if (notice) notice.hidden = !parked;
     const activationHint=document.getElementById('bookingAdminSettingsActivationHint');
@@ -941,6 +948,12 @@
   }
 
   function renderBookingPendingBadge(unreadCount, pendingCount, accessiblePendingCount = state.accessiblePendingCount) {
+    if(window.NativeAdminWorkbench){
+      const {workbenchPendingBookings,workbenchPendingSnapshots}=document.documentElement.dataset;
+      if(workbenchPendingBookings!==undefined)pendingCount=workbenchPendingBookings;
+      if(workbenchPendingSnapshots!==undefined)accessiblePendingCount=workbenchPendingSnapshots;
+      if(window.BusinessWorkspace?.allows('booking')!==true)pendingCount=0;
+    }
     const unread = Math.max(0, Number(unreadCount || 0));
     const pending = Math.max(0, Number(pendingCount || 0));
     const receivedAccessiblePending = Math.max(0, Number(accessiblePendingCount || 0));
@@ -949,8 +962,10 @@
     state.unreadCount = unread;
     state.pendingCount = pending;
     state.accessiblePendingCount = receivedAccessiblePending;
-    els.bookingAdminPendingCount.textContent = String(pending);
-    if (els.bookingAdminAccessiblePendingCount) els.bookingAdminAccessiblePendingCount.textContent = String(accessiblePending);
+    const nativeSummary=window.NativeAdminWorkbench?document.documentElement.dataset:null;
+    els.bookingAdminPendingCount.textContent = nativeSummary&&nativeSummary.workbenchPendingBookings===undefined?'—':String(pending);
+    if(nativeSummary&&els.bookingAdminConfirmedCount)els.bookingAdminConfirmedCount.textContent=window.BusinessWorkspace?.allows('booking')===true?(nativeSummary.workbenchConfirmedBookings??'—'):'—';
+    if (els.bookingAdminAccessiblePendingCount) els.bookingAdminAccessiblePendingCount.textContent = nativeSummary&&nativeSummary.workbenchPendingSnapshots===undefined?'—':String(accessiblePending);
     if (els.bookingAdminStandardModeCount) els.bookingAdminStandardModeCount.textContent = String(pending);
     if (els.bookingAdminAccessibleModeCount) els.bookingAdminAccessibleModeCount.textContent = String(accessiblePending);
     els.bookingAdminQueueSubtabCount.textContent = totalActionable ? `（${totalActionable}）` : '';
@@ -1586,7 +1601,7 @@
     const pending = bookings.filter((booking) => booking.status === 'pending').length;
     els.bookingAdminServiceCount.textContent = String(state.catalog.services.length);
     renderBookingPendingBadge(state.unreadCount, pending, state.accessiblePendingCount);
-    els.bookingAdminConfirmedCount.textContent = String(bookings.filter((booking) => booking.status === 'confirmed').length);
+    if(!window.NativeAdminWorkbench)els.bookingAdminConfirmedCount.textContent = String(bookings.filter((booking) => booking.status === 'confirmed').length);
   }
 
   // Draft permutations are display-only until one explicit save.
@@ -3882,6 +3897,7 @@
       renderBookings();
       renderStats();
       showMessage(els.bookingAdminQueueMessage,'已'+decision+'預約。','success');
+      window.dispatchEvent(new Event('native-admin:booking-committed'));
       await Promise.all([refreshRootQueue(),state.rootEditDay&&loadRootEditDay(state.rootEditDay.date)]);
       if(isCurrent()) showMessage(els.bookingAdminQueueMessage,'已'+decision+'預約。','success');
     } catch (error) {

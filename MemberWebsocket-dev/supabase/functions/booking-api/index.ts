@@ -1309,6 +1309,7 @@ async function adminBookings(supabase: SupabaseClient, view?: AdminBookingRecord
     .gte("booking_date", addDays(today, -7))
     .order("booking_date", { ascending: true })
     .order("start_time", { ascending: true })
+    .order("id", { ascending: true })
     .limit(400);
   if (recent.error) throw mapDatabaseError(recent.error);
 

@@ -7,6 +7,12 @@ export async function syncRevision(db, surface, actor, createError) {
   if (access.error) throw createError(503, 'SYNC_UNAVAILABLE', '目前無法確認同步權限。');
   if (access.data?.status !== 'active' || (admin && access.data.role !== 'admin'))
     throw createError(403, admin ? 'ADMIN_REQUIRED' : 'MEMBER_DISABLED', '目前沒有同步資料的權限。');
+  return readScopedSyncRevision(db, surface, createError);
+}
+
+// Only for handlers that already verified the session and resolved the tenant.
+export async function readScopedSyncRevision(db, surface, createError) {
+  const admin = surface === 'admin';
   let latestQuery = db.from('realtime_events').select('id,created_at')
     .in('scope', surface === 'booking' ? ['booking','member','points','event','calendar','all'] : [surface, 'all']);
   // Admin presence is reconciled independently; presence-only events must not

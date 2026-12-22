@@ -337,6 +337,8 @@
     "20261221030000_root_native_completed_booking_correct.sql",
     "20261221040000_root_native_member_grant_notification.sql",
     "20261221050000_technician_line_setting_acl.sql",
+    "20261221233001_root_snapshot_dismiss_feature_parity.sql",
+    "20261221233101_root_snapshot_register_feature_parity.sql",
     "20261222073300_mobilerun_explicit_route_switch.sql",
     "20261222074000_mobilerun_merchant_forwarding_quota.sql"],
   "testingOnlyFunctions": ["mobilerun-booking-relay"],

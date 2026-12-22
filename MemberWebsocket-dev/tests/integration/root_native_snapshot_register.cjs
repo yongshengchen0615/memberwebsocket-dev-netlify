@@ -31,17 +31,18 @@ test('native snapshot registration preserves the canonical receipt, settlement a
       returning updated_at::text`,[rid,m]))[0].updated_at;
     const items=[{technicianId:h.tech,items:[{serviceId:svc,quantity:1,minutes:30}]}];
     const date=(await db.query("select ((clock_timestamp() at time zone 'Asia/Taipei')::date-1)::text as booking_day")).rows[0].booking_day;
-    const call=({slug=t.slug,token=hash,expected=version,id=rid,role='service_role',quote=null,benefits=[]}={})=>db.transaction(async tx=>{
+    const call=({slug=t.slug,token=hash,expected=version,id=rid,role='service_role',quote=null,benefits=[],time='10:00'}={})=>db.transaction(async tx=>{
       assert.ok(['service_role','anon','authenticated'].includes(role));
       await tx.exec('set local role '+role);
       if(quote)await tx.query("select set_config('request.headers',$1,true)",[JSON.stringify({
         'x-booking-price-preview':'1','x-booking-price-check':'1','x-booking-price-quote':JSON.stringify([quote]),
       })]);
       return (await tx.query('select public.platform_root_native_snapshot_register($1,$2,$3,$4,$5,$6,$7,$8,$9) result',
-        [slug,token,id,expected,date,'10:00',JSON.stringify(items),JSON.stringify(benefits),'QA snapshot'])).rows[0].result;
+        [slug,token,id,expected,date,time,JSON.stringify(items),JSON.stringify(benefits),'QA snapshot'])).rows[0].result;
     });
     if(process.env.ROOT_SNAPSHOT_REGISTER_BASELINE==='1') return await call();
     await db.exec(migration('20261220190000_root_native_snapshot_register.sql'));
+    await db.exec(migration('20261221233101_root_snapshot_register_feature_parity.sql'));
     await assert.rejects(call({slug:other.slug}),/WORKBENCH_SESSION_INVALID/);
     await assert.rejects(call({token:'2'.repeat(64)}),/WORKBENCH_SESSION_INVALID/);
     await assert.rejects(call({expected:'2020-01-01T00:00:00Z'}),/BOOKING_CONFLICT/);
@@ -50,9 +51,9 @@ test('native snapshot registration preserves the canonical receipt, settlement a
       await tx.query(`select ${s}.private_register_snapshot_receipt_v2($1,$2,$3,null,$4,'10:00',$5,'[]','')`,
         [rid,version,root,date,JSON.stringify(items)]);
     }),/permission denied/);
-    await q("update platform_private.tenants set features=jsonb_set(features,'{points}','false') where id=$1",[t.id]);
+    await q("update platform_private.tenants set features=features||jsonb_build_object('points',false,'events',false,'calendar',false) where id=$1",[t.id]);
     await assert.rejects(call(),/PLATFORM_FEATURE_DISABLED/);
-    await q("update platform_private.tenants set features=jsonb_set(features,'{points}','true') where id=$1",[t.id]);
+    await q("update platform_private.tenants set features=features||jsonb_build_object('points',true,'events',true,'calendar',true) where id=$1",[t.id]);
     for(const role of ['anon','authenticated']) await assert.rejects(call({role}),/permission denied/);
     assert.equal((await q('select status from S.booking_receipts where receipt_id=$1',[rid]))[0].status,'awaiting_review');
     assert.equal((await q('select count(*)::int n from S.booking_completion_settlements where member_id=$1',[m]))[0].n,0);
@@ -120,6 +121,22 @@ test('native snapshot registration preserves the canonical receipt, settlement a
     assert.strictEqual(await claimState(b.claimId),'used');
     assert.strictEqual(ordinary.settlement.serviceMinutes,withTicket.settlement.serviceMinutes);
     assert.strictEqual((await q('select completed_by from S.bookings where id=$1',[ordinary.bookingId]))[0].completed_by,owner);
+    // Neither an events-only nor a calendar-only merchant can gain a disabled
+    // ledger effect. A neutral receipt should still register when permitted.
+    const neutral='BR-'+'c'.repeat(32);
+    const neutralVersion=(await q(`insert into S.booking_receipts
+      (receipt_id,member_id,request_id,object_path,declared_mime_type,declared_size_bytes,status,submission_mode)
+      values($1,$2,$1,$1,'image/jpeg',100,'awaiting_review','accessible') returning updated_at::text`,[neutral,m]))[0].updated_at;
+    await q("update platform_private.tenants set features=features||$2::jsonb where id=$1",[t.id,JSON.stringify({points:false,membership:false,calendar:false,events:true})]);
+    const request={id:neutral,expected:neutralVersion,time:'16:00'};
+    await assert.rejects(call(request),/PLATFORM_FEATURE_DISABLED/);
+    assert.deepEqual(await q('select status,booking_id from S.booking_receipts where receipt_id=$1',[neutral]),
+      [{status:'awaiting_review',booking_id:null}]);
+    await q('update S.booking_services set counts_toward_membership=false where id=$1',[svc]);
+    const neutralResult=await call(request);
+    assert.equal(neutralResult.receiptId,neutral);
+    assert.equal(neutralResult.settlement.serviceMinutes,0);
+    assert.deepEqual(neutralResult.settlement.rewards,[]);
     const fresh=await h.approve(owner,'snapshot-fresh');
     assert.notEqual(fresh.runtime_schema,s);
     for (const [fn,sig] of [

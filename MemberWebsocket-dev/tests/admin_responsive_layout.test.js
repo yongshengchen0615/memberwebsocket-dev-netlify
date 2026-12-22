@@ -31,7 +31,10 @@ const businessWorkspace=fs.readFileSync(path.join(root,'admin/business-workspace
 test('AC-AR-006: approved merchant banner keeps a separate, accessible mobile return action',()=>{
   assert.match(businessWorkspace,/status\.id='businessWorkspaceStatus'/);
   assert.match(businessWorkspace,/status\.setAttribute\('role','status'\)/);
-  assert.match(businessWorkspace,/back\.href=native\?'\/platform\/':'\/admin\/'/);
+  assert.match(businessWorkspace,/if\(!native\)\{\s*const back=.*back\.href='\/admin\/'/);
+  const app=fs.readFileSync(path.join(root,'admin/app.js'),'utf8');
+  assert.match(app,/els\.logoutButton\.textContent = '返回總管理端'/);
+  assert.match(app,/window\.NativeAdminWorkbench\.clear\(\);\s*window\.location\.assign\('\/platform\/'\)/);
   assert.match(html,/ui-polish-responsive\.css\?v=[^"]*merchant-status-20261128-1/);
   assert.match(css,/#adminView > #businessWorkspaceStatus \{[^}]*display: flex/);
   assert.match(css,/@media \(max-width: 760px\) \{\s*#adminView > #businessWorkspaceStatus \{[^}]*display: grid/);
