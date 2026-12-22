@@ -345,7 +345,7 @@
     "20261222084301_mobilerun_female_onsite_snapshot.sql",
     "20261222084302_mobilerun_start_empty_stop.sql",
     "20261222084303_mobilerun_cancelled_live_guard.sql",
-    "20261222185300_mobilerun_cancel_per_delivered_room.sql"],
+    "20261222105300_mobilerun_cancel_per_delivered_room.sql"],
   "testingOnlyFunctions": ["mobilerun-booking-relay"],
   "functions": [
     "api",
