@@ -227,7 +227,7 @@ jobs:
       # Keep every shard running so one failure does not erase other evidence.
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -249,7 +249,7 @@ jobs:
       - name: Run real-browser admin, member, receipt and location flows
         # All former priority subsets are included in this unfiltered baseline.
         # File-level sharding preserves each spec's fixture and serial semantics.
-        run: npm test -- --shard=${{ matrix.shard }}/3
+        run: npm test -- --shard=${{ matrix.shard }}/4
         working-directory: MemberWebsocket-dev/tests/browser
       - name: Save browser diagnostics
         if: always()

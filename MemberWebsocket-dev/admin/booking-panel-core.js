@@ -379,7 +379,7 @@
 
     const roster = document.getElementById('technicianRosterRoot');
     if (roster) {
-      const catalogOnly=roster.dataset.catalogOnly==='true';
+      const catalogOnly=roster.dataset.catalogOnly==='true'&&roster.dataset.rootDraftRoster!=='true';
       roster.innerHTML = `
         <nav id="bookingAdminTechnicianSubtabs" class="booking-admin-filter booking-admin-subtabs booking-admin-technician-subtabs" role="tablist" aria-label="技師管理分類">
           <button id="bookingAdminTechniciansSubtab" ${catalogOnly?'hidden disabled':''} class="booking-admin-filter-button active" type="button" role="tab" aria-selected="true" aria-controls="bookingAdminTechniciansPanel">技師設定</button>
@@ -607,7 +607,7 @@
       const node=document.getElementById(id);
       if (!node) continue;
       const visible=id==='bookingAdminSnapshotSettings'?canConfigureSnapshot():allowed;
-      node.hidden=!visible || Boolean(window.NativeAdminWorkbench && node.hasAttribute('data-booking-customer-count'));
+      node.hidden=!visible;
       node.classList.toggle('hidden',!visible);
     }
     if (els.bookingAdminAccessibleMode) els.bookingAdminAccessibleMode.disabled=!allowed;
@@ -709,8 +709,11 @@
 
   function setSubtab(subtab) {
     const native = Boolean(window.NativeAdminWorkbench);
-    if(native)for(const row of els.bookingPanel.querySelectorAll('[data-booking-customer-count]'))row.hidden=true;
     const parked = parkedBooking();
+    if(native)for(const row of els.bookingPanel.querySelectorAll('[data-booking-customer-count]')){
+      const hidden=parked||(row.id==='bookingAdminAccessibleStat'&&!snapshotModeAllowed());
+      row.hidden=hidden;row.classList.toggle('hidden',hidden);
+    }
     const notice = document.getElementById('closedBookingSettingsNotice');
     if (notice) notice.hidden = !parked;
     const activationHint=document.getElementById('bookingAdminSettingsActivationHint');
@@ -959,8 +962,10 @@
     state.unreadCount = unread;
     state.pendingCount = pending;
     state.accessiblePendingCount = receivedAccessiblePending;
-    els.bookingAdminPendingCount.textContent = String(pending);
-    if (els.bookingAdminAccessiblePendingCount) els.bookingAdminAccessiblePendingCount.textContent = String(accessiblePending);
+    const nativeSummary=window.NativeAdminWorkbench?document.documentElement.dataset:null;
+    els.bookingAdminPendingCount.textContent = nativeSummary&&nativeSummary.workbenchPendingBookings===undefined?'—':String(pending);
+    if(nativeSummary&&els.bookingAdminConfirmedCount)els.bookingAdminConfirmedCount.textContent=window.BusinessWorkspace?.allows('booking')===true?(nativeSummary.workbenchConfirmedBookings??'—'):'—';
+    if (els.bookingAdminAccessiblePendingCount) els.bookingAdminAccessiblePendingCount.textContent = nativeSummary&&nativeSummary.workbenchPendingSnapshots===undefined?'—':String(accessiblePending);
     if (els.bookingAdminStandardModeCount) els.bookingAdminStandardModeCount.textContent = String(pending);
     if (els.bookingAdminAccessibleModeCount) els.bookingAdminAccessibleModeCount.textContent = String(accessiblePending);
     els.bookingAdminQueueSubtabCount.textContent = totalActionable ? `（${totalActionable}）` : '';
@@ -1596,7 +1601,7 @@
     const pending = bookings.filter((booking) => booking.status === 'pending').length;
     els.bookingAdminServiceCount.textContent = String(state.catalog.services.length);
     renderBookingPendingBadge(state.unreadCount, pending, state.accessiblePendingCount);
-    els.bookingAdminConfirmedCount.textContent = String(bookings.filter((booking) => booking.status === 'confirmed').length);
+    if(!window.NativeAdminWorkbench)els.bookingAdminConfirmedCount.textContent = String(bookings.filter((booking) => booking.status === 'confirmed').length);
   }
 
   // Draft permutations are display-only until one explicit save.

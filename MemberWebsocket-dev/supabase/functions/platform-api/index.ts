@@ -48,7 +48,7 @@ export const handler = createPlatformHandler({
   encryptionKey:() => resolvePlatformEncryptionKey({configuredKey:env('PLATFORM_CREDENTIAL_ENCRYPTION_KEY'),db}),
   renderTechnicianReviewNotice,
   readNativeBookingSummary: (tenant,includeSnapshots) => loadAdminBookingBadgeCounts(
-    db.schema('business_'+tenant.tenantId.replaceAll('-','')),includeSnapshots),
+    db.schema('business_'+tenant.tenantId.replaceAll('-','')),includeSnapshots,taipeiDay()),
   readNativeTodayPoints: tenant => loadTodayPointGrants(
     db.schema('business_'+tenant.tenantId.replaceAll('-','')), taipeiDay()),
   readNativeSyncRevision: async tenant => {

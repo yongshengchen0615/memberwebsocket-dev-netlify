@@ -16,7 +16,7 @@ const row={
   integrations:false,testing:false,usage:false,frontdesk:false},
  module_line:{booking:{line:{},notifications:{admin:{mode:'custom',channelId:'2999999999'}}}}
 };
-async function fixture({root=false,withoutRootAdmin=false}={}){
+async function fixture({root=false,withoutRootAdmin=false,coadmin=false,noticeAllowed=false}={}){
  const tenantRow=withoutRootAdmin?{...row,line_config:{}}:row;
  const {createPlatformHandler}=await import('../supabase/functions/_shared/platform-handler.mjs');
  const calls=[];
@@ -25,8 +25,9 @@ async function fixture({root=false,withoutRootAdmin=false}={}){
   if(name==='consume_api_rate_limit')return {data:true};
   if(name==='platform_is_super_admin')return {data:root};
   if(name==='platform_business_context')return {data:tenantRow};
-  if(name==='platform_merchant_setting_context')return {data:{tenant:tenantRow,owner:true,
-    permissions:{memberLineSettings:true,clientPageTitle:true}}};
+  if(name==='platform_merchant_setting_context')return {data:{tenant:tenantRow,owner:!coadmin,
+    permissions:{memberLineSettings:!coadmin,clientPageTitle:!coadmin}}};
+  if(name==='platform_notification_recipient_status')return noticeAllowed?{data:{configured:true,bound:false,messagingChannelId:'2999999999',loginLiffId:'2099999999-private'}}:{error:{message:'BUSINESS_FORBIDDEN'}};
   if(name==='platform_my_application'||name==='platform_my_merchant_context')
    return {data:{status:'approved',qualificationId:'00000000-0000-4000-8000-000000000333',slug:merchant,tenant:tenantRow}};
   if(name==='platform_save_module_line_for_merchant')return {
@@ -186,4 +187,23 @@ test('AC-009: tenant without root Login setup still allows member-only LIFF conf
  assert.equal(write.args.p_line.adminChannelId,'');
  assert.equal(write.args.p_line.adminLiffId,'');
  assert.equal(write.args.p_line.memberLiffId,'2010787602-member');
+});
+
+test('coadmin personal booking notice is independently authorized and never exposes admin configuration',async()=>{
+ const allowed=await fixture({coadmin:true,noticeAllowed:true});
+ const response=await allowed.call('platform.settings.access',{business:merchant});
+ assert.equal(response.status,200);
+ const data=response.body.data;
+ assert.deepEqual(data.permissions,{memberLineSettings:false,clientPageTitle:false});
+ assert.deepEqual(data.personalBookingNotice,{mode:'custom',channelId:'2999999999'});
+ assert.equal(data.tenant.line,undefined);
+ assert.equal(data.tenant.moduleLine,undefined);
+ assert.doesNotMatch(JSON.stringify(data),/2099999999-private|2010791619-original/);
+ const call=allowed.calls.find(c=>c.name==='platform_notification_recipient_status');
+ assert.equal(call.args.p_actor,actor);
+ assert.equal(call.args.p_tenant_id,tenantId);
+ const denied=await fixture({coadmin:true,noticeAllowed:false});
+ const rejected=await denied.call('platform.settings.access',{business:merchant});
+ assert.equal(rejected.status,200,'unrelated settings remain accessible');
+ assert.equal(rejected.body.data.personalBookingNotice,undefined);
 });

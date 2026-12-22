@@ -21,11 +21,17 @@
     for(const option of versionSwitches){
       const key=option.dataset.versionFeature;
       const native=window.NativeAdminWorkbench;
-      const activeInThisView=!native||native.isPreparingFeatures?.()===true||merchant?.features?.[key]===true;
+      const rootMerchant=Boolean(native?.getSession?.()?.config?.business&&native.getSession().config.business===merchant?.slug);
+      const activeInThisView=!native||rootMerchant||native.isPreparingFeatures?.()===true||merchant?.features?.[key]===true;
       const visible=Boolean(merchant?.clientVersionVisibility)&&granted.has(key)&&activeInThisView;
       option.parentElement.hidden=!visible;
       option.disabled=!visible;
       option.checked=merchant?.clientVersionVisibility?.[key]!==false;
+      let inactive=option.parentElement.querySelector?.('[data-root-display-feature-inactive]');
+      if(visible&&rootMerchant&&merchant?.features?.[key]!==true){
+        if(!inactive){inactive=document.createElement('span');inactive.dataset.rootDisplayFeatureInactive='true';option.parentElement.append(inactive);}
+        inactive.textContent='（未啟用）';
+      }else inactive?.remove();
       if(visible) count++;
     }
     if(versionBox)versionBox.hidden=count===0;

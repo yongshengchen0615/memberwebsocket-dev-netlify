@@ -76,13 +76,25 @@ export async function loadTodayPointGrants(supabase, today) {
   return todayPoints;
 }
 
-// Keep nav counts independent of the lazily opened queues. Select no row data.
-export async function loadAdminBookingBadgeCounts(supabase, includeSnapshots) {
-  const [pending, snapshots] = await Promise.all([
+// Keep the normal root workbench counts independent of the lazily opened
+// queues. Snapshot and pending counts are exact; the confirmed card has the
+// same ordinary admin seven-day-to-future 400-row operational window.
+// The recent projection reads status only, never contacts or booking details.
+export async function loadAdminBookingBadgeCounts(supabase, includeSnapshots, today) {
+  if (typeof today !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(today)) throw new Error('ADMIN_OVERVIEW_INVALID_DAY');
+  const lower = new Date(today + 'T00:00:00Z');
+  if (!Number.isFinite(lower.getTime()) || lower.toISOString().slice(0,10)!==today) throw new Error('ADMIN_OVERVIEW_INVALID_DAY');
+  lower.setUTCDate(lower.getUTCDate()-7);
+  const [pending, snapshots, recent] = await Promise.all([
     supabase.from('bookings').select('id',{count:'exact',head:true}).eq('status','pending'),
     includeSnapshots ? supabase.from('booking_receipts').select('id',{count:'exact',head:true})
       .eq('submission_mode','accessible').eq('status','awaiting_review').is('booking_id',null) : {count:0},
+    supabase.from('bookings').select('status').gte('booking_date',lower.toISOString().slice(0,10))
+      .order('booking_date',{ascending:true}).order('start_time',{ascending:true}).order('id',{ascending:true}).limit(400),
   ]);
+  if(recent.error) throw recent.error;
+  if(!Array.isArray(recent.data)) throw new Error('ADMIN_OVERVIEW_CONFIRMED_UNAVAILABLE');
   return {pendingCount:checkedCount(pending,'pending bookings'),
-    accessibleReceiptPendingCount:checkedCount(snapshots,'pending snapshot reviews')};
+    accessibleReceiptPendingCount:checkedCount(snapshots,'pending snapshot reviews'),
+    confirmedCount:recent.data.filter(row=>row?.status==='confirmed').length};
 }

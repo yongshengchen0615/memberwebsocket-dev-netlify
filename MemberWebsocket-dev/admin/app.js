@@ -32,6 +32,7 @@
   const memberPresenceObservations = new Map();
   let nativeSyncTimer = null;
   let nativeSyncPending = false;
+  let nativeReconnectQueued = false;
   let nativeSyncLastCheck = 0;
   let nativeSyncRevision = '';
   let adminRefreshPromise = null;
@@ -99,7 +100,7 @@
         else void reconcileNativeAdmin();
       });
       window.addEventListener('focus', () => void reconcileNativeAdmin());
-      window.addEventListener('online', () => void reconcileNativeAdmin());
+      window.addEventListener('online', () => void reconcileNativeAdmin(true));
     }
     boot();
   });
@@ -122,9 +123,13 @@
     nativeSyncTimer = window.setTimeout(() => void reconcileNativeAdmin(), delay);
   }
 
-  async function reconcileNativeAdmin() {
-    if (!nativeSyncActive() || nativeSyncPending) return;
-    if (Date.now() - nativeSyncLastCheck < 1000) {
+  async function reconcileNativeAdmin(reconnected = false) {
+    if (!nativeSyncActive()) return;
+    if (nativeSyncPending) {
+      if (reconnected) nativeReconnectQueued = true;
+      return;
+    }
+    if (!reconnected && Date.now() - nativeSyncLastCheck < 1000) {
       if (nativeSyncTimer === null) scheduleNativeSync();
       return;
     }
@@ -133,16 +138,29 @@
     nativeSyncLastCheck = Date.now();
     let delay = 30_000;
     try {
-      const {revision} = await window.MemberSystem.request(state.config, 'admin', state.idToken, 'admin.sync.status', {});
-      if (!nativeSyncActive()) return;
-      if (typeof revision !== 'string' || !revision) throw new Error('無法確認同步版本。');
-      if (revision !== nativeSyncRevision) await refreshData(false);
+      // A real reconnect must reconcile the merchant's authority and the
+      // workbench data even when the last revision check was recent. The
+      // periodic/focus path still reads only the lightweight revision.
+      if (reconnected) {
+        await refreshData(false);
+      } else {
+        const {revision} = await window.MemberSystem.request(state.config, 'admin', state.idToken, 'admin.sync.status', {});
+        if (!nativeSyncActive()) return;
+        if (typeof revision !== 'string' || !revision) throw new Error('無法確認同步版本。');
+        if (revision !== nativeSyncRevision) await refreshData(false);
+      }
     } catch (error) {
       delay = 60_000;
       if (nativeSyncActive()) setSyncStatus(error.message || '無法重新確認工作台資料，請重試。', true);
     } finally {
       nativeSyncPending = false;
-      scheduleNativeSync(delay);
+      if (nativeReconnectQueued && nativeSyncActive()) {
+        nativeReconnectQueued = false;
+        void reconcileNativeAdmin(true);
+      } else {
+        nativeReconnectQueued = false;
+        scheduleNativeSync(delay);
+      }
     }
   }
 
@@ -179,6 +197,7 @@
     window.addEventListener('native-admin:access-ended', (event) => {
       stopNativeSyncTimer();
       nativeSyncRevision = '';
+      nativeReconnectQueued = false;
       stopMemberPresencePolling();
       clearNativeMemberReads();
       setNativeBookingBadge();
@@ -870,7 +889,7 @@
 
   function setNativeBookingBadge(summary) {
     const root=document.documentElement;
-    for(const [field,key] of [['pendingCount','workbenchPendingBookings'],['accessibleReceiptPendingCount','workbenchPendingSnapshots']]){
+    for(const [field,key] of [['pendingCount','workbenchPendingBookings'],['accessibleReceiptPendingCount','workbenchPendingSnapshots'],['confirmedCount','workbenchConfirmedBookings']]){
       const value=summary?.[field];
       if(Number.isSafeInteger(value)&&value>=0)root.dataset[key]=String(value);
       else delete root.dataset[key];

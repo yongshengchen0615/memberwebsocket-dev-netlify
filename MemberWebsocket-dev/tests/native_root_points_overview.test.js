@@ -19,7 +19,7 @@ test('root bootstrap shows only the verified shop’s current points overview', 
     readNativeBookingSummary: async (tenant, includeSnapshots) => {
       assert.equal(tenant.tenantId,tenantId);
       assert.equal(includeSnapshots,points||events);
-      return {pendingCount:2,accessibleReceiptPendingCount:includeSnapshots?3:0};
+      return {pendingCount:2,accessibleReceiptPendingCount:includeSnapshots?3:0,confirmedCount:6};
     },
     readNativeTodayPoints: async tenant => {
       reads.push(tenant.tenantId);
@@ -47,7 +47,7 @@ test('root bootstrap shows only the verified shop’s current points overview', 
   const result=(await ok.json()).data;
   assert.equal(result.stats.todayEntryCount,7);
   assert.equal(result.syncRevision,'revision-1');
-  assert.deepEqual(result.bookingSummary,{pendingCount:2,accessibleReceiptPendingCount:3});
+  assert.deepEqual(result.bookingSummary,{pendingCount:2,accessibleReceiptPendingCount:3,confirmedCount:6});
   assert.deepEqual(reads,[tenantId]);
   points=false;
   const revision=await send('admin.sync.status');
@@ -56,7 +56,7 @@ test('root bootstrap shows only the verified shop’s current points overview', 
   assert.deepEqual(reads,[tenantId]);
   const onlyBooking=(await (await send()).json()).data;
   assert.equal(Object.hasOwn(onlyBooking.stats,'todayEntryCount'),false);
-  assert.deepEqual(onlyBooking.bookingSummary,{pendingCount:2,accessibleReceiptPendingCount:0});
+  assert.deepEqual(onlyBooking.bookingSummary,{pendingCount:2,accessibleReceiptPendingCount:0,confirmedCount:6});
   events=true;
   assert.equal((await (await send()).json()).data.bookingSummary.accessibleReceiptPendingCount,3);
   booking=false;

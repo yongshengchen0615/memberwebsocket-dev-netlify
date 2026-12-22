@@ -4482,7 +4482,7 @@ test('native admin mounts the original workbench and saves terms with no merchan
  // With the membership card closed, points still uses the same terms.
  membership=false;
  await page.reload();
- await expect(page.getByRole('tab',{name:'會員卡（未開通）'})).toBeVisible();
+ await expect(page.getByRole('tab',{name:'會員卡（未啟用）'})).toBeVisible();
  const sharedTerms=page.getByRole('button',{name:'設定會員加入條款',exact:true});
  await sharedTerms.click();
  await expect(page.locator('#termsVersionList')).toContainText('原生條款測試');
@@ -4501,7 +4501,7 @@ test('native admin mounts the original workbench and saves terms with no merchan
  await sharedTerms.click();
  await expect(page.locator('#termsVersionList')).toContainText('集點卡共用條款');
  await sharedTerms.click();
- await page.getByRole('tab',{name:'會員卡（未開通）'}).click();
+ await page.getByRole('tab',{name:'會員卡（未啟用）'}).click();
  await expect(page.locator('#memberDirectoryTab')).toBeHidden();
  await expect(page.locator('#memberUsageTab')).toBeHidden();
  await expect(page.locator('#tierGeneralStyle')).toHaveValue('mint');
@@ -4509,13 +4509,13 @@ test('native admin mounts the original workbench and saves terms with no merchan
  await page.locator('#saveTierSettingsButton').click();
  await expect(page.locator('#tierSettingsFormMessage')).toContainText('已預存');
  await page.reload();
- await page.getByRole('tab',{name:'會員卡（未開通）'}).click();
+ await page.getByRole('tab',{name:'會員卡（未啟用）'}).click();
  await expect(page.locator('#tierGeneralStyle')).toHaveValue('rose');
  expect(await page.evaluate(()=>['membership','points','events','calendar','booking'].every(key=>!window.BusinessWorkspace.allows(key)))).toBe(true);
  await page.getByRole('button',{name:'管理發放預設訊息'}).click();
  await expect(page.locator('#messagePresetTitle')).toBeEditable();
  await page.locator('#closeMessagePresetModal').click();
- await page.getByRole('tab',{name:'集點卡（未開通）'}).click();
+ await page.getByRole('tab',{name:'集點卡（未啟用）'}).click();
  const pointCapForm=page.locator('#pointCardGlobalTicketSettings');
  await expect(pointCapForm.getByLabel('單次最多使用票券數')).toHaveValue('1');
  await pointCapForm.getByLabel('單次最多使用票券數').fill('3');
@@ -5841,7 +5841,10 @@ test('native booking settings retain the real settings transactions without read
   allowBooking=false;
   allowSnapshot=false;
   await page.reload();
-  await expect(page.locator('#technicianTab')).toBeHidden();
+  // Current requirement: root retains the normal merchant entry even when
+  // booking/technician services are closed; operative queues remain gated.
+  await expect(page.locator('#technicianTab')).toBeVisible();
+  await expect(page.locator('#technicianTab')).toContainText('未啟用');
   const prepareClosed=await browserCall({...selection,action:'platform.root.merchant-workbench.open',idToken:'root'});
   expect(prepareClosed.ok).toBe(true);
   const closedPath=await page.evaluate(async opened=>window.NativeMerchantWorkbench.prepare({
@@ -7126,7 +7129,7 @@ test('platform merchant card and both original settings pages use separate nativ
  await page.goto(base+'/platform/');
  await card.getByRole('link',{name:'未開通功能預先設定',exact:true}).click();
  await expect(page).toHaveURL(/platformWorkbench=1&prepareFeatures=1$/);
- await page.getByRole('tab',{name:'會員活動（未開通）'}).click();
+ await page.getByRole('tab',{name:'會員活動（未啟用）'}).click();
  await expect(page.locator('#adminCalendarGrid')).toBeHidden();
  await page.getByRole('button',{name:'＋ 新增會員活動'}).click();
  await page.locator('#calendarItemTitle').fill('尚未開通先存會員活動');
@@ -7150,7 +7153,7 @@ test('platform merchant card and both original settings pages use separate nativ
  await expect(page.locator('#calendarItemFormMessage')).toContainText('原會員活動未變更');
  await expect(page.locator('#calendarItemTitle')).toHaveValue(existingActivityUi.title);
  await page.locator('#calendarEditorModal .editor-modal-close').click();
- await page.getByRole('tab',{name:'活動票券（未開通）'}).click();
+ await page.getByRole('tab',{name:'活動票券（未啟用）'}).click();
  const globalLimit=page.locator('#eventTicketGlobalUsageSettings');
  await expect(globalLimit.getByLabel('每日最多使用活動票券數')).toHaveValue('2');
  await expect(page.locator('#eventTicketCalendarWorkspace')).toBeHidden();
