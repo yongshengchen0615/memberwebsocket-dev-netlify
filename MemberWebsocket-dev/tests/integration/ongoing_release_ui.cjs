@@ -35,14 +35,21 @@ test('retired operation-audit renderer is absent while database audit RPC is per
  assert.match(sql,/grant execute on function public\.admin_query_operation_audit\([^;]+\) to service_role;/i);
 });
 
-test('no-show frontend uses Taipei end time and rejects snapshot, missing time, future and pending cancellation',()=>{
+test('no-show frontend uses Taipei start plus grace, not end time and rejects snapshot, missing time, future and pending cancellation',()=>{
  const dom=new JSDOM('<main></main>',{runScripts:'outside-only',url:'https://example.test/admin/'}),w=dom.window;
  const add=w.addEventListener.bind(w);w.addEventListener=(type,...args)=>{if(type!=='DOMContentLoaded')add(type,...args);};
  w.eval(source('admin/booking-panel-core.js').replace('  async function updateBookingStatus(', '  window.__noShow={noShowUnavailableReason};\n  async function updateBookingStatus('));
  try{
-  const check=w.__noShow.noShowUnavailableReason;assert.equal(check({status:'pending',endAt:'2000-01-01T10:00:00'}),'');
-  assert.match(check({status:'pending',endAt:'2999-01-01T10:00:00'}),/服務結束/);
-  assert.match(check({status:'pending'}),/有效服務結束時間/);
+  const check=w.__noShow.noShowUnavailableReason;
+  w.Date.now=()=>Date.parse('2026-12-23T09:15:00+08:00');
+  const policy={enabled:true,grace_minutes:15};
+  const booking={status:'pending',startAt:'2026-12-23T09:00:00',endAt:'2026-12-23T10:00:00'};
+  assert.equal(check({...booking,startAt:'2026-12-23T08:59:59'},policy),'');
+  assert.match(check(booking,policy),/15 分鐘寬限/);
+  assert.match(check({...booking,startAt:'2999-01-01T10:00:00'},policy),/超過預約時間/);
+  assert.match(check({status:'pending',endAt:'2000-01-01T10:00:00'}),/有效預約開始時間/);
+  assert.equal(check(booking,{enabled:false,grace_minutes:15}),'');
+  assert.match(check({...booking,status:'completed'},policy),/只有待確認或已確認/);
   assert.match(check({status:'pending',receiptSubmissionId:'BR-1'}),/快照/);
   assert.match(check({status:'pending',cancellationRequestedAt:'now'}),/重新讀取/);
  }finally{dom.window.close();}
