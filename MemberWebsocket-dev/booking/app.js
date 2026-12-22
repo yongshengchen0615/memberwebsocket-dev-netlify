@@ -421,7 +421,12 @@
   }
 
   function pendingBookingLimitReached() {
-    return !state.editing && els.bookingView?.hasAttribute?.('data-booking-pending-limit');
+    return !state.editing && (els.bookingView?.hasAttribute?.('data-booking-pending-limit') ||
+      els.bookingView?.hasAttribute?.('data-booking-cap-unverified'));
+  }
+  function pendingBookingLimitMessage() {
+    return els.bookingView?.hasAttribute?.('data-booking-cap-unverified')
+      ? '目前無法確認預約名額，請稍後再試。' : '待確認預約已達上限，暫時無法新增預約。';
   }
   function bookingRestricted() {
     const r=state.data.bookingRestriction;
@@ -832,7 +837,7 @@
       return;
     }
     if (pendingBookingLimitReached()) {
-      els.slotHint.textContent = '待確認預約已達上限，暫時無法新增預約。';
+      els.slotHint.textContent = pendingBookingLimitMessage();
       return;
     }
     if (!state.data.today || !bookingDate) {
@@ -996,7 +1001,7 @@
   function openConfirmation(event) {
     event.preventDefault();
     if (state.submitting) return;
-    if (pendingBookingLimitReached()) return showFormMessage('待確認預約已達上限，暫時無法新增預約。', 'error');
+    if (pendingBookingLimitReached()) return showFormMessage(pendingBookingLimitMessage(), 'error');
     if (bookingRestricted()) return showFormMessage('目前暫停新的線上預約，請查看到期時間或聯絡店家。','error');
     const items = selectedServiceRows();
     if (!items.length || !els.bookingDate.value || !state.selectedSlot) {
@@ -1096,7 +1101,7 @@
     if (!state.selectedSlot && state.loadingSlots && state.slotRefreshPromise) await state.slotRefreshPromise;
     if (state.submitting || els.bookingConfirmModal.classList.contains('hidden')) return;
     if (!state.selectedSlot && state.loadingSlots) return showConfirmMessage('正在重新確認可預約時段，請稍後再繼續。', 'error');
-    if (pendingBookingLimitReached()) return showConfirmMessage('待確認預約已達上限，暫時無法新增預約。', 'error');
+    if (pendingBookingLimitReached()) return showConfirmMessage(pendingBookingLimitMessage(), 'error');
     if (bookingRestricted()) return showConfirmMessage('目前暫停新的線上預約，請聯絡店家。', 'error');
     if (!selectedItems().length || !els.bookingDate.value || reminderError()) {
       return showConfirmMessage('預約內容已變更，請返回重新確認。', 'error');
@@ -1185,7 +1190,7 @@
       showConfirmMessage(onsiteEditMessage(), 'error');
       return;
     }
-    if (pendingBookingLimitReached()) return showConfirmMessage('待確認預約已達上限，暫時無法新增預約。', 'error');
+    if (pendingBookingLimitReached()) return showConfirmMessage(pendingBookingLimitMessage(), 'error');
     if (bookingRestricted()) return showConfirmMessage('目前暫停新的線上預約，請聯絡店家。','error');
     const items = selectedItems();
     const bookingDate = els.bookingDate.value;

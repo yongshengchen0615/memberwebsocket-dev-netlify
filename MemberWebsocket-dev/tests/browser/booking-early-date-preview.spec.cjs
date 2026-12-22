@@ -301,6 +301,14 @@ test('capped record cards survive unavailable sync and recover once the unchange
   await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow')));
   await expect(notice).toBeHidden();
   await expect(page.locator('#calendarGrid [data-date="'+h.open+'"]')).toBeVisible();
+  h.setCalendarUnavailable(true);h.setPendingGate({blocked:false,limit:2,recordDates:[]});
+  await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow')));
+  await expect(page.locator('#bookingView')).toHaveAttribute('data-booking-cap-unverified','');
+  await expect(page.locator('#calendarGrid .booking-date-item')).toHaveCount(0);
+  h.setCalendarUnavailable(false);
+  await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow')));
+  await expect(page.locator('#bookingView')).not.toHaveAttribute('data-booking-cap-unverified','');
+  await expect(page.locator('#calendarGrid [data-date="'+h.open+'"]')).toBeVisible();
  }finally{h.hold.release();h.historyHold.release();}
 });
 

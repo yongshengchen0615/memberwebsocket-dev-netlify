@@ -40,6 +40,7 @@
     hoursByDate: new Map(),
     legacyHours: null,
     pendingBookingGate: null,
+    pendingGateUnverified: false,
     technicianLeaveErrorMonth: '',
   };
 
@@ -396,6 +397,7 @@
       date => typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date)
     ) : [];
     const records = Array.isArray(gate.records) ? gate.records.filter(row => typeof row?.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(row.date) && ['pending','confirmed'].includes(row.status)) : null;
+    state.pendingGateUnverified = false;
     const newlyBlocked = gate.blocked && !state.pendingBookingGate?.blocked;
     const active = document.activeElement;
     const wasEditing = document.getElementById('editingBookingNotice')?.classList.contains('hidden') === false;
@@ -417,6 +419,7 @@
     const restoreKey = restoreDate ? active.dataset.bookingRecordKey : '';
     const restoreCalendar = !blocked && els.bookingPendingLimitNotice?.contains(active);
     els.bookingView?.toggleAttribute('data-booking-pending-limit', blocked);
+    els.bookingView?.toggleAttribute('data-booking-cap-unverified', !blocked && state.pendingGateUnverified);
     if (els.bookingDateList) {
       els.bookingDateList.hidden = blocked;
       els.bookingDateList.classList.toggle('hidden', blocked);
@@ -784,6 +787,7 @@
     window.BookingSystem?.setBookingNotice?.('');
     state.startupCalendar = null;
     state.pendingBookingGate = null;
+    state.pendingGateUnverified = false;
     state.monthRequests.clear();
     state.confirmedMonths.clear();
     state.monthErrors.clear();
@@ -961,6 +965,7 @@
       if (startup) startup.failed = true;
       state.confirmedMonths.delete(month);
       state.monthErrors.add(month);
+      if (state.pendingBookingGate?.limit > 0) state.pendingGateUnverified = true;
       renderCalendar();
       return false;
     }
