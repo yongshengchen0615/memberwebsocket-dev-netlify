@@ -517,7 +517,8 @@ export function businessHandler(name:string,handler:(request:Request)=>Response|
      'admin.session.claim','admin.session.logout','admin.member-event-tickets.catalog','admin.member-event-tickets.issue',
     ].includes(action);
     const calendarIdentityOnly=name==='booking-admin-api'&&action==='admin.booking.technician-leave.calendar';
-   const identityOnly=sessionSurface.test(action)||adminIdentityOnly||calendarIdentityOnly
+   const memberTechnicianIdentityOnly=name==='booking-admin-api'&&['admin.booking.member-technicians.get','admin.booking.member-technicians.save'].includes(action);
+   const identityOnly=sessionSurface.test(action)||adminIdentityOnly||calendarIdentityOnly||memberTechnicianIdentityOnly
      ||(name==='member-profile-api'&&action==='user.member.monthly-tier-benefits');
    await credentials(c,requestModule(name,body,c),identityOnly);
    const response=await scope.run(c,()=>handler(request));

@@ -166,6 +166,7 @@ test('TECH-AVAIL delegation schedules an unlinked roster record and retains conc
   await h.db.exec(memberDates.slice(0,memberDates.indexOf(' -- For the old shop clock'))+memberDates.slice(currentProjection));
   await executeMigration(h.db,'20261205164539_member_booking_date_selectable_staff.sql');
   await executeMigration(h.db,'20261205164541_member_booking_date_working_staff.sql');
+  await executeMigration(h.db,'20261223041000_member_booking_working_staff_ids.sql');
   const newTech=async name=>(await h.db.query(`insert into ${t.runtime_schema}.booking_technicians(name) values($1) returning id`,[name])).rows[0].id;
   const manual=await newTech('手動新增可約'),unscheduled=await newTech('還沒設班表'),away=await newTech('同日休假');
   const late=await fixtureDate(14),following=await fixtureDate(15);
@@ -196,6 +197,10 @@ test('TECH-AVAIL delegation schedules an unlinked roster record and retains conc
   const working=await publicRoster();
   assert.ok(working.working?.[late]?.includes('手動新增可約'),'date card must list the unlinked working technician');
   assert.ok(working.working[late].includes('已綁定同樣顯示'),'use the manager roster name, not LINE display');
+  assert.ok(working.workingIds[late].includes(offGrid),'working IDs include informational staff independently of slot eligibility');
+  assert.ok(working.workingIds[late].includes(manual));
+  assert.ok(!working.workingIds[late].includes(away));
+  assert.ok(working.workingIds[following].includes(away));
   assert.ok(working.working[late].includes('有班但不在預約格'),'on-duty dates do not depend on a service or a per-shop slot grid');
   assert.ok(!working.selectable[late].includes(offGrid),'a display-only name must not change slot eligibility');
   assert.ok(!working.working[late].includes('同日休假'));
@@ -213,6 +218,7 @@ test('TECH-AVAIL delegation schedules an unlinked roster record and retains conc
   await h.db.query(`update ${t.runtime_schema}.booking_settings set require_primary_technician=true`);
   const required=await publicRoster();
   assert.deepEqual(required.available,{},'required-primary mode retains old public badges');
+  assert.deepEqual(required.workingIds,{},'required-primary mode does not advertise optional staff IDs');
   assert.deepEqual(required.working,{},'required-primary mode never advertises optional roster day badges');
   assert.ok(required.selectable[late].includes(tech),'required primary on duty is selectable');
   assert.ok(required.selectable[late].includes(manual),'scheduled manually added companion needs no LINE binding');

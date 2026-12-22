@@ -1,3 +1,4 @@
+import { memberTechnicianPolicyInput } from '../_shared/member-booking-technician-policy.mjs';
 import { bookingPriceOptions, withBookingPrices, bookingPriceError, pricePublishTime } from '../_shared/booking-price-publishing.mjs';
 import { businessContext, businessEnv, serveBusiness } from '../_shared/business-runtime.ts';
 import { readJsonObject } from "../_shared/request-body.ts";
@@ -152,6 +153,7 @@ function settingsClient(row: any, storeService?: any): Json {
     slotBufferMinutes: Number(row?.slot_buffer_minutes ?? 0),
     minAdvanceDays: Number(row?.min_advance_days || 0),
     maxAdvanceDays: Number(row?.max_advance_days || 0),
+    maxAdvanceMonths: row?.max_advance_months ?? null,
     pendingBookingLimit: Number(row?.pending_booking_limit ?? 0),
     phoneBookingNumber: String(row?.phone_booking_number || ""),
     storeServiceMinutes: Number(storeService?.duration_minutes || 10),
@@ -372,6 +374,10 @@ async function settingsSave(supabase: SupabaseClient, identity: Identity, body: 
   }
   const minAdvanceDays = Number(body.minAdvanceDays);
   const maxAdvanceDays = Number(body.maxAdvanceDays);
+  const maxAdvanceMonths = body.maxAdvanceMonths;
+  if (maxAdvanceMonths !== undefined && maxAdvanceMonths !== null && (typeof maxAdvanceMonths !== "number" || !Number.isInteger(maxAdvanceMonths) || maxAdvanceMonths < 0 || maxAdvanceMonths > 12)) {
+    throw new ApiError(400, "INVALID_MAX_ADVANCE_MONTHS", "最多可預約月份須介於 0–12；留空代表不限。");
+  }
   const storeServiceMinutes = Number(body.storeServiceMinutes);
   const phoneBookingNumber = body.phoneBookingNumber === undefined ? null : String(body.phoneBookingNumber ?? "").trim();
   // Existing clients may still submit bookingNotice. New shared settings saves
@@ -411,7 +417,8 @@ async function settingsSave(supabase: SupabaseClient, identity: Identity, body: 
     || !Number.isInteger(pendingBookingLimit) || pendingBookingLimit < 0 || pendingBookingLimit > 100)) {
     throw new ApiError(400, "INVALID_PENDING_BOOKING_LIMIT", "每位用戶待確認預約上限必須介於 0–100 筆；0 代表不限制。");
   }
-  const result = await supabase.rpc("save_booking_shared_settings_v13", {
+  const result = await supabase.rpc(maxAdvanceMonths === undefined ? "save_booking_shared_settings_v13" : "save_booking_shared_settings_v14", {
+    ...(maxAdvanceMonths === undefined ? {} : { p_max_advance_months: maxAdvanceMonths }),
     p_pending_booking_limit: pendingBookingLimit ?? null,
     p_store_service_name: storeServiceName ?? null,
     p_max_end_overrun_minutes: usesRoster ? null : body.maxEndOverrunMinutes ?? null,
@@ -701,6 +708,25 @@ async function technicianLeaveCalendar(supabase: SupabaseClient, body: Json): Pr
 }
 
 async function route(supabase: SupabaseClient, identity: Identity, action: string, body: Json): Promise<Json> {
+  if (action === "admin.booking.member-technicians.get" || action === "admin.booking.member-technicians.save") {
+    const tenant = businessContext();
+    if (tenant && tenant.features?.membership !== true) throw new ApiError(403,"BUSINESS_FORBIDDEN","目前沒有會員管理權限。");
+    const write = action.endsWith(".save");
+    const input = memberTechnicianPolicyInput(body,write);
+    if (!input) throw new ApiError(400,"PLATFORM_INVALID_INPUT","請確認會員、技師及目前設定版本。");
+    const result=await supabase.rpc("admin_member_booking_technician_policy",{
+      p_actor:identity.lineUserId,p_line_user_id:input.lineUserId,p_write:write,
+      p_expected_updated_at:input.expectedUpdatedAt??null,p_technicians:input.allowedTechnicianIds??null,
+    });
+    if(result.error){
+      const code=String(result.error.message||"");
+      if(code.includes("PLATFORM_CONFLICT"))throw new ApiError(409,"CONFLICT","會員設定已更新，請重新讀取。");
+      if(code.includes("PLATFORM_INVALID_INPUT"))throw new ApiError(400,"PLATFORM_INVALID_INPUT","請確認所選技師均為此商家目前開放的技師。");
+      if(code.includes("MEMBER_NOT_FOUND"))throw new ApiError(404,"MEMBER_NOT_FOUND","找不到指定會員。");
+      throw mapDatabaseError(result.error);
+    }
+    return result.data;
+  }
   if (["admin.booking.price.catalog", "admin.booking.price.publish", "admin.booking.price.cancel", "admin.booking.price.reschedule"].includes(action)) return await priceAction(supabase, identity, action, body);
   if (action === "admin.booking.legacy-closures.list" || action === "admin.booking.legacy-closures.archive")
     return await legacyBookingClosures(supabase, identity, body, action.endsWith(".archive"));
@@ -734,7 +760,7 @@ serveBusiness('booking-admin-api',async (request: Request) => {
     const identity = await verifyLineIdToken(asText(body.idToken, 5000));
     const supabase = dbClient(body);
     await authorizeAdmin(supabase, identity);
-    await consumeRateLimit(supabase, identity, !["admin.booking.manage.bootstrap", "admin.booking.price.catalog", "admin.booking.technician-leave.calendar", "admin.booking.legacy-closures.list"].includes(action));
+    await consumeRateLimit(supabase, identity, !["admin.booking.manage.bootstrap", "admin.booking.price.catalog", "admin.booking.technician-leave.calendar", "admin.booking.legacy-closures.list", "admin.booking.member-technicians.get"].includes(action));
     const data = await route(supabase, identity, action, body);
     return response(origin, { ok: true, status: 200, data });
   } catch (error) { return errorResponse(origin, error); }

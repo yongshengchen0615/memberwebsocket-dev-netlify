@@ -105,6 +105,7 @@
         maxPartySize: state.maxPartySize,
         primaryTechnicianId: state.primaryTechnicianId,
         requirePrimaryTechnician: state.requirePrimaryTechnician,
+        memberTechnicianRestricted: group.settings?.memberTechnicianRestricted === true,
         allowMemberOnsiteFemale: state.allowMemberOnsiteFemale,
         allowMemberOnsiteGeneral: state.allowMemberOnsiteGeneral,
       };

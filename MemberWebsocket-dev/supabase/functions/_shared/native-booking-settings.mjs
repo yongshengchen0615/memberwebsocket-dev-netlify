@@ -1,12 +1,13 @@
+import { memberTechnicianPolicyInput } from './member-booking-technician-policy.mjs';
 import { PlatformError } from './platform-policy.mjs';
 import { MAX_STORE_SERVICE_NAME_LENGTH, normalizeStoreServiceName } from './store-service-name.mjs';
 export const nativeBookingReads = new Set([
   'admin.booking.manage.bootstrap','admin.booking.resources.bootstrap','admin.booking.risk.get',
-  'admin.booking.technician-leave.calendar','admin.booking.legacy-closures.list',
+  'admin.booking.technician-leave.calendar','admin.booking.legacy-closures.list','admin.booking.member-technicians.get',
 ]);
 export const nativeBookingWrites = new Set([
   'admin.booking.settings.save','admin.booking.messages.save','admin.booking.resources.settings.save','admin.booking.risk.save',
-  'admin.booking.legacy-closures.archive',
+  'admin.booking.legacy-closures.archive','admin.booking.member-technicians.save',
 ]);
 const messageKeys=['bookingNotice','pendingMessage','reminderMessage','onsiteEditMessage','holidayNotice','outOfRangeNotice'];
 const fields=(input,names)=>Object.fromEntries(names.map(key=>[key,input[key]]));
@@ -19,6 +20,11 @@ const validPoint=point=>point&&typeof point==='object'&&!Array.isArray(point)&&t
 
 export function nativeBookingInput(body,{record,nativeDate,uuid}) {
   const action=body.action;
+  if(action==='admin.booking.member-technicians.get'||action==='admin.booking.member-technicians.save'){
+    const input=memberTechnicianPolicyInput(body,action.endsWith('.save'));
+    if(!input)throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請確認會員、技師及目前設定版本。');
+    return input;
+  }
   if(action==='admin.booking.technician-leave.calendar'){
     const {startDate,endDate,scope}=body;
     const day=value=>{
@@ -81,6 +87,8 @@ export function nativeBookingInput(body,{record,nativeDate,uuid}) {
      body.maxAdvanceDays!==0&&body.maxAdvanceDays<body.minAdvanceDays||!integer(body.pendingBookingLimit,0,100)||
      !integer(body.storeServiceMinutes,1,720)||!text(body.phoneBookingNumber)||!phone(body.phoneBookingNumber.trim()))
     throw invalid('請確認時段間隔、可預約天數、待確認上限、電話及店內服務時間。');
+  if(body.maxAdvanceMonths!==undefined&&body.maxAdvanceMonths!==null&&!integer(body.maxAdvanceMonths,0,12))
+    throw invalid('最多可預約月份須介於 0–12；留空代表不限。');
   if(typeof body.snapshotLocationRequired!=='boolean'||!Array.isArray(body.snapshotLocations)||
       body.snapshotLocations.length>20||body.snapshotLocations.some(point=>!validPoint(point))||
       body.snapshotLocationRequired&&body.snapshotLocations.length===0)
@@ -93,6 +101,7 @@ export function nativeBookingInput(body,{record,nativeDate,uuid}) {
   return {...fields(body,['expectedUpdatedAt','slotIntervalMinutes','minAdvanceDays','maxAdvanceDays','pendingBookingLimit',
     'storeServiceMinutes','workStartTime','workEndTime','snapshotLocationRequired','ticketBookingRequired']),
     ...(storeServiceName===undefined?{}:{storeServiceName}),
+    ...(body.maxAdvanceMonths===undefined?{}:{maxAdvanceMonths:body.maxAdvanceMonths}),
     phoneBookingNumber:body.phoneBookingNumber.trim(),snapshotLocations:body.snapshotLocations.map(point=>({
       ...fields(point,['latitude','longitude','radiusMeters']),name:point.name.trim(),
     }))};

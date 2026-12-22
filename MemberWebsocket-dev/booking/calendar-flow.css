@@ -217,3 +217,11 @@ html[data-theme="dark"] .booking-day-footer .booking-day-out-of-range-notice {
   background: var(--theme-warning-soft); color: var(--theme-warning-text); border-color: var(--theme-warning-text);
 }
 #bookingPendingLimitRecords .booking-record-status { color: inherit; font-weight: 750; }
+
+/* The date filter wraps rather than forcing the page beyond a phone width. */
+.booking-date-technician-filter { min-inline-size:0; margin:0 0 .75rem; padding:.6rem; border:1px solid currentColor; border-radius:.6rem; }
+.booking-date-technician-filter[hidden] { display:none; }
+.booking-date-technician-choices { display:flex; flex-wrap:wrap; gap:.45rem; }
+.booking-date-technician-choices label { display:flex; align-items:center; gap:.4rem; max-width:100%; min-width:0; min-height:44px; overflow-wrap:anywhere; }
+.booking-date-technician-choices input { flex:none; margin:.25rem; }
+.booking-date-technician-filter p { margin:.35rem 0; font-size:.85rem; overflow-wrap:anywhere; }

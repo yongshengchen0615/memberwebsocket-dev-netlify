@@ -20,7 +20,7 @@ test('booking calendar starts all independent scoped reads before waiting for se
     then(a,b){return Promise.resolve({...result[table],data:rows}).then(a,b);}};
    return q;
   }};
- const ctx={activeMemberBookingQuery:require('../supabase/functions/_shared/member-active-bookings.mjs').activeMemberBookingQuery,Intl,Date,serveBusiness(){},currentBusinessDate:()=> '2026-12-01'};
+ const ctx={bookingHorizonEnd:require('../supabase/functions/_shared/booking-date-horizon.mjs').latestBookingDate,activeMemberBookingQuery:require('../supabase/functions/_shared/member-active-bookings.mjs').activeMemberBookingQuery,Intl,Date,serveBusiness(){},currentBusinessDate:()=> '2026-12-01'};
  vm.createContext(ctx);vm.runInContext(stripTypeScriptTypes(source),ctx);
  ctx.taipeiDate=()=> '2026-12-01';
  const pending=ctx.loadCalendar(db,'2026-12','real-member');
@@ -43,7 +43,7 @@ test('booking calendar starts all independent scoped reads before waiting for se
 test('staff leave calendar remains a separately authorized minimal projection for one month', async () => {
  const reads=[];
  let handler;
- const ctx={Date,Intl,Request,Response,serveBusiness:(_name,handle)=>{handler=handle;},
+ const ctx={bookingHorizonEnd:require('../supabase/functions/_shared/booking-date-horizon.mjs').latestBookingDate,Date,Intl,Request,Response,serveBusiness:(_name,handle)=>{handler=handle;},
   createClient:()=>db,businessEnv:(name)=>name==='ALLOWED_ORIGINS'?'https://client.test':'synthetic',
   readJsonObject:req=>req.json(),resolveUserTestIdentity:async()=>null,TestModeAuthError:class extends Error{}};
  vm.createContext(ctx);vm.runInContext(stripTypeScriptTypes(source),ctx);
@@ -93,7 +93,7 @@ test('staff leave calendar remains a separately authorized minimal projection fo
 });
 
 test('primary and collective leave block only scoped days and never reveal staff identity',async()=>{
- const context={Date,Intl,serveBusiness(){},currentBusinessDate:()=> '2026-12-01',
+ const context={bookingHorizonEnd:require('../supabase/functions/_shared/booking-date-horizon.mjs').latestBookingDate,Date,Intl,serveBusiness(){},currentBusinessDate:()=> '2026-12-01',
   activeMemberBookingQuery:require('../supabase/functions/_shared/member-active-bookings.mjs').activeMemberBookingQuery};
  vm.createContext(context);vm.runInContext(stripTypeScriptTypes(source),context);
  context.taipeiDate=()=> '2026-12-01';
@@ -131,7 +131,7 @@ test('primary and collective leave block only scoped days and never reveal staff
 });
 
 test('pending capacity projection matches the write guard without exposing other members or querying for an unlimited merchant', async () => {
- const ctx={Date,Intl,serveBusiness(){}};
+ const ctx={bookingHorizonEnd:require('../supabase/functions/_shared/booking-date-horizon.mjs').latestBookingDate,Date,Intl,serveBusiness(){}};
  vm.createContext(ctx);vm.runInContext(stripTypeScriptTypes(source),ctx);
  const calls=[];
  const rows=[
@@ -170,4 +170,33 @@ test('pending capacity projection matches the write guard without exposing other
  assert.deepEqual(await run('member-a',2),{blocked:false,limit:2,recordDates:[]});
  readFailure=true;
  await assert.rejects(run('member-a',1),error=>error.code==='PENDING_BOOKING_LIMIT_UNAVAILABLE');
+});
+
+test('restricted calendar hides days without assigned on-duty staff and never returns a forbidden name or id',async()=>{
+ const policy=require('../supabase/functions/_shared/member-booking-technician-policy.mjs');
+ const a='10000000-0000-4000-8000-000000000001', b='10000000-0000-4000-8000-000000000002';
+ const ctx={...policy,bookingHorizonEnd:require('../supabase/functions/_shared/booking-date-horizon.mjs').latestBookingDate,Date,Intl,serveBusiness(){},
+  currentBusinessDate:()=> '2026-12-01',activeMemberBookingQuery:require('../supabase/functions/_shared/member-active-bookings.mjs').activeMemberBookingQuery};
+ vm.createContext(ctx);vm.runInContext(stripTypeScriptTypes(source),ctx);ctx.taipeiDate=()=> '2026-12-01';
+ let required=false;
+ const roster={leave:[],available:{'2026-12-01':['10'],'2026-12-02':['20 SECRET']},
+  working:{'2026-12-01':['10'],'2026-12-02':['20 SECRET']},
+  workingIds:{'2026-12-01':[a],'2026-12-02':[b]},selectable:{'2026-12-01':[a],'2026-12-02':[b]}};
+ const db={from(table){
+   const data=table==='booking_settings'?{...result.booking_settings.data,require_primary_technician:required,primary_technician_id:b}:[];
+   const q={maybeSingle:()=>Promise.resolve({data}),then:(x,y)=>Promise.resolve({data}).then(x,y)};
+   for(const key of ['select','eq','in','lt','gte','or','order','limit','range'])q[key]=()=>q;return q;
+ },rpc:async(name)=>({data:name==='platform_member_booking_date_technicians'?roster:name==='member_booking_tier_privileges'?{}:{primaryDates:[],allDates:[]}})};
+ const allowed=new Set([a]);
+ const data=await ctx.loadCalendar(db,'2026-12','verified',allowed);
+ assert.ok(!data.allTechnicianLeaveDates.includes('2026-12-01'));
+ assert.ok(data.allTechnicianLeaveDates.includes('2026-12-02'));
+ assert.ok(data.memberTechnicianRoster,'the restricted first calendar reuses its authorized roster projection');
+ assert.doesNotMatch(JSON.stringify(data.memberTechnicianRoster),/20 SECRET|10000000-0000-4000-8000-000000000002/);
+ const names=await ctx.loadTechnicianLeave(db,'2026-12',allowed);
+ assert.doesNotMatch(JSON.stringify(names),/20 SECRET|10000000-0000-4000-8000-000000000002/);
+ assert.deepEqual(Array.from(names.workingTechnicianIdsByDate['2026-12-01']),[a]);
+ required=true;
+ const blocked=await ctx.loadCalendar(db,'2026-12','verified',allowed);
+ assert.ok(blocked.allTechnicianLeaveDates.includes('2026-12-01'));
 });

@@ -61,6 +61,7 @@ test('slot normalization overlaps settings and active technician reads without c
 test('slot tier lookup starts while normalization is pending and keeps authoritative date limits', async () => {
   const calls = [], groupRead = deferred();
   const context = {
+    bookingHorizonEnd: require('../supabase/functions/_shared/booking-date-horizon.mjs').latestBookingDate,
     normalizeGroup: () => { calls.push('normalize'); return groupRead.promise; }, ApiError,
     dateValue: String, taipeiDate: () => '2026-12-03', taipeiMinutes: () => 0,
     currentBusinessDate: () => '2026-12-03', addDays: (_date, days) => days === 0 ? '2026-12-03' : '2026-12-10',

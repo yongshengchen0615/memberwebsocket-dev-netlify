@@ -351,7 +351,10 @@
     "20261222122200_mobilerun_device_webhook_wake.sql",
     "20261222122300_mobilerun_relay_warm_claim.sql",
     "20261222122400_mobilerun_relay_phase_observation.sql",
-    "20261222143000_mobilerun_immediate_stop_after_receipt.sql"],
+    "20261222143000_mobilerun_immediate_stop_after_receipt.sql",
+    "20261223040000_booking_calendar_month_limit.sql",
+    "20261223041000_member_booking_working_staff_ids.sql",
+    "20261223043000_member_booking_technician_policy.sql"],
   "testingOnlyFunctions": ["mobilerun-booking-relay"],
   "functions": [
     "api",

@@ -19,7 +19,7 @@ test('admin technician leave calendar is a booking-only, scoped and bounded read
  assert.doesNotMatch(leave,/p_tenant_id|reason|lineUserId|recipient/i);
  const router=source('supabase/functions/_shared/business-runtime.ts');
  assert.match(router,/calendarIdentityOnly=name==='booking-admin-api'&&action==='admin.booking.technician-leave.calendar'/);
- assert.match(edge,/await authorizeAdmin\(supabase, identity\);\s*await consumeRateLimit\(supabase, identity, !\["admin.booking.manage.bootstrap", "admin.booking.price.catalog", "admin.booking.technician-leave.calendar", "admin.booking.legacy-closures.list"\].includes\(action\)\);\s*const data = await route/);
+ assert.match(edge,/await authorizeAdmin\(supabase, identity\);\s*await consumeRateLimit\(supabase, identity, !\["admin.booking.manage.bootstrap", "admin.booking.price.catalog", "admin.booking.technician-leave.calendar", "admin.booking.legacy-closures.list", "admin.booking.member-technicians.get"\].includes\(action\)\);\s*const data = await route/);
 });
 
 test('technician leave is a separate read-only calendar; booking rows stay independent',()=>{

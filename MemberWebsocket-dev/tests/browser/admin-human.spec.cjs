@@ -96,6 +96,33 @@ test('MEMBER_PROFILE_STATUS — status editable but test-profile fields forbidde
   expect(writes.every(c=>!Object.hasOwn(c.payload,'profile'))).toBe(true);
   expect(info.fixture.members[0].status).toBe('active');
 });
+test('MEMBER_TECHNICIAN_POLICY — member360 persists selected staff and restores unrestricted policy',async({page:p},info)=>{
+  await p.setViewportSize?.({width:320,height:740});await openMember360(p);
+  const button=p.getByRole('button',{name:'可預約技師',exact:true});
+  await button.click();
+  const panel=p.getByRole('region',{name:'指定會員可預約技師'});
+  const enabled=typeof panel.getByLabel==='function'?panel.getByLabel('只允許預約以下技師'):panel.locator('form > label input');
+  const first=typeof panel.getByLabel==='function'?panel.getByLabel('QA primary',{exact:true}):panel.locator('fieldset input[value="tech-1"]');
+  const second=typeof panel.getByLabel==='function'?panel.getByLabel('QA secondary',{exact:true}):panel.locator('fieldset input[value="tech-2"]');
+  await expect(enabled).toBeEnabled();
+  await enabled.check();
+  await first.check();
+  await expect(second).not.toBeChecked();
+  await p.evaluate(()=>window.dispatchEvent(new Event('member-admin:features-updated')));
+  await expect(first).toBeChecked();
+  expect(calls(info.fixture,'admin.booking.member-technicians.get').length).toBe(1);
+  if(typeof p.setViewportSize==='function')await expect.poll(()=>p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  await panel.getByRole('button',{name:'儲存',exact:true}).click();
+  await expect.poll(()=>calls(info.fixture,'admin.booking.member-technicians.save').length).toBe(1);
+  await expect(panel.getByRole('status')).toContainText('已儲存');
+  expect(info.fixture.members[0].allowedTechnicianIds).toEqual(['tech-1']);
+  await button.click();await button.click();
+  await expect(first).toBeChecked();
+  await enabled.uncheck();
+  await panel.getByRole('button',{name:'儲存',exact:true}).click();
+  await expect.poll(()=>calls(info.fixture,'admin.booking.member-technicians.save').length).toBe(2);
+  expect(info.fixture.members[0].allowedTechnicianIds).toBe(null);
+});
 test('MEMBER_360 — status and grant actions, then history workspace member selector and categories',async({page:p},info)=>{
   await openMember360(p);
   const contact = p.locator('#memberRecordsOverview .member-records-overview-contact');
@@ -1198,13 +1225,13 @@ test('BOOKING_SHARED_SETTINGS — overnight hours, advance window, common time w
   Object.assign(info.fixture.settings,{slotBufferMinutes:10,maxEndOverrunMinutes:30});
   await booking(p,'bookingAdminSettingsSubtab');await fill(p,'bookingAdminStartTime','20:00');await fill(p,'bookingAdminEndTime','02:00');await fill(p,'bookingAdminSlotInterval','15');
   await expect(p.locator('#bookingAdminSlotBufferMinutes,#bookingAdminMaxEndOverrunMinutes')).toHaveCount(0);
-  await fill(p,'bookingAdminAdvanceDays','1');await fill(p,'bookingAdminMaxAdvanceDays','30');await fill(p,'bookingAdminPhoneNumber','06-1234567');await fill(p,'bookingAdminStoreServiceMinutes','15');
+  await fill(p,'bookingAdminAdvanceDays','1');await fill(p,'bookingAdminMaxAdvanceDays','30');await fill(p,'bookingAdminMaxAdvanceMonths','1');await fill(p,'bookingAdminPhoneNumber','06-1234567');await fill(p,'bookingAdminStoreServiceMinutes','15');
   await p.locator('#bookingAdminSnapshotLocationRequired').check();
   await p.evaluate(() => window.TicketLocationEditors.snapshot.set([{name:'QA 指定門市',latitude:25.033964,longitude:121.564468,radiusMeters:100}]));
   await expect(p.locator('#bookingAdminReminderEnabled, #bookingAdminReminderTime')).toHaveCount(0);await click(p,'bookingAdminSaveSettingsButton');
   await expect.poll(()=>calls(info.fixture,'admin.booking.settings.save').length).toBe(1);await expect(p.locator('#bookingAdminSettingsMessage')).toContainText('儲存');
-  expect(info.fixture.settings).toMatchObject({workEndTime:'02:00',phoneBookingNumber:'06-1234567',snapshotLocationRequired:true,slotBufferMinutes:10,maxEndOverrunMinutes:30});
-  await p.reload();await booking(p,'bookingAdminSettingsSubtab');await expect(p.locator('#bookingAdminPhoneNumber')).toHaveValue('06-1234567');
+  expect(info.fixture.settings).toMatchObject({workEndTime:'02:00',maxAdvanceMonths:1,phoneBookingNumber:'06-1234567',snapshotLocationRequired:true,slotBufferMinutes:10,maxEndOverrunMinutes:30});
+  await p.reload();await booking(p,'bookingAdminSettingsSubtab');await expect(p.locator('#bookingAdminPhoneNumber')).toHaveValue('06-1234567');await expect(p.locator('#bookingAdminMaxAdvanceMonths')).toHaveValue('1');
   await expect(p.locator('#bookingAdminSnapshotLocationRequired')).toBeChecked();await p.locator('#bookingAdminSnapshotLocationRequired').uncheck();
   await click(p,'bookingAdminSaveSettingsButton');await expect.poll(()=>info.fixture.settings.snapshotLocationRequired).toBe(false);
   for(const call of calls(info.fixture,'admin.booking.settings.save')){

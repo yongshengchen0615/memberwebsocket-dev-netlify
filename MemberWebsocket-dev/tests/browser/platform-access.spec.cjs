@@ -5272,8 +5272,8 @@ test('native merchant offer forms use exact tenant definitions and keep ticket c
  }catch(error){if(error.where)error.message+= ' ('+error.where+')';throw error;}finally{await h.db.close();}
 });
 
-test('native booking settings retain the real settings transactions without reading operational records',async({page})=>{
- test.setTimeout(45000);
+const runNativeBookingSettings=focused=>async({page})=>{
+ test.setTimeout(focused?30000:45000);
  const h=await businessFixture();
  try{
   await installRootSettingsFixture(h.db);
@@ -5338,6 +5338,25 @@ test('native booking settings retain the real settings transactions without read
   await h.db.exec(read('20261205164533_root_native_member_onsite_settings.sql'));
   await h.db.exec(read('20261205164538_root_native_member_onsite_general_settings.sql'));
   await h.db.exec(read('20261210222057_booking_store_service_name.sql'));
+  if(focused){
+  // Root fixture has a deliberately reduced booking schema; install the
+  // actual root settings patch against it, while the settings-chain fixture
+  // separately exercises the current/future-tenant installer and guard.
+  for (const tenant of [first,other])
+    await h.db.exec(`ALTER TABLE business_${tenant.id.replaceAll('-','')}.booking_settings ADD COLUMN max_advance_months integer CHECK(max_advance_months BETWEEN 0 AND 12)`);
+  const monthMigration=read('20261223040000_booking_calendar_month_limit.sql');
+  await h.db.exec(monthMigration.slice(monthMigration.indexOf('-- Root native')));
+
+   const policyMigration=read('20261223043000_member_booking_technician_policy.sql');
+   const setter=policyMigration.slice(policyMigration.indexOf('CREATE FUNCTION public.admin_member_booking_technician_policy('),policyMigration.indexOf('-- Check the final persisted assignments'));
+   for(const tenant of [first,other]){
+    const s='business_'+tenant.id.replaceAll('-','');
+    await h.db.exec(`ALTER TABLE ${s}.members ADD COLUMN booking_allowed_technician_ids uuid[]`);
+    await h.db.exec(setter.replaceAll('public.',s+'.'));
+   }
+   await h.db.exec(policyMigration.slice(policyMigration.indexOf('-- Root workbench:')));
+  }
+
   const typeSql=read('20260919084927_booking_service_type_completion_rewards.sql')
     .match(/create or replace function public\.save_booking_service_type\([\s\S]+?\$function\$;/)[0];
   const typeRemove=read('20260910233000_booking_admin_crud_batch.sql')
@@ -5381,16 +5400,50 @@ test('native booking settings retain the real settings transactions without read
   expect(catalog.settings).toMatchObject({pendingBookingLimit:0,storeServiceMinutes:10,slotBufferMinutes:10});
   expect(catalog).not.toHaveProperty('bookings');
   const config={expectedUpdatedAt:catalog.settings.updatedAt,pendingBookingLimit:2,storeServiceMinutes:45,storeServiceName:'  到店暖身  ',
-    workStartTime:'08:00',workEndTime:'23:00',minAdvanceDays:1,maxAdvanceDays:21,slotIntervalMinutes:15,
+    workStartTime:'08:00',workEndTime:'23:00',minAdvanceDays:1,maxAdvanceDays:21,...(focused?{maxAdvanceMonths:1}:{}),slotIntervalMinutes:15,
     snapshotLocationRequired:true,snapshotLocations:[{name:'測試門市',latitude:25,longitude:121,radiusMeters:100}],
     phoneBookingNumber:'0912345678'};
-  const saved=(await check('admin.booking.settings.save',config)).settings;
+  let saved=(await check('admin.booking.settings.save',config)).settings;
   expect(saved).toMatchObject({pendingBookingLimit:2,storeServiceMinutes:45,slotBufferMinutes:10,storeServiceName:'到店暖身',
-    reminderEnabled:true,minAdvanceDays:1,workStartTime:'08:00',snapshotLocations:config.snapshotLocations});
+    reminderEnabled:true,minAdvanceDays:1,...(focused?{maxAdvanceMonths:1}:{}),workStartTime:'08:00',snapshotLocations:config.snapshotLocations});
   expect((await call('admin.booking.settings.save',config)).body.error.code).toBe('BOOKING_SETTINGS_CONFLICT');
   expect((await check('admin.booking.manage.bootstrap')).settings.storeServiceName).toBe('到店暖身');
   expect((await call('admin.booking.settings.save',{...config,expectedUpdatedAt:saved.updatedAt,storeServiceName:'兩\n行'})).status).toBe(400);
   expect((await call('admin.booking.manage.bootstrap',{business:other.slug})).status).toBe(401);
+  if(focused){
+  expect((await h.db.query(`SELECT max_advance_months FROM business_${other.id.replaceAll('-','')}.booking_settings WHERE id=1`)).rows[0].max_advance_months).toBeNull();
+  for(const maxAdvanceMonths of [-1,13,1.5,'1']) expect((await call('admin.booking.settings.save',{...config,expectedUpdatedAt:saved.updatedAt,maxAdvanceMonths})).status).toBe(400);
+  const {maxAdvanceMonths:ignored,...legacyConfig}=config;
+  saved=(await check('admin.booking.settings.save',{...legacyConfig,expectedUpdatedAt:saved.updatedAt})).settings;
+  expect(saved.maxAdvanceMonths).toBe(1);
+  saved=(await check('admin.booking.settings.save',{...config,expectedUpdatedAt:saved.updatedAt,maxAdvanceMonths:0})).settings;
+  expect(saved.maxAdvanceMonths).toBe(0);
+  saved=(await check('admin.booking.settings.save',{...config,expectedUpdatedAt:saved.updatedAt,maxAdvanceMonths:null})).settings;
+  expect(saved.maxAdvanceMonths).toBeNull();
+  await h.db.exec('TRUNCATE public.api_rate_limits'); // New focused policy journey.
+
+
+   const lineUserId='U'+'7'.repeat(32);
+   for(const tenant of [first,other])await h.db.query(`INSERT INTO business_${tenant.id.replaceAll('-','')}.members(line_user_id,member_code,status,membership_status,is_test_account)
+    VALUES($1,'QA-894','active','active',true)`,[lineUserId]);
+   const original=await check('admin.booking.member-technicians.get',{lineUserId});
+   expect(original.member.allowedTechnicianIds).toBeNull();
+   expect(original.technicians).toContainEqual(expect.objectContaining({technicianId:technician}));
+   const policy={lineUserId,expectedUpdatedAt:original.member.updatedAt,allowedTechnicianIds:[technician]};
+   expect((await call('admin.booking.member-technicians.save',{...policy,business:other.slug})).status).toBe(401);
+   expect((await call('admin.booking.member-technicians.save',{...policy,allowedTechnicianIds:['90000000-0000-4000-8000-000000000001']})).status).toBe(400);
+   const changed=await check('admin.booking.member-technicians.save',policy);
+   expect(changed.member.allowedTechnicianIds).toEqual([technician]);
+   expect((await check('admin.booking.member-technicians.get',{lineUserId})).member).toEqual(changed.member);
+   expect((await call('admin.booking.member-technicians.save',policy)).status).toBe(409);
+   expect((await h.db.query(`SELECT booking_allowed_technician_ids FROM business_${other.id.replaceAll('-','')}.members WHERE line_user_id=$1`,[lineUserId])).rows[0].booking_allowed_technician_ids).toBeNull();
+   const cleared=await check('admin.booking.member-technicians.save',{...policy,expectedUpdatedAt:changed.member.updatedAt,allowedTechnicianIds:null});
+   expect(cleared.member.allowedTechnicianIds).toBeNull();
+   await h.db.query('UPDATE platform_private.super_admins SET enabled=false WHERE line_user_id=$1',[h.root]);
+   expect((await call('admin.booking.member-technicians.get',{lineUserId})).status).toBe(403);
+   return;
+  }
+
   const messages={expectedUpdatedAt:saved.updatedAt,requestId:crypto.randomUUID(),bookingNotice:'原表單預約規則',
    pendingMessage:'請候確認',reminderMessage:'請準時',onsiteEditMessage:'請至現場詢問',holidayNotice:'',outOfRangeNotice:''};
   const updated=await check('admin.booking.messages.save',messages);
@@ -6464,7 +6517,9 @@ test('native booking settings retain the real settings transactions without read
   expect((await call('admin.booking.resources.bootstrap')).status).toBe(403);
   expect((await call('admin.booking.risk.get')).status).toBe(403);
  }finally{await h.db.close();}
-});
+};
+test('native booking settings retain the real settings transactions without reading operational records',runNativeBookingSettings(false));
+test('native calendar month and member technician policy preserve version, isolated tenant and root authorization',runNativeBookingSettings(true));
 
 test('closed native technician roster preconfigures profiles without exposing or activating technicians',async()=>{
  const h=await businessFixture();

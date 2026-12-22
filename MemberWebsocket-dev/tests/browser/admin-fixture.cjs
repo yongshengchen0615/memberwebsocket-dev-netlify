@@ -67,6 +67,15 @@ function transport(s, action, p={}, slug='api',record=true) {
   if(action==='admin.bootstrap'  ||action==='admin.summary')return bootstrap();
   if(action==='admin.members.list')return page();
   if(action==='admin.members.presence.list')return {members:s.members};
+  if(action==='admin.booking.member-technicians.get'||action==='admin.booking.member-technicians.save'){
+    const m=s.members.find(m=>m.lineUserId===p.lineUserId);
+    if(!m)throw Object.assign(new Error('member missing'),{code:'MEMBER_NOT_FOUND'});
+    if(action.endsWith('.save')){
+      if(p.expectedUpdatedAt!==m.updatedAt)throw Object.assign(new Error('stale version'),{code:'CONFLICT'});
+      m.allowedTechnicianIds=p.allowedTechnicianIds;m.updatedAt=stamp();
+    }
+    return {member:{lineUserId:m.lineUserId,updatedAt:m.updatedAt,allowedTechnicianIds:m.allowedTechnicianIds??null},technicians:s.technicians.filter(t=>t.isActive)};
+  }
   if(action==='admin.member.update'){const m=s.members.find(m=>m.lineUserId===p.lineUserId);return {member:save('members','memberId',{...m,...p,...p.profile})};}
   if(action==='admin.member.remove'){const m=s.members.find(m=>m.lineUserId===p.lineUserId);if(m.memberCode!==p.confirmMemberCode)throw Object.assign(new Error('confirmation mismatch'),{code:'CONFIRMATION_MISMATCH'});s.members=s.members.filter(m=>m.lineUserId!==p.lineUserId);return {state:'complete',jobId:'qa-removal'};}
   if(action==='admin.member.force-logout'){s.members.find(m=>m.lineUserId===p.lineUserId).isOnline=false;return {revoked:true};}

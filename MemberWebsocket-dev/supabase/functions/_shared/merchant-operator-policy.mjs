@@ -67,7 +67,7 @@ const operatorActionGroups={
   'admin.booking.receipt.dismiss',
  ],
  'booking.settings':[
-  'admin.booking.settings.save','admin.booking.messages.save','admin.booking.pending-message.save',
+  'admin.booking.member-technicians.get','admin.booking.member-technicians.save','admin.booking.settings.save','admin.booking.messages.save','admin.booking.pending-message.save',
   'admin.booking.reminder-message.save','admin.booking.type.create','admin.booking.type.update',
   'admin.booking.type.reorder','admin.booking.type.delete','admin.booking.service.save',
   'admin.booking.service.delete','admin.booking.services.batch','admin.booking.price.publish',
@@ -209,7 +209,7 @@ export function assertOperatorAction(details,endpoint,action,body){
   return;
  }
  if(details==null)return;
- if(action==='admin.member-records.list'&&!memberRecordsAllowed(details))
+ if((action==='admin.member-records.list'||action==='admin.booking.member-technicians.get'||action==='admin.booking.member-technicians.save')&&!memberRecordsAllowed(details))
   throw Object.assign(Error('你沒有查看會員使用紀錄的權限，請聯絡總管理員。'),{status:403,code:'OPERATOR_ACTION_FORBIDDEN'});
  const requirements=operatorActionRequirements(endpoint,action,body);
  if(!Array.isArray(details)||requirements===null||!requirements.every(permission=>acceptsOperatorPermission(details,permission,endpoint,action))){

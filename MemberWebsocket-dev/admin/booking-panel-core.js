@@ -60,7 +60,7 @@
       && ['points','events','calendar'].some(feature=>window.BusinessWorkspace?.allows?.(feature)===true)
     : ['points','events','calendar'].some(feature=>window.BusinessWorkspace?.allows?.(feature)!==false);
   const canConfigureSnapshot=()=>snapshotModeAllowed()||Boolean(window.NativeAdminWorkbench&&canConfigureBooking());
-  const SETTINGS_INPUT_IDS = ['bookingAdminStartTime','bookingAdminEndTime','bookingAdminSlotInterval','bookingAdminAdvanceDays','bookingAdminMaxAdvanceDays','bookingAdminPendingBookingLimit','bookingAdminPhoneNumber','bookingAdminStoreServiceName','bookingAdminStoreServiceMinutes','bookingAdminSnapshotLocationRequired'];
+  const SETTINGS_INPUT_IDS = ['bookingAdminStartTime','bookingAdminEndTime','bookingAdminSlotInterval','bookingAdminAdvanceDays','bookingAdminMaxAdvanceDays','bookingAdminMaxAdvanceMonths','bookingAdminPendingBookingLimit','bookingAdminPhoneNumber','bookingAdminStoreServiceName','bookingAdminStoreServiceMinutes','bookingAdminSnapshotLocationRequired'];
   const MESSAGE_INPUT_IDS = ['bookingAdminNotice','bookingAdminOnsiteEditMessage','bookingAdminHolidayNotice','bookingAdminOutOfRangeNotice','bookingAdminPendingMessage','bookingAdminReminderMessage'];
   const els = {};
   let phoneRequiredGuard, phoneMissingFields;
@@ -165,6 +165,11 @@
                   <span>最多可預約幾天內</span>
                   <div class="booking-admin-number-field"><input id="bookingAdminMaxAdvanceDays" type="number" min="0" max="365" step="1" value="0" required><span aria-hidden="true">天</span></div>
                   <small>例如 20 代表最遠可預約今天起 20 天內；設定 0 代表不限制最遠日期。</small>
+                </label>
+                <label class="booking-admin-settings-field">
+                  <span>最多可預約到第幾個月</span>
+                  <div class="booking-admin-number-field"><input id="bookingAdminMaxAdvanceMonths" type="number" min="0" max="12" step="1" inputmode="numeric" placeholder="不限"><span aria-hidden="true">月</span></div>
+                  <small>0 代表本月底，1 代表下個月月底；留空不限制月份。與可預約天數相比，以較早的日期為準。</small>
                 </label>
               </section>
 
@@ -479,7 +484,7 @@
 
   function cacheElements() {
     [
-      'bookingTab','bookingPanel','bookingAdminSyncStatus','bookingAdminSettingsForm','bookingAdminStartTime','bookingAdminEndTime','bookingAdminSlotInterval','bookingAdminHoursPreview','bookingAdminAdvanceDays','bookingAdminMaxAdvanceDays','bookingAdminPendingBookingLimit','bookingAdminPhoneNumber','bookingAdminStoreServiceName','bookingAdminStoreServiceMinutes','bookingAdminSnapshotLocationRequired','bookingAdminNotice','bookingAdminOnsiteEditMessage','bookingAdminHolidayNotice','bookingAdminOutOfRangeNotice','bookingAdminMessagesForm','bookingAdminMessagesStatus','bookingAdminMessagesDraftStatus','bookingAdminMessagesSave','bookingAdminMessagesDiscard','bookingAdminPendingMessage','bookingAdminPendingMessagePreview','bookingAdminReminderMessage','bookingAdminReminderMessagePreview','bookingAdminSettingsMessage','bookingAdminDraftStatus','bookingAdminDiscardSettingsButton','bookingAdminSaveSettingsButton',
+      'bookingTab','bookingPanel','bookingAdminSyncStatus','bookingAdminSettingsForm','bookingAdminStartTime','bookingAdminEndTime','bookingAdminSlotInterval','bookingAdminHoursPreview','bookingAdminAdvanceDays','bookingAdminMaxAdvanceDays','bookingAdminMaxAdvanceMonths','bookingAdminPendingBookingLimit','bookingAdminPhoneNumber','bookingAdminStoreServiceName','bookingAdminStoreServiceMinutes','bookingAdminSnapshotLocationRequired','bookingAdminNotice','bookingAdminOnsiteEditMessage','bookingAdminHolidayNotice','bookingAdminOutOfRangeNotice','bookingAdminMessagesForm','bookingAdminMessagesStatus','bookingAdminMessagesDraftStatus','bookingAdminMessagesSave','bookingAdminMessagesDiscard','bookingAdminPendingMessage','bookingAdminPendingMessagePreview','bookingAdminReminderMessage','bookingAdminReminderMessagePreview','bookingAdminSettingsMessage','bookingAdminDraftStatus','bookingAdminDiscardSettingsButton','bookingAdminSaveSettingsButton',
       'bookingAdminNewTypeButton','bookingAdminTypeMessage','bookingAdminTypeList','bookingAdminTypeEmpty','bookingAdminTypeOrderStatus','bookingAdminDiscardTypeOrderButton','bookingAdminSaveTypeOrderButton','bookingAdminServiceCount','bookingAdminPendingCount','bookingAdminAccessiblePendingCount','bookingAdminConfirmedCount',
       'bookingAdminSubtabs','bookingAdminTechnicianSubtabs','technicianPanel','technicianCatalogStatus','bookingAdminTechniciansSubtab','bookingAdminServicesSubtab','bookingAdminSettingsSubtab','bookingAdminMessagesSubtab','bookingAdminRiskSubtab','bookingAdminRiskPanel','bookingAdminRiskMount','bookingAdminRiskOpenAdvanceSettings','bookingAdminQueueSubtab','bookingAdminQueueSubtabCount','bookingAdminTechniciansPanel','bookingAdminServicesPanel','bookingAdminSettingsPanel','bookingAdminMessagesPanel','bookingAdminQueuePanel','bookingAdminStandardMode','bookingAdminAccessibleMode','bookingAdminStandardModeCount','bookingAdminAccessibleModeCount','bookingAdminStandardQueueView','bookingAdminNewServiceButton','bookingAdminBatchAddButton','bookingAdminBatchEditButton','bookingAdminBatchDeleteButton','bookingAdminServiceMessage','bookingAdminServiceList','bookingAdminPendingServiceEdits','bookingAdminPendingServiceRemovals','bookingAdminServiceEmpty','bookingAdminQueue','bookingAdminQueueMessage','bookingAdminQueueEmpty','bookingAdminPhoneCreateButton',
       'bookingAdminCrudModal','bookingAdminCrudModalTitle','bookingAdminCrudModalBody','bookingAdminCrudModalClose'
@@ -1550,6 +1555,7 @@
     els.bookingAdminSlotInterval.value = String(Number(settings.slotIntervalMinutes || 30));
     els.bookingAdminAdvanceDays.value = String(Number(settings.minAdvanceDays || 0));
     els.bookingAdminMaxAdvanceDays.value = String(Number(settings.maxAdvanceDays || 0));
+    els.bookingAdminMaxAdvanceMonths.value = settings.maxAdvanceMonths == null ? '' : String(settings.maxAdvanceMonths);
     els.bookingAdminPendingBookingLimit.value = String(Number(settings.pendingBookingLimit ?? 0));
     els.bookingAdminPhoneNumber.value = String(settings.phoneBookingNumber || '');
     els.bookingAdminStoreServiceName.value = String(settings.storeServiceName || '店內服務');
@@ -1991,6 +1997,9 @@
     if (state.busy || !canConfigureBooking() || !canUseBookingSetting('shared')) return;
     const minAdvanceDays = Number(els.bookingAdminAdvanceDays.value);
     const maxAdvanceDays = Number(els.bookingAdminMaxAdvanceDays.value);
+    const monthInput = els.bookingAdminMaxAdvanceMonths;
+    const maxAdvanceMonths = monthInput.value === '' ? null : monthInput.valueAsNumber;
+    const monthsChanged = maxAdvanceMonths !== (state.booking.settings?.maxAdvanceMonths ?? null);
     const pendingBookingLimit = els.bookingAdminPendingBookingLimit.valueAsNumber;
     const storeServiceNameInput = String(els.bookingAdminStoreServiceName.value || '');
     const trimmedStoreServiceName = storeServiceNameInput.trim();
@@ -2004,6 +2013,7 @@
     const phoneBookingNumber = String(els.bookingAdminPhoneNumber.value || '').trim();
     if (!Number.isInteger(minAdvanceDays) || minAdvanceDays < 0 || minAdvanceDays > 365) return showMessage(els.bookingAdminSettingsMessage, '提前預約天數必須介於 0–365 天。', 'error');
     if (!Number.isInteger(maxAdvanceDays) || maxAdvanceDays < 0 || maxAdvanceDays > 365) return showMessage(els.bookingAdminSettingsMessage, '最遠可預約天數必須介於 0–365 天；0 代表不限制。', 'error');
+    if (monthInput.validity?.badInput || maxAdvanceMonths !== null && (!Number.isInteger(maxAdvanceMonths) || maxAdvanceMonths < 0 || maxAdvanceMonths > 12)) return showMessage(els.bookingAdminSettingsMessage, '最多可預約月份須介於 0–12；留空代表不限。', 'error');
     if (!Number.isInteger(pendingBookingLimit) || pendingBookingLimit < 0 || pendingBookingLimit > 100) return showMessage(els.bookingAdminSettingsMessage, '每位用戶待確認預約上限必須介於 0–100 筆；0 代表不限制。', 'error');
     if (maxAdvanceDays > 0 && maxAdvanceDays < minAdvanceDays) return showMessage(els.bookingAdminSettingsMessage, '最遠可預約天數不可小於需要提前的天數。', 'error');
     if (phoneBookingNumber && (phoneBookingNumber.length > 25 || !/^[+]?[0-9][0-9 ()-]{4,24}$/.test(phoneBookingNumber) || (phoneBookingNumber.match(/[0-9]/g) || []).length < 6 || (phoneBookingNumber.match(/[0-9]/g) || []).length > 15)) return showMessage(els.bookingAdminSettingsMessage, '店家電話格式錯誤，請使用 6–15 位數字，可搭配 +、空格、括號或連字號。', 'error');
@@ -2040,6 +2050,7 @@
         slotIntervalMinutes,
         minAdvanceDays,
         maxAdvanceDays,
+        ...(monthsChanged ? { maxAdvanceMonths } : {}),
         pendingBookingLimit,
         phoneBookingNumber,
         storeServiceMinutes,
@@ -2048,7 +2059,7 @@
         snapshotLocations,
         expectedUpdatedAt: state.settingsDraftVersion,
       }, true);
-      if (!result.settings || !result.settings.updatedAt || (storeServiceNameChanged && result.settings.storeServiceName !== storeServiceName))
+      if (!result.settings || !result.settings.updatedAt || (monthsChanged && result.settings.maxAdvanceMonths !== maxAdvanceMonths) || (storeServiceNameChanged && result.settings.storeServiceName !== storeServiceName))
         throw clientError('API_RESPONSE_UNCERTAIN', '儲存回應缺少可確認的版本或名稱；請重新載入核對後再操作。');
       state.booking.settings = result.settings;
       renderSettings(true);

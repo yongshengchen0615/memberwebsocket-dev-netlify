@@ -23,6 +23,7 @@ const group = {
 
 function buildSlots(holiday = false, configuredGroup = group) {
   const context = {
+    bookingHorizonEnd: require('../supabase/functions/_shared/booking-date-horizon.mjs').latestBookingDate,
     normalizeGroup: async () => configuredGroup,
     buildTechnicianAvailability,
     TextEncoder, ReadableStream, Response, cors: () => ({}),
@@ -468,4 +469,11 @@ test('every availability surface reuses the bounded holiday filter', () => {
   settings.push("allow_member_onsite_female","allow_member_onsite_general");
   const actualFields = [...new Set(Array.from(source.matchAll(/\bsettings\.([a-z_]+)/g), value=>value[1]))].sort();
   assert.deepEqual([...settings].sort(),actualFields);
+});
+
+test('group slots reject a date beyond configured calendar month even if day limit allows it', async () => {
+  const cfg={...group,settings:{...group.settings,min_advance_days:0,max_advance_days:90,max_advance_months:1}};
+  const result=await buildSlots(false,cfg)(null,null,{bookingDate:'2026-11-01'});
+  assert.equal(result.latestBookingDate,'2026-10-31');
+  assert.equal(result.slots.length,0);
 });

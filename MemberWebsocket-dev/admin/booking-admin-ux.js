@@ -6,7 +6,7 @@
   const bookingWrites = new Set([
     'admin.booking.type.create', 'admin.booking.type.update', 'admin.booking.type.delete',
     'admin.booking.service.save', 'admin.booking.service.delete', 'admin.booking.services.batch',
-    'admin.booking.settings.save', 'admin.booking.messages.save',
+    'admin.booking.settings.save', 'admin.booking.messages.save', 'admin.booking.member-technicians.save',
     'admin.booking.phone.create', 'admin.booking.items.update',
     'admin.booking.participants.items.update', 'admin.booking.participants.technicians.update',
     'admin.booking.benefits.update', 'admin.booking.status.update',

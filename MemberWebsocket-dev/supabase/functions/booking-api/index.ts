@@ -1,3 +1,5 @@
+import { memberTechnicianIds, memberTechnicianAllowed } from '../_shared/member-booking-technician-policy.mjs';
+import { latestBookingDate as bookingHorizonEnd } from "../_shared/booking-date-horizon.mjs";
 import { displayStoreServiceName } from "../_shared/store-service-name.mjs";
 import { normalizeBookingReminder, bookingReminderMatches } from "../_shared/booking-reminder-preference.mjs";
 import { adminDayBookingCopy, verifiedFrontdeskReplacements } from "../_shared/admin-booking-day-copy.ts";
@@ -120,6 +122,7 @@ function mapDatabaseError(error: unknown): ApiError {
     ["INVALID_PARTY_SIZE",400,"INVALID_PARTY_SIZE","預約人數超出目前允許範圍。"],
     ["BOOKING_PROFILE_GENDER_MISMATCH",400,"BOOKING_PROFILE_GENDER_MISMATCH","第一位預約人的性別需與客人稱謂一致。"],
     ["BOOKING_ONSITE_UNAVAILABLE",409,"BOOKING_ONSITE_UNAVAILABLE","現場安排條件已變更，請重新整理並選擇可服務的技師。"],
+    ["MEMBER_TECHNICIAN_RESTRICTED",409,"MEMBER_TECHNICIAN_RESTRICTED","請選擇商家為你開放的技師。"],
     ["BOOKING_TECHNICIAN_UNAVAILABLE",409,"BOOKING_TECHNICIAN_UNAVAILABLE","此時段不在技師可服務時間內，請重新選擇。"],
     ["BOOKING_NOT_FOUND",404,"BOOKING_NOT_FOUND","找不到這筆預約。"],
     ["BOOKING_UNAVAILABLE",403,"FEATURE_DISABLED","此商家目前未提供預約服務。"],
@@ -348,6 +351,8 @@ function settingsClient(row: any): Json {
     slotBufferMinutes: Number(row?.slot_buffer_minutes ?? 0),
     minAdvanceDays: Number(row?.min_advance_days || 0),
     maxAdvanceDays: Number(row?.max_advance_days || 0),
+    maxAdvanceMonths: row?.max_advance_months ?? null,
+    latestBookingDate: row ? bookingHorizonEnd(memberBookingToday(row), Number(row.max_advance_days || 0), row.max_advance_months) || null : null,
     phoneBookingNumber: String(row?.phone_booking_number || ""),
     bookingNotice: String(row?.booking_notice ?? ""),
     onsiteEditMessage: String(row?.onsite_edit_message || "此預約已超過線上可修改時間，請至現場洽詢修改預約。"),
@@ -571,7 +576,7 @@ function assertBookingDateWindow(date: string, settings: any): void {
   const today = memberBookingToday(settings);
   const earliestBookingDate = addDays(today, Number(settings?.min_advance_days || 0));
   const maxAdvanceDays = Number(settings?.max_advance_days || 0);
-  const latestBookingDate = maxAdvanceDays > 0 ? addDays(today, maxAdvanceDays) : "";
+  const latestBookingDate = bookingHorizonEnd(today, maxAdvanceDays, settings.max_advance_months);
   if (date < earliestBookingDate) throw new ApiError(409, "BOOKING_TOO_EARLY", "尚未符合提前預約天數，請選擇較晚的日期。");
   if (latestBookingDate && date > latestBookingDate) throw new ApiError(409, "BOOKING_TOO_FAR", "此日期超過可預約範圍，請選擇較近的日期。");
 }
@@ -715,6 +720,10 @@ async function generateSlots(supabase: SupabaseClient, body: Json, member: any, 
   }
   assertLegacyMemberGender(member);
   const settings = knownSettings ?? (await memberBookingSettings(supabase, member)).settings;
+  if (member?.booking_allowed_technician_ids != null &&
+      !memberTechnicianAllowed(memberTechnicianIds(member), settings.require_primary_technician === false ? null : settings.primary_technician_id)) {
+    throw new ApiError(409,"MEMBER_TECHNICIAN_RESTRICTED","請重新開啟預約頁，選擇商家為你開放的技師。");
+  }
   const useRoster = Boolean(member && settings.technician_hours_enabled === true);
   if (useRoster && !items.some(item => item.serviceId === STORE_SERVICE_ID)) {
     const store = await supabase.from("booking_services").select("*").eq("id", STORE_SERVICE_ID).maybeSingle();
@@ -730,7 +739,7 @@ async function generateSlots(supabase: SupabaseClient, body: Json, member: any, 
     : currentBusinessDate(taipeiDate(), taipeiMinutes(), settings.work_start_time, settings.work_end_time);
   const earliestBookingDate = addDays(today, Number(settings.min_advance_days || 0));
   const maxAdvanceDays = Number(settings.max_advance_days || 0);
-  const latestBookingDate = maxAdvanceDays > 0 ? addDays(today, maxAdvanceDays) : "";
+  const latestBookingDate = bookingHorizonEnd(today, maxAdvanceDays, settings.max_advance_months);
   if (date < earliestBookingDate || (latestBookingDate && date > latestBookingDate)) {
     return {
       serverNow: new Date().toISOString(),
@@ -872,7 +881,7 @@ async function adminPhoneRosterSlots(supabase: SupabaseClient, body: Json, setti
   }
   const today = taipeiDate();
   const earliestBookingDate = addDays(today, Number(settings.min_advance_days) || 0);
-  const latestBookingDate = Number(settings.max_advance_days) > 0 ? addDays(today, Number(settings.max_advance_days)) : null;
+  const latestBookingDate = bookingHorizonEnd(today, Number(settings.max_advance_days || 0), settings.max_advance_months) || null;
   const quote = { serverNow: new Date().toISOString(), settings: settingsClient(settings), storeServiceMinutes,
     totalDurationMinutes: duration, earliestBookingDate, latestBookingDate, slots: [] as Record<string, unknown>[] };
   if (date < earliestBookingDate || (latestBookingDate && date > latestBookingDate)) return quote;
@@ -1011,6 +1020,10 @@ async function userCreate(supabase: SupabaseClient, identity: Identity, member: 
   const reminder = normalizeMemberReminder(body);
 
   const useRoster = settings.technician_hours_enabled === true;
+  if (member?.booking_allowed_technician_ids != null &&
+      !memberTechnicianAllowed(memberTechnicianIds(member), settings.require_primary_technician === false ? null : settings.primary_technician_id)) {
+    throw new ApiError(409,"MEMBER_TECHNICIAN_RESTRICTED","請重新開啟預約頁，選擇商家為你開放的技師。");
+  }
   const created = await supabase.rpc(useRoster ? "create_group_booking_with_benefits_reminder_v2" : "create_booking_bundle_with_benefits_reminder", {
     p_request_id: requestId,
     p_member_id: member.id,
@@ -1069,6 +1082,10 @@ async function userUpdate(supabase: SupabaseClient, identity: Identity, member: 
   const benefits = await validateBookingBenefitSelectionLimit(supabase, body.benefits);
   const reminder = normalizeMemberReminder(body);
   const useRoster = settings.technician_hours_enabled === true;
+  if (member?.booking_allowed_technician_ids != null &&
+      !memberTechnicianAllowed(memberTechnicianIds(member), settings.require_primary_technician === false ? null : settings.primary_technician_id)) {
+    throw new ApiError(409,"MEMBER_TECHNICIAN_RESTRICTED","請重新開啟預約頁，選擇商家為你開放的技師。");
+  }
   const result = await supabase.rpc(useRoster ? "update_group_booking_with_benefits_reminder_v2" : "update_booking_bundle_with_benefits_reminder", {
     p_booking_id: bookingId, p_member_id: member.id,
     p_expected_updated_at: expectedUpdatedAt, p_request_id: requestId,

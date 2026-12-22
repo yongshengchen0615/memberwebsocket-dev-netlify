@@ -76,6 +76,44 @@ test('AC-STORE-NAME-006: settings transaction preserves snapshots, old clients a
   await prepare(name(3));
   await q('select public.platform_provision_business($1)',[id(3)]);
   assert.equal((await save(name(3),null)).store_service_name,'店內服務');
+  // Install the additive horizon contract after the existing settings transaction.
+  const prepareGuard=async schema=>{
+    await db.exec(`create function ${schema}.enforce_booking_advance_window() returns trigger language plpgsql as $$
+      declare v_settings ${schema}.booking_settings%rowtype; v_today date:=current_date; v_max_days integer:=0;
+      begin select * into v_settings from ${schema}.booking_settings where id=1;
+       v_max_days:=coalesce(v_max_days,0);
+       IF v_max_days>0 AND new.booking_date>v_today+v_max_days
+       THEN RAISE EXCEPTION 'BOOKING_TOO_FAR'; END IF;
+       RETURN new;
+      end $$;
+      create table ${schema}.horizon_bookings(booking_date date);
+      create trigger horizon_guard before insert on ${schema}.horizon_bookings for each row execute function ${schema}.enforce_booking_advance_window();`);
+  };
+  for(const schema of ['public',name(1),name(2),name(3)]) await prepareGuard(schema);
+  await db.exec(source('20261223040000_booking_calendar_month_limit.sql').split('-- Root native')[0]);
+  const save14=(schema,months,at,actor='fixture-admin')=>q(
+    `select ${schema}.save_booking_shared_settings_v14(${(args13+',integer').split(',').map((type,i)=>'$'+(i+1)+'::'+type).join(',')}) as saved`,
+    [...sqlArgs(null,at,actor),months]).then(x=>x[0].saved);
+  assert.equal((await save14(name(1),0,await getVersion(name(1)))).settings.max_advance_months,0);
+  await q(`insert into ${name(1)}.horizon_bookings values((date_trunc('month',current_date)+interval '1 month -1 day')::date)`);
+  await assert.rejects(q(`insert into ${name(1)}.horizon_bookings values((date_trunc('month',current_date)+interval '1 month')::date)`),/BOOKING_TOO_FAR/);
+  await q(`insert into ${name(2)}.horizon_bookings values((date_trunc('month',current_date)+interval '1 month')::date)`);
+  assert.equal((await save(name(1),null,await getVersion(name(1)))).settings.max_advance_months,0);
+  await assert.rejects(save14(name(1),13,await getVersion(name(1))),/INVALID_MAX_ADVANCE_MONTHS/);
+  await assert.rejects(save14(name(1),1,version),/BOOKING_SETTINGS_CONFLICT/);
+  await assert.rejects(save14(name(1),1,await getVersion(name(1)),'unauthorized'),/ADMIN_REQUIRED/);
+  assert.equal((await save14(name(1),null,await getVersion(name(1)))).settings.max_advance_months,null);
+  await q(`insert into ${name(1)}.horizon_bookings values((date_trunc('month',current_date)+interval '13 months')::date)`);
+  await db.exec(`insert into platform_private.tenants values ('${id(4)}','${name(4)}');`);
+  await prepare(name(4));
+  await prepareGuard(name(4));
+  await q('select public.platform_provision_business($1)',[id(4)]);
+  assert.equal((await save14(name(4),1,await getVersion(name(4)))).settings.max_advance_months,1);
+  await q(`insert into ${name(4)}.horizon_bookings values((date_trunc('month',current_date)+interval '2 months -1 day')::date)`);
+  await assert.rejects(q(`insert into ${name(4)}.horizon_bookings values((date_trunc('month',current_date)+interval '2 months')::date)`),/BOOKING_TOO_FAR/);
+  const v14signature=`${name(1)}.save_booking_shared_settings_v14(${args13},integer)`;
+  assert.deepEqual((await q("select has_function_privilege('anon',$1,'EXECUTE') as anon, has_function_privilege('authenticated',$1,'EXECUTE') as authenticated, has_function_privilege('service_role',$1,'EXECUTE') as service",[v14signature]))[0],
+    {anon:false,authenticated:false,service:true});
   const signature=`${name(1)}.save_booking_shared_settings_v13(${args13})`;
   const {anon,authenticated,service}= (await q("select has_function_privilege('anon',$1,'EXECUTE') as anon, has_function_privilege('authenticated',$1,'EXECUTE') as authenticated, has_function_privilege('service_role',$1,'EXECUTE') as service",[signature]))[0];
   assert.deepEqual({anon,authenticated,service},{anon:false,authenticated:false,service:true});

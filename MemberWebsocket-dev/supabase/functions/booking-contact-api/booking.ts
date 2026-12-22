@@ -53,6 +53,7 @@ export function mapDbError(error: any): ApiError {
   if (capError) return new ApiError(409, capError.code, capError.message);
   const message = `${error?.message || ""} ${error?.details || ""}`;
   const rules: Array<[string, number, string, string]> = [
+    ["MEMBER_TECHNICIAN_RESTRICTED", 409, "MEMBER_TECHNICIAN_RESTRICTED", "請選擇商家為你開放的技師。"],
     ["BOOKING_CONFLICT", 409, "BOOKING_CONFLICT", "預約已被更新，請重新整理後再操作。"],
     ["BOOKING_NOT_EDITABLE", 409, "BOOKING_NOT_EDITABLE", "這筆預約目前無法修改。"],
     ["BOOKING_SLOT_TAKEN", 409, "BOOKING_SLOT_TAKEN", "這段時間剛剛已被其他會員預約，請選擇其他時間。"],

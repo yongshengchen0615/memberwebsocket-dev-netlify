@@ -1,6 +1,7 @@
 const {test}=require('node:test');const assert=require('node:assert/strict');
 const fs=require('./helpers/edge-test-fs.cjs');const path=require('node:path');const vm=require('node:vm');
 const {stripTypeScriptTypes}=require('node:module');
+const memberTechnicianPolicy=require('../supabase/functions/_shared/member-booking-technician-policy.mjs');
 const primary='10000000-0000-4000-8000-000000000001',other='10000000-0000-4000-8000-000000000002',service='20000000-0000-4000-8000-000000000001';
 const store='00000000-0000-4000-8000-000000000010';
 for(const slug of ['booking-group-api','booking-group-slots-api']) {
@@ -8,7 +9,7 @@ for(const slug of ['booking-group-api','booking-group-slots-api']) {
  const code=stripTypeScriptTypes(source.replace(/^import .*;\r?\n/gm,''));
  const policyCode=fs.readFileSync(path.join(__dirname,'../supabase/functions/_shared/booking-technician-eligibility.mjs'),'utf8').replace(/^export /gm,'');
  const {bookingTechnicianViolation,memberOnsiteViolation}=vm.runInNewContext(policyCode+'\n({bookingTechnicianViolation,memberOnsiteViolation})');
- const handlers=vm.runInNewContext(code+'\n({normalizeGroup, slots, '+(slug==='booking-group-api'?'createBooking, updateBooking':'')+'})',{Deno:{env:{get:()=>''},serve(){}},TextEncoder,AbortSignal,bookingTechnicianViolation,memberOnsiteViolation});
+ const handlers=vm.runInNewContext(code+'\n({normalizeGroup, slots, '+(slug==='booking-group-api'?'createBooking, updateBooking':'')+'})',{Deno:{env:{get:()=>''},serve(){}},TextEncoder,AbortSignal,bookingTechnicianViolation,memberOnsiteViolation,businessContext:()=>null,...memberTechnicianPolicy});
  const actual=handlers.normalizeGroup;
  const normalize=(client,body)=>slug==='booking-group-api'?actual(client,{id:'member-verified'},body):actual(client,body);
  function db(required=true,primaryId=primary,allowOnsite=undefined,restricted=false) {
@@ -44,6 +45,17 @@ for(const slug of ['booking-group-api','booking-group-slots-api']) {
   await assert.rejects(normalize(db(false,null),body('10000000-0000-4000-8000-000000000099')),{code:'BOOKING_TECHNICIAN_DISABLED'});
   const p=body(other).participants[0];await assert.rejects(normalize(db(false,null),{participants:[p,p]}),{code:'DUPLICATE_PARTICIPANT_TECHNICIAN'});
   await assert.rejects(normalize(db(true,null),body(null)),{code:'BOOKING_PRIMARY_TECHNICIAN_MISSING'});
+ });
+ test(slug+' only reads and accepts verified member technician list, including rejecting unassigned and forged IDs',async()=>{
+  const verified={id:'member-verified',booking_allowed_technician_ids:[other]};
+  const invoke=(client,selection)=>slug==='booking-group-api'
+    ?actual(client,verified,{...body(selection),booking_allowed_technician_ids:[primary]})
+    :actual(client,{...body(selection),booking_allowed_technician_ids:[primary]},'',false,memberTechnicianPolicy.memberTechnicianIds(verified));
+  const result=await invoke(db(false,null),other);
+  assert.deepEqual(Array.from(result.activeTechnicians,x=>x.id),[other]);
+  await assert.rejects(invoke(db(false,null),primary),{code:'MEMBER_TECHNICIAN_RESTRICTED'});
+  await assert.rejects(invoke(db(false,null),null),{code:'MEMBER_TECHNICIAN_RESTRICTED'});
+  await assert.rejects(invoke(db(true,primary),other),{code:'BOOKING_PRIMARY_TECHNICIAN_DISABLED'});
  });
  test(slug+' enforces merchant onsite policy, item and participant gender regardless of supplied flags',async()=>{
   const onsite={...body(null).participants[0],gender:'female'};

@@ -31,3 +31,10 @@ test('AC-STORE-NAME-003: the label contract rejects control characters, long val
  }
  assert.equal((await read({storeServiceName:'😀'.repeat(60)})).storeServiceName,'😀'.repeat(60));
 });
+test('calendar month horizon distinguishes omitted, null, zero, and invalid values', async () => {
+ assert.equal(Object.hasOwn(await read({}),'maxAdvanceMonths'),false);
+ for(const maxAdvanceMonths of [null,0,1,12])
+  assert.equal((await read({maxAdvanceMonths})).maxAdvanceMonths,maxAdvanceMonths);
+ for(const maxAdvanceMonths of [-1,13,1.5,'1',true,{},[]])
+  await assert.rejects(read({maxAdvanceMonths}),error=>error?.code==='PLATFORM_INVALID_INPUT');
+});
