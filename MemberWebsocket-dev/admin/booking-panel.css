@@ -775,18 +775,18 @@
   background:color-mix(in srgb,var(--theme-surface-raised,#203631) 86%,var(--phone-type-accent))
 }
 
-/* Only apply this compact disclosure to the general booking queue. */
-#bookingAdminQueue .booking-general-compact-summary {
+/* Share the compact disclosure between general and cancelled booking queues. */
+:is(#bookingAdminQueue,#bookingCancellationReviewList) .booking-general-compact-summary {
   cursor: pointer;
   padding: 6px 4px;
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
-#bookingAdminQueue .booking-general-compact-summary > :is(span,strong) {
+:is(#bookingAdminQueue,#bookingCancellationReviewList) .booking-general-compact-summary > :is(span,strong) {
   display: inline-block;
   margin-inline: 0 12px;
 }
-#bookingAdminQueue .booking-compact-copy-button {
+:is(#bookingAdminQueue,#bookingCancellationReviewList) .booking-compact-copy-button {
   display: block;
   width: max-content;
   max-width: 100%;
@@ -794,19 +794,19 @@
   margin: 6px 0 0;
   white-space: normal;
 }
-#bookingAdminQueue .booking-general-collapsible[open] .booking-compact-copy-button {
+:is(#bookingAdminQueue,#bookingCancellationReviewList) .booking-general-collapsible[open] .booking-compact-copy-button {
   display: none;
 }
-#bookingAdminQueue .booking-general-compact-summary:focus-visible {
+:is(#bookingAdminQueue,#bookingCancellationReviewList) .booking-general-compact-summary:focus-visible {
   outline: 2px solid currentColor;
   outline-offset: 3px;
   border-radius: 4px;
 }
-#bookingAdminQueue .booking-general-collapsible[open] > .booking-general-compact-summary {
+:is(#bookingAdminQueue,#bookingCancellationReviewList) .booking-general-collapsible[open] > .booking-general-compact-summary {
   margin-bottom: 10px;
 }
 @media (max-width: 680px) {
-  #bookingAdminQueue .booking-general-compact-summary > :is(span,strong) {
+  :is(#bookingAdminQueue,#bookingCancellationReviewList) .booking-general-compact-summary > :is(span,strong) {
     display: block;
     margin-inline: 0;
   }

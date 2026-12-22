@@ -2176,7 +2176,15 @@ test('BOOKING_COMPLETED_CORRECTION — preview, reason, confirmation and persist
 });
 for(const width of [390,1280])test('BOOKING_CANCELLATION_COPY_'+width+' — actual cancelled history copy and overnight label do not mutate bookings',async({page:p},info)=>{
  if(typeof p.setViewportSize==='function')await p.setViewportSize({width,height:844});seedBooking(info.fixture,'cancelled');Object.assign(info.fixture.bookings[0],{bookingDate:'2026-12-31',startTime:'23:30',endTime:'00:00',startAt:'2026-12-31T23:30:00',endAt:'2027-01-01T00:00:00',cancelledAt:version,cancellationReviewedAt:version});
- await booking(p,'bookingAdminQueueSubtab');await click(p,'bookingCancelledFilter');await p.locator('#bookingCancellationReviewList .booking-copy-button').click();
+ await booking(p,'bookingAdminQueueSubtab');await click(p,'bookingCancelledFilter');
+ const card=p.locator('#bookingCancellationReviewList details.booking-general-collapsible');
+ await expect(card).toHaveCount(1);await expect(card).not.toHaveAttribute('open','');
+ const compact=card.locator('summary.booking-general-compact-summary');
+ await expect(compact).toContainText('日期：2026-12-31');await expect(compact).toContainText('預約人：QA先生');
+ await compact.locator('.booking-compact-copy-button').click();await expect(card).not.toHaveAttribute('open','');
+ await compact.click();await expect(card).toHaveAttribute('open','');await expect(card.locator('.booking-received-summary')).toBeVisible();
+ await card.locator('.booking-received-summary .booking-copy-button').click();
+ await compact.click();await expect(card).not.toHaveAttribute('open','');
  const text=await p.evaluate(()=>navigator.clipboard.readText());expect(text).toContain('日期：2026-12-31');expect(text).toContain('時間：23:30');expect(text).not.toContain('00:00');expect(text).toContain('預約人：QA先生');expect(text).toContain('QA service');
  expect(calls(info.fixture,'admin.approve')).toHaveLength(0);expect(calls(info.fixture,'admin.reject')).toHaveLength(0);expect(info.fixture.bookings[0].status).toBe('cancelled');
  if(typeof p.screenshot==='function')await info.attach('cancel-copy-layout',{body:await p.screenshot({fullPage:true}),contentType:'image/png'});

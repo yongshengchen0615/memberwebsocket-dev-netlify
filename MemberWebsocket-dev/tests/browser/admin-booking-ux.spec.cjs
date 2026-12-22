@@ -277,13 +277,17 @@ test('cancelled history copies recorded gender without inferring it from the dis
       }));
     })();
   ` });
+  const cancelled=page.locator('details[data-booking-id="C-1"]');
+  await expect(cancelled).toHaveJSProperty('open',false);
+  await cancelled.locator('summary').click();
+  await expect(cancelled).toHaveJSProperty('open',true);
   await expect(page.locator('.booking-received-name')).toHaveText('王先生');
   await expect(page.locator('.booking-received-contact-gender')).toHaveText('預約人性別：未填');
   await expect(page.locator('.booking-participant-gender')).toHaveText(['性別：男', '性別：未填']);
   await expect(page.getByText('已取消', { exact: true })).toBeVisible();
   await expect(page.getByText('確認取消', { exact: true })).toHaveCount(0);
   await expect(page.getByText('拒絕取消', { exact: true })).toHaveCount(0);
-  await page.getByText('複製預約內容').click();
+  await cancelled.locator('.booking-received-summary .booking-copy-button').click();
   await expect(page.getByText('已複製')).toBeVisible();
   const copy = await page.evaluate(() => navigator.clipboard.readText());
   expect(copy).toContain('預約人：王先生\n電話：0912345678\n預約人數：');

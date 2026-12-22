@@ -86,7 +86,8 @@ begin
   -- The cancellation notification uses the canonical member-direct marker
   -- in the row. Record the audit after the update, still atomically, so the
   -- relay audit trigger sees the cancelled booking and retracts any unsent
-  -- creation jobs. The quota migration never sends a cancellation event.
+  -- creation jobs. The later per-room migration relays cancellation only
+  -- to currently authorized destinations with a proven original delivery.
   execute format(
     'insert into %I.booking_audit_events '||
     '(actor_line_user_id,actor_role,action,target_type,target_id,result,metadata) '||

@@ -981,7 +981,7 @@ test('AC-RELAY-QUOTA-001 finite merchant quota reserves ordered destinations and
    create table ${schema}.booking_services(id uuid,female_requires_female_technician boolean);
    create table ${schema}.members(id uuid,salutation text);`);
   for(const migration of [sql,cancelSql,routingSql])await db.exec(migration);
-  for(const file of ['20261218085800_mobilerun_contact_authorization.sql','20261219000500_mobilerun_multishop_event_scope.sql','20261219001000_mobilerun_shared_device.sql','20261219002000_mobilerun_multishop_payload.sql','20261219003000_mobilerun_shop_activation.sql','20261219004000_mobilerun_shop_status.sql','20261219004500_mobilerun_self_serve_activation.sql','20261219071000_mobilerun_legacy_contact_confirmation.sql','20261219083630_mobilerun_save_and_enable_route.sql','20261219103200_mobilerun_contact_failure_reason.sql','20261220003000_mobilerun_relay_queue_wait_observation.sql','20261222073300_mobilerun_explicit_route_switch.sql','20261222074000_mobilerun_merchant_forwarding_quota.sql','20261222084301_mobilerun_female_onsite_snapshot.sql','20261222084302_mobilerun_start_empty_stop.sql','20261222084303_mobilerun_cancelled_live_guard.sql']){
+  for(const file of ['20261218085800_mobilerun_contact_authorization.sql','20261219000500_mobilerun_multishop_event_scope.sql','20261219001000_mobilerun_shared_device.sql','20261219002000_mobilerun_multishop_payload.sql','20261219003000_mobilerun_shop_activation.sql','20261219004000_mobilerun_shop_status.sql','20261219004500_mobilerun_self_serve_activation.sql','20261219071000_mobilerun_legacy_contact_confirmation.sql','20261219083630_mobilerun_save_and_enable_route.sql','20261219103200_mobilerun_contact_failure_reason.sql','20261220003000_mobilerun_relay_queue_wait_observation.sql','20261222073300_mobilerun_explicit_route_switch.sql','20261222074000_mobilerun_merchant_forwarding_quota.sql','20261222084301_mobilerun_female_onsite_snapshot.sql','20261222084302_mobilerun_start_empty_stop.sql','20261222084303_mobilerun_cancelled_live_guard.sql','20261222185300_mobilerun_cancel_per_delivered_room.sql']){
    if(file==='20261219103200_mobilerun_contact_failure_reason.sql')await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261219003500_mobilerun_queue_cleanup.sql'),'utf8'));
    await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations',file),'utf8'));
   }
@@ -1154,5 +1154,85 @@ test('AC-RELAY-QUOTA-001 finite merchant quota reserves ordered destinations and
   assert.equal((await worker('snapshot')).phase,'stopping');
   assert.equal(await worker('reconcile','stopped'),true);
   assert.equal(await worker('resume'),true,'new work can wake after the observed stop');
+  // Latest acceptance: cancellation is independently decided by each room.
+  await cancelDirect(laterJob);
+  await db.query("update platform_private.mobilerun_booking_relay_lanes set phase='owned' where tenant_id=$1",[B]);
+  await quota(root,B,'topup',20,(await read()).revision);
+  const partial='20000000-0000-4000-8000-000000000015';
+  const outcome=(job,state,reason=null)=>get('select public.mobilerun_relay_record_outcome($1,$2,$3,$4,$5) v',[B,lease,job,state,reason]);
+  const roomsFor=async id=>(await db.query("select chat_name,event_kind,status,failure_reason,quota_state,id from platform_private.mobilerun_booking_relay_jobs where tenant_id=$1 and booking_id=$2 order by chat_name desc,event_kind",[B,id])).rows;
+  const claimSent=async(id,finish=true)=>{
+   const jid=await get('select platform_private.mobilerun_relay_claim($1,$2) v',[B,lease]);
+   const job=(await roomsFor(id)).find(j=>j.id===jid);
+   assert.ok(job);assert.ok(rooms.includes(job.chat_name));
+   assert.equal(await get('select public.mobilerun_relay_authorize_destination($1,$2,$3,$4) v',[B,lease,jid,job.chat_name]),true);
+   assert.equal(await get("select public.mobilerun_relay_worker($1,'record_task',$2,$3,$4) v",[B,lease,jid,"synthetic-"+jid]),true);
+   if(finish)assert.equal(await outcome(jid,'sent'),true);
+   return {id:jid,chat:job.chat_name};
+  };
+  await record(partial);await audit(partial,'BOOKING_REQUESTED');const sentOriginal=await claimSent(partial);
+  const beforeCancel=await read();
+  await cancelDirect(partial);
+  const partialJobs=await roomsFor(partial),unsentRoom=rooms.find(r=>r!==sentOriginal.chat);
+  assert.deepEqual(partialJobs.filter(j=>j.event_kind==='cancelled').map(j=>[j.chat_name,j.status]),[[sentOriginal.chat,'queued']], 'only the room with confirmed original delivery receives cancellation');
+  assert.equal(partialJobs.find(j=>j.event_kind==='created'&&j.chat_name===sentOriginal.chat).status,'sent');
+  assert.equal(partialJobs.find(j=>j.event_kind==='created'&&j.chat_name===unsentRoom).status,'cancelled');
+  assert.equal((await read()).reserved,beforeCancel.reserved,'one released creation credit, one reserved cancel credit');
+  await audit(partial,'BOOKING_CANCELLED_DIRECT');
+  assert.equal((await roomsFor(partial)).filter(j=>j.event_kind==='cancelled').length,1,'same event not replayed');
+  await claimSent(partial);
+  assert.equal((await roomsFor(partial)).find(j=>j.event_kind==='cancelled').quota_state,'charged');
+  // In-flight before the cancellation: defer until actual successful receipt.
+  const delayed='20000000-0000-4000-8000-000000000016';
+  await record(delayed);await audit(delayed,'BOOKING_REQUESTED');const inflight=await claimSent(delayed,false);
+  await cancelDirect(delayed);
+  assert.equal((await roomsFor(delayed)).filter(j=>j.event_kind==='cancelled').length,0);
+  assert.equal(await outcome(inflight.id,'sent'),true);
+  assert.deepEqual((await roomsFor(delayed)).filter(j=>j.event_kind==='cancelled').map(j=>[j.chat_name,j.status]),[[inflight.chat,'queued']]);
+  assert.equal(await outcome(inflight.id,'sent'),false,'duplicate provider result cannot enqueue twice');
+  await claimSent(delayed);
+  // Uncertain original delivery is neither confirmed nor safe to retry.
+  const uncertain='20000000-0000-4000-8000-000000000017';
+  await record(uncertain);await audit(uncertain,'BOOKING_REQUESTED');const pending=await claimSent(uncertain,false);
+  await cancelDirect(uncertain);assert.equal(await outcome(pending.id,'review','uncertain'),true);
+  assert.equal((await roomsFor(uncertain)).filter(j=>j.event_kind==='cancelled').length,0);
+  assert.equal((await roomsFor(uncertain)).find(j=>j.id===pending.id).quota_state,'reserved');
+  const deferred= id=>get("select deferred_cancel v from platform_private.mobilerun_dispatch_events where tenant_id=$1 and booking_id=$2 and event_kind='cancelled'",[B,id]);
+  assert.equal(await deferred(delayed),null,'confirmed late resolution clears transient snapshot');
+  assert.equal(await deferred(uncertain),null,'uncertain terminal outcome does not replay or retain transient snapshot');
+  const both='20000000-0000-4000-8000-000000000018';
+  await record(both);await audit(both,'BOOKING_REQUESTED');
+  await audit(both,'BOOKING_CANCELLATION_REQUESTED'); // obsolete application alone does not retract or send.
+  assert.equal((await roomsFor(both)).filter(j=>j.event_kind==='cancelled').length,0);
+  assert.ok((await roomsFor(both)).every(j=>j.status==='queued'));
+  await claimSent(both);await claimSent(both);
+  // A cancellation itself also costs one point per successfully delivered room.
+  // Existing uncertain credits remain held; exactly one new available point.
+  const prior=await read();await quota(root,B,'set',prior.reserved+1,prior.revision);
+  await cancelDirect(both);
+  assert.deepEqual((await roomsFor(both)).filter(j=>j.event_kind==='cancelled').map(j=>[j.chat_name,j.status,j.failure_reason]),[
+    [rooms[0],'queued',null],[rooms[1],'cancelled','quota_exhausted']
+  ],'quota reserves first configured room, not the currently open room');
+  await claimSent(both);
+  const final=await read();assert.equal(final.available,0);assert.ok(final.remaining>=final.reserved&&final.reserved>=0);
+  await quota(root,B,'topup',8,final.revision);
+  const allDelivered='20000000-0000-4000-8000-000000000019';
+  await record(allDelivered);await audit(allDelivered,'BOOKING_REQUESTED');await claimSent(allDelivered);await claimSent(allDelivered);
+  await cancelDirect(allDelivered);
+  assert.deepEqual((await roomsFor(allDelivered)).filter(j=>j.event_kind==='cancelled').map(j=>[j.chat_name,j.status]),rooms.map(room=>[room,'queued']));
+  await claimSent(allDelivered);await claimSent(allDelivered);
+  assert.equal((await roomsFor(allDelivered)).filter(j=>j.event_kind==='cancelled'&&j.quota_state==='charged').length,2);
+  // Another room is removed and a new name added after both original sends.
+  // The surviving original room remains independent; never send historical facts
+  // to the new room or to a revoked/re-added binding.
+  const routeChanged='20000000-0000-4000-8000-000000000020';
+  await record(routeChanged);await audit(routeChanged,'BOOKING_REQUESTED');await claimSent(routeChanged);await claimSent(routeChanged);
+  const route=await get("select public.platform_mobilerun_route_settings($1,$2,'read',null,null,null,null) v",[root,B]);
+  await get('select public.platform_mobilerun_save_enabled_route($1,$2,$3,$4,$5) v',[root,B,route.epoch,route.revision,[rooms[0],'新聊天室']]);
+  await cancelDirect(routeChanged);
+  assert.deepEqual((await roomsFor(routeChanged)).filter(j=>j.event_kind==='cancelled').map(j=>[j.chat_name,j.status]),[[rooms[0],'queued']]);
+  await claimSent(routeChanged);
+  assert.equal((await roomsFor(routeChanged)).filter(j=>j.event_kind==='cancelled'&&j.quota_state==='charged').length,1);
+
  }finally{await db.close();}
 });

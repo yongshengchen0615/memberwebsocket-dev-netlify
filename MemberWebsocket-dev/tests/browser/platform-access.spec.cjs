@@ -2878,6 +2878,12 @@ test('native root sees shared cancellation history in the ordinary booking filte
  await filter.click();
  const card=page.locator('#bookingCancellationReviewList [data-booking-id="'+bookingId+'"]');
  await expect(card).toContainText('合成技師');
+ await expect(card).toHaveJSProperty('open',false);
+ const compact=card.locator('summary.booking-general-compact-summary');
+ await expect(compact).toContainText('日期：2099-01-09');
+ await expect(compact).toContainText('預約時間：10:00');
+ await compact.click();await expect(card).toHaveJSProperty('open',true);
+ await expect(card.locator('.booking-received-summary')).toBeVisible();
  await expect(card.getByRole('button',{name:'確認取消'})).toHaveCount(0);
  const copy=card.getByRole('button',{name:/複製.*預約內容/});
  await expect(copy).toBeVisible();

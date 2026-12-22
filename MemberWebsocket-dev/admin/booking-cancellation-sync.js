@@ -467,16 +467,19 @@
 
   function renderRows(rows, emptyText, cardFactory) {
     if (native) nativeRenderedRevision++;
+    const openStates = new Map([...els.bookingCancellationReviewList.querySelectorAll('details[data-booking-id]')]
+      .map(card => [card.dataset.bookingId,card.open]));
     els.bookingCancellationReviewList.replaceChildren();
     els.bookingCancellationReviewCount.textContent = `${rows.length} 筆`;
     const emptyParagraph = els.bookingCancellationReviewEmpty.querySelector('p');
     if (emptyParagraph) emptyParagraph.textContent = emptyText;
     els.bookingCancellationReviewEmpty.classList.toggle('hidden', rows.length > 0);
-    rows.forEach((row) => els.bookingCancellationReviewList.appendChild(cardFactory(row)));
+    rows.forEach((row) => els.bookingCancellationReviewList.appendChild(cardFactory(row,openStates.get(String(row.bookingId || '')))));
   }
 
-  function cancelledCard(row) {
+  function cancelledCard(row, wasOpen) {
     return bookingCard(row, {
+      wasOpen,
       badgeClass: 'status-cancelled',
       badgeText: '已取消',
       footerText: row.updatedAt ? `最後更新：${formatDateTime(row.updatedAt)}` : '',
@@ -484,8 +487,27 @@
   }
 
   function bookingCard(row, options) {
-    const article = document.createElement('article');
-    article.className = 'booking-admin-booking booking-summary-normalized';
+    const article = document.createElement('details');
+    article.className = 'booking-admin-booking booking-summary-normalized booking-general-collapsible';
+    article.open = options.wasOpen ?? (new URLSearchParams(window.location.search).get('bookingId') === String(row.bookingId || ''));
+    const compact = document.createElement('summary');
+    compact.className = 'booking-general-compact-summary';
+    const replacement = row.frontdeskReplacement === true;
+    const fields = [
+      ['span','日期',row.bookingDate || '—'],
+      ['span','預約時間',String(row.startTime || '—').slice(0,5)],
+      ['strong','預約人',replacement ? '櫃檯人員預約' : (native && row.memberDisplayName || bookingContactName(row))],
+    ];
+    if (!replacement && !native) {
+      const phone = String(row.contactPhone || '');
+      fields.push(['span','電話',(window.BookingContactPhone?.format(phone) ?? phone) || '—']);
+    }
+    for (const [tag,label,value] of fields) {
+      const field = document.createElement(tag);
+      field.textContent = `${label}：${value}`;
+      compact.append(field);
+    }
+    article.append(compact);
     article.dataset.bookingId = String(row.bookingId || '');
     article.dataset.bookingDate = String(row.bookingDate || '');
     article.dataset.bookingStartTime = String(row.startTime || '');
@@ -556,29 +578,36 @@
 
     appendParticipants(summary, row.participants || [], row.firstParticipantGender);
 
-    const copyButton = document.createElement('button');
-    copyButton.type = 'button';
-    copyButton.className = 'booking-copy-button';
-    copyButton.dataset.bookingAdminAction = 'copy-booking';
-    copyButton.textContent = '複製預約內容';
-    copyButton.setAttribute('aria-label', `複製 ${bookingContactName(row)} 的預約內容`);
-    if (native) {
-      const mode=activeMode,revision=nativeRenderedRevision,scope=window.BusinessContext?.generation;
-      const valid=()=>nativeCopyReadable && nativeVisible() && activeMode===mode && nativeRenderedRevision===revision &&
-        window.BusinessContext?.generation===scope;
-      if (window.BookingCopyFormat?.bindWorkbenchRecord(copyButton,{
-        bookingDate:row.bookingDate,startTime:row.startTime,endTime:row.endTime,startAt:row.startAt,endAt:row.endAt,
-        name:bookingContactName(row),phone:row.contactPhone,firstParticipantGender:row.firstParticipantGender,
-        partySize:row.partySize,participants:(row.participants||[]).map((person,index)=>({
-          ...person,memberNote:person.memberNote||(index===0?row.memberNote:''),
-        })),
-        adminNote:row.adminNote,omitContact:row.frontdeskReplacement===true,cancelled:row.status==='cancelled',
-      },valid)) summary.appendChild(copyButton);
-    } else {
-      copyButton.addEventListener('click', () => copyBooking(copyButton, row));
-      summary.appendChild(copyButton);
-    }
+    const makeCopyButton = () => {
+      const copyButton = document.createElement('button');
+      copyButton.type = 'button';
+      copyButton.className = 'booking-copy-button';
+      copyButton.dataset.bookingAdminAction = 'copy-booking';
+      copyButton.textContent = '複製預約內容';
+      copyButton.setAttribute('aria-label', `複製 ${bookingContactName(row)} 的預約內容`);
+      if (native) {
+        const mode=activeMode,revision=nativeRenderedRevision,scope=window.BusinessContext?.generation;
+        const valid=()=>nativeCopyReadable && nativeVisible() && activeMode===mode && nativeRenderedRevision===revision &&
+          window.BusinessContext?.generation===scope;
+        if (window.BookingCopyFormat?.bindWorkbenchRecord(copyButton,{
+          bookingDate:row.bookingDate,startTime:row.startTime,endTime:row.endTime,startAt:row.startAt,endAt:row.endAt,
+          name:bookingContactName(row),phone:row.contactPhone,firstParticipantGender:row.firstParticipantGender,
+          partySize:row.partySize,participants:(row.participants||[]).map((person,index)=>({
+            ...person,memberNote:person.memberNote||(index===0?row.memberNote:''),
+          })),
+          adminNote:row.adminNote,omitContact:row.frontdeskReplacement===true,cancelled:row.status==='cancelled',
+        },valid)) return copyButton;
+        return null;
+      } else {
+        copyButton.addEventListener('click', () => copyBooking(copyButton, row));
+        return copyButton;
+      }
 
+    };
+    const quickCopy=makeCopyButton();
+    if (quickCopy) { quickCopy.classList.add('booking-compact-copy-button'); compact.append(quickCopy); }
+    const expandedCopy=makeCopyButton();
+    if (expandedCopy) summary.append(expandedCopy);
     article.appendChild(summary);
 
     if (options.footerText) appendNote(article, options.footerText, true);
