@@ -7116,15 +7116,22 @@ test('platform merchant card and both original settings pages use separate nativ
  await expect(page.getByRole('heading',{name:'管理工作台',exact:true})).toBeVisible();
  await expect(page.locator('#roleLabel')).toHaveText('總管理員');
  await expect(page.locator('#platformMerchantViewLink')).toHaveCount(0);
- await expect(page.locator('#calendarTab')).toBeHidden();
- await expect(page.locator('#eventsTab')).toBeHidden();
+ // Jasper's 12/22 rule supersedes the old root-only hidden-tab expectation.
+ // Keep ordinary roles/feature activation and separate handoff assertions intact.
+ await expect(page.locator('#calendarTab')).toBeVisible();
+ await expect(page.locator('#calendarTab')).toContainText('未啟用');
+ await expect(page.locator('#eventsTab')).toBeVisible();
+ await expect(page.locator('#eventsTab')).toContainText('未啟用');
  await page.locator('#clientPageTitleTab').click();
  await expect(page.locator('[data-version-feature="membership"]')).toBeVisible();
- await expect(page.locator('[data-version-feature="calendar"]')).toBeHidden();
+ await expect(page.locator('[data-version-feature="calendar"]')).toBeVisible();
+ await expect(page.locator('[data-version-feature="calendar"]').locator('..')).toContainText('未啟用');
  await page.locator('#lineSettingsTab').click();
  await expect(page.locator('#businessLineFeatureTab-membership')).toBeVisible();
- await expect(page.locator('#businessLineFeatureTab-calendar')).toHaveCount(0);
- await expect(page.locator('#businessLineFeatureTab-technician')).toHaveCount(0);
+ await expect(page.locator('#businessLineFeatureTab-calendar')).toBeVisible();
+ await expect(page.locator('#businessLineFeatureTab-calendar')).toContainText('未啟用');
+ await expect(page.locator('#businessLineFeatureTab-technician')).toBeVisible();
+ await expect(page.locator('#businessLineFeatureTab-technician')).toContainText('未啟用');
  await expect(page.getByRole('button',{name:'返回總管理端',exact:true})).toHaveCount(1);
  await page.goto(base+'/platform/');
  await card.getByRole('link',{name:'未開通功能預先設定',exact:true}).click();
