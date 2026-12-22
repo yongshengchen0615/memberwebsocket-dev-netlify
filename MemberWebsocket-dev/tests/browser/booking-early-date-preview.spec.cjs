@@ -12,7 +12,14 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
  const today=currentMonth+'-01',closed=currentMonth+'-12',open=currentMonth+'-15',secondOpen=currentMonth+'-16';
  const nextMonth=new Date(Date.UTC(Number(currentMonth.slice(0,4)),Number(currentMonth.slice(5)),1)).toISOString().slice(0,7);
  const pendingDate=nextMonth+'-02',otherMonthConfirmed=nextMonth+'-03';
- let pendingBookingGate=pendingLimitFixture?{blocked:true,limit:2,recordDates:[pendingDate]}:null;
+ let syncRevision=0,calendarUnavailable=false;
+ let pendingBookingGate=pendingLimitFixture?{blocked:true,limit:2,recordDates:[pendingDate,open,otherMonthConfirmed],records:[
+  {date:pendingDate,status:'pending',startTime:'10:00',endTime:'11:00'},
+  {date:pendingDate,status:'pending',startTime:'12:00',endTime:'13:00'},
+  {date:pendingDate,status:'confirmed',startTime:'15:00',endTime:'16:00'},
+  {date:open,status:'confirmed',startTime:'13:00',endTime:'14:00'},
+  {date:otherMonthConfirmed,status:'confirmed',startTime:'16:00',endTime:'17:00'},
+ ]}:null;
  await page.route(fixtureSite+'/**',async route=>{
   const p=new URL(route.request().url()).pathname;
   if(p==='/business-context.js'&&holdBusinessContext){
@@ -88,6 +95,7 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
     }
    }
   if(input.action==='user.member.bootstrap')data={profile};
+  if(pendingLimitFixture&&input.action==='user.booking.sync.status')data={revision:String(syncRevision)};
   if(input.action==='user.booking.benefits'&&holdBenefits) await benefitsHold.wait;
   if(slotStreaming&&input.action==='user.booking.group.bootstrap'&&input.view!=='day-history') data={settings:{maxPartySize:1,requirePrimaryTechnician:false},technicians:[]};
   if((technicianFilter||optionalPrimary)&&input.action==='user.booking.group.bootstrap'&&input.view!=='day-history') data={
@@ -123,6 +131,7 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
     data={snapshotLocationRequired:false,bookings:[],submissions:rows};
   }
   if(input.action==='user.booking.calendar'){
+   if(calendarUnavailable)return r.fulfill({status:503,json:{ok:false,error:{code:'PENDING_BOOKING_LIMIT_UNAVAILABLE'}}});
    if(input.view==='technician-leave'&&requiredPrimaryDated)
     return r.fulfill({json:{ok:true,data:{month:input.month,technicianLeave:[],
       bookableTechniciansByDate:{[open]:['腳底技師','指壓技師']},
@@ -139,7 +148,7 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
   return r.fulfill({json:{ok:true,data}});
  });
  await page.goto(fixtureSite+'/booking/?business=fixture-shop'+querySuffix,{waitUntil:'commit'});
- return {contextRequested,contextHold,hold,historyHold,sdkHold,snapshotHold,benefitsHold,sdkRequests,calls,requests,closed,open,secondOpen,pendingDate,otherMonthConfirmed,setPendingGate(gate){pendingBookingGate=gate;}};
+ return {contextRequested,contextHold,hold,historyHold,sdkHold,snapshotHold,benefitsHold,sdkRequests,calls,requests,closed,open,secondOpen,pendingDate,otherMonthConfirmed,setPendingGate(gate){pendingBookingGate=gate;syncRevision++;},setCalendarUnavailable(value){calendarUnavailable=value;}};
 }
 test('booking shows its loading shell while the merchant context script is still downloading',async({page})=>{
  await page.setViewportSize({width:390,height:840});
@@ -216,7 +225,17 @@ test('pending cap replaces available dates even before bootstrap and restores th
   await expect(page.locator('#bookingDateList')).toBeHidden();
   await expect(page.locator('#calendarGrid .booking-date-item')).toHaveCount(0);
   await expect(page.locator('#bookingDatePreviewStatus')).toBeHidden();
-  await expect(notice.locator('[data-booking-record-date="'+h.pendingDate+'"]')).toBeVisible();
+  const pending=notice.locator('[data-booking-record-date="'+h.pendingDate+'"][data-booking-record-status="pending"]');
+  await expect(pending).toHaveCount(2);
+  await expect(notice.locator('[data-booking-record-date="'+h.pendingDate+'"][data-booking-record-status="confirmed"]')).toContainText('已確認');
+  await expect(pending.first()).toBeVisible();
+  await expect(pending.first()).toContainText('待預約');
+  await expect(pending.first()).toContainText('10:00–11:00');
+  await expect(pending.last()).toContainText('12:00–13:00');
+  expect(await pending.first().evaluate(el=>getComputedStyle(el).backgroundColor)).toBe(colors.expectedBackground);
+  expect(await notice.locator('[data-booking-record-status="confirmed"]').first().evaluate(el=>getComputedStyle(el).backgroundColor)).not.toBe(colors.expectedBackground);
+  await expect(notice.locator('#bookingRecordMonthNavigation, #bookingRecordMonthLabel, #previousBookingRecordMonth, #nextBookingRecordMonth, #refreshBookingPendingLimitButton')).toHaveCount(0);
+  expect(await pending.first().evaluate(el=>el.offsetHeight)).toBeGreaterThanOrEqual(44);
   h.hold.release(); h.historyHold.release();
   await notice.locator('[data-booking-record-date="'+h.open+'"]').click();
   await expect(page.locator('#bookingDayModal')).toBeVisible();
@@ -225,7 +244,7 @@ test('pending cap replaces available dates even before bootstrap and restores th
   await expect(page.locator('#startDayBookingButton')).toBeHidden();
   await page.locator('#closeBookingDayButton').click();
   h.setPendingGate({blocked:false,limit:1,recordDates:[]});
-  await notice.getByRole('button',{name:'重新確認預約名額'}).click();
+  await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow')));
   await expect(notice).toBeHidden();
   await expect(page.locator('#previousBookingRecordMonth')).toHaveCount(0);
   await expect(page.locator('#calendarGrid [data-date="'+h.open+'"]')).toBeVisible();
@@ -234,15 +253,14 @@ test('pending cap replaces available dates even before bootstrap and restores th
  }finally{h.hold.release();h.historyHold.release();}
 });
 
-test('capped members can navigate to confirmed bookings in another month without revealing new date cards',async({page})=>{
+test('capped members see other-month confirmed bookings without month controls or revealing new date cards',async({page})=>{
  const h=await fixture(page,{pendingLimitFixture:true,lazyHistory:true});
  try{
   h.hold.release();
   const notice=page.locator('#bookingPendingLimitNotice');
   await expect(notice).toBeVisible();
   const other=notice.locator('[data-booking-record-date="'+h.otherMonthConfirmed+'"]');
-  await expect(other).toHaveCount(0);
-  await notice.getByRole('button',{name:'下一個月的預約紀錄'}).click();
+  await expect(notice.getByRole('button',{name:'下一個月的預約紀錄'})).toHaveCount(0);
   await expect(other).toBeVisible();
   await expect(page.locator('#calendarGrid .booking-date-item')).toHaveCount(0);
   await other.click();
@@ -252,9 +270,44 @@ test('capped members can navigate to confirmed bookings in another month without
   await page.locator('#closeBookingDayButton').click();
   await expect(other).toBeFocused();
   h.setPendingGate({blocked:false,limit:1,recordDates:[]});
-  await notice.getByRole('button',{name:'重新確認預約名額'}).click();
+  await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow')));
   await expect(notice).toBeHidden();
   await expect(page.locator('#previousBookingRecordMonth')).toHaveCount(0);
+  await expect(page.locator('#calendarGrid [data-date="'+h.open+'"]')).toBeVisible();
+ }finally{h.hold.release();h.historyHold.release();}
+});
+
+test('capped record cards survive unavailable sync and recover once the unchanged revision can be read',async({page})=>{
+ await page.setViewportSize({width:768,height:900});
+ const h=await fixture(page,{pendingLimitFixture:true,lazyHistory:true});
+ try {
+  h.hold.release();h.historyHold.release();
+  const notice=page.locator('#bookingPendingLimitNotice');
+  await expect(notice).toBeVisible();
+  await expect.poll(()=>h.calls.filter(action=>action==='user.booking.sync.status').length).toBeGreaterThan(0);
+  await expect(notice.locator('[data-booking-record-status="pending"]')).toHaveCount(2);
+  const first=notice.locator('[data-booking-record-status="pending"]').first();
+  await first.focus();await page.keyboard.press('Enter');
+  await expect(page.locator('#bookingDayModal')).toBeVisible();
+  await expect(page.locator('#startDayBookingButton')).toBeHidden();
+  await page.locator('#closeBookingDayButton').click();
+  await expect(first).toBeFocused();
+  h.setCalendarUnavailable(true); h.setPendingGate({blocked:false,limit:2,recordDates:[]});
+  await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow')));
+  await expect(notice.locator('#bookingPendingLimitRefreshStatus')).toContainText('無法確認名額');
+  await expect(notice).toBeVisible();await expect(page.locator('#bookingDateList')).toBeHidden();
+  h.setCalendarUnavailable(false);
+  // Same sync revision, not a fresh data change: retry must consume only on successful gate read.
+  await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow')));
+  await expect(notice).toBeHidden();
+  await expect(page.locator('#calendarGrid [data-date="'+h.open+'"]')).toBeVisible();
+  h.setCalendarUnavailable(true);h.setPendingGate({blocked:false,limit:2,recordDates:[]});
+  await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow')));
+  await expect(page.locator('#bookingView')).toHaveAttribute('data-booking-cap-unverified','');
+  await expect(page.locator('#calendarGrid .booking-date-item')).toHaveCount(0);
+  h.setCalendarUnavailable(false);
+  await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow')));
+  await expect(page.locator('#bookingView')).not.toHaveAttribute('data-booking-cap-unverified','');
   await expect(page.locator('#calendarGrid [data-date="'+h.open+'"]')).toBeVisible();
  }finally{h.hold.release();h.historyHold.release();}
 });

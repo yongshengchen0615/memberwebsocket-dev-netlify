@@ -135,28 +135,37 @@ test('pending capacity projection matches the write guard without exposing other
  vm.createContext(ctx);vm.runInContext(stripTypeScriptTypes(source),ctx);
  const calls=[];
  const rows=[
-  {member_id:'member-a',status:'pending',booking_date:'2027-01-31',cancellation_requested_at:'2026-12-02'},
-  {member_id:'member-a',status:'pending',booking_date:'2027-01-31'},
-  {member_id:'member-a',status:'confirmed',booking_date:'2027-01-15'},
+  {member_id:'member-a',status:'pending',booking_date:'2027-01-31',start_time:'10:00',end_time:'11:00',cancellation_requested_at:'2026-12-02'},
+  {member_id:'member-a',status:'pending',booking_date:'2027-01-31',start_time:'12:00',end_time:'13:00'},
+  {member_id:'member-a',status:'confirmed',booking_date:'2027-01-15',start_time:'16:00',end_time:'17:00'},
+  {member_id:'member-a',status:'confirmed',booking_date:'2027-01-12',cancellation_requested_at:'2026-12-02'},
   {member_id:'member-b',status:'pending',booking_date:'2026-12-15'},
  ];
  let readFailure=false;
  const db={from(table){
-  calls.push(['table',table]);let scoped=rows,limit=Infinity;
-  const q={select(fields){calls.push(['select',fields]);return q;},eq(key,value){
+  calls.push(['table',table]);let scoped=rows,limit=Infinity,fields='',from=0;
+  const q={select(value){fields=value;calls.push(['select',fields]);return q;},eq(key,value){
    calls.push(['eq',key,value]);scoped=scoped.filter(row=>row[key]===value);return q;},
-   order(){return q;},limit(value){limit=value;return q;},then(a,b){return Promise.resolve(readFailure?{error:Error('fixture')}:
-    {data:scoped.slice(0,limit).map(({booking_date})=>({booking_date}))}).then(a,b);}};
+   in(key,values){calls.push(['in',key,Array.from(values)]);scoped=scoped.filter(row=>values.includes(row[key]));return q;},or(expression){calls.push(['or',expression]);scoped=scoped.filter(row=>row.status==='pending'||!row.cancellation_requested_at||row.cancellation_reviewed_at);return q;},order(){return q;},range(first,last){from=first;limit=last+1;return q;},limit(value){limit=value;return q;},then(a,b){return Promise.resolve(readFailure?{error:Error('fixture')}:
+    {data:scoped.slice(from,limit).map(row=>Object.fromEntries(fields.split(',').map(key=>[key,row[key]])))}).then(a,b);}};
   return q;
  }};
  const run=async(member,limit)=>JSON.parse(JSON.stringify(await ctx.loadMemberPendingBookingGate(db,member,limit)));
  assert.deepEqual(await run('member-a',0),{blocked:false,limit:0,recordDates:[]});
  assert.equal(calls.length,0);
- assert.deepEqual(await run('member-a',2),{blocked:true,limit:2,recordDates:['2027-01-31']});
- assert.deepEqual(calls,[['table','bookings'],['select','booking_date'],['eq','member_id','member-a'],['eq','status','pending']]);
+ const capped=await run('member-a',2);
+ assert.equal(capped.blocked,true);assert.equal(capped.limit,2);
+ assert.deepEqual(capped.recordDates,['2027-01-15','2027-01-31']);
+ assert.deepEqual(capped.records.map(row=>[row.date,row.status,row.startTime,row.endTime]),[
+  ['2027-01-31','pending','10:00','11:00'],['2027-01-31','pending','12:00','13:00'],['2027-01-15','confirmed','16:00','17:00']]);
+ assert.doesNotMatch(JSON.stringify(capped),/member_id|member-b|cancellation_requested_at/);
+ assert.deepEqual(calls.slice(0,4),[['table','bookings'],['select','booking_date'],['eq','member_id','member-a'],['eq','status','pending']]);
+ assert.deepEqual(calls.slice(4),[['table','bookings'],['select','booking_date,status,start_time,end_time,start_at,end_at'],['eq','member_id','member-a'],['in','status',['pending','confirmed']],['or','status.eq.pending,cancellation_requested_at.is.null,cancellation_reviewed_at.not.is.null']]);
+ const priorCalls=calls.length;
  assert.deepEqual(await run('member-a',3),{blocked:false,limit:3,recordDates:[]});
+ assert.equal(calls.length-priorCalls,4,'non-capped path performs no extra history query');
  assert.deepEqual(await run('member-b',2),{blocked:false,limit:2,recordDates:[]});
- assert.deepEqual(await run('member-a',1),{blocked:true,limit:1,recordDates:['2027-01-31']});
+ assert.equal((await run('member-a',1)).blocked,true);
  rows[0].status='cancelled';
  assert.deepEqual(await run('member-a',2),{blocked:false,limit:2,recordDates:[]});
  readFailure=true;

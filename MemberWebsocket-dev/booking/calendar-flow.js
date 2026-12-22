@@ -40,6 +40,7 @@
     hoursByDate: new Map(),
     legacyHours: null,
     pendingBookingGate: null,
+    pendingGateUnverified: false,
     technicianLeaveErrorMonth: '',
   };
 
@@ -49,7 +50,7 @@
     [
       'bookingView', 'calendarMonthLabel', 'calendarGrid', 'previousMonthButton', 'nextMonthButton',
       'bookingDateList', 'bookingDateInstructions', 'bookingDatePreviewStatus', 'bookingPendingLimitNotice', 'bookingPendingLimitTitle',
-      'bookingPendingLimitRecords', 'bookingRecordMonthNavigation', 'bookingRecordMonthTemplate', 'bookingPendingLimitMore', 'bookingPendingLimitRefreshStatus', 'refreshBookingPendingLimitButton',
+      'bookingPendingLimitRecords', 'bookingPendingLimitMore', 'bookingPendingLimitRefreshStatus',
       'bookingDateCount', 'bookingDateListStatus', 'bookingTechnicianLeaveStatus', 'retryBookingDateListButton', 'bookingDateListPhone',
       'appointmentPanel', 'appointmentModalTitle', 'selectedDateSummary', 'closeAppointmentButton',
       'bookingDate', 'servicePicker', 'selectedServiceList', 'bookingList', 'bookingConfirmModal',
@@ -61,10 +62,9 @@
 
     ensureHolidayUi();
     els.retryBookingDateListButton?.addEventListener('click', () => void loadMonthOccupancy());
-    els.refreshBookingPendingLimitButton?.addEventListener('click', () => void loadMonthOccupancy());
     window.addEventListener('booking:pending-limit-reached', () => {
       setPendingBookingGate({blocked: true, limit: state.pendingBookingGate?.limit || 0,
-        recordDates: state.pendingBookingGate?.recordDates || []});
+        recordDates: state.pendingBookingGate?.recordDates || [], records: state.pendingBookingGate?.records || []});
       revalidateVisibleMonth();
     });
     state.today = taipeiDate();
@@ -268,16 +268,6 @@
     loadMonthOccupancy();
   }
 
-  function changeBookingRecordMonth(delta) {
-    if (!state.pendingBookingGate?.blocked) return;
-    const next = shiftMonth(state.month, delta);
-    // Record navigation is independent of the window for creating a new booking.
-    if (next < '2000-01' || next > '2200-12') return;
-    state.month = next;
-    renderCalendar();
-    void loadMonthOccupancy();
-  }
-
   function applyGlobalSettings(detail) {
     const today = String(detail.today || state.today || taipeiDate()).slice(0, 10);
     const rawDays = Number(detail.settings?.minAdvanceDays ?? state.minAdvanceDays ?? 0);
@@ -403,13 +393,15 @@
   function setPendingBookingGate(gate) {
     if (typeof gate?.blocked !== 'boolean') return; // old Edge responses never clear a known block
     const limit = Number.isInteger(gate.limit) && gate.limit > 0 && gate.limit <= 100 ? gate.limit : 0;
-    const recordDates = Array.isArray(gate.recordDates) ? gate.recordDates.slice(0, 100).filter(
+    const recordDates = Array.isArray(gate.recordDates) ? gate.recordDates.filter(
       date => typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date)
     ) : [];
+    const records = Array.isArray(gate.records) ? gate.records.filter(row => typeof row?.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(row.date) && ['pending','confirmed'].includes(row.status)) : null;
+    state.pendingGateUnverified = false;
     const newlyBlocked = gate.blocked && !state.pendingBookingGate?.blocked;
     const active = document.activeElement;
     const wasEditing = document.getElementById('editingBookingNotice')?.classList.contains('hidden') === false;
-    state.pendingBookingGate = {blocked: gate.blocked, limit, recordDates, moreRecords: gate.moreRecords === true};
+    state.pendingBookingGate = {blocked: gate.blocked, limit, recordDates, records, moreRecords: gate.moreRecords === true};
     if (newlyBlocked && !wasEditing) {
       window.dispatchEvent(new Event('booking:pending-limit-blocked'));
       clearSelectedDate();
@@ -419,34 +411,15 @@
     if (newlyBlocked && !wasEditing) releaseCalendarFocusIfNeeded(active);
   }
 
-  function renderBookingRecordMonths(blocked) {
-    const host = els.bookingRecordMonthNavigation;
-    if (!host) return;
-    if (!blocked) {
-      if (host.childElementCount) host.replaceChildren();
-      return;
-    }
-    if (!host.childElementCount && els.bookingRecordMonthTemplate?.content) {
-      host.append(els.bookingRecordMonthTemplate.content.cloneNode(true));
-      host.querySelector('#previousBookingRecordMonth')?.addEventListener('click', () => changeBookingRecordMonth(-1));
-      host.querySelector('#nextBookingRecordMonth')?.addEventListener('click', () => changeBookingRecordMonth(1));
-    }
-    const label = host.querySelector('#bookingRecordMonthLabel');
-    const previous = host.querySelector('#previousBookingRecordMonth');
-    const next = host.querySelector('#nextBookingRecordMonth');
-    const [year, month] = state.month.split('-').map(Number);
-    if (label) label.textContent = `${year} 年 ${month} 月`;
-    if (previous) previous.disabled = state.month <= '2000-01';
-    if (next) next.disabled = state.month >= '2200-12';
-  }
-
   function renderPendingBookingGate() {
     const gate = state.pendingBookingGate;
     const blocked = gate?.blocked === true;
     const active = document.activeElement;
     const restoreDate = els.bookingPendingLimitRecords?.contains(active) ? active.dataset.bookingRecordDate : '';
+    const restoreKey = restoreDate ? active.dataset.bookingRecordKey : '';
     const restoreCalendar = !blocked && els.bookingPendingLimitNotice?.contains(active);
     els.bookingView?.toggleAttribute('data-booking-pending-limit', blocked);
+    els.bookingView?.toggleAttribute('data-booking-cap-unverified', !blocked && state.pendingGateUnverified);
     if (els.bookingDateList) {
       els.bookingDateList.hidden = blocked;
       els.bookingDateList.classList.toggle('hidden', blocked);
@@ -459,9 +432,9 @@
     if (!els.bookingPendingLimitNotice) return false;
     els.bookingPendingLimitNotice.hidden = !blocked;
     els.bookingPendingLimitNotice.classList.toggle('hidden', !blocked);
-    renderBookingRecordMonths(blocked);
     if (!blocked) {
       els.bookingPendingLimitRecords.replaceChildren();
+      delete els.bookingPendingLimitRecords.dataset.recordSignature;
       els.bookingPendingLimitRefreshStatus.textContent = '';
       return restoreCalendar;
     }
@@ -469,24 +442,59 @@
       ? `待確認預約已達 ${gate.limit} 筆上限` : '待確認預約已達上限';
     els.bookingPendingLimitMore.hidden = !gate.moreRecords;
     els.bookingPendingLimitRefreshStatus.textContent = state.monthErrors.has(state.month) ? '目前無法確認名額，請稍後再試。' : '';
-    const monthDates = [...state.occupiedByDate.keys(), ...state.memberBookedByDate.keys()]
-      .filter(date => date.startsWith(state.month + '-'));
-    const dates = [...new Set([...gate.recordDates, ...monthDates])].sort();
-    const existing = [...els.bookingPendingLimitRecords.querySelectorAll('[data-booking-record-date]')];
-    if (existing.map(button => button.dataset.bookingRecordDate).join(',') === dates.join(',')) return false;
-    els.bookingPendingLimitRecords.replaceChildren(...dates.map(date => {
+    // New calendar responses contain the exact active record state across months.
+    // Keep the legacy date-only projection readable without mislabelling unknown status.
+    const legacyDates = gate.records === null ? [...state.occupiedByDate.keys(), ...state.memberBookedByDate.keys()] : [];
+    const records = [...(gate.records || [])];
+    const representedDates = new Set(records.map(record => record.date));
+    for (const date of new Set([...gate.recordDates, ...legacyDates])) {
+      if (!representedDates.has(date)) records.push({date});
+    }
+    records.sort((a,b) => a.date.localeCompare(b.date) || String(a.startTime || '').localeCompare(String(b.startTime || '')));
+    const signature = JSON.stringify(records);
+    if (els.bookingPendingLimitRecords.dataset.recordSignature === signature) return false;
+    els.bookingPendingLimitRecords.dataset.recordSignature = signature;
+    const occurrences = new Map();
+    els.bookingPendingLimitRecords.replaceChildren(...records.map(record => {
+      const date = record.date;
       const item = document.createElement('li');
       const button = document.createElement('button');
       button.type = 'button';
-      button.className = 'button button-light';
+      button.className = 'calendar-day booking-date-item has-booking';
       button.dataset.bookingRecordDate = date;
-      button.textContent = `查看 ${formatDate(date)} 的預約`;
+      const key = JSON.stringify([date, record.status, record.startTime, record.endTime, record.startAt, record.endAt]);
+      const occurrence = (occurrences.get(key) || 0) + 1;
+      occurrences.set(key, occurrence);
+      button.dataset.bookingRecordKey = `${key}:${occurrence}`;
+      if (record.status) button.dataset.bookingRecordStatus = record.status;
+      const [year, month, day] = date.split('-').map(Number);
+      const weekday = '日一二三四五六'[new Date(Date.UTC(year, month - 1, day)).getUTCDay()];
+      const label = document.createElement('strong');
+      label.className = 'booking-date-label';
+      label.textContent = `${month}/${day}(${weekday})`;
+      button.append(label);
+      const times = document.createElement('span');
+      times.className = 'calendar-booking-times';
+      if (/^\d{2}:\d{2}$/.test(record.startTime || '') && /^\d{2}:\d{2}$/.test(record.endTime || '')) {
+        const time = document.createElement('small');
+        time.textContent = `${record.startAt && record.startAt !== date ? '隔日 ' : ''}${record.startTime}–${record.endTime}${record.endAt && record.endAt !== date ? '（隔日結束）' : ''}`;
+        times.append(time);
+      }
+      const status = record.status === 'pending' ? '待預約' : record.status === 'confirmed' ? '已確認' : '查看預約';
+      const badge = document.createElement('small');
+      badge.className = 'booking-record-status';
+      badge.textContent = status;
+      times.append(badge);
+      button.append(times);
+      button.setAttribute('aria-label', `${formatDate(date)}，星期${weekday}，${Array.from(times.children, child => child.textContent).join('，')}，查看當日預約`);
       button.addEventListener('click', () => openDayModal(date, button));
       item.appendChild(button);
       return item;
     }));
-    if (restoreDate)
-      (els.bookingPendingLimitRecords.querySelector(`[data-booking-record-date="${restoreDate}"]`) || els.refreshBookingPendingLimitButton)?.focus();
+    if (restoreDate) {
+      const same = [...els.bookingPendingLimitRecords.querySelectorAll('[data-booking-record-key]')].find(button => button.dataset.bookingRecordKey === restoreKey);
+      (same || els.bookingPendingLimitRecords.querySelector(`[data-booking-record-date="${restoreDate}"]`) || els.bookingPendingLimitTitle)?.focus();
+    }
     return false;
   }
 
@@ -543,14 +551,18 @@
     }
   }
 
-  function revalidateVisibleMonth() {
+  function revalidateVisibleMonth(event) {
     // Preserve the already-authorized startup read; normal refresh/mutations
     // invalidate older requests before the existing debounced month repaint.
     if (currentStartupCalendar()) return;
     state.occupancyRequestSeq += 1;
     state.monthRequests.delete(`calendar:${state.month}`);
     state.monthRequests.delete(`technician-leave:${state.month}`);
-    scheduleMonthOccupancyReload();
+    if (typeof event?.detail?.waitUntil === 'function' && (state.pendingBookingGate?.blocked || state.pendingBookingGate?.limit > 0)) {
+      // The existing sync revision is not consumed until the authoritative cap
+      // read succeeds. Failed/disconnected reads retry through existing sync.
+      event.detail.waitUntil(loadMonthOccupancy());
+    } else scheduleMonthOccupancyReload();
   }
 
   function syncMemberBookingTimes(bookings) {
@@ -775,6 +787,7 @@
     window.BookingSystem?.setBookingNotice?.('');
     state.startupCalendar = null;
     state.pendingBookingGate = null;
+    state.pendingGateUnverified = false;
     state.monthRequests.clear();
     state.confirmedMonths.clear();
     state.monthErrors.clear();
@@ -836,7 +849,7 @@
   }
 
   async function loadMonthOccupancy(startup) {
-    if (!window.BookingSystem) return;
+    if (!window.BookingSystem) return false;
     // Showing the page or changing month already satisfies any queued repaint.
     // A later data change still schedules a fresh request.
     cancelScheduledMonthReload();
@@ -844,9 +857,9 @@
     const testSessionToken = window.TestModeClient && typeof window.TestModeClient.getSessionToken === 'function'
       ? window.TestModeClient.getSessionToken()
       : '';
-    if (!testSessionToken && (!window.liff || typeof window.liff.isLoggedIn !== 'function' || !window.liff.isLoggedIn())) return;
+    if (!testSessionToken && (!window.liff || typeof window.liff.isLoggedIn !== 'function' || !window.liff.isLoggedIn())) return false;
     const idToken = !testSessionToken && typeof window.liff?.getIDToken === 'function' ? window.liff.getIDToken() : '';
-    if (!idToken && !testSessionToken) return;
+    if (!idToken && !testSessionToken) return false;
 
     const month = state.month;
     const requestSeq = ++state.occupancyRequestSeq;
@@ -855,15 +868,17 @@
     try {
       const reusableConfig = sessionConfig?.supabaseUrl && sessionConfig?.supabasePublishableKey ? sessionConfig : null;
       const config = reusableConfig || state.config || await window.BookingSystem.loadConfig();
-      if (requestSeq !== state.occupancyRequestSeq || month !== state.month) return;
+      if (requestSeq !== state.occupancyRequestSeq || month !== state.month) return false;
       state.config = config;
       const assertScope = window.BookingSystem.requestGuard?.(config);
       const result = await requestMonthOnce(config, idToken, testSessionToken, month);
       assertScope?.();
-      if (requestSeq !== state.occupancyRequestSeq || month !== state.month) return;
+      if (requestSeq !== state.occupancyRequestSeq || month !== state.month) return false;
 
       if (!Array.isArray(result.holidays)) throw new Error('BOOKING_DATES_UNAVAILABLE');
       const wasBlocked = state.pendingBookingGate?.blocked === true;
+      if ((wasBlocked || state.pendingBookingGate?.limit > 0) && typeof result.pendingBookingGate?.blocked !== 'boolean')
+        throw new Error('PENDING_BOOKING_LIMIT_UNAVAILABLE');
       setPendingBookingGate(result.pendingBookingGate);
       if (result.settings || result.today) {
         applyGlobalSettings({ settings: result.settings || {}, today: result.today || state.today });
@@ -930,8 +945,7 @@
         state.month = state.minimumDate.slice(0, 7);
         if (startup) startup.month = state.month;
         renderCalendar();
-        await loadMonthOccupancy(startup);
-        return;
+        return await loadMonthOccupancy(startup);
       }
       renderCalendar();
       if (startup && currentStartupCalendar() === startup &&
@@ -945,12 +959,15 @@
           && !state.monthsWaitingForTechnicianLeave.has(month)
           && (els.calendarGrid.childElementCount || couldShowWorkingStaff))
         void loadMonthTechnicianLeave(config, idToken, testSessionToken, month, requestSeq, assertScope);
+      return true;
     } catch (_) {
-      if (requestSeq !== state.occupancyRequestSeq || month !== state.month) return;
+      if (requestSeq !== state.occupancyRequestSeq || month !== state.month) return false;
       if (startup) startup.failed = true;
       state.confirmedMonths.delete(month);
       state.monthErrors.add(month);
+      if (state.pendingBookingGate?.limit > 0) state.pendingGateUnverified = true;
       renderCalendar();
+      return false;
     }
   }
 

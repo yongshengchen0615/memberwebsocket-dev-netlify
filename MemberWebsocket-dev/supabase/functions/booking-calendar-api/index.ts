@@ -200,10 +200,33 @@ async function loadMemberPendingBookingGate(supabase: SupabaseClient, memberId: 
   if (result.error || !Array.isArray(result.data))
     throw new ApiError(503, "PENDING_BOOKING_LIMIT_UNAVAILABLE", "暫時無法確認待確認預約名額。");
   const blocked = result.data.length >= limit;
-  const recordDates = blocked
-    ? [...new Set(result.data.slice(0, 100).map(row => safeLeaveDate(row.booking_date)).filter(Boolean))]
-    : [];
-  return { blocked, limit, recordDates, ...(blocked && result.data.length > 100 ? { moreRecords: true } : {}) };
+  if (!blocked) return { blocked, limit, recordDates: [] };
+  // When the cap replaces the calendar, render the member's active bookings
+  // across months without additional month navigation or exposing other members.
+  const records: Array<{ date: string; status: string; startTime: string; endTime: string; startAt: string; endAt: string }> = [];
+  let moreRecords = false;
+  for (let page = 0; page < MAX_PAGES; page += 1) {
+    const from = page * PAGE_SIZE;
+    const history = await supabase.from("bookings")
+      .select("booking_date,status,start_time,end_time,start_at,end_at")
+      .eq("member_id", memberId).in("status", ["pending", "confirmed"])
+      .or("status.eq.pending,cancellation_requested_at.is.null,cancellation_reviewed_at.not.is.null")
+      .order("booking_date", { ascending: true }).order("start_time", { ascending: true })
+      .order("id", { ascending: true }).range(from, from + PAGE_SIZE - 1);
+    if (history.error || !Array.isArray(history.data))
+      throw new ApiError(503, "PENDING_BOOKING_LIMIT_UNAVAILABLE", "暫時無法確認待確認預約名額。");
+    for (const row of history.data) {
+      const date = safeLeaveDate(row.booking_date);
+      if (!date || !["pending", "confirmed"].includes(row.status)) continue;
+      records.push({ date, status: row.status, startTime: String(row.start_time || "").slice(0, 5),
+        endTime: String(row.end_time || "").slice(0, 5), startAt: String(row.start_at || "").slice(0, 10),
+        endAt: String(row.end_at || "").slice(0, 10) });
+    }
+    if (history.data.length < PAGE_SIZE) break;
+    if (page === MAX_PAGES - 1) moreRecords = true;
+  }
+  const recordDates = [...new Set(records.map(row => row.date))].sort();
+  return { blocked, limit, recordDates, records, ...(moreRecords ? { moreRecords: true } : {}) };
 }
 
 async function loadCalendar(supabase: SupabaseClient, month: string, memberId: string): Promise<Json> {
