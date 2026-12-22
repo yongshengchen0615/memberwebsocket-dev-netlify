@@ -1,3 +1,4 @@
+import { latestBookingDate as bookingHorizonEnd } from "../_shared/booking-date-horizon.mjs";
 import { activeMemberBookingQuery } from "../_shared/member-active-bookings.mjs";
 import { businessEnv, serveBusiness } from '../_shared/business-runtime.ts';
 import { hasCurrentTermsConsent } from "../_shared/membership-terms.ts";
@@ -234,7 +235,7 @@ async function loadCalendar(supabase: SupabaseClient, month: string, memberId: s
   const endDate = nextMonthStart(month);
   const [settingsResult, tierResult, holidaysResult, rows, leave] = await Promise.all([
     supabase.from("booking_settings")
-      .select("min_advance_days,max_advance_days,booking_notice,holiday_notice,out_of_range_notice,work_start_time,work_end_time,phone_booking_number,require_primary_technician,technician_hours_enabled,pending_booking_limit")
+      .select("min_advance_days,max_advance_days,max_advance_months,booking_notice,holiday_notice,out_of_range_notice,work_start_time,work_end_time,phone_booking_number,require_primary_technician,technician_hours_enabled,pending_booking_limit")
       .eq("id", 1)
       .maybeSingle().then(async result => ({
         ...result,
@@ -304,7 +305,7 @@ async function loadCalendar(supabase: SupabaseClient, month: string, memberId: s
   const minutes = Number(parts.find((part) => part.type === "minute")?.value || 0);
   const today = settingsResult.data.technician_hours_enabled === true ? taipeiDate()
     : currentBusinessDate(taipeiDate(), hours * 60 + minutes, settingsResult.data.work_start_time, settingsResult.data.work_end_time);
-  const latestBookingDate = maxAdvanceDays > 0 ? addDays(today, maxAdvanceDays) : null;
+  const latestBookingDate = bookingHorizonEnd(today, maxAdvanceDays, settingsResult.data.max_advance_months) || null;
   const primaryTechnicianLeaveDates = leave.primaryDates.filter(date => date >= today);
   const allTechnicianLeaveDates = leave.allDates.filter(date => date >= today);
   return {
@@ -316,7 +317,7 @@ async function loadCalendar(supabase: SupabaseClient, month: string, memberId: s
     hoursByDate: leave.hoursByDate,
     primaryTechnicianLeaveDates,
     allTechnicianLeaveDates,
-    settings: { minAdvanceDays, maxAdvanceDays, bookingNotice, holidayNotice, outOfRangeNotice, phoneBookingNumber: String(settingsResult.data.phone_booking_number || ""),
+    settings: { minAdvanceDays, maxAdvanceDays, maxAdvanceMonths: settingsResult.data.max_advance_months ?? null, bookingNotice, holidayNotice, outOfRangeNotice, phoneBookingNumber: String(settingsResult.data.phone_booking_number || ""),
       ...(settingsResult.data.technician_hours_enabled === true ? {rosterHours:leave.rosterHours} : {
         legacyHours: {
           startTime: String(settingsResult.data.work_start_time || "").slice(0,5),

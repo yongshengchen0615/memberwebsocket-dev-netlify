@@ -1,3 +1,4 @@
+import { latestBookingDate as bookingHorizonEnd } from "../_shared/booking-date-horizon.mjs";
 import { normalizeBookingReminder, bookingReminderMatches } from "../_shared/booking-reminder-preference.mjs";
 import { createClient as createControlClient } from 'npm:@supabase/supabase-js@2.57.0';
 import { pendingBookingCapError } from "../_shared/member-pending-booking-cap.ts";
@@ -210,7 +211,7 @@ async function memberBookingConfig(s: SupabaseClient, m: any) {
     ...(tier.minOnlineBookingDays != null ? {min_advance_days:Number(tier.minOnlineBookingDays)} : {})};
 }
 function assertBookingDateWindow(cfg: any, date: string) {
-  const today=bookingToday(cfg), earliest=addDays(today,Number(cfg.min_advance_days||0)), max=Number(cfg.max_advance_days||0), latest=max>0?addDays(today,max):"";
+  const today=bookingToday(cfg), earliest=addDays(today,Number(cfg.min_advance_days||0)), max=Number(cfg.max_advance_days||0), latest=bookingHorizonEnd(today,max,cfg.max_advance_months);
   if (date < earliest) throw new ApiError(409,"BOOKING_TOO_EARLY","尚未符合提前預約天數。");
   if (latest && date > latest) throw new ApiError(409,"BOOKING_TOO_FAR","此日期超過可預約範圍。");
 }
@@ -385,7 +386,7 @@ async function memberBootstrap(s: SupabaseClient, m: any, body:Json = {}) {
 
 async function slots(s: SupabaseClient, m: any, body: Json) {
   assertSelfBookingRequest(body);
-  const g=await normalizeGroup(s,m,body,m.salutation || "",true), date=dateValue(body.bookingDate), cfg=g.cfg, today=bookingToday(cfg), earliest=addDays(today,Number(cfg.min_advance_days||0)), max=Number(cfg.max_advance_days||0), latest=max>0?addDays(today,max):"";
+  const g=await normalizeGroup(s,m,body,m.salutation || "",true), date=dateValue(body.bookingDate), cfg=g.cfg, today=bookingToday(cfg), earliest=addDays(today,Number(cfg.min_advance_days||0)), max=Number(cfg.max_advance_days||0), latest=bookingHorizonEnd(today,max,cfg.max_advance_months);
   if (date < earliest || (latest && date > latest)) return { settings:{maxPartySize:Number(cfg.max_party_size||1),requirePrimaryTechnician:cfg.require_primary_technician !== false,primaryTechnicianId:g.primaryId,maxAdvanceDays:max}, totalDurationMinutes:g.duration, totalAmount:g.amount, slots:[] };
   if (await isActiveBookingHoliday(s,date)) return { settings:{maxPartySize:Number(cfg.max_party_size||1),requirePrimaryTechnician:cfg.require_primary_technician !== false,primaryTechnicianId:g.primaryId,maxAdvanceDays:max}, totalDurationMinutes:g.duration, totalAmount:g.amount, holidayBlocked:true, slots:[] };
   let excluded="";

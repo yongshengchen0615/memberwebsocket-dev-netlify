@@ -52,3 +52,22 @@ assert.match(migration, /create trigger booking_enforce_advance_window/);
 assert.match(migration, /new\.booking_date > v_today \+ v_settings\.max_advance_days/);
 
 console.log('booking max advance days wiring OK');
+
+// The merchant's calendar-month cap is independent of the effective member
+// day limit. No cap (null) retains the existing day-based behavior.
+const { test } = require('node:test');
+test('booking horizon intersects effective days and calendar months in civil time', async () => {
+  const { latestBookingDate } = await import('../supabase/functions/_shared/booking-date-horizon.mjs');
+  const cases = [
+    ['2026-12-23', 90, 1, '2027-01-31'],
+    ['2026-12-23', 7, 1, '2026-12-30'],
+    ['2026-12-31', 90, 0, '2026-12-31'],
+    ['2028-01-31', 90, 1, '2028-02-29'],
+    ['2027-01-31', 0, 1, '2027-02-28'],
+    ['2026-12-23', 90, null, '2027-03-23'],
+    ['2026-12-23', 0, undefined, ''],
+    ['2026-12-23', 0, 0, '2026-12-31'],
+  ];
+  for (const [today, dayLimit, monthLimit, expected] of cases)
+    assert.equal(latestBookingDate(today, dayLimit, monthLimit), expected);
+});

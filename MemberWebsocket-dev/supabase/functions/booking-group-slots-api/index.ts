@@ -1,3 +1,4 @@
+import { latestBookingDate as bookingHorizonEnd } from "../_shared/booking-date-horizon.mjs";
 import { readBookingRosterSlots } from "../_shared/booking-roster-slots.ts";
 import { buildTechnicianAvailability } from '../_shared/technician-availability.mjs';
 import { readActiveBookingHoliday } from "../_shared/booking-holiday.mjs";
@@ -133,7 +134,7 @@ async function isActiveBookingHoliday(supabase: ReturnType<typeof db>, date: str
 }
 
 async function normalizeGroup(supabase: ReturnType<typeof db>, body: Json, salutation = "", useMemberRoster = false) {
-  const settingsFields = "max_party_size,primary_technician_id,require_primary_technician,min_advance_days,max_advance_days,work_start_time,work_end_time,slot_interval_minutes,slot_buffer_minutes,max_end_overrun_minutes,technician_hours_enabled";
+  const settingsFields = "max_party_size,primary_technician_id,require_primary_technician,min_advance_days,max_advance_days,max_advance_months,work_start_time,work_end_time,slot_interval_minutes,slot_buffer_minutes,max_end_overrun_minutes,technician_hours_enabled";
   // Keep both projections literal so PostgREST infers the selected columns.
   const settingsQuery = supabase.from("booking_settings");
   const settingsRead = (supabase as any).businessFeatures
@@ -258,7 +259,7 @@ async function slots(supabase: ReturnType<typeof db>, member: any, body: Json, o
   const earliestDate = addDays(today, minAdvanceDays);
   const tierMax = Number(tier.maxOnlineBookingDays || 0);
   const maxAdvanceDays = tierMax > 0 ? tierMax : Number(group.settings.max_advance_days || 0);
-  const latestDate = maxAdvanceDays > 0 ? addDays(today, maxAdvanceDays) : "";
+  const latestDate = bookingHorizonEnd(today, maxAdvanceDays, group.settings.max_advance_months);
   const dateWindow = { earliestBookingDate: earliestDate, latestBookingDate: latestDate || null };
   if (bookingDate < earliestDate || (latestDate && bookingDate > latestDate)) {
     return {

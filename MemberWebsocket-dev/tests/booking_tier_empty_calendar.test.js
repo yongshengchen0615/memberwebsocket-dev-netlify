@@ -34,7 +34,7 @@ const addDays=(date,days)=>{
 class ApiError extends Error {
   constructor(status,code,message){super(message);this.status=status;this.code=code;}
 }
-function harness({min=13,tier=3,tierMin=null,merchant=50,holidays=[],bookings=[],tierError=false}={}){
+function harness({min=13,tier=3,tierMin=null,merchant=50,monthLimit=null,holidays=[],bookings=[],tierError=false}={}){
   const calls=[];
   const from=(table)=>{
     calls.push(table);
@@ -42,7 +42,7 @@ function harness({min=13,tier=3,tierMin=null,merchant=50,holidays=[],bookings=[]
       select(){return q;},eq(){return q;},lt(){return q;},gte(){return q;},
       or(){return q;},order(){return q;},in(){return q;},
       maybeSingle(){return Promise.resolve({data:{
-        min_advance_days:min,max_advance_days:merchant,booking_notice:'預約說明',
+        min_advance_days:min,max_advance_days:merchant,max_advance_months:monthLimit,booking_notice:'預約說明',
         holiday_notice:'休假公告',out_of_range_notice:'線上範圍以外',
         work_start_time:'09:00:00',work_end_time:'19:00:00',phone_booking_number:''
       },error:null});},
@@ -62,6 +62,7 @@ function harness({min=13,tier=3,tierMin=null,merchant=50,holidays=[],bookings=[]
   }};
   const fn=vm.runInNewContext(nextMonthHelper+'\n'+implementation+'\nloadCalendar',{
     activeMemberBookingQuery:require('../supabase/functions/_shared/member-active-bookings.mjs').activeMemberBookingQuery,
+    bookingHorizonEnd:require('../supabase/functions/_shared/booking-date-horizon.mjs').latestBookingDate,
     ApiError,addDays,taipeiDate:()=> '2026-11-29',currentBusinessDate:()=> '2026-11-29',
     ...limits,Intl,Date,Map,Number,String,Array,Promise
   });
@@ -109,4 +110,12 @@ test('AC-016: real booking date authorization and admin common setting checks ar
   assert.match(sql,/RAISE EXCEPTION 'BOOKING_TOO_EARLY'/);
   assert.match(sql,/RAISE EXCEPTION 'BOOKING_TOO_FAR'/);
   assert.doesNotMatch(source,/maxAdvanceDays > 0 && maxAdvanceDays < minAdvanceDays/);
+});
+
+test('calendar horizon respects merchant month cap even if a tier grants longer day limit', async()=>{
+  const capped=await harness({min:0,tier:90,monthLimit:1}).load();
+  assert.equal(capped.settings.maxAdvanceMonths,1);
+  assert.equal(capped.latestBookingDate,'2026-12-31');
+  const shorter=await harness({min:0,tier:7,monthLimit:1}).load();
+  assert.equal(shorter.latestBookingDate,'2026-12-06');
 });
