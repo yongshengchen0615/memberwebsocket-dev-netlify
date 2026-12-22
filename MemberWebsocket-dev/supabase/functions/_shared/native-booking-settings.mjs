@@ -47,8 +47,9 @@ export function nativeBookingInput(body,{record,nativeDate,uuid}) {
   const invalid=(message='請確認預約設定與版本。')=>new PlatformError(400,'PLATFORM_INVALID_INPUT',message);
   if(action==='admin.booking.risk.save'){
     const src=body.policy;
-    if(!record(src)||!integer(src.version,1,2147483646)||typeof src.enabled!=='boolean'||!text(src.contact_text))throw invalid();
-    const policy={enabled:src.enabled,contactText:src.contact_text,durationUnit:src.duration_unit||null};
+    if(!record(src)||!integer(src.version,1,2147483646)||typeof src.enabled!=='boolean'||(Object.hasOwn(src,'contact_text')&&!text(src.contact_text)))throw invalid();
+    const policy={enabled:src.enabled,durationUnit:src.duration_unit||null};
+    if(Object.hasOwn(src,'contact_text'))policy.contactText=src.contact_text;
     for(const [inside,outside,minimum,maximum] of [
       ['threshold_count','thresholdCount',1,100],['lookback_days','lookbackDays',1,3650],
       ['duration_count','durationCount',1,120],['grace_minutes','graceMinutes',0,1440],

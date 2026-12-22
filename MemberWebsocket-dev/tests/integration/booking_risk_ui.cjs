@@ -35,7 +35,7 @@ test('AC-173 UI: blank policy remains off; enabling requires chosen values and r
   assert.ok(w.document.querySelector('[role=status]').textContent.includes('原因'));
  }finally{w.close();}
 });
-test('AC-173 member UI: exact expiry, permitted existing edits, safe contact text and retired appeal controls',async()=>{
+test('AC-173 member UI: exact expiry, permitted existing edits, retired contact text and configured policy and retired appeal controls',async()=>{
  const dom=new JSDOM('<form id="bookingForm"></form>',{runScripts:'outside-only'}),w=dom.window;
  try{
   const source=fs.readFileSync(path.resolve(__dirname,'../../booking/app.js'),'utf8');
@@ -46,10 +46,15 @@ test('AC-173 member UI: exact expiry, permitted existing edits, safe contact tex
   const now=Date.parse('2026-10-21T00:00:00Z');const calls=[];
   w.BookingSystem={request:async(config,client,idToken,action,body)=>{calls.push({config,client,idToken,action,body});return{restricted:true,expiresAt:'2026-10-22T00:00:00Z',appealEnabled:true,appealSubmitted:true};}};
   w.eval(`const state={config:{business:'synthetic'},idToken:'verified-fixture',editing:null,data:{bookingRestriction:{restricted:true,expiresAt:'2026-10-22T00:00:00Z',appealEnabled:true,contactText:'<img src=x onerror=alert(1)>電話客服'}}};const els={bookingForm:document.getElementById('bookingForm')};function currentServerTimeMs(){return ${now};}${chunk};window.riskState=state;window.riskRestricted=bookingRestricted;window.riskRender=renderBookingRestriction;`);
-  assert.equal(w.riskRestricted(),true);w.riskRender();assert.equal(w.document.querySelectorAll('img').length,0);assert.ok(w.document.getElementById('bookingRestrictionNotice').textContent.includes('電話客服'));
+  assert.equal(w.riskRestricted(),true);w.riskRender();assert.equal(w.document.querySelectorAll('img').length,0);assert.doesNotMatch(w.document.getElementById('bookingRestrictionNotice').textContent,/電話客服/);
+  w.riskState.data.bookingRestriction.policy={enabled:true,thresholdCount:3,lookbackDays:90,durationCount:2,durationUnit:'weeks',graceMinutes:15};w.riskRender();
+  assert.match(w.document.getElementById('bookingNoShowPolicy').textContent,/90 天內.*3 次.*2 週/);
+  assert.match(w.document.getElementById('bookingNoShowPolicy').textContent,/預約時間.*15 分鐘/);
   assert.equal(w.document.querySelectorAll('#bookingRestrictionNotice button,#bookingRestrictionNotice textarea').length,0);
   assert.equal(calls.length,0);assert.doesNotMatch(w.document.getElementById('bookingRestrictionNotice').textContent,/申覆/);
   w.riskState.editing={bookingId:'existing'};assert.equal(w.riskRestricted(),false);
   w.riskState.editing=null;w.riskState.data.bookingRestriction.expiresAt=new Date(now).toISOString();assert.equal(w.riskRestricted(),false);w.riskRender();assert.equal(w.document.getElementById('bookingRestrictionNotice'),null);
+  assert.ok(w.document.getElementById('bookingNoShowPolicy'),'unrestricted members see the policy too');
+  w.riskState.data.bookingRestriction.policy.enabled=false;w.riskRender();assert.match(w.document.getElementById('bookingNoShowPolicy').textContent,/目前未啟用/);assert.doesNotMatch(w.document.getElementById('bookingNoShowPolicy').textContent,/90 天|2 週/);
  }finally{w.close();}
 });

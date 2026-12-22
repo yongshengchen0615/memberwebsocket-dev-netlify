@@ -4,6 +4,11 @@ const baseSetup=require('../fixtures/booking-event-setup.cjs');
 const {register,helpers}=require('../fixtures/booking-risk-cases.cjs');
 const setup=async options=>baseSetup({...await database(),...options});
 register(test,setup,'PostgreSQL 17 TCP');
+for(const file of ['../booking_no_show_policy_public.cjs','../root_booking_no_show_policy_contact.cjs','../root_native_booking_no_show.cjs']){
+ const {name,verify}=require(file);
+ test('PostgreSQL 17 TCP: '+name,()=>verify(setup));
+}
+
 
 async function waitForLock(h,client){
  const pid=(await client.query('select pg_backend_pid() pid')).rows[0].pid;

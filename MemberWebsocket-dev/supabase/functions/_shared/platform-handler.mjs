@@ -2708,9 +2708,9 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         if(['platform.root.merchant-entry.booking-no-show.get','platform.root.merchant-entry.booking-no-show.save'].includes(body.action)){
           const params={...base};
           if(body.action.endsWith('.save')){
-            const keys=['enabled','thresholdCount','lookbackDays','durationCount','durationUnit','graceMinutes','contactText'],p=body.policy;
+            const keys=['enabled','thresholdCount','lookbackDays','durationCount','durationUnit','graceMinutes'],p=body.policy;
             if(!Number.isInteger(body.version)||body.version<1||body.version>2147483647||!p||Array.isArray(p)||typeof p!=='object'
-              ||Object.keys(p).length!==keys.length||!keys.every(k=>Object.hasOwn(p,k)))
+              ||Object.keys(p).some(k=>!keys.includes(k)&&k!=='contactText')||!keys.every(k=>Object.hasOwn(p,k)))
               throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請重新載入爽約與線上限制設定。');
             Object.assign(params,{p_version:body.version,p_policy:p});
           }

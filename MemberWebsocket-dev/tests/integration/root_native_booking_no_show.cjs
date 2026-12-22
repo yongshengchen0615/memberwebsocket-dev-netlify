@@ -4,8 +4,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const migration = name => fs.readFileSync(path.resolve(__dirname, '../../supabase/migrations', name), 'utf8');
 
-test('selected root and ordinary admin share the no-show transaction without borrowing identity', async () => {
-  const h = await require('./fixtures/booking-event-setup.cjs')({ fullPlatform:true });
+const name='selected root and ordinary admin share the no-show transaction without borrowing identity';
+async function verify(setup) {
+  const h = await setup({ fullPlatform:true });
   const {db,t,s,root,owner,q,make,memberLine}=h;
   try {
     const other=await h.approve(owner,'no-show-other');
@@ -125,4 +126,6 @@ test('selected root and ordinary admin share the no-show transaction without bor
     assert.match(futureRisk,/new\.start_at at time zone 'Asia\/Taipei'/i);
     assert.doesNotMatch(futureRisk,/new\.end_at/);
   } finally {await db.close();}
-});
+}
+module.exports={name,verify};
+if(require.main===module)test(name,()=>verify(require('./fixtures/booking-event-setup.cjs')));

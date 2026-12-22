@@ -270,6 +270,10 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   await executeMigration(h.db,'20261205164430_technician_booking_day.sql');
   await executeMigration(h.db,'20261205164534_technician_booking_month.sql');
   await executeMigration(h.db,'20261205164551_technician_booking_day_copy_projection.sql');
+  const sharedNoShow=fs.readFileSync(path.join(migrations,'20261221000000_root_native_booking_no_show.sql'),'utf8');
+  await h.db.exec(sharedNoShow.split('create function platform_private.install_shared_booking_no_show')[0]);
+  await executeMigration(h.db,'20261223061000_booking_no_show_start_boundary.sql');
+  await executeMigration(h.db,'20261223063000_technician_no_show_start_boundary.sql');
   // Check the two-person group while both technicians still have the shared shift.
   const readCopyDay=(p_actor)=>rpc('platform_technician_booking_workspace',{
    p_tenant_id:t.id,p_actor,p_channel_id:route.loginChannelId,p_issued_at:tokenTime(),p_action:'booking.day',p_body:{date:plusTwo},
@@ -352,7 +356,7 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   assert.equal(Object.hasOwn(upcoming[0],'memberId'),false);
   const upcomingVersion={bookingId,expectedUpdatedAt:upcoming[0].updatedAt};
   assert.equal(upcoming[0].canNoShow,false);
-  await workspace('booking.no_show',upcomingVersion,worker,'BOOKING_NOT_FINISHED_YET');
+  await workspace('booking.no_show',upcomingVersion,worker,'BOOKING_NO_SHOW_TOO_EARLY');
 
   await workspace('booking.preview',upcomingVersion,worker,'BOOKING_NOT_FINISHED_YET');
   await workspace('booking.complete',upcomingVersion,stranger,'TECHNICIAN_LINK_REQUIRED');
@@ -467,6 +471,30 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   await workspace('booking.no_show',conflictVersion,worker,'TECHNICIAN_BOOKING_NOT_AVAILABLE');
   await workspace('booking.complete',conflictVersion,worker,'TECHNICIAN_BOOKING_NOT_AVAILABLE');
 
+  // A real in-progress booking is eligible for no-show but not settlement.
+  // Temporary synthetic hours cover the current clock; restore after marking.
+  const nowSlot=(await h.db.query(`with clock as (select date_trunc('hour',now() at time zone 'Asia/Taipei') ts),
+      slot as (select date_bin(interval '5 minutes',now() at time zone 'Asia/Taipei','2000-01-01'::timestamp)-interval '10 minutes' ts)
+      select ts::date::text as "day",to_char(ts,'HH24:MI') as "start",to_char(ts+interval '30 minutes','HH24:MI') finish,
+        to_char(ts-interval '5 minutes','HH24:MI') shift_start,to_char(ts+interval '35 minutes','HH24:MI') shift_end from slot`)).rows[0];
+  const oldHours=(await h.db.query(`select work_start_time,work_end_time from ${schema}.booking_settings where id=1`)).rows[0];
+  await h.db.query(`update platform_private.technician_schedules set work_start_time=$3,work_end_time=$4 where tenant_id=$1 and technician_id=$2 and archived_at is null`,[t.id,tech.technicianId,nowSlot.shift_start,nowSlot.shift_end]);
+  await h.db.query(`update ${schema}.booking_settings set work_start_time=$1,work_end_time=$2 where id=1`,[nowSlot.shift_start,nowSlot.shift_end]);
+  await h.db.query(`update ${schema}.booking_no_show_policy set enabled=true,threshold_count=100,lookback_days=90,duration_count=1,duration_unit='weeks',grace_minutes=5,contact_text='synthetic fixture' where id`);
+  try{
+   const live=await booking(nowSlot.day,nowSlot.start,nowSlot.finish,{participantEnd:nowSlot.finish,historical:'confirmed'});
+   const row=(await workspace('booking.list',{status:'confirmed'})).bookings.find(x=>x.id===live);
+   assert.ok(row,'in-progress booking is visible to its paired technician');
+   assert.deepEqual([row.canNoShow,row.canComplete],[true,false]);
+   const version={bookingId:live,expectedUpdatedAt:row.updatedAt};
+   await workspace('booking.preview',version,worker,'BOOKING_NOT_FINISHED_YET');
+   assert.deepEqual(await workspace('booking.no_show',version),{bookingId:live,noShow:true});
+   assert.equal((await h.db.query(`select e.occurred_at=(b.start_at at time zone 'Asia/Taipei') ok from ${schema}.booking_no_show_events e join ${schema}.bookings b on b.id=e.booking_id where b.id=$1`,[live])).rows[0].ok,true);
+  }finally{
+   await h.db.query(`update ${schema}.booking_no_show_policy set enabled=false where id`);
+   await h.db.query(`update platform_private.technician_schedules set work_start_time='18:00',work_end_time='02:00' where tenant_id=$1 and technician_id=$2 and archived_at is null`,[t.id,tech.technicianId]);
+   await h.db.query(`update ${schema}.booking_settings set work_start_time=$1,work_end_time=$2 where id=1`,[oldHours.work_start_time,oldHours.work_end_time]);
+  }
   const absent=await booking(historyDay,'22:00','22:30',{participantEnd:'22:30',historical:'confirmed'});
   const absentRow=(await workspace('booking.list',{status:'confirmed'})).bookings.find(row=>row.id===absent);
   assert.equal(absentRow.canNoShow,true);
