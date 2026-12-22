@@ -71,3 +71,22 @@ test('booking horizon intersects effective days and calendar months in civil tim
   for (const [today, dayLimit, monthLimit, expected] of cases)
     assert.equal(latestBookingDate(today, dayLimit, monthLimit), expected);
 });
+
+test('member form uses authorized calendar horizon, including a blocked window, and preserves legacy contracts', () => {
+  const vm = require('node:vm');
+  const start = bookingApp.indexOf('function globalMaximumDate()');
+  const end = bookingApp.indexOf('\n  }', start) + 4;
+  const state = {data:{today:'2026-12-23',settings:{maxAdvanceDays:90, maxAdvanceMonths:1, latestBookingDate:'2027-01-31'}}};
+  const actual = vm.runInNewContext(bookingApp.slice(start,end)+'\nglobalMaximumDate', {
+    state, window:{BookingSystem:{addDays(date,days){const d=new Date(date+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+days);return d.toISOString().slice(0,10);}}}
+  });
+  assert.equal(actual(),'2027-01-31');
+  state.data.settings={maxAdvanceDays:7,latestBookingDate:'2026-12-30'};
+  assert.equal(actual(),'2026-12-30');
+  state.data.settings={maxAdvanceDays:90};
+  assert.equal(actual(),'2027-03-23');
+  state.data.settings={maxAdvanceDays:0,latestBookingDate:null};
+  assert.equal(actual(),'');
+  state.data.settings={maxAdvanceDays:90,maxAdvanceMonths:1,latestBookingDate:null};
+  assert.equal(actual(),'2026-12-22','invalid bounded response cannot open dates');
+});

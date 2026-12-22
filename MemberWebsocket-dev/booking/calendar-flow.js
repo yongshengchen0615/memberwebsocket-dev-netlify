@@ -281,7 +281,10 @@
     if (typeof detail.settings?.holidayNotice === 'string') state.holidayNotice = detail.settings.holidayNotice.slice(0, 400);
     if (typeof detail.settings?.outOfRangeNotice === 'string') state.outOfRangeNotice = detail.settings.outOfRangeNotice.slice(0, 400);
     state.minimumDate = addDays(state.today, minAdvanceDays);
-    state.maximumDate = state.maxAdvanceDays > 0 ? addDays(state.today, state.maxAdvanceDays) : '';
+    const authorizedEnd = detail.settings?.latestBookingDate;
+    state.maximumDate = typeof authorizedEnd === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(authorizedEnd)
+      ? authorizedEnd : detail.settings?.maxAdvanceMonths != null ? addDays(state.today, -1)
+        : state.maxAdvanceDays > 0 ? addDays(state.today, state.maxAdvanceDays) : '';
     if (state.selectedDate && (state.selectedDate < state.minimumDate ||
       (state.maximumDate && state.selectedDate > state.maximumDate) || state.holidaysByDate.has(state.selectedDate))) {
       clearSelectedDate();

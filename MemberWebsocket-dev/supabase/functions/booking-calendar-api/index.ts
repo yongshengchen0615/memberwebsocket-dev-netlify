@@ -317,7 +317,7 @@ async function loadCalendar(supabase: SupabaseClient, month: string, memberId: s
     hoursByDate: leave.hoursByDate,
     primaryTechnicianLeaveDates,
     allTechnicianLeaveDates,
-    settings: { minAdvanceDays, maxAdvanceDays, maxAdvanceMonths: settingsResult.data.max_advance_months ?? null, bookingNotice, holidayNotice, outOfRangeNotice, phoneBookingNumber: String(settingsResult.data.phone_booking_number || ""),
+    settings: { minAdvanceDays, maxAdvanceDays, maxAdvanceMonths: settingsResult.data.max_advance_months ?? null, latestBookingDate, bookingNotice, holidayNotice, outOfRangeNotice, phoneBookingNumber: String(settingsResult.data.phone_booking_number || ""),
       ...(settingsResult.data.technician_hours_enabled === true ? {rosterHours:leave.rosterHours} : {
         legacyHours: {
           startTime: String(settingsResult.data.work_start_time || "").slice(0,5),

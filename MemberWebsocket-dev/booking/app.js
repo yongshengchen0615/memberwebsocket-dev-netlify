@@ -748,7 +748,10 @@
   }
 
   function globalMaximumDate() {
-    const maxAdvanceDays = Number(state.data.settings?.maxAdvanceDays || 0);
+    const settings = state.data.settings || {};
+    if (typeof settings.latestBookingDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(settings.latestBookingDate)) return settings.latestBookingDate;
+    if (settings.maxAdvanceMonths != null) return window.BookingSystem.addDays(state.data.today, -1);
+    const maxAdvanceDays = Number(settings.maxAdvanceDays || 0);
     return maxAdvanceDays > 0 ? window.BookingSystem.addDays(state.data.today, maxAdvanceDays) : '';
   }
 
