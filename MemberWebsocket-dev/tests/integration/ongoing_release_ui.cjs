@@ -44,6 +44,6 @@ test('no-show frontend uses Taipei end time and rejects snapshot, missing time, 
   assert.match(check({status:'pending',endAt:'2999-01-01T10:00:00'}),/服務結束/);
   assert.match(check({status:'pending'}),/有效服務結束時間/);
   assert.match(check({status:'pending',receiptSubmissionId:'BR-1'}),/快照/);
-  assert.match(check({status:'pending',cancellationRequestedAt:'now'}),/取消申請/);
+  assert.match(check({status:'pending',cancellationRequestedAt:'now'}),/重新讀取/);
  }finally{dom.window.close();}
 });

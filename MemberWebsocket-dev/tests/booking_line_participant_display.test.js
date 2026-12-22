@@ -153,3 +153,39 @@ test('AC-LINE-GENDER-009: worker enriches after recipient authorization and befo
   assert.match(member,/if \(person.gender\) contents.push\(line\('性別', person.gender\)\)/);
   assert.match(worker,/participantDisplayCache/);
 });
+
+test('legacy single-person LINE notice uses the same permitted female onsite assignment as copy and relay', async () => {
+  const {loadBookingLineParticipantDisplay: load,renderBookingLineParticipantDisplay: render}=await import(moduleUrl);
+  const fixture=mockDb({booking_participants:[],bookings:[{id:'booking-a',party_size:1,
+    contact_source:'member',contact_salutation:'ms',technician_id:null,members:{salutation:'mr'}}],
+    booking_items:[{booking_id:'booking-a',service_id:'restricted'}],
+    booking_services:[{id:'restricted',female_requires_female_technician:true}]});
+  const people=await load(fixture.db,'booking-a');
+  const original='【預約提醒】\n第一位預約\n預約項目：身體60\n預約技師：現場安排';
+  assert.match(render(original,people),/預約技師：現場安排女技師$/);
+  const legacy='【預約】\n預約項目：身體60\n預約技師：現場安排';
+  assert.equal(render(legacy,people),'【預約】\n預約項目：身體60\n預約技師：現場安排女技師');
+  assert.equal(render(render(legacy,people),people),render(legacy,people));
+  const replacement=['【櫃檯拒絕預約】','【原預約資料】','預約技師：現場安排',
+    '【櫃檯新增的預約資料】','預約技師：現場安排'].join('\n');
+  assert.equal(render(replacement,people),replacement.replace('預約技師：現場安排','預約技師：現場安排女技師'));
+  const named=legacy.replace('現場安排','技師10');
+  assert.equal(render(named,people),named,'keep a historical named assignment unchanged');
+  for(const failed of ['bookings','booking_items','booking_services'])
+    await assert.rejects(load(mockDb({booking_participants:[],bookings:[{id:'booking-a',party_size:1,
+      contact_source:'member',contact_salutation:'ms',technician_id:null}],booking_items:[{booking_id:'booking-a',service_id:'restricted'}]},failed).db,'booking-a'),/LINE_.*UNAVAILABLE/);
+});
+
+test('legacy LINE fallback never infers a friend or multi-person assignment from the booker',async()=>{
+  const {loadBookingLineParticipantDisplay: load,renderBookingLineParticipantDisplay: render}=await import(moduleUrl);
+  const original='【預約提醒】\n第一位預約\n預約技師：現場安排';
+  const base={id:'booking-a',party_size:1,contact_source:'member',contact_salutation:'ms',technician_id:null};
+  for(const booking of [{...base,party_size:2},{...base,contact_source:'phone'},
+    {...base,technician_id:'assigned'},{...base,service_recipient_member_id:'friend',recipient:{salutation:'mr'}},
+    {...base,contact_salutation:'mr'}]){
+    const fixture=mockDb({booking_participants:[],bookings:[booking],
+      booking_items:[{booking_id:'booking-a',service_id:'restricted'}],
+      booking_services:[{id:'restricted',female_requires_female_technician:true}]});
+    assert.equal(render(original,await load(fixture.db,'booking-a')),original);
+  }
+});

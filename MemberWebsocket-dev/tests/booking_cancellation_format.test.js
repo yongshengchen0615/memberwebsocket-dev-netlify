@@ -21,7 +21,7 @@ test('admin cancellation list returns contact and per-participant booking detail
   assert.match(api, /totalAmount,/);
 });
 
-test('admin cancellation request card uses the normalized booking format', () => {
+test('admin cancelled history card uses the normalized booking format', () => {
   assert.match(ui, /summaryMetaItem\('LINE 名稱'/);
   assert.match(ui, /summaryMetaItem\('會員編號'/);
   assert.match(ui, /summaryMetaItem\('總服務時間'/);
@@ -37,7 +37,7 @@ test('admin cancellation request card uses the normalized booking format', () =>
   assert.match(ui, /booking-admin-booking-heading/);
   assert.match(ui, /booking-received-summary/);
   assert.match(ui, /booking-member-meta/);
-  assert.match(ui, /booking-admin-actions/);
+  assert.doesNotMatch(ui, /approve-cancellation|reject-cancellation|admin\.booking\.cancellation\.review/);
   assert.match(ui, /booking-copy-button/);
   assert.doesNotMatch(ui, /booking-cancellation-card/);
   assert.doesNotMatch(ui, /background:#fffaf5/);

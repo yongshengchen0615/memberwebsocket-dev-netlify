@@ -117,10 +117,6 @@ async function requireAdmin(supabase: SupabaseClient, identity: Identity): Promi
     createError: (status, code, message, details = null) => new ApiError(status, code, message, details),
   });
 }
-async function audit(supabase: SupabaseClient, identity: Identity, role: "member" | "admin", action: string, bookingId: string, metadata: Json = {}): Promise<void> {
-  const result = await supabase.from("booking_audit_events").insert({ actor_line_user_id: identity.lineUserId, actor_role: role, action, target_type: "booking", target_id: bookingId, result: "success", metadata });
-  if (result.error) console.error("booking cancellation audit failed");
-}
 async function memberList(supabase: SupabaseClient, member: any, body:Json = {}): Promise<Json> {
   let query = supabase.from("bookings")
     .select("id,status,booking_date,start_time,end_time,start_at,end_at,cancellation_source_status,cancellation_requested_at,updated_at")
@@ -137,11 +133,12 @@ async function memberList(supabase: SupabaseClient, member: any, body:Json = {})
   if (result.error) throw new ApiError(500, "DATABASE_ERROR", "無法取得取消申請狀態。");
   return {
     requests: (result.data || []).map(cancellationClient),
-    cancellationMode: directFrontdeskCancellationEnabled(businessContext()) ? "direct" : "approval",
+    cancellationMode: directFrontdeskCancellationEnabled(businessContext()) ? "direct" : "unavailable",
   };
 }
 function canonicalCancellationError(error: unknown): ApiError {
   const message = String((error as { message?: string; details?: string })?.message || "") + " " + String((error as { details?: string })?.details || "");
+  if (message.includes("BOOKING_UNAVAILABLE")) return new ApiError(403, "FEATURE_DISABLED", "此商家目前未提供預約服務。");
   if (message.includes("BOOKING_NOT_FOUND")) return new ApiError(404, "BOOKING_NOT_FOUND", "找不到這筆預約。");
   if (message.includes("FRONTDESK_DIRECT_CANCELLATION_DISABLED") || message.includes("FRONTDESK_UNAVAILABLE")) return new ApiError(409, "CANCELLATION_MODE_CHANGED", "商家櫃檯設定已變更，請重新整理後再操作。");
   if (message.includes("MEMBERSHIP_REQUIRED")) return new ApiError(403, "MEMBERSHIP_REQUIRED", "會員身分已失效，請重新登入。");
@@ -156,8 +153,10 @@ function canonicalCancellationError(error: unknown): ApiError {
 async function memberRequest(supabase: SupabaseClient, identity: Identity, member: any, body: Json): Promise<Json> {
   const bookingId = requireUuid(body.bookingId, "預約");
   const expectedUpdatedAt = asText(body.expectedUpdatedAt, 80);
-  const direct = directFrontdeskCancellationEnabled(businessContext());
-  const result = await supabase.rpc(direct ? "platform_member_direct_cancel_booking" : "request_booking_cancellation", {
+  if (!directFrontdeskCancellationEnabled(businessContext())) {
+    throw new ApiError(403, "FEATURE_DISABLED", "此商家尚未開通預約功能。");
+  }
+  const result = await supabase.rpc("platform_member_direct_cancel_booking", {
 
     p_booking_id: bookingId,
     p_member_id: member.id,
@@ -170,69 +169,15 @@ async function memberRequest(supabase: SupabaseClient, identity: Identity, membe
   if (current.error) throw new ApiError(500, "DATABASE_ERROR", "無法讀取預約資料。");
   if (!current.data) throw new ApiError(404, "BOOKING_NOT_FOUND", "找不到這筆預約。");
 
+  if (current.data.status !== "cancelled") {
+    throw new ApiError(503, "API_RESPONSE_UNCERTAIN", "無法確認取消結果，請先更新預約紀錄。");
+  }
   const rpcResult = result.data && typeof result.data === "object" ? result.data as Json : {};
-  if (direct) return {
+  return {
     request: cancellationClient(current.data),
     directCancelled: true,
     alreadyCancelled: rpcResult.alreadyCancelled === true,
   };
-  const alreadyRequested = rpcResult.alreadyRequested === true;
-  if (!alreadyRequested) {
-    await audit(supabase, identity, "member", "BOOKING_CANCELLATION_REQUESTED", bookingId, {
-      sourceStatus: current.data.status,
-      canonicalCommand: "request_booking_cancellation",
-    });
-  }
-  return { request: cancellationClient(current.data), alreadyRequested };
-}
-async function loadPendingRequest(supabase: SupabaseClient, bookingId: string): Promise<any> {
-  const result = await supabase.from("bookings").select("*").eq("id", bookingId).maybeSingle();
-  if (result.error) throw new ApiError(500, "DATABASE_ERROR", "無法讀取取消申請。");
-  const booking = result.data;
-  if (!booking) throw new ApiError(404, "BOOKING_NOT_FOUND", "找不到這筆預約。");
-  if (!booking.cancellation_requested_at || booking.cancellation_reviewed_at) throw new ApiError(409, "CANCELLATION_NOT_PENDING", "這筆預約目前沒有待確認的取消申請。");
-  if (!["pending", "confirmed"].includes(booking.status) || booking.status !== booking.cancellation_source_status) throw new ApiError(409, "BOOKING_CONFLICT", "預約狀態已變更，請重新整理後再處理取消申請。");
-  return booking;
-}
-async function adminApprove(supabase: SupabaseClient, identity: Identity, body: Json): Promise<Json> {
-  const bookingId = requireUuid(body.bookingId, "預約");
-  const expectedUpdatedAt = asText(body.expectedUpdatedAt, 80);
-  if (!expectedUpdatedAt || !Number.isFinite(Date.parse(expectedUpdatedAt))) {
-    throw new ApiError(400, "INVALID_INPUT", "缺少取消申請版本，請重新整理。");
-  }
-  const result = await supabase.rpc("review_booking_cancellation", {
-    p_booking_id: bookingId,
-    p_expected_updated_at: expectedUpdatedAt,
-    p_actor: identity.lineUserId,
-    p_decision: "approved",
-  });
-  if (result.error) throw canonicalCancellationError(result.error);
-  const current = await supabase.from("bookings").select("*").eq("id", bookingId).single();
-  if (current.error) throw new ApiError(500, "DATABASE_ERROR", "無法讀取取消結果。");
-  await audit(supabase, identity, "admin", "BOOKING_CANCELLATION_APPROVED", bookingId, {
-    canonicalCommand: "review_booking_cancellation",
-  });
-  return { booking: cancellationClient(current.data) };
-}
-async function adminReject(supabase: SupabaseClient, identity: Identity, body: Json): Promise<Json> {
-  const bookingId = requireUuid(body.bookingId, "預約");
-  const expectedUpdatedAt = asText(body.expectedUpdatedAt, 80);
-  if (!expectedUpdatedAt || !Number.isFinite(Date.parse(expectedUpdatedAt))) {
-    throw new ApiError(400, "INVALID_INPUT", "缺少取消申請版本，請重新整理。");
-  }
-  const result = await supabase.rpc("review_booking_cancellation", {
-    p_booking_id: bookingId,
-    p_expected_updated_at: expectedUpdatedAt,
-    p_actor: identity.lineUserId,
-    p_decision: "rejected",
-  });
-  if (result.error) throw canonicalCancellationError(result.error);
-  const current = await supabase.from("bookings").select("*").eq("id", bookingId).single();
-  if (current.error) throw new ApiError(500, "DATABASE_ERROR", "無法讀取保留預約結果。");
-  await audit(supabase, identity, "admin", "BOOKING_CANCELLATION_REJECTED", bookingId, {
-    canonicalCommand: "review_booking_cancellation",
-  });
-  return { booking: cancellationClient(current.data) };
 }
 async function route(supabase: SupabaseClient, identity: Identity, clientType: ClientType, action: string, body: Json): Promise<Json> {
   if (clientType === "member") {
@@ -244,10 +189,11 @@ async function route(supabase: SupabaseClient, identity: Identity, clientType: C
   await requireAdmin(supabase, identity);
   if (action === "admin.list") return {
     ...(await adminCancellationRecords(supabase,(status,code,message)=>new ApiError(status,code,message))),
-    cancellationMode: directFrontdeskCancellationEnabled(businessContext()) ? "direct" : "approval",
+    cancellationMode: directFrontdeskCancellationEnabled(businessContext()) ? "direct" : "unavailable",
   };
-  if (action === "admin.approve") return await adminApprove(supabase, identity, body);
-  if (action === "admin.reject") return await adminReject(supabase, identity, body);
+  if (["admin.approve", "admin.reject"].includes(action)) {
+    throw new ApiError(410, "CANCELLATION_APPROVAL_RETIRED", "預約取消申請功能已停止，請重新讀取預約紀錄。");
+  }
   throw new ApiError(404, "ACTION_NOT_FOUND", "不支援的管理端取消操作。");
 }
 

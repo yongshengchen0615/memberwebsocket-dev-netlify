@@ -87,7 +87,7 @@
 | 預約 | 現場改單項目數量、空值拒絕與回讀 | `BOOKING_ITEMS` |
 | 預約 | 會員持有票券增減、額度與未領票券禁止代領 | `BOOKING_BENEFITS` |
 | 預約 | 多人逐位項目與技師調整、重複與主要技師驗證 | `BOOKING_PARTICIPANTS` |
-| 預約 | 取消申請保留/確認取消及審核鎖定 | `BOOKING_CANCELLATION_approve`、`BOOKING_CANCELLATION_reject` |
+| 預約 | 舊取消申請退場保留原預約、無審核操作 | `BOOKING_CANCELLATION_RETIRED_pending`、`BOOKING_CANCELLATION_RETIRED_confirmed` |
 | 預約 | 安全收據檢視、關閉及 URL 清除 | `BOOKING_RECEIPT` |
 | 預約 | 無障礙登記、略過、已完成紀錄與狀態篩選 | `BOOKING_ACCESSIBLE_register`、`BOOKING_ACCESSIBLE_dismiss`、`BOOKING_ACCESSIBLE_BENEFITS`、`BOOKING_ACCESSIBLE_EXISTING` |
 | 營運日曆 | 活動加贈集點儲存、回讀與休假停用 | `CALENDAR_BONUS`、`RUNNER_ADMIN_CALENDAR_EVENT_CRUD` |

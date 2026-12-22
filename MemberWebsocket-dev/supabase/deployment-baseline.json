@@ -340,7 +340,12 @@
     "20261221233001_root_snapshot_dismiss_feature_parity.sql",
     "20261221233101_root_snapshot_register_feature_parity.sql",
     "20261222073300_mobilerun_explicit_route_switch.sql",
-    "20261222074000_mobilerun_merchant_forwarding_quota.sql"],
+    "20261222074000_mobilerun_merchant_forwarding_quota.sql",
+    "20261222084300_member_direct_cancellation_admin_only.sql",
+    "20261222084301_mobilerun_female_onsite_snapshot.sql",
+    "20261222084302_mobilerun_start_empty_stop.sql",
+    "20261222084303_mobilerun_cancelled_live_guard.sql",
+    "20261222105300_mobilerun_cancel_per_delivered_room.sql"],
   "testingOnlyFunctions": ["mobilerun-booking-relay"],
   "functions": [
     "api",

@@ -16,10 +16,8 @@ test('admin general bookings are rendered in scheduled date and time order', () 
   assert.match(adminHtml, /general-booking-collapse=20261210-1/);
 });
 
-test('cancellation request and cancelled lists are newest first', () => {
-  assert.match(cancellation, /compareCancellationRequestsNewestFirst/);
+test('cancelled history is newest first', () => {
   assert.match(cancellation, /compareCancelledNewestFirst/);
-  assert.match(cancellation, /requestRows\.slice\(\)\.sort\(compareCancellationRequestsNewestFirst\)/);
   assert.match(cancellation, /cancelledRows\.slice\(\)\.sort\(compareCancelledNewestFirst\)/);
 });
 

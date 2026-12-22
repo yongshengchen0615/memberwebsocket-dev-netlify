@@ -122,6 +122,7 @@ function mapDatabaseError(error: unknown): ApiError {
     ["BOOKING_ONSITE_UNAVAILABLE",409,"BOOKING_ONSITE_UNAVAILABLE","現場安排條件已變更，請重新整理並選擇可服務的技師。"],
     ["BOOKING_TECHNICIAN_UNAVAILABLE",409,"BOOKING_TECHNICIAN_UNAVAILABLE","此時段不在技師可服務時間內，請重新選擇。"],
     ["BOOKING_NOT_FOUND",404,"BOOKING_NOT_FOUND","找不到這筆預約。"],
+    ["BOOKING_UNAVAILABLE",403,"FEATURE_DISABLED","此商家目前未提供預約服務。"],
     ["FRONTDESK_DIRECT_CANCELLATION_DISABLED",409,"CANCELLATION_MODE_CHANGED","商家櫃檯設定已變更，請重新整理後再操作。"],
     ["FRONTDESK_UNAVAILABLE",409,"CANCELLATION_MODE_CHANGED","商家櫃檯設定已變更，請重新整理後再操作。"],
     ["ADMIN_REQUIRED",403,"ADMIN_REQUIRED","目前沒有管理員權限。"],
@@ -922,7 +923,7 @@ async function memberBookingRows(supabase: SupabaseClient, rows: any[]): Promise
 
 function activeHistoryCancellationMode(body:Json): Json {
   return body.activeHistory === true
-    ? { cancellationMode: directFrontdeskCancellationEnabled(businessContext()) ? "direct" : "approval" }
+    ? { cancellationMode: directFrontdeskCancellationEnabled(businessContext()) ? "direct" : "unavailable" }
     : {};
 }
 
@@ -1088,8 +1089,10 @@ async function userUpdate(supabase: SupabaseClient, identity: Identity, member: 
 async function userCancel(supabase: SupabaseClient, identity: Identity, member: any, body: Json): Promise<Json> {
   const bookingId = requireUuid(body.bookingId, "預約");
   const expectedUpdatedAt = asText(body.expectedUpdatedAt, 80);
-  const direct = directFrontdeskCancellationEnabled(businessContext());
-  const result = await supabase.rpc(direct ? "platform_member_direct_cancel_booking" : "request_booking_cancellation", {
+  if (!directFrontdeskCancellationEnabled(businessContext())) {
+    throw new ApiError(403, "FEATURE_DISABLED", "此商家尚未開通預約功能。");
+  }
+  const result = await supabase.rpc("platform_member_direct_cancel_booking", {
     p_booking_id: bookingId,
     p_member_id: member.id,
     p_actor: identity.lineUserId,
@@ -1101,20 +1104,14 @@ async function userCancel(supabase: SupabaseClient, identity: Identity, member: 
   if (current.error) throw mapDatabaseError(current.error);
   if (!current.data) throw new ApiError(404, "BOOKING_NOT_FOUND", "找不到這筆預約。");
 
-  const rpcResult = result.data && typeof result.data === "object" ? result.data as Json : {};
-  const alreadyRequested = rpcResult.alreadyRequested === true;
-  const hydrated = (await hydrateBookings(supabase, [current.data]))[0];
-  if (direct) return { booking: hydrated, directCancelled: true, alreadyCancelled: rpcResult.alreadyCancelled === true };
-  if (!alreadyRequested) {
-    await audit(supabase, identity, "member", "BOOKING_CANCELLATION_REQUESTED", "booking", bookingId, {
-      sourceStatus: current.data.status,
-      canonicalCommand: "request_booking_cancellation",
-    });
+  // The direct transaction owns the audit and outbox. Do not report
+  // success based on the command response alone or replay ambiguous writes.
+  if (current.data.status !== "cancelled") {
+    throw new ApiError(503, "API_RESPONSE_UNCERTAIN", "無法確認取消結果，請先更新預約紀錄。");
   }
-  return {
-    booking: { ...hydrated, baseStatus: current.data.status, status: "cancel_requested" },
-    alreadyRequested,
-  };
+  const rpcResult = result.data && typeof result.data === "object" ? result.data as Json : {};
+  const hydrated = (await hydrateBookings(supabase, [current.data]))[0];
+  return { booking: hydrated, directCancelled: true, alreadyCancelled: rpcResult.alreadyCancelled === true };
 }
 
 async function adminSettingsSave(supabase: SupabaseClient, identity: Identity, body: Json): Promise<Json> {

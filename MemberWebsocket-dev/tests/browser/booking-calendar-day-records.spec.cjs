@@ -2,14 +2,14 @@ const {test,expect}=require('playwright/test');
 const fs=require('node:fs'),http=require('node:http'),path=require('node:path');
 const root=path.resolve(__dirname,'../..');let server,base;
 const fixture=`
-window.liff={isLoggedIn:()=>true,getIDToken:()=>'fixture'};const originalTransport=window.BookingSystem.request.bind(window.BookingSystem);window.calls=[];window.MembershipProgress={render(){}};
+window.liff={isLoggedIn:()=>true,getIDToken:()=>'fixture'};const originalTransport=window.BookingSystem.request.bind(window.BookingSystem);window.calls=[];window.fixtureCancelled=false;window.cancelCalls=0;window.MembershipProgress={render(){}};
 Object.assign(window.BookingSystem,{loadConfig:async()=>({supabaseUrl:'https://booking-cancellation.supabase.co',supabasePublishableKey:'synthetic-fixture-key'}),signIn:async()=>'fixture',memberProfile:async()=>({lineUserId:'a'}),setBookingNotice:v=>{window.bookingNoticeValue=String(v||'');},formatDate:v=>v,subscribeRealtime:()=>()=>{},getSession:()=>({config:{},idToken:'fixture'}),addDays:(d,n)=>new Date(Date.parse(d+'T00:00:00Z')+n*86400000).toISOString().slice(0,10),request:async(c,t,k,action,payload)=>{calls.push(action);
 if(action==='user.booking.bootstrap')return {serverNow:'2026-10-30T00:00:00Z',today:'2026-10-30',settings:{minAdvanceDays:0,maxAdvanceDays:3,bookingNotice:'商家測試預約說明'},services:[],bookings:[
 {bookingId:'today',bookingDate:'2026-10-30',status:'confirmed',startTime:'15:00',endTime:'16:00',startAt:'2026-10-30T15:00:00+08:00',endAt:'2026-10-30T16:00:00+08:00',items:[]},
 {bookingId:'tomorrow',bookingDate:'2026-10-31',status:'pending',startTime:'11:00',endTime:'12:00',items:[]},
 {bookingId:'old',bookingDate:'2026-09-02',status:'completed',startTime:'11:00',endTime:'12:00',items:[]},
 {bookingId:'other',bookingDate:'2026-11-01',status:'confirmed',cancellationRequestedAt:'2026-10-30T11:00:00+08:00',startTime:'11:00',endTime:'12:00',items:[]},
-{bookingId:'on-card-done',bookingDate:'2026-11-02',status:'completed',startTime:'11:00',endTime:'12:00',items:[]}]};
+{bookingId:'on-card-done',bookingDate:'2026-11-02',status:'completed',startTime:'11:00',endTime:'12:00',items:[]}].filter(b=>!(window.fixtureCancelled&&b.bookingId==='today'))};
 if(action==='user.booking.receipt.list')return {bookings:[],submissions:[{receiptId:'today',createdAt:'2026-10-29T16:00:00Z',status:'bound'},{receiptId:'yesterday',createdAt:'2026-10-29T15:59:00Z',status:'bound'}]};return originalTransport(c,t,k,action,payload);}});`;
 test.beforeAll(async()=>{server=http.createServer((req,res)=>{const u=new URL(req.url,'http://localhost');
 if(u.pathname==='/booking/'){let html=fs.readFileSync(path.join(root,'booking/index.html'),'utf8').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'');res.setHeader('Content-Type','text/html');res.end(html.replace('</body>','<script src="./common.js"></script><script src="/fixture.js"></script>'+['onsite-edit-policy.js','contact-phone.js','member-ui.js','app.js','booking-accessible.js','booking-receipt.js','calendar-flow.js','../dialog-accessibility.js'].map(f=>'<script src="'+f+'"></script>').join('')+'</body>'));return;}
@@ -37,18 +37,23 @@ test.beforeEach(async({page})=>{
     const month=route.request().postDataJSON().month;
     return route.fulfill({headers,json:{ok:true,data:{holidays:[],recordDates:month==='2026-11'?['2026-11-03']:[]}}});
   });
-  await page.route('https://booking-cancellation.supabase.co/functions/v1/booking-cancellation-api',route=>{
+  await page.route('https://booking-cancellation.supabase.co/functions/v1/booking-cancellation-api',async route=>{
     const cors={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Allow-Headers':'content-type,apikey'};
     if(route.request().method()==='OPTIONS') return route.fulfill({status:204,headers:cors});
-    const mode=new URL(page.url()).searchParams.get('cancellationMode')||'approval';
+    const mode=new URL(page.url()).searchParams.get('cancellationMode')||'direct';
     const action=JSON.parse(route.request().postData()||'{}').action;
+    if(action==='member.request') {
+      const mismatched=new URL(page.url()).searchParams.get('oldAck')==='true';
+      await page.evaluate(({mismatched})=>{window.cancelCalls++;if(!mismatched)window.fixtureCancelled=true;},{mismatched});
+      return route.fulfill({headers:cors,json:{ok:true,data:{directCancelled:!mismatched,request:{bookingId:'today'}}}});
+    }
     if(action!=='member.list') return route.fulfill({status:400,contentType:'application/json',headers:cors,body:JSON.stringify({ok:false,error:{code:'UNEXPECTED_ACTION'}})});
     return route.fulfill({status:200,contentType:'application/json',headers:cors,body:JSON.stringify({ok:true,data:{cancellationMode:mode,requests:[]}})});
   });
 });
 for(const width of [320,390,1280])test('date records and guarded start at '+width+'px',async({page},info)=>{
 const errors=[];page.on('pageerror',e=>errors.push(e.message));await page.setViewportSize({width,height:840});await page.goto(base+'/booking/');await expect(page.locator('#calendarGrid')).toBeVisible();await expect.poll(()=>page.evaluate(()=>window.bookingNoticeValue)).toBe('商家測試預約說明');await expect(page.locator('#bookingList')).toBeHidden();await expect(page.locator('#bookingSnapshotHistory')).toBeHidden();
-const before=await page.evaluate(()=>calls.length);await page.locator('[data-date="2026-10-30"]').click();const modal=page.locator('#bookingDayModal');await expect(modal).toBeVisible();await expect(modal.locator('[data-booking-id]')).toHaveCount(1);await expect(modal.locator('[data-booking-id="today"]')).toBeVisible();await expect(modal.locator('[data-receipt-id]')).toHaveCount(0);await modal.locator('.booking-item-top').click();await expect(modal.getByRole('button',{name:'修改預約',exact:true})).toBeVisible();await expect(modal.getByRole('button',{name:'申請取消',exact:true})).toBeVisible();await expect(modal.getByRole('button',{name:'申請取消',exact:true})).toBeEnabled();await expect(modal.getByRole('button',{name:'取消預約',exact:true})).toHaveCount(0);expect(await page.evaluate(()=>calls.length)).toBe(before);
+const before=await page.evaluate(()=>calls.length);await page.locator('[data-date="2026-10-30"]').click();const modal=page.locator('#bookingDayModal');await expect(modal).toBeVisible();await expect(modal.locator('[data-booking-id]')).toHaveCount(1);await expect(modal.locator('[data-booking-id="today"]')).toBeVisible();await expect(modal.locator('[data-receipt-id]')).toHaveCount(0);await modal.locator('.booking-item-top').click();await expect(modal.getByRole('button',{name:'修改預約',exact:true})).toBeVisible();await expect(modal.getByRole('button',{name:'取消預約',exact:true})).toBeVisible();await expect(modal.getByRole('button',{name:'取消預約',exact:true})).toBeEnabled();await expect(modal.getByRole('button',{name:'申請取消',exact:true})).toHaveCount(0);expect(await page.evaluate(()=>calls.length)).toBe(before);
 await page.keyboard.press('Escape');await expect(modal).toBeHidden();await expect(page.locator('[data-date="2026-10-30"]')).toBeFocused();await page.locator('[data-date="2026-10-31"]').click();await expect(modal.locator('[data-booking-id]')).toHaveCount(1);await expect(modal.locator('[data-booking-id="tomorrow"]')).toBeVisible();await expect(page.getByText('當天沒有快照紀錄')).toHaveCount(0);await page.locator('#startDayBookingButton').click();await expect(page.locator('#appointmentPanel')).toBeVisible();await expect(page.locator('#bookingDate')).toHaveValue('2026-10-31');await page.locator('#closeAppointmentButton').click();await expect(page.locator('#appointmentPanel')).toBeHidden();await expect(modal).toBeVisible();await expect(page.locator('#bookingDayTitle')).toContainText('2026-10-31');await expect(page.locator('#closeBookingDayButton')).toBeFocused();await page.locator('#closeBookingDayButton').click();await expect(modal).toBeHidden();await expect(page.locator('#bookingRecordDateDisclosure')).toHaveCount(0);await expect(page.locator('[data-record-date]')).toHaveCount(0);expect(await modal.locator('.booking-day-card').evaluate(e=>e.getBoundingClientRect().width<=innerWidth)).toBe(true);await page.screenshot({path:info.outputPath('day-records.png')});expect(errors).toEqual([]);
 });
 test('AC-ACTIVE-002: date cards show times only for pending and confirmed bookings, without a duplicate record badge', async ({page})=>{
@@ -60,7 +65,7 @@ test('AC-ACTIVE-002: date cards show times only for pending and confirmed bookin
   await expect(page.locator('[data-date="2026-11-01"]')).toBeVisible();
   await expect(page.locator('[data-date="2026-11-01"] .calendar-booking-times, [data-date="2026-11-02"] .calendar-booking-times')).toHaveCount(0);
 });
-test('trusted frontdesk mode exposes direct cancellation without the old approval action',async({page})=>{
+test('trusted member direct cancellation is available without the old approval action',async({page})=>{
   await page.goto(base+'/booking/?cancellationMode=direct');
   await expect(page.locator('#calendarGrid')).toBeVisible();
   await page.locator('[data-date="2026-10-30"]').click();
@@ -77,8 +82,7 @@ test('untrusted cancellation mode fails closed without exposing an enabled cance
   await page.locator('[data-date="2026-10-30"]').click();
   const modal=page.locator('#bookingDayModal');
   await modal.locator('.booking-item-top').click();
-  await expect(modal.getByRole('button',{name:'取消功能暫時無法確認',exact:true})).toBeDisabled();
-  await expect(modal.getByRole('button',{name:'取消預約',exact:true})).toHaveCount(0);
+  await expect(modal.getByRole('button',{name:'取消預約',exact:true})).toBeDisabled();
   await expect(modal.getByRole('button',{name:'申請取消',exact:true})).toHaveCount(0);
 });
 
@@ -214,4 +218,38 @@ for (const width of [390,1280]) test('out-of-range date hides online booking and
   await expect(page.locator('#bookingDayOutOfRangeNotice')).toBeVisible();
   await expect(page.locator('#bookingDayOutOfRangeNotice')).toHaveText(custom);
   await expect(page.locator('#bookingDayHolidayNotice')).toBeHidden();
+});
+
+test('old approval policy disables direct cancellation without offering a new approval request',async({page})=>{
+  await page.goto(base+'/booking/?cancellationMode=approval');
+  await expect(page.locator('#calendarGrid')).toBeVisible();
+  await page.locator('[data-date="2026-10-30"]').click();
+  const modal=page.locator('#bookingDayModal');
+  await modal.locator('.booking-item-top').click();
+  await expect(modal.getByRole('button',{name:'取消預約',exact:true})).toBeDisabled();
+  await expect(modal.getByRole('button',{name:'申請取消',exact:true})).toHaveCount(0);
+  expect(await page.evaluate(()=>window.cancelCalls)).toBe(0);
+});
+for(const oldAck of [false,true])test('member confirms direct cancellation; old ack is not success: '+oldAck,async({page})=>{
+  await page.goto(base+'/booking/?oldAck='+oldAck);
+  await expect(page.locator('#calendarGrid')).toBeVisible();
+  await page.locator('[data-date="2026-10-30"]').click();
+  const modal=page.locator('#bookingDayModal');
+  await modal.locator('.booking-item-top').click();
+  const button=modal.getByRole('button',{name:'取消預約',exact:true});
+  await expect(button).toBeEnabled();
+  page.once('dialog',async dialog=>{expect(dialog.message()).toContain('立即取消預約');expect(dialog.message()).toContain('通知管理員');await dialog.dismiss();});
+  await button.click();
+  expect(await page.evaluate(()=>window.cancelCalls)).toBe(0);
+  page.once('dialog',dialog=>dialog.accept());
+  await button.click();
+  if(oldAck){
+    await expect(modal.locator('#bookingManagementStatus')).toContainText('請勿重複送出');
+    await expect(button).toBeDisabled();
+    await expect(modal.locator('[data-booking-id="today"]')).toBeVisible();
+  }else{
+    await expect(modal.locator('[data-booking-id="today"]')).toHaveCount(0);
+    await expect(page.locator('[data-date="2026-10-30"] .calendar-booking-times small')).toHaveCount(0);
+  }
+  expect(await page.evaluate(()=>window.cancelCalls)).toBe(1);
 });

@@ -67,6 +67,7 @@ Deno.serve(async request => {
           p_reason:reason??(status==='review'?'uncertain':null)}),
       markIdle: (l: string) => call('mark_idle',l),
       reserveStopIfEmpty: (l: string) => call('reserve_stop',l),
+      reconcileReady: (l: string) => call('reconcile_start',l,null,'ready'),
       reconcileDevice: (l: string,state: string) => call('reconcile',l,null,state),
     };
     const phone=mobilerunPhone({key:Deno.env.get('MOBILERUN_API_KEY'),deviceId:'aa76b478-5d29-4ef0-81da-f5a2ec2f5dc2',

@@ -897,7 +897,7 @@
       if(Number.isSafeInteger(value)&&value>=0)root.dataset[key]=String(value);
       else delete root.dataset[key];
     }
-    window.dispatchEvent(new Event('native-admin:booking-summary-updated'));
+    window.dispatchEvent(new CustomEvent('native-admin:booking-summary-updated',{detail:{revision:nativeSyncRevision,business:state.config?.business,generation:window.BusinessContext?.generation}}));
   }
 
   function applyAdminBootstrap(result, requestStartedAt) {

@@ -6,7 +6,7 @@ const path = require('node:path');
 const root = path.join(__dirname, '../..');
 
 for (const mode of ['direct', 'approval']) {
-  test('AC-001/002: member booking UI follows server cancellation mode: ' + mode, async () => {
+  test('AC-001/002: member booking UI only supports verified direct cancellation; server mode: ' + mode, async () => {
     const html = fs.readFileSync(path.join(root, 'booking/index.html'), 'utf8');
     const dom = new JSDOM(html, {
       url: 'https://bookings.test/booking/?business=test-shop',
@@ -68,10 +68,19 @@ for (const mode of ['direct', 'approval']) {
       w.eval(fs.readFileSync(path.join(root, 'booking/app.js'), 'utf8'));
       await tick(); await tick();
       w.dispatchEvent(new w.CustomEvent('booking:history-date-selected', { detail: { date: booking.bookingDate } }));
-      const expectedLabel = mode === 'direct' ? '取消預約' : '申請取消';
       const button = [...w.document.querySelectorAll('.booking-item button')]
-        .find(b => b.textContent.trim() === expectedLabel);
-      assert.ok(button, 'must render mode-specific cancellation button ' + expectedLabel);
+        .find(b => b.textContent.trim() === '取消預約');
+      assert.ok(button, 'only the direct cancellation button may appear');
+      assert.ok(![...w.document.querySelectorAll('.booking-item button')].some(b => b.textContent.includes('申請取消')));
+      if (mode === 'approval') {
+        assert.equal(button.disabled, true, 'retired approval mode cannot create a new request');
+        button.click();
+        await tick();
+        assert.equal(calls.filter(c => c.action === 'member.request').length, 0);
+        assert.equal(booking.status, 'confirmed');
+        assert.ok(w.document.querySelector('#bookingList .booking-item'), 'original booking stays until confirmed cancellation');
+        return;
+      }
       assert.equal(button.disabled, false);
       button.click();
       await tick(); await tick();
@@ -82,13 +91,8 @@ for (const mode of ['direct', 'approval']) {
       assert.equal(w.document.querySelector('#bookingList .booking-item'), null);
       const notice = w.document.getElementById('bookingManagementStatus');
       assert.equal(notice.hidden, false, 'the cancellation outcome remains visible in the open day dialog');
-      if (mode === 'direct') {
-        assert.equal(booking.status, 'cancelled');
-        assert.match(notice.textContent, /預約已取消/);
-      } else {
-        assert.equal(booking.status, 'confirmed');
-        assert.match(notice.textContent, /已送出取消申請.*原預約時段仍會保留/);
-      }
+      assert.equal(booking.status, 'cancelled');
+      assert.match(notice.textContent, /預約已取消/);
     } finally { w.close(); }
   });
 }

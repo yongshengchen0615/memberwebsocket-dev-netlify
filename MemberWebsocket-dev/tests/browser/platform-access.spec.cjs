@@ -2295,21 +2295,34 @@ test('native root confirms a fresh same-merchant pending booking without a merch
   expect(queueResult.body.data.requests.map(r=>r.bookingId)).toEqual([subject.id,retained.id]);
   expect(queueResult.body.data.requests[0]).not.toHaveProperty('phone');
   expect((await cancellations({business:second.slug})).status).toBe(401);
-  expect((await decide(other.id,otherCancel,'approved')).status).toBe(404);
-  expect((await decide(subject.id,'2000-01-01T00:00:00Z','approved')).status).toBe(409);
-  const approved=await decide(subject.id,subjectCancel,'approved');
-  expect(approved.status,JSON.stringify({body:approved.body,sql:h.rpc.lastError?.message})).toBe(200);
-  expect(approved.body.data.booking).toMatchObject({status:'cancelled',decision:'approved'});
-  expect((await decide(subject.id,subjectCancel,'approved')).status).toBe(409);
-  const kept=await decide(retained.id,retainedCancel,'rejected');
-  expect(kept.status,JSON.stringify({body:kept.body,sql:h.rpc.lastError?.message})).toBe(200);
-  expect(kept.body.data.booking).toMatchObject({status:'pending',decision:'rejected'});
-  expect((await cancellations()).body.data.requests).toEqual([]);
-  expect((await h.db.query(`select status,cancellation_decision,cancellation_reviewed_by from ${schema(first)}.bookings where id=$1`,[retained.id])).rows)
-   .toEqual([{status:'pending',cancellation_decision:'rejected',cancellation_reviewed_by:h.root}]);
+  // Retired approvals fail before record lookup, so neither cross-tenant ID
+  // probing nor stale, repeated or otherwise valid legacy approvals can mutate.
+  const beforeRows=await h.db.query(`select id,status,cancellation_requested_at,cancellation_requested_by,
+    cancellation_source_status,cancellation_reviewed_at,cancellation_reviewed_by,cancellation_decision
+    from ${schema(first)}.bookings where id in ($1,$2) order by id`,[subject.id,retained.id]);
+  const beforeNotices=await h.db.query(`select id,status,event_key from ${schema(first)}.notice_outbox
+    where booking_id in ($1,$2) order by id`,[subject.id,retained.id]);
+  for(const result of [
+    await decide(other.id,otherCancel,'approved'),
+    await decide(subject.id,'2000-01-01T00:00:00Z','approved'),
+    await decide(subject.id,subjectCancel,'approved'),
+    await decide(subject.id,subjectCancel,'approved'),
+    await decide(retained.id,retainedCancel,'rejected'),
+  ]){
+    expect(result.status).toBe(410);
+    expect(result.body.error.code).toBe('CANCELLATION_APPROVAL_RETIRED');
+  }
+  expect((await decide(other.id,otherCancel,'approved',{business:second.slug})).status).toBe(401);
+  expect((await decide(subject.id,'invalid','approved')).status).toBe(409);
+  expect((await cancellations()).body.data.requests.map(r=>r.bookingId)).toEqual([subject.id,retained.id]);
+  expect((await h.db.query(`select id,status,cancellation_requested_at,cancellation_requested_by,
+    cancellation_source_status,cancellation_reviewed_at,cancellation_reviewed_by,cancellation_decision
+    from ${schema(first)}.bookings where id in ($1,$2) order by id`,[subject.id,retained.id])).rows).toEqual(beforeRows.rows);
+  expect((await h.db.query(`select id,status,event_key from ${schema(first)}.notice_outbox
+    where booking_id in ($1,$2) order by id`,[subject.id,retained.id])).rows).toEqual(beforeNotices.rows);
   expect((await h.db.query(`select actor_line_user_id,action,metadata from ${schema(first)}.booking_audit_events
-   where target_id=$1 and action='BOOKING_CANCELLATION_APPROVED'`,[subject.id])).rows)
-   .toEqual([{actor_line_user_id:h.root,action:'BOOKING_CANCELLATION_APPROVED',metadata:{source:'platform-root',canonicalCommand:'review_booking_cancellation'}}]);
+   where target_id in ($1,$2) and action in ('BOOKING_CANCELLATION_APPROVED','BOOKING_CANCELLATION_REJECTED')`,[subject.id,retained.id])).rows)
+   .toEqual([]);
   expect((await h.db.query("select has_function_privilege('authenticated','public.platform_root_native_cancellation_review(text,text,uuid,timestamptz,text)','execute') as allowed")).rows)
    .toEqual([{allowed:false}]);
   await h.db.query("update platform_private.tenants set features=jsonb_set(features,'{booking}','false') where id=$1",[first.id]);
@@ -2326,7 +2339,7 @@ test('native root confirms a fresh same-merchant pending booking without a merch
  }finally{await h.db.close();}
 });
 
-async function openRootPending(page, {onRead, onConfirm, onDayCopy, onCancellation, onStatusRecords, onRecordDetail, onFrontdeskPublic, onTechnicians, onServiceItems, onEditList, onRegistration, onCompletion, onNoShow, onDirectCancel, onBenefitsList, onBenefitsUpdate, onCorrection, onRisk, onSnapshot, catalog, resources, pricePublishing = false, featureOverrides = {}, failRisk = false, rejectTest = false, bookingSummary = null, shop = 'native-booking-confirm-ui'} = {}) {
+async function openRootPending(page, {onRead, onConfirm, onDayCopy, onCancellation, onStatusRecords, onRecordDetail, onFrontdeskPublic, onTechnicians, onServiceItems, onEditList, onRegistration, onCompletion, onNoShow, onDirectCancel, onBenefitsList, onBenefitsUpdate, onCorrection, onRisk, onSnapshot, catalog, resources, pricePublishing = false, featureOverrides = {}, failRisk = false, rejectTest = false, bookingSummary = null, syncRevision = null, shop = 'native-booking-confirm-ui'} = {}) {
  const reason={id:'custom_11111111-1111-4111-8111-111111111111',label:'暫時無法安排'};
  const calls=[], id='70000000-0000-4000-8000-000000000021', updatedAt='2099-01-01T00:00:00.000Z';
  const modifiedId='70000000-0000-4000-8000-000000000022';
@@ -2359,7 +2372,7 @@ async function openRootPending(page, {onRead, onConfirm, onDayCopy, onCancellati
   expect(b).toMatchObject({business:shop,surface:'admin',workbenchSession:'d'.repeat(64)});
   expect(b).not.toHaveProperty('idToken');
   if(b.action==='admin.bootstrap')return ok({authorization:'platform-root',business:{slug:shop,name:'測試商家'},
-   role:'總管理員',features,...(bookingSummary?{bookingSummary:bookingSummary({confirmed})}:{}),memberPage:{page:1,pageSize:100,total:0,totalPages:1},stats:{},members:[],tierSettings:[],cards:[],tickets:[],eventTickets:[],calendarItems:[],messagePresets:[]});
+   role:'總管理員',features,...(syncRevision?{syncRevision:syncRevision()}:{}),...(bookingSummary?{bookingSummary:bookingSummary({confirmed})}:{}),memberPage:{page:1,pageSize:100,total:0,totalPages:1},stats:{},members:[],tierSettings:[],cards:[],tickets:[],eventTickets:[],calendarItems:[],messagePresets:[]});
   if(b.action==='platform.native-line.get')return ok({authorization:'platform-root',permissions:{memberLineSettings:true},
    tenant:{slug:shop,name:'測試商家',features,version:1,status:'active',expired:false}});
   if(b.action==='admin.booking.manage.bootstrap')return ok({settings:{},services:[],serviceTypes:[],pointCards:[],...catalog});
@@ -2738,35 +2751,88 @@ test('ordinary native date results are discarded when leaving the booking queue'
  await expect(page.locator('#bookingAdminQueue').getByRole('button',{name:'修改此位技師'})).toHaveCount(0);
 });
 
-test('native root reviews a cancellation from the shared mobile filters',async({page})=>{
- const bookingId='70000000-0000-4000-8000-000000000035',updatedAt='2099-01-08T02:00:00Z';
- let accepted=false;
+test('native root only shows cancellation history, never approves legacy applications',async({page})=>{
  const {calls,queueTab}=await openRootPending(page,{onCancellation:({ok,body,shop})=>{
-  expect(body).toMatchObject({business:shop,surface:'admin'});
-  if(body.action==='admin.booking.cancellation.records'){
-   expect(body.view).toBe('requests');
-   return ok({cancellationMode:'approval',records:accepted?[]:[{
-   bookingId,updatedAt,status:'confirmed',bookingDate:'2099-01-09',startTime:'10:00',memberDisplayName:'合成取消申請',sourceStatus:'confirmed',partySize:2,
-  }]});}
-  expect(body).toEqual({action:'admin.booking.cancellation.review',business:shop,surface:'admin',workbenchSession:'d'.repeat(64),
-   bookingId,expectedUpdatedAt:updatedAt,decision:'approved'});
-  accepted=true;
-  return ok({booking:{bookingId,status:'cancelled',decision:'approved'}});
+  expect(body).toMatchObject({business:shop,surface:'admin',action:'admin.booking.cancellation.records',view:'history'});
+  return ok({cancellationMode:'direct',records:[]});
  }});
- expect(calls.filter(c=>c.action.startsWith('admin.booking.cancellation.'))).toHaveLength(0);
  await queueTab.click();
- await page.locator('#bookingCancellationRequestFilter').click();
- await expect(queueTab).toHaveAttribute('aria-selected','true');
+ await expect(page.locator('#bookingCancellationRequestFilter')).toHaveCount(0);
+ await page.locator('#bookingCancelledFilter').click();
  const panel=page.locator('#bookingCancellationReview');
- await expect(panel.locator('[data-booking-id="'+bookingId+'"]')).toContainText('合成取消申請');
- await expect(panel.getByRole('button',{name:'保留預約'})).toBeVisible();
- page.once('dialog',dialog=>dialog.accept());
- await panel.getByRole('button',{name:'確認取消'}).click();
- await expect(panel.getByText('目前沒有待確認的取消申請')).toBeVisible();
- expect(calls.filter(c=>c.action==='admin.booking.cancellation.review')).toHaveLength(1);
+ await expect(panel.getByText('目前沒有已取消的預約')).toBeVisible();
+ await expect(panel.getByRole('button',{name:'保留預約'})).toHaveCount(0);
+ await expect(panel.getByRole('button',{name:'確認取消'})).toHaveCount(0);
+ expect(calls.filter(c=>c.action==='admin.booking.cancellation.review')).toHaveLength(0);
  await page.locator('[data-booking-filter=pending]').click();
  await expect(panel).toBeHidden();
- await expect(panel.getByText('合成取消申請')).toHaveCount(0);
+});
+test('native cancellation history refreshes once from scoped workbench revision while visible',async({page})=>{
+ let revision='initial',records=[],reads=0;
+ const {queueTab,calls}=await openRootPending(page,{syncRevision:()=>revision,onCancellation:({ok,body})=>{
+  expect(body.view).toBe('history');reads++;return ok({cancellationMode:'direct',records});
+ }});
+ await queueTab.click();
+ await page.locator('#bookingCancelledFilter').click();
+ const panel=page.locator('#bookingCancellationReview');
+ await expect(panel.getByText('目前沒有已取消的預約')).toBeVisible();
+ expect(reads).toBe(1);
+ records=[{bookingId:'70000000-0000-4000-8000-000000000036',updatedAt:'2099-01-08T02:00:00Z',
+   status:'cancelled',memberDisplayName:'新取消紀錄'}];
+ revision='booking-changed';
+ await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+ await expect(panel).toContainText('新取消紀錄');
+ expect(reads).toBe(2);
+ await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+ await expect.poll(()=>calls.filter(c=>c.action==='admin.bootstrap').length).toBeGreaterThanOrEqual(3);
+ expect(reads).toBe(2);
+ await page.locator('[data-booking-filter=pending]').click();
+ revision='another-booking-changed';
+ await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+ await expect.poll(()=>calls.filter(c=>c.action==='admin.bootstrap').length).toBeGreaterThanOrEqual(4);
+ await expect(panel).toBeHidden();
+ expect(reads).toBe(2);
+ expect(calls.filter(c=>c.action==='admin.booking.cancellation.review')).toHaveLength(0);
+});
+
+test('native cancellation history coalesces revisions during a read and discards superseded and closed-view results',async({page})=>{
+ let reads=0;
+ const held=Promise.withResolvers(),late=Promise.withResolvers();
+ const {queueTab}=await openRootPending(page,{syncRevision:()=> 'initial',onCancellation:async({ok})=>{
+  const count=++reads;
+  if(count===2)await held.promise;
+  if(count===4)await late.promise;
+  const name=count===2?'已過期讀取':count===3?'最新取消紀錄':'離開後的取消紀錄';
+  return ok({cancellationMode:'direct',records:count===1?[]:[{bookingId:'70000000-0000-4000-8000-000000000036',updatedAt:'2099-01-08T02:00:00Z',status:'cancelled',memberDisplayName:name}]});
+ }});
+ const signal=(revisions,generationOffset=0)=>page.evaluate(({revisions,generationOffset})=>{
+  const business=window.NativeAdminWorkbench.getSession().config.business;
+  for(const revision of revisions)window.dispatchEvent(new CustomEvent('native-admin:booking-summary-updated',{
+   detail:{revision,business,generation:window.BusinessContext.generation+generationOffset}
+  }));
+ },{revisions,generationOffset});
+ await queueTab.click();
+ await page.locator('#bookingCancelledFilter').click();
+ const panel=page.locator('#bookingCancellationReview');
+ await expect(panel.getByText('目前沒有已取消的預約')).toBeVisible();
+ await signal(['wrong-scope'],1);
+ expect(reads).toBe(1);
+ await signal(['r2']);
+ await expect.poll(()=>reads).toBe(2);
+ await signal(['r3','r4','r4']);
+ expect(reads).toBe(2);
+ held.resolve();
+ await expect(panel).toContainText('最新取消紀錄');
+ await expect(panel).not.toContainText('已過期讀取');
+ expect(reads).toBe(3);
+ await signal(['r5']);
+ await expect.poll(()=>reads).toBe(4);
+ await page.locator('[data-booking-filter=pending]').click();
+ late.resolve();
+ await expect(panel).toBeHidden();
+ await expect(panel.locator('[data-booking-id]')).toHaveCount(0);
+ await signal(['r6']);
+ expect(reads).toBe(4);
 });
 
 test('native cancellation queue drops late results after leaving its tab',async({page})=>{
@@ -2776,17 +2842,17 @@ test('native cancellation queue drops late results after leaving its tab',async(
  const {queueTab,calls}=await openRootPending(page,{onCancellation:async({ok})=>{
   received();
   await gate;
-  return ok({cancellationMode:'approval',records:[{bookingId:'70000000-0000-4000-8000-000000000036',updatedAt:'2099-01-08T02:00:00Z',
-   status:'pending',memberDisplayName:'過期取消申請'}]});
+  return ok({cancellationMode:'direct',records:[{bookingId:'70000000-0000-4000-8000-000000000036',updatedAt:'2099-01-08T02:00:00Z',
+   status:'cancelled',memberDisplayName:'過期取消紀錄'}]});
  }});
  await queueTab.click();
- await page.locator('#bookingCancellationRequestFilter').click();
+ await page.locator('#bookingCancelledFilter').click();
  await started;
  await page.getByRole('tab',{name:'預約共用設定',exact:true}).click();
  const late=page.waitForResponse(res=>res.request().method()==='POST'&&res.request().postDataJSON()?.action==='admin.booking.cancellation.records');
  release();
  await late;
- await expect(page.getByText('過期取消申請')).toHaveCount(0);
+ await expect(page.getByText('過期取消紀錄')).toHaveCount(0);
  expect(calls.filter(c=>c.action==='admin.booking.cancellation.review')).toHaveLength(0);
 });
 
@@ -2795,9 +2861,11 @@ test('native root sees shared cancellation history in the ordinary booking filte
   writeText:async value=>{(window.fixtureCancellationCopies ||= []).push(value);},
  }}));
  const bookingId='70000000-0000-4000-8000-000000000037';
- const {queueTab,calls}=await openRootPending(page,{onCancellation:({ok,body})=>{
+ let reads=0;
+ const {queueTab,calls}=await openRootPending(page,{onCancellation:({ok,body,r})=>{
   expect(body.action).toBe('admin.booking.cancellation.records');
   expect(body.view).toBe('history');
+  if (++reads===3) return r.fulfill({status:503,contentType:'text/plain',body:'synthetic unavailable'});
   return ok({cancellationMode:'direct',records:[{bookingId,status:'cancelled',bookingDate:'2099-01-09',
     startTime:'10:00',memberDisplayName:'合成歷史會員',contactSurname:'王',contactSalutation:'mr',contactPhone:'0900000000',partySize:1,
     participants:[{position:1,technicianName:'合成技師',items:[{serviceTitle:'合成服務',unitDurationMinutes:30,quantity:1}]}],
@@ -2810,6 +2878,12 @@ test('native root sees shared cancellation history in the ordinary booking filte
  await filter.click();
  const card=page.locator('#bookingCancellationReviewList [data-booking-id="'+bookingId+'"]');
  await expect(card).toContainText('合成技師');
+ await expect(card).toHaveJSProperty('open',false);
+ const compact=card.locator('summary.booking-general-compact-summary');
+ await expect(compact).toContainText('日期：2099-01-09');
+ await expect(compact).toContainText('預約時間：10:00');
+ await compact.click();await expect(card).toHaveJSProperty('open',true);
+ await expect(card.locator('.booking-received-summary')).toBeVisible();
  await expect(card.getByRole('button',{name:'確認取消'})).toHaveCount(0);
  const copy=card.getByRole('button',{name:/複製.*預約內容/});
  await expect(copy).toBeVisible();
@@ -2823,40 +2897,56 @@ test('native root sees shared cancellation history in the ordinary booking filte
  expect(content).toContain('預約人：王先生\n電話：0900000000');
  expect(content).toMatch(/\n\nhttps:\/\/liff.line.me\/2010791619-rootfixture\?business=native-booking-confirm-ui$/);
  expect(calls.filter(c=>c.action==='admin.booking.group.details')).toHaveLength(0);
+ // An unrelated booking revision refreshes the same immutable history row.
+ // The actual rendered button must remain usable without a manual refresh.
+ await page.evaluate(()=>window.dispatchEvent(new CustomEvent('native-admin:booking-summary-updated',{
+  detail:{revision:'unrelated-booking-update',business:window.NativeAdminWorkbench.getSession().config.business,
+   generation:window.BusinessContext.generation}
+ })));
+ await expect.poll(()=>calls.filter(c=>c.action==='admin.booking.cancellation.records').length).toBe(2);
+ await expect(page.getByRole('button',{name:'重新讀取取消預約'})).toBeEnabled();
+ await copy.click();
+ await expect.poll(()=>page.evaluate(()=>window.fixtureCancellationCopies?.length||0)).toBe(2);
+ expect(await page.evaluate(()=>window.fixtureCancellationCopies[1])).toBe(content);
+ const signal=revision=>page.evaluate(revision=>window.dispatchEvent(new CustomEvent('native-admin:booking-summary-updated',{
+  detail:{revision,business:window.NativeAdminWorkbench.getSession().config.business,
+   generation:window.BusinessContext.generation}
+ })),revision);
+ await signal('unavailable-history');
+ await expect(page.locator('#bookingCancellationReviewMessage')).toBeVisible();
+ await expect(page.getByRole('button',{name:'重新讀取取消預約'})).toBeEnabled();
+ await copy.click();
+ expect(await page.evaluate(()=>window.fixtureCancellationCopies.length)).toBe(2);
+ await signal('history-recovered');
+ await expect.poll(()=>reads).toBe(4);
+ await expect(page.locator('#bookingCancellationReviewMessage')).toBeHidden();
+ await copy.click();
+ await expect.poll(()=>page.evaluate(()=>window.fixtureCancellationCopies?.length||0)).toBe(3);
+ expect(await page.evaluate(()=>window.fixtureCancellationCopies[2])).toBe(content);
  await expect(filter).toContainText('取消預約');
  await page.getByRole('tab',{name:'預約共用設定',exact:true}).click();
  await expect(card).toHaveCount(0);
 });
 
-test('native shared cancellation does not retry a write with an uncertain result',async({page})=>{
- const bookingId='70000000-0000-4000-8000-000000000038';
+test('native read-only cancellation history recovers from an uncertain read without a mutation',async({page})=>{
  let readCount=0;
  const {queueTab,calls}=await openRootPending(page,{onCancellation:({ok,r,body})=>{
-  if(body.action==='admin.booking.cancellation.records'){
-   expect(body.view).toBe('requests');
-   return ok({cancellationMode:'approval',records:++readCount>1?[]:[{
-    bookingId,status:'confirmed',sourceStatus:'confirmed',updatedAt:'2099-01-08T02:00:00.123456Z',
-    bookingDate:'2099-01-09',startTime:'10:00',memberDisplayName:'只送一次的取消',
-   }]});
-  }
-  expect(body.action).toBe('admin.booking.cancellation.review');
-  return r.fulfill({status:503,contentType:'text/plain',body:'unexpected gateway response'});
+  expect(body.action).toBe('admin.booking.cancellation.records');expect(body.view).toBe('history');
+  if(++readCount===1)return r.fulfill({status:503,contentType:'text/plain',body:'unexpected gateway response'});
+  return ok({cancellationMode:'direct',records:[]});
  }});
  await queueTab.click();
- await page.locator('#bookingCancellationRequestFilter').click();
+ await page.locator('#bookingCancelledFilter').click();
  const view=page.locator('#bookingCancellationReview');
- const approve=view.getByRole('button',{name:'確認取消'});
- await expect(approve).toBeEnabled();
- page.once('dialog',dialog=>dialog.accept());
- await approve.click();
- await expect(view.getByRole('status')).toContainText('不會自動重送');
- await expect(approve).toBeDisabled();
+ await expect(view.getByRole('status')).toBeVisible();
+ await expect(view.getByRole('button',{name:'確認取消'})).toHaveCount(0);
+ await expect(view.getByRole('button',{name:'重新讀取取消預約'})).toBeEnabled();
  expect(readCount).toBe(1);
  await view.getByRole('button',{name:'重新讀取取消預約'}).click();
- await expect(view.getByText('目前沒有待確認的取消申請')).toBeVisible();
- expect(calls.filter(c=>c.action==='admin.booking.cancellation.review')).toHaveLength(1);
+ await expect(view.getByText('目前沒有已取消的預約')).toBeVisible();
+ expect(readCount).toBe(2);
+ expect(calls.filter(c=>c.action==='admin.booking.cancellation.review')).toHaveLength(0);
 });
-
 test('native root uses ordinary confirmed and no-show status filters without eager history',async({page})=>{
  const id='70000000-0000-4000-8000-000000000039';
  const {queueTab,calls}=await openRootPending(page,{onStatusRecords:({ok,body,shop})=>{

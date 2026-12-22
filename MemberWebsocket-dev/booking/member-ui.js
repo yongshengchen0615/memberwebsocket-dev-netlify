@@ -57,48 +57,31 @@
     return originalRequest(config, 'member', idToken, action, payload);
   }
 
-  function applyCancellationRequests(bookingData, requests) {
+  function hideLegacyCancellationRequests(bookingData, requests) {
     if (!bookingData || !Array.isArray(bookingData.bookings)) return bookingData;
-    const pending = new Map((Array.isArray(requests) ? requests : []).map((request) => [request.bookingId, request]));
+    const pending = new Set((Array.isArray(requests) ? requests : []).map((request) => request.bookingId));
     return {
       ...bookingData,
-      bookings: bookingData.bookings.map((booking) => {
-        const request = pending.get(booking.bookingId);
-        if (!request) return booking;
-        return {
-          ...booking,
-          baseStatus: booking.status,
-          status: 'cancel_requested',
-          cancellationRequestedAt: request.cancellationRequestedAt || null,
-        };
-      }),
+      // Existing applications are not a member-facing cancellation record.
+      // A server that has not yet cleaned up the old application must not
+      // misrepresent it as a completed cancellation or invite another write.
+      bookings: bookingData.bookings.filter((booking) => booking.status === 'cancelled' || !pending.has(booking.bookingId)),
     };
   }
 
   async function enrichBootstrapWithCancellationState(config, idToken, bookingData, dayRequest = null) {
     try {
       const cancellationData = await (dayRequest || cancellationRequest(config, idToken, 'member.list'));
-      if (!['direct', 'approval'].includes(cancellationData.cancellationMode)) {
-        throw clientError('CANCELLATION_MODE_UNAVAILABLE', '目前無法確認商家取消方式。');
-      }
-      cancellationMode = cancellationData.cancellationMode;
-      return { ...applyCancellationRequests(bookingData, cancellationData.requests), cancellationMode };
+      // Preserve existing pending requests even when an old server still advertises
+      // approval. Never present that deprecated mode as a new available write.
+      cancellationMode = cancellationData.cancellationMode === 'direct' ? 'direct' : 'unavailable';
+      return { ...hideLegacyCancellationRequests(bookingData, cancellationData.requests), cancellationMode };
     } catch (error) {
       if (['REQUEST_SCOPE_CHANGED', 'SESSION_REVOKED', 'SESSION_REPLACED', 'MEMBER_REMOVED', 'SYSTEM_MAINTENANCE'].includes(error?.code)) throw error;
       console.warn('booking cancellation state unavailable', error?.code || error?.message || error);
       cancellationMode = 'unavailable';
       return { ...bookingData, cancellationMode };
     }
-  }
-
-  function normalizeBookingUi(root) {
-    if (!root) return;
-    const buttons = [];
-    if (root.nodeType === Node.ELEMENT_NODE && root.matches?.('button')) buttons.push(root);
-    if (typeof root.querySelectorAll === 'function') buttons.push(...root.querySelectorAll('button'));
-    buttons.forEach((button) => {
-      if (cancellationMode === 'approval' && button.textContent?.trim() === '取消預約') button.textContent = '申請取消';
-    });
   }
 
   function bookingCardId(card) {
@@ -189,7 +172,6 @@
   function organizeBookingHistory() {
     const bookingList = document.getElementById('bookingList');
     if (!bookingList) return;
-    normalizeBookingUi(bookingList);
 
     syncBookingAccordionState(bookingList);
   }
@@ -201,9 +183,7 @@
   window.confirm = (message) => {
     const text = String(message ?? '');
     if (text.startsWith('確定取消 ') && text.endsWith(' 的預約嗎？')) {
-      return originalConfirm(cancellationMode === 'direct'
-        ? `${text}\n\n確認後將立即取消預約、釋出原時段，並依商家設定通知櫃檯。`
-        : `${text}\n\n確定取消後會送出申請，需由管理端確認；確認前原預約時段仍會保留。`);
+      return originalConfirm(`${text}\n\n確認後將立即取消預約、釋出原時段，並通知管理員。`);
     }
     return originalConfirm(message);
   };
@@ -234,9 +214,9 @@
         dayRequest?.catch(() => {});
         const bookingData = await originalRequest(...args);
         assertScope();
-        if (payload?.activeHistory === true && ['direct', 'approval'].includes(bookingData?.cancellationMode)) {
-          cancellationMode = bookingData.cancellationMode;
-          return bookingData;
+        if (payload?.activeHistory === true && bookingData?.cancellationMode != null) {
+          cancellationMode = bookingData.cancellationMode === 'direct' ? 'direct' : 'unavailable';
+          return { ...bookingData, cancellationMode };
         }
         if (bookingData?.historyMode === 'by-date') return bookingData;
         const compatibleDayRequest = dayRequest || (payload?.view === 'day-history'
@@ -256,25 +236,21 @@
         }
         cancellationAcknowledged = true;
         assertScope();
-        const directCancelled = cancellation.directCancelled === true;
-        cancellationMode = directCancelled ? 'direct' : 'approval';
+        if (cancellation.directCancelled !== true) {
+          // A mixed-version deployment may have accepted an obsolete approval
+          // request, but it did not prove the reservation was cancelled.
+          throw clientError('API_RESPONSE_UNCERTAIN', '無法確認預約是否已取消；請先重新整理確認，請勿重複送出。');
+        }
+        cancellationMode = 'direct';
         // The canonical acknowledgement identifies the booking. No need to
         // download a newly cancelled row that is no longer in this list.
-        if (payload?.activeHistory === true) return {directCancelled, request:cancellation.request};
+        if (payload?.activeHistory === true) return {directCancelled: true, request:cancellation.request};
         const fresh = await originalRequest(config, clientType, idToken, 'user.booking.bootstrap',
           payload?.bookingId ? { bookingId: payload.bookingId } : {});
         assertScope();
         const booking = (fresh?.bookings || []).find((item) => item.bookingId === payload?.bookingId);
-        if (!booking) throw clientError('BOOKING_NOT_FOUND', '取消操作已完成，但目前無法重新載入這筆預約，請重新整理。');
-        return {
-          directCancelled,
-          booking: directCancelled ? booking : {
-            ...booking,
-            baseStatus: booking.status,
-            status: 'cancel_requested',
-            cancellationRequestedAt: cancellation?.request?.cancellationRequestedAt || null,
-          },
-        };
+        if (!booking || booking.status !== 'cancelled') throw clientError('BOOKING_NOT_FOUND', '取消操作已送出，但目前無法重新確認這筆預約是否已取消，請重新整理。');
+        return {directCancelled: true, booking};
       }
       return await originalRequest(...args);
     } catch (error) {

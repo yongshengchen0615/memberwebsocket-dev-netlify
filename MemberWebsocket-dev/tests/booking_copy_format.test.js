@@ -159,7 +159,7 @@ test('authenticated cancellation-copy link annotates only the matching current b
   const check=vm.runInNewContext(core.slice(start,end+4)+'\nlinkedCancellationCopy');
   const id='known-booking', pending={bookingId:id,status:'confirmed',cancellationRequestedAt:'2026-12-15T03:00:00Z'};
   const cancelled={...pending,status:'cancelled',cancelledAt:'2026-12-15T03:10:00Z',cancellationDecision:'approved'};
-  assert.equal(check(pending,new URLSearchParams({bookingId:id,bookingAction:'copy-cancel-requested'})),true);
+  assert.equal(check(pending,new URLSearchParams({bookingId:id,bookingAction:'copy-cancel-requested'})),false);
   assert.equal(check(cancelled,new URLSearchParams({bookingId:id,bookingAction:'copy-cancelled'})),true);
   assert.equal(check(pending,new URLSearchParams({bookingId:id,bookingAction:'copy-cancelled'})),false);
   assert.equal(check(cancelled,new URLSearchParams({bookingId:id,bookingAction:'copy-cancel-requested'})),false);

@@ -7,6 +7,8 @@
   "adminPhoneDateTouchReview": "2026-12-17 AC-ADMIN-REGISTER-008：實際重現原 input/change 重複查詢；手機 320px 檢查日期 hit target、不選時段、未配對點擊忽略、實際 Chromium 觸控與鍵盤可選時段。無實機 iOS picker 證明，維持日期驗證、同店既有查詢與寫入權限。",
   "adminPhoneRequiredPrimaryReview": "2026-12-17：AC-ADMIN-REGISTER-005 驗證服務必填提示框選整個欄位且共用會員提示 CSS；007 讓技師讀取延遲，確認重新同步後首位顯示最新有效主要技師及保留可改選。維持同商家、作用中技師、選填姓氏、原寫入與排程驗證。無真實寫入或 LINE 發送。",
   "adminPhoneServiceParityReview": "2026-12-17：登記預約逐位表單的可選及已選服務分開、依類型分組；以用戶端配色、增加及移除樣式呈現；手機沿用逐人類別收合。AC-ADMIN-REGISTER-006 驗手機版、選取移除、各人開合隔離、Escape 與無寫入；原同類確認、性別與技師限制、無班表登記及後端皆不變。",
+  "cancelledDisclosureReview": "2026-12-22 PR #939：一般與總管理員已取消預約統一使用原生收合詳情，日期、時間、預約人及適用聯絡摘要；保留原詳情、快速／展開複製與深連結，刷新保留已展開狀態、同店/撤權清資料；BOOKING_CANCELLATION_COPY_390/1280 及 platform-access、admin-booking-ux 覆核原真人路徑的合成 Chromium 與 DOM，不改寫資料或審核。",
+  "rootCancelledCopyRefreshReview": "2026-12-22 PR #939 review：總管取消歷史的讀取版本與已渲染卡片版本分離；相同資料背景刷新後原複製有效，讀取錯誤停止舊複製，復原後重新綁定，切店／離頁／撤權不放寬；platform-access.spec.cjs 原取消歷史與同店複製旅程新增實際瀏覽器無變更刷新、503及復原驗證。既有普通管理員 BOOKING_CANCELLATION_COPY_390/1280、取消紀錄、其他工作區全部保留，無資料寫入或外部發信。",
   "bookingCopyBareLiffReview": "2026-12-16：複製預約及取消內容保留原格式，最後一行若有通過商家歸屬與網址檢核的櫃檯 LIFF，僅加原始 LIFF 網址。無設定、停用、其他商家或 Endpoint URL 不加。沿用原管理員、總管理員、技師及 LINE 範圍。",
   "technicianSingleEditorReview": "2026-12-16：原技師清單只留一個修改入口。原全權／總管理員的同份表單與單次儲存保留，部分授權在同份表單顯示原可編輯範圍，仍走各原授權端點，預存／新增／停用／班表及 LINE 不增權。瀏覽器覆蓋無權限、各單獨、混合、撤權與性別未設定。",
   "frontdeskBookingViewDiscoverabilityReview": "2026-12-16：櫃檯預約分頁加用途、非色彩選中提示與小螢幕換行，管理端每人授權加分頁用途和原待確認提示。AC-FD-VIEW-GRANTS-001/002/007 核對保存、鍵盤、320px、撤權與舊資料清除；無權限依既有檢查隱藏。沿用各商家與技師原件數。",
@@ -188,8 +190,8 @@
     "merchant-name-editor.css": "3cd520f804df4fd043903a8e61598f3e9f406d3160a70846ecb52424d6c86138",
     "admin/client-title-shortcut.js": "e58a075b65e2ad51f2f92b52c9aec6e6127a3c135f791b98bca52fe1a55238a4",
     "admin/booking-admin-ux.js": "da82c2bcbb7d8ece44e05d66bada9e20a384784e4346bdde50f6b9cb2897d1ee",
-    "admin/index.html": "24bae162970ead2a5ba748c015f755f6cf4bf9a1b823b63930634ac44c48b952",
-    "admin/app.js": "087b895d1d6288c22dca0450995c521c5a5ff923df0f275ad0f4c2b544d0fcd7",
+    "admin/index.html": "999fb198ac389c04eb119fc22c36b26521cc83a518836ab563992f972566d066",
+    "admin/app.js": "6c17e17071ea1c2d398f306945ddce84a99f2bafeefc948487af0620a8654f1e",
     "admin/member-workspace-tabs.js": "3dfa5e2758a2249c65326ead147a07440e1df2e01c87c828b9cefd8e66aea0a1",
     "admin/terms.js": "428cd037f1daa11ac92212bc918b44c675b943fec4ef3b6f9f4254e15dc8b6d6",
     "admin/grant-automation.js": "097b459e2c5116afed6b31f0cade7bcc82d45e68460927569f4e4a21636b1610",
@@ -199,11 +201,11 @@
     "admin/fixed-ticket-calendar-option.js": "4e5ba8dfb098237023694d2a5d4382f10d71d9cea2aaec54b4c971ded4b526cf",
     "admin/pointcard-redemption-limit.js": "33a207b12800ca75ea92a9112d16116d158e6a33e3d31a854db838fea58745d4",
     "admin/event-ticket-redemption-limit.js": "e7c7b020fd0d9fefec973dc7ed739e60d2d4961537a9cc28ed3308e0fda988e8",
-    "admin/booking-panel.js": "c2c527dfe2272e7400e4bef8195859100ad006d6a84d9b4ed96c06cad530f02f",
-    "admin/booking-panel-core.js": "b2cba14deefc80eba5e62103417dded9b79847e386dcfd09f61d333f3dae2a32",
+    "admin/booking-panel.js": "4b646713446328f0899d1ac693d3de9432fb876a716087ca0a7779cf5c65c47c",
+    "admin/booking-panel-core.js": "160f971e18188b10440aff6bdba77b3ec48303fcc8f8786640054c25ac52853b",
     "admin/booking-resources.js": "9e3186cdca267bd219ab6a59df60adcd27aa57759aa53186ad77950d15425663",
     "admin/booking-always-open.js": "9cb236902a7f3f36cf3fe4c3f13fbbac622f000c72d36ec34f7d4dde08e6e54a",
-    "admin/booking-cancellation-sync.js": "efab29e48fd544f3be52cd93a3333814671cfbbb17cfc838d389aa364be0b862",
+    "admin/booking-cancellation-sync.js": "25969f4bd261976b7c7b42df20123231cc94e3f14d1382f2983e3b44d1a9c594",
     "admin/booking-receipt-admin.js": "a1fa4d5b78cc911fbfd0bc4137ada79b68ab8a2ffd5a4267b7d791c856331e41",
     "admin/booking-accessible-admin.js": "8bad14fe3efa173d4a5b000c2985224ad8efdee647ac8148ffc5bedf257df08f",
     "admin/ticket-visibility.js": "974db8bd1819d720713299ea83bb48490702cd876ba7ce9522953423abcdb9d1",
@@ -234,7 +236,7 @@
     "calendar/styles.css": "de9cc17dd8356ddf41855aef3c74d11113bd86392b2d3ab646c5972f0535ac9e",
     "supabase/functions/api/index.ts": "575c47298257c408f4fb7f0633e1d40223edd3daf7509b44ac0a93cf1311406b",
     "supabase/functions/_shared/offer-accent.mjs": "803e42777a3076492f265f602cf91655dfb2410cafc53740c7570b9a6bb233ee",
-    "admin/booking-panel.css": "2cc162c476d3ecaa025d06cbfaeb0723479a5b770710d2c7e3cb9a0a94866def"
+    "admin/booking-panel.css": "1daf5df7e301aa5928bca5e3c6f3b91f2c106df3accca3da0fd3656b3038957e"
   },
   "features": [
     {
@@ -633,10 +635,10 @@
     {
       "id": "booking.39",
       "module": "booking",
-      "name": "取消申請保留/確認取消及審核鎖定",
+      "name": "舊取消申請退場保留原預約、無審核操作",
       "cases": [
-        "BOOKING_CANCELLATION_approve",
-        "BOOKING_CANCELLATION_reject"
+        "BOOKING_CANCELLATION_RETIRED_pending",
+        "BOOKING_CANCELLATION_RETIRED_confirmed"
       ]
     },
     {

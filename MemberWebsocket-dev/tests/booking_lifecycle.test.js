@@ -6,7 +6,7 @@ const { stripTypeScriptTypes } = require('node:module');
 const { localTimestamp } = require('../supabase/functions/_shared/booking-hours.ts');
 const { directFrontdeskCancellationEnabled } = require('../supabase/functions/_shared/frontdesk-cancellation-mode.mjs');
 const { verifiedFrontdeskReplacements } = require('../supabase/functions/_shared/admin-booking-day-copy.ts');
-let frontdeskMode = false;
+let frontdeskMode = false, bookingMode = true, hasBusiness = false;
 
 const source = fs.readFileSync(require('node:path').join(__dirname, '../supabase/functions/booking-api/index.ts'), 'utf8')
   .replace(/^import .*\n/gm, '').replace(/^export default .+;$/gm, '');
@@ -29,9 +29,9 @@ const context = vm.createContext({
   Date, Intl, Set, Map, console, crypto: require('node:crypto').webcrypto, TextEncoder,
   requireActiveAdminContract, verifyLineIdTokenContract, localTimestamp,
   hasCurrentTermsConsent: async () => true,
-  businessContext: () => frontdeskMode ? {
-    features: { booking: true, frontdesk: true },
-    module_line: { booking: { frontdesk: { enabled: true } } },
+  businessContext: () => hasBusiness || frontdeskMode ? {
+    features: { booking: bookingMode, frontdesk: frontdeskMode },
+    module_line: { booking: { frontdesk: { enabled: frontdeskMode } } },
   } : null,
   directFrontdeskCancellationEnabled, verifiedFrontdeskReplacements,
 });
@@ -130,26 +130,37 @@ test('pending cancellation blocks generic admin lifecycle changes', async () => 
   assert.equal(client.writes.length, 0);
 });
 
-test('legacy member cancel action creates a cancellation request instead of cancelling immediately', async () => {
-  const future = {
-    ...booking,
-    booking_date: '2099-01-01',
-    cancellation_requested_at: null,
-    cancellation_reviewed_at: null,
-  };
+test('AC-002: member cancels immediately even when frontdesk is disabled, using the canonical scoped RPC', async () => {
+  const future = {...booking, booking_date:'2099-01-01',status:'cancelled'};
   const client = db(future);
-  const result = await context.userCancel(client, identity, { id }, { bookingId: id });
-  assert.equal(result.booking.status, 'cancel_requested');
-  assert.equal(result.booking.baseStatus, 'confirmed');
-  assert.equal(client.writes.length, 0, 'cancellation request must not mutate booking status directly');
-  assert.equal(client.rpcs[0].name, 'request_booking_cancellation');
-  assert.equal(client.rpcs[0].args.p_booking_id, id);
-  assert.equal(client.rpcs[0].args.p_member_id, id);
-  assert.equal(client.rpcs[0].args.p_actor, identity.lineUserId);
+  hasBusiness=true;
+  try {
+    const result = await context.userCancel(client, identity, { id }, { bookingId: id, expectedUpdatedAt:version });
+    assert.equal(result.directCancelled, true);
+    assert.equal(result.booking.status, 'cancelled');
+    assert.equal(client.writes.length, 0);
+    assert.equal(client.rpcs.length, 1);
+    assert.equal(client.rpcs[0].name, 'platform_member_direct_cancel_booking');
+    assert.equal(client.rpcs[0].args.p_booking_id, id);
+    assert.equal(client.rpcs[0].args.p_member_id, id);
+    assert.equal(client.rpcs[0].args.p_actor, identity.lineUserId);
+    assert.equal(client.rpcs[0].args.p_expected_updated_at,version);
+  } finally {hasBusiness=false;}
+});
+
+test('member cancellation does not fall back to legacy approval when booking grant or tenant is unavailable', async () => {
+  const client=db(booking);
+  hasBusiness=true;bookingMode=false;
+  try {
+    await assert.rejects(context.userCancel(client,identity,{id},{bookingId:id}),{code:'FEATURE_DISABLED'});
+    assert.equal(client.rpcs.length,0);
+  } finally {hasBusiness=false;bookingMode=true;}
+  await assert.rejects(context.userCancel(client,identity,{id},{bookingId:id}),{code:'FEATURE_DISABLED'});
+  assert.equal(client.rpcs.length,0);
 });
 
 test('AC-002: enabled frontdesk uses immediate cancellation RPC while preserving member identity', async () => {
-  const future = { ...booking, booking_date: '2099-01-01' };
+  const future = { ...booking, booking_date: '2099-01-01',status:'cancelled' };
   const client = db(future);
   frontdeskMode = true;
   try {
@@ -161,6 +172,16 @@ test('AC-002: enabled frontdesk uses immediate cancellation RPC while preserving
     assert.equal(client.rpcs[0].args.p_actor, identity.lineUserId);
     assert.equal(client.rpcs[0].args.p_expected_updated_at, version);
   } finally { frontdeskMode = false; }
+});
+
+test('member direct cancellation never reports success if the committed status cannot be confirmed',async()=>{
+  const client=db(booking);
+  hasBusiness=true;
+  try {
+    await assert.rejects(context.userCancel(client,identity,{id},{bookingId:id}),{code:'API_RESPONSE_UNCERTAIN'});
+    assert.equal(client.rpcs.length,1);
+    assert.equal(client.rpcs[0].name,'platform_member_direct_cancel_booking');
+  } finally {hasBusiness=false;}
 });
 
 test('member cannot reach admin status action', async () => {

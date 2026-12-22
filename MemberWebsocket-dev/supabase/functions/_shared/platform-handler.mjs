@@ -659,7 +659,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
               const config=publicTenant(row);
               if(!config.capabilities.dataPlaneVerified||!permits(config))
                 throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通預約功能。');
-              return {version:config.version,cancellationMode:directFrontdeskCancellationEnabled(row)?'direct':'approval'};
+              return {version:config.version,cancellationMode:directFrontdeskCancellationEnabled(row)?'direct':'unavailable'};
             };
             const before=await readConfig();
             const target={tenantId:tenant.tenantId};
@@ -693,9 +693,10 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
               throw new PlatformError(409,'BOOKING_CONFLICT','預約已更新，請重新載入後再確認。');
             if(tenant.features?.booking!==true)
               throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通預約功能。');
-            const cancellation=await db.rpc(writeCancellationDecision?'platform_root_native_cancellation_review':'platform_root_native_cancellation_queue',{
+            if(writeCancellationDecision)
+              throw new PlatformError(410,'CANCELLATION_APPROVAL_RETIRED','預約取消申請功能已停止，請重新讀取預約紀錄。');
+            const cancellation=await db.rpc('platform_root_native_cancellation_queue',{
               p_slug:tenant.business,p_session_hash:digest,
-              ...(writeCancellationDecision?{p_booking:body.bookingId,p_expected:body.expectedUpdatedAt,p_decision:body.decision}:{}),
             });
             if(cancellation.error)throw databaseError(cancellation.error);
             return json({ok:true,data:cancellation.data});
