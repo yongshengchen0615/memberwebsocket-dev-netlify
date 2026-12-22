@@ -2295,21 +2295,34 @@ test('native root confirms a fresh same-merchant pending booking without a merch
   expect(queueResult.body.data.requests.map(r=>r.bookingId)).toEqual([subject.id,retained.id]);
   expect(queueResult.body.data.requests[0]).not.toHaveProperty('phone');
   expect((await cancellations({business:second.slug})).status).toBe(401);
-  expect((await decide(other.id,otherCancel,'approved')).status).toBe(404);
-  expect((await decide(subject.id,'2000-01-01T00:00:00Z','approved')).status).toBe(409);
-  const approved=await decide(subject.id,subjectCancel,'approved');
-  expect(approved.status,JSON.stringify({body:approved.body,sql:h.rpc.lastError?.message})).toBe(200);
-  expect(approved.body.data.booking).toMatchObject({status:'cancelled',decision:'approved'});
-  expect((await decide(subject.id,subjectCancel,'approved')).status).toBe(409);
-  const kept=await decide(retained.id,retainedCancel,'rejected');
-  expect(kept.status,JSON.stringify({body:kept.body,sql:h.rpc.lastError?.message})).toBe(200);
-  expect(kept.body.data.booking).toMatchObject({status:'pending',decision:'rejected'});
-  expect((await cancellations()).body.data.requests).toEqual([]);
-  expect((await h.db.query(`select status,cancellation_decision,cancellation_reviewed_by from ${schema(first)}.bookings where id=$1`,[retained.id])).rows)
-   .toEqual([{status:'pending',cancellation_decision:'rejected',cancellation_reviewed_by:h.root}]);
+  // Retired approvals fail before record lookup, so neither cross-tenant ID
+  // probing nor stale, repeated or otherwise valid legacy approvals can mutate.
+  const beforeRows=await h.db.query(`select id,status,cancellation_requested_at,cancellation_requested_by,
+    cancellation_source_status,cancellation_reviewed_at,cancellation_reviewed_by,cancellation_decision
+    from ${schema(first)}.bookings where id in ($1,$2) order by id`,[subject.id,retained.id]);
+  const beforeNotices=await h.db.query(`select id,status,event_key from ${schema(first)}.notice_outbox
+    where booking_id in ($1,$2) order by id`,[subject.id,retained.id]);
+  for(const result of [
+    await decide(other.id,otherCancel,'approved'),
+    await decide(subject.id,'2000-01-01T00:00:00Z','approved'),
+    await decide(subject.id,subjectCancel,'approved'),
+    await decide(subject.id,subjectCancel,'approved'),
+    await decide(retained.id,retainedCancel,'rejected'),
+  ]){
+    expect(result.status).toBe(410);
+    expect(result.body.error.code).toBe('CANCELLATION_APPROVAL_RETIRED');
+  }
+  expect((await decide(other.id,otherCancel,'approved',{business:second.slug})).status).toBe(401);
+  expect((await decide(subject.id,'invalid','approved')).status).toBe(409);
+  expect((await cancellations()).body.data.requests.map(r=>r.bookingId)).toEqual([subject.id,retained.id]);
+  expect((await h.db.query(`select id,status,cancellation_requested_at,cancellation_requested_by,
+    cancellation_source_status,cancellation_reviewed_at,cancellation_reviewed_by,cancellation_decision
+    from ${schema(first)}.bookings where id in ($1,$2) order by id`,[subject.id,retained.id])).rows).toEqual(beforeRows.rows);
+  expect((await h.db.query(`select id,status,event_key from ${schema(first)}.notice_outbox
+    where booking_id in ($1,$2) order by id`,[subject.id,retained.id])).rows).toEqual(beforeNotices.rows);
   expect((await h.db.query(`select actor_line_user_id,action,metadata from ${schema(first)}.booking_audit_events
-   where target_id=$1 and action='BOOKING_CANCELLATION_APPROVED'`,[subject.id])).rows)
-   .toEqual([{actor_line_user_id:h.root,action:'BOOKING_CANCELLATION_APPROVED',metadata:{source:'platform-root',canonicalCommand:'review_booking_cancellation'}}]);
+   where target_id in ($1,$2) and action in ('BOOKING_CANCELLATION_APPROVED','BOOKING_CANCELLATION_REJECTED')`,[subject.id,retained.id])).rows)
+   .toEqual([]);
   expect((await h.db.query("select has_function_privilege('authenticated','public.platform_root_native_cancellation_review(text,text,uuid,timestamptz,text)','execute') as allowed")).rows)
    .toEqual([{allowed:false}]);
   await h.db.query("update platform_private.tenants set features=jsonb_set(features,'{booking}','false') where id=$1",[first.id]);
