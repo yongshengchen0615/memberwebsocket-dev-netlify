@@ -1198,13 +1198,13 @@ test('BOOKING_SHARED_SETTINGS — overnight hours, advance window, common time w
   Object.assign(info.fixture.settings,{slotBufferMinutes:10,maxEndOverrunMinutes:30});
   await booking(p,'bookingAdminSettingsSubtab');await fill(p,'bookingAdminStartTime','20:00');await fill(p,'bookingAdminEndTime','02:00');await fill(p,'bookingAdminSlotInterval','15');
   await expect(p.locator('#bookingAdminSlotBufferMinutes,#bookingAdminMaxEndOverrunMinutes')).toHaveCount(0);
-  await fill(p,'bookingAdminAdvanceDays','1');await fill(p,'bookingAdminMaxAdvanceDays','30');await fill(p,'bookingAdminPhoneNumber','06-1234567');await fill(p,'bookingAdminStoreServiceMinutes','15');
+  await fill(p,'bookingAdminAdvanceDays','1');await fill(p,'bookingAdminMaxAdvanceDays','30');await fill(p,'bookingAdminMaxAdvanceMonths','1');await fill(p,'bookingAdminPhoneNumber','06-1234567');await fill(p,'bookingAdminStoreServiceMinutes','15');
   await p.locator('#bookingAdminSnapshotLocationRequired').check();
   await p.evaluate(() => window.TicketLocationEditors.snapshot.set([{name:'QA 指定門市',latitude:25.033964,longitude:121.564468,radiusMeters:100}]));
   await expect(p.locator('#bookingAdminReminderEnabled, #bookingAdminReminderTime')).toHaveCount(0);await click(p,'bookingAdminSaveSettingsButton');
   await expect.poll(()=>calls(info.fixture,'admin.booking.settings.save').length).toBe(1);await expect(p.locator('#bookingAdminSettingsMessage')).toContainText('儲存');
-  expect(info.fixture.settings).toMatchObject({workEndTime:'02:00',phoneBookingNumber:'06-1234567',snapshotLocationRequired:true,slotBufferMinutes:10,maxEndOverrunMinutes:30});
-  await p.reload();await booking(p,'bookingAdminSettingsSubtab');await expect(p.locator('#bookingAdminPhoneNumber')).toHaveValue('06-1234567');
+  expect(info.fixture.settings).toMatchObject({workEndTime:'02:00',maxAdvanceMonths:1,phoneBookingNumber:'06-1234567',snapshotLocationRequired:true,slotBufferMinutes:10,maxEndOverrunMinutes:30});
+  await p.reload();await booking(p,'bookingAdminSettingsSubtab');await expect(p.locator('#bookingAdminPhoneNumber')).toHaveValue('06-1234567');await expect(p.locator('#bookingAdminMaxAdvanceMonths')).toHaveValue('1');
   await expect(p.locator('#bookingAdminSnapshotLocationRequired')).toBeChecked();await p.locator('#bookingAdminSnapshotLocationRequired').uncheck();
   await click(p,'bookingAdminSaveSettingsButton');await expect.poll(()=>info.fixture.settings.snapshotLocationRequired).toBe(false);
   for(const call of calls(info.fixture,'admin.booking.settings.save')){

@@ -152,6 +152,7 @@ function settingsClient(row: any, storeService?: any): Json {
     slotBufferMinutes: Number(row?.slot_buffer_minutes ?? 0),
     minAdvanceDays: Number(row?.min_advance_days || 0),
     maxAdvanceDays: Number(row?.max_advance_days || 0),
+    maxAdvanceMonths: row?.max_advance_months ?? null,
     pendingBookingLimit: Number(row?.pending_booking_limit ?? 0),
     phoneBookingNumber: String(row?.phone_booking_number || ""),
     storeServiceMinutes: Number(storeService?.duration_minutes || 10),
@@ -372,6 +373,10 @@ async function settingsSave(supabase: SupabaseClient, identity: Identity, body: 
   }
   const minAdvanceDays = Number(body.minAdvanceDays);
   const maxAdvanceDays = Number(body.maxAdvanceDays);
+  const maxAdvanceMonths = body.maxAdvanceMonths;
+  if (maxAdvanceMonths !== undefined && maxAdvanceMonths !== null && (typeof maxAdvanceMonths !== "number" || !Number.isInteger(maxAdvanceMonths) || maxAdvanceMonths < 0 || maxAdvanceMonths > 12)) {
+    throw new ApiError(400, "INVALID_MAX_ADVANCE_MONTHS", "最多可預約月份須介於 0–12；留空代表不限。");
+  }
   const storeServiceMinutes = Number(body.storeServiceMinutes);
   const phoneBookingNumber = body.phoneBookingNumber === undefined ? null : String(body.phoneBookingNumber ?? "").trim();
   // Existing clients may still submit bookingNotice. New shared settings saves
@@ -411,7 +416,8 @@ async function settingsSave(supabase: SupabaseClient, identity: Identity, body: 
     || !Number.isInteger(pendingBookingLimit) || pendingBookingLimit < 0 || pendingBookingLimit > 100)) {
     throw new ApiError(400, "INVALID_PENDING_BOOKING_LIMIT", "每位用戶待確認預約上限必須介於 0–100 筆；0 代表不限制。");
   }
-  const result = await supabase.rpc("save_booking_shared_settings_v13", {
+  const result = await supabase.rpc(maxAdvanceMonths === undefined ? "save_booking_shared_settings_v13" : "save_booking_shared_settings_v14", {
+    ...(maxAdvanceMonths === undefined ? {} : { p_max_advance_months: maxAdvanceMonths }),
     p_pending_booking_limit: pendingBookingLimit ?? null,
     p_store_service_name: storeServiceName ?? null,
     p_max_end_overrun_minutes: usesRoster ? null : body.maxEndOverrunMinutes ?? null,

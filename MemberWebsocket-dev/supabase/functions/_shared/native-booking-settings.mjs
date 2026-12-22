@@ -81,6 +81,8 @@ export function nativeBookingInput(body,{record,nativeDate,uuid}) {
      body.maxAdvanceDays!==0&&body.maxAdvanceDays<body.minAdvanceDays||!integer(body.pendingBookingLimit,0,100)||
      !integer(body.storeServiceMinutes,1,720)||!text(body.phoneBookingNumber)||!phone(body.phoneBookingNumber.trim()))
     throw invalid('請確認時段間隔、可預約天數、待確認上限、電話及店內服務時間。');
+  if(body.maxAdvanceMonths!==undefined&&body.maxAdvanceMonths!==null&&!integer(body.maxAdvanceMonths,0,12))
+    throw invalid('最多可預約月份須介於 0–12；留空代表不限。');
   if(typeof body.snapshotLocationRequired!=='boolean'||!Array.isArray(body.snapshotLocations)||
       body.snapshotLocations.length>20||body.snapshotLocations.some(point=>!validPoint(point))||
       body.snapshotLocationRequired&&body.snapshotLocations.length===0)
@@ -93,6 +95,7 @@ export function nativeBookingInput(body,{record,nativeDate,uuid}) {
   return {...fields(body,['expectedUpdatedAt','slotIntervalMinutes','minAdvanceDays','maxAdvanceDays','pendingBookingLimit',
     'storeServiceMinutes','workStartTime','workEndTime','snapshotLocationRequired','ticketBookingRequired']),
     ...(storeServiceName===undefined?{}:{storeServiceName}),
+    ...(body.maxAdvanceMonths===undefined?{}:{maxAdvanceMonths:body.maxAdvanceMonths}),
     phoneBookingNumber:body.phoneBookingNumber.trim(),snapshotLocations:body.snapshotLocations.map(point=>({
       ...fields(point,['latitude','longitude','radiusMeters']),name:point.name.trim(),
     }))};

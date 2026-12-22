@@ -196,7 +196,7 @@
     "merchant-name-editor.css": "3cd520f804df4fd043903a8e61598f3e9f406d3160a70846ecb52424d6c86138",
     "admin/client-title-shortcut.js": "e58a075b65e2ad51f2f92b52c9aec6e6127a3c135f791b98bca52fe1a55238a4",
     "admin/booking-admin-ux.js": "da82c2bcbb7d8ece44e05d66bada9e20a384784e4346bdde50f6b9cb2897d1ee",
-    "admin/index.html": "1ebdad751e7de2e3a85e6192592d1a5d04a68c9f08da8f0a5936dcd2959b5068",
+    "admin/index.html": "31c0c094014e059e982534efa83a6842a8a06600dcaf11616aedcf4f1f20db5d",
     "admin/app.js": "07dbe5b875fcd6395ebfb661eafd388362612bb1c4ceffd859aa9d782c6a9991",
     "admin/member-workspace-tabs.js": "3dfa5e2758a2249c65326ead147a07440e1df2e01c87c828b9cefd8e66aea0a1",
     "admin/terms.js": "428cd037f1daa11ac92212bc918b44c675b943fec4ef3b6f9f4254e15dc8b6d6",
@@ -207,8 +207,8 @@
     "admin/fixed-ticket-calendar-option.js": "4e5ba8dfb098237023694d2a5d4382f10d71d9cea2aaec54b4c971ded4b526cf",
     "admin/pointcard-redemption-limit.js": "33a207b12800ca75ea92a9112d16116d158e6a33e3d31a854db838fea58745d4",
     "admin/event-ticket-redemption-limit.js": "e7c7b020fd0d9fefec973dc7ed739e60d2d4961537a9cc28ed3308e0fda988e8",
-    "admin/booking-panel.js": "55dfd1ea7169b856f1dc9ea080a362d854d2ebcbd5bfcebd99459b54f62a2aa9",
-    "admin/booking-panel-core.js": "130a5e2508afe3a965ea5f7cb4a1b4301a4fe5626874d90d603e2fc24724598f",
+    "admin/booking-panel.js": "d1028a1bf9048a0ab72640bd2b637eea0ffc1384f1b445e7d481bedeb48ec178",
+    "admin/booking-panel-core.js": "79b62552921f4e597976f70d82cb793a63212fc2411cf0c3ab34288ecb217a3a",
     "admin/booking-resources.js": "9e3186cdca267bd219ab6a59df60adcd27aa57759aa53186ad77950d15425663",
     "admin/booking-always-open.js": "9cb236902a7f3f36cf3fe4c3f13fbbac622f000c72d36ec34f7d4dde08e6e54a",
     "admin/booking-cancellation-sync.js": "f54ba76f93a866ccd8161f4aa8807753a4619566e756d94fc2bdc37e869c3f61",
@@ -1135,4 +1135,5 @@
   "rootAllManagementNavReview": "2026-12-22 12:32 使用者明確更新規則：真總管理員商家工作台保留未啟用模組的管理入口，以現有 closed settings capabilities 和一般端頁面版型呈現，不靠開通 flag 隱藏；已未啟用標示、LINE 與網頁抬頭的端口狀態、櫃檯入口及原權限；交易與對外啟用旗標維持真值，raw URL 偽造 handoff 仍拒絕。先 RED 後 GREEN，既有測試之舊可見性預期依明確的新規格變更，保存偽造與不讀停用服務佇列斷言。此為入口切片，未宣稱所有管理操作及部署完成。既有 platform-access 原商家兩種 handoff 長旅程已依 Jasper 12:32 規格改驗普通 root 入口仍顯示未啟用；舊草稿、獨立 session、一般角色及安全操作斷言保留。CI 原只因舊的隱藏期待失敗，整個 45 秒旅程本機重驗 1/1。",
   "coadminNoticeBindingReview": "2026-12-22｜共同管理員個人 LINE 通知不再依賴商家擁有者或會員 LINE 修改權；既有原申請人入口與其餘會員、預約、點數、活動工作旅程維持。已新增 merchant-recipient-simple-binding.spec.cjs 的共同管理員實際按鈕、綁定、試送、撤權個案與 booking_notification_events.cjs 合成資料三人收件及負向檢查，保留 root_owned_admin_line_permissions.test.js 的限制。未開通及撤權不得取得本人通知資格；不增正式 LINE 發送。此處是變更盤點，不代表 CI 或 TEST 部署紀錄。 13:30 審查提出收合中不確定通知試送之重複風險，Chromium 先 RED 後 GREEN：收合停止驗證計時但保留同一個 panel、in-flight 及 retry requestId，撤權清除整個區域。",
   "lineMerchantScenarioReview": "2026-12-22：商家 LINE 設定僅新增同商家已驗證名稱投影與唯讀通知情境；權限、LIFF、通知 Channel、個人綁定、發送及重試原規則不改，原 62 個管理端操作旅程不移除。新增同店更名、舊版回覆、切店、窄畫面及中央商家列表實際隔離後端測試。完整同版回歸、CI、審查與 TEST 發布仍須另行確認。"
-}
+,
+  "bookingCalendarMonthReview": "2026-12-23 #894：維持原 BOOKING_SHARED_SETTINGS 旅程及原夜間工作、時段、定位、電話設定，新加曆月上限欄位，測設定 1、儲存後重整仍為 1。總管原生設定交易另測空值、0、舊版省略、權限、版本衝突，既有測試未移除。完整同版回歸及部署仍待。"}
