@@ -20,7 +20,7 @@ test('booking calendar starts all independent scoped reads before waiting for se
     then(a,b){return Promise.resolve({...result[table],data:rows}).then(a,b);}};
    return q;
   }};
- const ctx={activeMemberBookingQuery:require('../supabase/functions/_shared/member-active-bookings.mjs').activeMemberBookingQuery,Intl,Date,serveBusiness(){},currentBusinessDate:()=> '2026-12-01'};
+ const ctx={bookingHorizonEnd:require('../supabase/functions/_shared/booking-date-horizon.mjs').latestBookingDate,activeMemberBookingQuery:require('../supabase/functions/_shared/member-active-bookings.mjs').activeMemberBookingQuery,Intl,Date,serveBusiness(){},currentBusinessDate:()=> '2026-12-01'};
  vm.createContext(ctx);vm.runInContext(stripTypeScriptTypes(source),ctx);
  ctx.taipeiDate=()=> '2026-12-01';
  const pending=ctx.loadCalendar(db,'2026-12','real-member');
@@ -43,7 +43,7 @@ test('booking calendar starts all independent scoped reads before waiting for se
 test('staff leave calendar remains a separately authorized minimal projection for one month', async () => {
  const reads=[];
  let handler;
- const ctx={Date,Intl,Request,Response,serveBusiness:(_name,handle)=>{handler=handle;},
+ const ctx={bookingHorizonEnd:require('../supabase/functions/_shared/booking-date-horizon.mjs').latestBookingDate,Date,Intl,Request,Response,serveBusiness:(_name,handle)=>{handler=handle;},
   createClient:()=>db,businessEnv:(name)=>name==='ALLOWED_ORIGINS'?'https://client.test':'synthetic',
   readJsonObject:req=>req.json(),resolveUserTestIdentity:async()=>null,TestModeAuthError:class extends Error{}};
  vm.createContext(ctx);vm.runInContext(stripTypeScriptTypes(source),ctx);
@@ -93,7 +93,7 @@ test('staff leave calendar remains a separately authorized minimal projection fo
 });
 
 test('primary and collective leave block only scoped days and never reveal staff identity',async()=>{
- const context={Date,Intl,serveBusiness(){},currentBusinessDate:()=> '2026-12-01',
+ const context={bookingHorizonEnd:require('../supabase/functions/_shared/booking-date-horizon.mjs').latestBookingDate,Date,Intl,serveBusiness(){},currentBusinessDate:()=> '2026-12-01',
   activeMemberBookingQuery:require('../supabase/functions/_shared/member-active-bookings.mjs').activeMemberBookingQuery};
  vm.createContext(context);vm.runInContext(stripTypeScriptTypes(source),context);
  context.taipeiDate=()=> '2026-12-01';
@@ -131,7 +131,7 @@ test('primary and collective leave block only scoped days and never reveal staff
 });
 
 test('pending capacity projection matches the write guard without exposing other members or querying for an unlimited merchant', async () => {
- const ctx={Date,Intl,serveBusiness(){}};
+ const ctx={bookingHorizonEnd:require('../supabase/functions/_shared/booking-date-horizon.mjs').latestBookingDate,Date,Intl,serveBusiness(){}};
  vm.createContext(ctx);vm.runInContext(stripTypeScriptTypes(source),ctx);
  const calls=[];
  const rows=[

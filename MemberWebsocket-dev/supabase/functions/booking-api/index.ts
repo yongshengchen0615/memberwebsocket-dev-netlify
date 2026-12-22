@@ -350,7 +350,7 @@ function settingsClient(row: any): Json {
     minAdvanceDays: Number(row?.min_advance_days || 0),
     maxAdvanceDays: Number(row?.max_advance_days || 0),
     maxAdvanceMonths: row?.max_advance_months ?? null,
-    latestBookingDate: bookingHorizonEnd(memberBookingToday(row), Number(row?.max_advance_days || 0), row?.max_advance_months) || null,
+    latestBookingDate: row ? bookingHorizonEnd(memberBookingToday(row), Number(row.max_advance_days || 0), row.max_advance_months) || null : null,
     phoneBookingNumber: String(row?.phone_booking_number || ""),
     bookingNotice: String(row?.booking_notice ?? ""),
     onsiteEditMessage: String(row?.onsite_edit_message || "此預約已超過線上可修改時間，請至現場洽詢修改預約。"),
