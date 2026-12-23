@@ -15,7 +15,7 @@
 .booking-item.booking-history-collapsible>.booking-history-native:not([open])>.booking-history-body{display:none!important}
 @media(prefers-reduced-motion:reduce){.booking-item.booking-history-collapsible .booking-history-chevron{transition:none}}
 
-.booking-item.booking-history-collapsible:not(.is-expanded)>:not(.booking-item-top):not(.member-booking-format-totals):not(.booking-history-native){display:none!important}
+.booking-item.booking-history-collapsible:not(.is-expanded)>:not(.booking-item-top):not(.member-booking-format-totals):not(.booking-history-native):not(.booking-actions){display:none!important}
 .booking-item.booking-history-collapsible.is-expanded{border-color:rgba(23,53,46,.22);box-shadow:0 12px 30px rgba(50,64,54,.09)}
 
 .booking-item.booking-history-collapsible.is-expanded>.member-booking-format-totals{margin-top:12px}
@@ -41,3 +41,7 @@
 .booking-service-group[role="tabpanel"] .booking-service-group-empty{border-color:var(--theme-border);background:var(--theme-surface-muted);color:var(--theme-text-muted)}
 @media(max-width:420px){.booking-history-tabs{gap:4px;padding:4px}.booking-history-tab{min-height:60px;padding:7px 2px}.booking-history-tab-label{font-size:11px}.booking-history-tab-count{font-size:10px;padding:2px 4px}}
 @media(prefers-reduced-motion:reduce){.booking-history-tab{transition:none}}
+
+/* Quick actions remain separate from the native disclosure, including touch and keyboard input. */
+.booking-item.booking-history-collapsible > .booking-actions { display:flex; flex-wrap:wrap; gap:8px; min-width:0; margin-top:8px; justify-content:flex-end; }
+.booking-item.booking-history-collapsible > .booking-actions > button { min-height:44px; min-width:44px; max-width:100%; white-space:normal; overflow-wrap:anywhere; touch-action:manipulation; }

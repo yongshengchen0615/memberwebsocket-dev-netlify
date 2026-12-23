@@ -138,6 +138,9 @@ async function fixture(mode) {
     assert.equal(bookingCard.querySelector('details.member-booking-details'), null, 'Booking history should not contain a second details toggle');
     assert.match(bookingCard.querySelector('.booking-service-items, .group-history-summary')?.textContent || '', /腳底40/, 'Service details remain in individual or group booking cards');
     const bookingHeader = bookingCard.querySelector(':scope > .booking-item-top');
+    const timeRow = [...bookingHeader.querySelectorAll('.member-booking-format-row')].find(row => row.textContent.startsWith('時間：'));
+    assert.equal(timeRow?.textContent, '時間：09:00', 'History time row contains only start clock; date is separate');
+    assert.equal([...bookingHeader.querySelectorAll('.member-booking-format-row')].find(row => row.textContent.startsWith('日期：'))?.textContent, '日期：2099/1/2（星期五）', 'Original date stays in its own row');
     const totalsSurface = bookingCard.querySelector(':scope > .member-booking-format-totals');
     const disclosure = bookingCard.querySelector(':scope > details.booking-history-native');
     const summary = disclosure?.querySelector(':scope > summary.booking-history-summary');
