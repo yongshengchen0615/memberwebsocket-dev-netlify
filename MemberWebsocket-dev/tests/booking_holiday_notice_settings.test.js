@@ -66,7 +66,7 @@ function renderNotice(holidayNotice, title) {
     bookingPhoneDial: { removeAttribute() {}, setAttribute() {} },
   };
   vm.runInNewContext(member.slice(start, end) + '\nupdateDayAction();', {
-    state, els, bookingBlockReason: () => '休假日，無法預約',
+    state, els, reservationRestricted:()=>false, bookingBlockReason: () => '休假日，無法預約',
     safePhoneBookingNumber: () => '', phoneBookingBlockReason: () => '休假日',
     renderPhoneServiceReference() {}, holidayDetails: () => [],
   });

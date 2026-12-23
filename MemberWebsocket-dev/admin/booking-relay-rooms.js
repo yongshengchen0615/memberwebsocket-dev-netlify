@@ -74,7 +74,7 @@
         const data=await window.NativeAdminWorkbench.request('admin.booking.relay.sent-rooms',{bookingIds:ids.slice(start,start+200)});
         if(inFlight!==read||!current(snapshot))return;
         if(!data?.revision) {
-          // The route was turned off between the marker and the actual lookup.
+          // History or authorization is no longer available for this scope.
           clear(); return;
         }
         if(data.revision!==snapshot.revision) {

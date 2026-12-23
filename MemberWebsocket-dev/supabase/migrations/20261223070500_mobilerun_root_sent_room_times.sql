@@ -16,14 +16,19 @@ begin
  from platform_private.mobilerun_route_modes mode
  join platform_private.mobilerun_booking_relay_lanes lane using(tenant_id)
  where mode.tenant_id=tenant and mode.mode='dedicated' and lane.enabled;
- if route_epoch is null then return jsonb_build_object('revision',null,'rooms','{}'::jsonb);end if;
  -- Terminal successful writes have an updated_at and a stable unique ID; this
  -- indexed marker lets the existing native sync check invalidate room labels.
  select updated_at::text||':'||id::text into marker
  from platform_private.mobilerun_booking_relay_jobs
  where tenant_id=tenant and status='sent' and chat_name is not null and not acceptance_only
  order by updated_at desc,id desc limit 1;
- marker:=pg_catalog.md5(route_epoch::text||':'||coalesce(marker,'empty'));
+ -- Historical receipt visibility is independent of the current forwarding switch.
+ -- For an inactive route with no successful history there is still no marker,
+ -- so the existing sync client need not fetch an empty detail batch.
+ if route_epoch is null and marker is null then
+  return jsonb_build_object('revision',null,'rooms','{}'::jsonb);
+ end if;
+ marker:=pg_catalog.md5(coalesce(route_epoch::text,'historical')||':'||coalesce(marker,'empty'));
  -- updated_at is stamped by the existing durable terminal 'sent' transition.
  -- A later retry cannot rewrite a terminal outcome. For duplicate historic
  -- room names retain the first confirmed successful receipt; never guess time.

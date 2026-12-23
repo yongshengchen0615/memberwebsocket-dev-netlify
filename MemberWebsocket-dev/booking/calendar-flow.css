@@ -244,3 +244,11 @@ html[data-theme="dark"] .booking-day-footer .booking-day-out-of-range-notice {
 .booking-no-show-policy{box-sizing:border-box;min-width:0;max-width:100%;padding:12px 14px;margin:0 0 12px;border:1px solid var(--theme-border,#d2dfda);border-radius:12px;color:var(--theme-text,#17352e);overflow-wrap:anywhere;line-height:1.6}
 .booking-no-show-policy h3{font-size:15px;margin:0 0 4px}
 .booking-no-show-policy p{font-size:14px;margin:0}
+
+#bookingView :is(#bookingDateList, #bookingPendingLimitRecords) .calendar-booking-times small[data-booking-time-status="no_show"] {background:var(--theme-danger-soft);color:var(--theme-danger-text);}
+#bookingView :is(#bookingDateList, #bookingPendingLimitRecords) .calendar-booking-times small[data-booking-time-status="uncancellable"] {background:var(--theme-warning-soft);color:var(--theme-warning-text);}
+
+.booking-restriction-notice{box-sizing:border-box;min-width:0;max-width:100%;padding:12px 14px;margin:0 0 12px;border:1px solid var(--theme-warning-text);border-radius:12px;background:var(--theme-warning-soft);color:var(--theme-warning-text);overflow-wrap:anywhere;line-height:1.6}
+.booking-restriction-notice h3{font-size:16px;margin:0 0 4px}
+.booking-restriction-notice p{font-size:14px;margin:0}
+#bookingView[data-booking-restricted] :is(#bookingDateInstructions,#bookingDatePreviewStatus,#bookingDateTechnicianFilter,#bookingTechnicianLeaveStatus,#bookingDateListPhone,#bookingTicketGuide){display:none!important}
