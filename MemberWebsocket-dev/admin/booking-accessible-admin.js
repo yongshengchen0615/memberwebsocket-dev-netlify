@@ -2,6 +2,7 @@
   'use strict';
   const state = { submissions: [], records: [], filter: 'pending', selected: null, busy: false, generation: 0, options: null };
   let recordsGeneration = 0, queueGeneration = 0, verifyBeforeWrite = false;
+  let requiredScroll = null;
   const el = id => document.getElementById(id);
   async function request(action, payload = {}) {
     const session = window.MemberSystem?.getSession?.('admin');
@@ -346,8 +347,8 @@
               <label class="accessible-admin-field">服務日期（營業日）<input id="accessibleAdminDate" type="date" required></label>
               <label class="accessible-admin-field">開始時間<input id="accessibleAdminTime" type="time" step="60" required></label>
             </div>
-            <label class="accessible-admin-field accessible-admin-party">預約人數<select id="accessibleAdminPartySize"><option value="1">1 位</option><option value="2">2 位</option><option value="3">3 位</option><option value="4">4 位</option><option value="5">5 位</option><option value="6">6 位</option><option value="7">7 位</option><option value="8">8 位</option><option value="9">9 位</option><option value="10">10 位</option></select></label>
             <div id="accessibleAdminParticipants" class="accessible-admin-participants"></div>
+            <div id="accessibleAdminPartyActions" class="participant-count-actions accessible-admin-party-actions"></div>
           </fieldset>
 
           <fieldset id="accessibleAdminBenefitFields" class="accessible-admin-review-section"><legend class="sr-only">本次票券審核</legend>
@@ -373,8 +374,15 @@
     document.body.append(modal);
     el('accessibleAdminClose').addEventListener('click', close);
     modal.addEventListener('click', event => { if (event.target === modal) close(); });
-    el('accessibleAdminPartySize').addEventListener('change', () => renderSnapshotParticipants(collectSnapshotParticipants()));
     el('accessibleAdminForm').addEventListener('submit', submit);
+    el('accessibleAdminForm').addEventListener('input',refreshSnapshotRequired);
+    el('accessibleAdminForm').addEventListener('change',refreshSnapshotRequired);
+    el('accessibleAdminForm').addEventListener('invalid',event=>{
+      // Preserve the browser's ordinary date/time inputs and validation.
+      if(!event.target.closest('[data-snapshot-participant]') ||
+          !el('accessibleAdminDate').validity.valid || !el('accessibleAdminTime').validity.valid)return;
+      if(requiredScroll?.focusFirst())event.preventDefault();
+    },true);
     el('accessibleAdminDismiss').addEventListener('click', dismiss);
     return modal;
   }
@@ -396,20 +404,31 @@
         })),
     }));
   }
-  function renderSnapshotParticipants(previous = []) {
+  function renderSnapshotParticipants(count = 1) {
     const root = el('accessibleAdminParticipants');
     if (!root) return;
     const options = state.options || {};
-    const count = Math.max(1, Math.min(10, Number(el('accessibleAdminPartySize')?.value || 1)));
+    const limit = snapshotPartyLimit();
+    if (!Number.isInteger(count) || count < 1 || count > limit) return;
     const primary = String(options.primaryTechnicianId || '');
-    root.replaceChildren();
-    for (let index = 0; index < count; index++) {
-      const draft = previous[index] || {};
-      const card = document.createElement('section');
-      card.className = 'accessible-admin-participant';
+    // Only add/remove the final card; existing editor DOM, drafts and controls
+    // remain untouched, including partially entered numeric values.
+    while (root.children.length > count) root.lastElementChild.remove();
+    for (let index = root.children.length; index < count; index++) {
+      const card = document.createElement('details');
+      card.className = 'accessible-admin-participant participant-card';
       card.dataset.snapshotParticipant = String(index+1);
-      const heading = document.createElement('h4');
-      heading.textContent = snapshotParticipantLabels[index] + '位預約';
+      card.dataset.participantIndex = String(index);
+      const summary = document.createElement('summary');
+      const heading = document.createElement('span');
+      heading.className='participant-heading';
+      const title = document.createElement('strong'); title.textContent=snapshotParticipantLabels[index]+'位預約';
+      const meta = document.createElement('span'); meta.dataset.snapshotSummary='';
+      heading.append(title,meta);
+      const chevron = document.createElement('span'); chevron.className='participant-chevron'; chevron.textContent='⌄'; chevron.setAttribute('aria-hidden','true');
+      summary.append(heading,chevron);
+      summary.addEventListener('click',event=>{event.preventDefault();requiredScroll?.clear();activateSnapshotCard(card);});
+      const body = document.createElement('div'); body.className='participant-card-body';
       const techField = document.createElement('label');
       techField.className = 'accessible-admin-field';
       techField.textContent = '預約技師';
@@ -420,17 +439,16 @@
         const id = String(item.technicianId || '');
         if (id) tech.append(new Option(String(item.name || '技師') + (id === primary ? '（主要技師）' : ''), id));
       });
-      const desired = draft.technicianId !== undefined ? String(draft.technicianId || '') : index === 0 ? primary : '';
+      const desired = index === 0 ? primary : '';
       tech.value = [...tech.options].some(option => option.value === desired) ? desired : '';
       techField.append(tech);
       const itemsRoot = document.createElement('div');
       itemsRoot.className = 'accessible-admin-service-list booking-participant-items-form';
       const editableRows = [];
-      const selected = new Map((draft.items || []).map(item => [String(item.serviceId || ''), item]));
       (options.services || []).forEach(service => {
         const row = document.createElement('div'); row.className = 'accessible-admin-item'; row.dataset.snapshotService = ''; row.dataset.serviceId = service.id;
         const choice = document.createElement('div'); choice.className = 'accessible-admin-service-choice';
-        const check = document.createElement('input'); check.type = 'checkbox'; check.dataset.serviceCheck = ''; check.checked = selected.has(String(service.id));
+        const check = document.createElement('input'); check.type = 'checkbox'; check.dataset.serviceCheck = ''; check.checked = false;
         const rule = (options.rewardRules || []).find(rule => String(rule.serviceType).trim().toLowerCase() === String(service.service_type || '').trim().toLowerCase());
         const copy = document.createElement('span'); copy.className = 'accessible-admin-service-copy';
         const title = document.createElement('strong'); title.textContent = service.title || '服務項目';
@@ -439,9 +457,9 @@
         meta.textContent = `${service.service_type || '未分類'} · ${service.counts_toward_membership === false ? '不累計會員時間與點數' : rule ? `每 ${rule.minutesPerPoint} 分鐘集 1 點 · ${rule.cardTitle}` : '未設定集點規則，只記錄服務時間'}`;
         copy.append(title,meta); choice.append(copy);
         const minutesLabel = document.createElement('label'); minutesLabel.textContent = '每次實際分鐘';
-        const minutes = document.createElement('input'); minutes.type='number'; minutes.min='1'; minutes.max='720'; minutes.step='1'; minutes.value=String(selected.get(String(service.id))?.minutes ?? service.duration_minutes ?? 30); minutes.dataset.minutes=''; minutes.disabled=!check.checked; minutesLabel.append(minutes);
+        const minutes = document.createElement('input'); minutes.type='number'; minutes.min='1'; minutes.max='720'; minutes.step='1'; minutes.value=String(service.duration_minutes ?? 30); minutes.dataset.minutes=''; minutes.disabled=!check.checked; minutesLabel.append(minutes);
         const quantityLabel = document.createElement('label'); quantityLabel.textContent = '次數';
-        const quantity = document.createElement('input'); quantity.type='number'; quantity.min='1'; quantity.max='2'; quantity.step='1'; quantity.value=String(selected.get(String(service.id))?.quantity ?? 1); quantity.dataset.quantity=''; quantity.disabled=!check.checked; quantityLabel.append(quantity);
+        const quantity = document.createElement('input'); quantity.type='number'; quantity.min='1'; quantity.max='2'; quantity.step='1'; quantity.value='1'; quantity.dataset.quantity=''; quantity.disabled=!check.checked; quantityLabel.append(quantity);
         check.addEventListener('change', () => {
           minutes.disabled=!check.checked; quantity.disabled=!check.checked; minutes.required=check.checked; quantity.required=check.checked;
           renderBenefits();
@@ -457,12 +475,79 @@
       noteField.textContent = '個別備註（選填）';
       const note = document.createElement('textarea');
       note.rows = 2; note.maxLength = 500; note.dataset.memberNote = '';
-      note.value = String(draft.memberNote || '');
       noteField.append(note);
-      card.append(heading,techField,itemsRoot,noteField);
+      body.append(techField,itemsRoot,noteField);card.append(summary,body);
       root.append(card);
     }
+    const actions=el('accessibleAdminPartyActions');
+    actions.replaceChildren();
+    const addAction=(delta,label,aria,kind)=>{
+      const button=document.createElement('button');button.type='button';
+      button.className='button button-outline participant-'+kind+'-button';
+      button.textContent=label;button.setAttribute('aria-label',aria);
+      button.addEventListener('click',()=>{
+        if(state.busy||!state.selected||!state.options)return;
+        requiredScroll?.clear();renderSnapshotParticipants(root.children.length+delta);
+        const target=root.lastElementChild?.querySelector('summary');
+        target?.scrollIntoView({block:'nearest',behavior:'instant'});
+        target?.focus({preventScroll:true});
+      });actions.append(button);
+    };
+    if(count<limit)addAction(1,'增加預約人','增加'+snapshotParticipantLabels[count]+'位預約人','add');
+    if(count>1)addAction(-1,'移除預約人','移除'+snapshotParticipantLabels[count-1]+'位預約人','remove');
+    activateSnapshotCard(root.lastElementChild);
+    updateSnapshotSummaries();
     renderBenefits();
+  }
+  function snapshotPartyLimit() {
+    return Math.max(1,Math.min(10,Number(state.options?.maxPartySize||1)));
+  }
+  function activateSnapshotCard(active) {
+    for(const card of el('accessibleAdminParticipants')?.querySelectorAll('[data-snapshot-participant]')||[])
+      card.open=card===active;
+  }
+  function updateSnapshotSummaries() {
+    for(const card of el('accessibleAdminParticipants')?.querySelectorAll('[data-snapshot-participant]')||[]){
+      const target=card.querySelector('[data-snapshot-summary]');
+      const technician=card.querySelector('[data-technician-select]');
+      const count=card.querySelectorAll('[data-service-check]:checked').length;
+      if(target)target.textContent=(technician?.selectedOptions[0]?.textContent||'現場安排')+' · '+(count?count+' 項服務':'還未選擇預約項目');
+    }
+  }
+  function missingSnapshotFields() {
+    if (!state.selected || !state.options || state.busy) return [];
+    const root = el('accessibleAdminParticipants');
+    if (!root) return [];
+    const missing = [];
+    for (const card of root.querySelectorAll('[data-snapshot-participant]')) {
+      const number = card.dataset.snapshotParticipant;
+      const addMissing=field=>{
+        if(card.open){missing.push(field);return;}
+        const summary=card.querySelector('summary');
+        if(summary)missing.push({element:summary,reveal:()=>{activateSnapshotCard(card);return field;}});
+      };
+      const services = card.querySelector('.accessible-admin-service-list');
+      const selected = [...card.querySelectorAll('[data-snapshot-service]')]
+        .filter(row => row.querySelector('[data-service-check]')?.checked);
+      if (!selected.length && services) {
+        addMissing({element:services,message:'請選擇第 '+number+' 位預約人的服務項目',focusNotice:true});
+      } else {
+        for (const row of selected) {
+          const invalid = [...row.querySelectorAll('[data-minutes],[data-quantity]')]
+            .find(input => !input.value || !input.validity.valid);
+          if (invalid) {
+            addMissing({element:invalid.closest('label') || row,message:'請填寫第 '+number+' 位預約人的有效分鐘與次數',focusNotice:true});
+            break;
+          }
+        }
+      }
+    }
+    return missing;
+  }
+  function refreshSnapshotRequired() { updateSnapshotSummaries(); requiredScroll?.refresh(); }
+  function disposeRequiredScroll() {
+    requiredScroll?.dispose();
+    requiredScroll = null;
   }
   function selectedServiceIds() {
     return new Set(collectSnapshotParticipants().flatMap(person => person.items.map(item => item.serviceId)).filter(Boolean));
@@ -660,6 +745,7 @@
   function close(force = false) {
     if (state.busy && force !== true) return;
     state.generation++;
+    disposeRequiredScroll();
     const modal = el('accessibleAdminModal');
     modal?.classList.add('hidden');
     if (modal) {
@@ -678,6 +764,7 @@
     modal.dataset.receiptId = String(receipt.receiptId || '');
     modal.dataset.memberCode = String(receipt.memberCode || '');
     const generation = ++state.generation;
+    disposeRequiredScroll();
     modal.classList.remove('hidden');
     el('accessibleAdminMember').textContent = `${receipt.memberName || '會員'} · ${receipt.memberCode || '無會員編號'}`;
     el('accessibleAdminReceiptMeta').textContent = `上傳時間：${new Date(receipt.createdAt).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'})}`;
@@ -688,7 +775,7 @@
     el('accessibleAdminBenefits').replaceChildren();
     el('accessibleAdminPointSummary').replaceChildren();
     el('accessibleAdminBenefitHint').textContent = '';
-    el('accessibleAdminPartySize').value = '1';
+    el('accessibleAdminPartyActions').replaceChildren();
     message('正在載入收據與登記選項…');
     try {
       const [image, options] = await Promise.all([
@@ -697,14 +784,13 @@
       ]);
       if (generation !== state.generation) return;
       state.options = options;
-      const allowedPartySize = Math.max(1,Math.min(10,Number(options.maxPartySize||1)));
-      [...el('accessibleAdminPartySize').options].forEach(option => { option.disabled = Number(option.value)>allowedPartySize; });
       el('accessibleAdminImage').src = image.signedUrl; el('accessibleAdminImage').classList.remove('hidden'); el('accessibleAdminImageLoading').classList.add('hidden');
       if (options.requestedBenefits?.length) {
         const requested=document.createElement('span');requested.dataset.businessRequires='booking points events';
         requested.textContent=` · 會員登記：${options.requestedBenefits.map(item => item.title || item.id).join('、')}`;el('accessibleAdminReceiptMeta').append(requested);
       }
       renderSnapshotParticipants();
+      requiredScroll = window.BookingRequiredScroll?.install(modal.querySelector('.accessible-admin-review-layout'),missingSnapshotFields,()=>!modal.classList.contains('hidden') && Boolean(state.selected&&state.options) && !state.busy);
 
       if (!state.selected || state.selected.receiptId !== receipt.receiptId) return;
       renderBenefits();
@@ -724,6 +810,7 @@
     el('accessibleAdminClose').disabled = value;
     el('accessibleAdminSubmit').disabled = value;
     el('accessibleAdminDismiss').disabled = value;
+    for(const button of el('accessibleAdminPartyActions')?.querySelectorAll('button')||[])button.disabled=value;
     el('accessibleAdminForm').setAttribute('aria-busy',String(value));
   }
   async function refresh() {
@@ -761,7 +848,8 @@
       person.items.some(item => !item.serviceId || !Number.isInteger(item.minutes) ||
         item.minutes < 1 || item.minutes > 720 || !Number.isInteger(item.quantity) ||
         item.quantity < 1 || item.quantity > 2))) {
-      message('每位預約人都須選擇有效服務，分鐘數為 1～720、次數為 1～2。', true); return;
+      message('每位預約人都須選擇有效服務，分鐘數為 1～720、次數為 1～2。', true);
+      requiredScroll?.focusFirst(); return;
     }
     const minutesByService = new Map();
     for (const person of participants) for (const item of person.items) {
@@ -801,6 +889,7 @@
       state.filter = 'completed';
       await refresh();
       if (generation !== state.generation) return;
+      disposeRequiredScroll();
       el('accessibleAdminModal')?.classList.add('hidden');
       el('accessibleAdminImage')?.removeAttribute('src');
       window.dispatchEvent(new CustomEvent('member-admin:booking-snapshot-request'));
@@ -834,6 +923,7 @@
       if (window.NativeAdminWorkbench) window.dispatchEvent(new Event('native-admin:booking-committed'));
       state.selected=null; state.filter='all'; await refresh();
       if (generation !== state.generation) return;
+      disposeRequiredScroll();
       el('accessibleAdminModal')?.classList.add('hidden'); el('accessibleAdminImage')?.removeAttribute('src');
     } catch(error) {
       if (generation !== state.generation) return;

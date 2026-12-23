@@ -9,7 +9,10 @@ const read = file => fs.readFileSync(path.join(root, file), 'utf8');
 test('snapshot review removes existing booking linking and uses per-person editors', () => {
   const ui = read('admin/booking-accessible-admin.js');
   assert.doesNotMatch(ui, /accessibleAdminExisting/);
-  assert.match(ui, /accessibleAdminPartySize/);
+  assert.doesNotMatch(ui, /accessibleAdminPartySize/);
+  assert.match(ui, /accessibleAdminPartyActions/);
+  assert.match(ui, /增加預約人/);
+  assert.match(ui, /移除預約人/);
   assert.match(ui, /accessibleAdminParticipants/);
   assert.match(ui, /data-technician-select/);
   assert.match(ui, /data-snapshot-service/);
