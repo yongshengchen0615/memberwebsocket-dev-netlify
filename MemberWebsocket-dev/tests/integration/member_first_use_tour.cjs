@@ -116,6 +116,7 @@ test('permanent opt-out survives another day and manual replay, isolated by memb
  const saved=Object.fromEntries(Object.entries(first.w.localStorage));assert.equal(JSON.parse(Object.values(saved)[0]).disabled,true);first.dom.window.close();
  const tomorrow=await page({saved,now:'2026-10-03T16:00:00Z'});await tomorrow.ready();assert.equal(tomorrow.dialog.classList.contains('hidden'),true);
  tomorrow.w.document.getElementById('openMemberTour').click();assert.equal(tomorrow.dialog.classList.contains('hidden'),false);
+ tomorrow.w.document.querySelector('#memberTourTopics button').click();
  for(let i=0;i<8&&!tomorrow.dialog.classList.contains('hidden');i++)tomorrow.w.document.getElementById('memberTourNext').click();
  assert.equal(JSON.parse(Object.values(Object.fromEntries(Object.entries(tomorrow.w.localStorage)))[0]).disabled,true);
  await tomorrow.ready('LINE_TEST_B');assert.equal(tomorrow.dialog.classList.contains('hidden'),false);
@@ -524,4 +525,146 @@ test('the unified E2E runner completes the tutorial journey on all five client s
     assert.deepEqual(Object.fromEntries(Object.entries(w.localStorage)), saved, surface);
     current.dom.window.close();
   }
+});
+
+test('registration and renewed terms each expose a manual tutorial, without submitting a form',async()=>{
+ for (const scenario of [{view:'profileSetupView',profile:{lineUserId:'LINE_TEST_A',profileComplete:false,membershipRequired:true}},{view:'termsRenewView',profile:profile()}]) {
+  const current=await page({query:''});
+  const {w,dialog}=current;const doc=w.document;
+  try {
+   doc.getElementById('memberView').classList.add('hidden');
+   const view=doc.getElementById(scenario.view);view.classList.remove('hidden');
+   let submits=0;view.addEventListener('submit',e=>{submits++;e.preventDefault()});
+   w.dispatchEvent(new w.CustomEvent('member-profile-ready',{detail:{profile:scenario.profile}}));await tick();
+   const launch=view.querySelector('[data-user-tour-open]');assert.ok(launch,scenario.view+' manual entry');
+   assert.equal(dialog.classList.contains('hidden'),true);
+   launch.click();assert.equal(dialog.classList.contains('hidden'),false);
+   doc.getElementById('memberTourDismiss').click();
+   assert.equal(doc.activeElement,launch);assert.equal(submits,0);
+  }finally{current.dom.window.close()}
+ }
+});
+
+test('manual teaching starts at a topic picker, returns to topics without changing the underlying page',async()=>{
+ const current=await page({query:''});const {w,dialog}=current;const doc=w.document;
+ try{
+  await current.ready();let scrolls=0;w.HTMLElement.prototype.scrollIntoView=()=>{scrolls++};
+  doc.getElementById('openMemberTour').click();
+  const topics=doc.getElementById('memberTourTopics');assert.ok(topics);assert.equal(topics.hidden,false);
+  const choice=topics.querySelector('button');assert.ok(choice);assert.match(choice.textContent,/會員/);
+  choice.click();assert.equal(topics.hidden,true);assert.match(dialog.textContent,/這是你的會員卡/);
+  doc.getElementById('memberTourTopicsBack').click();assert.equal(topics.hidden,false);
+  doc.getElementById('memberTourDismiss').click();assert.equal(doc.activeElement.id,'openMemberTour');assert.equal(scrolls,0);
+  assert.equal(doc.getElementById('app').inert,false);
+ }finally{current.dom.window.close()}
+});
+
+test('same member switching merchants never keeps the earlier tutorial or opt-out key',async()=>{
+ const current=await page({query:''});const {w,dialog}=current;const doc=w.document;
+ let slug='alpha',generation=1;w.BusinessContext={get slug(){return slug},get generation(){return generation}};
+ const ready=async()=>{
+  const hash=Buffer.from(await webcrypto.subtle.digest('SHA-256',new TextEncoder().encode(`${slug}\u0000LINE_TEST_A`))).toString('hex');
+  w.dispatchEvent(new w.CustomEvent('member-profile-ready',{detail:{profile:profile()}}));
+  const deadline=Date.now()+3000;while(!dialog.dataset.storageKey?.endsWith(hash)){assert.ok(Date.now()<deadline,'merchant-specific digest ready');await tick()}
+ };
+ try{
+  await ready();const first=dialog.dataset.storageKey;assert.ok(first);
+  doc.getElementById('openMemberTour').click();doc.getElementById('memberTourSkip').click();assert.ok(w.localStorage.getItem(first));
+  doc.getElementById('openMemberTour').click();assert.equal(dialog.classList.contains('hidden'),false);
+  slug='beta';generation++;await ready();assert.equal(dialog.classList.contains('hidden'),true);
+  const second=dialog.dataset.storageKey;assert.ok(second);assert.notEqual(second,first);assert.equal(w.localStorage.getItem(second),null);
+  assert.doesNotMatch(second,/beta|LINE_TEST_A/);
+  doc.getElementById('openMemberTour').click();assert.equal(dialog.classList.contains('hidden'),false);
+ }finally{current.dom.window.close()}
+});
+
+test('feature-gated anchors are omitted and a grant change closes the active tutorial',async()=>{
+ const current=await page({surface:'member',query:''});const {w,dialog}=current;const doc=w.document;
+ try{
+  await current.ready();const tier=doc.getElementById('membershipProgress');tier.removeAttribute('hidden');tier.dataset.memberAllowed='false';
+  doc.getElementById('openMemberTour').click();const topics=doc.getElementById('memberTourTopics');
+  assert.equal(Array.from(topics.querySelectorAll('button')).some(b=>b.textContent.includes('階級與升等')),false);
+  w.dispatchEvent(new w.CustomEvent('business:features-changed',{detail:{features:{membership:false}}}));
+  assert.equal(dialog.classList.contains('hidden'),true);assert.equal(doc.getElementById('app').inert,false);
+  assert.equal(w.localStorage.length,0);
+ }finally{current.dom.window.close()}
+});
+
+test('every manual topic is read-only on all five member routes, including current tier offers',async()=>{
+ for(const surface of ['member','points','event','calendar','booking']){
+  const current=await page({surface,query:''});const {w,dialog}=current;const doc=w.document;
+  try{
+   await current.ready();let requests=0,forms=0,appClicks=0;const app=doc.getElementById('app')||doc.querySelector('.app-shell');assert.ok(app);
+   w.fetch=async()=>{requests++;throw Error('tutorial must not request data')};
+   app.addEventListener('submit',e=>{forms++;e.preventDefault()});
+   const launcher=doc.getElementById('openMemberTour');launcher.click();
+   const menu=doc.getElementById('memberTourTopics');const labels=()=>Array.from(menu.querySelectorAll('button')).map(b=>b.textContent);
+   assert.ok(labels().includes('本月階級優惠'),surface+': visible current tier offer has tutorial');
+   const widget=doc.querySelector('[data-member-monthly-tier-widget]');widget.hidden=true;await tick();
+   assert.equal(labels().includes('本月階級優惠'),false,surface+': newly hidden tier offer disappears');
+   widget.hidden=false;await tick();assert.ok(labels().includes('本月階級優惠'));
+   app.addEventListener('click',()=>{appClicks++});
+   const choices=labels();
+   for(const label of choices){
+    menu.querySelectorAll('button').forEach(button=>{if(button.textContent===label)button.click()});
+    assert.equal(menu.hidden,true,surface+': '+label);
+    const count=Number(doc.getElementById('memberTourProgress').textContent.match(/\/\s*(\d+)$/)?.[1]);
+    assert.ok(count>=1&&count<=5,surface+': bounded topic steps');
+    if(count>1){doc.getElementById('memberTourNext').click();assert.equal(dialog.classList.contains('hidden'),false);doc.getElementById('memberTourBack').click();}
+    doc.getElementById('memberTourTopicsBack').click();assert.equal(menu.hidden,false);
+   }
+   doc.getElementById('memberTourDismiss').click();
+   assert.deepEqual({requests,forms,appClicks},{requests:0,forms:0,appClicks:0});
+   assert.equal(app.inert,false);assert.equal(w.localStorage.length,0);
+  }finally{current.dom.window.close()}
+ }
+});
+
+test('tutorial follows a reduced visual viewport without forcing the document to scroll',async()=>{
+ const current=await page({query:''});const {w,dialog}=current;const doc=w.document;
+ try{
+  await current.ready();const viewport=new w.EventTarget();Object.assign(viewport,{width:320,height:330,offsetLeft:0,offsetTop:24});
+  Object.defineProperty(w,'visualViewport',{value:viewport,configurable:true});
+  let forced=0;w.HTMLElement.prototype.scrollIntoView=()=>{forced++};
+  dialog.getBoundingClientRect=()=>({width:280,height:220,left:0,right:280});
+  doc.getElementById('openMemberTour').click();
+  assert.ok(Number.parseFloat(dialog.style.top)>=24);assert.ok(Number.parseFloat(dialog.style.top)+220<=354);
+  doc.querySelector('#memberTourTopics button').click();
+  Object.assign(viewport,{height:290,offsetTop:40});w.dispatchEvent(new w.Event('resize'));await tick();
+  assert.ok(Number.parseFloat(dialog.style.top)>=40);assert.ok(Number.parseFloat(dialog.style.top)+220<=330);assert.equal(forced,0);
+  doc.getElementById('memberTourDismiss').click();
+ }finally{current.dom.window.close()}
+});
+
+test('booking history tutorial is reachable from the calendar before opening any day modal',async()=>{
+ const current=await page({surface:'booking',query:''});const {w,dialog}=current;const doc=w.document;
+ try{
+  await current.ready();assert.ok(doc.getElementById('bookingDayModal').classList.contains('hidden'));
+  doc.getElementById('openMemberTour').click();
+  const menu=doc.getElementById('memberTourTopics');const history=[...menu.querySelectorAll('button')].find(b=>b.textContent==='我的預約');
+  assert.ok(history,'history guidance is available before opening a date');
+  history.click();assert.match(dialog.textContent,/查看我的預約/);
+  for(const title of ['辨識預約狀態','修改或取消','拍攝收據']){
+   doc.getElementById('memberTourNext').click();assert.match(dialog.textContent,new RegExp(title));
+  }
+  assert.ok(doc.getElementById('bookingDayModal').classList.contains('hidden'));
+ }finally{current.dom.window.close()}
+});
+
+test('closed point history disclosure keeps its expand guidance in the manual and paired tours',async()=>{
+ for(const query of ['', 'qaPair=integration-tour']){
+  const current=await page({surface:'points',query});const {w,dialog}=current;const doc=w.document;
+  try{
+   const history=doc.getElementById('ticketHistoryDisclosure');assert.equal(history.open,false);
+   await current.ready();
+   if(!query){doc.getElementById('openMemberTour').click();[...doc.querySelectorAll('#memberTourTopics button')].find(b=>b.textContent==='票券與使用紀錄').click()}
+   let seen=false;
+   for(let i=0;i<8&&!dialog.classList.contains('hidden');i++){
+    if(doc.getElementById('memberTourTitle').textContent==='查看使用紀錄'){seen=true;break}
+    doc.getElementById('memberTourNext').click();
+   }
+   assert.equal(seen,true,query||'manual');
+   assert.equal(history.open,false,'teaching does not expand history');
+  }finally{current.dom.window.close()}
+ }
 });
