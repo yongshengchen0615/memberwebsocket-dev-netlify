@@ -360,7 +360,8 @@
     "20261223063100_booking_no_show_policy_public.sql",
     "20261223063200_root_booking_no_show_optional_contact.sql",
     "20261223070300_member_cancel_no_show_grace.sql",
-    "20261223070400_booking_no_show_restore.sql"],
+    "20261223070400_booking_no_show_restore.sql",
+    "20261223070500_mobilerun_root_sent_room_times.sql"],
   "testingOnlyFunctions": ["mobilerun-booking-relay"],
   "functions": [
     "api",

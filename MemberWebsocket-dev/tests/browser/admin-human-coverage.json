@@ -186,7 +186,7 @@
   "rootBookingSettlementReview": "2026-12-21：總管按日已確認會員預約沿用結算預覽，點開才讀當時價格、服務與票券；platform-access 三條路徑驗一般結算、停用會員確認、結果不明禁止重送。原 BOOKING_DISABLED_MEMBER_SETTLEMENT 兩條一般管理端旅程保留。快照與同版 TEST 發布尚待驗證。",
   "mobilerunSettingsRound2Review": "2026-12-22：總管理員各商家既有 LINE 轉傳對話框，按鈕移至點數設定之後並統一為儲存；逐列聊天室編輯可取消並回復原值。platform-access.spec.cjs AC-895-ROUND2 核對取消、欄位唯讀、四種寬度、設定順序、關閉後儲存及重新讀取；AC-895、AC-RELAY-LIST、AC-RELAY-MULTI 及 mobilerun-legacy-contact 原旅程保留，只調整要求變更的按鈕名稱及位置；商家隔離、啟用、點數與原送出條件未變。",
   "reviewedSources": {
-    "admin/booking-relay-rooms.js": "8df12424520a970717133f5b45d93250f28e30e4bfe11193dddbdb64e37831d6",
+    "admin/booking-relay-rooms.js": "36047da337abdc78c54af3435439775690235a484078fa6f9eac886130374274",
     "admin/technician-portal-admin.js": "9e98c0ee2e7760496b41b7c1c03fb6279ce56f1219c4cb6c7d362a53dcdde434",
     "frontdesk-shared/app.js": "432e420994de5a62569b8ae74f666394fd0463a5f1c26d6b52cad4ef3973a2d7",
     "frontdesk-member-edit-comparison.js": "70315bdbd21a8dd39f0cfeac0091769c537c45ff292ee86ac3e6e309e04374c3",
@@ -197,7 +197,7 @@
     "merchant-name-editor.css": "3cd520f804df4fd043903a8e61598f3e9f406d3160a70846ecb52424d6c86138",
     "admin/client-title-shortcut.js": "e58a075b65e2ad51f2f92b52c9aec6e6127a3c135f791b98bca52fe1a55238a4",
     "admin/booking-admin-ux.js": "392b8dd3e4e82c06d553e22e5eb92a630668de5c8dbf3c92bcedde9afed306fa",
-    "admin/index.html": "299dd5bfd7097bac55760d7debc31e3280acd4ae24297dd73e73b75758aa97f2",
+    "admin/index.html": "b80f7277a18f0e2190c57fba205b1ec00a4a9c49310d106e98204af1fcb42770",
     "admin/app.js": "9ad4b1fd745c247c7f4b7788b0da19e63285c535548714416661cb46a39a4449",
     "admin/member-workspace-tabs.js": "3dfa5e2758a2249c65326ead147a07440e1df2e01c87c828b9cefd8e66aea0a1",
     "admin/terms.js": "428cd037f1daa11ac92212bc918b44c675b943fec4ef3b6f9f4254e15dc8b6d6",
@@ -244,7 +244,7 @@
     "calendar/styles.css": "de9cc17dd8356ddf41855aef3c74d11113bd86392b2d3ab646c5972f0535ac9e",
     "supabase/functions/api/index.ts": "575c47298257c408f4fb7f0633e1d40223edd3daf7509b44ac0a93cf1311406b",
     "supabase/functions/_shared/offer-accent.mjs": "803e42777a3076492f265f602cf91655dfb2410cafc53740c7570b9a6bb233ee",
-    "admin/booking-panel.css": "7b207fa0c0fdbbfa0cd30488552608db81c8de965daaafeade32ecfd5f63e71a"
+    "admin/booking-panel.css": "f5a1d0e7fed21ff06a613e3225864e530ef5d094b80bebf59dfd24e8e3282044"
   },
   "features": [
     {

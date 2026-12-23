@@ -1398,7 +1398,7 @@ test('AC-RELAY-QUOTA-001 finite merchant quota reserves ordered destinations and
  }finally{await db.close();}
 });
 
-test('AC-RELAY-ROOT-ROOMS-001: only named confirmed sends for selected merchant and booking, by event; disabled and revoked scopes clear',async()=>{
+test('AC-RELAY-ROOT-ROOMS-001: only named confirmed sends by event, including inactive routes; unauthorized scopes clear',async()=>{
  const db=new PGlite();
  try {
   await db.exec(`create role anon; create role authenticated; create role service_role;
@@ -1409,10 +1409,11 @@ test('AC-RELAY-ROOT-ROOMS-001: only named confirmed sends for selected merchant 
       event_kind text,status text,chat_name text,acceptance_only boolean default false,updated_at timestamptz default clock_timestamp());
    create function public.platform_root_merchant_workbench_session(p_slug text,p_surface text,p_session_hash text) returns jsonb
    language plpgsql as $fn$ begin
-    if p_surface<>'admin' or p_session_hash<>'root' or p_slug not in ('alpha','beta','disabled') then raise exception 'WORKBENCH_SESSION_INVALID';end if;
-    return jsonb_build_object('tenantId',case when p_slug='beta' then '10000000-0000-4000-8000-000000000002' else '10000000-0000-4000-8000-000000000001' end,'business',p_slug,'features',jsonb_build_object('booking',p_slug<>'disabled'));
+    if p_surface<>'admin' or p_session_hash<>'root' or p_slug not in ('alpha','beta','disabled','settings-only') then raise exception 'WORKBENCH_SESSION_INVALID';end if;
+    return jsonb_build_object('tenantId',case when p_slug='beta' then '10000000-0000-4000-8000-000000000002' else '10000000-0000-4000-8000-000000000001' end,'business',p_slug,'settingsOnly',p_slug='settings-only','features',jsonb_build_object('booking',p_slug<>'disabled'));
    end $fn$;`);
   await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261222114100_mobilerun_root_sent_room_history.sql'),'utf8'));
+  await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261223070500_mobilerun_root_sent_room_times.sql'),'utf8'));
   const get=async(q,args=[])=>(await db.query(q,args)).rows[0]?.v;
   await db.query("insert into platform_private.mobilerun_booking_relay_lanes values($1,true),($2,true)",[A,B]);
   await db.query("insert into platform_private.mobilerun_route_modes values($1,'dedicated',gen_random_uuid()),($2,'dedicated',gen_random_uuid())",[A,B]);
@@ -1430,14 +1431,36 @@ test('AC-RELAY-ROOT-ROOMS-001: only named confirmed sends for selected merchant 
   await insert(A,first,'cancelled','sent','A 取消');
   await insert(A,second,'created','sent','非指定預約');
   await insert(B,first,'created','sent','其他商家');
+  await db.query(`update platform_private.mobilerun_booking_relay_jobs set updated_at=case
+    when event_kind='cancelled' then '2026-12-23T01:03:10Z'::timestamptz
+    else '2026-12-23T01:02:15Z'::timestamptz end
+    where tenant_id=$1 and booking_id=$2 and status='sent' and not acceptance_only`,[A,first]);
   const result=await load();
   assert.notEqual(result.revision,marker);
   assert.deepEqual(result.rooms,{[first]:{created:['A 已收到'],cancelled:['A 取消']}});
+  assert.deepEqual(result.receipts,{[first]:{created:[{name:'A 已收到',sentAt:'2026-12-23T01:02:15+00:00'}],cancelled:[{name:'A 取消',sentAt:'2026-12-23T01:03:10+00:00'}]}});
+  assert.equal((await load('beta')).receipts[first].created[0].name,'其他商家');
+  assert.deepEqual((await load('alpha',[third])).receipts,{});
+  assert.deepEqual((await load('alpha',[])).receipts,{});
   assert.deepEqual((await load('beta')).rooms,{[first]:{created:['其他商家']}});
   assert.deepEqual((await load('alpha',[third])).rooms,{});
   assert.deepEqual((await load('alpha',[])).rooms,{});
   await db.query("update platform_private.mobilerun_route_modes set mode='off' where tenant_id=$1",[A]);
-  assert.deepEqual(await load(),{revision:null,rooms:{}});
+  const offResult=await load();
+  assert.equal(typeof offResult.revision,'string','forwarding disabled must retain the marker for successful history');
+  assert.deepEqual(offResult.rooms,result.rooms);
+  assert.deepEqual(offResult.receipts,result.receipts);
+  await db.query("update platform_private.mobilerun_booking_relay_lanes set enabled=false where tenant_id=$1",[A]);
+  assert.deepEqual((await load()).receipts,result.receipts,'lane disabled retains actual delivery history');
+  await db.query("delete from platform_private.mobilerun_route_modes where tenant_id=$1",[A]);
+  assert.deepEqual((await load()).receipts,result.receipts,'retired route preserves successful receipts');
+  assert.deepEqual((await load('alpha',[third])).rooms,{},'off and never-sent booking stays empty');
+  assert.equal(typeof (await load('alpha',[])).revision,'string','historical sync remains available with no active route');
+  assert.deepEqual((await load('beta')).rooms,{[first]:{created:['其他商家']}});
+  assert.deepEqual(await load('settings-only'),{revision:null,rooms:{}});
+  assert.deepEqual(await load('disabled'),{revision:null,rooms:{}});
+  await db.query("delete from platform_private.mobilerun_booking_relay_jobs where tenant_id=$1",[A]);
+  assert.deepEqual(await load(),{revision:null,rooms:{}},'off and never-sent tenant avoids extra detail lookup');
   assert.deepEqual(await load('disabled'),{revision:null,rooms:{}});
   await assert.rejects(load('alpha',[first],'ordinary'),/WORKBENCH_SESSION_INVALID/);
   for(const role of ['anon','authenticated'])assert.equal(await get("select has_function_privilege($1,'public.platform_root_mobilerun_sent_rooms(text,text,uuid[])','execute') v",[role]),false);
