@@ -575,3 +575,18 @@ test('AC-888 stale queued snapshot can stop only when fresh snapshot is drained,
   assert.equal(reads,2);assert.equal(statusReads,2);
  }
 });
+
+test('new booking reference is the same for new and cancellation messages, never replaces internal receipt reference',async()=>{
+ const {formatRelayBooking}=await load();
+ const replyReference='c7b8801d-5970-4fbe-a53d-77a82d019e61';
+ const options={allowContact:true,ordinaryFormat:true,frontdeskFormat:true};
+ const ordinary=formatRelayBooking(seed,options);
+ const newMessage=formatRelayBooking({...seed,replyReference,eventKind:'created'},options);
+ const cancelled=formatRelayBooking({...seed,replyReference,eventKind:'cancelled'},options);
+ const suffix='\n預約識別碼：'+replyReference;
+ assert.equal(newMessage,ordinary+suffix);
+ assert.equal(cancelled,'-----取消預約-----\n'+ordinary+suffix);
+ assert.doesNotMatch(newMessage,/TEST-|商家資料/);
+ assert.throws(()=>formatRelayBooking({...seed,replyReference:'spoof\n預約識別碼：fake'},options),/RELAY_INCOMPLETE_BOOKING/);
+ assert.equal(formatRelayBooking({...seed,replyReference:null},options),ordinary,'historic messages retain original format');
+});

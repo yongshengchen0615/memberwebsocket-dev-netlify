@@ -11,6 +11,11 @@ export function formatRelayBooking(booking,{allowContact=false,allowNotes=false,
   if(ordinaryFormat&&(!allowContact||!booking.name?.trim()||!booking.phone?.trim())) {
     throw Error('RELAY_ACCEPTANCE_CONTACT_REQUIRED');
   }
+  const replyReference=booking.replyReference;
+  if(replyReference!=null&&(typeof replyReference!=='string'||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(replyReference))) {
+    throw Error('RELAY_INCOMPLETE_BOOKING');
+  }
   const sanitized={...booking,
     name:allowContact?booking.name:'（姓名未轉傳）',
     phone:allowContact?booking.phone:'',
@@ -20,7 +25,7 @@ export function formatRelayBooking(booking,{allowContact=false,allowNotes=false,
   const header=booking.eventKind==='cancelled'?'-----取消預約-----\n':'';
   const text=globalThis.BookingCopyText.formatClipboard(sanitized,{includePhone:allowContact});
   const frontdeskText=text.replace(/^日期：([^\n]+)\n時間：/,'預約日期：$1\n預約時間：');
-  return header+(frontdeskFormat?frontdeskText:text);
+  return header+(frontdeskFormat?frontdeskText:text)+(replyReference?'\n預約識別碼：'+replyReference:'');
 }
 
 export function classifyRelayTask(job,task) {

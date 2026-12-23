@@ -790,6 +790,15 @@ for(const agedQueue of [false,true])test('AC-RELAY-MULTI-009 new-shop audits, ro
    const opened=await get("select public.platform_mobilerun_save_enabled_route($1,$2,null,null,$3) v",[root,tenant,rooms]);
    assert.deepEqual(opened.names,rooms);
    assert.deepEqual(opened.activation,{state:'active',enabled:true});
+   if(tenant===A){
+    // A previously recorded original never gains a new correlation ID.
+    await db.query("insert into platform_private.mobilerun_dispatch_events(tenant_id,booking_id,event_kind) values($1,$2,'created') on conflict do nothing",[A,second]);
+    await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261223080000_mobilerun_booking_reply_reference.sql'),'utf8'));
+    assert.equal(await get("select reply_reference v from platform_private.mobilerun_dispatch_events where tenant_id=$1 and booking_id=$2 and event_kind='created'",[A,second]),null);
+    assert.equal(await get("select has_function_privilege('authenticated','public.mobilerun_relay_claimed_payload(uuid,uuid,uuid)','execute') v"),false);
+    assert.equal(await get("select has_function_privilege('service_role','platform_private.mobilerun_relay_claimed_payload(uuid,uuid,uuid)','execute') v"),false);
+    assert.equal(await get("select has_table_privilege('service_role','platform_private.mobilerun_dispatch_events','select') v"),false);
+   }
    await add(third,'admin');
    await audit('admin','BOOKING_REQUESTED',third);
    await add(first,'member');
@@ -824,7 +833,7 @@ for(const agedQueue of [false,true])test('AC-RELAY-MULTI-009 new-shop audits, ro
   ) update platform_private.mobilerun_booking_relay_jobs j
    set created_at=clock_timestamp()-case when $2::boolean then interval '5 minutes' else interval '0' end+q.n*interval '1 microsecond'
    from q where j.id=q.id`,[B,agedQueue]);
-  const completed=new Map();
+  const completed=new Map(), references=new Map();
   const bRoomOrder=[];
   let lease=await worker(A,'acquire');
   assert.equal(await worker(A,'resume',lease),true);
@@ -851,6 +860,11 @@ for(const agedQueue of [false,true])test('AC-RELAY-MULTI-009 new-shop audits, ro
    assert.equal((await get('select floor(extract(epoch from updated_at-created_at)*1000)::bigint::text v from platform_private.mobilerun_booking_relay_jobs where id=$1',[job.id])),String(job.queueElapsedMs));
    const payload=await get('select public.mobilerun_relay_claimed_payload($1,$2,$3) v',[tenant,key,job.id]);
    assert.deepEqual(payload.contact,tenant===A?{name:'合成甲小姐',phone:'0912000001'}:{name:'合成乙小姐',phone:'0912000002'});
+   assert.match(payload.replyReference,/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+   if(references.has(tenant))assert.equal(payload.replyReference,references.get(tenant),'same booking in same shop, all rooms and cancellation share the reference');
+   else references.set(tenant,payload.replyReference);
+   assert.equal(await get('select public.mobilerun_relay_claimed_payload($1,$2,$3) v',[tenant===A?B:A,key,job.id]),null,'reference cannot bypass existing lease and tenant authorization');
+   assert.equal(await get('select public.mobilerun_relay_claimed_payload($1,$2,$3) v',[tenant,crypto.randomUUID(),job.id]),null);
    assert.equal(payload.participants[0].items[0].serviceTitle,'腳底60分');
    assert.equal(payload.participants[0].technicianName,'現場安排女技師','legacy solo and modern groups retain the recorded female service restriction');
    assert.equal(payload.participants[0].gender,'female');
@@ -882,6 +896,7 @@ for(const agedQueue of [false,true])test('AC-RELAY-MULTI-009 new-shop audits, ro
    }
    await worker(tenant,'release',key);
   }
+  assert.notEqual(references.get(A),references.get(B),'same booking UUID across shops still has unique opaque correlation IDs');
   assert.deepEqual(bRoomOrder,agedQueue
    ? ['乙店主管','乙店櫃檯','乙店主管','乙店櫃檯']
    : ['乙店主管','乙店主管','乙店櫃檯','乙店櫃檯'],
