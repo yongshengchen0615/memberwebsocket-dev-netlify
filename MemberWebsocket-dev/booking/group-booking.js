@@ -16,6 +16,7 @@
     partySize: 1,
     primaryTechnicianId: '',
     requirePrimaryTechnician: true,
+    memberTechnicianRestricted: false,
     allowMemberOnsiteFemale: undefined,
     allowMemberOnsiteGeneral: undefined,
     participantOnsite: [],
@@ -76,6 +77,7 @@
       state.maxPartySize = clamp(Number(group.settings?.maxPartySize || 1), 1, 10);
       state.primaryTechnicianId = String(group.settings?.primaryTechnicianId || '');
       state.requirePrimaryTechnician = group.settings?.requirePrimaryTechnician !== false;
+      state.memberTechnicianRestricted = group.settings?.memberTechnicianRestricted === true;
       state.allowMemberOnsiteFemale = group.settings?.allowMemberOnsiteFemale;
       state.allowMemberOnsiteGeneral = group.settings?.allowMemberOnsiteGeneral;
       state.technicians = Array.isArray(group.technicians) ? group.technicians.filter((item) => item.isActive) : [];
@@ -709,8 +711,11 @@
       id===primary.technicianId && (currentDatedRoster()?.ids===null || technicianEligibleForParticipant(index,primary)));
   };
   const needsPrimaryBeforeOnsite = () => state.requirePrimaryTechnician && !hasChosenPrimary();
+  const restrictedGuestOnsiteAllowed = index => !state.memberTechnicianRestricted ||
+    (index>0 && state.partySize>1 && state.requirePrimaryTechnician &&
+      state.participantTechnicians[0]===state.primaryTechnicianId && hasChosenPrimary());
   function onsiteOptionAllowed(index) {
-    if (requiresSinglePrimary() || allNamedDateStaffFilter()) return false;
+    if (requiresSinglePrimary() || allNamedDateStaffFilter() || !restrictedGuestOnsiteAllowed(index)) return false;
     if (!hasOnsitePolicy()) return true;
     if (needsPrimaryBeforeOnsite() || (state.requirePrimaryTechnician && state.participantTechnicians[index]===state.primaryTechnicianId)) return false;
     const gender = state.participantGenders[index];
@@ -727,7 +732,7 @@
     return (onsiteMode(index) === 'female' ? state.allowMemberOnsiteFemale : state.allowMemberOnsiteGeneral) === true;
   }
   function onsiteChoicePending(index) {
-    if (allNamedDateStaffFilter()) return false;
+    if (allNamedDateStaffFilter() || !restrictedGuestOnsiteAllowed(index)) return false;
     const gender = state.participantGenders[index];
     const selectedServices = participantServices(index);
     const services = selectedServices.length ? selectedServices : state.services;
