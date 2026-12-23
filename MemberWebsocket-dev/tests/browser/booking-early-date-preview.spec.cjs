@@ -14,7 +14,7 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
  const pendingDate=nextMonth+'-02',otherMonthConfirmed=nextMonth+'-03';
  const monthEnd=new Date(Date.UTC(Number(nextMonth.slice(0,4)),Number(nextMonth.slice(5)),0)).toISOString().slice(0,10);
  const extraStaff=manyDateStaff?Array.from({length:11},(_,i)=>({technicianId:'tech-extra-'+i,name:i===10?'50號｜完整長名稱的合成測試技師':String(10+i)+'號技師',isActive:true,allowedServiceIds:null})):[];
- let syncRevision=0,calendarUnavailable=false;
+ let syncRevision=0,calendarUnavailable=false,sharedCoworker=true;
  let pendingBookingGate=pendingLimitFixture?{blocked:true,limit:2,recordDates:[pendingDate,open,otherMonthConfirmed],records:[
   {date:pendingDate,status:'pending',startTime:'10:00',endTime:'11:00'},
   {date:pendingDate,status:'pending',startTime:'12:00',endTime:'13:00'},
@@ -148,10 +148,10 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
       selectableTechnicianIdsByDate:{[open]:['tech-foot','tech-body',...extraStaff.map(t=>t.technicianId)],[secondOpen]:['tech-foot','tech-all']}}}});
    if(input.view==='technician-leave'&&primaryDateStaffFilter)
     return r.fulfill({json:{ok:true,data:{month:input.month,technicianLeave:[],
-      bookableTechniciansByDate:{[open]:['腳底技師','指壓技師']},
-      workingTechniciansByDate:{[open]:['腳底技師','指壓技師'],[secondOpen]:['全項目技師']},
-      workingTechnicianIdsByDate:{[open]:['tech-foot','tech-body'],[secondOpen]:['tech-all']},
-      selectableTechnicianIdsByDate:{[open]:['tech-foot','tech-body'],[secondOpen]:[]}}}});
+      bookableTechniciansByDate:{[open]:sharedCoworker?['腳底技師','指壓技師']:['腳底技師']},
+      workingTechniciansByDate:{[open]:sharedCoworker?['腳底技師','指壓技師']:['腳底技師'],[secondOpen]:['全項目技師']},
+      workingTechnicianIdsByDate:{[open]:sharedCoworker?['tech-foot','tech-body']:['tech-foot'],[secondOpen]:['tech-all']},
+      selectableTechnicianIdsByDate:{[open]:sharedCoworker?['tech-foot','tech-body']:['tech-foot'],[secondOpen]:[]}}}});
    if(input.view==='technician-leave'&&requiredPrimaryDated)
     return r.fulfill({json:{ok:true,data:{month:input.month,technicianLeave:[],
       bookableTechniciansByDate:{[open]:['腳底技師','指壓技師']},
@@ -170,7 +170,7 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
   return r.fulfill({json:{ok:true,data}});
  });
  await page.goto(fixtureSite+'/booking/?business=fixture-shop'+querySuffix,{waitUntil:'commit'});
- return {contextRequested,contextHold,hold,historyHold,sdkHold,snapshotHold,benefitsHold,sdkRequests,calls,requests,closed,open,secondOpen,pendingDate,otherMonthConfirmed,monthEnd,nextMonth,setPendingGate(gate){pendingBookingGate=gate;syncRevision++;},setCalendarUnavailable(value){calendarUnavailable=value;}};
+ return {contextRequested,contextHold,hold,historyHold,sdkHold,snapshotHold,benefitsHold,sdkRequests,calls,requests,closed,open,secondOpen,pendingDate,otherMonthConfirmed,monthEnd,nextMonth,setPendingGate(gate){pendingBookingGate=gate;syncRevision++;},setCalendarUnavailable(value){calendarUnavailable=value;},setSharedCoworker(value){sharedCoworker=value;}};
 }
 test('booking shows its loading shell while the merchant context script is still downloading',async({page})=>{
  await page.setViewportSize({width:390,height:840});
@@ -668,7 +668,9 @@ test('starts a member booking with the configured primary from the calendar rost
   h.hold.release();
   const grid=page.locator('#calendarGrid');
   const open=grid.locator(`[data-date="${h.open}"]`);
-  await expect(open.locator('.booking-date-technician-available')).toHaveText('腳底技師、指壓技師');
+  // Wait for the authenticated selectable roster, not merely the early date shell.
+  await expect(page.locator('#bookingDateTechnicianFilter input[value="tech-body"]')).toBeVisible();
+  await expect(open.locator('.booking-date-technician-available')).toHaveText('腳底技師');
   await expect(grid.locator(`[data-date="${h.secondOpen}"]`)).toHaveCount(0);
   await open.click();
   await page.locator('#startDayBookingButton').click();
@@ -687,6 +689,9 @@ test('removing the only primary guest returns to the first technician and discar
  const h=await fixture(page,{technicianFilter:true,requiredPrimaryDated:true});
  try{
   h.hold.release();
+  // The third-round user requirement permits only explicitly checked named
+  // coworkers; choose the other one before exercising the same old rebound.
+  await page.locator('#bookingDateTechnicianFilter input[value="tech-body"]').check();
   await page.locator('#calendarGrid').locator(`[data-date="${h.open}"]`).click();
   await page.locator('#startDayBookingButton').click();
   const first=page.locator('.participant-card[data-participant-index="0"]');
@@ -991,5 +996,46 @@ test('primary filter retains the independently loaded authorized workday map whe
   await expect(page.locator('#bookingDateTechnicianFilter input[value="tech-body"]')).toBeVisible();
   await expect(page.locator('#bookingDateTechnicianFilter input[value="tech-foot"]')).toBeChecked();
   expect(h.requests.filter(a=>a.action==='user.booking.calendar'&&a.view==='technician-leave')).toHaveLength(1);
+ }finally{h.hold.release();}
+});
+
+test('legacy selectable roster respects fixed primary and preserves original onsite options',async({page})=>{
+ const h=await fixture(page,{technicianFilter:true,requiredPrimaryDated:true});
+ try{
+  h.hold.release();
+  const filter=page.locator('#bookingDateTechnicianFilter');
+  await expect(filter.locator('input[value="tech-foot"]')).toBeChecked();
+  const day=page.locator('#calendarGrid [data-date="'+h.open+'"]');
+  await expect(day.locator('.booking-date-technician-available')).toHaveText('腳底技師');
+  await day.click();
+  await page.locator('#startDayBookingButton').click();
+  const first=page.locator('.participant-card[data-participant-index="0"]');
+  await expect(first.locator('.participant-technician-field select')).toHaveValue('tech-foot');
+  const add=first.getByRole('button',{name:'增加 腳底服務',exact:true});
+  if(!await add.isVisible())await first.locator('#servicePicker .service-category-trigger:visible').click();
+  await add.click();
+  await page.getByRole('button',{name:'增加第二位預約人'}).click();
+  const second=page.locator('.participant-card[data-participant-index="1"]');
+  await second.locator('.participant-gender-field select').selectOption('male');
+  const picker=second.locator('.participant-technician-field select');
+  await expect(picker.locator('option[value="tech-body"]')).toHaveCount(0);
+  await expect(picker.locator('option').filter({hasText:/現場安排/})).toHaveCount(1);
+ }finally{h.hold.release();}
+});
+test('roster refresh prunes coworker before publishing the active dated filter',async({page})=>{
+ await page.addInitScript(()=>window.addEventListener('booking:date-technicians-updated',e=>window.latestDatedFilter=e.detail));
+ const h=await fixture(page,{technicianFilter:true,primaryDateStaffFilter:true});
+ try{
+  h.hold.release();
+  const filter=page.locator('#bookingDateTechnicianFilter');
+  await filter.locator('input[value="tech-body"]').check();
+  await page.locator('#calendarGrid [data-date="'+h.open+'"]').click();
+  await page.locator('#startDayBookingButton').click();
+  await expect.poll(()=>page.evaluate(()=>window.latestDatedFilter?.selectedTechnicianIds)).toEqual(['tech-foot','tech-body']);
+  h.setSharedCoworker(false);
+  await page.evaluate(()=>window.dispatchEvent(new Event('booking:record-data-changed')));
+  await expect(filter.locator('input[value="tech-body"]')).toHaveCount(0);
+  await expect.poll(()=>page.evaluate(()=>window.latestDatedFilter?.selectedTechnicianIds)).toEqual(['tech-foot']);
+  await expect.poll(()=>page.evaluate(()=>window.latestDatedFilter?.primaryOnlyDefault)).toBe(true);
  }finally{h.hold.release();}
 });

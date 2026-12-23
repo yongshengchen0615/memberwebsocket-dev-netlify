@@ -446,7 +446,7 @@
       return;
     }
     const workNames = state.technicianLeaveMonth === state.month ? state.workingTechniciansByDate : null;
-    const workingIds = state.technicianLeaveMonth === state.month ? state.workingTechnicianIdsByDate?.[button.dataset.date] : null;
+    const workingIds = state.technicianLeaveMonth === state.month ? dateFilterWorkingIdMap()?.[button.dataset.date] : null;
     const selectedNames=namedFilterIds();
     const shown = selectedNames.length
       ? state.dateFilterRoster.filter(tech => selectedNames.includes(tech.technicianId) &&
@@ -631,14 +631,20 @@
   function selectedFilterIds() {
     return [...(state.dateFilterPrimaryId?[state.dateFilterPrimaryId]:[]),...state.dateFilterSelected];
   }
+  function dateFilterWorkingIdMap() {
+    // Cached month responses can omit workingIds while returning the
+    // narrower authorized selectable IDs. Those are sufficient evidence of
+    // working and selectable staff, never infer identities from names.
+    return state.workingTechnicianIdsByDate || (state.dateFilterPrimaryId?state.selectableTechniciansByDate:null);
+  }
   function namedFilterIds() {
-    const primaryKnown=state.dateFilterPrimaryId&&state.technicianLeaveMonth===state.month&&state.workingTechnicianIdsByDate;
+    const primaryKnown=state.dateFilterPrimaryId&&state.technicianLeaveMonth===state.month&&dateFilterWorkingIdMap();
     return state.dateFilterSelected.size||primaryKnown?selectedFilterIds():[];
   }
   function visibleDateFilterRoster() {
     const primary=state.dateFilterPrimaryId;
     if(!primary)return state.dateFilterRoster;
-    const current=state.technicianLeaveMonth===state.month&&state.workingTechnicianIdsByDate;
+    const current=state.technicianLeaveMonth===state.month&&dateFilterWorkingIdMap();
     const shared=new Set();
     if(current)for(const [date,ids] of Object.entries(current)){
       if(!date.startsWith(state.month+'-')||(bookingBlockReason(date)&&!isRosterOnlyDate(date))||!Array.isArray(ids)||!ids.includes(primary))continue;
@@ -696,13 +702,13 @@
   function dateMatchesTechnicians(date) {
     const ids=selectedFilterIds();
     if (!ids.length) return true;
-    if (state.technicianLeaveMonth !== state.month || !state.workingTechnicianIdsByDate) {
+    if (state.technicianLeaveMonth !== state.month || !dateFilterWorkingIdMap()) {
       // For an implicit primary alone, the existing closure calculation is
       // authoritative while the monthly roster is loading/legacy. Do not
       // suppress the first date render and block the existing roster request.
       return Boolean(state.dateFilterPrimaryId)&&!state.dateFilterSelected.size;
     }
-    const working = state.workingTechnicianIdsByDate[date];
+    const working = dateFilterWorkingIdMap()[date];
     return Array.isArray(working) && ids.every(id => working.includes(id));
   }
 
@@ -754,7 +760,7 @@
       els.bookingDateListStatus.textContent = restricted ? (failed ? '目前無法讀取預約紀錄，請再試一次。' : cards.length ? '可查看既有預約紀錄。' : confirmed ? '本月沒有預約紀錄。' : '正在讀取預約紀錄…') : failed ? '目前無法取得可預約日期，請再試一次。'
         : !confirmed ? '正在載入可預約日期…'
         : waitingForLeave ? '本月技師休假尚未確認，暫未開放線上預約。'
-        : state.dateFilterSelected.size && (state.technicianLeaveMonth !== state.month || !state.workingTechnicianIdsByDate)
+        : state.dateFilterSelected.size && (state.technicianLeaveMonth !== state.month || !dateFilterWorkingIdMap())
           ? (state.technicianLeaveErrorMonth === state.month || state.technicianLeaveUnsupportedMonth === state.month || state.technicianLeaveMonth === state.month ? '目前無法確認技師上班日期，請清除篩選或重新載入。' : '正在確認技師上班日期…')
         : (state.dateFilterSelected.size || state.memberTechnicianRestricted) && !cards.length ? '沒有符合的預約日期'
         : openCards ? '選好服務後，才會確認實際時段是否有空位。'
@@ -1221,6 +1227,9 @@
     if (!date) return;
     const month=date.slice(0,7);
     const loaded=state.technicianLeaveMonth===month;
+    // Normalize the selection against the current map before publishing to
+    // an open appointment, not just when the filter happens to repaint.
+    if(loaded&&month===state.month)visibleDateFilterRoster();
     const technicianIds=loaded
       ? state.selectableTechniciansByDate?.[date] ?? (state.selectableTechniciansByDate ? [] : undefined)
       : state.technicianLeaveUnsupportedMonth===month ? undefined : null;
