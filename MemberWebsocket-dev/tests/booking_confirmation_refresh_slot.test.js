@@ -115,6 +115,7 @@ function createHarness({ slotAvailable = true, deferredSlot = null } = {}) {
     section('  function pendingBookingLimitReached(', '\n  function bookingRestricted('),
     section('  function invalidateSlotRead(', '\n  function selectSlot('),
     section('  function selectSlot(', '\n  function reminderPreference('),
+    section('  function reminderStart(', '\n  function resetReminderPreference('),
     section('  function skipsBenefitReview(', '\n  function updateConfirmationAction('),
     section('  async function openBenefitStep(', '\n  function closeBenefitStep('),
     '({refresh, loadSlots, selectSlot, openBenefitStep})',

@@ -21,7 +21,7 @@ const application = fs.readFileSync(path.join(root, 'booking/app.js'), 'utf8');
 const bookingPage = fs.readFileSync(path.join(root, 'booking/index.html'), 'utf8');
 const benefitMarkup = bookingPage.slice(bookingPage.indexOf('<div id="bookingBenefitModal"'), bookingPage.indexOf('</body>'));
 if (!benefitMarkup.includes('id="backToBookingReviewButton"')) throw Error('Booking benefits markup is missing');
-const hook = '\n  window.__bookingBenefitFlowTest = { state, els, openBenefitStep, closeBenefitStep, confirmBooking, updateBenefitSubmitButtons, reminderPreference, reminderError, restoreReminderPreference };\n})();';
+const hook = '\n  window.__bookingBenefitFlowTest = { state, els, openBenefitStep, closeBenefitStep, confirmBooking, updateBenefitSubmitButtons, reminderPreference, reminderError, restoreReminderPreference, refreshReminderOptions };\n})();';
 if (!application.trimEnd().endsWith('})();')) throw Error('Unable to install read-only booking-flow test hooks');
 const instrumented = application.trimEnd().slice(0, -5) + hook;
 
@@ -484,4 +484,42 @@ test('AC-LEAD-TIMING: after-midnight slot uses the actual start and restores leg
   expect(actual.legacy).toEqual(['',{reminderEnabled:true,reminderTime:'23:00'}]);
   expect(actual.selectedOff).toEqual(['',{reminderEnabled:false}]);
   expect(actual.off).toEqual(['',{reminderEnabled:false},0]);
+});
+
+test('AC-REMINDER-VALID: only future reminders are offered and elapsed choice is never silently disabled',async({page})=>{
+ await setup(page);
+ const result=await page.evaluate(()=>{
+  const {state,els,refreshReminderOptions,reminderError,restoreReminderPreference}=window.__bookingBenefitFlowTest;
+  const clock=(time)=>{state.serverClockEpochMs=Date.parse(time);state.serverClockMonotonicMs=performance.now();};
+  const options=()=>[...els.bookingReminderLeadHours.options].map(o=>o.value);
+  state.selectedSlot={startAt:'2026-12-13T00:30:00+08:00',startTime:'00:30'};
+  clock('2026-12-12T23:45:00+08:00');refreshReminderOptions();const fortyFive=options();
+  clock('2026-12-12T23:00:00+08:00');refreshReminderOptions();const ninety=options();
+  restoreReminderPreference({reminderEnabled:true,reminderLeadHours:1});refreshReminderOptions();const chosen=els.bookingReminderLeadHours.value;
+  clock('2026-12-12T23:30:00+08:00');refreshReminderOptions();const expired=[options(),els.bookingReminderLeadHours.value,reminderError()];
+  return {fortyFive,ninety,chosen,expired};
+ });
+ expect(result.fortyFive).toEqual(['none']);
+ expect(result.ninety).toEqual(['none','1']);
+ expect(result.chosen).toBe('1');
+ expect(result.expired[0]).not.toContain('1');
+ expect(result.expired[1]).toBe('');
+ expect(result.expired[2]).toContain('提醒時間已過');
+});
+
+test('AC-REMINDER-DEADLINE: elapsed options disappear at their deadline without a polling loop',async({page})=>{
+ await setup(page);
+ await page.clock.install();
+ await page.evaluate(()=>{
+  const {state,restoreReminderPreference,refreshReminderOptions}=window.__bookingBenefitFlowTest;
+  state.selectedSlot={startAt:'2026-12-13T00:30:00+08:00',startTime:'00:30'};
+  state.serverClockEpochMs=Date.parse('2026-12-12T23:29:50+08:00');state.serverClockMonotonicMs=performance.now();
+  restoreReminderPreference({reminderEnabled:true,reminderLeadHours:1});refreshReminderOptions();
+ });
+ const select=page.locator('#bookingReminderLeadHours');
+ await expect(select).toHaveValue('1');
+ await page.clock.fastForward(11000);
+ await expect(select.locator('option[value="1"]')).toHaveCount(0);
+ await expect(select).toHaveValue('');
+ expect(await page.evaluate(()=>window.__bookingBenefitFlowTest.reminderError())).toContain('提醒時間已過');
 });

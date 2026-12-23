@@ -211,6 +211,49 @@ end $stub$;
       assert.deepEqual(await rows('select id,status from booking_notifications.outbox where booking_id=$1',[result.id]),
         [{id:first.id,status:'accepted'}]);
     });
+    await t.test('AC-LATE-CONFIRM: confirmed transition immediately queues exactly one eligible reminder, without cron',async()=>{
+      const existing='business_'+'a'.repeat(32), fresh='business_'+'c'.repeat(32);
+      // No transport: these isolated mocks only record the wake request.
+      await db.exec(`create table platform_private.reminder_wake_probe(tenant_id uuid);
+        create function public.platform_dispatch_booking(p_id uuid) returns boolean language plpgsql as $stub$
+        begin insert into platform_private.reminder_wake_probe values(p_id); return true; end $stub$;
+        create function booking_notifications.dispatch(p_limit integer) returns integer language plpgsql as $stub$
+        begin insert into platform_private.reminder_wake_probe values(null); return 1; end $stub$;`);
+      await db.exec(fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations/20261224004900_booking_reminder_late_confirmation.sql'),'utf8'));
+      await rows("insert into platform_private.tenants values('40000000-0000-4000-8000-000000000003',$1)",[fresh]);
+      await rows("select public.platform_provision_business('40000000-0000-4000-8000-000000000003')");
+      await rows(`insert into ${fresh}.members(id,line_user_id) values($1,$2)`,[memberId,'U'+'c'.repeat(32)]);
+      for(const scope of ['public',existing,fresh]){
+        const outbox=scope==='public'?'booking_notifications.outbox':scope+'.notice_outbox';
+        const make=async(key,interval,enabled=true,lead=1)=>await one(`insert into ${scope}.bookings(request_id,member_id,status,start_at,reminder_enabled,reminder_time,reminder_lead_hours)
+          values($1,$2,'pending',(now() at time zone 'Asia/Taipei')+$3::interval,$4,'18:00',$5) returning id`,[key,memberId,interval,enabled,lead]);
+        const a=await make('late-on','40 minutes'), future=await make('late-future','2 hours'), off=await make('late-off','40 minutes',false,null), elapsed=await make('late-elapsed','-10 minutes'), cancelled=await make('late-cancel','40 minutes');
+        for(const row of [a,future,off,elapsed])await rows(`update ${scope}.bookings set status='confirmed' where id=$1`,[row.id]);
+        await rows(`update ${scope}.bookings set status='cancelled' where id=$1`,[cancelled.id]);
+        const disabled=await make('late-disabled','40 minutes'), requested=await make('late-requested','40 minutes');
+        const cfg=scope==='public'?'booking_notifications.config':scope+'.notice_config';
+        await rows(`update ${cfg} set enabled=false`);
+        await rows(`update ${scope}.bookings set status='confirmed' where id=$1`,[disabled.id]);
+        await rows(`update ${cfg} set enabled=true`);
+        await rows(`update ${scope}.bookings set cancellation_requested_at=now(),status='confirmed' where id=$1`,[requested.id]);
+        const testMember='10000000-0000-4000-8000-000000000002';
+        await rows(`insert into ${scope}.members(id,line_user_id,is_test_account) values($1,$2,true)`,[testMember,'U'+'d'.repeat(32)]);
+        const synthetic=await make('late-test-account','40 minutes');
+        await rows(`update ${scope}.bookings set member_id=$1,status='confirmed' where id=$2`,[testMember,synthetic.id]);
+        const result=await rows(`select booking_id,status,next_attempt_at<=now() due from ${outbox} where booking_id=any($1::uuid[])`,[[a.id,future.id,off.id,elapsed.id,cancelled.id,disabled.id,requested.id,synthetic.id]]);
+        assert.deepEqual(result,[{booking_id:a.id,status:'pending',due:true}]);
+        await rows(`update ${outbox} set status='accepted',attempt_count=1,first_attempt_at=now() where booking_id=$1`,[a.id]);
+        await rows(`update ${scope}.bookings set status='pending' where id=$1`,[a.id]);
+        await rows(`update ${scope}.bookings set status='confirmed' where id=$1`,[a.id]);
+        assert.deepEqual(await rows(`select status from ${outbox} where booking_id=$1`,[a.id]),[{status:'accepted'}]);
+      }
+      assert.equal((await one('select count(*)::int n from platform_private.reminder_wake_probe')).n,3);
+      await db.exec(`create or replace function booking_notifications.dispatch(p_limit integer) returns integer language plpgsql as $stub$ begin raise exception 'synthetic wake failed'; end $stub$;`);
+      const wakeFailed=await one(`insert into public.bookings(request_id,member_id,status,start_at,reminder_enabled,reminder_time,reminder_lead_hours)
+       values('late-wake-error',$1,'pending',(now() at time zone 'Asia/Taipei')+interval '40 minutes',true,'18:00',1) returning id`,[memberId]);
+      await rows("update public.bookings set status='confirmed' where id=$1",[wakeFailed.id]);
+      assert.equal((await one("select status from booking_notifications.outbox where booking_id=$1",[wakeFailed.id])).status,'pending');
+    });
   } finally {
     await db.close();
   }
@@ -270,6 +313,7 @@ test('AC-LEAD: merchant approval provisions the real legacy installer chain afte
     await h.db.exec(read('20261205164553_booking_reminder_lead_hours.sql'));
     await h.db.exec(read('20261223043000_member_booking_technician_policy.sql').split('-- Root workbench:')[0]);
     await h.db.exec(read('20261224003000_member_primary_onsite_guests.sql'));
+    await h.db.exec(read('20261224004900_booking_reminder_late_confirmation.sql'));
     const fresh = await h.approve('U'+'f'.repeat(32),'new-reminder-shop');
     await h.db.query('select public.platform_provision_business($1)', [fresh.id]);
     for (const shop of [before,fresh]) {
@@ -289,6 +333,9 @@ test('AC-LEAD: merchant approval provisions the real legacy installer chain afte
       assert.match((await one("select pg_get_functiondef($1::regprocedure) as def",[s+'.notice_sync_day_before_reminders()'])).def,
         /platform_private\.booking_reminder_due\(/);
       await h.db.query(`select ${s}.notice_sync_day_before_reminders()`);
+      assert.match(await exact('notice_enqueue_late_confirmed_reminder(uuid)'),/b.id=p_booking/);
+      assert.equal((await one("select has_function_privilege('authenticated',$1,'execute') as allowed",[s+'.notice_enqueue_late_confirmed_reminder(uuid)'])).allowed,false);
+      assert.equal((await one("select count(*)::int n from pg_trigger t join pg_class c on t.tgrelid=c.oid join pg_namespace n on c.relnamespace=n.oid where n.nspname=$1 and t.tgname='booking_late_reminder_on_confirm'",[s])).n,1);
       const member = (await one(`insert into ${s}.members(line_user_id,member_code,status,membership_status,is_test_account)
         values($1,'PROVISION-REMINDER','active','active',true) returning id`,[memberLine])).id;
       const tech = (await one(`insert into ${s}.booking_technicians(name,is_active) values('Reminder QA',true) returning id`)).id;

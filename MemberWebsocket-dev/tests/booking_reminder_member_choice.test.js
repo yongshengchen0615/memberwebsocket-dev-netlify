@@ -126,3 +126,11 @@ test('AC-LEAD: request normalization and recovery distinguish relative and legac
   assert.equal(read({reminderEnabled:false,reminderLeadHours:1}),null);
   assert.equal(read({reminderEnabled:true,reminderLeadHours:1,reminderTime:'18:00'}),null);
 });
+
+test('AC-REMINDER-VALID: available reminder options use selected start and server clock, refresh on selection and prevent silently opting out',()=>{
+ const app=read('booking/app.js');
+ assert.match(app,/function refreshReminderOptions\(/);
+ assert.match(app,/function selectSlot[\s\S]*?refreshReminderOptions\(\)/);
+ assert.match(app,/due > currentServerTimeMs\(\)/);
+ assert.match(app,/提醒時間已過/);
+});

@@ -112,7 +112,7 @@ test('inactive booking link does not show a record, active link and snapshot mod
   await expect(page.locator('#bookingAccessibleToggle')).toHaveAttribute('aria-pressed','false');
 });
 
-test('member booking uses one LINE reminder dropdown from off to 24 hours', async ({page}) => {
+test('member booking uses one reminder dropdown and waits for a selected slot', async ({page}) => {
   await page.goto(base + '/booking/');
   await expect(page.locator('#calendarGrid')).toBeVisible();
   await page.locator('[data-date="2026-10-31"]').click();
@@ -124,11 +124,8 @@ test('member booking uses one LINE reminder dropdown from off to 24 hours', asyn
   await expect(hours).toBeEnabled();
   await expect(hours).toHaveValue('none');
   expect(await hours.locator('option').evaluateAll(nodes=>nodes.map(option=>option.value)))
-    .toEqual(['none', ...Array.from({length:24},(_,index)=>String(index+1))]);
-  await hours.selectOption('1');
-  await expect(hours).toHaveValue('1');
-  await hours.selectOption('24');
-  await expect(hours).toHaveValue('24');
+    .toEqual(['none']);
+  // No start time selected: no hour is asserted to be possible yet.
   await hours.selectOption({label:'不提醒'});
   await expect(hours).toHaveValue('none');
 });
