@@ -5,7 +5,7 @@ const line={memberLiffId:'2010787602-member',bookingLiffId:'2010787602-booking',
 const config={supabaseUrl:api,supabaseFunctionUrl:api+'/functions/v1/api',supabasePublishableKey:'fixture',...line};
 const profile={lineUserId:'U'+'1'.repeat(32),profileComplete:true,displayName:'合成會員',status:'active',surname:'陳',salutation:'mr',phone:'0912345678'};
 function gate(){let release;const wait=new Promise(r=>{release=r;});return{wait,release};}
-async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHistory=false,firstDayFailure=false,fixtureSite=site,querySuffix='',holdBookingSdk=false,holdSnapshotHistory=false,snapshotGrant=false,benefitGrant=false,slotStreaming=false,holdBenefits=false,technicianFilter=false,collectiveLeave=false,dayRanges,optionalPrimary=false,requiredPrimaryDated=false,pendingLimitFixture=false,pendingLimitRace=false,holdBusinessContext=false,dateStaffFilter=false,primaryDateStaffFilter=false,manyDateStaff=false,limitedDateStaff=false,dateHorizon=false,invalidMonthHorizon=false}={}){
+async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHistory=false,firstDayFailure=false,fixtureSite=site,querySuffix='',holdBookingSdk=false,holdSnapshotHistory=false,snapshotGrant=false,benefitGrant=false,slotStreaming=false,holdBenefits=false,technicianFilter=false,collectiveLeave=false,dayRanges,optionalPrimary=false,requiredPrimaryDated=false,requiredEmptyWorking=false,requiredEmptyWorkingScoped=false,requiredEmptyWorkingClosed=false,pendingLimitFixture=false,pendingLimitRace=false,holdBusinessContext=false,dateStaffFilter=false,primaryDateStaffFilter=false,manyDateStaff=false,limitedDateStaff=false,dateHorizon=false,invalidMonthHorizon=false}={}){
  const hold=gate(),historyHold=gate(),sdkHold=gate(),snapshotHold=gate(),benefitsHold=gate(),calls=[],requests=[],sdkRequests=[];
  const contextRequested=gate(),contextHold=gate();
  const currentMonth=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit'}).format(new Date());
@@ -101,7 +101,7 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
   if(input.action==='user.booking.benefits'&&holdBenefits) await benefitsHold.wait;
   if(slotStreaming&&input.action==='user.booking.group.bootstrap'&&input.view!=='day-history') data={settings:{maxPartySize:1,requirePrimaryTechnician:false},technicians:[]};
   if((technicianFilter||optionalPrimary||dateStaffFilter||limitedDateStaff||primaryDateStaffFilter)&&input.action==='user.booking.group.bootstrap'&&input.view!=='day-history') data={
-   settings:{maxPartySize:2,requirePrimaryTechnician:!(optionalPrimary||dateStaffFilter||limitedDateStaff),primaryTechnicianId:(dateStaffFilter||limitedDateStaff)?'':'tech-foot',...(limitedDateStaff?{memberTechnicianRestricted:true,allowMemberOnsiteGeneral:false,allowMemberOnsiteFemale:false}:{}),...((requiredPrimaryDated||primaryDateStaffFilter)?{allowMemberOnsiteGeneral:true,allowMemberOnsiteFemale:true}:{})},
+   settings:{maxPartySize:2,requirePrimaryTechnician:!(optionalPrimary||dateStaffFilter||limitedDateStaff),primaryTechnicianId:(dateStaffFilter||limitedDateStaff)?'':'tech-foot',...(limitedDateStaff?{memberTechnicianRestricted:true,allowMemberOnsiteGeneral:false,allowMemberOnsiteFemale:false}:requiredEmptyWorkingScoped?{memberTechnicianRestricted:true}:{}),...((requiredPrimaryDated||primaryDateStaffFilter)?{allowMemberOnsiteGeneral:true,allowMemberOnsiteFemale:true}:{})},
    technicians:[
     {technicianId:'tech-foot',name:'腳底技師',isActive:true,allowedServiceIds:['80000000-0000-4000-8000-000000000001']},
     {technicianId:'tech-body',name:'指壓技師',isActive:true,allowedServiceIds:['80000000-0000-4000-8000-000000000002']},
@@ -110,7 +110,7 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
    ],
   };
   if(primaryDateStaffFilter&&input.action==='user.booking.group.bootstrap'&&input.view!=='day-history')data.technicians=data.technicians.filter(t=>t.technicianId!=='tech-none');
-  if(limitedDateStaff&&input.action==='user.booking.group.bootstrap'&&input.view!=='day-history')data.technicians=data.technicians.filter(t=>['tech-foot','tech-body'].includes(t.technicianId));
+  if((limitedDateStaff||requiredEmptyWorkingScoped)&&input.action==='user.booking.group.bootstrap'&&input.view!=='day-history')data.technicians=data.technicians.filter(t=>['tech-foot','tech-body'].includes(t.technicianId));
   if(input.action==='user.booking.group.bootstrap' && input.view==='day-history')data={
    historyDate:input.bookingDate,
    bookingGroups:input.bookingDate===open ? {'old-day':{partySize:1,participants:[{items:[],memberNote:'原本的備註'}]}} : {},
@@ -154,15 +154,16 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
       selectableTechnicianIdsByDate:{[open]:sharedCoworker?['tech-foot','tech-body']:['tech-foot'],[secondOpen]:[]}}}});
    if(input.view==='technician-leave'&&requiredPrimaryDated)
     return r.fulfill({json:{ok:true,data:{month:input.month,technicianLeave:[],
-      bookableTechniciansByDate:{[open]:['腳底技師','指壓技師']},
+      bookableTechniciansByDate:requiredEmptyWorking?{}:{[open]:['腳底技師','指壓技師']},
+      ...(requiredEmptyWorking?{workingTechniciansByDate:{},workingTechnicianIdsByDate:{}}:{}),
       selectableTechnicianIdsByDate:{[open]:['tech-foot','tech-body']}}}});
    if(input.view==='technician-leave'&&collectiveLeave)
     return r.fulfill({json:{ok:true,data:{month:input.month,technicianLeave:[],
       bookableTechniciansByDate:{[open]:['王技師','林技師']}}}});
    if(calendarDenied)return r.fulfill({status:403,json:{ok:false,error:{code:'TERMS_RECONSENT_REQUIRED'}}});
-   data={month:input.month,today,settings:{minAdvanceDays:0,maxAdvanceDays:invalidMonthHorizon?0:dateHorizon?90:25,...(invalidMonthHorizon?{maxAdvanceMonths:1,latestBookingDate:null}:dateHorizon?{maxAdvanceMonths:1,latestBookingDate:monthEnd}:{}),...(limitedDateStaff?{memberTechnicianRestricted:true}:{})},...(pendingBookingGate?{pendingBookingGate}:{}),...(dayRanges ? {hoursByDate:{[open]:dayRanges[0],[secondOpen]:dayRanges[1]}} : {}),earliestBookingDate:today,latestBookingDate:invalidMonthHorizon?null:dateHorizon?monthEnd:currentMonth+'-26',
+   data={month:input.month,today,settings:{minAdvanceDays:0,maxAdvanceDays:invalidMonthHorizon?0:dateHorizon?90:25,...(invalidMonthHorizon?{maxAdvanceMonths:1,latestBookingDate:null}:dateHorizon?{maxAdvanceMonths:1,latestBookingDate:monthEnd}:{}),...(limitedDateStaff||requiredEmptyWorkingScoped?{memberTechnicianRestricted:true}:{})},...(pendingBookingGate?{pendingBookingGate}:{}),...(dayRanges ? {hoursByDate:{[open]:dayRanges[0],[secondOpen]:dayRanges[1]}} : {}),earliestBookingDate:today,latestBookingDate:invalidMonthHorizon?null:dateHorizon?monthEnd:currentMonth+'-26',
     occupiedDates:pendingLimitFixture&&input.month===nextMonth?[{date:otherMonthConfirmed,intervals:[{startTime:'16:00',endTime:'17:00',startAt:otherMonthConfirmed,endAt:otherMonthConfirmed}]}]
-      :lazyHistory&&input.month===currentMonth?[{date:open,intervals:[{startTime:'13:00',endTime:'14:00',startAt:open,endAt:open}]}]:[],...(limitedDateStaff?{technicianLeaveSupported:true,allTechnicianLeaveDates:[secondOpen],memberTechnicianRoster:{month:input.month,technicianLeave:[],
+      :lazyHistory&&input.month===currentMonth?[{date:open,intervals:[{startTime:'13:00',endTime:'14:00',startAt:open,endAt:open}]}]:[],...(requiredEmptyWorkingScoped?{technicianLeaveSupported:true,allTechnicianLeaveDates:requiredEmptyWorkingClosed?[open,secondOpen]:[secondOpen],memberTechnicianRoster:{month:input.month,technicianLeave:[],bookableTechniciansByDate:{},workingTechniciansByDate:{},workingTechnicianIdsByDate:{},selectableTechnicianIdsByDate:requiredEmptyWorkingClosed?{}:{[open]:['tech-foot','tech-body']}}}:limitedDateStaff?{technicianLeaveSupported:true,allTechnicianLeaveDates:[secondOpen],memberTechnicianRoster:{month:input.month,technicianLeave:[],
        workingTechniciansByDate:{[open]:['腳底技師','指壓技師']},
        workingTechnicianIdsByDate:{[open]:['tech-foot','tech-body']},selectableTechnicianIdsByDate:{[open]:['tech-foot','tech-body']}}}:dateStaffFilter?{technicianLeaveSupported:true}:collectiveLeave||requiredPrimaryDated||primaryDateStaffFilter?{allTechnicianLeaveDates:[secondOpen],technicianLeaveSupported:true}:{}),...(lazyHistory?{recordDates:[open,closed]}:{}),holidays:[{calendarItemId:'fixture-holiday',title:'測試店休',startsOn:closed,endsOn:closed}]};
   }
@@ -1020,6 +1021,48 @@ test('legacy selectable roster respects fixed primary and preserves original ons
   const picker=second.locator('.participant-technician-field select');
   await expect(picker.locator('option[value="tech-body"]')).toHaveCount(0);
   await expect(picker.locator('option').filter({hasText:/現場安排/})).toHaveCount(1);
+ }finally{h.hold.release();}
+});
+test('required primary empty legacy working projection still uses authorized selectable IDs and shows the primary badge',async({page})=>{
+ const h=await fixture(page,{technicianFilter:true,requiredPrimaryDated:true,requiredEmptyWorking:true});
+ try{
+  h.hold.release();
+  const filter=page.locator('#bookingDateTechnicianFilter');
+  const primary=filter.locator('input[value="tech-foot"]');
+  const coworker=filter.locator('input[value="tech-body"]');
+  await expect(primary).toBeChecked();
+  await expect(primary).toBeDisabled();
+  await expect(coworker).toBeEnabled();
+  const day=page.locator('#calendarGrid [data-date="'+h.open+'"]');
+  await expect(day.locator('.booking-date-technician-available')).toHaveText('腳底技師');
+  await coworker.check();
+  await expect(page.locator('#calendarGrid [data-date]')).toHaveCount(1);
+  await expect(day.locator('.booking-date-technician-available')).toHaveText('腳底技師、指壓技師');
+  await expect(filter.locator('input[value="tech-all"]')).toHaveCount(0);
+ }finally{h.hold.release();}
+});
+test('restricted required-primary paired response keeps only authorized colleagues and never opens a closed date',async({page})=>{
+ const h=await fixture(page,{technicianFilter:true,requiredPrimaryDated:true,requiredEmptyWorking:true,requiredEmptyWorkingScoped:true});
+ try{
+  h.hold.release();
+  const filter=page.locator('#bookingDateTechnicianFilter');
+  await expect(filter.locator('input[value="tech-foot"]')).toBeChecked();
+  await expect(filter.locator('input[value="tech-body"]')).toBeEnabled();
+  await expect(filter.locator('input[value="tech-all"]')).toHaveCount(0);
+  await expect(page.locator('#calendarGrid [data-date]')).toHaveCount(1);
+  await expect(page.locator('#calendarGrid [data-date="'+h.open+'"] .booking-date-technician-available')).toHaveText('腳底技師');
+  await expect(page.locator('#calendarGrid [data-date="'+h.secondOpen+'"]')).toHaveCount(0);
+  expect(h.requests.filter(a=>a.action==='user.booking.calendar'&&a.view==='technician-leave')).toHaveLength(0);
+ }finally{h.hold.release();}
+});
+test('an explicitly empty authorized selectable roster remains closed with a fixed primary',async({page})=>{
+ const h=await fixture(page,{technicianFilter:true,requiredPrimaryDated:true,requiredEmptyWorking:true,requiredEmptyWorkingScoped:true,requiredEmptyWorkingClosed:true});
+ try{
+  h.hold.release();
+  await expect(page.locator('#bookingDateTechnicianFilter input[value="tech-foot"]')).toBeChecked();
+  await expect(page.locator('#bookingDateTechnicianFilter input[value="tech-body"]')).toHaveCount(0);
+  await expect(page.locator('#calendarGrid [data-date]')).toHaveCount(0);
+  await expect(page.locator('#bookingDateListStatus')).toContainText('沒有符合的預約日期');
  }finally{h.hold.release();}
 });
 test('roster refresh prunes coworker before publishing the active dated filter',async({page})=>{

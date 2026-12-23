@@ -632,10 +632,14 @@
     return [...(state.dateFilterPrimaryId?[state.dateFilterPrimaryId]:[]),...state.dateFilterSelected];
   }
   function dateFilterWorkingIdMap() {
-    // Cached month responses can omit workingIds while returning the
-    // narrower authorized selectable IDs. Those are sufficient evidence of
-    // working and selectable staff, never infer identities from names.
-    return state.workingTechnicianIdsByDate || (state.dateFilterPrimaryId?state.selectableTechniciansByDate:null);
+    // Required-primary deployments historically return an explicit empty
+    // working-ID map (not just an absent map) while returning the narrower
+    // scoped selectable IDs. Use that safe evidence when the entire working
+    // projection is unavailable; a populated working map stays authoritative.
+    const working=state.workingTechnicianIdsByDate;
+    if(state.dateFilterPrimaryId&&(!working||Object.keys(working).length===0))
+      return state.selectableTechniciansByDate || working;
+    return working;
   }
   function namedFilterIds() {
     const primaryKnown=state.dateFilterPrimaryId&&state.technicianLeaveMonth===state.month&&dateFilterWorkingIdMap();
