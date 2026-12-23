@@ -112,8 +112,8 @@ function mapDatabaseError(error: unknown): ApiError {
     ["INVALID_APPEAL_REASON",400,"INVALID_RISK_ACTION_REASON","請填寫 1–500 字的撤銷或解除原因。"],
     ["booking_no_show_policy",400,"INVALID_BOOKING_POLICY","請完整設定計次期間、門檻、限制期限與寬限。"],
     ["INVALID_BOOKING_ID",400,"INVALID_BOOKING_ID","預約識別格式不正確。"],
-    ["BOOKING_NO_SHOW_TOO_EARLY",409,"BOOKING_NO_SHOW_TOO_EARLY","超過預約時間與適用寬限後才能標記無故未到。"],
-    ["BOOKING_NO_SHOW_NOT_ALLOWED",409,"BOOKING_NO_SHOW_NOT_ALLOWED","只有待確認或已確認的一般預約可標記無故未到，請重新整理。"],
+    ["BOOKING_NO_SHOW_TOO_EARLY",409,"BOOKING_NO_SHOW_TOO_EARLY","超過預約時間與適用寬限後才能標記爽約。"],
+    ["BOOKING_NO_SHOW_NOT_ALLOWED",409,"BOOKING_NO_SHOW_NOT_ALLOWED","只有待確認或已確認的一般預約可標記爽約，請重新整理。"],
     ["TECHNICIAN_BOOKING_CONFLICT",409,"BOOKING_TECHNICIAN_UNAVAILABLE","此時段不在技師可服務時間內，請重新選擇。"],
     ["BOOKING_ROSTER_REQUIRED",409,"BOOKING_ROSTER_REQUIRED","預約已改用技師班表，請重新整理再選擇技師。"],
     ["BOOKING_PRIMARY_TECHNICIAN_REQUIRED",409,"BOOKING_PRIMARY_TECHNICIAN_REQUIRED","每筆預約至少要有一位選擇主要技師。"],
@@ -927,7 +927,7 @@ async function audit(supabase: SupabaseClient, identity: Identity, role: "member
 // Rejection explanations are public to the member; accompanying staff notes are not.
 async function memberBookingRows(supabase: SupabaseClient, rows: any[]): Promise<Json[]> {
   return (await hydrateBookings(supabase, rows))
-    .map((entry: any) => ["rejected","no_show"].includes(entry.status) ? {...entry, adminNote: ""} : entry);
+    .map((entry: any) => (["rejected","no_show"].includes(entry.status) || entry.noShowAt) ? {...entry, adminNote: ""} : entry);
 }
 
 function activeHistoryCancellationMode(body:Json): Json {

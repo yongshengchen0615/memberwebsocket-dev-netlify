@@ -118,6 +118,35 @@ async function verify(setup) {
     await assert.rejects(q("select S.admin_mark_booking_no_show($1,$2,$3,'')",[root,ordinary,ordinaryVersion]),/ADMIN_REQUIRED/);
     assert.deepEqual((await q("select S.admin_mark_booking_no_show($1,$2,$3,'普通核對') result",[owner,ordinary,ordinaryVersion]))[0].result,{alreadyApplied:false});
     assert.deepEqual(await q("select actor_role,actor_line_user_id from S.booking_audit_events where action='BOOKING_NO_SHOW' and target_id=$1",[ordinary]),[{actor_role:'admin',actor_line_user_id:owner}]);
+    // Revoke a previously marked booking within the same scoped authority.
+    const restoreFile=path.resolve(__dirname,'../../supabase/migrations/20261223070400_booking_no_show_restore.sql');
+    if(fs.existsSync(restoreFile))await db.exec(fs.readFileSync(restoreFile,'utf8'));
+    const ordinaryBefore=await read(ordinary);
+    await q("select S.admin_booking_no_show($1,'revoke',$2) result",[owner,{bookingId:ordinary,reason:'誤判核對',expectedUpdatedAt:ordinaryBefore.updated_at}]);
+    assert.equal((await read(ordinary)).status,'confirmed','撤銷回確認預約');
+    assert.ok((await q('select revoked_at from S.booking_no_show_events where booking_id=$1',[ordinary]))[0].revoked_at);
+    const beforeRestore=await read(inProgress);
+    const restore=({slug=t.slug,token=hash,booking=inProgress,expected=beforeRestore.updated_at}={})=>db.transaction(async tx=>{
+      await tx.exec('set local role service_role');
+      return (await tx.query('select public.platform_root_native_booking_no_show_restore($1,$2,$3,$4,$5) result',[slug,token,booking,expected,'誤判核對'])).rows[0].result;
+    });
+    await assert.rejects(restore({slug:other.slug}),/WORKBENCH_SESSION_INVALID/);
+    await assert.rejects(restore({expected:'2020-01-01T00:00:00Z'}),/BOOKING_CONFLICT/);
+    const noticesBefore=(await q('select count(*)::int n from S.notice_outbox where booking_id=$1',[inProgress]))[0].n;
+    assert.deepEqual(await restore(),{booking:{bookingId:inProgress,status:'confirmed'},alreadyApplied:false});
+    assert.deepEqual(await restore(),{booking:{bookingId:inProgress,status:'confirmed'},alreadyApplied:true});
+    assert.equal((await q('select count(*)::int n from S.notice_outbox where booking_id=$1',[inProgress]))[0].n,noticesBefore);
+    assert.equal((await q("select count(*)::int n from S.booking_audit_events where target_id=$1 and action='BOOKING_NO_SHOW_REVOKED'",[inProgress]))[0].n,1);
+    await assert.rejects(call({booking:inProgress,expected:(await read(inProgress)).updated_at}),/BOOKING_NO_SHOW_NOT_ALLOWED/);
+    await assert.rejects(q("update S.bookings set status='no_show' where id=$1",[inProgress]),/BOOKING_NO_SHOW_NOT_ALLOWED/,'all alternate mark paths remain guarded');
+    await policy.enable();await policy.save({threshold_count:1,grace_minutes:0});
+    const counted=await make();await past(counted);
+    const countedVersion=(await read(counted)).updated_at;
+    await q("select S.admin_mark_booking_no_show($1,$2,$3,'核對')",[owner,counted,countedVersion]);
+    assert.equal((await policy.status()).restricted,true);
+    await q("select S.admin_booking_no_show($1,'revoke',$2)",[owner,{bookingId:counted,reason:'誤判',expectedUpdatedAt:(await read(counted)).updated_at}]);
+    assert.equal((await policy.status()).restricted,false,'取消由此事件造成的限制');
+    assert.equal((await read(counted)).status,'confirmed');
     const newer=await h.approve(owner,'no-show-newly-provisioned');
     const signed=(await db.query('select pg_get_functiondef($1::regprocedure) definition',
       [newer.runtime_schema+'.admin_mark_booking_no_show(text,uuid,timestamptz,text)'])).rows[0].definition;
@@ -125,6 +154,12 @@ async function verify(setup) {
     const futureRisk=(await db.query('select pg_get_functiondef($1::regprocedure) definition',[newer.runtime_schema+'.booking_record_no_show()'])).rows[0].definition;
     assert.match(futureRisk,/new\.start_at at time zone 'Asia\/Taipei'/i);
     assert.doesNotMatch(futureRisk,/new\.end_at/);
+    // Older provisioning chain reinstalls the policy functions; the restore installer must safely reapply.
+    await db.query('select platform_private.install_booking_risk($1)',[newer.runtime_schema]);
+    await db.query('select platform_private.install_booking_no_show_restore($1)',[newer.runtime_schema]);
+    await db.query('select platform_private.install_booking_no_show_restore($1)',[newer.runtime_schema]);
+    const futureRestore=(await db.query('select pg_get_functiondef($1::regprocedure) definition',[newer.runtime_schema+'.admin_booking_no_show(text,text,jsonb)'])).rows[0].definition;
+    assert.match(futureRestore,/admin_restore_booking_no_show/);
   } finally {await db.close();}
 }
 module.exports={name,verify};

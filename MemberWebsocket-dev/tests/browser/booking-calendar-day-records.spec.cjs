@@ -7,7 +7,7 @@ Object.assign(window.BookingSystem,{loadConfig:async()=>({supabaseUrl:'https://b
 if(action==='user.booking.bootstrap')return {serverNow:window.fixtureServerNow||'2026-10-30T00:00:00Z',today:'2026-10-30',bookingRestriction:window.fixtureNoShowPolicy||{restricted:false},settings:{minAdvanceDays:0,maxAdvanceDays:3,bookingNotice:'商家測試預約說明'},services:[],bookings:[
 {bookingId:'today',bookingDate:'2026-10-30',status:'confirmed',startTime:'15:00',endTime:'16:00',startAt:'2026-10-30T15:00:00+08:00',endAt:'2026-10-30T16:00:00+08:00',items:[]},
 {bookingId:'tomorrow',bookingDate:'2026-10-31',status:'pending',startTime:'11:00',endTime:'12:00',items:[]},
-...(window.fixtureNoShowRecords?[{bookingId:'elapsed',bookingDate:'2026-10-30',status:'confirmed',startTime:'07:00',endTime:'07:30',startAt:'2026-10-30T07:00:00+08:00',items:[]},{bookingId:'missed',bookingDate:'2026-10-30',status:'no_show',adminNote:'內部測試備註',startTime:'06:00',endTime:'06:30',startAt:'2026-10-30T06:00:00+08:00',items:[]}]:[]),
+...(window.fixtureNoShowRecords?[{bookingId:'elapsed',bookingDate:'2026-10-30',status:'confirmed',startTime:'07:00',endTime:'07:30',startAt:'2026-10-30T07:00:00+08:00',items:[]},{bookingId:'missed',bookingDate:'2026-10-30',status:window.fixtureRestored?'confirmed':'no_show',noShowAt:'2026-10-30T07:00:00+08:00',adminNote:'內部測試備註',startTime:'06:00',endTime:'06:30',startAt:'2026-10-30T06:00:00+08:00',items:[]}]:[]),
 {bookingId:'old',bookingDate:'2026-09-02',status:'completed',startTime:'11:00',endTime:'12:00',items:[]},
 {bookingId:'other',bookingDate:'2026-11-01',status:'confirmed',cancellationRequestedAt:'2026-10-30T11:00:00+08:00',startTime:'11:00',endTime:'12:00',items:[]},
 {bookingId:'on-card-done',bookingDate:'2026-11-02',status:'completed',startTime:'11:00',endTime:'12:00',items:[]}].filter(b=>!(window.fixtureCancelled&&b.bookingId==='today'))};
@@ -282,6 +282,9 @@ test('confirmed no-show and unreviewed overdue booking retain separate time rows
  await expect(elapsed.getByRole('button',{name:'取消預約',exact:true})).toHaveCount(0);
  await expect(missed).toContainText('爽約');await expect(missed).not.toContainText('內部測試備註');
  await expect(missed.getByRole('button',{name:'取消預約',exact:true})).toHaveCount(0);
+ await page.keyboard.press('Escape');
+ await page.evaluate(()=>{window.fixtureRestored=true;window.fixturePolicyRefresh();});
+ await expect(card.locator('.calendar-booking-times small').first()).toHaveText('06:00–06:30 確認預約');
 });
 
 test('already-open member card switches at grace boundary without network polling',async({page})=>{

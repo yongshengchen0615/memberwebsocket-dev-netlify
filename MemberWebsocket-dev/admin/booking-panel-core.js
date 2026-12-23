@@ -8,9 +8,9 @@
   const canConfigureBooking=()=>window.BusinessWorkspace?.canConfigure?.('booking') ?? (window.BusinessWorkspace?.allows('booking')!==false);
   const rootPendingQueueAllowed=()=>Boolean(window.NativeAdminWorkbench)&&window.BusinessWorkspace?.allows('booking')===true;
   const parkedBooking=()=>Boolean(window.NativeAdminWorkbench)&&window.BusinessWorkspace?.allows('booking')===false&&canConfigureBooking();
-  const NO_SHOW_EARLY_REASON = '超過預約時間後才能標記無故未到。';
+  const NO_SHOW_EARLY_REASON = '超過預約時間後才能標記爽約。';
   const ROOT_STATUS_FILTERS = new Set(['confirmed','completed','no_show','all']);
-  const STATUS_LABELS = { pending: '待確認', confirmed: '已確認', completed: '服務已完成', rejected: '未通過', cancelled: '已取消', no_show: '無故未到' };
+  const STATUS_LABELS = { pending: '待確認', confirmed: '已確認', completed: '服務已完成', rejected: '未通過', cancelled: '已取消', no_show: '爽約' };
   const WEEKDAY_LABELS = ['日', '一', '二', '三', '四', '五', '六'];
   const state = {
     config: null,
@@ -47,6 +47,7 @@
     accessiblePendingCount: 0,
     latestNotificationId: 0,
     bookingRenderSignatures: new Map(),
+    noShowReviewTimer: 0,
     settingsBaseline: null,
     settingsDraftVersion: '',
     settingsDirty: false,
@@ -370,7 +371,7 @@
                 <button class="booking-admin-filter-button active" data-booking-filter="pending" type="button">待確認</button>
                 <button class="booking-admin-filter-button" data-booking-filter="confirmed" type="button">已確認</button>
                 <button class="booking-admin-filter-button" data-booking-filter="completed" type="button">已完成</button>
-                <button class="booking-admin-filter-button" data-booking-filter="no_show" type="button">無故未到</button>
+                <button class="booking-admin-filter-button" data-booking-filter="no_show" type="button">爽約</button>
                 <button class="booking-admin-filter-button" data-booking-filter="all" type="button">全部</button>
               </div>
             </div>
@@ -3529,6 +3530,7 @@
           };
           renderNativeBookingBenefitsAction(card,booking,origin);
           renderNativeNoShowAction(card,booking,origin);
+          renderNoShowRestoreAction(card,booking,origin);
           if (canSettleNativeBooking(booking)) renderNativeCompletionAction(card,booking,origin);
           renderNativeDirectCancelAction(card,booking,origin);
         } else if(day){
@@ -3618,6 +3620,7 @@
       card.appendChild(renderBookingSummary(booking, group, hasStoredParticipants));
 
       appendBookingRecordStatus(card,booking,group,hasStoredParticipants);
+      renderNoShowRestoreAction(card,booking);
 
       if (booking.status === 'completed' && !isPhoneBooking(booking)) {
         card.appendChild(actionButton('更正已完成訂單', 'button button-outline', () => openCompletedBookingModal(booking, group)));
@@ -3646,12 +3649,14 @@
         if (booking.status === 'pending' || booking.status === 'confirmed') {
           const reason = noShowUnavailableReason(booking, state.booking.noShowRisk?.policy);
           const visibleReason = noShowDisplayReason(reason);
-          const noShow = actionButton('無故未到', 'button button-danger', () => openNoShow(booking, textarea.value));
+          const noShow = actionButton('爽約', 'button button-danger', () => openNoShow(booking, textarea.value));
           noShow.dataset.noShowId=bookingId; noShow.disabled = Boolean(reason); noShow.title = visibleReason;
-          noShow.setAttribute('aria-label', visibleReason ? `無故未到：${visibleReason}` : '無故未到');
+          noShow.setAttribute('aria-label', visibleReason ? `爽約：${visibleReason}` : '爽約');
           if (!isPhoneBooking(booking)) {
             actions.append(noShow);
-            if (visibleReason) { const hint = document.createElement('small'); hint.textContent = visibleReason; actions.append(hint); }
+            const hint = document.createElement('small');
+            const reviewHint = visibleReason || noShowReviewHint(reason,state.booking.noShowRisk?.policy);
+            hint.textContent = reviewHint; hint.hidden = !reviewHint; actions.append(hint);
           }
         }
         if (booking.status === 'pending') {
@@ -3680,6 +3685,7 @@
       if (!retainedCards.has(card)) card.remove();
     });
     state.bookingRenderSignatures = nextSignatures;
+    scheduleNoShowReviewBoundary();
     window.NativeBookingRelayRooms?.refresh();
     if((nativeBenefitsCurrent&&!nativeBenefitsCurrent())||(nativeCorrectionCurrent&&!nativeCorrectionCurrent()))closeModal(true);
   }
@@ -4700,24 +4706,48 @@
     return result;
   }
 
+  function scheduleNoShowReviewBoundary() {
+    clearTimeout(state.noShowReviewTimer);
+    const policy=state.booking.noShowRisk?.policy;
+    if(policy?.enabled!==true||!Number.isInteger(policy.grace_minutes)||policy.grace_minutes<0)return;
+    const now=Date.now();let next=Infinity;
+    const rows=[...(state.rootStatusResult?.bookings||[]),...(state.rootEditDay?.bookings||[]),...(state.booking.bookings||[])];
+    for(const button of document.querySelectorAll('[data-no-show-id]')){
+      const booking=rows.find(row=>String(row.bookingId)===button.dataset.noShowId);
+      if(!booking||booking.noShowAt)continue;
+      const raw=String(booking.startAt||'');
+      const start=Date.parse(/(?:Z|[+-]\d{2}:?\d{2})$/.test(raw)?raw:raw+'+08:00');
+      const deadline=start+policy.grace_minutes*60000;
+      if(Number.isFinite(deadline)&&deadline>=now)next=Math.min(next,deadline);
+    }
+    if(Number.isFinite(next))state.noShowReviewTimer=setTimeout(updateNoShowButtons,Math.min(2147483647,Math.max(1,next-now+1)));
+  }
+
   function updateNoShowButtons() {
     for(const button of document.querySelectorAll('[data-no-show-id]')) {
-      const booking=state.booking.bookings.find(b=>String(b.bookingId)===button.dataset.noShowId);
+      const booking=[...(state.rootStatusResult?.bookings||[]),...(state.rootEditDay?.bookings||[]),...(state.booking.bookings||[])].find(b=>String(b.bookingId)===button.dataset.noShowId);
       if(!booking) continue;
       const reason=noShowUnavailableReason(booking, state.booking.noShowRisk?.policy);
       const visibleReason=noShowDisplayReason(reason);
       button.disabled=Boolean(reason)||state.busy;button.title=visibleReason;
-      button.setAttribute('aria-label',visibleReason ? `無故未到：${visibleReason}` : '無故未到');
+      button.setAttribute('aria-label',visibleReason ? `爽約：${visibleReason}` : '爽約');
       const hint=button.nextElementSibling;
-      if(hint?.tagName==='SMALL') { hint.textContent=visibleReason; hint.hidden=!visibleReason; }
+      const reviewHint=visibleReason||noShowReviewHint(reason,state.booking.noShowRisk?.policy);
+      if(hint?.tagName==='SMALL') { hint.textContent=reviewHint; hint.hidden=!reviewHint; }
     }
+    scheduleNoShowReviewBoundary();
   }
 
   function noShowDisplayReason(reason) {
     return reason === NO_SHOW_EARLY_REASON ? '' : reason;
   }
 
+  function noShowReviewHint(reason,policy) {
+    return !reason && policy?.enabled===true ? '爽約待審核' : '';
+  }
+
   function noShowUnavailableReason(booking, policy = {}) {
+    if (booking.status==='confirmed' && booking.noShowAt) return '此筆爽約已撤銷。';
     if (booking.receiptSubmissionId || String(booking.requestId || '').startsWith('receipt-register:')) return '快照請使用獨立審核流程。';
     if (!['pending', 'confirmed'].includes(booking.status)) return '只有待確認或已確認的一般預約可標記。';
     if (booking.cancellationRequestedAt && !booking.cancellationReviewedAt) return '預約資料尚未更新，請重新讀取後再操作。';
@@ -4725,7 +4755,7 @@
     const start = Date.parse(/(?:Z|[+-]\d{2}:?\d{2})$/.test(raw) ? raw : `${raw}+08:00`);
     if (!raw || !Number.isFinite(start)) return '缺少有效預約開始時間，請先核對排程。';
     const grace = policy.enabled && Number.isInteger(policy.grace_minutes) && policy.grace_minutes >= 0 ? policy.grace_minutes : 0;
-    return start + grace * 60000 >= Date.now() ? grace > 0 ? `超過預約時間 ${grace} 分鐘寬限後才能標記無故未到。` : NO_SHOW_EARLY_REASON : '';
+    return start + grace * 60000 >= Date.now() ? grace > 0 ? `超過預約時間 ${grace} 分鐘寬限後才能標記爽約。` : NO_SHOW_EARLY_REASON : '';
   }
 
   function nativeBookingBenefitsRights(){
@@ -4817,7 +4847,7 @@
     card.addEventListener('toggle',()=>{ if (!card.open) revision++; });
     const actions=card.querySelector(':scope > .booking-admin-actions') || document.createElement('div');
     actions.className='booking-admin-actions';
-    const submit=actionButton('無故未到','button button-danger',async()=>{
+    const submit=actionButton('爽約','button button-danger',async()=>{
       if (submit.disabled || state.busy) return;
       const scope=window.BusinessContext?.generation, generation=state.rootQueueGeneration, sequence=revision;
       const viewIsSelected=()=>scope===window.BusinessContext?.generation && generation===state.rootQueueGeneration &&
@@ -4847,24 +4877,60 @@
       } catch(error) {
         if (current()&&!rootQueueDenied(error))
           showMessage(els.bookingAdminQueueMessage,error?.message||'無法讀取爽約規則，請重新讀取。','error');
-      } finally { submit.disabled=Boolean(noShowUnavailableReason(booking)); }
+      } finally { submit.disabled=Boolean(noShowUnavailableReason(booking,state.booking.noShowRisk?.policy)); }
     });
-    const reason=noShowUnavailableReason(booking);
+    const reason=noShowUnavailableReason(booking,state.booking.noShowRisk?.policy);
     const visibleReason=noShowDisplayReason(reason);
+    submit.dataset.noShowId=booking.bookingId;
     submit.disabled=Boolean(reason);
     submit.title=visibleReason;
-    if(visibleReason)submit.setAttribute('aria-label','無故未到：'+visibleReason);
+    if(visibleReason)submit.setAttribute('aria-label','爽約：'+visibleReason);
     actions.append(submit);
+    const hint=document.createElement('small');hint.textContent=visibleReason||noShowReviewHint(reason,state.booking.noShowRisk?.policy);hint.hidden=!hint.textContent;actions.append(hint);
     if(!card.contains(actions))card.append(actions);
+  }
+
+  function renderNoShowRestoreAction(card,booking,origin=null) {
+    if(booking.status!=='no_show'||!booking.updatedAt||!canUseBookingSetting('risk')||booking.receiptSubmissionId||isPhoneBooking(booking))return;
+    card.append(actionButton('撤銷爽約','button button-outline',()=>openNoShowRestore(booking,origin)));
+  }
+
+  function openNoShowRestore(booking,origin) {
+    if(state.busy||!canUseBookingSetting('risk')||origin&&!origin.current())return;
+    const scope=window.BusinessContext?.generation;
+    const current=()=>scope===window.BusinessContext?.generation&&canUseBookingSetting('risk')&&(!origin||origin.current());
+    els.bookingAdminCrudModalTitle.textContent='撤銷爽約';
+    els.bookingAdminCrudModalBody.innerHTML='<form class="booking-admin-form"><p>撤銷後將回到確認預約，重新核對這次爽約造成的計次及限制，保留原操作紀錄。</p><label>撤銷原因<textarea name="reason" required maxlength="500"></textarea></label><div data-modal-message class="form-message hidden"></div><div class="booking-admin-modal-actions"><button data-cancel type="button" class="button button-outline">返回</button><button type="submit" class="button button-dark">確認撤銷</button></div></form>';
+    const form=els.bookingAdminCrudModalBody.querySelector('form');
+    form.querySelector('[data-cancel]').addEventListener('click',closeModal);
+    form.addEventListener('submit',async event=>{
+      event.preventDefault();if(state.busy||!form.reportValidity()||!current())return;
+      const reason=form.elements.reason.value.trim();if(!reason)return;
+      const submit=form.querySelector('[type=submit]');submit.disabled=true;
+      let succeeded=false;
+      await runModalAction(async()=>{
+        if(origin){
+          const result=await window.NativeAdminWorkbench.request('admin.booking.status.no-show-restore',{bookingId:booking.bookingId,expectedUpdatedAt:booking.updatedAt,adminNote:reason});
+          if(result?.booking?.bookingId!==booking.bookingId||result.booking.status!=='confirmed')throw clientError('API_RESPONSE_UNCERTAIN','無法確認是否已撤銷，請重新讀取預約。');
+        }else{
+          await bookingRiskRequest('revoke',{bookingId:booking.bookingId,expectedUpdatedAt:booking.updatedAt,reason});
+        }
+        if(!current())return false;
+        succeeded=true;
+      },!origin);
+      if(succeeded&&scope===window.BusinessContext?.generation){setFilter('confirmed');}
+      else submit.disabled=!current();
+    });
+    showModal();
   }
 
   function openNoShow(booking, adminNote, native=null) {
     const policy = native?.policy ?? state.booking.noShowRisk?.policy;
     const reason = noShowUnavailableReason(booking,policy);
     if (reason) { showMessage(els.bookingAdminQueueMessage, reason, 'error'); return; }
-    els.bookingAdminCrudModalTitle.textContent = '確認標記無故未到';
+    els.bookingAdminCrudModalTitle.textContent = '確認標記爽約';
     const impact = policy?.enabled ? `爽約會依目前政策計次；預約時間須超過 ${Number(policy.grace_minutes) || 0} 分鐘，達門檻時限制新的線上預約。` : '爽約政策目前停用；保留這筆爽約紀錄，不依政策執行限制。';
-    els.bookingAdminCrudModalBody.innerHTML = `<form class="booking-admin-form"${native?' data-native-booking-no-show':''}><p>${escapeHtml(booking.memberDisplayName || '會員')} · ${escapeHtml(booking.memberCode || '')}</p><p>預約：${escapeHtml(booking.bookingId || '')}</p><p>${escapeHtml(booking.startAt || '')}–${escapeHtml(booking.endAt || '')}（台北）</p><p>確認此會員未到場？此操作不核銷票券、不扣點；僅解除本筆未使用票券的保留。</p><p>${escapeHtml(impact)}</p><label><input type="checkbox" required> 我已人工核對，確認這筆預約無故未到。</label><div data-modal-message class="form-message hidden"></div><div class="booking-admin-modal-actions"><button data-cancel type="button" class="button button-outline">返回</button><button type="submit" class="button button-danger">確認標記無故未到</button></div></form>`;
+    els.bookingAdminCrudModalBody.innerHTML = `<form class="booking-admin-form"${native?' data-native-booking-no-show':''}><p>${escapeHtml(booking.memberDisplayName || '會員')} · ${escapeHtml(booking.memberCode || '')}</p><p>預約：${escapeHtml(booking.bookingId || '')}</p><p>${escapeHtml(booking.startAt || '')}–${escapeHtml(booking.endAt || '')}（台北）</p><p>確認此會員未到場？此操作不核銷票券、不扣點；僅解除本筆未使用票券的保留。</p><p>${escapeHtml(impact)}</p><label><input type="checkbox" required> 我已人工核對，確認這筆預約爽約。</label><div data-modal-message class="form-message hidden"></div><div class="booking-admin-modal-actions"><button data-cancel type="button" class="button button-outline">返回</button><button type="submit" class="button button-danger">確認標記爽約</button></div></form>`;
     const form = els.bookingAdminCrudModalBody.querySelector('form');
     form.querySelector('[data-cancel]').addEventListener('click', closeModal);
     form.addEventListener('submit', async e => {
@@ -4874,7 +4940,7 @@
         await runModalAction(() => bookingRequest('admin.booking.status.update', {
           bookingId:booking.bookingId,expectedUpdatedAt:booking.updatedAt,status:'no_show',adminNote,
         }, true));
-        submit.disabled=false;submit.textContent='確認標記無故未到';
+        submit.disabled=false;submit.textContent='確認標記爽約';
         return;
       }
       let requiresRead=false;
@@ -4898,7 +4964,7 @@
           }
           // The native path must not refresh the rest of the workbench or
           // replay business writes on conflict. Keep the message in this form.
-          showMessage(form.querySelector('[data-modal-message]'),error?.message||'無法標記無故未到。','error');
+          showMessage(form.querySelector('[data-modal-message]'),error?.message||'無法標記爽約。','error');
           return false;
         }
         if (!native.current()) return false;
@@ -4907,11 +4973,11 @@
         if (!native.viewIsSelected()) return false;
         if (!fresh) {
           native.invalidate();
-          showMessage(els.bookingAdminQueueMessage,'已標記無故未到，請重新讀取預約。','error');
+          showMessage(els.bookingAdminQueueMessage,'已標記爽約，請重新讀取預約。','error');
         }
       },false);
       submit.disabled=requiresRead||!native.current();
-      submit.textContent='確認標記無故未到';
+      submit.textContent='確認標記爽約';
     });
     showModal();
   }

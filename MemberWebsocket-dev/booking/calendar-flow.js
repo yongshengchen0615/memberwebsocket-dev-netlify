@@ -354,6 +354,7 @@
   }
 
   function graceDeadline(record, date) {
+    if(record.status==='confirmed'&&record.noShowRestored)return null;
     return window.MemberBookingGrace?.deadline({...record,bookingDate:date}) ?? null;
   }
   function displayTimeStatus(record,date) {
@@ -737,7 +738,7 @@
       const endTime = String(booking?.endTime || '').slice(0, 5);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}$/.test(startTime) || !/^\d{2}:\d{2}$/.test(endTime)) continue;
       const interval = {
-        startTime, endTime, status: booking.status,
+        startTime, endTime, status: booking.status, noShowRestored:booking.noShowRestored===true,
         startAt: String(booking?.startAt || '').slice(0, 10) || date,
         endAt: String(booking?.endAt || '').slice(0, 10) || date,
       };
@@ -1102,7 +1103,7 @@
               endTime: String(interval?.endTime || '').slice(0, 5),
               startAt: String(interval?.startAt || '').slice(0, 10),
               endAt: String(interval?.endAt || '').slice(0, 10),
-              status: bookingTimeStatus(interval?.status) ? interval.status : '',
+              status: bookingTimeStatus(interval?.status) ? interval.status : '', noShowRestored:interval?.noShowRestored===true,
             })).filter((interval) => /^\d{2}:\d{2}$/.test(interval.startTime) && /^\d{2}:\d{2}$/.test(interval.endTime))
           : [];
         if (intervals.length) state.occupiedByDate.set(date, intervals);

@@ -1533,7 +1533,7 @@
           item.appendChild(disclosure);
         }
       }
-      if (booking.adminNote && !['rejected','no_show'].includes(booking.status)) {
+      if (booking.adminNote && !booking.noShowAt && !['rejected','no_show'].includes(booking.status)) {
         const adminNote = document.createElement('p');
         adminNote.className = 'booking-note admin-note';
         adminNote.textContent = `管理端說明：${booking.adminNote}`;
@@ -1595,8 +1595,8 @@
       renderCount: state.bookingRenderCount,
       recordsOnly,
       // Only the authenticated member's already-loaded booking times; do not expose profile or tokens.
-      bookings: allBookings.map(({ bookingDate, startTime, endTime, startAt, endAt, status, cancellationRequestedAt, cancellationReviewedAt }) => ({
-        bookingDate, startTime, endTime, startAt, endAt, status, cancellationRequestedAt, cancellationReviewedAt,
+      bookings: allBookings.map(({ bookingDate, startTime, endTime, startAt, endAt, status, cancellationRequestedAt, cancellationReviewedAt, noShowAt }) => ({
+        bookingDate, startTime, endTime, startAt, endAt, status, cancellationRequestedAt, cancellationReviewedAt, noShowRestored:status==='confirmed'&&Boolean(noShowAt),
       })),
     } }));
   }

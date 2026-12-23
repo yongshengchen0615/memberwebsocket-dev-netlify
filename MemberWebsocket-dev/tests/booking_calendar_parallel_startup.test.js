@@ -36,7 +36,7 @@ test('booking calendar starts all independent scoped reads before waiting for se
  assert.deepEqual(Array.from(data.occupiedDates, row=>row.date),['2026-12-13','2026-12-15']);
  assert.equal(data.occupiedDates[0].intervals[0].status,'pending','member calendar retains each active booking status');
  assert.equal(data.occupiedDates[1].intervals[0].status,'no_show');
- assert.deepEqual(filters.find(x=>x[0]==='bookings'&&x[1]==='select'),['bookings','select','booking_date,start_time,end_time,start_at,end_at,status'],'original minimal projection plus status');
+ assert.deepEqual(filters.find(x=>x[0]==='bookings'&&x[1]==='select'),['bookings','select','booking_date,start_time,end_time,start_at,end_at,status,no_show_at'],'original minimal projection plus status');
  assert.deepEqual(Array.from(data.recordDates),['2026-12-13','2026-12-15']);
  assert.deepEqual(filters.find(x=>x[0]==='bookings'&&x[1]==='status'),['bookings','status',['pending','confirmed','no_show']]);
  assert.deepEqual(filters.find(x=>x[0]==='bookings'&&x[1]==='or'),['bookings','or','cancellation_requested_at.is.null,cancellation_reviewed_at.not.is.null']);
@@ -163,7 +163,7 @@ test('pending capacity projection matches the write guard without exposing other
   ['2027-01-31','pending','10:00','11:00'],['2027-01-31','pending','12:00','13:00'],['2027-01-15','confirmed','16:00','17:00']]);
  assert.doesNotMatch(JSON.stringify(capped),/member_id|member-b|cancellation_requested_at/);
  assert.deepEqual(calls.slice(0,4),[['table','bookings'],['select','booking_date'],['eq','member_id','member-a'],['eq','status','pending']]);
- assert.deepEqual(calls.slice(4),[['table','bookings'],['select','booking_date,status,start_time,end_time,start_at,end_at'],['eq','member_id','member-a'],['in','status',['pending','confirmed']],['or','status.eq.pending,cancellation_requested_at.is.null,cancellation_reviewed_at.not.is.null']]);
+ assert.deepEqual(calls.slice(4),[['table','bookings'],['select','booking_date,status,start_time,end_time,start_at,end_at,no_show_at'],['eq','member_id','member-a'],['in','status',['pending','confirmed']],['or','status.eq.pending,cancellation_requested_at.is.null,cancellation_reviewed_at.not.is.null']]);
  const priorCalls=calls.length;
  assert.deepEqual(await run('member-a',3),{blocked:false,limit:3,recordDates:[]});
  assert.equal(calls.length-priorCalls,4,'non-capped path performs no extra history query');
