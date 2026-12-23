@@ -87,6 +87,31 @@ for (const width of [320, 390, 1280]) {
       await expect(time).toHaveAttribute('title', /\d{2}:\d{2}–\d{2}:\d{2}/);
     }
     await expect(cell).toContainText('09:00–09:50');
+    await expect(cell.locator('.calendar-booking-times small')).toHaveText(['09:00–09:50 待確認預約','15:00–16:00 確認預約']);
+    const palette = await cell.evaluate(el => {
+      const rows=[...el.querySelectorAll('.calendar-booking-times small')];
+      const token=(name,property='color') => {const n=document.createElement('span');n.style.setProperty(property,'var('+name+')');el.append(n);const c=getComputedStyle(n).getPropertyValue(property);n.remove();return c;};
+      return { backgrounds:rows.map(n=>getComputedStyle(n).backgroundColor),
+        colors:rows.map(n=>getComputedStyle(n).color),
+        expectedBackgrounds:[token('--theme-warning-soft','background-color'),token('--theme-positive-soft','background-color')],
+        dateBackground:getComputedStyle(el).backgroundColor,
+        expected:[token('--theme-warning-text'),token('--theme-positive-text')],
+        fits:el.scrollWidth<=el.clientWidth && rows.every(n=>n.scrollWidth<=n.clientWidth) };
+    });
+    expect(palette.backgrounds).toEqual(palette.expectedBackgrounds);
+    expect(palette.expectedBackgrounds).not.toContain(palette.dateBackground);
+    expect(palette.colors).toEqual(palette.expected);
+    expect(palette.fits).toBe(true);
+    await cell.screenshot({path:test.info().outputPath('date-time-status-light.png')});
+    await page.evaluate(()=>document.documentElement.dataset.theme='dark');
+    const dark = await cell.evaluate(el => {
+      const styles=[...el.querySelectorAll('.calendar-booking-times small')].map(n=>getComputedStyle(n).backgroundColor);
+      const token=name=>{const n=document.createElement('span');n.style.backgroundColor='var('+name+')';el.append(n);const c=getComputedStyle(n).backgroundColor;n.remove();return c;};
+      return {styles,expected:[token('--theme-warning-soft'),token('--theme-positive-soft')], date:getComputedStyle(el).backgroundColor};
+    });
+    expect(dark.styles).toEqual(dark.expected);
+    expect(dark.expected).not.toContain(dark.date);
+    await cell.screenshot({path:test.info().outputPath('date-time-status-dark.png')});
 
     // Fresh authenticated-member state must not retain old or cancelled reservations.
     await page.evaluate(() => {
@@ -110,7 +135,7 @@ for (const testMode of [false, true]) {
       try {
         assertBusinessAction(context, body.action || '', body);
         const date = body.month + (body.month === '2026-10' ? '-30' : '-01');
-        await route.fulfill({ json: { ok: true, data: { holidays: [], occupiedDates: [{ date, intervals: [{ startTime: '09:00', endTime: '10:00' }] }] } } });
+        await route.fulfill({ json: { ok: true, data: { holidays: [], occupiedDates: [{ date, intervals: [{ startTime: '09:00', endTime: '10:00', ...(body.month==='2026-11' ? {status:'confirmed'} : {}) }] }] } } });
       } catch (error) {
         denied.push(error.code);
         await route.fulfill({ status: error.status, json: { ok: false, error: { code: error.code, message: error.message } } });
@@ -128,8 +153,10 @@ for (const testMode of [false, true]) {
     }, testMode);
     await expect(page.locator('#bookingRecordDateDisclosure')).toHaveCount(0);
     await expect(page.locator('[data-date="2026-10-30"] .calendar-booking-times')).toBeVisible();
+    await expect(page.locator('[data-date="2026-10-30"] .calendar-booking-times small')).toHaveText('09:00–10:00');
     await page.locator('#nextMonthButton').click();
     await expect(page.locator('[data-date="2026-11-01"] .calendar-booking-times')).toBeVisible();
+    await expect(page.locator('[data-date="2026-11-01"] .calendar-booking-times small')).toHaveText('09:00–10:00 確認預約');
     await page.locator('#previousMonthButton').click();
     await expect(page.locator('[data-date="2026-10-30"] .calendar-booking-times')).toBeVisible();
     expect(denied).toEqual([]);

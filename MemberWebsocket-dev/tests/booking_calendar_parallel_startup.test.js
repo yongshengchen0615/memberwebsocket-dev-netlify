@@ -34,6 +34,7 @@ test('booking calendar starts all independent scoped reads before waiting for se
  assert.deepEqual(Array.from(data.allTechnicianLeaveDates),['2026-12-10']);
  assert.equal(data.holidays[0].title,'休假');
  assert.deepEqual(Array.from(data.occupiedDates, row=>row.date),['2026-12-13']);
+ assert.equal(data.occupiedDates[0].intervals[0].status,'pending','member calendar retains each active booking status');
  assert.deepEqual(Array.from(data.recordDates),['2026-12-13']);
  assert.deepEqual(filters.find(x=>x[0]==='bookings'&&x[1]==='status'),['bookings','status',['pending','confirmed']]);
  assert.deepEqual(filters.find(x=>x[0]==='bookings'&&x[1]==='or'),['bookings','or','cancellation_requested_at.is.null,cancellation_reviewed_at.not.is.null']);

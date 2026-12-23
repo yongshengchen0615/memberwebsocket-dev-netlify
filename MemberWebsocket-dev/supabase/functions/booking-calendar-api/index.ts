@@ -163,12 +163,12 @@ function addDays(date: string, days: number): string {
 // Dates, published holidays and this member's existing reservations share only
 // the authorized month/member parameters, not each other's results.
 async function loadMemberMonthTimes(supabase: SupabaseClient, memberId: string, startDate: string, endDate: string) {
-  const rows: Array<{ booking_date: string; start_time: string; end_time: string; start_at: string; end_at: string }> = [];
+  const rows: Array<{ booking_date: string; status: string; start_time: string; end_time: string; start_at: string; end_at: string }> = [];
   for (let page = 0; page < MAX_PAGES; page += 1) {
     const from = page * PAGE_SIZE;
     const to = from + PAGE_SIZE - 1;
     const query = supabase.from("bookings")
-      .select("booking_date,start_time,end_time,start_at,end_at")
+      .select("booking_date,status,start_time,end_time,start_at,end_at")
       .eq("member_id", memberId);
     const result = await activeMemberBookingQuery(query)
       .gte("booking_date", startDate)
@@ -179,7 +179,7 @@ async function loadMemberMonthTimes(supabase: SupabaseClient, memberId: string, 
       .range(from, to);
 
     if (result.error) throw new ApiError(503, "DATABASE_ERROR", "預約日曆暫時無法載入。");
-    const pageRows = (result.data || []) as Array<{ booking_date: string; start_time: string; end_time: string; start_at: string; end_at: string }>;
+    const pageRows = (result.data || []) as Array<{ booking_date: string; status: string; start_time: string; end_time: string; start_at: string; end_at: string }>;
     rows.push(...pageRows);
     if (pageRows.length < PAGE_SIZE) break;
     if (page === MAX_PAGES - 1) throw new ApiError(503, "CALENDAR_RESULT_LIMIT", "本月預約資料量過大，請稍後再試。");
@@ -280,7 +280,7 @@ async function loadCalendar(supabase: SupabaseClient, month: string, memberId: s
   }
 
   const recordDates = new Set<string>();
-  const grouped = new Map<string, Array<{ startTime: string; endTime: string; startAt: string; endAt: string }>>();
+  const grouped = new Map<string, Array<{ startTime: string; endTime: string; startAt: string; endAt: string; status?: string }>>();
   for (const row of rows) {
     const date = String(row.booking_date || "").slice(0, 10);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
@@ -289,7 +289,7 @@ async function loadCalendar(supabase: SupabaseClient, month: string, memberId: s
     const endTime = String(row.end_time || "").slice(0, 5);
     if (!/^\d{2}:\d{2}$/.test(startTime) || !/^\d{2}:\d{2}$/.test(endTime)) continue;
     const intervals = grouped.get(date) || [];
-    intervals.push({ startTime, endTime, startAt: String(row.start_at || '').slice(0, 10), endAt: String(row.end_at || '').slice(0, 10) });
+    intervals.push({ startTime, endTime, startAt: String(row.start_at || '').slice(0, 10), endAt: String(row.end_at || '').slice(0, 10), ...(['pending', 'confirmed'].includes(row.status) ? { status: row.status } : {}) });
     grouped.set(date, intervals);
   }
 

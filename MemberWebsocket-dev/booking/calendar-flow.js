@@ -315,12 +315,49 @@
     }
   }
 
+  function bookingTimeStatus(status) {
+    return status === 'pending' ? '待確認預約' : status === 'confirmed' ? '確認預約' : '';
+  }
+
   function memberIntervals(date) {
     const local = state.memberBookedByDate.get(date) || [];
     const extra = state.occupiedByDate.get(date) || [];
-    const key = (item) => [item.startTime, item.endTime, item.startAt, item.endAt].join('|');
-    return [...new Map([...local, ...extra].map(item => [key(item), item])).values()]
+    const key = item => [item.startTime, item.endTime, item.startAt || date, item.endAt || date].join('|');
+    const groups = new Map();
+    for (const item of local) {
+      const k = key(item);
+      const known = groups.get(k) || new Map();
+      known.set(item.status || '', item);
+      groups.set(k, known);
+    }
+    // Prefer the current authenticated month response where it has a known
+    // status. Legacy responses may omit it; do not erase a known local status.
+    const month = new Map();
+    for (const item of extra) {
+      const k = key(item);
+      const known = month.get(k) || new Map();
+      known.set(item.status || '', item);
+      month.set(k, known);
+    }
+    for (const [k, known] of month) {
+      if (known.has('pending') || known.has('confirmed')) {
+        known.delete('');
+        groups.set(k, known);
+      } else if (!groups.has(k)) groups.set(k, known);
+    }
+    return [...groups.values()].flatMap(group => [...group.values()])
       .sort((a,b) => a.startTime.localeCompare(b.startTime) || a.endTime.localeCompare(b.endTime));
+  }
+
+  function bookingTimeRow(record, date) {
+    const row = document.createElement('small');
+    const label = bookingTimeStatus(record.status);
+    const validTime = /^\d{2}:\d{2}$/.test(record.startTime || '') && /^\d{2}:\d{2}$/.test(record.endTime || '');
+    const time = validTime ? `${record.startAt && record.startAt !== date ? '隔日 ' : ''}${record.startTime}–${record.endTime}${record.endAt && record.endAt !== date ? '（隔日結束）' : ''}` : '';
+    if (label) row.dataset.bookingTimeStatus = record.status;
+    row.textContent = [time, label].filter(Boolean).join(' ') || '查看預約';
+    row.title = row.textContent;
+    return row;
   }
 
   function dateCard(date) {
@@ -342,17 +379,10 @@
       button.classList.add('has-booking');
       const list = document.createElement('span');
       list.className = 'calendar-booking-times';
-      intervals.forEach((item) => {
-        const time = document.createElement('small');
-        const nextDay = item.startAt && item.startAt !== date;
-        const endNextDay = item.endAt && item.endAt !== date;
-        time.textContent = `${nextDay ? '隔日 ' : ''}${item.startTime}–${item.endTime}${endNextDay ? '（隔日結束）' : ''}`;
-        time.title = time.textContent;
-        list.append(time);
-      });
+      intervals.forEach(item => list.append(bookingTimeRow(item, date)));
       button.append(list);
     }
-    const times = intervals.length ? `，我的預約時間：${intervals.map(item => `${item.startTime} 至 ${item.endTime}`).join('、')}` : '';
+    const times = intervals.length ? `，我的預約時間：${intervals.map(item => [`${item.startTime} 至 ${item.endTime}`, bookingTimeStatus(item.status)].filter(Boolean).join(' ')).join('、')}` : '';
     button.dataset.dateLabel = `${formatDate(date)}，星期${weekday}${times}`;
     updateTechnicianBadges(button);
     button.addEventListener('click', () => openDayModal(date, button));
@@ -491,16 +521,7 @@
       button.append(label);
       const times = document.createElement('span');
       times.className = 'calendar-booking-times';
-      if (/^\d{2}:\d{2}$/.test(record.startTime || '') && /^\d{2}:\d{2}$/.test(record.endTime || '')) {
-        const time = document.createElement('small');
-        time.textContent = `${record.startAt && record.startAt !== date ? '隔日 ' : ''}${record.startTime}–${record.endTime}${record.endAt && record.endAt !== date ? '（隔日結束）' : ''}`;
-        times.append(time);
-      }
-      const status = record.status === 'pending' ? '待預約' : record.status === 'confirmed' ? '已確認' : '查看預約';
-      const badge = document.createElement('small');
-      badge.className = 'booking-record-status';
-      badge.textContent = status;
-      times.append(badge);
+      times.append(bookingTimeRow(record, date));
       button.append(times);
       button.setAttribute('aria-label', `${formatDate(date)}，星期${weekday}，${Array.from(times.children, child => child.textContent).join('，')}，查看當日預約`);
       button.addEventListener('click', () => openDayModal(date, button));
@@ -676,13 +697,13 @@
       const endTime = String(booking?.endTime || '').slice(0, 5);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}$/.test(startTime) || !/^\d{2}:\d{2}$/.test(endTime)) continue;
       const interval = {
-        startTime, endTime,
+        startTime, endTime, status: booking.status,
         startAt: String(booking?.startAt || '').slice(0, 10) || date,
         endAt: String(booking?.endAt || '').slice(0, 10) || date,
       };
       const rows = grouped.get(date) || [];
       if (!rows.some((item) => item.startTime === startTime && item.endTime === endTime
-        && item.startAt === interval.startAt && item.endAt === interval.endAt)) rows.push(interval);
+        && item.startAt === interval.startAt && item.endAt === interval.endAt && item.status === interval.status)) rows.push(interval);
       grouped.set(date, rows);
     }
     state.memberBookedByDate = grouped;
@@ -1041,6 +1062,7 @@
               endTime: String(interval?.endTime || '').slice(0, 5),
               startAt: String(interval?.startAt || '').slice(0, 10),
               endAt: String(interval?.endAt || '').slice(0, 10),
+              status: bookingTimeStatus(interval?.status) ? interval.status : '',
             })).filter((interval) => /^\d{2}:\d{2}$/.test(interval.startTime) && /^\d{2}:\d{2}$/.test(interval.endTime))
           : [];
         if (intervals.length) state.occupiedByDate.set(date, intervals);
