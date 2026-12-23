@@ -443,7 +443,7 @@
       const policy=document.createElement('section');policy.id='bookingNoShowPolicy';policy.className='booking-no-show-policy';
       const heading=document.createElement('h3');heading.textContent='爽約制度';
       const details=document.createElement('p');
-      details.textContent=validActive?'超過預約時間 '+p.graceMinutes+' 分鐘，可能被店家記為爽約。最近 '+p.lookbackDays+' 天內累計達 '+p.thresholdCount+' 次爽約，將限制線上預約 '+p.durationCount+' '+(p.durationUnit==='weeks'?'週':'個月')+'。':'爽約限制目前未啟用。';
+      details.textContent=validActive?'預約寬限時間：'+p.graceMinutes+' 分鐘。最近 '+p.lookbackDays+' 天內累計達 '+p.thresholdCount+' 次爽約，將限制線上預約 '+p.durationCount+' '+(p.durationUnit==='weeks'?'週':'個月')+'。':'爽約限制目前未啟用。';
       policy.append(heading,details);els.bookingForm.before(policy);
     }
     if(r?.restricted!==true || Date.parse(r.expiresAt)<=currentServerTimeMs())return;

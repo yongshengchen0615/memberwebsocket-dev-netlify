@@ -49,7 +49,11 @@ test('AC-173 member UI: exact expiry, permitted existing edits, retired contact 
   assert.equal(w.riskRestricted(),true);w.riskRender();assert.equal(w.document.querySelectorAll('img').length,0);assert.doesNotMatch(w.document.getElementById('bookingRestrictionNotice').textContent,/電話客服/);
   w.riskState.data.bookingRestriction.policy={enabled:true,thresholdCount:3,lookbackDays:90,durationCount:2,durationUnit:'weeks',graceMinutes:15};w.riskRender();
   assert.match(w.document.getElementById('bookingNoShowPolicy').textContent,/90 天內.*3 次.*2 週/);
-  assert.match(w.document.getElementById('bookingNoShowPolicy').textContent,/預約時間.*15 分鐘/);
+  assert.match(w.document.getElementById('bookingNoShowPolicy').textContent,/預約寬限時間：15 分鐘。/);
+  assert.doesNotMatch(w.document.getElementById('bookingNoShowPolicy').textContent,/可能被店家記為爽約/);
+  w.riskState.data.bookingRestriction.policy.graceMinutes=5;w.riskRender();
+  assert.match(w.document.getElementById('bookingNoShowPolicy').textContent,/預約寬限時間：5 分鐘。/);
+  assert.doesNotMatch(w.document.getElementById('bookingNoShowPolicy').textContent,/15 分鐘|可能被店家記為爽約/);
   assert.equal(w.document.querySelectorAll('#bookingRestrictionNotice button,#bookingRestrictionNotice textarea').length,0);
   assert.equal(calls.length,0);assert.doesNotMatch(w.document.getElementById('bookingRestrictionNotice').textContent,/申覆/);
   w.riskState.editing={bookingId:'existing'};assert.equal(w.riskRestricted(),false);
