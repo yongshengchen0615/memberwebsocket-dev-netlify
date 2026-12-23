@@ -364,6 +364,7 @@ async function installRootSettingsFixture(db){
  await db.exec(priceLock);
  await db.exec("alter table platform_private.tenants add column if not exists entitlements jsonb not null default '{}'::jsonb");
  await db.exec(read('20261205164000_root_merchant_settings_authority.sql'));
+ await db.exec(read('20261224005900_retire_booking_date_custom_messages.sql'));
  // This fixture omits the service-price migration; install the exact lock
  // into the native LINE writers before exercising the root-specific copies.
  await db.exec(`do $x$ declare sig text; body text; begin
@@ -485,6 +486,8 @@ test('root merchant settings use dedicated LINE at both requested routes without
   expect(bookingMessages.messages.pendingMessage).toBe('根端測試訊息');
   expect(bookingMessages).not.toHaveProperty('bookings');
   const messageSave=requests.find(r=>r.action==='platform.root.merchant-entry.booking-messages.save');
+  expect(Object.keys(messageSave.messages).sort()).toEqual(['bookingNotice','onsiteEditMessage','pendingMessage','reminderMessage']);
+  await expect(page.locator('#rootMerchantBookingMessagesForm textarea[name=holidayNotice], #rootMerchantBookingMessagesForm textarea[name=outOfRangeNotice]')).toHaveCount(0);
   expect((await h.call({...messageSave,requestId:crypto.randomUUID()})).status).toBe(409);
   expect((await h.call({...messageSave,messages:{...messageSave.messages,sendTo:'U'+'2'.repeat(32)}})).status).toBe(400);
   expect((await h.call({...messageSave,expectedUpdatedAt:bookingMessages.updatedAt},'manager')).status).toBe(403);
@@ -5560,10 +5563,16 @@ const runNativeBookingSettings=focused=>async({page})=>{
   }
 
   const messages={expectedUpdatedAt:saved.updatedAt,requestId:crypto.randomUUID(),bookingNotice:'原表單預約規則',
-   pendingMessage:'請候確認',reminderMessage:'請準時',onsiteEditMessage:'請至現場詢問',holidayNotice:'',outOfRangeNotice:''};
+   pendingMessage:'請候確認',reminderMessage:'請準時',onsiteEditMessage:'請至現場詢問'};
+  await h.db.exec(`update ${schema}.booking_settings set holiday_notice='native old holiday',out_of_range_notice='native old range'`);
+  messages.expectedUpdatedAt=(await check('admin.booking.manage.bootstrap')).settings.updatedAt;
   const updated=await check('admin.booking.messages.save',messages);
   expect(updated.messages.pendingMessage).toBe('請候確認');
   expect(await check('admin.booking.messages.save',messages)).toEqual(updated);
+  const legacyMessage={...messages,expectedUpdatedAt:updated.updatedAt,requestId:crypto.randomUUID(),holidayNotice:'ignore holiday',outOfRangeNotice:'ignore range'};
+  const legacySaved=await check('admin.booking.messages.save',legacyMessage);
+  expect(await check('admin.booking.messages.save',legacyMessage)).toEqual(legacySaved);
+  expect((await h.db.query(`select holiday_notice,out_of_range_notice from ${schema}.booking_settings where id=1`)).rows[0]).toEqual({holiday_notice:'native old holiday',out_of_range_notice:'native old range'});
   const resource=await check('admin.booking.resources.bootstrap');
   expect(resource.technicians).toEqual(expect.arrayContaining([expect.objectContaining({technicianId:technician})]));
   expect(resource.settings).toMatchObject({allowMemberOnsiteFemale:true,allowMemberOnsiteGeneral:false});

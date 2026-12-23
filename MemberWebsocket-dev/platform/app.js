@@ -346,7 +346,7 @@
     row.append(remove);parent.append(row);
     return row;
   }
-  const rootBookingMessageFields=['bookingNotice','pendingMessage','reminderMessage','onsiteEditMessage','holidayNotice','outOfRangeNotice'];
+  const rootBookingMessageFields=['bookingNotice','pendingMessage','reminderMessage','onsiteEditMessage'];
   const rootBookingCommonFields=['pendingBookingLimit','slotIntervalMinutes','minAdvanceDays','maxAdvanceDays','phoneBookingNumber','ticketBookingRequired'];
   async function loadRootMerchantBookingSettings(common=false){
     const section=common?'Common':'Messages',group=common?'booking-common':'booking-messages';

@@ -364,7 +364,8 @@
     "20261223070500_mobilerun_root_sent_room_times.sql",
     "20261223070600_member_booking_primary_lock.sql",
     "20261224003000_member_primary_onsite_guests.sql",
-    "20261224004900_booking_reminder_late_confirmation.sql"],
+    "20261224004900_booking_reminder_late_confirmation.sql",
+    "20261224005900_retire_booking_date_custom_messages.sql"],
   "testingOnlyFunctions": ["mobilerun-booking-relay"],
   "functions": [
     "api",

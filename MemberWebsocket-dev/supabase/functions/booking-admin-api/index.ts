@@ -303,7 +303,7 @@ async function messagesSave(supabase: SupabaseClient, identity: Identity, body: 
     throw new ApiError(400, "INVALID_ONSITE_EDIT_MESSAGE", "現場修改提醒必須為 1–400 字。");
   }
   const onsiteEditMessage = hasOnsiteEditMessage ? preserveText(body.onsiteEditMessage, 401) : undefined;
-  // Older cached administrators omit this optional field; never erase existing notices.
+  // Retired inputs still validate for cached clients; never write or erase historic texts.
   const hasHolidayNotice = Object.prototype.hasOwnProperty.call(body, "holidayNotice");
   if (hasHolidayNotice && typeof body.holidayNotice !== "string") throw new ApiError(400, "INVALID_HOLIDAY_NOTICE", "休假提醒格式不正確。");
   const holidayNotice = hasHolidayNotice ? preserveText(body.holidayNotice, 401) : undefined;
@@ -326,8 +326,6 @@ async function messagesSave(supabase: SupabaseClient, identity: Identity, body: 
       pending_message: pendingMessage,
       reminder_message: reminderMessage,
       ...(hasOnsiteEditMessage ? { onsite_edit_message: onsiteEditMessage } : {}),
-      ...(hasHolidayNotice ? { holiday_notice: holidayNotice } : {}),
-      ...(hasOutOfRangeNotice ? { out_of_range_notice: outOfRangeNotice } : {}),
       updated_by: identity.lineUserId,
     })
     .eq("id", 1).eq("updated_at", expectedUpdatedAt)
@@ -339,8 +337,6 @@ async function messagesSave(supabase: SupabaseClient, identity: Identity, body: 
     pendingLength: pendingMessage.length,
     reminderLength: reminderMessage.length,
     ...(hasOnsiteEditMessage ? { onsiteEditLength: onsiteEditMessage?.length ?? 0 } : {}),
-    ...(hasHolidayNotice ? { holidayNoticeLength: holidayNotice?.length ?? 0 } : {}),
-    ...(hasOutOfRangeNotice ? { outOfRangeNoticeLength: outOfRangeNotice?.length ?? 0 } : {}),
   });
   return {
     messages: {

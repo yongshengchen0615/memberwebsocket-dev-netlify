@@ -14,15 +14,15 @@ const finalThemeCss = read('theme.css');
 const experienceCss = read('experience.css');
 const migration = read('supabase/migrations/20261127045000_booking_holiday_notice.sql');
 
-test('AC-HOL-001: admin edits holiday notice in the existing atomic messages form', () => {
-  assert.match(admin, /id="bookingAdminHolidayNotice" maxlength="400"/);
-  assert.match(admin, /id="bookingAdminHolidayNoticeCount"/);
-  assert.match(admin, /holidayNotice: String\(els\.bookingAdminHolidayNotice\.value/);
+test('AC-HOL-001: admin no longer edits holiday notice; retained messages use atomic form', () => {
+  assert.doesNotMatch(admin, /id="bookingAdminHolidayNotice" maxlength="400"/);
+  assert.doesNotMatch(admin, /id="bookingAdminHolidayNoticeCount"/);
+  assert.doesNotMatch(admin, /holidayNotice: String\(els\.bookingAdminHolidayNotice\.value/);
   assert.match(admin, /manageRequest\('admin\.booking\.messages\.save'/);
   assert.match(admin, /state\.messagesDraftVersion/);
-  assert.match(admin, /els\.bookingAdminHolidayNotice\.value = String\(settings\.holidayNotice/);
-  assert.match(admin, /'bookingAdminHolidayNotice', 400/);
-  assert.match(admin, /六項訊息一次儲存/);
+  assert.doesNotMatch(admin, /els\.bookingAdminHolidayNotice\.value = String\(settings\.holidayNotice/);
+  assert.doesNotMatch(admin, /'bookingAdminHolidayNotice', 400/);
+  assert.match(admin, /四項訊息一次儲存/);
 });
 
 test('AC-HOL-002: authorized API uses CAS, validates length, and preserves older clients', () => {
@@ -30,7 +30,7 @@ test('AC-HOL-002: authorized API uses CAS, validates length, and preserves older
   assert.match(src, /hasHolidayNotice = Object\.prototype\.hasOwnProperty\.call\(body, "holidayNotice"\)/);
   assert.match(src, /typeof body\.holidayNotice !== "string"/);
   assert.match(src, /holidayNotice\?\.length \?\? 0\) > 400/);
-  assert.match(src, /\.\.\.\(hasHolidayNotice \? \{ holiday_notice: holidayNotice \} : \{\}\)/);
+  assert.doesNotMatch(src, /\.\.\.\(hasHolidayNotice \? \{ holiday_notice: holidayNotice \} : \{\}\)/);
   assert.match(src, /\.eq\("id", 1\)\.eq\("updated_at", expectedUpdatedAt\)/);
   assert.match(src, /if \(!result\.data\) throw new ApiError\(409/);
   assert.match(src, /holidayNotice: result\.data\.holiday_notice/);
@@ -76,17 +76,17 @@ function renderNotice(holidayNotice, title) {
 test('AC-HOL-003: member displays plain text and hides booking actions on holidays', () => {
   const custom = '技師休假提醒：本日不接待。\n請另選日期 <script>alert(1)</script>';
   const result = renderNotice(custom, '技師休假');
-  assert.equal(result.notice.textContent, custom);
+  assert.equal(result.notice.textContent, '技師休假提醒：當日無法預約，請改選其他日期。');
   assert.equal(result.notice.hidden, false);
   assert.equal(result.button.hidden, true);
   assert.equal(result.button.disabled, true);
   assert.equal(result.phone.hidden, true);
   assert.equal(result.hours.hidden, true);
   assert.equal(result.details.textContent, '');
-  assert.match(calendarApi, /booking_notice,holiday_notice,out_of_range_notice,work_start_time/);
-  assert.match(calendarApi, /maxAdvanceDays, bookingNotice, holidayNotice, outOfRangeNotice, phoneBookingNumber/);
-  assert.match(member, /typeof detail\.settings\?\.holidayNotice === 'string'/);
-  assert.match(member, /state\.holidayNotice = '';/);
+  assert.match(calendarApi, /booking_notice,work_start_time/);
+  assert.match(calendarApi, /maxAdvanceDays, bookingNotice, phoneBookingNumber/);
+  assert.doesNotMatch(member, /typeof detail\.settings\?\.holidayNotice === 'string'/);
+  assert.doesNotMatch(member, /state\.holidayNotice = '';/);
   assert.match(member, /id="bookingHolidayWarning"/);
   assert.match(member, /els\.holidayWarning\.textContent = holidayNoticeText\(holidays\)/);
 });

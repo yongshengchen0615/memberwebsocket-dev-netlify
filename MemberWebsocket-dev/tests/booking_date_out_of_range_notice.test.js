@@ -52,12 +52,12 @@ test('AC-RANGE-001: only beyond the admin booking horizon shows a range notice',
     assert.equal(els.bookingDayOutOfRangeNotice.textContent,'',date);
   }
 });
-test('AC-RANGE-002: admin-configured multiline or HTML-like text is shown literally; holiday priority remains',()=>{
+test('AC-RANGE-002: retired custom text is ignored and default reason remains; holiday priority remains',()=>{
   const h=calendarHarness();
   const custom='已截止線上預約。\n請來電 <img src=x onerror=alert(1)>';
   h.state.outOfRangeNotice=custom;
   let els=show(h,'2026-12-29');
-  assert.equal(els.bookingDayOutOfRangeNotice.textContent,custom);
+  assert.equal(els.bookingDayOutOfRangeNotice.textContent,'此日期不在開放線上預約範圍，請選擇其他日期，或洽店家詢問。');
   h.state.holidaysByDate.set('2026-12-29',[{title:'技師休假'}]);
   // This test covers footer prioritization; the holiday details DOM has its own dedicated tests.
   h.els.bookingDayHolidayDetails = null;
@@ -75,21 +75,21 @@ test('AC-RANGE-003: lead-time phone fallback remains available while online butt
   assert.equal(els.bookingDayOutOfRangeNotice.hidden,true);
   assert.equal(els.bookingDayOutOfRangeNotice.textContent,'');
 });
-test('AC-RANGE-004: owner-scoped admin message, CAS, validation, older-client preservation, calendar read',()=>{
+test('AC-RANGE-004: retired range setting is not displayed, written or delivered to members; legacy read and CAS preserved',()=>{
   const admin=read('admin/booking-panel-core.js');
   const api=read('supabase/functions/booking-admin-api/index.ts');
   const memberApi=read('supabase/functions/booking-calendar-api/index.ts');
   const migration=read('supabase/migrations/20261128220000_booking_out_of_range_notice.sql');
-  assert.match(admin,/id="bookingAdminOutOfRangeNotice" maxlength="400"/);
-  assert.match(admin,/outOfRangeNotice: String\(els\.bookingAdminOutOfRangeNotice\.value/);
-  assert.match(admin,/els\.bookingAdminOutOfRangeNotice\.value = String\(settings\.outOfRangeNotice/);
+  assert.doesNotMatch(admin,/id="bookingAdminOutOfRangeNotice"/);
+  assert.doesNotMatch(admin,/outOfRangeNotice: String\(els\.bookingAdminOutOfRangeNotice\.value/);
+  assert.doesNotMatch(admin,/els\.bookingAdminOutOfRangeNotice\.value = String\(settings\.outOfRangeNotice/);
   assert.match(api,/outOfRangeNotice: String\(row\?\.out_of_range_notice/);
   assert.match(api,/hasOutOfRangeNotice = Object\.prototype\.hasOwnProperty\.call\(body, "outOfRangeNotice"\)/);
   assert.match(api,/typeof body\.outOfRangeNotice !== "string"/);
-  assert.match(api,/out_of_range_notice: outOfRangeNotice/);
+  assert.doesNotMatch(api,/out_of_range_notice: outOfRangeNotice/);
   assert.match(api,/\.eq\("id", 1\)\.eq\("updated_at", expectedUpdatedAt\)/);
-  assert.match(memberApi,/out_of_range_notice/);
-  assert.match(memberApi,/outOfRangeNotice/);
+  assert.doesNotMatch(memberApi,/out_of_range_notice/);
+  assert.doesNotMatch(memberApi,/outOfRangeNotice/);
   assert.match(migration,/platform_private\.tenants/);
   assert.match(migration,/platform_private\.business_templates/);
   assert.match(migration,/char_length\(out_of_range_notice\) <= 400/);
@@ -104,7 +104,7 @@ test('AC-RANGE-005: semantic footer and separate accessible palette; versioned a
   assert.match(css,/white-space: pre-wrap/);
   assert.match(page,/calendar-flow\.js\?v=[^"']+out-of-range-notice=20261128-2/);
   assert.match(page,/calendar-flow\.css\?v=[^"']+out-of-range-notice=20261128-1/);
-  assert.match(member,/state\.outOfRangeNotice = '';/);
+  assert.doesNotMatch(member,/state\.outOfRangeNotice/);
 });
 
 test('AC-RANGE-006: unlimited maximum booking days never shows a horizon notice',()=>{

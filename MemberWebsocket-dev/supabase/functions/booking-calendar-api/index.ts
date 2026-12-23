@@ -236,7 +236,7 @@ async function loadCalendar(supabase: SupabaseClient, month: string, memberId: s
   const endDate = nextMonthStart(month);
   const [settingsResult, tierResult, holidaysResult, rows, leave, restrictedRoster] = await Promise.all([
     supabase.from("booking_settings")
-      .select("min_advance_days,max_advance_days,max_advance_months,booking_notice,holiday_notice,out_of_range_notice,work_start_time,work_end_time,phone_booking_number,require_primary_technician,primary_technician_id,technician_hours_enabled,pending_booking_limit")
+      .select("min_advance_days,max_advance_days,max_advance_months,booking_notice,work_start_time,work_end_time,phone_booking_number,require_primary_technician,primary_technician_id,technician_hours_enabled,pending_booking_limit")
       .eq("id", 1)
       .maybeSingle().then(async result => ({
         ...result,
@@ -271,8 +271,6 @@ async function loadCalendar(supabase: SupabaseClient, month: string, memberId: s
     throw new ApiError(503, "BOOKING_SETTINGS_INVALID", "預約共用設定不正確。");
   }
   const bookingNotice = String(settingsResult.data.booking_notice || "");
-  const holidayNotice = String(settingsResult.data.holiday_notice || "");
-  const outOfRangeNotice = String(settingsResult.data.out_of_range_notice || "");
 
   if (holidaysResult.error) throw new ApiError(503, "DATABASE_ERROR", "休假日資料暫時無法載入。");
   if ((holidaysResult.data || []).length > HOLIDAY_LIMIT) {
@@ -333,7 +331,7 @@ async function loadCalendar(supabase: SupabaseClient, month: string, memberId: s
     primaryTechnicianLeaveDates,
     allTechnicianLeaveDates,
     ...(restrictedRoster === null ? {} : {memberTechnicianRoster:restrictedRoster}),
-    settings: { minAdvanceDays, maxAdvanceDays, bookingNotice, holidayNotice, outOfRangeNotice, phoneBookingNumber: String(settingsResult.data.phone_booking_number || ""),
+    settings: { minAdvanceDays, maxAdvanceDays, bookingNotice, phoneBookingNumber: String(settingsResult.data.phone_booking_number || ""),
       maxAdvanceMonths: settingsResult.data.max_advance_months ?? null, latestBookingDate, memberTechnicianRestricted: allowed !== null,
       ...(settingsResult.data.technician_hours_enabled === true ? {rosterHours:leave.rosterHours} : {
         legacyHours: {
