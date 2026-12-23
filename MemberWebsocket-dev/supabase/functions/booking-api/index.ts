@@ -927,7 +927,7 @@ async function audit(supabase: SupabaseClient, identity: Identity, role: "member
 // Rejection explanations are public to the member; accompanying staff notes are not.
 async function memberBookingRows(supabase: SupabaseClient, rows: any[]): Promise<Json[]> {
   return (await hydrateBookings(supabase, rows))
-    .map((entry: any) => entry.status === "rejected" ? {...entry, adminNote: ""} : entry);
+    .map((entry: any) => ["rejected","no_show"].includes(entry.status) ? {...entry, adminNote: ""} : entry);
 }
 
 function activeHistoryCancellationMode(body:Json): Json {

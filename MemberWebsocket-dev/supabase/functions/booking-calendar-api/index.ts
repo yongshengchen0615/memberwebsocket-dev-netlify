@@ -289,7 +289,7 @@ async function loadCalendar(supabase: SupabaseClient, month: string, memberId: s
     const endTime = String(row.end_time || "").slice(0, 5);
     if (!/^\d{2}:\d{2}$/.test(startTime) || !/^\d{2}:\d{2}$/.test(endTime)) continue;
     const intervals = grouped.get(date) || [];
-    intervals.push({ startTime, endTime, startAt: String(row.start_at || '').slice(0, 10), endAt: String(row.end_at || '').slice(0, 10), ...(['pending', 'confirmed'].includes(row.status) ? { status: row.status } : {}) });
+    intervals.push({ startTime, endTime, startAt: String(row.start_at || '').slice(0, 10), endAt: String(row.end_at || '').slice(0, 10), ...(['pending', 'confirmed', 'no_show'].includes(row.status) ? { status: row.status } : {}) });
     grouped.set(date, intervals);
   }
 

@@ -17,6 +17,7 @@
     config: null,
     occupancyRequestSeq: 0,
     reloadTimer: 0,
+    graceTimer: 0,
     occupiedByDate: new Map(),
     memberBookedByDate: new Map(),
     holidaysByDate: new Map(),
@@ -152,6 +153,8 @@
       if (!currentStartupCalendar()) scheduleMonthOccupancyReload();
     });
     window.addEventListener('booking:snapshot-history-rendered', revealLinkedRecord);
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden){renderCalendar();window.dispatchEvent(new Event('booking:grace-expired'));}});
+    window.addEventListener('pagehide',()=>window.clearTimeout(state.graceTimer));
     window.addEventListener('booking:member-loaded', event => {
       const memberId = String(event.detail?.profile?.lineUserId || '');
       if (memberId === state.memberId) return;
@@ -317,7 +320,7 @@
   }
 
   function bookingTimeStatus(status) {
-    return status === 'pending' ? '待確認預約' : status === 'confirmed' ? '確認預約' : '';
+    return status === 'pending' ? '待確認預約' : status === 'confirmed' ? '確認預約' : status === 'no_show' ? '爽約' : status === 'uncancellable' ? '無法取消預約' : '';
   }
 
   function memberIntervals(date) {
@@ -341,7 +344,7 @@
       month.set(k, known);
     }
     for (const [k, known] of month) {
-      if (known.has('pending') || known.has('confirmed')) {
+      if (known.has('pending') || known.has('confirmed') || known.has('no_show')) {
         known.delete('');
         groups.set(k, known);
       } else if (!groups.has(k)) groups.set(k, known);
@@ -350,12 +353,41 @@
       .sort((a,b) => a.startTime.localeCompare(b.startTime) || a.endTime.localeCompare(b.endTime));
   }
 
+  function graceDeadline(record, date) {
+    return window.MemberBookingGrace?.deadline({...record,bookingDate:date}) ?? null;
+  }
+  function displayTimeStatus(record,date) {
+    const deadline = graceDeadline(record,date);
+    return deadline !== null && window.MemberBookingGrace.now() > deadline ? 'uncancellable' : record.status;
+  }
+  function scheduleGraceRepaint() {
+    if (!window.MemberBookingGrace) return;
+    window.clearTimeout(state.graceTimer);
+    const now = window.MemberBookingGrace.now();
+    let next = Infinity;
+    function consider(record,date) {
+      const deadline = graceDeadline(record,date);
+      if (deadline !== null && deadline >= now) next = Math.min(next,deadline);
+    }
+    if (state.pendingBookingGate?.blocked) {
+      for (const row of state.pendingBookingGate.records || []) consider(row,row.date);
+    } else {
+      for (const date of new Set([...state.occupiedByDate.keys(),...state.memberBookedByDate.keys()])) {
+        if (date.startsWith(state.month+'-')) for (const row of memberIntervals(date)) consider(row,date);
+      }
+    }
+    if (Number.isFinite(next)) state.graceTimer = window.setTimeout(() => {
+      renderCalendar();
+      window.dispatchEvent(new Event('booking:grace-expired'));
+    },Math.min(2147483647,Math.max(1,Math.ceil(next-now)+1)));
+  }
   function bookingTimeRow(record, date) {
     const row = document.createElement('small');
-    const label = bookingTimeStatus(record.status);
+    const status = displayTimeStatus(record,date);
+    const label = bookingTimeStatus(status);
     const validTime = /^\d{2}:\d{2}$/.test(record.startTime || '') && /^\d{2}:\d{2}$/.test(record.endTime || '');
     const time = validTime ? `${record.startAt && record.startAt !== date ? '隔日 ' : ''}${record.startTime}–${record.endTime}${record.endAt && record.endAt !== date ? '（隔日結束）' : ''}` : '';
-    if (label) row.dataset.bookingTimeStatus = record.status;
+    if (label) row.dataset.bookingTimeStatus = status;
     row.textContent = [time, label].filter(Boolean).join(' ') || '查看預約';
     row.title = row.textContent;
     return row;
@@ -383,7 +415,7 @@
       intervals.forEach(item => list.append(bookingTimeRow(item, date)));
       button.append(list);
     }
-    const times = intervals.length ? `，我的預約時間：${intervals.map(item => [`${item.startTime} 至 ${item.endTime}`, bookingTimeStatus(item.status)].filter(Boolean).join(' ')).join('、')}` : '';
+    const times = intervals.length ? `，我的預約時間：${intervals.map(item => [`${item.startTime} 至 ${item.endTime}`, bookingTimeStatus(displayTimeStatus(item,date))].filter(Boolean).join(' ')).join('、')}` : '';
     button.dataset.dateLabel = `${formatDate(date)}，星期${weekday}${times}`;
     updateTechnicianBadges(button);
     button.addEventListener('click', () => openDayModal(date, button));
@@ -502,7 +534,7 @@
       if (!representedDates.has(date)) records.push({date});
     }
     records.sort((a,b) => a.date.localeCompare(b.date) || String(a.startTime || '').localeCompare(String(b.startTime || '')));
-    const signature = JSON.stringify(records);
+    const signature = JSON.stringify(records.map(row=>[row,displayTimeStatus(row,row.date)]));
     if (els.bookingPendingLimitRecords.dataset.recordSignature === signature) return false;
     els.bookingPendingLimitRecords.dataset.recordSignature = signature;
     const occurrences = new Map();
@@ -622,6 +654,7 @@
 
   function renderCalendar() {
     if (typeof document === 'undefined' || !els.calendarGrid) return;
+    scheduleGraceRepaint();
     const restoreCalendar = renderPendingBookingGate();
     renderDateFilter();
     updateDayAction();
@@ -696,7 +729,7 @@
     if (!Array.isArray(bookings)) return;
     const grouped = new Map();
     for (const booking of bookings) {
-      if (!['pending', 'confirmed'].includes(booking?.status)
+      if (!['pending', 'confirmed', 'no_show'].includes(booking?.status)
         || (booking.cancellationRequestedAt && !booking.cancellationReviewedAt)) continue;
       const date = String(booking.bookingDate || '').slice(0, 10);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;

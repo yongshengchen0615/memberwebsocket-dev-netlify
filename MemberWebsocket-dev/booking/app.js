@@ -44,7 +44,7 @@
     completed: '服務已完成',
     rejected: '未通過',
     cancelled: '已取消',
-    no_show: '無故未到',
+    no_show: '爽約',
   };
 
   window.addEventListener('DOMContentLoaded', () => {
@@ -96,6 +96,7 @@
       state.historyOpen = false;
       resetDayHistory();
     });
+    window.addEventListener('booking:grace-expired', () => { if (state.historyOpen) renderBookings({recordsOnly:true}); });
     els.retryBookingHistoryButton?.addEventListener('click', loadDayHistory);
     window.addEventListener('booking:member-loaded', event => {
       const memberId = String(event.detail?.profile?.lineUserId || '');
@@ -1532,7 +1533,7 @@
           item.appendChild(disclosure);
         }
       }
-      if (booking.adminNote && booking.status !== 'rejected') {
+      if (booking.adminNote && !['rejected','no_show'].includes(booking.status)) {
         const adminNote = document.createElement('p');
         adminNote.className = 'booking-note admin-note';
         adminNote.textContent = `管理端說明：${booking.adminNote}`;
@@ -1576,6 +1577,13 @@
         }
       }
 
+      if (state.data.today && noShowGraceExpired(booking)) {
+        const notice = document.createElement('p');
+        notice.className = 'booking-note';
+        notice.setAttribute('role','status');
+        notice.textContent = '無法取消預約';
+        item.append(notice);
+      }
       els.bookingList.appendChild(item);
     }
 
@@ -1587,8 +1595,8 @@
       renderCount: state.bookingRenderCount,
       recordsOnly,
       // Only the authenticated member's already-loaded booking times; do not expose profile or tokens.
-      bookings: allBookings.map(({ bookingDate, startTime, endTime, startAt, endAt, status }) => ({
-        bookingDate, startTime, endTime, startAt, endAt, status,
+      bookings: allBookings.map(({ bookingDate, startTime, endTime, startAt, endAt, status, cancellationRequestedAt, cancellationReviewedAt }) => ({
+        bookingDate, startTime, endTime, startAt, endAt, status, cancellationRequestedAt, cancellationReviewedAt,
       })),
     } }));
   }
@@ -1631,7 +1639,7 @@
 
   function isActiveBooking(booking) {
     const status = bookingDisplayStatus(booking);
-    return status === 'pending' || status === 'confirmed';
+    return status === 'pending' || status === 'confirmed' || status === 'no_show';
   }
 
   function onsiteEditMessage() {
@@ -1643,6 +1651,24 @@
     return window.BookingOnsiteEditPolicy.canModifyOnline(
       booking, state.data.settings, state.data.today, currentServerTimeMs()
     );
+  }
+
+  function noShowDeadline(booking) {
+    const policy = state.data?.bookingRestriction?.policy;
+    if (policy?.enabled !== true || !Number.isInteger(policy.graceMinutes) || policy.graceMinutes < 0
+      || !['pending','confirmed'].includes(booking?.status)
+      || (booking.cancellationRequestedAt && !booking.cancellationReviewedAt)) return null;
+    const raw = String(booking.startAt || '');
+    const civilDate = /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : booking.bookingDate;
+    const startsAt = Date.parse(raw.length > 10
+      ? (/(?:Z|[+-]\d{2}:?\d{2})$/.test(raw) ? raw : raw + '+08:00')
+      : `${civilDate}T${booking.startTime}:00+08:00`);
+    return Number.isFinite(startsAt) ? startsAt + policy.graceMinutes * 60000 : null;
+  }
+
+  function noShowGraceExpired(booking) {
+    const deadline = noShowDeadline(booking);
+    return deadline !== null && currentServerTimeMs() > deadline;
   }
 
   function canCancel(booking) {
@@ -1832,6 +1858,7 @@
     if(els.useBookingBenefitsButton)updateBenefitSubmitButtons();
   });
   window.addEventListener('pageshow', event => { if (event.persisted) schedulePriceRefresh(); });
+  window.MemberBookingGrace = Object.freeze({deadline:noShowDeadline, now:currentServerTimeMs});
   window.MemberClientQaHooks = Object.freeze({
     surface: 'booking',
     refresh: () => refresh(false),
