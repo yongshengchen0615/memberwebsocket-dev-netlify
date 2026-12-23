@@ -61,7 +61,7 @@
         field.before(notice);
         notice.textContent = target.message;
         field.classList.add('booking-required-field-outline');
-        if (latest.reveal) {
+        if (latest.reveal || target.focusNotice) {
           notice.tabIndex=-1;
           notice.focus({preventScroll:true});
         }

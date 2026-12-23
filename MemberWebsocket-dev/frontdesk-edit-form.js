@@ -81,6 +81,7 @@
     const [kind,label,issueText]=issue;
     const target=()=>({
      element:card.querySelector('[data-edit-required="'+kind+'"]'),
+     focusNotice:true,
      message:issueText||'請選擇第 '+(index+1)+' 位預約人的'+label+'。',
     });
     if(card.open)return [target()];

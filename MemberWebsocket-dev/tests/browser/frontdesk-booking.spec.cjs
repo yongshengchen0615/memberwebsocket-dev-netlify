@@ -2346,6 +2346,7 @@ test('frontdesk touch momentum catches an initially offscreen open required serv
   expect(outcome).toEqual({outlined:true,beforeEnd:true,notBottom:true});
   await expect(body.locator('.booking-required-scroll-notice')).toContainText('第 2 位預約人');
   await expect(body.locator('.booking-required-scroll-notice')).toBeInViewport();
+  await expect(body.locator('.booking-required-scroll-notice')).toBeFocused();
   await expect(body.locator('[data-edit-person="0"] [data-edit-service="foot"][aria-pressed="true"]')).toHaveCount(1);
  }finally{await context.close();}
 });
