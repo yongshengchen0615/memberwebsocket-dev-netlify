@@ -74,7 +74,7 @@ function transport(s, action, p={}, slug='api',record=true) {
       if(p.expectedUpdatedAt!==m.updatedAt)throw Object.assign(new Error('stale version'),{code:'CONFLICT'});
       m.allowedTechnicianIds=p.allowedTechnicianIds;m.updatedAt=stamp();
     }
-    return {member:{lineUserId:m.lineUserId,updatedAt:m.updatedAt,allowedTechnicianIds:m.allowedTechnicianIds??null},technicians:s.technicians.filter(t=>t.isActive)};
+    return {member:{lineUserId:m.lineUserId,updatedAt:m.updatedAt,allowedTechnicianIds:m.allowedTechnicianIds??null},technicians:s.technicians.filter(t=>t.isActive),primaryTechnicianId:s.settings.primaryTechnicianId||null};
   }
   if(action==='admin.member.update'){const m=s.members.find(m=>m.lineUserId===p.lineUserId);return {member:save('members','memberId',{...m,...p,...p.profile})};}
   if(action==='admin.member.remove'){const m=s.members.find(m=>m.lineUserId===p.lineUserId);if(m.memberCode!==p.confirmMemberCode)throw Object.assign(new Error('confirmation mismatch'),{code:'CONFIRMATION_MISMATCH'});s.members=s.members.filter(m=>m.lineUserId!==p.lineUserId);return {state:'complete',jobId:'qa-removal'};}

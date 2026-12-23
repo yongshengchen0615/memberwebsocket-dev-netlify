@@ -1981,7 +1981,10 @@
         label.className='member-technician-enable';
         const enableText=document.createElement('span');enableText.textContent='只允許預約以下技師';
         label.append(enable,enableText);
-        const help=document.createElement('p');help.textContent='不勾選限制代表不限。啟用限制後，會員必須指定允許的技師；若沒有選擇任何技師，會員將無法線上預約。';
+        const primaryId=typeof result.primaryTechnicianId==='string'&&result.technicians.some(t=>t?.technicianId===result.primaryTechnicianId)?result.primaryTechnicianId:'';
+        const help=document.createElement('p');help.textContent=primaryId
+          ?'主要技師固定勾選。啟用限制後，可以另外選擇允許的技師；不勾選限制代表不限。'
+          :'不勾選限制代表不限。啟用限制後，會員必須指定允許的技師；若沒有選擇任何技師，會員將無法線上預約。';
         const choices=document.createElement('fieldset');choices.setAttribute('aria-label','允許的技師');
         const selected=new Set(record.allowedTechnicianIds||[]);
         const seen=new Set();
@@ -1989,8 +1992,11 @@
           if(typeof item?.technicianId!=='string'||!item.technicianId||typeof item.name!=='string'||seen.has(item.technicianId))continue;
           seen.add(item.technicianId);
           const row=document.createElement('label');
-          const check=document.createElement('input');check.type='checkbox';check.value=item.technicianId;check.checked=selected.has(item.technicianId);
-          const name=document.createElement('span');name.textContent=item.name;
+          const check=document.createElement('input');check.type='checkbox';check.value=item.technicianId;
+          const primary=primaryId===item.technicianId;
+          check.checked=primary||selected.has(item.technicianId);check.disabled=primary;
+          if(primary)row.classList.add('member-technician-primary');
+          const name=document.createElement('span');name.textContent=primary?item.name+'（主要技師）':item.name;
           row.append(check,name);choices.append(row);
         }
         const missing=[...selected].filter(id=>!seen.has(id)).length;
