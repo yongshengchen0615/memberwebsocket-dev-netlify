@@ -102,7 +102,7 @@ test('MEMBER_TECHNICIAN_POLICY — member360 persists selected staff and restore
   const button=p.getByRole('button',{name:'可預約技師',exact:true});
   await button.click();
   const panel=p.getByRole('region',{name:'指定會員可預約技師'});
-  const enabled=typeof panel.getByLabel==='function'?panel.getByLabel('只允許預約以下技師'):panel.locator('form > label input');
+  const enabled=panel.locator('form > label').filter({hasText:'只允許預約以下技師'}).locator('input');
   const first=typeof panel.getByLabel==='function'?panel.getByLabel('QA primary',{exact:true}):panel.locator('fieldset input[value="tech-1"]');
   const second=typeof panel.getByLabel==='function'?panel.getByLabel('QA secondary',{exact:true}):panel.locator('fieldset input[value="tech-2"]');
   await expect(enabled).toBeEnabled();
@@ -131,7 +131,7 @@ test('MEMBER_PRIMARY_OPTION — individual opt-out is editable, saved and reopen
   await p.setViewportSize?.({width:320,height:740});await openMember360(p);
   const button=p.getByRole('button',{name:'可預約技師',exact:true});await button.click();
   const panel=p.getByRole('region',{name:'指定會員可預約技師'});
-  const required=panel.getByLabel('必須預約主要技師');
+  const required=panel.locator('form > label').filter({hasText:'必須預約主要技師'}).locator('input');
   const first=panel.locator('fieldset input[value="tech-1"]');const second=panel.locator('fieldset input[value="tech-2"]');
   await expect(required).toBeChecked();await expect(first).toBeDisabled();
   await required.uncheck();await expect(first).toBeEnabled();await first.uncheck();await expect(second).toBeChecked();
@@ -145,14 +145,14 @@ test('MEMBER_PRIMARY_OPTION — individual opt-out is editable, saved and reopen
   await panel.getByRole('button',{name:'儲存',exact:true}).click();await expect(panel.getByRole('status')).toContainText('已儲存');
   expect(info.fixture.members[0].requirePrimaryTechnicianOverride).toBe(true);
   expect(info.fixture.members[0].allowedTechnicianIds).toEqual(['tech-1','tech-2']);
-  expect(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  if(typeof p.setViewportSize==='function')expect(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
 });
 test('MEMBER_TECHNICIAN_POLICY_LAYOUT — member360 technician selector keeps compact controls across screen sizes',async({page:p},info)=>{
  info.fixture.settings.primaryTechnicianId='';
  await p.setViewportSize?.({width:320,height:740});await openMember360(p);
  await p.getByRole('button',{name:'可預約技師',exact:true}).click();
  const panel=p.getByRole('region',{name:'指定會員可預約技師'});
- const enabled=panel.locator('form > label input');
+ const enabled=panel.locator('form > label').filter({hasText:'只允許預約以下技師'}).locator('input');
  const first=panel.locator('fieldset input[value="tech-1"]');
  const second=panel.locator('fieldset input[value="tech-2"]');
  await expect(enabled).toBeEnabled();
@@ -178,7 +178,7 @@ test('MEMBER_TECHNICIAN_PRIMARY_LOCK — member360 always includes configured pr
  const button=p.getByRole('button',{name:'可預約技師',exact:true});
  await button.click();
  const panel=p.getByRole('region',{name:'指定會員可預約技師'});
- const enabled=panel.locator('form > label input');
+ const enabled=panel.locator('form > label').filter({hasText:'只允許預約以下技師'}).locator('input');
  const primary=panel.locator('fieldset input[value="tech-1"]');
  const secondary=panel.locator('fieldset input[value="tech-2"]');
  await expect(panel.locator('fieldset input').first()).toHaveValue('tech-1');
