@@ -920,3 +920,20 @@ test('AC-SHARED-ACCESS-WATCH — notify-only shop authenticates a revocation wat
  expect(actions[0].alertSnapshot).toEqual({listen:true,accessOnly:true});
  expect(fixture.requests.some(r=>r.action==='shared-frontdesk.bookings')).toBe(false);
 });
+
+test('shared desk shows clearly why a started booking cannot be edited without hiding future edit or review',async({page})=>{
+ const fixture=await setup(page,{width:320});
+ const participants=[{position:1,technician:'甲技師',services:[{title:'腳底放鬆'}]}];
+ fixture.bookings['shop-a']=[
+  booking(bookingA,'已逾時預約',{participants,editUnavailableReason:'started'}),
+  booking(bookingB,'未開始預約',{participants,editUnavailableReason:null})
+ ];
+ await page.goto(origin+'/frontdesk-shared/?business=shop-a');
+ const expired=page.locator('[data-booking-id="'+bookingA+'"]');
+ const future=page.locator('[data-booking-id="'+bookingB+'"]');
+ await expect(expired).toContainText('已超過預約時間，請由管理端處理修改。');
+ await expect(expired.getByRole('button',{name:'修改預約',exact:true})).toHaveCount(0);
+ await expect(expired.getByRole('button',{name:'確認預約',exact:true})).toBeVisible();
+ await expect(future.getByRole('button',{name:'修改預約',exact:true})).toBeVisible();
+ expect(fixture.requests.filter(x=>x.action==='shared-frontdesk.booking.edit.options')).toHaveLength(0);
+});

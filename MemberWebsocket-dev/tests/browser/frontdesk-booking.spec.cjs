@@ -2350,3 +2350,29 @@ test('frontdesk touch momentum catches an initially offscreen open required serv
   await expect(body.locator('[data-edit-person="0"] [data-edit-service="foot"][aria-pressed="true"]')).toHaveCount(1);
  }finally{await context.close();}
 });
+
+test('ordinary desk shows the same expired-booking edit restriction while preserving review',async({page})=>{
+ await page.setViewportSize({width:320,height:650});
+ const calls=[],id='30000000-0000-4000-8000-000000009001',futureId='30000000-0000-4000-8000-000000009002';
+ const booking={status:'pending',updatedAt:'2026-12-23T01:00:00+08:00',bookingDate:'2026-12-23',startTime:'10:00',endTime:'11:00',partySize:1,participants:[{position:1,technician:'技師甲',services:[{title:'腳底按摩',quantity:1}]}]};
+ await page.route('https://static.line-scdn.net/**',r=>r.fulfill({contentType:'text/javascript',body:"window.liff={init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=> 'verified-staff'};"}));
+ await page.route('https://fixture.supabase.co/**',route=>{
+  const p=route.request().postDataJSON();calls.push(p);
+  let data;
+  if(p.action==='frontdesk.public')data={name:'測試店',frontdesk:{enabled:true,liffId:'2010999999-desk'}};
+  else if(p.action==='frontdesk.bootstrap')data={staff:{status:'approved',permissionMode:'review'}};
+  else if(p.action==='frontdesk.source.stores')data={stores:[]};
+  else if(p.action==='frontdesk.sync.status')data={revision:'1'};
+  else if(p.action==='frontdesk.bookings')data={bookings:[{...booking,id,name:'已逾時預約',editUnavailableReason:'started'},{...booking,id:futureId,name:'未開始預約',editUnavailableReason:null}]};
+  else throw Error(p.action);
+  return route.fulfill({json:{ok:true,data}});
+ });
+ await page.goto(base+'/frontdesk/?business=shop-a');
+ const expired=page.locator('.frontdesk-card').filter({hasText:'已逾時預約'});
+ const future=page.locator('.frontdesk-card').filter({hasText:'未開始預約'});
+ await expect(expired).toContainText('已超過預約時間，請由管理端處理修改。');
+ await expect(expired.getByRole('button',{name:'修改預約',exact:true})).toHaveCount(0);
+ await expect(expired.getByRole('button',{name:'確認預約',exact:true})).toBeVisible();
+ await expect(future.getByRole('button',{name:'修改預約',exact:true})).toBeVisible();
+ expect(calls.filter(x=>x.action==='frontdesk.booking.edit.options')).toHaveLength(0);
+});

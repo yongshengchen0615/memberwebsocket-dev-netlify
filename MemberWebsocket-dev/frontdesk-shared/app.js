@@ -774,7 +774,10 @@
           button.addEventListener('click', () => openReview(active, booking, status, button));
           actions.append(button);
         }
-        if (!frozen && (booking.participants || []).length) {
+        if (!frozen && booking.editUnavailableReason) {
+          const hint=node('p',window.FrontdeskBookingEditForm.unavailableMessage(booking.editUnavailableReason));
+          hint.className='muted';card.append(hint);
+        } else if (!frozen && (booking.participants || []).length) {
           const edit = node('button','修改預約'); edit.type='button'; edit.className='secondary';
           edit.onclick=()=>void openSharedBookingEditor(active,booking,edit); actions.append(edit);
         }

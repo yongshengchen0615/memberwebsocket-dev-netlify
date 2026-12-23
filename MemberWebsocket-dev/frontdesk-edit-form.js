@@ -378,4 +378,13 @@
    return chosenTime&&loadedKey===JSON.stringify(participants)?{participants,startTime:chosenTime}:null;
   }};
  };
+ // The server provides the reason from the same booking card projection
+ // used by both desks. Never infer eligibility from a browser clock.
+ window.FrontdeskBookingEditForm.unavailableMessage=reason=>({
+  started:'已超過預約時間，請由管理端處理修改。',
+  phone:'電話／現場登記的預約，請由管理端處理修改。',
+  incomplete:'預約資料不完整，請由管理端處理修改。',
+  status:'目前預約狀態無法修改，請由管理端處理。',
+  cancellation:'取消申請待審核，請交由商家管理員處理。'
+ })[reason]||'這筆預約目前無法在櫃檯修改，請交由管理端處理。';
 })();
