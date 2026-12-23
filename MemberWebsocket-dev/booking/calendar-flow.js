@@ -69,7 +69,7 @@
     if (!els.calendarGrid || !els.bookingDate || !els.servicePicker || !els.appointmentPanel) return;
 
     ensureHolidayUi();
-    els.bookingDateTechnicianClear?.addEventListener('click', () => { state.dateFilterSelected.clear(); renderCalendar(); });
+    els.bookingDateTechnicianClear?.addEventListener('click', () => { state.dateFilterSelected.clear(); renderCalendar(); if (!els.appointmentPanel.classList.contains('hidden')) publishDatedTechnicians(els.bookingDate.value); });
     els.retryBookingDateListButton?.addEventListener('click', () => void loadMonthOccupancy());
     window.addEventListener('booking:pending-limit-reached', () => {
       setPendingBookingGate({blocked: true, limit: state.pendingBookingGate?.limit || 0,
@@ -88,6 +88,7 @@
     els.startDayBookingButton?.addEventListener('click', () => {
       const date = state.historyDate;
       if (state.pendingBookingGate?.blocked || !state.confirmedMonths.has(date.slice(0, 7)) || bookingBlockReason(date)) return;
+      if (!dateMatchesTechnicians(date)) return;
       state.returnToDayAfterAppointment = true;
       closeDayModal(false);
       const modeToggle = document.getElementById('bookingAccessibleToggle');
@@ -391,8 +392,12 @@
 
   function updateTechnicianBadges(button) {
     const workNames = state.technicianLeaveMonth === state.month ? state.workingTechniciansByDate : null;
-    const shown = state.technicianLeaveMonth === state.month
-      ? (workNames || state.bookableTechniciansByDate).get(button.dataset.date) || [] : [];
+    const workingIds = state.technicianLeaveMonth === state.month ? state.workingTechnicianIdsByDate?.[button.dataset.date] : null;
+    const shown = state.dateFilterSelected.size
+      ? state.dateFilterRoster.filter(tech => state.dateFilterSelected.has(tech.technicianId) &&
+          Array.isArray(workingIds) && workingIds.includes(tech.technicianId)).map(tech => tech.name)
+      : state.technicianLeaveMonth === state.month
+        ? (workNames || state.bookableTechniciansByDate).get(button.dataset.date) || [] : [];
     const label = shown.join('、');
     let badge = button.querySelector('.booking-date-technician-available');
     if (!label) badge?.remove();
@@ -594,7 +599,9 @@
           else if (state.dateFilterSelected.size < state.dateFilterLimit) state.dateFilterSelected.add(input.value);
           renderCalendar();
         });
-        label.append(input, document.createTextNode(tech.name));
+        const name = document.createElement('span');
+        name.textContent = tech.name;
+        label.append(input, name);
         return label;
       }));
     }
@@ -779,7 +786,7 @@
     const confirmed = Boolean(date && state.confirmedMonths.has(date.slice(0, 7)));
     const blocked = state.pendingBookingGate?.blocked === true;
     const reason = blocked ? '待確認預約已達上限，暫時無法新增預約。'
-      : bookingBlockReason(date) || (!confirmed ? '尚未確認此日期的開放狀態。' : '');
+      : bookingBlockReason(date) || (!confirmed ? '尚未確認此日期的開放狀態。' : '') || (!dateMatchesTechnicians(date) ? '此日不符合已選技師的上班日期。' : '');
     const holidays = state.holidaysByDate.get(date) || [];
     const isHoliday = holidays.length > 0;
     const phone = safePhoneBookingNumber(state.phoneBookingNumber);
@@ -1119,7 +1126,10 @@
     const technicianIds=loaded
       ? state.selectableTechniciansByDate?.[date] ?? (state.selectableTechniciansByDate ? [] : undefined)
       : state.technicianLeaveUnsupportedMonth===month ? undefined : null;
-    window.dispatchEvent(new CustomEvent('booking:date-technicians-updated',{detail:{date,technicianIds}}));
+    // Keep the legacy event shape when no date filter is selected; a new
+    // reservation receives the extra constraint only when the member chose staff.
+    const detail={date,technicianIds,...(state.dateFilterSelected.size?{selectedTechnicianIds:[...state.dateFilterSelected]}:{})};
+    window.dispatchEvent(new CustomEvent('booking:date-technicians-updated',{detail}));
   }
 
   function applyMonthTechnicianRoster(result,month) {
