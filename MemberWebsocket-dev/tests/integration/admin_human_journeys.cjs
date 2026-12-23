@@ -10,7 +10,7 @@ const {JSDOM,ResourceLoader,VirtualConsole}=require('jsdom');
 const {createRequire}=require('node:module');
 const spec=path.resolve(__dirname,'../browser/admin-human.spec.cjs');
 const pause=()=>new Promise(r=>setTimeout(r,20));
-async function eventually(fn){let error;for(let n=0;n<150;n++){try{return await fn();}catch(e){error=e;await pause();}}throw error;}
+async function eventually(fn,timeout){let error;const start=Date.now();for(let n=0;timeout===undefined?n<150:Date.now()-start<=timeout;n++){try{return await fn();}catch(e){error=e;await pause();}}throw error;}
 function visible(el){
   for(let n=el;n&&n.nodeType===1;n=n.parentElement){
     if(n.hidden||n.classList.contains('hidden')||n.style.display==='none')return false;
@@ -89,7 +89,7 @@ class Page {
   async close(){if(!this.dom)return;for(let n=0;n<20;n++){await pause();if(!this.pending){await pause();if(!this.pending)break;}}for(const observer of this.dom.window.__observers||[])observer.disconnect();this.dom.window.close();this.dom=null;}
 }
 function expectation(value,negate=false,poll=false,context=""){
-  const check=fn=>poll||value instanceof Locator?eventually(async()=>fn(poll?await value():value)):fn(value);
+  const check=(fn,timeout)=>poll||value instanceof Locator?eventually(async()=>fn(poll?await value():value),timeout):fn(value);
   const truth=(ok,message)=>assert.equal(Boolean(ok),!negate,message+(context?' '+context:''));
   return {get not(){return expectation(value,!negate,poll);},
     toEqual:expected=>check(v=>negate?assert.notDeepEqual(v,expected):assert.deepEqual(v,expected)),
@@ -99,7 +99,7 @@ function expectation(value,negate=false,poll=false,context=""){
     toMatch:expected=>check(v=>truth(expected instanceof RegExp && expected.test(String(v)), 'Pattern '+expected+' did not match '+v)),
     toHaveLength:expected=>check(v=>truth(v.length===expected,`${v.length} length ${expected}`)),
     toMatchObject:expected=>check(v=>{for(const [k,x]of Object.entries(expected))assert.deepEqual(v[k],x);}),
-    toBeVisible:()=>check(v=>truth(visible(v.nodes()[0]),'Visibility')),
+    toBeVisible:({timeout}={})=>check(v=>truth(visible(v.nodes()[0]),'Visibility'),timeout),
     toBeHidden:()=>check(v=>truth(!visible(v.nodes()[0]),'Hidden')),
     toBeFocused:()=>check(v=>truth(v.one().ownerDocument.activeElement===v.one(),'Focus')),
     toBeDisabled:()=>check(v=>truth(disabled(v.one()),'Disabled')),

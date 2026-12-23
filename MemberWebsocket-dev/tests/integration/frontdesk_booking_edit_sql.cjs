@@ -445,8 +445,59 @@ test('frontdesk edit changes service plus technician atomically, sends only scop
   assert.deepEqual(await sql('select participant_id from SHOP.booking_participant_reservations where booking_id=$1 and is_active',[assigned]),[]);
   assert.equal((await sql('select technician_id from SHOP.booking_participants where booking_id=$1',[assigned]))[0].technician_id,null);
   await sql("update SHOP.booking_settings set max_party_size=2");
+  // Install the current scoped edit implementation before the display-order
+  // migration, in actual release order (the earlier view-grant test rolls back).
+  let viewMigration=source('20261215134500_frontdesk_booking_view_grants.sql');
+  await h.db.exec(viewMigration.slice(0,viewMigration.indexOf('do $install_staff_views$')));
+  viewMigration=source('20261215142500_frontdesk_booking_view_workspace.sql');
+  await h.db.exec(viewMigration.slice(0,viewMigration.indexOf('create function platform_private.frontdesk_scoped_technician_workspace')));
+  viewMigration=source('20261124233000_frontdesk_modification_review_and_rejection_reasons.sql');
+  await h.db.exec(viewMigration.slice(0,viewMigration.indexOf('-- The existing reason IDs')));
+  await h.db.exec(source('20261215155500_frontdesk_booking_view_edit.sql'));
+  await h.db.exec(source('20261223070000_frontdesk_edit_service_display_order.sql'));
+  await sql("update SHOP.booking_service_types set sort_order=2 where name='FD'");
+  await sql("insert into SHOP.booking_service_types(name,sort_order) values('Other',0)");
   const parityOptions=await call('options',{bookingId:assigned});
   assert.equal(parityOptions.maxPartySize,2);
+  assert.deepEqual(parityOptions.serviceTypes,['Other','FD']);
+  assert.equal(parityOptions.services.find(x=>x.id===oldService).priceAmount,899);
+  assert.equal(parityOptions.services.find(x=>x.id===newService).priceAmount,799);
+  // AC-FD-EDIT-ELIGIBILITY: the card's projected reason must agree with
+  // the actual scoped transaction for future and elapsed bookings.
+  const readCard=async id=>(await sql('select platform_private.frontdesk_booking_json($1,$2) card',[s,id]))[0].card;
+  const adoptedEdit=(action,body)=>rpc('platform_merchant_source_frontdesk_request',[t.id,staff,login,now(),'desk-edit-fixture','booking.edit.'+action,body]);
+  assert.equal((await readCard(assigned)).editUnavailableReason,null,'future booking stays editable');
+  assert.equal((await adoptedEdit('options',{bookingId:assigned})).bookingId,assigned);
+  await h.db.exec('begin');
+  try {
+   // A pending row can remain in the queue after its start time.
+   // Simulate a booking that was valid when created and aged past its
+   // start, rather than invoking creation's intentional advance-date guard.
+   await h.db.exec('set constraints all immediate');
+   await sql('alter table SHOP.bookings disable trigger booking_enforce_advance_window');
+   await sql('alter table SHOP.bookings disable trigger bookings_zz_enforce_live_clock');
+   await sql("update SHOP.bookings set status='pending',booking_date=current_date-2 where id=$1",[assigned]);
+   await sql('alter table SHOP.bookings enable trigger booking_enforce_advance_window');
+   await sql('alter table SHOP.bookings enable trigger bookings_zz_enforce_live_clock');
+   assert.equal((await readCard(assigned)).editUnavailableReason,'started');
+   for(const route of [call,adoptedEdit]){
+    await h.db.exec('savepoint expired_edit');
+    try {await assert.rejects(route('options',{bookingId:assigned}),/FRONTDESK_EDIT_UNAVAILABLE/);}
+    finally {await h.db.exec('rollback to savepoint expired_edit; release savepoint expired_edit');}
+   }
+  } finally {await h.db.exec('rollback');}
+
+
+  // Telephone-origin mutations remain excluded by the original server guard.
+  await h.db.exec('begin');
+  try {
+   await sql("update SHOP.bookings set request_id=$2 where id=$1",[assigned,'PHONE-'+crypto.randomUUID()]);
+   assert.equal((await readCard(assigned)).editUnavailableReason,'phone');
+   await h.db.exec('savepoint phone_edit');
+   try {await assert.rejects(adoptedEdit('options',{bookingId:assigned}),/FRONTDESK_EDIT_UNAVAILABLE/);}
+   finally {await h.db.exec('rollback to savepoint phone_edit; release savepoint phone_edit');}
+  } finally {await h.db.exec('rollback');}
+
   const single=updatedOnsite.participants[0];
   const invalid=[{...single,items:[{serviceId:oldService,quantity:1},{serviceId:newService,quantity:1}]}];
   const parityInput={bookingId:assigned,expectedUpdatedAt:parityOptions.updatedAt};
@@ -538,6 +589,7 @@ test('frontdesk edit changes service plus technician atomically, sends only scop
    select boot.id,x.id,x.title,x.duration_minutes,x.price_amount,1 from boot cross join requested x`,
    [legacy,oldService,memberId,a,fixed,'BOOK-LEGACY-ADMIN-EDIT-'+crypto.randomUUID()]);
   assert.equal((await sql("select count(*)::int n from SHOP.booking_participants where booking_id=$1",[legacy]))[0].n,0);
+  assert.equal((await readCard(legacy)).editUnavailableReason,'incomplete');
   await sql("select SHOP.admin_update_booking_items_request($1,(select updated_at from SHOP.bookings where id=$1),$2,$3::jsonb)",
     [legacy,owner,JSON.stringify([{serviceId:newService,quantity:1}])]);
   const legacyJobs=await sql("select recipient from SHOP.notice_outbox where booking_id=$1 and event_key like 'admin-edit:technician:%'",[legacy]);

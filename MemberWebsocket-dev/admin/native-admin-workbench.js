@@ -18,7 +18,7 @@
   });
   const requiresConfirmation = action =>
     action === 'admin.booking.receipt.register' || action === 'admin.booking.receipt.dismiss' ||
-    action === 'admin.member-event-tickets.issue' || action === 'admin.member-grants.add' || action === 'admin.service-grants.add' || action === 'admin.booking.phone.create' || action === 'admin.booking.status.update' || action === 'admin.booking.status.complete' || action === 'admin.booking.status.no-show' || action === 'admin.booking.status.cancel' || action === 'admin.booking.completed.correct' || action === 'admin.booking.benefits.update' || action === 'admin.booking.cancellation.review' || action === 'admin.booking.participants.technicians.update' || action === 'admin.booking.participants.items.update';
+    action === 'admin.member-event-tickets.issue' || action === 'admin.member-grants.add' || action === 'admin.service-grants.add' || action === 'admin.booking.phone.create' || action === 'admin.booking.status.update' || action === 'admin.booking.status.complete' || action === 'admin.booking.status.no-show' || action === 'admin.booking.status.no-show-restore' || action === 'admin.booking.status.cancel' || action === 'admin.booking.completed.correct' || action === 'admin.booking.benefits.update' || action === 'admin.booking.cancellation.review' || action === 'admin.booking.participants.technicians.update' || action === 'admin.booking.participants.items.update';
 
   async function post(action, payload, scope, key) {
     const endpoint = new URL(config.supabaseFunctionUrl);

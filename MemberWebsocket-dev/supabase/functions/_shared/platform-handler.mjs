@@ -128,7 +128,7 @@ const SQL_ERRORS = {
   RECEIPT_NOT_FOUND:[404,'找不到這筆收據。'],
   RECEIPT_NOT_PENDING:[409,'這筆快照已處理或不在待審狀態。'],
   INVALID_BOOKING_TRANSITION:[409,'目前預約狀態不能取消，請重新載入。'],
-  BOOKING_NO_SHOW_TOO_EARLY:[409,'超過預約時間與適用寬限時間後才能標記無故未到。'],
+  BOOKING_NO_SHOW_TOO_EARLY:[409,'超過預約時間與適用寬限時間後才能標記爽約。'],
   BOOKING_NO_SHOW_NOT_ALLOWED:[409,'只有未進入快照審核的待確認或已確認預約可標記。'],
   BOOKING_NOT_FOUND:[404,'找不到這筆預約。'],
   CANCELLATION_NOT_PENDING:[409,'這筆預約目前沒有待確認的取消申請。'],
@@ -425,6 +425,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         const readBookingCompletionPreview=body.action==='admin.booking.status.complete.preview';
         const writeBookingCancel=body.action==='admin.booking.status.cancel';
         const writeBookingNoShow=body.action==='admin.booking.status.no-show';
+        const writeBookingNoShowRestore=body.action==='admin.booking.status.no-show-restore';
         const writeBookingComplete=body.action==='admin.booking.status.complete';
         const writeBookingConfirm=body.action==='admin.booking.status.update'&&body.status==='confirmed';
         const writeBookingReject=body.action==='admin.booking.status.update'&&body.status==='rejected';
@@ -444,7 +445,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         const readClientDisplay=body.action==='platform.client-display.get';
         const writeClientDisplay=body.action==='platform.title.save';
         const readAdmin=body.surface==='admin'&&(readBookingReceiptList||readBookingReceiptUrl||readBookingReceiptOptions||readBookingCompletionPreview||readPhoneSlots||bookingEditList||bookingServiceRead||bookingTechnicianRead||readRecordDetail||readCompletedCorrection||readBookingBenefits||readStatusRecords||readSentRooms||readCancellationRecords||readCancellationQueue||readBookingDay||readPendingBookingConfirmations||readMembership||readMemberDirectEventTicket||readNoticePresets||readGrantPresets||readServiceGrantCatalog||readServiceGrantPreview||(ticketRule&&ticketRule[2]===false)||readModuleLine||readClientDisplay||['admin.bootstrap','admin.sync.status','admin.terms.list','admin.pointcards.list'].includes(body.action)||nativeOfferReads.has(body.action)||nativeFixedReads.has(body.action)||nativeBookingReads.has(body.action)||nativeCatalogReads.has(body.action)||readTechnician||readTechnicianReview);
-        const writeAdmin=body.surface==='admin'&&(writeBookingReceiptRegister||writeBookingReceiptDismiss||writePhoneRegistration||bookingServiceEdit||bookingTechnicianEdit||writeCancellationDecision||writeCompletedCorrection||writeBookingBenefits||writeBookingCancel||writeBookingNoShow||writeBookingComplete||writeBookingConfirm||writeBookingReject||writeMemberStatus||writeMemberDirectEventTicket||writeMemberRemoval||writeMemberLogout||writeMemberGrant||writeServiceGrant||writeGrantPreset||writeRosterProfile||discardRosterProfile||(ticketRule&&ticketRule[2]===true)||writeModuleLine||writeClientDisplay||['admin.member-tiers.save','admin.terms.draft.save','admin.terms.activate'].includes(body.action)
+        const writeAdmin=body.surface==='admin'&&(writeBookingReceiptRegister||writeBookingReceiptDismiss||writePhoneRegistration||bookingServiceEdit||bookingTechnicianEdit||writeCancellationDecision||writeCompletedCorrection||writeBookingBenefits||writeBookingCancel||writeBookingNoShow||writeBookingNoShowRestore||writeBookingComplete||writeBookingConfirm||writeBookingReject||writeMemberStatus||writeMemberDirectEventTicket||writeMemberRemoval||writeMemberLogout||writeMemberGrant||writeServiceGrant||writeGrantPreset||writeRosterProfile||discardRosterProfile||(ticketRule&&ticketRule[2]===true)||writeModuleLine||writeClientDisplay||['admin.member-tiers.save','admin.terms.draft.save','admin.terms.activate'].includes(body.action)
           ||(pointsRoute&&body.action!=='admin.pointcards.list')||nativeOfferWrites.has(body.action)||nativeFixedWrites.has(body.action)||nativeBookingWrites.has(body.action)||nativeCatalogWrites.has(body.action)||offerCopy||writeTechnician);
         const isDesk=body.surface==='frontdesk'&&(readDesk||writeDesk);
         if(!isDesk&&!readAdmin&&!writeAdmin)
@@ -986,13 +987,14 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
               throw new PlatformError(503,'API_RESPONSE_UNCERTAIN','無法確認是否駁回，請先查看快照審核清單。');
             return json({ok:true,data:{dismissed:true}});
           }
-          if(writeBookingNoShow||writeBookingCancel){
+          if(writeBookingNoShow||writeBookingCancel||writeBookingNoShowRestore){
             const fields=new Set(['action','business','surface','workbenchSession','bookingId','expectedUpdatedAt','adminNote']);
             const expected=body.expectedUpdatedAt;
             if(Object.keys(body).some(key=>!fields.has(key))||typeof body.bookingId!=='string'||!uuid.test(body.bookingId)||
               !nativeDate(expected)||!validBookingCopyDate(expected.slice(0,10))||
               !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(expected)||
-              (body.adminNote!==undefined&&(typeof body.adminNote!=='string'||body.adminNote.length>500)))
+              (body.adminNote!==undefined&&(typeof body.adminNote!=='string'||body.adminNote.length>500))||
+              (writeBookingNoShowRestore && (typeof body.adminNote!=='string'||!body.adminNote.trim())))
               throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請重新確認預約版本與備註。');
             const permits=scope=>scope?.settingsOnly!==true&&scope?.features?.booking===true;
             if(!permits(tenant))throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通預約功能。');
@@ -1006,11 +1008,11 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
             if(!cfg.capabilities.dataPlaneVerified||!permits(cfg))
               throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通預約功能。');
             const bookingId=writeBookingCancel?body.bookingId.toLowerCase():body.bookingId;
-            const result=await db.rpc(writeBookingCancel?'platform_root_native_booking_cancel':'platform_root_native_booking_no_show',{
+            const result=await db.rpc(writeBookingCancel?'platform_root_native_booking_cancel':writeBookingNoShowRestore?'platform_root_native_booking_no_show_restore':'platform_root_native_booking_no_show',{
               p_slug:tenant.business,p_session_hash:digest,p_booking:bookingId,p_expected:expected,p_note:(body.adminNote??'').trim(),
             });
             if(result.error)throw databaseError(result.error);
-            const status=writeBookingCancel?'cancelled':'no_show';
+            const status=writeBookingCancel?'cancelled':writeBookingNoShowRestore?'confirmed':'no_show';
             if(result.data?.booking?.bookingId!==bookingId||result.data.booking.status!==status||
                (!writeBookingCancel&&typeof result.data.alreadyApplied!=='boolean'))
               throw new PlatformError(503,'API_RESPONSE_UNCERTAIN',writeBookingCancel

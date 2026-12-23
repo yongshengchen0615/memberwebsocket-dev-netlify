@@ -1,4 +1,4 @@
-import { replyScanSpec } from './reply.mjs';
+import { replyScanSpec, verifiedReplyDecisions } from './reply.mjs';
 import { validRelayDestination } from '../_shared/mobilerun-route-input.mjs';
 
 const HOST='https://api.mobilerun.ai/v1';
@@ -61,6 +61,15 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
     return result;
   }
   const route='/devices/'+deviceId;
+  async function inspectTask(id,stage='terminal_inspect_api'){
+    if(!TASK_ID.test(id??''))throw Error('RELAY_TASK_ID_INVALID');
+    return await observe(stage,async()=>{
+      const r=await call('/tasks/'+id);
+      if(r?.task?.id!==id||r.task.deviceId!==deviceId)throw Error('RELAY_TASK_DEVICE_MISMATCH');
+      const metrics=terminalMetrics(r.task);
+      return {terminal:r.task.terminal===true,status:r.task.status,output:r.task.output,...(metrics?{metrics}:{})};
+    },result=>result.terminal);
+  }
   return {
     async status(){
       const r=await call(route);
@@ -113,14 +122,23 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
         return r.id;
       });
     },
-    async inspect(id){
-      if(!TASK_ID.test(id??''))throw Error('RELAY_TASK_ID_INVALID');
-      return await observe('terminal_inspect_api',async()=>{
-        const r=await call('/tasks/'+id);
-        if(r?.task?.id!==id||r.task.deviceId!==deviceId)throw Error('RELAY_TASK_DEVICE_MISMATCH');
-        const metrics=terminalMetrics(r.task);
-        return {terminal:r.task.terminal===true,status:r.task.status,output:r.task.output,...(metrics?{metrics}:{})};
-      },result=>result.terminal);
+    async inspectReplyScan(entry){
+      // Check current scan scope and the bound task ID before reading provider
+      // output. The result is a semantic observation, never confirmation authority.
+      replyScanSpec(entry);
+      if(!TASK_ID.test(entry?.taskId??'')||!authorizeReplyScan||await authorizeReplyScan(entry)!==true)
+        throw Error('REPLY_SCAN_UNAUTHORIZED');
+      const task=await inspectTask(entry.taskId,'reply_scan_inspect_api');
+      if(!task.terminal)return {terminal:false,outcome:'waiting',candidates:[],review:[]};
+      const output=task.output;
+      if(task.status!=='completed'||output?.outcome!=='observed'||output.chat!==entry.chat||
+        output.chatUnique!==true||!Array.isArray(output.observations)||output.observations.length>20)
+        return {terminal:true,outcome:'uncertain',candidates:[],review:[],...(task.metrics?{metrics:task.metrics}:{})};
+      const observations=verifiedReplyDecisions(entry,output);
+      return {terminal:true,outcome:'observed',
+        candidates:observations.filter(row=>row.decision==='success').map(row=>row.reference),
+        review:observations.filter(row=>row.decision==='review').map(row=>row.reference),...(task.metrics?{metrics:task.metrics}:{})};
     },
+    inspect:inspectTask,
   };
 }

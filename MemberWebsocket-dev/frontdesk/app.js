@@ -546,10 +546,14 @@
    }else if(booking.cancellationPending){
     const hint=node('p','取消申請待審核，請交由商家管理員處理。');hint.className='frontdesk-cancellation';card.append(hint);
    }
-   if(editor&&['pending','confirmed'].includes(booking.status)&&!booking.cancellationPending&&
-      (booking.participants||[]).length){
-    const edit=node('button','修改預約');edit.type='button';edit.className='frontdesk-refresh';
-    edit.addEventListener('click',()=>void openBookingEditor(booking,edit));card.append(edit);
+   if(editor&&['pending','confirmed'].includes(booking.status)&&!booking.cancellationPending){
+    if(booking.editUnavailableReason){
+     const hint=node('p',window.FrontdeskBookingEditForm.unavailableMessage(booking.editUnavailableReason));
+     hint.className='frontdesk-note';card.append(hint);
+    }else if((booking.participants||[]).length){
+     const edit=node('button','修改預約');edit.type='button';edit.className='frontdesk-refresh';
+     edit.addEventListener('click',()=>void openBookingEditor(booking,edit));card.append(edit);
+    }
    }
    list.append(card);
   }

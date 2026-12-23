@@ -101,3 +101,35 @@ test('ordinary settings route derives tenant from the verified selected store an
  assert.equal((await run(true)).status,200);
  const last=calls.at(-1);assert.equal(last.args.p_root,false);assert.equal(last.args.p_actor,actor);assert.equal(last.args.p_tenant,a);
 });
+
+test('reply inspection verifies current scan scope and provider task before returning minimal candidate references',async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const deviceId='10000000-0000-4000-8000-000000000098',calls=[];
+ const entry={...scope,id:a,dispatchLease:b,taskId:'scan-bound'};
+ let provider={id:'scan-bound',deviceId,terminal:true,status:'completed',output:{
+  outcome:'observed',chat:scope.chat,chatUnique:true,observations:[candidate(a,{replyText:'已幫您完成登記'}),candidate(b,{replyText:'尚未預約成功'}),candidate(c)]
+ }};
+ const fetchImpl=async(url,opts)=>{calls.push({url,method:opts.method});return new Response(JSON.stringify({task:provider}));};
+ const unauthorised=mobilerunPhone({key:'mock',deviceId,fetchImpl});
+ await assert.rejects(unauthorised.inspectReplyScan(entry),/REPLY_SCAN_UNAUTHORIZED/);
+ assert.equal(calls.length,0);
+ const phone=mobilerunPhone({key:'mock',deviceId,fetchImpl,authorizeReplyScan:async x=>x.id===a&&x.dispatchLease===b&&x.taskId==='scan-bound'});
+ await assert.rejects(phone.inspectReplyScan({...entry,taskId:'other-task'}),/REPLY_SCAN_UNAUTHORIZED/);
+ assert.equal(calls.length,0);
+ assert.deepEqual(await phone.inspectReplyScan(entry),{terminal:true,outcome:'observed',candidates:[a],review:[b]});
+ assert.equal(calls.length,1);
+ assert.equal(calls[0].url,'https://api.mobilerun.ai/v1/tasks/scan-bound');
+ assert.equal(calls[0].method,'GET');
+ const complete=provider;
+ provider={...complete,creditsUsed:2.5,steps:4,createdAt:'2026-12-23T01:00:00Z',claimedAt:'2026-12-23T01:00:02Z',finishedAt:'2026-12-23T01:00:05Z'};
+ assert.deepEqual(await phone.inspectReplyScan(entry),{terminal:true,outcome:'observed',candidates:[a],review:[b],metrics:{providerQueueMs:2000,providerRunMs:3000,steps:4,taskCredits:2.5}});
+ provider=complete;
+ provider={...provider,output:{...provider.output,chat:'另一聊天室'}};
+ assert.deepEqual(await phone.inspectReplyScan(entry),{terminal:true,outcome:'uncertain',candidates:[],review:[]});
+ provider={...provider,deviceId:'other'};
+ await assert.rejects(phone.inspectReplyScan(entry),/RELAY_TASK_DEVICE_MISMATCH/);
+ provider={id:'scan-bound',deviceId,terminal:false,status:'running',output:{replyText:'私密原文'}};
+ assert.deepEqual(await phone.inspectReplyScan(entry),{terminal:false,outcome:'waiting',candidates:[],review:[]});
+ provider={id:'scan-bound',deviceId,terminal:true,status:'failed',output:{replyText:'私密原文'}};
+ assert.deepEqual(await phone.inspectReplyScan(entry),{terminal:true,outcome:'uncertain',candidates:[],review:[]});
+});

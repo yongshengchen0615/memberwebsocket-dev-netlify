@@ -1405,7 +1405,7 @@
     calendar: [['event', '活動'], ['holiday', '休假日']],
     bookings: [
       ['pending', '待確認'], ['confirmed', '已確認'], ['cancellation_requested', '取消申請'],
-      ['cancelled', '已取消'], ['completed', '已完成'], ['rejected', '已拒絕'], ['no_show', '無故未到'],
+      ['cancelled', '已取消'], ['completed', '已完成'], ['rejected', '已拒絕'], ['no_show', '爽約'],
     ],
   });
 
@@ -1978,7 +1978,9 @@
         const title=document.createElement('h4');title.textContent='可預約技師';
         const label=document.createElement('label');
         const enable=document.createElement('input');enable.type='checkbox';enable.checked=record.allowedTechnicianIds!==null;
-        label.append(enable,document.createTextNode('只允許預約以下技師'));
+        label.className='member-technician-enable';
+        const enableText=document.createElement('span');enableText.textContent='只允許預約以下技師';
+        label.append(enable,enableText);
         const help=document.createElement('p');help.textContent='不勾選限制代表不限。啟用限制後，會員必須指定允許的技師；若沒有選擇任何技師，會員將無法線上預約。';
         const choices=document.createElement('fieldset');choices.setAttribute('aria-label','允許的技師');
         const selected=new Set(record.allowedTechnicianIds||[]);
@@ -1988,7 +1990,8 @@
           seen.add(item.technicianId);
           const row=document.createElement('label');
           const check=document.createElement('input');check.type='checkbox';check.value=item.technicianId;check.checked=selected.has(item.technicianId);
-          row.append(check,document.createTextNode(item.name));choices.append(row);
+          const name=document.createElement('span');name.textContent=item.name;
+          row.append(check,name);choices.append(row);
         }
         const missing=[...selected].filter(id=>!seen.has(id)).length;
         if(missing){const info=document.createElement('p');info.textContent=`原有 ${missing} 位技師目前未開放，儲存時只保留目前選擇的技師。`;choices.append(info);}

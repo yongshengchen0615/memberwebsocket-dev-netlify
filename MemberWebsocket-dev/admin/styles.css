@@ -1580,7 +1580,16 @@ html[data-theme] .tier-combined-card {
 
 .member-technician-policy { grid-column:1 / -1; min-width:0; padding:12px; border:1px solid var(--line, #b6b6b6); border-radius:12px; }
 .member-technician-policy[hidden] { display:none; }
-.member-technician-policy fieldset { display:flex; flex-wrap:wrap; gap:8px 16px; min-width:0; margin:8px 0; }
-.member-technician-policy label { display:inline-flex; align-items:center; gap:8px; min-height:44px; max-width:100%; overflow-wrap:anywhere; }
-.member-technician-policy label input { flex:none; }
-.member-technician-policy p { overflow-wrap:anywhere; }
+.member-technician-policy fieldset { display:flex; flex-wrap:wrap; gap:8px; min-width:0; max-width:100%; margin:0; padding:8px; border:1px solid var(--theme-border,var(--line)); border-radius:10px; }
+.member-technician-policy label { display:inline-flex; align-items:center; gap:8px; min-height:44px; min-width:0; max-width:100%; padding:8px 12px; box-sizing:border-box; color:var(--theme-text,var(--ink)); cursor:pointer; }
+.member-technician-policy .member-technician-enable { width:100%; border-radius:10px; background:var(--theme-surface-muted,var(--paper)); }
+.member-technician-policy fieldset label { border:1px solid var(--theme-border,var(--line)); border-radius:10px; background:var(--theme-surface-raised,var(--paper)); }
+.member-technician-policy label:has(input:checked) { border-color:var(--theme-accent,var(--green)); box-shadow:inset 0 0 0 1px var(--theme-accent,var(--green)); }
+.member-technician-policy label:focus-within { outline:2px solid var(--theme-accent,var(--green)); outline-offset:2px; }
+.member-technician-policy label input[type="checkbox"] { flex:0 0 18px; width:18px; height:18px; min-width:18px; max-width:18px; min-height:18px; margin:0; padding:0; accent-color:var(--theme-accent,var(--green)); }
+.member-technician-policy label span { min-width:0; overflow-wrap:anywhere; white-space:normal; line-height:1.4; }
+.member-technician-policy fieldset:disabled { opacity:.65; }
+.member-technician-policy fieldset:disabled label { cursor:default; }
+.member-technician-policy form { gap:8px; }
+.member-technician-policy h4, .member-technician-policy p { margin:0; overflow-wrap:anywhere; }
+.member-technician-policy p { font-size:.875rem; line-height:1.5; }

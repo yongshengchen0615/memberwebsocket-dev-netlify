@@ -110,7 +110,7 @@
   // Move existing editor rows between the available and selected sections.
   // Their native inputs and listeners remain the source of truth: duration,
   // quantity, server payloads and permission checks stay with each editor.
-  function mountEditableRows(container, entries, participantIndex) {
+  function mountEditableRows(container, entries, participantIndex, serviceTypes = []) {
     const selectionState = {};
     const create = (tag, className, text) => {
       const element = document.createElement(tag);
@@ -136,10 +136,14 @@
           if (entry.check.checked !== selected) continue;
           const name = String(entry.category || '').trim() || '其他';
           const key = window.BookingServiceTypeColor?.normalize(name) || name.toLowerCase();
-          if (!groups.has(key)) groups.set(key, { name, entries: [] });
+          if (!groups.has(key)) groups.set(key, { key, name, label: name, entries: [] });
           groups.get(key).entries.push(entry);
         }
-        for (const [key, group] of groups) {
+        const sorter = window.BookingServicePriceSort;
+        const groupRows = Array.from(groups.values());
+        const visibleGroups = sorter?.sortGroupsByType(groupRows, serviceTypes) || groupRows;
+        for (const group of visibleGroups) {
+          const key = group.key;
           const section = create('section', 'booking-phone-service-group service-type-group');
           const options = create('div', 'service-picker booking-editable-service-options');
           if (!selected) {
@@ -153,7 +157,8 @@
           }
           section.setAttribute('aria-label', group.name + '服務');
           section.append(create('strong', '', group.name + '（' + group.entries.length + '）'), options);
-          for (const entry of group.entries) {
+          const visibleEntries = !selected && sorter ? sorter.sortEntriesByPrice(group.entries, entry => entry.service) : group.entries;
+          for (const entry of visibleEntries) {
             entry.action.textContent = selected ? '移除' : '增加';
             entry.action.setAttribute('aria-label', entry.action.textContent + ' ' + entry.title);
             entry.action.className = selected ? 'selected-service-remove' : 'service-add-button';

@@ -122,7 +122,7 @@
      if(help)card.append(node('p',help,{class:'booking-risk-record-hint'}));
      card.append(list);records.append(card);
     };
-   const effects={revoke:'撤銷這筆爽約計次，依原政策快照重新核對限制；保留原事件與稽核。',release:'只解除指定限制，保留爽約計次與稽核。'};
+   const effects={revoke:'撤銷這筆爽約計次並回到確認預約，依原政策快照重新核對限制；保留原事件與稽核。',release:'只解除指定限制，保留爽約計次與稽核。'};
    const action=(label,kind,body,record)=>{
     const button=node('button',label,{type:'button',class:'button button-outline','data-risk-action':kind});
     button.addEventListener('click',()=>{
@@ -139,9 +139,10 @@
    if(!(current.events||[]).length)events.append(node('li','目前沒有爽約計次紀錄。',{class:'booking-risk-empty'}));
    for(const e of current.events||[]){
     const li=node('li');li.append(node('p',`${member(e)} · ${time(e.occurred_at)} · ${e.revoked_at?'已撤銷':'有效爽約'}`));
-    detail(li,'預約：'+e.booking_id+'；服務結束：'+time(e.occurred_at)+'；標記：'+time(e.marked_at));
+    detail(li,'預約：'+e.booking_id+'；預約時間：'+time(e.occurred_at)+'；標記：'+time(e.marked_at));
     if(e.revoked_at)detail(li,'撤銷：'+time(e.revoked_at)+'；原因：'+(e.revoke_reason||'未提供'));
-    else li.append(action('撤銷誤判','revoke',{bookingId:e.booking_id},e));events.append(li);
+    else if(e.booking_updated_at)li.append(action('撤銷誤判','revoke',{bookingId:e.booking_id,expectedUpdatedAt:e.booking_updated_at},e));
+    else detail(li,'請重新讀取紀錄後撤銷。');events.append(li);
    }
    recordGroup('最近 100 筆計次',events,'可撤銷誤判爽約，保留原事件與操作紀錄。');
    const restrictionList=node('ul','',{class:'booking-risk-record-list'});

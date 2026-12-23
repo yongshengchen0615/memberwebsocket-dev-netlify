@@ -447,10 +447,10 @@
           renderBenefits();
         });
         row.append(check,choice,minutesLabel,quantityLabel);
-        editableRows.push({category:service.service_type,title:title.textContent,row,check});
+        editableRows.push({category:service.service_type,title:title.textContent,service:{title:service.title,serviceId:service.id,priceAmount:service.price_amount},row,check});
       });
 
-      window.BookingServiceCategoryPicker.mountEditableRows(itemsRoot,editableRows,index);
+      window.BookingServiceCategoryPicker.mountEditableRows(itemsRoot,editableRows,index,options.serviceTypes);
 
       const noteField = document.createElement('label');
       noteField.className = 'accessible-admin-field';

@@ -77,6 +77,7 @@
   "adminCalendarDayCopyReview": "管理端原預約日檢視使用專用完整同日日程，而非固定筆數月格資料。驗證大於三筆、空日、跨夜、選日期與撤權；只複製必要欄位，不包含電話與不屬於日曆的資料。",
   "version": 1,
   "sharedDeskForegroundReconciliationReview": "2026-12-07：共用櫃檯回到前景仍走 LINE 驗證與商家授權；僅在同一已核准帳號、同一範圍且全部授權相符時保留編輯草稿，不重讀清單。撤權、失效及較晚到達的舊授權回覆維持清除，既有人工重新整理及其他管理旅程不變。新增 AC-SHARED-RESUME-001／002／003。",
+  "frontdeskEditAvailabilityReview": "2026-12-23：一般及共用櫃檯原核准預約卡依伺服器既有修改資格顯示原因；逾時待確認仍可審核但不顯示修改，未開始可修改；電話及不完整資料原限制不變。兩條320px Chromium RED/GREEN及隔離編輯交易驗證，未新增或刪除管理員旅程、無額外網路呼叫。",
   "frontdeskMemberEditParityReview": "2026-12-06：既有獨立及共用櫃檯改單沿用逐位卡片，日期與份數不改；服務選擇按用戶端類型色盤，同一位同類型不可重複，保留一般項目搭配加購。預覽與儲存使用該筆預約商家的有效人數上限；既有超限資料不自動移除。保留商家授權、狀態、原始資料、通知與重試機制；由原櫃檯與共用入口瀏覽器旅程及 SQL 交易測試驗證。",
   "merchantOperatorActionReview": "總管理員在此管理員獨立功能權限設定操作細項；原申請管理員沿用商家功能編輯器，LINE 及網頁抬頭仍用原有獨立授權。未變更既有管理旅程及商家額度。AC-DETAILS-001～003 涵蓋 scope 分流、舊權限相容與手機同商家儲存、不影響他店；完整發布驗收另以實際結果為準。",
   "adminReceiptLayoutRetakeReview": "2026-12-20：快照審核開始時間維持原生時間欄、空值與既有時間語意；讓預約處理區說明、分頁和內容維持在卡內。三尺寸測原生欄與兩種預約分頁，不改資料、審核權限或後端。iPhone LINE 實機由原入口複驗。",
@@ -185,19 +186,19 @@
   "rootBookingSettlementReview": "2026-12-21：總管按日已確認會員預約沿用結算預覽，點開才讀當時價格、服務與票券；platform-access 三條路徑驗一般結算、停用會員確認、結果不明禁止重送。原 BOOKING_DISABLED_MEMBER_SETTLEMENT 兩條一般管理端旅程保留。快照與同版 TEST 發布尚待驗證。",
   "mobilerunSettingsRound2Review": "2026-12-22：總管理員各商家既有 LINE 轉傳對話框，按鈕移至點數設定之後並統一為儲存；逐列聊天室編輯可取消並回復原值。platform-access.spec.cjs AC-895-ROUND2 核對取消、欄位唯讀、四種寬度、設定順序、關閉後儲存及重新讀取；AC-895、AC-RELAY-LIST、AC-RELAY-MULTI 及 mobilerun-legacy-contact 原旅程保留，只調整要求變更的按鈕名稱及位置；商家隔離、啟用、點數與原送出條件未變。",
   "reviewedSources": {
-    "admin/booking-relay-rooms.js": "8df12424520a970717133f5b45d93250f28e30e4bfe11193dddbdb64e37831d6",
+    "admin/booking-relay-rooms.js": "36047da337abdc78c54af3435439775690235a484078fa6f9eac886130374274",
     "admin/technician-portal-admin.js": "9e98c0ee2e7760496b41b7c1c03fb6279ce56f1219c4cb6c7d362a53dcdde434",
-    "frontdesk-shared/app.js": "276cf5016efcb4c7e40be8bd0c2e2b5e8cdb70f63371a47110c3c6f0a5ec5fc0",
+    "frontdesk-shared/app.js": "432e420994de5a62569b8ae74f666394fd0463a5f1c26d6b52cad4ef3973a2d7",
     "frontdesk-member-edit-comparison.js": "70315bdbd21a8dd39f0cfeac0091769c537c45ff292ee86ac3e6e309e04374c3",
     "frontdesk-edit-form.css": "e09b11168151113b60d53a683e6d39add0f70f82b7243b5373a8072f4259227a",
-    "frontdesk-edit-form.js": "b2b5a1beb5e2059609a1e648842eb42776cb91f688ec22456a27fe3fd4899457",
-    "frontdesk-shared/index.html": "eb66114baa42ee6521c4c3776cad26855468f638128543cb36cd03f3db5277fa",
+    "frontdesk-edit-form.js": "965467e17a7bf65f900813c552392999d5f339101808848e4b5c673f44a8e102",
+    "frontdesk-shared/index.html": "0a94e37a8438530c50718dbe4ca39fd83a2b660bb66a77cbc8730eeff49fca10",
     "merchant-name-editor.js": "c9e8a6b5bc40472bd53d9d57244d51bb7e850901dd41e475ff34f47b8214863d",
     "merchant-name-editor.css": "3cd520f804df4fd043903a8e61598f3e9f406d3160a70846ecb52424d6c86138",
     "admin/client-title-shortcut.js": "e58a075b65e2ad51f2f92b52c9aec6e6127a3c135f791b98bca52fe1a55238a4",
     "admin/booking-admin-ux.js": "392b8dd3e4e82c06d553e22e5eb92a630668de5c8dbf3c92bcedde9afed306fa",
-    "admin/index.html": "42f073f0d75d3b5d675e7dc0f10c4482936ca3040d8881f99fb26bff620e89c2",
-    "admin/app.js": "752115d125bd02958bbaf97e9eaab29a435ba8440ce4e5770651cf82de467520",
+    "admin/index.html": "b80f7277a18f0e2190c57fba205b1ec00a4a9c49310d106e98204af1fcb42770",
+    "admin/app.js": "9ad4b1fd745c247c7f4b7788b0da19e63285c535548714416661cb46a39a4449",
     "admin/member-workspace-tabs.js": "3dfa5e2758a2249c65326ead147a07440e1df2e01c87c828b9cefd8e66aea0a1",
     "admin/terms.js": "428cd037f1daa11ac92212bc918b44c675b943fec4ef3b6f9f4254e15dc8b6d6",
     "admin/grant-automation.js": "097b459e2c5116afed6b31f0cade7bcc82d45e68460927569f4e4a21636b1610",
@@ -207,20 +208,20 @@
     "admin/fixed-ticket-calendar-option.js": "4e5ba8dfb098237023694d2a5d4382f10d71d9cea2aaec54b4c971ded4b526cf",
     "admin/pointcard-redemption-limit.js": "33a207b12800ca75ea92a9112d16116d158e6a33e3d31a854db838fea58745d4",
     "admin/event-ticket-redemption-limit.js": "e7c7b020fd0d9fefec973dc7ed739e60d2d4961537a9cc28ed3308e0fda988e8",
-    "admin/booking-panel.js": "9e916bad5e29ddd7ad848c4cd388648acdd0ae4560c63a0588ed27a1f0c0a185",
-    "admin/booking-panel-core.js": "61559b8a2a40d76528f96020a419e0319ac1579de762ce89fad57aac5dc01f52",
+    "admin/booking-panel.js": "2e2bfa7c2e1dde43dfc873002718b1ba99660391d5a5348f7c844b39fc97c694",
+    "admin/booking-panel-core.js": "2cfd1814743cf62544efb223b1fd4d9af66c161a295ce3720cfecadd6f66bea4",
     "admin/booking-resources.js": "9e3186cdca267bd219ab6a59df60adcd27aa57759aa53186ad77950d15425663",
     "admin/booking-always-open.js": "9cb236902a7f3f36cf3fe4c3f13fbbac622f000c72d36ec34f7d4dde08e6e54a",
     "admin/booking-cancellation-sync.js": "f54ba76f93a866ccd8161f4aa8807753a4619566e756d94fc2bdc37e869c3f61",
     "admin/booking-receipt-admin.js": "a1fa4d5b78cc911fbfd0bc4137ada79b68ab8a2ffd5a4267b7d791c856331e41",
-    "admin/booking-accessible-admin.js": "3605a573938a7cc6c75266664d2686632fd413176241b94bb91982a8f64cb163",
+    "admin/booking-accessible-admin.js": "8efae591cd77cfb7cae145db96722c5566d921876313449f5df83ad93cf58822",
     "admin/ticket-visibility.js": "974db8bd1819d720713299ea83bb48490702cd876ba7ce9522953423abcdb9d1",
     "admin/workspace.html": "aa9fb938e5cce8cf601794932981c3cf9be828f6526ff33b6602c8ea384dfaa7",
     "platform/app.js": "1e121db5f87c04a04b0d697f877abed365db60d2831460ab55b802a213d9270e",
     "admin/business-workspace.js": "0f6a78a576cddf5a863e014346f0bbb6d89b026c0c40d7b4e44941f615623dc3",
     "business-context.js": "ad86aa4d2c42b47c3e491261cc24f9167b067c5b5e07119689075b21a9ce5d5b",
     "admin/business-line-settings.js": "9be4b57a4b67222c05261acb2df6b7b2873e43e3468a51ad2ed911564501f53a",
-    "admin/booking-risk.js": "e1e69d2228ddeef7237c3ca199bbdc949e064d136e03f774d2fe3cc662b406f3",
+    "admin/booking-risk.js": "f537196596a7de6a81a9e973698c6413a10292abe9f797b8d5117c8a4958c9bd",
     "platform/index.html": "7ed2c14e60db56afdc8ec8d6369936ab6eee708af2a86556222e0d3447c893f8",
     "admin/productized-workspace.js": "236a4a4682518d4564609472bf6fe077de4d03dff835a8ca207144c876ee0286",
     "platform/mobilerun-settings.js": "23f3abdeee645a6aa4a49f6316c6b335507a3fc12177c9f2c8ea108cf5d58158",
@@ -228,9 +229,9 @@
     "admin/business-line-settings.css": "5b900edfb451b64e4bc712ddde86abf2cb7a735e52335f0a996d8c40c946c249",
     "booking/common.js": "4d12219263791165a45eab7e0f54ddf3469dba177b4701d6d2e424495d408f6e",
     "admin/frontdesk-settings.js": "3613c7d0db800ea4fe5f3654416a64452b5b7cb3bef0aa85ca2e71a1ca816688",
-    "frontdesk/app.js": "21a2609990a4df7e6c848f100998d79b8d81ac459e6f26534478bfed6819f457",
+    "frontdesk/app.js": "0d5c0a090f8c531bbf732342301724d397f7d80c69e8a48c0365a33edd637061",
     "frontdesk/styles.css": "0ff24b33c5445b775a9a5d03dcc0e3514968923f2c69d4ab3339b279cffc8a3d",
-    "frontdesk/index.html": "f9c4bcf409430223632756775f9cae250212d3202302de8775b7de33722eabdf",
+    "frontdesk/index.html": "b1635a67840b2c085a68c42f32e7f46dd3df155709197e1c0ef1b2d578beeca1",
     "admin/frontdesk-settings/index.html": "585a52cf682a864c4ef6a1b79b30d7beb4966f34360d5c8ea147dce05c84c7d1",
     "admin/frontdesk-settings/frontdesk-settings-page.js": "ab46091c7df90cd96cc00ef66a64ea0c120e631d2207cab7a191144294803be5",
     "admin/frontdesk-settings/frontdesk-settings-page.css": "a7ab53c049696b81d03a7f16875061450def8419f92978be5f9dcbb5dab21772",
@@ -243,7 +244,7 @@
     "calendar/styles.css": "de9cc17dd8356ddf41855aef3c74d11113bd86392b2d3ab646c5972f0535ac9e",
     "supabase/functions/api/index.ts": "575c47298257c408f4fb7f0633e1d40223edd3daf7509b44ac0a93cf1311406b",
     "supabase/functions/_shared/offer-accent.mjs": "803e42777a3076492f265f602cf91655dfb2410cafc53740c7570b9a6bb233ee",
-    "admin/booking-panel.css": "7b207fa0c0fdbbfa0cd30488552608db81c8de965daaafeade32ecfd5f63e71a"
+    "admin/booking-panel.css": "f5a1d0e7fed21ff06a613e3225864e530ef5d094b80bebf59dfd24e8e3282044"
   },
   "features": [
     {
@@ -270,6 +271,7 @@
       "cases": [
         "MEMBER_360",
         "MEMBER_TECHNICIAN_POLICY",
+        "MEMBER_TECHNICIAN_POLICY_LAYOUT",
         "RUNNER_ADMIN_MEMBER_MODALS",
         "RUNNER_MEMBER_MODAL_FAILURE"
       ]
@@ -823,12 +825,14 @@
     {
       "id": "booking.no-show",
       "module": "booking",
-      "name": "待確認與已確認一般預約人工標記無故未到、二次確認、列表與數量同步",
+      "name": "待確認與已確認一般預約人工標記爽約、二次確認、撤銷回確認與列表數量同步",
       "cases": [
         "BOOKING_NO_SHOW_390",
         "BOOKING_NO_SHOW_1280",
         "BOOKING_CONFIRMED_NO_SHOW_390",
-        "BOOKING_CONFIRMED_NO_SHOW_1280"
+        "BOOKING_CONFIRMED_NO_SHOW_1280",
+        "BOOKING_NO_SHOW_RESTORE",
+        "BOOKING_NO_SHOW_GRACE_LIVE"
       ]
     },
     {
@@ -1137,5 +1141,5 @@
   "coadminNoticeBindingReview": "2026-12-22｜共同管理員個人 LINE 通知不再依賴商家擁有者或會員 LINE 修改權；既有原申請人入口與其餘會員、預約、點數、活動工作旅程維持。已新增 merchant-recipient-simple-binding.spec.cjs 的共同管理員實際按鈕、綁定、試送、撤權個案與 booking_notification_events.cjs 合成資料三人收件及負向檢查，保留 root_owned_admin_line_permissions.test.js 的限制。未開通及撤權不得取得本人通知資格；不增正式 LINE 發送。此處是變更盤點，不代表 CI 或 TEST 部署紀錄。 13:30 審查提出收合中不確定通知試送之重複風險，Chromium 先 RED 後 GREEN：收合停止驗證計時但保留同一個 panel、in-flight 及 retry requestId，撤權清除整個區域。",
   "lineMerchantScenarioReview": "2026-12-22：商家 LINE 設定僅新增同商家已驗證名稱投影與唯讀通知情境；權限、LIFF、通知 Channel、個人綁定、發送及重試原規則不改，原 62 個管理端操作旅程不移除。新增同店更名、舊版回覆、切店、窄畫面及中央商家列表實際隔離後端測試。完整同版回歸、CI、審查與 TEST 發布仍須另行確認。",
   "bookingCalendarMonthReview": "2026-12-23 #894：維持原 BOOKING_SHARED_SETTINGS 旅程及原夜間工作、時段、定位、電話設定，新加曆月上限欄位，測設定 1、儲存後重整仍為 1。總管原生設定交易另測空值、0、舊版省略、權限、版本衝突，既有測試未移除。完整同版回歸及部署仍待。",
-  "memberTechnicianPolicyReview": "2026-12-23 #894：新增 MEMBER_TECHNICIAN_POLICY 320px 會員360旅程，儲存指定技師、讀回、恢復不限；原 MEMBER_360 及狀態、發放、歷史測試保留。同店總管原生交易、版本衝突及權限另驗證。"
+  "memberTechnicianPolicyReview": "2026-12-23 #894：新增 MEMBER_TECHNICIAN_POLICY 320px 會員360旅程，儲存指定技師、讀回、恢復不限；原 MEMBER_360 及狀態、發放、歷史測試保留。同店總管原生交易、版本衝突及權限另驗證。12/23 第一輪：原保存旅程保留；新增 MEMBER_TECHNICIAN_POLICY_LAYOUT 覆蓋320、390、768、1280窄版/桌機與緊湊原生勾選，總管獨立合成UI測試與原有授權交易不變。"
 }

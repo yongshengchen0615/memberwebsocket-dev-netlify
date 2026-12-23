@@ -26,7 +26,7 @@ test('AC-RISK-UX-002/003: enable and disable require readable consent; cancellat
  }finally{h.dom.window.close();}
 });
 test('AC-RISK-UX-005/006/009: each action confirms exact target, reason and effect; cancel restores focus without a write',async()=>{
- const data={policy,events:[{booking_id:'booking-A',member_id:'member-A',member_code:'QA-A',occurred_at:'2026-10-24T00:00:00Z'}],restrictions:[{id:'restriction-A',member_id:'member-A',member_code:'QA-A',source_booking_id:'booking-A',starts_at:'2026-10-24T00:00:00Z',ends_at:'2099-01-01T00:00:00Z'}],appeals:[{id:'appeal-A',member_id:'member-A',member_code:'QA-A',restriction_id:'restriction-A',reason:'合成申覆',created_at:'2026-10-25T00:00:00Z'}]};
+ const data={policy,events:[{booking_id:'booking-A',member_id:'member-A',member_code:'QA-A',occurred_at:'2026-10-24T00:00:00Z',booking_updated_at:'2026-10-24T00:01:00Z'}],restrictions:[{id:'restriction-A',member_id:'member-A',member_code:'QA-A',source_booking_id:'booking-A',starts_at:'2026-10-24T00:00:00Z',ends_at:'2099-01-01T00:00:00Z'}],appeals:[{id:'appeal-A',member_id:'member-A',member_code:'QA-A',restriction_id:'restriction-A',reason:'合成申覆',created_at:'2026-10-25T00:00:00Z'}]};
  const h=setup(async()=>data,data);
  try{
   for(const [label,target,effect]of [['撤銷誤判','booking-A',/撤銷.*計次/],['人工解除','restriction-A',/保留.*計次/]]){
@@ -37,6 +37,8 @@ test('AC-RISK-UX-005/006/009: each action confirms exact target, reason and effe
   }
   h.consent(true);h.button('人工解除').click();await tick();assert.equal(h.calls.length,1);assert.equal(h.calls[0].action,'release');
   assert.match(h.root.querySelector('[role=status]').textContent,/人工解除/);assert.equal(h.button('記錄回覆'),undefined);
+  h.root.querySelector('[name=action_reason]').value='合成核對撤銷';h.button('撤銷誤判').click();await tick();
+  assert.equal(h.calls.length,2);assert.equal(h.calls[1].action,'revoke');assert.equal(h.calls[1].body.bookingId,'booking-A');assert.equal(h.calls[1].body.expectedUpdatedAt,'2026-10-24T00:01:00Z');
  }finally{h.dom.window.close();}
 });
 test('AC-RISK-UX-007: version conflict freezes stale writes and reload requires explicit draft discard',async()=>{

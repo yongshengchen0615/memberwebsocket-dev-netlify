@@ -5,18 +5,18 @@ test('AC-RELAY-ROOT-ROOMS-002: Edge authorizes native admin session, bounds batc
  const {createPlatformHandler}=await import('../supabase/functions/_shared/platform-handler.mjs');
  const origin='https://fixture.test',business='fixture-shop',tenantId='01234567-89ab-4def-8123-123456789abc';
  const bookingId='01234567-89ab-4def-8123-123456789abd';
- let enabled=true,revoked=false,relayRevision='r1';
+ let enabled=true,settingsOnly=false,revoked=false,relayRevision='r1';
  const calls=[];
  const create=(projectUrl)=>createPlatformHandler({allowedOrigins:new Set([origin]),publicSupabaseUrl:projectUrl,
   verifyIdentity:async()=>({sub:'U'+'3'.repeat(32)}),
   readNativeSyncRevision:async()=> 'native',
   db:{async rpc(name,args){
    if(name==='platform_root_merchant_workbench_session')return revoked?{error:{message:'WORKBENCH_SESSION_INVALID'}}:
-    {data:{actor:'U'+'3'.repeat(32),business,tenantId,features:{booking:enabled},settingsOnly:false}};
+    {data:{actor:'U'+'3'.repeat(32),business,tenantId,features:{booking:enabled},settingsOnly}};
    if(name==='consume_api_rate_limit')return {data:true};
    if(name==='platform_root_mobilerun_sent_rooms'){
     assert.equal(args.p_slug,business);assert.match(args.p_session_hash,/^[a-f0-9]{64}$/);
-    calls.push(args.p_bookings);return {data:{revision:relayRevision,rooms:args.p_bookings.length?{[bookingId]:{created:['A']}}:{}}};
+    calls.push(args.p_bookings);return {data:{revision:relayRevision,rooms:args.p_bookings.length?{[bookingId]:{created:['A']}}:{},receipts:args.p_bookings.length?{[bookingId]:{created:[{name:'A',sentAt:'2026-12-23T01:02:15Z'}]}}:{}}};
    }
    if(name==='platform_mobilerun_merchant_usage')return {data:{expiresAt:null,forwardingQuota:null}};
    throw Error('unexpected '+name);
@@ -28,7 +28,7 @@ test('AC-RELAY-ROOT-ROOMS-002: Edge authorizes native admin session, bounds batc
  const action='admin.booking.relay.sent-rooms';
  let response=await send(action,{bookingIds:[bookingId,bookingId]});
  assert.equal(response.status,200);
- assert.deepEqual((await response.json()).data,{revision:'r1',rooms:{[bookingId]:{created:['A']}}});
+ assert.deepEqual((await response.json()).data,{revision:'r1',rooms:{[bookingId]:{created:['A']}},receipts:{[bookingId]:{created:[{name:'A',sentAt:'2026-12-23T01:02:15Z'}]}}});
  assert.deepEqual(calls,[[bookingId]]);
  const sync=await send('admin.sync.status');
  assert.equal((await sync.json()).data.relayDeliveryRevision,'r1');
@@ -43,7 +43,9 @@ test('AC-RELAY-ROOT-ROOMS-002: Edge authorizes native admin session, bounds batc
  assert.deepEqual(calls,[[bookingId],[]]);
  enabled=false;
  assert.deepEqual((await (await send(action,{bookingIds:[bookingId]})).json()).data,{revision:null,rooms:{}});
- enabled=true;revoked=true;
+ enabled=true;settingsOnly=true;
+ assert.deepEqual((await (await send(action,{bookingIds:[bookingId]})).json()).data,{revision:null,rooms:{}});
+ settingsOnly=false;revoked=true;
  assert.equal((await send(action,{bookingIds:[bookingId]})).status,401);
  revoked=false;
  let production=await send(action,{bookingIds:[bookingId]}, {},create('https://dbuquirnaskrwcamdxki.supabase.co'));

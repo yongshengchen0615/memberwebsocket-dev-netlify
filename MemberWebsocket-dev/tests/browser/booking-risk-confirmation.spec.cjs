@@ -1,7 +1,14 @@
-const {test,expect}=require('playwright/test'),path=require('node:path');
+const {test,expect}=require('playwright/test'),path=require('node:path'),fs=require('node:fs');
 const setup=require('../integration/fixtures/booking-event-setup.cjs');
 for(const width of [390,1280])test(`AC-RISK-UX-002_005_009_${width} — keyboard confirmation, cancellation and SQL history`,async({page},info)=>{
  const h=await setup();try{
+  // Ordinary risk panel exercises the real tenant writer and current restore
+  // migration, without provisioning unrelated platform-root browser modules.
+  const migration=name=>fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations',name),'utf8');
+  const shared=migration('20261221000000_root_native_booking_no_show.sql');
+  await h.db.exec(shared.slice(0,shared.indexOf('create function public.platform_root_native_booking_no_show(')));
+  await h.db.exec(migration('20261223061000_booking_no_show_start_boundary.sql'));
+  await h.db.exec(migration('20261223070400_booking_no_show_restore.sql'));
   const {helpers}=require('../integration/fixtures/booking-risk-cases.cjs'),x=await helpers(h);
   await x.enable();await x.save({threshold_count:1});const booking=await x.past(await h.make());await x.mark(booking);
   const before=(await x.risk('get')).restrictions[0];
@@ -19,7 +26,7 @@ for(const width of [390,1280])test(`AC-RISK-UX-002_005_009_${width} — keyboard
   await expect(revoke).toBeFocused();await expect(reason).toHaveValue('合成誤判核對');expect((await x.status()).restricted).toBe(true);
   page.once('dialog',d=>d.accept());await page.keyboard.press('Enter');
   await expect(page.getByRole('status')).toContainText('已撤銷');await expect(page.getByRole('status')).toBeFocused();
-  expect((await x.status()).restricted).toBe(false);
+  expect((await x.status()).restricted).toBe(false);expect((await h.q('select status from S.bookings where id=$1',[booking]))[0].status).toBe('confirmed');
   const after=await x.risk('get');expect(after.events[0].revoke_reason).toBe('合成誤判核對');expect(after.restrictions[0].policy_snapshot).toEqual(before.policy_snapshot);expect(after.restrictions[0].ends_at).toBe(before.ends_at);
   expect((await h.q("select count(*)::int n from S.booking_audit_events where action='BOOKING_RISK_REVOKE'"))[0].n).toBe(1);
   await page.getByLabel('啟用限制',{exact:true}).uncheck();page.once('dialog',async d=>{expect(d.message()).toContain('紀錄不刪除');await d.dismiss();});

@@ -947,17 +947,49 @@ for(const agedQueue of [false,true])test('AC-RELAY-MULTI-009 new-shop audits, ro
   await db.query("update platform_private.mobilerun_reply_settings set next_check_at=now()-interval '1 minute' where tenant_id=$1",[B]);
   assert.equal(await plan(),1,'due and only the selected room has work');
   assert.equal(await plan(),0,'same round cannot be planned again');
-  const scan=await get('select id v from platform_private.mobilerun_reply_scans where tenant_id=$1',[B]);
+  let scan=await get('select id v from platform_private.mobilerun_reply_scans where tenant_id=$1',[B]);
   assert.ok(scan);
   const scope=()=>get('select platform_private.mobilerun_reply_scan_scope($1) v',[scan]);
   assert.deepEqual((await scope()).references,[references.get(B)]);
   assert.equal(await get("select has_table_privilege('service_role','platform_private.mobilerun_reply_scans','select') v"),false);
+
+  // The private receipt path stores only opaque references for manual review.
+  // Unverified AI success must not trigger any booking/status or notice change.
+  await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261223084000_mobilerun_reply_review_receipt.sql'),'utf8'));
+  const scanLease=crypto.randomUUID();
+  await db.query("update platform_private.mobilerun_booking_relay_lanes set phase='owned',lease_id=$2,lease_until=clock_timestamp()+interval '45 seconds' where tenant_id=$1",[B,scanLease]);
+  await db.query("update platform_private.mobilerun_reply_scans set status='running',provider_task_id='synthetic-read-task' where id=$1",[scan]);
+  const record=(tenant=B,lease=scanLease,task='synthetic-read-task',refs=[references.get(B)],outcome='observed')=>get('select platform_private.mobilerun_reply_record_review($1,$2,$3,$4,$5,$6::uuid[]) v',[tenant,lease,scan,task,outcome,refs]);
+  assert.equal(await record(A),false,'cross-store cannot record');
+  assert.equal(await record(B,crypto.randomUUID()),false,'wrong lease cannot record');
+  assert.equal(await record(B,scanLease,'other-task'),false,'unbound provider task cannot record');
+  assert.equal(await record(B,scanLease,'synthetic-read-task',[references.get(A)]),false,'out-of-scope reference cannot be recorded');
+  assert.equal(await record(),true);
+  const recorded=await get("select jsonb_build_object('status',status,'results',results) v from platform_private.mobilerun_reply_scans where id=$1",[scan]);
+  assert.deepEqual(recorded,{status:'review',results:[{reference:references.get(B),decision:'review'}]});
+  assert.equal(await record(),false,'replayed receipt is not processed twice');
+  assert.equal(await get("select status v from business_"+B.replaceAll('-','')+".bookings where id=$1",[first]),'pending','review is not a confirmation');
+  assert.equal(await get("select count(*)::int v from platform_private.mobilerun_booking_relay_jobs where tenant_id=$1 and destination_id=$2 and event_kind='created' and reply_last_checked_at is not null",[B,oneRoom]),1);
+  assert.equal(await get("select has_function_privilege('service_role','platform_private.mobilerun_reply_record_review(uuid,uuid,uuid,text,text,uuid[])','execute') v"),false);
+  await db.query("update platform_private.mobilerun_booking_relay_lanes set phase='off',lease_id=null,lease_until=null where tenant_id=$1",[B]);
+  await db.query("update platform_private.mobilerun_reply_settings set next_check_at=now()-interval '1 minute' where tenant_id=$1",[B]);
+  assert.equal(await plan(),1,'next due check may reconsider a still-pending original');
+  scan=await get("select id v from platform_private.mobilerun_reply_scans where tenant_id=$1 and status='queued'",[B]);
+  assert.deepEqual((await scope()).references,[references.get(B)]);
 
   await assert.rejects(save(B,true,120,[oneRoom]),/RELAY_CONFIG_CONFLICT/);
   const bs='business_'+B.replaceAll('-','');
   await db.query(`update ${bs}.bookings set status='cancelled' where id=$1`,[first]);
   assert.deepEqual(await targets(B,oneRoom),[],'cancelled original is not a candidate');
   assert.equal(await scope(),null,'queued scan rechecks current booking before use');
+  await db.query("update platform_private.mobilerun_booking_relay_lanes set phase='owned',lease_id=$2,lease_until=clock_timestamp()-interval '1 second' where tenant_id=$1",[B,scanLease]);
+  await db.query("update platform_private.mobilerun_reply_scans set status='running',provider_task_id='synthetic-read-task-next' where id=$1",[scan]);
+  assert.equal(await record(B,scanLease,'synthetic-read-task-next'),false,'expired lease cannot record result');
+  await db.query("update platform_private.mobilerun_booking_relay_lanes set lease_until=clock_timestamp()+interval '45 seconds' where tenant_id=$1",[B]);
+  assert.equal(await record(B,scanLease,'synthetic-read-task-next'),true,'late receipt for cancelled original safely closes scan');
+  assert.deepEqual(await get("select jsonb_build_object('status',status,'results',results) v from platform_private.mobilerun_reply_scans where id=$1",[scan]),{status:'cancelled',results:null});
+  assert.equal(await get(`select status v from ${bs}.bookings where id=$1`,[first]),'cancelled','scan cannot revive a cancelled booking');
+  await db.query("update platform_private.mobilerun_booking_relay_lanes set phase='off',lease_id=null,lease_until=null where tenant_id=$1",[B]);
   await db.query(`update ${bs}.bookings set status='pending',updated_at=clock_timestamp()+interval '1 hour' where id=$1`,[first]);
   assert.deepEqual(await targets(B,oneRoom),[],'changed version cannot confirm a stale quote');
   await save(B,false,30,[oneRoom],settings.revision);
@@ -1466,7 +1498,7 @@ test('AC-RELAY-QUOTA-001 finite merchant quota reserves ordered destinations and
  }finally{await db.close();}
 });
 
-test('AC-RELAY-ROOT-ROOMS-001: only named confirmed sends for selected merchant and booking, by event; disabled and revoked scopes clear',async()=>{
+test('AC-RELAY-ROOT-ROOMS-001: only named confirmed sends by event, including inactive routes; unauthorized scopes clear',async()=>{
  const db=new PGlite();
  try {
   await db.exec(`create role anon; create role authenticated; create role service_role;
@@ -1477,10 +1509,11 @@ test('AC-RELAY-ROOT-ROOMS-001: only named confirmed sends for selected merchant 
       event_kind text,status text,chat_name text,acceptance_only boolean default false,updated_at timestamptz default clock_timestamp());
    create function public.platform_root_merchant_workbench_session(p_slug text,p_surface text,p_session_hash text) returns jsonb
    language plpgsql as $fn$ begin
-    if p_surface<>'admin' or p_session_hash<>'root' or p_slug not in ('alpha','beta','disabled') then raise exception 'WORKBENCH_SESSION_INVALID';end if;
-    return jsonb_build_object('tenantId',case when p_slug='beta' then '10000000-0000-4000-8000-000000000002' else '10000000-0000-4000-8000-000000000001' end,'business',p_slug,'features',jsonb_build_object('booking',p_slug<>'disabled'));
+    if p_surface<>'admin' or p_session_hash<>'root' or p_slug not in ('alpha','beta','disabled','settings-only') then raise exception 'WORKBENCH_SESSION_INVALID';end if;
+    return jsonb_build_object('tenantId',case when p_slug='beta' then '10000000-0000-4000-8000-000000000002' else '10000000-0000-4000-8000-000000000001' end,'business',p_slug,'settingsOnly',p_slug='settings-only','features',jsonb_build_object('booking',p_slug<>'disabled'));
    end $fn$;`);
   await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261222114100_mobilerun_root_sent_room_history.sql'),'utf8'));
+  await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261223070500_mobilerun_root_sent_room_times.sql'),'utf8'));
   const get=async(q,args=[])=>(await db.query(q,args)).rows[0]?.v;
   await db.query("insert into platform_private.mobilerun_booking_relay_lanes values($1,true),($2,true)",[A,B]);
   await db.query("insert into platform_private.mobilerun_route_modes values($1,'dedicated',gen_random_uuid()),($2,'dedicated',gen_random_uuid())",[A,B]);
@@ -1498,14 +1531,36 @@ test('AC-RELAY-ROOT-ROOMS-001: only named confirmed sends for selected merchant 
   await insert(A,first,'cancelled','sent','A 取消');
   await insert(A,second,'created','sent','非指定預約');
   await insert(B,first,'created','sent','其他商家');
+  await db.query(`update platform_private.mobilerun_booking_relay_jobs set updated_at=case
+    when event_kind='cancelled' then '2026-12-23T01:03:10Z'::timestamptz
+    else '2026-12-23T01:02:15Z'::timestamptz end
+    where tenant_id=$1 and booking_id=$2 and status='sent' and not acceptance_only`,[A,first]);
   const result=await load();
   assert.notEqual(result.revision,marker);
   assert.deepEqual(result.rooms,{[first]:{created:['A 已收到'],cancelled:['A 取消']}});
+  assert.deepEqual(result.receipts,{[first]:{created:[{name:'A 已收到',sentAt:'2026-12-23T01:02:15+00:00'}],cancelled:[{name:'A 取消',sentAt:'2026-12-23T01:03:10+00:00'}]}});
+  assert.equal((await load('beta')).receipts[first].created[0].name,'其他商家');
+  assert.deepEqual((await load('alpha',[third])).receipts,{});
+  assert.deepEqual((await load('alpha',[])).receipts,{});
   assert.deepEqual((await load('beta')).rooms,{[first]:{created:['其他商家']}});
   assert.deepEqual((await load('alpha',[third])).rooms,{});
   assert.deepEqual((await load('alpha',[])).rooms,{});
   await db.query("update platform_private.mobilerun_route_modes set mode='off' where tenant_id=$1",[A]);
-  assert.deepEqual(await load(),{revision:null,rooms:{}});
+  const offResult=await load();
+  assert.equal(typeof offResult.revision,'string','forwarding disabled must retain the marker for successful history');
+  assert.deepEqual(offResult.rooms,result.rooms);
+  assert.deepEqual(offResult.receipts,result.receipts);
+  await db.query("update platform_private.mobilerun_booking_relay_lanes set enabled=false where tenant_id=$1",[A]);
+  assert.deepEqual((await load()).receipts,result.receipts,'lane disabled retains actual delivery history');
+  await db.query("delete from platform_private.mobilerun_route_modes where tenant_id=$1",[A]);
+  assert.deepEqual((await load()).receipts,result.receipts,'retired route preserves successful receipts');
+  assert.deepEqual((await load('alpha',[third])).rooms,{},'off and never-sent booking stays empty');
+  assert.equal(typeof (await load('alpha',[])).revision,'string','historical sync remains available with no active route');
+  assert.deepEqual((await load('beta')).rooms,{[first]:{created:['其他商家']}});
+  assert.deepEqual(await load('settings-only'),{revision:null,rooms:{}});
+  assert.deepEqual(await load('disabled'),{revision:null,rooms:{}});
+  await db.query("delete from platform_private.mobilerun_booking_relay_jobs where tenant_id=$1",[A]);
+  assert.deepEqual(await load(),{revision:null,rooms:{}},'off and never-sent tenant avoids extra detail lookup');
   assert.deepEqual(await load('disabled'),{revision:null,rooms:{}});
   await assert.rejects(load('alpha',[first],'ordinary'),/WORKBENCH_SESSION_INVALID/);
   for(const role of ['anon','authenticated'])assert.equal(await get("select has_function_privilege($1,'public.platform_root_mobilerun_sent_rooms(text,text,uuid[])','execute') v",[role]),false);

@@ -2344,7 +2344,7 @@ test('native root confirms a fresh same-merchant pending booking without a merch
  }finally{await h.db.close();}
 });
 
-async function openRootPending(page, {onRead, onConfirm, onDayCopy, onCancellation, onStatusRecords, onRecordDetail, onFrontdeskPublic, onTechnicians, onServiceItems, onEditList, onRegistration, onCompletion, onNoShow, onDirectCancel, onBenefitsList, onBenefitsUpdate, onCorrection, onRisk, onSnapshot, catalog, resources, pricePublishing = false, featureOverrides = {}, failRisk = false, rejectTest = false, bookingSummary = null, syncRevision = null, relayRevision = null, onRelayRooms = null, shop = 'native-booking-confirm-ui'} = {}) {
+async function openRootPending(page, {onRead, onConfirm, onDayCopy, onCancellation, onStatusRecords, onRecordDetail, onFrontdeskPublic, onTechnicians, onServiceItems, onEditList, onRegistration, onCompletion, onNoShow, onNoShowRestore, onDirectCancel, onBenefitsList, onBenefitsUpdate, onCorrection, onRisk, onSnapshot, catalog, resources, pricePublishing = false, featureOverrides = {}, failRisk = false, rejectTest = false, bookingSummary = null, syncRevision = null, relayRevision = null, onRelayRooms = null, shop = 'native-booking-confirm-ui'} = {}) {
  const reason={id:'custom_11111111-1111-4111-8111-111111111111',label:'暫時無法安排'};
  const calls=[], id='70000000-0000-4000-8000-000000000021', updatedAt='2099-01-01T00:00:00.000Z';
  const modifiedId='70000000-0000-4000-8000-000000000022';
@@ -2385,6 +2385,7 @@ async function openRootPending(page, {onRead, onConfirm, onDayCopy, onCancellati
   if(b.action==='admin.booking.manage.bootstrap')return ok({settings:{},services:[],serviceTypes:[],pointCards:[],...catalog});
   if(b.action==='admin.booking.resources.bootstrap')return ok({settings:{},technicians:[],...resources});
   if(b.action==='admin.booking.status.no-show'&&onNoShow)return onNoShow({r,ok,body:b,shop});
+  if(b.action==='admin.booking.status.no-show-restore'&&onNoShowRestore)return onNoShowRestore({r,ok,body:b,shop});
   if(b.action==="admin.booking.status.cancel"&&onDirectCancel)return onDirectCancel({r,ok,body:b,shop});
   if(b.action==='admin.booking.benefits.list'&&onBenefitsList)return onBenefitsList({r,ok,body:b,shop});
   if(b.action==='admin.booking.benefits.update'&&onBenefitsUpdate)return onBenefitsUpdate({r,ok,body:b,shop});
@@ -2443,14 +2444,17 @@ async function openRootPending(page, {onRead, onConfirm, onDayCopy, onCancellati
  return {queueTab,calls,card,queueReads,refresh,count,reason,modifiedId};
 }
 
-test('AC-RELAY-ROOT-ROOMS-003: root compact records batch successful names by event; disabling forwarding clears labels',async({page})=>{
+test('AC-RELAY-ROOT-ROOMS-003: root compact records retain successful history after forwarding stops; authorization loss clears labels',async({page})=>{
  const createdId='70000000-0000-4000-8000-000000000021',cancelledId='70000000-0000-4000-8000-000000000036';
  const anotherId='70000000-0000-4000-8000-000000000022';
  let marker='relay-1';
  const {queueTab,calls}=await openRootPending(page,{rejectTest:true,syncRevision:()=> 'native-1',relayRevision:()=>marker,
   onRelayRooms:({ok,body})=>ok({revision:marker,rooms:body.bookingIds.includes(createdId)?{
    [createdId]:{created:['收件 A','超長聊天室名稱'.repeat(10)],cancelled:['不應顯示的取消']},
-  }:{[cancelledId]:{created:['不應顯示的新預約'],cancelled:['已取消 A']}}}),
+  }:{[cancelledId]:{created:['不應顯示的新預約'],cancelled:['已取消 A']}},
+  receipts:body.bookingIds.includes(createdId)?{
+    [createdId]:{created:[{name:'收件 A',sentAt:'2026-12-23T01:02:15Z'},{name:'超長聊天室名稱'.repeat(10),sentAt:null}],cancelled:[{name:'不應顯示的取消',sentAt:'2026-12-23T02:04:10Z'}]},
+  }:{[cancelledId]:{created:[{name:'不應顯示的新預約',sentAt:'2026-12-23T01:02:15Z'}],cancelled:[{name:'已取消 A',sentAt:'2026-12-23T01:03:10Z'}]}}}),
   onCancellation:({ok})=>ok({cancellationMode:'direct',records:[{bookingId:cancelledId,updatedAt:'2099-01-08T02:00:00Z',status:'cancelled',memberDisplayName:'合成取消人'}]}),
  });
  const relayCalls=()=>calls.filter(c=>c.action==='admin.booking.relay.sent-rooms');
@@ -2459,31 +2463,51 @@ test('AC-RELAY-ROOT-ROOMS-003: root compact records batch successful names by ev
  const card=queue.locator('[data-booking-id="'+createdId+'"]');
  const label=card.locator('summary .booking-relay-sent-rooms');
  await expect(label).toContainText('已轉傳：收件 A');
+ await expect(label).toContainText('2026-12-23 09:02:15');
+ await expect(label).toContainText('時間未記錄');
+ await expect(label).not.toContainText('10:04:10');
  await expect(label).not.toContainText('取消');
  await expect(queue.locator('[data-booking-id="'+anotherId+'"] .booking-relay-sent-rooms')).toHaveCount(0);
  expect(relayCalls()).toHaveLength(1);
  expect(relayCalls()[0].bookingIds.sort()).toEqual([createdId,anotherId].sort());
- expect(await card.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+ for(const width of [320,390,768,1280]){
+  await page.setViewportSize({width,height:844});
+  expect(await card.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+  await expect(label).toContainText('2026-12-23 09:02:15');
+  await expect(label.locator('time')).toHaveAttribute('datetime','2026-12-23T01:02:15.000Z');
+ }
  await page.evaluate(()=>window.NativeBookingRelayRooms.refresh());
  expect(relayCalls()).toHaveLength(1);
  await page.locator('#bookingCancelledFilter').click();
  const cancellation=page.locator('#bookingCancellationReviewList [data-booking-id="'+cancelledId+'"]');
- await expect(cancellation.locator('summary .booking-relay-sent-rooms')).toHaveText('已轉傳：已取消 A');
+ await expect(cancellation.locator('summary .booking-relay-sent-rooms')).toContainText('已轉傳：已取消 A');
+ await expect(cancellation.locator('summary .booking-relay-sent-rooms')).toContainText('2026-12-23 09:03:10');
+ await expect(cancellation.locator('summary .booking-relay-sent-rooms')).not.toContainText('09:02:15');
  await expect(cancellation).not.toContainText('不應顯示的新預約');
  expect(relayCalls()).toHaveLength(2);
+ // Disabled forwarding retains a historical marker for sent receipts.
+ marker='relay-historical-off';
+ await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+ await expect.poll(()=>relayCalls().length).toBe(3);
+ await expect(cancellation.locator('summary .booking-relay-sent-rooms')).toContainText('已轉傳：已取消 A');
+ await expect(cancellation.locator('summary .booking-relay-sent-rooms')).toContainText('2026-12-23 09:03:10');
+ expect(relayCalls()).toHaveLength(3);
+ await page.evaluate(()=>window.NativeBookingRelayRooms.refresh());
+ expect(relayCalls()).toHaveLength(3);
+ // No marker means absent successful history or revoked scope, not just off.
  marker=null;
  await page.evaluate(()=>window.dispatchEvent(new Event('online')));
  await expect(cancellation.locator('summary .booking-relay-sent-rooms')).toHaveCount(0);
  await expect(page.locator('.booking-relay-sent-rooms')).toHaveCount(0);
- expect(relayCalls()).toHaveLength(2);
+ expect(relayCalls()).toHaveLength(3);
 });
 
 test('AC-RELAY-ROOT-ROOMS-004: each root historical status and date summary reuses the successful-event room projection',async({page})=>{
  const id='70000000-0000-4000-8000-000000000036';
  const row={bookingId:id,updatedAt:'2099-01-08T02:00:00Z',bookingDate:'2099-01-15',startTime:'10:00',endTime:'10:30',memberDisplayName:'合成名單',partySize:1};
- let marker='relay-1',created=['A'];
+ let marker='relay-1',created=['A'],receipts;
  const {queueTab,calls}=await openRootPending(page,{syncRevision:()=> 'native-1',relayRevision:()=>marker,
-  onRelayRooms:({ok,body})=>ok({revision:marker,rooms:body.bookingIds.includes(id)?{[id]:{created,cancelled:['取消 B']}}:{}}),
+  onRelayRooms:({ok,body})=>ok({revision:marker,rooms:body.bookingIds.includes(id)?{[id]:{created,cancelled:['取消 B']}}:{},...(receipts?{receipts}:{} )}),
   onStatusRecords:({ok,body})=>ok({bookings:[{...row,status:body.view==='all'?'cancelled':body.view}]}),
   onEditList:({ok})=>ok({bookings:[{...row,status:'confirmed'}],groups:{}}),
  });
@@ -2498,8 +2522,11 @@ test('AC-RELAY-ROOT-ROOMS-004: each root historical status and date summary reus
  await expect(label).toHaveText('已轉傳：A');
  const readsBefore=calls.filter(c=>c.action==='admin.booking.relay.sent-rooms').length;
  created=['A','新增 C'];marker='relay-2';
+ receipts={[id]:{created:[{name:'A',sentAt:'2026-12-23T01:02:15Z'},{name:'新增 C',sentAt:'2026-12-23T01:03:10Z'}]}};
  await page.evaluate(()=>window.dispatchEvent(new Event('online')));
- await expect(label).toHaveText('已轉傳：A、新增 C');
+ await expect(label).toContainText('已轉傳：A');
+ await expect(label).toContainText('新增 C');
+ await expect(label).toContainText('2026-12-23 09:03:10');
  expect(calls.filter(c=>c.action==='admin.booking.relay.sent-rooms').length).toBe(readsBefore+1);
 });
 
@@ -3027,7 +3054,7 @@ test('native root uses ordinary confirmed and no-show status filters without eag
   expect(['confirmed','no_show']).toContain(body.view);
   return ok({bookings:[{bookingId:id,status:body.view,bookingDate:'2099-01-09',
    startTime:'14:30',endTime:'15:30',updatedAt:'2099-01-08T02:00:00.123456Z',
-   memberDisplayName:body.view==='confirmed'?'合成已確認':'合成無故未到',
+   memberDisplayName:body.view==='confirmed'?'合成已確認':'合成爽約',
    items:[{serviceTitle:'合成服務',quantity:1}]}]});
  },onRecordDetail:({ok,body})=>ok({bookingId:id,updatedAt:body.expectedUpdatedAt,frontdeskReplacement:false,
   contact:{bookingId:id},group:{participants:[],partySize:0}})});
@@ -3039,10 +3066,10 @@ test('native root uses ordinary confirmed and no-show status filters without eag
  const row=page.locator('#bookingAdminQueue [data-booking-id="'+id+'"]');
  await expect(row).toContainText('合成已確認');
  await page.locator('[data-booking-filter=no_show]').click();
- await expect(row).toContainText('合成無故未到');
+ await expect(row).toContainText('合成爽約');
  await expect(row).not.toContainText('合成已確認');
  await row.locator('summary').click();
- await expect(row.locator('.booking-admin-status.status-no_show')).toHaveText('無故未到');
+ await expect(row.locator('.booking-admin-status.status-no_show')).toHaveText('爽約');
  await expect(row).toContainText('合成服務');
  // The summary can request a fresh verified copy; unverified expanded
  // content still must not expose a direct copy action.
@@ -4205,6 +4232,56 @@ test('native Member 360 selects services, confirms a preview and sends no LINE p
  expect(await page.evaluate(()=>Boolean(window.testMerchantLiffUsed))).toBe(false);
 });
 
+test('native root member 360 technician choices use compact accessible controls',async({page})=>{
+ const shop='native-technician-ui-fixture',id='U'+'8'.repeat(32),calls=[];
+ const member={lineUserId:id,displayName:'合成會員',memberCode:'QA-894',status:'active',membershipStatus:'active',updatedAt:'2026-12-01T09:00:00Z',tier:'銅級會員'};
+ const features={membership:true,booking:true,points:false,events:false,calendar:false};
+ let allowedTechnicianIds=null;
+ const technicians=[{technicianId:'tech-10',name:'10'},{technicianId:'tech-37',name:'37'},{technicianId:'tech-long',name:'50 號技師完整的長名稱不應超出畫面'}];
+ await page.setViewportSize({width:320,height:740});
+ await page.addInitScript(business=>sessionStorage.setItem('platform-native-workbench-session-v1',JSON.stringify({
+  business,surface:'admin',session:'e'.repeat(64),sessionExpiresAt:new Date(Date.now()+120000).toISOString(),
+ })),shop);
+ await page.route('**/config/config.json',r=>r.fulfill({json:{supabaseUrl:'https://fixture.supabase.co',supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api',supabasePublishableKey:'sb_publishable_fixture',adminLiffId:'2010791619-admin'}}));
+ await page.route('https://static.line-scdn.net/**',r=>r.fulfill({contentType:'text/javascript',body:'window.liff={init:()=>{window.testMerchantLiffUsed=true;throw new Error("unexpected merchant LINE login");}}'}));
+ await page.route('https://fixture.supabase.co/functions/v1/**',async r=>{
+  const b=r.request().postDataJSON();calls.push(b);
+  const ok=data=>r.fulfill({status:200,headers:{'Access-Control-Allow-Origin':base},json:{ok:true,data}});
+  if(b.action==='platform.admin-login.public')return ok({adminLiffId:'2010791619-admin',version:1});
+  if(b.action==='platform.business.public')return ok({business:shop,name:'合成商家',features});
+  expect(b).toMatchObject({business:shop,surface:'admin',workbenchSession:'e'.repeat(64)});
+  const memberPage={page:1,pageSize:100,total:1,totalPages:1};
+  if(b.action==='admin.bootstrap')return ok({authorization:'platform-root',business:{slug:shop,name:'合成商家'},profile:{displayName:'合成管理員'},role:'總管理員',features,memberPage,stats:{},members:[],tierSettings:[],cards:[],tickets:[],eventTickets:[],calendarItems:[],messagePresets:[]});
+  if(b.action==='admin.members.list')return ok({members:[member],memberPage});
+  if(b.action==='admin.member-records.list')return ok({member,records:{},counts:{}});
+  if(b.action==='admin.booking.member-technicians.get')return ok({member:{...member,allowedTechnicianIds},technicians});
+  if(b.action==='admin.booking.member-technicians.save'){
+    expect(b).toMatchObject({lineUserId:id,expectedUpdatedAt:member.updatedAt,allowedTechnicianIds:['tech-10']});
+    allowedTechnicianIds=b.allowedTechnicianIds;
+    member.updatedAt='2026-12-01T10:00:00Z';
+    return ok({member:{...member,allowedTechnicianIds}});
+  }
+  return r.fulfill({status:403,headers:{'Access-Control-Allow-Origin':base},json:{ok:false,error:{code:'NOT_ALLOWED'}}});
+ });
+ await page.goto(base+'/admin/?business='+shop+'&platformWorkbench=1');
+ await page.locator('#memberDirectoryTab').click();
+ await page.getByRole('button',{name:'會員 360',exact:true}).click();
+ await page.getByRole('button',{name:'可預約技師',exact:true}).click();
+ const panel=page.getByRole('region',{name:'指定會員可預約技師'});
+ const checkbox=panel.getByLabel('只允許預約以下技師');
+ await expect(checkbox).toBeEnabled();
+ await checkbox.check();
+ await panel.getByLabel('10',{exact:true}).check();
+ await expect.poll(()=>panel.evaluate(root=>Array.from(root.querySelectorAll('label')).every(label=>{
+  const input=label.querySelector('input'),name=label.querySelector('span');const rect=input.getBoundingClientRect();
+  return rect.width<=24&&rect.height<=24&&name.scrollWidth<=name.clientWidth+1&&label.scrollWidth<=label.clientWidth+1;
+ }))).toBe(true);
+ await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ await panel.getByRole('button',{name:'儲存',exact:true}).click();
+ await expect(panel.getByRole('status')).toContainText('已儲存');
+ expect(calls.filter(c=>c.action==='admin.booking.member-technicians.save')).toHaveLength(1);
+ expect(await page.evaluate(()=>Boolean(window.testMerchantLiffUsed))).toBe(false);
+});
 test('native root member 360 saves status on mobile without changing member details',async({page})=>{
  let removed=false,removeAttempts=0;
  const calls=[],shop='native-status-ui-fixture',rosterName='測試會員';
@@ -8127,7 +8204,7 @@ test('native root registers through the ordinary form for the selected merchant'
  const items=[{serviceId,quantity:1}], savedId='70000000-0000-4000-8000-000000000056';
  let saved=false;
  const {queueTab,calls}=await openRootPending(page,{
-  catalog:{services:[{serviceId,title:'合成服務',serviceType:'腳底',isActive:true,durationMinutes:30,priceAmount:200}]},
+  catalog:{serviceTypes:[{id:'type-body',name:'身體',sortOrder:0},{id:'type-foot',name:'腳底',sortOrder:1}],services:[{serviceId,title:'合成服務',serviceType:'腳底',isActive:true,durationMinutes:30,priceAmount:200},{serviceId:'70000000-0000-4000-8000-000000000042',title:'身體合成',serviceType:'身體',isActive:true,durationMinutes:30,priceAmount:300},{serviceId:'70000000-0000-4000-8000-000000000043',title:'便宜腳底',serviceType:'腳底',isActive:true,durationMinutes:20,priceAmount:100}]},
   onEditList:({ok,body})=>{
    expect(body.date).toBe(date);
    return ok({bookings:saved?[{bookingId:savedId,bookingDate:date,startTime:'10:00',endTime:'10:40',
@@ -8162,8 +8239,11 @@ test('native root registers through the ordinary form for the selected merchant'
  const requests=()=>calls.filter(b=>b.action.startsWith('admin.booking.phone.'));
  expect(requests()).toHaveLength(0);
  await dateInput.fill(date);
- await expect(form.locator('.service-category-trigger')).toHaveAttribute('aria-expanded','false');
- await form.locator('.service-category-trigger').click();
+ expect(await form.locator('.service-picker-fieldset [data-service-category]').evaluateAll(rows=>rows.map(row=>row.dataset.serviceCategory))).toEqual(['身體','腳底']);
+ const foot=form.locator('.service-picker-fieldset [data-service-category="腳底"]');
+ expect(await foot.locator('.service-add-button').evaluateAll(rows=>rows.map(row=>row.getAttribute('aria-label')))).toEqual(['增加 便宜腳底','增加 合成服務']);
+ await expect(foot.locator('.service-category-trigger')).toHaveAttribute('aria-expanded','false');
+ await foot.locator('.service-category-trigger').click();
  await form.getByRole('button',{name:'增加 合成服務',exact:true}).click();
  await expect(form.locator('.booking-phone-slot').filter({hasText:'09:00'})).toBeDisabled();
  await form.locator('.booking-phone-slot').filter({hasText:'10:00'}).click();
@@ -8235,7 +8315,7 @@ for(const scenario of ['register','dismiss','timeout','events-register','calenda
   expect(body.receiptId).toBe(receiptId);
   if(body.action.endsWith('.url'))return ok({signedUrl:'data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22/%3E'});
   if(body.action.endsWith('.options'))return ok({maxPartySize:1,primaryTechnicianConfigured:true,primaryTechnicianId:technicianId,
-   technicians:[{technicianId,name:'合成技師'}],services:[{id:serviceId,title:'合成快照服務',duration_minutes:30,price_amount:400,price_version:priceVersion}],rewardRules:[]});
+   technicians:[{technicianId,name:'合成技師'}],serviceTypes:['身體','腳底'],services:[{id:serviceId,title:'合成快照服務',service_type:'腳底',duration_minutes:30,price_amount:400,price_version:priceVersion},...(scenario==='register'?[{id:'70000000-0000-4000-8000-000000000064',title:'身體合成',service_type:'身體',duration_minutes:30,price_amount:300},{id:'70000000-0000-4000-8000-000000000065',title:'便宜腳底',service_type:'腳底',duration_minutes:20,price_amount:100}]:[])],rewardRules:[]});
   expect(body.expectedUpdatedAt).toBe(updatedAt);
   if(dismissOnly){
    expect(body.action).toBe('admin.booking.receipt.dismiss');finished=true;return ok({dismissed:true});
@@ -8263,10 +8343,15 @@ for(const scenario of ['register','dismiss','timeout','events-register','calenda
  if(dismissOnly){page.once('dialog',d=>d.accept());await dismiss.click();}
  else {
   await modal.getByLabel('開始時間').fill('10:00');
-  const trigger=modal.locator('.service-category-trigger');
+  const foot=modal.locator('[data-service-category="腳底"]');
+  if(scenario==='register'){
+   expect(await modal.locator('[data-service-category]').evaluateAll(rows=>rows.map(row=>row.dataset.serviceCategory))).toEqual(['身體','腳底']);
+   expect(await foot.locator('.service-add-button').evaluateAll(rows=>rows.map(row=>row.getAttribute('aria-label')))).toEqual(['增加 便宜腳底','增加 合成快照服務']);
+  }
+  const trigger=foot.locator('.service-category-trigger');
   if(await trigger.isVisible())await trigger.click();
-  await modal.getByRole('button',{name:/增加/}).click();
-  await expect(modal.locator('[data-service-check]')).toBeChecked();
+  await modal.getByRole('button',{name:'增加 合成快照服務',exact:true}).click();
+  await expect(modal.locator('[data-service-id="'+serviceId+'"] [data-service-check]')).toBeChecked();
   expect(await modal.locator('form :invalid').evaluateAll(nodes=>nodes.map(n=>[n.id,n.value,n.validationMessage]))).toEqual([]);
   page.once('dialog',d=>d.accept());
   await submit.click();
@@ -8307,7 +8392,7 @@ for(const fromCalendar of [false,true]) test('AC-QUEUE-ACTIONS: confirmed bookin
  const card=page.locator('[data-booking-id="'+id+'"]');
  await card.locator('summary').click();
  await expect(card.locator(':scope > .booking-admin-actions')).toHaveCount(1);
- await expect(card.locator(':scope > .booking-admin-actions button')).toHaveText(['修改預約票券','無故未到','確認服務完成','取消預約']);
+ await expect(card.locator(':scope > .booking-admin-actions button')).toHaveText(['修改預約票券','爽約','確認服務完成','取消預約']);
  expect(calls.some(c=>/^admin\.booking\.status\.(complete|cancel)/.test(c.action))).toBe(false);
 });
 
@@ -8498,12 +8583,12 @@ test('native booking no-show retains scope and requires manual confirmation: '+m
    for(const suffix of ['89','90','91']){
      const row=page.locator('#bookingAdminQueue [data-booking-id="'+id.slice(0,-2)+suffix+'"]');
      await row.locator('summary').click();
-     await expect(row.getByRole('button',{name:'無故未到',exact:true})).toHaveCount(0);
+     await expect(row.getByRole('button',{name:'爽約',exact:true})).toHaveCount(0);
    }
  }
  const card=page.locator('#bookingAdminQueue [data-booking-id="'+id+'"]');
  await card.locator('summary').click();
- const action=card.getByRole('button',{name:'無故未到',exact:true});
+ const action=card.getByRole('button',{name:'爽約',exact:true});
  await expect(action).toBeVisible({timeout:2800});
  const modal=page.locator('#bookingAdminCrudModal');
  if(mode==='early'){
@@ -8524,12 +8609,12 @@ test('native booking no-show retains scope and requires manual confirmation: '+m
      await expect(page.locator('#bookingAdminQueueMessage')).toContainText(mode==='grace'?'60 分鐘寬限':'無法讀取爽約規則');
      await expect(modal).toBeHidden();
    }else{
-     const submit=modal.getByRole('button',{name:'確認標記無故未到'});
+     const submit=modal.getByRole('button',{name:'確認標記爽約'});
      await expect(modal).toBeVisible();
      await submit.click();
      expect(calls.filter(c=>c.action==='admin.booking.status.no-show')).toHaveLength(0);
      await modal.getByRole('checkbox',{name:/我已人工核對/}).check();
-     page.once('dialog',async dialog=>{expect(dialog.message()).toContain('確認標記無故未到');await dialog.accept();});
+     page.once('dialog',async dialog=>{expect(dialog.message()).toContain('確認標記爽約');await dialog.accept();});
      await submit.click();
      if(mode==='uncertain'){
        await expect(submit).toBeDisabled();
@@ -8948,4 +9033,20 @@ test('AC-895-ROUND2 existing chat names cancel back to the prior value and the s
  await expect(dialog.getByRole('status').filter({hasText:'已儲存，這間商家不會轉傳'})).toBeVisible();
  expect(await writes()).toEqual([{tenantId:'shop-one',epoch:'e1',revision:'v1',names:['新甲櫃檯','乙櫃檯'],enabled:false,includeQuota:true}]);
  await reload.click();await expect(field).toHaveValue('新甲櫃檯');await expect(field).not.toBeEditable();
+});
+
+test('native no-show restore returns corrected row to confirmed, scoped to selected merchant',async({page})=>{
+ const bookingId='70000000-0000-4000-8000-000000000099',updatedAt='2099-01-08T02:00:00.123456Z';
+ let status='no_show';const rowData=()=>({bookingId,updatedAt,bookingDate:'2026-01-08',startTime:'10:00',endTime:'11:00',startAt:'2026-01-08T10:00:00+08:00',endAt:'2026-01-08T11:00:00+08:00',status,bookingSource:'member',memberDisplayName:'合成撤銷爽約',noShowAt:'2026-01-08T11:00:00+08:00',items:[]});
+ const {queueTab,calls}=await openRootPending(page,{onRead:({ok})=>ok({bookings:[],rejectionReasons:[]}),onStatusRecords:({body,ok})=>ok({bookings:body.view===status?[rowData()]:[]}),
+ onRecordDetail:({ok})=>ok({bookingId,updatedAt,contact:{bookingId},group:{participants:[],partySize:0}}),
+ onNoShowRestore:({ok,body})=>{expect(body).toMatchObject({bookingId,expectedUpdatedAt:updatedAt,adminNote:'誤判核對'});status='confirmed';return ok({booking:{bookingId,status},alreadyApplied:false});}});
+ await queueTab.click();await page.locator('[data-booking-filter=no_show]').click();
+ const row=page.locator('#bookingAdminQueue [data-booking-id="'+bookingId+'"]');
+ await row.locator('summary').click();await row.getByRole('button',{name:'撤銷爽約'}).click();
+ const modal=page.locator('#bookingAdminCrudModal');await modal.getByLabel('撤銷原因').fill('誤判核對');
+ page.once('dialog',async d=>{await d.accept();});await modal.getByRole('button',{name:'確認撤銷'}).click();
+ await expect(modal).toBeHidden();await expect(row.locator('.booking-admin-status')).toHaveText('已確認');
+ expect(calls.filter(c=>c.action==='admin.booking.status.no-show-restore')).toHaveLength(1);
+ await expect(row.getByRole('button',{name:'撤銷爽約'})).toHaveCount(0);
 });

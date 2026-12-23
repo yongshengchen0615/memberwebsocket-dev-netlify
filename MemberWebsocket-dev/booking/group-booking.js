@@ -217,11 +217,12 @@
   });
 
   window.addEventListener('booking:date-technicians-updated', event => {
-    const {date,technicianIds}=event.detail || {};
+    const {date,technicianIds,selectedTechnicianIds}=event.detail || {};
     if (date !== document.getElementById('bookingDate')?.value) return;
     const wasPending=currentDatedRoster()?.ids===null;
+    const selectedIds=new Set(Array.isArray(selectedTechnicianIds)?selectedTechnicianIds:[]);
     state.datedTechnicians=Array.isArray(technicianIds)
-      ? {date,ids:new Set(technicianIds)} : technicianIds===null ? {date,ids:null} : null;
+      ? {date,ids:new Set(technicianIds),selectedIds} : technicianIds===null || selectedIds.size ? {date,ids:null,selectedIds} : null;
     const changed=reconcileParticipantTechnicians();
     const beforeDefault=state.participantTechnicians[0];
     renderParticipantCards();
@@ -678,7 +679,8 @@
     }
     return technicianOffersService(technician, serviceId);
   }
-  const hasOnsitePolicy = () => typeof state.allowMemberOnsiteFemale === 'boolean' ||
+  const activeDateStaffFilter = () => !state.editingBookingId && Boolean(currentDatedRoster()?.selectedIds?.size);
+  const hasOnsitePolicy = () => activeDateStaffFilter() || typeof state.allowMemberOnsiteFemale === 'boolean' ||
     typeof state.allowMemberOnsiteGeneral === 'boolean';
   const onsiteMode = index => onsiteFemaleForParticipant(index) ? 'female' : 'general';
   // Cached legacy transports without onsite policy retain their existing default.
@@ -704,7 +706,7 @@
   };
   const needsPrimaryBeforeOnsite = () => state.requirePrimaryTechnician && !hasChosenPrimary();
   function onsiteOptionAllowed(index) {
-    if (requiresSinglePrimary()) return false;
+    if (requiresSinglePrimary() || activeDateStaffFilter()) return false;
     if (!hasOnsitePolicy()) return true;
     if (needsPrimaryBeforeOnsite() || (state.requirePrimaryTechnician && state.participantTechnicians[index]===state.primaryTechnicianId)) return false;
     const gender = state.participantGenders[index];
@@ -721,6 +723,7 @@
     return (onsiteMode(index) === 'female' ? state.allowMemberOnsiteFemale : state.allowMemberOnsiteGeneral) === true;
   }
   function onsiteChoicePending(index) {
+    if (activeDateStaffFilter()) return false;
     const gender = state.participantGenders[index];
     const selectedServices = participantServices(index);
     const services = selectedServices.length ? selectedServices : state.services;
@@ -786,6 +789,7 @@
         !primaryAvailableForDate(technician))) return false;
     const roster=currentDatedRoster();
     if (roster && !roster.ids?.has(technician.technicianId)) return false;
+    if (activeDateStaffFilter() && !roster.selectedIds.has(technician.technicianId)) return false;
     const services = participantServices(index);
     if (services.some((svc) => !technicianOffersService(technician, svc.serviceId))) return false;
     if (hasFemaleGenderRule(index) && state.participantGenders[index] === 'female' && technician.gender !== 'female') return false;
@@ -1259,6 +1263,11 @@
       return null;
     }
     const selectedTechs = state.participantTechnicians.filter(Boolean);
+    if (activeDateStaffFilter() && (selectedTechs.length !== state.partySize ||
+        state.participantTechnicians.some((id,index) => !technicianEligibleForParticipant(index, technicianById(id))))) {
+      if (strict) throw clientError('BOOKING_TECHNICIAN_UNAVAILABLE','請重新選擇符合篩選條件的技師。');
+      return null;
+    }
     if (new Set(selectedTechs).size !== selectedTechs.length) {
       if (strict) throw clientError('DUPLICATE_PARTICIPANT_TECHNICIAN', '同一位技師不能同時安排給兩位預約人。');
       return null;

@@ -720,3 +720,35 @@ test('AC-FRONTDESK-CATEGORY-ROUND2: category presentation opens one group per gu
   assert.equal(guest.querySelector('.service-category-trigger').getAttribute('aria-expanded'),'false');
  }finally{w.close()}
 });
+
+test('AC-FRONTDESK-SORT-ROUND3: service groups follow the merchant and available items follow member price order without changing selected order',()=>{
+ const dom=new JSDOM('<body></body>',{url:'https://desk.test/',runScripts:'outside-only',pretendToBeVisual:true}),w=dom.window;
+ try{
+  w.matchMedia=()=>({matches:true});w.HTMLElement.prototype.scrollIntoView=function(){};
+  for(const file of ['booking/service-price-sort.js','booking/service-category-picker.js','frontdesk-edit-form.js'])w.eval(fs.readFileSync(path.join(__dirname,'../../'+file),'utf8'));
+  const node=(tag,txt)=>{const e=w.document.createElement(tag);if(txt!=null)e.textContent=txt;return e};
+  const services=[
+   {id:'foot-high',name:'A 高價腳底',type:'腳底',priceAmount:1600,active:true},
+   {id:'body',name:'身體',type:'身體',priceAmount:1100,active:true},
+   {id:'foot-low',name:'Z 低價腳底',type:'腳底',priceAmount:800,active:true},
+   {id:'extra',name:'其他',type:'其他',priceAmount:100,active:true},
+  ];
+  const {form}=w.FrontdeskBookingEditForm({node,options:{bookingDate:'2099-01-02',maxPartySize:2,serviceTypes:['身體','腳底','其他'],technicians:[{id:'a',name:'技師甲'}],services,participants:[{position:1,gender:'female',technicianId:'a',items:[{serviceId:'extra',quantity:1}]}]},feedback:node('p'),close:()=>{},loadSlots:()=>{throw Error('unexpected slot lookup')}});
+  w.document.body.append(form);
+  const available=()=>form.querySelector('[data-edit-person="0"] .frontdesk-service-listing');
+  const groups=()=>[...available().querySelectorAll('[data-service-category]')].map(e=>e.dataset.serviceCategory);
+  const foot=()=>available().querySelector('[data-service-category="腳底"]');
+  const ids=()=>[...foot().querySelectorAll('[data-edit-service]')].map(e=>e.dataset.editService);
+  assert.deepEqual(groups(),['身體','腳底']);
+  assert.deepEqual(ids(),['foot-low','foot-high']);
+  foot().querySelector('.service-category-trigger').click();
+  foot().querySelector('[data-edit-service="foot-low"]').click();
+  assert.deepEqual(groups(),['身體','腳底']);
+  assert.deepEqual(ids(),['foot-high']);
+  const selected=()=>form.querySelectorAll('[data-edit-person="0"] .frontdesk-service-listing')[1];
+  assert.deepEqual([...selected().querySelectorAll('[data-edit-service]')].map(e=>e.dataset.editService),['foot-low','extra']);
+  selected().querySelector('[data-edit-service="foot-low"]').click();
+  assert.deepEqual(ids(),['foot-low','foot-high']);
+  assert.equal(foot().querySelector('.service-category-trigger').getAttribute('aria-expanded'),'true');
+ }finally{w.close()}
+});

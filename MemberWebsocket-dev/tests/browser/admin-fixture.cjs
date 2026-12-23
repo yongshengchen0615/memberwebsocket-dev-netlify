@@ -146,6 +146,12 @@ function transport(s, action, p={}, slug='api',record=true) {
   if(action==='admin.booking.notifications.read')return {unreadCount:0,latestNotificationId:1};
   if(action==='admin.booking.bootstrap')return {settings:s.settings,bookings:s.bookings,noShowRisk:s.noShowRisk};
   if(action==='admin.booking.risk.get'&&s.noShowRisk)return s.noShowRisk;
+  if(action==='admin.booking.risk.revoke'){
+   const b=s.bookings.find(row=>row.bookingId===p.bookingId);
+   if(!b||b.status!=='no_show'||b.updatedAt!==p.expectedUpdatedAt||!p.reason)throw Error('invalid synthetic restore');
+   b.status='confirmed';b.noShowAt=b.noShowAt||stamp();b.updatedAt=stamp();
+   return s.noShowRisk||{policy:{enabled:false},events:[],restrictions:[]};
+  }
   if(action==='admin.booking.manage.bootstrap')return {settings:s.settings,services:s.services,serviceTypes:s.serviceTypes,pointCards:s.cards.map(c=>({...c,id:c.cardId}))};
   if(action==='admin.booking.resources.bootstrap')return {settings:s.settings,technicians:s.technicians,services:s.services.filter(x=>x.isActive).map(x=>({serviceId:x.serviceId,title:x.title,serviceType:x.serviceType}))};
   if(action==='admin.booking.contacts')return {contacts:s.bookings.filter(b=>p.bookingIds?.includes(b.bookingId) && b.bookingSource==='phone').map(b=>({
@@ -345,7 +351,7 @@ function transport(s, action, p={}, slug='api',record=true) {
   if(action==='admin.booking.status.update'||action==='admin.booking.status.complete'){const b=s.bookings.find(b=>b.bookingId===p.bookingId);Object.assign(b,p,{status:action.endsWith('.complete')?'completed':p.status,updatedAt:stamp()});return {booking:b};}
   if(action==='admin.booking.receipt.list')return {submissions:s.submissions,accessibleRecords:s.accessibleRecords,bookings:s.bookings,receipts:s.receipts};
   if(action==='admin.booking.receipt.url')return {signedUrl:'https://fixture.supabase.co/storage/v1/object/sign/booking-receipts/qa.svg?token=fixture'};
-  if(action==='admin.booking.receipt.options')return {services:s.services.map(x=>({id:x.serviceId,title:x.title,service_type:x.serviceType,duration_minutes:x.durationMinutes})),technicians:s.technicians.filter(x=>x.isActive),primaryTechnicianId:s.settings.primaryTechnicianId,requirePrimaryTechnician:true,maxPartySize:s.settings.maxPartySize,primaryTechnicianConfigured:true,rewardRules:[],benefitCatalog:s.benefitCatalog};
+  if(action==='admin.booking.receipt.options')return {services:s.services.map(x=>({id:x.serviceId,title:x.title,service_type:x.serviceType,duration_minutes:x.durationMinutes,price_amount:x.priceAmount})),serviceTypes:s.serviceTypes.map(x=>x.name),technicians:s.technicians.filter(x=>x.isActive),primaryTechnicianId:s.settings.primaryTechnicianId,requirePrimaryTechnician:true,maxPartySize:s.settings.maxPartySize,primaryTechnicianConfigured:true,rewardRules:[],benefitCatalog:s.benefitCatalog};
   if(action==='admin.booking.receipt.register'){
     if(s.hold?.action===action){const wait=s.hold.wait;s.hold=null;return wait.then(()=>transport(s,action,p,slug,false));}
     if(s.receiptResults[p.receiptId])return {...structuredClone(s.receiptResults[p.receiptId]),alreadyApplied:true};
@@ -369,7 +375,7 @@ function transport(s, action, p={}, slug='api',record=true) {
 }
 async function startFixture() {
   const sessions=new Map();let base;
-  const scripts=['theme.js','admin/admin-session.js','admin/coupon-location-editor.js','admin/calendar-scope-rules.js','admin/calendar-navigation.js','admin/app.js','admin/business-workspace.js','admin/ticket-visibility.js','admin/member-workspace-tabs.js','admin/terms.js','admin/grant-automation.js','admin/fixed-ticket-admin-integration.js','admin/fixed-ticket-calendar-option.js','admin/fixed-ticket-admin.js','admin/pointcard-redemption-limit.js','admin/event-ticket-redemption-limit.js','booking-copy-text.js','booking-copy-format.js','booking/service-type-color.js','booking/service-category-picker.js','admin/technician-portal-admin.js','frontdesk-conflict-cadence.js','booking/contact-phone.js','admin/booking-panel.js','admin/booking-receipt-admin.js','admin/booking-accessible-admin.js'];
+  const scripts=['theme.js','admin/admin-session.js','admin/coupon-location-editor.js','admin/calendar-scope-rules.js','admin/calendar-navigation.js','admin/app.js','admin/business-workspace.js','admin/ticket-visibility.js','admin/member-workspace-tabs.js','admin/terms.js','admin/grant-automation.js','admin/fixed-ticket-admin-integration.js','admin/fixed-ticket-calendar-option.js','admin/fixed-ticket-admin.js','admin/pointcard-redemption-limit.js','admin/event-ticket-redemption-limit.js','booking-copy-text.js','booking-copy-format.js','booking/service-type-color.js','booking/service-price-sort.js','booking/service-category-picker.js','admin/technician-portal-admin.js','frontdesk-conflict-cadence.js','booking/contact-phone.js','admin/booking-panel.js','admin/booking-receipt-admin.js','admin/booking-accessible-admin.js'];
   const server=http.createServer(async(req,res)=>{
     const url=new URL(req.url,'http://localhost');const id=/qa=([^;]+)/.exec(req.headers.cookie||'')?.[1];
     const send=(status,type,body)=>{res.writeHead(status,{'Content-Type':type});res.end(body);};
