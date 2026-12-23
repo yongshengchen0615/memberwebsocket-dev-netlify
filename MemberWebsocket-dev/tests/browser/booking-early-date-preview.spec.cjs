@@ -794,6 +794,43 @@ test('date technician filter intersects on-duty IDs and respects the party limit
  await expect(page.locator('#calendarGrid [data-date]').first()).toBeVisible();
 });
 
+test('selected date staff remain the only options in the new reservation',async({page})=>{
+ await page.setViewportSize({width:320,height:740});
+ const h=await fixture(page,{dateStaffFilter:true});
+ h.hold.release();
+ const filter=page.locator('#bookingDateTechnicianFilter');
+ const foot=filter.getByLabel('腳底技師',{exact:true});
+ await expect(foot).toBeVisible();
+ await foot.check();
+ const card=page.locator('#calendarGrid [data-date="'+h.open+'"]');
+ await expect(card.locator('.booking-date-technician-available')).toHaveText('腳底技師');
+ for(const width of [320,390,768,1280]){
+  await page.setViewportSize({width,height:840});
+  const sizing=await foot.evaluate(el=>{const r=el.getBoundingClientRect(),label=el.closest('label'),t=label.querySelector('span');return {inputWidth:r.width,inputHeight:r.height,tapHeight:label.getBoundingClientRect().height,textWidth:t.clientWidth,docWidth:document.documentElement.scrollWidth,viewport:innerWidth};});
+  expect(sizing.inputWidth).toBeLessThanOrEqual(24);
+  expect(sizing.inputHeight).toBeLessThanOrEqual(24);
+  expect(sizing.tapHeight).toBeGreaterThanOrEqual(44);
+  expect(sizing.textWidth).toBeGreaterThan(40);
+  expect(sizing.docWidth).toBeLessThanOrEqual(sizing.viewport);
+ }
+ await page.setViewportSize({width:320,height:740});
+ if(process.env.TECH_FILTER_SCREENSHOT_DIR)await page.locator('#bookingDateTechnicianFilter').screenshot({path:process.env.TECH_FILTER_SCREENSHOT_DIR+'/894-member-filter.png'});
+ await card.click();
+ await page.locator('#startDayBookingButton').click();
+ const tech=page.locator('.participant-card[data-participant-index="0"] .participant-technician-field select');
+ await expect(tech.locator('option[value="tech-foot"]')).toHaveCount(1);
+ await expect(tech.locator('option[value="tech-body"],option[value="tech-all"],option[value="onsite"]')).toHaveCount(0);
+ await expect(tech.locator('option').filter({hasText:/現場安排/})).toHaveCount(0);
+ await expect(tech).toHaveValue('');
+ await tech.selectOption('tech-foot');
+ await page.locator('#closeAppointmentButton').click();
+ if(await page.locator('#bookingDayModal').isVisible())await page.locator('#closeBookingDayButton').click();
+ await filter.getByRole('button',{name:'清除篩選'}).click();
+ await expect(card.locator('.booking-date-technician-available')).toHaveText('腳底技師、指壓技師');
+ await card.click();
+ await page.locator('#startDayBookingButton').click();
+ await expect(tech.locator('option[value="tech-body"]')).toHaveCount(1);
+});
 test('member-specific roster shows only assigned technicians and the same-day intersection',async({page})=>{
  const h=await fixture(page,{limitedDateStaff:true});
  h.hold.release();

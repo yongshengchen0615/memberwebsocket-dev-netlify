@@ -105,6 +105,7 @@ test('MEMBER_TECHNICIAN_POLICY — member360 persists selected staff and restore
   const first=typeof panel.getByLabel==='function'?panel.getByLabel('QA primary',{exact:true}):panel.locator('fieldset input[value="tech-1"]');
   const second=typeof panel.getByLabel==='function'?panel.getByLabel('QA secondary',{exact:true}):panel.locator('fieldset input[value="tech-2"]');
   await expect(enabled).toBeEnabled();
+  if(typeof p.setViewportSize==='function')await expect.poll(()=>enabled.evaluate(el=>{const r=el.getBoundingClientRect();return r.width<=24&&r.height<=24;})).toBe(true);
   await enabled.check();
   await first.check();
   await expect(second).not.toBeChecked();
@@ -122,6 +123,18 @@ test('MEMBER_TECHNICIAN_POLICY — member360 persists selected staff and restore
   await panel.getByRole('button',{name:'儲存',exact:true}).click();
   await expect.poll(()=>calls(info.fixture,'admin.booking.member-technicians.save').length).toBe(2);
   expect(info.fixture.members[0].allowedTechnicianIds).toBe(null);
+});
+test('MEMBER_TECHNICIAN_POLICY_LAYOUT — member360 technician selector keeps compact controls across screen sizes',async({page:p})=>{
+ await p.setViewportSize({width:320,height:740});await openMember360(p);
+ await p.getByRole('button',{name:'可預約技師',exact:true}).click();
+ const panel=p.getByRole('region',{name:'指定會員可預約技師'});
+ const enabled=panel.getByLabel('只允許預約以下技師');
+ await enabled.check();
+ await panel.getByLabel('QA primary',{exact:true}).check();
+ for(const width of [320,390,768,1280]){
+  await p.setViewportSize({width,height:840});
+  await expect.poll(()=>enabled.evaluate(el=>{const r=el.getBoundingClientRect(),label=el.closest('label'),t=label.querySelector('span');return r.width<=24&&r.height<=24&&label.getBoundingClientRect().height>=44&&t.clientWidth>100&&document.documentElement.scrollWidth<=innerWidth;})).toBe(true);
+ }
 });
 test('MEMBER_360 — status and grant actions, then history workspace member selector and categories',async({page:p},info)=>{
   await openMember360(p);

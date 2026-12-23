@@ -4205,6 +4205,56 @@ test('native Member 360 selects services, confirms a preview and sends no LINE p
  expect(await page.evaluate(()=>Boolean(window.testMerchantLiffUsed))).toBe(false);
 });
 
+test('native root member 360 technician choices use compact accessible controls',async({page})=>{
+ const shop='native-technician-ui-fixture',id='U'+'8'.repeat(32),calls=[];
+ const member={lineUserId:id,displayName:'合成會員',memberCode:'QA-894',status:'active',membershipStatus:'active',updatedAt:'2026-12-01T09:00:00Z',tier:'銅級會員'};
+ const features={membership:true,booking:true,points:false,events:false,calendar:false};
+ let allowedTechnicianIds=null;
+ const technicians=[{technicianId:'tech-10',name:'10'},{technicianId:'tech-37',name:'37'},{technicianId:'tech-long',name:'50 號技師完整的長名稱不應超出畫面'}];
+ await page.setViewportSize({width:320,height:740});
+ await page.addInitScript(business=>sessionStorage.setItem('platform-native-workbench-session-v1',JSON.stringify({
+  business,surface:'admin',session:'e'.repeat(64),sessionExpiresAt:new Date(Date.now()+120000).toISOString(),
+ })),shop);
+ await page.route('**/config/config.json',r=>r.fulfill({json:{supabaseUrl:'https://fixture.supabase.co',supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api',supabasePublishableKey:'sb_publishable_fixture',adminLiffId:'2010791619-admin'}}));
+ await page.route('https://static.line-scdn.net/**',r=>r.fulfill({contentType:'text/javascript',body:'window.liff={init:()=>{window.testMerchantLiffUsed=true;throw new Error("unexpected merchant LINE login");}}'}));
+ await page.route('https://fixture.supabase.co/functions/v1/**',async r=>{
+  const b=r.request().postDataJSON();calls.push(b);
+  const ok=data=>r.fulfill({status:200,headers:{'Access-Control-Allow-Origin':base},json:{ok:true,data}});
+  if(b.action==='platform.admin-login.public')return ok({adminLiffId:'2010791619-admin',version:1});
+  if(b.action==='platform.business.public')return ok({business:shop,name:'合成商家',features});
+  expect(b).toMatchObject({business:shop,surface:'admin',workbenchSession:'e'.repeat(64)});
+  const memberPage={page:1,pageSize:100,total:1,totalPages:1};
+  if(b.action==='admin.bootstrap')return ok({authorization:'platform-root',business:{slug:shop,name:'合成商家'},profile:{displayName:'合成管理員'},role:'總管理員',features,memberPage,stats:{},members:[],tierSettings:[],cards:[],tickets:[],eventTickets:[],calendarItems:[],messagePresets:[]});
+  if(b.action==='admin.members.list')return ok({members:[member],memberPage});
+  if(b.action==='admin.member-records.list')return ok({member,records:{},counts:{}});
+  if(b.action==='admin.booking.member-technicians.get')return ok({member:{...member,allowedTechnicianIds},technicians});
+  if(b.action==='admin.booking.member-technicians.save'){
+    expect(b).toMatchObject({lineUserId:id,expectedUpdatedAt:member.updatedAt,allowedTechnicianIds:['tech-10']});
+    allowedTechnicianIds=b.allowedTechnicianIds;
+    member.updatedAt='2026-12-01T10:00:00Z';
+    return ok({member:{...member,allowedTechnicianIds}});
+  }
+  return r.fulfill({status:403,headers:{'Access-Control-Allow-Origin':base},json:{ok:false,error:{code:'NOT_ALLOWED'}}});
+ });
+ await page.goto(base+'/admin/?business='+shop+'&platformWorkbench=1');
+ await page.locator('#memberDirectoryTab').click();
+ await page.getByRole('button',{name:'會員 360',exact:true}).click();
+ await page.getByRole('button',{name:'可預約技師',exact:true}).click();
+ const panel=page.getByRole('region',{name:'指定會員可預約技師'});
+ const checkbox=panel.getByLabel('只允許預約以下技師');
+ await expect(checkbox).toBeEnabled();
+ await checkbox.check();
+ await panel.getByLabel('10',{exact:true}).check();
+ await expect.poll(()=>panel.evaluate(root=>Array.from(root.querySelectorAll('label')).every(label=>{
+  const input=label.querySelector('input'),name=label.querySelector('span');const rect=input.getBoundingClientRect();
+  return rect.width<=24&&rect.height<=24&&name.scrollWidth<=name.clientWidth+1&&label.scrollWidth<=label.clientWidth+1;
+ }))).toBe(true);
+ await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ await panel.getByRole('button',{name:'儲存',exact:true}).click();
+ await expect(panel.getByRole('status')).toContainText('已儲存');
+ expect(calls.filter(c=>c.action==='admin.booking.member-technicians.save')).toHaveLength(1);
+ expect(await page.evaluate(()=>Boolean(window.testMerchantLiffUsed))).toBe(false);
+});
 test('native root member 360 saves status on mobile without changing member details',async({page})=>{
  let removed=false,removeAttempts=0;
  const calls=[],shop='native-status-ui-fixture',rosterName='測試會員';
