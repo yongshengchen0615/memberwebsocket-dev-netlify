@@ -4706,6 +4706,8 @@
     return result;
   }
 
+  window.addEventListener('pagehide',()=>clearTimeout(state.noShowReviewTimer));
+
   function scheduleNoShowReviewBoundary() {
     clearTimeout(state.noShowReviewTimer);
     const policy=state.booking.noShowRisk?.policy;
@@ -4720,6 +4722,7 @@
       const deadline=start+policy.grace_minutes*60000;
       if(Number.isFinite(deadline)&&deadline>=now)next=Math.min(next,deadline);
     }
+    // timer-policy: deadline; reason=refresh visible buttons only when an appointment crosses the configured grace; cleanup=next queue render or pagehide; test=admin-human.spec.cjs
     if(Number.isFinite(next))state.noShowReviewTimer=setTimeout(updateNoShowButtons,Math.min(2147483647,Math.max(1,next-now+1)));
   }
 

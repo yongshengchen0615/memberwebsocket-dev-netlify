@@ -377,6 +377,7 @@
         if (date.startsWith(state.month+'-')) for (const row of memberIntervals(date)) consider(row,date);
       }
     }
+    // timer-policy: deadline; reason=update visible cancellation state at the merchant grace boundary without polling; cleanup=next calendar render or pagehide; test=booking-calendar-day-records.spec.cjs
     if (Number.isFinite(next)) state.graceTimer = window.setTimeout(() => {
       renderCalendar();
       window.dispatchEvent(new Event('booking:grace-expired'));

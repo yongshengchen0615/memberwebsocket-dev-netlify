@@ -2570,3 +2570,15 @@ test('BOOKING_NO_SHOW_RESTORE — ordinary administrator returns corrected booki
  await expect(p.locator('#bookingAdminQueue')).toContainText('已確認');
  await expect(p.locator('#bookingAdminQueue').getByRole('button',{name:'撤銷爽約'})).toHaveCount(0);
 });
+
+test('BOOKING_NO_SHOW_GRACE_LIVE — elapsed appointment prompts manual review without an automatic write',async({page:p},info)=>{
+ seedBooking(info.fixture,'confirmed');const b=info.fixture.bookings[0];
+ info.fixture.noShowRisk={policy:{enabled:true,grace_minutes:15},events:[],restrictions:[]};
+ b.startAt=new Date(Date.now()-15*60000+8000).toISOString();b.endAt=new Date(Date.parse(b.startAt)+30*60000).toISOString();
+ await booking(p,'bookingAdminQueueSubtab');await p.locator('[data-booking-filter="confirmed"]').click();
+ const row=await expandGeneralBooking(p),action=row.locator('[data-no-show-id]');
+ await expect(action).toBeDisabled();
+ await expect(row.getByText('爽約待審核',{exact:true})).toBeVisible({timeout:12000});
+ await expect(action).toBeEnabled();expect(calls(info.fixture,'admin.booking.status.update')).toHaveLength(0);
+ expect(b.status).toBe('confirmed');
+});
