@@ -1552,7 +1552,7 @@
       const titleBox = document.createElement('div');
       titleBox.append(
         summaryRow('日期', window.BookingSystem.formatDate(booking.bookingDate)),
-        summaryRow('時間', `${booking.startAt?.slice(0, 10) || booking.bookingDate} ${booking.startTime}–${booking.endAt?.slice(0, 10) || booking.bookingDate} ${booking.endTime}`),
+        summaryRow('時間', String(booking.startTime || '').slice(0, 5)),
       );
 
       const status = document.createElement('span');

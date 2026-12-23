@@ -125,8 +125,8 @@
       });
       const body = document.createElement('div');
       body.className = 'booking-history-body';
-      // Preserve existing booking details, ticket and action handlers.
-      [...card.children].filter(node => node !== top && node !== totals)
+      // Keep the existing quick-action rows outside the disclosure, with their original handlers.
+      [...card.children].filter(node => node !== top && node !== totals && !node.classList.contains('booking-actions'))
         .forEach(node => body.appendChild(node));
       details.append(summary, body);
       card.appendChild(details);

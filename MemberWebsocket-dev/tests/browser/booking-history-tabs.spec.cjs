@@ -34,6 +34,7 @@ const fixtureScript = [
   "    const editButton = document.createElement('button');",
   "    editButton.type = 'button';",
   "    editButton.textContent = '修改預約';",
+  "    editButton.addEventListener('click', () => { card.dataset.editClicks = String(Number(card.dataset.editClicks || 0) + 1); });",
   "    actions.append(editButton);",
   "    card.append(heading, details, totals, actions);",
   "    return card;",
@@ -267,11 +268,21 @@ test('AC-BOOK-NATIVE-003: match working multi-person details/summary disclosure 
     const summary = disclosure.locator(':scope > summary');
     await expect(disclosure).not.toHaveAttribute('open');
     await expect(summary).toHaveAttribute('aria-expanded', 'false');
-    await expect(first.locator('details.booking-history-native > .booking-history-body > .booking-actions')).toBeHidden();
+    await expect(first.locator(':scope > .booking-actions')).toBeVisible();
+    await first.locator(':scope > .booking-actions button').tap();
+    await expect(first).toHaveAttribute('data-edit-clicks', '1');
+    await expect(disclosure).not.toHaveAttribute('open');
+    const receipt = await first.evaluate(card => { const row = document.createElement('div'); row.className='booking-actions booking-receipt-card-actions'; const button=document.createElement('button'); button.textContent='拍攝收據'; button.addEventListener('click',()=>{card.dataset.receiptClicks=String(Number(card.dataset.receiptClicks||0)+1);}); row.append(button); card.append(row); return true; });
+    expect(receipt).toBe(true);
+    await expect(first.getByRole('button', {name:'拍攝收據'})).toBeVisible();
+    await first.getByRole('button', {name:'拍攝收據'}).tap();
+    await expect(first).toHaveAttribute('data-receipt-clicks','1');
+    await expect(disclosure).not.toHaveAttribute('open');
     await summary.tap();
     await expect(disclosure).toHaveAttribute('open', '');
     await expect(summary).toHaveAttribute('aria-expanded', 'true');
-    await expect(first.locator('details.booking-history-native > .booking-history-body > .booking-actions')).toBeVisible();
+    await expect(first.locator(':scope > .booking-actions').first()).toBeVisible();
+    await expect(first.locator('details.booking-history-native > .booking-history-body > .booking-actions')).toHaveCount(0);
     await second.locator(':scope > details.booking-history-native > summary').tap();
     await expect(disclosure).not.toHaveAttribute('open');
     await expect(second.locator(':scope > details.booking-history-native')).toHaveAttribute('open', '');

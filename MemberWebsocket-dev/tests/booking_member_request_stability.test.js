@@ -80,7 +80,7 @@ test('booking history is finalized synchronously in the primary render pass', ()
   assert.ok(!memberUi.includes('MutationObserver'));
 });
 
-test('member booking history cards collapse to the four-field summary and keep only one card open', () => {
+test('member booking history cards collapse to the four-field summary plus allowed shortcuts and keep one card open', () => {
   const app = read('booking/app.js');
   const memberUi = read('booking/member-ui.js');
   const css = read('booking/booking-history.css');
@@ -101,7 +101,7 @@ test('member booking history cards collapse to the four-field summary and keep o
   assert.ok(read('booking/index.html').includes('native-details=20261201-3'));
   assert.ok(memberUi.includes("title.textContent = expanded ? '收合預約詳細資料' : '展開預約詳細資料'"));
   assert.ok(css.includes('booking-history-native>summary'), 'native summary follows working participant-card pattern');
-  assert.ok(css.includes('booking-history-collapsible:not(.is-expanded)>:not(.booking-item-top):not(.member-booking-format-totals):not(.booking-history-native)'));
+  assert.ok(css.includes('booking-history-collapsible:not(.is-expanded)>:not(.booking-item-top):not(.member-booking-format-totals):not(.booking-history-native):not(.booking-actions)'));
 });
 
 test('legacy booking post-renderer files are removed', () => {
