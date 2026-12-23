@@ -364,6 +364,33 @@ test('AC-LEAD: merchant approval provisions the real legacy installer chain afte
       await assert.rejects(reserve('BOOK-suspended-reminder',6),/BOOKING_TECHNICIAN_UNAVAILABLE/);
       assert.equal((await one(`select count(*)::int n from ${s}.bookings where request_id='BOOK-suspended-reminder'`)).n,0);
     }
+    // New primary-lock policy must be installed for current merchants and
+    // automatically inherited through the existing future merchant installer.
+    // Old explicit restrictions are not silently broadened.
+    await h.db.exec(read('20261223070600_member_booking_primary_lock.sql'));
+    const later=await h.approve('U'+'d'.repeat(32),'primary-lock-future-shop');
+    await h.db.query('select public.platform_provision_business($1)',[later.id]);
+    for(const shop of [before,fresh,later]){
+      const s=shop.runtime_schema;
+      const one=(sql,args=[])=>h.db.query(sql,args).then(r=>r.rows[0]);
+      const actor='U'+'b'.repeat(32);
+      await one(`insert into ${s}.members(line_user_id,member_code,status,membership_status,is_test_account) values($1,'PRIMARY-LOCK-QA','active','active',true)`,[actor]);
+      const primary=(await one(`insert into ${s}.booking_technicians(name,is_active) values('Primary lock QA',true) returning id`)).id;
+      const other=(await one(`insert into ${s}.booking_technicians(name,is_active) values('Other lock QA',true) returning id`)).id;
+      await one(`update ${s}.booking_settings set primary_technician_id=$1 where id=1`,[primary]);
+      const readPolicy=()=>one(`select ${s}.admin_member_booking_technician_policy($1,$1,false,null,null) policy`,[actor]).then(r=>r.policy);
+      const save=(ids,version)=>one(`select ${s}.admin_member_booking_technician_policy($1,$1,true,$2,$3::jsonb) policy`,[actor,version,JSON.stringify(ids)]).then(r=>r.policy);
+      // Seed existing explicit deny before a management edit.
+      await one(`update ${s}.members set booking_allowed_technician_ids='{}' where line_user_id=$1`,[actor]);
+      const initial=await readPolicy();
+      assert.equal(initial.primaryTechnicianId,primary,'current same-store primary must be returned by the canonical policy');
+      assert.deepEqual(initial.member.allowedTechnicianIds,[],'read cannot silently grant old restricted members');
+      await assert.rejects(save([other],initial.member.updatedAt),/PLATFORM_INVALID_INPUT/);
+      await assert.rejects(save([],initial.member.updatedAt),/PLATFORM_INVALID_INPUT/);
+      const valid=await save([primary,other],initial.member.updatedAt);
+      assert.deepEqual(valid.member.allowedTechnicianIds,[primary,other]);
+      assert.equal((await save(null,valid.member.updatedAt)).member.allowedTechnicianIds,null);
+    }
   } finally {
     if(pg) await pg.db.close();
     else await h.db.close();

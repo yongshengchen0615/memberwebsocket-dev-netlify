@@ -96,7 +96,8 @@ test('MEMBER_PROFILE_STATUS — status editable but test-profile fields forbidde
   expect(writes.every(c=>!Object.hasOwn(c.payload,'profile'))).toBe(true);
   expect(info.fixture.members[0].status).toBe('active');
 });
-test('MEMBER_TECHNICIAN_POLICY — member360 persists selected staff and restores unrestricted policy',async({page:p},info)=>{
+test('MEMBER_TECHNICIAN_POLICY — member360 persists selected staff and restores unrestricted policy without a primary',async({page:p},info)=>{
+  info.fixture.settings.primaryTechnicianId='';
   await p.setViewportSize?.({width:320,height:740});await openMember360(p);
   const button=p.getByRole('button',{name:'可預約技師',exact:true});
   await button.click();
@@ -124,7 +125,8 @@ test('MEMBER_TECHNICIAN_POLICY — member360 persists selected staff and restore
   await expect.poll(()=>calls(info.fixture,'admin.booking.member-technicians.save').length).toBe(2);
   expect(info.fixture.members[0].allowedTechnicianIds).toBe(null);
 });
-test('MEMBER_TECHNICIAN_POLICY_LAYOUT — member360 technician selector keeps compact controls across screen sizes',async({page:p})=>{
+test('MEMBER_TECHNICIAN_POLICY_LAYOUT — member360 technician selector keeps compact controls across screen sizes',async({page:p},info)=>{
+ info.fixture.settings.primaryTechnicianId='';
  await p.setViewportSize?.({width:320,height:740});await openMember360(p);
  await p.getByRole('button',{name:'可預約技師',exact:true}).click();
  const panel=p.getByRole('region',{name:'指定會員可預約技師'});
@@ -147,6 +149,31 @@ test('MEMBER_TECHNICIAN_POLICY_LAYOUT — member360 technician selector keeps co
   await p.setViewportSize({width,height:840});
   await expect.poll(()=>enabled.evaluate(el=>{const r=el.getBoundingClientRect(),label=el.closest('label'),t=label.querySelector('span');return r.width<=24&&r.height<=24&&label.getBoundingClientRect().height>=44&&t.clientWidth>100&&document.documentElement.scrollWidth<=innerWidth;})).toBe(true);
  }
+});
+test('MEMBER_TECHNICIAN_PRIMARY_LOCK — member360 always includes configured primary when saving a restricted roster',async({page:p},info)=>{
+ info.fixture.technicians.reverse();
+ await openMember360(p);
+ const button=p.getByRole('button',{name:'可預約技師',exact:true});
+ await button.click();
+ const panel=p.getByRole('region',{name:'指定會員可預約技師'});
+ const enabled=panel.locator('form > label input');
+ const primary=panel.locator('fieldset input[value="tech-1"]');
+ const secondary=panel.locator('fieldset input[value="tech-2"]');
+ await expect(panel.locator('fieldset input').first()).toHaveValue('tech-1');
+ await expect(primary).toBeChecked();
+ await expect(primary).toBeDisabled();
+ await enabled.check();
+ await expect(primary).toBeChecked();
+ await expect(primary).toBeDisabled();
+ await expect(secondary).toBeEnabled();
+ await secondary.check();
+ await panel.getByRole('button',{name:'儲存',exact:true}).click();
+ await expect(panel.getByRole('status')).toContainText('已儲存');
+ expect(info.fixture.members[0].allowedTechnicianIds).toEqual(['tech-1','tech-2']);
+ await button.click();await button.click();
+ await expect(primary).toBeChecked();
+ await expect(primary).toBeDisabled();
+ await expect(secondary).toBeChecked();
 });
 test('MEMBER_360 — status and grant actions, then history workspace member selector and categories',async({page:p},info)=>{
   await openMember360(p);

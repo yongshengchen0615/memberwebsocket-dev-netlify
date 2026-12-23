@@ -12,6 +12,18 @@ test.beforeAll(async()=>{
  });await new Promise(r=>server.listen(0,'127.0.0.1',r));base='http://127.0.0.1:'+server.address().port;
 });
 test.afterAll(async()=>new Promise(r=>server.close(r)));
+test('notification fixture persists read cursors across later summary and grant refreshes',()=>{
+ const s=fixture();
+ expect(transport(s,'admin.booking.summary').unreadCount).toBe(1);
+ expect(transport(s,'admin.booking.notifications.read',{throughNotificationId:1}).unreadCount).toBe(0);
+ expect(transport(s,'admin.booking.summary').unreadCount).toBe(0);
+ // New arrivals must still be visible; rereading an old cursor must not hide them.
+ s.bookingNotificationLatestId=2;
+ expect(transport(s,'admin.booking.summary').unreadCount).toBe(1);
+ expect(transport(s,'admin.booking.notifications.read',{throughNotificationId:1}).unreadCount).toBe(1);
+ expect(transport(s,'admin.booking.notifications.read',{throughNotificationId:2}).unreadCount).toBe(0);
+ expect(transport(s,'admin.booking.summary').unreadCount).toBe(0);
+});
 for(const width of [390,1280])test(`AC-SYNC-001..005_${width}: root SQL grant changes reach the open real admin, preserve drafts and recover tabs`,async({page},info)=>{
  const h=await businessFixture(),s=fixture(),errors=[],calls=[];h.allowedOrigins.add(base);
  const all={membership:true,points:true,events:true,calendar:true,booking:true,integrations:false,testing:false,usage:false};
