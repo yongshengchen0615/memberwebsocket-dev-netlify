@@ -365,7 +365,8 @@
     "20261223080000_mobilerun_booking_reply_reference.sql",
     "20261223083100_mobilerun_reply_scope.sql",
     "20261223083500_mobilerun_reply_scan_queue.sql",
-    "20261223084000_mobilerun_reply_review_receipt.sql"],
+    "20261223084000_mobilerun_reply_review_receipt.sql",
+    "20261223084500_mobilerun_reply_scan_claim.sql"],
   "testingOnlyFunctions": ["mobilerun-booking-relay"],
   "functions": [
     "api",

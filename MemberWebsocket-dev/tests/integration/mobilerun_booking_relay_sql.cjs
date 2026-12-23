@@ -956,9 +956,37 @@ for(const agedQueue of [false,true])test('AC-RELAY-MULTI-009 new-shop audits, ro
   // The private receipt path stores only opaque references for manual review.
   // Unverified AI success must not trigger any booking/status or notice change.
   await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261223084000_mobilerun_reply_review_receipt.sql'),'utf8'));
+  await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261223084500_mobilerun_reply_scan_claim.sql'),'utf8'));
   const scanLease=crypto.randomUUID();
   await db.query("update platform_private.mobilerun_booking_relay_lanes set phase='owned',lease_id=$2,lease_until=clock_timestamp()+interval '45 seconds' where tenant_id=$1",[B,scanLease]);
-  await db.query("update platform_private.mobilerun_reply_scans set status='running',provider_task_id='synthetic-read-task' where id=$1",[scan]);
+  // Claim and bind the scan through the same live relay lease; no direct table
+  // writes may substitute for authorization or cause a duplicate submission.
+  const claim=(t=B,l=scanLease)=>get('select platform_private.mobilerun_reply_claim($1,$2) v',[t,l]);
+  const bind=(t=B,l=scanLease,task='synthetic-read-task')=>get('select platform_private.mobilerun_reply_bind_task($1,$2,$3,$4) v',[t,l,scan,task]);
+  assert.equal(await claim(A),null);
+  assert.equal(await claim(B,crypto.randomUUID()),null);
+  const otherJob=await get("select id v from platform_private.mobilerun_booking_relay_jobs where tenant_id=$1 and status='sent' limit 1",[A]);
+  await db.query("update platform_private.mobilerun_booking_relay_jobs set status='running' where id=$1",[otherJob]);
+  assert.equal(await claim(),null,'a normal transfer on any merchant has priority');
+  await db.query("update platform_private.mobilerun_booking_relay_jobs set status='sent' where id=$1",[otherJob]);
+  await db.query("update platform_private.mobilerun_booking_relay_lanes set lease_until=clock_timestamp()-interval '1 second' where tenant_id=$1",[B]);
+  assert.equal(await claim(),null,'expired lease cannot claim');
+  await db.query("update platform_private.mobilerun_booking_relay_lanes set lease_until=clock_timestamp()+interval '45 seconds' where tenant_id=$1",[B]);
+  const claimed=await claim();
+  assert.ok(claimed);
+  assert.equal(claimed.id,scan);
+  assert.deepEqual(claimed.references,[references.get(B)]);
+  assert.equal(await claim(),null,'one claim even on retry');
+  assert.equal(await bind(A),false);
+  assert.equal(await bind(B,crypto.randomUUID()),false);
+  assert.equal(await bind(B,scanLease,'bad task'),false);
+  const rotatedLease=crypto.randomUUID();
+  await db.query("update platform_private.mobilerun_booking_relay_lanes set lease_id=$2 where tenant_id=$1",[B,rotatedLease]);
+  assert.equal(await bind(B,rotatedLease),false,'only the claim lease may bind the submission');
+  await db.query("update platform_private.mobilerun_booking_relay_lanes set lease_id=$2 where tenant_id=$1",[B,scanLease]);
+  assert.equal(await bind(),true);
+  assert.equal(await bind(B,scanLease,'second-task'),false,'cannot substitute a provider task');
+  assert.equal(await get("select has_function_privilege('service_role','platform_private.mobilerun_reply_claim(uuid,uuid)','execute') v"),false);
   const record=(tenant=B,lease=scanLease,task='synthetic-read-task',refs=[references.get(B)],outcome='observed')=>get('select platform_private.mobilerun_reply_record_review($1,$2,$3,$4,$5,$6::uuid[]) v',[tenant,lease,scan,task,outcome,refs]);
   assert.equal(await record(A),false,'cross-store cannot record');
   assert.equal(await record(B,crypto.randomUUID()),false,'wrong lease cannot record');
