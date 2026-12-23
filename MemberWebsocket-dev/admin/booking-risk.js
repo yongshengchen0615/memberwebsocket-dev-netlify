@@ -122,7 +122,7 @@
      if(help)card.append(node('p',help,{class:'booking-risk-record-hint'}));
      card.append(list);records.append(card);
     };
-   const effects={revoke:'撤銷這筆爽約並回到確認預約，依原政策快照重新核對限制；保留原事件與稽核。',release:'只解除指定限制，保留爽約計次與稽核。'};
+   const effects={revoke:'撤銷這筆爽約計次並回到確認預約，依原政策快照重新核對限制；保留原事件與稽核。',release:'只解除指定限制，保留爽約計次與稽核。'};
    const action=(label,kind,body,record)=>{
     const button=node('button',label,{type:'button',class:'button button-outline','data-risk-action':kind});
     button.addEventListener('click',()=>{

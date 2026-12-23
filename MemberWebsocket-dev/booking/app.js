@@ -1615,7 +1615,7 @@
       recordsOnly,
       // Only the authenticated member's already-loaded booking times; do not expose profile or tokens.
       bookings: allBookings.map(({ bookingDate, startTime, endTime, startAt, endAt, status, cancellationRequestedAt, cancellationReviewedAt, noShowAt }) => ({
-        bookingDate, startTime, endTime, startAt, endAt, status, cancellationRequestedAt, cancellationReviewedAt, noShowRestored:status==='confirmed'&&Boolean(noShowAt),
+        bookingDate, startTime, endTime, startAt, endAt, status, cancellationRequestedAt, cancellationReviewedAt, ...(status==='confirmed'&&noShowAt?{noShowRestored:true}:{}),
       })),
     } }));
   }
