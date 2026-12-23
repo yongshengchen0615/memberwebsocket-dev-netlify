@@ -2450,7 +2450,10 @@ test('AC-RELAY-ROOT-ROOMS-003: root compact records batch successful names by ev
  const {queueTab,calls}=await openRootPending(page,{rejectTest:true,syncRevision:()=> 'native-1',relayRevision:()=>marker,
   onRelayRooms:({ok,body})=>ok({revision:marker,rooms:body.bookingIds.includes(createdId)?{
    [createdId]:{created:['收件 A','超長聊天室名稱'.repeat(10)],cancelled:['不應顯示的取消']},
-  }:{[cancelledId]:{created:['不應顯示的新預約'],cancelled:['已取消 A']}}}),
+  }:{[cancelledId]:{created:['不應顯示的新預約'],cancelled:['已取消 A']}},
+  receipts:body.bookingIds.includes(createdId)?{
+    [createdId]:{created:[{name:'收件 A',sentAt:'2026-12-23T01:02:15Z'},{name:'超長聊天室名稱'.repeat(10),sentAt:null}],cancelled:[{name:'不應顯示的取消',sentAt:'2026-12-23T02:04:10Z'}]},
+  }:{[cancelledId]:{created:[{name:'不應顯示的新預約',sentAt:'2026-12-23T01:02:15Z'}],cancelled:[{name:'已取消 A',sentAt:'2026-12-23T01:03:10Z'}]}}}),
   onCancellation:({ok})=>ok({cancellationMode:'direct',records:[{bookingId:cancelledId,updatedAt:'2099-01-08T02:00:00Z',status:'cancelled',memberDisplayName:'合成取消人'}]}),
  });
  const relayCalls=()=>calls.filter(c=>c.action==='admin.booking.relay.sent-rooms');
@@ -2459,16 +2462,26 @@ test('AC-RELAY-ROOT-ROOMS-003: root compact records batch successful names by ev
  const card=queue.locator('[data-booking-id="'+createdId+'"]');
  const label=card.locator('summary .booking-relay-sent-rooms');
  await expect(label).toContainText('已轉傳：收件 A');
+ await expect(label).toContainText('2026-12-23 09:02:15');
+ await expect(label).toContainText('時間未記錄');
+ await expect(label).not.toContainText('10:04:10');
  await expect(label).not.toContainText('取消');
  await expect(queue.locator('[data-booking-id="'+anotherId+'"] .booking-relay-sent-rooms')).toHaveCount(0);
  expect(relayCalls()).toHaveLength(1);
  expect(relayCalls()[0].bookingIds.sort()).toEqual([createdId,anotherId].sort());
- expect(await card.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+ for(const width of [320,390,768,1280]){
+  await page.setViewportSize({width,height:844});
+  expect(await card.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+  await expect(label).toContainText('2026-12-23 09:02:15');
+  await expect(label.locator('time')).toHaveAttribute('datetime','2026-12-23T01:02:15.000Z');
+ }
  await page.evaluate(()=>window.NativeBookingRelayRooms.refresh());
  expect(relayCalls()).toHaveLength(1);
  await page.locator('#bookingCancelledFilter').click();
  const cancellation=page.locator('#bookingCancellationReviewList [data-booking-id="'+cancelledId+'"]');
- await expect(cancellation.locator('summary .booking-relay-sent-rooms')).toHaveText('已轉傳：已取消 A');
+ await expect(cancellation.locator('summary .booking-relay-sent-rooms')).toContainText('已轉傳：已取消 A');
+ await expect(cancellation.locator('summary .booking-relay-sent-rooms')).toContainText('2026-12-23 09:03:10');
+ await expect(cancellation.locator('summary .booking-relay-sent-rooms')).not.toContainText('09:02:15');
  await expect(cancellation).not.toContainText('不應顯示的新預約');
  expect(relayCalls()).toHaveLength(2);
  marker=null;
@@ -2481,9 +2494,9 @@ test('AC-RELAY-ROOT-ROOMS-003: root compact records batch successful names by ev
 test('AC-RELAY-ROOT-ROOMS-004: each root historical status and date summary reuses the successful-event room projection',async({page})=>{
  const id='70000000-0000-4000-8000-000000000036';
  const row={bookingId:id,updatedAt:'2099-01-08T02:00:00Z',bookingDate:'2099-01-15',startTime:'10:00',endTime:'10:30',memberDisplayName:'合成名單',partySize:1};
- let marker='relay-1',created=['A'];
+ let marker='relay-1',created=['A'],receipts;
  const {queueTab,calls}=await openRootPending(page,{syncRevision:()=> 'native-1',relayRevision:()=>marker,
-  onRelayRooms:({ok,body})=>ok({revision:marker,rooms:body.bookingIds.includes(id)?{[id]:{created,cancelled:['取消 B']}}:{}}),
+  onRelayRooms:({ok,body})=>ok({revision:marker,rooms:body.bookingIds.includes(id)?{[id]:{created,cancelled:['取消 B']}}:{},...(receipts?{receipts}:{} )}),
   onStatusRecords:({ok,body})=>ok({bookings:[{...row,status:body.view==='all'?'cancelled':body.view}]}),
   onEditList:({ok})=>ok({bookings:[{...row,status:'confirmed'}],groups:{}}),
  });
@@ -2498,8 +2511,11 @@ test('AC-RELAY-ROOT-ROOMS-004: each root historical status and date summary reus
  await expect(label).toHaveText('已轉傳：A');
  const readsBefore=calls.filter(c=>c.action==='admin.booking.relay.sent-rooms').length;
  created=['A','新增 C'];marker='relay-2';
+ receipts={[id]:{created:[{name:'A',sentAt:'2026-12-23T01:02:15Z'},{name:'新增 C',sentAt:'2026-12-23T01:03:10Z'}]}};
  await page.evaluate(()=>window.dispatchEvent(new Event('online')));
- await expect(label).toHaveText('已轉傳：A、新增 C');
+ await expect(label).toContainText('已轉傳：A');
+ await expect(label).toContainText('新增 C');
+ await expect(label).toContainText('2026-12-23 09:03:10');
  expect(calls.filter(c=>c.action==='admin.booking.relay.sent-rooms').length).toBe(readsBefore+1);
 });
 

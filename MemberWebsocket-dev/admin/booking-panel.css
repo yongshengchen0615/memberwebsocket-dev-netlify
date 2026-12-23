@@ -910,6 +910,17 @@
   font-size: .85em;
   overflow-wrap: anywhere;
 }
+.booking-relay-room-receipt {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:baseline;
+  justify-content:space-between;
+  gap:2px 12px;
+  margin-top:4px;
+  min-width:0;
+}
+.booking-relay-room-receipt > * { min-width:0; overflow-wrap:anywhere; }
+.booking-relay-room-receipt > :last-child { font-variant-numeric:tabular-nums; opacity:.85; }
 
 /* Existing edit inputs remain in the same row; presentation matches the
    available/selected service lists without changing permitted catalog items. */

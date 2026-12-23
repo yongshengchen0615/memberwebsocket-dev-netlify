@@ -1413,6 +1413,7 @@ test('AC-RELAY-ROOT-ROOMS-001: only named confirmed sends for selected merchant 
     return jsonb_build_object('tenantId',case when p_slug='beta' then '10000000-0000-4000-8000-000000000002' else '10000000-0000-4000-8000-000000000001' end,'business',p_slug,'features',jsonb_build_object('booking',p_slug<>'disabled'));
    end $fn$;`);
   await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261222114100_mobilerun_root_sent_room_history.sql'),'utf8'));
+  await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261223070200_mobilerun_root_sent_room_times.sql'),'utf8'));
   const get=async(q,args=[])=>(await db.query(q,args)).rows[0]?.v;
   await db.query("insert into platform_private.mobilerun_booking_relay_lanes values($1,true),($2,true)",[A,B]);
   await db.query("insert into platform_private.mobilerun_route_modes values($1,'dedicated',gen_random_uuid()),($2,'dedicated',gen_random_uuid())",[A,B]);
@@ -1430,9 +1431,17 @@ test('AC-RELAY-ROOT-ROOMS-001: only named confirmed sends for selected merchant 
   await insert(A,first,'cancelled','sent','A 取消');
   await insert(A,second,'created','sent','非指定預約');
   await insert(B,first,'created','sent','其他商家');
+  await db.query(`update platform_private.mobilerun_booking_relay_jobs set updated_at=case
+    when event_kind='cancelled' then '2026-12-23T01:03:10Z'::timestamptz
+    else '2026-12-23T01:02:15Z'::timestamptz end
+    where tenant_id=$1 and booking_id=$2 and status='sent' and not acceptance_only`,[A,first]);
   const result=await load();
   assert.notEqual(result.revision,marker);
   assert.deepEqual(result.rooms,{[first]:{created:['A 已收到'],cancelled:['A 取消']}});
+  assert.deepEqual(result.receipts,{[first]:{created:[{name:'A 已收到',sentAt:'2026-12-23T01:02:15+00:00'}],cancelled:[{name:'A 取消',sentAt:'2026-12-23T01:03:10+00:00'}]}});
+  assert.equal((await load('beta')).receipts[first].created[0].name,'其他商家');
+  assert.deepEqual((await load('alpha',[third])).receipts,{});
+  assert.deepEqual((await load('alpha',[])).receipts,{});
   assert.deepEqual((await load('beta')).rooms,{[first]:{created:['其他商家']}});
   assert.deepEqual((await load('alpha',[third])).rooms,{});
   assert.deepEqual((await load('alpha',[])).rooms,{});
