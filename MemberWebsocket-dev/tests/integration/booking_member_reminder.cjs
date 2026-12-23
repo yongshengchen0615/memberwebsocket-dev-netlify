@@ -240,7 +240,7 @@ end $stub$;
         await rows(`insert into ${scope}.members(id,line_user_id,is_test_account) values($1,$2,true)`,[testMember,'U'+'d'.repeat(32)]);
         const synthetic=await make('late-test-account','40 minutes');
         await rows(`update ${scope}.bookings set member_id=$1,status='confirmed' where id=$2`,[testMember,synthetic.id]);
-        const result=await rows(`select booking_id,status,next_attempt_at<=now() due from ${outbox} where booking_id=any($1::uuid[])`,[[a.id,future.id,off.id,elapsed.id,cancelled.id,disabled.id,requested.id,synthetic.id]]);
+        const result=await rows(`select booking_id,status,next_attempt_at<=now() due from ${outbox} where booking_id in (select value::uuid from jsonb_array_elements_text($1::jsonb))`,[JSON.stringify([a.id,future.id,off.id,elapsed.id,cancelled.id,disabled.id,requested.id,synthetic.id])]);
         assert.deepEqual(result,[{booking_id:a.id,status:'pending',due:true}]);
         await rows(`update ${outbox} set status='accepted',attempt_count=1,first_attempt_at=now() where booking_id=$1`,[a.id]);
         await rows(`update ${scope}.bookings set status='pending' where id=$1`,[a.id]);

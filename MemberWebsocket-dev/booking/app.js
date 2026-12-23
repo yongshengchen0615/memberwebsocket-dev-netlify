@@ -1047,7 +1047,7 @@
     select.value=value;
     // timer-policy: deadline; reason=remove the next elapsed reminder option without polling; cleanup=refresh or pagehide; test=booking-benefit-review.spec.cjs
     if (boundaries.length) state.reminderBoundaryTimer=setTimeout(()=>refreshReminderOptions(),
-      Math.max(1, Math.min(...boundaries)-currentServerTimeMs()+10));
+      Math.min(2147483647, Math.max(1, Math.min(...boundaries)-currentServerTimeMs()+10)));
   }
 
   function resetReminderPreference() {

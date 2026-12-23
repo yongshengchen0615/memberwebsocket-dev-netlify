@@ -523,3 +523,30 @@ test('AC-REMINDER-DEADLINE: elapsed options disappear at their deadline without 
  await expect(select).toHaveValue('');
  expect(await page.evaluate(()=>window.__bookingBenefitFlowTest.reminderError())).toContain('提醒時間已過');
 });
+
+test('AC-REMINDER-DISTANT: distant bookings use a bounded deadline and re-evaluate after it fires',async({page})=>{
+ await setup(page);
+ const result=await page.evaluate(()=>{
+  const {state,els,refreshReminderOptions}=window.__bookingBenefitFlowTest;
+  const realSetTimeout=window.setTimeout, realClearTimeout=window.clearTimeout;
+  const attempts=[];
+  let callback;
+  window.setTimeout=(fn,delay)=>{attempts.push(delay);callback=fn;return 123;};
+  window.clearTimeout=(id)=>{if(id!==123)realClearTimeout(id);};
+  try{
+   state.selectedSlot={startAt:'2027-01-12T10:00:00+08:00',startTime:'10:00'};
+   state.serverClockEpochMs=Date.parse('2026-12-12T10:00:00+08:00');state.serverClockMonotonicMs=performance.now();
+   refreshReminderOptions('none');
+   const initial=[...els.bookingReminderLeadHours.options].length;
+   state.serverClockEpochMs+=Math.min(attempts[0],2147483647);
+   state.serverClockMonotonicMs=performance.now();
+   callback();
+   return {attempts,initial,remaining:[...els.bookingReminderLeadHours.options].length};
+  }finally{state.reminderBoundaryTimer=0;window.setTimeout=realSetTimeout;window.clearTimeout=realClearTimeout;}
+ });
+ expect(result.initial).toBe(25);
+ expect(result.remaining).toBe(25);
+ expect(result.attempts[0]).toBe(2147483647);
+ expect(result.attempts[1]).toBeGreaterThan(0);
+ expect(result.attempts[1]).toBeLessThan(2147483647);
+});
