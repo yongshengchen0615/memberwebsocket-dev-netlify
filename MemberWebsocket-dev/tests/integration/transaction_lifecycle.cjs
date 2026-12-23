@@ -8,7 +8,7 @@ const tick = () => new Promise(resolve => setTimeout(resolve, 20));
 const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; };
 
 async function receiptHarness() {
-  const dom = new JSDOM('<div id="bookingView"></div><div id="bookingList"><article data-booking-id="booking"></article></div>', { runScripts:'outside-only',url:'https://example.test/',pretendToBeVisual:true });
+  const dom = new JSDOM('<div id="bookingView"></div><div id="bookingList"><article class="booking-item member-booking-format-card status-confirmed" data-booking-id="booking"></article></div>', { runScripts:'outside-only',url:'https://example.test/',pretendToBeVisual:true });
   const w = dom.window;
   const cameras = [], actions = [], closes = [];
   const photoReads = [];
