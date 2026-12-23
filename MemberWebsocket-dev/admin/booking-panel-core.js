@@ -2368,9 +2368,9 @@
       quantity.disabled = !checkbox.checked;
       checkbox.addEventListener('change', () => { quantity.disabled = !checkbox.checked; });
       row.append(checkbox, text, quantity);
-      editableRows.push({category:service.serviceType,title:title.textContent,row,check:checkbox});
+      editableRows.push({category:service.serviceType,title:title.textContent,service,row,check:checkbox});
     });
-    window.BookingServiceCategoryPicker.mountEditableRows(rows,editableRows,0);
+    window.BookingServiceCategoryPicker.mountEditableRows(rows,editableRows,0, (state.catalog.serviceTypes || []).map(type => type.name));
     form.querySelector('[data-cancel]').addEventListener('click', closeModal);
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
@@ -2661,10 +2661,10 @@
         const quantity = document.createElement('select'); quantity.dataset.correctionQuantity=''; quantity.append(new Option('1 份','1'),new Option('2 份','2')); quantity.value=String(old?.quantity || 1); quantity.setAttribute('aria-label',`${title.textContent} 數量`);
         const sync=()=>{minutes.disabled=quantity.disabled=!check.checked;}; check.addEventListener('change',sync); sync();
         row.append(check,title,minutes,quantity);
-        editableRows.push({category:service.serviceType || old?.serviceType || '其他',title:title.textContent,row,check});
+        editableRows.push({category:service.serviceType || old?.serviceType || '其他',title:title.textContent,service,row,check});
       });
       section.append(editor);
-      window.BookingServiceCategoryPicker.mountEditableRows(editor,editableRows,index);
+      window.BookingServiceCategoryPicker.mountEditableRows(editor,editableRows,index, (state.catalog.serviceTypes || []).map(type => type.name));
       form.querySelector('[data-correction-people]').append(section);
     });
     form.addEventListener('input',()=>{requestId='';form.querySelector('[data-correction-preview]').textContent='';});
@@ -3052,9 +3052,11 @@
       }
     };
     const groups = new Map();
+    const sorter = window.BookingServicePriceSort;
+    const serviceTypeNames = (state.catalog.serviceTypes || []).map(type => type.name);
     services.forEach((service) => {
       const key = typeKey(service);
-      if (!groups.has(key)) groups.set(key, { name: category(service), rows: [] });
+      if (!groups.has(key)) groups.set(key, { name: category(service), label: category(service), rows: [] });
       groups.get(key).rows.push(service);
     });
     function mountPhoneServicePicker(section, selected, person) {
@@ -3160,18 +3162,20 @@
           const key = typeKey(service);
           let selectedGroup = selectedGroups.get(key);
           if (!selectedGroup) {
-            selectedGroup = sectionForType(category(service));
+            selectedGroup = { ...sectionForType(category(service)), label: category(service) };
             selectedGroups.set(key, selectedGroup);
-            selectedList.appendChild(selectedGroup.group);
           }
           selectedGroup.count++;
           selectedGroup.heading.textContent = category(service) + '（' + selectedGroup.count + '）';
           selectedGroup.group.appendChild(row);
           if (serviceId === focusServiceId) focusTarget = remove;
         }
+        const selectedDisplay = Array.from(selectedGroups.values());
+        for (const group of sorter?.sortGroupsByType(selectedDisplay, serviceTypeNames) || selectedDisplay) selectedList.appendChild(group.group);
         focusTarget?.focus({ preventScroll: true });
       };
-      for (const { name, rows } of groups.values()) {
+      const catalogDisplay = Array.from(groups.values());
+      for (const { name, rows } of sorter?.sortGroupsByType(catalogDisplay, serviceTypeNames) || catalogDisplay) {
         const { group: section, heading } = sectionForType(name);
         const options = [];
         catalogGroups.push({ section, heading, name, options });
@@ -3180,7 +3184,7 @@
         section.dataset.serviceCategory = typeKey(rows[0]);
         optionList.className = 'service-picker booking-phone-category-options';
         section.appendChild(optionList);
-        for (const service of rows) {
+        for (const service of sorter?.sortEntriesByPrice(rows) || rows) {
           const row = document.createElement('div');
           row.className = 'booking-phone-service-option service-choice';
           const description = document.createElement('span');
@@ -4253,10 +4257,10 @@
       quantity.disabled = !checkbox.checked;
       checkbox.addEventListener('change', () => { quantity.disabled = !checkbox.checked; });
       row.append(checkbox, text, quantity);
-      editableRows.push({ category:name, title:title.textContent, row, check:checkbox });
+      editableRows.push({ category:name, title:title.textContent, service, row, check:checkbox });
       checkboxes.push(checkbox);
     });
-    window.BookingServiceCategoryPicker.mountEditableRows(rows, editableRows, participantIndex);
+    window.BookingServiceCategoryPicker.mountEditableRows(rows, editableRows, participantIndex, (state.catalog.serviceTypes || []).map(type => type.name));
 
     form.querySelector('[data-cancel]').addEventListener('click', closeModal);
     form.addEventListener('submit', async (event) => {

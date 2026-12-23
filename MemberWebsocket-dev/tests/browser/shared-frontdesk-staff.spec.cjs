@@ -34,7 +34,7 @@ test.beforeAll(async () => {
     '/booking/service-type-color.js':['booking/service-type-color.js','application/javascript'],
     '/booking/service-category-picker.js':['booking/service-category-picker.js','application/javascript'],
     '/booking/service-category-picker.css':['booking/service-category-picker.css','text/css'],
-    '/booking/required-scroll.js':['booking/required-scroll.js','application/javascript'],
+    '/booking/required-scroll.js':['booking/required-scroll.js','application/javascript'],'/booking/service-price-sort.js':['booking/service-price-sort.js','application/javascript'],
     '/frontdesk-conflict-cadence.js':['frontdesk-conflict-cadence.js','application/javascript'],
     '/frontdesk-technician-tabs.js':['frontdesk-technician-tabs.js','application/javascript'],
     '/frontdesk-technician-tabs.css':['frontdesk-technician-tabs.css','text/css'],
@@ -447,7 +447,7 @@ test('date width '+width+' shared editor keeps the original date and sends same-
  fixture.bookings['shop-a'][0].participants=[{position:1,technician:'甲技師',services:[{title:'腳底放鬆'}]}];
  fixture.editOptions={bookingId:bookingA,bookingDate:'2026-12-05',startTime:'09:00',
   updatedAt:fixture.bookings['shop-a'][0].updatedAt,maxPartySize:2,
-  technicians:[{id:vacationTech,name:'甲技師'}],services:[{id:conflictId,active:true,name:'腳底放鬆',type:'腳底'}],
+  technicians:[{id:vacationTech,name:'甲技師'}],serviceTypes:['身體','腳底','肩頸'],services:[{id:conflictId,active:true,name:'腳底放鬆',type:'腳底',priceAmount:800},{id:'shoulder',active:true,name:'肩頸',type:'肩頸',priceAmount:450},{id:'body-high',active:true,name:'A 身體',type:'身體',priceAmount:1650},{id:'body-low',active:true,name:'Z 身體',type:'身體',priceAmount:1100}],
   participants:[{position:1,technicianId:null,items:[{serviceId:conflictId,quantity:1}]}]};
  fixture.editSlots={bookingId:bookingA,bookingDate:'2026-12-05',slots:[
   {startTime:'10:00',endTime:'11:00',available:false},{startTime:'14:00',endTime:'15:00',available:true}]};
@@ -483,6 +483,9 @@ test('date width '+width+' shared editor keeps the original date and sends same-
  await expect(current.getByText('腳底放鬆',{exact:true})).toBeVisible();
  await expect(current.getByRole('button',{name:/移除.*腳底放鬆/})).toBeVisible();
  await expect(available.getByRole('button',{name:/增加.*腳底放鬆/})).toHaveCount(0);
+ expect(await available.locator('[data-service-category]').evaluateAll(rows=>rows.map(row=>row.dataset.serviceCategory))).toEqual(['身體','肩頸']);
+ expect(await available.locator('[data-service-category="身體"] [data-edit-service]').evaluateAll(rows=>rows.map(row=>row.dataset.editService))).toEqual(['body-low','body-high']);
+
  await editor.locator('[data-edit-person="0"]').getByRole('combobox',{name:'預約技師',exact:true}).selectOption(vacationTech);
  await editor.getByRole('button',{name:'增加預約人'}).click();
  // Skip an unfinished, collapsed guest by one real wheel gesture.
@@ -916,4 +919,21 @@ test('AC-SHARED-ACCESS-WATCH — notify-only shop authenticates a revocation wat
  expect(actions[0].business).toBe('shop-a');
  expect(actions[0].alertSnapshot).toEqual({listen:true,accessOnly:true});
  expect(fixture.requests.some(r=>r.action==='shared-frontdesk.bookings')).toBe(false);
+});
+
+test('shared desk shows clearly why a started booking cannot be edited without hiding future edit or review',async({page})=>{
+ const fixture=await setup(page,{width:320});
+ const participants=[{position:1,technician:'甲技師',services:[{title:'腳底放鬆'}]}];
+ fixture.bookings['shop-a']=[
+  booking(bookingA,'已逾時預約',{participants,editUnavailableReason:'started'}),
+  booking(bookingB,'未開始預約',{participants,editUnavailableReason:null})
+ ];
+ await page.goto(origin+'/frontdesk-shared/?business=shop-a');
+ const expired=page.locator('[data-booking-id="'+bookingA+'"]');
+ const future=page.locator('[data-booking-id="'+bookingB+'"]');
+ await expect(expired).toContainText('已超過預約時間，請由管理端處理修改。');
+ await expect(expired.getByRole('button',{name:'修改預約',exact:true})).toHaveCount(0);
+ await expect(expired.getByRole('button',{name:'確認預約',exact:true})).toBeVisible();
+ await expect(future.getByRole('button',{name:'修改預約',exact:true})).toBeVisible();
+ expect(fixture.requests.filter(x=>x.action==='shared-frontdesk.booking.edit.options')).toHaveLength(0);
 });
