@@ -23,7 +23,7 @@
         browserAsset.searchParams.set('admin-display-order', '20261223-1');
         browserAsset.searchParams.set('calendar-month-limit', '20261223-1');
         browserAsset.searchParams.set('no-show-start-policy', '20261223-1');
-        browserAsset.searchParams.set('mobilerun-reply-settings', '20261224-1');
+        browserAsset.searchParams.set('mobilerun-reply-settings', '20261224-2');
       }
       script.src = browserAsset.href;
     }

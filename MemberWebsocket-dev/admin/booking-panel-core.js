@@ -961,16 +961,15 @@
 
   // Isolate reply-recognition controls from the existing reservation-settings save.
   let replyUi, replyScope, replyData, replyRequest, replySequence = 0;
-  const replyTestOrigin = 'https://bmwhojszsnxliekkhrka.supabase.co';
   function currentReplyScope() {
     const session=window.MemberAdminSession?.get?.(), config=session?.config;
     if(window.NativeAdminWorkbench||window.BusinessWorkspace?.allows('booking')!==true||
-      !canUseBookingSetting('shared')||config?.supabaseUrl?.replace(/\/$/,'')!==replyTestOrigin||
+      !canUseBookingSetting('shared')||config?.mobilerunReplySettingsPreview!==true||!config.supabaseUrl||
       !config.business||!session.idToken||
       (window.BusinessContext?.slug&&window.BusinessContext.slug!==config.business))return null;
-    return {business:config.business,idToken:session.idToken,key:config.supabasePublishableKey,generation:window.BusinessContext?.generation};
+    return {business:config.business,idToken:session.idToken,key:config.supabasePublishableKey,origin:new URL(config.supabaseUrl).origin,generation:window.BusinessContext?.generation};
   }
-  function sameReplyScope(a,b){return Boolean(a&&b&&a.business===b.business&&a.idToken===b.idToken&&a.key===b.key&&a.generation===b.generation);}
+  function sameReplyScope(a,b){return Boolean(a&&b&&a.business===b.business&&a.idToken===b.idToken&&a.key===b.key&&a.origin===b.origin&&a.generation===b.generation);}
   function replyControls(){
     if(!replyUi)return;
     const {enabled,minutes,rooms,save,reload}=replyUi;
@@ -1023,11 +1022,12 @@
       replyUi.status.textContent='請設定 1–1440 分鐘，啟用時至少勾選一個聊天室。';return;
     }
     const controller=new AbortController();replyRequest=controller;replyData=null;replyControls();
+    // timer-policy: deadline; reason=bound settings read or uncertain save without automatic retry; cleanup=finally or session revoke abort; test=admin-booking-settings-grants.spec.cjs
     const timer=setTimeout(()=>controller.abort(),write?30000:15000);
     const valid=()=>seq===replySequence&&sameReplyScope(scope,currentReplyScope());
     replyUi.status.textContent=write?'正在儲存…':'讀取中…';
     try{
-      const response=await fetch(replyTestOrigin+'/functions/v1/platform-api',{method:'POST',cache:'no-store',signal:controller.signal,
+      const response=await fetch(scope.origin+'/functions/v1/platform-api',{method:'POST',cache:'no-store',signal:controller.signal,
         headers:{'Content-Type':'application/json',apikey:String(scope.key||'')},body:JSON.stringify({action:'platform.mobilerun.reply.'+(write?'save':'read'),business:scope.business,idToken:scope.idToken,...data})});
       const result=await response.json();if(!response.ok||result?.ok!==true)throw Error('Unavailable');
       if(valid()){renderReplySettings(result.data);replyUi.status.textContent=write?'已儲存辨識設定。':'';}

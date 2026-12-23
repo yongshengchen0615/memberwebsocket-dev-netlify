@@ -417,7 +417,7 @@ async function startFixture() {
           }
           return originalFetch(input,init);
         };
-        const config={supabaseUrl:new URL(location.href).searchParams.has('replySettingsScope')?'https://bmwhojszsnxliekkhrka.supabase.co':'https://fixture.supabase.co',supabasePublishableKey:'local-fixture',...(new URL(location.href).searchParams.has('legacyClosureScope')?{business:'fixture-legacy'}:(new URL(location.href).searchParams.has('directAwardScope')||new URL(location.href).searchParams.has('replySettingsScope'))?{business:'fixture-merchant'}:{})};
+        const config={supabaseUrl:'https://fixture.supabase.co',mobilerunReplySettingsPreview:new URL(location.href).searchParams.has('replySettingsScope'),supabasePublishableKey:'local-fixture',...(new URL(location.href).searchParams.has('legacyClosureScope')?{business:'fixture-legacy'}:(new URL(location.href).searchParams.has('directAwardScope')||new URL(location.href).searchParams.has('replySettingsScope'))?{business:'fixture-merchant'}:{})};
         const token='local-fixture';
         async function request(c,t,k,action,payload={}){const r=await fetch('/functions/v1/api',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...payload})});const v=await r.json();if(!v.ok)throw Object.assign(new Error(v.error.message),{code:v.error.code});return v.data;}
         window.MemberSystem={loadConfig:async()=>config,signIn:async()=>token,getSession:()=>({config,idToken:token}),request,subscribeRealtime:()=>()=>{},bindDialogKeyboard(){},initials:v=>String(v||'QA').slice(0,2),formatDateTime:v=>String(v||''),formatDate:v=>String(v||''),logout(){location.href='/logged-out';}};
