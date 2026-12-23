@@ -23,7 +23,7 @@ function fixture() {
     serviceTypes:[{id:'type-1',name:'Body',sortOrder:0,updatedAt:version}],
     services:[{serviceId:'service-1',title:'QA service',serviceType:'Body',durationMinutes:30,priceAmount:100,isActive:true,updatedAt:version,rewardRules:[]},{serviceId:'service-2',title:'QA second service',serviceType:'Body',durationMinutes:30,priceAmount:200,isActive:true,updatedAt:version,rewardRules:[]}],
     technicians:[{technicianId:'tech-1',name:'QA primary',sortOrder:0,isActive:true,updatedAt:version},{technicianId:'tech-2',name:'QA secondary',sortOrder:1,isActive:true,updatedAt:version}],
-    bookings:[],groups:{},benefitCatalog:{items:[]},receipts:[],submissions:[],accessibleRecords:[],grants:[],
+    bookings:[],bookingNotificationLatestId:1,bookingNotificationReadId:0,groups:{},benefitCatalog:{items:[]},receipts:[],submissions:[],accessibleRecords:[],grants:[],
   };
 }
 function transport(s, action, p={}, slug='api',record=true) {
@@ -142,8 +142,16 @@ function transport(s, action, p={}, slug='api',record=true) {
   if(action==='admin.fixed-tickets.save'){const template=save('templates','fixedTicketId',p.template);return {template,templates:s.templates,run:{issued:0,queued:0}};}
   if(action==='admin.fixed-tickets.run')return {templates:s.templates,run:{issued:1,queued:0}};
   if(action==='admin.fixed-tickets.delete'){del('templates','fixedTicketId',p.fixedTicketId);return {templates:s.templates};}
-  if(action==='admin.booking.summary')return {pendingCount:s.bookings.filter(b=>b.status==='pending').length,unreadCount:1,latestNotificationId:1,accessibleReceiptPendingCount:s.submissions.length};
-  if(action==='admin.booking.notifications.read')return {unreadCount:0,latestNotificationId:1};
+  // Model the real notification cursor across requests. A summary after a
+  // successful read must not resurrect the same synthetic notification.
+  if(action==='admin.booking.summary'||action==='admin.booking.notifications.read'){
+    if(action==='admin.booking.notifications.read'){
+      const through=p.throughNotificationId??s.bookingNotificationLatestId;
+      s.bookingNotificationReadId=Math.max(s.bookingNotificationReadId,Math.min(s.bookingNotificationLatestId,Number(through)));
+    }
+    const summary={unreadCount:s.bookingNotificationLatestId-s.bookingNotificationReadId,latestNotificationId:s.bookingNotificationLatestId,lastReadNotificationId:s.bookingNotificationReadId};
+    return action==='admin.booking.summary'?{...summary,pendingCount:s.bookings.filter(b=>b.status==='pending').length,accessibleReceiptPendingCount:s.submissions.length}:summary;
+  }
   if(action==='admin.booking.bootstrap')return {settings:s.settings,bookings:s.bookings,noShowRisk:s.noShowRisk};
   if(action==='admin.booking.risk.get'&&s.noShowRisk)return s.noShowRisk;
   if(action==='admin.booking.risk.revoke'){
