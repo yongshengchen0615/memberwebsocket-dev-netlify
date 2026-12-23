@@ -20,6 +20,7 @@
         browserAsset.searchParams.set('root-booking-benefits', '20261221-1');
         browserAsset.searchParams.set('party-gender-gate', '20261223-1');
         browserAsset.searchParams.set('participant-edit-picker', '20261223-1');
+        browserAsset.searchParams.set('admin-display-order', '20261223-1');
         browserAsset.searchParams.set('calendar-month-limit', '20261223-1');
         browserAsset.searchParams.set('no-show-start-policy', '20261223-1');
       }

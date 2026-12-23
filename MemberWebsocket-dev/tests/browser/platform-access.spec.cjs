@@ -8177,7 +8177,7 @@ test('native root registers through the ordinary form for the selected merchant'
  const items=[{serviceId,quantity:1}], savedId='70000000-0000-4000-8000-000000000056';
  let saved=false;
  const {queueTab,calls}=await openRootPending(page,{
-  catalog:{services:[{serviceId,title:'合成服務',serviceType:'腳底',isActive:true,durationMinutes:30,priceAmount:200}]},
+  catalog:{serviceTypes:[{id:'type-body',name:'身體',sortOrder:0},{id:'type-foot',name:'腳底',sortOrder:1}],services:[{serviceId,title:'合成服務',serviceType:'腳底',isActive:true,durationMinutes:30,priceAmount:200},{serviceId:'70000000-0000-4000-8000-000000000042',title:'身體合成',serviceType:'身體',isActive:true,durationMinutes:30,priceAmount:300},{serviceId:'70000000-0000-4000-8000-000000000043',title:'便宜腳底',serviceType:'腳底',isActive:true,durationMinutes:20,priceAmount:100}]},
   onEditList:({ok,body})=>{
    expect(body.date).toBe(date);
    return ok({bookings:saved?[{bookingId:savedId,bookingDate:date,startTime:'10:00',endTime:'10:40',
@@ -8212,8 +8212,11 @@ test('native root registers through the ordinary form for the selected merchant'
  const requests=()=>calls.filter(b=>b.action.startsWith('admin.booking.phone.'));
  expect(requests()).toHaveLength(0);
  await dateInput.fill(date);
- await expect(form.locator('.service-category-trigger')).toHaveAttribute('aria-expanded','false');
- await form.locator('.service-category-trigger').click();
+ expect(await form.locator('.service-picker-fieldset [data-service-category]').evaluateAll(rows=>rows.map(row=>row.dataset.serviceCategory))).toEqual(['身體','腳底']);
+ const foot=form.locator('.service-picker-fieldset [data-service-category="腳底"]');
+ expect(await foot.locator('.service-add-button').evaluateAll(rows=>rows.map(row=>row.getAttribute('aria-label')))).toEqual(['增加 便宜腳底','增加 合成服務']);
+ await expect(foot.locator('.service-category-trigger')).toHaveAttribute('aria-expanded','false');
+ await foot.locator('.service-category-trigger').click();
  await form.getByRole('button',{name:'增加 合成服務',exact:true}).click();
  await expect(form.locator('.booking-phone-slot').filter({hasText:'09:00'})).toBeDisabled();
  await form.locator('.booking-phone-slot').filter({hasText:'10:00'}).click();
@@ -8285,7 +8288,7 @@ for(const scenario of ['register','dismiss','timeout','events-register','calenda
   expect(body.receiptId).toBe(receiptId);
   if(body.action.endsWith('.url'))return ok({signedUrl:'data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22/%3E'});
   if(body.action.endsWith('.options'))return ok({maxPartySize:1,primaryTechnicianConfigured:true,primaryTechnicianId:technicianId,
-   technicians:[{technicianId,name:'合成技師'}],services:[{id:serviceId,title:'合成快照服務',duration_minutes:30,price_amount:400,price_version:priceVersion}],rewardRules:[]});
+   technicians:[{technicianId,name:'合成技師'}],serviceTypes:['身體','腳底'],services:[{id:serviceId,title:'合成快照服務',service_type:'腳底',duration_minutes:30,price_amount:400,price_version:priceVersion},...(scenario==='register'?[{id:'70000000-0000-4000-8000-000000000064',title:'身體合成',service_type:'身體',duration_minutes:30,price_amount:300},{id:'70000000-0000-4000-8000-000000000065',title:'便宜腳底',service_type:'腳底',duration_minutes:20,price_amount:100}]:[])],rewardRules:[]});
   expect(body.expectedUpdatedAt).toBe(updatedAt);
   if(dismissOnly){
    expect(body.action).toBe('admin.booking.receipt.dismiss');finished=true;return ok({dismissed:true});
@@ -8313,10 +8316,15 @@ for(const scenario of ['register','dismiss','timeout','events-register','calenda
  if(dismissOnly){page.once('dialog',d=>d.accept());await dismiss.click();}
  else {
   await modal.getByLabel('開始時間').fill('10:00');
-  const trigger=modal.locator('.service-category-trigger');
+  const foot=modal.locator('[data-service-category="腳底"]');
+  if(scenario==='register'){
+   expect(await modal.locator('[data-service-category]').evaluateAll(rows=>rows.map(row=>row.dataset.serviceCategory))).toEqual(['身體','腳底']);
+   expect(await foot.locator('.service-add-button').evaluateAll(rows=>rows.map(row=>row.getAttribute('aria-label')))).toEqual(['增加 便宜腳底','增加 合成快照服務']);
+  }
+  const trigger=foot.locator('.service-category-trigger');
   if(await trigger.isVisible())await trigger.click();
-  await modal.getByRole('button',{name:/增加/}).click();
-  await expect(modal.locator('[data-service-check]')).toBeChecked();
+  await modal.getByRole('button',{name:'增加 合成快照服務',exact:true}).click();
+  await expect(modal.locator('[data-service-id="'+serviceId+'"] [data-service-check]')).toBeChecked();
   expect(await modal.locator('form :invalid').evaluateAll(nodes=>nodes.map(n=>[n.id,n.value,n.validationMessage]))).toEqual([]);
   page.once('dialog',d=>d.accept());
   await submit.click();

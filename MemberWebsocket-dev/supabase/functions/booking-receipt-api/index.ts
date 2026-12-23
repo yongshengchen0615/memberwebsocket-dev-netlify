@@ -742,7 +742,7 @@ async function registrationOptions(supabase:SupabaseClient,body:Json):Promise<Js
   const requestedBookingId="";
   const currentBooking:any=null;
 
-  const [services,settings,bookings,rewardRules,memberResult,currentBenefitsResult,technicians]=await Promise.all([
+  const [services,settings,bookings,rewardRules,memberResult,currentBenefitsResult,technicians,serviceTypes]=await Promise.all([
     supabase.from("booking_services").select("id,title,duration_minutes,service_type,counts_toward_membership,price_amount,price_version").eq("is_active",true).is("deleted_at",null).neq("id","00000000-0000-4000-8000-000000000010").order("title"),
     supabase.from("booking_settings").select("primary_technician_id,require_primary_technician,max_party_size").eq("id",1).maybeSingle(),
     Promise.resolve({data:[],error:null}),
@@ -750,8 +750,9 @@ async function registrationOptions(supabase:SupabaseClient,body:Json):Promise<Js
     supabase.from("members").select("id,birthday").eq("id",receipt.data.member_id).maybeSingle(),
     Promise.resolve({data:[],error:null}),
     supabase.from("booking_technicians").select("id,name,sort_order").eq("is_active",true).order("sort_order",{ascending:true}),
+    supabase.from("booking_service_types").select("name").order("sort_order",{ascending:true}).order("created_at",{ascending:true}),
   ]);
-  if(services.error||settings.error||bookings.error||rewardRules.error||memberResult.error||currentBenefitsResult.error||technicians.error) throw new ApiError(500,"DATABASE_ERROR","服務登記選項暫時無法讀取。");
+  if(services.error||settings.error||bookings.error||rewardRules.error||memberResult.error||currentBenefitsResult.error||technicians.error||serviceTypes.error) throw new ApiError(500,"DATABASE_ERROR","服務登記選項暫時無法讀取。");
   if(!memberResult.data) throw new ApiError(404,"MEMBER_NOT_FOUND","找不到會員資料。");
 
   const benefitCatalog=await accessibleBenefitCatalog(
@@ -775,6 +776,7 @@ async function registrationOptions(supabase:SupabaseClient,body:Json):Promise<Js
     requestedBenefits:receipt.data.requested_benefits||[],
     rewardRules:(rewardRules.data||[]).map((r:any)=>({serviceType:r.booking_service_types?.name||"",minutesPerPoint:r.minutes_per_point,cardTitle:r.point_cards?.title||""})),
     services:services.data||[],
+    serviceTypes:(serviceTypes.data||[]).map((row:any)=>String(row.name||"").trim()).filter(Boolean),
     primaryTechnicianConfigured:Boolean(settings.data?.primary_technician_id),
     primaryTechnicianId:String(settings.data?.primary_technician_id||""),
     requirePrimaryTechnician:settings.data?.require_primary_technician !== false,
