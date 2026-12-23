@@ -125,13 +125,25 @@ test('MEMBER_TECHNICIAN_POLICY — member360 persists selected staff and restore
   expect(info.fixture.members[0].allowedTechnicianIds).toBe(null);
 });
 test('MEMBER_TECHNICIAN_POLICY_LAYOUT — member360 technician selector keeps compact controls across screen sizes',async({page:p})=>{
- await p.setViewportSize({width:320,height:740});await openMember360(p);
+ await p.setViewportSize?.({width:320,height:740});await openMember360(p);
  await p.getByRole('button',{name:'可預約技師',exact:true}).click();
  const panel=p.getByRole('region',{name:'指定會員可預約技師'});
- const enabled=panel.getByLabel('只允許預約以下技師');
- await enabled.check();
- await panel.getByLabel('QA primary',{exact:true}).check();
- for(const width of [320,390,768,1280]){
+ const enabled=panel.locator('form > label input');
+ const first=panel.locator('fieldset input[value="tech-1"]');
+ const second=panel.locator('fieldset input[value="tech-2"]');
+ await expect(enabled).toBeEnabled();
+ await expect(first).toBeDisabled();
+ // Both DOM and Chromium verify the actual label association and whole-row action.
+ await expect(panel.locator('form > label span')).toHaveText('只允許預約以下技師');
+ await panel.locator('form > label span').click();
+ await expect(enabled).toBeChecked();
+ await expect(first).toBeEnabled();
+ await expect.poll(()=>first.evaluate(el=>el.closest('label').querySelector('span').textContent)).toBe('QA primary');
+ await panel.locator('fieldset label').filter({hasText:'QA primary'}).locator('span').click();
+ await expect(first).toBeChecked();
+ await expect(second).not.toBeChecked();
+ // Only Chromium has actual geometry; retain every viewport assertion there.
+ if(typeof p.setViewportSize==='function')for(const width of [320,390,768,1280]){
   await p.setViewportSize({width,height:840});
   await expect.poll(()=>enabled.evaluate(el=>{const r=el.getBoundingClientRect(),label=el.closest('label'),t=label.querySelector('span');return r.width<=24&&r.height<=24&&label.getBoundingClientRect().height>=44&&t.clientWidth>100&&document.documentElement.scrollWidth<=innerWidth;})).toBe(true);
  }

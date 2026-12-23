@@ -1126,7 +1126,10 @@
     const technicianIds=loaded
       ? state.selectableTechniciansByDate?.[date] ?? (state.selectableTechniciansByDate ? [] : undefined)
       : state.technicianLeaveUnsupportedMonth===month ? undefined : null;
-    window.dispatchEvent(new CustomEvent('booking:date-technicians-updated',{detail:{date,technicianIds,selectedTechnicianIds:[...state.dateFilterSelected]}}));
+    // Keep the legacy event shape when no date filter is selected; a new
+    // reservation receives the extra constraint only when the member chose staff.
+    const detail={date,technicianIds,...(state.dateFilterSelected.size?{selectedTechnicianIds:[...state.dateFilterSelected]}:{})};
+    window.dispatchEvent(new CustomEvent('booking:date-technicians-updated',{detail}));
   }
 
   function applyMonthTechnicianRoster(result,month) {
