@@ -14,7 +14,7 @@ test('booking calendar starts all independent scoped reads before waiting for se
    if(name==='platform_member_booking_technician_closed_dates')return Promise.resolve({data:{primaryDates:[],allDates:['2026-12-10']},error:null});
    assert.equal(args.p_member_id,'real-member');return Promise.resolve({data:{minOnlineBookingDays:3,maxOnlineBookingDays:12},error:null});},
   from(table){
-   read.push(table);let rows=result[table].data;const q={select(){return q;},eq(...args){filters.push([table,...args]);return q;},in(field,values){filters.push([table,field,values]);if(table==='bookings')rows=rows.filter(row=>values.includes(row[field]));return q;},lt(){return q;},gte(){return q;},
+   read.push(table);let rows=result[table].data;const q={select(columns){if(table==='bookings')filters.push([table,'select',columns]);return q;},eq(...args){filters.push([table,...args]);return q;},in(field,values){filters.push([table,field,values]);if(table==='bookings')rows=rows.filter(row=>values.includes(row[field]));return q;},lt(){return q;},gte(){return q;},
     range(){return q;},or(expression){if(table==='bookings'){filters.push([table,'or',expression]);rows=rows.filter(row=>!row.cancellation_requested_at||row.cancellation_reviewed_at);}return q;},order(){return q;},limit(){return q;},
     maybeSingle(){return table==='booking_settings'?hold.then(()=>result[table]):Promise.resolve(result[table]);},
     then(a,b){return Promise.resolve({...result[table],data:rows}).then(a,b);}};
@@ -34,6 +34,8 @@ test('booking calendar starts all independent scoped reads before waiting for se
  assert.deepEqual(Array.from(data.allTechnicianLeaveDates),['2026-12-10']);
  assert.equal(data.holidays[0].title,'休假');
  assert.deepEqual(Array.from(data.occupiedDates, row=>row.date),['2026-12-13']);
+ assert.equal(data.occupiedDates[0].intervals[0].status,'pending','member calendar retains each active booking status');
+ assert.deepEqual(filters.find(x=>x[0]==='bookings'&&x[1]==='select'),['bookings','select','booking_date,start_time,end_time,start_at,end_at,status'],'original minimal projection plus status');
  assert.deepEqual(Array.from(data.recordDates),['2026-12-13']);
  assert.deepEqual(filters.find(x=>x[0]==='bookings'&&x[1]==='status'),['bookings','status',['pending','confirmed']]);
  assert.deepEqual(filters.find(x=>x[0]==='bookings'&&x[1]==='or'),['bookings','or','cancellation_requested_at.is.null,cancellation_reviewed_at.not.is.null']);

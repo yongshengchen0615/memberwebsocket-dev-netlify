@@ -213,10 +213,20 @@ html[data-theme="dark"] .booking-day-footer .booking-day-out-of-range-notice {
 .booking-date-item .booking-date-roster-only { color: var(--theme-text-muted, #51645a); }
 
 #bookingPendingLimitRecords { list-style: none; padding: 0; margin: 0; }
-#bookingView #bookingPendingLimitRecords .booking-date-item[data-booking-record-status="pending"] {
-  background: var(--theme-warning-soft); color: var(--theme-warning-text); border-color: var(--theme-warning-text);
+/* A single date can contain both statuses. Color each existing time strip,
+   never the date card; legacy rows without verified status remain neutral. */
+#bookingView :is(#bookingDateList, #bookingPendingLimitRecords) .booking-date-item .calendar-booking-times small {
+  min-width: 0; max-width: 100%; padding: 3px 8px; white-space: normal;
+  overflow-wrap: anywhere; overflow: visible; text-align: left;
+  background: var(--theme-surface-muted); color: var(--theme-text);
+  font-size: 12px; line-height: 1.5; font-weight: 750;
 }
-#bookingPendingLimitRecords .booking-record-status { color: inherit; font-weight: 750; }
+#bookingView :is(#bookingDateList, #bookingPendingLimitRecords) .calendar-booking-times small[data-booking-time-status="pending"] {
+  background: var(--theme-warning-soft); color: var(--theme-warning-text);
+}
+#bookingView :is(#bookingDateList, #bookingPendingLimitRecords) .calendar-booking-times small[data-booking-time-status="confirmed"] {
+  background: var(--theme-positive-soft); color: var(--theme-positive-text);
+}
 
 /* The date filter wraps rather than forcing the page beyond a phone width. */
 .booking-date-technician-filter { min-inline-size:0; margin:0 0 .75rem; padding:.6rem; border:1px solid currentColor; border-radius:.6rem; }

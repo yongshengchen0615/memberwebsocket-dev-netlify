@@ -241,12 +241,15 @@ test('pending cap replaces available dates even before bootstrap and restores th
   await expect(page.locator('#bookingDatePreviewStatus')).toBeHidden();
   const pending=notice.locator('[data-booking-record-date="'+h.pendingDate+'"][data-booking-record-status="pending"]');
   await expect(pending).toHaveCount(2);
-  await expect(notice.locator('[data-booking-record-date="'+h.pendingDate+'"][data-booking-record-status="confirmed"]')).toContainText('已確認');
+  await expect(notice.locator('[data-booking-record-date="'+h.pendingDate+'"][data-booking-record-status="confirmed"] .calendar-booking-times small')).toHaveText('15:00–16:00 確認預約');
   await expect(pending.first()).toBeVisible();
-  await expect(pending.first()).toContainText('待預約');
+  await expect(pending.first().locator('.calendar-booking-times small')).toHaveText('10:00–11:00 待確認預約');
   await expect(pending.first()).toContainText('10:00–11:00');
   await expect(pending.last()).toContainText('12:00–13:00');
-  expect(await pending.first().evaluate(el=>getComputedStyle(el).backgroundColor)).toBe(colors.expectedBackground);
+  expect(await pending.first().evaluate(el=>getComputedStyle(el).backgroundColor)).not.toBe(colors.expectedBackground);
+  expect(await pending.first().evaluate(el=>getComputedStyle(el).backgroundColor)).toBe(await notice.locator('[data-booking-record-status="confirmed"]').first().evaluate(el=>getComputedStyle(el).backgroundColor));
+  expect(await pending.first().locator('.calendar-booking-times small').evaluate(el=>getComputedStyle(el).backgroundColor)).toBe(colors.expectedBackground);
+  expect(await pending.first().locator('.calendar-booking-times small').evaluate(el=>getComputedStyle(el).color)).toBe(colors.expectedForeground);
   expect(await notice.locator('[data-booking-record-status="confirmed"]').first().evaluate(el=>getComputedStyle(el).backgroundColor)).not.toBe(colors.expectedBackground);
   await expect(notice.locator('#bookingRecordMonthNavigation, #bookingRecordMonthLabel, #previousBookingRecordMonth, #nextBookingRecordMonth, #refreshBookingPendingLimitButton')).toHaveCount(0);
   expect(await pending.first().evaluate(el=>el.offsetHeight)).toBeGreaterThanOrEqual(44);
