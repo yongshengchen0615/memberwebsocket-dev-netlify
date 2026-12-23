@@ -151,6 +151,7 @@ test('MEMBER_TECHNICIAN_POLICY_LAYOUT — member360 technician selector keeps co
  }
 });
 test('MEMBER_TECHNICIAN_PRIMARY_LOCK — member360 always includes configured primary when saving a restricted roster',async({page:p},info)=>{
+ info.fixture.technicians.reverse();
  await openMember360(p);
  const button=p.getByRole('button',{name:'可預約技師',exact:true});
  await button.click();
@@ -158,6 +159,7 @@ test('MEMBER_TECHNICIAN_PRIMARY_LOCK — member360 always includes configured pr
  const enabled=panel.locator('form > label input');
  const primary=panel.locator('fieldset input[value="tech-1"]');
  const secondary=panel.locator('fieldset input[value="tech-2"]');
+ await expect(panel.locator('fieldset input').first()).toHaveValue('tech-1');
  await expect(primary).toBeChecked();
  await expect(primary).toBeDisabled();
  await enabled.check();

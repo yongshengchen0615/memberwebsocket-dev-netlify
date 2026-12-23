@@ -4254,7 +4254,7 @@ test('native root member 360 technician choices use compact accessible controls'
   if(b.action==='admin.bootstrap')return ok({authorization:'platform-root',business:{slug:shop,name:'合成商家'},profile:{displayName:'合成管理員'},role:'總管理員',features,memberPage,stats:{},members:[],tierSettings:[],cards:[],tickets:[],eventTickets:[],calendarItems:[],messagePresets:[]});
   if(b.action==='admin.members.list')return ok({members:[member],memberPage});
   if(b.action==='admin.member-records.list')return ok({member,records:{},counts:{}});
-  if(b.action==='admin.booking.member-technicians.get')return ok({member:{...member,allowedTechnicianIds},technicians});
+  if(b.action==='admin.booking.member-technicians.get')return ok({member:{...member,allowedTechnicianIds},technicians,primaryTechnicianId:'tech-10'});
   if(b.action==='admin.booking.member-technicians.save'){
     expect(b).toMatchObject({lineUserId:id,expectedUpdatedAt:member.updatedAt,allowedTechnicianIds:['tech-10']});
     allowedTechnicianIds=b.allowedTechnicianIds;
@@ -4270,8 +4270,11 @@ test('native root member 360 technician choices use compact accessible controls'
  const panel=page.getByRole('region',{name:'指定會員可預約技師'});
  const checkbox=panel.getByLabel('只允許預約以下技師');
  await expect(checkbox).toBeEnabled();
+ const primary=panel.locator('fieldset input[value="tech-10"]');
+ await expect(primary).toBeChecked();await expect(primary).toBeDisabled();
  await checkbox.check();
- await panel.getByLabel('10',{exact:true}).check();
+ await expect(primary).toBeChecked();await expect(primary).toBeDisabled();
+ await expect(panel.locator('fieldset input[value="tech-37"]')).toBeEnabled();
  await expect.poll(()=>panel.evaluate(root=>Array.from(root.querySelectorAll('label')).every(label=>{
   const input=label.querySelector('input'),name=label.querySelector('span');const rect=input.getBoundingClientRect();
   return rect.width<=24&&rect.height<=24&&name.scrollWidth<=name.clientWidth+1&&label.scrollWidth<=label.clientWidth+1;
@@ -5437,6 +5440,9 @@ const runNativeBookingSettings=focused=>async({page})=>{
     await h.db.exec(setter.replaceAll('public.',s+'.'));
    }
    await h.db.exec(policyMigration.slice(policyMigration.indexOf('-- Root workbench:')));
+   await h.db.exec('ALTER TABLE public.members ADD COLUMN IF NOT EXISTS booking_allowed_technician_ids uuid[]');
+   await h.db.exec(setter);
+   await h.db.exec(read('20261223070600_member_booking_primary_lock.sql'));
   }
 
   const typeSql=read('20260919084927_booking_service_type_completion_rewards.sql')
@@ -5508,12 +5514,15 @@ const runNativeBookingSettings=focused=>async({page})=>{
    const lineUserId='U'+'7'.repeat(32);
    for(const tenant of [first,other])await h.db.query(`INSERT INTO business_${tenant.id.replaceAll('-','')}.members(line_user_id,member_code,status,membership_status,is_test_account)
     VALUES($1,'QA-894','active','active',true)`,[lineUserId]);
+   await h.db.query(`UPDATE ${schema}.booking_settings SET primary_technician_id=$1 WHERE id=1`,[technician]);
    const original=await check('admin.booking.member-technicians.get',{lineUserId});
+   expect(original.primaryTechnicianId).toBe(technician);
    expect(original.member.allowedTechnicianIds).toBeNull();
    expect(original.technicians).toContainEqual(expect.objectContaining({technicianId:technician}));
    const policy={lineUserId,expectedUpdatedAt:original.member.updatedAt,allowedTechnicianIds:[technician]};
    expect((await call('admin.booking.member-technicians.save',{...policy,business:other.slug})).status).toBe(401);
    expect((await call('admin.booking.member-technicians.save',{...policy,allowedTechnicianIds:['90000000-0000-4000-8000-000000000001']})).status).toBe(400);
+   expect((await call('admin.booking.member-technicians.save',{...policy,allowedTechnicianIds:[]})).status).toBe(400);
    const changed=await check('admin.booking.member-technicians.save',policy);
    expect(changed.member.allowedTechnicianIds).toEqual([technician]);
    expect((await check('admin.booking.member-technicians.get',{lineUserId})).member).toEqual(changed.member);

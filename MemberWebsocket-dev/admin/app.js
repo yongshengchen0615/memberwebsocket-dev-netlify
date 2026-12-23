@@ -1988,7 +1988,8 @@
         const choices=document.createElement('fieldset');choices.setAttribute('aria-label','允許的技師');
         const selected=new Set(record.allowedTechnicianIds||[]);
         const seen=new Set();
-        for(const item of result.technicians){
+        const roster=primaryId?[...result.technicians.filter(t=>t?.technicianId===primaryId),...result.technicians.filter(t=>t?.technicianId!==primaryId)]:result.technicians;
+        for(const item of roster){
           if(typeof item?.technicianId!=='string'||!item.technicianId||typeof item.name!=='string'||seen.has(item.technicianId))continue;
           seen.add(item.technicianId);
           const row=document.createElement('label');

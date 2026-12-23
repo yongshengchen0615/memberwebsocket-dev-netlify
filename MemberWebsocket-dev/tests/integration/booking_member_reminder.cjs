@@ -367,7 +367,7 @@ test('AC-LEAD: merchant approval provisions the real legacy installer chain afte
     // New primary-lock policy must be installed for current merchants and
     // automatically inherited through the existing future merchant installer.
     // Old explicit restrictions are not silently broadened.
-    await h.db.exec(read('20261223085000_member_booking_primary_lock.sql'));
+    await h.db.exec(read('20261223070600_member_booking_primary_lock.sql'));
     const later=await h.approve('U'+'d'.repeat(32),'primary-lock-future-shop');
     await h.db.query('select public.platform_provision_business($1)',[later.id]);
     for(const shop of [before,fresh,later]){
