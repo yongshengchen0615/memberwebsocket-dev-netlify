@@ -2185,14 +2185,17 @@ test('BOOKING_ACCESSIBLE_GROUP — no existing booking link, two people choose d
   seedBooking(info.fixture,'completed');seedServiceDisplayOrder(info.fixture);
   await seedAccessible(p,info.fixture);
   await expect(p.locator('#accessibleAdminExisting')).toHaveCount(0);
-  await select(p,'accessibleAdminPartySize','2');
+  await p.getByRole('button',{name:'增加第二位預約人',exact:true}).click();
   const people=p.locator('[data-snapshot-participant]');
   await expect(people).toHaveCount(2);
   await assertServiceDisplayOrder(people.nth(0).locator('.booking-editable-service-list').first());
+  await people.nth(0).locator('summary').click();
   await people.nth(0).locator('[data-technician-select]').selectOption('tech-1');
+  await people.nth(1).locator('summary').click();
   await people.nth(1).locator('[data-technician-select]').selectOption('tech-2');
   for(const [index,id,minutes] of [[0,'service-1','60'],[1,'service-2','90']]){
     const person=people.nth(index), row=person.locator('[data-service-id="'+id+'"]');
+    await person.locator('summary').click();
     const group=person.locator('.booking-service-category').filter({has:p.locator('[data-service-id="'+id+'"]')});
     await expect(group.locator('.service-category-trigger')).toHaveAttribute('aria-expanded','false');
     if(typeof p.setViewportSize==='function')await group.locator('.service-category-trigger').click();
@@ -2200,8 +2203,8 @@ test('BOOKING_ACCESSIBLE_GROUP — no existing booking link, two people choose d
     await expect(person.locator('[data-editable-selected] [data-service-id="'+id+'"] [data-service-check]')).toBeChecked();
     await row.locator('[data-minutes]').fill(minutes);
   }
-  await people.nth(0).locator('[data-member-note]').fill('A note');
-  await people.nth(1).locator('[data-member-note]').fill('B note');
+  await people.nth(0).locator('summary').click();await people.nth(0).locator('[data-member-note]').fill('A note');
+  await people.nth(1).locator('summary').click();await people.nth(1).locator('[data-member-note]').fill('B note');
   await fill(p,'accessibleAdminDate',today());await fill(p,'accessibleAdminTime','10:03');
   await click(p,'accessibleAdminSubmit');
   await expect(p.locator('#accessibleAdminModal')).toBeHidden();
@@ -2216,6 +2219,88 @@ test('BOOKING_ACCESSIBLE_GROUP — no existing booking link, two people choose d
   expect(calls(info.fixture,'admin.booking.receipt.options').every(c=>!c.payload.bookingId)).toBe(true);
 });
 
+// Fourth-round acceptance regressions against the real review modal.
+test('BOOKING_ACCESSIBLE_ROUND4_ADD — add and remove a participant without a count dropdown or losing prior inputs',async({page:p},info)=>{
+  await p.setViewportSize?.({width:390,height:780});
+  await seedAccessible(p,info.fixture);await fill(p,'accessibleAdminDate',today());await fill(p,'accessibleAdminTime','10:03');
+  await selectSnapshotService(p);const first=p.locator('[data-snapshot-participant="1"]');
+  await first.locator('[data-service-id="service-1"] [data-minutes]').fill('60');
+  await expect(p.locator('#accessibleAdminPartySize')).not.toBeVisible();
+  const add=p.getByRole('button',{name:'增加第二位預約人',exact:true});
+  await expect(add).toBeVisible();await add.click();
+  await expect(p.locator('[data-snapshot-participant]')).toHaveCount(2);
+  const second=p.locator('[data-snapshot-participant="2"]');
+  await expect(second).toHaveAttribute('open','');
+  await p.getByRole('button',{name:'移除第二位預約人',exact:true}).click();
+  await expect(p.locator('[data-snapshot-participant]')).toHaveCount(1);
+  await expect(first.locator('[data-service-id="service-1"] [data-minutes]')).toHaveValue('60');
+  expect(calls(info.fixture,'admin.booking.receipt.register')).toHaveLength(0);
+});
+test('BOOKING_ACCESSIBLE_ROUND4_COLORS — mobile category triggers retain distinct colors in both themes',async({page:p},info)=>{
+  await p.setViewportSize?.({width:390,height:780});seedServiceDisplayOrder(info.fixture);
+  await seedAccessible(p,info.fixture);
+  const triggers=p.locator('[data-snapshot-participant="1"] .service-category-trigger');
+  expect(await triggers.count()).toBeGreaterThan(1);
+  for(const theme of ['light','dark']){
+    await p.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
+    // The DOM replay verifies the actual category slot attributes; the real
+    // browser still verifies painted colors in both themes at mobile width.
+    const colors=await p.evaluate(real=>[...document.querySelectorAll('[data-snapshot-participant="1"] .service-category-trigger')].map(el=>real?getComputedStyle(el).backgroundColor:el.closest('[data-service-type-color]')?.dataset.serviceTypeColor),typeof p.setViewportSize==='function');
+    expect(new Set(colors).size).toBeGreaterThan(1);
+  }
+});
+test('BOOKING_ACCESSIBLE_ROUND4_REQUIRED — scroll returns to unfinished service before reaching the bottom',async({page:p},info)=>{
+  await p.setViewportSize?.({width:390,height:780});await seedAccessible(p,info.fixture);
+  await fill(p,'accessibleAdminDate',today());await fill(p,'accessibleAdminTime','10:03');
+  const services=p.locator('[data-snapshot-participant="1"] .accessible-admin-service-list');
+  const scroll=p.locator('#accessibleAdminModal .accessible-admin-review-layout');
+  const realBrowser=typeof p.setViewportSize==='function';
+  if(realBrowser){
+    await services.scrollIntoViewIfNeeded();
+    const bounds=await scroll.boundingBox();await p.mouse.move(bounds.x+bounds.width/2,bounds.y+bounds.height/2);
+    await p.mouse.wheel(0,900);
+  }else{
+    // DOM replay has no native scroll geometry. Exercise the same actual
+    // required-field notice/reveal on an explicit next/submit operation.
+    await p.locator('#accessibleAdminSubmit').click();
+  }
+  const notice=scroll.locator('.booking-required-scroll-notice');
+  await expect(notice).toBeVisible();await expect(notice).toContainText(/服務/);
+  await expect(services).toHaveAttribute('class',/booking-required-field-outline/);
+  if(realBrowser)expect(await scroll.evaluate(el=>el.scrollTop < el.scrollHeight-el.clientHeight-5)).toBe(true);
+  expect(calls(info.fixture,'admin.booking.receipt.register')).toHaveLength(0);
+});
+
+test('BOOKING_ACCESSIBLE_ROUND4_SUBMIT — reveals first missing participant service without a write',async({page:p},info)=>{
+  await p.setViewportSize?.({width:390,height:780});await seedAccessible(p,info.fixture);
+  await fill(p,'accessibleAdminDate',today());await fill(p,'accessibleAdminTime','10:03');
+  // Adding a guest is allowed before filling the earlier guest. Submitting
+  // must reveal the earlier missing service rather than hide it in a card.
+  await p.getByRole('button',{name:'增加第二位預約人',exact:true}).click();
+  const first=p.locator('[data-snapshot-participant="1"]');
+  await expect(first).not.toHaveAttribute('open','');
+  await p.locator('#accessibleAdminSubmit').click();
+  await expect(first).toHaveAttribute('open','');
+  await expect(first.locator('.booking-required-scroll-notice')).toContainText('第 1 位預約人');
+  expect(calls(info.fixture,'admin.booking.receipt.register')).toHaveLength(0);
+});
+test('BOOKING_ACCESSIBLE_ROUND4_INVALID — hidden invalid minutes reveal the right person and date/time controls remain native',async({page:p},info)=>{
+  await p.setViewportSize?.({width:390,height:780});await seedAccessible(p,info.fixture);
+  await expect(p.locator('#accessibleAdminDate')).toHaveAttribute('type','date');
+  await expect(p.locator('#accessibleAdminTime')).toHaveAttribute('type','time');
+  await fill(p,'accessibleAdminDate',today());await fill(p,'accessibleAdminTime','10:03');
+  await selectSnapshotService(p);
+  const first=p.locator('[data-snapshot-participant="1"]');
+  await first.locator('[data-service-id="service-1"] [data-minutes]').fill('');
+  await p.getByRole('button',{name:'增加第二位預約人',exact:true}).click();
+  await expect(first).not.toHaveAttribute('open','');
+  await p.locator('#accessibleAdminSubmit').click();
+  await expect(first).toHaveAttribute('open','');
+  await expect(first.locator('.booking-required-scroll-notice')).toContainText('分鐘');
+  expect(calls(info.fixture,'admin.booking.receipt.register')).toHaveLength(0);
+  await first.locator('[data-service-id="service-1"] [data-minutes]').fill('60');
+  await expect(first.locator('.booking-required-scroll-notice')).toHaveCount(0);
+});
 async function prepareAccessibleReview(p,s){
   await seedAccessible(p,s);await expect(p.locator('#accessibleAdminImage')).toHaveAttribute('src','https://fixture.supabase.co/storage/v1/object/sign/booking-receipts/qa.svg?token=fixture');
   await selectSnapshotService(p);await p.locator('[data-snapshot-participant="1"] [data-service-id="service-1"] [data-minutes]').fill('60');

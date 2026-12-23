@@ -8307,7 +8307,9 @@ test('merchant-enabled snapshot review is visible to native root without startin
  await expect(page.locator('#bookingAdminAccessibleMode')).toBeVisible({timeout:2500});
 });
 
-for(const scenario of ['register','dismiss','timeout','events-register','calendar-dismiss']) test('native snapshot uses the shared review: '+scenario, async({page})=>{
+for(const scenario of ['register','mobile-register','dismiss','timeout','events-register','calendar-dismiss']) test('native snapshot uses the shared review: '+scenario, async({page})=>{
+ const mobile=scenario==='mobile-register';if(mobile)await page.setViewportSize({width:390,height:780});
+ const registerScenario=scenario==='register'||mobile;
  const receiptId='BR-'+'1'.repeat(32), updatedAt='2026-12-19T10:00:00.123456Z';
  const serviceId='70000000-0000-4000-8000-000000000060';
  const technicianId='70000000-0000-4000-8000-000000000061';
@@ -8323,8 +8325,8 @@ for(const scenario of ['register','dismiss','timeout','events-register','calenda
    [{...pending,updatedAt,completedAt:updatedAt,status:dismissOnly?'failed':'bound',reviewStatus:dismissOnly?'dismissed':'completed'}]:[]});
   expect(body.receiptId).toBe(receiptId);
   if(body.action.endsWith('.url'))return ok({signedUrl:'data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22/%3E'});
-  if(body.action.endsWith('.options'))return ok({maxPartySize:1,primaryTechnicianConfigured:true,primaryTechnicianId:technicianId,
-   technicians:[{technicianId,name:'合成技師'}],serviceTypes:['身體','腳底'],services:[{id:serviceId,title:'合成快照服務',service_type:'腳底',duration_minutes:30,price_amount:400,price_version:priceVersion},...(scenario==='register'?[{id:'70000000-0000-4000-8000-000000000064',title:'身體合成',service_type:'身體',duration_minutes:30,price_amount:300},{id:'70000000-0000-4000-8000-000000000065',title:'便宜腳底',service_type:'腳底',duration_minutes:20,price_amount:100}]:[])],rewardRules:[]});
+  if(body.action.endsWith('.options'))return ok({maxPartySize:mobile?2:1,primaryTechnicianConfigured:true,primaryTechnicianId:technicianId,
+   technicians:[{technicianId,name:'合成技師'}],serviceTypes:['身體','腳底'],services:[{id:serviceId,title:'合成快照服務',service_type:'腳底',duration_minutes:30,price_amount:400,price_version:priceVersion},...(registerScenario?[{id:'70000000-0000-4000-8000-000000000064',title:'身體合成',service_type:'身體',duration_minutes:30,price_amount:300},{id:'70000000-0000-4000-8000-000000000065',title:'便宜腳底',service_type:'腳底',duration_minutes:20,price_amount:100}]:[])],rewardRules:[]});
   expect(body.expectedUpdatedAt).toBe(updatedAt);
   if(dismissOnly){
    expect(body.action).toBe('admin.booking.receipt.dismiss');finished=true;return ok({dismissed:true});
@@ -8352,8 +8354,19 @@ for(const scenario of ['register','dismiss','timeout','events-register','calenda
  if(dismissOnly){page.once('dialog',d=>d.accept());await dismiss.click();}
  else {
   await modal.getByLabel('開始時間').fill('10:00');
+  if(mobile){
+   const first=modal.locator('[data-snapshot-participant="1"]');
+   await expect(first).toHaveAttribute('open','');
+   await modal.getByRole('button',{name:'增加第二位預約人',exact:true}).click();
+   await expect(modal.locator('[data-snapshot-participant]')).toHaveCount(2);
+   await modal.getByRole('button',{name:'移除第二位預約人',exact:true}).click();
+   await expect(modal.locator('[data-snapshot-participant]')).toHaveCount(1);
+   const triggers=first.locator('.service-category-trigger');
+   const colors=await triggers.evaluateAll(nodes=>nodes.map(el=>getComputedStyle(el).backgroundColor));
+   expect(new Set(colors).size).toBeGreaterThan(1);
+  }
   const foot=modal.locator('[data-service-category="腳底"]');
-  if(scenario==='register'){
+  if(registerScenario){
    expect(await modal.locator('[data-service-category]').evaluateAll(rows=>rows.map(row=>row.dataset.serviceCategory))).toEqual(['身體','腳底']);
    expect(await foot.locator('.service-add-button').evaluateAll(rows=>rows.map(row=>row.getAttribute('aria-label')))).toEqual(['增加 便宜腳底','增加 合成快照服務']);
   }
