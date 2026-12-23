@@ -36,7 +36,7 @@ test('AC-173 UI: blank policy remains off; enabling requires chosen values and r
  }finally{w.close();}
 });
 test('AC-173 member UI: exact expiry, permitted existing edits, retired contact text and configured policy and retired appeal controls',async()=>{
- const dom=new JSDOM('<form id="bookingForm"></form>',{runScripts:'outside-only'}),w=dom.window;
+ const dom=new JSDOM('<div id="bookingNotice"></div><p id="afterNotice"></p><form id="bookingForm"></form>',{runScripts:'outside-only'}),w=dom.window;
  try{
   const source=fs.readFileSync(path.resolve(__dirname,'../../booking/app.js'),'utf8');
   const from=source.indexOf('  function bookingRestricted() {');
@@ -49,6 +49,7 @@ test('AC-173 member UI: exact expiry, permitted existing edits, retired contact 
   assert.equal(w.riskRestricted(),true);w.riskRender();assert.equal(w.document.querySelectorAll('img').length,0);assert.doesNotMatch(w.document.getElementById('bookingRestrictionNotice').textContent,/電話客服/);
   w.riskState.data.bookingRestriction.policy={enabled:true,thresholdCount:3,lookbackDays:90,durationCount:2,durationUnit:'weeks',graceMinutes:15};w.riskRender();
   assert.match(w.document.getElementById('bookingNoShowPolicy').textContent,/90 天內.*3 次.*2 週/);
+  assert.equal(w.document.getElementById('bookingNotice').nextElementSibling.id,'bookingNoShowPolicy');
   assert.match(w.document.getElementById('bookingNoShowPolicy').textContent,/預約寬限時間：15 分鐘。/);
   assert.doesNotMatch(w.document.getElementById('bookingNoShowPolicy').textContent,/可能被店家記為爽約/);
   w.riskState.data.bookingRestriction.policy.graceMinutes=5;w.riskRender();
@@ -59,6 +60,27 @@ test('AC-173 member UI: exact expiry, permitted existing edits, retired contact 
   w.riskState.editing={bookingId:'existing'};assert.equal(w.riskRestricted(),false);
   w.riskState.editing=null;w.riskState.data.bookingRestriction.expiresAt=new Date(now).toISOString();assert.equal(w.riskRestricted(),false);w.riskRender();assert.equal(w.document.getElementById('bookingRestrictionNotice'),null);
   assert.ok(w.document.getElementById('bookingNoShowPolicy'),'unrestricted members see the policy too');
-  w.riskState.data.bookingRestriction.policy.enabled=false;w.riskRender();assert.match(w.document.getElementById('bookingNoShowPolicy').textContent,/目前未啟用/);assert.doesNotMatch(w.document.getElementById('bookingNoShowPolicy').textContent,/90 天|2 週/);
+  w.riskState.data.bookingRestriction.policy.enabled=false;w.riskRender();assert.equal(w.document.getElementById('bookingNoShowPolicy'),null);
+  w.riskState.data.bookingRestriction.expiresAt='2026-10-22T00:00:00Z';w.riskRender();assert.ok(w.document.getElementById('bookingRestrictionNotice'),'existing restriction survives disabled policy');
+ }finally{w.close();}
+});
+
+test('member cancellation cut-off: configured grace includes the exact boundary, disabled policy keeps the original rule',()=>{
+ const dom=new JSDOM('<main></main>',{runScripts:'outside-only'}),w=dom.window;
+ try{
+  const source=fs.readFileSync(path.resolve(__dirname,'../../booking/app.js'),'utf8');
+  const start=source.indexOf('  function canCancel(booking)'),end=source.indexOf('  function updateEditingLabel()',start);
+  assert.ok(start>=0&&end>start);
+  w.eval(`const state={data:{bookingRestriction:{policy:{enabled:true,graceMinutes:15}}}};function currentServerTimeMs(){return window.clock;} ${source.slice(start,end)};window.canCancel=canCancel;window.policy=state.data.bookingRestriction.policy;`);
+  const startAt='2026-12-23T09:00:00+08:00',b={startAt,status:'confirmed'};
+  w.clock=Date.parse(startAt)+15*60000;assert.equal(w.canCancel(b),true,'09:15 exactly');
+  w.clock++;assert.equal(w.canCancel(b),false,'strictly after grace');
+  w.policy.graceMinutes=0;w.clock=Date.parse(startAt);assert.equal(w.canCancel(b),true);
+  w.clock++;assert.equal(w.canCancel(b),false);
+  w.policy.enabled=false;w.clock=Date.parse(startAt);assert.equal(w.canCancel(b),false);
+  w.clock--;assert.equal(w.canCancel(b),true);
+  assert.equal(w.canCancel({...b,status:'no_show'}),false);
+  assert.equal(w.canCancel({...b,cancellationRequestedAt:'now'}),false);
+  w.policy.enabled=true;w.policy.graceMinutes=null;assert.equal(w.canCancel(b),false,'invalid enabled configuration cannot silently open cancellation');
  }finally{w.close();}
 });

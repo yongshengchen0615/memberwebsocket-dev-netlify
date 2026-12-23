@@ -1,0 +1,31 @@
+-- TEST: only an enabled merchant no-show policy extends member cancellation
+-- through the exact booking-start-plus-grace boundary. Do not change any
+-- receipt, authorization, notification, or settlement path.
+do $grace$
+declare
+  d text;
+  declaration_anchor constant text := '  b record;';
+  boundary_anchor constant text := $old$  if b.start_at is null or b.start_at <= (clock_timestamp() at time zone 'Asia/Taipei') then
+    raise exception 'BOOKING_TIME_PASSED';
+  end if;$old$;
+  boundary_new constant text := $new$  execute format('select enabled,grace_minutes from %I.booking_no_show_policy where id for share',t.runtime_schema)
+    into risk;
+  checked_at := clock_timestamp() at time zone 'Asia/Taipei';
+  if b.start_at is null then raise exception 'BOOKING_TIME_PASSED'; end if;
+  if risk.enabled is true then
+    -- A configured zero is meaningful; invalid/missing enabled values fail closed.
+    if risk.grace_minutes is null or risk.grace_minutes < 0
+       or checked_at > b.start_at + make_interval(mins=>risk.grace_minutes) then
+      raise exception 'BOOKING_TIME_PASSED';
+    end if;
+  elsif checked_at >= b.start_at then
+    raise exception 'BOOKING_TIME_PASSED';
+  end if;$new$;
+begin
+  d:=pg_get_functiondef('public.platform_member_direct_cancel_booking(uuid,uuid,uuid,text,timestamptz)'::regprocedure);
+  if length(d)-length(replace(d,declaration_anchor,''))<>length(declaration_anchor)
+     or length(d)-length(replace(d,boundary_anchor,''))<>length(boundary_anchor)
+  then raise exception 'MEMBER_CANCEL_GRACE_CONTRACT_CHANGED'; end if;
+  execute replace(replace(d,declaration_anchor,declaration_anchor||E'\n  risk record;\n  checked_at timestamp;'),boundary_anchor,boundary_new);
+end $grace$;
+NOTIFY pgrst,'reload schema';

@@ -144,7 +144,7 @@ function canonicalCancellationError(error: unknown): ApiError {
   if (message.includes("MEMBERSHIP_REQUIRED")) return new ApiError(403, "MEMBERSHIP_REQUIRED", "會員身分已失效，請重新登入。");
   if (message.includes("BOOKING_INVALID_INPUT")) return new ApiError(400, "INVALID_INPUT", "取消預約資料不正確。");
   if (message.includes("BOOKING_NOT_CANCELLABLE")) return new ApiError(409, "BOOKING_NOT_CANCELLABLE", "這筆預約目前無法申請取消。");
-  if (message.includes("BOOKING_TIME_PASSED")) return new ApiError(409, "BOOKING_TIME_PASSED", "預約時間已經開始或經過，無法申請取消。");
+  if (message.includes("BOOKING_TIME_PASSED")) return new ApiError(409, "BOOKING_TIME_PASSED", "已超過可取消預約時間，無法取消預約。");
   if (message.includes("CANCELLATION_NOT_PENDING")) return new ApiError(409, "CANCELLATION_NOT_PENDING", "這筆預約目前沒有待確認的取消申請。");
   if (message.includes("BOOKING_CONFLICT")) return new ApiError(409, "BOOKING_CONFLICT", "預約已更新，請重新整理後再操作。");
   return new ApiError(500, "DATABASE_ERROR", "取消申請服務暫時無法完成操作。");

@@ -439,12 +439,12 @@
     const validActive=p?.enabled===true && Number.isInteger(p.thresholdCount) && p.thresholdCount>0 &&
       Number.isInteger(p.lookbackDays) && p.lookbackDays>0 && Number.isInteger(p.durationCount) && p.durationCount>0 &&
       Number.isInteger(p.graceMinutes) && p.graceMinutes>=0 && ['weeks','months'].includes(p.durationUnit);
-    if(validActive || p?.enabled===false){
+    if(validActive){
       const policy=document.createElement('section');policy.id='bookingNoShowPolicy';policy.className='booking-no-show-policy';
       const heading=document.createElement('h3');heading.textContent='爽約制度';
       const details=document.createElement('p');
-      details.textContent=validActive?'預約寬限時間：'+p.graceMinutes+' 分鐘。最近 '+p.lookbackDays+' 天內累計達 '+p.thresholdCount+' 次爽約，將限制線上預約 '+p.durationCount+' '+(p.durationUnit==='weeks'?'週':'個月')+'。':'爽約限制目前未啟用。';
-      policy.append(heading,details);els.bookingForm.before(policy);
+      details.textContent='預約寬限時間：'+p.graceMinutes+' 分鐘。最近 '+p.lookbackDays+' 天內累計達 '+p.thresholdCount+' 次爽約，將限制線上預約 '+p.durationCount+' '+(p.durationUnit==='weeks'?'週':'個月')+'。';
+      policy.append(heading,details);document.getElementById('bookingNotice')?.after(policy);
     }
     if(r?.restricted!==true || Date.parse(r.expiresAt)<=currentServerTimeMs())return;
     const notice=document.createElement('section');notice.id='bookingRestrictionNotice';notice.setAttribute('role','status');
@@ -1562,9 +1562,12 @@
           if (onlineEditAllowed) editBooking(booking);
           else window.BookingSystem.showNotice(onsiteEditMessage(), { title: '現場修改預約' });
         });
-        actions.append(editButton, cancelButton);
+        const startsAt = Date.parse(booking.startAt || `${booking.bookingDate}T${booking.startTime}:00+08:00`);
+        const mayOfferEdit = Number.isFinite(startsAt) && startsAt > currentServerTimeMs();
+        if (mayOfferEdit) actions.append(editButton);
+        actions.append(cancelButton);
         item.appendChild(actions);
-        if (!onlineEditAllowed) {
+        if (mayOfferEdit && !onlineEditAllowed) {
           const reminder = document.createElement('p');
           reminder.className = 'booking-note booking-onsite-edit-reminder';
           reminder.setAttribute('role', 'status');
@@ -1645,10 +1648,14 @@
   function canCancel(booking) {
     const cancellationPending = Boolean(booking?.cancellationRequestedAt && !booking?.cancellationReviewedAt);
     const startsAt = Date.parse(booking.startAt || `${booking.bookingDate}T${booking.startTime}:00+08:00`);
-    return ['pending', 'confirmed'].includes(booking.status)
-      && !cancellationPending
-      && Number.isFinite(startsAt)
-      && startsAt > currentServerTimeMs();
+    if (!['pending', 'confirmed'].includes(booking.status) || cancellationPending || !Number.isFinite(startsAt)) return false;
+    const policy = state.data.bookingRestriction?.policy;
+    const now = currentServerTimeMs();
+    if (policy?.enabled === true) {
+      return Number.isInteger(policy.graceMinutes) && policy.graceMinutes >= 0
+        && now <= startsAt + policy.graceMinutes * 60000;
+    }
+    return startsAt > now;
   }
 
   function updateEditingLabel() {

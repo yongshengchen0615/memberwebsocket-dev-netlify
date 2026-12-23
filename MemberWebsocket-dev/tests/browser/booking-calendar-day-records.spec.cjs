@@ -260,10 +260,11 @@ for(const width of [320,390,1280])test('no-show policy is visible to unrestricte
  await page.goto(base+'/booking/');
  const policy=page.locator('#bookingNoShowPolicy');
  await expect(policy).toBeVisible();await expect(policy).toContainText('90 天內累計達 3 次爽約');await expect(policy).toContainText('預約寬限時間：15 分鐘。');await expect(policy).not.toContainText('可能被店家記為爽約');await expect(policy).toContainText('2 週');
+ expect(await policy.evaluate(e=>e.previousElementSibling?.id)).toBe('bookingNotice');
  await expect(policy).not.toContainText('legacy-private-contact');await expect(page.locator('#bookingRestrictionNotice')).toHaveCount(0);
  expect(await policy.evaluate(e=>e.scrollWidth<=e.clientWidth+1&&e.getBoundingClientRect().right<=innerWidth+1)).toBe(true);
  await page.evaluate(()=>{window.fixtureNoShowPolicy.policy={enabled:true,thresholdCount:5,lookbackDays:30,durationCount:1,durationUnit:'months',graceMinutes:5};window.fixturePolicyRefresh();});
  await expect(policy).toContainText('30 天內累計達 5 次爽約');await expect(policy).toContainText('1 個月');await expect(policy).toContainText('預約寬限時間：5 分鐘。');await expect(policy).not.toContainText('可能被店家記為爽約');
  await page.evaluate(()=>{window.fixtureNoShowPolicy.policy.enabled=false;window.fixturePolicyRefresh();});
- await expect(policy).toContainText('爽約限制目前未啟用');await expect(policy).not.toContainText('30 天');
+ await expect(policy).toHaveCount(0);
 });

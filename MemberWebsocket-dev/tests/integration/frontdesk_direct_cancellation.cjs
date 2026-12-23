@@ -136,6 +136,34 @@ for (const memberDirect of [false,true]) test(
       // evidence untouched at cleanup, and skip it on the next worker claim.
       await q("update S.notice_outbox set status='sending',attempt_count=1,first_attempt_at=clock_timestamp()-interval '1 minute',next_attempt_at=clock_timestamp()-interval '1 second' where booking_id=$1 and event_key like '%:cancellation_requested:%'",[confirmedLegacy]);
       await migration(h.db,'20261222084300_member_direct_cancellation_admin_only.sql');
+      // New grace applies to direct cancellation only while policy is enabled.
+      // Seed elapsed synthetic appointments; restore booking creation guards
+      // before exercising the real cancellation transaction.
+      const makeElapsed=async minutes=>{
+        const id=await makeBooking();
+        await h.db.transaction(async tx=>{
+          await tx.exec(`alter table ${schema}.bookings disable trigger booking_enforce_advance_window;
+            alter table ${schema}.bookings disable trigger bookings_zz_enforce_live_clock`);
+          await tx.query(`with t as (select date_bin(interval '5 minutes',clock_timestamp() at time zone 'Asia/Taipei','2000-01-01'::timestamp)-make_interval(mins=>$2::int) ts)
+            update ${schema}.bookings b set booking_date=t.ts::date,start_time=t.ts::time,
+            end_time=(t.ts+make_interval(mins=>b.total_duration_minutes))::time from t where b.id=$1`,[id,minutes]);
+          await tx.exec('set constraints all immediate');
+          await tx.exec(`alter table ${schema}.bookings enable trigger booking_enforce_advance_window;
+            alter table ${schema}.bookings enable trigger bookings_zz_enforce_live_clock`);
+        });
+        return id;
+      };
+      const within=await makeElapsed(5),late=await makeElapsed(20);
+      await q("update S.booking_no_show_policy set enabled=true,threshold_count=3,lookback_days=90,duration_count=2,duration_unit='weeks',grace_minutes=15,contact_text='fixture'");
+      const graceMigration=path.join(migrations,'20261223070300_member_cancel_no_show_grace.sql');
+      if(fs.existsSync(graceMigration))await migration(h.db,path.basename(graceMigration));
+      assert.equal((await callCancel(within)).status,'cancelled','member can cancel within configured grace');
+      await assert.rejects(callCancel(late),/BOOKING_TIME_PASSED/);
+      assert.equal((await q('select status from S.bookings where id=$1',[late]))[0].status,'pending','late cancellation is not itself a no-show');
+      assert.equal((await q('select count(*)::int n from S.booking_no_show_events where booking_id=$1',[late]))[0].n,0);
+      await q("update S.booking_no_show_policy set enabled=false");
+      const off=await makeElapsed(5);
+      await assert.rejects(callCancel(off),/BOOKING_TIME_PASSED/,'disabled policy keeps existing cancellation cutoff');
       // The real relay event trigger reads the booking row at audit insert.
       // A cancellation audit before the status update cannot retract an
       // unsent creation job, even though the member cancellation commits.
