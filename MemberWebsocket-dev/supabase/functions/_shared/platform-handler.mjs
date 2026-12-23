@@ -196,6 +196,7 @@ const SQL_ERRORS = {
   RELAY_CONTACT_GRANTS_REQUIRED:[409,'請先確認每個聊天室有有效的收件授權。'],
   RELAY_UNSUPPORTED_SHOP:[409,'此商家目前無法切換轉傳。'],
   RELAY_BOOKING_SCHEMA_NOT_READY:[409,'商家預約資料尚未準備好，無法開通轉傳。'],
+  RELAY_REPLY_INVALID:[400,'請確認聊天室與檢查分鐘數。'],
   RELAY_ROUTE_INVALID:[400,'請確認轉傳模式與查詢條件。'],
   RELAY_DESTINATIONS_INVALID:[400,'請輸入不重複且不超過 120 個字的聊天室名稱。'],
   PLATFORM_TENANT_NOT_FOUND:[404,'找不到商家。'], PLATFORM_PROVISIONING_REQUIRED:[409,'商家尚未完成獨立資料環境驗證。'],
@@ -1876,7 +1877,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
       const technicianAction = isTechnicianAdminAction(body.action);
       const merchantSharedFrontdeskAction = sharedFrontdeskMerchantAction(body.action);
       const applicantAction = frontdeskAction || technicianAction || merchantSharedFrontdeskAction || ['platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.webhook.check','platform.settings.access','platform.application.bootstrap','platform.application.ensure','platform.application.submit','platform.shared-login.save','platform.shared-login-notification.save','platform.assigned-liff.confirm','platform.assigned-liff.get','platform.line.save','platform.notifications.save','platform.notifications.test','platform.notification-recipient.status','platform.notification-recipient.config.save',
-        'platform.notification-recipient.begin','platform.notification-recipient.progress','platform.notification-recipient.finish','platform.notification-recipient.revoke','platform.notification-recipient.test',
+        'platform.mobilerun.reply.read','platform.mobilerun.reply.save','platform.notification-recipient.begin','platform.notification-recipient.progress','platform.notification-recipient.finish','platform.notification-recipient.revoke','platform.notification-recipient.test',
         'platform.merchant-admin.request','platform.merchant-admin.list','platform.merchant-admin.review',
         'platform.qualification.bootstrap','platform.qualification.submit','platform.merchant.list','platform.merchant.get','platform.merchant.submit','platform.title.save','platform.merchant-name.get','platform.merchant-name.save'].includes(body.action);
       let merchantAdminChannel=null, scopedMerchantId=null, scopedBusiness=null;
@@ -1925,7 +1926,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
       };
 
       if(['platform.webhook.status','platform.webhook.check'].includes(body.action))webhookActor=actor;
-      const readOnly = ['platform.root.merchant-workbench.access','platform.root.merchant-entry.grant-message-presets.get','platform.root.merchant-entry.booking-prices.list','platform.root.merchant-entry.booking-prices.get','platform.root.merchant-entry.fixed-tickets.get','platform.root.merchant-entry.member-activities.get','platform.root.merchant-entry.event-tickets.get','platform.root.merchant-entry.booking-no-show.get','platform.root.merchant-entry.point-ticket-templates.get','platform.root.merchant-entry.booking-resources.get','platform.root.merchant-entry.point-cards.get','platform.root.merchant-entry.technician-roster.get','platform.root.merchant-entry.technician-schedule.list','platform.root.merchant-entry.technician-schedule.get','platform.root.merchant-entry.booking-receipt-policy.get','platform.root.merchant-entry.booking-catalog.get','platform.root.merchant-entry.ticket-rules.get','platform.root.merchant-entry.membership-tiers.get','platform.root.merchant-entry.membership-terms.list','platform.root.merchant-entry.technician-line.get','platform.root.merchant-entry.frontdesk-line.get','platform.root.merchant-entry.module-line.get','platform.root.merchant-entry.frontdesk-share.get','platform.root.merchant-entry.booking-common.get','platform.root.merchant-entry.booking-messages.get','platform.root.merchant-entry.settings.get','platform.root.merchant-entry.get','platform.root.frontdesk-shared.source.get','platform.frontdesk.shared-ops.source.get','platform.root.frontdesk-shared.get','platform.frontdesk.shared-ops.get','platform.root.default-frontdesk.get','platform.technician.get','platform.technician.leave-policy.get','platform.settings.access','platform.merchant-name.get','platform.root.merchant-settings.list','platform.root.merchant-owner-permissions.get','platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.bootstrap','platform.application.bootstrap','platform.qualification.bootstrap','platform.qualification.list','platform.merchant.list','platform.merchant.get','platform.frontdesk.access','platform.frontdesk.get','platform.frontdesk.notification-source.get','platform.frontdesk.history.list','platform.notification-recipient.status','platform.notification-recipient.progress',
+      const readOnly = ['platform.mobilerun.reply.read','platform.root.mobilerun.reply.read','platform.root.merchant-workbench.access','platform.root.merchant-entry.grant-message-presets.get','platform.root.merchant-entry.booking-prices.list','platform.root.merchant-entry.booking-prices.get','platform.root.merchant-entry.fixed-tickets.get','platform.root.merchant-entry.member-activities.get','platform.root.merchant-entry.event-tickets.get','platform.root.merchant-entry.booking-no-show.get','platform.root.merchant-entry.point-ticket-templates.get','platform.root.merchant-entry.booking-resources.get','platform.root.merchant-entry.point-cards.get','platform.root.merchant-entry.technician-roster.get','platform.root.merchant-entry.technician-schedule.list','platform.root.merchant-entry.technician-schedule.get','platform.root.merchant-entry.booking-receipt-policy.get','platform.root.merchant-entry.booking-catalog.get','platform.root.merchant-entry.ticket-rules.get','platform.root.merchant-entry.membership-tiers.get','platform.root.merchant-entry.membership-terms.list','platform.root.merchant-entry.technician-line.get','platform.root.merchant-entry.frontdesk-line.get','platform.root.merchant-entry.module-line.get','platform.root.merchant-entry.frontdesk-share.get','platform.root.merchant-entry.booking-common.get','platform.root.merchant-entry.booking-messages.get','platform.root.merchant-entry.settings.get','platform.root.merchant-entry.get','platform.root.frontdesk-shared.source.get','platform.frontdesk.shared-ops.source.get','platform.root.frontdesk-shared.get','platform.frontdesk.shared-ops.get','platform.root.default-frontdesk.get','platform.technician.get','platform.technician.leave-policy.get','platform.settings.access','platform.merchant-name.get','platform.root.merchant-settings.list','platform.root.merchant-owner-permissions.get','platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.bootstrap','platform.application.bootstrap','platform.qualification.bootstrap','platform.qualification.list','platform.merchant.list','platform.merchant.get','platform.frontdesk.access','platform.frontdesk.get','platform.frontdesk.notification-source.get','platform.frontdesk.history.list','platform.notification-recipient.status','platform.notification-recipient.progress',
         'platform.merchant-admin.list','platform.root.merchant-operator.list','platform.root.admin-line.assignments','platform.assigned-liff.get'].includes(body.action);
       const rate = await db.rpc('consume_api_rate_limit',{p_principal_hash:await payloadHash(`platform:${actor}`),
         p_is_write:!readOnly,p_cost:1,p_read_limit:60,p_write_limit:15});
@@ -2255,6 +2256,31 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           workspace = await mine();
         }
         return json({ok:true,data:{profile:{displayName:identity.displayName},features:FEATURES,...workspace}});
+      }
+      if(['platform.mobilerun.reply.read','platform.mobilerun.reply.save','platform.root.mobilerun.reply.read','platform.root.mobilerun.reply.save'].includes(body.action)){
+        if(publicSupabaseUrl!=='https://bmwhojszsnxliekkhrka.supabase.co')
+          throw new PlatformError(404,'ACTION_NOT_FOUND','LINE 預約回覆辨識僅在測試環境開放。');
+        const root=body.action.startsWith('platform.root.'),save=body.action.endsWith('.save');
+        if(root){
+          const auth=await db.rpc('platform_is_super_admin',{p_actor:actor});
+          if(auth.error)throw databaseError(auth.error);
+          if(auth.data!==true)throw new PlatformError(403,'PLATFORM_ADMIN_REQUIRED','僅總管理員可管理商家。');
+        }
+        const tenantId=root?body.tenantId:scopedMerchantId;
+        const allowed=new Set(['action','idToken',root?'tenantId':'business',...(save?['enabled','intervalMinutes','destinations','revision']:[])]);
+        if(!validId(tenantId)||Object.keys(body).some(key=>!allowed.has(key))||
+          (save&&(typeof body.enabled!=='boolean'||!Number.isInteger(body.intervalMinutes)||body.intervalMinutes<1||body.intervalMinutes>1440||
+            !Array.isArray(body.destinations)||body.destinations.length>20||body.destinations.some(id=>!validId(id))||
+            new Set(body.destinations).size!==body.destinations.length||
+            (body.enabled&&body.destinations.length===0)||(body.revision!==null&&!validId(body.revision)))))
+          throw new PlatformError(400,'RELAY_REPLY_INVALID','請確認聊天室與檢查分鐘數。');
+        const result=await db.rpc('platform_mobilerun_reply_settings',{
+          p_actor:actor,p_tenant:tenantId,p_issued_at:new Date(identity.issuedAtMs).toISOString(),
+          p_root:root,p_action:save?'save':'read',p_enabled:save?body.enabled:null,p_interval:save?body.intervalMinutes:null,
+          p_destinations:save?body.destinations:null,p_revision:save?body.revision:null
+        });
+        if(result.error)throw databaseError(result.error);
+        return json({ok:true,data:result.data});
       }
       if (body.action === 'platform.settings.access') {
         const settings=await scopedSettings();

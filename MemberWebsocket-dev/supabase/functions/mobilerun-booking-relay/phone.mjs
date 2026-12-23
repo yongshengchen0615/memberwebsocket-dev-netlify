@@ -1,3 +1,4 @@
+import { replyScanSpec } from './reply.mjs';
 import { validRelayDestination } from '../_shared/mobilerun-route-input.mjs';
 
 const HOST='https://api.mobilerun.ai/v1';
@@ -23,8 +24,9 @@ function terminalMetrics(task) {
 
 /** @param {{key:string|undefined,deviceId:string,fetchImpl?:typeof fetch,
  * now?:(()=>number),onObservation?:((event:{stage:string,elapsedMs:number,outcome:'ok'|'error'})=>void),
+ * authorizeReplyScan?:((entry:{id:string,dispatchLease:string,chat:string,references:string[]})=>boolean|Promise<boolean>)|null,
  * authorizeDestination?:((entry:{id:string,destination:string,dispatchLease:string,ordinaryFormat?:boolean})=>boolean|Promise<boolean>)|null}} options */
-export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestination=null,now=()=>performance.now(),onObservation}) {
+export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestination=null,authorizeReplyScan=null,now=()=>performance.now(),onObservation}) {
   if(typeof key!=='string'||!key||!DEVICE_ID.test(deviceId??''))throw Error('RELAY_PROVIDER_NOT_CONFIGURED');
   async function call(path,method='GET',payload) {
     const res=await fetchImpl(HOST+path,{
@@ -98,6 +100,15 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
       return await observe('submit_api',async()=>{
         const r=await call('/tasks','POST',{deviceId,task,maxSteps:18,executionTimeout:115,recordingEnabled:false,
           outputSchema:{type:'object',properties:{outcome:{enum:['sent_observed','login_required','chat_not_found','chat_ambiguous','uncertain']},reference:{type:'string'},chat:{type:'string'}},required:['outcome','reference','chat']}});
+        if(!TASK_ID.test(r?.id??''))throw Error('RELAY_TASK_ID_UNKNOWN');
+        return r.id;
+      });
+    },
+    async submitReplyScan(entry){
+      const spec=replyScanSpec(entry);
+      if(!authorizeReplyScan||await authorizeReplyScan(entry)!==true)throw Error('REPLY_SCAN_UNAUTHORIZED');
+      return await observe('reply_scan_submit_api',async()=>{
+        const r=await call('/tasks','POST',{deviceId,...spec,maxSteps:30,executionTimeout:115,recordingEnabled:false});
         if(!TASK_ID.test(r?.id??''))throw Error('RELAY_TASK_ID_UNKNOWN');
         return r.id;
       });
