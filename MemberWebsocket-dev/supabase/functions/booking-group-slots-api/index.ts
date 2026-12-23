@@ -1,4 +1,4 @@
-import { memberTechnicianIds, memberGroupTechnicianAllowed, filterMemberTechnicians } from '../_shared/member-booking-technician-policy.mjs';
+import { memberTechnicianIds, memberGroupTechnicianAllowed, filterMemberTechnicians, memberBookingPrimarySettings } from '../_shared/member-booking-technician-policy.mjs';
 import { latestBookingDate as bookingHorizonEnd } from "../_shared/booking-date-horizon.mjs";
 import { readBookingRosterSlots } from "../_shared/booking-roster-slots.ts";
 import { buildTechnicianAvailability } from '../_shared/technician-availability.mjs';
@@ -120,7 +120,7 @@ async function consumeRateLimit(supabase: ReturnType<typeof db>, lineUserId: str
 }
 
 async function activeMember(supabase: ReturnType<typeof db>, lineUserId: string) {
-  const result = await supabase.from("members").select("id,membership_status,status,salutation,booking_allowed_technician_ids").eq("line_user_id", lineUserId).maybeSingle();
+  const result = await supabase.from("members").select("id,membership_status,status,salutation,booking_allowed_technician_ids,booking_require_primary_technician").eq("line_user_id", lineUserId).maybeSingle();
   if (result.error) throw new ApiError(500, "DATABASE_ERROR", "無法確認會員資料。");
   if (!result.data || result.data.membership_status !== "active") throw new ApiError(403, "MEMBERSHIP_REQUIRED", "請先加入會員。");
   if (result.data.status !== "active") throw new ApiError(403, "MEMBER_DISABLED", "會員目前已停用。");
@@ -134,7 +134,7 @@ async function isActiveBookingHoliday(supabase: ReturnType<typeof db>, date: str
   return Boolean(result.data?.length);
 }
 
-async function normalizeGroup(supabase: ReturnType<typeof db>, body: Json, salutation = "", useMemberRoster = false, allowed: Set<string> | null = null) {
+async function normalizeGroup(supabase: ReturnType<typeof db>, body: Json, salutation = "", useMemberRoster = false, allowed: Set<string> | null = null, verifiedMember: any = null) {
   const settingsFields = "max_party_size,primary_technician_id,require_primary_technician,min_advance_days,max_advance_days,max_advance_months,work_start_time,work_end_time,slot_interval_minutes,slot_buffer_minutes,max_end_overrun_minutes,technician_hours_enabled";
   // Keep both projections literal so PostgREST infers the selected columns.
   const settingsQuery = supabase.from("booking_settings");
@@ -147,7 +147,7 @@ async function normalizeGroup(supabase: ReturnType<typeof db>, body: Json, salut
       : supabase.from("booking_technicians").select("id,is_active,gender,allowed_service_ids").eq("is_active", true),
   ]);
   if (settingsResult.error) throw new ApiError(500, "DATABASE_ERROR", "無法讀取預約設定。");
-  const settings = settingsResult.data;
+  const settings = typeof verifiedMember?.booking_require_primary_technician==='boolean'?memberBookingPrimarySettings(settingsResult.data,verifiedMember):settingsResult.data;
   const allowMemberOnsiteFemale = "allow_member_onsite_female" in settings
     ? settings.allow_member_onsite_female === true : undefined;
   const allowMemberOnsiteGeneral = "allow_member_onsite_general" in settings
@@ -250,7 +250,7 @@ async function slots(supabase: ReturnType<typeof db>, member: any, body: Json, o
     throw new ApiError(400,"BOOKING_DELEGATION_DISABLED","已停止受理代約，請由受服務人本人預約。");
   }
   const [group, tierResult] = await Promise.all([
-    normalizeGroup(supabase, body, member.salutation || "", useMemberRoster, member?.booking_allowed_technician_ids == null ? null : memberTechnicianIds(member)),
+    normalizeGroup(supabase, body, member.salutation || "", useMemberRoster, member?.booking_allowed_technician_ids == null ? null : memberTechnicianIds(member),member),
     supabase.rpc("member_booking_tier_privileges", {p_member_id:member.id}),
   ]);
   if (tierResult.error) throw new ApiError(503, "TIER_PRIVILEGES_UNAVAILABLE", "會員階級預約限制暫時無法載入。");

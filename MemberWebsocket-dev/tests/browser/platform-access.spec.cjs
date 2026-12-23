@@ -5470,6 +5470,7 @@ const runNativeBookingSettings=focused=>async({page})=>{
    await h.db.exec('ALTER TABLE public.members ADD COLUMN IF NOT EXISTS booking_allowed_technician_ids uuid[]');
    await h.db.exec(setter);
    await h.db.exec(read('20261223070600_member_booking_primary_lock.sql'));
+   await h.db.exec(read('20261224006000_member_primary_preference.sql'));
   }
 
   const typeSql=read('20260919084927_booking_service_type_completion_rewards.sql')
@@ -5557,6 +5558,15 @@ const runNativeBookingSettings=focused=>async({page})=>{
    expect((await h.db.query(`SELECT booking_allowed_technician_ids FROM business_${other.id.replaceAll('-','')}.members WHERE line_user_id=$1`,[lineUserId])).rows[0].booking_allowed_technician_ids).toBeNull();
    const cleared=await check('admin.booking.member-technicians.save',{...policy,expectedUpdatedAt:changed.member.updatedAt,allowedTechnicianIds:null});
    expect(cleared.member.allowedTechnicianIds).toBeNull();
+   expect(cleared.member.requirePrimaryTechnician).toBe(true);
+   expect((await call('admin.booking.member-technicians.save',{...policy,expectedUpdatedAt:cleared.member.updatedAt,requirePrimaryTechnician:'false'})).status).toBe(400);
+   const optionalTech=(await h.db.query(`insert into ${schema}.booking_technicians(name,is_active,created_by) values('可選技師',true,'fixture') returning id`)).rows[0].id;
+   const optional=await check('admin.booking.member-technicians.save',{...policy,expectedUpdatedAt:cleared.member.updatedAt,allowedTechnicianIds:[optionalTech],requirePrimaryTechnician:false});
+   expect(optional.member.requirePrimaryTechnician).toBe(false);expect(optional.primaryTechnicianId).toBe(technician);
+   expect(optional.member.allowedTechnicianIds).toEqual([optionalTech]);
+   expect((await check('admin.booking.member-technicians.get',{lineUserId})).member).toEqual(optional.member);
+   expect((await h.db.query(`select booking_require_primary_technician from business_${other.id.replaceAll('-','')}.members where line_user_id=$1`,[lineUserId])).rows[0].booking_require_primary_technician).toBeNull();
+
    await h.db.query('UPDATE platform_private.super_admins SET enabled=false WHERE line_user_id=$1',[h.root]);
    expect((await call('admin.booking.member-technicians.get',{lineUserId})).status).toBe(403);
    return;

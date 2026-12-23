@@ -476,8 +476,152 @@ test('AC-LEAD: merchant approval provisions the real legacy installer chain afte
       assert.deepEqual(valid.member.allowedTechnicianIds,[primary,other]);
       assert.equal((await save(null,valid.member.updatedAt)).member.allowedTechnicianIds,null);
     }
+    // Optional primary is individually persisted, never a change to merchant settings.
+    // All current and future runtime schemas must implement both old and new signatures.
+    await h.db.exec(read('20261224006000_member_primary_preference.sql').split('-- Root workbench:')[0]);
+    const optionalFuture=await h.approve('U'+'7'.repeat(32),'primary-option-future-shop');
+    await h.db.query('select public.platform_provision_business($1)',[optionalFuture.id]);
+    const fschema=optionalFuture.runtime_schema;
+    await h.db.query(`insert into ${fschema}.members(line_user_id,member_code,status,membership_status,is_test_account) values($1,'PRIMARY-LOCK-QA','active','active',true)`,['U'+'b'.repeat(32)]);
+    const fprimary=(await h.db.query(`insert into ${fschema}.booking_technicians(name,is_active) values('Primary lock QA',true) returning id`)).rows[0].id;
+    await h.db.query(`insert into ${fschema}.booking_technicians(name,is_active) values('Other lock QA',true)`);
+    await h.db.query(`update ${fschema}.booking_settings set primary_technician_id=$1 where id=1`,[fprimary]);
+    for(const shop of [before,fresh,later,optionalFuture]){
+      const s=shop.runtime_schema;
+      const one=(sql,args=[])=>h.db.query(sql,args).then(r=>r.rows[0]);
+      const actor='U'+'b'.repeat(32), peer='U'+'c'.repeat(32);
+      const readPolicy=who=>one(`select ${s}.admin_member_booking_technician_policy($1,$2,false,null,null) policy`,[actor,who]).then(r=>r.policy);
+      const save=(ids,version,required)=>one(`select ${s}.admin_member_booking_technician_policy($1,$1,true,$2,$3::jsonb,$4::boolean) policy`,[actor,version,JSON.stringify(ids),required]).then(r=>r.policy);
+      const primary=(await one(`select primary_technician_id id from ${s}.booking_settings where id=1`)).id;
+      const other=(await one(`select id from ${s}.booking_technicians where name='Other lock QA'`)).id;
+      await one(`insert into ${s}.members(line_user_id,member_code,status,membership_status,is_test_account) values($1,'PRIMARY-OPTION-PEER','active','active',true)`,[peer]);
+      const initial=await readPolicy(actor);
+      assert.equal(initial.member.requirePrimaryTechnician,true);
+      const changed=await save([other],initial.member.updatedAt,false);
+      assert.equal(changed.member.requirePrimaryTechnician,false);
+      assert.equal(changed.primaryTechnicianId,primary);
+      assert.deepEqual(changed.member.allowedTechnicianIds,[other]);
+      assert.equal((await readPolicy(peer)).member.requirePrimaryTechnician,true);
+      assert.equal((await one(`select require_primary_technician from ${s}.booking_settings where id=1`)).require_primary_technician,true);
+      await assert.rejects(save([other],initial.member.updatedAt,true),/PLATFORM_CONFLICT/);
+      await assert.rejects(save([other],changed.member.updatedAt,true),/PLATFORM_INVALID_INPUT/);
+      const legacy=(await one(`select ${s}.admin_member_booking_technician_policy($1,$1,true,$2,$3::jsonb) policy`,[actor,changed.member.updatedAt,JSON.stringify([other])])).policy;
+      assert.equal(legacy.member.requirePrimaryTechnician,false);
+      assert.equal(legacy.member.updatedAt,changed.member.updatedAt,'unchanged legacy save must not modify version/policy');
+      const reenabled=await save([primary,other],legacy.member.updatedAt,true);
+      assert.equal(reenabled.member.requirePrimaryTechnician,true);
+      assert.equal((await one("select has_function_privilege('authenticated',$1,'execute') as allowed",[s+'.admin_member_booking_technician_policy(text,text,boolean,timestamptz,jsonb,boolean)'])).allowed,false);
+    }
+    // The native PostgreSQL CI exercises the complete historical installer
+    // chain again for an actually newly approved merchant. The PGlite path
+    // already provisions four complete schemas and is memory constrained.
+    if(pg){
+      for(const n of ['20261224006100_member_optional_date_projection.sql','20261224006300_member_optional_booking_writers.sql','20261224006400_member_primary_persisted_guards.sql','20261224006500_member_optional_legacy_guard.sql'])await h.db.exec(read(n));
+      const latest=await h.approve('U'+'6'.repeat(32),'primary-option-full-chain');
+      await h.db.query('select public.platform_provision_business($1)',[latest.id]);
+      await h.db.exec('create table if not exists platform_private.admin_qualifications(applicant_line_user_id text,status text)');
+      await h.db.query(`insert into platform_private.admin_qualifications(applicant_line_user_id,status) select $1,'approved' where not exists(select 1 from platform_private.admin_qualifications where applicant_line_user_id=$1 and status='approved')`,[latest.owner_line_user_id]);
+      const s=latest.runtime_schema,one=(sql,args=[])=>h.db.query(sql,args).then(r=>r.rows[0]);
+      const actor='U'+'6'.repeat(32);
+      const member=(await one(`insert into ${s}.members(line_user_id,member_code,status,membership_status,is_test_account,booking_require_primary_technician) values($1,'OPTIONAL-NEW','active','active',true,false) returning id`,[actor])).id;
+      const main=(await one(`insert into ${s}.booking_technicians(name,is_active) values('New main QA',true) returning id`)).id;
+      const other=(await one(`insert into ${s}.booking_technicians(name,is_active) values('New other QA',true) returning id`)).id;
+      await one(`update ${s}.booking_settings set primary_technician_id=$1,require_primary_technician=true where id=1`,[main]);
+      await one(`insert into ${s}.booking_service_types(name) values('Optional fresh QA')`);
+      const service=(await one(`insert into ${s}.booking_services(title,duration_minutes,price_amount,service_type,created_by) values('Optional fresh QA',30,100,'Optional fresh QA',$1) returning id`,[actor])).id;
+      const parts=JSON.stringify([{technicianId:other,gender:'male',items:[{serviceId:service,quantity:1}]}]);
+      const booking=await one(`select b.id,b.technician_id from ${s}.create_group_booking_with_benefits_reminder_v2('BOOK-fresh-complete-policy',$1,(now() at time zone 'Asia/Taipei')::date+5,'10:00',$2,'','member',null,null,null,'[]',false,'18:00',null::integer) b`,[member,parts]);
+      assert.equal(booking.technician_id,other);
+      assert.equal((await one(`select require_primary_technician from ${s}.booking_settings where id=1`)).require_primary_technician,true);
+      assert.equal((await one("select has_function_privilege('service_role',$1,'execute') allowed",[s+'.create_optional_member_booking_request_v2(text,uuid,date,time,jsonb,text,text,text,text,text)'])).allowed,false);
+    }
   } finally {
     if(pg) await pg.db.close();
     else await h.db.close();
   }
+});
+
+test('optional member legacy transactions keep the actual named technician, replay and tenant isolation',async()=>{
+ const pg=process.env.CI==='true'&&process.env.POSTGRES_TEST_PORT?await require('./postgres/database.cjs')():null;
+ const h=await require('./business-runtime-fixture.cjs')(pg?{db:pg.db,rolesCreated:pg.rolesCreated}:{});
+ const read=name=>fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations',name),'utf8');
+ try{
+  const shop=await h.approve('U'+'8'.repeat(32),'optional-legacy-writer-test'),s=shop.runtime_schema;
+  const one=(sql,args=[])=>h.db.query(sql,args).then(r=>r.rows[0]);
+  await h.db.exec(`create table if not exists platform_private.admin_qualifications(applicant_line_user_id text,status text);
+    insert into platform_private.admin_qualifications select distinct owner_line_user_id,'approved' from platform_private.tenants;
+    create table platform_private.technician_applications(tenant_id uuid,technician_id uuid,status text,reapply_allowed boolean);
+    alter table ${s}.members add column booking_require_primary_technician boolean,add column booking_allowed_technician_ids uuid[];
+    alter table ${s}.booking_settings add column if not exists allow_member_onsite_general boolean not null default false;
+    alter table ${s}.bookings add column reminder_enabled boolean not null default false,add column reminder_time time not null default '18:00'`);
+  await h.db.exec(read('20261204204600_booking_roster_internal_base_writers.sql').split('create function platform_private.install_')[0]);
+  await h.db.exec(read('20261205164400_member_suspended_technician_roster.sql').split('-- The Edge adapter')[0]);
+  await h.db.exec(read('20261224006100_member_optional_date_projection.sql'));
+  for(const name of ['create_group_booking_with_benefits_reminder_v2','update_group_booking_with_benefits_reminder_v2']){
+    const sql=read('20261031090000_member_booking_reminder_choice.sql').match(new RegExp('create or replace function public[.]'+name+'[(][\\s\\S]+?end [$]reminder_wrapper[$];'))[0];
+    await h.db.exec(sql.replaceAll('public.',s+'.'));
+  }
+  await h.db.exec(read('20261224006300_member_optional_booking_writers.sql'));
+  const actor='U'+'b'.repeat(32),peer='U'+'c'.repeat(32);
+  const primary=(await one(`insert into ${s}.booking_technicians(name,is_active) values('Primary QA',true) returning id`)).id;
+  const other=(await one(`insert into ${s}.booking_technicians(name,is_active) values('Other QA',true) returning id`)).id;
+  const member=(await one(`insert into ${s}.members(line_user_id,member_code,status,membership_status,is_test_account,booking_require_primary_technician,booking_allowed_technician_ids) values($1,'OPTIONAL','active','active',true,false,array[$2::uuid]) returning id`,[actor,other])).id;
+  const peerId=(await one(`insert into ${s}.members(line_user_id,member_code,status,membership_status,is_test_account) values($1,'REQUIRED','active','active',true) returning id`,[peer])).id;
+  await one(`update ${s}.booking_settings set primary_technician_id=$1,require_primary_technician=true where id=1`,[primary]);
+  await one(`insert into ${s}.booking_service_types(name) values('Optional transaction QA')`);
+  const item=(await one(`insert into ${s}.booking_services(title,duration_minutes,price_amount,service_type,created_by) values('Optional transaction QA',30,100,'Optional transaction QA',$1) returning id`,[actor])).id;
+  const selected=tech=>JSON.stringify([{technicianId:tech,gender:'male',items:[{serviceId:item,quantity:1}]}]);
+  const make=(id,key,tech,day)=>one(`select b.id,b.technician_id,b.updated_at,b.start_time::text from ${s}.create_group_booking_with_benefits_reminder_v2(
+    $1,$2::uuid,(now() at time zone 'Asia/Taipei')::date+$4::integer,'10:00'::time,$3::jsonb,'','member',null,null,null,'[]'::jsonb,false,'18:00'::time) b`,[key,id,selected(tech),day]);
+  // Install the current persisted policy and suspension projection, independent of the writer fixture.
+  await h.db.exec(`alter table public.members add column if not exists booking_allowed_technician_ids uuid[],add column if not exists booking_require_primary_technician boolean`);
+  await h.db.exec(read('20261224003000_member_primary_onsite_guests.sql'));
+  await h.db.exec(read('20261205164420_member_suspended_technician_writes.sql').match(/create function platform_private\.member_booking_assignment_snapshot[\s\S]+?\$fn\$;/)[0]);
+  await h.db.exec(read('20261224006400_member_primary_persisted_guards.sql'));
+  await h.db.exec(read('20261224006500_member_optional_legacy_guard.sql'));
+  await one('select platform_private.install_member_optional_writers($1,$2)',[shop.id,s]);
+  await one('select platform_private.install_member_optional_legacy_guard($1)',[s]);
+  const booked=await make(member,'BOOK-optional-legacy',other,5);
+  assert.equal(booked.technician_id,other);
+  await assert.rejects(one(`select ${s}.create_booking_bundle_request('BOOK-old-optional-ui',$1,(now() at time zone 'Asia/Taipei')::date+8,'10:00',jsonb_build_array(jsonb_build_object('serviceId',$2::uuid,'quantity',1)),'')`,[member,item]),/MEMBER_TECHNICIAN_RESTRICTED/);
+  await assert.rejects(make(peerId,'BOOK-required-peer',other,6),/PRIMARY_TECHNICIAN_REQUIRED/);
+  await assert.rejects(make(member,'BOOK-optional-unlisted',primary,6),/MEMBER_TECHNICIAN_RESTRICTED/);
+  assert.equal((await make(member,'BOOK-optional-legacy',other,5)).id,booked.id);
+  const updated=await one(`select b.id,b.technician_id,b.start_time::text from ${s}.update_group_booking_with_benefits_reminder_v2(
+    $1,$2,$3,'BOOK-optional-edit',$4,(now() at time zone 'Asia/Taipei')::date+5,'11:00'::time,$5::jsonb,'','member',null,null,null,'[]'::jsonb,false,'18:00'::time) b`,[booked.id,booked.updated_at,actor,member,selected(other)]);
+  assert.equal(updated.id,booked.id);assert.equal(updated.technician_id,other);assert.equal(updated.start_time,'11:00:00');
+  const historical=await one(`update ${s}.bookings set contact_source='custom',contact_surname='王',contact_salutation='mr',contact_phone='0912345678' where id=$1 returning updated_at`,[booked.id]);
+  const editedHistorical=await one(`select b.id,b.technician_id from ${s}.update_group_booking_with_benefits_reminder_v2(
+    $1,$2,$3,'BOOK-optional-custom-edit',$4,(now() at time zone 'Asia/Taipei')::date+5,'12:00'::time,$5::jsonb,'','custom','王','mr','0912345678','[]'::jsonb,false,'18:00'::time) b`,[booked.id,historical.updated_at,actor,member,selected(other)]);
+  assert.equal(editedHistorical.technician_id,other);
+  await one(`update ${s}.members set booking_allowed_technician_ids=null where id=$1`,[member]);
+  await one(`update ${s}.booking_settings set allow_member_onsite_general=true where id=1`);
+  const onsite=await make(member,'BOOK-optional-onsite',null,9);
+  assert.equal(onsite.technician_id,null);
+  const snapshot=()=>one('select platform_private.member_booking_assignment_snapshot($1,$2,$3,$4) assignments',[shop.id,s,onsite.id,member]);
+  assert.deepEqual((await snapshot()).assignments,[]);
+  await one(`update ${s}.members set booking_require_primary_technician=true,booking_allowed_technician_ids=null where id=$1`,[member]);
+  assert.deepEqual((await snapshot()).assignments,[],'changing preferences does not fabricate historical assignments');
+  await assert.rejects(one(`select ${s}.assert_member_booking_technician_policy($1,$2)`,[member,booked.id]),/PRIMARY_TECHNICIAN_REQUIRED/);
+  await assert.rejects(make(member,'BOOK-required-again',other,7),/PRIMARY_TECHNICIAN_REQUIRED/);
+  assert.equal((await one(`select require_primary_technician from ${s}.booking_settings where id=1`)).require_primary_technician,true);
+  assert.equal((await one("select has_function_privilege('service_role',$1,'execute') allowed",[s+'.create_optional_member_booking_request_v2(text,uuid,date,time,jsonb,text,text,text,text,text)'])).allowed,false);
+  if(pg){
+   // Control and writer use separate native connections; the writer must wait
+   // for the same member row and reject the now-mandatory stale selection.
+   await one(`update ${s}.members set booking_require_primary_technician=false where id=$1`,[member]);
+   const control=await pg.db.connect(),writer=await pg.db.connect();
+   let pending;
+   try{
+    const pid=(await writer.query('select pg_backend_pid() pid')).rows[0].pid;
+    await control.query('begin');
+    await control.query(`update ${s}.members set booking_require_primary_technician=true where id=$1`,[member]);
+    pending=writer.query(`select b.id from ${s}.create_group_booking_with_benefits_reminder_v2($1,$2,(now() at time zone 'Asia/Taipei')::date+7,'10:00',$3,'','member',null,null,null,'[]',false,'18:00') b`,['BOOK-optional-concurrent',member,selected(other)]).then(()=>null,e=>e);
+    let waited=false;for(let n=0;n<150;n++){if((await one('select wait_event_type from pg_stat_activity where pid=$1',[pid]))?.wait_event_type==='Lock'){waited=true;break;}}
+    assert.equal(waited,true);await control.query('commit');
+    assert.match(String((await pending)?.message),/PRIMARY_TECHNICIAN_REQUIRED/);
+    assert.equal((await one(`select count(*)::int n from ${s}.bookings where request_id='BOOK-optional-concurrent'`)).n,0);
+   }finally{await control.query('rollback');if(pending)await pending;}
+  }
+ }finally{await h.db.close()}
 });

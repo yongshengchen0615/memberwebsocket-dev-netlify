@@ -1,4 +1,4 @@
-import { memberTechnicianIds, memberTechnicianAllowed } from '../_shared/member-booking-technician-policy.mjs';
+import { memberTechnicianIds, memberTechnicianAllowed, memberBookingPrimarySettings } from '../_shared/member-booking-technician-policy.mjs';
 import { latestBookingDate as bookingHorizonEnd } from "../_shared/booking-date-horizon.mjs";
 import { displayStoreServiceName } from "../_shared/store-service-name.mjs";
 import { normalizeBookingReminder, bookingReminderMatches } from "../_shared/booking-reminder-preference.mjs";
@@ -563,7 +563,8 @@ async function bookingTierPrivileges(supabase: SupabaseClient, member: any): Pro
 async function memberBookingSettings(supabase: SupabaseClient, member: any): Promise<{settings:any;privileges:any}> {
   const [settings, privileges] = await Promise.all([bookingSettings(supabase), bookingTierPrivileges(supabase, member)]);
   const tierDays = Number(privileges.maxOnlineBookingDays || 0);
-  return {settings: {...settings, ...(tierDays > 0 ? {max_advance_days:tierDays} : {}), ...(privileges.minOnlineBookingDays != null ? {min_advance_days:Number(privileges.minOnlineBookingDays)} : {})}, privileges};
+  const effective=typeof member?.booking_require_primary_technician==='boolean'?memberBookingPrimarySettings(settings,member):settings;
+  return {settings: {...effective, ...(tierDays > 0 ? {max_advance_days:tierDays} : {}), ...(privileges.minOnlineBookingDays != null ? {min_advance_days:Number(privileges.minOnlineBookingDays)} : {})}, privileges};
 }
 
 function memberBookingToday(settings: any): string {

@@ -708,11 +708,12 @@ async function route(supabase: SupabaseClient, identity: Identity, action: strin
     const tenant = businessContext();
     if (tenant && tenant.features?.membership !== true) throw new ApiError(403,"BUSINESS_FORBIDDEN","目前沒有會員管理權限。");
     const write = action.endsWith(".save");
-    const input = memberTechnicianPolicyInput(body,write);
+    const input: { lineUserId: string; expectedUpdatedAt?: string; allowedTechnicianIds?: string[] | null; requirePrimaryTechnician?: boolean } | null = memberTechnicianPolicyInput(body,write);
     if (!input) throw new ApiError(400,"PLATFORM_INVALID_INPUT","請確認會員、技師及目前設定版本。");
     const result=await supabase.rpc("admin_member_booking_technician_policy",{
       p_actor:identity.lineUserId,p_line_user_id:input.lineUserId,p_write:write,
       p_expected_updated_at:input.expectedUpdatedAt??null,p_technicians:input.allowedTechnicianIds??null,
+      ...(Object.hasOwn(input,'requirePrimaryTechnician')?{p_require_primary:input.requirePrimaryTechnician}:{}),
     });
     if(result.error){
       const code=String(result.error.message||"");

@@ -182,6 +182,7 @@ test('restricted calendar hides days without assigned on-duty staff and never re
   currentBusinessDate:()=> '2026-12-01',activeMemberBookingQuery:require('../supabase/functions/_shared/member-active-bookings.mjs').activeMemberBookingQuery};
  vm.createContext(ctx);vm.runInContext(stripTypeScriptTypes(source),ctx);ctx.taipeiDate=()=> '2026-12-01';
  let required=false;
+ const calls=[];
  const roster={leave:[],available:{'2026-12-01':['10'],'2026-12-02':['20 SECRET']},
   working:{'2026-12-01':['10'],'2026-12-02':['20 SECRET']},
   workingIds:{'2026-12-01':[a],'2026-12-02':[b]},selectable:{'2026-12-01':[a],'2026-12-02':[b]}};
@@ -189,7 +190,7 @@ test('restricted calendar hides days without assigned on-duty staff and never re
    const data=table==='booking_settings'?{...result.booking_settings.data,require_primary_technician:required,primary_technician_id:b}:[];
    const q={maybeSingle:()=>Promise.resolve({data}),then:(x,y)=>Promise.resolve({data}).then(x,y)};
    for(const key of ['select','eq','in','lt','gte','or','order','limit','range'])q[key]=()=>q;return q;
- },rpc:async(name)=>({data:name==='platform_member_booking_date_technicians'?roster:name==='member_booking_tier_privileges'?{}:{primaryDates:[],allDates:[]}})};
+ },rpc:async(name,args)=>{calls.push([name,args]);return {data:name==='platform_member_booking_date_technicians'||name==='platform_member_optional_booking_date_technicians'?roster:name==='member_booking_tier_privileges'?{}:{primaryDates:name==='platform_member_booking_technician_closed_dates'&&required?['2026-12-01']:[],allDates:[]}}}};
  const allowed=new Set([a]);
  const data=await ctx.loadCalendar(db,'2026-12','verified',allowed);
  assert.ok(!data.allTechnicianLeaveDates.includes('2026-12-01'));
@@ -202,4 +203,16 @@ test('restricted calendar hides days without assigned on-duty staff and never re
  required=true;
  const blocked=await ctx.loadCalendar(db,'2026-12','verified',allowed);
  assert.ok(blocked.allTechnicianLeaveDates.includes('2026-12-01'));
+ calls.length=0;
+ const memberOptedOut=await ctx.loadCalendar(db,'2026-12','verified',allowed,true);
+ assert.ok(!memberOptedOut.allTechnicianLeaveDates.includes('2026-12-01'));
+ assert.ok(!memberOptedOut.primaryTechnicianLeaveDates.includes('2026-12-01'));
+ assert.ok(memberOptedOut.allTechnicianLeaveDates.includes('2026-12-02'));
+ const memberSpecific=calls.filter(([name])=>name.startsWith('platform_member_optional_booking_'));
+ assert.deepEqual(memberSpecific.map(([name])=>name).sort(),['platform_member_optional_booking_closed_dates','platform_member_optional_booking_date_technicians']);
+ assert.ok(memberSpecific.every(([,args])=>args.p_member_id==='verified'));
+ assert.doesNotMatch(JSON.stringify(memberOptedOut.memberTechnicianRoster),/20 SECRET/);
+ const unrestrictedOptOut=await ctx.loadCalendar(db,'2026-12','verified',null,true);
+ assert.ok(!unrestrictedOptOut.allTechnicianLeaveDates.includes('2026-12-03'),'legacy unrestricted unknown roster is not affirmative closure');
+
 });

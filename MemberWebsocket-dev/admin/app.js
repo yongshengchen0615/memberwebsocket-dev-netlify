@@ -1982,9 +1982,16 @@
         const enableText=document.createElement('span');enableText.textContent='只允許預約以下技師';
         label.append(enable,enableText);
         const primaryId=typeof result.primaryTechnicianId==='string'&&result.technicians.some(t=>t?.technicianId===result.primaryTechnicianId)?result.primaryTechnicianId:'';
-        const help=document.createElement('p');help.textContent=primaryId
-          ?'主要技師固定勾選。啟用限制後，可以另外選擇允許的技師；不勾選限制代表不限。'
-          :'不勾選限制代表不限。啟用限制後，會員必須指定允許的技師；若沒有選擇任何技師，會員將無法線上預約。';
+        const primaryPreference=document.createElement('label');primaryPreference.className='member-technician-enable';
+        const requirePrimary=document.createElement('input');requirePrimary.type='checkbox';
+        requirePrimary.checked=Boolean(primaryId)&&record.requirePrimaryTechnician!==false;
+        const primaryText=document.createElement('span');primaryText.textContent='必須預約主要技師';primaryPreference.append(requirePrimary,primaryText);
+        let savedPrimary=requirePrimary.checked;
+        const help=document.createElement('p');
+        const updateHelp=()=>{help.textContent=primaryId
+          ?(requirePrimary.checked?'主要技師固定勾選。啟用限制後，可以另外選擇允許的技師。':'會員可選擇已開放的技師，不必預約主要技師。')+'不勾選技師限制代表不限。'
+          :'不勾選限制代表不限。啟用限制後，會員必須指定允許的技師；若沒有選擇任何技師，會員將無法線上預約。';};
+        updateHelp();
         const choices=document.createElement('fieldset');choices.setAttribute('aria-label','允許的技師');
         const selected=new Set(record.allowedTechnicianIds||[]);
         const seen=new Set();
@@ -1995,11 +2002,20 @@
           const row=document.createElement('label');
           const check=document.createElement('input');check.type='checkbox';check.value=item.technicianId;
           const primary=primaryId===item.technicianId;
-          check.checked=primary||selected.has(item.technicianId);check.disabled=primary;
-          if(primary)row.classList.add('member-technician-primary');
+          check.checked=(primary&&requirePrimary.checked)||selected.has(item.technicianId);check.disabled=primary&&requirePrimary.checked;
+          if(primary&&requirePrimary.checked)row.classList.add('member-technician-primary');
           const name=document.createElement('span');name.textContent=primary?item.name+'（主要技師）':item.name;
           row.append(check,name);choices.append(row);
         }
+        requirePrimary.addEventListener('change',()=>{
+          const primaryCheck=[...choices.querySelectorAll('input')].find(input=>input.value===primaryId);
+          if(primaryCheck){
+            if(requirePrimary.checked)primaryCheck.checked=true;
+            primaryCheck.disabled=requirePrimary.checked;
+            primaryCheck.closest('label')?.classList.toggle('member-technician-primary',requirePrimary.checked);
+          }
+          updateHelp();
+        });
         const missing=[...selected].filter(id=>!seen.has(id)).length;
         if(missing){const info=document.createElement('p');info.textContent=`原有 ${missing} 位技師目前未開放，儲存時只保留目前選擇的技師。`;choices.append(info);}
         choices.disabled=!enable.checked;
@@ -2008,21 +2024,25 @@
         const cancel=document.createElement('button');cancel.type='button';cancel.className='button button-light';cancel.textContent='取消';
         cancel.addEventListener('click',()=>{panel.hidden=true;open.setAttribute('aria-expanded','false');open.focus();});
         const buttons=document.createElement('div');buttons.className='member-records-overview-actions';buttons.append(save,cancel);
-        form.append(title,label,help,choices,buttons,status);panel.replaceChildren(form);status.textContent='';
+        form.append(title);if(primaryId)form.append(primaryPreference);form.append(label,help,choices,buttons,status);panel.replaceChildren(form);status.textContent='';
         let expectedUpdatedAt=record.updatedAt;
         form.addEventListener('submit',async event=>{
           event.preventDefault();
           if(!current()||save.disabled||requireRefreshBeforeWrite(status))return;
           const ids=enable.checked?[...choices.querySelectorAll('input:checked')].map(input=>input.value):null;
-          save.disabled=true;cancel.disabled=true;enable.disabled=true;choices.disabled=true;open.disabled=true;
+          const changesPrimary=Boolean(primaryId)&&requirePrimary.checked!==savedPrimary;
+          const primaryPayload=changesPrimary?{requirePrimaryTechnician:requirePrimary.checked}:{};
+          save.disabled=true;cancel.disabled=true;enable.disabled=true;requirePrimary.disabled=true;choices.disabled=true;open.disabled=true;
           status.textContent='正在儲存…';
           try{
-            const saved=await request('admin.booking.member-technicians.save',{expectedUpdatedAt,allowedTechnicianIds:ids});
+            const saved=await request('admin.booking.member-technicians.save',{expectedUpdatedAt,allowedTechnicianIds:ids,...primaryPayload});
             if(!current())return;
             if(saved?.member?.lineUserId!==member.lineUserId||!saved.member.updatedAt||
-              JSON.stringify(saved.member.allowedTechnicianIds)!==JSON.stringify(ids))
+              JSON.stringify(saved.member.allowedTechnicianIds)!==JSON.stringify(ids)||
+              changesPrimary&&saved.member.requirePrimaryTechnician!==requirePrimary.checked)
               throw Object.assign(new Error('無法確認儲存結果，請重新讀取。'),{code:'API_RESPONSE_UNCERTAIN'});
             expectedUpdatedAt=saved.member.updatedAt;
+            savedPrimary=requirePrimary.checked;
             member.updatedAt=expectedUpdatedAt;
             if(state.memberRecords.member?.lineUserId===member.lineUserId)state.memberRecords.member.updatedAt=expectedUpdatedAt;
             status.textContent='已儲存。';
@@ -2033,7 +2053,7 @@
             // Any failed save may have a stale version. Reopen to check before retrying.
             save.disabled=true;
           }finally{
-            if(current()){cancel.disabled=false;enable.disabled=false;choices.disabled=!enable.checked;open.disabled=false;}
+            if(current()){cancel.disabled=false;enable.disabled=false;requirePrimary.disabled=false;choices.disabled=!enable.checked;open.disabled=false;}
           }
         });
         enable.focus();
