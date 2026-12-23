@@ -21,6 +21,8 @@
     cancellationWrites: new Set(),
     editing: null,
     legacyReminderTime: null,
+    reminderWanted: 'none',
+    reminderBoundaryTimer: 0,
     realtimeUnsubscribe: null,
     bookingRenderCount: 0,
     startupTiming: null,
@@ -69,25 +71,27 @@
     window.addEventListener('member:access-ended', invalidateSlotRead);
     window.addEventListener('pagehide', invalidateSlotRead);
     els.bookingForm.addEventListener('submit', openConfirmation);
-    for (let hours = 1; hours <= 24; hours += 1) {
-      const option = document.createElement('option');
-      option.value = String(hours);
-      option.textContent = `預約前 ${hours} 小時`;
-      els.bookingReminderLeadHours.append(option);
-    }
-    els.bookingReminderLeadHours.addEventListener('change', () => { state.pendingBookingWrite = null; });
+    refreshReminderOptions();
+    els.bookingReminderLeadHours.addEventListener('change', () => {
+      state.reminderWanted = els.bookingReminderLeadHours.value;
+      state.pendingBookingWrite = null;
+      refreshReminderOptions(state.reminderWanted);
+    });
+    els.bookingReminderLeadHours.addEventListener('focus', () => refreshReminderOptions());
+    window.addEventListener('pagehide', () => clearTimeout(state.reminderBoundaryTimer));
     document.getElementById('cancelEditBookingButton').addEventListener('click', endEditing);
     window.addEventListener('booking:date-selected', beginNewBookingFromDateSelection);
     window.addEventListener('booking:restriction-changed',event=>{
       if(!event.detail?.restricted||state.editing||state.submitting)return;
       els.bookingConfirmModal?.classList.add('hidden');els.bookingBenefitModal?.classList.add('hidden');
-      state.selectedSlot=null;state.slotRestoration=null;invalidateSlotRead();
+      state.selectedSlot=null;refreshReminderOptions();state.slotRestoration=null;invalidateSlotRead();
     });
     window.addEventListener('booking:pending-limit-blocked', () => {
       if (state.editing) return;
       els.bookingConfirmModal.classList.add('hidden');
       els.bookingBenefitModal.classList.add('hidden');
       state.selectedSlot = null;
+      refreshReminderOptions();
       state.slotRestoration = null;
       invalidateSlotRead();
     });
@@ -791,6 +795,7 @@
     state.slotRestoration = null;
     clearFormMessage();
     state.selectedSlot = null;
+    refreshReminderOptions();
     renderServices();
     applySelectionConstraints(true);
   }
@@ -801,6 +806,7 @@
     invalidateSlotRead();
     els.slotGrid.replaceChildren();
     state.selectedSlot = null;
+    refreshReminderOptions();
     els.submitBookingButton.disabled = true;
     const minimumDate = globalMinimumDate();
     const maximumDate = globalMaximumDate();
@@ -840,6 +846,7 @@
     state.slotRestoration = null;
     clearFormMessage();
     state.selectedSlot = null;
+    refreshReminderOptions();
     await loadSlots();
   }
 
@@ -864,6 +871,7 @@
         ? restore.startTime : ''
     );
     state.selectedSlot = null;
+    refreshReminderOptions();
     els.submitBookingButton.disabled = true;
     els.slotGrid.replaceChildren();
     window.BookingGroupUI?.refreshRequiredFields?.();
@@ -966,6 +974,7 @@
   function selectSlot(button, slot) {
     state.slotRestoration = null;
     state.selectedSlot = { startTime: slot.startTime, endTime: slot.endTime, startAt: slot.startAt, endAt: slot.endAt };
+    refreshReminderOptions();
     els.slotGrid.querySelectorAll('.slot-button').forEach((item) => {
       const selected = item === button;
       item.classList.toggle('selected', selected);
@@ -988,32 +997,80 @@
       : { reminderEnabled: true, reminderLeadHours: Number(raw) };
   }
 
+  function reminderStart() {
+    if (!state.selectedSlot) return NaN;
+    const date = String(state.selectedSlot.startAt || els.bookingDate?.value || '').slice(0, 10);
+    const clock = String(state.selectedSlot.startTime || '').slice(0, 5);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(clock)) return NaN;
+    return Date.parse(`${date}T${clock}:00+08:00`);
+  }
+
+  function legacyReminderDue(start) {
+    if (!state.legacyReminderTime || !Number.isFinite(start)) return NaN;
+    const date = String(state.selectedSlot?.startAt || els.bookingDate.value).slice(0, 10);
+    const previous = new Date(`${date}T00:00:00Z`);
+    previous.setUTCDate(previous.getUTCDate() - 1);
+    return Date.parse(`${previous.toISOString().slice(0, 10)}T${state.legacyReminderTime}:00+08:00`);
+  }
+
+  function refreshReminderOptions(wanted) {
+    const select = els.bookingReminderLeadHours;
+    if (!select) return;
+    clearTimeout(state.reminderBoundaryTimer);
+    state.reminderBoundaryTimer = 0;
+    const prior = select.value;
+    if (wanted !== undefined) state.reminderWanted = wanted;
+    else if (prior) state.reminderWanted = prior;
+    const desired = state.reminderWanted;
+    const start = reminderStart();
+    const options = [['none', '不提醒']];
+    const boundaries = [];
+    const add = (value, label, due) => {
+      if (due > currentServerTimeMs()) { options.push([value, label]); boundaries.push(due); }
+    };
+    if (Number.isFinite(start)) {
+      if (state.legacyReminderTime) add('legacy', `保留原設定：前一天 ${state.legacyReminderTime}`, legacyReminderDue(start));
+      for (let hours = 1; hours <= 24; hours += 1) add(String(hours), `預約前 ${hours} 小時`, start - hours * 3600000);
+    }
+    if (!options.some(([value]) => value === desired)) {
+      // Do not silently convert an expired opted-in reminder to no reminder.
+      options.unshift(['', Number.isFinite(start) ? '提醒時間已過，請重新選擇' : '選擇預約時段後確認提醒']);
+    }
+    const value = options.some(([v]) => v === desired) ? desired : '';
+    if (JSON.stringify([...select.options].map(x=>[x.value,x.textContent])) !== JSON.stringify(options)) {
+      select.replaceChildren(...options.map(([v,label])=>{
+        const option=document.createElement('option');option.value=v;option.textContent=label;
+        if(!v)option.disabled=true;
+        return option;
+      }));
+    }
+    select.value=value;
+    // timer-policy: deadline; reason=remove the next elapsed reminder option without polling; cleanup=refresh or pagehide; test=booking-benefit-review.spec.cjs
+    if (boundaries.length) state.reminderBoundaryTimer=setTimeout(()=>refreshReminderOptions(),
+      Math.min(2147483647, Math.max(1, Math.min(...boundaries)-currentServerTimeMs()+10)));
+  }
+
   function resetReminderPreference() {
     state.legacyReminderTime = null;
-    els.bookingReminderLeadHours.querySelector('[value="legacy"]')?.remove();
-    els.bookingReminderLeadHours.value = 'none';
+    refreshReminderOptions('none');
   }
 
   function restoreReminderPreference(booking) {
     resetReminderPreference();
     if (booking.reminderEnabled !== true) return;
     const hours = Number(booking.reminderLeadHours);
-    if (validReminderHours(hours)) {
-      els.bookingReminderLeadHours.value = String(hours);
-    } else {
+    if (validReminderHours(hours)) refreshReminderOptions(String(hours));
+    else {
       const time = String(booking.reminderTime || '18:00').slice(0, 5);
       if (/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) {
         state.legacyReminderTime = time;
-        const option = document.createElement('option');
-        option.value = 'legacy';
-        option.textContent = `保留原設定：前一天 ${time}`;
-        els.bookingReminderLeadHours.querySelector('[value="none"]').after(option);
-        els.bookingReminderLeadHours.value = 'legacy';
+        refreshReminderOptions('legacy');
       }
     }
   }
 
   function reminderError() {
+    if (els.bookingReminderLeadHours.value === '') return '這個提醒時間已過，請選擇更接近預約的提醒時間，或關閉提醒。';
     const { reminderEnabled, reminderLeadHours, reminderTime } = reminderPreference();
     if (!reminderEnabled) return '';
     if (!reminderTime && !validReminderHours(reminderLeadHours)) return '請選擇預約前 1–24 小時提醒。';
@@ -1277,6 +1334,7 @@
       window.BookingBenefits?.clearSelection?.();
       state.selections = [];
       state.selectedSlot = null;
+      refreshReminderOptions();
       renderServices();
       applySelectionConstraints(false);
       renderBookings();
@@ -1297,6 +1355,7 @@
           window.BookingBenefits?.clearSelection?.();
           state.selections = [];
           state.selectedSlot = null;
+          refreshReminderOptions();
           renderServices();
           applySelectionConstraints(false);
           showFormMessage(modifying ? '修改預約已成功送出，整段時間暫時保留，等待櫃檯或管理端確認。' : '預約已成功送出，整段時間已保留，等待管理端確認。', 'success');
@@ -1323,6 +1382,7 @@
         // A changed price invalidates the reviewed quote. Unlike a routine
         // realtime refresh, this requires a fresh slot and explicit review.
         state.selectedSlot = null;
+        refreshReminderOptions();
         state.slotRestoration = null;
         await refresh(false);
         els.bookingBenefitModal.classList.add('hidden');
@@ -1641,6 +1701,7 @@
     state.serverClockMonotonicMs = typeof performance !== 'undefined' && typeof performance.now === 'function'
       ? performance.now()
       : 0;
+    refreshReminderOptions();
   }
 
   function currentServerTimeMs() {
@@ -1721,6 +1782,7 @@
     state.editing = null;
     state.selections = [];
     state.selectedSlot = null;
+    refreshReminderOptions();
     invalidateSlotRead();
     els.memberNote.value = '';
     resetReminderPreference();

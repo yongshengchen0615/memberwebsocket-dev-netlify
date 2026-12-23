@@ -204,7 +204,7 @@ test('booking shows authenticated date choices before service/history bootstrap 
   await page.locator('#startDayBookingButton').click();
   await expect(page.locator('#appointmentPanel')).toBeVisible();
   await expect(page.locator('#bookingOptionsLoading')).toBeVisible();
-  await page.locator('#bookingReminderLeadHours').selectOption('24');
+  await expect(page.locator('#bookingReminderLeadHours option')).toHaveCount(1);
   await expect(page.locator('#bookingReminderLeadHours')).toBeEnabled();
   expect(h.calls).not.toContain('user.booking.slots');
   expect(h.calls.indexOf('user.booking.session.claim')).toBeLessThan(h.calls.indexOf('user.booking.calendar'));
@@ -212,7 +212,7 @@ test('booking shows authenticated date choices before service/history bootstrap 
   await expect(page.locator('#bookingDatePreviewStatus')).toBeHidden();
   await expect(page.locator('#appointmentPanel')).toBeVisible();
   await expect(page.locator('#bookingOptionsLoading')).toBeHidden();
-  await expect(page.locator('#bookingReminderLeadHours')).toHaveValue('24');
+  await expect(page.locator('#bookingReminderLeadHours')).toHaveValue('none');
   expect(h.calls.filter(a=>a==='user.booking.calendar')).toHaveLength(1);
   expect(h.calls).not.toContain('user.booking.slots');
  }finally{h.hold.release();}
