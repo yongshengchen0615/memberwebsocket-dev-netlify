@@ -189,7 +189,7 @@ for (const width of [390, 1280]) test('technician leave hides both footer bookin
   await expect(page.locator('#appointmentPanel')).toBeHidden();
 });
 
-for (const width of [390,1280]) test('out-of-range date hides online booking and shows admin text at '+width+'px', async ({page}) => {
+for (const width of [390,1280]) test('out-of-range date hides online booking and ignores retired admin text at '+width+'px', async ({page}) => {
   await page.setViewportSize({width,height:840});
   await page.goto(base+'/booking/');
   await expect(page.locator('#calendarGrid')).toBeVisible();
@@ -214,7 +214,7 @@ for (const width of [390,1280]) test('out-of-range date hides online booking and
   await page.evaluate(() => window.__openDayFixture('2026-11-03'));
   await expect(page.locator('#startDayBookingButton')).toBeHidden();
   await expect(page.locator('#bookingDayOutOfRangeNotice')).toBeVisible();
-  await expect(page.locator('#bookingDayOutOfRangeNotice')).toHaveText(custom);
+  await expect(page.locator('#bookingDayOutOfRangeNotice')).toHaveText('此日期不在開放線上預約範圍，請選擇其他日期，或洽店家詢問。');
   await expect(page.locator('#bookingDayHolidayNotice')).toBeHidden();
 });
 

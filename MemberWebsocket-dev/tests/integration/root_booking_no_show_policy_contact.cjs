@@ -11,6 +11,43 @@ async function verify(setup){
   await db.exec(authority.slice(authority.indexOf('CREATE FUNCTION public.platform_root_merchant_settings_booking_messages('),authority.indexOf('-- Scoped common policy fields')));
   await db.exec(read('20261205164120_root_merchant_booking_resources.sql'));
   for(const f of ['20261205164140_root_merchant_booking_no_show_policy.sql','20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql','20261205164280_root_native_booking_settings.sql','20261205164505_root_preconfigure_booking_basics.sql','20261205164506_root_preconfigure_booking_messages.sql','20261205164507_root_preconfigure_booking_risk.sql','20261223063100_booking_no_show_policy_public.sql','20261223063200_root_booking_no_show_optional_contact.sql'])await db.exec(read(f));
+  // The small fixture predates these settings; install their existing columns
+  // without changing the historical migrations or unrelated booking policies.
+  await h.q(`alter table S.booking_settings
+    add column if not exists booking_notice text not null default '',
+    add column if not exists pending_message text not null default 'pending',
+    add column if not exists reminder_message text not null default 'reminder',
+    add column if not exists onsite_edit_message text not null default 'onsite',
+    add column if not exists holiday_notice text not null default '',
+    add column if not exists out_of_range_notice text not null default ''`);
+  const baseMessages={bookingNotice:'rule',pendingMessage:'pending',reminderMessage:'reminder',onsiteEditMessage:'onsite'};
+  const former={...baseMessages,holidayNotice:'historical holiday',outOfRangeNotice:'historical range'};
+  const version=async()=>(await h.q('select updated_at::text value from S.booking_settings where id=1'))[0].value;
+  const saveMessages=(messages,expected,id=crypto.randomUUID(),hash='a'.repeat(64),actor=root)=>db.transaction(async tx=>{
+   await tx.exec('set local role service_role');
+   return (await tx.query('select public.platform_root_merchant_settings_booking_messages($1,$2,$3,$4,$5,$6,$7) result',
+    [actor,t.slug,new Date(Date.now()+1000).toISOString(),expected,id,hash,messages])).rows[0].result;
+  });
+  const priorId=crypto.randomUUID(),priorVersion=await version();
+  const priorReceipt=await saveMessages(former,priorVersion,priorId);
+  await db.exec(read('20261224005900_retire_booking_date_custom_messages.sql'));
+  const history=async()=>(await h.q('select booking_notice,holiday_notice,out_of_range_notice from S.booking_settings where id=1'))[0];
+  assert.deepEqual(await saveMessages(former,priorVersion,priorId),priorReceipt);
+  const freshVersion=await version(),freshId=crypto.randomUUID(),fresh={...baseMessages,bookingNotice:'new four'};
+  const receipt=await saveMessages(fresh,freshVersion,freshId,'b'.repeat(64));
+  assert.deepEqual(await saveMessages(fresh,freshVersion,freshId,'b'.repeat(64)),receipt);
+  await assert.rejects(saveMessages(fresh,freshVersion,freshId,'c'.repeat(64)),/PLATFORM_REQUEST_CONFLICT/);
+  await assert.rejects(saveMessages(fresh,freshVersion),/PLATFORM_CONFLICT/);
+  const legacyVersion=await version(),legacyId=crypto.randomUUID();
+  const legacy={...fresh,bookingNotice:'old cached save',holidayNotice:'must not overwrite',outOfRangeNotice:'must not overwrite'};
+  const legacyReceipt=await saveMessages(legacy,legacyVersion,legacyId,'d'.repeat(64));
+  assert.deepEqual(await saveMessages(legacy,legacyVersion,legacyId,'d'.repeat(64)),legacyReceipt);
+  assert.deepEqual(await history(),{booking_notice:'old cached save',holiday_notice:'historical holiday',out_of_range_notice:'historical range'});
+  const current=await version();
+  await assert.rejects(saveMessages({...fresh,unknown:'x'},current),/PLATFORM_INVALID_INPUT/);
+  const {onsiteEditMessage,...missing}=fresh;
+  await assert.rejects(saveMessages(missing,current),/PLATFORM_INVALID_INPUT/);
+  await assert.rejects(saveMessages(fresh,current,crypto.randomUUID(),'e'.repeat(64),owner),/PLATFORM_ADMIN_REQUIRED/);
   const call=(p,version=1,actor=root)=>db.transaction(async tx=>{
    await tx.exec('set local role service_role');
    return (await tx.query('select public.platform_root_merchant_booking_no_show_policy($1,$2,$3,$4,$5) result',[actor,t.slug,new Date(Date.now()+1000).toISOString(),version,p])).rows[0].result;

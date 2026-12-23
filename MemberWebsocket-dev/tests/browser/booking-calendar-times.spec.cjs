@@ -333,7 +333,7 @@ for (const variant of [
   { width: 390, theme: 'light' },
   { width: 1280, theme: 'dark' },
 ]) {
-  test('custom merchant holiday warning keeps booking closed in ' + variant.theme + ' at ' + variant.width + 'px', async ({ page }) => {
+  test('retired custom merchant holiday warning is ignored and booking stays closed in ' + variant.theme + ' at ' + variant.width + 'px', async ({ page }) => {
     await page.clock.setFixedTime(new Date('2026-11-27T04:00:00Z'));
     await page.setViewportSize({ width: variant.width, height: 900 });
     await page.route('https://fixture.supabase.co/functions/v1/platform-api', route =>
@@ -364,7 +364,7 @@ for (const variant of [
     await page.evaluate(() => window.__openDayFixture('2026-11-29'));
     const warning = page.locator('#bookingDayHolidayNotice');
     await expect(warning).toBeVisible();
-    await expect(warning).toContainText('技師休假提醒：請另選日期。');
+    await expect(warning).toHaveText('技師休假提醒：當日無法預約，請改選其他日期。');
     await expect(page.locator('#startDayBookingButton')).toBeHidden();
     await expect(page.locator('#bookingPhoneFallback')).toBeHidden();
     const styles = await warning.evaluate(el => ({

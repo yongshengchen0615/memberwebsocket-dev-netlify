@@ -11,8 +11,6 @@
     minimumDate: '',
     maximumDate: '',
     phoneBookingNumber: '',
-    holidayNotice: '',
-    outOfRangeNotice: '',
     services: [],
     config: null,
     occupancyRequestSeq: 0,
@@ -305,8 +303,6 @@
     const hasMonthRule=Object.hasOwn(detail.settings || {},'maxAdvanceMonths');
     if(hasMonthRule)state.maxAdvanceMonths=detail.settings.maxAdvanceMonths;
     if (detail.settings?.phoneBookingNumber !== undefined) state.phoneBookingNumber = safePhoneBookingNumber(detail.settings.phoneBookingNumber);
-    if (typeof detail.settings?.holidayNotice === 'string') state.holidayNotice = detail.settings.holidayNotice.slice(0, 400);
-    if (typeof detail.settings?.outOfRangeNotice === 'string') state.outOfRangeNotice = detail.settings.outOfRangeNotice.slice(0, 400);
     state.minimumDate = addDays(state.today, minAdvanceDays);
     const authorizedEnd = detail.settings?.latestBookingDate;
     state.maximumDate = (state.maxAdvanceMonths == null || hasMonthRule) && typeof authorizedEnd === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(authorizedEnd)
@@ -930,10 +926,9 @@
       // This notice is exclusively for dates beyond the merchant's maximum booking horizon.
       // Past and phone-only lead-time dates remain silent; holiday notices take priority.
       const showRangeNotice = Boolean(date && state.maximumDate && date > state.maximumDate && !isHoliday);
-      const custom = String(state.outOfRangeNotice || '').trim();
       els.bookingDayOutOfRangeNotice.hidden = !showRangeNotice;
       els.bookingDayOutOfRangeNotice.textContent = showRangeNotice
-        ? (custom || '此日期不在開放線上預約範圍，請選擇其他日期，或洽店家詢問。') : '';
+        ? '此日期不在開放線上預約範圍，請選擇其他日期，或洽店家詢問。' : '';
     }
     if (els.bookingDayHolidayDetails) {
       els.bookingDayHolidayDetails.hidden = !holidays.length;
@@ -942,8 +937,6 @@
   }
 
   function holidayNoticeText(holidays) {
-    const configuredNotice = String(state.holidayNotice || '').trim();
-    if (configuredNotice) return configuredNotice;
     const technicianHoliday = holidays.some(item => /技師|師傅/.test(String(item.title || '')));
     return technicianHoliday
       ? '技師休假提醒：當日無法預約，請改選其他日期。'
@@ -1051,8 +1044,6 @@
     state.historyDate = '';
     state.lastDateTrigger = null;
     state.services = [];
-    state.holidayNotice = '';
-    state.outOfRangeNotice = '';
     if (els.bookingPhoneServiceReference) els.bookingPhoneServiceReference.hidden = true;
     els.bookingPhoneServiceList?.replaceChildren();
     state.linkedRecordOpened = false;

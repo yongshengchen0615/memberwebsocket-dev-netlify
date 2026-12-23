@@ -2903,14 +2903,15 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         if(['platform.root.merchant-entry.booking-messages.get','platform.root.merchant-entry.booking-messages.save'].includes(body.action)){
           const params={...base};
           if(body.action.endsWith('.save')){
-            const fields=['bookingNotice','pendingMessage','reminderMessage','onsiteEditMessage','holidayNotice','outOfRangeNotice'];
+            const fields=['bookingNotice','pendingMessage','reminderMessage','onsiteEditMessage'];
+            const allowed=[...fields,'holidayNotice','outOfRangeNotice'];
             const supplied=body.messages;
             if(!uuid.test(body.requestId||'')||typeof body.expectedUpdatedAt!=='string'||body.expectedUpdatedAt.length>40
               ||!/^[0-9]{4}-[0-9]{2}-[0-9]{2}T/.test(body.expectedUpdatedAt)||!Number.isFinite(Date.parse(body.expectedUpdatedAt))
-              ||!supplied||typeof supplied!=='object'||Array.isArray(supplied)||Object.keys(supplied).length!==fields.length
-              ||!fields.every(key=>Object.hasOwn(supplied,key)&&typeof supplied[key]==='string'))
+              ||!supplied||typeof supplied!=='object'||Array.isArray(supplied)||Object.keys(supplied).some(key=>!allowed.includes(key)||typeof supplied[key]!=='string')
+              ||!fields.every(key=>Object.hasOwn(supplied,key)))
               throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請重新載入後完整填寫預約訊息。');
-            const messages=Object.fromEntries(fields.map(key=>[key,supplied[key].replace(/\r\n?/g,'\n')]));
+            const messages=Object.fromEntries(allowed.filter(key=>Object.hasOwn(supplied,key)).map(key=>[key,supplied[key].replace(/\r\n?/g,'\n')]));
             for(const [key,value] of Object.entries(messages)){
               if(Array.from(value).length>(key==='bookingNotice'?2000:400))
                 throw new PlatformError(400,'PLATFORM_INVALID_INPUT','預約說明限 2,000 字，其他訊息限 400 字。');
