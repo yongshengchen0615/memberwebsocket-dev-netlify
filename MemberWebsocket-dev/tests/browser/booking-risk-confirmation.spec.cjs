@@ -1,15 +1,14 @@
 const {test,expect}=require('playwright/test'),path=require('node:path'),fs=require('node:fs');
 const setup=require('../integration/fixtures/booking-event-setup.cjs');
 for(const width of [390,1280])test(`AC-RISK-UX-002_005_009_${width} — keyboard confirmation, cancellation and SQL history`,async({page},info)=>{
- const h=await setup({fullPlatform:true});try{
-  // Exercise the current scoped restore transaction, not the older event-only rollback.
+ const h=await setup();try{
+  // Ordinary risk panel exercises the real tenant writer and current restore
+  // migration, without provisioning unrelated platform-root browser modules.
   const migration=name=>fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations',name),'utf8');
-  await h.db.exec(migration('20261205163260_root_merchant_entry_read_only.sql'));
-  await h.db.exec(migration('20261205164000_root_merchant_settings_authority.sql').split('-- Use the established narrow root summary')[0]);
-  for(const name of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql'])await h.db.exec(migration(name));
-  const techAccess=migration('20261215071500_root_native_booking_technician_edit.sql');
-  await h.db.exec(techAccess.slice(techAccess.indexOf('create function platform_private.root_booking_tech_access('),techAccess.indexOf('create function public.',techAccess.indexOf('create function platform_private.root_booking_tech_access('))));
-  for(const name of ['20261215220000_root_native_booking_edit_list.sql','20261221000000_root_native_booking_no_show.sql','20261223061000_booking_no_show_start_boundary.sql','20261223070400_booking_no_show_restore.sql'])await h.db.exec(migration(name));
+  const shared=migration('20261221000000_root_native_booking_no_show.sql');
+  await h.db.exec(shared.slice(0,shared.indexOf('create function public.platform_root_native_booking_no_show(')));
+  await h.db.exec(migration('20261223061000_booking_no_show_start_boundary.sql'));
+  await h.db.exec(migration('20261223070400_booking_no_show_restore.sql'));
   const {helpers}=require('../integration/fixtures/booking-risk-cases.cjs'),x=await helpers(h);
   await x.enable();await x.save({threshold_count:1});const booking=await x.past(await h.make());await x.mark(booking);
   const before=(await x.risk('get')).restrictions[0];
