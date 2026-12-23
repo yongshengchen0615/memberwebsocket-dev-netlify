@@ -30,7 +30,7 @@ function panelFor({root,tenant,request}){
  const configLabel=create('p','通知驗證 LIFF 須與通知官方帳號位於相同 Provider，並啟用 openid。可沿用此商家的管理端 LIFF，沿用時保留原管理端 Endpoint；另建通知專用 LIFF 時，才使用通知驗證 Endpoint。','business-shared-description');
  const loginCh=create('input');loginCh.type='text';loginCh.name='recipientLoginChannelId';loginCh.placeholder='通知 Provider 的 Login Channel ID';loginCh.pattern='[0-9]{5,30}';loginCh.maxLength=30;loginCh.required=true;
  const loginId=create('input');loginId.type='text';loginId.name='recipientLoginLiffId';loginId.placeholder='相同 Channel 的 LIFF ID';loginId.maxLength=100;loginId.required=true;
- loginId.pattern='[0-9]{5,30}-[A-Za-z0-9_-]+';
+ loginId.pattern='[0-9]{5,30}-(?:[A-Za-z0-9_]|-)+';
  const labelA=create('label','通知專用 Login Channel ID');labelA.append(loginCh);
  const labelB=create('label','通知專用 LIFF ID');labelB.append(loginId);
  const endpoint=create('p','','business-line-summary');
