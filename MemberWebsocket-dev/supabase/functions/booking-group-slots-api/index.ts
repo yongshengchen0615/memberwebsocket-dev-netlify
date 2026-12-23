@@ -1,4 +1,4 @@
-import { memberTechnicianIds, memberTechnicianAllowed, filterMemberTechnicians } from '../_shared/member-booking-technician-policy.mjs';
+import { memberTechnicianIds, memberGroupTechnicianAllowed, filterMemberTechnicians } from '../_shared/member-booking-technician-policy.mjs';
 import { latestBookingDate as bookingHorizonEnd } from "../_shared/booking-date-horizon.mjs";
 import { readBookingRosterSlots } from "../_shared/booking-roster-slots.ts";
 import { buildTechnicianAvailability } from '../_shared/technician-availability.mjs';
@@ -174,7 +174,7 @@ async function normalizeGroup(supabase: ReturnType<typeof db>, body: Json, salut
       throw new ApiError(400, "INVALID_BOOKING_ITEMS", "每一位預約人都至少要選擇一個項目。");
     }
     const technicianId = optionalUuid(participant.technicianId, "技師");
-    if (allowed !== null && !memberTechnicianAllowed(allowed,technicianId)) throw new ApiError(409,"MEMBER_TECHNICIAN_RESTRICTED","請選擇商家為你開放的技師。");
+    if (!memberGroupTechnicianAllowed(allowed,technicianId,settings,rawParticipants,normalized.length)) throw new ApiError(409,"MEMBER_TECHNICIAN_RESTRICTED","請選擇商家為你開放的技師。");
     if (technicianId) {
       if (!activeTechnicians.has(technicianId)) throw new ApiError(409, "BOOKING_TECHNICIAN_DISABLED", "選擇的技師目前未開放預約。");
       if (selectedTechnicians.has(technicianId)) throw new ApiError(400, "DUPLICATE_PARTICIPANT_TECHNICIAN", "同一位技師不能同時安排給兩位預約人。");

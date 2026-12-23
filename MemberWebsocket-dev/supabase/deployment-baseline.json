@@ -362,7 +362,8 @@
     "20261223070300_member_cancel_no_show_grace.sql",
     "20261223070400_booking_no_show_restore.sql",
     "20261223070500_mobilerun_root_sent_room_times.sql",
-    "20261223070600_member_booking_primary_lock.sql"],
+    "20261223070600_member_booking_primary_lock.sql",
+    "20261224003000_member_primary_onsite_guests.sql"],
   "testingOnlyFunctions": ["mobilerun-booking-relay"],
   "functions": [
     "api",

@@ -56,3 +56,25 @@ test('operator policy requires booking settings and member records access, not b
    assert.throws(()=>assertOperatorAction(grants,'booking-admin-api',action,{}),{code:'OPERATOR_ACTION_FORBIDDEN'});
  }
 });
+
+test('restricted named roster keeps only a merchant permitted unnamed companion with first required primary',async()=>{
+ const {memberTechnicianAllowed,memberGuestOnsiteOptionsAllowed,memberGroupTechnicianAllowed}=await modulePromise;
+ const allowed=new Set([a]);
+ const cfg={primary_technician_id:a,require_primary_technician:true,max_party_size:3,allow_member_onsite_general:true,allow_member_onsite_female:false};
+ const group=[{technicianId:a},{technicianId:null}];
+ assert.equal(memberGuestOnsiteOptionsAllowed(allowed,cfg),true);
+ assert.equal(memberGroupTechnicianAllowed(allowed,a,cfg,group,0),true);
+ assert.equal(memberGroupTechnicianAllowed(allowed,null,cfg,group,1),true);
+ assert.equal(memberGroupTechnicianAllowed(allowed,b,cfg,group,1),false);
+ assert.equal(memberTechnicianAllowed(allowed,null),false,'single named policy stays restrictive');
+ for(const changed of [{...cfg,allow_member_onsite_general:false},{...cfg,require_primary_technician:false},{...cfg,max_party_size:1},{...cfg,primary_technician_id:b}]){
+  assert.equal(memberGuestOnsiteOptionsAllowed(allowed,changed),false);
+  assert.equal(memberGroupTechnicianAllowed(allowed,null,changed,group,1),false);
+ }
+ assert.equal(memberGuestOnsiteOptionsAllowed(allowed,{...cfg,allow_member_onsite_general:false,allow_member_onsite_female:true}),true);
+ assert.equal(memberGuestOnsiteOptionsAllowed(new Set(),cfg),false);
+ assert.equal(memberGroupTechnicianAllowed(allowed,null,cfg,[{technicianId:null},{technicianId:a}],0),false);
+ assert.equal(memberGroupTechnicianAllowed(allowed,null,cfg,[{technicianId:b},{technicianId:null}],1),false);
+ assert.equal(memberGroupTechnicianAllowed(allowed,null,cfg,[{technicianId:a}],1),false);
+ assert.equal(memberGroupTechnicianAllowed(null,null,cfg,group,0),true,'unrestricted legacy policy unchanged');
+});

@@ -11,6 +11,23 @@ export function memberTechnicianIds(member) {
 export function memberTechnicianAllowed(allowed,id){
  return allowed===null || validId(id)&&allowed.has(id.toLowerCase());
 }
+// Onsite is not permission to name unassigned staff. For a restricted member
+// only an additional guest with the first participant explicitly on the
+// required permitted primary may use a merchant-enabled onsite mode. Actual
+// service/gender mode and availability are validated by the group paths.
+export function memberGuestOnsiteOptionsAllowed(allowed,settings){
+ return allowed===null || settings?.require_primary_technician===true &&
+  Number(settings?.max_party_size)>=2 && memberTechnicianAllowed(allowed,settings?.primary_technician_id) &&
+  (settings?.allow_member_onsite_general===true || settings?.allow_member_onsite_female===true);
+}
+export function memberGroupTechnicianAllowed(allowed,id,settings,participants,index){
+ if(memberTechnicianAllowed(allowed,id))return true;
+ return !id && memberGuestOnsiteOptionsAllowed(allowed,settings) && Array.isArray(participants) &&
+  participants.length>=2 && participants.length<=Number(settings.max_party_size) &&
+  Number.isInteger(index) && index>0 && index<participants.length &&
+  typeof participants[0]?.technicianId==='string' &&
+  participants[0].technicianId.toLowerCase()===String(settings.primary_technician_id).toLowerCase();
+}
 export function filterMemberTechnicians(rows,allowed){
  return allowed===null?rows:rows.filter(row=>memberTechnicianAllowed(allowed,row.id));
 }

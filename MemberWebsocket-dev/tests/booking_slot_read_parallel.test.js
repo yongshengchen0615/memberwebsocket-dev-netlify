@@ -25,10 +25,10 @@ function deferred() {
   const promise = new Promise(done => { resolve = done; });
   return { promise, resolve };
 }
-function normalize(db, useMemberRoster = false, memberOnsiteViolation = () => null) {
-  const context = { STORE_SERVICE_ID: storeId, ApiError, uuid: String, optionalUuid: value => String(value || ''), bookingTechnicianViolation: () => null, memberOnsiteViolation };
+function normalize(db, useMemberRoster = false, memberOnsiteViolation = () => null, requestBody=body, allowed=null) {
+  const context = { STORE_SERVICE_ID: storeId, ApiError, uuid: String, optionalUuid: value => String(value || ''), bookingTechnicianViolation: () => null, memberOnsiteViolation, ...require('../supabase/functions/_shared/member-booking-technician-policy.mjs') };
   const code = source.slice(source.indexOf('async function normalizeGroup('), source.indexOf('async function slots('));
-  return runInNewContext(stripTypeScriptTypes(code) + '\nnormalizeGroup', context)(db, body, 'mr', useMemberRoster);
+  return runInNewContext(stripTypeScriptTypes(code) + '\nnormalizeGroup', context)(db, requestBody, 'mr', useMemberRoster, allowed);
 }
 
 test('slot normalization overlaps settings and active technician reads without changing its quote', async () => {
@@ -132,4 +132,49 @@ test('the group slot settings projection keeps the merchant toggle optional for 
     assert.deepEqual(policyInputs, [merchant ? false : undefined]);
     assert.equal(result.assignments[0].technicianId, technicianId);
   }
+});
+
+
+test('group slot normalization accepts enabled anonymous guest but not forged named technician or disabled mode',async()=>{
+ const other='40000000-0000-4000-8000-000000000002';
+ const policy=require('../supabase/functions/_shared/booking-technician-eligibility.mjs').memberOnsiteViolation;
+ let cfg={...settings,allow_member_onsite_general:true,allow_member_onsite_female:false};
+ const db={businessFeatures:{booking:true},from(table){
+  const result={data:{booking_settings:cfg,booking_technicians:[...technicians,{id:other,is_active:true}],booking_services:services}[table]};
+  const query={select:()=>query,eq:()=>query,in:()=>query,single:()=>query,then:(resolve,reject)=>Promise.resolve(result).then(resolve,reject)};
+  return query;
+ }};
+ const guest={technicianId:null,gender:'male',items:[{serviceId,quantity:1}]};
+ const pending=second=>normalize(db,false,policy,{participants:[{...body.participants[0],gender:'male'},second]},new Set([technicianId]));
+ const result=await pending(guest);
+ assert.equal(result.participants[0].technicianId,technicianId);
+ assert.equal(result.participants[1].technicianId,null);
+ assert.equal(result.assignments.length,1);
+ assert.equal(result.activeTechnicians.length,1);
+ await assert.rejects(pending({...guest,technicianId:other}),{code:'MEMBER_TECHNICIAN_RESTRICTED'});
+ cfg={...cfg,allow_member_onsite_general:false};
+ await assert.rejects(pending(guest),{code:'MEMBER_TECHNICIAN_RESTRICTED'});
+});
+
+test('member group write normalization applies the same anonymous guest scope as slot normalization',async()=>{
+ const groupSource=readFileSync(join(__dirname,'../supabase/functions/booking-group-api/index.ts'),'utf8');
+ const code=groupSource.slice(groupSource.indexOf('async function normalizeGroup('),groupSource.indexOf('function assertOriginalBookingOnlineEditable('));
+ const other='40000000-0000-4000-8000-000000000002';
+ let cfg={...settings,allow_member_onsite_general:true,allow_member_onsite_female:false};
+ const context={STORE_SERVICE_ID:storeId,ApiError,uuid:String,optionalUuid:v=>String(v||''),
+  memberBookingConfig:()=>cfg,activeTechs:()=>[...technicians,{id:other,is_active:true}],mapDbError:e=>e,
+  ...require('../supabase/functions/_shared/member-booking-technician-policy.mjs'),
+  ...require('../supabase/functions/_shared/booking-technician-eligibility.mjs')};
+ const normalizeWrite=runInNewContext(stripTypeScriptTypes(code)+'\nnormalizeGroup',context);
+ const db={from(table){assert.equal(table,'booking_services');const query={select:()=>query,in:()=>query,then:(resolve,reject)=>Promise.resolve({data:services}).then(resolve,reject)};return query;}};
+ const first={...body.participants[0],gender:'male'},guest={technicianId:null,gender:'female',items:[{serviceId,quantity:1}]};
+ const member={booking_allowed_technician_ids:[technicianId]};
+ const submit=participants=>normalizeWrite(db,member,{participants},'mr',true);
+ const result=await submit([first,guest]);
+ assert.equal(result.participants[1].technicianId,null);
+ assert.equal(result.assignments.length,1);
+ await assert.rejects(submit([first,{...guest,technicianId:other}]),{code:'MEMBER_TECHNICIAN_RESTRICTED'});
+ await assert.rejects(submit([{...first,technicianId:null},{...guest,technicianId:technicianId}]),{code:'MEMBER_TECHNICIAN_RESTRICTED'});
+ cfg={...cfg,allow_member_onsite_general:false};
+ await assert.rejects(submit([first,guest]),{code:'MEMBER_TECHNICIAN_RESTRICTED'});
 });
