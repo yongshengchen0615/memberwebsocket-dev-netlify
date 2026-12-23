@@ -288,7 +288,7 @@
       input.value = value;
       input.required = required;
       input.id = 'frontdesk-' + name;
-      input.pattern = name === 'liffId' ? '[0-9]{5,30}-[A-Za-z0-9_-]+' :
+      input.pattern = name === 'liffId' ? '[0-9]{5,30}-(?:[A-Za-z0-9_]|-)+' :
         name.endsWith('ChannelId') ? '[0-9]{5,30}' : '.*';
       const guidance = node('small', help);
       guidance.id = input.id + '-help';

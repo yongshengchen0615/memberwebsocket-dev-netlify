@@ -541,7 +541,7 @@
         <p>設定共用 <code>/admin/</code> 的 LIFF；各商家專屬 LIFF、通知和總管理端登入均不更動。</p>
         <form id="globalAdminLoginForm">
           <label>共用管理端 LIFF ID
-            <input id="globalAdminLoginId" name="adminLiffId" pattern="[0-9]{10}-[A-Za-z0-9_-]+" maxlength="100" autocomplete="off" spellcheck="false" required>
+            <input id="globalAdminLoginId" name="adminLiffId" pattern="[0-9]{10}-(?:[A-Za-z0-9_]|-)+" maxlength="100" autocomplete="off" spellcheck="false" required>
           </label>
           <p id="globalAdminLoginCurrent" class="hint">正在讀取設定…</p>
           <p class="hint">LINE Developers → Login Channel → LIFF：將新 LIFF Endpoint URL 設為本站 /admin/、開啟 openid。變更 Channel 後舊入口將不再作為共用登入。</p>
@@ -691,7 +691,7 @@
             <input name="adminChannelId" inputmode="numeric" pattern="[0-9]{5,30}" maxlength="30" required>
           </label>
           <label>管理端 LIFF ID（由總管理員設定）
-            <input name="adminLiffId" maxlength="100" pattern="[0-9]{5,30}-[A-Za-z0-9_-]+" required>
+            <input name="adminLiffId" maxlength="100" pattern="[0-9]{5,30}-(?:[A-Za-z0-9_]|-)+" required>
           </label>
           <p class="hint">總管理員在 LINE Developers 建立 LIFF 並確認 Endpoint URL，輸入符合 Login Channel 的 LIFF ID。配置驗證後才切換商家登入，一般管理員不得修改。</p>
         </fieldset>
@@ -710,7 +710,7 @@
             <input name="recipientLoginChannelId" inputmode="numeric" pattern="[0-9]{5,30}" maxlength="30">
           </label>
           <label>通知收件者驗證 LIFF ID
-            <input name="recipientLoginLiffId" pattern="[0-9]{5,30}-[A-Za-z0-9_-]+" maxlength="100">
+            <input name="recipientLoginLiffId" pattern="[0-9]{5,30}-(?:[A-Za-z0-9_]|-)+" maxlength="100">
           </label>
           <p class="hint">通知驗證 LIFF 須與通知官方帳號位於同一 LINE Provider，啟用 openid；獨立通知 LIFF 的 Endpoint URL 指向本站 /admin/notification-recipient-link.html。一般管理員只能綁定自己的收件者並測試。</p>
         </fieldset>

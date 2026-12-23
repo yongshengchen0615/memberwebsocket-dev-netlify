@@ -82,6 +82,30 @@ test('AC-PLAT-207: LINE creates super_admins pending; only a Supabase Table Edit
 });
 
 
+for(const width of [390,1280])test('LIFF HTML pattern v rejects invalid IDs without console errors '+width,async({page})=>{
+ await page.setViewportSize({width,height:850});
+ const errors=[];page.on('console',m=>{if(m.type()==='error'&&/pattern attribute|invalid regular expression/i.test(m.text()))errors.push(m.text());});
+ const html=fs.readFileSync(path.join(root,'platform/index.html'),'utf8');
+ const result=await page.evaluate(html=>{
+  const source=new DOMParser().parseFromString(html,'text/html');
+  const selectors=['#globalAdminLoginId','input[name=adminLiffId][pattern]:not(#globalAdminLoginId)','input[name=recipientLoginLiffId][pattern]'];
+  return selectors.map(selector=>{
+   const field=source.querySelector(selector);
+   if(!field)return {selector,missing:true};
+   const input=document.importNode(field,true);document.body.append(input);
+   const valid=[];for(const value of ['2010791619-Ab_9-Z','2010791619-A','2010791619-','2010791619-A B','2010791619-A/B','1234-A','12345-A','1234567890123456789012345678901-A']){input.value=value;valid.push(input.validity.patternMismatch);input.checkValidity();}
+   const pattern=input.getAttribute('pattern');let compiled=true;try{new RegExp(pattern,'v');}catch{compiled=false;}
+   input.remove();return {selector,compiled,valid};
+  });
+ },html);
+ expect(result).toEqual([
+  {selector:'#globalAdminLoginId',compiled:true,valid:[false,false,true,true,true,true,true,true]},
+  {selector:'input[name=adminLiffId][pattern]:not(#globalAdminLoginId)',compiled:true,valid:[false,false,true,true,true,true,false,true]},
+  {selector:'input[name=recipientLoginLiffId][pattern]',compiled:true,valid:[false,false,true,true,true,true,false,true]}
+ ]);
+ expect(errors).toEqual([]);
+});
+
 test('AC-GLOBAL-LIFF-005: root edits unscoped admin LIFF, keeps merchant and root identities',async({page})=>{
  const h=await businessFixture(),errors=[],actions=[];
  try{
