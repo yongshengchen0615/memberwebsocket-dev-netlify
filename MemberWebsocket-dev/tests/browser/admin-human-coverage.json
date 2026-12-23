@@ -187,6 +187,7 @@
   "rootSnapshotEligibilityReview": "總管沿用一般管理端快照入口；root-snapshot-parity.spec.cjs 四條 Chromium 旅程驗證 booking 加 points、events、calendar 任一允許，三者皆關不查詢；首屏只顯示同店數字，不為徽章載入快照清單，開預約處理後也保持正確計數。畫面使用商家工作台身分，保留既有快照操作。另一條瀏覽器旅程用模擬時鐘驗證前景同店版本更新會刷新預約徽章和今日新增點數、未變不重讀、撤權立即清除並停止同步。",
   "rootBookingSettlementReview": "2026-12-21：總管按日已確認會員預約沿用結算預覽，點開才讀當時價格、服務與票券；platform-access 三條路徑驗一般結算、停用會員確認、結果不明禁止重送。原 BOOKING_DISABLED_MEMBER_SETTLEMENT 兩條一般管理端旅程保留。快照與同版 TEST 發布尚待驗證。",
   "mobilerunSettingsRound2Review": "2026-12-22：總管理員各商家既有 LINE 轉傳對話框，按鈕移至點數設定之後並統一為儲存；逐列聊天室編輯可取消並回復原值。platform-access.spec.cjs AC-895-ROUND2 核對取消、欄位唯讀、四種寬度、設定順序、關閉後儲存及重新讀取；AC-895、AC-RELAY-LIST、AC-RELAY-MULTI 及 mobilerun-legacy-contact 原旅程保留，只調整要求變更的按鈕名稱及位置；商家隔離、啟用、點數與原送出條件未變。",
+  "memberTourReviewFollowup": "2026-12-24 #961：保留各端原管理操作，僅修正教學指向可見預約日期、收合票券紀錄的標題，以及即時會員畫面切換後的教學入口；不自動操作、讀取或送出任何資料。三項真實 DOM 先紅後綠，另新增 Chromium 無寫入與可達性檢查，原有旅程不移除。",
   "reviewedSources": {
     "admin/booking-relay-rooms.js": "36047da337abdc78c54af3435439775690235a484078fa6f9eac886130374274",
     "admin/technician-portal-admin.js": "9e98c0ee2e7760496b41b7c1c03fb6279ce56f1219c4cb6c7d362a53dcdde434",
@@ -238,7 +239,7 @@
     "admin/frontdesk-settings/frontdesk-settings-page.js": "ab46091c7df90cd96cc00ef66a64ea0c120e631d2207cab7a191144294803be5",
     "admin/frontdesk-settings/frontdesk-settings-page.css": "a7ab53c049696b81d03a7f16875061450def8419f92978be5f9dcbb5dab21772",
     "admin/calendar-scope-rules.js": "ccc0f6ae94860582563fe1e053a3a6e93856cd822cc7fe7c394b76d73f0d9513",
-    "calendar/index.html": "d908a37ec0c0987d72662617cd21dda13418cb85e9b61466bff0628c20ab1792",
+    "calendar/index.html": "477e852936ea07e3541e52ea1790430476b5cfe663cdbeca66ca2fbf01a64fdd",
     "calendar/app.js": "98711f640fb90e62d2c30af9189d4071af1c7efd5180e3e8c4c7fc5771d2877e",
     "supabase/functions/member-calendar-api/index.ts": "262af8a1907976f06f755bf194a4faa7358d6797c7cb207a7eba39d6dce8e873",
     "admin/calendar-navigation.js": "f20139b4a083fb7578f101fe0933212fe576f29e20859a54c5190929cba0ebe2",

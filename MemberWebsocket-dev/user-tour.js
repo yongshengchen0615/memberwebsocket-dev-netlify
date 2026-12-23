@@ -28,7 +28,7 @@
       { selector: '#cardTabs button', title: '切換集點卡', description: '有多張卡片時，從這裡選擇要查看的集點卡。' },
       { selector: '#activeCardView:not(.hidden)', title: '查看集點進度', description: '這裡顯示目前點數、使用期限與優惠說明。' },
       { selector: '.tickets-panel', title: '查看可用票券', description: '集點卡票券在這裡查看；使用前請確認票券詳情。' },
-      { selector: '#ticketHistoryDisclosure', title: '查看使用紀錄', description: '需要查詢已使用的票券時，可以展開紀錄。' },
+      { selector: '#ticketHistoryDisclosure > summary', title: '查看使用紀錄', description: '需要查詢已使用的票券時，可以展開紀錄。' },
     ],
     event: [
       { selector: '[data-member-monthly-tier-widget] > summary', title: '查看本月階級優惠', description: '展開查看各階級活動與票券；實際使用仍依會員資格及活動條件判定。' },
@@ -47,7 +47,7 @@
       { selector: '#bookingAccessibleToggle', title: '選擇操作模式', description: '預設先看預約日曆；需要現場協助登記時，可點用戶名稱旁的快照按鈕拍收據。切換會保留未送出的草稿。' },
       { selector: '#bookingNotice', title: '閱讀預約說明', description: '請先確認店家公告與可預約時段規則。' },
       { selector: '#bookingDateList', title: '選擇預約日期', description: '點選可預約日期後，再選服務與時間；送出前會再次確認。' },
-      { selector: '#bookingView .booking-card[aria-labelledby="myBookingsTitle"]', title: '查看我的預約', description: '點選有預約的日期，即可查看待確認、已確認與爽約等目前顯示的預約紀錄。' },
+      { selector: '#bookingDateList', title: '查看我的預約', description: '點選有預約的日期，即可查看待確認、已確認與爽約等目前顯示的預約紀錄。' },
     ],
   };
   // The topic list is local to the authenticated page; absent features are
@@ -89,7 +89,7 @@
     booking: [
       ['我要預約',[2,tip('#bookingDateList','選擇日期與技師','依可預約日期和技師篩選選出想要的日期。'),tip('#bookingDateList','選擇預約人及項目','選日期後，依畫面順序選性別、服務與技師；多人時逐位填寫。','例：第一位選腳底40分鐘，再新增第二位。'),tip('#bookingDateList','選擇時間與優惠','按實際可選時段，並依頁面提示確認可使用的優惠與提醒。'),tip('#bookingDateList','確認後再送出','確認每位預約人、項目、時間、金額與預約資料，再自行送出。教學不會送出。')]],
       ['快照預約',[1,tip('#bookingAccessibleToggle','依現場指示','快照模式供現場需要協助登記時使用，請依畫面提示操作。'),tip('#bookingAccessibleToggle','拍照與送審','檢查收據清楚、資料正確後再自行送審，教學不開啟相機或上傳。')]],
-      ['我的預約',[4,tip('#myBookingsTitle','辨識預約狀態','依畫面顯示的時間及狀態確認；同一天可有不同狀態的預約。'),tip('#myBookingsTitle','修改或取消','僅在該筆預約允許時才會出現按鈕，爽約寬限過後依店家規則處理。教學不會改約或取消。'),tip('#myBookingsTitle','拍攝收據','如該筆預約符合收據送審條件，收合卡上可開啟相應功能。')]],
+      ['我的預約',[4,tip('#bookingDateList','辨識預約狀態','依畫面顯示的時間及狀態確認；同一天可有不同狀態的預約。'),tip('#bookingDateList','修改或取消','僅在該筆預約允許時才會出現按鈕，爽約寬限過後依店家規則處理。教學不會改約或取消。'),tip('#bookingDateList','拍攝收據','如該筆預約符合收據送審條件，收合卡上可開啟相應功能。')]],
       monthlyTopic,
     ],
   };
@@ -258,12 +258,13 @@
 
   async function considerProfile(profile) {
     const nextSurface = resolveTourSurface(profile);
+    const surfaceChanged = activeSurface !== nextSurface;
     if (!activateTourSurface(nextSurface)) return;
 
     const identitySeed = resolveIdentitySeed(profile);
     const scope = currentScope();
     if (!identitySeed) { if(active)close('switch'); verifiedIdentity='';verifiedScope='';storageKey='';return; }
-    if (verifiedIdentity !== identitySeed || verifiedScope !== scope) {
+    if (surfaceChanged || verifiedIdentity !== identitySeed || verifiedScope !== scope) {
       if (active) close('switch');
       storageKey = '';checkedKey='';delete ui.memberTourDialog.dataset.storageKey;
       stopAutoOpenObserver();

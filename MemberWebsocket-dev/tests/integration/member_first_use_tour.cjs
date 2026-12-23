@@ -635,3 +635,36 @@ test('tutorial follows a reduced visual viewport without forcing the document to
   doc.getElementById('memberTourDismiss').click();
  }finally{current.dom.window.close()}
 });
+
+test('booking history tutorial is reachable from the calendar before opening any day modal',async()=>{
+ const current=await page({surface:'booking',query:''});const {w,dialog}=current;const doc=w.document;
+ try{
+  await current.ready();assert.ok(doc.getElementById('bookingDayModal').classList.contains('hidden'));
+  doc.getElementById('openMemberTour').click();
+  const menu=doc.getElementById('memberTourTopics');const history=[...menu.querySelectorAll('button')].find(b=>b.textContent==='我的預約');
+  assert.ok(history,'history guidance is available before opening a date');
+  history.click();assert.match(dialog.textContent,/查看我的預約/);
+  for(const title of ['辨識預約狀態','修改或取消','拍攝收據']){
+   doc.getElementById('memberTourNext').click();assert.match(dialog.textContent,new RegExp(title));
+  }
+  assert.ok(doc.getElementById('bookingDayModal').classList.contains('hidden'));
+ }finally{current.dom.window.close()}
+});
+
+test('closed point history disclosure keeps its expand guidance in the manual and paired tours',async()=>{
+ for(const query of ['', 'qaPair=integration-tour']){
+  const current=await page({surface:'points',query});const {w,dialog}=current;const doc=w.document;
+  try{
+   const history=doc.getElementById('ticketHistoryDisclosure');assert.equal(history.open,false);
+   await current.ready();
+   if(!query){doc.getElementById('openMemberTour').click();[...doc.querySelectorAll('#memberTourTopics button')].find(b=>b.textContent==='票券與使用紀錄').click()}
+   let seen=false;
+   for(let i=0;i<8&&!dialog.classList.contains('hidden');i++){
+    if(doc.getElementById('memberTourTitle').textContent==='查看使用紀錄'){seen=true;break}
+    doc.getElementById('memberTourNext').click();
+   }
+   assert.equal(seen,true,query||'manual');
+   assert.equal(history.open,false,'teaching does not expand history');
+  }finally{current.dom.window.close()}
+ }
+});

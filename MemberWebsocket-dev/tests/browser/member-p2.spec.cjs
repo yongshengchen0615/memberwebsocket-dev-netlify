@@ -371,3 +371,32 @@ test('booking tour skips the unavailable snapshot step when no benefit grant is 
  await expect(page.locator('#memberTourTitle')).toHaveText('選擇日期與技師');
  expect(await page.evaluate(()=>p2Calls)).toHaveLength(0);
 });
+
+test('booking history and closed points history tutorials are reachable without opening underlying controls',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ await page.goto(base+'/booking/?business=fixture-tour-benefits');
+ await expect(page.locator('#calendarGrid button')).toBeVisible();
+ await page.locator('#openMemberTour').evaluate(button=>button.click());
+ await page.locator('#memberTourTopics').getByRole('button',{name:'我的預約',exact:true}).click();
+ await expect(page.locator('#memberTourTitle')).toHaveText('查看我的預約');
+ for(const title of ['辨識預約狀態','修改或取消','拍攝收據']){
+  await page.locator('#memberTourNext').click();
+  await expect(page.locator('#memberTourTitle')).toHaveText(title);
+ }
+ await expect(page.locator('#bookingDayModal')).toBeHidden();
+ expect(await page.evaluate(()=>p2Calls)).toHaveLength(0);
+ await page.locator('#memberTourDismiss').click();
+ await page.goto(base+'/points/');
+ await expect(page.locator('#pointsView')).toBeVisible();
+ const history=page.locator('#ticketHistoryDisclosure');
+ await expect(history).not.toHaveAttribute('open','');
+ await page.locator('#openMemberTour').evaluate(button=>button.click());
+ await page.locator('#memberTourTopics').getByRole('button',{name:'票券與使用紀錄',exact:true}).click();
+ await expect(page.locator('#memberTourTitle')).toHaveText('查看可用票券');
+ await page.locator('#memberTourNext').click();
+ await expect(page.locator('#memberTourTitle')).toHaveText('查看票券條件');
+ await page.locator('#memberTourNext').click();
+ await expect(page.locator('#memberTourTitle')).toHaveText('查看使用紀錄');
+ await expect(history).not.toHaveAttribute('open','');
+ expect(await page.evaluate(()=>p2Calls)).toHaveLength(0);
+});
