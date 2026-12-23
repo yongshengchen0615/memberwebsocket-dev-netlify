@@ -168,7 +168,7 @@ async function loadMemberMonthTimes(supabase: SupabaseClient, memberId: string, 
     const from = page * PAGE_SIZE;
     const to = from + PAGE_SIZE - 1;
     const query = supabase.from("bookings")
-      .select("booking_date,status,start_time,end_time,start_at,end_at")
+      .select("booking_date,start_time,end_time,start_at,end_at,status")
       .eq("member_id", memberId);
     const result = await activeMemberBookingQuery(query)
       .gte("booking_date", startDate)
