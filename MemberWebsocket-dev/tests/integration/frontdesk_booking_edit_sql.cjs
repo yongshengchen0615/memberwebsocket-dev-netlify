@@ -445,6 +445,15 @@ test('frontdesk edit changes service plus technician atomically, sends only scop
   assert.deepEqual(await sql('select participant_id from SHOP.booking_participant_reservations where booking_id=$1 and is_active',[assigned]),[]);
   assert.equal((await sql('select technician_id from SHOP.booking_participants where booking_id=$1',[assigned]))[0].technician_id,null);
   await sql("update SHOP.booking_settings set max_party_size=2");
+  // Install the current scoped edit implementation before the display-order
+  // migration, in actual release order (the earlier view-grant test rolls back).
+  let viewMigration=source('20261215134500_frontdesk_booking_view_grants.sql');
+  await h.db.exec(viewMigration.slice(0,viewMigration.indexOf('do $install_staff_views$')));
+  viewMigration=source('20261215142500_frontdesk_booking_view_workspace.sql');
+  await h.db.exec(viewMigration.slice(0,viewMigration.indexOf('create function platform_private.frontdesk_scoped_technician_workspace')));
+  viewMigration=source('20261124233000_frontdesk_modification_review_and_rejection_reasons.sql');
+  await h.db.exec(viewMigration.slice(0,viewMigration.indexOf('-- The existing reason IDs')));
+  await h.db.exec(source('20261215155500_frontdesk_booking_view_edit.sql'));
   await h.db.exec(source('20261223070000_frontdesk_edit_service_display_order.sql'));
   await sql("update SHOP.booking_service_types set sort_order=2 where name='FD'");
   await sql("insert into SHOP.booking_service_types(name,sort_order) values('Other',0)");

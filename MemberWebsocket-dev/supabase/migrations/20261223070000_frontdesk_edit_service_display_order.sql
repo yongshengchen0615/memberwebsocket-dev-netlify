@@ -4,7 +4,7 @@
 do $patch$
 declare src text; patch record;
 begin
- select pg_get_functiondef('platform_private.frontdesk_booking_edit_core(uuid,text,text,timestamptz,text,jsonb)'::regprocedure) into strict src;
+ select pg_get_functiondef('platform_private.frontdesk_booking_edit_scoped(uuid,text,text,timestamptz,text,jsonb,boolean,boolean)'::regprocedure) into strict src;
  for patch in select * from (values
   ($a$'services',coalesce((select jsonb_agg(jsonb_build_object('id',id,'name',title,'active',is_active,$a$,
    $b$'serviceTypes',coalesce((select jsonb_agg(name order by sort_order,created_at) from %1$I.booking_service_types),'[]'::jsonb),
