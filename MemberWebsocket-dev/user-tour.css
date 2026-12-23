@@ -194,3 +194,16 @@
 
 .member-tour-dismiss { display:block; margin:0 0 8px auto; border:0; padding:8px 12px; min-height:40px; color:var(--theme-text); background:var(--theme-surface-muted); border-radius:8px;cursor:pointer; }
 @media (max-width:620px) { .member-tour-dialog { max-height:45dvh;padding:16px; } .member-tour-dialog > p:not(.member-tour-progress) {margin:8px 0 12px;line-height:1.5;} }
+
+/* Topic menu uses native buttons and the existing theme tokens. */
+.member-tour-topics:not([hidden]) {display:grid;gap:8px;margin:12px 0;grid-template-columns:minmax(0,1fr);}
+.member-tour-topics button,.member-tour-topics-back {min-height:44px;padding:10px 14px;border:1px solid var(--theme-border-strong,rgba(23,53,46,.18));border-radius:12px;background:var(--theme-surface-muted,#edf1ed);color:var(--theme-text,#17352e);font:inherit;font-weight:700;text-align:start;cursor:pointer;overflow-wrap:anywhere;}
+.member-tour-topics button:focus-visible,.member-tour-topics-back:focus-visible {outline:2px solid var(--theme-accent,#df6b4d);outline-offset:2px;}
+.member-tour-topics-back {margin-bottom:8px;}
+.member-tour-dialog [hidden] {display:none !important;}
+
+.member-tour-dialog .member-tour-example:not([hidden]) {margin:8px 0 16px;padding:10px 12px;border-inline-start:3px solid var(--theme-accent,#df6b4d);background:var(--theme-surface-muted,#edf1ed);border-radius:8px;color:var(--theme-text,#17352e);font-size:14px;overflow-wrap:anywhere;}
+
+/* The visual viewport can shrink during browser chrome or on-screen keyboard changes. */
+.member-tour-dialog {box-sizing:border-box;max-width:var(--member-tour-visible-width,100vw);max-height:min(72dvh,500px,var(--member-tour-visible-height,100vh));}
+@media(max-width:620px){.member-tour-dialog{max-height:min(45dvh,var(--member-tour-visible-height,100vh));}}

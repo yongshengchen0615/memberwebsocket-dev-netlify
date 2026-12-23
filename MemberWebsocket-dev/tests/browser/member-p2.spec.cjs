@@ -35,15 +35,19 @@ test.beforeAll(async()=>{
 });
 test.afterAll(async()=>new Promise(r=>server.close(r)));
 test.beforeEach(async({page})=>page.route('https://**',r=>r.abort()));
-for(const surface of ['booking','event'])for(const [width,theme] of [[320,'light'],[390,'dark'],[1280,'light'],[1280,'dark']])test('tour '+surface+' '+width+' '+theme+' target stays clear and opt-out survives replay',async({page},info)=>{
+for(const surface of ['booking','event'])for(const [width,theme] of [[320,'light'],[390,'dark'],[768,'light'],[1280,'light'],[1280,'dark'],[1440,'dark']])test('tour '+surface+' '+width+' '+theme+' target stays clear and opt-out survives replay',async({page},info)=>{
  await page.setViewportSize({width,height:844});await page.addInitScript(theme=>document.addEventListener('DOMContentLoaded',()=>document.documentElement.dataset.theme=theme),theme);
  await page.goto(base+'/'+surface+'/'+(surface==='booking'?'?business=fixture-tour-benefits':''));
  await expect(page.locator(surface==='event'?'#eventList .event-ticket button':'#bookingAccessibleToggle')).toBeVisible();
  await expect(page.locator('#memberTourDialog')).toBeHidden();
+ const previousScroll=await page.evaluate(()=>scrollY);
  await page.locator('#openMemberTour').evaluate(button => button.click());
  await expect(page.locator('#memberTourDialog')).toBeVisible();
+ await expect(page.locator('#memberTourTopics')).toBeVisible();
+ await page.locator('#memberTourTopics').getByRole('button',{name:surface==='event'?'活動與票券':'快照預約',exact:true}).click();
  const target=surface==='event'?'#eventList .event-ticket button':'#bookingAccessibleToggle';
- for(let i=0;i<(surface==='event'?2:1);i++)await page.locator('#memberTourNext').click();
+ for(let i=0;i<(surface==='event'?3:0);i++)await page.locator('#memberTourNext').click();
+ expect(await page.evaluate(()=>scrollY)).toBe(previousScroll);
  await expect(page.locator('#memberTourTitle')).toContainText(surface==='event'?'查看並使用':'操作模式');
  await expect.poll(async()=>page.evaluate(target=>{const a=document.querySelector(target).getBoundingClientRect(),b=document.getElementById('memberTourDialog').getBoundingClientRect();return Math.max(0,Math.min(a.right,b.right)-Math.max(a.left,b.left))*Math.max(0,Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top));},target)).toBe(0);
  const box=await page.locator('#memberTourDialog').boundingBox();expect(box.x).toBeGreaterThanOrEqual(0);expect(box.x+box.width).toBeLessThanOrEqual(width+1);
@@ -186,6 +190,7 @@ test('member onboarding spotlight reposition emits no blocked inline-style CSP v
   await expect(page.locator('#memberTourDialog')).toBeHidden();
   await page.locator('#openMemberTour').evaluate(button => button.click());
   await expect(page.locator('#memberTourDialog')).toBeVisible();
+  await page.locator('#memberTourTopics').getByRole('button',{name:'活動與票券',exact:true}).click();
   const masks = page.locator('[data-member-tour-mask]');
   await expect(masks).toHaveCount(4);
   await page.locator('#memberTourNext').click();
@@ -359,10 +364,10 @@ test('booking tour skips the unavailable snapshot step when no benefit grant is 
  await expect(page.locator('#bookingAccessibleToggle')).toBeDisabled();
  await page.locator('#openMemberTour').evaluate(button=>button.click());
  await expect(page.locator('#memberTourDialog')).toBeVisible();
- await expect(page.locator('#memberTourTitle')).toHaveText('查看本月階級優惠');
- await page.locator('#memberTourNext').click();
+ await expect(page.locator('#memberTourTopics').getByRole('button',{name:'快照預約',exact:true})).toHaveCount(0);
+ await page.locator('#memberTourTopics').getByRole('button',{name:'我要預約',exact:true}).click();
  await expect(page.locator('#memberTourTitle')).toHaveText('閱讀預約說明');
  await page.locator('#memberTourNext').click();
- await expect(page.locator('#memberTourTitle')).toHaveText('選擇預約日期');
+ await expect(page.locator('#memberTourTitle')).toHaveText('選擇日期與技師');
  expect(await page.evaluate(()=>p2Calls)).toHaveLength(0);
 });

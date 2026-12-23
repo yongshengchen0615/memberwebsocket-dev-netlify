@@ -162,6 +162,7 @@
       if (result.consentRequired && state.profile.profileComplete) {
         await completeLoginProgress('請確認更新後的條款');
         showStartupView('termsRenew');
+        announceTourReady(state.profile);
         return;
       }
       if (!state.profile.profileComplete || state.profile.membershipRequired) {

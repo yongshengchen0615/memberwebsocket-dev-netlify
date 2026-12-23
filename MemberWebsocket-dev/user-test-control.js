@@ -1382,6 +1382,11 @@
       launcher.click();
       if (dialog.classList.contains('hidden') || !app.inert) throw new Error('手動開啟教學後，對話框未顯示或主畫面仍可操作。');
       if (skipButton.textContent.trim() !== '不再顯示') throw new Error('略過按鈕文案不正確。');
+      const topics=document.getElementById('memberTourTopics');
+      const firstTopic=topics?.querySelector('button');
+      if (!topics || topics.hidden || !firstTopic) throw new Error('手動開啟後未提供教學主題。');
+      firstTopic.click();
+      if (!topics.hidden) throw new Error('選擇主題後沒有進入教學步驟。');
       overlay.click();
       if (dialog.classList.contains('hidden')) throw new Error('點擊遮罩意外略過教學。');
       const regions = new Set(masks.map((mask) => mask.dataset.memberTourMask));
@@ -1420,6 +1425,11 @@
       launcher.click();
       if (dialog.classList.contains('hidden') || !app.inert) throw new Error('不再顯示後無法手動重播教學。');
       evidence.replayed = true;
+      if (topics.hidden || !topics.querySelector('button')) throw new Error('重播未回到主題選擇。');
+      topics.querySelector('button').click();
+      document.getElementById('memberTourTopicsBack')?.click();
+      if (topics.hidden || !topics.querySelector('button')) throw new Error('無法返回教學主題。');
+      topics.querySelector('button').click();
       const first = progress.textContent.trim();
       if (!/^使用教學 1 \/ \d+$/.test(first)) throw new Error('重播未從第一步開始。');
       next.click();
