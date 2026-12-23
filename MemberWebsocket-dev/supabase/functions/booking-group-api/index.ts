@@ -1,4 +1,4 @@
-import { memberTechnicianIds, memberGroupTechnicianAllowed, memberGuestOnsiteOptionsAllowed, filterMemberTechnicians } from '../_shared/member-booking-technician-policy.mjs';
+import { memberTechnicianIds, memberGroupTechnicianAllowed, memberGuestOnsiteOptionsAllowed, filterMemberTechnicians, memberBookingPrimarySettings } from '../_shared/member-booking-technician-policy.mjs';
 import { latestBookingDate as bookingHorizonEnd } from "../_shared/booking-date-horizon.mjs";
 import { normalizeBookingReminder, bookingReminderMatches } from "../_shared/booking-reminder-preference.mjs";
 import { createClient as createControlClient } from 'npm:@supabase/supabase-js@2.57.0';
@@ -209,7 +209,8 @@ async function memberBookingConfig(s: SupabaseClient, m: any) {
   if (result.error) throw mapDbError(result.error);
   const tier = result.data || {};
   const maxDays = Number(tier.maxOnlineBookingDays || 0);
-  return {...cfg, ...(maxDays > 0 ? {max_advance_days:maxDays} : {}),
+  const effective=typeof m?.booking_require_primary_technician==='boolean'?memberBookingPrimarySettings(cfg,m):cfg;
+  return {...effective, ...(maxDays > 0 ? {max_advance_days:maxDays} : {}),
     ...(tier.minOnlineBookingDays != null ? {min_advance_days:Number(tier.minOnlineBookingDays)} : {})};
 }
 function assertBookingDateWindow(cfg: any, date: string) {
@@ -379,16 +380,29 @@ async function memberBootstrap(s: SupabaseClient, m: any, body:Json = {}) {
   const query = settingsOnly ? null : s.from("bookings").select("id").eq("member_id",m.id);
   const recent = query && (body.activeHistory === true ? activeMemberBookingQuery(query) : query)
     .order("created_at",{ascending:false}).limit(50);
-  const [cfg,unfilteredTechs,br] = await Promise.all([
+  const [merchantCfg,unfilteredTechs,br] = await Promise.all([
     settings(s), activeTechs(s, true),
     recent,
   ]);
   if (br?.error) throw mapDbError(br.error);
+  const cfg=typeof m?.booking_require_primary_technician==='boolean'?memberBookingPrimarySettings(merchantCfg,m):merchantCfg;
+  let primaryTechnicianName="";
+  if(cfg.member_primary_optional===true && cfg.primary_technician_id){
+    let designated=unfilteredTechs.find((tech:any)=>String(tech.id)===String(cfg.primary_technician_id));
+    if(!designated){
+      // The exact configured designation is display-only when unavailable.
+      // Never expand the permitted roster with this row.
+      const result=await s.from("booking_technicians").select("id,name").eq("id",cfg.primary_technician_id).maybeSingle();
+      if(result.error)throw mapDbError(result.error);
+      designated=result.data;
+    }
+    primaryTechnicianName=String(designated?.name||"").slice(0,120);
+  }
   const allowed = m?.booking_allowed_technician_ids == null ? null : memberTechnicianIds(m);
   const techs = allowed === null ? unfilteredTechs : filterMemberTechnicians(unfilteredTechs,allowed);
   const onsiteAllowed=memberGuestOnsiteOptionsAllowed(allowed,cfg) && (allowed===null || techs.some((tech:any)=>String(tech.id)===String(cfg.primary_technician_id)));
   const ids=(br?.data||[]).map((x:any)=>x.id), groups=await groupData(s,ids);
-  return { settings:{ maxPartySize:Number(cfg.max_party_size||1), requirePrimaryTechnician:cfg.require_primary_technician !== false,primaryTechnicianId:cfg.primary_technician_id||"", memberTechnicianRestricted:allowed!==null,allowMemberOnsiteFemale:onsiteAllowed?cfg.allow_member_onsite_female:false,allowMemberOnsiteGeneral:onsiteAllowed?cfg.allow_member_onsite_general:false, updatedAt:cfg.updated_at }, technicians:techs.map(techClient), bookingGroups:Object.fromEntries([...groups.entries()]), ...(settingsOnly ? {historyMode:"settings-only"} : {}) };
+  return { settings:{ maxPartySize:Number(cfg.max_party_size||1), requirePrimaryTechnician:cfg.require_primary_technician !== false,primaryTechnicianId:cfg.primary_technician_id||"", ...(cfg.member_primary_optional===true?{memberPrimaryOptional:true,primaryTechnicianName}:{}), memberTechnicianRestricted:allowed!==null,allowMemberOnsiteFemale:onsiteAllowed?cfg.allow_member_onsite_female:false,allowMemberOnsiteGeneral:onsiteAllowed?cfg.allow_member_onsite_general:false, updatedAt:cfg.updated_at }, technicians:techs.map(techClient), bookingGroups:Object.fromEntries([...groups.entries()]), ...(settingsOnly ? {historyMode:"settings-only"} : {}) };
 }
 
 async function slots(s: SupabaseClient, m: any, body: Json) {

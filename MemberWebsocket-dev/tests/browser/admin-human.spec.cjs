@@ -125,6 +125,28 @@ test('MEMBER_TECHNICIAN_POLICY — member360 persists selected staff and restore
   await expect.poll(()=>calls(info.fixture,'admin.booking.member-technicians.save').length).toBe(2);
   expect(info.fixture.members[0].allowedTechnicianIds).toBe(null);
 });
+test('MEMBER_PRIMARY_OPTION — individual opt-out is editable, saved and reopens without changing merchant designation',async({page:p},info)=>{
+  info.fixture.settings.primaryTechnicianId='tech-1';
+  info.fixture.members[0].allowedTechnicianIds=['tech-1','tech-2'];
+  await p.setViewportSize?.({width:320,height:740});await openMember360(p);
+  const button=p.getByRole('button',{name:'可預約技師',exact:true});await button.click();
+  const panel=p.getByRole('region',{name:'指定會員可預約技師'});
+  const required=panel.getByLabel('必須預約主要技師');
+  const first=panel.locator('fieldset input[value="tech-1"]');const second=panel.locator('fieldset input[value="tech-2"]');
+  await expect(required).toBeChecked();await expect(first).toBeDisabled();
+  await required.uncheck();await expect(first).toBeEnabled();await first.uncheck();await expect(second).toBeChecked();
+  await panel.getByRole('button',{name:'儲存',exact:true}).click();await expect(panel.getByRole('status')).toContainText('已儲存');
+  expect(info.fixture.members[0].requirePrimaryTechnicianOverride).toBe(false);
+  expect(info.fixture.members[0].allowedTechnicianIds).toEqual(['tech-2']);
+  expect(info.fixture.settings.primaryTechnicianId).toBe('tech-1');
+  await button.click();await button.click();await expect(required).not.toBeChecked();
+  await expect(first).not.toBeChecked();await expect(first).toBeEnabled();
+  await required.check();await expect(first).toBeChecked();await expect(first).toBeDisabled();
+  await panel.getByRole('button',{name:'儲存',exact:true}).click();await expect(panel.getByRole('status')).toContainText('已儲存');
+  expect(info.fixture.members[0].requirePrimaryTechnicianOverride).toBe(true);
+  expect(info.fixture.members[0].allowedTechnicianIds).toEqual(['tech-1','tech-2']);
+  expect(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});
 test('MEMBER_TECHNICIAN_POLICY_LAYOUT — member360 technician selector keeps compact controls across screen sizes',async({page:p},info)=>{
  info.fixture.settings.primaryTechnicianId='';
  await p.setViewportSize?.({width:320,height:740});await openMember360(p);

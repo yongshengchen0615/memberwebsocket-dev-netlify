@@ -15,6 +15,7 @@
     maxPartySize: 1,
     partySize: 1,
     primaryTechnicianId: '',
+    memberPrimaryOptional: false,
     requirePrimaryTechnician: true,
     memberTechnicianRestricted: false,
     allowMemberOnsiteFemale: undefined,
@@ -77,6 +78,7 @@
       state.maxPartySize = clamp(Number(group.settings?.maxPartySize || 1), 1, 10);
       state.primaryTechnicianId = String(group.settings?.primaryTechnicianId || '');
       state.requirePrimaryTechnician = group.settings?.requirePrimaryTechnician !== false;
+      state.memberPrimaryOptional = group.settings?.memberPrimaryOptional === true;
       state.memberTechnicianRestricted = group.settings?.memberTechnicianRestricted === true;
       state.allowMemberOnsiteFemale = group.settings?.allowMemberOnsiteFemale;
       state.allowMemberOnsiteGeneral = group.settings?.allowMemberOnsiteGeneral;
@@ -106,6 +108,8 @@
         ...(base.settings || {}),
         maxPartySize: state.maxPartySize,
         primaryTechnicianId: state.primaryTechnicianId,
+        primaryTechnicianName: group.settings?.primaryTechnicianName || '',
+        memberPrimaryOptional: state.memberPrimaryOptional,
         requirePrimaryTechnician: state.requirePrimaryTechnician,
         memberTechnicianRestricted: group.settings?.memberTechnicianRestricted === true,
         allowMemberOnsiteFemale: state.allowMemberOnsiteFemale,
@@ -712,7 +716,7 @@
   };
   const needsPrimaryBeforeOnsite = () => state.requirePrimaryTechnician && !hasChosenPrimary();
   const restrictedGuestOnsiteAllowed = index => !state.memberTechnicianRestricted ||
-    (index>0 && state.partySize>1 && state.requirePrimaryTechnician &&
+    (index>0 && state.partySize>1 && (state.requirePrimaryTechnician||state.memberPrimaryOptional) &&
       state.participantTechnicians[0]===state.primaryTechnicianId && hasChosenPrimary());
   function onsiteOptionAllowed(index) {
     if (requiresSinglePrimary() || allNamedDateStaffFilter() || !restrictedGuestOnsiteAllowed(index)) return false;

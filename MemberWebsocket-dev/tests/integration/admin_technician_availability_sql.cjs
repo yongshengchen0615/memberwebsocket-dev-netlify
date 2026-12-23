@@ -228,6 +228,31 @@ test('TECH-AVAIL delegation schedules an unlinked roster record and retains conc
   await run('vacation.add',{expectedVersion:primaryBeforeLeave.version,startDate:late,endDate:late});
   assert.equal((await publicRoster()).selectable[late],undefined,'primary leave cannot be bypassed by the manual companion');
 
+  // Individual optional designation must use only the verified member's allowed roster.
+  await h.db.exec(`alter table ${t.runtime_schema}.members add column if not exists booking_allowed_technician_ids uuid[];
+   alter table ${t.runtime_schema}.members add column if not exists booking_require_primary_technician boolean;
+   alter table ${second.runtime_schema}.members add column if not exists booking_allowed_technician_ids uuid[];
+   alter table ${second.runtime_schema}.members add column if not exists booking_require_primary_technician boolean`);
+  await h.db.exec(early.slice(early.indexOf('create function platform_private.technician_early_open'),early.indexOf('create function platform_private.technician_shift_contains(')));
+  await executeMigration(h.db,'20261224006100_member_optional_date_projection.sql');
+  const optionalMember=(await h.db.query(`insert into ${t.runtime_schema}.members(line_user_id,member_code,status,membership_status,is_test_account,booking_allowed_technician_ids,booking_require_primary_technician)
+    values($1,'MEMBER-OPTIONAL-CALENDAR','active','active',true,array[$2::uuid],false) returning id`,['U'+crypto.randomUUID().replaceAll('-',''),manual])).rows[0].id;
+  const requiredMember=(await h.db.query(`insert into ${t.runtime_schema}.members(line_user_id,member_code,status,membership_status,is_test_account,booking_allowed_technician_ids,booking_require_primary_technician)
+    values($1,'MEMBER-REQUIRED-CALENDAR','active','active',true,array[$2::uuid,$3::uuid],true) returning id`,['U'+crypto.randomUUID().replaceAll('-',''),tech,manual])).rows[0].id;
+  const optionalDates=async(m=optionalMember,tenant=t.id)=>(await h.db.query(`select public.platform_member_optional_booking_date_technicians($1,$2,$3,$4) as data`,[tenant,m,late,following])).rows[0].data;
+  const memberDatesOptional=await optionalDates();
+  assert.deepEqual(memberDatesOptional.selectable[late],[manual]);
+  assert.deepEqual(memberDatesOptional.available[late],['手動新增可約']);
+  assert.deepEqual(memberDatesOptional.workingIds[late],[manual]);
+  assert.deepEqual(memberDatesOptional.working[late],['手動新增可約']);
+  assert.equal((await publicRoster()).selectable[late],undefined,'global required rule unchanged for other members');
+  await assert.rejects(optionalDates(requiredMember),/MEMBER_PRIMARY_POLICY_CHANGED/);
+  await assert.rejects(optionalDates(optionalMember,second.id),/MEMBER_PRIMARY_POLICY_CHANGED/);
+  await h.db.query(`update ${t.runtime_schema}.booking_settings set technician_hours_enabled=false`);
+  assert.deepEqual((await optionalDates()).selectable[late],[manual],'legacy hours preserve authorized staff only');
+  await h.db.query(`update ${t.runtime_schema}.booking_settings set technician_hours_enabled=true`);
+
+
   // New manager setup is part of the profile transaction, not a follow-up
   // client request. A rejected leave must also roll back written work hours.
   await executeMigration(h.db,'20261205164547_admin_technician_initial_availability.sql');

@@ -575,3 +575,6 @@ test('visible month refresh rejects older availability reads and coalesces booki
     assert.equal(w.document.querySelector('.calendar-record-label'),null);
   } finally {f.w.close();}
 });
+
+// Same CI lane: individual primary preference and date-filter interaction regressions.
+require('./member_primary_date_filter.cjs');

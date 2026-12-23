@@ -198,8 +198,8 @@
     "merchant-name-editor.css": "3cd520f804df4fd043903a8e61598f3e9f406d3160a70846ecb52424d6c86138",
     "admin/client-title-shortcut.js": "e58a075b65e2ad51f2f92b52c9aec6e6127a3c135f791b98bca52fe1a55238a4",
     "admin/booking-admin-ux.js": "392b8dd3e4e82c06d553e22e5eb92a630668de5c8dbf3c92bcedde9afed306fa",
-    "admin/index.html": "ae873e2896be7929533d0c58d4338fff7ef6e56f641aaef9a8344a6e3e5441b6",
-    "admin/app.js": "4664cc5966510523360dcc05211c6c593a5c6c8e68288b6a5d11a730590d08d0",
+    "admin/index.html": "730e7d556dfb55c805a60d2736896572b9f4b80f77c0dc41915234c1dfb06634",
+    "admin/app.js": "786a5d277cd29023394750e54075262655c80a21a681ec5225ac078f5eb42516",
     "admin/member-workspace-tabs.js": "3dfa5e2758a2249c65326ead147a07440e1df2e01c87c828b9cefd8e66aea0a1",
     "admin/terms.js": "428cd037f1daa11ac92212bc918b44c675b943fec4ef3b6f9f4254e15dc8b6d6",
     "admin/grant-automation.js": "097b459e2c5116afed6b31f0cade7bcc82d45e68460927569f4e4a21636b1610",
@@ -274,6 +274,7 @@
         "MEMBER_TECHNICIAN_POLICY",
         "MEMBER_TECHNICIAN_POLICY_LAYOUT",
         "MEMBER_TECHNICIAN_PRIMARY_LOCK",
+        "MEMBER_PRIMARY_OPTION",
         "RUNNER_ADMIN_MEMBER_MODALS",
         "RUNNER_MEMBER_MODAL_FAILURE"
       ]
