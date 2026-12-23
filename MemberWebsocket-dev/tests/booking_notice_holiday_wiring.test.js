@@ -21,7 +21,7 @@ assert.match(calendarApi, /item_type", "holiday/);
 assert.match(calendarApi, /calendar_item_id,title,description,starts_on,ends_on,accent/);
 assert.match(calendarApi, /accent: String\(row\.accent/);
 assert.match(calendarApi, /bookingNotice/);
-assert.match(calendarApi, /async function requireJoinedMember\([\s\S]*Promise<\{ id: string; membership_status: string; status: string; booking_allowed_technician_ids\?: string\[\] \| null \}>/);
+assert.match(calendarApi, /async function requireJoinedMember\([\s\S]*Promise<\{ id: string; membership_status: string; status: string; booking_allowed_technician_ids\?: string\[\] \| null; booking_require_primary_technician\?: boolean \| null \}>/);
 assert.match(calendarApi, /\.eq\("member_id", memberId\)/);
 assert.match(calendarApi, /const member = await requireJoinedMember\(supabase, identity\)/);
 assert.match(calendarApi, /loadCalendar\(supabase, month, member\.id, allowed\)/);

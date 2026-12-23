@@ -40,6 +40,8 @@
     workingTechnicianIdsByDate: null,
     dateFilterRoster: [],
     dateFilterPrimaryId: '',
+    dateFilterDesignatedId: '',
+    dateFilterDesignation: null,
     dateFilterRosterKnown: false,
     dateFilterSelected: new Set(),
     dateFilterLimit: 1,
@@ -597,6 +599,7 @@
     const cfg = detail.settings || {};
     if (!Array.isArray(detail.technicians)) return;
     const previousPrimary=state.dateFilterPrimaryId;
+    const previousDesignated=state.dateFilterDesignatedId;
     const previousIds=state.dateFilterRoster.map(tech=>tech.technicianId).join(',');
     const seen = new Set();
     const roster=detail.technicians.filter(tech =>
@@ -604,12 +607,17 @@
       typeof tech.name === 'string' && tech.name.trim() && !seen.has(tech.technicianId) && seen.add(tech.technicianId));
     // The group response is already scoped by the member's saved permission.
     // Never invent a primary or show an unassigned name from an old roster.
-    const primary=typeof cfg.primaryTechnicianId==='string'&&seen.has(cfg.primaryTechnicianId)?cfg.primaryTechnicianId:'';
+    const designated=typeof cfg.primaryTechnicianId==='string'?cfg.primaryTechnicianId:'';
+    const primary=cfg.requirePrimaryTechnician!==false&&seen.has(designated)?designated:'';
     state.dateFilterPrimaryId=primary;
-    state.dateFilterAvailable = Boolean(primary) || (cfg.requirePrimaryTechnician === false && !cfg.primaryTechnicianId);
+    state.dateFilterDesignatedId=designated;
+    state.dateFilterDesignation=cfg.requirePrimaryTechnician===false&&designated&&!seen.has(designated)&&
+      typeof cfg.primaryTechnicianName==='string'&&cfg.primaryTechnicianName.trim()
+      ? {technicianId:designated,name:cfg.primaryTechnicianName.trim().slice(0,120),displayOnly:true}:null;
+    state.dateFilterAvailable = Boolean(primary) || cfg.requirePrimaryTechnician === false;
     state.dateFilterRoster = state.dateFilterAvailable ? roster : [];
     state.dateFilterLimit = Math.max(1, Math.min(10, Math.trunc(Number(cfg.maxPartySize) || 1)));
-    if(state.dateFilterRosterKnown&&(previousPrimary!==primary||previousIds!==state.dateFilterRoster.map(tech=>tech.technicianId).join(','))){
+    if(state.dateFilterRosterKnown&&(previousPrimary!==primary||previousDesignated!==designated||previousIds!==state.dateFilterRoster.map(tech=>tech.technicianId).join(','))){
       state.technicianLeaveMonth='';
       state.workingTechniciansByDate=null;
       state.workingTechnicianIdsByDate=null;
@@ -643,7 +651,10 @@
   }
   function visibleDateFilterRoster() {
     const primary=state.dateFilterPrimaryId;
-    if(!primary)return state.dateFilterRoster;
+    if(!primary){
+      const designated=state.dateFilterDesignatedId;
+      return [...(state.dateFilterDesignation?[state.dateFilterDesignation]:[]),...state.dateFilterRoster.filter(t=>t.technicianId===designated),...state.dateFilterRoster.filter(t=>t.technicianId!==designated)];
+    }
     const current=state.technicianLeaveMonth===state.month&&dateFilterWorkingIdMap();
     const shared=new Set();
     if(current)for(const [date,ids] of Object.entries(current)){
@@ -666,11 +677,11 @@
       els.bookingDateTechnicianChoices.replaceChildren();
       return;
     }
-    const primary=state.dateFilterPrimaryId;
+    const primary=state.dateFilterPrimaryId,designated=state.dateFilterDesignatedId;
     const existing = [...els.bookingDateTechnicianChoices.querySelectorAll('input')];
     const sameRoster = existing.length === roster.length && existing.every((input,i) =>
       input.value === roster[i].technicianId && input.dataset.label === roster[i].name&&
-      input.dataset.primary===String(input.value===primary));
+      input.dataset.primary===String(input.value===designated)&&input.dataset.displayOnly===String(Boolean(roster[i].displayOnly)));
     if (!sameRoster) {
       els.bookingDateTechnicianChoices.replaceChildren(...roster.map(tech => {
         const label = document.createElement('label');
@@ -678,22 +689,25 @@
         input.type = 'checkbox';
         input.value = tech.technicianId;
         input.dataset.label = tech.name;
-        input.dataset.primary=String(input.value===primary);
+        input.dataset.primary=String(input.value===designated);
+        input.dataset.displayOnly=String(Boolean(tech.displayOnly));
         input.addEventListener('change', () => {
+          if(input.dataset.displayOnly==='true'){input.checked=false;return;}
           if(input.value===state.dateFilterPrimaryId){input.checked=true;return;}
           if (!input.checked) state.dateFilterSelected.delete(input.value);
           else if (selectedFilterIds().length < state.dateFilterLimit) state.dateFilterSelected.add(input.value);
           renderCalendar();
         });
         const name = document.createElement('span');
-        name.textContent = tech.name+(input.value===primary?'（主要技師）':'');
+        name.textContent = tech.name+(input.value===designated?'（主要技師）':'')+(tech.displayOnly?'・目前未開放':'');
         label.append(input, name);
         return label;
       }));
     }
     for (const input of els.bookingDateTechnicianChoices.querySelectorAll('input')) {
-      input.checked = input.value===primary||state.dateFilterSelected.has(input.value);
-      input.disabled = input.value===primary||!input.checked && selectedFilterIds().length >= state.dateFilterLimit;
+      const displayOnly=input.dataset.displayOnly==='true';
+      input.checked = !displayOnly&&(input.value===primary||state.dateFilterSelected.has(input.value));
+      input.disabled = displayOnly||input.value===primary||!input.checked && selectedFilterIds().length >= state.dateFilterLimit;
     }
     els.bookingDateTechnicianLimit.textContent = `已選 ${selectedFilterIds().length} / ${state.dateFilterLimit} 位；${primary?'主要技師固定勾選，':''}只篩選同日上班，不代表有空位。`;
     els.bookingDateTechnicianClear.disabled = state.dateFilterSelected.size === 0;
@@ -1028,6 +1042,8 @@
     state.workingTechnicianIdsByDate = null;
     state.dateFilterRoster = [];
     state.dateFilterPrimaryId = '';
+    state.dateFilterDesignatedId = '';
+    state.dateFilterDesignation = null;
     state.dateFilterRosterKnown = false;
     state.dateFilterSelected.clear();
     state.dateFilterAvailable = false;
@@ -1232,7 +1248,7 @@
     // existing merchant-controlled onsite option for additional participants.
     const named=loaded?namedFilterIds():state.dateFilterSelected.size?selectedFilterIds():[];
     const detail={date,technicianIds,...(named.length?{selectedTechnicianIds:named,
-      ...(state.dateFilterPrimaryId&&!state.dateFilterSelected.size?{primaryOnlyDefault:true}:{})}:{})};
+      ...(named.length===1&&named[0]===state.dateFilterDesignatedId?{primaryOnlyDefault:true}:{})}:{})};
     window.dispatchEvent(new CustomEvent('booking:date-technicians-updated',{detail}));
   }
 

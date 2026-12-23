@@ -78,3 +78,34 @@ test('restricted named roster keeps only a merchant permitted unnamed companion 
  assert.equal(memberGroupTechnicianAllowed(allowed,null,cfg,[{technicianId:a}],1),false);
  assert.equal(memberGroupTechnicianAllowed(null,null,cfg,group,0),true,'unrestricted legacy policy unchanged');
 });
+
+test('management optional-primary setting is explicit, typed, and omitted by legacy saves',async()=>{
+ const {memberTechnicianPolicyInput}=await modulePromise;
+ const base={lineUserId:'U-fixture',expectedUpdatedAt:'2026-12-23T00:00:00Z',allowedTechnicianIds:[a,b]};
+ assert.deepEqual(memberTechnicianPolicyInput(base,true),base);
+ assert.deepEqual(memberTechnicianPolicyInput({...base,requirePrimaryTechnician:false},true),{...base,requirePrimaryTechnician:false});
+ assert.deepEqual(memberTechnicianPolicyInput({...base,requirePrimaryTechnician:true},true),{...base,requirePrimaryTechnician:true});
+ for(const malformed of ['false',0,null,{},[]]) assert.equal(memberTechnicianPolicyInput({...base,requirePrimaryTechnician:malformed},true),null);
+});
+
+test('only a verified member row may relax the designated technician while retaining authorized companion rules',async()=>{
+ const policy=await modulePromise;
+ assert.equal(typeof policy.memberBookingPrimarySettings,'function');
+ const cfg={primary_technician_id:a,require_primary_technician:true,max_party_size:3,allow_member_onsite_general:true,allow_member_onsite_female:false};
+ const required=policy.memberBookingPrimarySettings(cfg,{booking_require_primary_technician:true});
+ const optional=policy.memberBookingPrimarySettings(cfg,{booking_require_primary_technician:false});
+ assert.equal(required.require_primary_technician,true);
+ assert.equal(optional.primary_technician_id,a,'designation remains visible');
+ assert.equal(optional.require_primary_technician,false);
+ assert.equal(cfg.require_primary_technician,true,'never mutate merchant policy');
+ for(const member of [{},{booking_require_primary_technician:null},{booking_require_primary_technician:'false'},{requirePrimaryTechnician:false}])
+   assert.equal(policy.memberBookingPrimarySettings(cfg,member).require_primary_technician,true);
+ assert.equal(policy.memberBookingPrimarySettings({...cfg,primary_technician_id:null},{booking_require_primary_technician:true}).require_primary_technician,false);
+ const allowed=new Set([a,b]);const group=[{technicianId:a},{technicianId:null}];
+ assert.equal(policy.memberGuestOnsiteOptionsAllowed(allowed,optional),true);
+ assert.equal(policy.memberGroupTechnicianAllowed(allowed,null,optional,group,1),true);
+ assert.equal(policy.memberGroupTechnicianAllowed(allowed,null,optional,[{technicianId:b},{technicianId:null}],1),false);
+ assert.equal(policy.memberGroupTechnicianAllowed(allowed,null,optional,[{technicianId:null}],0),false);
+ assert.equal(policy.memberGroupTechnicianAllowed(allowed,x,optional,group,1),false);
+ assert.equal(policy.memberGuestOnsiteOptionsAllowed(new Set([b]),optional),false);
+});
