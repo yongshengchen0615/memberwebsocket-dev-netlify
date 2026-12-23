@@ -228,7 +228,7 @@ html[data-theme="dark"] .booking-day-footer .booking-day-out-of-range-notice {
   background: var(--theme-positive-soft); color: var(--theme-positive-text);
 }
 
-/* The date filter wraps rather than forcing the page beyond a phone width. */
+/* Desktop wraps; on phones only the technician strip can scroll horizontally. */
 .booking-date-technician-filter { min-inline-size:0; max-inline-size:100%; box-sizing:border-box; margin:0 0 .75rem; padding:.65rem; border:1px solid var(--theme-border-strong); border-radius:12px; }
 .booking-date-technician-filter[hidden] { display:none; }
 .booking-date-technician-choices { display:flex; flex-wrap:wrap; gap:.45rem; }
@@ -239,6 +239,23 @@ html[data-theme="dark"] .booking-day-footer .booking-day-out-of-range-notice {
 .booking-date-technician-choices label:focus-within { outline:2px solid var(--theme-accent); outline-offset:2px; }
 .booking-date-technician-choices label:has(input:disabled) { opacity:.6; cursor:default; }
 .booking-date-technician-filter p { margin:.35rem 0; font-size:.85rem; overflow-wrap:anywhere; }
+
+@media (max-width: 520px) {
+  .booking-date-technician-choices {
+    box-sizing:border-box;
+    inline-size:100%;
+    min-inline-size:0;
+    max-inline-size:100%;
+    flex-wrap:nowrap;
+    overflow-x:auto;
+    overflow-y:hidden;
+    padding:4px 4px 6px;
+    scroll-padding-inline:4px;
+    overscroll-behavior-inline:contain;
+    -webkit-overflow-scrolling:touch;
+  }
+  .booking-date-technician-choices label { flex:0 0 auto; max-inline-size:100%; }
+}
 
 /* The actual current merchant policy is readable without opening a booking. */
 .booking-no-show-policy{box-sizing:border-box;min-width:0;max-width:100%;padding:12px 14px;margin:0 0 12px;border:1px solid var(--theme-border,#d2dfda);border-radius:12px;color:var(--theme-text,#17352e);overflow-wrap:anywhere;line-height:1.6}

@@ -5,7 +5,7 @@ const line={memberLiffId:'2010787602-member',bookingLiffId:'2010787602-booking',
 const config={supabaseUrl:api,supabaseFunctionUrl:api+'/functions/v1/api',supabasePublishableKey:'fixture',...line};
 const profile={lineUserId:'U'+'1'.repeat(32),profileComplete:true,displayName:'合成會員',status:'active',surname:'陳',salutation:'mr',phone:'0912345678'};
 function gate(){let release;const wait=new Promise(r=>{release=r;});return{wait,release};}
-async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHistory=false,firstDayFailure=false,fixtureSite=site,querySuffix='',holdBookingSdk=false,holdSnapshotHistory=false,snapshotGrant=false,benefitGrant=false,slotStreaming=false,holdBenefits=false,technicianFilter=false,collectiveLeave=false,dayRanges,optionalPrimary=false,requiredPrimaryDated=false,pendingLimitFixture=false,pendingLimitRace=false,holdBusinessContext=false,dateStaffFilter=false,limitedDateStaff=false,dateHorizon=false,invalidMonthHorizon=false}={}){
+async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHistory=false,firstDayFailure=false,fixtureSite=site,querySuffix='',holdBookingSdk=false,holdSnapshotHistory=false,snapshotGrant=false,benefitGrant=false,slotStreaming=false,holdBenefits=false,technicianFilter=false,collectiveLeave=false,dayRanges,optionalPrimary=false,requiredPrimaryDated=false,pendingLimitFixture=false,pendingLimitRace=false,holdBusinessContext=false,dateStaffFilter=false,manyDateStaff=false,limitedDateStaff=false,dateHorizon=false,invalidMonthHorizon=false}={}){
  const hold=gate(),historyHold=gate(),sdkHold=gate(),snapshotHold=gate(),benefitsHold=gate(),calls=[],requests=[],sdkRequests=[];
  const contextRequested=gate(),contextHold=gate();
  const currentMonth=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit'}).format(new Date());
@@ -13,6 +13,7 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
  const nextMonth=new Date(Date.UTC(Number(currentMonth.slice(0,4)),Number(currentMonth.slice(5)),1)).toISOString().slice(0,7);
  const pendingDate=nextMonth+'-02',otherMonthConfirmed=nextMonth+'-03';
  const monthEnd=new Date(Date.UTC(Number(nextMonth.slice(0,4)),Number(nextMonth.slice(5)),0)).toISOString().slice(0,10);
+ const extraStaff=manyDateStaff?Array.from({length:11},(_,i)=>({technicianId:'tech-extra-'+i,name:i===10?'50號｜完整長名稱的合成測試技師':String(10+i)+'號技師',isActive:true,allowedServiceIds:null})):[];
  let syncRevision=0,calendarUnavailable=false;
  let pendingBookingGate=pendingLimitFixture?{blocked:true,limit:2,recordDates:[pendingDate,open,otherMonthConfirmed],records:[
   {date:pendingDate,status:'pending',startTime:'10:00',endTime:'11:00'},
@@ -105,7 +106,7 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
     {technicianId:'tech-foot',name:'腳底技師',isActive:true,allowedServiceIds:['80000000-0000-4000-8000-000000000001']},
     {technicianId:'tech-body',name:'指壓技師',isActive:true,allowedServiceIds:['80000000-0000-4000-8000-000000000002']},
     {technicianId:'tech-all',name:'全項目技師',isActive:true,allowedServiceIds:null},
-    {technicianId:'tech-none',name:'未設定項目技師',isActive:true,allowedServiceIds:[]}
+    {technicianId:'tech-none',name:'未設定項目技師',isActive:true,allowedServiceIds:[]},...extraStaff
    ],
   };
   if(limitedDateStaff&&input.action==='user.booking.group.bootstrap'&&input.view!=='day-history')data.technicians=data.technicians.filter(t=>['tech-foot','tech-body'].includes(t.technicianId));
@@ -141,9 +142,9 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
       selectableTechnicianIdsByDate:{[open]:['tech-foot','tech-body']}}}});
    if(input.view==='technician-leave'&&dateStaffFilter)
     return r.fulfill({json:{ok:true,data:{month:input.month,technicianLeave:[],
-      workingTechniciansByDate:{[open]:['腳底技師','指壓技師'],[secondOpen]:['腳底技師','全項目技師']},
-      workingTechnicianIdsByDate:{[open]:['tech-foot','tech-body'],[secondOpen]:['tech-foot','tech-all']},
-      selectableTechnicianIdsByDate:{[open]:['tech-foot','tech-body'],[secondOpen]:['tech-foot','tech-all']}}}});
+      workingTechniciansByDate:{[open]:['腳底技師','指壓技師',...extraStaff.map(t=>t.name)],[secondOpen]:['腳底技師','全項目技師']},
+      workingTechnicianIdsByDate:{[open]:['tech-foot','tech-body',...extraStaff.map(t=>t.technicianId)],[secondOpen]:['tech-foot','tech-all']},
+      selectableTechnicianIdsByDate:{[open]:['tech-foot','tech-body',...extraStaff.map(t=>t.technicianId)],[secondOpen]:['tech-foot','tech-all']}}}});
    if(input.view==='technician-leave'&&requiredPrimaryDated)
     return r.fulfill({json:{ok:true,data:{month:input.month,technicianLeave:[],
       bookableTechniciansByDate:{[open]:['腳底技師','指壓技師']},
@@ -794,6 +795,69 @@ test('date technician filter intersects on-duty IDs and respects the party limit
  await expect(page.locator('#calendarGrid [data-date]').first()).toBeVisible();
 });
 
+test('AC-894-ROUND2 many date technicians use a native single-row mobile scroller and retain filter behavior',async({page,context})=>{
+ await page.setViewportSize({width:320,height:840});
+ const h=await fixture(page,{dateStaffFilter:true,manyDateStaff:true});
+ h.hold.release();
+ const filter=page.locator('#bookingDateTechnicianFilter'),choices=filter.locator('#bookingDateTechnicianChoices');
+ const first=choices.getByLabel('腳底技師',{exact:true}),last=choices.getByLabel('50號｜完整長名稱的合成測試技師',{exact:true});
+ await expect(filter).toBeVisible({timeout:10000});
+ await expect(choices.locator('label')).toHaveCount(15);
+ const geometry=()=>choices.evaluate(el=>{
+  const box=el.getBoundingClientRect(),labels=[...el.querySelectorAll('label')];
+  return {rows:new Set(labels.map(label=>Math.round(label.getBoundingClientRect().top))).size,
+   scrollWidth:el.scrollWidth,clientWidth:el.clientWidth,scrollLeft:el.scrollLeft,
+   pageWidth:document.documentElement.scrollWidth,viewport:innerWidth,
+   minTapHeight:Math.min(...labels.map(label=>label.getBoundingClientRect().height)),
+   maxLabelWidth:Math.max(...labels.map(label=>label.getBoundingClientRect().width)),
+   boxWidth:box.width};
+ });
+ for(const width of [320,390]){
+  await page.setViewportSize({width,height:840});
+  const g=await geometry();
+  expect(g.rows).toBe(1);
+  expect(g.scrollWidth).toBeGreaterThan(g.clientWidth);
+  expect(g.pageWidth).toBeLessThanOrEqual(g.viewport);
+  expect(g.minTapHeight).toBeGreaterThanOrEqual(44);
+  expect(g.maxLabelWidth).toBeLessThanOrEqual(g.clientWidth+1);
+ }
+ if(process.env.TECH_FILTER_SCREENSHOT_DIR)await filter.screenshot({path:process.env.TECH_FILTER_SCREENSHOT_DIR+'/894-round2-many-390.png'});
+ await page.setViewportSize({width:320,height:840});
+ await choices.scrollIntoViewIfNeeded();
+ await first.focus(); await first.press('Space');
+ await expect(first).toBeChecked();
+ // Swipe the real Chromium scroll region; no custom click/drag handler.
+ const client=await context.newCDPSession(page);
+ await client.send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1});
+ const box=await choices.boundingBox(),y= Math.round(box.y+box.height/2),right=Math.round(box.x+box.width-14),left=Math.round(box.x+18);
+ await client.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:right,y}]});
+ for(let n=1;n<=6;n++) await client.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:Math.round(right+(left-right)*n/6),y}]});
+ await client.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+ await expect.poll(async()=>(await geometry()).scrollLeft).toBeGreaterThan(0);
+ await expect(choices.locator('input:checked')).toHaveCount(1);
+ await expect(page.locator('#bookingDayModal')).toBeHidden();
+ // A keyboard-focused last checkbox must scroll into view with its full label.
+ await last.focus(); await last.press('Space');
+ await expect(last).toBeChecked();
+ await expect(first).toBeChecked();
+ await expect(choices.getByLabel('指壓技師',{exact:true})).toBeDisabled();
+ await expect(page.locator('#calendarGrid [data-date]')).toHaveCount(1);
+ await expect(page.locator('#calendarGrid [data-date]')).toHaveAttribute('data-date',h.open);
+ await expect(last).toBeInViewport();
+ const textSize=await last.evaluate(input=>{const span=input.closest('label').querySelector('span');return {width:span.clientWidth,scroll:span.scrollWidth,text:span.textContent};});
+ expect(textSize.text).toBe('50號｜完整長名稱的合成測試技師');
+ expect(textSize.scroll).toBeLessThanOrEqual(textSize.width+1);
+ await filter.getByRole('button',{name:'清除篩選'}).click();
+ await expect(choices.locator('input:checked')).toHaveCount(0);
+ await expect(page.locator('#calendarGrid [data-date="'+h.secondOpen+'"]')).toBeVisible();
+ for(const width of [768,1280]){
+  await page.setViewportSize({width,height:840});
+  const g=await geometry();
+  expect(g.rows).toBeGreaterThan(1);
+  expect(g.scrollWidth).toBeLessThanOrEqual(g.clientWidth+1);
+  expect(g.pageWidth).toBeLessThanOrEqual(g.viewport);
+ }
+});
 test('selected date staff remain the only options in the new reservation',async({page})=>{
  await page.setViewportSize({width:320,height:740});
  const h=await fixture(page,{dateStaffFilter:true});
@@ -845,6 +909,16 @@ test('member-specific roster shows only assigned technicians and the same-day in
  await expect(page.locator('#calendarGrid [data-date]')).toHaveCount(1);
  await expect(page.locator('#calendarGrid [data-date]')).toHaveAttribute('data-date',h.open);
  expect(h.requests.filter(r=>r.action==='user.booking.calendar'&&r.view==='technician-leave')).toHaveLength(0);
+ // When two short names already fit, the same strip should not need to scroll.
+ await page.setViewportSize({width:390,height:840});
+ const small=await filter.locator('#bookingDateTechnicianChoices').evaluate(el=>({
+  rows:new Set([...el.querySelectorAll('label')].map(label=>Math.round(label.getBoundingClientRect().top))).size,
+  width:el.clientWidth,scrollWidth:el.scrollWidth,
+  checked:el.querySelectorAll('input:checked').length
+ }));
+ expect(small.rows).toBe(1);
+ expect(small.scrollWidth).toBeLessThanOrEqual(small.width+1);
+ expect(small.checked).toBe(2);
 });
 test('90-day window cannot navigate past the configured following calendar month',async({page})=>{
  const h=await fixture(page,{dateHorizon:true});
