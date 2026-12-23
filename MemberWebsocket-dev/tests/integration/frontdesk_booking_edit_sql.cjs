@@ -445,8 +445,15 @@ test('frontdesk edit changes service plus technician atomically, sends only scop
   assert.deepEqual(await sql('select participant_id from SHOP.booking_participant_reservations where booking_id=$1 and is_active',[assigned]),[]);
   assert.equal((await sql('select technician_id from SHOP.booking_participants where booking_id=$1',[assigned]))[0].technician_id,null);
   await sql("update SHOP.booking_settings set max_party_size=2");
+  await h.db.exec(source('20261223070000_frontdesk_edit_service_display_order.sql'));
+  await sql("update SHOP.booking_service_types set sort_order=2 where name='FD'");
+  await sql("insert into SHOP.booking_service_types(name,sort_order) values('Other',0)");
   const parityOptions=await call('options',{bookingId:assigned});
   assert.equal(parityOptions.maxPartySize,2);
+  assert.deepEqual(parityOptions.serviceTypes,['Other','FD']);
+  assert.equal(parityOptions.services.find(x=>x.id===oldService).priceAmount,899);
+  assert.equal(parityOptions.services.find(x=>x.id===newService).priceAmount,799);
+
   const single=updatedOnsite.participants[0];
   const invalid=[{...single,items:[{serviceId:oldService,quantity:1},{serviceId:newService,quantity:1}]}];
   const parityInput={bookingId:assigned,expectedUpdatedAt:parityOptions.updatedAt};

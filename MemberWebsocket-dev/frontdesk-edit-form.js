@@ -272,7 +272,6 @@
     }
     if(index===0&&reassignmentNotice)technicianField.classList.add('booking-required-field-outline');
     const chosen=technicians.find(t=>t.id===p.technicianId);
-    const groups=new Map();
     const serviceHint=node('p');serviceHint.className='frontdesk-edit-service-hint';serviceHint.setAttribute('role','status');
     serviceHint.textContent=serviceIssue(selectedServices(p));
     const serviceArea=node('div');
@@ -281,14 +280,21 @@
     serviceArea.setAttribute('aria-label','選擇服務項目');
     serviceArea.append(node('strong','選擇服務項目'),serviceHint);
     person.append(serviceArea);
-    for(const item of serviceMap.values()){
-     if(!p.items.has(item.id)&&(item.active!==true||
-       (Array.isArray(chosen?.allowedServiceIds)&&!chosen.allowedServiceIds.includes(item.id))||
-       (item.femaleRequiresFemaleTechnician&&p.gender==='female'&&chosen&&chosen.gender!=='female')))continue;
-     const title=categoryOf(item)||'其他',key=categoryKey(categoryOf(item));
-     const group=groups.get(key)||{title,services:[]};
-     group.services.push(item);groups.set(key,group);
-    }
+    const sorter=window.BookingServicePriceSort;
+    const buildGroups=selected=>{
+     const groups=new Map();
+     const source=selected?selectedServices(p):[...serviceMap.values()];
+     for(const item of source){
+      if(!selected&&(p.items.has(item.id)||item.active!==true||
+        (Array.isArray(chosen?.allowedServiceIds)&&!chosen.allowedServiceIds.includes(item.id))||
+        (item.femaleRequiresFemaleTechnician&&p.gender==='female'&&chosen&&chosen.gender!=='female')))continue;
+      const label=categoryOf(item)||'其他',key=categoryKey(label);
+      const group=groups.get(key)||{label,services:[]};
+      group.services.push(item);groups.set(key,group);
+     }
+     const entries=[...groups.values()];
+     return sorter?.sortGroupsByType(entries,options.serviceTypes)||entries;
+    };
     for(const selected of [false,true]){
      const listing=node('fieldset');listing.className='frontdesk-service-listing';listing.disabled=genderPending;
      const listingName=selected?'目前選擇':'可選項目';
@@ -296,8 +302,8 @@
      const catalog=selected?listing:node('div');
      if(!selected){catalog.className='service-picker';listing.append(catalog);}
      let hasItems=false;
-     for(const {title:category,services:allServices} of groups.values()){
-      const services=allServices.filter(service=>p.items.has(service.id)===selected);
+     for(const {label:category,services:allServices} of buildGroups(selected)){
+      const services=!selected&&sorter?sorter.sortEntriesByPrice(allServices,item=>({priceAmount:item.priceAmount,title:item.name,serviceId:item.id})):allServices;
       if(!services.length)continue;
       hasItems=true;
       const section=node('section'), items=node('div');items.className='frontdesk-service-rows';
