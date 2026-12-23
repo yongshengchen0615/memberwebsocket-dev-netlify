@@ -269,6 +269,7 @@ test('AC-LEAD: merchant approval provisions the real legacy installer chain afte
     const before = await h.approve('U'+'e'.repeat(32),'existing-reminder-shop');
     await h.db.exec(read('20261205164553_booking_reminder_lead_hours.sql'));
     await h.db.exec(read('20261223043000_member_booking_technician_policy.sql').split('-- Root workbench:')[0]);
+    await h.db.exec(read('20261224003000_member_primary_onsite_guests.sql'));
     const fresh = await h.approve('U'+'f'.repeat(32),'new-reminder-shop');
     await h.db.query('select public.platform_provision_business($1)', [fresh.id]);
     for (const shop of [before,fresh]) {
@@ -320,6 +321,43 @@ test('AC-LEAD: merchant approval provisions the real legacy installer chain afte
       assert.deepEqual(allowed.member.allowedTechnicianIds,[tech]);
       const allowedBooking=await reserve('BOOK-allowed-roster',7);
       assert.ok(allowedBooking.id);
+      // A restricted member can name only the allowed primary; the other
+      // participant may remain unassigned when merchant permits onsite.
+      // The legacy installer fixture predates the separate onsite toggles.
+      await one(`alter table ${s}.booking_settings add column if not exists allow_member_onsite_general boolean not null default false, add column if not exists allow_member_onsite_female boolean not null default false`);
+      const priorGroupSettings=await one(`select max_party_size,require_primary_technician,allow_member_onsite_general,allow_member_onsite_female from ${s}.booking_settings where id=1`);
+      await one(`update ${s}.booking_settings set max_party_size=2,require_primary_technician=true,allow_member_onsite_general=true where id=1`);
+      const reserveGroup=(key,days,second)=>one(`select b.id from ${s}.create_group_booking_with_benefits_reminder_v2(
+        $1,$2::uuid,(now() at time zone 'Asia/Taipei')::date+$4::integer,'10:00'::time,$3::jsonb,
+        '','member','','','','[]'::jsonb,true,'18:00'::time,3) b`,
+        [key,member,JSON.stringify([{technicianId:tech,items:[{serviceId:service,quantity:1}]},{technicianId:second,items:[{serviceId:service,quantity:1}]}]),days]);
+      const onsiteGuest=await reserveGroup('BOOK-primary-onsite-guest',10,null);
+      assert.ok(onsiteGuest.id,'allowed primary plus an unnamed onsite guest must be bookable');
+      await assert.rejects(reserveGroup('BOOK-primary-unapproved-named-guest',11,otherTech),/MEMBER_TECHNICIAN_RESTRICTED/);
+      await one(`update ${s}.booking_settings set allow_member_onsite_general=false where id=1`);
+      await assert.rejects(reserveGroup('BOOK-primary-disabled-onsite-guest',12,null),/ONSITE|MEMBER_TECHNICIAN_RESTRICTED/);
+      // Check mode eligibility against the actual persisted guest and item,
+      // not client-supplied flags. Legacy fixture predates gender columns.
+      await one(`alter table ${s}.booking_participants add column if not exists gender text`);
+      await one(`alter table ${s}.booking_services add column if not exists female_requires_female_technician boolean not null default false`);
+      await one(`update ${s}.booking_participants set gender='female' where booking_id=$1 and position=2`,[onsiteGuest.id]);
+      await one(`update ${s}.booking_services set female_requires_female_technician=true where id=$1`,[service]);
+      const verifyGuest=()=>one(`select ${s}.assert_member_booking_technician_policy($1,$2)`,[member,onsiteGuest.id]);
+      await one(`update ${s}.booking_settings set allow_member_onsite_general=true,allow_member_onsite_female=false where id=1`);
+      await assert.rejects(verifyGuest(),/BOOKING_ONSITE_UNAVAILABLE/);
+      await one(`update ${s}.booking_settings set allow_member_onsite_general=false,allow_member_onsite_female=true where id=1`);
+      await verifyGuest();
+      await one(`update ${s}.booking_participants set gender=null where booking_id=$1 and position=2`,[onsiteGuest.id]);
+      await assert.rejects(verifyGuest(),/BOOKING_ONSITE_UNAVAILABLE/);
+      await one(`update ${s}.booking_services set female_requires_female_technician=false where id=$1`,[service]);
+      await one(`update ${s}.booking_settings set allow_member_onsite_general=true where id=1`);
+      await verifyGuest();
+      await one(`update ${s}.booking_settings set require_primary_technician=false where id=1`);
+      await assert.rejects(verifyGuest(),/MEMBER_TECHNICIAN_RESTRICTED/);
+      const guardAcl=await one("select has_function_privilege('anon',$1,'EXECUTE') anon,has_function_privilege('authenticated',$1,'EXECUTE') auth,has_function_privilege('service_role',$1,'EXECUTE') service",[s+'.assert_member_booking_technician_policy(uuid,uuid)']);
+      assert.deepEqual(guardAcl,{anon:false,auth:false,service:false});
+
+      await one(`update ${s}.booking_settings set max_party_size=$1,require_primary_technician=$2,allow_member_onsite_general=$3,allow_member_onsite_female=$4 where id=1`,[priorGroupSettings.max_party_size,priorGroupSettings.require_primary_technician,priorGroupSettings.allow_member_onsite_general,priorGroupSettings.allow_member_onsite_female]);
       const empty=await savePolicy([],allowed.member.updatedAt);
       assert.deepEqual(empty.member.allowedTechnicianIds,[]);
       await assert.rejects(reserve('BOOK-no-allowed-staff',8),/MEMBER_TECHNICIAN_RESTRICTED/);
@@ -363,6 +401,33 @@ test('AC-LEAD: merchant approval provisions the real legacy installer chain afte
         values($1,$2,'suspended',false)`,[shop.id,tech]);
       await assert.rejects(reserve('BOOK-suspended-reminder',6),/BOOKING_TECHNICIAN_UNAVAILABLE/);
       assert.equal((await one(`select count(*)::int n from ${s}.bookings where request_id='BOOK-suspended-reminder'`)).n,0);
+    }
+    // New primary-lock policy must be installed for current merchants and
+    // automatically inherited through the existing future merchant installer.
+    // Old explicit restrictions are not silently broadened.
+    await h.db.exec(read('20261223070600_member_booking_primary_lock.sql'));
+    const later=await h.approve('U'+'d'.repeat(32),'primary-lock-future-shop');
+    await h.db.query('select public.platform_provision_business($1)',[later.id]);
+    for(const shop of [before,fresh,later]){
+      const s=shop.runtime_schema;
+      const one=(sql,args=[])=>h.db.query(sql,args).then(r=>r.rows[0]);
+      const actor='U'+'b'.repeat(32);
+      await one(`insert into ${s}.members(line_user_id,member_code,status,membership_status,is_test_account) values($1,'PRIMARY-LOCK-QA','active','active',true)`,[actor]);
+      const primary=(await one(`insert into ${s}.booking_technicians(name,is_active) values('Primary lock QA',true) returning id`)).id;
+      const other=(await one(`insert into ${s}.booking_technicians(name,is_active) values('Other lock QA',true) returning id`)).id;
+      await one(`update ${s}.booking_settings set primary_technician_id=$1 where id=1`,[primary]);
+      const readPolicy=()=>one(`select ${s}.admin_member_booking_technician_policy($1,$1,false,null,null) policy`,[actor]).then(r=>r.policy);
+      const save=(ids,version)=>one(`select ${s}.admin_member_booking_technician_policy($1,$1,true,$2,$3::jsonb) policy`,[actor,version,JSON.stringify(ids)]).then(r=>r.policy);
+      // Seed existing explicit deny before a management edit.
+      await one(`update ${s}.members set booking_allowed_technician_ids='{}' where line_user_id=$1`,[actor]);
+      const initial=await readPolicy();
+      assert.equal(initial.primaryTechnicianId,primary,'current same-store primary must be returned by the canonical policy');
+      assert.deepEqual(initial.member.allowedTechnicianIds,[],'read cannot silently grant old restricted members');
+      await assert.rejects(save([other],initial.member.updatedAt),/PLATFORM_INVALID_INPUT/);
+      await assert.rejects(save([],initial.member.updatedAt),/PLATFORM_INVALID_INPUT/);
+      const valid=await save([primary,other],initial.member.updatedAt);
+      assert.deepEqual(valid.member.allowedTechnicianIds,[primary,other]);
+      assert.equal((await save(null,valid.member.updatedAt)).member.allowedTechnicianIds,null);
     }
   } finally {
     if(pg) await pg.db.close();

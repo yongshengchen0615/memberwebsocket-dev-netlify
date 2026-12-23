@@ -1,4 +1,5 @@
 import '../../../booking-copy-text.js';
+import {replyWorkerTick} from './reply.mjs';
 
 export function formatRelayBooking(booking,{allowContact=false,allowNotes=false,ordinaryFormat=false,frontdeskFormat=false}={}) {
   const people=booking?.participants;
@@ -122,6 +123,8 @@ export async function relayTick({queue,phone,onReceiptDiagnostic,onQueueWait,onW
   try{
     const [device,initial]=await Promise.all([phone.status(),queue.snapshot(lease)]);
     let snapshot=initial;
+    const replyResult=await replyWorkerTick({queue,phone,lease,snapshot,device});
+    if(replyResult!==null)return replyResult;
     if(device.busy===false&&device.state==='ready'&&snapshot.phase==='starting'){
       // At startup, reconcile readiness and reserve a stop in one atomic
       // global queue check. A cancellation during boot can leave no work.

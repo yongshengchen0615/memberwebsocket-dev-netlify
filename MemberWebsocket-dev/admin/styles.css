@@ -1588,6 +1588,7 @@ html[data-theme] .tier-combined-card {
 .member-technician-policy label:focus-within { outline:2px solid var(--theme-accent,var(--green)); outline-offset:2px; }
 .member-technician-policy label input[type="checkbox"] { flex:0 0 18px; width:18px; height:18px; min-width:18px; max-width:18px; min-height:18px; margin:0; padding:0; accent-color:var(--theme-accent,var(--green)); }
 .member-technician-policy label span { min-width:0; overflow-wrap:anywhere; white-space:normal; line-height:1.4; }
+.member-technician-policy fieldset label.member-technician-primary { background:var(--theme-surface-muted,var(--paper)); border-color:var(--theme-border,var(--line)); box-shadow:none; cursor:default; }
 .member-technician-policy fieldset:disabled { opacity:.65; }
 .member-technician-policy fieldset:disabled label { cursor:default; }
 .member-technician-policy form { gap:8px; }

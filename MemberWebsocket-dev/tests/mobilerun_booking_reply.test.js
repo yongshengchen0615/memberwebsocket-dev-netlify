@@ -133,3 +133,66 @@ test('reply inspection verifies current scan scope and provider task before retu
  provider={id:'scan-bound',deviceId,terminal:true,status:'failed',output:{replyText:'私密原文'}};
  assert.deepEqual(await phone.inspectReplyScan(entry),{terminal:true,outcome:'uncertain',candidates:[],review:[]});
 });
+
+test('shared worker does not boot unless current reply eligibility is positively confirmed',async()=>{
+ const {replyWorkerTick}=await import('../supabase/functions/mobilerun-booking-relay/reply.mjs');
+ const calls=[],phone={resume:async()=>calls.push('resume'),stop:async()=>calls.push('stop')};
+ const queue={replySnapshot:async()=>({eligible:false,active:null}),replyReserveResume:async()=>{calls.push('reserve');return true;}};
+ const args={queue,phone,lease:'lease',snapshot:{phase:'off'},device:{state:'stopped',busy:false}};
+ assert.equal(await replyWorkerTick(args),null);
+ assert.deepEqual(calls,[]);
+ queue.replySnapshot=async()=>({eligible:true,active:null});
+ queue.replyReserveResume=async()=>false;
+ assert.equal(await replyWorkerTick(args),'reply_changed');
+ assert.deepEqual(calls,[]);
+ queue.replyReserveResume=async()=>{calls.push('reserve');return true;};
+ assert.equal(await replyWorkerTick(args),'reply_resume');
+ assert.deepEqual(calls,['reserve','resume']);
+});
+
+test('shared reply worker inspects only bound evidence and retains manual review without confirming',async()=>{
+ const {replyWorkerTick}=await import('../supabase/functions/mobilerun-booking-relay/reply.mjs');
+ const calls=[],scope={chat:'甲',references:['ref']};
+ const queue={replySnapshot:async()=>({eligible:false,active:{id:'scan',status:'running',taskId:'bound-task',scope}}),
+  replyFinish:async(...args)=>{calls.push(args);return true;},replyAbandon:async()=>{calls.push('abandon');return true;}};
+ const phone={inspectReplyScan:async entry=>{assert.equal(entry.taskId,'bound-task');return {terminal:true,outcome:'observed',candidates:['ref'],review:['risk']};}};
+ const args={queue,phone,lease:'lease',snapshot:{phase:'owned',active:null,queued:1},device:{state:'ready',busy:false}};
+ assert.equal(await replyWorkerTick(args),'reply_review');
+ assert.deepEqual(calls,[['lease','scan','bound-task','observed',['ref','risk']]]);
+ calls.length=0;queue.replySnapshot=async()=>({eligible:false,active:{id:'scan',status:'running',taskId:'bound-task',scope:null}});
+ phone.inspectReplyScan=async()=>{throw Error('must never inspect revoked scope');};
+ assert.equal(await replyWorkerTick({...args,device:{state:'ready',busy:true}}),'reply_wait');
+ assert.deepEqual(calls,[]);
+ assert.equal(await replyWorkerTick(args),'reply_review');assert.deepEqual(calls,['abandon']);
+});
+
+test('ordinary relay uses same lease and never requests boot when reply capability is off',async()=>{
+ const {relayTick}=await import('../supabase/functions/mobilerun-booking-relay/queue.mjs');
+ const calls=[];
+ const queue={acquire:async()=>{calls.push('acquire');return 'lease';},
+  release:async l=>calls.push('release:'+l),snapshot:async()=>({phase:'off',enabled:true,queued:0,active:null}),
+  replySnapshot:async()=>({eligible:false,active:null}),replyReserveResume:async()=>{throw Error('must not boot');}};
+ const phone={status:async()=>({state:'stopped',busy:false}),resume:async()=>{throw Error('must not boot');}};
+ assert.equal(await relayTick({queue,phone}),'wait');
+ assert.deepEqual(calls,['acquire','release:lease']);
+});
+
+test('reply submit ambiguity remains in flight; normal queue cannot run while scan reconciles',async()=>{
+ const {relayTick}=await import('../supabase/functions/mobilerun-booking-relay/queue.mjs');
+ const calls=[];
+ let state=null,normalQueued=0;
+ const queue={acquire:async()=> 'lease',release:async()=>{},snapshot:async()=>({phase:'owned',enabled:true,queued:normalQueued,active:null}),
+  replySnapshot:async()=>({eligible:!state,active:state}),
+  replyClaim:async()=>{calls.push('claim');state={status:'submitting',id:'scan',expired:false};return {id:'scan'};},
+  replyBind:async()=>{throw Error('no task ID was returned');},
+  replyAbandon:async()=>{calls.push('abandon');state=null;return true;},
+  claim:async()=>{throw Error('normal claim cannot occur until unknown reply operation drains');}};
+ const phone={status:async()=>({state:'ready',busy:false}),submitReplyScan:async()=>{calls.push('submit');throw Error('synthetic unknown response');}};
+ assert.equal(await relayTick({queue,phone}),'reply_wait');
+ normalQueued=1;
+ assert.equal(await relayTick({queue,phone}),'reply_wait');
+ assert.deepEqual(calls,['claim','submit']);
+ state.expired=true;
+ assert.equal(await relayTick({queue,phone}),'reply_review');
+ assert.deepEqual(calls,['claim','submit','abandon']);
+});

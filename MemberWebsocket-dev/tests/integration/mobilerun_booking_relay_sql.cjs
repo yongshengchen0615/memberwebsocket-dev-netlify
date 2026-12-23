@@ -793,7 +793,7 @@ for(const agedQueue of [false,true])test('AC-RELAY-MULTI-009 new-shop audits, ro
    if(tenant===A){
     // A previously recorded original never gains a new correlation ID.
     await db.query("insert into platform_private.mobilerun_dispatch_events(tenant_id,booking_id,event_kind) values($1,$2,'created') on conflict do nothing",[A,second]);
-    await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261223080000_mobilerun_booking_reply_reference.sql'),'utf8'));
+    await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261224004000_mobilerun_booking_reply_reference.sql'),'utf8'));
     assert.equal(await get("select reply_reference v from platform_private.mobilerun_dispatch_events where tenant_id=$1 and booking_id=$2 and event_kind='created'",[A,second]),null);
     assert.equal(await get("select has_function_privilege('authenticated','public.mobilerun_relay_claimed_payload(uuid,uuid,uuid)','execute') v"),false);
     assert.equal(await get("select has_function_privilege('service_role','platform_private.mobilerun_relay_claimed_payload(uuid,uuid,uuid)','execute') v"),false);
@@ -919,7 +919,7 @@ for(const agedQueue of [false,true])test('AC-RELAY-MULTI-009 new-shop audits, ro
    await db.query(`update ${schema}.bookings b set request_id='BOOK-SYNTHETIC',status='pending',member_id=$1,start_at='2099-01-01 09:30',
       updated_at=(select j.booking_version from platform_private.mobilerun_booking_relay_jobs j where j.tenant_id=$2 and j.booking_id=b.id and j.event_kind='created' limit 1) where b.id=$3`,[second,tenant,first]);
   }
-  await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261223083100_mobilerun_reply_scope.sql'),'utf8'));
+  await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261224004100_mobilerun_reply_scope.sql'),'utf8'));
   const oneRoom=await get("select destination_id v from platform_private.mobilerun_destination_targets($1) order by chat_name limit 1",[B]);
   const aRoom=await get("select destination_id v from platform_private.mobilerun_destination_targets($1) limit 1",[A]);
   const otherRoom=await get("select destination_id v from platform_private.mobilerun_destination_targets($1) where destination_id<>$2 limit 1",[B,oneRoom]);
@@ -941,7 +941,7 @@ for(const agedQueue of [false,true])test('AC-RELAY-MULTI-009 new-shop audits, ro
   assert.deepEqual(await targets(B,oneRoom),[{reference:references.get(B),booking_id:first}]);
   assert.deepEqual(await targets(B,otherRoom),[]);
   assert.deepEqual(await targets(A,oneRoom),[]);
-  await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261223083500_mobilerun_reply_scan_queue.sql'),'utf8'));
+  await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261224004200_mobilerun_reply_scan_queue.sql'),'utf8'));
   const plan=()=>get('select platform_private.mobilerun_reply_plan_due() v');
   assert.equal(await plan(),0,'not due yet');
   await db.query("update platform_private.mobilerun_reply_settings set next_check_at=now()-interval '1 minute' where tenant_id=$1",[B]);
@@ -952,12 +952,56 @@ for(const agedQueue of [false,true])test('AC-RELAY-MULTI-009 new-shop audits, ro
   const scope=()=>get('select platform_private.mobilerun_reply_scan_scope($1) v',[scan]);
   assert.deepEqual((await scope()).references,[references.get(B)]);
   assert.equal(await get("select has_table_privilege('service_role','platform_private.mobilerun_reply_scans','select') v"),false);
+  // A disabled last shop must never leave planned work eligible to wake
+  // the phone, and a later enable cannot revive the old scheduled scope.
+  await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261224004500_mobilerun_reply_wake_gate.sql'),'utf8'));
+  const replyNext=()=>get('select platform_private.mobilerun_reply_next_due_tenant() v');
+  assert.equal(await replyNext(),B);
+  const disabled=await save(B,false,30,[oneRoom],settings.revision);
+  assert.equal(await replyNext(),null,'last enabled shop off; no reply wake');
+  assert.equal(await get("select status v from platform_private.mobilerun_reply_scans where id=$1",[scan]),'cancelled');
+  const aSettings=await save(A,true,120,[aRoom]);
+  assert.equal(await replyNext(),null,'other enabled shop is not due');
+  await db.query("update platform_private.mobilerun_reply_settings set next_check_at=now()-interval '1 minute' where tenant_id=$1",[A]);
+  assert.equal(await replyNext(),A,'only the due enabled shop can produce a wake candidate');
+  await save(A,false,120,[aRoom],aSettings.revision);
+  assert.equal(await replyNext(),null,'all shops off returns no wake candidate');
+  const resumed=await save(B,true,30,[oneRoom],disabled.revision);
+  assert.equal(await replyNext(),null,'restart waits for its configured interval');
+  await db.query("update platform_private.mobilerun_reply_settings set next_check_at=now()-interval '1 minute' where tenant_id=$1",[B]);
+  assert.equal(await replyNext(),B,'new due interval plans eligible work');
+  const wakeBlockingJob=await get("select id v from platform_private.mobilerun_booking_relay_jobs where tenant_id=$1 and status='sent' limit 1",[A]);
+  await db.query("update platform_private.mobilerun_booking_relay_jobs set status='running' where id=$1",[wakeBlockingJob]);
+  assert.equal(await replyNext(),null,'existing active normal send has precedence over reply scan');
+  await db.query("update platform_private.mobilerun_booking_relay_jobs set status='sent' where id=$1",[wakeBlockingJob]);
+  assert.equal(await replyNext(),B);
+  scan=await get("select id v from platform_private.mobilerun_reply_scans where tenant_id=$1 and status='queued'",[B]);
+  assert.deepEqual((await scope()).references,[references.get(B)]);
+
 
   // The private receipt path stores only opaque references for manual review.
   // Unverified AI success must not trigger any booking/status or notice change.
-  await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261223084000_mobilerun_reply_review_receipt.sql'),'utf8'));
-  await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261223084500_mobilerun_reply_scan_claim.sql'),'utf8'));
+  await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261224004300_mobilerun_reply_review_receipt.sql'),'utf8'));
+  await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261224004400_mobilerun_reply_scan_claim.sql'),'utf8'));
+  await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261224004600_mobilerun_reply_scope_fence.sql'),'utf8'));
+  await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261224004700_mobilerun_reply_worker.sql'),'utf8'));
+  await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261224004800_mobilerun_reply_review_summary.sql'),'utf8'));
   const scanLease=crypto.randomUUID();
+  const replyWorker=(action,t=B,l=scanLease,scanId=null,task=null,outcome=null,chat=null,refs=null)=>get('select public.mobilerun_reply_worker($1,$2,$3,$4,$5,$6,$7,$8::uuid[]) v',[t,l,action,scanId,task,outcome,chat,refs]);
+  const replyChoose=()=>get('select public.mobilerun_relay_next_tenant() v');
+  assert.equal(await replyChoose(),null,'default-off native evidence capability never chooses reply wake');
+  assert.equal(await get('select public.mobilerun_relay_next_work() v'),null);
+  await db.query("update platform_private.mobilerun_booking_relay_lanes set phase='off',lease_id=$2,lease_until=clock_timestamp()+interval '45 seconds' where tenant_id=$1",[B,scanLease]);
+  assert.equal((await replyWorker('snapshot')).eligible,false);
+  assert.equal(await replyWorker('resume'),false,'disabled capability cannot reserve boot');
+  assert.equal(await get("select has_table_privilege('service_role','platform_private.mobilerun_reply_runtime','update') v"),false);
+  await db.query("update platform_private.mobilerun_reply_runtime set native_quote_verified=true where singleton");
+  assert.equal((await replyWorker('snapshot')).eligible,true);
+  assert.equal(await replyWorker('snapshot',A),null,'another merchant cannot use the lease');
+  assert.equal(await replyWorker('resume'),true,'verified eligibility reserves one boot');
+  assert.equal(await replyWorker('resume'),false,'cannot reserve boot twice');
+  assert.equal(await replyWorker('ready'),true,'eligible scan reconciles managed ready phone');
+  assert.equal(await replyWorker('ready'),false);
   await db.query("update platform_private.mobilerun_booking_relay_lanes set phase='owned',lease_id=$2,lease_until=clock_timestamp()+interval '45 seconds' where tenant_id=$1",[B,scanLease]);
   // Claim and bind the scan through the same live relay lease; no direct table
   // writes may substitute for authorization or cause a duplicate submission.
@@ -977,6 +1021,23 @@ for(const agedQueue of [false,true])test('AC-RELAY-MULTI-009 new-shop audits, ro
   assert.equal(claimed.id,scan);
   assert.deepEqual(claimed.references,[references.get(B)]);
   assert.equal(await claim(),null,'one claim even on retry');
+  const authorize=(t=B,l=scanLease,task=null,chat=claimed.chat,refs=claimed.references)=>get('select platform_private.mobilerun_reply_authorize_scope($1,$2,$3,$4,$5,$6::uuid[]) v',[t,l,scan,task,chat,refs]);
+  assert.equal(await authorize(),true);
+  assert.equal(await authorize(A),false);
+  assert.equal(await authorize(B,crypto.randomUUID()),false);
+  assert.equal(await authorize(B,scanLease,null,'另一合成群'),false);
+  assert.equal(await authorize(B,scanLease,null,claimed.chat,[references.get(A)]),false);
+  assert.equal(await authorize(B,scanLease,'unbound-read'),false);
+  assert.equal(await authorize(B,scanLease,null,claimed.chat,[]),false);
+  assert.equal(await authorize(B,scanLease,null,claimed.chat,[references.get(B),references.get(B)]),false);
+  await db.query("update platform_private.mobilerun_booking_relay_jobs set status='running' where id=$1",[otherJob]);
+  assert.equal(await authorize(),false,'normal transfer takes precedence before submission');
+  await db.query("update platform_private.mobilerun_booking_relay_jobs set status='sent' where id=$1",[otherJob]);
+  await db.query("update platform_private.mobilerun_booking_relay_lanes set lease_until=clock_timestamp()-interval '1 second' where tenant_id=$1",[B]);
+  assert.equal(await authorize(),false,'expired lane cannot issue provider call');
+  await db.query("update platform_private.mobilerun_booking_relay_lanes set lease_until=clock_timestamp()+interval '45 seconds' where tenant_id=$1",[B]);
+  assert.equal(await authorize(),true);
+  assert.equal(await get("select has_function_privilege('service_role','platform_private.mobilerun_reply_authorize_scope(uuid,uuid,uuid,text,text,uuid[])','execute') v"),false);
   assert.equal(await bind(A),false);
   assert.equal(await bind(B,crypto.randomUUID()),false);
   assert.equal(await bind(B,scanLease,'bad task'),false);
@@ -985,6 +1046,27 @@ for(const agedQueue of [false,true])test('AC-RELAY-MULTI-009 new-shop audits, ro
   assert.equal(await bind(B,rotatedLease),false,'only the claim lease may bind the submission');
   await db.query("update platform_private.mobilerun_booking_relay_lanes set lease_id=$2 where tenant_id=$1",[B,scanLease]);
   assert.equal(await bind(),true);
+  assert.equal((await replyWorker('snapshot')).active.checkDue,false);
+  assert.equal(await get('select public.mobilerun_relay_webhook_wake_task($1) v',['not-bound']),false);
+  assert.equal(await get('select public.mobilerun_relay_webhook_wake_task($1) v',['synthetic-read-task']),true);
+  assert.equal(await get('select public.mobilerun_relay_webhook_wake_task($1) v',['synthetic-read-task']),false);
+  assert.equal((await replyWorker('snapshot')).active.checkDue,true);
+  await db.query("update platform_private.mobilerun_booking_relay_lanes set lease_id=null,lease_until=null where tenant_id=$1",[B]);
+  assert.equal(await replyChoose(),B,'active reply scan retains device ownership despite stale normal selector');
+  assert.equal(await get('select public.mobilerun_relay_acquire_work($1) v',[A]),null,'stale other-shop selector cannot acquire during reply scan');
+  const acquired=await get('select public.mobilerun_relay_acquire_work($1) v',[B]);
+  assert.ok(acquired.lease);
+  assert.equal(acquired.replyRelevant,true,'fresh shared lease rechecks active reply scope');
+  await db.query("update platform_private.mobilerun_booking_relay_lanes set lease_id=$2,lease_until=clock_timestamp()+interval '45 seconds' where tenant_id=$1",[B,scanLease]);
+  assert.equal(await replyWorker('authorize',B,scanLease,scan,'synthetic-read-task',null,claimed.chat,claimed.references),true);
+  await db.query("update platform_private.mobilerun_reply_runtime set native_quote_verified=false where singleton");
+  assert.equal(await replyWorker('authorize',B,scanLease,scan,'synthetic-read-task',null,claimed.chat,claimed.references),false);
+  assert.equal((await replyWorker('snapshot')).active.scope,null,'revoking capability leaves only opaque reconciliation metadata');
+  assert.equal(await replyWorker('finish',B,scanLease,scan,'synthetic-read-task','observed',null,claimed.references),false,'revoked capability cannot record');
+  await db.query("update platform_private.mobilerun_reply_runtime set native_quote_verified=true where singleton");
+  assert.equal(await authorize(),false,'running scan cannot be submitted again');
+  assert.equal(await authorize(B,scanLease,'synthetic-read-task'),true);
+  assert.equal(await authorize(B,scanLease,'different-task'),false);
   assert.equal(await bind(B,scanLease,'second-task'),false,'cannot substitute a provider task');
   assert.equal(await get("select has_function_privilege('service_role','platform_private.mobilerun_reply_claim(uuid,uuid)','execute') v"),false);
   const record=(tenant=B,lease=scanLease,task='synthetic-read-task',refs=[references.get(B)],outcome='observed')=>get('select platform_private.mobilerun_reply_record_review($1,$2,$3,$4,$5,$6::uuid[]) v',[tenant,lease,scan,task,outcome,refs]);
@@ -995,6 +1077,15 @@ for(const agedQueue of [false,true])test('AC-RELAY-MULTI-009 new-shop audits, ro
   assert.equal(await record(),true);
   const recorded=await get("select jsonb_build_object('status',status,'results',results) v from platform_private.mobilerun_reply_scans where id=$1",[scan]);
   assert.deepEqual(recorded,{status:'review',results:[{reference:references.get(B),decision:'review'}]});
+  const summaries=(await rootSettings(root)).reviews;
+  assert.equal(summaries.length,1);
+  assert.deepEqual(Object.keys(summaries[0]).sort(),['checkedAt','count','reason']);
+  assert.equal(summaries[0].reason,'source_unverified');
+  assert.equal(summaries[0].count,1);
+  assert.equal(JSON.stringify(summaries).includes(references.get(B)),false);
+  const otherSummary=await get("select public.platform_mobilerun_reply_settings($1,$2,null,true,'read') v",[root,A]);
+  assert.deepEqual(otherSummary.reviews,[]);
+
   assert.equal(await record(),false,'replayed receipt is not processed twice');
   assert.equal(await get("select status v from business_"+B.replaceAll('-','')+".bookings where id=$1",[first]),'pending','review is not a confirmation');
   assert.equal(await get("select count(*)::int v from platform_private.mobilerun_booking_relay_jobs where tenant_id=$1 and destination_id=$2 and event_kind='created' and reply_last_checked_at is not null",[B,oneRoom]),1);
@@ -1014,13 +1105,14 @@ for(const agedQueue of [false,true])test('AC-RELAY-MULTI-009 new-shop audits, ro
   await db.query("update platform_private.mobilerun_reply_scans set status='running',provider_task_id='synthetic-read-task-next' where id=$1",[scan]);
   assert.equal(await record(B,scanLease,'synthetic-read-task-next'),false,'expired lease cannot record result');
   await db.query("update platform_private.mobilerun_booking_relay_lanes set lease_until=clock_timestamp()+interval '45 seconds' where tenant_id=$1",[B]);
+  assert.equal(await authorize(B,scanLease,'synthetic-read-task-next'),false,'cancelled original cannot authorize a provider read');
   assert.equal(await record(B,scanLease,'synthetic-read-task-next'),true,'late receipt for cancelled original safely closes scan');
   assert.deepEqual(await get("select jsonb_build_object('status',status,'results',results) v from platform_private.mobilerun_reply_scans where id=$1",[scan]),{status:'cancelled',results:null});
   assert.equal(await get(`select status v from ${bs}.bookings where id=$1`,[first]),'cancelled','scan cannot revive a cancelled booking');
   await db.query("update platform_private.mobilerun_booking_relay_lanes set phase='off',lease_id=null,lease_until=null where tenant_id=$1",[B]);
   await db.query(`update ${bs}.bookings set status='pending',updated_at=clock_timestamp()+interval '1 hour' where id=$1`,[first]);
   assert.deepEqual(await targets(B,oneRoom),[],'changed version cannot confirm a stale quote');
-  await save(B,false,30,[oneRoom],settings.revision);
+  await save(B,false,30,[oneRoom],resumed.revision);
   assert.deepEqual(await targets(B,oneRoom),[]);
   assert.equal(await get("select has_function_privilege('service_role','platform_private.mobilerun_reply_candidates(uuid,uuid,integer)','execute') v"),false);
  }finally{await db.close();}

@@ -66,7 +66,9 @@
           notice.focus({preventScroll:true});
         }
       }
-      scroller.scrollTo({top:scroller.scrollTop + notice.getBoundingClientRect().top - edge().top - 8,behavior:'instant'});
+      const top=scroller.scrollTop + notice.getBoundingClientRect().top - edge().top - 8;
+      if(typeof scroller.scrollTo==='function')scroller.scrollTo({top,behavior:'instant'});
+      else scroller.scrollTop=top;
       return scroller.scrollTop;
     }
     function finishTouchIntent() {
@@ -224,6 +226,12 @@
         if (noticeField && (!noticeField.isConnected || !missingFields().some(({element})=>element===noticeField))) clearNotice();
       },
       clear: clearNotice,
+      // An explicit next/submit attempt needs the same reveal and notice as
+      // a genuine scroll crossing; other callers still use scroll intent.
+      focusFirst: () => {
+        const first=missingFields()[0];
+        return first && returnToField(first)!==null;
+      },
       dispose: () => {
         for (const remove of listeners.splice(0)) remove();
         watcher?.disconnect();

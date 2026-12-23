@@ -15,6 +15,25 @@ test.beforeAll(async()=>{
  base='http://127.0.0.1:'+server.address().port;
 });
 test.afterAll(async()=>new Promise(resolve=>server.close(resolve)));
+test('legacy detached recipient LIFF field has valid native pattern and stays inaccessible',async({page})=>{
+ await page.goto(base+'/');
+ await page.addScriptTag({url:base+'/binding.js'});
+ const result=await page.evaluate(()=>{
+  const fields=[],original=document.createElement;
+  document.createElement=function(...args){const item=original.apply(this,args);if(args[0]==='input')fields.push(item);return item;};
+  try{
+   window.MerchantNotificationRecipients.mount({root:document.getElementById('root'),tenant:{id:'11111111-1111-4111-8111-111111111111',slug:'pattern-fixture',features:{booking:true},line:{adminLiffId:'2010791619-management'},moduleLine:{booking:{notifications:{admin:{mode:'custom',channelId:'2010123456'}}}}},request:async()=>({configured:true,bound:false,loginChannelId:'2010791619',loginLiffId:'2010791619-management'})});
+  }finally{document.createElement=original;}
+  const field=fields.find(i=>i.name==='recipientLoginLiffId');
+  if(!field)return {missing:true};
+  let compiled=true;try{new RegExp(field.pattern,'v');}catch{compiled=false;}
+  const mismatch=['2010791619-Ab_9-Z','12345-A','1234-A','2010791619-A B','2010791619-A/B','2010791619-'].map(value=>{field.value=value;return field.validity.patternMismatch;});
+  const connected=field.isConnected;
+  window.MerchantNotificationRecipients.clear();
+  return {compiled,mismatch,connected};
+ });
+ expect(result).toEqual({compiled:true,mismatch:[false,false,true,true,true,true],connected:false});
+});
 for(const width of [390,1280]){
  for(const blocked of [false,true]){
  test('AC-RECIPIENT-SIMPLE-'+width+'-'+(blocked?'FALLBACK':'AUTO')+': one action opens LINE, verified proof auto-binds, pending never binds',

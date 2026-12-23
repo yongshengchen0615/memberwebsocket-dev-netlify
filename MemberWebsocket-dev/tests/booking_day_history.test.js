@@ -92,6 +92,7 @@ test('group and cancellation details stay in the same day/member scope; staged g
   const groupCtx = harness(groupApi,'async function memberDayHistory(','\nasync function slots(', {
     groupData: (_db,ids) => new Map(Array.from(ids,id=>[id,{partySize:2}])),
     settings: ()=>({}),activeTechs:()=>[],techClient:x=>x,
+    ...require('../supabase/functions/_shared/member-booking-technician-policy.mjs'),
   });
   const settings = await groupCtx.memberBootstrap(db,{id:'real'},{view:'date-first'});
   assert.equal(settings.historyMode,'settings-only');
@@ -164,4 +165,27 @@ test('AC-DIRECT-003: legacy member.request transport only calls the canonical di
   row={...row,status:'confirmed'};
   await assert.rejects(ctx.memberRequest(db,identity,{id},body),{code:'API_RESPONSE_UNCERTAIN'});
   assert.equal(writes.length,3);
+});
+
+
+test('restricted member bootstrap exposes only the permitted primary and valid guest onsite mode',async()=>{
+  const id='40000000-0000-4000-8000-000000000001', other='40000000-0000-4000-8000-000000000002';
+  const {db,calls}=dbWithRows([]);
+  let cfg={max_party_size:2,primary_technician_id:id,require_primary_technician:true,allow_member_onsite_general:true,allow_member_onsite_female:false};
+  let active=[{id},{id:other}];
+  const ctx=harness(groupApi,'async function memberDayHistory(','\nasync function slots(',{
+    ...require('../supabase/functions/_shared/member-booking-technician-policy.mjs'),groupData:()=>new Map(),settings:()=>cfg,activeTechs:()=>active,techClient:x=>x,
+  });
+  const member={id:'real',booking_allowed_technician_ids:[id]};
+  let result=await ctx.memberBootstrap(db,member,{view:'date-first'});
+  assert.deepEqual(result.technicians,[{id}]);
+  assert.equal(result.settings.allowMemberOnsiteGeneral,true);
+  assert.equal(result.settings.allowMemberOnsiteFemale,false);
+  active=[{id:other}];
+  result=await ctx.memberBootstrap(db,member,{view:'date-first'});
+  assert.equal(result.settings.allowMemberOnsiteGeneral,false);
+  active=[{id},{id:other}];cfg={...cfg,require_primary_technician:false};
+  result=await ctx.memberBootstrap(db,member,{view:'date-first'});
+  assert.equal(result.settings.allowMemberOnsiteGeneral,false);
+  assert.equal(calls.length,0,'staged bootstrap does not query bookings');
 });

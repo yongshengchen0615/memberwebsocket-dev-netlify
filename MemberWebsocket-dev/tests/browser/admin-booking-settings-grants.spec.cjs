@@ -103,3 +103,40 @@ test('booking load timeout gives a usable error and the next refresh recovers',a
  await expect(page.locator('#bookingAdminQueueMessage')).not.toContainText('讀取逾時');
  expect(data.calls.filter(x=>x.action==='admin.booking.bootstrap')).toHaveLength(1);
 });
+
+
+test('merchant reply settings use one verified shop and clear stale response after a grant revoke',async({page},info)=>{
+ const data=fixture();
+ data.features={membership:true,booking:true};
+ data.operatorCapabilities={bookingSettings:{shared:true,messages:false,risk:false}};
+ const id='20000000-0000-4000-8000-000000000001';
+ data.replySettings={enabled:false,intervalMinutes:60,revision:null,rooms:[{id,name:'合成櫃檯群',selected:false}],reviews:[{checkedAt:'2026-12-23T10:00:00Z',reason:'source_unverified',count:1}]};
+ host.sessions.set(info.testId,data);
+ await page.setViewportSize({width:320,height:780});
+ await page.route('https://**',route=>route.abort());
+ await page.goto(host.base+'/admin/?replySettingsScope=1&run='+encodeURIComponent(info.testId));
+ await page.locator('#bookingTab').click();
+ await page.locator('#bookingAdminSettingsSubtab').click();
+ const section=page.locator('#bookingReplySettings');
+ await expect(section).toBeVisible();
+ expect(data.calls.some(c=>c.action==='platform.mobilerun.reply.read')).toBe(false);
+ await section.locator('summary').click();
+ const enabled=section.getByRole('checkbox',{name:'啟用 LINE 預約回覆辨識'});
+ await expect(enabled).toBeEnabled();await expect(enabled).not.toBeChecked();
+ await expect(section).toContainText('回覆來源待人工確認');
+ await enabled.check();await section.getByRole('spinbutton',{name:'檢查間隔（分鐘）'}).fill('25');
+ await section.getByRole('checkbox',{name:'合成櫃檯群'}).check();
+ await section.getByRole('button',{name:'儲存辨識設定'}).click();
+ await expect(section).toContainText('已儲存辨識設定');
+ const saved=data.calls.find(c=>c.action==='platform.mobilerun.reply.save');
+ expect(saved.payload).toEqual({business:'fixture-merchant',idToken:'local-fixture',enabled:true,intervalMinutes:25,destinations:[id],revision:null});
+ expect(await section.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+ let release;data.hold={action:'platform.mobilerun.reply.read',wait:new Promise(r=>release=r)};
+ await section.getByRole('button',{name:'重新讀取辨識設定'}).click();
+ await expect.poll(()=>data.calls.filter(x=>x.action==='platform.mobilerun.reply.read').length).toBe(2);
+ data.operatorCapabilities.bookingSettings.shared=false;
+ await page.evaluate(d=>window.BusinessWorkspace.apply(d),{features:data.features,business:{slug:'fixture-merchant',name:'測試商家'},operatorCapabilities:data.operatorCapabilities});
+ await expect(section).toBeHidden();release();
+ await expect(section).toBeHidden();
+ expect(data.calls.filter(x=>x.action==='platform.mobilerun.reply.save')).toHaveLength(1);
+});

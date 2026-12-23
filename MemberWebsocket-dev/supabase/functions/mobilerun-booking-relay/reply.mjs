@@ -54,3 +54,63 @@ export function verifiedReplyDecisions(scope,result){
   }
   return [...decisions].map(([reference,decision])=>({reference,decision}));
 }
+
+// Called only under the ordinary relay's acquired shared lease. The database
+// owns eligibility, route and task binding; this worker cannot confirm bookings.
+// A null return leaves existing ordinary forwarding completely unchanged.
+export async function replyWorkerTick({queue,phone,lease,snapshot,device}){
+  if(typeof queue.replySnapshot!=='function')return null;
+  const current=await queue.replySnapshot(lease);
+  if(!current)return null;
+  const active=current.active;
+  const idle=device.busy===false;
+  const ready=device.state==='ready'&&idle;
+  if(active){
+    const abandon=async()=>await queue.replyAbandon(lease,active.id)===true?'reply_review':'reply_changed';
+    if(device.state==='stopped'&&idle){
+      return await abandon()==='reply_review'?null:'reply_changed'; // normal reconciliation only after release
+    }
+    if(snapshot.phase!=='owned')return 'reply_wait';
+    if(active.status==='submitting')return active.expired&&idle?await abandon():'reply_wait';
+    if(active.status!=='running'||!active.taskId||!active.scope)
+      return idle?await abandon():'reply_wait';
+    if(active.checkDue===false)return 'reply_wait';
+    try{
+      const receipt=await phone.inspectReplyScan({...active.scope,id:active.id,dispatchLease:lease,taskId:active.taskId});
+      if(!receipt.terminal)return 'reply_wait';
+      const refs=[...new Set([...receipt.candidates,...receipt.review])];
+      return await queue.replyFinish(lease,active.id,active.taskId,receipt.outcome,refs)===true?'reply_review':'reply_changed';
+    }catch(error){
+      // Revocation/invalid scope is not grounds to resume or repeat a task.
+      if(error?.message==='REPLY_SCAN_UNAUTHORIZED'&&idle)return await abandon();
+      return 'reply_wait';
+    }
+  }
+  if(current.eligible!==true||snapshot.active||snapshot.queued>0)return null;
+  if(snapshot.phase==='off'&&device.state==='stopped'&&idle){
+    if(await queue.replyReserveResume(lease)!==true)return 'reply_changed';
+    await phone.resume();return 'reply_resume';
+  }
+  if(snapshot.phase==='starting'&&ready){
+    if(await queue.replyReady(lease)!==true)return 'reply_changed';
+    // The next bounded tick claims after rechecking the live scope and normal queue.
+    return 'reply_ready';
+  }
+  if(snapshot.phase==='owned'&&ready){
+    const entry=await queue.replyClaim(lease);
+    if(!entry)return 'reply_changed';
+    try{
+      const taskId=await phone.submitReplyScan(entry);
+      if(!taskId||await queue.replyBind(lease,entry.id,taskId)!==true)return 'reply_wait';
+      return 'reply_claim';
+    }catch(error){
+      if(error?.message==='REPLY_SCAN_UNAUTHORIZED'){
+        await queue.replyAbandon(lease,entry.id);return 'reply_review';
+      }
+      // A lost provider response may mean an already-running task. Keep the
+      // submitting record until the timeout and positive nonbusy observation.
+      return 'reply_wait';
+    }
+  }
+  return null;
+}

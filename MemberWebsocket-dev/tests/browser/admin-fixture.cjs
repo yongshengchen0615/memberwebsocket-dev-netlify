@@ -23,7 +23,7 @@ function fixture() {
     serviceTypes:[{id:'type-1',name:'Body',sortOrder:0,updatedAt:version}],
     services:[{serviceId:'service-1',title:'QA service',serviceType:'Body',durationMinutes:30,priceAmount:100,isActive:true,updatedAt:version,rewardRules:[]},{serviceId:'service-2',title:'QA second service',serviceType:'Body',durationMinutes:30,priceAmount:200,isActive:true,updatedAt:version,rewardRules:[]}],
     technicians:[{technicianId:'tech-1',name:'QA primary',sortOrder:0,isActive:true,updatedAt:version},{technicianId:'tech-2',name:'QA secondary',sortOrder:1,isActive:true,updatedAt:version}],
-    bookings:[],groups:{},benefitCatalog:{items:[]},receipts:[],submissions:[],accessibleRecords:[],grants:[],
+    bookings:[],bookingNotificationLatestId:1,bookingNotificationReadId:0,groups:{},benefitCatalog:{items:[]},receipts:[],submissions:[],accessibleRecords:[],grants:[],
   };
 }
 function transport(s, action, p={}, slug='api',record=true) {
@@ -34,6 +34,15 @@ function transport(s, action, p={}, slug='api',record=true) {
   const save=(table,key,value)=>{const row={...value,[key]:value[key]||'qa-'+(++s.seq),updatedAt:stamp()};const i=s[table].findIndex(x=>x[key]===row[key]);if(i<0)s[table].push(row);else s[table][i]=row;return structuredClone(row);};
   const del=(table,key,id)=>{s[table]=s[table].filter(x=>x[key]!==id);return {deleted:true};};
   const page=()=>{const members=s.members.filter(m=>!p.memberQuery||JSON.stringify(m).toLowerCase().includes(p.memberQuery.toLowerCase()));const n=p.memberPage||1;return {members:members.slice((n-1)*2,n*2),memberPage:{page:n,pageSize:2,total:members.length,totalPages:Math.max(1,Math.ceil(members.length/2)),query:p.memberQuery||''}};};
+  if(action==='platform.mobilerun.reply.read'||action==='platform.mobilerun.reply.save'){
+    if(!s.replySettings||p.business!=='fixture-merchant'||p.idToken!=='local-fixture'||s.operatorCapabilities?.bookingSettings?.shared===false)throw Object.assign(new Error('QA denied'),{code:'BUSINESS_FORBIDDEN'});
+    if(action.endsWith('save')){
+      const fields=['business','destinations','enabled','idToken','intervalMinutes','revision'];
+      if(Object.keys(p).sort().join(',')!==fields.sort().join(',')||p.revision!==s.replySettings.revision)throw Object.assign(new Error('QA revision'),{code:'RELAY_CONFIG_CONFLICT'});
+      s.replySettings={...s.replySettings,enabled:p.enabled,intervalMinutes:p.intervalMinutes,revision:'20000000-0000-4000-8000-000000000099',rooms:s.replySettings.rooms.map(room=>({...room,selected:p.destinations.includes(room.id)}))};
+    }
+    return structuredClone(s.replySettings);
+  }
   const bootstrap=()=>({...page(),profile:{displayName:'QA Admin'},role:'Admin',...(s.features?{features:s.features,business:{slug:'fixture-merchant',name:'測試商家'}}:{}),...(s.operatorCapabilities?{operatorCapabilities:s.operatorCapabilities}:{}),...(s.entitlements?{entitlements:s.entitlements}:{}),...(Object.hasOwn(s,'merchantUsage')?{merchantUsage:s.merchantUsage}:{}),tierSettings:s.tierSettings,cards:s.cards,tickets:s.tickets,eventTickets:s.eventTickets,calendarItems:s.calendarItems,messagePresets:s.messagePresets,bookingServices:s.services,stats:{memberCount:s.members.length,activeMemberCount:s.members.length,activeCardCount:s.cards.length,todayEntryCount:0,activeEventTicketCount:s.eventTickets.length}});
   if(action==='admin.ticket-visibility.get')return {visibilityPolicy:s.visibilityPolicy,updatedAt:s.visibilityVersion};
   if(action==='admin.ticket-visibility.save'){if(p.expectedUpdatedAt!==s.visibilityVersion)throw Object.assign(new Error('設定已更新'),{code:'CONFLICT'});s.visibilityPolicy=p.visibilityPolicy;s.visibilityVersion=stamp();return {visibilityPolicy:s.visibilityPolicy,updatedAt:s.visibilityVersion};}
@@ -74,7 +83,7 @@ function transport(s, action, p={}, slug='api',record=true) {
       if(p.expectedUpdatedAt!==m.updatedAt)throw Object.assign(new Error('stale version'),{code:'CONFLICT'});
       m.allowedTechnicianIds=p.allowedTechnicianIds;m.updatedAt=stamp();
     }
-    return {member:{lineUserId:m.lineUserId,updatedAt:m.updatedAt,allowedTechnicianIds:m.allowedTechnicianIds??null},technicians:s.technicians.filter(t=>t.isActive)};
+    return {member:{lineUserId:m.lineUserId,updatedAt:m.updatedAt,allowedTechnicianIds:m.allowedTechnicianIds??null},technicians:s.technicians.filter(t=>t.isActive),primaryTechnicianId:s.settings.primaryTechnicianId||null};
   }
   if(action==='admin.member.update'){const m=s.members.find(m=>m.lineUserId===p.lineUserId);return {member:save('members','memberId',{...m,...p,...p.profile})};}
   if(action==='admin.member.remove'){const m=s.members.find(m=>m.lineUserId===p.lineUserId);if(m.memberCode!==p.confirmMemberCode)throw Object.assign(new Error('confirmation mismatch'),{code:'CONFIRMATION_MISMATCH'});s.members=s.members.filter(m=>m.lineUserId!==p.lineUserId);return {state:'complete',jobId:'qa-removal'};}
@@ -142,8 +151,16 @@ function transport(s, action, p={}, slug='api',record=true) {
   if(action==='admin.fixed-tickets.save'){const template=save('templates','fixedTicketId',p.template);return {template,templates:s.templates,run:{issued:0,queued:0}};}
   if(action==='admin.fixed-tickets.run')return {templates:s.templates,run:{issued:1,queued:0}};
   if(action==='admin.fixed-tickets.delete'){del('templates','fixedTicketId',p.fixedTicketId);return {templates:s.templates};}
-  if(action==='admin.booking.summary')return {pendingCount:s.bookings.filter(b=>b.status==='pending').length,unreadCount:1,latestNotificationId:1,accessibleReceiptPendingCount:s.submissions.length};
-  if(action==='admin.booking.notifications.read')return {unreadCount:0,latestNotificationId:1};
+  // Model the real notification cursor across requests. A summary after a
+  // successful read must not resurrect the same synthetic notification.
+  if(action==='admin.booking.summary'||action==='admin.booking.notifications.read'){
+    if(action==='admin.booking.notifications.read'){
+      const through=p.throughNotificationId??s.bookingNotificationLatestId;
+      s.bookingNotificationReadId=Math.max(s.bookingNotificationReadId,Math.min(s.bookingNotificationLatestId,Number(through)));
+    }
+    const summary={unreadCount:s.bookingNotificationLatestId-s.bookingNotificationReadId,latestNotificationId:s.bookingNotificationLatestId,lastReadNotificationId:s.bookingNotificationReadId};
+    return action==='admin.booking.summary'?{...summary,pendingCount:s.bookings.filter(b=>b.status==='pending').length,accessibleReceiptPendingCount:s.submissions.length}:summary;
+  }
   if(action==='admin.booking.bootstrap')return {settings:s.settings,bookings:s.bookings,noShowRisk:s.noShowRisk};
   if(action==='admin.booking.risk.get'&&s.noShowRisk)return s.noShowRisk;
   if(action==='admin.booking.risk.revoke'){
@@ -396,11 +413,11 @@ async function startFixture() {
         window.fetch=(input,init)=>{
           if(typeof input==='string'){
             const url=new URL(input,location.href);
-            if(url.origin==='https://fixture.supabase.co'&&url.pathname.startsWith('/functions/v1/'))input=location.origin+url.pathname+url.search;
+            if((url.origin==='https://fixture.supabase.co'||(new URL(location.href).searchParams.has('replySettingsScope')&&url.origin==='https://bmwhojszsnxliekkhrka.supabase.co'))&&url.pathname.startsWith('/functions/v1/'))input=location.origin+url.pathname+url.search;
           }
           return originalFetch(input,init);
         };
-        const config={supabaseUrl:'https://fixture.supabase.co',supabasePublishableKey:'local-fixture',...(new URL(location.href).searchParams.has('legacyClosureScope')?{business:'fixture-legacy'}:new URL(location.href).searchParams.has('directAwardScope')?{business:'fixture-merchant'}:{})};
+        const config={supabaseUrl:new URL(location.href).searchParams.has('replySettingsScope')?'https://bmwhojszsnxliekkhrka.supabase.co':'https://fixture.supabase.co',supabasePublishableKey:'local-fixture',...(new URL(location.href).searchParams.has('legacyClosureScope')?{business:'fixture-legacy'}:(new URL(location.href).searchParams.has('directAwardScope')||new URL(location.href).searchParams.has('replySettingsScope'))?{business:'fixture-merchant'}:{})};
         const token='local-fixture';
         async function request(c,t,k,action,payload={}){const r=await fetch('/functions/v1/api',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...payload})});const v=await r.json();if(!v.ok)throw Object.assign(new Error(v.error.message),{code:v.error.code});return v.data;}
         window.MemberSystem={loadConfig:async()=>config,signIn:async()=>token,getSession:()=>({config,idToken:token}),request,subscribeRealtime:()=>()=>{},bindDialogKeyboard(){},initials:v=>String(v||'QA').slice(0,2),formatDateTime:v=>String(v||''),formatDate:v=>String(v||''),logout(){location.href='/logged-out';}};

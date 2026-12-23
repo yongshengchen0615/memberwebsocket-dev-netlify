@@ -1214,3 +1214,30 @@ test('AC-STORE-NAME-007: new booking preview uses the current name and history k
  await expect(page.locator('#old-booking')).toContainText('含過往服務 10 分鐘');
  await expect(page.locator('#old-booking')).not.toContainText('到店暖身');
 });
+
+test('mobile service category colors match across member, admin, snapshot and desk scopes',async({page})=>{
+  await page.setViewportSize({width:320,height:720});
+  const scopes=[['appointmentPanel',''],['bookingAdminCrudModal',''],['accessibleAdminModal',''],['ordinary-desk','frontdesk-edit-fields'],['shared-desk','frontdesk-edit-fields']];
+  await page.setContent('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">'+scopes.map(([id,cls])=>
+    `<section id="${id}" class="${cls}"><div class="service-picker test-catalog">`+
+    [0,1].map((slot,i)=>`<section class="service-type-group booking-service-category ${cls?'service-type-color-'+slot:''}" ${cls?'':'data-service-type-color="'+slot+'"'} data-service-category="type${slot}"><strong>${i?'腳底':'身體'}</strong><div class="service-picker"><button>增加</button></div></section>`).join('')+
+    '</div></section>').join(''));
+  for(const sheet of ['theme.css','booking/service-category-picker.css'])
+    await page.addStyleTag({content:read(sheet)});
+  await page.addScriptTag({content:read('booking/service-category-picker.js')});
+  await page.evaluate(()=>document.querySelectorAll('.test-catalog').forEach((catalog,i)=>BookingServiceCategoryPicker.enhance(catalog,i,{localState:true})));
+  for(const theme of ['light','dark']){
+    await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
+    const before=await page.locator('.test-catalog').evaluateAll(catalogs=>catalogs.map(c=>[...c.querySelectorAll('.service-category-trigger')].map(b=>({bg:getComputedStyle(b).backgroundColor,border:getComputedStyle(b).borderInlineStartColor}))));
+    // Both slots visibly differ, and the corresponding slot is identical in all roles.
+    expect(before[0][0].bg).not.toBe(before[0][1].bg);
+    expect(before[0][0].border).not.toBe(before[0][1].border);
+    for(const c of before)expect(c).toEqual(before[0]);
+    for(const [id] of scopes){
+      const trigger=page.locator('#'+id+' .service-category-trigger').first();
+      await trigger.click();await expect(trigger).toHaveAttribute('aria-expanded','true');
+      expect(await trigger.evaluate(b=>b.scrollWidth<=b.clientWidth+1)).toBe(true);
+      await trigger.click();await expect(trigger).toHaveAttribute('aria-expanded','false');
+    }
+  }
+});

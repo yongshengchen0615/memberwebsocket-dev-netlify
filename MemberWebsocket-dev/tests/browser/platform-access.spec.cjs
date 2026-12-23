@@ -82,6 +82,30 @@ test('AC-PLAT-207: LINE creates super_admins pending; only a Supabase Table Edit
 });
 
 
+for(const width of [390,1280])test('LIFF HTML pattern v rejects invalid IDs without console errors '+width,async({page})=>{
+ await page.setViewportSize({width,height:850});
+ const errors=[];page.on('console',m=>{if(m.type()==='error'&&/pattern attribute|invalid regular expression/i.test(m.text()))errors.push(m.text());});
+ const html=fs.readFileSync(path.join(root,'platform/index.html'),'utf8');
+ const result=await page.evaluate(html=>{
+  const source=new DOMParser().parseFromString(html,'text/html');
+  const selectors=['#globalAdminLoginId','input[name=adminLiffId][pattern]:not(#globalAdminLoginId)','input[name=recipientLoginLiffId][pattern]'];
+  return selectors.map(selector=>{
+   const field=source.querySelector(selector);
+   if(!field)return {selector,missing:true};
+   const input=document.importNode(field,true);document.body.append(input);
+   const valid=[];for(const value of ['2010791619-Ab_9-Z','2010791619-A','2010791619-','2010791619-A B','2010791619-A/B','1234-A','12345-A','1234567890123456789012345678901-A']){input.value=value;valid.push(input.validity.patternMismatch);input.checkValidity();}
+   const pattern=input.getAttribute('pattern');let compiled=true;try{new RegExp(pattern,'v');}catch{compiled=false;}
+   input.remove();return {selector,compiled,valid};
+  });
+ },html);
+ expect(result).toEqual([
+  {selector:'#globalAdminLoginId',compiled:true,valid:[false,false,true,true,true,true,true,true]},
+  {selector:'input[name=adminLiffId][pattern]:not(#globalAdminLoginId)',compiled:true,valid:[false,false,true,true,true,true,false,true]},
+  {selector:'input[name=recipientLoginLiffId][pattern]',compiled:true,valid:[false,false,true,true,true,true,false,true]}
+ ]);
+ expect(errors).toEqual([]);
+});
+
 test('AC-GLOBAL-LIFF-005: root edits unscoped admin LIFF, keeps merchant and root identities',async({page})=>{
  const h=await businessFixture(),errors=[],actions=[];
  try{
@@ -4254,7 +4278,7 @@ test('native root member 360 technician choices use compact accessible controls'
   if(b.action==='admin.bootstrap')return ok({authorization:'platform-root',business:{slug:shop,name:'合成商家'},profile:{displayName:'合成管理員'},role:'總管理員',features,memberPage,stats:{},members:[],tierSettings:[],cards:[],tickets:[],eventTickets:[],calendarItems:[],messagePresets:[]});
   if(b.action==='admin.members.list')return ok({members:[member],memberPage});
   if(b.action==='admin.member-records.list')return ok({member,records:{},counts:{}});
-  if(b.action==='admin.booking.member-technicians.get')return ok({member:{...member,allowedTechnicianIds},technicians});
+  if(b.action==='admin.booking.member-technicians.get')return ok({member:{...member,allowedTechnicianIds},technicians,primaryTechnicianId:'tech-10'});
   if(b.action==='admin.booking.member-technicians.save'){
     expect(b).toMatchObject({lineUserId:id,expectedUpdatedAt:member.updatedAt,allowedTechnicianIds:['tech-10']});
     allowedTechnicianIds=b.allowedTechnicianIds;
@@ -4270,8 +4294,11 @@ test('native root member 360 technician choices use compact accessible controls'
  const panel=page.getByRole('region',{name:'指定會員可預約技師'});
  const checkbox=panel.getByLabel('只允許預約以下技師');
  await expect(checkbox).toBeEnabled();
+ const primary=panel.locator('fieldset input[value="tech-10"]');
+ await expect(primary).toBeChecked();await expect(primary).toBeDisabled();
  await checkbox.check();
- await panel.getByLabel('10',{exact:true}).check();
+ await expect(primary).toBeChecked();await expect(primary).toBeDisabled();
+ await expect(panel.locator('fieldset input[value="tech-37"]')).toBeEnabled();
  await expect.poll(()=>panel.evaluate(root=>Array.from(root.querySelectorAll('label')).every(label=>{
   const input=label.querySelector('input'),name=label.querySelector('span');const rect=input.getBoundingClientRect();
   return rect.width<=24&&rect.height<=24&&name.scrollWidth<=name.clientWidth+1&&label.scrollWidth<=label.clientWidth+1;
@@ -5437,6 +5464,9 @@ const runNativeBookingSettings=focused=>async({page})=>{
     await h.db.exec(setter.replaceAll('public.',s+'.'));
    }
    await h.db.exec(policyMigration.slice(policyMigration.indexOf('-- Root workbench:')));
+   await h.db.exec('ALTER TABLE public.members ADD COLUMN IF NOT EXISTS booking_allowed_technician_ids uuid[]');
+   await h.db.exec(setter);
+   await h.db.exec(read('20261223070600_member_booking_primary_lock.sql'));
   }
 
   const typeSql=read('20260919084927_booking_service_type_completion_rewards.sql')
@@ -5508,12 +5538,15 @@ const runNativeBookingSettings=focused=>async({page})=>{
    const lineUserId='U'+'7'.repeat(32);
    for(const tenant of [first,other])await h.db.query(`INSERT INTO business_${tenant.id.replaceAll('-','')}.members(line_user_id,member_code,status,membership_status,is_test_account)
     VALUES($1,'QA-894','active','active',true)`,[lineUserId]);
+   await h.db.query(`UPDATE ${schema}.booking_settings SET primary_technician_id=$1 WHERE id=1`,[technician]);
    const original=await check('admin.booking.member-technicians.get',{lineUserId});
+   expect(original.primaryTechnicianId).toBe(technician);
    expect(original.member.allowedTechnicianIds).toBeNull();
    expect(original.technicians).toContainEqual(expect.objectContaining({technicianId:technician}));
    const policy={lineUserId,expectedUpdatedAt:original.member.updatedAt,allowedTechnicianIds:[technician]};
    expect((await call('admin.booking.member-technicians.save',{...policy,business:other.slug})).status).toBe(401);
    expect((await call('admin.booking.member-technicians.save',{...policy,allowedTechnicianIds:['90000000-0000-4000-8000-000000000001']})).status).toBe(400);
+   expect((await call('admin.booking.member-technicians.save',{...policy,allowedTechnicianIds:[]})).status).toBe(400);
    const changed=await check('admin.booking.member-technicians.save',policy);
    expect(changed.member.allowedTechnicianIds).toEqual([technician]);
    expect((await check('admin.booking.member-technicians.get',{lineUserId})).member).toEqual(changed.member);
@@ -8298,7 +8331,9 @@ test('merchant-enabled snapshot review is visible to native root without startin
  await expect(page.locator('#bookingAdminAccessibleMode')).toBeVisible({timeout:2500});
 });
 
-for(const scenario of ['register','dismiss','timeout','events-register','calendar-dismiss']) test('native snapshot uses the shared review: '+scenario, async({page})=>{
+for(const scenario of ['register','mobile-register','dismiss','timeout','events-register','calendar-dismiss']) test('native snapshot uses the shared review: '+scenario, async({page})=>{
+ const mobile=scenario==='mobile-register';if(mobile)await page.setViewportSize({width:390,height:780});
+ const registerScenario=scenario==='register'||mobile;
  const receiptId='BR-'+'1'.repeat(32), updatedAt='2026-12-19T10:00:00.123456Z';
  const serviceId='70000000-0000-4000-8000-000000000060';
  const technicianId='70000000-0000-4000-8000-000000000061';
@@ -8314,8 +8349,8 @@ for(const scenario of ['register','dismiss','timeout','events-register','calenda
    [{...pending,updatedAt,completedAt:updatedAt,status:dismissOnly?'failed':'bound',reviewStatus:dismissOnly?'dismissed':'completed'}]:[]});
   expect(body.receiptId).toBe(receiptId);
   if(body.action.endsWith('.url'))return ok({signedUrl:'data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22/%3E'});
-  if(body.action.endsWith('.options'))return ok({maxPartySize:1,primaryTechnicianConfigured:true,primaryTechnicianId:technicianId,
-   technicians:[{technicianId,name:'合成技師'}],serviceTypes:['身體','腳底'],services:[{id:serviceId,title:'合成快照服務',service_type:'腳底',duration_minutes:30,price_amount:400,price_version:priceVersion},...(scenario==='register'?[{id:'70000000-0000-4000-8000-000000000064',title:'身體合成',service_type:'身體',duration_minutes:30,price_amount:300},{id:'70000000-0000-4000-8000-000000000065',title:'便宜腳底',service_type:'腳底',duration_minutes:20,price_amount:100}]:[])],rewardRules:[]});
+  if(body.action.endsWith('.options'))return ok({maxPartySize:mobile?2:1,primaryTechnicianConfigured:true,primaryTechnicianId:technicianId,
+   technicians:[{technicianId,name:'合成技師'}],serviceTypes:['身體','腳底'],services:[{id:serviceId,title:'合成快照服務',service_type:'腳底',duration_minutes:30,price_amount:400,price_version:priceVersion},...(registerScenario?[{id:'70000000-0000-4000-8000-000000000064',title:'身體合成',service_type:'身體',duration_minutes:30,price_amount:300},{id:'70000000-0000-4000-8000-000000000065',title:'便宜腳底',service_type:'腳底',duration_minutes:20,price_amount:100}]:[])],rewardRules:[]});
   expect(body.expectedUpdatedAt).toBe(updatedAt);
   if(dismissOnly){
    expect(body.action).toBe('admin.booking.receipt.dismiss');finished=true;return ok({dismissed:true});
@@ -8343,8 +8378,19 @@ for(const scenario of ['register','dismiss','timeout','events-register','calenda
  if(dismissOnly){page.once('dialog',d=>d.accept());await dismiss.click();}
  else {
   await modal.getByLabel('開始時間').fill('10:00');
+  if(mobile){
+   const first=modal.locator('[data-snapshot-participant="1"]');
+   await expect(first).toHaveAttribute('open','');
+   await modal.getByRole('button',{name:'增加第二位預約人',exact:true}).click();
+   await expect(modal.locator('[data-snapshot-participant]')).toHaveCount(2);
+   await modal.getByRole('button',{name:'移除第二位預約人',exact:true}).click();
+   await expect(modal.locator('[data-snapshot-participant]')).toHaveCount(1);
+   const triggers=first.locator('.service-category-trigger');
+   const colors=await triggers.evaluateAll(nodes=>nodes.map(el=>getComputedStyle(el).backgroundColor));
+   expect(new Set(colors).size).toBeGreaterThan(1);
+  }
   const foot=modal.locator('[data-service-category="腳底"]');
-  if(scenario==='register'){
+  if(registerScenario){
    expect(await modal.locator('[data-service-category]').evaluateAll(rows=>rows.map(row=>row.dataset.serviceCategory))).toEqual(['身體','腳底']);
    expect(await foot.locator('.service-add-button').evaluateAll(rows=>rows.map(row=>row.getAttribute('aria-label')))).toEqual(['增加 便宜腳底','增加 合成快照服務']);
   }
@@ -9049,4 +9095,38 @@ test('native no-show restore returns corrected row to confirmed, scoped to selec
  await expect(modal).toBeHidden();await expect(row.locator('.booking-admin-status')).toHaveText('已確認');
  expect(calls.filter(c=>c.action==='admin.booking.status.no-show-restore')).toHaveLength(1);
  await expect(row.getByRole('button',{name:'撤銷爽約'})).toHaveCount(0);
+});
+
+test('AC-952-UI-001 reply recognition is default off and explicitly saves scoped room and minutes',async({page})=>{
+ await page.setViewportSize({width:320,height:750});
+ await page.setContent('<dialog id="relay"></dialog>');
+ await page.addStyleTag({content:fs.readFileSync(path.join(root,'platform/platform.css'),'utf8')});
+ await page.addScriptTag({content:fs.readFileSync(path.join(root,'platform/mobilerun-settings.js'),'utf8')});
+ await page.evaluate(()=>{
+  window.replyCalls=[];
+  const room={id:'a-room',name:'甲櫃檯',selected:false};
+  const request=async(action,body)=>{
+   window.replyCalls.push({action,body});
+   if(action.endsWith('reply.read'))return {enabled:false,intervalMinutes:60,revision:null,rooms:[room],reviews:[{checkedAt:'2026-12-23T10:00:00Z',reason:'source_unverified',count:1}]};
+   if(action.endsWith('reply.save'))return {enabled:body.enabled,intervalMinutes:body.intervalMinutes,revision:'saved',rooms:[{...room,selected:body.destinations.includes(room.id)}]};
+   return {mode:'dedicated',names:[room.name],revision:'route-v1',epoch:'route-e1',testDispatchAvailable:true};
+  };
+  window.RootMobilerunSettings.open(document.querySelector('#relay'),request,{id:'shop-one',name:'甲商家'});
+ });
+ await page.getByText('LINE 預約回覆辨識',{exact:true}).click();
+ const enabled=page.getByLabel('啟用 LINE 預約回覆辨識');
+ await expect(enabled).not.toBeChecked();
+ await expect(page.getByText('回覆來源待人工確認',{exact:false})).toBeVisible();
+ await enabled.check();
+ await page.getByLabel('檢查間隔（分鐘）').fill('25');
+ await page.getByLabel('甲櫃檯',{exact:true}).check();
+ await page.getByRole('button',{name:'儲存辨識設定'}).click();
+ await expect(page.getByRole('status').filter({hasText:'已儲存辨識設定'})).toBeVisible();
+ expect(await page.evaluate(()=>window.replyCalls.filter(c=>c.action.endsWith('reply.save')))).toEqual([{
+  action:'platform.root.mobilerun.reply.save',body:{tenantId:'shop-one',enabled:true,intervalMinutes:25,destinations:['a-room'],revision:null}
+ }]);
+ await enabled.uncheck();
+ await page.getByRole('button',{name:'儲存辨識設定'}).click();
+ expect(await page.evaluate(()=>window.replyCalls.filter(c=>c.action.endsWith('reply.save')).at(-1).body)).toMatchObject({enabled:false,revision:'saved'});
+ await expect.poll(()=>page.evaluate(()=>document.querySelector('#relay').scrollWidth<=document.querySelector('#relay').clientWidth)).toBe(true);
 });
