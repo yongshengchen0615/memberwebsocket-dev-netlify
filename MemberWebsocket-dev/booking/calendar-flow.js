@@ -56,7 +56,7 @@
 
   window.addEventListener('DOMContentLoaded', () => {
     [
-      'bookingView', 'calendarMonthLabel', 'calendarGrid', 'previousMonthButton', 'nextMonthButton',
+      'bookingView', 'bookingDateListTitle', 'calendarMonthLabel', 'calendarGrid', 'previousMonthButton', 'nextMonthButton',
       'bookingDateList', 'bookingDateInstructions', 'bookingDatePreviewStatus', 'bookingPendingLimitNotice', 'bookingPendingLimitTitle',
       'bookingPendingLimitRecords', 'bookingPendingLimitMore', 'bookingPendingLimitRefreshStatus',
       'bookingDateTechnicianFilter', 'bookingDateTechnicianChoices', 'bookingDateTechnicianLimit', 'bookingDateTechnicianClear',
@@ -121,6 +121,14 @@
       closeAppointmentModal(true);
     });
 
+    window.addEventListener('booking:restriction-changed',event=>{
+      if(event.detail?.restricted&&!event.detail?.editing){
+        const focus=document.activeElement;
+        clearSelectedDate();closeAppointmentModal(false);
+        if(els.calendarGrid?.contains(focus)||els.appointmentPanel?.contains(focus))document.querySelector('#bookingRestrictionNotice h3')?.focus();
+      }
+      renderCalendar();
+    });
     window.addEventListener('booking:settings-updated', (event) => {
       updateDateFilterRoster(event.detail || {});
       applyGlobalSettings(event.detail || {});
@@ -424,7 +432,17 @@
     return button;
   }
 
+  function reservationRestricted() {
+    return els.bookingView?.hasAttribute?.('data-booking-restricted')===true;
+  }
   function updateTechnicianBadges(button) {
+    if(reservationRestricted()){
+      button.querySelector('.booking-date-technician-available')?.remove();
+      button.querySelector('.booking-date-roster-only')?.remove();
+      delete button.dataset.rosterOnly;
+      button.setAttribute('aria-label',`${button.dataset.dateLabel}，查看預約紀錄`);
+      return;
+    }
     const workNames = state.technicianLeaveMonth === state.month ? state.workingTechniciansByDate : null;
     const workingIds = state.technicianLeaveMonth === state.month ? state.workingTechnicianIdsByDate?.[button.dataset.date] : null;
     const shown = state.dateFilterSelected.size
@@ -509,10 +527,10 @@
       els.bookingDateList.hidden = blocked;
       els.bookingDateList.classList.toggle('hidden', blocked);
     }
-    if (els.bookingDateInstructions) els.bookingDateInstructions.hidden = blocked;
+    if (els.bookingDateInstructions) els.bookingDateInstructions.hidden = blocked || reservationRestricted();
     if (els.bookingDatePreviewStatus) {
-      els.bookingDatePreviewStatus.hidden = blocked;
-      els.bookingDatePreviewStatus.classList.toggle('hidden', blocked);
+      els.bookingDatePreviewStatus.hidden = blocked || reservationRestricted();
+      els.bookingDatePreviewStatus.classList.toggle('hidden', blocked || reservationRestricted());
     }
     if (!els.bookingPendingLimitNotice) return false;
     els.bookingPendingLimitNotice.hidden = !blocked;
@@ -523,8 +541,10 @@
       els.bookingPendingLimitRefreshStatus.textContent = '';
       return restoreCalendar;
     }
-    els.bookingPendingLimitTitle.textContent = gate.limit
+    els.bookingPendingLimitTitle.textContent = reservationRestricted()?'我的預約紀錄':gate.limit
       ? `待確認預約已達 ${gate.limit} 筆上限` : '待確認預約已達上限';
+    const explanation=els.bookingPendingLimitNotice.querySelector?.('p[role="status"]');
+    if(explanation)explanation.textContent=reservationRestricted()?'可查看既有預約紀錄。':'請等管理員或櫃檯確認、拒絕，或取消預約生效後，再新增預約。';
     els.bookingPendingLimitMore.hidden = !gate.moreRecords;
     els.bookingPendingLimitRefreshStatus.textContent = state.monthErrors.has(state.month) ? '目前無法確認名額，請稍後再試。' : '';
     // New calendar responses contain the exact active record state across months.
@@ -660,6 +680,8 @@
     const restoreCalendar = renderPendingBookingGate();
     renderDateFilter();
     updateDayAction();
+    const restricted=reservationRestricted();
+    if(els.bookingDateListTitle)els.bookingDateListTitle.textContent=restricted?'我的預約紀錄':'可預約日期';
     if (state.pendingBookingGate?.blocked) {
       els.calendarGrid.replaceChildren();
       return;
@@ -676,7 +698,13 @@
     els.calendarMonthLabel.textContent = `${year} 年 ${month} 月`;
     if (els.previousMonthButton) els.previousMonthButton.hidden = !state.confirmedMonths.size || state.month <= state.minimumDate.slice(0, 7);
     if (els.nextMonthButton) els.nextMonthButton.hidden = !state.confirmedMonths.size || Boolean(state.maximumDate && state.month >= state.maximumDate.slice(0, 7));
-    if (confirmed && !waitingForLeave) {
+    if (restricted) {
+      // Only already-authenticated record dates; never show a free booking date.
+      for (let day=1;day<=dayCount;day+=1) {
+        const date=`${state.month}-${String(day).padStart(2,'0')}`;
+        if(memberIntervals(date).length)cards.push(dateCard(date));
+      }
+    } else if (confirmed && !waitingForLeave) {
       for (let day = 1; day <= dayCount; day += 1) {
         const date = `${state.month}-${String(day).padStart(2,'0')}`;
         if (!dateMatchesTechnicians(date)) continue;
@@ -687,11 +715,11 @@
     renderTechnicianLeaveStatus();
     const openCards = cards.filter(card => card.dataset.rosterOnly !== 'true').length;
     if (els.bookingDateCount) {
-      els.bookingDateCount.hidden = !confirmed;
+      els.bookingDateCount.hidden = !confirmed || restricted;
       els.bookingDateCount.textContent = confirmed ? String(openCards) : '';
     }
     if (els.bookingDateListStatus) {
-      els.bookingDateListStatus.textContent = failed ? '目前無法取得可預約日期，請再試一次。'
+      els.bookingDateListStatus.textContent = restricted ? (failed ? '目前無法讀取預約紀錄，請再試一次。' : cards.length ? '可查看既有預約紀錄。' : confirmed ? '本月沒有預約紀錄。' : '正在讀取預約紀錄…') : failed ? '目前無法取得可預約日期，請再試一次。'
         : !confirmed ? '正在載入可預約日期…'
         : waitingForLeave ? '本月技師休假尚未確認，暫未開放線上預約。'
         : state.dateFilterSelected.size && (state.technicianLeaveMonth !== state.month || !state.workingTechnicianIdsByDate)
@@ -703,7 +731,7 @@
     if (els.retryBookingDateListButton) els.retryBookingDateListButton.hidden = !failed;
     if (els.bookingDateListPhone) {
       const phone = safePhoneBookingNumber(state.phoneBookingNumber);
-      els.bookingDateListPhone.hidden = !phone || state.minAdvanceDays === 0 || !confirmed;
+      els.bookingDateListPhone.hidden = restricted || !phone || state.minAdvanceDays === 0 || !confirmed;
       if (els.bookingDateListPhone.hidden) els.bookingDateListPhone.removeAttribute('href');
       else els.bookingDateListPhone.href = `tel:${phone.replace(/[ ()-]/g,'')}`;
     }
@@ -761,6 +789,7 @@
   }
 
   function bookingBlockReason(date) {
+    if(reservationRestricted())return '因爽約次數已達限制，暫時無法線上預約';
     if (!date) return '請先選擇日期';
     if (date < state.today) return '日期已過，無法預約';
     if (state.monthsWaitingForTechnicianLeave.has(date.slice(0, 7))) return '本月技師休假尚未確認，暫未開放線上預約。';
@@ -820,13 +849,13 @@
     const preview = els.bookingView?.hasAttribute?.('data-booking-date-preview') === true;
     const confirmed = Boolean(date && state.confirmedMonths.has(date.slice(0, 7)));
     const blocked = state.pendingBookingGate?.blocked === true;
-    const reason = blocked ? '待確認預約已達上限，暫時無法新增預約。'
+    const reason = reservationRestricted() ? '因爽約次數已達限制，暫時無法線上預約' : blocked ? '待確認預約已達上限，暫時無法新增預約。'
       : bookingBlockReason(date) || (!confirmed ? '尚未確認此日期的開放狀態。' : '') || (!dateMatchesTechnicians(date) ? '此日不符合已選技師的上班日期。' : '');
     const holidays = state.holidaysByDate.get(date) || [];
     const isHoliday = holidays.length > 0;
     const phone = safePhoneBookingNumber(state.phoneBookingNumber);
     // Online lead-time rules do not block merchant-assisted phone enquiries.
-    const phoneAllowed = Boolean(!blocked && phone && date && confirmed && reason && !phoneBookingBlockReason(date));
+    const phoneAllowed = Boolean(!reservationRestricted() && !blocked && phone && date && confirmed && reason && !phoneBookingBlockReason(date));
     // All dates outside online-booking range must hide online action.
     const phoneOnly = Boolean(phoneAllowed && reason && date < state.minimumDate);
     if (els.startDayBookingButton) {
@@ -1307,7 +1336,7 @@
   }
 
   function selectDate(date, trigger) {
-    if (state.pendingBookingGate?.blocked) return;
+    if (reservationRestricted() || state.pendingBookingGate?.blocked) return;
     if (date < (state.minimumDate || state.today) || (state.maximumDate && date > state.maximumDate)) return;
     const holidays = state.holidaysByDate.get(date) || [];
     if (holidays.length) {

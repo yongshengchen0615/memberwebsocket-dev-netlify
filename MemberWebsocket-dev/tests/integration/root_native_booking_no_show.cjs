@@ -122,7 +122,12 @@ async function verify(setup) {
     const restoreFile=path.resolve(__dirname,'../../supabase/migrations/20261223070400_booking_no_show_restore.sql');
     if(fs.existsSync(restoreFile))await db.exec(fs.readFileSync(restoreFile,'utf8'));
     const ordinaryBefore=await read(ordinary);
+    const feed=(await q("select S.admin_booking_no_show($1,'get','{}') result",[owner]))[0].result;
+    assert.equal(new Date(feed.events.find(e=>e.booking_id===ordinary).booking_updated_at).toISOString(),new Date(ordinaryBefore.updated_at).toISOString());
+    await assert.rejects(q("select S.admin_booking_no_show($1,'revoke',$2)",[owner,{bookingId:ordinary,reason:'誤判核對'}]),/BOOKING_CONFLICT/);
     await q("select S.admin_booking_no_show($1,'revoke',$2) result",[owner,{bookingId:ordinary,reason:'誤判核對',expectedUpdatedAt:ordinaryBefore.updated_at}]);
+    await q("select S.admin_booking_no_show($1,'revoke',$2) result",[owner,{bookingId:ordinary,reason:'誤判核對',expectedUpdatedAt:ordinaryBefore.updated_at}]);
+    assert.equal((await q("select count(*)::int n from S.booking_audit_events where target_id=$1 and action='BOOKING_RISK_REVOKE'",[ordinary]))[0].n,1);
     assert.equal((await read(ordinary)).status,'confirmed','撤銷回確認預約');
     assert.ok((await q('select revoked_at from S.booking_no_show_events where booking_id=$1',[ordinary]))[0].revoked_at);
     const beforeRestore=await read(inProgress);

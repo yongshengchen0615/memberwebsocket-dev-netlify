@@ -157,6 +157,9 @@ for (const memberDirect of [false,true]) test(
       await q("update S.booking_no_show_policy set enabled=true,threshold_count=3,lookback_days=90,duration_count=2,duration_unit='weeks',grace_minutes=15,contact_text='fixture'");
       const graceMigration=path.join(migrations,'20261223070300_member_cancel_no_show_grace.sql');
       if(fs.existsSync(graceMigration))await migration(h.db,path.basename(graceMigration));
+      const direct=(await h.db.query("select pg_get_functiondef('public.platform_member_direct_cancel_booking(uuid,uuid,uuid,text,timestamptz)'::regprocedure) d")).rows[0].d;
+      const bookingLock=direct.indexOf('where id=$1 and member_id=$2 for update'),memberLock=direct.indexOf("membership_status=''active'' for share");
+      assert.ok(bookingLock>0&&memberLock>bookingLock,'cancellation takes booking before member lock, matching no-show restore');
       assert.equal((await callCancel(within)).status,'cancelled','member can cancel within configured grace');
       await assert.rejects(callCancel(late),/BOOKING_TIME_PASSED/);
       assert.equal((await q('select status from S.bookings where id=$1',[late]))[0].status,'pending','late cancellation is not itself a no-show');

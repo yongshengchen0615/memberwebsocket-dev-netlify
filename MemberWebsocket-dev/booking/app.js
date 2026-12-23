@@ -35,6 +35,7 @@
     serverClockEpochMs: 0,
     serverClockMonotonicMs: 0,
     serverClockOffsetMs: 0,
+    restrictionExpiryTimer: 0,
   };
   const els = {};
 
@@ -77,6 +78,11 @@
     els.bookingReminderLeadHours.addEventListener('change', () => { state.pendingBookingWrite = null; });
     document.getElementById('cancelEditBookingButton').addEventListener('click', endEditing);
     window.addEventListener('booking:date-selected', beginNewBookingFromDateSelection);
+    window.addEventListener('booking:restriction-changed',event=>{
+      if(!event.detail?.restricted||state.editing||state.submitting)return;
+      els.bookingConfirmModal?.classList.add('hidden');els.bookingBenefitModal?.classList.add('hidden');
+      state.selectedSlot=null;state.slotRestoration=null;invalidateSlotRead();
+    });
     window.addEventListener('booking:pending-limit-blocked', () => {
       if (state.editing) return;
       els.bookingConfirmModal.classList.add('hidden');
@@ -437,6 +443,11 @@
     document.getElementById('bookingRestrictionNotice')?.remove();
     document.getElementById('bookingNoShowPolicy')?.remove();
     const r=state.data.bookingRestriction,p=r?.policy;
+    window.clearTimeout(state.restrictionExpiryTimer);
+    const now=currentServerTimeMs(),expires=Date.parse(r?.expiresAt || '');
+    const restricted=r?.restricted===true && Number.isFinite(expires) && expires>now;
+    const wasRestricted=els.bookingView?.hasAttribute?.('data-booking-restricted')===true;
+    els.bookingView?.toggleAttribute?.('data-booking-restricted',restricted);
     const validActive=p?.enabled===true && Number.isInteger(p.thresholdCount) && p.thresholdCount>0 &&
       Number.isInteger(p.lookbackDays) && p.lookbackDays>0 && Number.isInteger(p.durationCount) && p.durationCount>0 &&
       Number.isInteger(p.graceMinutes) && p.graceMinutes>=0 && ['weeks','months'].includes(p.durationUnit);
@@ -447,11 +458,19 @@
       details.textContent='預約寬限時間：'+p.graceMinutes+' 分鐘。最近 '+p.lookbackDays+' 天內累計達 '+p.thresholdCount+' 次爽約，將限制線上預約 '+p.durationCount+' '+(p.durationUnit==='weeks'?'週':'個月')+'。';
       policy.append(heading,details);document.getElementById('bookingNotice')?.after(policy);
     }
-    if(r?.restricted!==true || Date.parse(r.expiresAt)<=currentServerTimeMs())return;
-    const notice=document.createElement('section');notice.id='bookingRestrictionNotice';notice.setAttribute('role','status');
-    const title=document.createElement('h3');title.textContent='線上預約暫時受限';
+    if(!restricted){
+      if(wasRestricted)window.dispatchEvent(new CustomEvent('booking:restriction-changed',{detail:{restricted:false}}));
+      return;
+    }
+    const notice=document.createElement('section');notice.id='bookingRestrictionNotice';notice.className='booking-restriction-notice';notice.setAttribute('role','status');
+    const title=document.createElement('h3');title.textContent='因爽約次數已達限制，暫時無法線上預約';title.tabIndex=-1;
     const text=document.createElement('p');text.textContent='到期時間：'+new Date(r.expiresAt).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'})+'。既有預約與會員權益仍可查詢。';notice.append(title,text);
-    els.bookingForm.before(notice);
+    const anchor=document.getElementById('bookingNotice');
+    if(anchor)anchor.before(notice);else els.bookingForm.before(notice);
+    if(!wasRestricted)window.dispatchEvent(new CustomEvent('booking:restriction-changed',{detail:{restricted:true,editing:Boolean(state.editing)}}));
+    // timer-policy: deadline; reason=restore normal booking view at the existing restriction expiry without polling; cleanup=next restriction read or pagehide; test=booking-calendar-day-records.spec.cjs
+    state.restrictionExpiryTimer=window.setTimeout(renderBookingRestriction,Math.min(2147483647,Math.max(1,Math.ceil(expires-now))));
+
   }
   function renderMemberProfile(profile = state.profile || {}) {
     const name = String(profile.displayName || els.memberName.textContent || 'LINE 會員');
@@ -1851,13 +1870,13 @@
     catch { return null; }
   }
 
-  window.addEventListener('pagehide', () => window.clearTimeout(state.priceRefreshTimer));
+  window.addEventListener('pagehide', () => {window.clearTimeout(state.priceRefreshTimer);window.clearTimeout(state.restrictionExpiryTimer);});
   window.addEventListener('business:features-changed', syncConfirmationBenefitFeatures);
   window.addEventListener('booking:benefits-changed',()=>{
     if(!state.submitting)state.pendingBookingWrite=null;
     if(els.useBookingBenefitsButton)updateBenefitSubmitButtons();
   });
-  window.addEventListener('pageshow', event => { if (event.persisted) schedulePriceRefresh(); });
+  window.addEventListener('pageshow', event => { if (event.persisted) {schedulePriceRefresh();if(state.data?.today)renderBookingRestriction();} });
   window.MemberBookingGrace = Object.freeze({deadline:noShowDeadline, now:currentServerTimeMs});
   window.MemberClientQaHooks = Object.freeze({
     surface: 'booking',

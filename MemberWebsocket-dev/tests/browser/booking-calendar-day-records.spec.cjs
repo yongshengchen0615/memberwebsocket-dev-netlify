@@ -302,3 +302,32 @@ test('already-open member card switches at grace boundary without network pollin
  await expect(elapsed.getByRole('button',{name:'取消預約',exact:true})).toHaveCount(0);
  expect(await page.evaluate(()=>window.calls.filter(x=>x==='user.booking.bootstrap').length)).toBe(before);
 });
+
+for(const width of [320,1280])test('restricted member sees reason and existing records only; release restores new booking '+width,async({page})=>{
+ await page.setViewportSize({width,height:840});
+ await page.addInitScript(()=>{window.fixtureNoShowPolicy={restricted:true,expiresAt:'2026-11-13T00:00:00Z',policy:{enabled:true,thresholdCount:3,lookbackDays:90,durationCount:2,durationUnit:'weeks',graceMinutes:15}};});
+ await page.goto(base+'/booking/');
+ const notice=page.locator('#bookingRestrictionNotice');
+ await expect(notice).toBeVisible();await expect(notice).toContainText('爽約次數已達限制');await expect(notice).toContainText('到期時間');
+ await expect(page.locator('#bookingDateListTitle')).toHaveText('我的預約紀錄');
+ await expect(page.locator('#calendarGrid [data-date]')).toHaveCount(2);
+ await expect(page.locator('#bookingDateTechnicianFilter')).toBeHidden();
+ const record=page.locator('[data-date="2026-10-30"]');await record.click();
+ const modal=page.locator('#bookingDayModal');await expect(modal.locator('#startDayBookingButton')).toBeHidden();
+ await modal.locator('.booking-item-top').click();await expect(modal.getByRole('button',{name:'取消預約',exact:true})).toBeEnabled();
+ await expect(modal.getByRole('button',{name:'修改預約',exact:true})).toBeVisible();
+ await page.keyboard.press('Escape');
+ await page.evaluate(()=>{window.fixtureNoShowPolicy.restricted=false;window.fixturePolicyRefresh();});
+ await expect(notice).toHaveCount(0);await expect(page.locator('#bookingDateListTitle')).toHaveText('可預約日期');
+ await page.locator('[data-date="2026-10-30"]').click();await expect(page.locator('#startDayBookingButton')).toBeVisible();
+});
+
+test('active no-show restriction expires in already-open member page without another bootstrap',async({page})=>{
+ await page.addInitScript(()=>{window.fixtureNoShowPolicy={restricted:true,expiresAt:'2026-10-30T00:00:06Z',policy:{enabled:true,thresholdCount:3,lookbackDays:90,durationCount:2,durationUnit:'weeks',graceMinutes:15}};});
+ await page.goto(base+'/booking/');
+ const notice=page.locator('#bookingRestrictionNotice');await expect(notice).toBeVisible();
+ const before=await page.evaluate(()=>calls.filter(x=>x==='user.booking.bootstrap').length);
+ await expect(notice).toHaveCount(0,{timeout:10000});
+ await expect(page.locator('#bookingDateListTitle')).toHaveText('可預約日期');
+ expect(await page.evaluate(()=>calls.filter(x=>x==='user.booking.bootstrap').length)).toBe(before);
+});

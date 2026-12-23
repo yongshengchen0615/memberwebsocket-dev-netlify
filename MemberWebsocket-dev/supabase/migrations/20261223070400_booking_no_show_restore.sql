@@ -8,6 +8,7 @@ begin
   then raise exception 'BUSINESS_FORBIDDEN';end if;
  if p_role not in ('admin','platform-root') or p_actor is null then raise exception 'ADMIN_REQUIRED';end if;
  if p_booking is null or reason is null or length(reason) not between 1 and 500 then raise exception 'INVALID_APPEAL_REASON';end if;
+ if p_expected is null or not isfinite(p_expected) then raise exception 'BOOKING_CONFLICT';end if;
  execute format('select id,status,updated_at,member_id,no_show_at,no_show_by,receipt_submission_id,request_id
    from %I.bookings where id=$1 for update',s) into b using p_booking;
  get diagnostics n=row_count;
@@ -18,7 +19,7 @@ begin
  if b.status<>'no_show' or b.no_show_at is null or b.no_show_by is null
    or b.receipt_submission_id is not null or b.request_id like 'receipt-register:%'
    then raise exception 'BOOKING_NO_SHOW_NOT_ALLOWED';end if;
- if p_expected is not null and (not isfinite(p_expected) or b.updated_at<>p_expected)
+ if b.updated_at<>p_expected
    then raise exception 'BOOKING_CONFLICT';end if;
  -- Same lock order as mark_booking_no_show and booking_record_no_show.
  if b.member_id is not null then
@@ -99,10 +100,16 @@ begin
  if start_at=0 or end_at<=start_at or strpos(substr(d,start_at,end_at-start_at),'update ')=0
    then raise exception 'BOOKING_RESTORE_RISK_CONTRACT_CHANGED';end if;
  d:=substr(d,1,start_at-1)||format($change$
-   perform %I.admin_restore_booking_no_show(p_actor,(p_body->>'bookingId')::uuid,
-     nullif(p_body->>'expectedUpdatedAt','')::timestamptz,reason);
-   changed:=0;
+   changed:=case when (%I.admin_restore_booking_no_show(p_actor,(p_body->>'bookingId')::uuid,
+     nullif(p_body->>'expectedUpdatedAt','')::timestamptz,reason)->>'alreadyApplied')::boolean then 0 else 1 end;
  $change$,s)||substr(d,end_at);
+ -- The same small event query exposes the exact booking version needed by
+ -- the original risk-panel revoke button, with no second member-data read.
+ if position('e.*,m.member_code,m.display_name' in d)=0
+   or position(format('join %I.members m on m.id=e.member_id',s) in d)=0
+ then raise exception 'BOOKING_RESTORE_EVENT_VERSION_CONTRACT_CHANGED';end if;
+ d:=replace(replace(d,'e.*,m.member_code,m.display_name','e.*,m.member_code,m.display_name,b.updated_at as booking_updated_at'),
+   format('join %I.members m on m.id=e.member_id',s),format('join %1$I.members m on m.id=e.member_id join %1$I.bookings b on b.id=e.booking_id and b.member_id=e.member_id',s));
  execute d;
 end $install$;
 revoke all on function platform_private.install_booking_no_show_restore(text) from public,anon,authenticated,service_role;

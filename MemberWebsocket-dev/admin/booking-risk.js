@@ -141,7 +141,8 @@
     const li=node('li');li.append(node('p',`${member(e)} · ${time(e.occurred_at)} · ${e.revoked_at?'已撤銷':'有效爽約'}`));
     detail(li,'預約：'+e.booking_id+'；預約時間：'+time(e.occurred_at)+'；標記：'+time(e.marked_at));
     if(e.revoked_at)detail(li,'撤銷：'+time(e.revoked_at)+'；原因：'+(e.revoke_reason||'未提供'));
-    else li.append(action('撤銷誤判','revoke',{bookingId:e.booking_id},e));events.append(li);
+    else if(e.booking_updated_at)li.append(action('撤銷誤判','revoke',{bookingId:e.booking_id,expectedUpdatedAt:e.booking_updated_at},e));
+    else detail(li,'請重新讀取紀錄後撤銷。');events.append(li);
    }
    recordGroup('最近 100 筆計次',events,'可撤銷誤判爽約，保留原事件與操作紀錄。');
    const restrictionList=node('ul','',{class:'booking-risk-record-list'});
