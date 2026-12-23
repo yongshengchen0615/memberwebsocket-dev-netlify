@@ -7,7 +7,7 @@ const w=dom.window; const calls=[];
 const serviceId='20000000-0000-4000-8000-000000000001';
 const booking={bookingId:'30000000-0000-4000-8000-000000000001',updatedAt:'2026-09-11T00:00:00Z',status:'confirmed',bookingDate:'2099-01-15',startTime:'09:00',endTime:'10:00',memberNote:'Original note',items:[{serviceId,serviceTitle:'Fixture service',quantity:1}]};
 const data={today:'2099-01-10',settings:{minAdvanceDays:1,maxAdvanceDays:14,workStartTime:'09:00',workEndTime:'18:00'},services:[{serviceId,title:'Fixture service',durationMinutes:60,priceAmount:100,isActive:true}],bookings:[booking,
- {...booking,bookingId:'pending',status:'pending'},...['rejected','cancelled','cancel_requested','completed','no_show'].map(status=>({...booking,bookingId:status,status,rejectionReason:'technician_leave'})),
+ {...booking,bookingId:'pending',status:'pending'},...['rejected','cancelled','cancel_requested','completed','no_show'].map(status=>({...booking,bookingId:status,status,rejectionReason:'technician_leave',...(status==='no_show'?{adminNote:'internal synthetic no-show reason'}:{})})),
  {...booking,bookingId:'pending-cancel',cancellationRequestedAt:'2099-01-15T01:00:00Z'}]};
 w.BookingSystem={loadConfig:async()=>({}),signIn:async()=>'fixture-token',subscribeRealtime:()=>()=>{},memberProfile:async()=>({}),addDays:(d,n)=>new Date(Date.parse(d+'T00:00:00Z')+n*86400000).toISOString().slice(0,10),formatDate:x=>x,request:async(c,t,token,action,payload)=>{
  calls.push({action,payload});
@@ -24,7 +24,14 @@ const dailyHours = w.document.getElementById('bookingDayAvailability');
 assert.equal(dailyHours.hidden,true,'work hours are not shown before selecting a day');
 assert.equal(dailyHours.closest('#bookingDayModal')?.id,'bookingDayModal');
 assert.equal(w.document.getElementById('bookingDayAvailabilityDetails').textContent,'');
-assert.deepEqual([...w.document.querySelectorAll('#bookingList .booking-item')].map(item=>item.dataset.bookingId),[booking.bookingId,'pending']);
+// The member's own confirmed no-show remains visible by explicit product requirement.
+// Other inactive statuses remain excluded; confirmed no-show must not expose write controls.
+assert.deepEqual([...w.document.querySelectorAll('#bookingList .booking-item')].map(item=>item.dataset.bookingId),[booking.bookingId,'pending','no_show']);
+const noShowCard=w.document.querySelector('#bookingList [data-booking-id="no_show"]');
+assert.ok(noShowCard,'confirmed no-show remains accessible to its member');
+assert.equal(noShowCard.querySelector('.status-badge').textContent,'爽約');
+assert.equal(noShowCard.querySelector('.booking-actions'),null,'confirmed no-show has no edit or cancellation controls');
+assert.equal(noShowCard.querySelector('.admin-note'),null,'internal admin note remains hidden');
 const clickText=(text)=>{const el=[...w.document.querySelectorAll('button')].find(x=>x.textContent===text);assert.ok(el,text);el.click();};
 clickText('修改預約');await tick();
 assert.equal(w.document.getElementById('appointmentModalTitle').textContent,'修改預約');
