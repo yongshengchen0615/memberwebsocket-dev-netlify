@@ -16,11 +16,11 @@ test('regular booking admin has a dedicated no-show filter', () => {
   assert.match(core, /booking\.status === state\.filter/);
 });
 
-test('member no-show records are excluded from active cards and do not render via a notification link', () => {
+test('member no-show records are visible in member date history without active actions', () => {
   const app = read('booking/app.js');
   assert.match(app, /dayRecords\.filter\(isActiveBooking\)/);
-  assert.match(app, /return status === 'pending' \|\| status === 'confirmed'/);
-  assert.match(app, /no_show: '無故未到'/);
+  assert.match(app, /return status === 'pending' \|\| status === 'confirmed' \|\| status === 'no_show'/);
+  assert.match(app, /no_show: '爽約'/);
   assert.doesNotMatch(app, /bookingLinkedRecord/);
 });
 test('history lookup includes no-shows but does not allow member cross-account reads', () => {

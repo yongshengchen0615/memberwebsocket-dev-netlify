@@ -1405,7 +1405,7 @@
     calendar: [['event', '活動'], ['holiday', '休假日']],
     bookings: [
       ['pending', '待確認'], ['confirmed', '已確認'], ['cancellation_requested', '取消申請'],
-      ['cancelled', '已取消'], ['completed', '已完成'], ['rejected', '已拒絕'], ['no_show', '無故未到'],
+      ['cancelled', '已取消'], ['completed', '已完成'], ['rejected', '已拒絕'], ['no_show', '爽約'],
     ],
   });
 

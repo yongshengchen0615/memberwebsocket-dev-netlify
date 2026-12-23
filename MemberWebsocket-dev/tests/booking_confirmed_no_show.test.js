@@ -19,14 +19,14 @@ test('pending and confirmed regular bookings share the no-show button and retain
   assert.match(core, /if \(!\['pending', 'confirmed'\]\.includes\(booking\.status\)\)/);
   assert.match(core, /booking\.receiptSubmissionId \|\| String\(booking\.requestId/);
   assert.match(core, /booking\.cancellationRequestedAt && !booking\.cancellationReviewedAt/);
-  assert.match(core, /超過預約時間後才能標記無故未到/);
-  assert.doesNotMatch(core, /我已人工核對，確認這筆仍待確認的預約無故未到/);
+  assert.match(core, /超過預約時間後才能標記爽約/);
+  assert.doesNotMatch(core, /我已人工核對，確認這筆仍待確認的預約爽約/);
 });
 
 test('enabled risk policy uses booking start plus grace, not service duration; disabled policy permits only after start',()=>{
  const start=core.indexOf('  function noShowUnavailableReason('),end=core.indexOf('  function openNoShow(',start);
  const now=Date.parse('2026-10-25T10:15:00+08:00');
- const context={Date:class extends Date{static now(){return now;}},NO_SHOW_EARLY_REASON:'超過預約時間後才能標記無故未到。'};
+ const context={Date:class extends Date{static now(){return now;}},NO_SHOW_EARLY_REASON:'超過預約時間後才能標記爽約。'};
  vm.createContext(context);vm.runInContext(core.slice(start,end),context);
  const booking={status:'confirmed',startAt:'2026-10-25T10:00:00',endAt:'2026-10-25T11:00:00'};
  assert.match(context.noShowUnavailableReason(booking,{enabled:true,grace_minutes:15}),/15 分鐘寬限/);
@@ -49,7 +49,7 @@ test('server-side no-show transition remains privileged, time-gated and audited'
 });
 
 test('before-start no-show remains disabled without rendering its time warning', () => {
-  const marker = '超過預約時間後才能標記無故未到。';
+  const marker = '超過預約時間後才能標記爽約。';
   const helperStart = core.indexOf('  function noShowDisplayReason(reason) {');
   const helperEnd = core.indexOf('  function openNoShow(', helperStart);
   assert.ok(helperStart > 0 && helperEnd > helperStart);
@@ -66,12 +66,21 @@ test('before-start no-show remains disabled without rendering its time warning',
 
   assert.match(core, /noShow\.disabled = Boolean\(reason\); noShow\.title = visibleReason/);
   assert.match(core, /noShow\.setAttribute\('aria-label', visibleReason \?/);
-  assert.match(core, /if \(visibleReason\) \{ const hint/);
+  assert.match(core, /const hint = document.createElement\('small'\)/);
   assert.match(core, /button\.disabled=Boolean\(reason\)\|\|state\.busy;button\.title=visibleReason/);
-  assert.match(core, /hint\.textContent=visibleReason; hint\.hidden=!visibleReason/);
+  assert.match(core, /hint\.textContent=reviewHint; hint\.hidden=!reviewHint/);
 
   const loader = fs.readFileSync(path.join(root, 'admin/booking-panel.js'), 'utf8');
   const html = fs.readFileSync(path.join(root, 'admin/index.html'), 'utf8');
   assert.match(loader, /no-show-history-20261014-1-hide-early-hint-20261015-1/);
   assert.match(html, /no-show-history-20261014-1-hide-early-hint-20261015-1/);
+});
+
+test('eligible elapsed member booking shows no-show awaiting review, not an already-confirmed no-show',()=>{
+ const start=core.indexOf('  function noShowReviewHint('),end=core.indexOf('  function noShowUnavailableReason(',start);
+ assert.ok(start>=0&&end>start);
+ const ctx=vm.createContext({});vm.runInContext(core.slice(start,end),ctx);
+ assert.equal(ctx.noShowReviewHint('',{enabled:true}),'爽約待審核');
+ assert.equal(ctx.noShowReviewHint('尚未超過',{enabled:true}),'');
+ assert.equal(ctx.noShowReviewHint('',{enabled:false}),'');
 });
