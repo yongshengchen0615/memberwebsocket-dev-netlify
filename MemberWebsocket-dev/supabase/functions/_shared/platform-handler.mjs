@@ -62,7 +62,7 @@ const matchesCorrectionQuote=(server,client)=>{
   return keys.length===Object.keys(client).length&&
     keys.every(key=>Object.hasOwn(client,key)&&matchesCorrectionQuote(server[key],client[key]));
 };
-const correctionQuoteKeys=new Set(['before','after','serviceMinutesDelta','pointDeltas','friendBookingBonusMinutesDelta','alreadyApplied']);
+const correctionQuoteKeys=new Set(['before','after','serviceMinutesDelta','pointDeltas','friendBookingBonusMinutesDelta','companionBookingBonusMinutesDelta','alreadyApplied']);
 const validCorrectionQuote=value=>record(value)&&Object.keys(value).every(key=>correctionQuoteKeys.has(key))&&
   [value.before,value.after].every(row=>record(row)&&Number.isSafeInteger(row.serviceMinutes)&&
     row.serviceMinutes>=0&&Array.isArray(row.rewards)&&Array.isArray(row.friendRewards)&&Number.isSafeInteger(row.friendRewardMinutes))&&
@@ -70,6 +70,7 @@ const validCorrectionQuote=value=>record(value)&&Object.keys(value).every(key=>c
   Array.isArray(value.pointDeltas)&&value.pointDeltas.every(row=>record(row)&&typeof row.memberId==='string'&&uuid.test(row.memberId)&&
     typeof row.pointCardId==='string'&&uuid.test(row.pointCardId)&&typeof row.cardTitle==='string'&&Number.isSafeInteger(row.delta))&&
   (value.friendBookingBonusMinutesDelta===undefined||Number.isSafeInteger(value.friendBookingBonusMinutesDelta))&&
+  (value.companionBookingBonusMinutesDelta===undefined||Number.isSafeInteger(value.companionBookingBonusMinutesDelta))&&
   (value.alreadyApplied===undefined||value.alreadyApplied===true);
 const SQL_ERRORS = {
   MESSAGE_PRESET_NOT_AVAILABLE:[400,'選擇的預設訊息目前無法使用。'],

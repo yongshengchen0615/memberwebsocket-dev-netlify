@@ -8,7 +8,7 @@ const { setImmediate: nextTurn } = require('node:timers/promises');
 const root = path.join(__dirname, '../..');
 
 if (!process.argv.includes('--fixture')) {
-  for (const mode of ['success', 'group-error', 'unauthorized', 'membership-required', 'noshow-history', 'noshow-history-past']) {
+  for (const mode of ['success', 'group-error', 'unauthorized', 'membership-required', 'noshow-history', 'noshow-history-past', 'noshow-history-retry']) {
     test(`booking entrypoint remains usable (${mode})`, () => {
       const result = spawnSync(process.execPath, [__filename, '--fixture', mode], { encoding: 'utf8', timeout: 5000 });
       assert.equal(result.error, undefined, 'Booking observers must not starve the event loop');
@@ -54,8 +54,11 @@ async function fixture(mode) {
     base.bookingRestriction = { restricted:false, policy:{ enabled:true,graceMinutes:15,thresholdCount:3,lookbackDays:90,durationCount:2,durationUnit:'weeks' } };
   }
   const historicalBooking={...booking,bookingId:'past-noshow',bookingDate:'2026-12-23',startAt:'2026-12-23T09:00:00+08:00',endAt:'2026-12-23T09:50:00+08:00',status:'no_show'};
+  const crossingBooking={...historicalBooking,bookingId:'past-crossing',startTime:'01:00',endTime:'02:00',startAt:'2026-12-24T01:00:00+08:00',endAt:'2026-12-24T02:00:00+08:00'};
+  let rejectNoShowPage, noShowPageCalls=0;
+  if(mode==='noshow-history-retry'){base.noShowHistory={records:[historicalBooking],more:true,nextCursor:{date:'2026-12-23',time:'09:00:00',id:bookingId}};}
   if(mode==='noshow-history-past'){
-    base.noShowHistory={records:[historicalBooking],more:false,nextCursor:null};
+    base.noShowHistory={records:[historicalBooking,crossingBooking],more:false,nextCursor:null};
     base.bookings=[booking,historicalBooking];
   }
   const config = { supabaseUrl: 'https://fixture.supabase.co', supabaseFunctionUrl: 'https://fixture.supabase.co/functions/v1/api', supabasePublishableKey: 'fixture-key', bookingLiffId: 'fixture-liff' };
@@ -110,6 +113,11 @@ async function fixture(mode) {
     addDays: (date, days) => new Date(Date.parse(date + 'T00:00:00Z') + days * 86400000).toISOString().slice(0, 10),
     formatDate: date => date, clientError: (code, message) => Object.assign(new Error(message), { code }),
     request: async (_config, _type, _token, action, payload) => {
+      if(mode==='noshow-history-retry'&&action==='user.booking.no-show-history'){
+        noShowPageCalls++;
+        if(noShowPageCalls===1)return new Promise((_resolve,reject)=>{rejectNoShowPage=reject;});
+        return {noShowHistory:{records:[{...historicalBooking,bookingDate:'2026-12-21',startAt:'2026-12-21T09:00:00+08:00',endAt:'2026-12-21T09:50:00+08:00'}],more:false,nextCursor:null}};
+      }
       if (mode === 'unauthorized') throw Object.assign(new Error('登入已失效'), { code: 'AUTH_INVALID' });
       if(mode==='noshow-history-past'&&action==='user.booking.bootstrap'&&payload?.view==='day-history'&&payload.noShowHistoryOnly)return {historyDate:payload.bookingDate,cancellationMode:'unavailable',bookings:[historicalBooking]};
       if (action === 'member.list' || action === 'member.request') return transportRequest(_config, _type, _token, action, payload);
@@ -131,11 +139,24 @@ async function fixture(mode) {
     }
     await tick(600);
     assert.deepEqual(errors, []);
+    if(mode==='noshow-history-retry'){
+      const initial=el('bookingNoShowHistory').querySelector('[data-no-show-more]');initial.click();await tick(40);
+      assert.ok(rejectNoShowPage);assert.equal(initial.disabled,true);
+      w.document.dispatchEvent(new w.Event('visibilitychange'));await tick(40);
+      const current=el('bookingNoShowHistory').querySelector('[data-no-show-more]');assert.notEqual(current,initial,'visibility recovery replaces the current button');assert.equal(current.disabled,true);
+      rejectNoShowPage(new Error('synthetic network failure'));await tick(40);
+      assert.match(el('bookingNoShowHistoryStatus').textContent,/請再試一次/);
+      assert.equal(el('bookingNoShowHistory').querySelector('[data-no-show-more]').disabled,false,'Current visible button must reenable after failed in-flight request');
+      el('bookingNoShowHistory').querySelector('[data-no-show-more]').click();await tick(80);
+      assert.equal(noShowPageCalls,2);assert.ok(el('bookingNoShowHistory').querySelector('[data-no-show-date="2026-12-21"]'));return;
+    }
     if(mode==='noshow-history-past'){
       const history=el('bookingNoShowHistory');
       assert.ok(history,'Past no-show record has dedicated section');
       assert.equal(history.previousElementSibling.id,'bookingNoShowPolicy');
       assert.equal(history.querySelectorAll('[data-no-show-date]').length,1);
+      const times=[...history.querySelectorAll('[data-booking-time-status=no_show]')].map(row=>row.textContent);
+      assert.deepEqual(times,['隔日 01:00–02:00（隔日結束） 爽約','09:00–09:50 爽約'],'Business date preserves actual cross-midnight start/end labels');
       history.querySelector('[data-no-show-date="2026-12-23"]').click();
       await tick(100);
       const modal=el('bookingDayModal');assert.equal(modal.classList.contains('hidden'),false);

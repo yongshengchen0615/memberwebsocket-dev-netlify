@@ -91,7 +91,8 @@
     els.closeBookingDayButton?.addEventListener('click', () => closeDayModal(true));
     els.startDayBookingButton?.addEventListener('click', () => {
       const date = state.historyDate;
-      if (state.historyOnlyNoShow || state.pendingBookingGate?.blocked || !state.confirmedMonths.has(date.slice(0, 7)) || bookingBlockReason(date)) return;
+      if (state.historyOnlyNoShow) return;
+      if (state.pendingBookingGate?.blocked || !state.confirmedMonths.has(date.slice(0, 7)) || bookingBlockReason(date)) return;
       if (!dateMatchesTechnicians(date)) return;
       state.returnToDayAfterAppointment = true;
       closeDayModal(false);

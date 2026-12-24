@@ -1,24 +1,31 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),{JSDOM}=require('jsdom'),fs=require('node:fs'),path=require('node:path');
-test('AC-RISK-UX-004: failed action preserves reason and can retry; all writes are locked while pending',async()=>{
+test('AC-RISK-UX-004: failed release preserves reason and retries; reasonless revoke stays guarded while pending',async()=>{
  const dom=new JSDOM('<main></main>',{runScripts:'outside-only'}),w=dom.window;w.confirm=()=>true;
  try{
   w.eval(fs.readFileSync(path.resolve(__dirname,'../../admin/booking-risk.js'),'utf8'));
   let rejectRequest;const calls=[],data={policy:{enabled:false,version:1},events:[{booking_id:'synthetic-id',booking_updated_at:'2026-01-01T00:00:00Z',member_code:'SYNTHETIC',occurred_at:'2026-01-01T00:00:00Z'}],restrictions:[{id:'synthetic-restriction',starts_at:'2026-01-01T00:00:00Z',ends_at:'2099-01-01T00:00:00Z'}]};
   w.BookingRiskSettings.mount(w.document.querySelector('main'),{data,request:(action,body)=>{calls.push({action,body});return new Promise((_resolve,reject)=>{rejectRequest=reject;});}});
-  const reason=[...w.document.querySelectorAll('label')].find(label=>label.textContent.includes('撤銷／解除原因')).querySelector('input');reason.value='核對後撤銷';
+  const reason=[...w.document.querySelectorAll('label')].find(label=>label.textContent.includes('人工解除限制原因')).querySelector('input');reason.value='核對後人工解除';
   const revoke=[...w.document.querySelectorAll('button')].find(b=>b.textContent==='撤銷誤判'),release=[...w.document.querySelectorAll('button')].find(b=>b.textContent==='人工解除');
-  revoke.click();assert.equal(release.disabled,true,'other actions must lock during request');release.click();assert.equal(calls.length,1);
+  release.click();assert.equal(revoke.disabled,true,'other actions must lock during request');revoke.click();assert.equal(calls.length,1);
+  assert.equal(calls[0].action,'release');assert.equal(calls[0].body.restrictionId,'synthetic-restriction');
   rejectRequest(Error('暫時失敗'));await new Promise(r=>setImmediate(r));
-  assert.equal(revoke.disabled,false,'failed action must become retryable');assert.equal(reason.value,'核對後撤銷');assert.match(w.document.querySelector('[role=status]').textContent,/暫時失敗/);
-  revoke.click();assert.equal(calls.length,2);assert.equal(calls[1].body.reason,calls[0].body.reason);assert.equal(calls[0].body.expectedUpdatedAt,'2026-01-01T00:00:00Z');
+  assert.equal(release.disabled,false,'failed release must become retryable');assert.equal(reason.value,'核對後人工解除');assert.match(w.document.querySelector('[role=status]').textContent,/暫時失敗/);
+  release.click();assert.equal(calls.length,2);assert.equal(calls[1].body.reason,calls[0].body.reason);
   rejectRequest(Error('第二次失敗'));await new Promise(r=>setImmediate(r));
+  reason.value='';revoke.click();assert.equal(calls.length,3);assert.equal(release.disabled,true);
+  assert.equal(calls[2].action,'revoke');assert.equal(Object.hasOwn(calls[2].body,'reason'),false);assert.equal(calls[2].body.expectedUpdatedAt,'2026-01-01T00:00:00Z');
+  rejectRequest(Error('撤銷失敗'));await new Promise(r=>setImmediate(r));
+  assert.equal(revoke.disabled,false);assert.match(w.document.querySelector('[role=status]').textContent,/撤銷失敗/);
+  revoke.click();assert.equal(calls.length,4);assert.equal(calls[3].body.expectedUpdatedAt,calls[2].body.expectedUpdatedAt);assert.equal(Object.hasOwn(calls[3].body,'reason'),false);
+  rejectRequest(Error('撤銷重試失敗'));await new Promise(r=>setImmediate(r));
  }finally{w.close();}
 });
-test('AC-173 UI: blank policy remains off; enabling requires chosen values and reasons are required for revocation',async()=>{
+test('AC-173 UI: blank policy remains off; enabling requires chosen values, release alone requires a reason',async()=>{
  const dom=new JSDOM('<main></main>',{runScripts:'outside-only'}),w=dom.window;w.confirm=()=>true;
  try{
   w.eval(fs.readFileSync(path.resolve(__dirname,'../../admin/booking-risk.js'),'utf8'));
-  const calls=[],data={policy:{enabled:false,appeal_enabled:true,version:1},events:[{booking_id:'synthetic-id',booking_updated_at:'2026-01-01T00:00:00Z',member_code:'SYNTHETIC',occurred_at:'2026-01-01T00:00:00Z'}]};
+  const calls=[],data={policy:{enabled:false,appeal_enabled:true,version:1},events:[{booking_id:'synthetic-id',booking_updated_at:'2026-01-01T00:00:00Z',member_code:'SYNTHETIC',occurred_at:'2026-01-01T00:00:00Z'}],restrictions:[{id:'synthetic-restriction',starts_at:'2026-01-01T00:00:00Z',ends_at:'2099-01-01T00:00:00Z'}]};
   w.BookingRiskSettings.mount(w.document.querySelector('main'),{data,request:async(action,body)=>{calls.push({action,body});return data;}});
   assert.equal(w.document.querySelector('[name=enabled]').checked,false);
   assert.equal(w.document.querySelector('[name=threshold_count]').value,'');
@@ -31,8 +38,11 @@ test('AC-173 UI: blank policy remains off; enabling requires chosen values and r
   for(const [key,value]of Object.entries(values))w.document.querySelector(`[name=${key}]`).value=value;
   w.document.querySelector('form').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));await new Promise(r=>setImmediate(r));
   assert.equal(calls[0].action,'save');assert.equal(calls[0].body.policy.duration_unit,'weeks');assert.equal(calls[0].body.policy.enabled,true);assert.equal(Object.hasOwn(calls[0].body.policy,'contact_text'),false);
-  [...w.document.querySelectorAll('button')].find(b=>b.textContent==='撤銷誤判').click();assert.equal(calls.length,1);
+  [...w.document.querySelectorAll('button')].find(b=>b.textContent==='人工解除').click();assert.equal(calls.length,1);
   assert.ok(w.document.querySelector('[role=status]').textContent.includes('原因'));
+  [...w.document.querySelectorAll('button')].find(b=>b.textContent==='撤銷誤判').click();await new Promise(r=>setImmediate(r));
+  assert.equal(calls.length,2);assert.equal(calls[1].action,'revoke');assert.equal(calls[1].body.bookingId,'synthetic-id');
+  assert.equal(Object.hasOwn(calls[1].body,'reason'),false);assert.equal(calls[1].body.expectedUpdatedAt,'2026-01-01T00:00:00Z');
  }finally{w.close();}
 });
 test('AC-173 member UI: exact expiry, permitted existing edits, retired contact text and configured policy and retired appeal controls',async()=>{

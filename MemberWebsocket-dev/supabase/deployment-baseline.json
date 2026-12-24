@@ -374,6 +374,11 @@
     "20261224006500_member_optional_legacy_guard.sql",
     "20261224006600_booking_copy_frontdesk_preference.sql",
     "20261224006700_booking_copy_frontdesk_route.sql",
+    "20261224006800_booking_companion_identity.sql",
+    "20261224006900_companion_booking_bonus_settings.sql",
+    "20261224007000_companion_booking_settlement.sql",
+    "20261224007100_booking_companion_staff_display.sql",
+    "20261224007200_companion_normal_primary_reward.sql",
     "20261224090000_booking_no_show_remark.sql"],
   "testingOnlyFunctions": ["mobilerun-booking-relay"],
   "functions": [

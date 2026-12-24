@@ -377,7 +377,7 @@ serveBusiness('booking-line-notifications',async (request: Request) => {
         }
         if (job.channel === 'member' && String(job.event_key || '').includes(':completed:') && job.booking_id) {
           const settlement = await db.from('booking_completion_settlements')
-            .select('service_minutes,reward_details')
+            .select('service_minutes,reward_details,correction_context')
             .eq('booking_id', job.booking_id)
             .maybeSingle();
           if (!settlement.error && settlement.data) {

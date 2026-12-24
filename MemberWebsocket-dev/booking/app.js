@@ -521,12 +521,12 @@
     for(const row of source.filter(validNoShowHistoryRecord)){
       if(row.bookingDate>=today)continue;
       const rows=grouped.get(row.bookingDate)||[];
-      if(!rows.some(x=>x.startTime===row.startTime&&x.endTime===row.endTime))rows.push(row);
+      if(!rows.some(x=>x.startTime===row.startTime&&x.endTime===row.endTime&&String(x.startAt||'').slice(0,10)===String(row.startAt||'').slice(0,10)&&String(x.endAt||'').slice(0,10)===String(row.endAt||'').slice(0,10)))rows.push(row);
       grouped.set(row.bookingDate,rows);
     }
-    // timer-policy: deadline; reason=move confirmed no-show records to history at Taipei civil midnight without polling; cleanup=refresh or pagehide or member access ended; test=booking-calendar-day-records.spec.cjs
     if(source.some(row=>validNoShowHistoryRecord(row)&&row.bookingDate===today)){
       const next=Date.parse(today+'T00:00:00+08:00')+86400000;
+      // timer-policy: deadline; reason=move confirmed no-show records to history at Taipei civil midnight without polling; cleanup=refresh or pagehide or member access ended; test=booking-calendar-day-records.spec.cjs
       state.noShowHistoryTimer=window.setTimeout(()=>{renderNoShowHistory();window.dispatchEvent(new Event('booking:no-show-history-rollover'));},Math.max(1,Math.ceil(next-currentServerTimeMs())));
     }
     let section=document.getElementById('bookingNoShowHistory');
@@ -541,7 +541,11 @@
       const button=document.createElement('button');button.type='button';button.className='calendar-day booking-date-item has-booking';button.dataset.noShowDate=date;
       const label=document.createElement('strong');label.className='booking-date-label';label.textContent=date.replaceAll('-','/');
       const times=document.createElement('span');times.className='calendar-booking-times';
-      rows.sort((a,b)=>a.startTime.localeCompare(b.startTime)).forEach(row=>{const item=document.createElement('small');item.dataset.bookingTimeStatus='no_show';item.textContent=row.startTime+'–'+row.endTime+' 爽約';times.append(item);});
+      rows.sort((a,b)=>a.startTime.localeCompare(b.startTime)).forEach(row=>{
+        const item=document.createElement('small');item.dataset.bookingTimeStatus='no_show';
+        const startDate=String(row.startAt||'').slice(0,10),endDate=String(row.endAt||'').slice(0,10);
+        item.textContent=(startDate&&startDate!==date?'隔日 ':'')+row.startTime+'–'+row.endTime+(endDate&&endDate!==date?'（隔日結束）':'')+' 爽約';item.title=item.textContent;times.append(item);
+      });
       button.append(label,times);button.addEventListener('click',()=>window.dispatchEvent(new CustomEvent('booking:no-show-history-open',{detail:{date,trigger:button}})));
       list.append(button);
     }
@@ -574,7 +578,12 @@
       state.noShowHistoryRequest=null;renderNoShowHistory();
       (document.querySelector('#bookingNoShowHistory [data-no-show-more]')||Array.from(document.querySelectorAll('#bookingNoShowHistory [data-no-show-date]')).at(-1))?.focus({preventScroll:true});
     }catch{
-      if(current()){state.noShowHistoryRequest=null;button.disabled=false;const msg=document.getElementById('bookingNoShowHistoryStatus');if(msg)msg.textContent='爽約紀錄暫時無法載入，請再試一次。';}
+      if(current()){
+        state.noShowHistoryRequest=null;
+        const visibleButton=document.querySelector('#bookingNoShowHistory [data-no-show-more]');
+        if(visibleButton)visibleButton.disabled=false;
+        const msg=document.getElementById('bookingNoShowHistoryStatus');if(msg)msg.textContent='爽約紀錄暫時無法載入，請再試一次。';
+      }
     }
   }
 
@@ -1342,6 +1351,7 @@
       startTime,
       memberNote: window.BookingGroupUI?.primaryMemberNote?.() ?? String(els.memberNote.value || ''),
       participantNotes: window.BookingGroupUI?.notesSnapshot?.() || [],
+      participantFriends: window.BookingGroupUI?.friendsSnapshot?.() || [],
       participantGenders: window.BookingGroupUI?.gendersSnapshot?.() || [],
       ...reminderPreference(),
       benefits,

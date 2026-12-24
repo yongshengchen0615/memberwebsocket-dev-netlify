@@ -32,6 +32,7 @@ function harness(source, start, end, globals = {}) {
 function dbWithRows(rows) {
   const calls = [];
   const db = {
+    rpc(name,args){calls.push(['rpc',name,args.p_owner]);assert.equal(name,'booking_companion_friends');return Promise.resolve({data:[],error:null});},
     from(table) {
       calls.push(['from',table]);
       const q = { then(ok, fail) { return Promise.resolve({data: rows,error:null}).then(ok,fail); } };
@@ -97,9 +98,11 @@ test('group and cancellation details stay in the same day/member scope; staged g
   const settings = await groupCtx.memberBootstrap(db,{id:'real'},{view:'date-first'});
   assert.equal(settings.historyMode,'settings-only');
   assert.ok(!calls.some(c=>c[0]==='from'&&c[1]==='bookings'));
+  assert.deepEqual(calls.filter(c=>c[0]==='rpc'),[['rpc','booking_companion_friends','real']]);
   calls.length=0;
   const group = await groupCtx.memberDayHistory(db,{id:'real'},{bookingDate:date,memberId:'wrong'});
   assert.equal(group.bookingGroups['scoped-id'].partySize,2);
+  assert.deepEqual(calls.filter(c=>c[0]==='rpc'),[['rpc','booking_companion_friends','real']]);
   assert.deepEqual(calls.filter(c=>c[0]==='eq'),[['eq','member_id','real'],['eq','booking_date',date]]);
   calls.length=0;
   await groupCtx.memberDayHistory(db,{id:'real'},{bookingDate:date,activeHistory:true});
@@ -187,7 +190,8 @@ test('restricted member bootstrap exposes only the permitted primary and valid g
   active=[{id},{id:other}];cfg={...cfg,require_primary_technician:false};
   result=await ctx.memberBootstrap(db,member,{view:'date-first'});
   assert.equal(result.settings.allowMemberOnsiteGeneral,false);
-  assert.equal(calls.length,0,'staged bootstrap does not query bookings');
+  assert.ok(calls.every(c=>c[0]==='rpc'&&c[1]==='booking_companion_friends'&&c[2]==='real'),'staged bootstrap only reads authenticated companion options, not bookings');
+  assert.equal(calls.length,3,'one companion read per bootstrap');
 });
 
 

@@ -203,6 +203,7 @@ jobs:
           node --max-old-space-size=1024 --test MemberWebsocket-dev/tests/integration/admin_human_journeys.cjs
           node --test MemberWebsocket-dev/tests/integration/ongoing_release_20261014.cjs MemberWebsocket-dev/tests/integration/ongoing_release_ui.cjs
           node --test MemberWebsocket-dev/tests/integration/booking_member_reminder.cjs
+          node --test MemberWebsocket-dev/tests/integration/booking_companion_identity.cjs
           node --test MemberWebsocket-dev/tests/integration/tier_ticket_category_settings.cjs
           node --test MemberWebsocket-dev/tests/integration/e2e_runtime_recycle_sql.cjs
           node --test MemberWebsocket-dev/tests/integration/business_provisioning_contract.cjs

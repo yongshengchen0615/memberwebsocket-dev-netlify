@@ -415,6 +415,7 @@ test('root merchant settings use dedicated LINE at both requested routes without
   await h.db.exec(readTierMigration('20261205164529_root_preconfigure_membership_tiers.sql').split('DO $patch$')[0]);
   await h.db.exec(readTierMigration('20261205164552_tier_ticket_category_limits.sql'));
   await h.db.exec(readTierMigration('20261205164555_friend_booking_service_time_bonus.sql'));
+  await h.db.exec(readTierMigration('20261224006900_companion_booking_bonus_settings.sql'));
 
   const schema='business_'+tenant.id.replaceAll('-','');
   expect(schema).toMatch(/^business_[0-9a-f]{32}$/);
@@ -515,11 +516,12 @@ test('root merchant settings use dedicated LINE at both requested routes without
   await gold.getByLabel('集點卡單次最多使用票券數').fill('2');
   await gold.getByLabel('每日最多使用活動票券數').fill('4');
   await gold.getByLabel('好友預約服務時數加成（%）').fill('33');
+  await gold.getByLabel('好友同行服務時數加成（%）').fill('17');
   await page.getByRole('button',{name:'儲存會員階級'}).click();
   await expect(page.locator('#rootMerchantSettingsStatus')).toHaveText('已儲存此商家的設定。');
   await expect(gold.getByLabel('卡面樣式')).toHaveValue('ocean');
   const tierGet={action:'platform.root.merchant-entry.membership-tiers.get',business:tenant.slug};
-  expect((await h.call(tierGet)).body.data.tiers.find(t=>t.tierKey==='gold')).toMatchObject({styleKey:'ocean',activityBonusPercent:8,pointTicketsPerUse:2,eventTicketsPerDay:4,friendBookingBonusPercent:33});
+  expect((await h.call(tierGet)).body.data.tiers.find(t=>t.tierKey==='gold')).toMatchObject({styleKey:'ocean',activityBonusPercent:8,pointTicketsPerUse:2,eventTicketsPerDay:4,friendBookingBonusPercent:33,companionBookingBonusPercent:17});
   expect((await h.call(tierGet,'manager')).status).toBe(403);
   await page.getByRole('button',{name:'載入會員條款'}).click();
   await expect(page.locator('#rootMerchantSettingsStatus')).toHaveText('已載入會員條款。');
@@ -8708,11 +8710,11 @@ test('native booking no-show retains scope and requires manual confirmation: '+m
    }else{
      const submit=modal.getByRole('button',{name:'確認標記爽約'});
      await expect(modal).toBeVisible();
-     await submit.click();
+     await expect(submit).toBeDisabled();
+     await modal.locator('form').evaluate(form=>form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));
      expect(calls.filter(c=>c.action==='admin.booking.status.no-show')).toHaveLength(0);
      await modal.getByRole('checkbox',{name:/我已人工核對/}).check();
-     page.once('dialog',async dialog=>{expect(dialog.message()).toContain('確認標記爽約');await dialog.accept();});
-     await submit.click();
+     await expect(submit).toBeEnabled();await submit.click();
      if(mode==='uncertain'){
        await expect(submit).toBeDisabled();
        await expect(modal.getByRole('button',{name:'返回'})).toBeEnabled();
@@ -9158,7 +9160,7 @@ test('native no-show restore returns corrected row to confirmed, scoped to selec
  const row=page.locator('#bookingAdminQueue [data-booking-id="'+bookingId+'"]');
  await row.locator('summary').click();await row.getByRole('button',{name:'撤銷爽約'}).click();
  const modal=page.locator('#bookingAdminCrudModal');await expect(modal.locator('[name=reason]')).toHaveCount(0);
- page.once('dialog',async d=>{await d.accept();});await modal.getByRole('button',{name:'確認撤銷'}).click();
+ await modal.getByRole('button',{name:'確認撤銷'}).click();
  await expect(modal).toBeHidden();await expect(row.locator('.booking-admin-status')).toHaveText('已確認');
  expect(calls.filter(c=>c.action==='admin.booking.status.no-show-restore')).toHaveLength(1);
  await expect(row.getByRole('button',{name:'撤銷爽約'})).toHaveCount(0);

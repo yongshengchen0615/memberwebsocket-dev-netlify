@@ -942,7 +942,9 @@ function activeHistoryCancellationMode(body:Json): Json {
 async function userNoShowHistory(supabase:SupabaseClient,member:any,body:Json={}):Promise<Json>{
   const today=taipeiDate();
   const pageSize=50;
-  const cursor=body.cursor;
+  if(body.cursor!=null&&(typeof body.cursor!=="object"||Array.isArray(body.cursor)))
+    throw new ApiError(400,"INVALID_DATE","爽約紀錄讀取位置已失效，請重新整理。");
+  const cursor=body.cursor as Json | null | undefined;
   const query=()=>supabase.from("bookings")
     .select("id,booking_date,start_time,end_time,start_at,end_at,status")
     .eq("member_id",member.id).eq("status","no_show")
