@@ -67,11 +67,13 @@ BEGIN
      AND a.status='active' AND a.membership_status='active' AND %1$I.has_current_membership_terms_consent(a.id)
    FOR SHARE OF cfg NOWAIT$q$,s) INTO primary_id,owner_id USING NEW.booking_id,NEW.member_id;
   IF primary_id IS NULL OR owner_id IS NULL THEN RETURN NULL; END IF;
-  -- Match existing calendar/activity pre-grant tier semantics: base added
-  -- NEW.service_minutes before inserting settlement. Never count own award
-  -- toward its own rate, nor alter the original referral reward.
-  EXECUTE format('SELECT greatest(0,coalesce(sum(minutes),0)-$2)::bigint FROM %I.service_time_entries WHERE member_id=$1',s)
-   INTO prior USING owner_id,NEW.service_minutes;
+  -- Freeze the tier before any award from this booking. The canonical
+  -- base minutes are already present and the earlier activity trigger may
+  -- have credited its own exact booking request, which must not self-promote
+  -- the companion rate. All historical entries (including null IDs) remain.
+  EXECUTE format('SELECT greatest(0,coalesce(sum(minutes),0)-$2)::bigint FROM %I.service_time_entries
+   WHERE member_id=$1 AND request_id IS DISTINCT FROM $3',s)
+   INTO prior USING owner_id,NEW.service_minutes,'booking-tier-activity:'||NEW.booking_id::text;
   EXECUTE format('SELECT companion_booking_bonus_percent FROM %I.membership_tier_settings WHERE required_service_minutes<=$1 ORDER BY required_service_minutes DESC LIMIT 1',s)
    INTO rate USING prior;
   IF coalesce(rate,0)<=0 THEN RETURN NULL; END IF;

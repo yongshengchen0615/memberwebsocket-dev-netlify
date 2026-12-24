@@ -570,6 +570,51 @@ test('AC-006: real group completion awards qualified companions once, and correc
   assert.equal(rootCorrection.serviceMinutesDelta,30);
   assert.equal(rootCorrection.after.friendRewardMinutes,0);
   assert.deepEqual(rootCorrection.pointDeltas.map(row=>[row.memberId,row.delta]),[[b,1]]);
+  // Real existing activity trigger runs before companion credit. At 590
+  // minutes, normal 60 and activity 20% (+12) must not promote the rate for
+  // this same booking: 590 + 60 + 12 + floor(60*10%) = 668.
+  await db.exec(migration('20261030050000_ticket_booking_service_groups.sql'));
+  const activityRules=migration('20261127180000_event_and_activity_booking_usage_rules.sql')
+    .split('CREATE OR REPLACE FUNCTION public.booking_ticket_matches_services')[0];
+  await db.exec(activityRules);
+  await db.exec(activityRules.replaceAll('public.',s+'.'));
+  await db.exec(migration('20261129102000_tier_privileges.sql'));
+  const d=await addMember('d'),e=await addMember('e');
+  await one(`insert into ${s}.service_time_entries(entry_id,member_id,minutes,note,created_by)
+    values('SE-COMPANION-ACTIVITY-SEED',$1,570,'Synthetic pre-activity tier',$2)`,[d,owner]);
+  await one(`insert into ${s}.service_time_entries(entry_id,member_id,minutes,note,created_by,request_id)
+    values('SE-COMPANION-OLD-ACTIVITY',$1,20,'Synthetic earlier activity bonus',$2,'booking-tier-activity:other-booking')`,[d,owner]);
+  assert.equal(await sum(d),590,'past activity bonus remains part of the tier');
+  await one(`insert into ${s}.member_friendships(member_a,member_b,requested_by,status)
+    values(least($1::uuid,$2::uuid),greatest($1::uuid,$2::uuid),$1,'accepted')`,[d,e]);
+  await one(`update ${s}.membership_tier_settings set companion_booking_bonus_percent=case when tier_key='general' then 10 else 30 end,
+    activity_bonus_percent=case when tier_key='general' then 20 else 0 end`);
+  assert.equal((await one(`select ${s}.current_tier_key($1) k`,[d])).k,'general');
+  await one(`insert into ${s}.calendar_items(calendar_item_id,title,item_type,status,starts_on,ends_on,allowed_tier_keys,created_by,updated_by)
+    values('QA-COMPANION-ACTIVITY','Synthetic activity','event','active',current_date-1,current_date-1,ARRAY['general'],$1,$1)`,[owner]);
+  const activityParticipants=[{technicianId:main,friendMemberId:null,items:[{serviceId:service60,quantity:1}]},
+    {technicianId:t2,friendMemberId:e,items:[{serviceId:service60,quantity:1}]}];
+  const activityBooking=(await one(`select (${s}.create_group_booking_request_v2($1,$2,current_date+5,'10:00',$3,'')).id id`,
+    ['BOOK-companion-activity-tier',d,JSON.stringify(activityParticipants)])).id;
+  await one('select platform_private.persist_booking_companions($1,$2,$3,$4,false)',[s,activityBooking,d,JSON.stringify(activityParticipants)]);
+  await db.exec(`alter table ${s}.bookings disable trigger user`);
+  await one(`update ${s}.bookings set status='confirmed',booking_date=current_date-1 where id=$1`,[activityBooking]);
+  await db.exec(`alter table ${s}.bookings enable trigger user`);
+  await one(`select ${s}.complete_booking_with_rewards_request(id,updated_at,$2,'') r from ${s}.bookings where id=$1`,[activityBooking,owner]);
+  assert.equal((await one(`select minutes from ${s}.service_time_entries where member_id=$1 and request_id=$2`,[d,'booking-tier-activity:'+activityBooking])).minutes,12);
+  assert.deepEqual(await one(`select bonus_percent,credited_minutes from ${s}.companion_booking_service_credits where booking_id=$1`,[activityBooking]),{bonus_percent:10,credited_minutes:6});
+  assert.equal(await sum(d),668);
+  assert.equal((await one(`select ${s}.current_tier_key($1) k`,[d])).k,'silver');
+  const activityChange=[{position:1,items:[{serviceId:service60,quantity:1,minutes:60}]},{position:2,items:[{serviceId:service60,quantity:1,minutes:30}]}];
+  const activityCorrect=async(apply=false,expected=null)=>(await one(`select ${s}.correct_completed_booking_request(id,updated_at,$2,'QA-ACTIVITY-COMPANION-CORRECT','QA correction',$3,$4,$5) r from ${s}.bookings where id=$1`,
+    [activityBooking,owner,JSON.stringify(activityChange),apply,expected])).r;
+  const activityPreview=await activityCorrect();
+  assert.equal(activityPreview.companionBookingBonusMinutesDelta,-3);
+  await activityCorrect(true,activityPreview);
+  assert.equal(await sum(d),665,'correction retains the original pre-activity rate');
+  assert.equal((await activityCorrect(true,activityPreview)).alreadyApplied,true);
+  assert.equal(await sum(d),665);
+
   for(const role of ['anon','authenticated','service_role'])
     assert.equal((await one("select has_table_privilege($1,$2,'update') v",[role,s+'.companion_booking_service_credits'])).v,false);
  }finally{await db.close();}
