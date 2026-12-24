@@ -17,6 +17,7 @@ test('native completed correction shares preview rollback, ledger and real root 
     for(const scope of [s,other.runtime_schema])
       await db.exec(`alter table ${scope}.membership_tier_settings add column friend_booking_bonus_percent integer not null default 0`);
     await db.exec(migration('20261205164555_friend_booking_service_time_bonus.sql').split('CREATE FUNCTION platform_private.install_friend_booking_bonus_settings')[0]);
+    await db.exec(migration('20261109215000_booking_completion_calendar_bonus.sql'));
     await db.exec(migration('20261205164556_friend_booking_time_settlement.sql'));
     await db.exec(migration('20261221030000_root_native_completed_booking_correct.sql'));
     await db.exec(migration('20261224006800_booking_companion_identity.sql').split('-- Install into tenant write entrypoints')[0]);

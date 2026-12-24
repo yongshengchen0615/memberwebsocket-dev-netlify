@@ -153,6 +153,18 @@ BEGIN
   CREATE TRIGGER companion_booking_credit_adjust AFTER INSERT ON %1$I.booking_completion_adjustments FOR EACH ROW
     EXECUTE FUNCTION platform_private.post_companion_booking_credit();
  $ddl$,p_schema,p_schema);
+ -- Calendar promotions run after the base settlement (and its companion
+ -- credit trigger). Remove only this booking's companion ledger entry from
+ -- the existing pre-service tier calculation; earlier companion grants are
+ -- still ordinary history, and the existing activity/referral rules stay.
+ SELECT pg_get_functiondef(format('%I.complete_booking_with_rewards_request(uuid,timestamptz,text,text)',p_schema)::regprocedure) INTO STRICT src;
+ IF strpos(src,'companion-service:')=0 THEN
+  src:=platform_private.friend_booking_bonus_replace_once(src,
+   format('INTO prior_minutes FROM %I.service_time_entries WHERE member_id=recipient;',p_schema),
+   format($patch$INTO prior_minutes FROM %I.service_time_entries WHERE member_id=recipient
+    AND request_id IS DISTINCT FROM 'companion-service:'||p_booking_id::text;$patch$,p_schema));
+  EXECUTE src;
+ END IF;
  FOREACH name IN ARRAY ARRAY['correct_completed_booking_request','root_correct_completed_booking_request'] LOOP
   SELECT pg_get_functiondef(to_regprocedure(format('%I.%I(uuid,timestamptz,text,text,text,jsonb,boolean,jsonb)',p_schema,name))) INTO src;
   IF src IS NULL THEN RAISE EXCEPTION 'COMPANION_CORRECTION_CONTRACT_MISSING'; END IF;

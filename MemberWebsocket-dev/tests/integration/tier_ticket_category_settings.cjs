@@ -460,6 +460,7 @@ test('AC-006: real group completion awards qualified companions once, and correc
   await one('select platform_private.install_booking_companion_columns($1)',[s]);
   await db.exec(migration('20261221030000_root_native_completed_booking_correct.sql').split('do $upgrade$')[0]);
   await one('select platform_private.install_root_completed_booking_correction($1)',[s]);
+  await db.exec(migration('20261109215000_booking_completion_calendar_bonus.sql'));
   await db.exec(migration('20261224007000_companion_booking_settlement.sql').split('DO $rollout$')[0]);
   await one('select platform_private.install_companion_booking_settlement($1)',[s]);
   await db.exec(migration('20261224007200_companion_normal_primary_reward.sql').split('DO $rollout$')[0]);
@@ -614,6 +615,47 @@ test('AC-006: real group completion awards qualified companions once, and correc
   assert.equal(await sum(d),665,'correction retains the original pre-activity rate');
   assert.equal((await activityCorrect(true,activityPreview)).alreadyApplied,true);
   assert.equal(await sum(d),665);
+
+  // The old calendar promotion must also use the tier before the current
+  // companion grant. Historical credits are still ordinary tier history.
+  const calendarOwner=await addMember('4'),calendarFriend=await addMember('5');
+  await one(`insert into ${s}.service_time_entries(entry_id,member_id,minutes,note,created_by,request_id)
+    values('SE-QA-CALENDAR-SEED',$1,570,'Synthetic starting minutes',$2,null),
+          ('SE-QA-CALENDAR-OLD-COMPANION',$1,20,'Synthetic earlier companion minutes',$2,'companion-service:another-booking')`,[calendarOwner,owner]);
+  await one(`insert into ${s}.member_friendships(member_a,member_b,requested_by,status)
+    values(least($1::uuid,$2::uuid),greatest($1::uuid,$2::uuid),$1,'accepted')`,[calendarOwner,calendarFriend]);
+  await one(`update ${s}.membership_tier_settings set activity_bonus_percent=0,
+    companion_booking_bonus_percent=case when tier_key='general' then 20 else 30 end`);
+  await one(`insert into ${s}.calendar_items(calendar_item_id,title,item_type,status,starts_on,ends_on,
+       allowed_tier_keys,bonus_points_enabled,bonus_points,created_by,updated_by)
+    values('QA-COMPANION-CALENDAR-GENERAL','Synthetic general activity','event','active',current_date-1,current_date-1,ARRAY['general'],true,3,$1,$1),
+    ('QA-COMPANION-CALENDAR-SILVER','Synthetic silver activity','event','active',current_date-1,current_date-1,ARRAY['silver'],true,7,$1,$1)`,[owner]);
+  const calendarParts=[{technicianId:main,friendMemberId:null,items:[{serviceId:service60,quantity:1}]},
+    {technicianId:t2,friendMemberId:calendarFriend,items:[{serviceId:service60,quantity:1}]}];
+  const calendarBooking=(await one(`select (${s}.create_group_booking_request_v2($1,$2,current_date+5,'10:00',$3,'')).id id`,
+    ['BOOK-companion-calendar-tier',calendarOwner,JSON.stringify(calendarParts)])).id;
+  await one('select platform_private.persist_booking_companions($1,$2,$3,$4,false)',[s,calendarBooking,calendarOwner,JSON.stringify(calendarParts)]);
+  await db.exec(`alter table ${s}.bookings disable trigger user`);
+  await one(`update ${s}.bookings set status='confirmed',booking_date=current_date-1 where id=$1`,[calendarBooking]);
+  await db.exec(`alter table ${s}.bookings enable trigger user`);
+  const calendarComplete=() => one(`select ${s}.complete_booking_with_rewards_request(id,updated_at,$2,'') r from ${s}.bookings where id=$1`,[calendarBooking,owner]);
+  const calendarResult=(await calendarComplete()).r;
+  assert.equal(await sum(calendarOwner),662,'590 + 60 normal + 12 companion');
+  assert.equal(calendarResult.calendarBonusTotalPerCard,3,'new companion credit cannot qualify this same booking for silver events');
+  assert.deepEqual(calendarResult.calendarBonusEvents.map(row=>row.calendarItemId),['QA-COMPANION-CALENDAR-GENERAL']);
+  assert.equal(await points(calendarOwner),5,'2 normal +3 general event; never silver +7');
+  await assert.rejects(calendarComplete(),/INVALID_BOOKING_TRANSITION|BOOKING_COMPLETION_ALREADY_SETTLED/);
+  assert.equal(await points(calendarOwner),5);
+  const calendarChange=[{position:1,items:[{serviceId:service60,quantity:1,minutes:60}]},{position:2,items:[]}];
+  const calendarCorrect=async(apply=false,expected=null)=>(await one(`select ${s}.correct_completed_booking_request(id,updated_at,$2,'QA-CALENDAR-COMPANION-CORRECT','QA correction',$3,$4,$5) r from ${s}.bookings where id=$1`,
+    [calendarBooking,owner,JSON.stringify(calendarChange),apply,expected])).r;
+  const calendarPreview=await calendarCorrect();
+  assert.equal(calendarPreview.companionBookingBonusMinutesDelta,-12);
+  await calendarCorrect(true,calendarPreview);
+  assert.equal(await sum(calendarOwner),650);
+  assert.equal(await points(calendarOwner),5,'correction does not claw back the legitimately granted calendar points');
+  assert.equal((await calendarCorrect(true,calendarPreview)).alreadyApplied,true);
+  assert.equal(await points(calendarOwner),5);
 
   for(const role of ['anon','authenticated','service_role'])
     assert.equal((await one("select has_table_privilege($1,$2,'update') v",[role,s+'.companion_booking_service_credits'])).v,false);
