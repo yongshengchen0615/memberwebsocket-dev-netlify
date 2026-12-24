@@ -14,7 +14,7 @@ const config = {
   bookingLiffId: 'booking-fixture', adminLiffId:'admin-fixture'
 };
 
-function bookingHarness() {
+function bookingHarness(withIdle=false) {
   const local = new Map([['member-login-registered-v1', '1']]);
   const calls = [];
   const windowListeners = {};
@@ -63,7 +63,7 @@ function bookingHarness() {
   };
   const fetch = async (_endpoint, options) => {
     const body = JSON.parse(options.body);
-    calls.push(['request', body.action, body.mode, body.idToken]);
+    calls.push(['request', body.action, body.mode, body.idToken,body.portalIdle]);
     const denied = body.action === 'user.booking.session.status' && !valid;
     return {
       ok: !denied, status: denied ? 401 : 200,
@@ -72,9 +72,10 @@ function bookingHarness() {
         : { ok:true, data:{state:'active'} }
     };
   };
+  if(withIdle){window.document=document;document.hidden=false;document.getElementById=()=>null;document.body={removeAttribute(){}};vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../member-surface-idle.js'),'utf8'),{window});}
   vm.runInNewContext(source, { window, document, navigator, fetch, AbortController, Blob });
   return {
-    window, document, calls,
+    window, document, calls, emitActivity:()=>{for(const fn of windowListeners.pointerdown||[])fn({type:'pointerdown',isTrusted:true});},
     markRevoked: () => { valid = false; },
     rotateLineToken: () => { signedToken = 'not-yet-granted-refreshed-token'; },
     goBackground: () => {
@@ -136,4 +137,14 @@ test('management client bypasses member single-login claim and revocation', asyn
   const h = bookingHarness();
   await h.window.BookingSystem.signIn(config,'admin');
   assert.equal(h.calls.some(call => String(call[1]).includes('session.claim')), false);
+});
+
+test('AC-IDLE-FLP-BOOKING-API: real sign-in establishes marker and trusted foreground activity is coalesced',async()=>{
+ const h=bookingHarness(true),cfg={...config,business:'shop-a',portalIdlePolicyVersion:2,portalIdleMinutes:2};
+ await h.window.BookingSystem.signIn(cfg,'booking');
+ const begin=h.calls.find(call=>call[1]==='user.booking.session.claim')[4];assert.equal(begin.operation,'begin');assert.match(begin.key,/^[a-f0-9]{64}$/);
+ await h.window.BookingSystem.request(cfg,'booking','fixture-claimed-token','user.booking.group.slots');
+ const marker=h.calls.find(call=>call[1]==='user.booking.group.slots')[4];assert.equal(marker.operation,'check');assert.equal(marker.key,begin.key);
+ for(let i=0;i<20;i++)h.emitActivity();await new Promise(resolve=>setImmediate(resolve));
+ const touches=h.calls.filter(call=>call[4]?.operation==='touch');assert.equal(touches.length,1);assert.equal(touches[0][4].key,begin.key);
 });

@@ -5,7 +5,9 @@ function frontdeskSyncHarness(source) {
   const start = app.indexOf(' const canSync='), end = app.indexOf(' // The rejection dialog', start);
   const denialStart = app.indexOf(' async function reconcileReviewDenial(');
   const denialEnd = app.indexOf(' function confirmFrontdeskReview(', denialStart);
-  const eventsStart = app.lastIndexOf(" document.addEventListener('visibilitychange'");
+  const eventHook = app.lastIndexOf(" document.addEventListener('visibilitychange'");
+  const idleReturn = app.lastIndexOf(' function resumeIdleAfterReturn(', eventHook);
+  const eventsStart = idleReturn>=0?idleReturn:eventHook;
   const eventsEnd = app.indexOf(" window.addEventListener('pageshow'", eventsStart);
   if (start < 0 || end < start || denialStart < 0 || denialEnd < denialStart || eventsStart < 0 || eventsEnd < eventsStart) throw Error('FRONTDESK_SYNC_BOUNDARY_MISSING');
   const timers = new Map(), listeners = new Map(), probes = [], loads = [], heldLoads = [], stateReads = [], failures = [], alertClears = [], viewChanges = [];
@@ -22,7 +24,7 @@ function frontdeskSyncHarness(source) {
       return true;
     },
     tabAlert: { clear() { alertClears.push(now); } },
-    window: events('w:'), document, navigator, idToken: 'synthetic-staff', idleSession: null, busy: false, pending: new Map(), pendingReads: new Map(), pendingAfterIdle: false, activeTech: null, historyLoaded: false, epoch: 0, status: {},
+    window: events('w:'), document, navigator, idToken: 'synthetic-staff', idleSession: null, idleExpired:false,idleWasHidden:false,idleWasBlurred:false,idleReturnPending:false,idleMessage:'synthetic idle', busy: false, pending: new Map(), pendingReads: new Map(), pendingAfterIdle: false, activeTech: null, historyLoaded: false, epoch: 0, status: {},
     setTimeout(fn, delay) { const key = ++timerId; timers.set(key, { fn, at: now + delay }); return key; },
     clearTimeout(key) { timers.delete(key); },
     request(action, options) { return new Promise((resolve, reject) => (action==='frontdesk.bootstrap'?stateReads:probes).push({ action, options, resolve, reject })); },

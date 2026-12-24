@@ -13,7 +13,7 @@ const fixtureHtml='<!doctype html><html><head><title>Frontdesk</title></head><bo
 async function session({url=entry,storage=new Map(),loggedIn=true,inClient=false,token='verified-id-token',
   storageBlocked=false,logoutFails=false,logoutNoop=false,initFails=false,
   bootstrapError=null,permissionMode='notify_only',idlePolicy=false,clock=null}={}){
- const dom=new JSDOM(fixtureHtml,{url,runScripts:'outside-only'});
+ const dom=new JSDOM(fixtureHtml,{url,runScripts:'outside-only',pretendToBeVisual:true});
  const w=dom.window,calls=[];
  if(clock)w.Date.now=clock;
  Object.defineProperty(w,'sessionStorage',{configurable:true,value:{
@@ -32,20 +32,21 @@ async function session({url=entry,storage=new Map(),loggedIn=true,inClient=false
    if(!opts?.body)return{ok:true,json:async()=>({
      supabaseFunctionUrl:'https://db.test/functions/v1/api',supabasePublishableKey:'public'
    })};
-   const input=JSON.parse(opts.body);calls.push(['request',input.action,input.idToken,input.syncLineName,input.frontdeskIdle]);
+   const input=JSON.parse(opts.body);calls.push(['request',input.action,input.idToken,input.syncLineName,input.portalIdle??input.frontdeskIdle,input.targetBusiness]);
    if(input.action==='frontdesk.bootstrap'&&bootstrapError)return{
      ok:false,status:401,json:async()=>({ok:false,error:{code:bootstrapError,message:'LINE 身分失效'}})
    };
    const data=input.action==='frontdesk.public'
-     ? {name:'商家',frontdesk:{enabled:true,liffId:'2010999999-desk',...(idlePolicy?{idlePolicyVersion:1}:{})}}
+     ? {name:'商家',frontdesk:{enabled:true,liffId:'2010999999-desk',...(idlePolicy?{idlePolicyVersion:typeof idlePolicy==='object'?3:typeof idlePolicy==='number'?2:1,...(typeof idlePolicy==='object'?{portalIdleMinutes:idlePolicy.minutes}:typeof idlePolicy==='number'?{portalIdleMinutes:idlePolicy}:{})}:{})}}
      :input.action==='frontdesk.bootstrap'
-     ? {staff:{displayName:'櫃檯人員',status:'approved',permissionMode}}
+     ? {staff:{displayName:'櫃檯人員',status:'approved',permissionMode},...(typeof idlePolicy==='object'?{sharedStores:[{business:'shop-b',name:'乙店'}],portalIdleState:{minutes:idlePolicy.minutes,remainingMs:idlePolicy.minutes*60000}}:{})}
+     : input.action==='frontdesk.idle'&&typeof idlePolicy==='object'?{active:true,portalIdleState:{minutes:60,remainingMs:idlePolicy.minutes*60000}}
      : {bookings:[{id:'booking-a',status:'pending',name:'私有預約',updatedAt:'v1',services:[]}]};
    return{ok:true,status:200,json:async()=>({ok:true,data})};
  };
  const ready=new Promise(resolve=>w.addEventListener('frontdesk-ready',resolve,{once:true}));
  if(idlePolicy)w.eval(fs.readFileSync(path.join(__dirname,'../../frontdesk-browser-idle.js'),'utf8'));
- w.eval(source);await ready;
+ w.eval(source.replace("document.addEventListener('click',touchFrontdeskIdle,true);","window.__idleTouchTest=touchFrontdeskIdle;document.addEventListener('click',touchFrontdeskIdle,true);"));await ready;
  return{
    dom,w,storage,calls,
    redirect:calls.find(([a])=>a==='login')?.[1],
@@ -279,4 +280,43 @@ test('AC-FD-IDLE-ENTRY: switch merchant entrance under the verified source witho
   assert.equal(expired.actions.includes('frontdesk.bootstrap'),false);
   assert.equal(expired.callsNamed('login').length,1);
  }finally{expired.close();}
+});
+
+
+test('AC-IDLE-FLP-FD-001: configured five minute in-client frontdesk reopens automatically without logout or manual button',async()=>{
+ let now=1700000000000;const clock=()=>now;
+ const first=await session({idlePolicy:5,clock,inClient:true});const key=first.calls.find(c=>c[1]==='frontdesk.bootstrap')[4].key;const storage=first.storage;first.close();
+ now+=5*60000-1;const same=await session({idlePolicy:5,clock,inClient:true,storage});assert.equal(same.calls.find(c=>c[1]==='frontdesk.bootstrap')[4].key,key);same.close();
+ now+=1;const returned=await session({idlePolicy:5,clock,inClient:true,storage});try{
+  const proof=returned.calls.find(c=>c[1]==='frontdesk.bootstrap')?.[4];assert.ok(proof);assert.notEqual(proof.key,key);assert.equal(proof.operation,'begin');
+  assert.equal(returned.callsNamed('logout').length,0);assert.equal(returned.callsNamed('login').length,0);
+ }finally{returned.close();}
+});
+
+test('AC-IDLE-FLP-ROUTED-BROWSER: selected shorter policy persists; longer switch does not extend until confirmed activity',()=>{
+ const dom=new JSDOM(fixtureHtml,{url:entry,runScripts:'outside-only'}),w=dom.window;
+ try{w.eval(fs.readFileSync(path.join(__dirname,'../../frontdesk-browser-idle.js'),'utf8'));let now=1700000000000;
+  const open=()=>w.FrontdeskBrowserIdle.create({liffId:'2010999999-desk',scope:'routed-qa',routed:true,now:()=>now});
+  const live=open();live.begin();live.acknowledge('begin',{minutes:30,remainingMs:1800000});const key=live.payload().key;
+  now+=60000;assert.equal(live.payload({select:true}).operation,'select');live.acknowledge('select',{minutes:5,remainingMs:240000});assert.equal(live.remainingMs(),240000);
+  live.acknowledge('select',{minutes:60,remainingMs:240000});assert.equal(live.remainingMs(),240000);
+  const reloaded=open();assert.equal(reloaded.restore(),'ready');assert.equal(reloaded.remainingMs(),240000);assert.equal(reloaded.payload().key,key);
+  reloaded.acknowledge('touch',{minutes:60,remainingMs:3600000});assert.equal(reloaded.remainingMs(),3600000);
+  now+=3600000;assert.equal(open().restore(),'expired');reloaded.acknowledge('touch',{minutes:60,remainingMs:3600000});assert.equal(open().restore(),'expired');
+ }finally{dom.window.close();}
+});
+
+test('AC-IDLE-FLP-SOURCE-UI: adopted target selection is verified before first private booking request',async()=>{
+ const h=await session({url:entry+'&targetBusiness=shop-b',idlePolicy:{minutes:4},inClient:true,permissionMode:'review'});try{
+ const requests=h.calls.filter(c=>c[0]==='request');const begin=requests.find(c=>c[1]==='frontdesk.bootstrap')[4],selection=requests.find(c=>c[1]==='frontdesk.idle');assert.equal(begin.operation,'begin');assert.equal(selection[4].operation,'select');assert.equal(selection[5],'shop-b');assert.equal(selection[4].key,begin.key);assert.ok(requests.indexOf(selection)<requests.findIndex(c=>c[1]==='frontdesk.bookings'));assert.equal(requests.find(c=>c[1]==='frontdesk.bookings')[5],'shop-b');
+ }finally{h.close();}
+});
+
+test('AC-IDLE-FLP-DESK-ACTIVITY: active typing/scrolling renews configured desk once, untrusted/background input does not',async()=>{
+ let now=1700000000000;const h=await session({idlePolicy:5,clock:()=>now,inClient:true});try{
+ const event={type:'keydown',isTrusted:true,target:h.w.document.getElementById('status')};
+ for(let i=0;i<20;i++)h.w.__idleTouchTest(event);await new Promise(r=>setImmediate(r));
+ assert.equal(h.calls.filter(c=>c[1]==='frontdesk.idle'&&c[4]?.operation==='touch').length,1);
+ now+=16000;h.w.__idleTouchTest({...event,isTrusted:false});await new Promise(r=>setImmediate(r));assert.equal(h.calls.filter(c=>c[1]==='frontdesk.idle').length,1);
+ }finally{h.close();}
 });

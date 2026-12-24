@@ -6,7 +6,7 @@ const vm=require('node:vm');
 const fixtures=()=> {
   let now=1000;
   const storage=new Map(), interfaces=[];
-  const open=(scope='alpha')=>{
+  const open=(scope='alpha',minutes)=>{
     const events=new Map(), schedule=new Map(); let seq=0,expired=0;
     const host={addEventListener:(t,f)=>{if(!events.has(t))events.set(t,new Set());events.get(t).add(f)},
       removeEventListener:(t,f)=>events.get(t)?.delete(f),
@@ -17,8 +17,8 @@ const fixtures=()=> {
       document:{hidden:false}};
     const vmContext={window:host,Date:{now:()=>now}};
     vm.runInNewContext(readFileSync(path.join(__dirname,'..','member-surface-idle.js'),'utf8'),vmContext);
-    const api=host.MemberSurfaceIdle.create({scope,onExpire:()=>expired++});
-    const tab={host,api,emit:(name,event={})=>{for(const f of [...(events.get(name)??[])])f(event)},expired:()=>expired,schedule,
+    const api=host.MemberSurfaceIdle.create({scope,minutes,onExpire:()=>expired++});
+    const tab={host,api,emit:(name,event={})=>{for(const f of [...(events.get(name)??[])])f({type:name,...event})},expired:()=>expired,schedule,
       run:()=>{for(const [i,s] of [...schedule])if(s.at<=now&&schedule.delete(i))s.f()}};
     interfaces.push(tab);return tab;
   };
@@ -59,4 +59,23 @@ test('AC-IDLE-05: suspended pages check elapsed time before resuming and cleanup
   f.advance(16*minute);a.emit('pageshow',{persisted:true});assert.equal(a.expired(),1);
   const b=f.open('beta');b.api.start(b.api.prepare());b.api.stop();
   assert.equal(b.schedule.size,0);f.advance(30*minute);b.emit('focus');assert.equal(b.expired(),0);
+});
+
+test('AC-IDLE-FLP-MEMBER-001: configured member expiry applies on the whole merchant scope, with other stores independent',()=>{
+ const f=fixtures(), a=f.open('shop-a',3),b=f.open('shop-a',3),c=f.open('shop-b',8);for(const t of [a,b,c])t.api.start(t.api.prepare());
+ f.advance(2*minute);b.emit('wheel',{isTrusted:true});f.advance(minute);a.run();assert.equal(a.api.active(),true);
+ f.advance(2*minute);a.run();b.run();assert.equal(a.expired(),1);assert.equal(b.expired(),1);assert.equal(c.api.active(),true);
+});
+
+test('AC-IDLE-FLP-MEMBER-002: expiry hides member view and relogins only on return or reopening, never whole LINE app',async()=>{
+ const f=fixtures(),t=f.open();let reloads=0,logouts=0,expired=0;const nodes=new Map(),store=new Map();
+ const make=()=>({setAttribute(){},removeAttribute(){},append(...children){this.children=(this.children||[]).concat(children);},querySelector(){return this.children?.find(n=>n.tag==='button')||null},remove(){nodes.delete(this.id);}});
+ const doc=t.host.document;Object.assign(doc,{body:{...make(),append(node){nodes.set(node.id,node);}},querySelectorAll:()=>[],getElementById:id=>nodes.get(id),createElement:tag=>({...make(),tag})});
+ Object.assign(t.host,{location:{pathname:'/booking/',reload(){reloads++;}},sessionStorage:{getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)},navigator:{onLine:true},liff:{isInClient:()=>true,isLoggedIn:()=>true,logout(){logouts++;}}});
+ const config={supabaseUrl:'https://fixture',business:'qa',portalIdleMinutes:2,portalIdlePolicyVersion:2};
+ let page=t.host.MemberSurfaceIdle.createPage(config,()=>expired++);assert.ok(page.start(await page.prepare()));
+ doc.hidden=true;t.emit('visibilitychange');f.advance(2*minute);t.run();assert.equal(expired,1);assert.equal(reloads,0);assert.equal(logouts,0);assert.equal(nodes.get('memberIdleView').querySelector('button'),null);
+ t.emit('online');assert.equal(reloads,0);doc.hidden=false;t.emit('visibilitychange');assert.equal(reloads,1);t.emit('focus');assert.equal(reloads,1);
+ page=t.host.MemberSurfaceIdle.createPage(config,()=>expired++);assert.ok(page.start(await page.prepare()));
+ doc.hidden=true;t.emit('visibilitychange');f.advance(2*minute);doc.hidden=false;t.emit('visibilitychange');assert.equal(expired,2);assert.equal(reloads,2,'suspended timer notices expiry during actual return');
 });

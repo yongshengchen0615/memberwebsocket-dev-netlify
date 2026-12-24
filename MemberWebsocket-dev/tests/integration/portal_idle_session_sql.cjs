@@ -1,0 +1,31 @@
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+const {fixture,root,manager}=require('./platform-fixture.cjs');
+const source=name=>fs.readFileSync(path.join(__dirname,'../../supabase/migrations',name),'utf8');
+test('AC-IDLE-FLP-SESSION-001: tenant role and LINE identity bound idle session has exact nonrenewing check, trusted touch and terminal expiry',async()=>{
+ const h=await fixture();try{const ids=[crypto.randomUUID(),crypto.randomUUID()];
+  for(let i=0;i<2;i++)await h.db.query(`insert into platform_private.tenants(id,name,slug,owner_line_user_id,features,line_config,created_by,updated_by) values($1,$2,$3,$4,$5,'{}',$6,$6)`,[ids[i],`QA ${i}`,`idle-session-${i}`,manager,JSON.stringify(h.tenant.features),root]);
+  for(const file of ['20261224121000_portal_idle_policy.sql','20261224121100_portal_idle_sessions.sql'])await h.db.exec(source(file));
+  const policy={member:10,technician:20,admin:30,frontdesk:5,sharedFrontdesk:8};
+  const save=(i,version,p)=>h.db.query('select public.platform_root_portal_idle_policy($1,$2,$3,$4,$5)',[root,ids[i],version,JSON.stringify(p),crypto.randomUUID()]);
+  await save(0,0,policy);await save(1,0,{...policy,frontdesk:10});
+  const key='a'.repeat(64),channel='2010791619';
+  const check=(op='check',tenant=ids[0],role='frontdesk',actor=manager,ch=channel,k=key)=>h.db.transaction(async tx=>{await tx.exec('set local role service_role');return (await tx.query('select public.platform_portal_idle_session($1,$2,$3,$4,$5,$6) r',[tenant,role,actor,ch,k,op])).rows[0].r;});
+  assert.equal(await check(),false);assert.equal(await check('begin'),true);
+  const read=async()=> (await h.db.query('select last_activity_at,deadline_at,ended_at from platform_private.portal_idle_sessions where key_hash=$1',[key])).rows[0];
+  const first=await read();assert.equal(new Date(first.deadline_at)-new Date(first.last_activity_at),5*60000);
+  assert.equal(await check('begin'),true);assert.deepEqual(await read(),first,'retry must not renew');
+  assert.equal(await check(),true);assert.deepEqual(await read(),first,'background check does not renew');
+  assert.equal(await check('check',ids[1]),false);assert.equal(await check('check',ids[0],'admin'),false);assert.equal(await check('check',ids[0],'frontdesk',root),false);assert.equal(await check('check',ids[0],'frontdesk',manager,'2010791620'),false);
+  assert.equal(await check('begin',ids[0],'root'),false,'no caller-selected root exemption in session RPC');
+  await h.db.query("update platform_private.portal_idle_sessions set last_activity_at=clock_timestamp()-interval '4 minutes',deadline_at=clock_timestamp()+interval '1 minute' where key_hash=$1",[key]);
+  assert.equal(await check('touch'),true);const renewed=await read();assert.equal(new Date(renewed.deadline_at)-new Date(renewed.last_activity_at),5*60000);
+  await h.db.query("update platform_private.portal_idle_sessions set last_activity_at=clock_timestamp()-interval '2 minutes',deadline_at=clock_timestamp()+interval '3 minutes' where key_hash=$1",[key]);
+  await save(0,1,{...policy,frontdesk:1});assert.equal(await check(),false);assert.ok((await read()).ended_at);
+  await save(0,2,{...policy,frontdesk:60});assert.equal(await check('begin'),false);assert.equal(await check('touch'),false);
+  await h.db.query("update platform_private.portal_idle_sessions set last_activity_at=clock_timestamp()-interval '3 days',deadline_at=clock_timestamp()-interval '2 days' where key_hash=$1",[key]);
+  assert.equal(await check('begin',ids[0],'frontdesk',manager,channel,'c'.repeat(64)),true);
+  assert.equal(await check('begin'),false,'old terminal marker must not be recreated after cleanup');
+  const fresh='b'.repeat(64);assert.equal(await check('begin',ids[0],'frontdesk',manager,channel,fresh),true);assert.equal(await check('end',ids[0],'frontdesk',manager,channel,fresh),true);assert.equal(await check('check',ids[0],'frontdesk',manager,channel,fresh),false);
+  for(const role of ['anon','authenticated'])assert.equal((await h.db.query("select has_function_privilege($1,'public.platform_portal_idle_session(uuid,text,text,text,text,text)','execute') ok",[role])).rows[0].ok,false);
+ }finally{await h.db.close();}
+});

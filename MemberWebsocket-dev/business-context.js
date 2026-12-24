@@ -189,6 +189,7 @@
  async function configure(config,refresh=false){
   if(!originalAdminLiff.has(config))originalAdminLiff.set(config,config.adminLiffId);
   if(!slug){
+   config.portalIdleMinutes=null;config.portalIdlePolicyVersion=undefined;
    if(!refresh){
     if(entry==='admin'){
      config.adminLiffId='';
@@ -207,6 +208,9 @@
   // Once newer grants arrive, older feature identity still uses its own body.
   const data=state.latest||body.data;
   configs.add(config);
+  const idleRole=entry==='admin'?'admin':'member';
+  config.portalIdleMinutes=data.portalIdlePolicy?.[idleRole]??null;
+  config.portalIdlePolicyVersion=data.portalIdlePolicy?2:undefined;
   config.business=data.business;config.brandName=data.siteTitle||data.name;config.grantedFeatures=data.features;config.membershipTierEnabled=data.entitlements?.membershipTierEnabled!==false;
   // Admin pages for a selected merchant use that merchant's server-provided
   // Login LIFF; account-level admin and Platform use their pinned identity.
@@ -284,7 +288,8 @@
       // Other operations continue to follow the currently selected business.
       const presence=/^user\.(?:member|pointcard|event|calendar|booking)\.presence\.(?:online|heartbeat|offline)$/.test(String(body.action||''));
       const business=presence&&/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(String(body.business||''))?body.business:slug;
-      init={...init,body:JSON.stringify({...body,business})};
+      const marker=typeof body.idToken==='string'&&!body.portalIdle?(memberSurface?window.MemberSurfaceIdle?.activeMarker?.(business):entry==='admin'&&!String(body.action||'').startsWith('platform.root.')?window.MemberSurfaceIdle?.activeAdminMarker?.(business):undefined):undefined;
+      init={...init,body:JSON.stringify({...body,business,...(marker?{portalIdle:marker}:{})})};
      }
     }
    }catch{}

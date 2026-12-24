@@ -23,7 +23,7 @@
     'PLATFORM_QUALIFICATION_SUSPENDED'
   ]);
   let config = null, business = '', idToken = '', nativeSession = null, epoch = 0, checking = false;
-  let reconcileTimer = null, settingsOnly = false;
+  let reconcileTimer = null, settingsOnly = false, adminIdleScope=null;
   const nativeContext=el('frontdeskNativeContext');
   if(nativeTarget){
     el('frontdeskGateTitle').textContent='請重新開啟總管理工作台';
@@ -161,6 +161,7 @@
     catch { throw Object.assign(new Error('無法確認伺服器回應，請使用相同操作重試。'), { uncertain: true }); }
     if (requestEpoch !== epoch) throw Object.assign(new Error('登入狀態已變更。'), { code: 'AUTH_INVALID' });
     if (!response.ok || !body.ok) {
+      if(!nativeTarget&&body.error?.code?.startsWith('PORTAL_IDLE_')){adminIdleScope?.invalidate();dismiss('登入工作階段已閒置逾時。',false);if(adminIdleScope)adminIdleScope.lock();else adminIdleScope=window.MemberSurfaceIdle?.lockAdminScope(config);}
       const error = Object.assign(new Error(body.error?.message || '操作未完成。'), {
         code: body.error?.code, uncertain: response.status >= 500, status: response.status
       });
@@ -256,6 +257,7 @@
       }
       idToken = window.liff.getIDToken() || '';
       if (!idToken) throw new Error('無法取得 LINE 身分憑證，請確認 openid 權限。');
+      if(window.MemberSurfaceIdle?.startAdminScope)adminIdleScope=await window.MemberSurfaceIdle.startAdminScope(config,request,()=>dismiss('登入工作階段已閒置逾時。',false));
       const data = await request('platform.frontdesk.access');
       if (epoch !== currentEpoch) return;
       assertAccess(data);

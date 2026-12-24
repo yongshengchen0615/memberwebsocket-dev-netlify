@@ -15,6 +15,7 @@ import { serverFailureTrace } from './server-errors.mjs';
 import { adminReadRateLimitParams } from './admin-rate-budget.mjs';
 import { assertOperatorAction, configuredOwnerAdminScope, operatorFeatureScope } from './merchant-operator-policy.mjs';
 import { partitionRateLimitParams } from './api-rate-policy.mjs';
+import { verifyPortalIdle } from './portal-idle-session.mjs';
 export type { SupabaseClient } from 'npm:@supabase/supabase-js@2.57.0';
 type Context=Record<string,any>;
 import { scope, rawEnv, businessContext, businessEnv, businessFetch } from './business-scope.ts';
@@ -34,6 +35,16 @@ export const deploymentAdminChannelId = () => {
  return deployedAdminChannels.adminChannelId();
 };
 const control=()=>baseClient(rawEnv('SUPABASE_URL'),rawEnv('SUPABASE_SERVICE_ROLE_KEY'),{auth:{persistSession:false,autoRefreshToken:false}});
+// Called only after provider, tenant and original session grants are verified.
+export async function assertMemberPortalIdle(identity:{lineUserId:string},channel:string){
+ const c=scope.getStore(),request=c?.portalIdleRequest;
+ if(!c||!request||!c.portal_idle_policy)return;
+ if((request.input?.operation==='touch'&&!request.action.endsWith('.session.status'))||(request.input?.operation==='end'&&!request.action.endsWith('.session.logout')))
+  throw Object.assign(Error('無法確認此頁面的登入工作階段。'),{status:400,code:'PORTAL_IDLE_INVALID'});
+ await verifyPortalIdle({rpc:async(name:string,args:any)=>{const result=await control().rpc(name,args);if(result.error)throw Object.assign(Error('目前無法確認登入工作階段。'),{status:503,code:'PORTAL_IDLE_UNAVAILABLE'});return result.data;},tenantId:c.id,role:'member',identity,channel:c.portalIdleMemberGroup||channel,
+  configuredMinutes:c.portal_idle_policy.member??null,input:request.input,bootstrap:request.action.endsWith('.session.claim'),activityEndpoint:/\.session\.(?:status|logout)$/.test(request.action)});
+}
+
 function storageAdapter(storage:any,c:Context){return new Proxy(storage,{get(target,key){
  if(c.authorizeExternal&&['createBucket','updateBucket','emptyBucket','deleteBucket'].includes(String(key)))
   return(...args:any[])=>c.authorizeExternal().then(()=>target[key](...args));
@@ -323,6 +334,15 @@ async function assertBusinessAdmin(c:Context,body:any){
  assertTenantIdentity(c,identity);
  c.verifiedAdminChannelId=adminChannel;
  c.verifiedAdmin={actor:identity.lineUserId,issuedAt:new Date(identity.issuedAtMs).toISOString()};
+ // This path is the ordinary merchant admin, not the separately verified root
+ // native workbench. Keep original grant/tenant/channel checks before idle.
+ if(c.portal_idle_policy){
+  const action=String(body.action||body.operation||'');
+  if((body.portalIdle?.operation==='touch'&&action!=='admin.session.status')||(body.portalIdle?.operation==='end'&&action!=='admin.session.logout'))
+   throw Object.assign(Error('無法確認此頁面的登入工作階段。'),{status:400,code:'PORTAL_IDLE_INVALID'});
+  await verifyPortalIdle({rpc:async(name:string,args:any)=>{const result=await control().rpc(name,args);if(result.error)throw Object.assign(Error('目前無法確認登入工作階段。'),{status:503,code:'PORTAL_IDLE_UNAVAILABLE'});return result.data;},tenantId:c.id,role:'admin',identity,channel:adminChannel,configuredMinutes:c.portal_idle_policy.admin??null,input:body.portalIdle,bootstrap:action==='admin.session.claim',activityEndpoint:['admin.session.status','admin.session.logout'].includes(action)});
+ }
+
  // Check the independent SQL authority again before external side effects.
  // In-flight administrative writes are also protected by SQL pre-request gates.
  c.authorizeExternal=async()=>{
@@ -488,7 +508,19 @@ export function businessHandler(name:string,handler:(request:Request)=>Response|
    const action=policyAction(name,body),admin=[body.action,body.operation,action].some(value=>String(value||'').startsWith('admin.'));
    // Internal request context is set after routing, never accepted as a rate category from the client.
    c.rateAction=action;
+   if(!admin&&typeof body.idToken==='string'&&body.idToken){
+    c.portalIdleRequest={action,input:body.portalIdle};
+    // Capture the canonical merchant membership audience before per-feature
+    // credential routing replaces c.line_config. Actual module verification
+    // remains mandatory in auth-contract and precedes this shared idle group.
+    const memberGroup=c.module_line?.membership?.line?.memberChannelId||c.line_config?.memberChannelId||rawEnv('LINE_MEMBER_CHANNEL_ID');
+    if(/^\d{5,30}$/.test(memberGroup||''))c.portalIdleMemberGroup=memberGroup;
+   }
    if(admin)await assertBusinessAdmin(c,body);
+   // Session transport is not a business mutation field. Keep it out of
+   // canonical payload/operation hashes so an authorized correction retry
+   // after genuine relogin never becomes a different write.
+   delete body.portalIdle;
    if(admin)assertOperatorAction(c.operatorActionGrants,name,action,body);
    if(jobs.has(name)&&!admin){
     if(tenantExpired(c))throw Object.assign(Error('使用期限已到，請聯絡總管理員。'),{code:'TENANT_EXPIRED',status:403});
@@ -519,7 +551,7 @@ export function businessHandler(name:string,handler:(request:Request)=>Response|
     // tenant state and action authorization were already verified above.
     const adminIdentityOnly=name==='api'&&[
      'admin.bootstrap','admin.summary','admin.sync.status',
-     'admin.session.claim','admin.session.logout','admin.member-event-tickets.catalog','admin.member-event-tickets.issue',
+     'admin.session.claim','admin.session.logout','admin.session.status','admin.member-event-tickets.catalog','admin.member-event-tickets.issue',
     ].includes(action);
     const calendarIdentityOnly=name==='booking-admin-api'&&action==='admin.booking.technician-leave.calendar';
    const memberTechnicianIdentityOnly=name==='booking-admin-api'&&['admin.booking.member-technicians.get','admin.booking.member-technicians.save'].includes(action);

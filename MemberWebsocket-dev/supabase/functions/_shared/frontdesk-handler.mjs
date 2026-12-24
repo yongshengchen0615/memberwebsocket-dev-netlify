@@ -1,3 +1,5 @@
+import { routedFrontdeskIdle } from './routed-frontdesk-idle.mjs';
+import { verifyPortalIdle } from './portal-idle-session.mjs';
 import { checkFrontdeskBrowserIdle, frontdeskIdlePolicyVersion } from './frontdesk-browser-idle.mjs';
 import { PlatformError } from './platform-policy.mjs';
 import { verifyFrontdeskIdToken } from './platform-auth.mjs';
@@ -56,7 +58,7 @@ export function createFrontdeskHandler({db,allowedOrigins,verifyIdentity=(idToke
    if(!body||Array.isArray(body)||!actions.has(body.action)||typeof body.business!=='string'||! /^[a-z][a-z0-9-]{2,39}$/.test(body.business))throw new PlatformError(400,'INVALID_ACTION','櫃檯入口或操作不正確。');
    if(['frontdesk.bookings','frontdesk.history'].includes(body.action)&&body.bookingId!==undefined&&!uuid.test(body.bookingId))throw new PlatformError(400,'PLATFORM_INVALID_INPUT','預約識別碼不正確。');
    const targetBusiness=body.targetBusiness;
-   if(targetBusiness!==undefined&&(!delegatedActions.has(body.action)||typeof targetBusiness!=='string'||
+   if(targetBusiness!==undefined&&((!delegatedActions.has(body.action)&&!(body.action==='frontdesk.idle'&&body.portalIdle!==undefined))||typeof targetBusiness!=='string'||
        targetBusiness.length<3||targetBusiness.length>40||targetBusiness===body.business||
        !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(targetBusiness)))
     throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請選擇已採用共用櫃檯的商家。');
@@ -126,15 +128,25 @@ export function createFrontdeskHandler({db,allowedOrigins,verifyIdentity=(idToke
      if(data?.business===context.slug&&data.appendFrontdeskCopyLink===true&&typeof data.frontdeskCopyRoute==='string')
       copy={appendFrontdeskCopyLink:true,frontdeskCopyRoute:data.frontdeskCopyRoute};
     }catch{}
-    return json({ok:true,data:{business:context.slug,name:context.name,frontdesk:{...publicFrontdesk,idlePolicyVersion:frontdeskIdlePolicyVersion},...copy}});
+    return json({ok:true,data:{business:context.slug,name:context.name,frontdesk:{...publicFrontdesk,idlePolicyVersion:context.portalIdleRouting===true?3:Object.hasOwn(context,'portalIdleMinutes')?2:frontdeskIdlePolicyVersion,...(Object.hasOwn(context,'portalIdleMinutes')?{portalIdleMinutes:context.portalIdleMinutes}:{})},...copy}});
    }
    const identity=await verifyIdentity(body.idToken,context.frontdesk?.loginChannelId);
    const identityHash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('frontdesk:'+context.id+':'+identity.lineUserId));
    if(!await rpc('consume_api_rate_limit',{p_principal_hash:Array.from(new Uint8Array(identityHash),b=>b.toString(16).padStart(2,'0')).join(''),p_is_write:['frontdesk.apply','frontdesk.booking.update','frontdesk.booking.reject-phone','frontdesk.phone.create','frontdesk.notifications.set','frontdesk.booking.edit.save'].includes(body.action),p_cost:1,p_read_limit:90,p_write_limit:15}))throw new PlatformError(429,'RATE_LIMITED','操作過於頻繁，請稍後再試。');
-   if(body.action==='frontdesk.idle'&&body.frontdeskIdle===undefined)throw new PlatformError(400,'FRONTDESK_IDLE_INVALID','無法確認櫃檯登入狀態。');
-   const recheckIdle=()=>checkFrontdeskBrowserIdle({rpc,input:body.frontdeskIdle,action:actions.get(body.action),identity,channel:context.frontdesk.loginChannelId,bootstrap:body.action==='frontdesk.bootstrap'});
-   await recheckIdle();
-   if(body.action==='frontdesk.idle')return json({ok:true,data:{active:true}});
+   const configured=context.portalIdleMinutes??null;
+   const modernIdle=body.portalIdle!==undefined||configured!==null;
+   if(body.action==='frontdesk.idle'&&body.frontdeskIdle===undefined&&body.portalIdle===undefined)throw new PlatformError(400,'FRONTDESK_IDLE_INVALID','無法確認櫃檯登入狀態。');
+   const modern={rpc,tenantId:context.id,role:'frontdesk',identity,channel:context.frontdesk.loginChannelId,configuredMinutes:configured,input:body.portalIdle,
+    bootstrap:body.action==='frontdesk.bootstrap',activityEndpoint:body.action==='frontdesk.idle',backgroundOnly:body.action==='frontdesk.sync.status'};
+   const routed=context.portalIdleRouting===true;
+   if(body.action==='frontdesk.idle'&&targetBusiness!==undefined&&!routed)throw new PlatformError(400,'PORTAL_IDLE_INVALID','無法確認櫃檯商家。');
+   const recheckIdle=()=>routed?routedFrontdeskIdle({rpc,source:context.id,identity,channel:context.frontdesk.loginChannelId,action:actions.get(body.action),target:targetBusiness??null,scope:'any',input:body.portalIdle,legacy:body.frontdeskIdle,background:body.action==='frontdesk.sync.status'}):modernIdle?verifyPortalIdle(modern):checkFrontdeskBrowserIdle({rpc,input:body.frontdeskIdle,action:actions.get(body.action),identity,channel:context.frontdesk.loginChannelId,bootstrap:body.action==='frontdesk.bootstrap'});
+   if(!routed&&modernIdle&&body.action==='frontdesk.idle'&&body.portalIdle?.operation==='touch'){
+    const access=await rpc('platform_frontdesk_request',{p_tenant_id:context.id,p_actor:identity.lineUserId,p_channel_id:context.frontdesk.loginChannelId,p_issued_at:new Date(identity.issuedAtMs).toISOString(),p_action:'bootstrap',p_body:{}});
+    if(['suspended','rejected'].includes(access?.staff?.status))throw new PlatformError(403,'FRONTDESK_UNAVAILABLE','櫃檯資格已停用。');
+   }
+   const idleState=await recheckIdle();
+   if(body.action==='frontdesk.idle')return json({ok:true,data:{active:true,...(idleState?{portalIdleState:idleState}:{})}});
    const input=body.action==='frontdesk.booking.reject-phone'?{bookingId:body.bookingId,status:'rejected',expectedUpdatedAt:body.expectedUpdatedAt,requestId:body.requestId,rejectionReason:body.rejectionReason,...(body.vacationTechnicianIds!==undefined?{vacationTechnicianIds:body.vacationTechnicianIds}:{}),phoneRequestId:body.phoneRequestId,startTime:body.startTime,totalDurationMinutes:body.totalDurationMinutes}:body.action==='frontdesk.booking.update'?{bookingId:body.bookingId,status:body.status,expectedUpdatedAt:body.expectedUpdatedAt,requestId:body.requestId,note:body.note,rejectionReason:body.rejectionReason,...(body.vacationTechnicianIds!==undefined?{vacationTechnicianIds:body.vacationTechnicianIds}:{})}:['frontdesk.bookings','frontdesk.history'].includes(body.action)?{bookingId:body.bookingId,...(cursor?{cursor:{id:cursor.id,startAt:cursor.startAt}}:{})}:body.action==='frontdesk.phone.slots'?{bookingDate:body.bookingDate,items:body.items}:body.action==='frontdesk.phone.create'?{requestId:body.requestId,bookingDate:body.bookingDate,startTime:body.startTime,items:body.items,contactSurname:body.contactSurname,contactSalutation:body.contactSalutation,contactPhone:body.contactPhone,adminNote:body.adminNote}:{};
    const enqueueDispatch=async tenantId=>{
    // The frontdesk request RPC has already committed its durable outbox.
@@ -268,6 +280,7 @@ export function createFrontdeskHandler({db,allowedOrigins,verifyIdentity=(idToke
      (body.action==='frontdesk.booking.edit.save'&&data?.changed===true)){
      await enqueueDispatch(context.id);
    }
+   if(body.action==='frontdesk.bootstrap'&&idleState)data.portalIdleState=idleState;
    return json({ok:true,data});
   }catch(error){const status=error.status||503;return json({ok:false,error:{code:error.code||'FRONTDESK_UNAVAILABLE',message:error.status?error.message:'櫃檯服務暫時無法使用。'}},status);}
  };

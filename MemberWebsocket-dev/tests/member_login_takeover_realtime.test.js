@@ -70,6 +70,7 @@ function harness(server, local = new Map(), options = {}) {
         ? { ok: false, status: 401, error: { code: result.code || 'SESSION_REPLACED', message: '已被其他裝置登入取代。' } }
         : { ok: true, status: 200, data: result.data || {} }) };
   };
+  if(options.withIdle){window.document=document;document.hidden=false;document.getElementById=()=>null;document.body={removeAttribute(){}};window.removeEventListener=()=>{};vm.runInNewContext(fs.readFileSync(path.join(root,'member-surface-idle.js'),'utf8'),{window});}
   vm.runInNewContext(member, { window, document, fetch, URL, AbortController });
   return { window, calls, local, emit: event => onRealtime?.({ new: { scope: 'all', event_type: event } }) };
 }
@@ -157,4 +158,13 @@ test('session status remains server-authenticated and never opens an admin bypas
   assert.match(member, /member\.login\.replaced'\) verifyCurrentLogin\(true, true\)/);
   assert.doesNotMatch(member, /window\.confirm\(/);
   assert.match(member, /const mode = 'login'/);
+});
+
+test('AC-IDLE-FLP-ADMIN-001: configured ordinary admin claims its own marker; blank policy and verified native root remain unchanged',async()=>{
+ const rows=[],server=body=>{rows.push(body);return{data:{state:'active'}};};
+ const h=harness(server,new Map(),{withIdle:true});const cfg={...config,business:'shop-a',portalIdlePolicyVersion:2,portalIdleMinutes:3};
+ await h.window.MemberSystem.signIn(cfg,'admin');await h.window.MemberSystem.request(cfg,'admin','id-token','admin.summary');
+ assert.equal(rows[0].action,'admin.session.claim');assert.equal(rows[0].portalIdle.operation,'begin');assert.equal(rows[1].portalIdle.operation,'check');assert.equal(rows[1].portalIdle.key,rows[0].portalIdle.key);
+ const blank=harness(server,new Map(),{withIdle:true});const before=rows.length;await blank.window.MemberSystem.signIn({...cfg,portalIdleMinutes:null},'admin');assert.equal(rows.length,before);
+ const root=harness(server,new Map(),{withIdle:true});root.window.NativeAdminWorkbench={getSession:()=>null};await root.window.MemberSystem.signIn(cfg,'admin');assert.equal(rows.length,before);
 });

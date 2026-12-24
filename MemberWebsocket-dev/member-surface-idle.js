@@ -1,12 +1,12 @@
 (function (host) {
   'use strict';
 
-  const LIMIT = 15 * 60 * 1000;
   const ACTIVITY = ['pointerdown', 'click', 'keydown', 'input', 'wheel', 'touchmove'];
   const RESUME = ['visibilitychange', 'pageshow', 'focus', 'storage'];
   const CAPTURE = { capture: true, passive: true };
 
-  function create({ scope, onExpire }) {
+  function create({ scope, onExpire, onActivity, minutes = 15 }) {
+    const limit=(Number.isSafeInteger(minutes)&&minutes>0?minutes:15)*60_000;
     const key = 'member-surface-idle-v1:' + encodeURIComponent(scope);
     let fallback = null, generation = '', deadline = 0, timer = null;
 
@@ -24,7 +24,7 @@
     }
 
     function alive(state, now) {
-      return Boolean(state && now >= state.lastActive && now - state.lastActive < LIMIT);
+      return Boolean(state && now >= state.lastActive && now - state.lastActive < limit);
     }
 
     function clearAlarm() {
@@ -46,29 +46,29 @@
       clearAlarm();
       deadline = at;
       // timer-policy: deadline; reason=member inactivity expires even without further input; cleanup=stop clears alarm and listeners on session termination; test=tests/member_surface_idle.test.js
-      timer = host.setTimeout(() => { timer = null; active(); }, Math.max(0, at - now));
+      timer = host.setTimeout(() => { timer = null; active(); }, Math.min(2147483647, Math.max(0, at - now)));
     }
 
-    function check(state, now) {
+    function check(state, now, event) {
       if (!generation) return false;
       if (state?.generation !== generation || !alive(state, now)) {
         stop();
-        onExpire();
+        onExpire(event);
         return false;
       }
       return true;
     }
 
-    function active() {
+    function active(event) {
       const state = read(), now = Date.now();
-      if (!check(state, now)) return false;
-      arm(state.lastActive + LIMIT, now);
+      if (!check(state, now, event)) return false;
+      arm(state.lastActive + limit, now);
       return true;
     }
 
     function resume(event) {
       if (event?.type === 'storage' && event.key !== key && event.key !== null) return;
-      active();
+      active(event);
     }
 
     function record(event) {
@@ -76,16 +76,17 @@
       const state = read(), now = Date.now();
       if (!check(state, now)) return;
       if (state.lastActive !== now) write({ generation, lastActive: now });
-      arm(now + LIMIT, now);
+      arm(now + limit, now);
+      onActivity?.();
     }
 
     // Prepare before async LINE verification. Finishing old async work must not
     // recreate a session that expired while a page was loading.
     function prepare({ explicit = false } = {}) {
       const state = read(), now = Date.now();
-      if (alive(state, now)) return { previous: state.generation, fresh: false };
+      if (alive(state, now)) return { previous: state.generation, generation:state.generation, fresh: false };
       if (state && !explicit) return null;
-      return { previous: state?.generation || '', fresh: true };
+      return { previous: state?.generation || '', generation:host.crypto.randomUUID(), fresh: true };
     }
 
     function start(attempt) {
@@ -93,7 +94,7 @@
       let state = read();
       const now = Date.now();
       if (attempt.fresh && (state?.generation || '') === attempt.previous && !alive(state, now)) {
-        state = { generation: host.crypto.randomUUID(), lastActive: now };
+        state = { generation:attempt.generation, lastActive: now };
         write(state);
       } else if (!alive(state, now) || (attempt.previous && state.generation !== attempt.previous)) {
         return false;
@@ -102,18 +103,37 @@
       generation = state.generation;
       for (const event of ACTIVITY) host.addEventListener(event, record, CAPTURE);
       for (const event of RESUME) host.addEventListener(event, resume, CAPTURE);
-      arm(state.lastActive + LIMIT, now);
+      arm(state.lastActive + limit, now);
       return true;
     }
 
-    return { prepare, start, active, stop };
+    function invalidate(attempt){
+      const state=read(),expected=attempt?.generation||generation;
+      if(expected&&state?.generation===expected)write({generation:expected,lastActive:Date.now()-limit});
+      stop();
+    }
+    return { prepare, start, active, stop, invalidate, generation:()=>generation };
   }
 
-  function createPage(config, onExpire) {
+  function createPage(config, onExpire, onActivity) {
     const doc = host.document;
-    const scope = String(config.supabaseUrl || '') + ':' + (config.business || host.BusinessContext?.slug || '');
+    const role=config.portalIdleRole==='admin'?'admin':'member';
+    const scope = String(config.supabaseUrl || '') + ':' + (config.business || host.BusinessContext?.slug || '')+(role==='admin'?':admin:'+String(config.adminLiffId||'').split('-')[0]:'');
     const intentKey = 'member-surface-idle-resume-v1:' + encodeURIComponent(scope);
-    const message = '已閒置 15 分鐘，請重新登入此頁面。';
+    const modern=config.portalIdlePolicyVersion===2;
+    const minutes=Number.isSafeInteger(config.portalIdleMinutes)&&config.portalIdleMinutes>0?config.portalIdleMinutes:15;
+    const message = !modern?`已閒置 ${minutes} 分鐘，請重新登入此頁面。`:role==='admin'&&!config.portalIdleMinutes?'登入設定已更新或工作階段已閒置逾時，返回此頁時將自動重新登入。':`已閒置 ${minutes} 分鐘，返回此頁時將自動重新登入。`;
+    let hidden=doc.hidden, away=doc.hidden, waiting=false, returned=false, reloading=false;
+    function clearReturn(){for(const e of ['visibilitychange','blur','focus','pageshow','online'])host.removeEventListener(e,receiveReturn,CAPTURE);waiting=false;}
+    function receiveReturn(event){
+      const type=event.type;
+      if(type==='blur'||(type==='visibilitychange'&&doc.hidden)){away=true;hidden=doc.hidden;return;}
+      if(doc.hidden)return;
+      if((type==='visibilitychange'&&hidden)||(type==='focus'&&away)||(type==='pageshow'&&event.persisted))returned=true;
+      hidden=false;
+      if(!waiting||!returned||reloading||host.navigator?.onLine===false)return;
+      reloading=true;clearReturn();setIntent();host.location.reload();
+    }
 
     function show(proceed) {
       for (const dialog of doc.querySelectorAll('dialog[open]')) dialog.close?.();
@@ -130,10 +150,12 @@
         const button = doc.createElement('button');
         button.type = 'button';
         button.textContent = '重新登入';
-        view.append(heading, note, button);
+        view.append(heading, note);
+        if(!modern)view.append(button);
         doc.body.append(view);
       }
       doc.body.setAttribute('data-member-idle-locked', '');
+      if(modern)return;
       const button = view.querySelector('button');
       button.onclick = (event) => {
         if (!event.isTrusted) return;
@@ -148,6 +170,7 @@
     }
 
     function dismiss() {
+      clearReturn();
       doc.getElementById('memberIdleView')?.remove();
       doc.body.removeAttribute('data-member-idle-locked');
       try { host.sessionStorage.removeItem(intentKey); } catch (_) {}
@@ -165,16 +188,39 @@
       } catch (_) { return false; }
     }
 
-    function lock() {
+    function lock(event) {
       show(() => { setIntent(); host.location.reload(); });
+      if(modern&&!waiting&&!reloading){
+        waiting=true;hidden=doc.hidden;away=doc.hidden;returned=false;
+        for(const event of ['visibilitychange','blur','focus','pageshow','online'])host.addEventListener(event,receiveReturn,CAPTURE);
+        // A web LIFF can discard its own credentials, never the LINE App.
+        if(host.liff?.isInClient?.()===false&&host.liff?.isLoggedIn?.())try{host.liff.logout();}catch(_){}
+        if(!doc.hidden&&(event?.type==='visibilitychange'||event?.type==='focus'||(event?.type==='pageshow'&&event.persisted))){returned=true;receiveReturn(event);}
+      }
     }
 
-    const timer = create({ scope, onExpire: () => { onExpire(); lock(); } });
+    let activityPending=false,lastTouchAt=0;
+    const marker=(operation='check',attempt)=>{
+      if(!modern)return undefined;
+      const generation=attempt?.ticket?.generation||timer.generation();
+      const key=String(generation||'').replace(/-/g,'');
+      return /^[a-f0-9]{32}$/.test(key)?{key:key+key,operation}:undefined;
+    };
+    const touch=()=>{
+      if(!modern||!onActivity||activityPending||Date.now()-lastTouchAt<Math.min(15_000,minutes*15_000))return;
+      const input=marker('touch');if(!input)return;
+      activityPending=true;lastTouchAt=Date.now();
+      Promise.resolve(onActivity(input)).catch(()=>{}).finally(()=>activityPending=false);
+    };
+    const timer = create({ scope, minutes, onActivity:touch, onExpire: event => { onExpire(); lock(event); } });
+    if(modern)host.MemberSurfaceIdle[role==='admin'?'activeAdminMarker':'activeMarker']=business=>business===(config.business||host.BusinessContext?.slug)?marker():undefined;
     return {
       prepare: async () => {
         const current = timer.prepare();
         if (current) return { ticket: current, resume: false };
-        if (!hasIntent()) await new Promise(resolve => show(() => { setIntent(); resolve(); }));
+        // Initial page entry is itself a genuine reopen. A timer/background
+        // expiry must never invoke prepare; only a later foreground return does.
+        if (!modern&&!hasIntent()) await new Promise(resolve => show(() => { setIntent(); resolve(); }));
         return { ticket: timer.prepare({ explicit: true }), resume: true };
       },
       start: attempt => {
@@ -182,11 +228,22 @@
         dismiss();
         return true;
       },
+      marker,
+      invalidate:attempt=>timer.invalidate(attempt?.ticket),
       active: timer.active,
       stop: timer.stop,
       lock
     };
   }
 
-  host.MemberSurfaceIdle = { create, createPage };
+  async function startAdminScope(config,request,onExpire){
+    if(!config.business||!Number.isSafeInteger(config.portalIdleMinutes)||config.portalIdleMinutes<1)return null;
+    const send=portalIdle=>request('platform.admin.idle',{business:config.business,portalIdle});
+    const page=createPage({...config,portalIdleRole:'admin',portalIdlePolicyVersion:2},onExpire,send);
+    const attempt=await page.prepare();
+    try{await send(page.marker('begin',attempt));if(!page.start(attempt))throw Object.assign(Error('登入工作階段已閒置逾時。'),{code:'PORTAL_IDLE_EXPIRED'});return page;}
+    catch(error){if(error?.code?.startsWith('PORTAL_IDLE_')){page.invalidate(attempt);page.lock();}throw error;}
+  }
+  function lockAdminScope(config){const page=createPage({...config,portalIdleRole:'admin',portalIdlePolicyVersion:2},()=>{});page.lock();return page;}
+  host.MemberSurfaceIdle = { create, createPage, startAdminScope,lockAdminScope };
 })(window);

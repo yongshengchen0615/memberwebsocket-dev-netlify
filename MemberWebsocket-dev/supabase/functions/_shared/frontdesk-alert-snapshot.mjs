@@ -7,7 +7,7 @@ const maxPending = 512;
 export function frontdeskAlertInput(action, body) {
  if (body.alertSnapshot === undefined) return null;
  const input = body.alertSnapshot;
- const isValid = action === 'sync.status' && body.frontdeskIdle !== undefined &&
+ const isValid = action === 'sync.status' && (body.frontdeskIdle !== undefined||body.portalIdle!==undefined) &&
   input && typeof input === 'object' && !Array.isArray(input) &&
   Object.keys(input).every(key => key === 'bookingId' || key === 'listen' || key === 'accessOnly') &&
   (input.listen === undefined || input.listen === true) &&

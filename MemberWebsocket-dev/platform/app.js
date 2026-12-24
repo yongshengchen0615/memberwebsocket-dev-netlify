@@ -49,6 +49,7 @@
   const permissionLabel=(key,fallback=key)=>Object.hasOwn(rootPermissionLabels,key)?rootPermissionLabels[key]:fallback;
   const isV2=()=>state.config?.merchantApprovalVersion===2;
   const isAccount=()=>merchantEntry&&isV2()&&!selectedBusiness;
+  let adminIdleScope=null;
   let refreshTimer=null,refreshBusy=false,rootRefreshBusy=false,rootManualQueued=false,rootSnapshot='',rootRevision=0,platformReentryGeneration=0;
   const form = el('tenantForm'), dialog = el('tenantDialog');
   const fields = form.elements;
@@ -127,7 +128,7 @@
       const field=el('merchantLineForm')?.elements.namedItem(key);if(field)field.value='';
     }
     if(el('onboardingJourney'))el('onboardingJourney').hidden=true;
-    for(const id of ['tenantDialog','approvalDialog','grantDialog','expiryDialog','v2ReviewDialog','merchantOperatorReview','merchantApplicationDialog']) {
+    for(const id of ['tenantDialog','approvalDialog','grantDialog','expiryDialog','v2ReviewDialog','merchantOperatorReview','merchantApplicationDialog','portalIdleDialog']) {
       const dialog=el(id);
       if(dialog?.open)dialog.close();
     }
@@ -2262,6 +2263,7 @@
       'platform.tenant.resume','platform.tenant.suspend',
       'platform.tenant.expiry.save','platform.tenant.save',
       'platform.tenant.features.save','platform.application.approve',
+      'platform.root.portal-idle.save',
       'platform.application.submit','platform.line.save',
       'platform.root.merchant-entry.title.save','platform.root.merchant-entry.frontdesk-preferences.save','platform.root.merchant-entry.technician-leave.save',
       'platform.root.merchant-entry.booking-messages.save','platform.root.merchant-entry.booking-common.save',
@@ -2294,12 +2296,17 @@
       const url = new URL(state.config.supabaseFunctionUrl);
       url.pathname = url.pathname.replace(/\/api\/?$/, '/platform-api');
       if (!url.pathname.endsWith('/platform-api')) throw new Error('總管理員 API 設定不正確。');
+      const requestCredential=state.idToken;
+      const idleTarget=merchantEntry?(payload.business||selectedBusiness):null;
+      const portalIdle=merchantEntry&&idleTarget?(payload.portalIdle||window.MemberSurfaceIdle?.activeAdminMarker?.(idleTarget)):undefined;
       let response;
-      try { response=await fetch(url.href,{method:'POST',headers:{'Content-Type':'application/json',apikey:state.config.supabasePublishableKey},body:JSON.stringify({action,idToken:state.idToken,...payload}),signal:controller.signal}); }
+      try { response=await fetch(url.href,{method:'POST',headers:{'Content-Type':'application/json',apikey:state.config.supabasePublishableKey},body:JSON.stringify({action,idToken:state.idToken,...payload,...(portalIdle?{portalIdle}:{})}),signal:controller.signal}); }
       catch { throw uncertainError(); }
       let body;
       try { body=await response.json(); } catch { throw uncertainError(); }
+      if(portalIdle&&requestCredential!==state.idToken)throw Object.assign(Error('登入工作階段已結束。'),{code:'PORTAL_IDLE_EXPIRED'});
       if (!response.ok || !body.ok) {
+        if(merchantEntry&&body.error?.code?.startsWith('PORTAL_IDLE_')){adminIdleScope?.invalidate();showLoginGate('登入工作階段已閒置逾時。');if(adminIdleScope)adminIdleScope.lock();else if(idleTarget)adminIdleScope=window.MemberSurfaceIdle?.lockAdminScope({...state.config,business:idleTarget});throw Object.assign(Error(body.error.message||'登入工作階段已結束。'),{code:body.error.code});}
         // An Edge gateway failure during a review may occur after the server
         // committed the mutation. Keep the same requestId for an explicit retry;
         // never silently issue a second review with a new requestId.
@@ -2314,7 +2321,7 @@
           syncSharedFrontdeskCapability(false);
         }
         if(isV2()&&merchantEntry&&[403,404].includes(response.status)&&body.error?.code!=='MERCHANT_SETTING_FORBIDDEN'){
-          clearPrivateMerchant();clearAccount();
+          adminIdleScope?.invalidate();adminIdleScope=null;clearPrivateMerchant();clearAccount();
           if(isAccount()){el('qualificationWorkspace').hidden=false;el('qualificationStatus').textContent=body.error?.message||'目前無法確認管理員資格，請重新檢查。';}
         }
         if(response.status===401 && ['AUTH_INVALID','AUTH_REQUIRED','TENANT_REAUTH_REQUIRED'].includes(body.error?.code))
@@ -3188,6 +3195,7 @@
         }
       }
       const settings=actionGroup('商家設定','tenant-settings-actions');
+      if(!merchantEntry&&el('portalIdleDialog')){const idle=document.createElement('button');idle.type='button';idle.className='secondary';idle.textContent='設定閒置下線';idle.addEventListener('click',()=>void openPortalIdleDialog(tenant));settings.append(idle);}
       if(!merchantEntry&&rootCanEnterMerchant&&window.MerchantNameEditor){
         const rename=document.createElement('button');rename.type='button';rename.className='secondary';
         rename.textContent='修改商家名稱';
@@ -3737,7 +3745,7 @@
     const active=state.ownerApplications.filter(configurableMerchant);
     select.replaceChildren(new Option('請先選擇商家',''),...active.map(item=>new Option((item.tenant?.name||item.businessName)+' · '+item.slug,item.slug)));
     const available=active.some(item=>item.slug===centralMerchantSlug);
-    if(centralMerchantSlug && !available) resetCentralMerchant('所選商家的管理權限已變更，已關閉設定；請重新選擇已核准的商家。');
+    if(centralMerchantSlug && !available){adminIdleScope?.invalidate();adminIdleScope=null;resetCentralMerchant('所選商家的管理權限已變更，已關閉設定；請重新選擇已核准的商家。');}
     select.value=available?centralMerchantSlug:'';
     if(centralMerchantTenant&&available){
       const current=active.find(item=>item.slug===centralMerchantSlug)?.tenant;
@@ -3750,6 +3758,7 @@
   }
   async function selectCentralMerchant(slug,{focus=false}={}) {
     if(!isAccount()||state.qualification?.status!=='approved')return;
+    if(adminIdleScope&&!adminIdleScope.active())return;
     const option=slug ? state.ownerApplications.find(item=>item.slug===slug && configurableMerchant(item)) : null;
     if(slug && !option){resetCentralMerchant('此商家目前沒有設定權限，請重新選擇。');return;}
     if(centralMerchantSlug===slug && centralMerchantTenant){
@@ -3762,6 +3771,7 @@
       return;
     }
     if(!slug){
+      adminIdleScope?.stop();adminIdleScope=null;
       resetCentralMerchant('已取消選擇商家；未儲存的草稿不會寫入任何商家。');
       try{const url=new URL(location.href);url.searchParams.delete('merchant');url.searchParams.delete('settings');history.replaceState(history.state,'',url.href);}catch{}
       return;
@@ -3772,6 +3782,12 @@
     el('merchantUnifiedLineStatus').textContent='正在載入「'+(option.tenant?.name||option.businessName)+'」的設定…';
     if(focus)el('merchantUnifiedLineSettings')?.scrollIntoView?.({block:'start',behavior:'smooth'});
     try {
+      if(window.MemberSurfaceIdle?.startAdminScope){
+        const settings=await request('platform.business.public',{business:slug});
+        if(!workspaceAlive()||epoch!==centralMerchantEpoch||centralMerchantSlug!==slug)return;
+        adminIdleScope?.stop();
+        adminIdleScope=await window.MemberSurfaceIdle.startAdminScope({...state.config,business:slug,portalIdleMinutes:settings.portalIdlePolicy?.admin??null},request,()=>showLoginGate('登入工作階段已閒置逾時。'));
+      }
       const result=await request('platform.application.bootstrap',{business:slug});
       if(!workspaceAlive()||epoch!==centralMerchantEpoch || centralMerchantSlug!==slug)return;
       const tenant=result.tenant;
@@ -3821,6 +3837,7 @@
     const button=el('submitQualification');button.hidden=Boolean(qualification&&!['rejected'].includes(qualification.status));
     button.disabled=qualificationBusy;button.textContent=qualificationPending?'重試相同資格申請':qualification?.status==='rejected'?'重新申請管理員資格':'申請管理員資格';
     if(qualification?.status!=='approved'){
+      adminIdleScope?.invalidate();adminIdleScope=null;
       state.ownerApplications=[];merchantApplicationPending=null;merchantApplicationTarget=null;
       resetCentralMerchant();el('myMerchantsWorkspace').hidden=true;el('myMerchantList').replaceChildren();el('pendingMerchantList').replaceChildren();
       el('merchantApplicationForm').reset();if(el('merchantApplicationDialog').open)el('merchantApplicationDialog').close();
@@ -4056,7 +4073,7 @@
   el('v2ReviewDialog')?.addEventListener('cancel',event=>{if(reviewBusy||reviewPending)event.preventDefault();else reviewSelection=null;});
 
   function rootDialogOpen(){
-    return ['v2ReviewDialog','approvalDialog','tenantDialog','grantDialog','expiryDialog','rootLineDialog','merchantOperatorReview','merchantRemovalDialog'].some(id=>el(id)?.open);
+    return ['v2ReviewDialog','approvalDialog','tenantDialog','grantDialog','expiryDialog','rootLineDialog','merchantOperatorReview','merchantRemovalDialog','portalIdleDialog'].some(id=>el(id)?.open);
   }
   async function refresh({background=false,readGeneration=null}={}) {
     // Foreground refreshes outrank polls started before an approval or explicit reload.
@@ -4163,6 +4180,52 @@
   dialog.addEventListener('close',()=>{if(!state.pending)resetSecrets();});
   form.addEventListener('change',featureRequirements);
   el('newTenant').addEventListener('click',()=>fill());
+
+  // Independent root-only policy editor. It must not alter feature entitlements.
+  const portalIdleDialog=el('portalIdleDialog'),portalIdleForm=el('portalIdleForm');
+  let idleEdit=null,idleEditGeneration=0,idleSaving=false,idlePending=null;
+  const idleInputs=()=>[...(portalIdleForm?.querySelectorAll('[data-idle-role]')||[])];
+  const lockIdleEditor=(locked)=>{for(const input of idleInputs())input.disabled=locked;el('savePortalIdle').disabled=locked;};
+  async function openPortalIdleDialog(tenant){
+    if(merchantEntry||!portalIdleDialog||!state.idToken||idleSaving)return;
+    const generation=++idleEditGeneration,credential=state.idToken;
+    idleEdit=null;idlePending=null;portalIdleForm.reset();lockIdleEditor(true);
+    el('portalIdleMerchant').textContent=tenant.name+' · '+tenant.slug;
+    el('portalIdleMessage').textContent='正在讀取商家閒置設定…';
+    if(!portalIdleDialog.open)portalIdleDialog.showModal();
+    try{
+      const data=await request('platform.root.portal-idle.get',{tenantId:tenant.id});
+      if(generation!==idleEditGeneration||credential!==state.idToken||!portalIdleDialog.open)return;
+      idleEdit={tenantId:tenant.id,version:data.version};
+      for(const input of idleInputs()){const value=data.policy?.[input.dataset.idleRole];input.value=value==null?'':String(value);}
+      el('portalIdleMessage').textContent='';lockIdleEditor(false);
+    }catch(error){if(generation===idleEditGeneration&&portalIdleDialog.open)el('portalIdleMessage').textContent=error.message;}
+  }
+  portalIdleForm?.addEventListener('submit',async event=>{
+    event.preventDefault();if(!idleEdit||idleSaving||merchantEntry||!state.idToken)return;
+    if(!idlePending){
+      if(!portalIdleForm.reportValidity())return;
+      const policy=Object.fromEntries(idleInputs().map(input=>[input.dataset.idleRole,input.value.trim()===''?null:Number(input.value)]));
+      idlePending={tenantId:idleEdit.tenantId,expectedVersion:idleEdit.version,policy,requestId:crypto.randomUUID()};
+    }
+    const generation=idleEditGeneration,credential=state.idToken;
+    idleSaving=true;lockIdleEditor(true);el('closePortalIdle').disabled=true;
+    el('portalIdleMessage').textContent='正在儲存…';
+    try{
+      await request('platform.root.portal-idle.save',idlePending);
+      if(generation!==idleEditGeneration||credential!==state.idToken||!portalIdleDialog.open)return;
+      portalIdleDialog.close();el('platformStatus').textContent='已儲存商家閒置下線設定。';
+    }catch(error){
+      if(generation!==idleEditGeneration||credential!==state.idToken||!portalIdleDialog.open)return;
+      el('portalIdleMessage').textContent=error.message;
+      if(!error.uncertain)idlePending=null;
+      if(idlePending){el('savePortalIdle').disabled=false;el('savePortalIdle').textContent='重試相同儲存操作';}
+      else lockIdleEditor(false);
+    }finally{idleSaving=false;el('closePortalIdle').disabled=false;}
+  });
+  el('closePortalIdle')?.addEventListener('click',()=>{if(!idleSaving)portalIdleDialog.close();});
+  portalIdleDialog?.addEventListener('cancel',event=>{if(idleSaving)event.preventDefault();});
+  portalIdleDialog?.addEventListener('close',()=>{idleEditGeneration++;idleEdit=null;idlePending=null;el('savePortalIdle').textContent='儲存';});
 
   // Root feature-only editor: no merchant LINE fields or secrets are read.
   const grantDialog=el('grantDialog'),grantForm=el('grantForm');
@@ -4861,6 +4924,7 @@
         return;
       }
       if(merchantEntry){
+        if(selectedBusiness&&window.MemberSurfaceIdle?.startAdminScope)adminIdleScope=await window.MemberSurfaceIdle.startAdminScope({...state.config,business:selectedBusiness},request,()=>showLoginGate('登入工作階段已閒置逾時。'));
         // A verified LINE visit is not consent to apply; only the form submits a review request.
         let data;
         if(isAccount()){data={accountLoaded:await refreshAccount()};}

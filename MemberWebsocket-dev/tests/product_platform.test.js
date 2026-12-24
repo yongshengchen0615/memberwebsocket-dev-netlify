@@ -359,3 +359,19 @@ test('AC-EVENT-TYPE-001: only optional activity ticket kinds can be disabled exp
  for(const invalid of [null,{},'referral',['coupon'],['unknown'],['fixed','fixed'],[false]])
   assert.throws(()=>normalizeEntitlements({...defaults,disabledEventTicketTypes:invalid}),e=>e.code==='INVALID_ENTITLEMENTS');
 });
+
+test('AC-IDLE-FLP-ADMIN-IDENTITY: actual admin activity credential path needs only verified LINE identity, not optional Messaging secret',async()=>{
+ const fs=require('node:fs'),vm=require('node:vm'),{stripTypeScriptTypes}=require('node:module');
+ const source=fs.readFileSync(path.join(__dirname,'../supabase/functions/_shared/business-runtime.ts'),'utf8');
+ const start=source.indexOf('async function credentials('),end=source.indexOf('// Server-only entry',start);
+ const policyStart=source.indexOf('    const adminIdentityOnly='),policyEnd=source.indexOf('   await credentials(c,requestModule',policyStart);
+ assert.ok(start>=0&&end>start&&policyStart>=0&&policyEnd>policyStart);
+ const actualCredentials=stripTypeScriptTypes(source.slice(start,end));
+ const actualPolicy=source.slice(policyStart,policyEnd);let secretReads=0;
+ const run=(name,action)=>vm.runInNewContext(`(async()=>{${actualCredentials}\n${actualPolicy}\nawait credentials({credentials_configured:true,line_config:{},status:'active',features:{}},undefined,identityOnly);return identityOnly;})()`,{
+  name,action,sessionSurface:{test:()=>false},merchantOnboarding:()=>({configurationComplete:false}),control:()=>({rpc:async()=>{secretReads++;return{error:{message:'Messaging unavailable'}};}})
+ });
+ assert.equal(await run('api','admin.session.status'),true);assert.equal(secretReads,0);
+ await assert.rejects(run('api','admin.booking.settings.save'),/BUSINESS_CREDENTIALS_UNAVAILABLE/);assert.equal(secretReads,1);
+ await assert.rejects(run('booking-admin-api','admin.session.status'),/BUSINESS_CREDENTIALS_UNAVAILABLE/);assert.equal(secretReads,2);
+});

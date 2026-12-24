@@ -62,7 +62,7 @@ export async function verifyLineIdTokenContract(args: {
   const key = (businessEnv("SUPABASE_SERVICE_ROLE_KEY") || "").trim();
   if (!url || !key) throw createError(503, "SUPABASE_CONFIG_MISSING", "Supabase server 設定尚未完成。");
 
-  const { createClient } = await import('./business-runtime.ts');
+  const { createClient, assertMemberPortalIdle } = await import('./business-runtime.ts');
   const supabase = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
   const [settingsResult, adminResult, memberResult, removalResult] = await Promise.all([
     supabase.from("test_mode_settings").select("maintenance_enabled,maintenance_message,maintenance_revoked_after").eq("id", true).maybeSingle(),
@@ -131,6 +131,11 @@ export async function verifyLineIdTokenContract(args: {
       }
     }
   }
+
+  // Idle checks cannot supersede current member removal, maintenance,
+  // single-device revocation or verified tenant/channel authorization.
+  try{await assertMemberPortalIdle(identity,expectedChannelId);}
+  catch(error){const e=error as {status?:number;code?:string;message?:string};throw createError(e.status||503,e.code||'PORTAL_IDLE_UNAVAILABLE',e.message||'目前無法確認登入工作階段。');}
 
   return identity;
 }

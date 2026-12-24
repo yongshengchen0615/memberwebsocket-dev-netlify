@@ -4,7 +4,7 @@ const features=Object.fromEntries(featureKeys.map(k=>[k,k]));
 const qualification=(status='approved',version=2)=>({id:'q-1',status,version,displayName:'Owner',applicantLineUserId:'owner',reviewReason:'補充證明'});
 const application=(id,status='approved',overrides={})=>({id,businessName:'商家 '+id,slug:'merchant-'+id,status,version:3,requestedAt:'2026-10-01T00:00:00Z',reviewReason:status==='rejected'?'資料不足':'',tenant:status==='approved'?{id:'tenant-'+id,name:'商家 '+id,slug:'merchant-'+id,status:'active',expired:false,runtimeReady:true,onboarding:{adminReady:true},features:{points:true}}:null,...overrides});
 async function settle(){for(let i=0;i<8;i++)await new Promise(resolve=>setImmediate(resolve));}
-async function mount({merchant=true,business='',version=2,q=null,applications=[],qualifications=[],handler,transport,businessContext=false}={}){
+async function mount({merchant=true,business='',version=2,q=null,applications=[],qualifications=[],handler,transport,businessContext=false,includeIdle=false,idleMinutes=null}={}){
  const html=fs.readFileSync(path.join(root,merchant?'admin/workspace.html':'platform/index.html'),'utf8');
  const dom=new JSDOM(html,{url:'https://fixture.test/'+(merchant?'admin/workspace.html':'platform/')+(business?'?business='+business:''),runScripts:'outside-only',pretendToBeVisual:true}),w=dom.window,calls=[];
  const observers=[],Observer=w.MutationObserver;w.MutationObserver=class extends Observer{constructor(callback){super(callback);observers.push(this);}};
@@ -13,7 +13,7 @@ async function mount({merchant=true,business='',version=2,q=null,applications=[]
  w.AbortController=AbortController;w.AbortSignal=AbortSignal;w.structuredClone=structuredClone;w.confirm=()=>true;
  w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};w.HTMLDialogElement.prototype.close=function(){this.open=false;};
  w.MemberSystem={validateConfig(){}};w.liff={init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=>merchant?'manager':'root'};
- if(business&&!businessContext)w.BusinessContext={configure:async config=>config,slug:business};
+ if(business&&!businessContext)w.BusinessContext={configure:async config=>({...config,...(includeIdle?{portalIdlePolicyVersion:2,portalIdleMinutes:idleMinutes}:{})}),slug:business};
  let currentQ=q,currentApps=applications,currentQualifications=qualifications;
  w.fetch=async(url,options)=>{
   if(String(url).includes('config.json'))return{ok:true,json:async()=>({merchantApprovalVersion:version,adminLiffId:'2010791619-admin',platformLiffId:'2012065297-platform',supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api'})};
@@ -38,6 +38,7 @@ async function mount({merchant=true,business='',version=2,q=null,applications=[]
  };
  if(businessContext)w.eval(fs.readFileSync(path.join(root,'business-context.js'),'utf8'));
  if(merchant)w.eval(fs.readFileSync(path.join(root,'admin/business-line-settings.js'),'utf8'));
+ if(includeIdle)w.eval(fs.readFileSync(path.join(root,'member-surface-idle.js'),'utf8'));
  w.eval(fs.readFileSync(path.join(root,'platform/expiry-term.js'),'utf8'));
  w.eval(fs.readFileSync(path.join(root,'platform/app.js'),'utf8'));await settle();
  return{dom,w,d:w.document,calls,intervals,async tick(){for(const timer of intervals.filter(item=>item.active))timer.fn();await settle();},setQualification(value){currentQ=value;},setApplications(value){currentApps=value;},setQualifications(value){currentQualifications=value;},close(){for(const observer of observers)observer.disconnect();w.close();}};
@@ -686,4 +687,15 @@ test('AC-ROOT-WORKFLOW-001: correcting LIFF after staged success retries only th
   assert.equal(dialog.open,false,'corrected confirmation closes dialog on success');
   assert.equal(version,6,'staging + confirmation are the only two committed tenant revisions');
  }finally{h.close();}
+});
+
+test('AC-IDLE-FLP-ADMIN-UI: selected ordinary settings establish marker; changing a blank policy clears private state and waits for actual return',async()=>{
+ let changed=false;const tenant={...application('a').tenant,version:1,credentialsConfigured:true,line:{adminChannelId:'2010791619',adminLiffId:'2010791619-private'},onboarding:{adminReady:true,configurationComplete:false,grantedCount:1,commonMissing:[],features:{}}};
+ const handler=input=>{if(input.action==='platform.admin.idle')return {active:true};if(input.action==='platform.application.bootstrap')return changed?{status:401,error:{code:'PORTAL_IDLE_REQUIRED',message:'合成閒置設定已更新'}}:{application:application('a'),tenant,features,profile:{displayName:'Owner'}};};
+ const configured=await mount({business:'merchant-a',handler,includeIdle:true,idleMinutes:3});try{const begin=configured.calls.find(b=>b.action==='platform.admin.idle').portalIdle;assert.equal(begin.operation,'begin');assert.equal(configured.calls.find(b=>b.action==='platform.application.bootstrap').portalIdle.key,begin.key);}finally{configured.close();}
+ const blank=await mount({business:'merchant-a',handler,includeIdle:true,idleMinutes:null});try{assert.equal(blank.calls.some(b=>b.action==='platform.admin.idle'),false);blank.d.querySelector('#merchantLineForm [name="channelAccessToken"]').value='synthetic secret';changed=true;blank.d.getElementById('refreshApplication').click();await settle();
+  assert.equal(blank.d.getElementById('merchantWorkspace').hidden,true);assert.ok([...blank.d.querySelectorAll('#merchantLineForm input')].every(x=>x.value===''));assert.ok(blank.d.getElementById('memberIdleView'));assert.equal(blank.d.querySelector('#memberIdleView button'),null);
+  const count=blank.calls.length;blank.w.dispatchEvent(new blank.w.Event('online'));await settle();assert.equal(blank.calls.length,count);
+ }finally{blank.close();}
+ const rootScope=await mount({merchant:false,includeIdle:true,idleMinutes:3});try{assert.equal(rootScope.calls.some(b=>b.action==='platform.admin.idle'||b.portalIdle),false);}finally{rootScope.close();}
 });

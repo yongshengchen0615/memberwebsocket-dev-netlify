@@ -1,3 +1,4 @@
+import { verifyPortalIdle } from './portal-idle-session.mjs';
 import { PlatformError } from './platform-policy.mjs';
 import { verifyTechnicianIdToken } from './platform-auth.mjs';
 import { openCredentials } from './platform-crypto.mjs';
@@ -85,7 +86,7 @@ export async function technicianRpc(db, name, args) {
 }
 
 const actions = new Map(Object.entries({
-  'technician.public':'public','technician.apply':'apply','technician.bootstrap':'bootstrap',
+  'technician.public':'public','technician.apply':'apply','technician.bootstrap':'bootstrap','technician.idle':'idle',
   'technician.booking.list':'booking.list','technician.booking.day':'booking.day','technician.booking.month':'booking.month','technician.booking.preview':'booking.preview',
   'technician.booking.complete':'booking.complete','technician.booking.no_show':'booking.no_show',
   'technician.schedule.save':'schedule.save','technician.vacation.add':'vacation.add',
@@ -101,7 +102,7 @@ export function vacationDateChanges(body) {
   return {addDates:[...addDates].sort(),removeDates:[...removeDates].sort(),expectedVersion};
 }
 const invalid = () => new PlatformError(400,'PLATFORM_INVALID_INPUT','請輸入有效的上班或休假時間。');
-const bookingReadActions = new Set(['bootstrap','booking.list','booking.day','booking.month','booking.preview']);
+const bookingReadActions = new Set(['bootstrap','idle','booking.list','booking.day','booking.month','booking.preview']);
 const bookingVersion = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?(?:Z|[+-][0-9]{2}:[0-9]{2})$/;
 const civilCursorDate = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?$/;
 const bookingInvalid = () => new PlatformError(400,'PLATFORM_INVALID_INPUT','預約清單或版本不正確，請重新開啟。');
@@ -203,11 +204,24 @@ export function createTechnicianHandler({db,allowedOrigins,encryptionKey,fetchIm
       await rate('technician:ingress:'+body.business+':'+(request.headers.get('x-forwarded-for')||'none').slice(0,220),false,120);
       const context=await technicianRpc(db,'platform_technician_public',{p_slug:body.business});
       if (!context?.enabled) throw new PlatformError(403,'TECHNICIAN_UNAVAILABLE','此商家的技師入口尚未開放或已停用。');
-      if (action==='public') return json({ok:true,data:{business:body.business,name:context.name,enabled:true,liffId:context.liffId,oaId:context.oaId}},200);
+      if (action==='public') return json({ok:true,data:{business:body.business,name:context.name,enabled:true,liffId:context.liffId,oaId:context.oaId,...(Object.hasOwn(context,'portalIdleMinutes')?{portalIdleMinutes:context.portalIdleMinutes}:{})}},200);
       const identity=await verifyIdentity(body.idToken,context.loginChannelId);
       if (!lineId.test(identity?.lineUserId||'') || !Number.isFinite(identity.issuedAtMs))
         throw new PlatformError(401,'AUTH_INVALID','技師 LINE 登入已失效。');
       await rate('technician:actor:'+context.tenantId+':'+identity.lineUserId,!bookingReadActions.has(action),60);
+      const idle={rpc:(name,args)=>technicianRpc(db,name,args),tenantId:context.tenantId,role:'technician',identity,channel:context.loginChannelId,
+        configuredMinutes:context.portalIdleMinutes??null,input:body.portalIdle,bootstrap:action==='bootstrap',activityEndpoint:action==='idle'};
+      if(action==='idle'){
+        if(!body.portalIdle)throw new PlatformError(400,'PORTAL_IDLE_INVALID','無法確認此頁面的登入工作階段。');
+        // A touch cannot renew a revoked technician's session. Use existing
+        // scoped qualification read before touching; no new business mutation.
+        if(body.portalIdle.operation==='touch'){
+          const access=await technicianRpc(db,'platform_technician_request',{p_tenant_id:context.tenantId,p_actor:identity.lineUserId,p_channel_id:context.loginChannelId,p_issued_at:new Date(identity.issuedAtMs).toISOString(),p_action:'bootstrap',p_body:{}});
+          if(['suspended','rejected'].includes(access?.application?.status))throw new PlatformError(403,'TECHNICIAN_REVIEW_REQUIRED','目前無法使用技師工作台。');
+        }
+        await verifyPortalIdle(idle);return json({ok:true,data:{active:true}},200);
+      }
+      await verifyPortalIdle(idle);
       if (action==='apply') {
         const credentials=await technicianCredential({db,encryptionKey,tenantId:context.tenantId,messagingChannelId:context.messagingChannelId,revision:context.revision});
         let profile;

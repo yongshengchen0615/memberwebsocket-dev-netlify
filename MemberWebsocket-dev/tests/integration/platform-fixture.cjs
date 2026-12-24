@@ -26,6 +26,7 @@ async function fixture(adminCount=1,manualGrant=true,rateLimit=()=>({data:true,e
   const args={platform_default_admin_login_get:[],
     platform_root_default_admin_login_save:['p_actor','p_expected_version','p_request_id','p_payload_hash','p_admin_liff_id'],
     platform_is_super_admin:['p_actor'],platform_is_root_super_admin:['p_actor'],
+    platform_root_portal_idle_policy:['p_actor','p_tenant_id','p_expected_version','p_policy','p_request_id'],
     platform_my_admin_qualification:['p_actor'],
     platform_submit_admin_qualification:['p_actor','p_name','p_request_id'],
     platform_list_admin_qualifications:['p_actor'],

@@ -3,10 +3,13 @@ const base=path.resolve(__dirname,'../..');
 const flush=async()=>{for(let i=0;i<80;i++)await Promise.resolve();};
 const success=data=>({ok:true,status:200,json:async()=>({ok:true,data})});
 const denied=(code)=>({ok:false,status:403,json:async()=>({ok:false,error:{code,message:'合成資格撤回'}})});
-function portal(surface,handler){
+function portal(surface,handler,clock=null){
  const dom=new JSDOM(fs.readFileSync(path.join(base,surface,'index.html'),'utf8'),{url:`https://fixture.test/${surface}/?business=shop-a`,runScripts:'outside-only',pretendToBeVisual:true}),w=dom.window;
  let hidden=false,online=true;const reads=[];
  Object.defineProperty(w.document,'visibilityState',{get:()=>hidden?'hidden':'visible'});
+ Object.defineProperty(w.document,'hidden',{get:()=>hidden});
+ const alarms=new Map();let seq=0;
+ if(clock){w.Date.now=()=>clock.now;w.setTimeout=(f,delay)=>{alarms.set(++seq,{f,at:clock.now+delay});return seq;};w.clearTimeout=id=>alarms.delete(id);}
  Object.defineProperty(w.navigator,'onLine',{get:()=>online});
  w.AbortSignal.timeout=AbortSignal.timeout;w.AbortSignal.any=AbortSignal.any;
  w.liff={init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=> 'synthetic-identity',getContext:()=>({type:'utou'})};
@@ -15,7 +18,7 @@ function portal(surface,handler){
   if(surface==='frontdesk-shared')w.eval(fs.readFileSync(path.join(base,'frontdesk-browser-idle.js'),'utf8'));
   w.eval(fs.readFileSync(path.join(base,surface,'app.js'),'utf8'));
  };
- return {w,reads,start,close:()=>w.close(),visibility(value){hidden=value;w.document.dispatchEvent(new w.Event('visibilitychange'));},network(value){online=value;w.dispatchEvent(new w.Event(value?'online':'offline'));}};
+ return {w,reads,start,advance(ms){clock.now+=ms;for(const [id,alarm] of [...alarms])if(alarm.at<=clock.now&&alarms.delete(id))alarm.f();},close:()=>w.close(),visibility(value){hidden=value;w.document.dispatchEvent(new w.Event('visibilitychange'));},network(value){online=value;w.dispatchEvent(new w.Event(value?'online':'offline'));}};
 }
 
 test('AC-454-TECH-001: approved technician without an open day revalidates on return and clears revoked private state',async()=>{
@@ -224,5 +227,20 @@ test('AC-454-ADMIN-002: legal merchant reconnect performs one fresh qualificatio
   assert.equal(sawOld,false);assert.equal(w.document.getElementById('myMerchantsWorkspace').hidden,false);
   assert.ok(w.document.getElementById('qualificationReason').textContent.includes('合成最新理由'));
   assert.equal([...intervals.values()].filter(x=>x.delay===15000).length,1);
+ }finally{h.close();}
+});
+
+test('AC-IDLE-FLP-SHARED-UI: actual selection uses the target policy without restarting; hidden expiry clears private data and genuine return begins fresh',async()=>{
+ const clock={now:1700000000000},stores=[{business:'shop-a',name:'甲店',canConfirm:true},{business:'shop-b',name:'乙店',canConfirm:true}];let remaining=1800000,minutes=30;
+ const h=portal('frontdesk-shared',b=>{if(b.action==='shared-frontdesk.public')return success({enabled:true,liffId:'2010888888-fixture',idlePolicyVersion:2});
+  if(b.action==='shared-frontdesk.bootstrap'){if(b.portalIdle.operation==='begin'){remaining=1800000;minutes=30;}return success({staff:{status:'approved',displayName:'合成櫃檯'},stores,portalIdleState:{minutes,remainingMs:remaining}});}
+  if(b.action==='shared-frontdesk.idle'){assert.equal(b.portalIdle.operation,'select');if(b.business==='shop-a'){minutes=5;remaining=Math.min(remaining,300000);}else{assert.equal(b.business,'shop-b');minutes=60;remaining=Math.min(remaining,180000);}return success({active:true,portalIdleState:{minutes,remainingMs:remaining}});}
+  if(b.action==='shared-frontdesk.bookings'){assert.equal(b.portalIdle.operation,'check');return success({bookings:[{id:'10000000-0000-4000-8000-000000000001',status:'pending',name:'合成'+b.business,updatedAt:'v1',services:[]}]});}throw Error(b.action);},clock);
+ try{h.start();await flush();const d=h.w.document;assert.ok(d.body.textContent.includes('合成shop-a'));const start=h.reads.find(b=>b.action==='shared-frontdesk.bootstrap').portalIdle;assert.equal(start.operation,'begin');
+  h.advance(120000);remaining=180000;const select=d.getElementById('storePicker');select.value='shop-b';select.dispatchEvent(new h.w.Event('change'));await flush();assert.ok(d.body.textContent.includes('合成shop-b'));assert.ok(!d.body.textContent.includes('合成shop-a'));
+  assert.deepEqual(h.reads.filter(b=>b.action==='shared-frontdesk.idle').map(b=>[b.business,b.portalIdle.operation,b.portalIdle.key]),[['shop-a','select',start.key],['shop-b','select',start.key]]);
+  h.visibility(true);h.advance(180000);await flush();assert.ok(!d.body.textContent.includes('合成shop-b'));assert.equal(d.getElementById('refreshPortal').hidden,true);assert.equal(h.reads.filter(b=>b.action==='shared-frontdesk.bootstrap').length,1);
+  h.network(false);h.network(true);await flush();assert.equal(h.reads.filter(b=>b.action==='shared-frontdesk.bootstrap').length,1);
+  h.visibility(false);await flush();const boots=h.reads.filter(b=>b.action==='shared-frontdesk.bootstrap');assert.equal(boots.length,2);assert.equal(boots[1].portalIdle.operation,'begin');assert.notEqual(boots[1].portalIdle.key,start.key);assert.ok(d.body.textContent.includes('合成shop-b'));
  }finally{h.close();}
 });

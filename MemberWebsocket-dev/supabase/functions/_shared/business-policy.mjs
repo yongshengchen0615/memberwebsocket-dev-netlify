@@ -11,7 +11,7 @@ function primaryFeatures(action,body={}) {
  if(action==='admin.sync.status')return [];
  const sync=/^user\.(member|points|event|calendar|booking)\.sync\.status$/.exec(action);
  if(sync)return [({member:'membership',points:'points',event:'events',calendar:'calendar',booking:'booking'})[sync[1]]];
- if(['admin.bootstrap','admin.session.claim','admin.session.logout','admin.summary','public.status','session.status'].includes(action)
+ if(['admin.bootstrap','admin.session.claim','admin.session.logout','admin.session.status','admin.summary','public.status','session.status'].includes(action)
    || /^user\.[a-z]+\.session\.(claim|status|logout)$/.test(action))return [];
  if(action==='admin.settings.copy')return [({card:'points',pointcard:'points',point_card:'points',ticket:'points',event:'events',event_ticket:'events',calendar:'calendar',calendar_item:'calendar',fixed:'events',fixed_ticket:'events'})[body.kind]||'integrations'];
  if(action==='admin.member-grants.add')return [...new Set([...(body.points?.length||body.cardId?['points']:[]),...(Number(body.serviceTime?.minutes||body.serviceMinutes||body.serviceTimeMinutes)>0?['membership']:[])])];

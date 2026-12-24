@@ -30,7 +30,8 @@
 
   let config, endpoint, idToken = '', staff = null;
   let idleSession = null, idleAlarm = null, idleTouch = null, idleExpired = false;
-  const idleMessage = '櫃檯已閒置 30 分鐘，請重新登入。';
+  let idleVersion=1,idleWasHidden=false,idleWasBlurred=false,idleReturnPending=false,lastIdleTouchAt=-Infinity,routedBusiness=null,routedSelecting=false,routedQueued=null,idleReopenSelection='';
+  let idleMessage = '櫃檯已閒置 30 分鐘，請重新登入。';
   let portalEpoch = 0, accessDenialEpoch = 0, reentryGeneration = 0, portalBusy = false, portalSignal = new AbortController();
   let stores = new Map(), scope = null, resumeSelection = '';
   let technicianWorkspace=false,rosters=[],rosterEpoch=0;
@@ -66,10 +67,10 @@
       return fetch(endpoint, {method:'POST',cache:'no-store',redirect:'error',credentials:'omit',
         signal:AbortSignal.any([signal,AbortSignal.timeout(105000)]),
         headers:{'Content-Type':'application/json',apikey:String(config.supabasePublishableKey)},
-        body:JSON.stringify({action:'shared-frontdesk.sync.status',business,idToken,frontdeskIdle:idle,alertSnapshot:{listen:true,...(accessOnly?{accessOnly:true}:{})}})});
+        body:JSON.stringify({action:'shared-frontdesk.sync.status',business,idToken,...(idleVersion===2?{portalIdle:idle}:{frontdeskIdle:idle}),alertSnapshot:{listen:true,...(accessOnly?{accessOnly:true}:{})}})});
     },
     onDenied(key, status, code) {
-      const expired=code==='FRONTDESK_IDLE_EXPIRED'||(status===401&&idleSession&&!idleSession.remainingMs());
+      const expired=['FRONTDESK_IDLE_EXPIRED','PORTAL_IDLE_EXPIRED','PORTAL_IDLE_REQUIRED','PORTAL_IDLE_REVOKED'].includes(code)||(status===401&&idleSession&&!idleSession.remainingMs());
       const error = asError(expired?idleMessage:status===401?'櫃檯登入已失效，請重新登入。':'目前沒有此商家的預約權限。',
         {status,...(expired?{code:'FRONTDESK_IDLE_EXPIRED'}:{})});
       if(expired){accessDenialEpoch++;handlePortalError(error);return;}
@@ -145,7 +146,7 @@
     if (!stillCurrent()) return '';
     const restored = idleSession?.restore(), inClient = sdk.isInClient();
     let callback = false;
-    if (inClient && restored === 'expired')
+    if (idleVersion!==2&&inClient && restored === 'expired')
       throw asError(idleMessage + ' 請重新從 LINE 開啟入口。', {status:401,code:'FRONTDESK_IDLE_EXPIRED'});
     if (!inClient) {
       if (!(callback = verifyCallback(liffId)) && !(restored === 'ready' && sdk.isLoggedIn())) {
@@ -161,21 +162,21 @@
     const token = sdk.isLoggedIn() ? sdk.getIDToken() : null;
     if (typeof token !== 'string' || !token.trim())
       throw asError('LINE 登入尚未完成，請重新開啟商家共用櫃檯入口。', { denied: true });
-    if (idleSession && (callback || (inClient && restored === 'missing'))) idleSession.begin();
+    if (idleSession && (callback || (inClient && (idleVersion===2?restored!=='ready':restored==='missing')))) idleSession.begin();
     return token;
   }
 
-  async function request(action, { active = null, details = {}, write = false, workspaceStore = null, interactive = false } = {}) {
+  async function request(action, { active = null, details = {}, write = false, workspaceStore = null, interactive = false, selectIdle=false } = {}) {
     const body = { ...details, action };
-    const session = idleSession;
+    const session = idleSession,startedAt=Date.now();
     let idle = null;
     if (action !== 'shared-frontdesk.public') {
       if (!idToken) throw asError('請先使用 LINE 登入。', { status: 401 });
       body.idToken = idToken;
       if (session) {
-        idle = session.payload({interactive});
+        idle = session.payload({interactive,select:selectIdle});
         if (!idle) throw asError(idleMessage,{status:401,code:'FRONTDESK_IDLE_EXPIRED'});
-        body.frontdeskIdle = idle;
+        if(idleVersion===2)body.portalIdle=idle;else body.frontdeskIdle=idle;
       }
     }
     if (active) {
@@ -211,7 +212,7 @@
           uncertain: write && (response.status >= 500 || response.ok),
           ...(action === 'shared-frontdesk.notifications.verify' ? { oaId: payload?.error?.details?.oaId } : {}),
         });
-      if (idle && session === idleSession) { session.acknowledge(idle.operation); armFrontdeskIdle(); }
+      if (idle && session === idleSession) { session.acknowledge(idle.operation,payload.data?.portalIdleState,startedAt); armFrontdeskIdle(); }
       return payload.data;
     } finally {
       for (const signal of signals) signal.removeEventListener('abort', abort);
@@ -295,13 +296,14 @@
   function handlePortalError(error) {
     if (error.status === 401 || error.status === 403 || error.denied) {
       stopIdleAlarm();
-      if(error.code==='FRONTDESK_IDLE_EXPIRED'){
+      if(['FRONTDESK_IDLE_EXPIRED','PORTAL_IDLE_EXPIRED','PORTAL_IDLE_REQUIRED','PORTAL_IDLE_REVOKED'].includes(error.code)){
         idleExpired=true;
         ++portalEpoch;
         portalSignal.abort();
         portalBusy=false;
         refreshPortal.disabled=false;
         refreshPortal.textContent='重新登入';
+        if(idleVersion===2){idleReopenSelection=scope?.store.business||routedBusiness||'';refreshPortal.hidden=true;idleWasHidden=document.hidden;try{if(window.liff?.isInClient?.()===false&&window.liff.isLoggedIn())window.liff.logout();}catch{}};
       }
       idleSession?.invalidate();
       idToken = '';
@@ -424,6 +426,25 @@
   }
 
   function selectStore(business,tech=null) {
+    if(idleVersion===2&&routedBusiness!==(business||null)){
+      if(routedSelecting){routedQueued={business,tech};return;}
+      if(business&&(!stores.has(business)||staff?.status!=='approved'))return;
+      const marker=portalEpoch,token=idToken;
+      routedSelecting=true;clearScope();
+      void Promise.resolve(idleTouch).then(()=>{if(marker!==portalEpoch||token!==idToken)return null;return request('shared-frontdesk.idle',{details:business?{business}:{},selectIdle:true});}).then(result=>{
+        if(!result)return;
+        if(marker!==portalEpoch||token!==idToken)return;
+        routedBusiness=business||null;
+        if(!routedQueued)openSelectedStore(business,tech);
+      }).catch(error=>{if(marker===portalEpoch&&token===idToken)handlePortalError(error);}).finally(()=>{
+        if(marker!==portalEpoch)return;routedSelecting=false;
+        const next=routedQueued;routedQueued=null;if(next&&idToken)selectStore(next.business,next.tech);
+      });
+      return;
+    }
+    openSelectedStore(business,tech);
+  }
+  function openSelectedStore(business,tech=null) {
     const store = stores.get(business);
     const approved = !!store && staff?.status === 'approved';
     const eligible = approved && canRead(store) && (!technicianWorkspace || !!tech);
@@ -455,6 +476,7 @@
     byId('sharedBookingView').value = active.bookingView==='confirmed'?'confirmed':'pending';
     byId('bookingHeading').textContent = tech ? store.name+'｜'+tech.name : store.name+'｜待處理預約';
     void loadBookings(active);
+    paintTechnicians();
   }
 
   function sameApprovedScope(active, data) {
@@ -588,21 +610,24 @@
     // timer-policy: deadline; reason=clear protected shared-desk data when staff idle deadline expires; cleanup=stopIdleAlarm on pagehide or auth failure; test=frontdesk_fresh_login.cjs
     idleAlarm = window.setTimeout(() => {
       idleAlarm = null;
-      handlePortalError(asError(idleMessage,{status:401,code:'FRONTDESK_IDLE_EXPIRED'}));
-    }, idleSession.remainingMs());
+      if(idleSession?.remainingMs())armFrontdeskIdle();else handlePortalError(asError(idleMessage,{status:401,code:'FRONTDESK_IDLE_EXPIRED'}));
+    }, Math.min(2147483647,idleSession.remainingMs()));
   }
   function touchFrontdeskIdle(event) {
-    if (!event.isTrusted || document.hidden || !idToken || idleTouch || idleSession?.payload({interactive:true})?.operation !== 'touch') return;
-    idleTouch = request('shared-frontdesk.idle',{interactive:true}).catch(error => {
+    if (!event.isTrusted || document.hidden || navigator.onLine===false || !idToken || idleTouch || idleSession?.payload({interactive:true})?.operation !== 'touch') return;
+    if(idleVersion===2&&(routedSelecting||event.target===storePicker||merchantNav?.contains(event.target)||techNav?.contains(event.target)||Date.now()-lastIdleTouchAt<15000))return;
+    lastIdleTouchAt=Date.now();
+    idleTouch = request('shared-frontdesk.idle',{interactive:true,details:idleVersion===2&&routedBusiness?{business:routedBusiness}:{}}).catch(error => {
       if(error.status===401 || error.status===403)handlePortalError(error);
     }).finally(() => {idleTouch=null;});
   }
 
   async function start() {
+    const requestedBusiness=idleReopenSelection||preferredBusiness;idleReopenSelection='';
     byId('staffDisclosure').open = true;
     stopIdleAlarm();
     idleSession=null;
-    idleExpired=false;
+    idleExpired=false;idleWasHidden=false;idleWasBlurred=false;idleReturnPending=false;lastIdleTouchAt=-Infinity;routedBusiness=null;routedSelecting=false;routedQueued=null;idleVersion=1;
     refreshPortal.textContent='重新整理權限';
     const marker = ++portalEpoch;
     let autoApply = false;
@@ -624,15 +649,16 @@
       if (marker !== portalEpoch) return;
       if (!info?.enabled || !liffPattern.test(info.liffId || ''))
         throw asError('目前未開放共用櫃檯，請聯絡總管理員。');
-      if (info.idlePolicyVersion===1 && window.FrontdeskBrowserIdle)
-        idleSession=window.FrontdeskBrowserIdle.create({liffId:info.liffId});
+      idleVersion=info.idlePolicyVersion===2?2:1;idleMessage=idleVersion===2?'櫃檯已閒置下線，返回此頁時將自動重新登入。':'櫃檯已閒置 30 分鐘，請重新登入。';
+      if ([1,2].includes(info.idlePolicyVersion) && window.FrontdeskBrowserIdle)
+        idleSession=window.FrontdeskBrowserIdle.create({liffId:info.liffId,...(idleVersion===2?{scope:config.supabaseUrl+':shared-frontdesk',routed:true}:{})});
       const verified = await signIn(info.liffId, () => marker === portalEpoch);
       if (marker !== portalEpoch || !verified) return;
       idToken = verified;
-      const data = await reviewEntry(preferredBusiness);
+      const data = await reviewEntry(requestedBusiness);
       if (marker !== portalEpoch || redirectToReviewDestination(data)) return;
       message(portalStatus, '已確認 LINE 身分。');
-      renderPortal(data, preferredBusiness);
+      renderPortal(data, requestedBusiness);
       autoApply = data.staff === null;
     } catch (error) {
       if (marker === portalEpoch) handlePortalError(error);
@@ -1171,6 +1197,7 @@
   reviewDialog.addEventListener('cancel', event => { event.preventDefault(); closeReview(); });
   document.addEventListener('click',touchFrontdeskIdle,true);
   document.addEventListener('change',touchFrontdeskIdle,true);
+  for(const type of ['pointerdown','keydown','input','wheel','touchmove'])document.addEventListener(type,event=>{if(idleVersion===2)touchFrontdeskIdle(event);},{capture:true,passive:true});
   window.addEventListener('pagehide', () => {
     stopIdleAlarm();
     portalEpoch++;
@@ -1190,11 +1217,20 @@
     resumeSelection='';
     void refreshAccess({selection,preserveActiveDraft:true});
   };
+  function resumeIdle(returning=false){
+    if(idToken&&idleSession&&!idleSession.remainingMs())handlePortalError(asError(idleMessage,{status:401,code:'FRONTDESK_IDLE_EXPIRED'}));
+    if(idleVersion!==2||!idleExpired)return false;
+    if(returning)idleReturnPending=true;
+    if(idleReturnPending&&!document.hidden&&navigator.onLine!==false&&!portalBusy){idleReturnPending=false;void start();}
+    return true;
+  }
   document.addEventListener('visibilitychange',()=>{
-    if(document.visibilityState==='hidden')reentryGeneration++;
-    else reconcileForeground();
+    if(document.visibilityState==='hidden'){reentryGeneration++;idleWasHidden=true;}
+    else {const returned=idleWasHidden;idleWasHidden=false;if(!resumeIdle(returned))reconcileForeground();}
   });
+  window.addEventListener('blur',()=>{idleWasBlurred=true;});
+  window.addEventListener('focus',()=>{const returned=idleWasBlurred;idleWasBlurred=false;if(idleVersion===2)resumeIdle(returned);});
   window.addEventListener('offline',()=>{reentryGeneration++;});
-  window.addEventListener('online',reconcileForeground);
+  window.addEventListener('online',()=>{if(!resumeIdle(false))reconcileForeground();});
   void start();
 })();

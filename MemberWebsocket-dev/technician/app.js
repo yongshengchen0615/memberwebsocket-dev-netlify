@@ -61,6 +61,7 @@
   let config;
   let endpoint;
   let idToken = '';
+  let idleSession=null,idleNeedsReturn=false,idleReturnPending=false,idleWasHidden=false,idleWasBlurred=false;
   let state = null;
   let busy = false;
   let epoch = 0, reentryGeneration = 0;
@@ -140,9 +141,11 @@
     let response;
     let parsed;
     const body = { ...details, action, business };
+    const idle=idleSession;
     if (action !== 'technician.public') {
       if (!idToken) throw asError('請先使用 LINE 登入。', { denied: true });
       body.idToken = idToken;
+      if(idle){const proof=details.portalIdle||idle.payload();if(!proof)throw asError('登入已閒置逾時。',{code:'PORTAL_IDLE_EXPIRED',denied:true});body.portalIdle=proof;}
     }
     // Bridge page lifecycle and timeout using native AbortController only.
     const controller = new AbortController();
@@ -172,11 +175,13 @@
       if (!response.ok || parsed?.ok !== true) {
         const code = String(parsed?.error?.code || '');
         const message = typeof parsed?.error?.message === 'string' ? parsed.error.message : '操作尚未完成。';
+        if(['PORTAL_IDLE_EXPIRED','PORTAL_IDLE_REQUIRED'].includes(code)&&idle===idleSession){if(idle)idle.expire();else expireTechnicianIdle();}
         throw asError(message, {
           code, denied: response.status === 401 || (response.status === 403 && code !== 'FEATURE_DISABLED'),
           uncertain: write && (response.status >= 500 || response.ok),
         });
       }
+      if(idle&&idle===idleSession&&body.portalIdle)idle.acknowledge(body.portalIdle.operation);
       return parsed.data;
     } finally {
       for (const signal of signals) signal.removeEventListener('abort', abort);
@@ -881,8 +886,20 @@
     return Number.isInteger(value) && value >= 0 && value <= max ? String(value) : '';
   }
 
+  function expireTechnicianIdle(){
+    epoch++;lifecycle.abort();idToken='';unknownWrite=null;resetPrivate();setBusy(false);refresh.hidden=true;
+    idleNeedsReturn=!idleSession;idleWasHidden=document.hidden;
+    setStatus('已閒置下線，返回此頁時將自動重新登入。');
+    // LIFF in-client sign-in is reinitialized only; never logout LINE itself.
+    try{const sdk=window.liff;if(sdk&&!sdk.isInClient()&&sdk.isLoggedIn())sdk.logout();}catch{}
+  }
+  function resumeIdleWithoutSession(returning=false){
+    if(!idleNeedsReturn)return;if(returning)idleReturnPending=true;
+    if(idleReturnPending&&!document.hidden&&navigator.onLine!==false){idleNeedsReturn=false;idleReturnPending=false;void start();}
+  }
   function fail(error) {
     if (error.denied) {
+      idleSession?.stop();
       idToken = '';
       unknownWrite = null;
       resetPrivate();
@@ -1055,6 +1072,7 @@
   }
 
   async function start() {
+    idleSession?.stop();idleSession=null;idleNeedsReturn=false;idleReturnPending=false;idleWasHidden=false;idleWasBlurred=false;
     const marker = ++epoch;
     lifecycle.abort();
     lifecycle = new AbortController();
@@ -1086,9 +1104,20 @@
         oaLink.hidden = false;
       }
       setStatus('正在驗證 LINE 身分…');
+      let restore='missing';
+      if(merchant.portalIdleMinutes!=null){
+        if(!window.PortalBrowserIdle)throw asError('無法確認閒置設定，請重新開啟入口。');
+        idleSession=window.PortalBrowserIdle.create({scope:config.supabaseUrl+':'+business+':technician:'+merchant.liffId,minutes:merchant.portalIdleMinutes,
+          onExpire:expireTechnicianIdle,onReturn:()=>void start(),onActivity:async portalIdle=>{
+            try{return (await request('technician.idle',{portalIdle})).active===true;}catch(error){if(error.denied&&idToken)fail(error);return false;}
+          }});
+        restore=idleSession.restore();
+      }
       const verified = await signIn(merchant.liffId, () => epoch === marker);
       if (epoch !== marker || !verified) return;
       idToken = verified;
+      if(idleSession&&restore!=='ready')idleSession.begin();
+      idleSession?.watch();
       refresh.hidden = false;
       const data = await request('technician.bootstrap');
       if (epoch !== marker) return;
@@ -1183,12 +1212,15 @@
     void reload({background:true});
   };
   document.addEventListener('visibilitychange',()=>{
-    if(document.visibilityState==='hidden')reentryGeneration++;
-    else reconcileForeground();
+    if(document.visibilityState==='hidden'){reentryGeneration++;idleWasHidden=true;}
+    else {resumeIdleWithoutSession(idleWasHidden);idleWasHidden=false;reconcileForeground();}
   });
   window.addEventListener('offline',()=>{reentryGeneration++;});
-  window.addEventListener('online',reconcileForeground);
+  window.addEventListener('online',()=>{resumeIdleWithoutSession();reconcileForeground();});
+  window.addEventListener('blur',()=>{idleWasBlurred=true;});
+  window.addEventListener('focus',()=>{resumeIdleWithoutSession(idleWasBlurred);idleWasBlurred=false;});
   window.addEventListener('pagehide', () => {
+    idleSession?.stop();
     epoch++;
     lifecycle.abort();
     idToken = '';
