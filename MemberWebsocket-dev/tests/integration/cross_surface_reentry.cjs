@@ -15,7 +15,10 @@ function portal(surface,handler,clock=null){
  w.liff={init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=> 'synthetic-identity',getContext:()=>({type:'utou'})};
  w.fetch=async(_url,init)=>{if(!init?.body)return{ok:true,json:async()=>({supabaseUrl:'https://fixturetest.supabase.co',supabaseFunctionUrl:'https://fixturetest.supabase.co/functions/v1/api',supabasePublishableKey:'fixture'})};const b=JSON.parse(init.body);reads.push(b);return handler(b);};
  const start=()=>{
-  if(surface==='frontdesk-shared')w.eval(fs.readFileSync(path.join(base,'frontdesk-browser-idle.js'),'utf8'));
+  if(surface==='frontdesk-shared'||surface==='frontdesk')w.eval(fs.readFileSync(path.join(base,'frontdesk-browser-idle.js'),'utf8'));
+  if(surface==='frontdesk'){
+   for(const script of ['frontdesk-conflict-cadence.js','booking/contact-phone.js'])w.eval(fs.readFileSync(path.join(base,script),'utf8'));
+  }
   w.eval(fs.readFileSync(path.join(base,surface,'app.js'),'utf8'));
  };
  return {w,reads,start,advance(ms){clock.now+=ms;for(const [id,alarm] of [...alarms])if(alarm.at<=clock.now&&alarms.delete(id))alarm.f();},close:()=>w.close(),visibility(value){hidden=value;w.document.dispatchEvent(new w.Event('visibilitychange'));},network(value){online=value;w.dispatchEvent(new w.Event(value?'online':'offline'));}};
@@ -242,5 +245,85 @@ test('AC-IDLE-FLP-SHARED-UI: actual selection uses the target policy without res
   h.visibility(true);h.advance(180000);await flush();assert.ok(!d.body.textContent.includes('合成shop-b'));assert.equal(d.getElementById('refreshPortal').hidden,true);assert.equal(h.reads.filter(b=>b.action==='shared-frontdesk.bootstrap').length,1);
   h.network(false);h.network(true);await flush();assert.equal(h.reads.filter(b=>b.action==='shared-frontdesk.bootstrap').length,1);
   h.visibility(false);await flush();const boots=h.reads.filter(b=>b.action==='shared-frontdesk.bootstrap');assert.equal(boots.length,2);assert.equal(boots[1].portalIdle.operation,'begin');assert.notEqual(boots[1].portalIdle.key,start.key);assert.ok(d.body.textContent.includes('合成shop-b'));
+ }finally{h.close();}
+});
+
+
+// Preserve the old uncertain-write/rejection safety contract while exercising
+// the actual new v2 auto-reentry path, rather than clicking a retired login button.
+for(const scenario of ['rejection','already-applied','same-staff','different-staff'])test('AC-IDLE-FLP-DESK-RETURN: '+scenario,async()=>{
+ const clock={now:1700000000000};const writes=[];let token='fixture-staff',init=0,logout=0,login=0;
+ const booking={id:'10000000-0000-4000-8000-000000000001',status:'pending',updatedAt:'v1',name:'合成私有預約',partySize:1,startAt:'2026-12-08T10:00:00',endAt:'2026-12-08T11:00:00',services:[{title:'合成服務',quantity:1}]};
+ const h=portal('frontdesk',b=>{
+  if(b.action==='frontdesk.public')return success({name:'合成商家',frontdesk:{enabled:true,liffId:'2010999999-fixture',idlePolicyVersion:2,portalIdleMinutes:30}});
+  if(b.action==='frontdesk.bootstrap')return success({staff:{id:b.idToken==='fixture-other'?'other':'staff',displayName:b.idToken==='fixture-other'?'另一位櫃檯':'原櫃檯',status:'approved',permissionMode:'review'}});
+  if(b.action==='frontdesk.sync.status')return success({revision:'1'});
+  if(b.action==='frontdesk.idle')return success({active:true});
+  if(b.action==='frontdesk.bookings')return success({bookings:writes.length>1||scenario==='already-applied'&&writes.length?[]:[booking]});
+  if(b.action==='frontdesk.booking.update'){writes.push(b.requestId);if(writes.length===1)throw Error('synthetic lost response');return success({booking:{status:b.status}});}
+  throw Error('Unexpected '+b.action);
+ },clock);
+ try{
+  const w=h.w,d=w.document,boot=()=>h.reads.filter(x=>x.action==='frontdesk.bootstrap');
+  w.confirm=()=>true;w.liff.init=async()=>{init++;};w.liff.getIDToken=()=>token;w.liff.logout=()=>{logout++;};w.liff.login=()=>{login++;};
+  h.start();await flush();assert.match(d.getElementById('bookings').textContent,/合成私有預約/);assert.equal(boot().length,1);
+  const first=boot()[0].portalIdle;assert.equal(first.operation,'begin');
+  const confirm=()=>d.querySelector('[data-review-action="confirmed"]');
+  if(scenario==='rejection'){d.querySelector('[data-review-action="rejected"]').click();assert.ok(d.querySelector('[data-frontdesk-rejection-dialog]'));}
+  else{confirm().click();await flush();assert.equal(confirm().textContent,'重試相同操作');assert.equal(writes.length,1);}
+  h.visibility(true);h.advance(30*60000+1000);await flush();
+  assert.equal(d.getElementById('bookings').textContent,'');assert.equal(d.getElementById('account').textContent,'');
+  assert.equal(d.querySelector('[data-frontdesk-rejection-dialog]'),null);assert.equal(d.getElementById('refresh').hidden,true);
+  assert.match(d.getElementById('status').textContent,/返回此頁時將自動重新登入/);
+  h.network(false);h.network(true);await flush();assert.equal(boot().length,1);
+  if(scenario==='different-staff')token='fixture-other';
+  h.visibility(false);await flush();assert.equal(boot().length,2);
+  assert.equal(boot()[1].portalIdle.operation,'begin');assert.notEqual(boot()[1].portalIdle.key,first.key);
+  assert.equal(init,2);assert.equal(logout,0);assert.equal(login,0);assert.equal(d.getElementById('refresh').hidden,false);
+  assert.equal(writes.length,scenario==='rejection'?0:1,'return never sends a previous uncertain write');
+  if(scenario==='rejection')assert.equal(d.querySelector('[data-frontdesk-rejection-dialog]'),null);
+  if(scenario==='already-applied'){assert.equal(confirm(),null);d.getElementById('refresh').click();await flush();assert.equal(writes.length,1);}
+  if(scenario==='same-staff'||scenario==='different-staff'){
+   assert.equal(confirm().textContent,scenario==='same-staff'?'重試相同操作':'確認預約');
+   if(scenario==='different-staff')assert.match(d.getElementById('account').textContent,/另一位櫃檯/);
+   confirm().click();await flush();assert.equal(writes.length,2);assert.equal(writes[0]===writes[1],scenario==='same-staff');
+  }
+ }finally{h.close();}
+});
+
+// Legacy shared responses still belong to the previous manual handoff until
+// that server advertises the scoped v2 contract. Keep the existing fallback.
+test('AC-IDLE-FLP-SHARED-LEGACY: v1 expiry clears private data without silently beginning an unapproved session',async()=>{
+ const clock={now:1700000000000};const h=portal('frontdesk-shared',b=>{
+  if(b.action==='shared-frontdesk.public')return success({enabled:true,liffId:'2010888888-fixture',idlePolicyVersion:1});
+  if(b.action==='shared-frontdesk.bootstrap')return success({staff:{status:'approved',displayName:'合成櫃檯'},stores:[{business:'shop-a',name:'甲店',canConfirm:true}]});
+  if(b.action==='shared-frontdesk.bookings')return success({bookings:[{id:'10000000-0000-4000-8000-000000000001',status:'pending',name:'合成私有預約',updatedAt:'v1',services:[]}]});
+  throw Error(b.action);
+ },clock);
+ try{h.start();await flush();const d=h.w.document;assert.match(d.body.textContent,/合成私有預約/);
+  h.visibility(true);h.advance(30*60000+1);await flush();assert.ok(!d.body.textContent.includes('合成私有預約'));
+  assert.equal(d.getElementById('refreshPortal').hidden,false);assert.equal(d.getElementById('refreshPortal').textContent,'重新登入');
+  assert.match(d.getElementById('portalStatus').textContent,/閒置 30 分鐘/);h.visibility(false);await flush();
+  assert.equal(h.reads.filter(b=>b.action==='shared-frontdesk.bootstrap').length,1);
+ }finally{h.close();}
+});
+
+test('AC-IDLE-FLP-DESK-EXTERNAL: verified external LINE return expires and restarts login only on genuine foreground return',async()=>{
+ const clock={now:1700000000000};const h=portal('frontdesk',b=>{
+  if(b.action==='frontdesk.public')return success({name:'合成商家',frontdesk:{enabled:true,liffId:'2010999999-fixture',idlePolicyVersion:2,portalIdleMinutes:5}});
+  if(b.action==='frontdesk.bootstrap')return success({staff:{id:'fixture-desk',displayName:'合成櫃檯',status:'approved',permissionMode:'review'}});
+  if(b.action==='frontdesk.bookings')return success({bookings:[{id:'fixture-booking',status:'pending',name:'合成私有預約',updatedAt:'v1',services:[]}]});
+  if(b.action==='frontdesk.sync.status')return success({revision:'1'});throw Error(b.action);
+ },clock);
+ try{const w=h.w,d=w.document;let loggedIn=true,logout=0;const redirects=[];
+  w.liff.isInClient=()=>false;w.liff.isLoggedIn=()=>loggedIn;w.liff.logout=()=>{logout++;loggedIn=false;};w.liff.login=opts=>redirects.push(opts.redirectUri);
+  const nonce='a'.repeat(32),url=new URL(w.location.href);url.searchParams.set('frontdesk_line_reauth',nonce);
+  w.sessionStorage.setItem('frontdesk_line_reauth:shop-a',JSON.stringify({nonce,pathname:url.pathname,business:'shop-a',liffId:'2010999999-fixture',targetBusiness:null,createdAt:clock.now}));w.history.replaceState({},'',url.href);
+  h.start();await flush();assert.match(d.body.textContent,/合成私有預約/);assert.equal(redirects.length,0);
+  h.visibility(true);h.advance(5*60000+1);await flush();assert.equal(logout,1);assert.equal(redirects.length,0);assert.equal(d.getElementById('refresh').hidden,true);assert.equal(d.getElementById('bookings').textContent,'');
+  h.network(false);h.network(true);await flush();assert.equal(redirects.length,0);
+  h.visibility(false);await flush();assert.equal(redirects.length,1);assert.equal(logout,1);
+  assert.equal(h.reads.filter(b=>b.action==='frontdesk.bootstrap').length,1,'no private reads while new external callback pending');
+  assert.match(new URL(redirects[0]).searchParams.get('frontdesk_line_reauth'),/^[a-f0-9]{32}$/);
  }finally{h.close();}
 });
