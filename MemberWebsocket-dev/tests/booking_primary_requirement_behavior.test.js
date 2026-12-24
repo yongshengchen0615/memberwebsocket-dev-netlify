@@ -172,6 +172,13 @@ test('group write reconciles a committed onsite retry without reapplying it',asy
   await assert.rejects(route(db({afterLookup:{...detail,requestId:'BOOK-changed-concurrently'}}),identity,'member',action,input),{code:'BOOKING_ONSITE_UNAVAILABLE'});
   await assert.rejects(route(db({lookupError:{code:'57014'}}),identity,'member',action,input),{code:'API_RESPONSE_UNCERTAIN'});
   await assert.rejects(route(db(),identity,'member',action,{...input,reminderTime:'19:00'}),{code:'REQUEST_ID_CONFLICT'});
+  const companion='30000000-0000-4000-8000-000000000002';
+  const linkedParticipants=[{friendMemberId:null},{friendMemberId:companion}];
+  const linkedDetail={...detail,participants:linkedParticipants};
+  assert.equal((await route(db({afterLookup:linkedDetail}),identity,'member',action,{...input,participants:linkedParticipants})).booking.bookingId,booking);
+  for(const participants of [undefined,[],[{friendMemberId:null}],[{friendMemberId:null},{friendMemberId:null}],[{friendMemberId:null},{friendMemberId:'30000000-0000-4000-8000-000000000003'}]]) {
+   await assert.rejects(route(db({afterLookup:linkedDetail}),identity,'member',action,{...input,participants}),{code:'REQUEST_ID_CONFLICT'});
+  }
  }
 });
 

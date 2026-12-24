@@ -272,7 +272,7 @@ async function fullBooking(s: SupabaseClient, id: string) {
   const friendList=await s.rpc("booking_companion_friends",{p_owner:br.data.member_id});
   if (friendList.error) throw mapDbError(friendList.error);
   const items=(ir.data||[]).map(itemClient), benefits=(benefitResult.data||[]).filter((x:any)=>["points","event"].includes(String(x.benefit_kind||""))).map((x:any)=>({kind:x.benefit_kind,id:x.benefit_ref,title:x.title_snapshot||"可用權益",status:x.status||"pending",cancellationReason:x.result?.cancellationReason||"",redeemedAt:x.redeemed_at||null})), g=(await groupData(s,[id],friendList.data||[])).get(id)||{}, r=br.data;
-  return { bookingId:r.id, requestId:r.request_id, serviceId:r.service_id, serviceTitle:items.map((x:any)=>x.serviceTitle).join(" + ")||"預約項目", items, benefits, totalDurationMinutes:Number(r.total_duration_minutes||30), totalAmount:items.reduce((sum:number,x:any)=>sum+Number(x.subtotalAmount||0),0), memberId:r.member_id, memberDisplayName:r.members?.display_name||"", memberCode:r.members?.member_code||"", bookingDate:r.booking_date, startTime:String(r.start_time||"").slice(0,5), endTime:String(r.end_time||"").slice(0,5), startAt:localTimestamp(r.start_at), endAt:localTimestamp(r.end_at), status:r.status, memberNote:r.member_note||"", reminderEnabled:r.reminder_enabled===true, reminderLeadHours:r.reminder_lead_hours??null, reminderTime:String(r.reminder_time||"18:00:00").slice(0,5), adminNote:r.admin_note||"", completedAt:r.completed_at||null, confirmedAt:r.confirmed_at, rejectedAt:r.rejected_at, cancelledAt:r.cancelled_at, createdAt:r.created_at, updatedAt:r.updated_at, contactSource:r.contact_source||"member", contactSurname:r.contact_surname||"", contactSalutation:r.contact_salutation||"", contactPhone:r.service_recipient_member_id ? "" : formatBookingPhone(r.contact_phone||""), ...g };
+  return { bookingId:r.id, requestId:r.request_id, serviceId:r.service_id, serviceTitle:items.map((x:any)=>x.serviceTitle).join(" + ")||"預約項目", items, benefits, totalDurationMinutes:Number(r.total_duration_minutes||30), totalAmount:items.reduce((sum:number,x:any)=>sum+Number(x.subtotalAmount||0),0), memberId:r.member_id, memberDisplayName:r.members?.display_name||"", memberCode:r.members?.member_code||"", bookingDate:r.booking_date, startTime:String(r.start_time||"").slice(0,5), endTime:String(r.end_time||"").slice(0,5), startAt:localTimestamp(r.start_at), endAt:localTimestamp(r.end_at), status:r.status, memberNote:r.member_note||"", reminderEnabled:r.reminder_enabled===true, reminderLeadHours:r.reminder_lead_hours??null, reminderTime:String(r.reminder_time||"18:00:00").slice(0,5), adminNote:r.admin_note||"", completedAt:r.completed_at||null, confirmedAt:r.confirmed_at, rejectedAt:r.rejected_at, cancelledAt:r.cancelled_at, createdAt:r.created_at, updatedAt:r.updated_at, contactSource:r.contact_source||"member", contactSurname:r.contact_surname||"", contactSalutation:r.contact_salutation||"", contactPhone:r.service_recipient_member_id ? "" : formatBookingPhone(r.contact_phone||""), ...g, participants:Array.isArray(g.participants)?g.participants:[] };
 }
 
 async function normalizeGroup(s: SupabaseClient, m: any, body: Json, recipientSalutation = "", memberRead = false) {
@@ -683,9 +683,13 @@ async function recoverCommittedMemberOnsiteWrite(s: SupabaseClient, m: any, body
   if (booking.memberId!==m.id || booking.requestId!==requestId
       || ("isDelegatedBooking" in booking && booking.isDelegatedBooking)) return null;
   const reminder=reminderInput(body);
+  const submittedParticipants=Array.isArray(body.participants)?body.participants:[];
+  const committedParticipants=Array.isArray(booking.participants)?booking.participants:[];
+  const companionMismatch = (submittedParticipants.some(p=>p?.friendMemberId) || committedParticipants.some(p=>p?.friendMemberId))
+    && (submittedParticipants.length!==committedParticipants.length || submittedParticipants.some((p:any,index:number)=>(p?.friendMemberId||null)!==(committedParticipants[index]?.friendMemberId||null)));
   if (booking.bookingDate!==dateValue(body.bookingDate) || booking.startTime!==timeValue(body.startTime)
       || !bookingReminderMatches(booking,reminder)
-      || (Array.isArray(body.participants) && body.participants.some((p:any,index:number)=>(p.friendMemberId||null)!==(booking.participants?.[index]?.friendMemberId||null)))) {
+      || companionMismatch) {
     throw new ApiError(409,"REQUEST_ID_CONFLICT","操作識別碼已用於其他內容，請重新整理。");
   }
   return {booking};
