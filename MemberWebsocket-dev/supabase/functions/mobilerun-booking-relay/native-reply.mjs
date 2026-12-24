@@ -2,14 +2,21 @@
 // contents or member data leave these helpers.
 const LINE='jp.naver.line.android';
 const resource=(n,id)=>n?.packageName===LINE&&(n.resourceId===LINE+':id/'+id||n.resourceId===id);
-function descendants(root){
-  const items=[],stack=[{node:root,depth:0}];
+function descendants(root,screen,viewports){
+  const items=[],stack=[{node:root,depth:0,clip:null,unknown:false}];
   while(stack.length){
-    const {node,depth}=stack.pop();
+    const {node,depth,clip,unknown}=stack.pop();
     if(!node||typeof node!=='object'||depth>40||items.length>=4000)return null;
     items.push(node);
     if(node.children!=null&&!Array.isArray(node.children))return null;
-    for(const child of node.children??[])stack.push({node:child,depth:depth+1});
+    if(viewports)viewports.set(node,{clip,unknown});
+    // Only a positively identified native scroll container may prove that
+    // a returned node is clipped out of the visible chat viewport.
+    const scroll=Boolean(viewports&&node.packageName===LINE&&node.isScrollable===true);
+    const bounds=scroll?bounded(node,screen):null;
+    const nextUnknown=unknown||(scroll&&!bounds);
+    const nextClip=scroll&&bounds?(clip?intersection(clip,bounds):bounds):clip;
+    for(const child of node.children??[])stack.push({node:child,depth:depth+1,clip:nextClip,unknown:nextUnknown});
   }
   return items;
 }
@@ -17,6 +24,10 @@ function bounded(n,s){const b=n?.boundsInScreen;return n?.isVisibleToUser===true
   [b.left,b.right,b.top,b.bottom].every(Number.isSafeInteger)&&b.left>=0&&b.top>=0&&b.right<=s.width&&b.bottom<=s.height&&b.right>b.left&&b.bottom>b.top?b:null;}
 const contained=(child,parent)=>child.left>=parent.left&&child.right<=parent.right&&child.top>=parent.top&&child.bottom<=parent.bottom;
 const intersects=(a,b)=>a.left<b.right&&b.left<a.right&&a.top<b.bottom&&b.top<a.bottom;
+const intersection=(a,b)=>({left:Math.max(a.left,b.left),right:Math.min(a.right,b.right),top:Math.max(a.top,b.top),bottom:Math.min(a.bottom,b.bottom)});
+const validArea=b=>b.right>b.left&&b.bottom>b.top;
+const withinViewport=(view,node,bounds)=>{const v=view.viewports.get(node);return v&&!v.unknown&&(!v.clip||(validArea(v.clip)&&contained(bounds,v.clip)));};
+const overlapsViewport=(view,node,bounds)=>{const v=view.viewports.get(node);return v&&!v.unknown&&(!v.clip||(validArea(v.clip)&&intersects(bounds,v.clip)));};
 function aligned(bounds,screen){
   const center=(bounds.left+bounds.right)/2/screen.width;
   return center<0.48&&bounds.left<screen.width*0.25?'incoming':center>0.52&&bounds.right>screen.width*0.75?'outgoing':null;
@@ -44,28 +55,35 @@ function readScreen(state,chat){
   const screen=state?.device_context?.screen_bounds;
   if(state?.phone_state?.packageName!==LINE||state.phone_state.keyboardVisible!==false||state.phone_state.isEditable!==false||
     !Number.isSafeInteger(screen?.width)||!Number.isSafeInteger(screen?.height)||screen.width<240||screen.height<320||screen.width>10000||screen.height>10000)return null;
-  const nodes=descendants(state.a11y_tree);if(!nodes)return null;
+  const viewports=new Map();
+  const nodes=descendants(state.a11y_tree,screen,viewports);if(!nodes)return null;
+  const view={screen,viewports};
   const headers=nodes.filter(n=>resource(n,'header_title')&&bounded(n,screen));
-  if(headers.length!==1||headers[0].text!==chat)return null;
+  if(headers.length!==1||headers[0].text!==chat||!withinViewport(view,headers[0],headers[0].boundsInScreen))return null;
   // A visible native quote may physically obscure a target even when the
   // semantic agent omitted it, its reference is different, or its row is
   // ambiguous. Inspect only native hit bounds, not its unrelated contents.
   const quoteHits=nodes.filter(n=>resource(n,'chat_ui_replied_original')).map(node=>({node,bounds:bounded(node,screen)})).filter(hit=>hit.bounds);
+  if(quoteHits.some(hit=>viewports.get(hit.node)?.unknown))return null;
+  const visibleQuoteHits=quoteHits.filter(hit=>overlapsViewport(view,hit.node,hit.bounds));
   const rows=[];let nativeRows=0,unknownDirections=0;
   for(const node of nodes.filter(n=>resource(n,'chat_ui_row_text_message'))){
     const bounds=bounded(node,screen);if(!bounds)continue;
+    if(viewports.get(node)?.unknown)return null;
     nativeRows++;
     const children=descendants(node);if(!children)return null;
     const quotes=children.filter(n=>resource(n,'chat_ui_replied_original'));
     const texts=children.filter(n=>resource(n,'chat_ui_message_text'));
+    if([...quotes,...texts].some(n=>viewports.get(n)?.unknown))return null;
     const direction=rowDirection(bounds,quotes,texts,screen);
     if(!direction){unknownDirections++;continue;}
     rows.push({bounds,direction,quotes,texts});
   }
-  return {screen,rows,nativeRows,unknownDirections,quoteHits};
+  return {...view,rows,nativeRows,unknownDirections,quoteHits:visibleQuoteHits};
 }
 function originals(view,ref){return view.rows.filter(row=>row.direction==='outgoing'&&!row.quotes.length&&row.texts.length===1&&
-  bounded(row.texts[0],view.screen)&&contained(row.texts[0].boundsInScreen,row.bounds)&&exactLine(row.texts[0].text,ref));}
+  bounded(row.texts[0],view.screen)&&contained(row.texts[0].boundsInScreen,row.bounds)&&
+  overlapsViewport(view,row.texts[0],row.texts[0].boundsInScreen)&&exactLine(row.texts[0].text,ref));}
 function quoteTargetDetails(view,ref,checkText){
   const rejected=reason=>({target:null,reason});
   if(!view)return rejected('screen_invalid');
@@ -85,6 +103,11 @@ function quoteTargetDetails(view,ref,checkText){
     const cb=bounded(contents[0],view.screen);
     if(!cb||!contained(cb,qb)){failures.add('quote_geometry_invalid');continue;}
     if(!exactLine(contents[0].text,ref)){failures.add('reference_not_exact');continue;}
+    if(!withinViewport(view,quote,qb)||!withinViewport(view,reply,rb)||!withinViewport(view,contents[0],cb)){
+      // A partially visible exact duplicate remains ambiguous; a quote
+      // demonstrably outside the viewport cannot obscure a visible target.
+      failures.add(overlapsViewport(view,quote,qb)?'ambiguous_target':'quote_geometry_invalid');continue;
+    }
     if(view.quoteHits.some(hit=>hit.node!==quote&&intersects(hit.bounds,qb))){failures.add('ambiguous_target');continue;}
     matches.push({point:{x:Math.round((qb.left+qb.right)/2),y:Math.round((qb.top+qb.bottom)/2)},original:contents[0].text});
   }
@@ -113,6 +136,7 @@ export function nativeDiagnosticOriginal(state,chat,ref,target){
   const matches=originals(view,ref);
   if(matches.length===0)return {verified:false,reason:'original_not_found'};
   if(matches.length!==1)return {verified:false,reason:'ambiguous_original'};
+  if(!withinViewport(view,matches[0].texts[0],matches[0].texts[0].boundsInScreen))return {verified:false,reason:'original_not_found'};
   if(matches[0].texts[0].text!==target.original)return {verified:false,reason:'original_content_mismatch'};
   return {verified:true,reason:'original_verified'};
 }

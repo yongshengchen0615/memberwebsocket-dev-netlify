@@ -721,3 +721,31 @@ test('AC-REPLY-PROOF-012: overlapping duplicate reference remains ambiguous even
  assert.equal(proof.target,null);
  assert.equal(proof.reason,'ambiguous_target');
 });
+
+test('AC-REPLY-PROOF-013: native scroll viewport distinguishes truly offscreen originals from visible quote targets',async()=>{
+ const {nativeDiagnosticTarget,nativeDiagnosticOriginal,nativeQuoteTarget}=await import('../supabase/functions/mobilerun-booking-relay/native-reply.mjs');
+ const chat='櫃檯通知(測試)',reply='幫您安排好了';
+ const list=(rows,bounds=[0,500,1080,2000])=>screen([native('chat_ui_message_list','',bounds,rows,{isScrollable:true})],chat);
+ const outside=list([outgoing(a,msg(a),[460,200,1040,450]),incoming(a,reply)]);
+ const target=nativeDiagnosticTarget(outside,chat,a).target;
+ assert.ok(target,'a full original outside a verified native scroll viewport is not already visible');
+ assert.ok(nativeQuoteTarget(outside,chat,a,reply));
+ assert.equal(nativeDiagnosticOriginal(list([outgoing(a)]),chat,a,target).verified,true,'tap must reveal complete original inside viewport');
+ assert.equal(nativeDiagnosticOriginal(outside,chat,a,target).verified,false,'unchanged clipped original is not a verified jump');
+ const partial=list([outgoing(a,msg(a),[460,350,1040,700]),incoming(a,reply)]);
+ assert.equal(nativeDiagnosticTarget(partial,chat,a).target,null,'any partially visible original remains a blocker');
+ assert.equal(nativeDiagnosticTarget(list([incoming(a,reply)],[0,700,1080,2000]),chat,a).target,null,'clipped quote is never tappable');
+});
+
+test('AC-REPLY-PROOF-014: a visible partial duplicate or unknown native viewport never creates false uniqueness',async()=>{
+ const {nativeDiagnosticTarget,nativeDiagnosticOriginal}=await import('../supabase/functions/mobilerun-booking-relay/native-reply.mjs');
+ const chat='櫃檯通知(測試)',reply='幫您安排好了';
+ const shift=(row,dy)=>({...row,boundsInScreen:{...row.boundsInScreen,top:row.boundsInScreen.top+dy,bottom:row.boundsInScreen.bottom+dy},children:row.children.map(child=>shift(child,dy))});
+ const list=(rows,bounds=[0,700,1080,2000])=>screen([native('chat_ui_message_list','',bounds,rows,{isScrollable:true})],chat);
+ const duplicate=list([incoming(a,reply),shift(incoming(a,reply),500)]);
+ assert.equal(nativeDiagnosticTarget(duplicate,chat,a).target,null,'partially clipped duplicate cannot turn another exact match into a unique target');
+ const original=outgoing(a);original.children=[native('chat_ui_contents','',[0,0,1250,2000],original.children,{isScrollable:true})];
+ assert.equal(nativeDiagnosticTarget(screen([original,incoming()],chat),chat,a).target,null,'invalid scroll ancestry of original is not evidence of absence');
+ const target=nativeDiagnosticTarget(screen([incoming()],chat),chat,a).target;assert.ok(target);
+ assert.equal(nativeDiagnosticOriginal(list([outgoing(a)]),chat,a,target).verified,false,'partial original after tap cannot verify the complete original');
+});
