@@ -49,7 +49,7 @@
   const permissionLabel=(key,fallback=key)=>Object.hasOwn(rootPermissionLabels,key)?rootPermissionLabels[key]:fallback;
   const isV2=()=>state.config?.merchantApprovalVersion===2;
   const isAccount=()=>merchantEntry&&isV2()&&!selectedBusiness;
-  let refreshTimer=null,refreshBusy=false,rootRefreshBusy=false,rootManualQueued=false,rootSnapshot='',rootRevision=0;
+  let refreshTimer=null,refreshBusy=false,rootRefreshBusy=false,rootManualQueued=false,rootSnapshot='',rootRevision=0,platformReentryGeneration=0;
   const form = el('tenantForm'), dialog = el('tenantDialog');
   const fields = form.elements;
   const lineKeys = ['adminChannelId','memberChannelId','messagingChannelId','adminLiffId','memberLiffId','pointsLiffId','eventLiffId','calendarLiffId','bookingLiffId'];
@@ -3830,18 +3830,23 @@
   async function refreshAccount(){
     if(refreshBusy||qualificationBusy||merchantApplicationBusy)return;
     refreshBusy=true;
+    const readGeneration=platformReentryGeneration,credential=state.idToken;
+    const current=()=>workspaceAlive()&&readGeneration===platformReentryGeneration&&credential===state.idToken;
     try{
       const {qualification}=await request('platform.qualification.bootstrap');
-      if(!workspaceAlive())return false;
+      if(!current())return false;
       renderQualification(qualification);
       if(qualification?.status==='approved'){
         const data=await request('platform.merchant.list');
-        if(!workspaceAlive())return false;
+        if(!current())return false;
         state.ownerApplications=data.applications||[];renderMyMerchants();
       }
       return true;
-    }catch(error){if(workspaceAlive())el('platformStatus').textContent=error.message;return false;}
-    finally{refreshBusy=false;}
+    }catch(error){if(current())el('platformStatus').textContent=error.message;return false;}
+    finally{
+      refreshBusy=false;
+      if(readGeneration!==platformReentryGeneration&&credential===state.idToken&&!document.hidden&&navigator.onLine!==false)void refreshMine();
+    }
   }
   function renderMyMerchants(){
     el('myMerchantsWorkspace').hidden=false;
@@ -4053,7 +4058,7 @@
   function rootDialogOpen(){
     return ['v2ReviewDialog','approvalDialog','tenantDialog','grantDialog','expiryDialog','rootLineDialog','merchantOperatorReview','merchantRemovalDialog'].some(id=>el(id)?.open);
   }
-  async function refresh({background=false}={}) {
+  async function refresh({background=false,readGeneration=null}={}) {
     // Foreground refreshes outrank polls started before an approval or explicit reload.
     // A successful root mutation also increments this revision in request().
     const revision=background?rootRevision:++rootRevision;
@@ -4067,7 +4072,7 @@
     if(failed)throw failed.reason;
     const [data,qualificationData]=results.map(result=>result.value);
     const qualifications=qualificationData.qualifications||[];
-    if(revision!==rootRevision||!state.idToken)return null;
+    if(revision!==rootRevision||!state.idToken||(readGeneration!==null&&readGeneration!==platformReentryGeneration))return null;
     if(background&&(state.busy||reviewBusy||reviewPending||document.hidden||rootDialogOpen()))return null;
     rootCanEnterMerchant=data.canManageSharedFrontdesk===true;
     rootCanManageRelay=!merchantEntry&&data.canManageMobilerunRelay===true;
@@ -4108,25 +4113,31 @@
       return;
     }
     rootRefreshBusy=true;
+    const readGeneration=platformReentryGeneration;
     // Only an explicit click affects the button. Automatic five-second checks stay invisible.
     if(manual){
       if(button)button.disabled=true;
       if(status)status.textContent='正在同步待審申請…';
     }
     try{
-      const data=await refresh({background:!manual});
+      const data=await refresh({background:!manual,readGeneration});
       if(data&&status&&!rootManualQueued){
         const message=data.changed?'已同步最新管理員資格與商家申請。':'審核清單已是最新資料。';
         if(status.textContent!==message)status.textContent=message;
       }
     }catch(error){
-      if(state.idToken&&status&&!rootManualQueued)status.textContent='同步失敗：'+error.message+'；將自動再試。';
+      if(state.idToken&&status&&!rootManualQueued&&readGeneration===platformReentryGeneration)status.textContent='同步失敗：'+error.message+'；將自動再試。';
     }finally{
       rootRefreshBusy=false;
       if(rootManualQueued){
         rootManualQueued=false;
         if(rootCanRefresh())void refreshRoot({manual:true});
         else if(button)button.disabled=false;
+      }else if(readGeneration!==platformReentryGeneration&&rootCanRefresh()){
+        // An old allowed batch is not current authority after reconnect. Reuse
+        // the existing single-flight reader once, without a new timer.
+        if(manual&&button)button.disabled=false;
+        void refreshRoot();
       }else if(manual&&button)button.disabled=false;
     }
   }
@@ -4723,9 +4734,11 @@
     if(!merchantEntry||!state.idToken||navigator.onLine===false||refreshBusy||merchantSaving||titleSaving||(!isV2()&&state.merchantPending))return;
     if(isAccount()){await refreshAccount();return;}
     refreshBusy=true;
+    const readGeneration=platformReentryGeneration,credential=state.idToken;
+    const current=()=>workspaceAlive()&&readGeneration===platformReentryGeneration&&credential===state.idToken;
     try {
       const data=await request('platform.application.bootstrap');
-      if(!workspaceAlive())return;
+      if(!current())return;
       const signature=JSON.stringify([data.application?.status,data.tenant?.version,data.tenant?.status,data.tenant?.expired,data.tenant?.settingsPermissions]);
       const accessChanged=data.application?.status!=='approved'||(data.tenant?.status==='suspended'||data.tenant?.expired)
         ||JSON.stringify(data.tenant?.features)!==JSON.stringify(state.merchant?.features)
@@ -4738,14 +4751,21 @@
         }else {renderMine(data);if(typeof syncAssignedAdminLine==='function')void syncAssignedAdminLine();}
       }
       el('platformStatus').textContent=data.application?.status==='pending'?'申請已送出，等待總管理員審核。':'已更新目前的功能權限。';
-    }catch(error){if(workspaceAlive())el('platformStatus').textContent=error.message;}
-    finally{refreshBusy=false;}
+    }catch(error){if(current())el('platformStatus').textContent=error.message;}
+    finally{
+      refreshBusy=false;
+      if(readGeneration!==platformReentryGeneration&&credential===state.idToken&&!document.hidden&&navigator.onLine!==false)void refreshMine();
+    }
   }
   el('refreshApplication')?.addEventListener('click',()=>void refreshMine());
   el('reloadMerchantSettings')?.addEventListener('click',()=>{
     if(latestMine&&window.confirm('捨棄尚未儲存的設定，載入最新版本？')){renderMine(latestMine);void syncAssignedAdminLine();}
   });
-  document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(merchantEntry)void refreshMine();else void refreshRoot();}});
+  document.addEventListener('visibilitychange',()=>{
+    if(document.hidden){platformReentryGeneration++;return;}
+    if(merchantEntry)void refreshMine();else void refreshRoot();
+  });
+  window.addEventListener('offline',()=>{platformReentryGeneration++;});
   window.addEventListener('online',()=>{if(!document.hidden){if(merchantEntry)void refreshMine();else void refreshRoot();}});
   window.addEventListener('focus',()=>{if(!merchantEntry&&!document.hidden)void refreshRoot();});
   window.addEventListener('pagehide',()=>{if(refreshTimer)clearInterval(refreshTimer);});

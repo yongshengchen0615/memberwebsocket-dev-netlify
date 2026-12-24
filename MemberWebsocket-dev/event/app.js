@@ -10,7 +10,7 @@
   let locationTracker = null;
   let ticketReservationBusy = false;
   const expandedReservationTickets = new Set();
-  let transferFriendLoadVersion = 0;
+  let transferFriendLoadVersion = 0, offerReadVersion = 0, appliedOfferVersion = 0;
 
   window.addEventListener('DOMContentLoaded', () => {
     window.MemberSystem.bindDialogKeyboard();
@@ -62,8 +62,12 @@
   async function loadOffers(showBusy) {
     if (showBusy) setInlineStatus('正在更新票卷…');
     const finishFeedback=showBusy?window.AsyncActionFeedback?.begin('正在載入票卷…'):null;
+    const readVersion=++offerReadVersion;
     try {
       const result = await window.MemberSystem.request(state.config, 'event', state.idToken, 'user.event.bootstrap', { compact: false });
+      // A local selection refresh can finish before an older realtime read.
+      // A successful older snapshot must not replace the newer projection.
+      if(readVersion<appliedOfferVersion)return;
       applyOfferSnapshot(result);
       assertCompleteEventBootstrap();
       renderOffers();
@@ -77,6 +81,7 @@
           else stopLiveLocation();
         } else closeTicketModal();
       }
+      appliedOfferVersion=readVersion;
       if (showBusy) setInlineStatus('票卷已更新。');
     } catch (error) { if (!showBusy) throw error; if (/^(AUTH_|MEMBERSHIP_REQUIRED|MEMBER_)/.test(String(error && error.code || ''))) showError(error); else setInlineStatus('更新失敗，畫面保留上次資料。請重新整理頁面後重試；使用時會重新驗證資格。', true); } finally { finishFeedback?.(); }
   }
