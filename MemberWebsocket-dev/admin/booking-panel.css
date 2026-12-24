@@ -939,3 +939,13 @@
 .booking-editable-service-row>.selected-service-remove{background:var(--theme-danger-soft,#fff0ec);border:1px solid rgba(183,77,56,.24);color:var(--theme-danger,#9c3d31)}
 .booking-editable-service-row>button:focus-visible{outline:2px solid currentColor;outline-offset:2px}
 .booking-editable-service-empty{color:var(--theme-text-muted)}
+
+/* No-show confirmation: separate the booking, policy impact and deliberate action. */
+#bookingAdminCrudModal .booking-no-show-summary,#bookingAdminCrudModal .booking-no-show-impact{display:grid;gap:6px;padding:14px;border:1px solid var(--theme-border);border-radius:12px;min-width:0;overflow-wrap:anywhere}
+#bookingAdminCrudModal .booking-no-show-summary{background:var(--theme-surface-muted);color:var(--theme-text)}
+#bookingAdminCrudModal .booking-no-show-summary small{color:var(--theme-text-muted);font-size:12px}
+#bookingAdminCrudModal .booking-no-show-impact{background:var(--theme-warning-soft);color:var(--theme-warning-text);border-color:transparent}
+#bookingAdminCrudModal .booking-no-show-impact p{margin:0;line-height:1.6;font-size:14px}
+#bookingAdminCrudModal .booking-no-show-confirm>.booking-no-show-check{display:flex;align-items:center;gap:10px;min-width:0;min-height:44px;line-height:1.5}
+#bookingAdminCrudModal .booking-no-show-check input{flex:none;width:20px;height:20px}
+#bookingAdminCrudModal .booking-no-show-confirm button:focus-visible{outline:3px solid var(--theme-focus-ring);outline-offset:2px}

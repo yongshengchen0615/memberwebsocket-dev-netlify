@@ -3756,7 +3756,7 @@ test('native root service grant catalog lists only active services for the selec
   const features={membership:true,points:true,events:false,calendar:false,integrations:false,booking:true,testing:false,usage:false};
   const first=await h.approve('U'+'2'.repeat(32),'native-service-grant-one',features);
   const second=await h.approve('U'+'2'.repeat(32),'native-service-grant-two',features);
-  for(const file of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql','20261212171000_root_native_service_item_grants.sql'])
+  for(const file of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql','20261212171000_root_native_service_item_grants.sql','20261224100000_service_grant_catalog_categories.sql'])
    await h.db.exec(fs.readFileSync(path.join(root,'supabase/migrations',file),'utf8'));
   const seed=async(shop,title,active)=>{
    const schema='business_'+shop.id.replaceAll('-','');
@@ -3779,10 +3779,12 @@ test('native root service grant catalog lists only active services for the selec
   };
   const catalog=await call();
   expect(catalog.status,JSON.stringify(catalog.body)).toBe(200);
-  expect(catalog.body.data.services).toEqual([
+  expect(catalog.body.data.serviceTypes).toContain('測試分類');
+  expect(catalog.body.data.services.map(({priceAmount,...item})=>item)).toEqual([
    {serviceId:active,title:'本店服務',serviceType:'測試分類',durationMinutes:31,countsTowardMembership:true,requiresCompanionService:false},
    {serviceId:'00000000-0000-4000-8000-000000000010',title:'到店準備',serviceType:null,durationMinutes:10,countsTowardMembership:false,requiresCompanionService:false},
   ]);
+  expect(catalog.body.data.services.every(item=>typeof item.priceAmount==='number')).toBe(true);
   expect((await call({business:second.slug})).status).toBeGreaterThanOrEqual(400);
   expect((await call({tenantId:second.id})).status).toBe(400);
   await h.db.query("update platform_private.tenants set features=jsonb_set(features,'{points}','false') where id=$1",[first.id]);
@@ -4256,13 +4258,13 @@ test('native Member 360 selects services, confirms a preview and sends no LINE p
  await page.locator('#memberRecordsOverview').getByRole('button',{name:'＋ 發放',exact:true}).click();
  await expect(page.locator('#grantMode')).toBeVisible();
  await page.locator('#grantMode').selectOption('services');
+ await expect(page.locator('#saveGrantButton')).toBeDisabled();
  await page.locator('[data-service-grant-id="'+serviceId+'"]').check();
  await expect(page.locator('#grantMessageSection')).toBeVisible();
  await expect(page.locator('#grantMessagePreset')).toBeEnabled();
  await expect(page.locator('#grantMessagePreset option')).toHaveCount(1);
  await expect(page.locator('#grantMessagePreset')).toHaveValue('');
- await expect(page.locator('#saveGrantButton')).toBeDisabled();
- await page.locator('#previewServiceGrantButton').click();
+ await expect(page.locator('#previewServiceGrantButton')).toHaveCount(0);
  await expect(page.locator('#grantServicePreview')).toContainText('45 分鐘');
  expect(calls.filter(b=>b.action==='admin.service-grants.add')).toHaveLength(0);
  await page.locator('#saveGrantButton').click();
@@ -8710,11 +8712,26 @@ test('native booking no-show retains scope and requires manual confirmation: '+m
    }else{
      const submit=modal.getByRole('button',{name:'確認標記爽約'});
      await expect(modal).toBeVisible();
-     await submit.click();
+     await expect(submit).toBeDisabled();
+     let prematureDialog=false;
+     const discardPremature=async dialog=>{prematureDialog=true;await dialog.dismiss();};
+     page.on('dialog',discardPremature);
+     await modal.locator('form').evaluate(form=>form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));
+     page.off('dialog',discardPremature);
+     expect(prematureDialog).toBe(false);
      expect(calls.filter(c=>c.action==='admin.booking.status.no-show')).toHaveLength(0);
      await modal.getByRole('checkbox',{name:/我已人工核對/}).check();
-     page.once('dialog',async dialog=>{expect(dialog.message()).toContain('確認標記爽約');await dialog.accept();});
+     await expect(submit).toBeEnabled();
+     // The shared capture handler still requires a second, explicit
+     // confirmation. Playwright otherwise auto-dismisses native dialogs.
+     let dismissed=false,accepted=false;
+     page.once('dialog',async dialog=>{expect(dialog.message()).toContain('確認標記爽約');dismissed=true;await dialog.dismiss();});
      await submit.click();
+     expect(dismissed).toBe(true);
+     await expect(modal).toBeVisible();await expect(submit).toBeEnabled();
+     expect(calls.filter(c=>c.action==='admin.booking.status.no-show')).toHaveLength(0);
+     page.once('dialog',async dialog=>{expect(dialog.message()).toContain('確認標記爽約');accepted=true;await dialog.accept();});
+     await submit.click();expect(accepted).toBe(true);
      if(mode==='uncertain'){
        await expect(submit).toBeDisabled();
        await expect(modal.getByRole('button',{name:'返回'})).toBeEnabled();
@@ -9082,7 +9099,7 @@ test('native Member 360 grant notifies without conflating award: '+mode,async({p
  if(mode==='services'){
   await modal.locator('#grantMode').selectOption('services');
   await modal.locator('[data-service-grant-id]').check();
-  await modal.locator('#previewServiceGrantButton').click();
+  await expect(modal.locator('#previewServiceGrantButton')).toHaveCount(0);
   await expect(modal.locator('#grantServicePreview')).toContainText('30 分鐘');
   await preset.selectOption(two.presetId);
  }else if(mode==='manual-points'){
@@ -9155,13 +9172,57 @@ test('native no-show restore returns corrected row to confirmed, scoped to selec
  let status='no_show';const rowData=()=>({bookingId,updatedAt,bookingDate:'2026-01-08',startTime:'10:00',endTime:'11:00',startAt:'2026-01-08T10:00:00+08:00',endAt:'2026-01-08T11:00:00+08:00',status,bookingSource:'member',memberDisplayName:'合成撤銷爽約',noShowAt:'2026-01-08T11:00:00+08:00',items:[]});
  const {queueTab,calls}=await openRootPending(page,{onRead:({ok})=>ok({bookings:[],rejectionReasons:[]}),onStatusRecords:({body,ok})=>ok({bookings:body.view===status?[rowData()]:[]}),
  onRecordDetail:({ok})=>ok({bookingId,updatedAt,contact:{bookingId},group:{participants:[],partySize:0}}),
- onNoShowRestore:({ok,body})=>{expect(body).toMatchObject({bookingId,expectedUpdatedAt:updatedAt,adminNote:'誤判核對'});status='confirmed';return ok({booking:{bookingId,status},alreadyApplied:false});}});
+ onNoShowRestore:({ok,body})=>{expect(body).toMatchObject({bookingId,expectedUpdatedAt:updatedAt});expect(body.adminNote).toBeUndefined();status='confirmed';return ok({booking:{bookingId,status},alreadyApplied:false});}});
  await queueTab.click();await page.locator('[data-booking-filter=no_show]').click();
  const row=page.locator('#bookingAdminQueue [data-booking-id="'+bookingId+'"]');
  await row.locator('summary').click();await row.getByRole('button',{name:'撤銷爽約'}).click();
- const modal=page.locator('#bookingAdminCrudModal');await modal.getByLabel('撤銷原因').fill('誤判核對');
- page.once('dialog',async d=>{await d.accept();});await modal.getByRole('button',{name:'確認撤銷'}).click();
+ const modal=page.locator('#bookingAdminCrudModal');await expect(modal.locator('[name=reason]')).toHaveCount(0);
+ const restore=modal.getByRole('button',{name:'確認撤銷'});
+ let dismissed=false,accepted=false;
+ page.once('dialog',async dialog=>{expect(dialog.message()).toContain('撤銷爽約');dismissed=true;await dialog.dismiss();});
+ await restore.click();expect(dismissed).toBe(true);
+ await expect(modal).toBeVisible();await expect(restore).toBeEnabled();
+ expect(calls.filter(c=>c.action==='admin.booking.status.no-show-restore')).toHaveLength(0);
+ page.once('dialog',async dialog=>{expect(dialog.message()).toContain('撤銷爽約');accepted=true;await dialog.accept();});
+ await restore.click();expect(accepted).toBe(true);
  await expect(modal).toBeHidden();await expect(row.locator('.booking-admin-status')).toHaveText('已確認');
  expect(calls.filter(c=>c.action==='admin.booking.status.no-show-restore')).toHaveLength(1);
  await expect(row.getByRole('button',{name:'撤銷爽約'})).toHaveCount(0);
+ if(!(await row.evaluate(el=>el.open)))await row.locator('summary').click();
+ await expect(row.locator('[data-no-show-id]')).toBeEnabled();
+});
+
+test('AC-952-UI-001 reply recognition is default off and explicitly saves scoped room and minutes',async({page})=>{
+ await page.setViewportSize({width:320,height:750});
+ await page.setContent('<dialog id="relay"></dialog>');
+ await page.addStyleTag({content:fs.readFileSync(path.join(root,'platform/platform.css'),'utf8')});
+ await page.addScriptTag({content:fs.readFileSync(path.join(root,'platform/mobilerun-settings.js'),'utf8')});
+ await page.evaluate(()=>{
+  window.replyCalls=[];
+  const room={id:'a-room',name:'甲櫃檯',selected:false};
+  const request=async(action,body)=>{
+   window.replyCalls.push({action,body});
+   if(action.endsWith('reply.read'))return {enabled:false,intervalMinutes:60,revision:null,rooms:[room],reviews:[{checkedAt:'2026-12-23T10:00:00Z',reason:'source_unverified',count:1}]};
+   if(action.endsWith('reply.save'))return {enabled:body.enabled,intervalMinutes:body.intervalMinutes,revision:'saved',rooms:[{...room,selected:body.destinations.includes(room.id)}]};
+   return {mode:'dedicated',names:[room.name],revision:'route-v1',epoch:'route-e1',testDispatchAvailable:true};
+  };
+  window.RootMobilerunSettings.open(document.querySelector('#relay'),request,{id:'shop-one',name:'甲商家'});
+ });
+ await page.getByText('LINE 預約回覆辨識',{exact:true}).click();
+ const enabled=page.getByLabel('啟用 LINE 預約回覆辨識');
+ await expect(enabled).not.toBeChecked();
+ await expect(page.getByText('回覆來源待人工確認',{exact:false})).toBeVisible();
+ await expect(page.getByText('目前儲存設定不會啟動手機或通知會員',{exact:false})).toBeVisible();
+ await enabled.check();
+ await page.getByLabel('檢查間隔（分鐘）').fill('25');
+ await page.getByLabel('甲櫃檯',{exact:true}).check();
+ await page.getByRole('button',{name:'儲存辨識設定'}).click();
+ await expect(page.getByRole('status').filter({hasText:'已儲存辨識設定'})).toBeVisible();
+ expect(await page.evaluate(()=>window.replyCalls.filter(c=>c.action.endsWith('reply.save')))).toEqual([{
+  action:'platform.root.mobilerun.reply.save',body:{tenantId:'shop-one',enabled:true,intervalMinutes:25,destinations:['a-room'],revision:null}
+ }]);
+ await enabled.uncheck();
+ await page.getByRole('button',{name:'儲存辨識設定'}).click();
+ expect(await page.evaluate(()=>window.replyCalls.filter(c=>c.action.endsWith('reply.save')).at(-1).body)).toMatchObject({enabled:false,revision:'saved'});
+ await expect.poll(()=>page.evaluate(()=>document.querySelector('#relay').scrollWidth<=document.querySelector('#relay').clientWidth)).toBe(true);
 });

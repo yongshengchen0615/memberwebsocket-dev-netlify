@@ -34,6 +34,15 @@ function transport(s, action, p={}, slug='api',record=true) {
   const save=(table,key,value)=>{const row={...value,[key]:value[key]||'qa-'+(++s.seq),updatedAt:stamp()};const i=s[table].findIndex(x=>x[key]===row[key]);if(i<0)s[table].push(row);else s[table][i]=row;return structuredClone(row);};
   const del=(table,key,id)=>{s[table]=s[table].filter(x=>x[key]!==id);return {deleted:true};};
   const page=()=>{const members=s.members.filter(m=>!p.memberQuery||JSON.stringify(m).toLowerCase().includes(p.memberQuery.toLowerCase()));const n=p.memberPage||1;return {members:members.slice((n-1)*2,n*2),memberPage:{page:n,pageSize:2,total:members.length,totalPages:Math.max(1,Math.ceil(members.length/2)),query:p.memberQuery||''}};};
+  if(action==='platform.mobilerun.reply.read'||action==='platform.mobilerun.reply.save'){
+    if(!s.replySettings||p.business!=='fixture-merchant'||p.idToken!=='local-fixture'||s.operatorCapabilities?.bookingSettings?.shared===false)throw Object.assign(new Error('QA denied'),{code:'BUSINESS_FORBIDDEN'});
+    if(action.endsWith('save')){
+      const fields=['business','destinations','enabled','idToken','intervalMinutes','revision'];
+      if(Object.keys(p).sort().join(',')!==fields.sort().join(',')||p.revision!==s.replySettings.revision)throw Object.assign(new Error('QA revision'),{code:'RELAY_CONFIG_CONFLICT'});
+      s.replySettings={...s.replySettings,enabled:p.enabled,intervalMinutes:p.intervalMinutes,revision:'20000000-0000-4000-8000-000000000099',rooms:s.replySettings.rooms.map(room=>({...room,selected:p.destinations.includes(room.id)}))};
+    }
+    return structuredClone(s.replySettings);
+  }
   const bootstrap=()=>({...page(),profile:{displayName:'QA Admin'},role:'Admin',...(s.features?{features:s.features,business:{slug:'fixture-merchant',name:'測試商家'}}:{}),...(s.operatorCapabilities?{operatorCapabilities:s.operatorCapabilities}:{}),...(s.entitlements?{entitlements:s.entitlements}:{}),...(Object.hasOwn(s,'merchantUsage')?{merchantUsage:s.merchantUsage}:{}),tierSettings:s.tierSettings,cards:s.cards,tickets:s.tickets,eventTickets:s.eventTickets,calendarItems:s.calendarItems,messagePresets:s.messagePresets,bookingServices:s.services,stats:{memberCount:s.members.length,activeMemberCount:s.members.length,activeCardCount:s.cards.length,todayEntryCount:0,activeEventTicketCount:s.eventTickets.length}});
   if(action==='admin.ticket-visibility.get')return {visibilityPolicy:s.visibilityPolicy,updatedAt:s.visibilityVersion};
   if(action==='admin.ticket-visibility.save'){if(p.expectedUpdatedAt!==s.visibilityVersion)throw Object.assign(new Error('設定已更新'),{code:'CONFLICT'});s.visibilityPolicy=p.visibilityPolicy;s.visibilityVersion=stamp();return {visibilityPolicy:s.visibilityPolicy,updatedAt:s.visibilityVersion};}
@@ -51,7 +60,7 @@ function transport(s, action, p={}, slug='api',record=true) {
     const n=++s.seq;const template=s.members[0];s.members.push({...template,memberId:'member-'+n,lineUserId:'test:member-'+n,memberCode:'TEST'+n,serviceMinutesTotal:0});return {settings:s.testSettings,accounts:s.members.filter(m=>m.isTestAccount)};
   }
   if(action==='admin.test-mode.delete-accounts'){const count=s.members.length;s.members=s.members.filter(m=>!p.memberIds.includes(m.memberId));return {deletedAccountCount:count-s.members.length};}
-  if(action==='admin.service-grants.catalog')return {services:s.services.filter(x=>x.isActive).map(x=>({...x,countsTowardMembership:true,requiresCompanionService:false}))};
+  if(action==='admin.service-grants.catalog')return {serviceTypes:[...s.serviceTypes].sort((a,b)=>a.sortOrder-b.sortOrder).map(type=>type.name),services:s.services.filter(x=>x.isActive&&!x.deletedAt).map(x=>({...x,countsTowardMembership:true,requiresCompanionService:false}))};
   if(action==='admin.service-grants.preview' || action==='admin.service-grants.add'){
     const member=s.members.find(m=>m.lineUserId===p.lineUserId);
     const items=p.items.map(item=>({...s.services.find(service=>service.serviceId===item.serviceId),quantity:item.quantity}));
@@ -156,7 +165,7 @@ function transport(s, action, p={}, slug='api',record=true) {
   if(action==='admin.booking.risk.get'&&s.noShowRisk)return s.noShowRisk;
   if(action==='admin.booking.risk.revoke'){
    const b=s.bookings.find(row=>row.bookingId===p.bookingId);
-   if(!b||b.status!=='no_show'||b.updatedAt!==p.expectedUpdatedAt||!p.reason)throw Error('invalid synthetic restore');
+   if(!b||b.status!=='no_show'||b.updatedAt!==p.expectedUpdatedAt||(p.reason!==undefined&&(typeof p.reason!=='string'||p.reason.length>500)))throw Error('invalid synthetic restore');
    b.status='confirmed';b.noShowAt=b.noShowAt||stamp();b.updatedAt=stamp();
    return s.noShowRisk||{policy:{enabled:false},events:[],restrictions:[]};
   }
@@ -404,11 +413,11 @@ async function startFixture() {
         window.fetch=(input,init)=>{
           if(typeof input==='string'){
             const url=new URL(input,location.href);
-            if(url.origin==='https://fixture.supabase.co'&&url.pathname.startsWith('/functions/v1/'))input=location.origin+url.pathname+url.search;
+            if((url.origin==='https://fixture.supabase.co'||(new URL(location.href).searchParams.has('replySettingsScope')&&url.origin==='https://bmwhojszsnxliekkhrka.supabase.co'))&&url.pathname.startsWith('/functions/v1/'))input=location.origin+url.pathname+url.search;
           }
           return originalFetch(input,init);
         };
-        const config={supabaseUrl:'https://fixture.supabase.co',supabasePublishableKey:'local-fixture',...(new URL(location.href).searchParams.has('legacyClosureScope')?{business:'fixture-legacy'}:new URL(location.href).searchParams.has('directAwardScope')?{business:'fixture-merchant'}:{})};
+        const config={supabaseUrl:'https://fixture.supabase.co',mobilerunReplySettingsPreview:new URL(location.href).searchParams.has('replySettingsScope'),supabasePublishableKey:'local-fixture',...(new URL(location.href).searchParams.has('legacyClosureScope')?{business:'fixture-legacy'}:(new URL(location.href).searchParams.has('directAwardScope')||new URL(location.href).searchParams.has('replySettingsScope'))?{business:'fixture-merchant'}:{})};
         const token='local-fixture';
         async function request(c,t,k,action,payload={}){const r=await fetch('/functions/v1/api',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...payload})});const v=await r.json();if(!v.ok)throw Object.assign(new Error(v.error.message),{code:v.error.code});return v.data;}
         window.MemberSystem={loadConfig:async()=>config,signIn:async()=>token,getSession:()=>({config,idToken:token}),request,subscribeRealtime:()=>()=>{},bindDialogKeyboard(){},initials:v=>String(v||'QA').slice(0,2),formatDateTime:v=>String(v||''),formatDate:v=>String(v||''),logout(){location.href='/logged-out';}};

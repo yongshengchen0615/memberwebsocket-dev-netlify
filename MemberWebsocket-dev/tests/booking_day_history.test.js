@@ -36,7 +36,7 @@ function dbWithRows(rows) {
     from(table) {
       calls.push(['from',table]);
       const q = { then(ok, fail) { return Promise.resolve({data: rows,error:null}).then(ok,fail); } };
-      for (const method of ['select','eq','order','limit','in','not','is','or']) {
+      for (const method of ['select','eq','lt','order','limit','in','not','is','or']) {
         q[method] = (...args) => {calls.push([method,...args]); return q;};
       }
       return q;
@@ -192,4 +192,33 @@ test('restricted member bootstrap exposes only the permitted primary and valid g
   assert.equal(result.settings.allowMemberOnsiteGeneral,false);
   assert.ok(calls.every(c=>c[0]==='rpc'&&c[1]==='booking_companion_friends'&&c[2]==='real'),'staged bootstrap only reads authenticated companion options, not bookings');
   assert.equal(calls.length,3,'one companion read per bootstrap');
+});
+
+
+test('no-show history projection is bounded, scoped, and returns only dates/time with stable pagination',async()=>{
+ const ctx=harness(bookingApi,'async function memberBookingRows(','\nasync function userCreate(',{
+  taipeiDate:()=>date,requireUuid:value=>{if(!/^[a-f0-9-]{36}$/.test(value)) throw Object.assign(new Error('invalid'),{code:'INVALID_ID'});return value;},localTimestamp:value=>value
+ });
+ const rows=Array.from({length:51},(_,i)=>({id:'10000000-0000-4000-8000-'+String(i+1).padStart(12,'0'),booking_date:'2026-12-01',start_time:'09:00:00',end_time:'10:00:00',start_at:'2026-12-01T09:00:00',end_at:'2026-12-01T10:00:00',status:'no_show',admin_note:'PRIVATE',member_id:'private'}));
+ const {db,calls}=dbWithRows(rows);
+ const first=await ctx.userNoShowHistory(db,{id:'own'},{cursor:{date:'2026-12-02',time:'11:00:00',id:'10000000-0000-4000-8000-000000000099'},memberId:'wrong'});
+ assert.equal(first.records.length,50);assert.equal(first.more,true);
+ assert.deepEqual(JSON.parse(JSON.stringify(first.nextCursor)),{date:'2026-12-01',time:'09:00:00',id:'10000000-0000-4000-8000-000000000050'});
+ assert.deepEqual(Object.keys(first.records[0]).sort(),['bookingDate','endAt','endTime','startAt','startTime','status']);
+ assert.ok(!JSON.stringify(first).includes('PRIVATE'));
+ assert.deepEqual(calls.filter(c=>c[0]==='eq'),[['eq','member_id','own'],['eq','status','no_show']]);
+ assert.deepEqual(calls.filter(c=>c[0]==='lt'),[['lt','booking_date',date]]);
+ assert.ok(calls.some(c=>c[0]==='or'&&c[1].includes('id.lt.10000000-0000-4000-8000-000000000099')));
+ assert.deepEqual(calls.filter(c=>c[0]==='limit'),[['limit',51]]);
+ await assert.rejects(ctx.userNoShowHistory(db,{id:'own'},{cursor:{date:'2026-12-01',time:'09:00:00),id.eq.attack',id:'10000000-0000-4000-8000-000000000099'}}),{code:'INVALID_DATE'});
+});
+
+test('past no-show day details only fetch confirmed no-show bookings under actual member scope',async()=>{
+ const ctx=harness(bookingApi,'async function memberBookingRows(','\nasync function userCreate(',{taipeiDate:()=>date});
+ const {db,calls}=dbWithRows([{status:'no_show',adminNote:'private'}]);
+ const result=await ctx.userDayHistory(db,{id:'own'},{bookingDate:'2026-12-03',noShowHistoryOnly:true,activeHistory:true,memberId:'wrong'});
+ assert.equal(result.bookings[0].adminNote,'');
+ assert.ok(calls.some(c=>c[0]==='eq'&&c[1]==='status'&&c[2]==='no_show'));
+ assert.ok(calls.some(c=>c[0]==='eq'&&c[1]==='member_id'&&c[2]==='own'));
+ await assert.rejects(ctx.userDayHistory(db,{id:'own'},{bookingDate:date,noShowHistoryOnly:true}),{code:'INVALID_DATE'});
 });

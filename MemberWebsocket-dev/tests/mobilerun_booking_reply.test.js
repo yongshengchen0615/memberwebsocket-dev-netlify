@@ -1,0 +1,317 @@
+const test=require('node:test'),assert=require('node:assert/strict');
+const load=()=>import('../supabase/functions/mobilerun-booking-relay/reply.mjs');
+const a='c7b8801d-5970-4fbe-a53d-77a82d019e61',b='d7b8801d-5970-4fbe-a53d-77a82d019e61',c='e7b8801d-5970-4fbe-a53d-77a82d019e61';
+const anchor=(ref,over={})=>({jumpAction:'native_quote',chatAfterJump:'合成櫃檯',originalOutgoing:true,
+ originalReferenceLine:'預約識別碼：'+ref,...over});
+const candidate=(ref=a,over={})=>({reference:ref,quoteObserved:true,inbound:true,originalCreated:true,
+ anchor:anchor(ref),classification:'success',replyText:'幫您安排好了',...over});
+const scope={chat:'合成櫃檯',references:[a,b]};
+test('only exact inbound quoted new booking with in-scope reference and affirmative semantics can advance',async()=>{
+ const {verifiedReplyDecisions}=await load();
+ const result=verifiedReplyDecisions(scope,{outcome:'observed',chat:scope.chat,chatUnique:true,observations:[candidate(),candidate(b,{replyText:'時段已幫您保留'})]});
+ assert.deepEqual(result,[{reference:a,decision:'success'},{reference:b,decision:'success'}]);
+ // No personal identity lookup: all other members of the configured room are trusted.
+ assert.deepEqual(verifiedReplyDecisions(scope,{outcome:'observed',chat:scope.chat,chatUnique:true,observations:[candidate(a,{replyText:'已經幫客人完成登記囉'})]}),[{reference:a,decision:'success'}]);
+});
+test('unquoted, outgoing, wrong room, wrong shop and cancellation quote are ignored before classification',async()=>{
+ const {verifiedReplyDecisions}=await load();
+ const val={outcome:'observed',chat:scope.chat,chatUnique:true,observations:[candidate(a,{quoteObserved:false}),candidate(b,{inbound:false}),candidate(c),candidate(a,{originalCreated:false})]};
+ assert.deepEqual(verifiedReplyDecisions(scope,val),[]);
+ assert.deepEqual(verifiedReplyDecisions(scope,{...val,chat:'另一群',observations:[candidate()]}),[]);
+ assert.deepEqual(verifiedReplyDecisions(scope,{...val,chatUnique:false,observations:[candidate()]}),[]);
+});
+test('model success claim never overrides explicit non-success or ambiguity and competing replies are not auto-confirmed',async()=>{
+ const {verifiedReplyDecisions}=await load();
+ for(const replyText of ['收到','OK','這筆不成功','預約失敗','這筆未成立','這筆沒約成功','not confirmed yet','not booked','這筆還未預約成功','這筆未成功','沒有預約成功','這單沒有登記','還沒有確認','這筆不能確認','這筆未確認','尚未預約成功','已登記嗎？','如果有空就幫你登記','幫您詢問','取消預約','客滿','改成10:30','尚未完成登記','晚點通知您']){
+  assert.deepEqual(verifiedReplyDecisions(scope,{outcome:'observed',chat:scope.chat,chatUnique:true,observations:[candidate(a,{replyText})]}),[{reference:a,decision:'review'}],replyText);
+ }
+ assert.deepEqual(verifiedReplyDecisions(scope,{outcome:'observed',chat:scope.chat,chatUnique:true,observations:[candidate(),candidate(a,{replyText:'沒有位子',classification:'not_success'})]}),[{reference:a,decision:'review'}]);
+});
+test('native quote requires the observed jump into the outgoing full original, not an echoed ID or AI classification alone',async()=>{
+ const {verifiedReplyDecisions}=await load();
+ const result=over=>verifiedReplyDecisions(scope,{outcome:'observed',chat:scope.chat,chatUnique:true,observations:[candidate(a,over)]});
+ assert.deepEqual(result({anchor:undefined}),[{reference:a,decision:'review'}],'legacy agent self-report is not complete native anchor evidence');
+ for(const evidence of [anchor(a,{jumpAction:'copied_text'}),anchor(a,{chatAfterJump:'不同群'}),anchor(a,{originalOutgoing:false}),
+  anchor(a,{originalReferenceLine:'預約識別碼：'+a.slice(0,8)+'…'}),anchor(a,{originalReferenceLine:'預約識別碼：'+b}),
+  anchor(a,{originalReferenceLine:'這裡輸入 '+a}),anchor(a,{originalReferenceLine:'預約識別碼：'+a+' '+b})]){
+  assert.deepEqual(result({anchor:evidence}),[{reference:a,decision:'review'}]);
+ }
+ const fixture={outcome:'observed',chat:'櫃檯通知(測試)',chatUnique:true,observations:[
+  candidate(a,{replyText:'確認預約',anchor:anchor(a,{chatAfterJump:'櫃檯通知(測試)'})})]};
+ assert.deepEqual(verifiedReplyDecisions({chat:fixture.chat,references:[a]},fixture),[{reference:a,decision:'success'}],
+  'synthetic replay resembles observed native tap/jump path; no actual device call');
+ assert.deepEqual(result({quoteObserved:false,anchor:anchor(a)}),[],'ordinary text never becomes review');
+});
+test('prompt explicitly checks source before AI classification and returns only scoped observations',async()=>{
+ const {replyScanSpec}=await load();
+ const spec=replyScanSpec(scope);
+ assert.match(spec.task,/ordinary message/i);
+ assert.match(spec.task,/quote/i);
+ assert.match(spec.task,/never send/i);
+ assert.match(spec.task,/clearly completed|confirmed/i);
+ assert.match(spec.task,/untrusted data/i);
+ assert.ok(spec.outputSchema.properties.observations);
+ assert.throws(()=>replyScanSpec({chat:'any',references:[a,a]}),/REPLY_SCAN_SCOPE/);
+});
+
+test('reply scan phone adapter requires a live server authorization and submits only one bounded read task',async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const id='10000000-0000-4000-8000-000000000098',calls=[];
+ const fetchImpl=async(url,opts)=>{calls.push({url,opts});return new Response(JSON.stringify({id:'synthetic-task'}));};
+ const entry={...scope,id:a,dispatchLease:b};
+ const denied=mobilerunPhone({key:'mock',deviceId:id,fetchImpl});
+ await assert.rejects(denied.submitReplyScan(entry),/REPLY_SCAN_UNAUTHORIZED/);
+ assert.equal(calls.length,0);
+ const phone=mobilerunPhone({key:'mock',deviceId:id,fetchImpl,authorizeReplyScan:async x=>x.id===a&&x.dispatchLease===b});
+ await assert.rejects(phone.submitReplyScan({...entry,dispatchLease:c}),/REPLY_SCAN_UNAUTHORIZED/);
+ assert.equal(calls.length,0);
+ assert.equal(await phone.submitReplyScan(entry),'synthetic-task');
+ assert.equal(calls.length,1);
+ const body=JSON.parse(calls[0].opts.body);
+ assert.equal(body.deviceId,id);assert.equal(body.recordingEnabled,false);
+ assert.match(body.task,/Never send/);assert.ok(body.outputSchema.properties.observations);
+});
+
+test('root reply settings API uses verified actor, refuses production and malformed values',async()=>{
+ const {createPlatformHandler}=await import('../supabase/functions/_shared/platform-handler.mjs');
+ const calls=[],actor='U'+'1'.repeat(32);
+ const run=async(root,input={},url='https://bmwhojszsnxliekkhrka.supabase.co')=>{
+  const handler=createPlatformHandler({publicSupabaseUrl:url,allowedOrigins:new Set(),verifyIdentity:async()=>({lineUserId:actor,issuedAtMs:Date.now()-1000}),
+   db:{rpc:async(name,args)=>{calls.push({name,args});if(name==='consume_api_rate_limit')return {data:true};if(name==='platform_is_super_admin')return {data:root};
+    if(name==='platform_mobilerun_reply_settings')return {data:{enabled:args.p_enabled,intervalMinutes:args.p_interval}};
+    return {error:{message:'unexpected rpc'}};}}});
+  return handler(new Request('https://fixture.test',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'platform.root.mobilerun.reply.save',idToken:'synthetic',tenantId:a,enabled:true,intervalMinutes:30,destinations:[b],revision:null,...input})}));
+ };
+ assert.equal((await run(false)).status,403);
+ assert.equal((await run(true,{},'https://production.fixture.test')).status,404);
+ assert.equal((await run(true,{intervalMinutes:0})).status,400);
+ assert.equal((await run(true,{intervalMinutes:1.5})).status,400);
+ assert.equal((await run(true,{destinations:[b,b]})).status,400);
+ assert.equal((await run(true,{actor:'forged'})).status,400);
+ assert.ok(calls.every(x=>x.name!=='platform_mobilerun_reply_settings'));
+ assert.equal((await run(true)).status,200);
+ const last=calls.at(-1);
+ assert.equal(last.name,'platform_mobilerun_reply_settings');
+ assert.equal(last.args.p_actor,actor);assert.equal(last.args.p_tenant,a);assert.equal(last.args.p_root,true);
+ assert.equal(last.args.p_interval,30);assert.deepEqual(last.args.p_destinations,[b]);
+});
+
+test('ordinary settings route derives tenant from the verified selected store and never accepts an actor or store-ID override',async()=>{
+ const {createPlatformHandler}=await import('../supabase/functions/_shared/platform-handler.mjs');
+ const actor='U'+'2'.repeat(32),calls=[];
+ const row={id:a,name:'Synthetic store',slug:'fixture-shop',owner_line_user_id:'U'+'1'.repeat(32),
+  status:'active',version:7,expires_at:null,isolation_verified_at:'2026-12-01T00:00:00Z',
+  isolation_version:'business-v1-20261019',runtime_schema:'business_'+a.replaceAll('-',''),
+  line_config:{adminChannelId:'2010791619',adminLiffId:'2010791619-original'},features:{booking:true}};
+ const run=async(allowed,input={})=>{
+  const handler=createPlatformHandler({publicSupabaseUrl:'https://bmwhojszsnxliekkhrka.supabase.co',allowedOrigins:new Set(),
+   verifyIdentity:async()=>{throw Error('merchant must use applicant audience');},
+   verifyApplicantIdentity:async()=>({lineUserId:actor,issuedAtMs:Date.now()-1000}),
+   db:{rpc:async(name,args)=>{calls.push({name,args});
+    if(name==='platform_business_context')return {data:row};
+    if(name==='consume_api_rate_limit')return {data:true};
+    if(name==='platform_mobilerun_reply_settings')return allowed?{data:{enabled:true}}:{error:{message:'BUSINESS_FORBIDDEN'}};
+    return {error:{message:'unexpected rpc'}};}}});
+  return handler(new Request('https://fixture.test',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'platform.mobilerun.reply.save',idToken:'synthetic',business:row.slug,enabled:true,intervalMinutes:60,destinations:[b],revision:null,...input})}));
+ };
+ assert.equal((await run(true,{tenantId:c})).status,400);
+ assert.equal((await run(false)).status,403);
+ assert.equal((await run(true)).status,200);
+ const last=calls.at(-1);assert.equal(last.args.p_root,false);assert.equal(last.args.p_actor,actor);assert.equal(last.args.p_tenant,a);
+});
+
+test('reply inspection verifies current scan scope but independent native-source evidence is unavailable, so model output never grants confirmation',async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const deviceId='10000000-0000-4000-8000-000000000098',calls=[];
+ const entry={...scope,id:a,dispatchLease:b,taskId:'scan-bound'};
+ let provider={id:'scan-bound',deviceId,terminal:true,status:'completed',output:{
+  outcome:'observed',chat:scope.chat,chatUnique:true,observations:[candidate(a,{replyText:'已幫您完成登記'}),candidate(b,{replyText:'尚未預約成功'}),candidate(c)]
+ }};
+ const fetchImpl=async(url,opts)=>{calls.push({url,method:opts.method});return new Response(JSON.stringify({task:provider}));};
+ const unauthorised=mobilerunPhone({key:'mock',deviceId,fetchImpl});
+ await assert.rejects(unauthorised.inspectReplyScan(entry),/REPLY_SCAN_UNAUTHORIZED/);
+ assert.equal(calls.length,0);
+ const phone=mobilerunPhone({key:'mock',deviceId,fetchImpl,authorizeReplyScan:async x=>x.id===a&&x.dispatchLease===b&&x.taskId==='scan-bound'});
+ await assert.rejects(phone.inspectReplyScan({...entry,taskId:'other-task'}),/REPLY_SCAN_UNAUTHORIZED/);
+ assert.equal(calls.length,0);
+ assert.deepEqual(await phone.inspectReplyScan(entry),{terminal:true,outcome:'observed',candidates:[],review:[a,b]});
+ assert.equal(calls.length,2,'one task GET and one direct device capability check, then fail closed on missing native state');
+ assert.equal(calls[0].url,'https://api.mobilerun.ai/v1/tasks/scan-bound');
+ assert.equal(calls[0].method,'GET');
+ const complete=provider;
+ // A fabricated provider output field must never act as trusted proof.
+ provider={...complete,output:{...complete.output,nativeEvidenceVerified:true,trajectory:[{event:'verified'}]}};
+ assert.deepEqual(await phone.inspectReplyScan(entry),{terminal:true,outcome:'observed',candidates:[],review:[a,b]});
+ provider={...complete,creditsUsed:2.5,steps:4,createdAt:'2026-12-23T01:00:00Z',claimedAt:'2026-12-23T01:00:02Z',finishedAt:'2026-12-23T01:00:05Z'};
+ assert.deepEqual(await phone.inspectReplyScan(entry),{terminal:true,outcome:'observed',candidates:[],review:[a,b],metrics:{providerQueueMs:2000,providerRunMs:3000,steps:4,taskCredits:2.5}});
+ provider=complete;
+ provider={...provider,output:{...provider.output,chat:'另一聊天室'}};
+ assert.deepEqual(await phone.inspectReplyScan(entry),{terminal:true,outcome:'uncertain',candidates:[],review:[]});
+ provider={...provider,deviceId:'other'};
+ await assert.rejects(phone.inspectReplyScan(entry),/RELAY_TASK_DEVICE_MISMATCH/);
+ provider={id:'scan-bound',deviceId,terminal:false,status:'running',output:{replyText:'私密原文'}};
+ assert.deepEqual(await phone.inspectReplyScan(entry),{terminal:false,outcome:'waiting',candidates:[],review:[]});
+ provider={id:'scan-bound',deviceId,terminal:true,status:'failed',output:{replyText:'私密原文'}};
+ assert.deepEqual(await phone.inspectReplyScan(entry),{terminal:true,outcome:'uncertain',candidates:[],review:[]});
+});
+
+test('shared worker does not boot unless current reply eligibility is positively confirmed',async()=>{
+ const {replyWorkerTick}=await import('../supabase/functions/mobilerun-booking-relay/reply.mjs');
+ const calls=[],phone={resume:async()=>calls.push('resume'),stop:async()=>calls.push('stop')};
+ const queue={replySnapshot:async()=>({eligible:false,active:null}),replyReserveResume:async()=>{calls.push('reserve');return true;}};
+ const args={queue,phone,lease:'lease',snapshot:{phase:'off'},device:{state:'stopped',busy:false}};
+ assert.equal(await replyWorkerTick(args),null);
+ assert.deepEqual(calls,[]);
+ queue.replySnapshot=async()=>({eligible:true,active:null});
+ queue.replyReserveResume=async()=>false;
+ assert.equal(await replyWorkerTick(args),'reply_changed');
+ assert.deepEqual(calls,[]);
+ queue.replyReserveResume=async()=>{calls.push('reserve');return true;};
+ assert.equal(await replyWorkerTick(args),'reply_resume');
+ assert.deepEqual(calls,['reserve','resume']);
+});
+
+test('shared reply worker inspects only bound evidence and retains manual review without confirming',async()=>{
+ const {replyWorkerTick}=await import('../supabase/functions/mobilerun-booking-relay/reply.mjs');
+ const calls=[],scope={chat:'甲',references:['ref']};
+ const queue={replySnapshot:async()=>({eligible:false,active:{id:'scan',status:'running',taskId:'bound-task',scope}}),
+  replyFinish:async(...args)=>{calls.push(args);return true;},replyAbandon:async()=>{calls.push('abandon');return true;}};
+ const phone={inspectReplyScan:async entry=>{assert.equal(entry.taskId,'bound-task');return {terminal:true,outcome:'observed',candidates:['ref'],review:['risk']};}};
+ const args={queue,phone,lease:'lease',snapshot:{phase:'owned',active:null,queued:1},device:{state:'ready',busy:false}};
+ assert.equal(await replyWorkerTick(args),'reply_review');
+ assert.deepEqual(calls,[['lease','scan','bound-task','observed',['ref','risk']]]);
+ calls.length=0;queue.replySnapshot=async()=>({eligible:false,active:{id:'scan',status:'running',taskId:'bound-task',scope:null}});
+ phone.inspectReplyScan=async()=>{throw Error('must never inspect revoked scope');};
+ assert.equal(await replyWorkerTick({...args,device:{state:'ready',busy:true}}),'reply_wait');
+ assert.deepEqual(calls,[]);
+ assert.equal(await replyWorkerTick(args),'reply_review');assert.deepEqual(calls,['abandon']);
+});
+
+test('ordinary relay uses same lease and never requests boot when reply capability is off',async()=>{
+ const {relayTick}=await import('../supabase/functions/mobilerun-booking-relay/queue.mjs');
+ const calls=[];
+ const queue={acquire:async()=>{calls.push('acquire');return 'lease';},
+  release:async l=>calls.push('release:'+l),snapshot:async()=>({phase:'off',enabled:true,queued:0,active:null}),
+  replySnapshot:async()=>({eligible:false,active:null}),replyReserveResume:async()=>{throw Error('must not boot');}};
+ const phone={status:async()=>({state:'stopped',busy:false}),resume:async()=>{throw Error('must not boot');}};
+ assert.equal(await relayTick({queue,phone}),'wait');
+ assert.deepEqual(calls,['acquire','release:lease']);
+});
+
+test('reply submit ambiguity remains in flight; normal queue cannot run while scan reconciles',async()=>{
+ const {relayTick}=await import('../supabase/functions/mobilerun-booking-relay/queue.mjs');
+ const calls=[];
+ let state=null,normalQueued=0;
+ const queue={acquire:async()=> 'lease',release:async()=>{},snapshot:async()=>({phase:'owned',enabled:true,queued:normalQueued,active:null}),
+  replySnapshot:async()=>({eligible:!state,active:state}),
+  replyClaim:async()=>{calls.push('claim');state={status:'submitting',id:'scan',expired:false};return {id:'scan'};},
+  replyBind:async()=>{throw Error('no task ID was returned');},
+  replyAbandon:async()=>{calls.push('abandon');state=null;return true;},
+  claim:async()=>{throw Error('normal claim cannot occur until unknown reply operation drains');}};
+ const phone={status:async()=>({state:'ready',busy:false}),submitReplyScan:async()=>{calls.push('submit');throw Error('synthetic unknown response');}};
+ assert.equal(await relayTick({queue,phone}),'reply_wait');
+ normalQueued=1;
+ assert.equal(await relayTick({queue,phone}),'reply_wait');
+ assert.deepEqual(calls,['claim','submit']);
+ state.expired=true;
+ assert.equal(await relayTick({queue,phone}),'reply_review');
+ assert.deepEqual(calls,['claim','submit','abandon']);
+});
+
+test('success candidates and uncertain quotes remain separate at the gated confirmation transaction',async()=>{
+ const {replyWorkerTick}=await load();
+ const calls=[];
+ const active={id:'scan',status:'running',taskId:'bound-task',scope};
+ const queue={replySnapshot:async()=>({eligible:false,active}),
+  replyFinish:async(...args)=>{calls.push(['review',...args]);return true;},
+  replyFinishVerified:async(...args)=>{calls.push(['verified',...args]);return true;}};
+ const phone={inspectReplyScan:async()=>({terminal:true,outcome:'observed',candidates:[a],review:[b]})};
+ const args={queue,phone,lease:'lease',snapshot:{phase:'owned',active:null,queued:0},device:{state:'ready',busy:false}};
+ assert.equal(await replyWorkerTick(args),'reply_finished');
+ assert.deepEqual(calls,[['verified','lease','scan','bound-task',[a],[b]]]);
+ calls.length=0;
+ phone.inspectReplyScan=async()=>({terminal:true,outcome:'observed',candidates:[],review:[b]});
+ assert.equal(await replyWorkerTick(args),'reply_review');
+ assert.deepEqual(calls,[['review','lease','scan','bound-task','observed',[b]]]);
+ calls.length=0;
+ phone.inspectReplyScan=async()=>({terminal:true,outcome:'uncertain',candidates:[],review:[]});
+ assert.equal(await replyWorkerTick(args),'reply_review');
+ assert.deepEqual(calls,[['review','lease','scan','bound-task','uncertain',[]]]);
+});
+
+test('reply metrics emit only after a durable terminal record, bounded and without private fields',async()=>{
+ const {replyWorkerTick}=await load();
+ const active={id:'scan',status:'running',taskId:'bound-task',scope};
+ const result={terminal:true,outcome:'observed',candidates:[a],review:[b],metrics:{providerQueueMs:100,providerRunMs:500,steps:2,taskCredits:0.1,private:a}};
+ let durable=true,receipt=result,observed=[],inspects=0;
+ const queue={replySnapshot:async()=>({eligible:false,active}),replyFinish:async()=>durable,replyFinishVerified:async()=>durable};
+ const phone={inspectReplyScan:async()=>{inspects++;return receipt;}};
+ const args={queue,phone,lease:'lease',snapshot:{phase:'owned',active:null,queued:0},device:{state:'ready',busy:false},onTaskMetrics:event=>observed.push(event)};
+ assert.equal(await replyWorkerTick(args),'reply_finished');
+ assert.deepEqual(observed,[{outcome:'reply_finished',providerQueueMs:100,providerRunMs:500,steps:2,taskCredits:0.1}]);
+ durable=false;assert.equal(await replyWorkerTick(args),'reply_changed');assert.equal(observed.length,1);
+ durable=true;receipt={...result,candidates:[],metrics:{providerQueueMs:-1,providerRunMs:501,steps:0.5,taskCredits:Infinity,private:b}};
+ assert.equal(await replyWorkerTick(args),'reply_review');assert.deepEqual(observed[1],{outcome:'reply_review',providerRunMs:501});
+ receipt={...result,terminal:false};assert.equal(await replyWorkerTick(args),'reply_wait');assert.equal(observed.length,2);
+ receipt=result;assert.equal(await replyWorkerTick({...args,onTaskMetrics:()=>{throw Error('logger unavailable');}}),'reply_finished');assert.equal(inspects,5);
+});
+
+// Documented AndroidState tree, synthetic content only. Compact live UI
+// matched these native LINE resource IDs during the authorized 09:09 test.
+const PKG='jp.naver.line.android';
+const screen=(children,chat=scope.chat)=>({phone_state:{packageName:PKG,keyboardVisible:false,isEditable:false},device_context:{screen_bounds:{width:1080,height:2400}},a11y_tree:{children:[
+ native('header_title',chat,[100,75,900,170]),...children]}});
+function native(id,text,bounds,children=[],extra={}){return {packageName:PKG,resourceId:PKG+':id/'+id,text,className:'android.widget.TextView',boundsInScreen:{left:bounds[0],top:bounds[1],right:bounds[2],bottom:bounds[3]},isVisibleToUser:true,isEnabled:true,isClickable:true,children,...extra};}
+const msg=(ref=a)=>'預約日期：2026-12-25\n預約時間：09:00\n預約識別碼：'+ref;
+const incoming=(ref=a,reply='幫您安排好了',text=msg(ref))=>native('chat_ui_row_text_message','',[110,600,565,930],[
+ native('chat_ui_replied_original','',[140,630,530,810],[native('chat_ui_content_text',text,[150,640,515,800])]),
+ native('chat_ui_message_text',reply,[140,830,530,915])]);
+const outgoing=(ref=a,text=msg(ref),bounds=[460,550,1040,995])=>native('chat_ui_row_text_message','',bounds,[native('chat_ui_message_text',text,[bounds[0]+20,bounds[1]+5,bounds[2]-20,bounds[3]-5])]);
+test('terminal reply requires direct native exact-room, incoming quote tap, outgoing full ID; all ambiguity or lost authority reviews',async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const deviceId='10000000-0000-4000-8000-000000000098';
+ const entry={...scope,id:a,dispatchLease:b,taskId:'scan-bound'};
+ const goodBefore=screen([incoming()]),goodAfter=screen([outgoing()]);
+ for(const scen of [
+  {name:'verified legacy bottom identifier',success:true},
+  {name:'official empty active-task string',emptyBusy:true,success:true},
+  {name:'verified prefix identifier',success:true,before:screen([incoming(a,'幫您安排好了','預約識別碼：'+a+'\n預約日期：2026-12-25\n預約時間：09:00')]),after:screen([outgoing(a,'預約識別碼：'+a+'\n預約日期：2026-12-25\n預約時間：09:00')])},
+  {name:'wrong header',before:screen([incoming()],'別群'),taps:0},
+  {name:'wrong app',before:{...goodBefore,phone_state:{packageName:'other.app'}},taps:0},
+  {name:'ordinary text',before:screen([native('chat_ui_row_text_message','',[110,600,565,930],[native('chat_ui_message_text','幫您安排好了',[140,830,530,915])])]),taps:0},
+  {name:'truncated',before:screen([incoming(a.slice(0,8)+'…')]),taps:0},
+  {name:'wrong reply text',before:screen([incoming(a,'還沒安排')]),taps:0},
+  {name:'duplicate matches',before:screen([incoming(),incoming()]),taps:0},
+  {name:'already visible original',before:screen([incoming(),outgoing()]),taps:0},
+  {name:'wrong order or direction',after:screen([outgoing(a,msg(a),[100,600,550,1000])])},
+  {name:'wrong reference',after:screen([outgoing(b)])},
+  {name:'quote and original differ',after:screen([outgoing(a,msg(a)+'\n不同資料')])},
+  {name:'duplicate originals',after:screen([outgoing(),outgoing()])},
+  {name:'cancelled original',after:screen([outgoing(a,'預約識別碼：'+a+'\n-----取消預約-----\n預約日期：2026-12-25\n預約時間：09:00')])},
+  {name:'duplicate reference in original',after:screen([outgoing(a,msg(a)+'\n預約識別碼：'+a)])},
+  {name:'wrong room after jump',after:screen([outgoing()],'別群')},
+  {name:'403 read',denyRead:true,taps:0},
+  {name:'wrong device',wrongDevice:true,taps:0},
+  {name:'busy device',busy:true,taps:0},
+  {name:'device busy field absent',unknownBusy:true,taps:0},
+  {name:'lease revoked before first native read',revokeAt:3,taps:0,reads:0},
+  {name:'lease revoked before tap',revokeAt:4,taps:0,reads:1},
+  {name:'lease revoked after tap',revokeAt:5,taps:1,reads:1},
+  {name:'lease revoked after native read',revokeAt:6,taps:1,reads:2},
+ ]){
+  const calls=[];let reads=0,auth=0;
+  const fetchImpl=async(url,opts)=>{calls.push([url,opts.method,opts.body]);
+   assert.ok(url.startsWith('https://api.mobilerun.ai/v1/'));
+   if(url.endsWith('/tasks/scan-bound'))return Response.json({task:{id:'scan-bound',deviceId,terminal:true,status:'completed',output:{outcome:'observed',chat:scope.chat,chatUnique:true,observations:[candidate()]}}});
+   if(url.endsWith('/devices/'+deviceId))return Response.json({id:scen.wrongDevice?'other':deviceId,state:'ready',platform:'android',...(scen.unknownBusy?{}:{activeTaskId:scen.busy?'another-task':scen.emptyBusy?'':null})});
+   if(url.endsWith('/ui-state')){if(scen.denyRead)return new Response('',{status:403});return Response.json(++reads===1?scen.before??goodBefore:scen.after??goodAfter);}
+   if(url.endsWith('/tap'))return new Response(null,{status:204});
+   assert.fail('unexpected request');
+  };
+  const phone=mobilerunPhone({key:'mock',deviceId,fetchImpl,authorizeReplyScan:async v=>{assert.deepEqual(v,entry);return ++auth< (scen.revokeAt??Infinity);}});
+  assert.deepEqual(await phone.inspectReplyScan(entry),{terminal:true,outcome:'observed',candidates:scen.success?[a]:[],review:scen.success?[]:[a]},scen.name);
+  const taps=calls.filter(x=>x[0].endsWith('/tap'));assert.equal(taps.length,scen.taps??1,scen.name);
+  if(taps.length)assert.deepEqual(JSON.parse(taps[0][2]),{x:335,y:720},scen.name);
+  assert.ok(reads<=2,scen.name);if(scen.reads!==undefined)assert.equal(reads,scen.reads,scen.name);
+ }
+});

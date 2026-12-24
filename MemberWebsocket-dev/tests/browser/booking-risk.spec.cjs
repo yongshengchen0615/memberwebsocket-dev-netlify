@@ -32,7 +32,9 @@ for(const width of [390,1280])test(`BOOKING_RISK_RELEASE_${width} — no appeal 
   await page.addScriptTag({path:path.resolve(__dirname,'../../admin/booking-risk.js')});await page.exposeFunction('riskRequest',request);
   await page.evaluate(data=>window.BookingRiskSettings.mount(document.querySelector('main'),{data,request:window.riskRequest}),await request('get'));
   await expect(page.getByText('會員申覆')).toHaveCount(0);await expect(page.getByRole('button',{name:'記錄回覆'})).toHaveCount(0);
-  await page.getByLabel('撤銷／解除原因（必填）').fill('核對後人工解除');
+  await page.getByRole('button',{name:'人工解除',exact:true}).click();
+  await expect(page.getByRole('status')).toContainText('原因');expect((await x.status()).restricted).toBe(true);
+  await page.getByLabel('人工解除限制原因（必填）').fill('核對後人工解除');
   await page.getByRole('button',{name:'人工解除',exact:true}).click();
   await expect(page.getByRole('status')).toContainText('已人工解除');expect((await x.status()).restricted).toBe(false);
   const audit=await h.q("select action from S.booking_audit_events where action in ('BOOKING_RISK_RESOLVE','BOOKING_RISK_RELEASE')");

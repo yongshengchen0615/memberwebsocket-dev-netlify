@@ -226,6 +226,18 @@
               </div>
             </div>
           </form>
+          <details id="bookingReplySettings" class="booking-admin-settings-block" hidden>
+            <summary>LINE 預約回覆辨識</summary>
+            <p class="field-help">只辨識引用原始預約的明確成功回覆；其他訊息不通知會員。已確認 LINE 引用可找到原始預約；自動辨識仍待安全驗證，目前儲存設定不會啟動手機或通知會員。</p>
+            <form class="booking-admin-form" novalidate>
+              <label class="booking-admin-toggle"><input type="checkbox" id="bookingReplyEnabled" disabled><span>啟用 LINE 預約回覆辨識</span></label>
+              <label class="booking-admin-settings-field">檢查間隔（分鐘）<input type="number" id="bookingReplyMinutes" min="1" max="1440" step="1" inputmode="numeric" disabled></label>
+              <fieldset id="bookingReplyRooms" disabled><legend>辨識聊天室</legend></fieldset>
+              <div id="bookingReplyReviews"></div>
+              <p id="bookingReplyStatus" role="status" aria-live="polite"></p>
+              <div class="booking-admin-settings-action-buttons"><button class="button button-outline" type="button" id="bookingReplyReload">重新讀取辨識設定</button><button class="button button-dark" type="submit" id="bookingReplySave" disabled>儲存辨識設定</button></div>
+            </form>
+          </details>
         </section>
 
 
@@ -477,6 +489,7 @@
     els.bookingTab.addEventListener('click', activateBookingPanel);
     PRIMARY_TAB_IDS.forEach((id) => document.getElementById(id)?.addEventListener('click', deactivateBookingPanel));
     els.bookingAdminSettingsForm.addEventListener('submit', saveSettings);
+    mountReplySettings();
     els.bookingAdminMessagesForm.addEventListener('submit', saveMessages);
     els.bookingAdminMessagesForm.addEventListener('input', (event) => {
       if (!MESSAGE_INPUT_IDS.includes(event.target?.id)) return;
@@ -748,6 +761,7 @@
     if (state.subtab === 'queue') setQueueMode(state.queueMode);
     else if (native && wasQueue && state.queueMode === 'accessible') setQueueMode('standard');
     if (state.subtab === 'risk') loadRiskSettingsAfterRegrant();
+    syncReplySettings();
   }
 
   function activateBookingPanel() {
@@ -924,6 +938,98 @@
     els.bookingTab.setAttribute('aria-selected', 'false');
     els.bookingPanel.classList.add('hidden');
     window.dispatchEvent(new CustomEvent('member-admin:booking-calendar-closed'));
+  }
+
+  // Isolate reply-recognition controls from the existing reservation-settings save.
+  let replyUi, replyScope, replyData, replyRequest, replySequence = 0;
+  function currentReplyScope() {
+    const session=window.MemberAdminSession?.get?.(), config=session?.config;
+    if(window.NativeAdminWorkbench||window.BusinessWorkspace?.allows('booking')!==true||
+      !canUseBookingSetting('shared')||config?.mobilerunReplySettingsPreview!==true||!config.supabaseUrl||
+      !config.business||!session.idToken||
+      (window.BusinessContext?.slug&&window.BusinessContext.slug!==config.business))return null;
+    return {business:config.business,idToken:session.idToken,key:config.supabasePublishableKey,origin:new URL(config.supabaseUrl).origin,generation:window.BusinessContext?.generation};
+  }
+  function sameReplyScope(a,b){return Boolean(a&&b&&a.business===b.business&&a.idToken===b.idToken&&a.key===b.key&&a.origin===b.origin&&a.generation===b.generation);}
+  function replyControls(){
+    if(!replyUi)return;
+    const {enabled,minutes,rooms,save,reload}=replyUi;
+    enabled.disabled=Boolean(replyRequest||!replyData);
+    minutes.disabled=rooms.disabled=enabled.disabled||!enabled.checked;
+    save.disabled=enabled.disabled;reload.disabled=Boolean(replyRequest);
+  }
+  function clearReplySettings(){
+    if(!replyUi)return;
+    replySequence++;replyRequest?.abort();replyRequest=null;replyScope=null;replyData=null;
+    replyUi.section.open=false;replyUi.section.hidden=true;replyUi.enabled.checked=false;
+    replyUi.minutes.value='';replyUi.rooms.replaceChildren(Object.assign(document.createElement('legend'),{textContent:'辨識聊天室'}));
+    replyUi.reviews.replaceChildren();replyUi.status.textContent='';replyControls();
+  }
+  function syncReplySettings(){
+    if(!replyUi)return;
+    const scope=currentReplyScope();
+    if(!sameReplyScope(scope,replyScope)){clearReplySettings();replyScope=scope;}
+    replyUi.section.hidden=!scope;
+  }
+  function renderReplySettings(value){
+    if(typeof value?.enabled!=='boolean'||!Number.isInteger(value.intervalMinutes)||value.intervalMinutes<1||
+      value.intervalMinutes>1440||!Array.isArray(value.rooms))throw Error('Invalid reply settings');
+    replyData=value;replyUi.enabled.checked=value.enabled;replyUi.minutes.value=String(value.intervalMinutes);
+    replyUi.rooms.replaceChildren(Object.assign(document.createElement('legend'),{textContent:'辨識聊天室'}));
+    for(const room of value.rooms){
+      if(typeof room.id!=='string'||typeof room.name!=='string')continue;
+      const label=document.createElement('label');label.className='booking-admin-toggle';
+      const input=document.createElement('input');input.type='checkbox';input.value=room.id;input.checked=room.selected===true;
+      const title=document.createElement('span');title.textContent=room.name;title.style.overflowWrap='anywhere';
+      label.append(input,title);replyUi.rooms.append(label);
+    }
+    if(!value.rooms.length)replyUi.rooms.append(Object.assign(document.createElement('p'),{textContent:'請先儲存此商家的轉傳聊天室。'}));
+    replyUi.reviews.replaceChildren();
+    for(const review of (Array.isArray(value.reviews)?value.reviews.slice(0,20):[])){
+      const reason={source_unverified:'回覆來源待人工確認',read_uncertain:'讀取結果不明'}[review.reason];
+      if(!reason||!Number.isInteger(review.count)||review.count<0)continue;
+      const date=new Date(review.checkedAt);if(!Number.isFinite(date.getTime()))continue;
+      const line=document.createElement('p');line.textContent=reason+(review.count?' · '+review.count+' 筆':'')+' · '+date.toLocaleString('zh-TW',{timeZone:'Asia/Taipei'});replyUi.reviews.append(line);
+    }
+    replyControls();
+  }
+  async function runReplySettings(write){
+    syncReplySettings();
+    if(!replyScope||replyRequest||write&&!replyData)return;
+    const scope=replyScope, seq=++replySequence;
+    const data=write?{enabled:replyUi.enabled.checked,intervalMinutes:Number(replyUi.minutes.value),
+      destinations:[...replyUi.rooms.querySelectorAll('input:checked')].map(input=>input.value),revision:replyData.revision??null}:{};
+    if(write&&(!Number.isInteger(data.intervalMinutes)||data.intervalMinutes<1||data.intervalMinutes>1440||data.enabled&&!data.destinations.length)){
+      replyUi.status.textContent='請設定 1–1440 分鐘，啟用時至少勾選一個聊天室。';return;
+    }
+    const controller=new AbortController();replyRequest=controller;replyData=null;replyControls();
+    // timer-policy: deadline; reason=bound settings read or uncertain save without automatic retry; cleanup=finally or session revoke abort; test=admin-booking-settings-grants.spec.cjs
+    const timer=setTimeout(()=>controller.abort(),write?30000:15000);
+    const valid=()=>seq===replySequence&&sameReplyScope(scope,currentReplyScope());
+    replyUi.status.textContent=write?'正在儲存…':'讀取中…';
+    try{
+      const response=await fetch(scope.origin+'/functions/v1/platform-api',{method:'POST',cache:'no-store',signal:controller.signal,
+        headers:{'Content-Type':'application/json',apikey:String(scope.key||'')},body:JSON.stringify({action:'platform.mobilerun.reply.'+(write?'save':'read'),business:scope.business,idToken:scope.idToken,...data})});
+      const result=await response.json();if(!response.ok||result?.ok!==true)throw Error('Unavailable');
+      if(valid()){renderReplySettings(result.data);replyUi.status.textContent=write?'已儲存辨識設定。':'';}
+    }catch{
+      if(valid())replyUi.status.textContent=write?'無法確認是否儲存，請重新讀取後再操作。':'暫時無法讀取辨識設定。';
+    }finally{
+      clearTimeout(timer);
+      if(valid()){replyRequest=null;replyControls();}else if(seq===replySequence)clearReplySettings();
+    }
+  }
+  function mountReplySettings(){
+    const section=document.getElementById('bookingReplySettings');if(!section)return;
+    const byId=suffix=>document.getElementById('bookingReply'+suffix);
+    replyUi={section,enabled:byId('Enabled'),minutes:byId('Minutes'),rooms:byId('Rooms'),reviews:byId('Reviews'),status:byId('Status'),save:byId('Save'),reload:byId('Reload')};
+    section.addEventListener('toggle',()=>{if(section.open&&!replyData&&!replyRequest)void runReplySettings(false);});
+    replyUi.enabled.addEventListener('change',replyControls);
+    replyUi.reload.addEventListener('click',()=>void runReplySettings(false));
+    section.querySelector('form').addEventListener('submit',event=>{event.preventDefault();void runReplySettings(true);});
+    window.addEventListener('member-admin-session-cleared',clearReplySettings);
+    window.addEventListener('pagehide',clearReplySettings);
+    syncReplySettings();
   }
 
   async function context() {
@@ -2089,6 +2195,7 @@
   // bootstrap. When access returns, re-fetch the authoritative catalog before
   // rebuilding the still-open type editor's options; keep its unsaved fields.
   window.addEventListener('member-admin:features-updated', () => {
+    syncReplySettings();
     const benefitsForm=els.bookingAdminCrudModalBody?.querySelector('[data-native-booking-benefits]');
     if(benefitsForm && benefitsForm.dataset.nativeBookingBenefits!==nativeBookingBenefitsRights())closeModal(true);
     if(window.NativeAdminWorkbench && els.bookingAdminQueue && rootBookingQueueVisible())renderBookings();
@@ -3663,9 +3770,6 @@
           noShow.setAttribute('aria-label', visibleReason ? `爽約：${visibleReason}` : '爽約');
           if (!isPhoneBooking(booking)) {
             actions.append(noShow);
-            const hint = document.createElement('small');
-            const reviewHint = visibleReason || noShowReviewHint(reason,state.booking.noShowRisk?.policy);
-            hint.textContent = reviewHint; hint.hidden = !reviewHint; actions.append(hint);
           }
         }
         if (booking.status === 'pending') {
@@ -4726,7 +4830,7 @@
     const rows=[...(state.rootStatusResult?.bookings||[]),...(state.rootEditDay?.bookings||[]),...(state.booking.bookings||[])];
     for(const button of document.querySelectorAll('[data-no-show-id]')){
       const booking=rows.find(row=>String(row.bookingId)===button.dataset.noShowId);
-      if(!booking||booking.noShowAt)continue;
+      if(!booking)continue;
       const raw=String(booking.startAt||'');
       const start=Date.parse(/(?:Z|[+-]\d{2}:?\d{2})$/.test(raw)?raw:raw+'+08:00');
       const deadline=start+policy.grace_minutes*60000;
@@ -4744,9 +4848,6 @@
       const visibleReason=noShowDisplayReason(reason);
       button.disabled=Boolean(reason)||state.busy;button.title=visibleReason;
       button.setAttribute('aria-label',visibleReason ? `爽約：${visibleReason}` : '爽約');
-      const hint=button.nextElementSibling;
-      const reviewHint=visibleReason||noShowReviewHint(reason,state.booking.noShowRisk?.policy);
-      if(hint?.tagName==='SMALL') { hint.textContent=reviewHint; hint.hidden=!reviewHint; }
     }
     scheduleNoShowReviewBoundary();
   }
@@ -4755,12 +4856,7 @@
     return reason === NO_SHOW_EARLY_REASON ? '' : reason;
   }
 
-  function noShowReviewHint(reason,policy) {
-    return !reason && policy?.enabled===true ? '爽約待審核' : '';
-  }
-
   function noShowUnavailableReason(booking, policy = {}) {
-    if (booking.status==='confirmed' && booking.noShowAt) return '此筆爽約已撤銷。';
     if (booking.receiptSubmissionId || String(booking.requestId || '').startsWith('receipt-register:')) return '快照請使用獨立審核流程。';
     if (!['pending', 'confirmed'].includes(booking.status)) return '只有待確認或已確認的一般預約可標記。';
     if (booking.cancellationRequestedAt && !booking.cancellationReviewedAt) return '預約資料尚未更新，請重新讀取後再操作。';
@@ -4899,7 +4995,6 @@
     submit.title=visibleReason;
     if(visibleReason)submit.setAttribute('aria-label','爽約：'+visibleReason);
     actions.append(submit);
-    const hint=document.createElement('small');hint.textContent=visibleReason||noShowReviewHint(reason,state.booking.noShowRisk?.policy);hint.hidden=!hint.textContent;actions.append(hint);
     if(!card.contains(actions))card.append(actions);
   }
 
@@ -4913,20 +5008,19 @@
     const scope=window.BusinessContext?.generation;
     const current=()=>scope===window.BusinessContext?.generation&&canUseBookingSetting('risk')&&(!origin||origin.current());
     els.bookingAdminCrudModalTitle.textContent='撤銷爽約';
-    els.bookingAdminCrudModalBody.innerHTML='<form class="booking-admin-form"><p>撤銷後將回到確認預約，重新核對這次爽約造成的計次及限制，保留原操作紀錄。</p><label>撤銷原因<textarea name="reason" required maxlength="500"></textarea></label><div data-modal-message class="form-message hidden"></div><div class="booking-admin-modal-actions"><button data-cancel type="button" class="button button-outline">返回</button><button type="submit" class="button button-dark">確認撤銷</button></div></form>';
+    els.bookingAdminCrudModalBody.innerHTML='<form class="booking-admin-form"><p>撤銷後將回到確認預約，重新核對這次爽約造成的計次及限制，保留原操作紀錄。</p><div data-modal-message class="form-message hidden"></div><div class="booking-admin-modal-actions"><button data-cancel type="button" class="button button-outline">返回</button><button type="submit" class="button button-dark">確認撤銷</button></div></form>';
     const form=els.bookingAdminCrudModalBody.querySelector('form');
     form.querySelector('[data-cancel]').addEventListener('click',closeModal);
     form.addEventListener('submit',async event=>{
       event.preventDefault();if(state.busy||!form.reportValidity()||!current())return;
-      const reason=form.elements.reason.value.trim();if(!reason)return;
       const submit=form.querySelector('[type=submit]');submit.disabled=true;
       let succeeded=false;
       await runModalAction(async()=>{
         if(origin){
-          const result=await window.NativeAdminWorkbench.request('admin.booking.status.no-show-restore',{bookingId:booking.bookingId,expectedUpdatedAt:booking.updatedAt,adminNote:reason});
+          const result=await window.NativeAdminWorkbench.request('admin.booking.status.no-show-restore',{bookingId:booking.bookingId,expectedUpdatedAt:booking.updatedAt});
           if(result?.booking?.bookingId!==booking.bookingId||result.booking.status!=='confirmed')throw clientError('API_RESPONSE_UNCERTAIN','無法確認是否已撤銷，請重新讀取預約。');
         }else{
-          await bookingRiskRequest('revoke',{bookingId:booking.bookingId,expectedUpdatedAt:booking.updatedAt,reason});
+          await bookingRiskRequest('revoke',{bookingId:booking.bookingId,expectedUpdatedAt:booking.updatedAt});
         }
         if(!current())return false;
         succeeded=true;
@@ -4942,22 +5036,39 @@
     const reason = noShowUnavailableReason(booking,policy);
     if (reason) { showMessage(els.bookingAdminQueueMessage, reason, 'error'); return; }
     els.bookingAdminCrudModalTitle.textContent = '確認標記爽約';
-    const impact = policy?.enabled ? `爽約會依目前政策計次；預約時間須超過 ${Number(policy.grace_minutes) || 0} 分鐘，達門檻時限制新的線上預約。` : '爽約政策目前停用；保留這筆爽約紀錄，不依政策執行限制。';
-    els.bookingAdminCrudModalBody.innerHTML = `<form class="booking-admin-form"${native?' data-native-booking-no-show':''}><p>${escapeHtml(booking.memberDisplayName || '會員')} · ${escapeHtml(booking.memberCode || '')}</p><p>預約：${escapeHtml(booking.bookingId || '')}</p><p>${escapeHtml(booking.startAt || '')}–${escapeHtml(booking.endAt || '')}（台北）</p><p>確認此會員未到場？此操作不核銷票券、不扣點；僅解除本筆未使用票券的保留。</p><p>${escapeHtml(impact)}</p><label><input type="checkbox" required> 我已人工核對，確認這筆預約爽約。</label><div data-modal-message class="form-message hidden"></div><div class="booking-admin-modal-actions"><button data-cancel type="button" class="button button-outline">返回</button><button type="submit" class="button button-danger">確認標記爽約</button></div></form>`;
+    const validThreshold = Number.isInteger(policy?.threshold_count) && policy.threshold_count > 0 &&
+      Number.isInteger(policy?.lookback_days) && policy.lookback_days > 0 &&
+      Number.isInteger(policy?.duration_count) && policy.duration_count > 0 && ['weeks','months'].includes(policy.duration_unit);
+    const impact = policy?.enabled ? `爽約會依目前政策計次（寬限 ${Number(policy.grace_minutes) || 0} 分鐘）。${validThreshold ? `最近 ${policy.lookback_days} 天達 ${policy.threshold_count} 次，限制新線上預約 ${policy.duration_count} ${policy.duration_unit==='weeks'?'週':'個月'}。` : '達門檻時限制新的線上預約。'}` : '爽約制度目前停用；仍保留本次紀錄，不依政策執行限制。';
+    const parseTaipei = raw => {
+      const text=String(raw||'');
+      return new Date(/(?:Z|[+-]\d{2}:?\d{2})$/.test(text)?text:text+'+08:00');
+    };
+    const start=parseTaipei(booking.startAt),end=parseTaipei(booking.endAt);
+    const fdate=new Intl.DateTimeFormat('zh-TW',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'});
+    const ftime=new Intl.DateTimeFormat('zh-TW',{timeZone:'Asia/Taipei',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+    const startText=Number.isFinite(start.getTime())?fdate.format(start)+' '+ftime.format(start):'未提供';
+    const endText=Number.isFinite(end.getTime())?(Number.isFinite(start.getTime())&&fdate.format(start)===fdate.format(end)?ftime.format(end):fdate.format(end)+' '+ftime.format(end)):'未提供';
+    els.bookingAdminCrudModalBody.innerHTML = `<form class="booking-admin-form booking-no-show-confirm"${native?' data-native-booking-no-show':''}><section class="booking-no-show-summary" aria-label="預約摘要"><strong>${escapeHtml(booking.memberDisplayName || '會員')}</strong><span>${escapeHtml(booking.memberCode || '')}</span><strong>${escapeHtml(startText)}–${escapeHtml(endText)}</strong><small>預約編號：${escapeHtml(booking.bookingId || '')}</small></section><section class="booking-no-show-impact"><strong>標記後的影響</strong><p>${escapeHtml(impact)}</p><p>不核銷票券、不扣點；僅解除本筆未使用票券的保留。</p></section><label class="booking-no-show-check"><input type="checkbox" required><span>我已人工核對，確認這筆預約爽約。</span></label><div data-modal-message class="form-message hidden"></div><div class="booking-admin-modal-actions"><button data-cancel type="button" class="button button-outline">返回</button><button type="submit" class="button button-danger" disabled>確認標記爽約</button></div></form>`;
     const form = els.bookingAdminCrudModalBody.querySelector('form');
     form.querySelector('[data-cancel]').addEventListener('click', closeModal);
+    const check=form.querySelector('input[type=checkbox]'), submit=form.querySelector('[type=submit]');
+    let submitLocked=false;
+    const updateSubmit=()=>{submit.disabled=submitLocked||!check.checked||state.busy||Boolean(native&&!native.current());};
+    check.addEventListener('change',updateSubmit);
     form.addEventListener('submit', async e => {
-      e.preventDefault(); if (!form.reportValidity() || state.busy) return;
-      const submit=form.querySelector('[type=submit]'); submit.disabled=true; submit.textContent='正在標記…';
+      e.preventDefault(); if (!check.checked || !form.reportValidity() || state.busy || submit.disabled) return;
+      submit.disabled=true; submit.textContent='正在標記…';
       if (!native) {
         await runModalAction(() => bookingRequest('admin.booking.status.update', {
           bookingId:booking.bookingId,expectedUpdatedAt:booking.updatedAt,status:'no_show',adminNote,
         }, true));
-        submit.disabled=false;submit.textContent='確認標記爽約';
+        submit.disabled=!check.checked;submit.textContent='確認標記爽約';
         return;
       }
       let requiresRead=false;
       if (!native.current()) {
+        submitLocked=true;
         showMessage(form.querySelector('[data-modal-message]'),'預約頁面已變更，請重新讀取。','error');
         return;
       }
@@ -4989,7 +5100,8 @@
           showMessage(els.bookingAdminQueueMessage,'已標記爽約，請重新讀取預約。','error');
         }
       },false);
-      submit.disabled=requiresRead||!native.current();
+      submitLocked=requiresRead||!native.current();
+      updateSubmit();
       submit.textContent='確認標記爽約';
     });
     showModal();
