@@ -2533,7 +2533,9 @@ for(const width of [390,1280])test('BOOKING_NO_SHOW_'+width+' — explicit confi
  info.fixture.bookings[0].startAt='2000-01-01T10:00:00+08:00';info.fixture.bookings[0].endAt='2000-01-01T10:30:00+08:00';
  await booking(p,'bookingAdminQueueSubtab');const row=await expandGeneralBooking(p);
  await row.getByRole('button',{name:'爽約',exact:true}).click();await expect(p.locator('#bookingAdminCrudModal')).toContainText('不核銷票券、不扣點');
- await p.locator('#bookingAdminCrudModal button[type="submit"]').click();expect(calls(info.fixture,'admin.booking.status.update')).toHaveLength(0);
+ await expect(p.locator('#bookingAdminCrudModal button[type="submit"]')).toBeDisabled();
+ await p.locator('#bookingAdminCrudModal form').evaluate(form=>form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));
+ expect(calls(info.fixture,'admin.booking.status.update')).toHaveLength(0);
  await p.locator('#bookingAdminCrudModal input[type="checkbox"]').check();await p.locator('#bookingAdminCrudModal button[type="submit"]').click();
  await expect(p.locator('#bookingAdminCrudModal')).toBeHidden();expect(info.fixture.bookings[0].status).toBe('no_show');expect(calls(info.fixture,'admin.booking.status.update')).toHaveLength(1);
  expect(calls(info.fixture,'admin.booking.status.complete')).toHaveLength(0);await expect(p.locator('#bookingAdminPendingCount')).toHaveText('0');
@@ -2722,11 +2724,18 @@ test('BOOKING_NO_SHOW_RESTORE — ordinary administrator returns corrected booki
  saved.startAt='2000-01-01T10:00:00+08:00';saved.endAt='2000-01-01T10:30:00+08:00';saved.noShowAt='2000-01-01T11:00:00+08:00';
  await booking(p,'bookingAdminQueueSubtab');await p.locator('[data-booking-filter="no_show"]').click();
  const row=await expandGeneralBooking(p);await row.getByRole('button',{name:'撤銷爽約',exact:true}).click();
- const modal=p.locator('#bookingAdminCrudModal');const reason=modal.locator('label').filter({hasText:'撤銷原因'});await expect(reason).toHaveCount(1);await reason.locator('textarea[name=reason]').fill('誤判核對');
+ const modal=p.locator('#bookingAdminCrudModal');await expect(modal.locator('textarea[name=reason]')).toHaveCount(0);
  await modal.getByRole('button',{name:'確認撤銷'}).click();await expect(modal).toBeHidden();
  expect(saved.status).toBe('confirmed');expect(calls(info.fixture,'admin.booking.risk.revoke')).toHaveLength(1);
+ expect(calls(info.fixture,'admin.booking.risk.revoke')[0].payload.reason).toBe(undefined);
  await expect(p.locator('#bookingAdminQueue')).toContainText('已確認');
  await expect(p.locator('#bookingAdminQueue').getByRole('button',{name:'撤銷爽約'})).toHaveCount(0);
+ const restored=await expandGeneralBooking(p);await expect(restored.locator('[data-no-show-id]')).toBeEnabled();await expect(restored.locator('[data-no-show-id] + small')).toHaveCount(0);
+ await restored.locator('[data-no-show-id]').click();
+ await expect(modal.locator('button[type=submit]')).toBeDisabled();
+ await modal.locator('input[type=checkbox]').check();await expect(modal.locator('button[type=submit]')).toBeEnabled();
+ await modal.locator('button[type=submit]').click();await expect(modal).toBeHidden();
+ expect(saved.status).toBe('no_show');expect(calls(info.fixture,'admin.booking.status.update')).toHaveLength(1);
 });
 
 test('BOOKING_NO_SHOW_GRACE_LIVE — elapsed appointment prompts manual review without an automatic write',async({page:p},info)=>{
@@ -2735,8 +2744,8 @@ test('BOOKING_NO_SHOW_GRACE_LIVE — elapsed appointment prompts manual review w
  b.startAt=new Date(Date.now()-15*60000+8000).toISOString();b.endAt=new Date(Date.parse(b.startAt)+30*60000).toISOString();
  await booking(p,'bookingAdminQueueSubtab');await p.locator('[data-booking-filter="confirmed"]').click();
  const row=await expandGeneralBooking(p),action=row.locator('[data-no-show-id]');
- await expect(action).toBeDisabled();
- await expect(row.locator('small').filter({hasText:/^爽約待審核$/})).toBeVisible({timeout:12000});
- await expect(action).toBeEnabled();expect(calls(info.fixture,'admin.booking.status.update')).toHaveLength(0);
+ await expect(action).toBeDisabled();await expect(row.locator('[data-no-show-id] + small')).toHaveCount(0);
+ await expect(action).toBeEnabled({timeout:12000});
+ await expect(row.locator('small').filter({hasText:/^爽約待審核$/})).toHaveCount(0);expect(calls(info.fixture,'admin.booking.status.update')).toHaveLength(0);
  expect(b.status).toBe('confirmed');
 });

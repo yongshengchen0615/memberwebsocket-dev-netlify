@@ -11,7 +11,7 @@
   // Share only reads that are already safe to repeat. Never merge mutations or
   // login status checks: a takeover during a check needs a fresh server result.
   const SHARED_READ_ACTIONS = new Set([
-    'user.booking.bootstrap', 'user.booking.slots', 'user.booking.benefits',
+    'user.booking.bootstrap', 'user.booking.no-show-history', 'user.booking.slots', 'user.booking.benefits',
     'user.booking.receipt.list', 'user.booking.receipt.options', 'user.member.bootstrap',
     'user.booking.group.bootstrap', 'user.booking.group.slots',
     'member.list',

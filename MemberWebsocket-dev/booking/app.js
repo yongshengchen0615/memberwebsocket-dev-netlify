@@ -29,6 +29,11 @@
     historyDate: '',
     historyMemberId: '',
     historyOpen: false,
+    historyOnlyNoShow:false,
+    historyNoShowBookings:[],
+    noShowHistoryRequest:null,
+    noShowHistoryAllowed:false,
+    noShowHistoryTimer:0,
     historyRequest: null,
     historyLoadedDate: '',
     historyFailure: '',
@@ -97,16 +102,22 @@
     });
     window.addEventListener('booking:history-date-selected', (event) => {
       const date = String(event.detail?.date || '');
-      if (!state.historyOpen || date !== state.historyDate) resetDayHistory();
+      const noShowHistoryOnly=event.detail?.noShowHistoryOnly===true;
+      if (!state.historyOpen || date !== state.historyDate || noShowHistoryOnly !== state.historyOnlyNoShow) resetDayHistory();
       state.historyDate = date;
+      state.historyOnlyNoShow=noShowHistoryOnly;
       state.historyOpen = true;
       if (!loadDayHistory()) renderBookings({ recordsOnly: true });
     });
     window.addEventListener('booking:history-closed', () => {
       state.historyOpen = false;
+      state.historyOnlyNoShow=false;
       resetDayHistory();
     });
     window.addEventListener('booking:grace-expired', () => { if (state.historyOpen) renderBookings({recordsOnly:true}); });
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden&&state.data.today)renderNoShowHistory();});
+    window.addEventListener('member:access-ended',clearNoShowHistory);
+    window.addEventListener('booking:startup-failed',clearNoShowHistory);
     els.retryBookingHistoryButton?.addEventListener('click', loadDayHistory);
     window.addEventListener('booking:member-loaded', event => {
       const memberId = String(event.detail?.profile?.lineUserId || '');
@@ -115,6 +126,8 @@
       if (memberId !== state.historyMemberId && !initialPreview) {
         state.historyDate = '';
         state.historyOpen = false;
+        state.historyOnlyNoShow=false;
+        if(state.historyMemberId) clearNoShowHistory();
         resetDayHistory();
       }
       state.historyMemberId = memberId;
@@ -273,6 +286,7 @@
     state.historyLoadedDate = '';
     state.historyFailure = '';
     state.startupHistory = null;
+    state.historyNoShowBookings=[];
     if (els.bookingManagementStatus) {
       els.bookingManagementStatus.textContent = '';
       els.bookingManagementStatus.hidden = true;
@@ -289,28 +303,30 @@
   // or a successful write invalidates older responses without blocking booking actions.
   function loadDayHistory() {
     const date = state.historyDate;
-    if (!usesDayHistory() || !state.historyOpen || !date) return false;
-    if (state.historyRequest?.date === date) return true;
-    const request = {date, idToken: state.idToken, generation: window.BusinessContext?.generation || 0};
+    if ((!usesDayHistory()&&!state.historyOnlyNoShow) || !state.historyOpen || !date) return false;
+    if (state.historyRequest?.date === date && state.historyRequest?.noShowHistoryOnly===state.historyOnlyNoShow) return true;
+    const request = {date, noShowHistoryOnly:state.historyOnlyNoShow, idToken: state.idToken, generation: window.BusinessContext?.generation || 0};
     const isCurrent = () => state.historyRequest === request && state.historyOpen &&
       state.historyDate === date && state.idToken === request.idToken &&
-      (window.BusinessContext?.generation || 0) === request.generation && usesDayHistory();
+      (window.BusinessContext?.generation || 0) === request.generation && state.historyOnlyNoShow===request.noShowHistoryOnly && (usesDayHistory()||state.historyOnlyNoShow);
     state.historyRequest = request;
     state.startupTiming?.('首次讀取當日紀錄');
     state.historyFailure = '';
     renderBookings({recordsOnly: true});
     Promise.resolve()
       .then(() => window.BookingSystem.request(state.config, 'member', request.idToken,
-        'user.booking.bootstrap', {view: 'day-history', bookingDate: date, activeHistory: true}))
+        'user.booking.bootstrap', {view: 'day-history', bookingDate: date, activeHistory: true,...(request.noShowHistoryOnly?{noShowHistoryOnly:true}:{})}))
       .then(result => {
         if (!isCurrent()) return;
         if (result?.historyDate !== date || !Array.isArray(result.bookings) ||
           result.bookings.some(booking => booking?.bookingDate !== date)) {
           throw new Error('回傳的預約紀錄與選取日期不符。');
         }
-        const bookings = result.bookings.filter(isActiveBooking);
+        const bookings = result.bookings.filter(booking=>isActiveBooking(booking)&&(!request.noShowHistoryOnly||booking.status==='no_show'));
         const cancellationMode = result.cancellationMode || 'unavailable';
-        if (state.data.today) {
+        if(request.noShowHistoryOnly){
+          state.historyNoShowBookings=bookings;
+        } else if (state.data.today) {
           state.data.bookings = bookings;
           state.data.cancellationMode = cancellationMode;
         } else {
@@ -335,6 +351,7 @@
 
   async function refresh(showMessage = true) {
     const refreshSequence = ++state.refreshSequence;
+    if(state.noShowHistoryRequest){state.noShowHistoryRequest=null;const more=document.querySelector('#bookingNoShowHistory button[data-no-show-more]');if(more)more.disabled=false;}
     try {
       const [bookingData, profile] = await Promise.all([
         window.BookingSystem.request(state.config, 'member', state.idToken, 'user.booking.bootstrap', bootstrapView())
@@ -360,6 +377,7 @@
       const openDayRows = reuseOpenDay ? (state.startupHistory?.bookings || state.data.bookings) : null;
       const openDayCancellationMode = state.startupHistory?.cancellationMode || state.data.cancellationMode;
       if (!reuseOpenDay && usesDayHistory()) resetDayHistory();
+      state.noShowHistoryRequest=null;
       state.data = bookingData || state.data;
       if (Array.isArray(state.data.bookings)) state.data.bookings = state.data.bookings.filter(isActiveBooking);
       if (openDayRows) {
@@ -384,6 +402,8 @@
       }
       renderMemberProfile();
       renderBookingRestriction();
+      state.noShowHistoryAllowed=true;
+      renderNoShowHistory();
       renderServices();
       // Read-only catalog for dates requiring a telephone reservation.
       window.dispatchEvent(new CustomEvent('booking:services-updated', {
@@ -476,6 +496,109 @@
     state.restrictionExpiryTimer=window.setTimeout(renderBookingRestriction,Math.min(2147483647,Math.max(1,Math.ceil(expires-now))));
 
   }
+  function taipeiCivilDate() {
+    return new Date(currentServerTimeMs()+8*3600000).toISOString().slice(0,10);
+  }
+
+  function clearNoShowHistory() {
+    state.noShowHistoryAllowed=false;
+    state.noShowHistoryRequest=null;
+    window.clearTimeout(state.noShowHistoryTimer);
+    document.getElementById('bookingNoShowHistory')?.remove();
+  }
+
+  function validNoShowHistoryRecord(row) {
+    return row?.status==='no_show' && /^\d{4}-\d{2}-\d{2}$/.test(row.bookingDate||'') &&
+      /^\d{2}:\d{2}$/.test(row.startTime||'') && /^\d{2}:\d{2}$/.test(row.endTime||'');
+  }
+
+  // The authenticated bootstrap already resolves an exact notification booking,
+  // even when it is older than the first history page. Never infer its date from
+  // the link itself or page through unrelated records to find it.
+  function linkedPastNoShow(bookings = state.data.bookings || []) {
+    const id = new URLSearchParams(window.location.search).get('bookingId');
+    if (!id) return null;
+    const today = taipeiCivilDate();
+    return bookings.find(row => String(row.bookingId) === id && isActiveBooking(row) &&
+      validNoShowHistoryRecord(row) && row.bookingDate < today) || null;
+  }
+
+  function renderNoShowHistory() {
+    window.clearTimeout(state.noShowHistoryTimer);
+    if(!state.data.today||!state.noShowHistoryAllowed) return;
+    const today=taipeiCivilDate(), projection=state.data.noShowHistory;
+    const linked=linkedPastNoShow();
+    const source=Array.isArray(projection?.records)?[...projection.records,...(linked?[linked]:[])]:state.data.bookings||[];
+    const grouped=new Map();
+    for(const row of source.filter(validNoShowHistoryRecord)){
+      if(row.bookingDate>=today)continue;
+      const rows=grouped.get(row.bookingDate)||[];
+      if(!rows.some(x=>x.startTime===row.startTime&&x.endTime===row.endTime&&String(x.startAt||'').slice(0,10)===String(row.startAt||'').slice(0,10)&&String(x.endAt||'').slice(0,10)===String(row.endAt||'').slice(0,10)))rows.push(row);
+      grouped.set(row.bookingDate,rows);
+    }
+    if(source.some(row=>validNoShowHistoryRecord(row)&&row.bookingDate===today)){
+      const next=Date.parse(today+'T00:00:00+08:00')+86400000;
+      // timer-policy: deadline; reason=move confirmed no-show records to history at Taipei civil midnight without polling; cleanup=refresh or pagehide or member access ended; test=booking-calendar-day-records.spec.cjs
+      state.noShowHistoryTimer=window.setTimeout(()=>{renderNoShowHistory();window.dispatchEvent(new Event('booking:no-show-history-rollover'));},Math.max(1,Math.ceil(next-currentServerTimeMs())));
+    }
+    let section=document.getElementById('bookingNoShowHistory');
+    if(!grouped.size&&!projection?.more&&!projection?.unavailable){section?.remove();return;}
+    if(!section){
+      section=document.createElement('section');section.id='bookingNoShowHistory';section.className='booking-no-show-history';section.setAttribute('aria-labelledby','bookingNoShowHistoryTitle');
+    }
+    const activeDate=section.contains(document.activeElement)?document.activeElement.dataset.noShowDate:'';
+    const heading=document.createElement('h3');heading.id='bookingNoShowHistoryTitle';heading.textContent='爽約紀錄';
+    const list=document.createElement('div');list.className='booking-no-show-history-list';
+    for(const [date,rows] of [...grouped.entries()].sort(([a],[b])=>b.localeCompare(a))){
+      const button=document.createElement('button');button.type='button';button.className='calendar-day booking-date-item has-booking';button.dataset.noShowDate=date;
+      const label=document.createElement('strong');label.className='booking-date-label';label.textContent=date.replaceAll('-','/');
+      const times=document.createElement('span');times.className='calendar-booking-times';
+      rows.sort((a,b)=>a.startTime.localeCompare(b.startTime)).forEach(row=>{
+        const item=document.createElement('small');item.dataset.bookingTimeStatus='no_show';
+        const startDate=String(row.startAt||'').slice(0,10),endDate=String(row.endAt||'').slice(0,10);
+        item.textContent=(startDate&&startDate!==date?'隔日 ':'')+row.startTime+'–'+row.endTime+(endDate&&endDate!==date?'（隔日結束）':'')+' 爽約';item.title=item.textContent;times.append(item);
+      });
+      button.append(label,times);button.addEventListener('click',()=>window.dispatchEvent(new CustomEvent('booking:no-show-history-open',{detail:{date,trigger:button}})));
+      list.append(button);
+    }
+    section.replaceChildren(heading,list);
+    if(projection?.unavailable){const msg=document.createElement('p');msg.setAttribute('role','status');msg.textContent='爽約紀錄暫時無法載入。';const retry=document.createElement('button');retry.type='button';retry.className='button button-light';retry.textContent='重新載入爽約紀錄';retry.addEventListener('click',()=>refresh(false));section.append(msg,retry);}
+    if(projection?.more&&projection.nextCursor){
+      const more=document.createElement('button');more.type='button';more.className='button button-light';more.dataset.noShowMore='true';more.textContent='載入更多爽約紀錄';more.disabled=Boolean(state.noShowHistoryRequest);
+      more.addEventListener('click',()=>loadMoreNoShowHistory(more));section.append(more);
+      const info=document.createElement('p');info.id='bookingNoShowHistoryStatus';info.setAttribute('role','status');section.append(info);
+    }
+    const anchor=document.getElementById('bookingNoShowPolicy')||document.getElementById('bookingNotice');
+    anchor?.after(section);
+    if(activeDate)list.querySelector('[data-no-show-date="'+activeDate+'"]')?.focus({preventScroll:true});
+  }
+
+  async function loadMoreNoShowHistory(button) {
+    const projection=state.data.noShowHistory;
+    if(state.noShowHistoryRequest||!projection?.more||!projection.nextCursor)return;
+    const request={token:state.idToken,generation:window.BusinessContext?.generation||0,sequence:state.refreshSequence,projection};
+    state.noShowHistoryRequest=request;button.disabled=true;
+    const current=()=>state.noShowHistoryRequest===request&&state.idToken===request.token&&state.refreshSequence===request.sequence&&
+      (window.BusinessContext?.generation||0)===request.generation&&state.data.noShowHistory===projection;
+    try{
+      const next=await window.BookingSystem.request(state.config,'member',request.token,'user.booking.no-show-history',{cursor:projection.nextCursor});
+      if(!current())return;
+      const result=next?.noShowHistory||next;
+      if(!Array.isArray(result?.records)||result.records.some(row=>!validNoShowHistoryRecord(row))||typeof result.more!=='boolean'||
+        (result.more&&(!result.nextCursor||JSON.stringify(result.nextCursor)===JSON.stringify(projection.nextCursor))))throw new Error('紀錄暫時無法載入');
+      state.data.noShowHistory={records:[...projection.records,...result.records],more:result.more,nextCursor:result.nextCursor};
+      state.noShowHistoryRequest=null;renderNoShowHistory();
+      (document.querySelector('#bookingNoShowHistory [data-no-show-more]')||Array.from(document.querySelectorAll('#bookingNoShowHistory [data-no-show-date]')).at(-1))?.focus({preventScroll:true});
+    }catch{
+      if(current()){
+        state.noShowHistoryRequest=null;
+        const visibleButton=document.querySelector('#bookingNoShowHistory [data-no-show-more]');
+        if(visibleButton)visibleButton.disabled=false;
+        const msg=document.getElementById('bookingNoShowHistoryStatus');if(msg)msg.textContent='爽約紀錄暫時無法載入，請再試一次。';
+      }
+    }
+  }
+
   function renderMemberProfile(profile = state.profile || {}) {
     const name = String(profile.displayName || els.memberName.textContent || 'LINE 會員');
     els.memberName.textContent = name;
@@ -1521,16 +1644,17 @@
   }
 
   function renderBookings({ recordsOnly = false } = {}) {
-    const allBookings = (state.startupHistory?.bookings || state.data.bookings) || [];
+    const ordinaryBookings = (state.startupHistory?.bookings || state.data.bookings) || [];
+    const allBookings=state.historyOnlyNoShow?state.historyNoShowBookings:ordinaryBookings;
     const awaitingHistory = state.historyOpen && (
-      ((!state.data?.today && els.bookingView?.hasAttribute?.('data-booking-date-preview')) || usesDayHistory()) &&
+      ((!state.data?.today && els.bookingView?.hasAttribute?.('data-booking-date-preview')) || usesDayHistory() || state.historyOnlyNoShow) &&
       state.historyLoadedDate !== state.historyDate
     );
     const failed = Boolean(state.historyOpen && state.historyFailure);
     const busy = !failed && (awaitingHistory || Boolean(state.historyRequest));
     const dayRecords = awaitingHistory ? [] : state.historyDate
       ? allBookings.filter(booking => booking.bookingDate === state.historyDate) : allBookings;
-    const bookings = dayRecords.filter(isActiveBooking);
+    const bookings = dayRecords.filter(isActiveBooking).filter(booking=>state.historyOnlyNoShow || booking.status!=='no_show' || booking.bookingDate>=taipeiCivilDate());
     const requestedBooking = new URLSearchParams(window.location.search).get('bookingId');
     els.bookingList.replaceChildren();
     els.bookingList.setAttribute('aria-busy', busy ? 'true' : 'false');
@@ -1557,8 +1681,12 @@
       );
 
       const status = document.createElement('span');
-      status.className = `status-badge status-${statusKey}`;
-      status.textContent = STATUS_LABELS[statusKey] || statusKey;
+      // Keep booking.status authoritative for grouping, but put the visible
+      // cancellation state on the always-visible summary, not hidden details.
+      const summaryStatus = state.data.today && noShowGraceExpired(booking) ? 'uncancellable' : statusKey;
+      status.className = `status-badge status-${summaryStatus}`;
+      status.dataset.bookingTimeStatus = summaryStatus;
+      status.textContent = summaryStatus === 'uncancellable' ? '無法取消預約' : STATUS_LABELS[statusKey] || statusKey;
       top.append(titleBox, status);
       item.appendChild(top);
       if(booking.serviceRecipientMemberCode){const recipient=document.createElement('p');recipient.className='service-info';recipient.textContent='代好友預約 · 受服務者：'+booking.serviceRecipientName+' · '+booking.serviceRecipientMemberCode;item.append(recipient);}
@@ -1657,13 +1785,6 @@
         }
       }
 
-      if (state.data.today && noShowGraceExpired(booking)) {
-        const notice = document.createElement('p');
-        notice.className = 'booking-note';
-        notice.setAttribute('role','status');
-        notice.textContent = '無法取消預約';
-        item.append(notice);
-      }
       els.bookingList.appendChild(item);
     }
 
@@ -1674,8 +1795,11 @@
     window.dispatchEvent(new CustomEvent('booking:bookings-rendered', { detail: {
       renderCount: state.bookingRenderCount,
       recordsOnly,
+      // An exact authenticated linked row may be filtered out of normal cards.
+      // Pass only its date so the separate history view can fetch it safely.
+      linkedNoShowDate: recordsOnly ? '' : linkedPastNoShow(ordinaryBookings)?.bookingDate || '',
       // Only the authenticated member's already-loaded booking times; do not expose profile or tokens.
-      bookings: allBookings.map(({ bookingDate, startTime, endTime, startAt, endAt, status, cancellationRequestedAt, cancellationReviewedAt, noShowAt }) => ({
+      bookings: ordinaryBookings.map(({ bookingDate, startTime, endTime, startAt, endAt, status, cancellationRequestedAt, cancellationReviewedAt, noShowAt }) => ({
         bookingDate, startTime, endTime, startAt, endAt, status, cancellationRequestedAt, cancellationReviewedAt, ...(status==='confirmed'&&noShowAt?{noShowRestored:true}:{}),
       })),
     } }));
@@ -1933,7 +2057,7 @@
     catch { return null; }
   }
 
-  window.addEventListener('pagehide', () => {window.clearTimeout(state.priceRefreshTimer);window.clearTimeout(state.restrictionExpiryTimer);});
+  window.addEventListener('pagehide', () => {window.clearTimeout(state.priceRefreshTimer);window.clearTimeout(state.restrictionExpiryTimer);window.clearTimeout(state.noShowHistoryTimer);});
   window.addEventListener('business:features-changed', syncConfirmationBenefitFeatures);
   window.addEventListener('booking:benefits-changed',()=>{
     if(!state.submitting)state.pendingBookingWrite=null;

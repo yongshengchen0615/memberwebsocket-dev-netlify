@@ -156,7 +156,7 @@ function transport(s, action, p={}, slug='api',record=true) {
   if(action==='admin.booking.risk.get'&&s.noShowRisk)return s.noShowRisk;
   if(action==='admin.booking.risk.revoke'){
    const b=s.bookings.find(row=>row.bookingId===p.bookingId);
-   if(!b||b.status!=='no_show'||b.updatedAt!==p.expectedUpdatedAt||!p.reason)throw Error('invalid synthetic restore');
+   if(!b||b.status!=='no_show'||b.updatedAt!==p.expectedUpdatedAt||(p.reason!==undefined&&(typeof p.reason!=='string'||p.reason.length>500)))throw Error('invalid synthetic restore');
    b.status='confirmed';b.noShowAt=b.noShowAt||stamp();b.updatedAt=stamp();
    return s.noShowRisk||{policy:{enabled:false},events:[],restrictions:[]};
   }

@@ -378,7 +378,8 @@
     "20261224006900_companion_booking_bonus_settings.sql",
     "20261224007000_companion_booking_settlement.sql",
     "20261224007100_booking_companion_staff_display.sql",
-    "20261224007200_companion_normal_primary_reward.sql"],
+    "20261224007200_companion_normal_primary_reward.sql",
+    "20261224090000_booking_no_show_remark.sql"],
   "testingOnlyFunctions": ["mobilerun-booking-relay"],
   "functions": [
     "api",

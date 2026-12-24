@@ -33,11 +33,15 @@
       assertScope?.();
       const rows = Array.isArray(result?.bookings) ? result.bookings : [];
       const bookings = payload.activeHistory === true
-        ? rows.filter(item => ['pending','confirmed'].includes(item?.status)
+        ? rows.filter(item => ['pending','confirmed','no_show'].includes(item?.status)
           && !(item.cancellationRequestedAt && !item.cancellationReviewedAt))
         : rows;
-      const contacts = bookings.length
-        ? await contactRequest(config, idToken, 'user.booking.contacts', { bookingIds: bookings.map((item) => item.bookingId) })
+      // Retain confirmed no-show history without requesting contact fields
+      // for inactive records. Only the eligible rows use the existing lookup.
+      const contactBookings=payload.activeHistory===true
+        ? bookings.filter(item=>['pending','confirmed'].includes(item?.status)) : bookings;
+      const contacts = contactBookings.length
+        ? await contactRequest(config, idToken, 'user.booking.contacts', { bookingIds: contactBookings.map((item) => item.bookingId) })
         : { contacts: [] };
       assertScope?.();
       const byId = new Map((contacts.contacts || []).map((item) => [item.bookingId, item]));
