@@ -1,5 +1,5 @@
 import { replyScanSpec, verifiedReplyDecisions, nativeReviewCandidate, redactNativeReply } from './reply.mjs';
-import { nativeQuoteTarget, nativeQuoteOriginal, nativeRoomMatches, nativeDiagnosticTarget } from './native-reply.mjs';
+import { nativeQuoteTarget, nativeQuoteOriginal, nativeRoomMatches, nativeDiagnosticTarget, nativeDiagnosticOriginal } from './native-reply.mjs';
 import { validRelayDestination } from '../_shared/mobilerun-route-input.mjs';
 
 const HOST='https://api.mobilerun.ai/v1';
@@ -36,8 +36,8 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
   // The one-time proof records only closed enums and actual HTTP status.
   // Never emit provider bodies, URLs, device identifiers or error messages.
   function diagnostic(stage,outcome,httpStatus=undefined){
-    if(!onNativeDiagnostic||!['device_get_initial','device_ready_initial','ui_get_before','device_get_before_tap','device_ready_before_tap','ui_get_after'].includes(stage)||
-      !['ok','http_error','timeout','transport_error','body_error','body_limit','invalid_json','identity_mismatch','platform_mismatch','not_ready','task_field_missing','task_field_invalid','busy','ready'].includes(outcome))return;
+    if(!onNativeDiagnostic||!['device_get_initial','device_ready_initial','ui_get_before','device_get_before_tap','device_ready_before_tap','ui_get_after','native_target','native_original'].includes(stage)||
+      !['ok','http_error','timeout','transport_error','body_error','body_limit','invalid_json','identity_mismatch','platform_mismatch','not_ready','task_field_missing','task_field_invalid','busy','ready','original_already_visible','no_native_rows','direction_undetermined','no_incoming_quote','quote_shape_invalid','quote_geometry_invalid','reply_text_invalid','quote_content_invalid','reference_not_exact','unique_target','ambiguous_target','original_screen_invalid','original_not_found','ambiguous_original','original_content_mismatch','original_verified'].includes(outcome))return;
     try{onNativeDiagnostic({stage,outcome,...(Number.isInteger(httpStatus)&&httpStatus>=100&&httpStatus<=599?{httpStatus}:{})});}catch{/* Observation must never change proof. */}
   }
   async function call(path,method='GET',payload,timeoutMs=providerPostTimeoutMs,diagnosticStage=undefined) {
@@ -107,11 +107,14 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
         const before=await call(route+'/ui-state','GET',undefined,providerPostTimeoutMs,'ui_get_before');result.sameCredentialAccess=true;
         const proof=nativeDiagnosticTarget(before,scope.chat,scope.reference);
         result.rawStructureOk=proof.rawStructureOk;result.targetUnique=Boolean(proof.target);
+        if(proof.rawStructureOk)diagnostic('native_target',proof.reason);
         if(!proof.target||!await allowed()||!await ready('device_get_before_tap')||!await allowed())return result;
         await call(route+'/tap','POST',proof.target.point);
         if(!await allowed())return result;
         const after=await call(route+'/ui-state','GET',undefined,providerPostTimeoutMs,'ui_get_after');
-        result.jumpVerified=nativeQuoteOriginal(after,scope.chat,scope.reference,proof.target)&&await allowed();
+        const originalProof=nativeDiagnosticOriginal(after,scope.chat,scope.reference,proof.target);
+        diagnostic('native_original',originalProof.reason);
+        result.jumpVerified=originalProof.verified&&await allowed();
       }catch{/* No raw provider error, text, original body or device data leaves this boundary. */}
       return result;
     },

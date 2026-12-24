@@ -27,6 +27,8 @@
     rootQueueGeneration: 0,
     rootStatusRead: null,
     rootStatusResult: null,
+    rootStatusSyncSignal: null,
+    rootStatusSyncQueued: false,
     rootEditRead: null,
     rootEditDay: null,
     rootEditSelectedDate: '',
@@ -235,7 +237,7 @@
               <p id="bookingReplyRooms" class="field-help"></p>
               <div id="bookingReplyReviews"></div>
               <p id="bookingReplyStatus" role="status" aria-live="polite"></p>
-              <div class="booking-admin-settings-action-buttons"><button class="button button-outline" type="button" id="bookingReplyReload">重新讀取辨識設定</button><button class="button button-dark" type="submit" id="bookingReplySave" disabled>儲存辨識設定</button></div>
+              <div class="booking-admin-settings-action-buttons"><button class="button button-outline" type="button" id="bookingReplyReload">重新讀取</button><button class="button button-dark" type="submit" id="bookingReplySave" disabled>儲存</button></div>
             </form>
           </details>
         </section>
@@ -594,8 +596,9 @@
     window.addEventListener('member-admin:booking-snapshot-request', handleOperationalSnapshotRequest);
     window.addEventListener('member-admin:booking-focus', handleOperationalBookingFocus);
     window.addEventListener('admin:accessible-receipts-updated', handleAccessibleReceiptsUpdated);
-    window.addEventListener('native-admin:booking-summary-updated', () => {
-      if(window.NativeAdminWorkbench)renderBookingPendingBadge(0,0,0);
+    window.addEventListener('native-admin:booking-summary-updated', onRootStatusSync);
+    document.addEventListener('visibilitychange', () => {
+      if (state.rootStatusSyncQueued && document.visibilityState !== 'hidden') refreshRootStatusFromSync();
     });
   }
 
@@ -798,6 +801,7 @@
           els.bookingAdminCrudModalBody.querySelector('[data-native-booking-settlement]'))) closeModal(true);
     state.rootStatusRead=null;
     state.rootStatusResult=null;
+    state.rootStatusSyncQueued=false;
     state.filter='pending';
     applyFilterStyle();
     clearMessage(els.bookingAdminQueueMessage);
@@ -808,11 +812,40 @@
       ROOT_STATUS_FILTERS.has(state.filter) && Boolean(window.NativeAdminWorkbench?.getSession());
   }
 
+  function rootStatusSyncVisible() {
+    return rootStatusVisible() && (state.filter==='confirmed' || state.filter==='all');
+  }
+
+  function onRootStatusSync(event) {
+    const session=window.NativeAdminWorkbench?.getSession();
+    if (window.NativeAdminWorkbench) renderBookingPendingBadge(0,0,0);
+    const {revision,business,generation}=event.detail||{};
+    if (!session || typeof revision!=='string' || !revision ||
+        business!==session.config?.business || generation!==window.BusinessContext?.generation) return;
+    const last=state.rootStatusSyncSignal;
+    if (last?.revision===revision && last.config===session.config && last.generation===generation) return;
+    state.rootStatusSyncSignal={revision,config:session.config,generation};
+    if (rootStatusSyncVisible()) refreshRootStatusFromSync();
+  }
+
+  function refreshRootStatusFromSync() {
+    if (!rootStatusSyncVisible()) {state.rootStatusSyncQueued=false;return;}
+    const read=state.rootStatusRead;
+    // Invalidate a superseded response and coalesce any further same-view
+    // revisions. No extra polling; hidden pages wait until visible again.
+    if (read?.view===state.filter) read.superseded=true;
+    if (read?.view===state.filter || document.visibilityState==='hidden') {
+      state.rootStatusSyncQueued=true;return;
+    }
+    state.rootStatusSyncQueued=false;
+    void refreshRootStatus();
+  }
+
   async function refreshRootStatus(manual=false) {
     if (!rootStatusVisible() || state.rootStatusRead?.view===state.filter) return;
     const read={view:state.filter,snapshot:window.BusinessContext?.generation};
     const current=()=>state.rootStatusRead===read && state.filter===read.view &&
-      read.snapshot===window.BusinessContext?.generation && rootStatusVisible();
+      !read.superseded && read.snapshot===window.BusinessContext?.generation && rootStatusVisible();
     state.rootStatusRead=read;
     state.rootStatusResult=null;
     renderBookings();
@@ -835,6 +868,7 @@
     } finally {
       if (state.rootStatusRead===read) {
         state.rootStatusRead=null;
+        if (state.rootStatusSyncQueued) refreshRootStatusFromSync();
       }
     }
   }
@@ -878,6 +912,7 @@
     if(els.bookingAdminCrudModalBody.querySelector('[data-native-phone-registration],[data-native-booking-benefits],[data-native-booking-correction]')) closeModal(true);
     clearRootEditDay();
     state.rootQueueGeneration++;
+    state.rootStatusSyncSignal=null;
     clearRootStatus();
     invalidateRootRead();
     state.booking.bookings = [];
@@ -941,7 +976,7 @@
   }
 
   // Isolate reply-recognition controls from the existing reservation-settings save.
-  let replyUi, replyScope, replyData, replyRequest, replySequence = 0;
+  let replyUi, replyScope, replyData, replyRequest, replySequence = 0, replyNeedsReadback = false, replyPendingDraft = null;
   function currentReplyScope() {
     const session=window.MemberAdminSession?.get?.(), config=session?.config;
     if(window.NativeAdminWorkbench||window.BusinessWorkspace?.allows('booking')!==true||
@@ -960,7 +995,7 @@
   }
   function clearReplySettings(){
     if(!replyUi)return;
-    replySequence++;replyRequest?.abort();replyRequest=null;replyScope=null;replyData=null;
+    replySequence++;replyRequest?.abort();replyRequest=null;replyScope=null;replyData=null;replyNeedsReadback=false;replyPendingDraft=null;
     replyUi.section.open=false;replyUi.section.hidden=true;replyUi.enabled.checked=false;
     replyUi.minutes.value='';replyUi.rooms.textContent='';
     replyUi.reviews.replaceChildren();replyUi.status.textContent='';replyControls();
@@ -1009,18 +1044,51 @@
     if(write&&(!Number.isInteger(data.intervalMinutes)||data.intervalMinutes<1||data.intervalMinutes>1440||data.enabled&&!replyData.enabled&&!replyData.rooms.length)){
       replyUi.status.textContent='請設定 1–1440 分鐘，首次啟用須先儲存預約轉傳聊天室。';return;
     }
-    const controller=new AbortController();replyRequest=controller;replyData=null;replyUi.reviews.replaceChildren();replyControls();
+    if(write&&!replyNeedsReadback&&data.enabled===replyData.enabled&&data.intervalMinutes===replyData.intervalMinutes){
+      replyUi.status.textContent='沒有需要儲存的變更。';return;
+    }
+    if(!write&&(replyNeedsReadback||replyPendingDraft)&&replyData){
+      replyPendingDraft={enabled:replyUi.enabled.checked,minutes:replyUi.minutes.value};
+    }
+    const controller=new AbortController();replyRequest=controller;if(!write){replyData=null;replyNeedsReadback=false;}
+    replyUi.reviews.replaceChildren();replyControls();
     // timer-policy: deadline; reason=bound settings read or uncertain save without automatic retry; cleanup=finally or session revoke abort; test=admin-booking-settings-grants.spec.cjs
     const timer=setTimeout(()=>controller.abort(),write?30000:15000);
     const valid=()=>seq===replySequence&&sameReplyScope(scope,currentReplyScope());
     replyUi.status.textContent=write?'正在儲存…':'讀取中…';
     try{
-      const response=await fetch(scope.origin+'/functions/v1/platform-api',{method:'POST',cache:'no-store',signal:controller.signal,
-        headers:{'Content-Type':'application/json',apikey:String(scope.key||'')},body:JSON.stringify({action:'platform.mobilerun.reply.'+(write?'save':'read'),business:scope.business,idToken:scope.idToken,...data})});
-      const result=await response.json();if(!response.ok||result?.ok!==true)throw Error('Unavailable');
-      if(valid()){renderReplySettings(result.data);replyUi.status.textContent=write?'已儲存辨識設定。':'';}
+      const request=async(action,payload)=>{
+        const response=await fetch(scope.origin+'/functions/v1/platform-api',{method:'POST',cache:'no-store',signal:controller.signal,
+          headers:{'Content-Type':'application/json',apikey:String(scope.key||'')},body:JSON.stringify({action:'platform.mobilerun.reply.'+action,business:scope.business,idToken:scope.idToken,...payload})});
+        const result=await response.json();if(!response.ok||result?.ok!==true)throw Error('Unavailable');
+        return result.data;
+      };
+      if(write&&replyNeedsReadback){
+        const previous=replyData,fresh=await request('read',{});
+        if(!valid())return;
+        if(!fresh||!Object.hasOwn(fresh,'revision')||!(fresh.revision===null||typeof fresh.revision==='string'&&fresh.revision.length>0))throw Error('Unavailable');
+        if(fresh?.enabled===data.enabled&&fresh?.intervalMinutes===data.intervalMinutes){
+          renderReplySettings(fresh);replyNeedsReadback=false;replyUi.status.textContent='已儲存辨識設定。';return;
+        }
+        if((fresh?.revision??null)!==data.revision||fresh?.enabled!==previous.enabled||fresh?.intervalMinutes!==previous.intervalMinutes)
+          throw Error('Changed');
+        renderReplySettings(fresh);
+        replyUi.enabled.checked=data.enabled;replyUi.minutes.value=String(data.intervalMinutes);replyControls();
+        if(data.enabled&&!fresh.enabled&&!fresh.rooms.length)throw Error('Unavailable');
+      }
+      const result=await request(write?'save':'read',data);
+      if(valid()){
+        if(write&&(result?.enabled!==data.enabled||result?.intervalMinutes!==data.intervalMinutes))throw Error('Unavailable');
+        if(!write&&replyPendingDraft&&(!result||!Object.hasOwn(result,'revision')||
+          !(result.revision===null||typeof result.revision==='string'&&result.revision.length>0)))throw Error('Unavailable');
+        renderReplySettings(result);replyNeedsReadback=false;
+        if(!write&&replyPendingDraft){
+          replyUi.enabled.checked=replyPendingDraft.enabled;replyUi.minutes.value=replyPendingDraft.minutes;replyPendingDraft=null;
+          replyUi.status.textContent='已重新讀取目前設定，保留未確認的輸入；請確認後再儲存。';replyControls();
+        }else replyUi.status.textContent=write?'已儲存辨識設定。':'';
+      }
     }catch{
-      if(valid())replyUi.status.textContent=write?'無法確認是否儲存，請重新讀取後再操作。':'暫時無法讀取辨識設定。';
+      if(valid()){if(write)replyNeedsReadback=true;replyUi.status.textContent=write?'無法確認辨識設定是否儲存，已保留輸入；請重試或重新讀取。':'暫時無法讀取辨識設定。';}
     }finally{
       clearTimeout(timer);
       if(valid()){replyRequest=null;replyControls();}else if(seq===replySequence)clearReplySettings();
@@ -3573,6 +3641,12 @@
       quickCopy.classList.add('booking-compact-copy-button');
       summary.append(quickCopy);
     }
+    if (booking.status === 'confirmed' && booking.lineReplyConfirmed === true) {
+      const label = document.createElement('span');
+      label.className = 'booking-line-reply-confirmed';
+      label.textContent = 'LINE 聊天室回覆確認';
+      summary.append(label);
+    }
     return summary;
   }
 
@@ -3854,7 +3928,10 @@
         throw error;
       }
     },current);
-    if(bound)card.querySelector('summary').append(button);
+    if(bound){
+      const summary=card.querySelector('summary');
+      summary.insertBefore(button,summary.querySelector('.booking-line-reply-confirmed'));
+    }
   }
 
   function attachRootStatusDetail(card,booking) {

@@ -578,6 +578,91 @@ test('AC-REPLY-PROOF-003: bounded anonymous diagnostic stages identify actual fa
   const success=await result(),throws=await result(()=>{throw rawError()});
   assert.deepEqual(success,throws);assert.deepEqual(Object.values(success.proof),[true,true,true,true,true]);
   assert.equal(success.calls.length,5);
-  assert.deepEqual(success.events,[goodDevice,stateEvent('ready'),outcomeEvent('ui_get_before','ok',200),outcomeEvent('device_get_before_tap','ok',200),outcomeEvent('device_ready_before_tap','ready'),outcomeEvent('ui_get_after','ok',200)]);
+  assert.deepEqual(success.events,[goodDevice,stateEvent('ready'),outcomeEvent('ui_get_before','ok',200),outcomeEvent('native_target','unique_target'),outcomeEvent('device_get_before_tap','ok',200),outcomeEvent('device_ready_before_tap','ready'),outcomeEvent('ui_get_after','ok',200),outcomeEvent('native_original','original_verified')]);
  }
+});
+
+test('AC-REPLY-PROOF-004: native LINE full-width row uses only consistently aligned, contained quote and reply bubbles', async()=>{
+ const {nativeDiagnosticTarget,nativeQuoteTarget,nativeQuoteOriginal}=await import('../supabase/functions/mobilerun-booking-relay/native-reply.mjs');
+ const chat='櫃檯通知(測試)', reply='確認預約';
+ const neutral=row=>({...row,boundsInScreen:{...row.boundsInScreen,left:0,right:1080}});
+ const before=screen([neutral(incoming(a,reply))],chat), after=screen([neutral(outgoing(a))],chat);
+ const proof=nativeDiagnosticTarget(before,chat,a);
+ assert.equal(proof.rawStructureOk,true);assert.deepEqual(proof.target?.point,{x:335,y:720});
+ assert.equal(proof.reason,'unique_target');
+ assert.equal(nativeQuoteOriginal(after,chat,a,proof.target),true);
+ assert.deepEqual(nativeQuoteTarget(before,chat,a,reply)?.point,{x:335,y:720});
+ const contradictory=neutral(incoming(a,reply));contradictory.children[1].boundsInScreen={left:600,right:1030,top:830,bottom:915};
+ assert.equal(nativeDiagnosticTarget(screen([contradictory],chat),chat,a).target,null);
+ const uncontained=neutral(incoming(a,reply));uncontained.children[0].boundsInScreen.top=550;
+ assert.equal(nativeDiagnosticTarget(screen([uncontained],chat),chat,a).target,null);
+ const ordinary=neutral(native('chat_ui_row_text_message','',[110,600,565,930],[native('chat_ui_message_text',reply,[140,830,530,915])]));
+ assert.equal(nativeDiagnosticTarget(screen([ordinary],chat),chat,a).target,null);
+});
+
+test('AC-REPLY-PROOF-005: private diagnostic identifies safe closed rejection reasons without quote contents', async()=>{
+ const {nativeDiagnosticTarget}=await import('../supabase/functions/mobilerun-booking-relay/native-reply.mjs');
+ const chat='櫃檯通知(測試)';
+ const cases=[
+  [screen([incoming(),outgoing()],chat),'original_already_visible'],
+  [screen([],chat),'no_native_rows'],
+  [screen([outgoing(b)],chat),'no_incoming_quote'],
+  [screen([incoming(b)],chat),'reference_not_exact'],
+  [screen([incoming(),incoming()],chat),'ambiguous_target'],
+ ];
+ const clipped=incoming();clipped.children[0].boundsInScreen.bottom=950;
+ cases.push([screen([clipped],chat),'quote_geometry_invalid']);
+ for(const [state,reason] of cases){const proof=nativeDiagnosticTarget(state,chat,a);assert.equal(proof.rawStructureOk,true);assert.equal(proof.target,null);assert.equal(proof.reason,reason);assert.ok(!JSON.stringify(proof).includes(a));}
+});
+
+test('AC-REPLY-PROOF-006: private worker reports only bounded native target rejection, never raw UI or extra device actions',async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const deviceId='10000000-0000-4000-8000-000000000098',chat='櫃檯通知(測試)',events=[],calls=[];
+ const privateText='合成勿輸出';
+ const phone=mobilerunPhone({key:'mock-key',deviceId,onNativeDiagnostic:event=>events.push(event),fetchImpl:async(url,opts)=>{
+  calls.push([url,opts.method]);
+  if(url.endsWith('/ui-state'))return Response.json(screen([incoming(b,privateText)],chat));
+  return Response.json({id:deviceId,platform:'android',state:'ready',activeTaskId:null});
+ }});
+ const proof=await phone.nativeQuoteDiagnostic({chat,reference:a},async()=>true);
+ assert.deepEqual(proof,{sameCredentialAccess:true,scopeOk:true,rawStructureOk:true,targetUnique:false,jumpVerified:false});
+ assert.deepEqual(events.filter(e=>e.stage==='native_target'),[{stage:'native_target',outcome:'reference_not_exact'}]);
+ assert.equal(calls.length,2);assert.ok(calls.every(([,method])=>method==='GET'));
+ for(const marker of [a,b,privateText,deviceId,chat,'mock-key'])assert.ok(!JSON.stringify(events).includes(marker));
+});
+
+test('AC-REPLY-PROOF-007: diagnostic after a unique native tap distinguishes missing original and exact content mismatch without logging data',async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const id='10000000-0000-4000-8000-000000000098',chat='櫃檯通知(測試)';
+ for(const [after,reason,verified] of [[screen([outgoing(b)],chat),'original_not_found',false],[screen([outgoing(a,msg(a)+'\nother')],chat),'original_content_mismatch',false],[screen([outgoing(),outgoing()],chat),'ambiguous_original',false],[screen([outgoing()],chat),'original_verified',true]]){
+  const events=[],calls=[];let reads=0;
+  const phone=mobilerunPhone({key:'mock',deviceId:id,onNativeDiagnostic:e=>events.push(e),fetchImpl:async(url,o)=>{
+   calls.push(o.method);if(url.endsWith('/tap'))return new Response(null,{status:204});
+   if(url.endsWith('/ui-state'))return Response.json(++reads===1?screen([incoming()],chat):after);
+   return Response.json({id,platform:'android',state:'ready',activeTaskId:null});
+  }});
+  const proof=await phone.nativeQuoteDiagnostic({chat,reference:a},async()=>true);
+  assert.equal(proof.targetUnique,true);assert.equal(proof.jumpVerified,verified);assert.equal(reads,2);assert.equal(calls.filter(x=>x==='POST').length,1);
+  assert.deepEqual(events.filter(x=>x.stage==='native_original'),[{stage:'native_original',outcome:reason}]);
+  for(const marker of [a,b,chat,id,'other'])assert.ok(!JSON.stringify(events).includes(marker));
+ }
+});
+
+test('AC-REPLY-PROOF-008: alignment fallback requires an actual full-width row and visible contained native quote content',async()=>{
+ const {nativeDiagnosticTarget}=await import('../supabase/functions/mobilerun-booking-relay/native-reply.mjs');
+ const chat='櫃檯通知(測試)';
+ const centered=native('chat_ui_row_text_message','',[180,600,900,930],[
+  native('chat_ui_replied_original','',[190,630,450,810],[native('chat_ui_content_text',msg(a),[200,640,440,800])]),
+  native('chat_ui_message_text','確認預約',[190,830,450,915])]);
+ assert.equal(nativeDiagnosticTarget(screen([centered],chat),chat,a).target,null,'middle-width row must not be inferred as incoming');
+});
+test('AC-REPLY-PROOF-009: hidden, disabled or out-of-card quote content cannot authorize a native tap',async(t)=>{
+ const {nativeDiagnosticTarget}=await import('../supabase/functions/mobilerun-booking-relay/native-reply.mjs');
+ const chat='櫃檯通知(測試)';
+ const hidden=incoming();hidden.children[0].children[0].isVisibleToUser=false;
+ assert.equal(nativeDiagnosticTarget(screen([hidden],chat),chat,a).target,null,'hidden quote text cannot authorize tap');
+ const disabled=incoming();disabled.children[0].children[0].isEnabled=false;
+ assert.equal(nativeDiagnosticTarget(screen([disabled],chat),chat,a).target,null,'disabled quote content cannot authorize tap');
+ const outside=incoming();outside.children[0].children[0].boundsInScreen.left=100;
+ assert.equal(nativeDiagnosticTarget(screen([outside],chat),chat,a).target,null,'quote content outside its native card cannot authorize tap');
 });
