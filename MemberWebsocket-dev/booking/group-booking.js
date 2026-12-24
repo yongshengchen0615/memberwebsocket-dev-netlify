@@ -630,7 +630,8 @@
 
   function createCompanionField(index) {
     const label = document.createElement('label');
-    label.className = 'participant-gender-field participant-friend-field';
+    // This optional identity picker must never be a required gender target.
+    label.className = 'participant-friend-field';
     const title = document.createElement('span');
     title.textContent = '同行好友（選填）';
     const select = document.createElement('select');

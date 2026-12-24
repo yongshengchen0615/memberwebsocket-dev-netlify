@@ -5,7 +5,7 @@ const path = require('node:path');
 const root = path.join(__dirname, '../..');
 const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
 
-test('mobile group booking scrolls expanded technician field into view and highlights missing services', async ({ page }) => {
+async function mountGroupGuidance(page,hasFriends=false) {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const errors = [];
@@ -38,7 +38,8 @@ test('mobile group booking scrolls expanded technician field into view and highl
     .fixture-tail { height: 550px; }
     .hidden { display: none; }
   ` });
-  await page.evaluate(() => {
+  await page.evaluate((hasFriends) => {
+    const companionFriends=hasFriends?[{id:'20000000-0000-4000-8000-000000000002',name:'合成同行好友',gender:'female'}]:[];
     window.BookingServiceTypeColor = { slot: () => 0 };
     if (!window.crypto.randomUUID) {
       window.crypto.randomUUID = () => '50000000-0000-4000-8000-000000000001';
@@ -48,7 +49,7 @@ test('mobile group booking scrolls expanded technician field into view and highl
         ? {
           settings: { maxPartySize: 3, primaryTechnicianId: 'tech-1' },
           technicians: [{ technicianId: 'tech-1', name: '主要技師', isActive: true }],
-          bookingGroups: {},
+          bookingGroups: {},companionFriends,
         }
         : {
           settings: {}, bookings: [],
@@ -60,10 +61,10 @@ test('mobile group booking scrolls expanded technician field into view and highl
       ok: true, data: {
         settings: { maxPartySize: 3, primaryTechnicianId: 'tech-1' },
         technicians: [{ technicianId: 'tech-1', name: '主要技師', isActive: true }],
-        bookingGroups: {},
+        bookingGroups: {},companionFriends,
       },
     }), { status: 200 });
-  });
+  },hasFriends);
   await page.addScriptTag({ content: read('booking/service-category-picker.js') });
   await page.addScriptTag({ content: read('booking/required-scroll.js') });
   await page.addScriptTag({ content: read('booking/group-booking.js') });
@@ -78,6 +79,11 @@ test('mobile group booking scrolls expanded technician field into view and highl
     addPerson.click();
   });
 
+  return errors;
+}
+
+test('mobile group booking scrolls expanded technician field into view and highlights missing services', async ({ page }) => {
+  const errors=await mountGroupGuidance(page);
   const first = page.locator('.participant-card[data-participant-index="0"]');
   const second = page.locator('.participant-card[data-participant-index="1"]');
   const warning = second.locator('.participant-item-warning');
@@ -193,6 +199,7 @@ test('mobile group booking scrolls expanded technician field into view and highl
   await expect(second).toHaveAttribute('open','');
   await scrollPast(second.locator('.participant-gender-field'));
   await expect(rebound).toHaveText(/第二位.*請選擇性別/);
+  await expect(second.locator('.participant-gender-field')).toHaveClass(/booking-required-field-outline/);
   await second.locator('.participant-gender-field select').selectOption('female');
   await expect(rebound).toHaveCount(0);
   await second.locator('.selected-service-item .selected-service-remove').click();
@@ -205,6 +212,40 @@ test('mobile group booking scrolls expanded technician field into view and highl
   await scrollPast(first.locator('.participant-technician-field'));
   await expect(rebound).toHaveText(/第一位.*請選擇主要技師/);
   await first.locator('.participant-technician-field select').selectOption('tech-1');
+  await expect(rebound).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+
+test('AC-COMPANION-GENDER-SCROLL — ordinary companion with eligible friends rebounds to gender, never optional friend',async({page})=>{
+  const errors=await mountGroupGuidance(page,true);
+  const first=page.locator('.participant-card[data-participant-index="0"]'),second=page.locator('.participant-card[data-participant-index="1"]');
+  await first.locator('summary').evaluate(el=>el.click());
+  await expect(first).toHaveAttribute('open','');
+  await first.locator('.participant-gender-field select').selectOption('male');
+  await first.locator('.participant-technician-field select').selectOption('tech-1');
+  await page.evaluate(()=>window.dispatchEvent(new CustomEvent('booking:selection-changed',{detail:{items:[{serviceId:'service-1',quantity:1}]}})));
+  await second.locator('summary').evaluate(el=>el.click());
+  await expect(second).toHaveAttribute('open','');
+  const optional=second.locator('.participant-friend-field'),gender=second.locator('.participant-gender-field');
+  await expect(optional.locator('select')).toHaveValue('');
+  await expect(optional.locator('option')).toHaveText(['一般同行者','合成同行好友']);
+  await expect(gender.locator('select')).toHaveValue('');
+  const container=page.locator('.booking-selection-modal-body');
+  await gender.evaluate(node=>{
+    const scroller=node.closest('.booking-selection-modal-body');
+    scroller.scrollTop+=node.getBoundingClientRect().top-scroller.getBoundingClientRect().top-45;
+  });
+  const box=await container.boundingBox();
+  await page.mouse.move(box.x+25,box.y+90);
+  await page.waitForTimeout(275);
+  await page.mouse.wheel(0,420);
+  const rebound=container.locator('.booking-required-scroll-notice');
+  await expect(rebound).toHaveText(/第二位.*請選擇性別/);
+  await expect(gender).toHaveClass(/booking-required-field-outline/);
+  await expect(optional).not.toHaveClass(/booking-required-field-outline/);
+  await expect(optional.locator('select')).toHaveValue('');
+  await gender.locator('select').selectOption('female');
   await expect(rebound).toHaveCount(0);
   expect(errors).toEqual([]);
 });

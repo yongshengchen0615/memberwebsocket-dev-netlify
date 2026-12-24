@@ -7,7 +7,7 @@ const { JSDOM } = require('jsdom');
 const root = path.join(__dirname, '../..');
 const source = fs.readFileSync(path.join(root, 'booking/group-booking.js'), 'utf8');
 
-async function setup(initialPartySize = 2, maxPartySize = 3) {
+async function setup(initialPartySize = 2, maxPartySize = 3, companionFriends = []) {
   const dom = new JSDOM(`<!doctype html><html><body>
     <div id="appointmentPanel"><div class="booking-selection-modal-body">
       <fieldset class="service-picker-fieldset"><legend>可選預約項目</legend><div id="servicePicker"></div></fieldset>
@@ -21,6 +21,10 @@ async function setup(initialPartySize = 2, maxPartySize = 3) {
   });
   const w = dom.window;
   const scrolls = [];
+  let getMissingFields=()=>[];
+  w.BookingRequiredScroll={installBookingDialog(_scroller,missingFields){
+    getMissingFields=missingFields;return {clear(){},refresh(){}};
+  }};
   w.HTMLElement.prototype.scrollIntoView = function (options) {
     scrolls.push({ element: this, options });
   };
@@ -32,7 +36,7 @@ async function setup(initialPartySize = 2, maxPartySize = 3) {
       ? {
           settings: { maxPartySize, primaryTechnicianId: 'tech-1' },
           technicians: [{ technicianId: 'tech-1', name: '主要技師', isActive: true }],
-          bookingGroups: {},
+          bookingGroups: {}, companionFriends,
         }
       : {
           settings: {}, bookings: [],
@@ -48,7 +52,7 @@ async function setup(initialPartySize = 2, maxPartySize = 3) {
     data: {
       settings: { maxPartySize, primaryTechnicianId: 'tech-1' },
       technicians: [{ technicianId: 'tech-1', name: '主要技師', isActive: true }],
-      bookingGroups: {},
+      bookingGroups: {}, companionFriends,
     },
   }), { status: 200 });
 
@@ -71,11 +75,30 @@ async function setup(initialPartySize = 2, maxPartySize = 3) {
     scrolls.length = 0;
   }
   return {
-    dom, w, scrolls,
+    dom, w, scrolls, getMissingFields:()=>getMissingFields(),
     card: (index) => w.document.querySelector(`.participant-card[data-participant-index="${index}"]`),
     warning: (index) => w.document.querySelector(`.participant-card[data-participant-index="${index}"] .participant-item-warning`),
   };
 }
+
+test('AC-COMPANION-GENDER: optional friends never intercept the mandatory gender scroll target',async()=>{
+  const friend='20000000-0000-4000-8000-000000000002';
+  const f=await setup(2,3,[{id:friend,name:'合成同行好友',gender:'female'}]);
+  try {
+    f.card(1).querySelector('summary').click();
+    const card=f.card(1),optional=card.querySelector('.participant-friend-field');
+    assert.ok(optional);
+    assert.equal(optional.querySelector('select').required,false);
+    const required=f.getMissingFields().find(row=>row.message?.includes('第二位')&&row.message?.includes('請選擇性別'));
+    assert.ok(required,'ordinary companion must still supply gender');
+    assert.equal(required.element.querySelector('select').required,true,'required scroll targets the actual gender, never optional friend');
+    assert.notEqual(required.element,optional);
+    const select=optional.querySelector('select');select.value=friend;
+    select.dispatchEvent(new f.w.Event('change',{bubbles:true}));
+    assert.equal(f.getMissingFields().some(row=>row.message?.includes('第二位')&&row.message?.includes('請選擇性別')),false,
+      'a valid linked friend with verified gender satisfies the same required field');
+  } finally{f.dom.window.close();}
+});
 
 test('AC-001: other participants with no selected services show a small warning in their heading', async () => {
   const f = await setup();
