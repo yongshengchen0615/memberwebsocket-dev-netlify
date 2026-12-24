@@ -31,8 +31,8 @@
   let config, endpoint, idToken = '', staff = null;
   let idleSession = null, idleAlarm = null, idleTouch = null, idleExpired = false;
   const idleMessage = '櫃檯已閒置 30 分鐘，請重新登入。';
-  let portalEpoch = 0, accessDenialEpoch = 0, portalBusy = false, portalSignal = new AbortController();
-  let stores = new Map(), scope = null;
+  let portalEpoch = 0, accessDenialEpoch = 0, reentryGeneration = 0, portalBusy = false, portalSignal = new AbortController();
+  let stores = new Map(), scope = null, resumeSelection = '';
   let technicianWorkspace=false,rosters=[],rosterEpoch=0;
   const merchantNav=byId('sharedMerchantTabs');
   const clearWorkspaceTabs=()=>window.FrontdeskTechnicianTabs?.clear(merchantNav,techNav);
@@ -474,7 +474,7 @@
     preserveActiveDraft = false, reviewBusiness = selection } = {}) {
     if (portalBusy) return;
     if (!idToken) { await start(); return; }
-    const marker = portalEpoch, denialMarker = accessDenialEpoch;
+    const marker = portalEpoch, denialMarker = accessDenialEpoch, readGeneration = reentryGeneration;
     const draftScope = preserveActiveDraft && (editing || reviewDialog.open) ? scope : null;
     let recheckAfterDenial = false;
     portalBusy = true;
@@ -487,6 +487,8 @@
       // An authorization denial from the active operation is stronger than
       // any bootstrap response that was already in flight.
       if (denialMarker !== accessDenialEpoch) { recheckAfterDenial = Boolean(idToken); return; }
+      // A successful reply started before a disconnect is not a current grant.
+      if(readGeneration!==reentryGeneration)return;
       if (!preserveStatus) message(portalStatus, '已更新共用櫃檯資格與商家權限。');
       // An authenticated, identical grant set needs no DOM or queue rebuild.
       // When grants differ or cannot be verified, discard the old scope.
@@ -504,7 +506,7 @@
       }
       renderPortal(data, currentSelection);
     } catch (error) {
-      if (marker === portalEpoch) {
+      if (marker === portalEpoch&&(readGeneration===reentryGeneration||error.status===401||error.status===403)) {
         if (draftScope) clearPortal();
         else tabAlert?.clear();
         handlePortalError(error);
@@ -514,6 +516,10 @@
         portalBusy = false;
         refreshPortal.disabled = false;
         if (recheckAfterDenial) void refreshAccess({ selection: '', preserveStatus: true });
+        else if(readGeneration!==reentryGeneration&&idToken){
+          resumeSelection=scope?.store.business||storePicker.value||selection;
+          reconcileForeground();
+        }
       }
     }
   }
@@ -603,6 +609,7 @@
     portalSignal.abort();
     portalSignal = new AbortController();
     idToken = '';
+    resumeSelection = '';
     pending.clear();
     clearPortal();
     portalBusy = true;
@@ -1177,8 +1184,17 @@
   });
   // Reconcile pending sign-up and previously loaded grants when returning to
   // the page, without polling or copying protected data to shared storage.
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && idToken) void refreshAccess({ preserveActiveDraft: true });
+  const reconcileForeground=()=>{
+    if(document.visibilityState!=='visible'||navigator.onLine===false||!idToken||portalBusy)return;
+    const selection=scope?.store.business||storePicker.value||resumeSelection;
+    resumeSelection='';
+    void refreshAccess({selection,preserveActiveDraft:true});
+  };
+  document.addEventListener('visibilitychange',()=>{
+    if(document.visibilityState==='hidden')reentryGeneration++;
+    else reconcileForeground();
   });
+  window.addEventListener('offline',()=>{reentryGeneration++;});
+  window.addEventListener('online',reconcileForeground);
   void start();
 })();

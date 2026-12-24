@@ -63,7 +63,7 @@
   let idToken = '';
   let state = null;
   let busy = false;
-  let epoch = 0;
+  let epoch = 0, reentryGeneration = 0;
   let lifecycle = new AbortController();
   let unknownWrite = null;
   const bookingPanel = byId('bookingWorkspace');
@@ -890,9 +890,20 @@
     setStatus(error.message || '目前無法完成操作。', true);
   }
 
+  function hasWorkDraft() {
+    return Boolean(idToken && canEdit(state) &&
+      (byId('workStartTime').value !== shortTime(state.schedule?.workStartTime) ||
+       byId('workEndTime').value !== shortTime(state.schedule?.workEndTime) ||
+       scheduleMinuteFields.some(([key, input, , max]) => input.value !== projectedScheduleMinutes(state.schedule, key, max) || input.validity.badInput) ||
+       (earlyToggle.checked ? (earlyInput.value === '' ? NaN : Number(earlyInput.value)) : 0) !== Number(state.schedule?.earlyBookingMinutes || 0)));
+  }
+
   async function reload({ background = false } = {}) {
     if (!idToken || busy || bookingBusy) return;
-    const marker = epoch;
+    const marker = epoch, readGeneration = reentryGeneration;
+    const previousVersion=state?.version;
+    const workDraft=background && !unknownWrite && hasWorkDraft();
+    const leaveDraft=background && !unknownWrite && selectedDates.size>0;
     setBusy(true);
     if (agendaDay) {
       clearBookingDay();
@@ -901,9 +912,13 @@
     if (!background) setStatus('正在確認最新的技師資格與排班…');
     try {
       const data = await request('technician.bootstrap');
-      if (epoch !== marker) return;
+      if (epoch !== marker || readGeneration!==reentryGeneration) return;
       const refreshBookingMonth = Boolean(agendaMonth);
-      render(data);
+      const draftChanged=(workDraft||leaveDraft)&&canEdit(data)&&data.version!==previousVersion;
+      // Never carry an unsaved schedule into a changed server version or
+      // newly linked roster; unchanged authorized drafts stay untouched.
+      if(draftChanged)resetVacationDraft();
+      render(data,{keepWorkDraft:workDraft&&!draftChanged&&canEdit(data)});
       if (selectedBookingStatus && canEdit(state)) {
         const selected = selectedBookingStatus;
         clearBookings();
@@ -912,16 +927,22 @@
       if (refreshBookingMonth && canEdit(state)) void loadBookingMonth();
       if (agendaDay && canEdit(state)) void loadBookingDay(agendaDay);
       unknownWrite = null;
-      if (!background || data.application?.status !== 'pending') setStatus('已更新技師資格與排班。');
+      if(draftChanged)setStatus('其他工作階段已更新排班，未儲存的內容未送出，請確認最新資料後再操作。',true);
+      else if (!background || data.application?.status !== 'pending') setStatus('已更新技師資格與排班。');
       return true;
     } catch (error) {
-      if (epoch === marker && agendaDay && !error.denied && !dayReader) {
+      if (epoch === marker && readGeneration===reentryGeneration && agendaDay && !error.denied && !dayReader) {
         dayStatus.textContent = agendaDay+'｜無法重新確認資格，請重試。';
         dayRetry.hidden = false;
       }
-      if (epoch === marker && (!background || error.denied)) fail(error);
+      if (epoch === marker && (error.denied || (!background&&readGeneration===reentryGeneration))) fail(error);
     } finally {
-      if (epoch === marker) setBusy(false);
+      if (epoch === marker){
+        setBusy(false);
+        // An allowed reply captured before a suspension is not fresh proof.
+        // One foreground recheck follows it, never another overlapping read.
+        if(readGeneration!==reentryGeneration)reconcileForeground();
+      }
     }
   }
 
@@ -1082,11 +1103,7 @@
 
   refresh.addEventListener('click', () => {
     if (busy || bookingBusy) return;
-    const workChanged = idToken && canEdit(state) &&
-      (byId('workStartTime').value !== shortTime(state.schedule?.workStartTime) ||
-       byId('workEndTime').value !== shortTime(state.schedule?.workEndTime) ||
-       scheduleMinuteFields.some(([key, input, , max]) => input.value !== projectedScheduleMinutes(state.schedule, key, max) || input.validity.badInput) ||
-       (earlyToggle.checked ? (earlyInput.value === '' ? NaN : Number(earlyInput.value)) : 0) !== Number(state.schedule?.earlyBookingMinutes || 0));
+    const workChanged = hasWorkDraft();
     const leaveNotSaved = selectedDates.size > 0;
     const resolvingUnknownWrite = Boolean(unknownWrite);
     if (!resolvingUnknownWrite && (workChanged || leaveNotSaved) &&
@@ -1159,12 +1176,18 @@
     void mutate('technician.vacation.save', { addDates, removeDates, expectedVersion: state.version },
       '已儲存 ' + changes.length + ' 天休假異動。');
   });
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState !== 'visible') return;
-    if (agendaDay || state?.leavePolicy?.editingOpen === false || state?.application?.status === 'pending' ||
-        (state?.application?.status === 'approved' && !canEdit(state)))
-      void reload({ background: true });
+  const reconcileForeground=()=>{
+    if(document.visibilityState!=='visible'||navigator.onLine===false||!idToken)return;
+    // Even an approved technician with no open agenda can lose access while
+    // suspended. Existing reload guards coalesce overlapping resume events.
+    void reload({background:true});
+  };
+  document.addEventListener('visibilitychange',()=>{
+    if(document.visibilityState==='hidden')reentryGeneration++;
+    else reconcileForeground();
   });
+  window.addEventListener('offline',()=>{reentryGeneration++;});
+  window.addEventListener('online',reconcileForeground);
   window.addEventListener('pagehide', () => {
     epoch++;
     lifecycle.abort();

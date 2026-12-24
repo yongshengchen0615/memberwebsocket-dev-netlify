@@ -36,7 +36,7 @@ async function setup(offer, options = {}) {
     runScripts: 'outside-only', pretendToBeVisual: true,
   });
   const w = dom.window;
-  let writes = 0;
+  let writes = 0, realtime;
   // Normalize synthetic overrides to the production API's mandatory detail fields.
   offer = { ...offer, ticket: { description: '票券使用規則', ...offer.ticket } };
   w.BusinessContext = { slug: 'shop-a', allows: name => options.bookingDisabled !== true || name !== 'booking' };
@@ -44,8 +44,9 @@ async function setup(offer, options = {}) {
     bindDialogKeyboard() {},
     loadConfig: async () => ({}),
     signIn: async () => 'QA synthetic session',
-    subscribeRealtime() {},
+    subscribeRealtime(_config,_surface,callback) { realtime=callback; },
     request: async (_config, _surface, _token, action) => {
+      if (action === 'user.event.bootstrap' && options.bootstrap) return options.bootstrap();
       if (action === 'user.event.bootstrap') return {
         profile: { displayName: 'QA 會員' }, usedTickets: [], usedTicketCount: 0,
         bookingSelections: [], offers: [offer],
@@ -58,12 +59,12 @@ async function setup(offer, options = {}) {
   w.eval(read('ticket-booking-choice.js'));
   w.eval(read('event-ticket-ui.js'));
   w.eval(read('event/app.js'));
-  w.dispatchEvent(new w.Event('DOMContentLoaded'));
+  if(options.naturalBoot!==true)w.dispatchEvent(new w.Event('DOMContentLoaded'));
   await waitFor(() => options.expectNoActiveTicket
     ? w.document.getElementById('app').getAttribute('aria-busy') === 'false'
     : w.document.querySelector('#eventList .event-ticket') !== null,
   options.expectNoActiveTicket ? 'ticket list initialized' : 'event cards');
-  return { w, dom, writes: () => writes, close: () => dom.window.close() };
+  return { w, dom, writes: () => writes, refresh:()=>realtime(), close: () => dom.window.close() };
 }
 
 test('AC-BOOKING-GUIDE-000: automatically issued tickets use the detail modal for booking guidance', async () => {
@@ -161,4 +162,20 @@ test('AC-BOOKING-GUIDE-004: booking handoff never auto-issues and highlights onl
   assert.match(benefits, /card\.classList\.add\('is-guided-ticket'\)/);
   assert.doesNotMatch(benefits, /window\.BookingSystem\.claimEventTicket|勾選並領取/);
   assert.match(index, /沒有適用的服務或空閒時段/);
+});
+
+// A real selection-claimed event and realtime invalidation are independent
+// existing reads. An older allowed ticket view must never repaint after the
+// newer authoritative selection result.
+test('AC-454-EVENT-001: older realtime ticket response cannot replace newer selection refresh', async () => {
+ let phase='initial',release,reads=0;
+ const payload=title=>({profile:{displayName:'QA 會員'},usedTickets:[],usedTicketCount:0,bookingSelections:[],offers:[ticket({ticket:{...ticket().ticket,title}})]});
+ const h=await setup(ticket(),{naturalBoot:true,bootstrap:()=>{reads++;if(phase==='hold')return new Promise(resolve=>release=()=>resolve(payload('合成舊活動')));return payload(phase==='new'?'合成新活動':'合成初始活動');}});
+ try{phase='hold';const old=h.refresh();await waitFor(()=>Boolean(release),'old realtime read');
+  phase='new';h.w.dispatchEvent(new h.w.Event('event-ticket:selection-claimed'));
+  await waitFor(()=>h.w.document.getElementById('eventList').textContent.includes('合成新活動'),'new selection refresh');
+  release();await old;
+  assert.ok(h.w.document.getElementById('eventList').textContent.includes('合成新活動'),'old ticket snapshot must not overwrite new conditions');
+  assert.equal(reads,3);assert.equal(h.writes(),0);
+ }finally{h.close();}
 });
