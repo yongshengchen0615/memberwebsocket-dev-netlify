@@ -18,7 +18,7 @@ for(const prior of ['legacy','route_required','authorization_required']){
     if(action.endsWith('.saveEnabled')){saved=true;empty=body.names.length===0;}
     return {mode:(fresh&&!saved)||empty?'off':'dedicated',configured:!fresh||saved,names:(fresh&&!saved)||empty?[]:['合成櫃檯'],
      revision:fresh&&!saved?null:'r2',epoch:fresh&&!saved?null:'e2',
-     testDispatchAvailable:saved||prior==='legacy',activation:{state:prior==='legacy'?'legacy':empty?'route_required':saved?'active':prior,
+     testDispatchAvailable:saved&&!empty||prior==='legacy',activation:{state:prior==='legacy'?'legacy':empty?'route_required':saved?'active':prior,
       enabled:prior==='legacy'||!empty&&(saved||!fresh),contactAuthorizationRequired:prior==='legacy'&&!saved}};
    },{id:'fixture-selected-shop',name:'測試商家'});
   },prior);
@@ -74,7 +74,7 @@ test('AC-RELAY-SWITCH-002 explicit merchant switch preserves room names and does
   window.RootMobilerunSettings.open(document.querySelector('#relay'),async(action,body)=>{
    window.relayCalls.push({action,body});
    if(action.endsWith('reply.read'))return {enabled:false,intervalMinutes:60,revision:null,rooms:[]};
-   if(action.endsWith('.saveEnabled'))saved={...saved,mode:body.enabled?'dedicated':'off',names:body.names,epoch:'e2',revision:'r2',activation:{state:body.enabled?'active':'route_required',enabled:body.enabled}};
+   if(action.endsWith('.saveEnabled'))saved={...saved,mode:body.enabled?'dedicated':'off',names:body.names,epoch:'e2',revision:'r2',testDispatchAvailable:body.enabled,activation:{state:body.enabled?'active':'route_required',enabled:body.enabled}};
    return saved;
   },{id:'fixture-selected-shop',name:'測試商家'});
  });

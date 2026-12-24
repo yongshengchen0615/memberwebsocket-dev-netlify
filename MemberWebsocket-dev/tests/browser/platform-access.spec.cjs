@@ -8305,7 +8305,7 @@ test('AC-RELAY-LIST-001 edits individual chat rows locally, saves once, and lets
    window.relayCalls.push({action,body});
    if(action.endsWith('.saveEnabled')){
     if(fails){fails=false;throw Object.assign(new Error('儲存失敗，請重試'),{status:400,code:'RELAY_ROUTE_INVALID'});}
-    return {names:body.names,mode:'dedicated',revision:'v2',epoch:'e2',activation:{state:'active',enabled:true}};
+    return {names:body.names,configured:true,mode:'dedicated',revision:'v2',epoch:'e2',testDispatchAvailable:true,activation:{state:'active',enabled:true}};
    }
    return {names:['甲櫃檯','乙櫃檯'],mode:'dedicated',revision:'v1',epoch:'e1'};
   },{id:'shop-one',name:'商家甲'});
@@ -9192,8 +9192,8 @@ test('AC-895-ROUND2 existing chat names cancel back to the prior value and the s
   window.RootMobilerunSettings.open(document.querySelector('#relay'),async(action,body)=>{
    window.relayCalls.push({action,body});
    if(action.endsWith('.saveEnabled')){names=body.names;enabled=body.enabled;}
-   return {names,mode:enabled?'dedicated':'off',configured:true,revision:'v1',epoch:'e1',testDispatchAvailable:true,
-    activation:{state:enabled?'active':'inactive',enabled},quota:{unlimited:false,available:3,reserved:0,revision:'q'}};
+   return {names,mode:enabled?'dedicated':'off',configured:true,revision:'v1',epoch:'e1',testDispatchAvailable:enabled,
+    activation:{state:enabled?'active':'route_required',enabled},quota:{unlimited:false,available:3,reserved:0,revision:'q'}};
   },{id:'shop-one',name:'商家甲'});
  });
  const dialog=page.locator('#relay'),rows=dialog.getByRole('listitem');
