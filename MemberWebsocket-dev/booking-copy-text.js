@@ -92,7 +92,9 @@
   // Prepare the backend-projected public entrance before the clipboard gesture.
   // Entries are keyed by deployment and merchant, never by the current tab URL.
   const entrances = new Map();
-  function invalidateFrontdesk(){entrances.clear();}
+  let frontdeskRevision=0;
+  function invalidateFrontdesk(){entrances.clear();frontdeskRevision++;}
+  const frontdeskCopyRevision=()=>frontdeskRevision;
   // A pending request can complete after the clear, but its detached entry is
   // no longer addressable and cannot restore an old route.
   for(const event of ['business:features-changed','member-admin:frontdesk-rejection-settings-updated','pagehide'])
@@ -149,5 +151,5 @@
     if(current)current.forCopy=false;
     return {text:withFrontdeskLink(text,route,business),pending:null};
   }
-  root.BookingCopyText = Object.freeze({format, withCancellationHeader, withFrontdeskLink, frontdeskRouteForStore, prepareFrontdesk, prepareClipboard, invalidateFrontdesk, frontdeskChecking, frontdeskReady, genderLabel, contactGenderLabel, bookingPersonSalutation, participantGender, formatClipboard: (booking, options) => format(booking, true, options)});
+  root.BookingCopyText = Object.freeze({format, withCancellationHeader, withFrontdeskLink, frontdeskRouteForStore, prepareFrontdesk, prepareClipboard, invalidateFrontdesk, frontdeskCopyRevision, frontdeskChecking, frontdeskReady, genderLabel, contactGenderLabel, bookingPersonSalutation, participantGender, formatClipboard: (booking, options) => format(booking, true, options)});
 })(globalThis);

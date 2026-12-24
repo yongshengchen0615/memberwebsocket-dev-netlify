@@ -8,7 +8,7 @@
     if (name === 'booking-panel-core.js' || name === 'booking-cancellation-sync.js') {
       const browserAsset = new URL(script.src);
       browserAsset.searchParams.set('frontdesk-copy-link', '20261216-2');
-      browserAsset.searchParams.set('copy-preference','20261224-1');
+      browserAsset.searchParams.set('copy-preference','20261224-2');
       browserAsset.searchParams.set('root-cancellation-parity', '20261221-1');
       browserAsset.searchParams.set('root-booking-copy', '20261221-1');
       browserAsset.searchParams.set('root-collapsed-copy', '20261221-1');

@@ -1447,12 +1447,22 @@ test('BOOKING_LINE_COPY_LINK — authorized LIFF fallback opens only its booking
     requestedStore=payload.business;
     reads++;
     if (entranceGate) await entranceGate;
-    expect(payload).toEqual({action:'frontdesk.public',business:'fixture-merchant'});
+    expect(payload).toEqual({action:'frontdesk.public',business:'fixture-merchant',includeCopyRoute:true});
     return route.fulfill({json:{ok:true,data:{
       business:'fixture-merchant',frontdesk:{enabled:true,loginChannelId:'2010791619',liffId:'2010791619-fixture-desk'},
+      appendFrontdeskCopyLink:true,frontdeskCopyRoute:'https://liff.line.me/2010791619-fixture-desk?business=fixture-merchant',
     }}});
   });
   const frontdesk='https://liff.line.me/2010791619-fixture-desk?business=fixture-merchant';
+  const completeCopy=async button=>{
+    await button.click();
+    await expect.poll(async()=>Boolean(await button.getAttribute('title'))||Boolean(await p.evaluate(()=>window.lastCopied))).toBe(true);
+    if(await button.getAttribute('title')){
+      expect(await p.evaluate(()=>window.lastCopied)).toBeUndefined();
+      await expect(button).toBeEnabled();await button.click();
+    }
+  };
+
   const target=new URL(p.url());
   target.searchParams.set('directAwardScope','1');
   target.searchParams.set('bookingId',id);
@@ -1464,11 +1474,12 @@ test('BOOKING_LINE_COPY_LINK — authorized LIFF fallback opens only its booking
   await expect(card).toContainText('請按「複製預約內容」將完整資料複製到剪貼簿');
   expect(await p.evaluate(()=>window.lastCopied)).toBeUndefined();
   await expect.poll(()=>requestedStore).toBe('fixture-merchant');
-  await card.locator('.booking-received-summary .booking-copy-button').click();
+  await completeCopy(card.locator('.booking-received-summary .booking-copy-button'));
   await expect.poll(()=>p.evaluate(()=>window.lastCopied)).toMatch(/日期：[0-9-]+\n時間：10:00\n預約人：QA先生\n電話：0912345678/);
   expect((await p.evaluate(()=>window.lastCopied)).endsWith('\n\n'+frontdesk)).toBe(true);
   expect(info.fixture.calls.some(c=>c.payload?.bookingId===id)).toBe(true);
 
+  const readsBeforeRefresh=reads;
   let releaseEntrance;
   entranceGate = new Promise(resolve=>{releaseEntrance=resolve;});
   await p.evaluate(()=>{
@@ -1481,7 +1492,7 @@ test('BOOKING_LINE_COPY_LINK — authorized LIFF fallback opens only its booking
   await copy.click();
   await expect(copy).toHaveText('正在確認櫃檯入口…');
   expect(await p.evaluate(()=>window.lastCopied)).toBeUndefined();
-  await expect.poll(()=>reads).toBe(2);
+  await expect.poll(()=>reads).toBe(readsBeforeRefresh+1);
   entranceGate = null;
   releaseEntrance();
   await expect(copy).toHaveText('請再按一次複製');
@@ -1507,7 +1518,7 @@ test('BOOKING_LINE_COPY_LINK — authorized LIFF fallback opens only its booking
     if(cancelled) await expect(card).toHaveAttribute('data-booking-copy-cancellation','true');
     else expect(await card.getAttribute('data-booking-copy-cancellation')).toBeNull();
     expect(await p.evaluate(()=>window.lastCopied)).toBeUndefined();
-    await card.locator('.booking-received-summary .booking-copy-button').click();
+    await completeCopy(card.locator('.booking-received-summary .booking-copy-button'));
     await expect.poll(()=>p.evaluate(()=>window.lastCopied)).toMatch(cancelled
       ? /^------取消預約-----\n日期：[0-9-]+\n時間：10:00\n預約人：QA先生\n電話：0912345678/
       : /^日期：[0-9-]+\n時間：10:00/);
@@ -1518,10 +1529,10 @@ test('BOOKING_LINE_COPY_LINK — authorized LIFF fallback opens only its booking
   await p.goto(target.href);
   await expect(card).toHaveAttribute('data-booking-id',id);
   expect(await card.getAttribute('data-booking-copy-cancellation')).toBeNull();
-  await card.locator('.booking-received-summary .booking-copy-button').click();
+  await completeCopy(card.locator('.booking-received-summary .booking-copy-button'));
   await expect.poll(()=>p.evaluate(()=>window.lastCopied)).toMatch(/^日期：[0-9-]+\n時間：10:00/);
 });
-test('BOOKING_QUEUE_COLLAPSIBLE — four summary fields and original actions only after opening',async({page:p},info)=>{
+test('BOOKING_QUEUE_COLLAPSIBLE — five summary fields, compact copy and original actions only after opening',async({page:p},info)=>{
   seedBooking(info.fixture);
   await booking(p,'bookingAdminQueueSubtab');
   const row=p.locator('#bookingAdminQueue > [data-booking-id="booking-1"]');
@@ -1529,9 +1540,10 @@ test('BOOKING_QUEUE_COLLAPSIBLE — four summary fields and original actions onl
   await expect(summary).toBeVisible();
   const summaryFields=()=>summary.evaluate(node=>JSON.stringify([...node.children].filter(field=>field.matches('span,strong')).map(field=>field.textContent)));
   await expect.poll(summaryFields).toBe(JSON.stringify([
-    `日期：${today()}`,'預約時間：10:00','預約人：QA先生','電話：0912345678',
+    `日期：${today()}`,'預約時間：10:00','預約人：QA先生','電話：0912345678','預約項目：QA service',
   ]));
   await expect(summary.locator('strong')).toHaveText('預約人：QA先生');
+  await expect(summary.locator('.booking-compact-copy-button')).toBeVisible();
   await expect(row.getByRole('button',{name:'確認預約',includeHidden:true})).toBeHidden();
   // Only Chromium simulates native keyboard activation; the DOM lane clicks the same disclosure.
   if(typeof summary.press==='function')await summary.press('Enter');

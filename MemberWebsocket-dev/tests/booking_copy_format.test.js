@@ -275,7 +275,9 @@ test('copy cache invalidation makes a changed preference authoritative and fence
   const text='預約資料';
   const r1=copy.prepareFrontdesk(config,'shop-a');
   await new Promise(resolve=>setImmediate(resolve));assert.equal(pending.length,1);
+  const beforeRevision=copy.frontdeskCopyRevision();
   copy.invalidateFrontdesk();
+  assert.equal(copy.frontdeskCopyRevision(),beforeRevision+1,'prepared on-demand clipboard actions can fence invalidation');
   const r2=copy.prepareClipboard(text,config,'shop-a');assert.equal(r2.text,null);
   await new Promise(resolve=>setImmediate(resolve));assert.equal(pending.length,2);
   pending[0]({ok:true,json:async()=>({ok:true,data:{business:'shop-a',frontdeskCopyRoute:'https://liff.line.me/2010791619-old?business=shop-a'}})});

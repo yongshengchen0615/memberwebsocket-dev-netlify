@@ -86,8 +86,9 @@
     const label='複製預約內容';
     const show=(state)=>{if(current())button.textContent=state;};
     const forget=()=>{binding.repeat=null;};
+    const routeRevision=()=>window.BookingCopyText?.frontdeskCopyRevision?.();
     try {
-      if(binding.repeat&&binding.repeat.epoch===epoch&&Date.now()<binding.repeat.until){
+      if(binding.repeat&&binding.repeat.epoch===epoch&&binding.repeat.routeRevision===routeRevision()&&Date.now()<binding.repeat.until){
         const {text}=binding.repeat;
         forget();
         show(label);
@@ -99,7 +100,7 @@
       show('正在讀取預約資料…');
       // Start the clipboard operation during the explicit click. Browsers
       // without promise clipboard support get a short-lived, second gesture.
-      let ready='';
+      let ready='',checkedRouteRevision;
       const textPromise=(async()=>{
         const record=await load();
         if(!current()||!completeRecord(record))throw clientError('BOOKING_NOT_READY','請重新讀取預約。');
@@ -110,13 +111,14 @@
         if(plan.pending){await plan.pending;plan=format.prepareClipboard(output,config,config.business);}
         if(!current()||plan.pending||!plan.text)throw clientError('BOOKING_NOT_READY','請重新讀取預約。');
         ready=plan.text;
+        checkedRouteRevision=routeRevision();
         return ready;
       })();
       // A blocked clipboard write may reject before the authorized read finishes.
       if(window.isSecureContext&&typeof window.ClipboardItem==='function'&&typeof navigator.clipboard?.write==='function'){
         try {
           const data=textPromise.then(text=>{
-            if(!current())throw clientError('BOOKING_NOT_READY','請重新讀取預約。');
+            if(!current()||checkedRouteRevision!==routeRevision())throw clientError('BOOKING_NOT_READY','請重新讀取預約。');
             return new Blob([text],{type:'text/plain'});
           });
           void data.catch(()=>{});
@@ -126,8 +128,8 @@
         }catch(_){/* Defer to a new user gesture if clipboard promises are rejected. */}
       }
       await textPromise;
-      if(!current()||!ready)return;
-      const prepared={text:ready,until:Date.now()+8000,epoch};
+      if(!current()||!ready||checkedRouteRevision!==routeRevision())return;
+      const prepared={text:ready,until:Date.now()+8000,epoch,routeRevision:checkedRouteRevision};
       binding.repeat=prepared;
       show('再點一次複製');
       // timer-policy: deadline; reason=discard prepared clipboard data after a short explicit copy window; cleanup=one shot clears only its own binding and never writes after scope change; test=tests/browser/platform-access.spec.cjs

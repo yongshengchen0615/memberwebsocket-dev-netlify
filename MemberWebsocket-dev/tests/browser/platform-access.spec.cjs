@@ -2397,9 +2397,9 @@ async function openRootPending(page, {onRead, onConfirm, onDayCopy, onCancellati
   if(b.action==='platform.business.public')return ok({business:shop,name:'測試商家',features});
   if(b.action==='frontdesk.public'){
    expect(new URL(r.request().url()).pathname).toBe('/functions/v1/frontdesk-api');
-   expect(b).toEqual({action:'frontdesk.public',business:shop});
-   await onFrontdeskPublic?.();
-   return ok({business:shop,frontdesk:{enabled:true,loginChannelId:'2010791619',liffId:'2010791619-rootfixture'}});
+   expect(b).toEqual({action:'frontdesk.public',business:shop,includeCopyRoute:true});
+   const projection=await onFrontdeskPublic?.();
+   return ok({business:shop,frontdesk:{enabled:true,loginChannelId:'2010791619',liffId:'2010791619-rootfixture'},appendFrontdeskCopyLink:true,frontdeskCopyRoute:'https://liff.line.me/2010791619-rootfixture?business='+shop,...projection});
   }
   expect(b).toMatchObject({business:shop,surface:'admin',workbenchSession:'d'.repeat(64)});
   expect(b).not.toHaveProperty('idToken');
@@ -3017,7 +3017,7 @@ test('native root sees shared cancellation history in the ordinary booking filte
  await copy.click();
  await expect.poll(async()=>Boolean(await copy.getAttribute('title'))||
   await page.evaluate(()=>Boolean(window.fixtureCancellationCopies?.length))).toBe(true);
- if(await copy.getAttribute('title'))await copy.click();
+ if(await copy.getAttribute('title')){await expect(copy).toBeEnabled();await copy.click();}
  await expect.poll(()=>page.evaluate(()=>window.fixtureCancellationCopies?.length||0)).toBe(1);
  const content=await page.evaluate(()=>window.fixtureCancellationCopies[0]);
  expect(content).toMatch(/^------取消預約-----\n/);
@@ -3033,6 +3033,9 @@ test('native root sees shared cancellation history in the ordinary booking filte
  await expect.poll(()=>calls.filter(c=>c.action==='admin.booking.cancellation.records').length).toBe(2);
  await expect(page.getByRole('button',{name:'重新讀取取消預約'})).toBeEnabled();
  await copy.click();
+ await expect.poll(async()=>Boolean(await copy.getAttribute('title'))||
+  (await page.evaluate(()=>window.fixtureCancellationCopies?.length||0))===2).toBe(true);
+ if(await copy.getAttribute('title')){await expect(copy).toBeEnabled();await copy.click();}
  await expect.poll(()=>page.evaluate(()=>window.fixtureCancellationCopies?.length||0)).toBe(2);
  expect(await page.evaluate(()=>window.fixtureCancellationCopies[1])).toBe(content);
  const signal=revision=>page.evaluate(revision=>window.dispatchEvent(new CustomEvent('native-admin:booking-summary-updated',{
@@ -3048,6 +3051,9 @@ test('native root sees shared cancellation history in the ordinary booking filte
  await expect.poll(()=>reads).toBe(4);
  await expect(page.locator('#bookingCancellationReviewMessage')).toBeHidden();
  await copy.click();
+ await expect.poll(async()=>Boolean(await copy.getAttribute('title'))||
+  (await page.evaluate(()=>window.fixtureCancellationCopies?.length||0))===3).toBe(true);
+ if(await copy.getAttribute('title')){await expect(copy).toBeEnabled();await copy.click();}
  await expect.poll(()=>page.evaluate(()=>window.fixtureCancellationCopies?.length||0)).toBe(3);
  expect(await page.evaluate(()=>window.fixtureCancellationCopies[2])).toBe(content);
  await expect(filter).toContainText('取消預約');
@@ -3317,6 +3323,10 @@ test('native root copies a selected booking-calendar day through its workbench',
  const copy=workspace.getByRole('button',{name:'複製當日預約'});
  await expect(copy).toBeEnabled({timeout:4000});
  await copy.click();
+ await expect(workspace).toContainText('請再按一次複製');
+ expect(await page.evaluate(()=>window.fixtureDayCopy)).toBeUndefined();
+ await expect(copy).toBeEnabled();await copy.click();
+ await expect.poll(()=>page.evaluate(()=>window.fixtureDayCopy)).toContain('預約人：甲');
  const text=await page.evaluate(()=>window.fixtureDayCopy);
  expect(text).toContain('預約人：甲');
  expect(text).toContain('──────────');
@@ -8897,7 +8907,7 @@ test('native completed order uses the ordinary correction editor: '+mode,async({
  if(mode==='saved')expect(calls.filter(c=>c.action==='admin.booking.status.records').map(c=>c.view)).toEqual(['completed','completed']);
 });
 
-for(const mode of ['history','pending','day','stale','fallback','fallback-expiry','incomplete','legacy','revoked','cancelled'])
+for(const mode of ['history','pending','day','stale','fallback','fallback-expiry','fallback-invalidation','incomplete','legacy','revoked','cancelled'])
 test('native collapsed copy reads verified details only on explicit click: '+mode,async({page})=>{
  await page.addInitScript(fallback=>{
   window.ClipboardItem=fallback?undefined:class{constructor(data){this.data=data;}};
@@ -8913,7 +8923,9 @@ test('native collapsed copy reads verified details only on explicit click: '+mod
  const gate=new Promise(resolve=>{release=resolve;});
  const started=new Promise(resolve=>{signal=resolve;});
  const people=[{position:1,gender:'female',technicianName:'技師甲',items:[{serviceTitle:'合成項目',quantity:1}]}];
+ let copyEnabled=true;
  const {queueTab,calls}=await openRootPending(page,{
+  onFrontdeskPublic:()=>copyEnabled?{}:{appendFrontdeskCopyLink:false,frontdeskCopyRoute:''},
   onStatusRecords:({body,ok})=>ok({bookings:body.view===(mode==='cancelled'?'all':'confirmed')?[booking]:[]}),
   onRead:({ok})=>ok({bookings:mode==='pending'?[booking]:[],rejectionReasons:[]}),
   onEditList:({ok})=>ok({bookings:[booking],groups:{}}),
@@ -8955,6 +8967,20 @@ test('native collapsed copy reads verified details only on explicit click: '+mod
   await copy.click();
   await expect(copy).toHaveText('再點一次複製');
   expect(calls.filter(c=>c.action==='admin.booking.record.detail')).toHaveLength(2);
+  return;
+ }else if(mode==='fallback-invalidation'){
+  await expect(copy).toHaveText('再點一次複製');
+  copyEnabled=false;
+  await page.evaluate(()=>window.BookingCopyText.invalidateFrontdesk());
+  await copy.click();
+  await expect(copy).toHaveText('再點一次複製');
+  expect(await page.evaluate(()=>window.fixtureBookingCopies||[])).toHaveLength(0);
+  expect(calls.filter(c=>c.action==='admin.booking.record.detail')).toHaveLength(2);
+  await copy.click();
+  await expect.poll(()=>page.evaluate(()=>window.fixtureBookingCopies?.length||0)).toBe(1);
+  const updated=(await page.evaluate(()=>window.fixtureBookingCopies))[0];
+  expect(updated).toContain('預約人：林小姐');
+  expect(updated).not.toContain('https://liff.line.me/');
   return;
  }else if(mode==='incomplete'){
   await expect(copy).toHaveText('無法複製，請更新預約');
