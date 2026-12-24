@@ -313,9 +313,80 @@ test('terminal reply requires direct native exact-room, incoming quote tap, outg
    assert.fail('unexpected request');
   };
   const phone=mobilerunPhone({key:'mock',deviceId,fetchImpl,authorizeReplyScan:async v=>{assert.deepEqual(v,entry);return ++auth< (scen.revokeAt??Infinity);}});
-  assert.deepEqual(await phone.inspectReplyScan(entry),{terminal:true,outcome:'observed',candidates:scen.success?[a]:[],review:scen.success?[]:[a]},scen.name);
+  assert.deepEqual(await phone.inspectReplyScan(entry),{terminal:true,outcome:'observed',candidates:scen.success?[a]:[],review:scen.success?[]:[a],...(scen.success?{nativeReview:{reference:a,decision:'success',text:'幫您安排好了'}}:{})},scen.name);
   const taps=calls.filter(x=>x[0].endsWith('/tap'));assert.equal(taps.length,scen.taps??1,scen.name);
   if(taps.length)assert.deepEqual(JSON.parse(taps[0][2]),{x:335,y:720},scen.name);
   assert.ok(reads<=2,scen.name);if(scen.reads!==undefined)assert.equal(reads,scen.reads,scen.name);
  }
+});
+
+test('same-room priority requires authenticated fresh raw native header, and mismatch defers without a provider task',async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const deviceId='10000000-0000-4000-8000-000000000098',entry={...scope,id:a,dispatchLease:b,priorityRoom:true};
+ for(const scen of [{name:'exact native room',ok:true},{name:'wrong header',chat:'別群'},{name:'missing idle evidence',unknownBusy:true},{name:'busy',busy:true},{name:'revoked after read',revoked:true}]){
+  const calls=[];let auth=0;
+  const phone=mobilerunPhone({key:'mock',deviceId,authorizeReplyScan:async()=>++auth<(scen.revoked?3:Infinity),fetchImpl:async(url,opts)=>{
+   calls.push([url,opts.method]);
+   if(url.endsWith('/devices/'+deviceId))return Response.json({id:deviceId,platform:'android',state:'ready',...(scen.unknownBusy?{}:{activeTaskId:scen.busy?'busy-task':null})});
+   if(url.endsWith('/ui-state'))return Response.json(screen([incoming()],scen.chat??scope.chat));
+   if(url.endsWith('/tasks')&&opts.method==='POST')return Response.json({id:'synthetic-read-task'});
+   assert.fail('unexpected provider action');
+  }});
+  if(scen.ok)assert.equal(await phone.submitReplyScan(entry),'synthetic-read-task');
+  else await assert.rejects(phone.submitReplyScan(entry),/REPLY_SCAN_ROOM_UNVERIFIED/);
+  assert.equal(calls.filter(([url,method])=>url.endsWith('/tasks')&&method==='POST').length,scen.ok?1:0,scen.name);
+  assert.equal(calls.filter(([url])=>url.endsWith('/ui-state')).length,scen.unknownBusy||scen.busy?0:1,scen.name);
+ }
+ const {replyWorkerTick}=await load();const calls=[];
+ const queue={replySnapshot:async()=>({eligible:true,priorityRoom:true,active:null}),replyClaim:async()=>entry,replyDeferRoom:async(l,s)=>{calls.push([l,s]);return true;},replyAbandon:async()=>assert.fail('before provider submission, do not abandon/retry ambiguously')};
+ assert.equal(await replyWorkerTick({queue,phone:{submitReplyScan:async()=>{throw Error('REPLY_SCAN_ROOM_UNVERIFIED');}},lease:b,snapshot:{phase:'owned',active:null,queued:1},device:{state:'ready',busy:false}}),'reply_deferred');
+ assert.deepEqual(calls,[[b,a]]);
+});
+
+test('known terminal reply releases managed phone immediately only with fresh idle and durable global reserve',async()=>{
+ const {replyWorkerTick}=await load();
+ for(const scen of [{durable:true,ready:true,reserved:true},{durable:true,ready:true,reserved:false},{durable:true,ready:false,reserved:true},{durable:false,ready:true,reserved:true}]){
+  const calls=[];const queue={replySnapshot:async()=>({eligible:false,active:{id:a,status:'running',taskId:'task',scope}}),replyFinish:async()=>{calls.push('record');return scen.durable;},replyReserveStop:async(l,id)=>{assert.equal(l,b);assert.equal(id,a);calls.push('reserve');return scen.reserved;}};
+  const phone={inspectReplyScan:async()=>({terminal:true,outcome:'observed',candidates:[],review:[]}),status:async()=>{calls.push('status');return {state:'ready',busy:!scen.ready};},stop:async()=>calls.push('stop')};
+  const result=await replyWorkerTick({queue,phone,lease:b,snapshot:{phase:'owned',active:null,queued:0},device:{state:'ready',busy:false}});
+  assert.equal(result,!scen.durable?'reply_changed':scen.ready&&scen.reserved?'reserve_stop':'reply_review');
+  assert.deepEqual(calls,!scen.durable?['record']:!scen.ready?['record','status']:scen.reserved?['record','status','reserve','stop']:['record','status','reserve']);
+ }
+});
+
+test('AC-REPLY-LABEL-001: a uniquely native-proven non-confirming or uncertain reply retains only sanitized relevant text, never auto-confirms',async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const deviceId='10000000-0000-4000-8000-000000000098',entry={...scope,id:a,dispatchLease:b,taskId:'scan-bound'};
+ for(const sample of [{text:'尚未登記',classification:'not_success',decision:'not_success'}, {text:'可能可以',classification:'unclear',decision:'unclear'}, {text:'電話 0912345678，尚未登記',classification:'not_success',decision:'not_success',redacted:true}]){
+  let reads=0,taps=0;
+  const fetchImpl=async(url)=>{
+   if(url.endsWith('/tasks/scan-bound'))return Response.json({task:{id:'scan-bound',deviceId,terminal:true,status:'completed',output:{outcome:'observed',chat:scope.chat,chatUnique:true,observations:[{...candidate(),classification:sample.classification,replyText:sample.text}]}}});
+   if(url.endsWith('/devices/'+deviceId))return Response.json({id:deviceId,state:'ready',platform:'android',activeTaskId:null});
+   if(url.endsWith('/ui-state'))return Response.json(++reads===1?screen([incoming(a,sample.text)]):screen([outgoing()]));
+   if(url.endsWith('/tap')){taps++;return new Response(null,{status:204});}
+   assert.fail('unexpected provider request');
+  };
+  const phone=mobilerunPhone({key:'mock',deviceId,fetchImpl,authorizeReplyScan:async()=>true});
+  const result=await phone.inspectReplyScan(entry);
+  assert.deepEqual(result.candidates,[]);assert.deepEqual(result.review,[a]);
+  assert.equal(result.nativeReview?.reference,a);assert.equal(result.nativeReview?.decision,sample.decision);
+  if(sample.redacted){assert.ok(!result.nativeReview.text.includes('0912345678'));assert.ok(result.nativeReview.text.includes('尚未登記'));}else assert.equal(result.nativeReview.text,sample.text);
+  assert.equal(taps,1);assert.equal(reads,2);
+ }
+});
+
+
+test('AC-REPLY-LABEL-API: root-only TEST endpoint never accepts actor or provider text, and marks only the selected record',async()=>{
+ const {createPlatformHandler}=await import('../supabase/functions/_shared/platform-handler.mjs');
+ const calls=[],actor='U'+'1'.repeat(32);
+ const run=async(root,input={},url='https://bmwhojszsnxliekkhrka.supabase.co')=>{
+  const handler=createPlatformHandler({publicSupabaseUrl:url,allowedOrigins:new Set(),verifyIdentity:async()=>({lineUserId:actor,issuedAtMs:Date.now()-1000}),
+   db:{rpc:async(name,args)=>{calls.push({name,args});if(name==='consume_api_rate_limit')return {data:true};if(name==='platform_is_super_admin')return {data:root};
+    if(name==='platform_mobilerun_reply_review_label')return {data:{reviewRecords:[]}};return {error:{message:'unexpected rpc'}};}}});
+  return handler(new Request('https://fixture.test',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'platform.root.mobilerun.reply.label',idToken:'synthetic',tenantId:a,recordId:b,revision:c,confirmed:false,...input})}));
+ };
+ assert.equal((await run(false)).status,403);assert.equal((await run(true,{},'https://production.fixture.test')).status,404);
+ assert.equal((await run(true,{actor:'forged'})).status,400);assert.equal((await run(true,{text:'forged reply'})).status,400);assert.equal((await run(true,{confirmed:'false'})).status,400);
+ assert.ok(calls.every(x=>x.name!=='platform_mobilerun_reply_review_label'));
+ assert.equal((await run(true)).status,200);assert.deepEqual(calls.at(-1),{name:'platform_mobilerun_reply_review_label',args:{p_actor:actor,p_tenant:a,p_record:b,p_revision:c,p_confirmed:false}});
 });

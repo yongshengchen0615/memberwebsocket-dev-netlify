@@ -49,8 +49,8 @@ export async function handleRelayWebhook(request,{secret,ownerId,deviceId,accept
       data.id!==deviceId||!eventIdPattern.test(data.id)||!['ready','stopped'].includes(data.state)||
       (data.previousState!==undefined&&(typeof data.previousState!=='string'||!data.previousState.length||data.previousState.length>40))||
       !freshTime(event.occurredAt,now)||!freshTime(data.updatedAt,now))return empty(204);
-   // Only the signed stable event ID is persisted. Never pass device state to the worker.
-   try{await acceptDevice({eventId:event.id});}catch{return empty(503);}
+   // Only the signed stable event ID is persisted. Ready/stopped is a scheduling hint, never physical state or ownership proof.
+   try{await acceptDevice({eventId:event.id,readyHint:data.state==='ready'});}catch{return empty(503);}
    return empty(202);
  }
  if(!terminalTypes.has(event.type))return empty(204);

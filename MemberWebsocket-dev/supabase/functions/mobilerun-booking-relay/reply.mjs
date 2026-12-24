@@ -20,7 +20,7 @@ export function replyScanSpec(scope){
       'Return anchor fields only from the actual followed native quote, never from requested reference parameters or the quoted preview. Record the observed exact chat header after the jump and the full original reference line only; no original body or unrelated text. If the jump or original is unavailable, return null for anchor and mark unclear. Never invent a missing reference.',
       'For each scoped reference, verify the original new booking uniquely and consider all relevant incoming replies in that chat. If visibility is incomplete, contradictory or uncertain, do not claim success. Never guess missing quote text or fabricate a reference.',
       'Only after verifying the quote, classify the reply semantically: clearly completed, unconditional confirmation of the exact original booking is success, including paraphrases of “已登記”, “幫您安排好了”, or “時段已確認”. Acknowledgements, questions, conditionals, future intention, negation, rejection, alternative time or technician, conflicting or uncertain replies are not success. Quote only the relevant actual reply text; never copy unrelated content.',
-      'For one clear success candidate only, leave the exact original incoming quote bubble visible on screen at finish, with its quote card and actual reply fully visible; the service will independently tap and verify it. If multiple candidates or no exact visible quote, the service will retain them for review. Return observed only when the full chat header was uniquely verified. Return at most one verified observation per scoped reference, with unclear classification on conflicts. Do not make booking changes. Return uncertain or no observations if evidence is incomplete.'
+      'For one unique complete quote candidate, prioritize a clear success if there is exactly one, otherwise leave a single non-success or unclear quote bubble visible on screen at finish, with its quote card and actual reply fully visible; the service will independently tap and verify it. If multiple candidates or no exact visible quote, the service will retain them for review. Return observed only when the full chat header was uniquely verified. Return at most one verified observation per scoped reference, with unclear classification on conflicts. Do not make booking changes. Return uncertain or no observations if evidence is incomplete.'
     ].join('\n'),
     outputSchema:{type:'object',additionalProperties:false,properties:{
       outcome:{enum:['observed','chat_not_found','chat_ambiguous','login_required','uncertain']},
@@ -71,13 +71,44 @@ export function verifiedReplyDecisions(scope,result){
   return [...decisions].map(([reference,decision])=>({reference,decision}));
 }
 
+// Select at most one independent native verification. Preserve the original
+// success-selection rule; without a success, only a unique complete quote may
+// be a record. Both provider text and original target are still untrusted.
+export function nativeReviewCandidate(scope,result,decisions){
+  const positives=decisions.filter(row=>row.decision==='success');
+  if(positives.length>1)return null;
+  const reference=positives.length===1?positives[0].reference:decisions.length===1?decisions[0].reference:null;
+  if(!reference)return null;
+  const rows=result.observations.filter(o=>o?.reference===reference);
+  if(rows.length!==1)return null;
+  const o=rows[0],text=typeof o.replyText==='string'?o.replyText.trim():'';
+  if(o.quoteObserved!==true||o.inbound!==true||o.originalCreated!==true||!completeNativeAnchor(scope,o)||
+    !text||text.length>300||/[\u0000-\u001f\u007f]/.test(text))return null;
+  const decision=positives.length===1?'success':o.classification==='not_success'?'not_success':'unclear';
+  return {reference,text,decision};
+}
+
+// Only after independent native proof. Preserve the meaningful wording, not
+// obvious contact/identifier fragments, links, or an original booking body.
+export function redactNativeReply(text){
+  if(typeof text!=='string'||!text.trim()||text.length>300||/[\u0000-\u001f\u007f]/.test(text)||/預約識別碼|-----取消預約-----/.test(text))return null;
+  const masked=text.trim()
+    .replace(/(?:https?:\/\/|www\.)[^\s，。！？；]+/giu,'［已隱藏］')
+    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/giu,'［已隱藏］')
+    .replace(/(?:姓名|電話|手機|地址|身分證|身份證|聯絡方式|LINE\s*ID|帳號)\s*[:：]?\s*[^，。！？；,;]+[，,]?/giu,'［已隱藏］，')
+    .replace(/\+?\d(?:[\s()-]*\d){6,}/g,'［已隱藏］')
+    .replace(/\b[A-Z][12]\d{8}\b/giu,'［已隱藏］')
+    .replace(/^[\p{Script=Han}]{1,4}(?:先生|小姐|太太|女士)(?:[：:，,\s]|您好)?/u,'［已隱藏］');
+  return masked.replace(/［已隱藏］|[，。！？；,;\s]/g,'').length?masked:null;
+}
+
 // Called only under the ordinary relay's acquired shared lease. The database
 // owns eligibility, route and task binding; this worker cannot confirm bookings.
 // A null return leaves existing ordinary forwarding completely unchanged.
 export async function replyWorkerTick({queue,phone,lease,snapshot,device,onTaskMetrics}){
   // Only emit bounded, numeric, anonymous fields after the terminal outcome
   // is durably recorded. No additional provider request or device poll.
-  function done(recorded,outcome,metrics){
+  async function done(recorded,outcome,metrics){
     if(recorded!==true)return 'reply_changed';
     if(metrics&&onTaskMetrics){
       const result={outcome};
@@ -88,6 +119,14 @@ export async function replyWorkerTick({queue,phone,lease,snapshot,device,onTaskM
       if(typeof metrics.taskCredits==='number'&&Number.isFinite(metrics.taskCredits)&&metrics.taskCredits>=0&&metrics.taskCredits<=10000000)
         result.taskCredits=metrics.taskCredits;
       if(Object.keys(result).length>1)try{onTaskMetrics(result);}catch{}
+    }
+    // A terminal, durably recorded read does not wait for a reply. Release
+    // the managed phone only after a fresh idle observation and atomic queue recheck.
+    if(typeof queue.replyReserveStop==='function'&&typeof phone.status==='function'){
+      const fresh=await phone.status();
+      if(fresh.state==='ready'&&fresh.busy===false&&await queue.replyReserveStop(lease,active.id)===true){
+        await phone.stop();return 'reserve_stop';
+      }
     }
     return outcome;
   }
@@ -113,6 +152,8 @@ export async function replyWorkerTick({queue,phone,lease,snapshot,device,onTaskM
       // The gated transaction repeats all live scope and state checks and
       // invokes the canonical confirmation only when native-source capability
       // has been verified independently. Legacy adapters remain review-only.
+      if(receipt.outcome==='observed'&&receipt.nativeReview&&typeof queue.replyFinishObserved==='function')
+        return done(await queue.replyFinishObserved(lease,active.id,active.taskId,receipt.candidates,receipt.review,receipt.nativeReview),receipt.candidates.length?'reply_finished':'reply_review',receipt.metrics);
       if(receipt.outcome==='observed'&&receipt.candidates.length>0&&typeof queue.replyFinishVerified==='function')
         return done(await queue.replyFinishVerified(lease,active.id,active.taskId,receipt.candidates,receipt.review),'reply_finished',receipt.metrics);
       const refs=[...new Set([...receipt.candidates,...receipt.review])];
@@ -123,7 +164,7 @@ export async function replyWorkerTick({queue,phone,lease,snapshot,device,onTaskM
       return 'reply_wait';
     }
   }
-  if(current.eligible!==true||snapshot.active||snapshot.queued>0)return null;
+  if(current.eligible!==true||snapshot.active||(snapshot.queued>0&&current.priorityRoom!==true))return null;
   if(snapshot.phase==='off'&&device.state==='stopped'&&idle){
     if(await queue.replyReserveResume(lease)!==true)return 'reply_changed';
     await phone.resume();return 'reply_resume';
@@ -141,6 +182,9 @@ export async function replyWorkerTick({queue,phone,lease,snapshot,device,onTaskM
       if(!taskId||await queue.replyBind(lease,entry.id,taskId)!==true)return 'reply_wait';
       return 'reply_claim';
     }catch(error){
+      if(error?.message==='REPLY_SCAN_ROOM_UNVERIFIED'&&typeof queue.replyDeferRoom==='function'){
+        return await queue.replyDeferRoom(lease,entry.id)===true?'reply_deferred':'reply_changed';
+      }
       if(error?.message==='REPLY_SCAN_UNAUTHORIZED'){
         await queue.replyAbandon(lease,entry.id);return 'reply_review';
       }

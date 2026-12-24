@@ -79,7 +79,7 @@
     const quotaInfo=live(quotaSection);
     const replySection=node('details');replySection.className='mobilerun-section mobilerun-reply-section';replySection.hidden=true;
     replySection.append(node('summary','LINE 預約回覆辨識'));
-    const replyHint=node('p','只辨識引用原始預約的明確成功回覆；其他訊息不通知會員。已確認 LINE 引用可找到原始預約；自動辨識仍待安全驗證，目前儲存設定不會啟動手機或通知會員。');
+    const replyHint=node('p','只辨識引用原始預約的回覆；只有明確確認的回覆才能通知會員，其他已核實文字僅供查看。已確認 LINE 引用可找到原始預約；自動辨識仍待安全驗證，目前儲存設定不會啟動手機或通知會員。');
     replyHint.className='hint';replySection.append(replyHint);
     const replyForm=node('form');replyForm.className='mobilerun-reply-form';replySection.append(replyForm);
     const replyEnabled=input(replyForm,'啟用 LINE 預約回覆辨識','input',{type:'checkbox',disabled:true});
@@ -87,6 +87,7 @@
     const replyMinutes=input(replyForm,'檢查間隔（分鐘）','input',{type:'number',min:1,max:1440,step:1,inputMode:'numeric',disabled:true});
     const replyRooms=node('p');replyRooms.className='hint';replyForm.append(replyRooms);
     const replyReviews=node('div');replyForm.append(replyReviews);
+    const replyRecords=node('div');replyRecords.className='mobilerun-reply-records';replyForm.append(replyRecords);
     const replyStatus=live(replyForm);
     const replyActions=node('div');replyActions.className='form-actions';replyForm.append(replyActions);
     const replyReload=button(replyActions,'重新讀取辨識設定'),replySave=button(replyActions,'儲存辨識設定','submit');
@@ -98,6 +99,40 @@
       replyMinutes.disabled=unavailable||!replyEnabled.checked;
       replySave.disabled=unavailable;
       replyReload.disabled=state.busy||replyBusy;
+      for(const control of replyRecords.querySelectorAll('input,button'))control.disabled=unavailable;
+    }
+    function renderReplyRecords(records){
+      replyRecords.replaceChildren();
+      replyRecords.append(node('h4','回覆文字紀錄（最近 20 筆）'),node('p','標記僅校正文字是否確認預約，不會變更預約或發送通知。'));
+      if(!Array.isArray(records)||!records.length){replyRecords.append(node('p','目前沒有已核實引用的回覆文字。'));return;}
+      for(const record of records.slice(0,20)){
+        if(typeof record?.text!=='string'||record.text.length>300||!record.id||!record.revision||
+          !['success','not_success','unclear'].includes(record.aiDecision)||![null,true,false].includes(record.manualDecision)||typeof record.confirmed!=='boolean')continue;
+        const row=node('section');row.className='mobilerun-reply-record';
+        row.append(node('p',record.text));
+        const original={success:'原辨識：確認預約',not_success:'原辨識：非確認預約',unclear:'原辨識：不確定'}[record.aiDecision];
+        const status=record.manualDecision===true?'總管理員已標記為確認預約':record.manualDecision===false?'總管理員已標記為非確認預約':record.aiDecision==='unclear'?'待總管理員判斷':record.aiDecision==='success'?'自動勾選':'自動未勾選';
+        row.append(node('p',original+' · '+status));
+        const date=new Date(record.checkedAt),manual=new Date(record.manualAt??'');
+        if(Number.isFinite(date.getTime()))row.append(node('small','辨識時間：'+date.toLocaleString('zh-TW',{timeZone:'Asia/Taipei'})));
+        if(record.manualDecision!==null&&Number.isFinite(manual.getTime()))row.append(node('small','標記時間：'+manual.toLocaleString('zh-TW',{timeZone:'Asia/Taipei'})));
+        const check=input(row,'屬於確認預約文字','input',{type:'checkbox',checked:record.confirmed});check.parentElement.className='mobilerun-confirm';
+        const apply=button(row,'儲存標記');apply.addEventListener('click',()=>void labelReply(record,check.checked));
+        replyRecords.append(row);
+      }
+      syncReply();
+    }
+    async function labelReply(record,confirmed){
+      if(view!==state||state.busy||replyBusy||!replyData||!replyData.reviewRecords?.some(r=>r.id===record.id&&r.revision===record.revision))return;
+      const seq=++replySequence;replyBusy=true;lock(true);replyStatus.textContent='正在儲存標記…';
+      try{
+        const value=await request(prefix+'reply.label',{tenantId,recordId:record.id,revision:record.revision,confirmed});
+        if(view===state&&seq===replySequence){
+          if(!Array.isArray(value?.reviewRecords))throw Error('Invalid review records');
+          replyData={...replyData,reviewRecords:value.reviewRecords};renderReplyRecords(value.reviewRecords);replyStatus.textContent='已儲存文字標記。';
+        }
+      }catch{if(view===state&&seq===replySequence){replyData=null;replyRecords.replaceChildren();replyStatus.textContent='無法確認標記，請重新讀取後再操作。';}}
+      finally{if(view===state&&seq===replySequence){replyBusy=false;lock(false);}}
     }
     function readReply(value){
       if(typeof value?.enabled!=='boolean'||!Number.isInteger(value.intervalMinutes)||value.intervalMinutes<1||value.intervalMinutes>1440||!Array.isArray(value.rooms))
@@ -111,11 +146,11 @@
         const date=new Date(review.checkedAt);if(!Number.isFinite(date.getTime()))continue;
         replyReviews.append(node('p',reason+(review.count?' · '+review.count+' 筆':'')+' · '+date.toLocaleString('zh-TW',{timeZone:'Asia/Taipei'})));
       }
-      syncReply();
+      renderReplyRecords(value.reviewRecords);syncReply();
     }
     async function loadReply(){
       if(state.busy||replyBusy||view!==state)return;
-      const seq=++replySequence;replyBusy=true;replyData=null;lock(true);replyStatus.textContent='讀取中…';
+      const seq=++replySequence;replyBusy=true;replyData=null;replyRecords.replaceChildren();lock(true);replyStatus.textContent='讀取中…';
       try{
         const value=await request(prefix+'reply.read',{tenantId});
         if(view===state&&seq===replySequence){readReply(value);replyStatus.textContent='';}
@@ -137,7 +172,7 @@
         const value=await request(prefix+'reply.save',{tenantId,enabled:replyEnabled.checked,intervalMinutes,
           revision:replyData.revision??null});
         if(view===state&&seq===replySequence){readReply(value);replyStatus.textContent='已儲存辨識設定。';}
-      }catch{if(view===state&&seq===replySequence){replyData=null;replyStatus.textContent='無法確認是否儲存，請重新讀取後再操作。';}}
+      }catch{if(view===state&&seq===replySequence){replyData=null;replyRecords.replaceChildren();replyStatus.textContent='無法確認是否儲存，請重新讀取後再操作。';}}
       finally{if(view===state&&seq===replySequence){replyBusy=false;lock(false);}}
     });
     panel.replaceChildren(header,introduction,form,quotaSection,replySection,footer);

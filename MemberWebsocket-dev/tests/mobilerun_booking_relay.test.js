@@ -611,3 +611,24 @@ test('provider admits the exact frozen reply ID at first line on new and cancell
  }
  assert.equal(calls.length,2);
 });
+
+
+test('ready idle phone already opened outside this worker may adopt a lawful shared lease but never boot or stop on no work',async()=>{
+ const {relayTick}=await load();const calls=[];let snapshots=0;
+ const queue={acquire:async()=> 'lease',snapshot:async()=>++snapshots===1?{phase:'off',enabled:true,queued:1,active:null}:{phase:'owned',enabled:true,queued:1,active:null},
+  adoptReady:async l=>{assert.equal(l,'lease');calls.push('adopt');return true;},
+  claim:async()=>{calls.push('claim');return null;},release:async()=>calls.push('release')};
+ const phone={status:async()=>({state:'ready',busy:false}),resume:async()=>assert.fail('already ready'),stop:async()=>assert.fail('do not stop a user-managed phone')};
+ assert.equal(await relayTick({queue,phone}),'changed');assert.deepEqual(calls,['adopt','claim','release']);
+});
+
+test('externally started ready idle phone relinquishes shared lease with no stop; busy or unknown is never adopted',async()=>{
+ const {relayTick}=await load();
+ let calls=[];const external={phase:'owned',enabled:true,queued:0,active:null,externalReadyOwner:true};
+ const queue={acquire:async()=> 'lease',snapshot:async()=>external,release:async()=>calls.push('release'),releaseExternalIdle:async()=>{calls.push('release-owner');return true;},reserveStopIfEmpty:async()=>assert.fail('no stop'),markIdle:async()=>assert.fail('no idle wait')};
+ assert.equal(await relayTick({queue,phone:{status:async()=>({state:'ready',busy:false}),stop:async()=>assert.fail('no stop')}}),'external_idle');
+ assert.deepEqual(calls,['release-owner','release']);
+ calls=[];const off={...queue,snapshot:async()=>({phase:'off',enabled:true,queued:1,active:null}),adoptReady:async()=>assert.fail('no adoption without idle proof'),claim:async()=>assert.fail('no claim')};
+ for(const busy of [true,undefined])assert.equal(await relayTick({queue:off,phone:{status:async()=>({state:'ready',busy})}}),'wait');
+ assert.deepEqual(calls,['release','release']);
+});

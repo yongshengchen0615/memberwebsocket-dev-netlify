@@ -949,3 +949,8 @@
 #bookingAdminCrudModal .booking-no-show-confirm>.booking-no-show-check{display:flex;align-items:center;gap:10px;min-width:0;min-height:44px;line-height:1.5}
 #bookingAdminCrudModal .booking-no-show-check input{flex:none;width:20px;height:20px}
 #bookingAdminCrudModal .booking-no-show-confirm button:focus-visible{outline:3px solid var(--theme-focus-ring);outline-offset:2px}
+
+/* Verified LINE reply wording remains legible on narrow screens in either theme. */
+#bookingPanel #bookingReplyReviews{display:grid;gap:10px;min-width:0}
+#bookingPanel #bookingReplyReviews .mobilerun-reply-record{display:grid;gap:8px;min-width:0;padding:12px;border:1px solid var(--theme-border,rgba(110,124,117,.4));border-radius:8px;color:var(--theme-text,inherit);overflow-wrap:anywhere}
+#bookingPanel #bookingReplyReviews .mobilerun-reply-record p,#bookingPanel #bookingReplyReviews .mobilerun-reply-record small{margin:0;min-width:0;overflow-wrap:anywhere}

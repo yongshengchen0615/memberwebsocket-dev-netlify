@@ -119,6 +119,8 @@ test('PostgreSQL 17 AC-REPLY-LOCK: quoted confirmation never waits behind an in-
  await db.exec(migrate('20261213001500_root_native_booking_confirmation.sql').split('-- Keep the production owner')[0]);
  await db.exec(migrate('20261224091000_mobilerun_reply_confirmation.sql'));
  await db.exec(migrate('20261224120000_mobilerun_reply_inherit_rooms.sql'));
+ await db.exec(migrate('20261224120100_mobilerun_reply_warm_cycle.sql'));
+ await db.exec(migrate('20261224120200_mobilerun_reply_semantic_review.sql'));
  assert.equal((await db.query('select native_quote_verified from platform_private.mobilerun_reply_runtime where singleton')).rows[0].native_quote_verified,false,'new migration never enables native capability');
  const a=await db.connect(),b=await db.connect();
  const q=(c,sql,args=[])=>(c.query(sql,args)).then(r=>r.rows[0]?.v);

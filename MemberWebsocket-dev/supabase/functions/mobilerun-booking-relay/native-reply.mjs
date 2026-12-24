@@ -63,3 +63,6 @@ export function nativeQuoteOriginal(state,chat,ref,target){
   const matches=originals(view,ref);
   return matches.length===1&&matches[0].texts[0].text===target.original;
 }
+
+// A same-room queue exception must use a freshly read native header, not a model echo.
+export const nativeRoomMatches=(state,chat)=>readScreen(state,chat)!==null;

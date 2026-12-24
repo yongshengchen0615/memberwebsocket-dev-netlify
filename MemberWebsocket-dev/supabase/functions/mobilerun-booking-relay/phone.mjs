@@ -1,5 +1,5 @@
-import { replyScanSpec, verifiedReplyDecisions } from './reply.mjs';
-import { nativeQuoteTarget, nativeQuoteOriginal } from './native-reply.mjs';
+import { replyScanSpec, verifiedReplyDecisions, nativeReviewCandidate, redactNativeReply } from './reply.mjs';
+import { nativeQuoteTarget, nativeQuoteOriginal, nativeRoomMatches } from './native-reply.mjs';
 import { validRelayDestination } from '../_shared/mobilerun-route-input.mjs';
 
 const HOST='https://api.mobilerun.ai/v1';
@@ -76,7 +76,7 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
     async status(){
       const r=await call(route);
       if(r?.id!==deviceId||r.platform!=='android')throw Error('RELAY_DEVICE_MISMATCH');
-      return {state:String(r.state).toLowerCase(),busy:Boolean(r.activeTaskId)};
+      return {state:String(r.state).toLowerCase(),busy:r.activeTaskId!==null&&r.activeTaskId!==''};
     },
     resume:()=>observe('resume_api',()=>call(route+'/resume','POST')),
     stop:()=>observe('stop_api',()=>call(route+'/stop','POST')),
@@ -127,6 +127,13 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
     async submitReplyScan(entry){
       const spec=replyScanSpec(entry);
       if(!authorizeReplyScan||await authorizeReplyScan(entry)!==true)throw Error('REPLY_SCAN_UNAUTHORIZED');
+      if(entry.priorityRoom===true){
+        // Only an authorized, idle ready device with a matching native header
+        // may prefer this room over an unrelated ordinary queue.
+        try{const d=await call(route);if(d?.id!==deviceId||d.platform!=='android'||d.state!=='ready'||(d.activeTaskId!==null&&d.activeTaskId!=='')||await authorizeReplyScan(entry)!==true)throw Error('RELAY_ROOM');
+          if(!nativeRoomMatches(await call(route+'/ui-state'),entry.chat)||await authorizeReplyScan(entry)!==true)throw Error('RELAY_ROOM');
+        }catch{throw Error('REPLY_SCAN_ROOM_UNVERIFIED');}
+      }
       return await observe('reply_scan_submit_api',async()=>{
         const r=await call('/tasks','POST',{deviceId,...spec,maxSteps:30,executionTimeout:115,recordingEnabled:false});
         if(!TASK_ID.test(r?.id??''))throw Error('RELAY_TASK_ID_UNKNOWN');
@@ -146,24 +153,27 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
         output.chatUnique!==true||!Array.isArray(output.observations)||output.observations.length>20)
         return {terminal:true,outcome:'uncertain',candidates:[],review:[],...(task.metrics?{metrics:task.metrics}:{})};
       const observations=verifiedReplyDecisions(entry,output);
-      const semanticCandidates=observations.filter(row=>row.decision==='success');
-      let verified=null;
+      const semantic=nativeReviewCandidate(entry,output,observations);
+      let verified=null,nativeReview=null;
       // At most one independent native quote tap, and two UI reads under a
       // live exact task/merchant/device scope. Never trust generated coordinates.
-      if(semanticCandidates.length===1){
-        const ref=semanticCandidates[0].reference;
-        const semantic=output.observations.find(o=>o?.reference===ref);
+      if(semantic){
+        const ref=semantic.reference;
         try{
           if(await authorizeReplyScan(entry)===true){
             const device=await call(route);
             if(device?.id===deviceId&&device.platform==='android'&&device.state==='ready'&&(device.activeTaskId===null||device.activeTaskId==='')&&await authorizeReplyScan(entry)===true){
               const before=await call(route+'/ui-state');
-              const target=nativeQuoteTarget(before,entry.chat,ref,semantic.replyText.trim());
+              const target=nativeQuoteTarget(before,entry.chat,ref,semantic.text);
               if(target&&await authorizeReplyScan(entry)===true){
                 await call(route+'/tap','POST',target.point);
                 if(await authorizeReplyScan(entry)===true){
                   const after=await call(route+'/ui-state');
-                  if(nativeQuoteOriginal(after,entry.chat,ref,target)&&await authorizeReplyScan(entry)===true)verified=ref;
+                  if(nativeQuoteOriginal(after,entry.chat,ref,target)&&await authorizeReplyScan(entry)===true){
+                    if(semantic.decision==='success')verified=ref;
+                    const text=redactNativeReply(semantic.text);
+                    if(text)nativeReview={reference:ref,decision:semantic.decision,text};
+                  }
                 }
               }
             }
@@ -171,7 +181,7 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
         }catch{/* Missing/denied/ambiguous native evidence never confirms. */}
       }
       return {terminal:true,outcome:'observed',candidates:verified?[verified]:[],
-        review:observations.filter(row=>row.reference!==verified).map(row=>row.reference),...(task.metrics?{metrics:task.metrics}:{})};
+        review:observations.filter(row=>row.reference!==verified).map(row=>row.reference),...(nativeReview?{nativeReview}:{}),...(task.metrics?{metrics:task.metrics}:{})};
     },
     inspect:inspectTask,
   };

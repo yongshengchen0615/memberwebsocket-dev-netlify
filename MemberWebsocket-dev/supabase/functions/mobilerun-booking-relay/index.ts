@@ -28,8 +28,8 @@ Deno.serve(async request => {
     if (error) throw Error('RELAY_DB_CALL_FAILED');
     return data;
   };
-  async function run(deviceHint=false) {
-    const work = await rpc('mobilerun_relay_next_work');
+  async function run(deviceHint=false,readyHint=false) {
+    const work = deviceHint?await rpc('mobilerun_relay_ready_hint_work',{p_ready:readyHint}):await rpc('mobilerun_relay_next_work');
     const id = work?.tenantId;
     if (!id) return;
     const call = (p_action: string,p_lease: string|null=null,p_job: string|null=null,p_value: string|null=null) =>
@@ -64,7 +64,11 @@ Deno.serve(async request => {
         replyClaim:(l:string)=>replyCall('claim',l),
         replyBind:(l:string,s:string,t:string)=>replyCall('bind',l,s,t),
         replyAbandon:(l:string,s:string)=>replyCall('abandon',l,s),
+        replyDeferRoom:(l:string,s:string)=>replyCall('defer_room',l,s),
+        replyReserveStop:(l:string,s:string)=>replyCall('reserve_stop_after_reply',l,s),
         replyFinish:(l:string,s:string,t:string,o:string,refs:string[])=>replyCall('finish',l,s,t,o,null,refs),
+        replyFinishObserved:(l:string,s:string,t:string,success:string[],review:string[],observation:{reference:string,decision:string,text:string})=>
+          rpc('mobilerun_reply_finish_observed',{p_tenant:id,p_lease:l,p_scan:s,p_task:t,p_success_refs:success,p_review_refs:review,p_observation:observation}),
         replyFinishVerified:(l:string,s:string,t:string,success:string[],review:string[])=>
           rpc('mobilerun_reply_finish_verified',{p_tenant:id,p_lease:l,p_scan:s,p_task:t,p_success_refs:success,p_review_refs:review}),
       acquire: async () => {
@@ -73,6 +77,9 @@ Deno.serve(async request => {
         return acquired?.lease??null;
       },
       release: (l: string) => call('release',l),
+      adoptReady:async (l:string)=>{const adopted=await replyCall('adopt_ready',l)===true;if(adopted)replyRelevant=true;return adopted;},
+      observeExternalStop:(l:string)=>deviceHint&&!readyHint?replyCall('observe_external_stop',l):Promise.resolve(false),
+      releaseExternalIdle:(l:string)=>replyCall('release_external_idle',l),
       snapshot: async (l: string) => {
         const state=await call('snapshot',l);
         if (!state) throw Error('RELAY_LEASE_EXPIRED');
@@ -107,8 +114,8 @@ Deno.serve(async request => {
   }
   try{
     if (workerHeader!==null){await run();return respond(204);}
-    function wakeWorker(deviceHint=false) {
-      const pending=run(deviceHint).catch(()=>console.error('Mobilerun relay callback reconciliation deferred.'));
+    function wakeWorker(deviceHint=false,readyHint=false) {
+      const pending=run(deviceHint,readyHint).catch(()=>console.error('Mobilerun relay callback reconciliation deferred.'));
       (globalThis as unknown as {EdgeRuntime:{waitUntil:(task:Promise<void>)=>void}}).EdgeRuntime.waitUntil(pending);
     }
     return await handleRelayWebhook(request,{
@@ -118,11 +125,11 @@ Deno.serve(async request => {
         const wake=await rpc('mobilerun_relay_webhook_wake_task',{p_task:taskId});
         if(wake)wakeWorker();
       },
-      acceptDevice:async ({eventId}: {eventId:string}) => {
+      acceptDevice:async ({eventId,readyHint}: {eventId:string,readyHint:boolean}) => {
         // A durable unique ID is inserted before acknowledging. The RPC checks
-        // for existing owned work; no callback can choose a tenant or device state.
-        const wake=await rpc('mobilerun_relay_webhook_wake_device',{p_event:eventId});
-        if(wake)wakeWorker(true);
+        // for existing managed or newly eligible work; a hint cannot choose a tenant or confirm device state.
+        const wake=await rpc('mobilerun_relay_webhook_wake_device',{p_event:eventId,p_ready:readyHint});
+        if(wake)wakeWorker(true,readyHint);
       }
     });
   }catch{
