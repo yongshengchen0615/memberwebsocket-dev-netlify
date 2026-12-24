@@ -27,6 +27,7 @@
     historyOnlyNoShow:false,
     linkedRecordOpened: false,
     linkedNoShowScrollDate: '',
+    linkedNoShowScrollFrame: null,
     returnToDayAfterAppointment: false,
     memberId: '',
     startupCalendar: null,
@@ -880,6 +881,7 @@
   function openDayModal(date, trigger, noShowHistoryOnly=false) {
     if (!els.bookingDayModal) return;
     closeAppointmentModal(false);
+    if(state.historyDate!==date || !noShowHistoryOnly)state.linkedNoShowScrollFrame=null;
     state.historyDate = date;
     state.historyOnlyNoShow=noShowHistoryOnly;
     els.bookingDayModal.toggleAttribute('data-no-show-history-only',noShowHistoryOnly);
@@ -1024,6 +1026,7 @@
     els.bookingDayModal.classList.add('hidden');
     state.historyOnlyNoShow=false;
     state.linkedNoShowScrollDate='';
+    state.linkedNoShowScrollFrame=null;
     els.bookingDayModal.removeAttribute('data-no-show-history-only');
     window.dispatchEvent(new Event('booking:history-closed'));
     document.body.classList.remove('booking-day-open');
@@ -1080,6 +1083,7 @@
     els.bookingPhoneServiceList?.replaceChildren();
     state.linkedRecordOpened = false;
     state.linkedNoShowScrollDate = '';
+    state.linkedNoShowScrollFrame=null;
     state.memberBookedByDate.clear();
     state.occupiedByDate.clear();
     state.holidaysByDate.clear();
@@ -1092,11 +1096,19 @@
       state.historyDate !== state.linkedNoShowScrollDate || els.bookingDayModal?.classList.contains('hidden')) return;
     const target = els.bookingList?.querySelector('.booking-detail-target');
     if (!target || target.dataset.bookingDate !== state.linkedNoShowScrollDate) return;
-    state.linkedNoShowScrollDate = '';
-    window.requestAnimationFrame?.(() => {
-      if (target.isConnected && state.historyOnlyNoShow && !els.bookingDayModal?.classList.contains('hidden')) {
-        target.scrollIntoView?.({block:'center'});
-      }
+    if(typeof target.scrollIntoView!=='function')return;
+    const date=state.linkedNoShowScrollDate;
+    // Already-authorised rendered target: background browsers may delay a frame.
+    target.scrollIntoView({block:'center'});
+    state.linkedNoShowScrollDate='';
+    const frame={date,target};state.linkedNoShowScrollFrame=frame;
+    // Existing frame handles only a same-date replacement, never an outdated modal.
+    window.requestAnimationFrame?.(()=>{
+      if(state.linkedNoShowScrollFrame!==frame||!state.historyOnlyNoShow||state.historyDate!==date||els.bookingDayModal?.classList.contains('hidden'))return;
+      state.linkedNoShowScrollFrame=null;
+      const current=els.bookingList?.querySelector('.booking-detail-target');
+      if(!current?.isConnected||current.dataset.bookingDate!==date||typeof current.scrollIntoView!=='function'){state.linkedNoShowScrollDate=date;return;}
+      if(current!==target)current.scrollIntoView({block:'center'});
     });
   }
 
