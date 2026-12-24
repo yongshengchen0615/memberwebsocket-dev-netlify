@@ -749,7 +749,7 @@ test('AC-961-R1: activity details use their actual modal and never trigger ticke
   d.getElementById('openMemberTour').click();Array.from(d.querySelectorAll('#memberTourTopics button')).find(b=>b.textContent==='活動與票券').click();
   // User may go straight to the real feature while the tutorial is active.
   view.click();await tick();assert.equal(modal.contains(dialog),true);assert.match(dialog.textContent,/票券詳情|使用條件/);assert.equal(redeemed,0);
-  d.getElementById('memberTourDismiss').click();assert.equal(modal.classList.contains('hidden'),false);assert.equal(redeemed,0);
+  d.getElementById('memberTourDismiss').click();assert.equal(modal.classList.contains('hidden'),false);assert.equal(modal.contains(d.activeElement),true,'dismissing guide must keep focus in the opened ticket dialog');assert.equal(redeemed,0);
  }finally{current.dom.window.close()}
 });
 
@@ -767,10 +767,10 @@ test('AC-961-R1: snapshot mode is an actual toggled feature, no camera or upload
 test('AC-961-R1: point-card selection by the member moves the tutorial to the real card and no points are consumed',async()=>{
  const current=await page({surface:'points',query:''});const {w,dialog}=current;const d=w.document;
  try{
-  await current.ready();const tabs=d.getElementById('cardTabs'),view=d.getElementById('activeCardView');const b=d.createElement('button');b.type='button';b.textContent='腳底卡';tabs.append(b);let selected=0;
+  await current.ready();const tabs=d.getElementById('cardTabs'),view=d.getElementById('activeCardView');const first=d.createElement('button');first.type='button';first.textContent='身體卡';const b=d.createElement('button');b.type='button';b.textContent='腳底卡';tabs.append(first,b);let selected=0,firstSelected=0;first.addEventListener('click',()=>firstSelected++);
   b.addEventListener('click',()=>{selected++;view.classList.remove('hidden');});
   d.getElementById('openMemberTour').click();Array.from(d.querySelectorAll('#memberTourTopics button')).find(x=>x.textContent==='集點卡與點數').click();assert.match(dialog.textContent,/切換集點卡/);
-  b.click();await tick();assert.equal(selected,1);assert.match(dialog.textContent,/查看集點進度/);assert.equal(view.classList.contains('hidden'),false);
+  b.click();await tick();assert.equal(selected,1);assert.equal(firstSelected,0);assert.match(dialog.textContent,/查看集點進度/);assert.equal(view.classList.contains('hidden'),false);
  }finally{current.dom.window.close()}
 });
 
@@ -780,7 +780,8 @@ test('AC-961-R1: unrelated real dialog temporarily owns focus, and a feature rev
   await current.ready();d.getElementById('openMemberTour').click();Array.from(d.querySelectorAll('#memberTourTopics button')).find(x=>x.textContent==='我要預約').click();
   const notice=d.getElementById('bookingNoticeModal');notice.classList.remove('hidden');await tick();
   assert.equal(dialog.classList.contains('member-tour-practice-suspended'),true,'unrelated real alert must not be covered');
-  notice.classList.add('hidden');await tick();assert.equal(dialog.classList.contains('member-tour-practice-suspended'),false);
+  assert.ok(dialog.hidden||dialog.classList.contains('hidden'),'calendar Escape guard must not see suspended guide as a visible dialog');
+  notice.classList.add('hidden');await tick();assert.equal(dialog.classList.contains('member-tour-practice-suspended'),false);assert.equal(dialog.hidden,false,'guide resumes after actual alert closes');
   w.dispatchEvent(new w.CustomEvent('business:features-changed',{detail:{features:{booking:false}}}));
   assert.equal(dialog.classList.contains('hidden'),true);assert.equal(dialog.classList.contains('member-tour-practice-suspended'),false);
  }finally{current.dom.window.close()}

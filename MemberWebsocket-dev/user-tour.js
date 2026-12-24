@@ -350,14 +350,17 @@
     const doc = window.document;
     if (!doc || typeof doc.querySelector !== 'function') return null;
     for (const selector of [step.selector,step.fallbackSelector].filter(Boolean)) for (const element of doc.querySelectorAll(selector)) {
-      if (!element.isConnected || element.closest('.hidden,[hidden],[aria-hidden="true"],[data-member-allowed="false"],dialog:not([open])')) continue;
-      const closed=element.closest('details:not([open])');
-      if (closed && !closed.querySelector(':scope > summary')?.contains(element)) continue;
-      const computed=window.getComputedStyle(element);
-      if (computed.display==='none'||computed.visibility==='hidden') continue;
-      return element;
+      if (visiblePracticeElement(element)) return element;
     }
     return null;
+  }
+
+  function visiblePracticeElement(element) {
+    if(!element?.isConnected || element.closest('.hidden,[hidden],[aria-hidden="true"],[data-member-allowed="false"],dialog:not([open])'))return false;
+    const closed=element.closest('details:not([open])');
+    if(closed&&!closed.querySelector(':scope > summary')?.contains(element))return false;
+    const computed=window.getComputedStyle(element);
+    return computed.display!=='none'&&computed.visibility!=='hidden';
   }
 
   function taipeiDay(date) {
@@ -491,6 +494,9 @@
 
   function suspendPractice(value) {
     for(const element of [ui.memberTourOverlay,ui.memberTourFocus,ui.memberTourDialog]) element.classList.toggle('member-tour-practice-suspended',value);
+    // The booking calendar checks the native hidden property before handing
+    // Escape to its real dialog; CSS alone does not convey this state.
+    ui.memberTourDialog.hidden=value;
   }
 
   function restorePracticeHost() {
@@ -544,13 +550,17 @@
   function onPracticeEvent(event) {
     if(!active || !interactiveTopic || choosingTopic || ui.memberTourDialog.contains(event.target)) return;
     const step=STEPS[stepIndex],target=event.target;
-    if(!step || !available(stepIndex)?.contains(target)) return;
-    const position=stepIndex,steps=STEPS;
+    if(!step || ui.memberTourDialog.hidden) return;
     const userAction=event.type==='click'&&step.advanceOn&&target.closest?.(step.advanceOn);
+    // Each matching real button is eligible, not just the first highlighted
+    // item. Exclude disabled, hidden and permission-gated controls.
+    const acceptedAction=Boolean(userAction&&visiblePracticeElement(userAction)&&!userAction.closest('[inert],:disabled'));
+    if(!acceptedAction&&!available(stepIndex)?.contains(target)) return;
+    const position=stepIndex,steps=STEPS;
     // The user's real action is handled normally by the feature. Only inspect
     // the resulting visible DOM; never synthesize a submit, click or request.
     queueMicrotask(()=>{
-      if(active&&interactiveTopic&&!choosingTopic&&position===stepIndex&&steps===STEPS&&userAction){
+      if(active&&interactiveTopic&&!choosingTopic&&position===stepIndex&&steps===STEPS&&acceptedAction){
         const next=findStep(stepIndex+1,1);if(next>=0){stepIndex=next;renderStep();return;}
       }
       syncInteractiveStep();
@@ -698,6 +708,9 @@
 
   function close(outcome) {
     if (!active) return;
+    // Remember the actual feature dialog before relocating the teaching panel.
+    const featureModal=interactiveTopic&&outcome!=='switch'&&outcome!=='missing'?activeFeatureModal():null;
+    const priorFocus=document.activeElement;
     active = false;choosingTopic=false;manualTopicFlow=false;interactiveTopic=false;
     ui.memberTourDialog.setAttribute('aria-modal','true');
     ui.memberTourDialog.classList.remove('member-tour-interactive');
@@ -728,11 +741,18 @@
         if (outcome === 'complete') { const saved=JSON.parse(localStorage.getItem(storageKey)||'null');if(saved?.disabled!==true) localStorage.removeItem(storageKey); }
       } catch (_) { /* optional UX state */ }
     }
-    const focusTarget = opener?.isConnected
+    let modalTarget=featureModal && visiblePracticeElement(featureModal)
+      ? (featureModal.contains(priorFocus)&&!ui.memberTourDialog.contains(priorFocus)&&visiblePracticeElement(priorFocus)?priorFocus:Array.from(featureModal.querySelectorAll('button:not(:disabled),a[href],[tabindex]:not([tabindex="-1"])')).find(element=>visiblePracticeElement(element)&&!element.closest('[inert]')))
+      : null;
+    if(!modalTarget&&featureModal&&visiblePracticeElement(featureModal)){
+      if(!featureModal.hasAttribute('tabindex'))featureModal.tabIndex=-1;
+      modalTarget=featureModal;
+    }
+    const focusTarget = modalTarget || (opener?.isConnected
       ? opener
       : activeSurface === 'memberSetup'
         ? ui.view.querySelector('input:not([type="hidden"]), select, button:not([disabled])')
-        : ui.openMemberTour;
+        : ui.openMemberTour);
     opener = null;
     focusTarget?.focus({ preventScroll: true });
   }

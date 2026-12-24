@@ -57,7 +57,9 @@ for(const surface of ['booking','event'])for(const [width,theme] of [[320,'light
  if(surface==='event'){await expect(page.locator('#ticketModal')).toBeVisible();await expect(page.locator('#ticketModal #memberTourDialog')).toBeVisible();await expect(page.locator('#memberTourTitle')).toContainText('票券詳情');}
  else {await expect(page.locator('#bookingAccessiblePanel')).toBeVisible();await expect(page.locator('#memberTourTitle')).toContainText('查看收據送審');}
  expect(await page.evaluate(()=>p2Calls.filter(c=>/claim|redeem|create/.test(c.action)))).toHaveLength(0);
- await page.locator('#memberTourSkip').click();await page.reload();await expect(page.locator('#memberTourDialog')).toBeHidden();
+ await page.locator('#memberTourSkip').click();
+ if(surface==='event')expect(await page.evaluate(()=>document.getElementById('ticketModal').contains(document.activeElement))).toBe(true);
+ await page.reload();await expect(page.locator('#memberTourDialog')).toBeHidden();
  await page.locator('#openMemberTour').evaluate(b=>b.click());await expect(page.locator('#memberTourDialog')).toBeVisible();await page.keyboard.press('Escape');await expect(page.locator('#memberTourDialog')).toBeHidden();await page.reload();await expect(page.locator('#memberTourDialog')).toBeHidden();expect(await page.evaluate(()=>(document.getElementById('app')||document.querySelector('.app-shell')).inert)).toBe(false);
 });
 async function openMember(page,fragment=''){
@@ -417,4 +419,13 @@ for(const width of [320,390,1280]) test('AC-961-R1 live booking tutorial admits 
  expect(await page.evaluate(()=>p2Calls.filter(x=>/create|claim|redeem|submit/.test(x.action)))).toHaveLength(0);
  await info.attach('interactive-guide-booking-'+width,{body:await page.screenshot(),contentType:'image/png'});
  await page.locator('#memberTourDismiss').click();await expect(page.locator('#appointmentPanel')).toBeVisible();await expect(page.locator('#memberTourDialog')).toBeHidden();
+});
+
+test('AC-961-R1 review: any visible card tab advances practice, not just the first tab',async({page})=>{
+ await page.goto(base+'/points/');await expect(page.locator('#pointsView')).toBeVisible();
+ await page.evaluate(()=>{let tabs=document.getElementById('cardTabs'),card=document.getElementById('activeCardView');tabs.replaceChildren();for(const label of ['身體卡','腳底卡']){let b=document.createElement('button');b.type='button';b.textContent=label;b.addEventListener('click',()=>card.classList.remove('hidden'));tabs.append(b);}});
+ await page.locator('#openMemberTour').click();await page.locator('#memberTourTopics').getByRole('button',{name:'集點卡與點數',exact:true}).click();
+ await expect(page.locator('#memberTourTitle')).toContainText('切換集點卡');
+ await page.locator('#cardTabs').getByRole('button',{name:'腳底卡'}).click();await expect(page.locator('#memberTourTitle')).toContainText('查看集點進度');
+ expect(await page.evaluate(()=>p2Calls.filter(x=>/create|claim|redeem|transfer/.test(x.action)))).toHaveLength(0);
 });
