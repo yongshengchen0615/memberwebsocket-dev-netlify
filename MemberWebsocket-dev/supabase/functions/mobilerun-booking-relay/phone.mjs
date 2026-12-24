@@ -27,21 +27,34 @@ function terminalMetrics(task) {
 
 /** @param {{key:string|undefined,deviceId:string,fetchImpl?:typeof fetch,
  * now?:(()=>number),onObservation?:((event:{stage:string,elapsedMs:number,outcome:'ok'|'error'})=>void),
+ * onNativeDiagnostic?:((event:{stage:string,outcome:string,httpStatus?:number})=>void),
  * authorizeReplyScan?:((entry:{id:string,dispatchLease:string,chat:string,references:string[],taskId?:string})=>boolean|Promise<boolean>)|null,
  * replySubmitBudget?:((entry:{id:string,dispatchLease:string,chat:string,references:string[]})=>number|null|Promise<number|null>)|null,
  * authorizeDestination?:((entry:{id:string,destination:string,dispatchLease:string,ordinaryFormat?:boolean})=>boolean|Promise<boolean>)|null}} options */
-export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestination=null,authorizeReplyScan=null,replySubmitBudget=null,now=()=>performance.now(),onObservation}) {
+export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestination=null,authorizeReplyScan=null,replySubmitBudget=null,now=()=>performance.now(),onObservation,onNativeDiagnostic}) {
   if(typeof key!=='string'||!key||!DEVICE_ID.test(deviceId??''))throw Error('RELAY_PROVIDER_NOT_CONFIGURED');
-  async function call(path,method='GET',payload,timeoutMs=providerPostTimeoutMs) {
-    const res=await fetchImpl(HOST+path,{
+  // The one-time proof records only closed enums and actual HTTP status.
+  // Never emit provider bodies, URLs, device identifiers or error messages.
+  function diagnostic(stage,outcome,httpStatus=undefined){
+    if(!onNativeDiagnostic||!['device_get_initial','device_ready_initial','ui_get_before','device_get_before_tap','device_ready_before_tap','ui_get_after'].includes(stage)||
+      !['ok','http_error','timeout','transport_error','body_error','body_limit','invalid_json','identity_mismatch','platform_mismatch','not_ready','task_field_missing','task_field_invalid','busy','ready'].includes(outcome))return;
+    try{onNativeDiagnostic({stage,outcome,...(Number.isInteger(httpStatus)&&httpStatus>=100&&httpStatus<=599?{httpStatus}:{})});}catch{/* Observation must never change proof. */}
+  }
+  async function call(path,method='GET',payload,timeoutMs=providerPostTimeoutMs,diagnosticStage=undefined) {
+    let res;
+    try{res=await fetchImpl(HOST+path,{
       method,redirect:'error',signal:AbortSignal.timeout(timeoutMs),
       headers:{Authorization:'Bearer '+key,'content-type':'application/json'},
       ...(payload?{body:JSON.stringify(payload)}:{}),
-    });
-    if(!res.ok)throw Error('RELAY_PROVIDER_HTTP_'+res.status);
-    const raw=await res.text();
-    if(path.endsWith('/ui-state')&&raw.length>2000000)throw Error('RELAY_UI_STATE_TOO_LARGE');
-    return raw?JSON.parse(raw):null;
+    });}catch(error){diagnostic(diagnosticStage,error instanceof DOMException&&(error.name==='TimeoutError'||error.name==='AbortError')?'timeout':'transport_error');throw error;}
+    if(!res.ok){diagnostic(diagnosticStage,'http_error',res.status);throw Error('RELAY_PROVIDER_HTTP_'+res.status);}
+    let raw;
+    try{raw=await res.text();}catch(error){diagnostic(diagnosticStage,'body_error',res.status);throw error;}
+    if(path.endsWith('/ui-state')&&raw.length>2000000){diagnostic(diagnosticStage,'body_limit',res.status);throw Error('RELAY_UI_STATE_TOO_LARGE');}
+    let value;
+    try{value=raw?JSON.parse(raw):null;}catch(error){diagnostic(diagnosticStage,'invalid_json',res.status);throw error;}
+    diagnostic(diagnosticStage,'ok',res.status);
+    return value;
   }
   // Only fixed stages, elapsed API time and success/failure leave this adapter.
   // This does not measure device boot completion, screen actions or billed credits.
@@ -82,16 +95,22 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
       const result={sameCredentialAccess:false,scopeOk:false,rawStructureOk:false,targetUnique:false,jumpVerified:false};
       if(scope?.chat!==DESTINATION||!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(scope?.reference??'')||typeof authorize!=='function')return result;
       const allowed=async()=>{try{result.scopeOk=await authorize()===true;}catch{result.scopeOk=false;}return result.scopeOk;};
-      const ready=async()=>{const d=await call(route);return d?.id===deviceId&&d.platform==='android'&&d.state==='ready'&&(d.activeTaskId===null||d.activeTaskId==='');};
+      const ready=async(stage)=>{
+        const d=await call(route,'GET',undefined,providerPostTimeoutMs,stage);
+        const outcome=d?.id!==deviceId?'identity_mismatch':d.platform!=='android'?'platform_mismatch':d.state!=='ready'?'not_ready':!Object.hasOwn(d,'activeTaskId')?'task_field_missing':
+          d.activeTaskId!==null&&typeof d.activeTaskId!=='string'?'task_field_invalid':d.activeTaskId!==null&&d.activeTaskId!==''?'busy':'ready';
+        diagnostic(stage==='device_get_initial'?'device_ready_initial':'device_ready_before_tap',outcome);
+        return outcome==='ready';
+      };
       try{
-        if(!await allowed()||!await ready()||!await allowed())return result;
-        const before=await call(route+'/ui-state');result.sameCredentialAccess=true;
+        if(!await allowed()||!await ready('device_get_initial')||!await allowed())return result;
+        const before=await call(route+'/ui-state','GET',undefined,providerPostTimeoutMs,'ui_get_before');result.sameCredentialAccess=true;
         const proof=nativeDiagnosticTarget(before,scope.chat,scope.reference);
         result.rawStructureOk=proof.rawStructureOk;result.targetUnique=Boolean(proof.target);
-        if(!proof.target||!await allowed()||!await ready()||!await allowed())return result;
+        if(!proof.target||!await allowed()||!await ready('device_get_before_tap')||!await allowed())return result;
         await call(route+'/tap','POST',proof.target.point);
         if(!await allowed())return result;
-        const after=await call(route+'/ui-state');
+        const after=await call(route+'/ui-state','GET',undefined,providerPostTimeoutMs,'ui_get_after');
         result.jumpVerified=nativeQuoteOriginal(after,scope.chat,scope.reference,proof.target)&&await allowed();
       }catch{/* No raw provider error, text, original body or device data leaves this boundary. */}
       return result;
