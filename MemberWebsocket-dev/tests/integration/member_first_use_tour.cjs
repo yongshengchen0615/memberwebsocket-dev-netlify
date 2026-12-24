@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { webcrypto } = require('node:crypto');
-const { JSDOM } = require('jsdom');
+const { JSDOM, VirtualConsole } = require('jsdom');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -15,10 +15,10 @@ const scenarioGraph = require(path.join(root, 'e2e-scenario-graph.js'));
 const profile = (id = 'LINE_TEST_A') => ({ lineUserId: id, profileComplete: true, membershipRequired: false });
 const tick = () => new Promise((resolve) => setTimeout(resolve, 40));
 
-async function page({ surface = 'member', saved = {}, now = '2026-09-27T15:59:00Z', missing = '', testSession = false, query = 'qaPair=integration-tour', cryptoImpl = webcrypto.subtle } = {}) {
+async function page({ surface = 'member', saved = {}, now = '2026-09-27T15:59:00Z', missing = '', testSession = false, query = 'qaPair=integration-tour', cryptoImpl = webcrypto.subtle, virtualConsole } = {}) {
   const html = fs.readFileSync(path.join(root, surface, 'index.html'), 'utf8');
   const suffix = query ? `?${String(query).replace(/^\?/, '')}` : '';
-  const dom = new JSDOM(html, { runScripts: 'outside-only', pretendToBeVisual: true, url: `https://example.test/${surface}/${suffix}` });
+  const dom = new JSDOM(html, { runScripts: 'outside-only', pretendToBeVisual: true, url: `https://example.test/${surface}/${suffix}`, virtualConsole });
   const w = dom.window;
   await new Promise((resolve) => w.addEventListener('load', resolve, { once: true }));
   Object.defineProperty(w.crypto, 'subtle', { value: cryptoImpl });
@@ -369,6 +369,18 @@ test('refresh during the tour restarts safely, and absent anchors leave the page
   assert.notEqual(noAnchors.w.document.getElementById('app').inert, true);
   assert.equal(noAnchors.w.localStorage.length, 0);
   noAnchors.dom.window.close();
+});
+
+test('R2 auto-open observer cannot touch an already-closed member document', async () => {
+  const errors=[], virtualConsole=new VirtualConsole();
+  virtualConsole.on('jsdomError',error=>errors.push(error));
+  const current=await page({virtualConsole});
+  for(const selector of ['#memberPass','#membershipProgress','.profile-details'])current.w.document.querySelector(selector).remove();
+  await current.ready();
+  assert.equal(current.dialog.classList.contains('hidden'),true);
+  current.dom.window.close();
+  await tick();
+  assert.deepEqual(errors.map(error=>error.message),[]);
 });
 
 test('every member client has a permanent opt-out and manual replay button', async () => {

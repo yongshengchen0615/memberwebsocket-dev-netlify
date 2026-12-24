@@ -17,3 +17,5 @@
 UI 靈感先前已查：https://codepen.io/jon49/pen/QYJYNW 與 https://codepen.io/piyush-608/pen/rNEMOyj；採用明確必需欄位、進度和焦點原理，不複製設計。既有 paired QA 保留無真人讀寫的靜態 spotlight，手動一律本頁獨立練習，舊跨頁狀態清除。原本練習模式仍使真實頁可互動、所有主題先選/跨頁、必要操作可略過；使用者明示要求改為隔離完整操作。先前實測歷史直連自然 rAF 間歇性（原基準交替2/3，舊候選3/3；固定600ms內 frame偶發不執行）；確定性 rAF 前換卡與停 frame RED，已驗過同步合法目標、既有frame只揭露同日期替換卡、關閉/換日失效、同一DOM node不重複滾動、不新增timer、不改原5秒測試。此重建版仍須重新取得該證據。
 
 三遍核對：實際 HTML handler/必要欄位與端點；跨role/scope/無寫入及失效清理；同新SHA完整Node、實際DOM/SQL、治理與remote Chromium/CI；沒有實機結果不聲稱已可驗收。原管理工作旅程不變，資產版本及 reviewed source 僅按實際位元組更新。
+
+新整合版首輪原startup success冷啟動偶發5s逾時，其餘13項皆通過；同一原門檻交替比較前置aa3f862/新19296ef3各3次均通過（前置3.98/4.67/3.36秒、新4.15/3.56/3.47秒）。另確定性關閉document後paired observer仍排程的RED（jsdom錯誤）補上生命週期防護與實際DOM回歸，沒有新增timer或變更原期限。

@@ -236,7 +236,7 @@
   }
 
   async function considerProfile(profile) {
-    if(accessEnded||document.body?.hasAttribute('data-member-idle-locked'))return;
+    if(!window.document?.body||accessEnded||document.body.hasAttribute('data-member-idle-locked'))return;
     currentProfileVerification=profile?.phoneVerificationRequired===true;
     const nextSurface = resolveTourSurface(profile);
     const surfaceChanged = activeSurface !== nextSurface;
@@ -297,7 +297,7 @@
     const doc = window.document;
     if (!doc?.body || generation !== identityGeneration) return;
     const attempt = () => {
-      if (generation !== identityGeneration || storageKey !== key) {
+      if (!window.document?.body || generation !== identityGeneration || storageKey !== key) {
         stopAutoOpenObserver();
         return;
       }
@@ -392,7 +392,7 @@
 
   function open(trigger) {
     if(active)return true;
-    if(accessEnded||document.body?.hasAttribute('data-member-idle-locked'))return false;
+    if(!window.document?.body||accessEnded||document.body.hasAttribute('data-member-idle-locked'))return false;
     if(window.BusinessContext?.slug&&(!verifiedIdentity||verifiedScope!==currentScope()))return false;
     if(ui.view.classList.contains('hidden')||otherDialogOpen())return false;
     const grant={member:'membership',memberSetup:'membership',memberTerms:'membership',points:'points',event:'events',calendar:'calendar',booking:'booking'}[activeSurface];
