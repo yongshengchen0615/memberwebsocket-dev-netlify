@@ -74,7 +74,8 @@ test('AC-FD-BROWSER-001: both real pages flash only off-tab; in-page status pers
  await context.addInitScript(({project}) => {
   const originalFetch = window.fetch;
   window.fetch = (url,options) => originalFetch(String(url).startsWith(project+'/functions/v1/')?'/fixture-api':url,options);
-  window.liff = {init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=> 'fixture-id-token'};
+  window.liffActivity={init:0,login:0,logout:0,openWindow:0};
+  window.liff = {init:async()=>{liffActivity.init++;},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=> 'fixture-id-token',login:()=>{liffActivity.login++;},logout:()=>{liffActivity.logout++;},openWindow:()=>{liffActivity.openWindow++;}};
   // Headless Chromium can consider both top-level tabs visible. Control the
   // lifecycle notification deterministically while retaining real HTTP streams and DOM.
   let hidden = false;
@@ -137,6 +138,18 @@ test('AC-FD-BROWSER-001: both real pages flash only off-tab; in-page status pers
  // The alert can learn about idle expiry before a throttled alarm fires.
  const previousLocal=sent.filter(x=>x.action==='frontdesk.bootstrap');
  const previousShared=sent.filter(x=>x.action==='shared-frontdesk.bootstrap');
+ const beginKeys=calls=>{
+  let current=null;const keys=[];
+  for(const {portalIdle} of calls){
+   expect(portalIdle?.key).toMatch(/^[0-9a-f]{64}$/);
+   if(portalIdle.operation==='begin'){expect(keys).not.toContain(portalIdle.key);current=portalIdle.key;keys.push(current);}
+   else{expect(portalIdle.operation).toBe('check');expect(portalIdle.key).toBe(current);}
+  }
+  return keys;
+ };
+ const oldLocalKeys=beginKeys(previousLocal),oldSharedKeys=beginKeys(previousShared);
+ expect(oldLocalKeys).toHaveLength(1);expect(oldSharedKeys).toHaveLength(1);
+ for(const page of [local,shared])expect(await page.evaluate(()=>window.liffActivity)).toEqual({init:1,login:0,logout:0,openWindow:0});
  emit({type:'revoked',status:401,code:'FRONTDESK_IDLE_EXPIRED'});
  await expect(local.locator('#refresh')).toBeHidden();
  await expect(shared.locator('#refreshPortal')).toBeHidden();
@@ -153,14 +166,17 @@ test('AC-FD-BROWSER-001: both real pages flash only off-tab; in-page status pers
  await shared.evaluate(()=>window.dispatchEvent(new Event('online')));
  expect(sent.filter(x=>x.action==='frontdesk.bootstrap')).toHaveLength(previousLocal.length);
  expect(sent.filter(x=>x.action==='shared-frontdesk.bootstrap')).toHaveLength(previousShared.length);
+ for(const page of [local,shared])expect(await page.evaluate(()=>window.liffActivity)).toEqual({init:1,login:0,logout:0,openWindow:0});
  await local.evaluate(()=>fixtureSetHidden(false));await shared.evaluate(()=>fixtureSetHidden(false));
- await expect.poll(()=>sent.filter(x=>x.action==='frontdesk.bootstrap').length).toBe(previousLocal.length+1);
- await expect.poll(()=>sent.filter(x=>x.action==='shared-frontdesk.bootstrap').length).toBe(previousShared.length+1);
- for(const [action,old] of [['frontdesk.bootstrap',previousLocal],['shared-frontdesk.bootstrap',previousShared]]){
-  const latest=sent.filter(x=>x.action===action).at(-1).portalIdle;
-  expect(latest.operation).toBe('begin');expect(latest.key).not.toBe(old.at(-1).portalIdle.key);
- }
+ const beginCount=action=>sent.filter(x=>x.action===action&&x.portalIdle?.operation==='begin').length;
+ await expect.poll(()=>beginCount('frontdesk.bootstrap')).toBe(oldLocalKeys.length+1);
+ await expect.poll(()=>beginCount('shared-frontdesk.bootstrap')).toBe(oldSharedKeys.length+1);
  await expect(local.locator('#refresh')).toBeVisible();await expect(shared.locator('#refreshPortal')).toBeVisible();
+ for(const [action,old] of [['frontdesk.bootstrap',oldLocalKeys],['shared-frontdesk.bootstrap',oldSharedKeys]]){
+  const keys=beginKeys(sent.filter(x=>x.action===action));
+  expect(keys).toHaveLength(old.length+1);expect(keys.slice(0,-1)).toEqual(old);expect(keys.at(-1)).not.toBe(old.at(-1));
+ }
+ for(const page of [local,shared])expect(await page.evaluate(()=>window.liffActivity)).toEqual({init:2,login:0,logout:0,openWindow:0});
  await local.close();await shared.close();
  await expect.poll(()=>[...streams.values()].reduce((n,sockets)=>n+sockets.size,0)).toBe(0);
 });
