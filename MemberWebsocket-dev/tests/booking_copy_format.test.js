@@ -196,6 +196,7 @@ test('frontdesk route requires an enabled booking entrance from the intended mer
   const verified = {business:'shop-a', frontdesk:{enabled:true, loginChannelId:'2010791619', liffId:'2010791619-desk'}};
   assert.equal(frontdeskRouteForStore(verified, 'shop-a'), 'https://liff.line.me/2010791619-desk?business=shop-a');
   assert.equal(frontdeskRouteForStore(verified, 'shop-b'), '');
+  assert.equal(frontdeskRouteForStore({...verified, appendFrontdeskCopyLink:false}, 'shop-a'), '');
   assert.equal(frontdeskRouteForStore({...verified, frontdesk:{...verified.frontdesk, enabled:false}}, 'shop-a'), '');
   assert.equal(frontdeskRouteForStore({...verified, frontdesk:{...verified.frontdesk, liffId:'2010791619-desk?bookingId=1'}}, 'shop-a'), '');
   assert.equal(frontdeskRouteForStore(null, 'shop-a'), '');
@@ -215,7 +216,7 @@ test('frontdesk preparation never leaks login data or applies a different mercha
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(pending.length,1);
   assert.equal(pending[0].endpoint.href,'https://example.supabase.co/functions/v1/frontdesk-api');
-  assert.deepEqual(JSON.parse(pending[0].init.body),{action:'frontdesk.public',business:'shop-a'});
+  assert.deepEqual(JSON.parse(pending[0].init.body),{action:'frontdesk.public',business:'shop-a',includeCopyRoute:true});
   assert.equal(copy.prepareClipboard(text,config,'shop-a').text,null);
   pending[0].resolve({ok:true,json:async()=>({ok:true,data:{business:'shop-a',frontdesk:{enabled:true,loginChannelId:'2010791619',liffId:'2010791619-desk'}}})});
   await new Promise(resolve=>setImmediate(resolve));
@@ -237,6 +238,10 @@ test('a first copy after route expiry explicitly waits instead of silently dropp
   await new Promise(resolve=>setImmediate(resolve));
   reads.shift()(route('old'));
   await initial;
+  // A prefetch is not a copy authorization; fresh request binds to the action.
+  const checked=copy.prepareClipboard(booking,config,'shop-a');
+  assert.equal(checked.text,null);
+  await new Promise(resolve=>setImmediate(resolve));reads.shift()(route('old'));await checked.pending;
   assert.match(copy.prepareClipboard(booking,config,'shop-a').text,/2010791619-old/);
   time=60001;
   const expired=copy.prepareClipboard(booking,config,'shop-a');
@@ -246,4 +251,53 @@ test('a first copy after route expiry explicitly waits instead of silently dropp
   reads.shift()(route('new'));
   await expired.pending;
   assert.match(copy.prepareClipboard(booking,config,'shop-a').text,/2010791619-new/);
+});
+
+test('authoritative copy projection accepts only safe same-merchant local or shared URLs, never falling back to a disabled route',()=>{
+  const context={URL,URLSearchParams};
+  vm.runInNewContext(fs.readFileSync(path.join(root,'booking-copy-text.js'),'utf8'),context);
+  const copy=context.BookingCopyText;
+  const local={business:'shop-a',frontdesk:{enabled:true,loginChannelId:'2010791619',liffId:'2010791619-desk'}};
+  const shared='https://liff.line.me/2010791619-shared?business=source-shop&targetBusiness=shop-a';
+  assert.equal(copy.frontdeskRouteForStore({...local,frontdeskCopyRoute:shared},'shop-a'),shared);
+  for(const frontdeskCopyRoute of ['',null,shared.replace('targetBusiness=shop-a','targetBusiness=shop-b'),shared+'&token=private']) {
+    assert.equal(copy.frontdeskRouteForStore({...local,frontdeskCopyRoute},'shop-a'),'');
+  }
+  assert.equal(copy.frontdeskRouteForStore({...local,appendFrontdeskCopyLink:false,frontdeskCopyRoute:shared},'shop-a'),'');
+});
+
+test('copy cache invalidation makes a changed preference authoritative and fences an old pending result',async()=>{
+  const pending=[];
+  const context={URL,URLSearchParams,AbortSignal,fetch:()=>new Promise(resolve=>pending.push(resolve))};
+  vm.runInNewContext(fs.readFileSync(path.join(root,'booking-copy-text.js'),'utf8'),context);
+  const copy=context.BookingCopyText;
+  const config={business:'shop-a',supabaseUrl:'https://example.supabase.co',supabasePublishableKey:'publishable'};
+  const text='預約資料';
+  const r1=copy.prepareFrontdesk(config,'shop-a');
+  await new Promise(resolve=>setImmediate(resolve));assert.equal(pending.length,1);
+  copy.invalidateFrontdesk();
+  const r2=copy.prepareClipboard(text,config,'shop-a');assert.equal(r2.text,null);
+  await new Promise(resolve=>setImmediate(resolve));assert.equal(pending.length,2);
+  pending[0]({ok:true,json:async()=>({ok:true,data:{business:'shop-a',frontdeskCopyRoute:'https://liff.line.me/2010791619-old?business=shop-a'}})});
+  pending[1]({ok:true,json:async()=>({ok:true,data:{business:'shop-a',frontdeskCopyRoute:'',appendFrontdeskCopyLink:false}})});
+  await Promise.all([r1,r2.pending]);
+  assert.equal(copy.prepareClipboard(text,config,'shop-a').text,text);
+});
+
+test('completed copy consumes its entrance proof; a second action must revalidate even before cache expiry',async()=>{
+ let now=0;
+ const reads=[];
+ const context={URL,URLSearchParams,AbortSignal,Date:{now:()=>now},fetch:()=>new Promise(resolve=>reads.push(resolve))};
+ vm.runInNewContext(fs.readFileSync(path.join(root,'booking-copy-text.js'),'utf8'),context);
+ const copy=context.BookingCopyText,config={business:'shop-a',supabaseUrl:'https://example.supabase.co',supabasePublishableKey:'public'};
+ const text='本次預約資料';
+ const confirmed=()=>({ok:true,json:async()=>({ok:true,data:{business:'shop-a',frontdeskCopyRoute:'https://liff.line.me/2010791619-desk?business=shop-a',appendFrontdeskCopyLink:true}})});
+ const first=copy.prepareClipboard(text,config,'shop-a');assert.equal(first.text,null);
+ await new Promise(resolve=>setImmediate(resolve));reads.shift()(confirmed());await first.pending;
+ assert.match(copy.prepareClipboard(text,config,'shop-a').text,/liff.line.me/);
+ now=1000;
+ const second=copy.prepareClipboard(text,config,'shop-a');
+ assert.equal(second.text,null,'a later action must not paste the previous permission decision');
+ await new Promise(resolve=>setImmediate(resolve));reads.shift()({ok:true,json:async()=>({ok:true,data:{business:'shop-a',frontdeskCopyRoute:'',appendFrontdeskCopyLink:false}})});
+ await second.pending;assert.equal(copy.prepareClipboard(text,config,'shop-a').text,text);
 });

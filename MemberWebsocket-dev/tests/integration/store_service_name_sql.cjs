@@ -114,6 +114,32 @@ test('AC-STORE-NAME-006: settings transaction preserves snapshots, old clients a
   const v14signature=`${name(1)}.save_booking_shared_settings_v14(${args13},integer)`;
   assert.deepEqual((await q("select has_function_privilege('anon',$1,'EXECUTE') as anon, has_function_privilege('authenticated',$1,'EXECUTE') as authenticated, has_function_privilege('service_role',$1,'EXECUTE') as service",[v14signature]))[0],
     {anon:false,authenticated:false,service:true});
+  // A disabled frontdesk cannot write the preference even from a stale editor.
+  await db.exec(`alter table platform_private.tenants add column features jsonb not null default '{"booking":true,"frontdesk":true}'`);
+  const copyMigration='20261224006600_booking_copy_frontdesk_preference.sql';
+  if(fs.existsSync(path.join(migrations,copyMigration)))await db.exec(source(copyMigration).split('-- Root native')[0]);
+  const args15=args13+',integer,boolean,boolean';
+  const save15=(schema,months,changeMonths,append,at,actor='fixture-admin')=>q(
+    `select ${schema}.save_booking_shared_settings_v15(${args15.split(',').map((type,i)=>'$'+(i+1)+'::'+type).join(',')}) as saved`,
+    [...sqlArgs(null,at,actor),months,changeMonths,append]).then(x=>x[0].saved);
+  assert.equal((await save15(name(1),2,true,false,await getVersion(name(1)))).settings.append_frontdesk_copy_link,false);
+  assert.equal((await save(name(1),null,await getVersion(name(1)))).settings.append_frontdesk_copy_link,false);
+  assert.equal((await save15(name(1),null,false,true,await getVersion(name(1)))).settings.max_advance_months,2);
+  await assert.rejects(save15(name(1),null,false,false,version),/BOOKING_SETTINGS_CONFLICT/);
+  await assert.rejects(save15(name(1),null,false,false,await getVersion(name(1)),'another-admin'),/ADMIN_REQUIRED/);
+  await db.exec(`update platform_private.tenants set features='{"booking":true,"frontdesk":false}' where id='${id(1)}'`);
+  const disabledVersion=await getVersion(name(1));
+  await assert.rejects(save15(name(1),null,false,false,disabledVersion),/FRONTDESK_UNAVAILABLE/);
+  assert.deepEqual(await getVersion(name(1)),disabledVersion);
+  assert.equal((await save(name(1),null,await getVersion(name(1)))).settings.append_frontdesk_copy_link,true);
+  assert.equal((await q(`select append_frontdesk_copy_link from ${name(2)}.booking_settings`))[0].append_frontdesk_copy_link,true);
+  await db.exec(`insert into platform_private.tenants(id,runtime_schema) values ('${id(5)}','${name(5)}')`);
+  await prepare(name(5)); await prepareGuard(name(5));
+  await q('select public.platform_provision_business($1)',[id(5)]);
+  assert.equal((await save15(name(5),null,false,false,await getVersion(name(5)))).settings.append_frontdesk_copy_link,false);
+  assert.equal((await q(`select append_frontdesk_copy_link from ${name(2)}.booking_settings`))[0].append_frontdesk_copy_link,true);
+  const v15signature=`${name(1)}.save_booking_shared_settings_v15(${args15})`;
+  assert.deepEqual((await q("select has_function_privilege('anon',$1,'EXECUTE') as anon, has_function_privilege('authenticated',$1,'EXECUTE') as authenticated, has_function_privilege('service_role',$1,'EXECUTE') as service",[v15signature]))[0],{anon:false,authenticated:false,service:true});
   const signature=`${name(1)}.save_booking_shared_settings_v13(${args13})`;
   const {anon,authenticated,service}= (await q("select has_function_privilege('anon',$1,'EXECUTE') as anon, has_function_privilege('authenticated',$1,'EXECUTE') as authenticated, has_function_privilege('service_role',$1,'EXECUTE') as service",[signature]))[0];
   assert.deepEqual({anon,authenticated,service},{anon:false,authenticated:false,service:true});

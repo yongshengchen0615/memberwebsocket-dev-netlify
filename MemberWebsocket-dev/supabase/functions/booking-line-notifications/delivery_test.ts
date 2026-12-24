@@ -1,3 +1,4 @@
+import { frontdeskRouteForStore } from './booking-actions.ts';
 import { buildBookingFlexMessage, deliver } from './delivery.ts';
 import { sharedFrontdeskDeliveryJob, sharedFrontdeskOperationsNotice } from './shared-frontdesk-notice.mjs';
 import { deliverTechnicianBookingNotice } from './technician-notice.mjs';
@@ -1346,4 +1347,18 @@ Deno.test('ADMIN-TECH-CANCEL: shows administrator, own service and schedule only
  assert(payload.to===recipient&&payload.messages[0].altText.includes('管理端取消預約'),'administrator action is labeled accurately');
  assert(captured.includes('自己的服務')&&captured.includes('11:30'),'technician can identify the canceled assignment');
  assert(!/0912345678|私人備註|其他技師|其他人的服務|用戶已取消預約/.test(captured),'cancellation does not expose notes or other assignments');
+});
+
+Deno.test('copy URL in notification follows the same current merchant projection, no fallback on error',async()=>{
+ const route='https://liff.line.me/2010791619-frontdesk?business=source-shop&targetBusiness=shop-a';
+ let allowed=true,fail=false,business='shop-a';
+ const db={rpc:async(name:string)=>{
+  assert(name==='platform_booking_copy_frontdesk','only the scoped resolver is called');
+  if(fail)throw Error('isolated fixture failure');
+  return {data:{business,appendFrontdeskCopyLink:allowed,frontdeskCopyRoute:route}};
+ }};
+ assert(await frontdeskRouteForStore(db,'shop-a')===route);
+ allowed=false;assert(await frontdeskRouteForStore(db,'shop-a')==='');
+ allowed=true;business='shop-b';assert(await frontdeskRouteForStore(db,'shop-a')==='');
+ business='shop-a';fail=true;assert(await frontdeskRouteForStore(db,'shop-a')==='');
 });

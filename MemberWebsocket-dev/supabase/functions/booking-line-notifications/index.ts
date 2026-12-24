@@ -398,7 +398,7 @@ serveBusiness('booking-line-notifications',async (request: Request) => {
           if (adminCopyAllowed) {
             try {
               const current = await loadAdminCopyText(db, job.booking_id);
-              deliveryJob = {...deliveryJob,...current,bookingStatus:current.status,adminCopyFrontdeskRoute:frontdeskRouteForStore(businessContext())};
+              deliveryJob = {...deliveryJob,...current,bookingStatus:current.status,adminCopyFrontdeskRoute:await frontdeskRouteForStore(db,businessContext()?.slug || '')};
             } catch {
               // The original notice can still be delivered with the authenticated
               // booking link. A copy-data failure must not change routing or retry.

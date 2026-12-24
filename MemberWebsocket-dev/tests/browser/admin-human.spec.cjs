@@ -1318,16 +1318,19 @@ test('TICKET_BOOKING_POLICY_ENTRY — point and event views explain service-spec
   await expect(p.locator('#bookingAdminSnapshotLocationRequired')).toBeVisible();
 });
 test('BOOKING_SHARED_SETTINGS — overnight hours, advance window, common time without global reminder',async({page:p},info)=>{
-  Object.assign(info.fixture.settings,{slotBufferMinutes:10,maxEndOverrunMinutes:30});
+  Object.assign(info.fixture.settings,{slotBufferMinutes:10,maxEndOverrunMinutes:30,frontdeskCopySettingAvailable:true,appendFrontdeskCopyLink:true});
   await booking(p,'bookingAdminSettingsSubtab');await fill(p,'bookingAdminStartTime','20:00');await fill(p,'bookingAdminEndTime','02:00');await fill(p,'bookingAdminSlotInterval','15');
   await expect(p.locator('#bookingAdminSlotBufferMinutes,#bookingAdminMaxEndOverrunMinutes')).toHaveCount(0);
   await fill(p,'bookingAdminAdvanceDays','1');await fill(p,'bookingAdminMaxAdvanceDays','30');await fill(p,'bookingAdminMaxAdvanceMonths','1');await fill(p,'bookingAdminPhoneNumber','06-1234567');await fill(p,'bookingAdminStoreServiceMinutes','15');
+  await expect(p.locator('#bookingAdminAppendFrontdeskCopyLink')).toBeChecked();
+  await p.locator('#bookingAdminAppendFrontdeskCopyLink').uncheck();
   await p.locator('#bookingAdminSnapshotLocationRequired').check();
   await p.evaluate(() => window.TicketLocationEditors.snapshot.set([{name:'QA 指定門市',latitude:25.033964,longitude:121.564468,radiusMeters:100}]));
   await expect(p.locator('#bookingAdminReminderEnabled, #bookingAdminReminderTime')).toHaveCount(0);await click(p,'bookingAdminSaveSettingsButton');
   await expect.poll(()=>calls(info.fixture,'admin.booking.settings.save').length).toBe(1);await expect(p.locator('#bookingAdminSettingsMessage')).toContainText('儲存');
-  expect(info.fixture.settings).toMatchObject({workEndTime:'02:00',maxAdvanceMonths:1,phoneBookingNumber:'06-1234567',snapshotLocationRequired:true,slotBufferMinutes:10,maxEndOverrunMinutes:30});
+  expect(info.fixture.settings).toMatchObject({workEndTime:'02:00',maxAdvanceMonths:1,phoneBookingNumber:'06-1234567',snapshotLocationRequired:true,slotBufferMinutes:10,maxEndOverrunMinutes:30,appendFrontdeskCopyLink:false});
   await p.reload();await booking(p,'bookingAdminSettingsSubtab');await expect(p.locator('#bookingAdminPhoneNumber')).toHaveValue('06-1234567');await expect(p.locator('#bookingAdminMaxAdvanceMonths')).toHaveValue('1');
+  await expect(p.locator('#bookingAdminAppendFrontdeskCopyLink')).not.toBeChecked();
   await expect(p.locator('#bookingAdminSnapshotLocationRequired')).toBeChecked();await p.locator('#bookingAdminSnapshotLocationRequired').uncheck();
   await click(p,'bookingAdminSaveSettingsButton');await expect.poll(()=>info.fixture.settings.snapshotLocationRequired).toBe(false);
   for(const call of calls(info.fixture,'admin.booking.settings.save')){
@@ -1335,6 +1338,13 @@ test('BOOKING_SHARED_SETTINGS — overnight hours, advance window, common time w
     expect(Object.hasOwn(call.payload, 'maxEndOverrunMinutes')).toBe(false);
   }
   expect(info.fixture.settings).toMatchObject({slotBufferMinutes:10,maxEndOverrunMinutes:30});
+  info.fixture.settings.frontdeskCopySettingAvailable=false;
+  await p.reload();await booking(p,'bookingAdminSettingsSubtab');
+  await expect(p.locator('#bookingAdminAppendFrontdeskCopyLink')).toBeHidden();
+  await fill(p,'bookingAdminAdvanceDays','2');await click(p,'bookingAdminSaveSettingsButton');
+  await expect.poll(()=>calls(info.fixture,'admin.booking.settings.save').length).toBe(3);
+  expect(Object.hasOwn(calls(info.fixture,'admin.booking.settings.save').at(-1).payload,'appendFrontdeskCopyLink')).toBe(false);
+
 });
 test('BOOKING_MESSAGES_SETTINGS — one save, reload, invalid input and conflicting drafts',async({page:p},info)=>{
   await booking(p,'bookingAdminMessagesSubtab');
@@ -2484,7 +2494,7 @@ for(const width of [390,1280])test('BOOKING_CANCELLATION_COPY_'+width+' — actu
  const card=p.locator('#bookingCancellationReviewList details.booking-general-collapsible');
  await expect(card).toHaveCount(1);await expect(card).not.toHaveAttribute('open','');
  const compact=card.locator('summary.booking-general-compact-summary');
- await expect(compact).toContainText('日期：2026-12-31');await expect(compact).toContainText('預約人：QA先生');
+ await expect(compact).toContainText('日期：2026-12-31');await expect(compact).toContainText('預約人：QA先生');await expect(compact).toContainText('預約項目：QA service');
  await compact.locator('.booking-compact-copy-button').click();await expect(card).not.toHaveAttribute('open','');
  await compact.click();await expect(card).toHaveAttribute('open','');await expect(card.locator('.booking-received-summary')).toBeVisible();
  await card.locator('.booking-received-summary .booking-copy-button').click();

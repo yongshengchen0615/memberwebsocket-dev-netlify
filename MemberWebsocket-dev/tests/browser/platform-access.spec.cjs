@@ -3008,6 +3008,7 @@ test('native root sees shared cancellation history in the ordinary booking filte
  const compact=card.locator('summary.booking-general-compact-summary');
  await expect(compact).toContainText('日期：2099-01-09');
  await expect(compact).toContainText('預約時間：10:00');
+ await expect(compact).toContainText('預約項目：合成服務');
  await compact.click();await expect(card).toHaveJSProperty('open',true);
  await expect(card.locator('.booking-received-summary')).toBeVisible();
  await expect(card.getByRole('button',{name:'確認取消'})).toHaveCount(0);
@@ -5459,6 +5460,7 @@ const runNativeBookingSettings=focused=>async({page})=>{
   const monthMigration=read('20261223040000_booking_calendar_month_limit.sql');
   await h.db.exec(monthMigration.slice(monthMigration.indexOf('-- Root native')));
 
+
    const policyMigration=read('20261223043000_member_booking_technician_policy.sql');
    const setter=policyMigration.slice(policyMigration.indexOf('CREATE FUNCTION public.admin_member_booking_technician_policy('),policyMigration.indexOf('-- Check the final persisted assignments'));
    for(const tenant of [first,other]){
@@ -5471,6 +5473,11 @@ const runNativeBookingSettings=focused=>async({page})=>{
    await h.db.exec(setter);
    await h.db.exec(read('20261223070600_member_booking_primary_lock.sql'));
    await h.db.exec(read('20261224006000_member_primary_preference.sql'));
+  for(const tenant of [first,other])
+   await h.db.exec(`ALTER TABLE business_${tenant.id.replaceAll('-','')}.booking_settings ADD COLUMN append_frontdesk_copy_link boolean NOT NULL DEFAULT true`);
+  const copyPreference=read('20261224006600_booking_copy_frontdesk_preference.sql');
+  await h.db.exec(copyPreference.slice(copyPreference.indexOf('-- Root native')));
+
   }
 
   const typeSql=read('20260919084927_booking_service_type_completion_rewards.sql')
@@ -5536,6 +5543,21 @@ const runNativeBookingSettings=focused=>async({page})=>{
   expect(saved.maxAdvanceMonths).toBe(0);
   saved=(await check('admin.booking.settings.save',{...config,expectedUpdatedAt:saved.updatedAt,maxAdvanceMonths:null})).settings;
   expect(saved.maxAdvanceMonths).toBeNull();
+  // Root still has full management rights, but a disabled frontdesk cannot
+  // configure a URL preference; other booking settings remain editable.
+  expect(saved.frontdeskCopySettingAvailable).toBe(false);
+  expect((await call('admin.booking.settings.save',{...legacyConfig,expectedUpdatedAt:saved.updatedAt,appendFrontdeskCopyLink:false})).status).toBe(403);
+  await h.db.query("UPDATE platform_private.tenants SET features=features||'{\"frontdesk\":true}'::jsonb WHERE id=$1",[first.id]);
+  const copyConfig=(await check('admin.booking.manage.bootstrap')).settings;
+  expect(copyConfig).toMatchObject({frontdeskCopySettingAvailable:true,appendFrontdeskCopyLink:true});
+  saved=(await check('admin.booking.settings.save',{...legacyConfig,expectedUpdatedAt:copyConfig.updatedAt,appendFrontdeskCopyLink:false})).settings;
+  expect(saved).toMatchObject({appendFrontdeskCopyLink:false,maxAdvanceMonths:null});
+  expect((await h.db.query(`SELECT append_frontdesk_copy_link FROM business_${other.id.replaceAll('-','')}.booking_settings WHERE id=1`)).rows[0].append_frontdesk_copy_link).toBe(true);
+  saved=(await check('admin.booking.settings.save',{...legacyConfig,expectedUpdatedAt:saved.updatedAt})).settings;
+  expect(saved.appendFrontdeskCopyLink).toBe(false);
+  await h.db.query("UPDATE platform_private.tenants SET features=features||'{\"frontdesk\":false}'::jsonb WHERE id=$1",[first.id]);
+  expect((await check('admin.booking.manage.bootstrap')).settings).toMatchObject({frontdeskCopySettingAvailable:false,appendFrontdeskCopyLink:false});
+  expect((await call('admin.booking.settings.save',{...legacyConfig,expectedUpdatedAt:saved.updatedAt,appendFrontdeskCopyLink:true})).status).toBe(403);
   await h.db.exec('TRUNCATE public.api_rate_limits'); // New focused policy journey.
 
 

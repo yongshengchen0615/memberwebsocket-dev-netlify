@@ -61,7 +61,7 @@
       && ['points','events','calendar'].some(feature=>window.BusinessWorkspace?.allows?.(feature)===true)
     : ['points','events','calendar'].some(feature=>window.BusinessWorkspace?.allows?.(feature)!==false);
   const canConfigureSnapshot=()=>snapshotModeAllowed()||Boolean(window.NativeAdminWorkbench&&canConfigureBooking());
-  const SETTINGS_INPUT_IDS = ['bookingAdminStartTime','bookingAdminEndTime','bookingAdminSlotInterval','bookingAdminAdvanceDays','bookingAdminMaxAdvanceDays','bookingAdminMaxAdvanceMonths','bookingAdminPendingBookingLimit','bookingAdminPhoneNumber','bookingAdminStoreServiceName','bookingAdminStoreServiceMinutes','bookingAdminSnapshotLocationRequired'];
+  const SETTINGS_INPUT_IDS = ['bookingAdminStartTime','bookingAdminEndTime','bookingAdminSlotInterval','bookingAdminAdvanceDays','bookingAdminMaxAdvanceDays','bookingAdminMaxAdvanceMonths','bookingAdminPendingBookingLimit','bookingAdminPhoneNumber','bookingAdminStoreServiceName','bookingAdminStoreServiceMinutes','bookingAdminAppendFrontdeskCopyLink','bookingAdminSnapshotLocationRequired'];
   const MESSAGE_INPUT_IDS = ['bookingAdminNotice','bookingAdminOnsiteEditMessage','bookingAdminPendingMessage','bookingAdminReminderMessage'];
   const els = {};
   let phoneRequiredGuard, phoneMissingFields;
@@ -203,6 +203,11 @@
                   <div class="booking-admin-number-field"><input id="bookingAdminStoreServiceMinutes" type="number" min="1" max="720" step="1" value="10" required><span aria-hidden="true">分鐘</span></div>
                   <small>每位預約人的項目時間會再加上此分鐘數；只影響之後新增或修改的預約，既有預約保留原始快照。</small>
                 </label>
+              </section>
+
+              <section id="bookingAdminFrontdeskCopySetting" class="booking-admin-settings-block booking-admin-settings-rule hidden" hidden aria-labelledby="bookingAdminFrontdeskCopyHeading">
+                <div class="booking-admin-settings-block-heading"><h4 id="bookingAdminFrontdeskCopyHeading">複製預約資料</h4></div>
+                <label class="booking-admin-toggle"><input id="bookingAdminAppendFrontdeskCopyLink" type="checkbox" disabled><span><strong>附上櫃檯入口網址</strong><small>勾選後，複製的預約資料尾端會附上目前商家可使用的櫃檯入口；未設定有效入口時不附上。</small></span></label>
               </section>
 
               <section id="bookingAdminSnapshotSettings" class="booking-admin-settings-block booking-admin-settings-rule" aria-labelledby="bookingAdminSnapshotHeading">
@@ -461,7 +466,7 @@
 
   function cacheElements() {
     [
-      'bookingTab','bookingPanel','bookingAdminSyncStatus','bookingAdminSettingsForm','bookingAdminStartTime','bookingAdminEndTime','bookingAdminSlotInterval','bookingAdminHoursPreview','bookingAdminAdvanceDays','bookingAdminMaxAdvanceDays','bookingAdminMaxAdvanceMonths','bookingAdminPendingBookingLimit','bookingAdminPhoneNumber','bookingAdminStoreServiceName','bookingAdminStoreServiceMinutes','bookingAdminSnapshotLocationRequired','bookingAdminNotice','bookingAdminOnsiteEditMessage','bookingAdminMessagesForm','bookingAdminMessagesStatus','bookingAdminMessagesDraftStatus','bookingAdminMessagesSave','bookingAdminMessagesDiscard','bookingAdminPendingMessage','bookingAdminPendingMessagePreview','bookingAdminReminderMessage','bookingAdminReminderMessagePreview','bookingAdminSettingsMessage','bookingAdminDraftStatus','bookingAdminDiscardSettingsButton','bookingAdminSaveSettingsButton',
+      'bookingTab','bookingPanel','bookingAdminSyncStatus','bookingAdminSettingsForm','bookingAdminStartTime','bookingAdminEndTime','bookingAdminSlotInterval','bookingAdminHoursPreview','bookingAdminAdvanceDays','bookingAdminMaxAdvanceDays','bookingAdminMaxAdvanceMonths','bookingAdminPendingBookingLimit','bookingAdminPhoneNumber','bookingAdminStoreServiceName','bookingAdminStoreServiceMinutes','bookingAdminAppendFrontdeskCopyLink','bookingAdminSnapshotLocationRequired','bookingAdminNotice','bookingAdminOnsiteEditMessage','bookingAdminMessagesForm','bookingAdminMessagesStatus','bookingAdminMessagesDraftStatus','bookingAdminMessagesSave','bookingAdminMessagesDiscard','bookingAdminPendingMessage','bookingAdminPendingMessagePreview','bookingAdminReminderMessage','bookingAdminReminderMessagePreview','bookingAdminSettingsMessage','bookingAdminDraftStatus','bookingAdminDiscardSettingsButton','bookingAdminSaveSettingsButton',
       'bookingAdminNewTypeButton','bookingAdminTypeMessage','bookingAdminTypeList','bookingAdminTypeEmpty','bookingAdminTypeOrderStatus','bookingAdminDiscardTypeOrderButton','bookingAdminSaveTypeOrderButton','bookingAdminServiceCount','bookingAdminPendingCount','bookingAdminAccessiblePendingCount','bookingAdminConfirmedCount',
       'bookingAdminSubtabs','bookingAdminTechnicianSubtabs','technicianPanel','technicianCatalogStatus','bookingAdminTechniciansSubtab','bookingAdminServicesSubtab','bookingAdminSettingsSubtab','bookingAdminMessagesSubtab','bookingAdminRiskSubtab','bookingAdminRiskPanel','bookingAdminRiskMount','bookingAdminRiskOpenAdvanceSettings','bookingAdminQueueSubtab','bookingAdminQueueSubtabCount','bookingAdminTechniciansPanel','bookingAdminServicesPanel','bookingAdminSettingsPanel','bookingAdminMessagesPanel','bookingAdminQueuePanel','bookingAdminStandardMode','bookingAdminAccessibleMode','bookingAdminStandardModeCount','bookingAdminAccessibleModeCount','bookingAdminStandardQueueView','bookingAdminNewServiceButton','bookingAdminBatchAddButton','bookingAdminBatchEditButton','bookingAdminBatchDeleteButton','bookingAdminServiceMessage','bookingAdminServiceList','bookingAdminPendingServiceEdits','bookingAdminPendingServiceRemovals','bookingAdminServiceEmpty','bookingAdminQueue','bookingAdminQueueMessage','bookingAdminQueueEmpty','bookingAdminPhoneCreateButton',
       'bookingAdminCrudModal','bookingAdminCrudModalTitle','bookingAdminCrudModalBody','bookingAdminCrudModalClose'
@@ -1287,6 +1292,9 @@
       const catalogChanged = JSON.stringify(state.catalog || {}) !== JSON.stringify(nextCatalog);
       const selectionChanged = [...state.selected].sort().join('|') !== [...nextSelected].sort().join('|');
 
+      if(state.booking.settings?.frontdeskCopySettingAvailable!==nextBooking.settings.frontdeskCopySettingAvailable||
+         state.booking.settings?.appendFrontdeskCopyLink!==nextBooking.settings.appendFrontdeskCopyLink)
+        window.BookingCopyText?.invalidateFrontdesk?.();
       state.booking = nextBooking;
       if (!booking.riskError) renderRiskSettings();
       state.catalog = nextCatalog;
@@ -1401,8 +1409,10 @@
     };
   }
   function compareSettingsSignature(signature) {
-    return JSON.stringify(canConfigureSnapshot() ? signature : signature.fields.filter((_,index)=>
-      SETTINGS_INPUT_IDS[index]!=='bookingAdminSnapshotLocationRequired'));
+    const fields=signature.fields.filter((_,index)=>
+      (canConfigureSnapshot()||SETTINGS_INPUT_IDS[index]!=='bookingAdminSnapshotLocationRequired')&&
+      (state.booking.settings?.frontdeskCopySettingAvailable===true||SETTINGS_INPUT_IDS[index]!=='bookingAdminAppendFrontdeskCopyLink'));
+    return JSON.stringify(canConfigureSnapshot()?{fields,locations:signature.locations}:fields);
   }
   function updateSettingsDraft() {
     if (state.settingsBaseline === null || !els.bookingAdminDraftStatus) return;
@@ -1517,6 +1527,22 @@
       field.hidden = settings.technicianHoursEnabled === true;
       field.classList.toggle('hidden', field.hidden);
       for(const input of field.querySelectorAll('input'))input.disabled=field.hidden;
+    }
+    const copySection=document.getElementById('bookingAdminFrontdeskCopySetting');
+    const copyInput=els.bookingAdminAppendFrontdeskCopyLink;
+    const copyAvailable=settings.frontdeskCopySettingAvailable===true;
+    if(copySection){
+      const wasHidden=copySection.hidden;
+      copySection.hidden=!copyAvailable;
+      copySection.classList.toggle('hidden',!copyAvailable);
+      copyInput.disabled=!copyAvailable;
+      // A change in feature availability discards only this now-inapplicable
+      // draft field; other settings remain exactly as the administrator entered.
+      if(!copyAvailable||wasHidden||!state.settingsDirty||force){
+        copyInput.checked=copyAvailable&&settings.appendFrontdeskCopyLink!==false;
+        if(state.settingsBaseline&&(wasHidden||!copyAvailable))
+          state.settingsBaseline.fields[SETTINGS_INPUT_IDS.indexOf('bookingAdminAppendFrontdeskCopyLink')]=copyInput.checked;
+      }
     }
     const badge=document.getElementById('bookingAdminHoursSourceBadge');
     if(badge)badge.textContent=settings.technicianHoursEnabled===true?'依技師班表':'每日共用';
@@ -1996,6 +2022,9 @@
     if (!Number.isInteger(storeServiceMinutes) || storeServiceMinutes < 1 || storeServiceMinutes > 720) return showMessage(els.bookingAdminSettingsMessage, '店內服務分鐘必須介於 1–720 分鐘。', 'error');
     if (state.booking.settings?.technicianHoursEnabled !== true && (!/^\d{2}:\d{2}$/.test(workStartTime) || !/^\d{2}:\d{2}$/.test(workEndTime) || workStartTime === workEndTime || [workStartTime, workEndTime].some((time) => Number(time.slice(0, 2)) > 23 || Number(time.slice(3)) > 59 || Number(time.slice(3)) % 5 !== 0))) return showMessage(els.bookingAdminSettingsMessage, '工作時間格式錯誤或時段長度為零。', 'error');
     if (!Number.isInteger(slotIntervalMinutes) || slotIntervalMinutes < 5 || slotIntervalMinutes > 120 || slotIntervalMinutes % 5 !== 0) return showMessage(els.bookingAdminSettingsMessage, '切分間隔須為 5–120 分鐘的 5 分鐘倍數。', 'error');
+    const appendFrontdeskCopyLink=els.bookingAdminAppendFrontdeskCopyLink.checked;
+    const copySettingChanged=state.booking.settings?.frontdeskCopySettingAvailable===true&&
+      appendFrontdeskCopyLink!==(state.booking.settings?.appendFrontdeskCopyLink!==false);
     const snapshotAllowed = canConfigureSnapshot();
     // Unrelated settings saves must round-trip the stored snapshot policy, not
     // a hidden editor, while these feature grants are disabled.
@@ -2022,6 +2051,7 @@
         minAdvanceDays,
         maxAdvanceDays,
         ...(monthsChanged ? { maxAdvanceMonths } : {}),
+        ...(copySettingChanged ? { appendFrontdeskCopyLink } : {}),
         pendingBookingLimit,
         phoneBookingNumber,
         storeServiceMinutes,
@@ -2030,9 +2060,10 @@
         snapshotLocations,
         expectedUpdatedAt: state.settingsDraftVersion,
       }, true);
-      if (!result.settings || !result.settings.updatedAt || (monthsChanged && result.settings.maxAdvanceMonths !== maxAdvanceMonths) || (storeServiceNameChanged && result.settings.storeServiceName !== storeServiceName))
+      if (!result.settings || !result.settings.updatedAt || (monthsChanged && result.settings.maxAdvanceMonths !== maxAdvanceMonths) || (storeServiceNameChanged && result.settings.storeServiceName !== storeServiceName) || (copySettingChanged && result.settings.appendFrontdeskCopyLink !== appendFrontdeskCopyLink))
         throw clientError('API_RESPONSE_UNCERTAIN', '儲存回應缺少可確認的版本或名稱；請重新載入核對後再操作。');
       state.booking.settings = result.settings;
+      if(copySettingChanged)window.BookingCopyText?.invalidateFrontdesk?.();
       renderSettings(true);
       showMessage(els.bookingAdminSettingsMessage, '預約與票券共用設定已儲存。', 'success');
     } catch (error) {
@@ -2046,6 +2077,7 @@
       state.busy = false;
       finishPending?.();
       for (const [control, disabled] of previousDisabled) control.disabled = disabled;
+      els.bookingAdminAppendFrontdeskCopyLink.disabled=state.booking.settings?.frontdeskCopySettingAvailable!==true;
       els.bookingAdminSettingsForm.removeAttribute('aria-busy');
       els.bookingAdminSaveSettingsButton.disabled = false;
       els.bookingAdminSaveSettingsButton.textContent = '儲存預約與票券設定';
@@ -3396,7 +3428,7 @@
     }
   }
 
-  function renderBookingQueueSummary(booking, { allowCopy, historyPreview=false }) {
+  function renderBookingQueueSummary(booking, { allowCopy, historyPreview=false, group }) {
     const summary = document.createElement('summary');
     summary.className = 'booking-general-compact-summary';
     const replacement = isFrontdeskReplacement(booking);
@@ -3410,6 +3442,10 @@
       const phone = String(booking.contactPhone || '');
       fields.push(['span', '電話', (window.BookingContactPhone?.format(phone) ?? phone) || '—']);
     }
+    const summaryItems = Array.isArray(booking.participants) && booking.participants.length
+      ? booking.participants.flatMap(person => person.items || [])
+      : group?.participants?.length ? group.participants.flatMap(person => person.items || []) : bookingVisibleItems(booking);
+    fields.push(['span', '預約項目', participantItemsLabel(summaryItems.filter(item => item.serviceId !== STORE_SERVICE_ID))]);
     for (const [tag, label, value] of fields) {
       const field = document.createElement(tag);
       field.textContent = `${label}：${value}`;
@@ -3480,7 +3516,7 @@
       const cancellationCopy = linkedCancellationCopy(booking,query);
       const linkedCopy = linked && (query.get('bookingAction') === 'copy' || cancellationCopy);
       card.open = existingCard?.open ?? linked;
-      card.append(renderBookingQueueSummary(booking, { allowCopy: !window.NativeAdminWorkbench, historyPreview:Boolean(window.NativeAdminWorkbench) }));
+      card.append(renderBookingQueueSummary(booking, { allowCopy: !window.NativeAdminWorkbench, historyPreview:Boolean(window.NativeAdminWorkbench), group }));
       if (window.NativeAdminWorkbench) {
         attachRootSummaryCopy(card,booking,day);
         card.dataset.bookingMemberName = booking.memberDisplayName || bookingContactName(booking);

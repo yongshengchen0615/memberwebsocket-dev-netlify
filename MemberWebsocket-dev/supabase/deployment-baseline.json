@@ -371,7 +371,9 @@
     "20261224006200_member_optional_booking_plan.sql",
     "20261224006300_member_optional_booking_writers.sql",
     "20261224006400_member_primary_persisted_guards.sql",
-    "20261224006500_member_optional_legacy_guard.sql"],
+    "20261224006500_member_optional_legacy_guard.sql",
+    "20261224006600_booking_copy_frontdesk_preference.sql",
+    "20261224006700_booking_copy_frontdesk_route.sql"],
   "testingOnlyFunctions": ["mobilerun-booking-relay"],
   "functions": [
     "api",

@@ -117,7 +117,15 @@ export function createFrontdeskHandler({db,allowedOrigins,verifyIdentity=(idToke
    const context=await rpc('platform_frontdesk_context',{p_slug:body.business});
    if(publicAction){
     const {pendingRedirectUrl:_,...publicFrontdesk}=context.frontdesk??{};
-    return json({ok:true,data:{business:context.slug,name:context.name,frontdesk:{...publicFrontdesk,idlePolicyVersion:frontdeskIdlePolicyVersion}}});
+    // This adjunct never changes frontdesk login readiness. A failed/missing
+    // projection omits the URL, even if an older standalone configuration exists.
+    let copy={appendFrontdeskCopyLink:false,frontdeskCopyRoute:''};
+    if(body.includeCopyRoute===true)try{
+     const data=await rpc('platform_booking_copy_frontdesk',{p_tenant_id:context.id});
+     if(data?.business===context.slug&&data.appendFrontdeskCopyLink===true&&typeof data.frontdeskCopyRoute==='string')
+      copy={appendFrontdeskCopyLink:true,frontdeskCopyRoute:data.frontdeskCopyRoute};
+    }catch{}
+    return json({ok:true,data:{business:context.slug,name:context.name,frontdesk:{...publicFrontdesk,idlePolicyVersion:frontdeskIdlePolicyVersion},...copy}});
    }
    const identity=await verifyIdentity(body.idToken,context.frontdesk?.loginChannelId);
    const identityHash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('frontdesk:'+context.id+':'+identity.lineUserId));

@@ -121,6 +121,8 @@ export function createClient(url:string,key:string,options?:any):import('npm:@su
 
    // These are server-owned notification worker actions. Bind tenant and OA
    // exclusively to the verified business runtime, never caller JSON.
+   if(name==='platform_booking_copy_frontdesk')
+     return control().rpc(name,{p_tenant_id:current.id});
    if(name==='platform_notification_admin_fanout')
      return control().rpc(name,{p_tenant_id:current.id});
    if(name==='platform_notification_delivery_recipient'){
