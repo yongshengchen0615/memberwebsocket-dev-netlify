@@ -27,6 +27,8 @@
     rootQueueGeneration: 0,
     rootStatusRead: null,
     rootStatusResult: null,
+    rootStatusSyncSignal: null,
+    rootStatusSyncQueued: false,
     rootEditRead: null,
     rootEditDay: null,
     rootEditSelectedDate: '',
@@ -594,8 +596,9 @@
     window.addEventListener('member-admin:booking-snapshot-request', handleOperationalSnapshotRequest);
     window.addEventListener('member-admin:booking-focus', handleOperationalBookingFocus);
     window.addEventListener('admin:accessible-receipts-updated', handleAccessibleReceiptsUpdated);
-    window.addEventListener('native-admin:booking-summary-updated', () => {
-      if(window.NativeAdminWorkbench)renderBookingPendingBadge(0,0,0);
+    window.addEventListener('native-admin:booking-summary-updated', onRootStatusSync);
+    document.addEventListener('visibilitychange', () => {
+      if (state.rootStatusSyncQueued && document.visibilityState !== 'hidden') refreshRootStatusFromSync();
     });
   }
 
@@ -798,6 +801,7 @@
           els.bookingAdminCrudModalBody.querySelector('[data-native-booking-settlement]'))) closeModal(true);
     state.rootStatusRead=null;
     state.rootStatusResult=null;
+    state.rootStatusSyncQueued=false;
     state.filter='pending';
     applyFilterStyle();
     clearMessage(els.bookingAdminQueueMessage);
@@ -808,11 +812,40 @@
       ROOT_STATUS_FILTERS.has(state.filter) && Boolean(window.NativeAdminWorkbench?.getSession());
   }
 
+  function rootStatusSyncVisible() {
+    return rootStatusVisible() && (state.filter==='confirmed' || state.filter==='all');
+  }
+
+  function onRootStatusSync(event) {
+    const session=window.NativeAdminWorkbench?.getSession();
+    if (window.NativeAdminWorkbench) renderBookingPendingBadge(0,0,0);
+    const {revision,business,generation}=event.detail||{};
+    if (!session || typeof revision!=='string' || !revision ||
+        business!==session.config?.business || generation!==window.BusinessContext?.generation) return;
+    const last=state.rootStatusSyncSignal;
+    if (last?.revision===revision && last.config===session.config && last.generation===generation) return;
+    state.rootStatusSyncSignal={revision,config:session.config,generation};
+    if (rootStatusSyncVisible()) refreshRootStatusFromSync();
+  }
+
+  function refreshRootStatusFromSync() {
+    if (!rootStatusSyncVisible()) {state.rootStatusSyncQueued=false;return;}
+    const read=state.rootStatusRead;
+    // Invalidate a superseded response and coalesce any further same-view
+    // revisions. No extra polling; hidden pages wait until visible again.
+    if (read?.view===state.filter) read.superseded=true;
+    if (read?.view===state.filter || document.visibilityState==='hidden') {
+      state.rootStatusSyncQueued=true;return;
+    }
+    state.rootStatusSyncQueued=false;
+    void refreshRootStatus();
+  }
+
   async function refreshRootStatus(manual=false) {
     if (!rootStatusVisible() || state.rootStatusRead?.view===state.filter) return;
     const read={view:state.filter,snapshot:window.BusinessContext?.generation};
     const current=()=>state.rootStatusRead===read && state.filter===read.view &&
-      read.snapshot===window.BusinessContext?.generation && rootStatusVisible();
+      !read.superseded && read.snapshot===window.BusinessContext?.generation && rootStatusVisible();
     state.rootStatusRead=read;
     state.rootStatusResult=null;
     renderBookings();
@@ -835,6 +868,7 @@
     } finally {
       if (state.rootStatusRead===read) {
         state.rootStatusRead=null;
+        if (state.rootStatusSyncQueued) refreshRootStatusFromSync();
       }
     }
   }
@@ -878,6 +912,7 @@
     if(els.bookingAdminCrudModalBody.querySelector('[data-native-phone-registration],[data-native-booking-benefits],[data-native-booking-correction]')) closeModal(true);
     clearRootEditDay();
     state.rootQueueGeneration++;
+    state.rootStatusSyncSignal=null;
     clearRootStatus();
     invalidateRootRead();
     state.booking.bookings = [];
@@ -3573,6 +3608,12 @@
       quickCopy.classList.add('booking-compact-copy-button');
       summary.append(quickCopy);
     }
+    if (booking.status === 'confirmed' && booking.lineReplyConfirmed === true) {
+      const label = document.createElement('span');
+      label.className = 'booking-line-reply-confirmed';
+      label.textContent = 'LINE 聊天室回覆確認';
+      summary.append(label);
+    }
     return summary;
   }
 
@@ -3854,7 +3895,10 @@
         throw error;
       }
     },current);
-    if(bound)card.querySelector('summary').append(button);
+    if(bound){
+      const summary=card.querySelector('summary');
+      summary.insertBefore(button,summary.querySelector('.booking-line-reply-confirmed'));
+    }
   }
 
   function attachRootStatusDetail(card,booking) {

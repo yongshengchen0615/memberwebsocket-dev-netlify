@@ -3116,6 +3116,54 @@ test('native root uses ordinary confirmed and no-show status filters without eag
  expect(calls.filter(c=>c.action==='admin.booking.status.records').map(c=>c.view)).toEqual(['confirmed','no_show']);
 });
 
+test('native confirmed history shows the quoted-reply source only on collapsed confirmed cards and refreshes with the existing revision',async({page})=>{
+ const id='70000000-0000-4000-8000-000000000039',manual='70000000-0000-4000-8000-000000000038';
+ let source=false,revision='booking-source-initial',reads=0;
+ const {queueTab}=await openRootPending(page,{syncRevision:()=>revision,onStatusRecords:({ok,body})=>{
+  reads++;
+  const base={status:body.view,bookingDate:'2099-01-09',startTime:'14:30',endTime:'15:30',
+   updatedAt:'2099-01-08T02:00:00.123456Z',items:[{serviceTitle:'合成服務',quantity:1}]};
+  return ok({bookings:[{...base,bookingId:id,memberDisplayName:'合成來源',lineReplyConfirmed:source},
+    {...base,bookingId:manual,memberDisplayName:'人工確認'}]});
+ },onRecordDetail:({ok,body})=>ok({bookingId:body.bookingId,updatedAt:body.expectedUpdatedAt,frontdeskReplacement:false,
+  contact:{bookingId:body.bookingId},group:{participants:[],partySize:0}})});
+ await queueTab.click();
+ await page.locator('[data-booking-filter=confirmed]').click();
+ const row=page.locator('#bookingAdminQueue [data-booking-id="'+id+'"]');
+ const badge=row.locator('summary .booking-line-reply-confirmed');
+ await expect(row).toContainText('合成來源');
+ await expect(badge).toHaveCount(0);
+ expect(reads).toBe(1);
+ source=true;revision='booking-source-now-confirmed';
+ await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+ await expect(badge).toHaveText('LINE 聊天室回覆確認');
+ await expect(page.locator('#bookingAdminQueue [data-booking-id="'+manual+'"] .booking-line-reply-confirmed')).toHaveCount(0);
+ expect(reads).toBe(2);
+ for(const colorScheme of ['light','dark']){
+  await page.emulateMedia({colorScheme});
+  await page.evaluate(theme=>{document.documentElement.dataset.theme=theme;},colorScheme);
+  await expect(page.locator('html')).toHaveAttribute('data-theme',colorScheme);
+  for(const width of [320,390,768,1280]){
+   await page.setViewportSize({width,height:740});
+   await expect(badge).toBeVisible();
+   expect(await row.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+  }
+ }
+ await row.locator('summary').click();
+ await expect(row).toHaveJSProperty('open',true);
+ await expect(badge).toBeHidden();
+ await row.locator('summary').click();
+ await expect(badge).toBeVisible();
+ // A source/booking state change must not leave a formerly confirmed label.
+ source=false;revision='booking-source-manual';
+ await page.locator('[data-booking-filter=confirmed]').click();
+ await expect(badge).toHaveCount(0);
+ source=true;
+ await page.locator('[data-booking-filter=no_show]').click();
+ await expect(row).toContainText('合成來源');
+ await expect(badge).toHaveCount(0);
+});
+
 test('native root status read does not show stale rows after switching to cancellation',async({page})=>{
  const id='70000000-0000-4000-8000-000000000040';
  let release, notify;
