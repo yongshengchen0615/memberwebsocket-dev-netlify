@@ -38,6 +38,7 @@
  let idleSession=null,idleAlarm=null,idleTouch=null,idleExpired=false,idleReturnPending=false,idleWasHidden=false,idleWasBlurred=false,lastIdleTouchAt=-Infinity,routedSelected=false;
  let closeRejectionDialog=null,verifiedStaffId=null,pendingAfterIdle=false;
  let idleMessage='櫃檯已閒置下線，返回此頁時將自動重新登入。';
+ const isIdleDenial=code=>['FRONTDESK_IDLE_EXPIRED','PORTAL_IDLE_EXPIRED','PORTAL_IDLE_REQUIRED','PORTAL_IDLE_REVOKED'].includes(code);
  const tabAlert=window.FrontdeskTabAlertConnection?.mount({
   document,status:document.getElementById('frontdeskTabAlert'),
   open(scope,signal){
@@ -57,8 +58,9 @@
    if(typeof snapshot?.complete==='boolean')acceptBookingViewFlags(snapshot.bookingViews);
   },
   onDenied(_scope,status,code){
-   if(['FRONTDESK_IDLE_EXPIRED','PORTAL_IDLE_EXPIRED','PORTAL_IDLE_REQUIRED','PORTAL_IDLE_REVOKED'].includes(code)||(status===401&&idleSession&&!idleSession.remainingMs())){
-    failure(authError('FRONTDESK_IDLE_EXPIRED',idleMessage));return;
+   if(status===401&&(isIdleDenial(code)||(idleSession&&!idleSession.remainingMs()))){
+    // Preserve revocation until failure() discards any previous staff draft.
+    failure(authError(isIdleDenial(code)?code:'FRONTDESK_IDLE_EXPIRED',idleMessage));return;
    }
    if(status===401){
     void reconcileReviewDenial(authError('FRONTDESK_AUTH_INVALID','櫃檯登入已失效，請重新登入。'));return;
@@ -203,7 +205,7 @@
  function failure(error,keepAccount=false){
   status.textContent=error.message;
   if(error.code==='PORTAL_IDLE_REVOKED'){pending.clear();pendingAfterIdle=false;verifiedStaffId=null;}
-  if(['PORTAL_IDLE_EXPIRED','PORTAL_IDLE_REQUIRED','PORTAL_IDLE_REVOKED'].includes(error.code))error.code='FRONTDESK_IDLE_EXPIRED';
+  if(isIdleDenial(error.code))error.code='FRONTDESK_IDLE_EXPIRED';
   const invalidIdentity=['FRONTDESK_IDLE_EXPIRED','AUTH_INVALID','FRONTDESK_AUTH_INVALID','AUTH_REQUIRED',
    'LIFF_ID_TOKEN_MISSING','AUTH_LOGOUT_FAILED','AUTH_STORAGE_UNAVAILABLE','LIFF_INIT_ERROR','LIFF_SDK_MISSING'].includes(error.code);
   if(error.denied||invalidIdentity){
@@ -251,7 +253,7 @@
    location.replace(redirect);
   }catch(followup){
    if(!current())return;
-   if(['FRONTDESK_IDLE_EXPIRED','FRONTDESK_AUTH_INVALID','AUTH_INVALID','AUTH_REQUIRED'].includes(followup.code))failure(followup);
+   if(isIdleDenial(followup.code)||['FRONTDESK_AUTH_INVALID','AUTH_INVALID','AUTH_REQUIRED'].includes(followup.code))failure(followup);
    else if(authInvalid)failure(error);
   }
  }

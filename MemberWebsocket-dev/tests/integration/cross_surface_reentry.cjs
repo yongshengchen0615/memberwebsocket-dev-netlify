@@ -327,3 +327,41 @@ test('AC-IDLE-FLP-DESK-EXTERNAL: verified external LINE return expires and resta
   assert.match(new URL(redirects[0]).searchParams.get('frontdesk_line_reauth'),/^[a-f0-9]{32}$/);
  }finally{h.close();}
 });
+
+for(const scenario of ['direct-revoked','reconcile-expired'])test('AC-IDLE-FLP-DESK-ALERT-RECOVERY: '+scenario,async()=>{
+ const clock={now:1700000000000};let handlers,denyBootstrap=false,initializes=0;const writes=[];
+ const booking={id:'10000000-0000-4000-8000-000000000001',status:'pending',updatedAt:'v1',name:'合成私有預約',partySize:1,startAt:'2026-12-08T10:00:00',endAt:'2026-12-08T11:00:00',services:[{title:'合成服務',quantity:1}]};
+ const h=portal('frontdesk',b=>{
+  if(b.action==='frontdesk.public')return success({name:'合成商家',frontdesk:{enabled:true,liffId:'2010999999-fixture',idlePolicyVersion:2,portalIdleMinutes:30}});
+  if(b.action==='frontdesk.bootstrap'){if(denyBootstrap){denyBootstrap=false;return {ok:false,status:401,json:async()=>({ok:false,error:{code:'PORTAL_IDLE_EXPIRED',message:'private synthetic detail'}})};}return success({staff:{id:'staff',displayName:'原櫃檯',status:'approved',permissionMode:'review'}});}
+  if(b.action==='frontdesk.sync.status')return success({revision:'1'});
+  if(b.action==='frontdesk.idle')return success({active:true});
+  if(b.action==='frontdesk.bookings')return success({bookings:[booking]});
+  if(b.action==='frontdesk.booking.update'){writes.push(b.requestId);throw Error('synthetic lost response');}
+  throw Error(b.action);
+ },clock);
+ try{
+  const w=h.w,d=w.document;w.confirm=()=>true;
+  w.FrontdeskTabAlertConnection={mount(opts){handlers=opts;return {clear(){},setScope(){}};}};
+  w.liff.init=async()=>{initializes++};
+  const begin=()=>h.reads.filter(x=>x.action==='frontdesk.bootstrap'&&x.portalIdle?.operation==='begin');
+  h.start();await flush();
+  const confirm=()=>d.querySelector('[data-review-action="confirmed"]');
+  assert.equal(begin().length,1);const original=begin()[0].portalIdle.key;
+  assert.match(d.getElementById('bookings').textContent,/合成私有預約/);
+  if(scenario==='direct-revoked'){confirm().click();await flush();assert.equal(writes.length,1);assert.equal(confirm().textContent,'重試相同操作');}
+  h.visibility(true);
+  if(scenario==='reconcile-expired'){denyBootstrap=true;handlers.onDenied('unused',401,undefined);}
+  else handlers.onDenied('unused',401,'PORTAL_IDLE_REVOKED');
+  await flush();
+  assert.equal(d.getElementById('bookings').textContent,'');assert.equal(d.getElementById('account').textContent,'');assert.equal(d.getElementById('refresh').hidden,true);
+  assert.match(d.getElementById('status').textContent,/返回此頁時將自動重新登入/);
+  assert.equal(initializes,1);assert.equal(begin().length,1);
+  h.network(false);h.network(true);await flush();assert.equal(initializes,1);assert.equal(begin().length,1);
+  h.visibility(false);await flush();
+  assert.equal(initializes,2);assert.equal(begin().length,2);assert.notEqual(begin()[1].portalIdle.key,original);
+  assert.match(d.getElementById('bookings').textContent,/合成私有預約/);
+  assert.equal(confirm().textContent,'確認預約','revoked old uncertain action is never retained');
+  assert.equal(writes.length,scenario==='direct-revoked'?1:0,'return cannot replay prior write');
+ }finally{h.close();}
+});

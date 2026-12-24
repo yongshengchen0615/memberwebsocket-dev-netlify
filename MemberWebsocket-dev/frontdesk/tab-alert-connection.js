@@ -3,9 +3,9 @@
  const maxFrameBytes = 64 * 1024;
  const reconnectLimit = 6;
  const healthyConnectionMs = 30000;
- const idleExpiredCode = 'FRONTDESK_IDLE_EXPIRED';
+ const idleDenialCodes = new Set(['FRONTDESK_IDLE_EXPIRED','PORTAL_IDLE_REQUIRED','PORTAL_IDLE_REVOKED','PORTAL_IDLE_EXPIRED']);
  const authDenial = (status, code) => ({
-  status, code: status === 401 && code === idleExpiredCode ? idleExpiredCode : undefined,
+  status, code: status === 401 && idleDenialCodes.has(code) ? code : undefined,
  });
 
  async function httpDenial(response, signal) {
