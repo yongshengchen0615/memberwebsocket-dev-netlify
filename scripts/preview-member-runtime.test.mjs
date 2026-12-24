@@ -24,17 +24,17 @@ test('AC-PT-002: Integrated preview uses its separate testing JSON and canonical
  const fromPreview=previewMemberRuntime({...config,previewApiFunctionUrl:'https://example.supabase.co/functions/v1/api-preview',memberProfileFunctionUrl:'https://example.supabase.co/functions/v1/member-profile-api-preview',memberGrowthFunctionUrl:'https://example.supabase.co/functions/v1/member-growth-api-preview',bookingPreviewApis:true},{BRANCH:'Integrated-Marketing-Platform'});
  for(const key of ['previewApiFunctionUrl','memberProfileFunctionUrl','memberGrowthFunctionUrl','bookingPreviewApis'])assert.equal(fromPreview[key],undefined,key);
  assert.deepEqual(fromPreview,result);
- assert.deepEqual(result,{...profile,pricePublishing:true});
+ assert.deepEqual(result,{...profile,pricePublishing:true,mobilerunReplySettingsPreview:true});
 });
 
 test('AC-PT-002: local unknown branches remain unchanged and selected branch only reads its own JSON',()=>{
  for(const env of [{},{BRANCH:'main'},{BRANCH:'develop'},{BRANCH:'feature/test'},{BRANCH:'main',PREVIEW_SOURCE_BRANCH:'Integrated-Marketing-Platform'}])assert.deepEqual(previewMemberRuntime(config,env),config);
- assert.deepEqual(previewMemberRuntime(config,{PREVIEW_SOURCE_BRANCH:'Integrated-Marketing-Platform'}),{...readProfile('testing'),pricePublishing:true});
+ assert.deepEqual(previewMemberRuntime(config,{PREVIEW_SOURCE_BRANCH:'Integrated-Marketing-Platform'}),{...readProfile('testing'),pricePublishing:true,mobilerunReplySettingsPreview:true});
  assert.deepEqual(previewMemberRuntime(config,{BRANCH:'master',CONTEXT:'production'}),readProfile('production'));
 });
 
 test('AC-004: every environment strips stale preview overrides without modifying input',()=>{
- const stale={...config,previewApiFunctionUrl:'https://example.supabase.co/functions/v1/api-preview',memberProfileFunctionUrl:'https://example.supabase.co/functions/v1/member-profile-api-preview',memberGrowthFunctionUrl:'https://example.supabase.co/functions/v1/member-growth-api-preview',bookingPreviewApis:true};
+ const stale={...config,previewApiFunctionUrl:'https://example.supabase.co/functions/v1/api-preview',memberProfileFunctionUrl:'https://example.supabase.co/functions/v1/member-profile-api-preview',memberGrowthFunctionUrl:'https://example.supabase.co/functions/v1/member-growth-api-preview',bookingPreviewApis:true,mobilerunReplySettingsPreview:true};
  const before=structuredClone(stale);
  for(const env of [{},{BRANCH:'main'},{BRANCH:'develop'},{BRANCH:'feature/test'},{BRANCH:'main',PREVIEW_SOURCE_BRANCH:'Integrated-Marketing-Platform'}])assert.deepEqual(previewMemberRuntime(stale,env),config);
  assert.deepEqual(stale,before);

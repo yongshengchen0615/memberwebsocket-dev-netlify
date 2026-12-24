@@ -93,3 +93,84 @@ test('PostgreSQL 17 AC-RELAY-QUOTA-005 parallel events and terminal receipts can
 
 
 });
+
+test('PostgreSQL 17 AC-REPLY-LOCK: quoted confirmation never waits behind an in-flight member or route writer; receipts are idempotent',async t=>{
+ const {db}=await database();t.after(()=>db.close());
+ await db.exec(`create schema platform_private;create schema ${schema};
+  create table platform_private.tenants(id uuid primary key,runtime_schema text,slug text,status text,name text,expires_at timestamptz,features jsonb default '{"booking":true}');
+  create table public.admins(id uuid primary key,line_user_id text,role text,status text);
+  create table platform_private.super_admins(admin_id uuid,line_user_id text,singleton boolean,enabled boolean);
+  create table ${schema}.booking_audit_events(actor_line_user_id text,actor_role text,result text,target_type text,action text,target_id text,metadata jsonb);
+  create table ${schema}.bookings(id uuid primary key,updated_at timestamptz not null,contact_source text,status text,start_at timestamp not null,
+   member_id uuid,request_id text,cancellation_requested_at timestamptz,cancellation_reviewed_at timestamptz,admin_note text,confirmed_by text,confirmed_at timestamptz);
+  create schema vault;create table vault.decrypted_secrets(name text,decrypted_secret text);
+  create schema net;create table net.calls(body jsonb);
+  create function net.http_post(url text,body jsonb,headers jsonb,timeout_milliseconds int)
+  returns bigint language sql as $$insert into net.calls values($2);select 1::bigint$$;`);
+ for(const file of ['20261217201700_mobilerun_booking_relay_queue.sql','20261218001500_mobilerun_cancel_request_snapshot.sql','20261218030128_mobilerun_destination_routes.sql',
+   '20261218085800_mobilerun_contact_authorization.sql','20261219000500_mobilerun_multishop_event_scope.sql','20261219001000_mobilerun_shared_device.sql',
+   '20261219001500_mobilerun_shared_dispatch.sql','20261219002000_mobilerun_multishop_payload.sql','20261219002500_mobilerun_connect_shared_worker.sql',
+   '20261219003000_mobilerun_shop_activation.sql','20261219003500_mobilerun_queue_cleanup.sql','20261219004000_mobilerun_shop_status.sql','20261219004500_mobilerun_self_serve_activation.sql',
+   '20261219071000_mobilerun_legacy_contact_confirmation.sql','20261219083630_mobilerun_save_and_enable_route.sql','20261219103200_mobilerun_contact_failure_reason.sql',
+   '20261219113200_mobilerun_recent_room_queue.sql','20261220003000_mobilerun_relay_queue_wait_observation.sql',
+   '20261224090100_mobilerun_booking_reply_reference.sql','20261224090200_mobilerun_reply_scope.sql','20261224090300_mobilerun_reply_scan_queue.sql',
+   '20261224090400_mobilerun_reply_review_receipt.sql','20261224090500_mobilerun_reply_scan_claim.sql','20261224090600_mobilerun_reply_wake_gate.sql',
+   '20261224090700_mobilerun_reply_scope_fence.sql','20261224090800_mobilerun_reply_worker.sql','20261224090900_mobilerun_reply_review_summary.sql'])await db.exec(migrate(file));
+ await db.exec(migrate('20261213001500_root_native_booking_confirmation.sql').split('-- Keep the production owner')[0]);
+ await db.exec(migrate('20261224091000_mobilerun_reply_confirmation.sql'));
+ const a=await db.connect(),b=await db.connect();
+ const q=(c,sql,args=[])=>(c.query(sql,args)).then(r=>r.rows[0]?.v);
+ await a.query("insert into platform_private.tenants(id,runtime_schema,slug,status,name) values($1,$2,'synthetic','active','合成商家')",[tenant,schema]);
+ await a.query("insert into public.admins values($1,$2,'admin','active')",[admin,root]);
+ await a.query('insert into platform_private.super_admins values($1,$2,true,true)',[admin,root]);
+ await q(a,'select public.platform_mobilerun_save_enabled_route($1,$2,null,null,$3) v',[root,tenant,['合成共用櫃檯']]);
+ const room=await q(a,'select destination_id v from platform_private.mobilerun_destination_targets($1)',[tenant]);
+ const current=await q(a,'select platform_private.mobilerun_reply_settings_write($1,true,30,$2::uuid[],null) v',[tenant,[room]]);
+ assert.equal(current.enabled,true);
+ await a.query("update platform_private.mobilerun_reply_runtime set native_quote_verified=true where singleton");
+ const prepare=async()=>{
+  const booking=crypto.randomUUID(),version=await q(a,`insert into ${schema}.bookings
+    (id,updated_at,contact_source,status,start_at,member_id,request_id,admin_note)
+    values($1,clock_timestamp(),'member','pending','2099-01-01 09:30',$2,$3,'保留備註') returning updated_at::text v`,
+   [booking,crypto.randomUUID(),'BOOK-'+crypto.randomUUID()]);
+  assert.equal(await q(a,"select platform_private.mobilerun_relay_enqueue_snapshot($1,$2,$3,'created','{}',false) v",[tenant,booking,version]),true);
+  await a.query("update platform_private.mobilerun_booking_relay_jobs set status='sent',provider_task_id=$2 where tenant_id=$1 and booking_id=$3",
+   [tenant,crypto.randomUUID(),booking]);
+  const ref=await q(a,"select reply_reference v from platform_private.mobilerun_dispatch_events where tenant_id=$1 and booking_id=$2 and event_kind='created'",[tenant,booking]);
+  await a.query("update platform_private.mobilerun_reply_settings set next_check_at=clock_timestamp()-interval '1 minute' where tenant_id=$1",[tenant]);
+  assert.equal(await q(a,'select platform_private.mobilerun_reply_plan_due() v'),1);
+  const scan=await q(a,"select id v from platform_private.mobilerun_reply_scans where tenant_id=$1 and status='queued'",[tenant]);
+  const lease=crypto.randomUUID(),task=crypto.randomUUID();
+  await a.query("update platform_private.mobilerun_booking_relay_lanes set phase='owned',lease_id=$2,lease_until=clock_timestamp()+interval '45 seconds' where tenant_id=$1",[tenant,lease]);
+  await a.query("update platform_private.mobilerun_reply_scans set status='running',provider_task_id=$2 where id=$1",[scan,task]);
+  return {booking,scan,lease,task,ref};
+ };
+ const finish=(c,x)=>q(c,'select public.mobilerun_reply_finish_verified($1,$2,$3,$4,$5::uuid[],$6::uuid[]) v',[tenant,x.lease,x.scan,x.task,[x.ref],[]]);
+ await b.query("set statement_timeout='2s'");
+ const locked=await prepare();
+ // The ordinary writer already holds the booking row; it could need the
+ // relay advisory lock at commit. A worker must not wait on that row.
+ await a.query('begin');
+ try{
+  await a.query(`select id from ${schema}.bookings where id=$1 for update`,[locked.booking]);
+  assert.equal(await finish(b,locked),true);
+  assert.equal(await q(b,'select status v from platform_private.mobilerun_reply_scans where id=$1',[locked.scan]),'review');
+  await a.query(`update ${schema}.bookings set status='cancelled' where id=$1`,[locked.booking]);
+  await a.query('commit');
+ }catch(error){await a.query('rollback');throw error;}
+ assert.equal(await q(b,`select status v from ${schema}.bookings where id=$1`,[locked.booking]),'cancelled');
+ assert.equal(await q(b,`select count(*)::int v from ${schema}.booking_audit_events where target_id=$1 and action='BOOKING_CONFIRMED'`,[locked.booking]),0);
+ // A real route activation acquires an audit-table lock before the shared
+ // advisory lock. If held, preserve the active receipt for the next retry.
+ const next=await prepare();
+ await a.query('begin');
+ try{
+  await a.query(`lock table ${schema}.booking_audit_events in share row exclusive mode`);
+  assert.equal(await finish(b,next),false);
+  assert.equal(await q(b,'select status v from platform_private.mobilerun_reply_scans where id=$1',[next.scan]),'running');
+  await a.query('commit');
+ }catch(error){await a.query('rollback');throw error;}
+ assert.deepEqual((await Promise.all([finish(a,next),finish(b,next)])).toSorted(),[false,true]);
+ assert.equal(await q(a,`select status v from ${schema}.bookings where id=$1`,[next.booking]),'confirmed');
+ assert.equal(await q(a,`select count(*)::int v from ${schema}.booking_audit_events where target_id=$1 and action='BOOKING_CONFIRMED'`,[next.booking]),1);
+});

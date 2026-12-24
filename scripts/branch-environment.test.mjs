@@ -42,9 +42,9 @@ test('AC-007: the outer config.json is deleted and each scoped profile retains 3
   assert.equal(runtime.__environmentNotes,undefined,'authoring notes must not reach published client');
   assert.equal(runtime.supabaseUrl,'https://'+project+'.supabase.co');
   assert.equal(runtime.supabaseFunctionUrl,runtime.supabaseUrl+'/functions/v1/api');
-  assert.equal(Object.keys(runtime).length,branch==='master'?9:10);
+  assert.equal(Object.keys(runtime).length,branch==='master'?9:11);
   const {__environmentNotes,...profile}=source;
-  assert.deepEqual(runtime,branch==='master'?profile:{...profile,pricePublishing:true});
+  assert.deepEqual(runtime,branch==='master'?profile:{...profile,pricePublishing:true,mobilerunReplySettingsPreview:true});
  }
 });
 
@@ -209,7 +209,7 @@ test('AC-CONFIG-FOLDER-001: build never reads the outer legacy config.json',()=>
   writeFileSync(path.join(fixture,'MemberWebsocket-dev/config.json'),'NOT VALID JSON AND MUST NEVER BE READ');
   for(const [branch,context,expected] of [
     ['master','production',environmentProfile('master')],
-    ['Integrated-Marketing-Platform','branch-deploy',{...environmentProfile('Integrated-Marketing-Platform'),pricePublishing:true}]
+    ['Integrated-Marketing-Platform','branch-deploy',{...environmentProfile('Integrated-Marketing-Platform'),pricePublishing:true,mobilerunReplySettingsPreview:true}]
   ]){
     const run=spawnSync(process.execPath,['scripts/build-site.mjs'],{
       cwd:fixture,encoding:'utf8',env:{...process.env,BRANCH:branch,CONTEXT:context,COMMIT_REF:'b'.repeat(40)}

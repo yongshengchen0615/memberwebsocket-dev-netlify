@@ -9189,3 +9189,38 @@ test('native no-show restore returns corrected row to confirmed, scoped to selec
  if(!(await row.evaluate(el=>el.open)))await row.locator('summary').click();
  await expect(row.locator('[data-no-show-id]')).toBeEnabled();
 });
+
+test('AC-952-UI-001 reply recognition is default off and explicitly saves scoped room and minutes',async({page})=>{
+ await page.setViewportSize({width:320,height:750});
+ await page.setContent('<dialog id="relay"></dialog>');
+ await page.addStyleTag({content:fs.readFileSync(path.join(root,'platform/platform.css'),'utf8')});
+ await page.addScriptTag({content:fs.readFileSync(path.join(root,'platform/mobilerun-settings.js'),'utf8')});
+ await page.evaluate(()=>{
+  window.replyCalls=[];
+  const room={id:'a-room',name:'甲櫃檯',selected:false};
+  const request=async(action,body)=>{
+   window.replyCalls.push({action,body});
+   if(action.endsWith('reply.read'))return {enabled:false,intervalMinutes:60,revision:null,rooms:[room],reviews:[{checkedAt:'2026-12-23T10:00:00Z',reason:'source_unverified',count:1}]};
+   if(action.endsWith('reply.save'))return {enabled:body.enabled,intervalMinutes:body.intervalMinutes,revision:'saved',rooms:[{...room,selected:body.destinations.includes(room.id)}]};
+   return {mode:'dedicated',names:[room.name],revision:'route-v1',epoch:'route-e1',testDispatchAvailable:true};
+  };
+  window.RootMobilerunSettings.open(document.querySelector('#relay'),request,{id:'shop-one',name:'甲商家'});
+ });
+ await page.getByText('LINE 預約回覆辨識',{exact:true}).click();
+ const enabled=page.getByLabel('啟用 LINE 預約回覆辨識');
+ await expect(enabled).not.toBeChecked();
+ await expect(page.getByText('回覆來源待人工確認',{exact:false})).toBeVisible();
+ await expect(page.getByText('目前儲存設定不會啟動手機或通知會員',{exact:false})).toBeVisible();
+ await enabled.check();
+ await page.getByLabel('檢查間隔（分鐘）').fill('25');
+ await page.getByLabel('甲櫃檯',{exact:true}).check();
+ await page.getByRole('button',{name:'儲存辨識設定'}).click();
+ await expect(page.getByRole('status').filter({hasText:'已儲存辨識設定'})).toBeVisible();
+ expect(await page.evaluate(()=>window.replyCalls.filter(c=>c.action.endsWith('reply.save')))).toEqual([{
+  action:'platform.root.mobilerun.reply.save',body:{tenantId:'shop-one',enabled:true,intervalMinutes:25,destinations:['a-room'],revision:null}
+ }]);
+ await enabled.uncheck();
+ await page.getByRole('button',{name:'儲存辨識設定'}).click();
+ expect(await page.evaluate(()=>window.replyCalls.filter(c=>c.action.endsWith('reply.save')).at(-1).body)).toMatchObject({enabled:false,revision:'saved'});
+ await expect.poll(()=>page.evaluate(()=>document.querySelector('#relay').scrollWidth<=document.querySelector('#relay').clientWidth)).toBe(true);
+});

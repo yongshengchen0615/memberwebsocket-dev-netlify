@@ -77,7 +77,78 @@
     const quotaHint=node('p','每個聊天室確認送達扣 1 點；尚未確認先保留點數。有限額剩 0 點時停止轉傳。');quotaHint.className='hint';
     quotaSection.append(quotaAdjust,quotaHint);
     const quotaInfo=live(quotaSection);
-    panel.replaceChildren(header,introduction,form,quotaSection,footer);
+    const replySection=node('details');replySection.className='mobilerun-section mobilerun-reply-section';replySection.hidden=true;
+    replySection.append(node('summary','LINE 預約回覆辨識'));
+    const replyHint=node('p','只辨識引用原始預約的明確成功回覆；其他訊息不通知會員。已確認 LINE 引用可找到原始預約；自動辨識仍待安全驗證，目前儲存設定不會啟動手機或通知會員。');
+    replyHint.className='hint';replySection.append(replyHint);
+    const replyForm=node('form');replyForm.className='mobilerun-reply-form';replySection.append(replyForm);
+    const replyEnabled=input(replyForm,'啟用 LINE 預約回覆辨識','input',{type:'checkbox',disabled:true});
+    replyEnabled.parentElement.className='mobilerun-confirm';
+    const replyMinutes=input(replyForm,'檢查間隔（分鐘）','input',{type:'number',min:1,max:1440,step:1,inputMode:'numeric',disabled:true});
+    const replyRooms=node('fieldset');replyRooms.append(node('legend','辨識聊天室'));replyForm.append(replyRooms);
+    const replyReviews=node('div');replyForm.append(replyReviews);
+    const replyStatus=live(replyForm);
+    const replyActions=node('div');replyActions.className='form-actions';replyForm.append(replyActions);
+    const replyReload=button(replyActions,'重新讀取辨識設定'),replySave=button(replyActions,'儲存辨識設定','submit');
+    replyReload.disabled=replySave.disabled=true;
+    let replyData=null,replyBusy=false,replySequence=0;
+    function syncReply(){
+      const unavailable=state.busy||replyBusy||!replyData;
+      replyEnabled.disabled=unavailable;
+      replyMinutes.disabled=unavailable||!replyEnabled.checked;
+      replyRooms.disabled=replyMinutes.disabled;
+      replySave.disabled=unavailable;
+      replyReload.disabled=state.busy||replyBusy;
+    }
+    function readReply(value){
+      if(typeof value?.enabled!=='boolean'||!Number.isInteger(value.intervalMinutes)||value.intervalMinutes<1||value.intervalMinutes>1440||!Array.isArray(value.rooms))
+        throw Error('目前無法讀取辨識設定。');
+      replyData=value;replyEnabled.checked=value.enabled;replyMinutes.value=String(value.intervalMinutes);
+      replyRooms.replaceChildren(node('legend','辨識聊天室'));
+      for(const room of value.rooms){
+        if(typeof room.id!=='string'||typeof room.name!=='string')continue;
+        const field=input(replyRooms,room.name,'input',{type:'checkbox',value:room.id,checked:room.selected===true});
+        field.parentElement.className='mobilerun-confirm';
+      }
+      if(!value.rooms.length)replyRooms.append(node('p','請先儲存此商家的轉傳聊天室。'));
+      replyReviews.replaceChildren();
+      for(const review of (Array.isArray(value.reviews)?value.reviews.slice(0,20):[])){
+        const reason={source_unverified:'回覆來源待人工確認',read_uncertain:'讀取結果不明'}[review.reason];
+        if(!reason||!Number.isInteger(review.count)||review.count<0)continue;
+        const date=new Date(review.checkedAt);if(!Number.isFinite(date.getTime()))continue;
+        replyReviews.append(node('p',reason+(review.count?' · '+review.count+' 筆':'')+' · '+date.toLocaleString('zh-TW',{timeZone:'Asia/Taipei'})));
+      }
+      syncReply();
+    }
+    async function loadReply(){
+      if(state.busy||replyBusy||view!==state)return;
+      const seq=++replySequence;replyBusy=true;replyData=null;lock(true);replyStatus.textContent='讀取中…';
+      try{
+        const value=await request(prefix+'reply.read',{tenantId});
+        if(view===state&&seq===replySequence){readReply(value);replyStatus.textContent='';}
+      }catch{if(view===state&&seq===replySequence)replyStatus.textContent='暫時無法讀取辨識設定。';}
+      finally{if(view===state&&seq===replySequence){replyBusy=false;lock(false);}}
+    }
+    replySection.addEventListener('toggle',()=>{if(replySection.open&&!replyData)void loadReply();});
+    replyReload.addEventListener('click',()=>void loadReply());
+    replyEnabled.addEventListener('change',syncReply);
+    replyForm.addEventListener('submit',async event=>{
+      event.preventDefault();if(state.busy||replyBusy||!replyData||view!==state)return;
+      const destinations=Array.from(replyRooms.querySelectorAll('input:checked'),input=>input.value);
+      const intervalMinutes=Number(replyMinutes.value);
+      if(!Number.isInteger(intervalMinutes)||intervalMinutes<1||intervalMinutes>1440||
+          (replyEnabled.checked&&!destinations.length)){
+        replyStatus.textContent='請設定 1–1440 分鐘，啟用時至少勾選一個聊天室。';return;
+      }
+      const seq=++replySequence;replyBusy=true;lock(true);replyStatus.textContent='正在儲存…';
+      try{
+        const value=await request(prefix+'reply.save',{tenantId,enabled:replyEnabled.checked,intervalMinutes,
+          destinations,revision:replyData.revision??null});
+        if(view===state&&seq===replySequence){readReply(value);replyStatus.textContent='已儲存辨識設定。';}
+      }catch{if(view===state&&seq===replySequence){replyData=null;replyStatus.textContent='無法確認是否儲存，請重新讀取後再操作。';}}
+      finally{if(view===state&&seq===replySequence){replyBusy=false;lock(false);}}
+    });
+    panel.replaceChildren(header,introduction,form,quotaSection,replySection,footer);
     panel.setAttribute('aria-labelledby',heading.id);
     const state={panel,tenantId,heading,current:null,fetchSequence:0,busy:false,switchTouched:false,quota:null};
     view=state;
@@ -145,7 +216,7 @@
       save.disabled=enabled.disabled=busy||!state.current;
       updateRoomControls();
       reload.disabled=close.disabled=busy;
-      syncQuotaControls();
+      syncQuotaControls();syncReply();
     }
     function syncQuotaControls() {
       const locked=state.busy||!state.quota;
@@ -226,10 +297,11 @@
             ? '此商家目前設定為不轉傳。'
             : data.testDispatchAvailable?'目前使用此商家專用聊天室。':'可以預先設定；此商家目前未開放實際轉傳。';
       info.textContent='';
+      replyData=null;replySection.open=false;replySection.hidden=data.testDispatchAvailable!==true;replyRooms.replaceChildren(node('legend','辨識聊天室'));replyReviews.replaceChildren();syncReply();
     }
     async function load() {
       const seq=++state.fetchSequence;
-      state.current=null;enabled.checked=false;state.switchTouched=false;state.quota=null;quotaSummary.textContent='額度讀取中';delete quotaSummary.dataset.exhausted;quotaInfo.textContent='';amount.value='';
+      state.current=null;replySection.hidden=true;replySection.open=false;replyReviews.replaceChildren();enabled.checked=false;state.switchTouched=false;state.quota=null;quotaSummary.textContent='額度讀取中';delete quotaSummary.dataset.exhausted;quotaInfo.textContent='';amount.value='';
       rooms.replaceChildren();listHint.textContent='';
       dispatchValue.textContent='讀取中';delete dispatchValue.dataset.state;
       lock(true);info.textContent='正在讀取聊天室設定…';

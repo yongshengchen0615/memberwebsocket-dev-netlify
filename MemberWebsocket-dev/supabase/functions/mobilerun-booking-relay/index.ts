@@ -29,7 +29,8 @@ Deno.serve(async request => {
     return data;
   };
   async function run(deviceHint=false) {
-    const id = await rpc('mobilerun_relay_next_tenant');
+    const work = await rpc('mobilerun_relay_next_work');
+    const id = work?.tenantId;
     if (!id) return;
     const call = (p_action: string,p_lease: string|null=null,p_job: string|null=null,p_value: string|null=null) =>
       rpc('mobilerun_relay_worker',{p_tenant:id,p_action,p_lease,p_job,p_value});
@@ -52,8 +53,25 @@ Deno.serve(async request => {
       const blocked=!source && !await authorize(l,job.id,job.destination);
       return {...job,reference,booking,ordinaryFormat,frontdeskFormat,allowContact:true,blocked,dispatchLease:l};
     };
+    const replyCall = (p_action:string,p_lease:string,p_scan:string|null=null,p_task:string|null=null,
+      p_outcome:string|null=null,p_chat:string|null=null,p_refs:string[]|null=null) =>
+      rpc('mobilerun_reply_worker',{p_tenant:id,p_lease,p_action,p_scan,p_task,p_outcome,p_chat,p_refs});
+    let replyRelevant=false;
     const queue = {
-      acquire: () => call('acquire'),
+        replySnapshot:(l:string)=>replyRelevant?replyCall('snapshot',l):Promise.resolve(null),
+        replyReserveResume:(l:string)=>deviceHint?Promise.resolve(false):replyCall('resume',l),
+        replyReady:(l:string)=>replyCall('ready',l),
+        replyClaim:(l:string)=>replyCall('claim',l),
+        replyBind:(l:string,s:string,t:string)=>replyCall('bind',l,s,t),
+        replyAbandon:(l:string,s:string)=>replyCall('abandon',l,s),
+        replyFinish:(l:string,s:string,t:string,o:string,refs:string[])=>replyCall('finish',l,s,t,o,null,refs),
+        replyFinishVerified:(l:string,s:string,t:string,success:string[],review:string[])=>
+          rpc('mobilerun_reply_finish_verified',{p_tenant:id,p_lease:l,p_scan:s,p_task:t,p_success_refs:success,p_review_refs:review}),
+      acquire: async () => {
+        const acquired=await rpc('mobilerun_relay_acquire_work',{p_tenant:id});
+        replyRelevant=acquired?.replyRelevant===true;
+        return acquired?.lease??null;
+      },
       release: (l: string) => call('release',l),
       snapshot: async (l: string) => {
         const state=await call('snapshot',l);
@@ -78,6 +96,7 @@ Deno.serve(async request => {
     };
     const phone=mobilerunPhone({key:Deno.env.get('MOBILERUN_API_KEY'),deviceId,
       authorizeDestination: async entry=>await authorizeDispatch(entry)===true,
+      authorizeReplyScan:async entry=>await replyCall('authorize',entry.dispatchLease,entry.id,entry.taskId??null,null,entry.chat,entry.references)===true,
       onObservation: ({stage,elapsedMs,outcome})=>console.info(JSON.stringify({event:'mobilerun_relay_api_timing',stage,elapsedMs,outcome}))});
     await relayTick({queue,phone,
       onWarmContinuation:({elapsedMs,outcome}:{elapsedMs:number,outcome:string})=>console.info(JSON.stringify({event:'mobilerun_relay_warm_continuation',stage:'receipt_to_next_dispatch',elapsedMs,outcome})),
