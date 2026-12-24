@@ -683,7 +683,7 @@ test('AC-961-R1: manual booking topic permits the real date selection and follow
   doc.getElementById('openMemberTour').click();
   Array.from(doc.querySelectorAll('#memberTourTopics button')).find(b=>b.textContent==='我要預約').click();
   assert.notEqual(doc.querySelector('.app-shell').inert,true,'actual booking form must be interactive');
-  assert.equal(dialog.getAttribute('aria-modal'),'false','step must not trap real feature controls');
+  assert.equal(dialog.getAttribute('role'),'region','step must not trap real feature controls');assert.equal(dialog.hasAttribute('aria-modal'),false);
   // Read notice then select a real date; guide must follow the actual modal, not repeat the calendar anchor.
   doc.getElementById('memberTourNext').click();
   date.click();await tick();
@@ -736,7 +736,7 @@ test('AC-961-R1: an explicitly selected authorized cross-page topic enters live 
    await tenantReady(next,scenario.slug,scenario.id,scenario.grants);
    assert.equal(!next.dialog.classList.contains('hidden'),scenario.open,JSON.stringify(scenario));
    assert.equal(next.w.sessionStorage.length,0,'handoff is consumed even when authorization fails');
-   if(scenario.open){assert.equal(next.dialog.getAttribute('aria-modal'),'false');assert.notEqual(next.w.document.querySelector('.app-shell').inert,true);assert.match(next.dialog.textContent,/預約/);}
+   if(scenario.open){assert.equal(next.dialog.getAttribute('role'),'region');assert.equal(next.dialog.hasAttribute('aria-modal'),false);assert.notEqual(next.w.document.querySelector('.app-shell').inert,true);assert.match(next.dialog.textContent,/預約/);}
   }finally{next.dom.window.close()}
  }
 });
@@ -784,5 +784,45 @@ test('AC-961-R1: unrelated real dialog temporarily owns focus, and a feature rev
   notice.classList.add('hidden');await tick();assert.equal(dialog.classList.contains('member-tour-practice-suspended'),false);assert.equal(dialog.hidden,false,'guide resumes after actual alert closes');
   w.dispatchEvent(new w.CustomEvent('business:features-changed',{detail:{features:{booking:false}}}));
   assert.equal(dialog.classList.contains('hidden'),true);assert.equal(dialog.classList.contains('member-tour-practice-suspended'),false);
+ }finally{current.dom.window.close()}
+});
+
+test('AC-961-R1 review: interactive booking guide is not a competing dialog for the original Escape guard',async()=>{
+ const current=await page({surface:'booking',query:''});const {w,dialog}=current;const d=w.document;
+ try{
+  await current.ready();const date=d.createElement('button');date.type='button';d.getElementById('calendarGrid').append(date);
+  const appointment=d.getElementById('appointmentPanel');date.addEventListener('click',()=>appointment.classList.remove('hidden'));
+  d.getElementById('openMemberTour').click();[...d.querySelectorAll('#memberTourTopics button')].find(b=>b.textContent==='我要預約').click();
+  d.getElementById('memberTourNext').click();date.click();await tick();
+  assert.equal(appointment.contains(dialog),true);
+  assert.equal(dialog.matches('[role=dialog],[role=alertdialog]'),false,'existing Escape guard must not consider the active teaching panel an extra dialog');
+  assert.equal(dialog.getAttribute('role'),'region');
+ }finally{current.dom.window.close()}
+});
+
+test('AC-961-R1 review: member profile tutorial follows the enabled unified editor',async()=>{
+ const current=await page({query:''});const {w,dialog}=current;const d=w.document;
+ try{
+  await current.ready();const trigger=d.getElementById('editAllProfileButton'),modal=d.getElementById('allProfileEditModal');
+  trigger.disabled=false;trigger.addEventListener('click',()=>modal.classList.remove('hidden'));
+  d.getElementById('openMemberTour').click();[...d.querySelectorAll('#memberTourTopics button')].find(b=>b.textContent==='會員卡與個人資料').click();
+  for(let i=0;i<2;i++)d.getElementById('memberTourNext').click();
+  assert.match(d.getElementById('memberTourTitle').textContent,/修改會員資料/);
+  trigger.click();await tick();assert.equal(modal.contains(dialog),true);assert.match(d.getElementById('memberTourTitle').textContent,/查看修改欄位/);assert.equal(dialog.hidden,false);
+ }finally{current.dom.window.close()}
+});
+
+test('AC-961-R1 review: actual history open change advances after deferred native default action',async()=>{
+ const current=await page({surface:'points',query:''});const {w,dialog}=current;const d=w.document;
+ try{
+  await current.ready();const history=d.getElementById('ticketHistoryDisclosure');
+  d.getElementById('openMemberTour').click();[...d.querySelectorAll('#memberTourTopics button')].find(b=>b.textContent==='票券與使用紀錄').click();
+  for(let i=0;i<2;i++)d.getElementById('memberTourNext').click();
+  assert.match(d.getElementById('memberTourTitle').textContent,/查看使用紀錄/);
+  // Simulate a default action taking place after the captured click microtask.
+  history.querySelector('summary').addEventListener('click',e=>e.preventDefault(),{once:true});
+  history.querySelector('summary').click();await tick();assert.equal(history.open,false);
+  history.open=true;await tick();
+  assert.match(d.getElementById('memberTourTitle').textContent,/核對紀錄/);
  }finally{current.dom.window.close()}
 });

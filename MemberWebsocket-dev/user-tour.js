@@ -66,14 +66,14 @@
     ],
     memberTerms: [['閱讀新版條款',[0,1,2]]],
     member: [
-      ['會員卡與個人資料',[0,2,tip('.profile-details','修改會員資料','點選現有修改入口，可實際查看欄位；教學不會儲存資料。',null,{advanceWhen:'#honorificEditModal:not(.hidden),#birthdayEditModal:not(.hidden),#phoneEditModal:not(.hidden)',tryAction:true}),tip('#honorificEditModal:not(.hidden),#birthdayEditModal:not(.hidden),#phoneEditModal:not(.hidden)','查看修改欄位','確認原有欄位及驗證提示，正式儲存前請核對。')]],
+      ['會員卡與個人資料',[0,2,tip('.profile-details','修改會員資料','點選現有修改入口，可實際查看欄位；教學不會儲存資料。',null,{advanceWhen:'#allProfileEditModal:not(.hidden),#honorificEditModal:not(.hidden),#birthdayEditModal:not(.hidden),#phoneEditModal:not(.hidden)',tryAction:true}),tip('#allProfileEditModal:not(.hidden) .profile-unified-grid,#honorificEditModal:not(.hidden),#birthdayEditModal:not(.hidden),#phoneEditModal:not(.hidden)','查看修改欄位','確認原有欄位及驗證提示，正式儲存前請核對。')]],
       ['會員階級與升等',[1,tip('#membershipProgress','累積服務時數','依店家會員階級規則，符合資格的服務時數會累積至會員卡。'),tip('#membershipProgress','查看下一個階級','依目前進度查看差多少時數、下一級特權與限制。','例：距下一級差120分鐘，以頁面進度為準。')]],
       ['好友中心',[tip('#openMemberFriends','開啟好友中心','請點選好友中心，查看真正的好友清單。',null,{advanceWhen:'#memberFriendsModal[open]',tryAction:true}),tip('#memberFriendsModal #friendAddForm','查找好友','你可以輸入好友的會員編號，查看對方資料；教學不會送出邀請。'),tip('#memberFriendsModal .member-friend-list-section','查看好友權益','好友回饋與同行加贈依目前階級、主要技師及店家規則；不是加入好友就會固定增加時數。')]],
       monthlyTopic,
     ],
     points: [
       ['集點卡與點數',[tip('#cardTabs button','切換集點卡','請選擇實際集點卡，查看它的點數及使用條件。',null,{advanceOn:'#cardTabs button:not(:disabled)',tryAction:true}),2,tip('#activeCardView','使用點數','先確認點數餘額、優惠和使用期限。實際折抵需符合店家規則，教學不扣點。','例：先確認是否已達某張卡的5點折抵門檻。'),tip('#cardGuidancePanel','查看優惠說明','展開使用與優惠說明，了解該張卡的集點和兌換規則。')]],
-      ['票券與使用紀錄',[3,tip('.tickets-panel','查看票券條件','依各張票券說明確認期限、適用服務及使用限制，不因查看就扣點。'),tip('#ticketHistoryDisclosure > summary','查看使用紀錄','請展開真正的票券使用紀錄。',null,{advanceOn:'#ticketHistoryDisclosure > summary',tryAction:true}),tip('#ticketHistoryDisclosure[open]','核對紀錄','查看已使用票券及其結果。')]],
+      ['票券與使用紀錄',[3,tip('.tickets-panel','查看票券條件','依各張票券說明確認期限、適用服務及使用限制，不因查看就扣點。'),tip('#ticketHistoryDisclosure > summary','查看使用紀錄','請展開真正的票券使用紀錄。',null,{advanceWhen:'#ticketHistoryDisclosure[open]',tryAction:true}),tip('#ticketHistoryDisclosure[open]','核對紀錄','查看已使用票券及其結果。')]],
       ['點數轉贈',[tip('#pointTransferButton:enabled','查看點數轉贈','請點選點數轉贈，開啟真正的操作視窗。',null,{advanceWhen:'#pointTransferModal:not(.hidden)',tryAction:true}),tip('#pointTransferModal #pointTransferMemberCode','確認好友','可自行查看或選擇好友，核對收件人。'),tip('#pointTransferModal #pointTransferAmount','確認點數','可以試著輸入點數，教學不會轉贈。'),tip('#pointTransferModal #pointTransferBalanceHint','避免轉錯','正式轉贈前請退出教學並核對好友與點數。')]],
       monthlyTopic,
     ],
@@ -484,7 +484,11 @@
 
   function setPracticeMode(enabled) {
     interactiveTopic = enabled;
-    ui.memberTourDialog.setAttribute('aria-modal', enabled?'false':'true');
+    // The active guide is a named region, not a second dialog. Native feature
+    // Escape guards must continue to recognize only the real dialog.
+    ui.memberTourDialog.setAttribute('role', enabled?'region':'dialog');
+    if(enabled)ui.memberTourDialog.removeAttribute('aria-modal');
+    else ui.memberTourDialog.setAttribute('aria-modal','true');
     ui.memberTourDialog.classList.toggle('member-tour-interactive', enabled);
     ui.memberTourOverlay.classList.toggle('member-tour-interactive-mask', enabled);
     // A tutorial must release only its own lock; tenant gates still apply.
@@ -712,6 +716,7 @@
     const featureModal=interactiveTopic&&outcome!=='switch'&&outcome!=='missing'?activeFeatureModal():null;
     const priorFocus=document.activeElement;
     active = false;choosingTopic=false;manualTopicFlow=false;interactiveTopic=false;
+    ui.memberTourDialog.setAttribute('role','dialog');
     ui.memberTourDialog.setAttribute('aria-modal','true');
     ui.memberTourDialog.classList.remove('member-tour-interactive');
     ui.memberTourOverlay.classList.remove('member-tour-interactive-mask');

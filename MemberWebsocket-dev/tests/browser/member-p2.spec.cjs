@@ -47,7 +47,8 @@ for(const surface of ['booking','event'])for(const [width,theme] of [[320,'light
  const target=surface==='event'?'#eventList .event-ticket button':'#bookingAccessibleToggle';
  if(surface==='event')await page.locator('#memberTourNext').click();
  await expect(page.locator('#memberTourTitle')).toContainText(surface==='event'?'查看票券詳情':'切換快照預約');
- await expect(page.locator('#memberTourDialog')).toHaveAttribute('aria-modal','false');
+ await expect(page.locator('#memberTourDialog')).toHaveAttribute('role','region');
+ expect(await page.locator('#memberTourDialog').getAttribute('aria-modal')).toBeNull();
  expect(await page.evaluate(()=>(document.getElementById('app')||document.querySelector('.app-shell')).inert)).toBe(false);
  await page.locator(target).scrollIntoViewIfNeeded();
  await expect.poll(async()=>page.evaluate(target=>{const a=document.querySelector(target).getBoundingClientRect(),b=document.getElementById('memberTourDialog').getBoundingClientRect();return Math.max(0,Math.min(a.right,b.right)-Math.max(a.left,b.left))*Math.max(0,Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top));},target)).toBe(0);
@@ -428,4 +429,14 @@ test('AC-961-R1 review: any visible card tab advances practice, not just the fir
  await expect(page.locator('#memberTourTitle')).toContainText('切換集點卡');
  await page.locator('#cardTabs').getByRole('button',{name:'腳底卡'}).click();await expect(page.locator('#memberTourTitle')).toContainText('查看集點進度');
  expect(await page.evaluate(()=>p2Calls.filter(x=>/create|claim|redeem|transfer/.test(x.action)))).toHaveLength(0);
+});
+
+test('AC-961-R1 review: real native history toggle advances the guide',async({page})=>{
+ await page.goto(base+'/points/');await expect(page.locator('#pointsView')).toBeVisible();
+ await page.locator('#openMemberTour').click();await page.locator('#memberTourTopics').getByRole('button',{name:'票券與使用紀錄',exact:true}).click();
+ await page.locator('#memberTourNext').click();await page.locator('#memberTourNext').click();
+ await expect(page.locator('#memberTourTitle')).toHaveText('查看使用紀錄');
+ await page.locator('#ticketHistoryDisclosure > summary').click();
+ await expect(page.locator('#ticketHistoryDisclosure')).toHaveAttribute('open','');
+ await expect(page.locator('#memberTourTitle')).toHaveText('核對紀錄');
 });
