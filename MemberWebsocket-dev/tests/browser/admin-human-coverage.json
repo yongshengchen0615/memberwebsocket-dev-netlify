@@ -203,7 +203,7 @@
     "merchant-name-editor.css": "3cd520f804df4fd043903a8e61598f3e9f406d3160a70846ecb52424d6c86138",
     "admin/client-title-shortcut.js": "e58a075b65e2ad51f2f92b52c9aec6e6127a3c135f791b98bca52fe1a55238a4",
     "admin/booking-admin-ux.js": "392b8dd3e4e82c06d553e22e5eb92a630668de5c8dbf3c92bcedde9afed306fa",
-    "admin/index.html": "f640d052fa13523c97b39fe75f0aa58126548b4d3be9dd74fa4aa74c1b1d50ab",
+    "admin/index.html": "306c6193c14f42a83b17d774026a7ad780d37385bccf06437c916618c0862b49",
     "admin/app.js": "26c28203c15d3ff893bf667fcc57775979064f70164bfd00822600191e1fb820",
     "admin/member-workspace-tabs.js": "3dfa5e2758a2249c65326ead147a07440e1df2e01c87c828b9cefd8e66aea0a1",
     "admin/terms.js": "428cd037f1daa11ac92212bc918b44c675b943fec4ef3b6f9f4254e15dc8b6d6",
@@ -214,8 +214,8 @@
     "admin/fixed-ticket-calendar-option.js": "4e5ba8dfb098237023694d2a5d4382f10d71d9cea2aaec54b4c971ded4b526cf",
     "admin/pointcard-redemption-limit.js": "33a207b12800ca75ea92a9112d16116d158e6a33e3d31a854db838fea58745d4",
     "admin/event-ticket-redemption-limit.js": "e7c7b020fd0d9fefec973dc7ed739e60d2d4961537a9cc28ed3308e0fda988e8",
-    "admin/booking-panel.js": "22fe848d80a1d51f8518f4621a4f1e252e6b0a8d42e342da73a35a91073d49fe",
-    "admin/booking-panel-core.js": "725feea79262086443c8393f492eae1a6b3dc662136a477b1ec8e50ed7b31948",
+    "admin/booking-panel.js": "bb1750c3eaa175f44f6fd92f8ca45db9fc8b730cfabbd01c66e6f36e637f2821",
+    "admin/booking-panel-core.js": "ac3f2cb2db65520307a8c03340283acfe99441fa206c4f359e45d7d4907e092b",
     "admin/booking-resources.js": "9e3186cdca267bd219ab6a59df60adcd27aa57759aa53186ad77950d15425663",
     "admin/booking-always-open.js": "9cb236902a7f3f36cf3fe4c3f13fbbac622f000c72d36ec34f7d4dde08e6e54a",
     "admin/booking-cancellation-sync.js": "12349d86e45874bb2cb5fd4c86819a318e27fd858a85f09cc68a313ff42cb591",
@@ -228,10 +228,10 @@
     "business-context.js": "ad86aa4d2c42b47c3e491261cc24f9167b067c5b5e07119689075b21a9ce5d5b",
     "admin/business-line-settings.js": "9be4b57a4b67222c05261acb2df6b7b2873e43e3468a51ad2ed911564501f53a",
     "admin/booking-risk.js": "aabcf589ecbbe583ebb7c2ac269465bc32920ee4026feb5ee179ddbeb84b3bf2",
-    "platform/index.html": "cf2b637f2129bd83e777bed483d52a3754b99257629c84700b98ef0331c8c5db",
+    "platform/index.html": "4619b93c0fab0952fe32099f45a30c5520a1b546eb6d48ec1470889a86f7156e",
     "admin/productized-workspace.js": "0949487a9d79ec7ede0c2088903622ad5aad7b23fbf6ab79eb76d51c5a94c629",
-    "platform/mobilerun-settings.js": "9599326de1563477167cc64689e5e63e28d8734296ef6028480abfabd2a5243c",
-    "platform/platform.css": "df82277046f56fdfb5e79cbe5f779eec93dfe9c28fce61ffa3bda718bb6d2e16",
+    "platform/mobilerun-settings.js": "09b4ce88291c1a338f9ed1eac74c61ccdfdd5a7342bc5471791307a802c53fbc",
+    "platform/platform.css": "ad579f908ebc41df426611c4cf12112b216f2c87a165259ffa233f597d65268d",
     "admin/business-line-settings.css": "5b900edfb451b64e4bc712ddde86abf2cb7a735e52335f0a996d8c40c946c249",
     "booking/common.js": "ecb7ac9cb28f6c954b20e9d392d671547f519dfd5a2e1a9f69295b82363637f7",
     "admin/frontdesk-settings.js": "211e27de00d5671a623da0445054a254cce9b51358c5a519b005f060dd0b0ebe",
@@ -250,7 +250,7 @@
     "calendar/styles.css": "de9cc17dd8356ddf41855aef3c74d11113bd86392b2d3ab646c5972f0535ac9e",
     "supabase/functions/api/index.ts": "c0a7e9f1b8cc9b7a54253a9e93bb78a9df21b6287ac31acaedff96255a850ef3",
     "supabase/functions/_shared/offer-accent.mjs": "803e42777a3076492f265f602cf91655dfb2410cafc53740c7570b9a6bb233ee",
-    "admin/booking-panel.css": "2bd448a6d2994d5641086ce2495f6cd4bffb0b8ea9cde8d429f230fd388da292"
+    "admin/booking-panel.css": "4c046b92ffd09f3ab9b7bb37542e6b16a097e041ffb0baf7c9e15685de1fcee7"
   },
   "features": [
     {

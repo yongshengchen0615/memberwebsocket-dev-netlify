@@ -228,7 +228,7 @@
           </form>
           <details id="bookingReplySettings" class="booking-admin-settings-block" hidden>
             <summary>LINE 預約回覆辨識</summary>
-            <p class="field-help">只辨識引用原始預約的明確成功回覆；其他訊息不通知會員。已確認 LINE 引用可找到原始預約；自動辨識仍待安全驗證，目前儲存設定不會啟動手機或通知會員。</p>
+            <p class="field-help">只辨識引用原始預約的回覆；只有明確確認的回覆才能通知會員，其他已核實文字僅供查看。已確認 LINE 引用可找到原始預約；自動辨識仍待安全驗證，目前儲存設定不會啟動手機或通知會員。</p>
             <form class="booking-admin-form" novalidate>
               <label class="booking-admin-toggle"><input type="checkbox" id="bookingReplyEnabled" disabled><span>啟用 LINE 預約回覆辨識</span></label>
               <label class="booking-admin-settings-field">檢查間隔（分鐘）<input type="number" id="bookingReplyMinutes" min="1" max="1440" step="1" inputmode="numeric" disabled></label>
@@ -983,6 +983,21 @@
       const date=new Date(review.checkedAt);if(!Number.isFinite(date.getTime()))continue;
       const line=document.createElement('p');line.textContent=reason+(review.count?' · '+review.count+' 筆':'')+' · '+date.toLocaleString('zh-TW',{timeZone:'Asia/Taipei'});replyUi.reviews.append(line);
     }
+    const title=document.createElement('h4');title.textContent='回覆文字紀錄（最近 20 筆）';replyUi.reviews.append(title);
+    for(const record of (Array.isArray(value.reviewRecords)?value.reviewRecords.slice(0,20):[])){
+      if(typeof record?.text!=='string'||record.text.length>300||!['success','not_success','unclear'].includes(record.aiDecision)||![null,true,false].includes(record.manualDecision)||typeof record.confirmed!=='boolean')continue;
+      const row=document.createElement('section');row.className='mobilerun-reply-record';
+      const text=document.createElement('p');text.textContent=record.text;row.append(text);
+      const detail=document.createElement('p');
+      detail.textContent={success:'原辨識：確認預約',not_success:'原辨識：非確認預約',unclear:'原辨識：不確定'}[record.aiDecision]+' · '+
+        (record.manualDecision===true?'總管理員已標記為確認預約':record.manualDecision===false?'總管理員已標記為非確認預約':record.aiDecision==='unclear'?'待總管理員判斷':record.aiDecision==='success'?'自動勾選':'自動未勾選');row.append(detail);
+      const label=document.createElement('p');label.textContent=record.confirmed?'文字標記：確認預約':record.manualDecision===null&&record.aiDecision==='unclear'?'文字標記：尚未判斷':'文字標記：非確認預約';row.append(label);
+      const stamp=new Date(record.checkedAt);
+      if(Number.isFinite(stamp.getTime())){const time=document.createElement('small');time.textContent='辨識時間：'+stamp.toLocaleString('zh-TW',{timeZone:'Asia/Taipei'});row.append(time);}
+      const manual=new Date(record.manualAt??'');if(record.manualDecision!==null&&Number.isFinite(manual.getTime())){const time=document.createElement('small');time.textContent='標記時間：'+manual.toLocaleString('zh-TW',{timeZone:'Asia/Taipei'});row.append(time);}
+      replyUi.reviews.append(row);
+    }
+    if(!value.reviewRecords?.length){const empty=document.createElement('p');empty.textContent='目前沒有已核實引用的回覆文字。';replyUi.reviews.append(empty);}
     replyControls();
   }
   async function runReplySettings(write){
@@ -994,7 +1009,7 @@
     if(write&&(!Number.isInteger(data.intervalMinutes)||data.intervalMinutes<1||data.intervalMinutes>1440||data.enabled&&!replyData.enabled&&!replyData.rooms.length)){
       replyUi.status.textContent='請設定 1–1440 分鐘，首次啟用須先儲存預約轉傳聊天室。';return;
     }
-    const controller=new AbortController();replyRequest=controller;replyData=null;replyControls();
+    const controller=new AbortController();replyRequest=controller;replyData=null;replyUi.reviews.replaceChildren();replyControls();
     // timer-policy: deadline; reason=bound settings read or uncertain save without automatic retry; cleanup=finally or session revoke abort; test=admin-booking-settings-grants.spec.cjs
     const timer=setTimeout(()=>controller.abort(),write?30000:15000);
     const valid=()=>seq===replySequence&&sameReplyScope(scope,currentReplyScope());

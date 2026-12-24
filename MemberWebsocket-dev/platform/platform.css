@@ -378,3 +378,9 @@ html[data-workspace="merchant"] input::placeholder,html[data-workspace="merchant
 .root-mobilerun-settings .mobilerun-reply-form fieldset{min-width:0;display:grid;gap:12px;border:1px solid var(--platform-border-strong);border-radius:8px;padding:12px}
 .root-mobilerun-settings .mobilerun-reply-form input[type="number"]{width:100%;min-width:0;box-sizing:border-box}
 .root-mobilerun-settings .mobilerun-reply-form .form-actions button{min-height:44px;white-space:normal}
+
+/* Semantic review list: visible wording and status, not color alone. */
+.root-mobilerun-settings .mobilerun-reply-records{display:grid;gap:10px;min-width:0}
+.root-mobilerun-settings .mobilerun-reply-record{display:grid;gap:8px;min-width:0;border:1px solid var(--platform-border-strong);border-radius:8px;padding:12px;overflow-wrap:anywhere}
+.root-mobilerun-settings .mobilerun-reply-record p,.root-mobilerun-settings .mobilerun-reply-record small{margin:0;min-width:0;overflow-wrap:anywhere}
+.root-mobilerun-settings .mobilerun-reply-record .mobilerun-confirm,.root-mobilerun-settings .mobilerun-reply-record button{min-height:44px;white-space:normal}

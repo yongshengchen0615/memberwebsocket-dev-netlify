@@ -119,6 +119,9 @@ test('PostgreSQL 17 AC-REPLY-LOCK: quoted confirmation never waits behind an in-
  await db.exec(migrate('20261213001500_root_native_booking_confirmation.sql').split('-- Keep the production owner')[0]);
  await db.exec(migrate('20261224091000_mobilerun_reply_confirmation.sql'));
  await db.exec(migrate('20261224120000_mobilerun_reply_inherit_rooms.sql'));
+ await db.exec(migrate('20261224120100_mobilerun_reply_warm_cycle.sql'));
+ await db.exec(migrate('20261224120200_mobilerun_reply_semantic_review.sql'));
+ await db.exec(migrate('20261224120300_mobilerun_native_quote_diagnostic.sql'));
  assert.equal((await db.query('select native_quote_verified from platform_private.mobilerun_reply_runtime where singleton')).rows[0].native_quote_verified,false,'new migration never enables native capability');
  const a=await db.connect(),b=await db.connect();
  const q=(c,sql,args=[])=>(c.query(sql,args)).then(r=>r.rows[0]?.v);
@@ -192,4 +195,38 @@ test('PostgreSQL 17 AC-REPLY-LOCK: quoted confirmation never waits behind an in-
  assert.equal(await q(a,`select count(*)::int v from ${schema}.booking_audit_events where target_id=$1 and action='BOOKING_CONFIRMED'`,[removed.booking]),0);
  assert.equal(await q(a,'select platform_private.mobilerun_reply_scan_scope($1) v',[removed.scan]),null);
  assert.equal(await q(a,'select count(*)::int v from platform_private.mobilerun_reply_candidates($1,$2,20)',[tenant,room]),0);
+ // Real physical connections race the one-time diagnostic grant, claim and
+ // finalization. The old canonical merchant assertions above are unchanged;
+ // create the isolated synthetic fixed TEST merchant after they complete.
+ await a.query("update platform_private.mobilerun_reply_runtime set native_quote_verified=false where singleton");
+ await a.query("update platform_private.mobilerun_booking_relay_lanes set phase='off',lease_id=null,lease_until=null,idle_since=null");
+ await a.query("update platform_private.mobilerun_reply_scans set status='cancelled' where status in('queued','submitting','running')");
+ await a.query("update platform_private.mobilerun_booking_relay_jobs set status='cancelled' where status in('queued','submitting','running')");
+ const legacy='business_0870f970075f444dba5388374ffc2706',fixed=admin;
+ await a.query(`create schema ${legacy};create table ${legacy}.bookings (like ${schema}.bookings including all);create table ${legacy}.booking_audit_events (like ${schema}.booking_audit_events including all)`);
+ await a.query("insert into platform_private.tenants(id,runtime_schema,slug,status,name) values($1,$2,'m-ff3d6e0d817f4cb2adb813d01b798e61','active','合成指定TEST店')",[fixed,legacy]);
+ await a.query("insert into platform_private.mobilerun_booking_relay_lanes(tenant_id,enabled,phase) values($1,true,'off')",[fixed]);
+ const fixedRoute=await q(a,'select public.platform_mobilerun_save_enabled_route($1,$2,null,null,$3) v',[root,fixed,['櫃檯通知(測試)']]);
+ const fixedDestination=await q(a,'select destination_id v from platform_private.mobilerun_destination_targets($1)',[fixed]);
+ await q(a,'select platform_private.mobilerun_reply_settings_write($1,true,30,null,null) v',[fixed]);
+ const fixedBooking=crypto.randomUUID(),fixedVersion=await q(a,`insert into ${legacy}.bookings(id,updated_at,contact_source,status,start_at,member_id,request_id,admin_note) values($1,clock_timestamp(),'member','pending','2099-01-01 09:30',$2,$3,'合成備註') returning updated_at::text v`,[fixedBooking,crypto.randomUUID(),'BOOK-'+crypto.randomUUID()]);
+ assert.equal(await q(a,"select platform_private.mobilerun_relay_enqueue_snapshot($1,$2,$3,'created','{}',false) v",[fixed,fixedBooking,fixedVersion]),true);
+ await a.query("update platform_private.mobilerun_booking_relay_jobs set status='sent',provider_task_id=gen_random_uuid()::text where tenant_id=$1 and booking_id=$2",[fixed,fixedBooking]);
+ const fixedRef=await q(a,"select reply_reference v from platform_private.mobilerun_dispatch_events where tenant_id=$1 and booking_id=$2 and event_kind='created'",[fixed,fixedBooking]);
+ const arm=c=>q(c,'select public.platform_mobilerun_native_diagnostic_arm($1,$2,$3,$4,$5) v',[root,fixed,fixedDestination,fixedRoute.epoch,fixedRef]);
+ const permits=(await Promise.all([arm(a),arm(b)])).filter(Boolean);assert.equal(permits.length,1);
+ await a.query("insert into vault.decrypted_secrets values('mobilerun_relay_worker_secret','synthetic-ci-worker-key')");
+ const postsBefore=await q(a,'select count(*)::int v from net.calls');
+ const dispatch=c=>q(c,'select public.platform_mobilerun_native_diagnostic_dispatch($1,$2,$3) v',[root,fixed,permits[0]]);
+ assert.deepEqual((await Promise.all([dispatch(a),dispatch(b)])).toSorted(),[false,true]);
+ assert.equal(await q(a,'select count(*)::int v from net.calls'),postsBefore+1);
+ const claim=c=>q(c,'select public.mobilerun_native_diagnostic_claim($1) v',[permits[0]]);
+ const claims=(await Promise.all([claim(a),claim(b)])).filter(Boolean);assert.equal(claims.length,1);
+ assert.equal(await q(b,'select public.mobilerun_relay_acquire_work($1) v',[fixed]),null);
+ const proof={sameCredentialAccess:true,scopeOk:true,rawStructureOk:true,targetUnique:true,jumpVerified:true};
+ const complete=c=>q(c,'select public.mobilerun_native_diagnostic_finish($1,$2,$3::jsonb) v',[permits[0],claims[0].lease,proof]);
+ assert.deepEqual((await Promise.all([complete(a),complete(b)])).map(r=>r.jumpVerified).toSorted(),[false,true]);
+ assert.equal(await q(a,'select lease_id v from platform_private.mobilerun_booking_relay_lanes where tenant_id=$1',[fixed]),null);
+ assert.equal(await q(a,`select status v from ${legacy}.bookings where id=$1`,[fixedBooking]),'pending');
+ assert.equal(await q(a,'select native_quote_verified v from platform_private.mobilerun_reply_runtime where singleton'),false);
 });

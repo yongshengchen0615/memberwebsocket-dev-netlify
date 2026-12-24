@@ -2259,6 +2259,19 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         }
         return json({ok:true,data:{profile:{displayName:identity.displayName},features:FEATURES,...workspace}});
       }
+      if(body.action==='platform.root.mobilerun.reply.label'){
+        if(publicSupabaseUrl!=='https://bmwhojszsnxliekkhrka.supabase.co')
+          throw new PlatformError(404,'ACTION_NOT_FOUND','LINE 預約回覆辨識僅在測試環境開放。');
+        if(Object.keys(body).some(key=>!['action','idToken','tenantId','recordId','revision','confirmed'].includes(key))||
+          !validId(body.tenantId)||!validId(body.recordId)||!validId(body.revision)||typeof body.confirmed!=='boolean')
+          throw new PlatformError(400,'RELAY_REPLY_INVALID','請確認回覆標記。');
+        const auth=await db.rpc('platform_is_super_admin',{p_actor:actor});
+        if(auth.error)throw databaseError(auth.error);
+        if(auth.data!==true)throw new PlatformError(403,'PLATFORM_ADMIN_REQUIRED','僅總管理員可校正回覆。');
+        const result=await db.rpc('platform_mobilerun_reply_review_label',{p_actor:actor,p_tenant:body.tenantId,p_record:body.recordId,p_revision:body.revision,p_confirmed:body.confirmed});
+        if(result.error)throw databaseError(result.error);
+        return json({ok:true,data:result.data});
+      }
       if(['platform.mobilerun.reply.read','platform.mobilerun.reply.save','platform.root.mobilerun.reply.read','platform.root.mobilerun.reply.save'].includes(body.action)){
         if(publicSupabaseUrl!=='https://bmwhojszsnxliekkhrka.supabase.co')
           throw new PlatformError(404,'ACTION_NOT_FOUND','LINE 預約回覆辨識僅在測試環境開放。');

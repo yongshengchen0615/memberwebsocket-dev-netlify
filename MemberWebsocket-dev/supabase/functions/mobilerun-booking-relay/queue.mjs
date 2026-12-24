@@ -66,7 +66,7 @@ export function nextRelayAction({device,queued,active,idleGraceElapsed=false,own
   if(active?.state==='submitting')return active.expired?'review':'wait';
   if(active?.state==='running')return active.taskId?(active.checkDue===false?'wait':'inspect'):'review';
   if(active||!Number.isInteger(queued)||queued<0||!device)return 'wait';
-  if(device.busy===true)return 'wait';
+  if(device.busy!==false)return 'wait';
   if(queued>0){
     if(device.state==='stopped')return 'resume';
     return device.state==='ready'&&ownsDevice?'claim':'wait';
@@ -123,8 +123,18 @@ export async function relayTick({queue,phone,onReceiptDiagnostic,onQueueWait,onW
   try{
     const [device,initial]=await Promise.all([phone.status(),queue.snapshot(lease)]);
     let snapshot=initial;
+    if(snapshot.phase==='off'&&device.busy===false){
+      if(device.state==='ready'&&typeof queue.adoptReady==='function'&&await queue.adoptReady(lease)===true){
+        snapshot=await queue.snapshot(lease);
+      }else if(device.state==='stopped'&&typeof queue.observeExternalStop==='function'){
+        await queue.observeExternalStop(lease);
+      }
+    }
     const replyResult=await replyWorkerTick({queue,phone,lease,snapshot,device,onTaskMetrics});
     if(replyResult!==null)return replyResult;
+    if(snapshot.externalReadyOwner===true&&snapshot.phase==='owned'&&snapshot.queued===0&&!snapshot.active&&device.state==='ready'&&device.busy===false&&typeof queue.releaseExternalIdle==='function'){
+      if(await queue.releaseExternalIdle(lease)===true)return 'external_idle';
+    }
     if(device.busy===false&&device.state==='ready'&&snapshot.phase==='starting'){
       // At startup, reconcile readiness and reserve a stop in one atomic
       // global queue check. A cancellation during boot can leave no work.

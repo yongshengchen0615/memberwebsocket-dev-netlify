@@ -41,11 +41,11 @@ test('Mobilerun dashboard test delivery has a test-prefixed ID and never wakes t
 
 test('AC-RELAY-MULTI-005 only authenticated task IDs reach shared worker callbacks',()=>{
  const source=require('node:fs').readFileSync(require('node:path').resolve(__dirname,'../supabase/functions/mobilerun-booking-relay/index.ts'),'utf8');
- assert.match(source,/const work = await rpc\('mobilerun_relay_next_work'\);\s*const id = work\?\.tenantId;/);
+ assert.match(source,/const work = deviceHint\?await rpc\('mobilerun_relay_ready_hint_work',\{p_ready:readyHint\}\):await rpc\('mobilerun_relay_next_work'\);\s*const id = work\?\.tenantId;/);
  assert.match(source,/rpc\('mobilerun_relay_acquire_work',\{p_tenant:id\}\)/);
  assert.match(source,/handleRelayWebhook\(request,[\s\S]*accept:async \(\{taskId\}[\s\S]*rpc\('mobilerun_relay_webhook_wake_task',\{p_task:taskId\}\)/);
  assert.doesNotMatch(source,/rpc\('mobilerun_relay_(?:test_tenant|webhook_wake)'/);
- assert.match(source,/rpc\('mobilerun_relay_webhook_wake_device',\{p_event:eventId\}\);\s*if\(wake\)wakeWorker\(true\)/);
+ assert.match(source,/rpc\('mobilerun_relay_webhook_wake_device',\{p_event:eventId,p_ready:readyHint\}\);\s*if\(wake\)wakeWorker\(true,readyHint\)/);
  assert.match(source,/reserveResume: \(l: string\) => deviceHint\?Promise.resolve\(false\):call\('resume',l\)/);
 });
 
@@ -58,7 +58,7 @@ test('AC-RELAY-DEVICE-001 accepts only fresh signed state hints about the config
  const send=(value,extra={})=>handleRelayWebhook(req(JSON.stringify(value)),{...opts,...extra});
  assert.equal((await send(deviceEvent)).status,202);
  assert.equal((await send({...deviceEvent,data:{...deviceEvent.data,state:'stopped',previousState:'ready'}})).status,202);
- assert.deepEqual(accepted,[{eventId:event.id},{eventId:event.id}]);
+ assert.deepEqual(accepted,[{eventId:event.id,readyHint:true},{eventId:event.id,readyHint:false}]);
  for(const change of [
   {...deviceEvent,ownerId:'foreign'},
   {...deviceEvent,occurredAt:new Date(now-300001).toISOString()},
