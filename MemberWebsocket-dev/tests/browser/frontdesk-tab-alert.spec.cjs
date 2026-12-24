@@ -38,12 +38,13 @@ test.beforeAll(async () => {
     return res.write(JSON.stringify(snapshot(rows))+'\n');
    }
    const data = ({
-    'frontdesk.public': {name:store.name,frontdesk:{enabled:true,idlePolicyVersion:1,liffId}},
+    'frontdesk.public': {name:store.name,frontdesk:{enabled:true,idlePolicyVersion:2,portalIdleMinutes:30,liffId}},
     'frontdesk.bootstrap': {staff:{id:'fixture-person',displayName:'櫃檯',status:'approved',permissionMode:'review'}},
     'frontdesk.bookings': {bookings:[]},
     'frontdesk.sync.status': {revision:'1'},
-    'shared-frontdesk.public': {enabled:true,idlePolicyVersion:1,liffId},
-    'shared-frontdesk.bootstrap': {staff:{status:'approved',displayName:'共用櫃檯'},stores:[store]},
+    'shared-frontdesk.public': {enabled:true,idlePolicyVersion:2,liffId},
+    'shared-frontdesk.bootstrap': {staff:{status:'approved',displayName:'共用櫃檯'},stores:[store],portalIdleState:{minutes:30,remainingMs:1800000}},
+    'shared-frontdesk.idle': {active:true,portalIdleState:{minutes:30,remainingMs:1800000}},
     'shared-frontdesk.bookings.list': {bookings:[]},
     'shared-frontdesk.bookings': {bookings:[]},
    })[action];
@@ -89,7 +90,7 @@ test('AC-FD-BROWSER-001: both real pages flash only off-tab; in-page status pers
  await shared.goto(origin+'/frontdesk-shared/?business=shop-a');
  await expect.poll(()=>sent.filter(x=>x.alertSnapshot?.listen).map(x=>x.action).sort())
   .toEqual(['frontdesk.sync.status','shared-frontdesk.sync.status']);
- expect(sent.filter(x=>x.alertSnapshot?.listen).every(x=>x.frontdeskIdle.operation==='check')).toBe(true);
+ expect(sent.filter(x=>x.alertSnapshot?.listen).every(x=>x.portalIdle?.operation==='check'&&!x.frontdeskIdle)).toBe(true);
  const localOriginal = '', sharedOriginal = '共用櫃檯｜商家預約工作台';
  await expect(local.locator('#businessName')).toHaveText('測試商家｜櫃檯');
  await expect(localAlert).toHaveText('有新預約待處理');
@@ -134,11 +135,32 @@ test('AC-FD-BROWSER-001: both real pages flash only off-tab; in-page status pers
   else await expect(localAlert).toBeHidden();
  }
  // The alert can learn about idle expiry before a throttled alarm fires.
+ const previousLocal=sent.filter(x=>x.action==='frontdesk.bootstrap');
+ const previousShared=sent.filter(x=>x.action==='shared-frontdesk.bootstrap');
  emit({type:'revoked',status:401,code:'FRONTDESK_IDLE_EXPIRED'});
- await expect(local.locator('#refresh')).toHaveText('重新登入');
- await expect(shared.locator('#refreshPortal')).toHaveText('重新登入');
- await expect(local.locator('#status')).toContainText('閒置 30 分鐘');
- await expect(shared.locator('#portalStatus')).toContainText('閒置 30 分鐘');
+ await expect(local.locator('#refresh')).toBeHidden();
+ await expect(shared.locator('#refreshPortal')).toBeHidden();
+ await expect(local.locator('#status')).toContainText('返回此頁時將自動重新登入');
+ await expect(shared.locator('#portalStatus')).toContainText('返回此頁時將自動重新登入');
+ await expect(local.locator('#bookings')).toBeEmpty();
+ await expect(local.locator('#account')).toBeEmpty();await expect(shared.locator('#staffPanel')).toBeHidden();
+ await expect(localAlert).toBeHidden();await expect(sharedAlert).toBeHidden();
+ await expect(local).toHaveTitle(localOriginal);await expect(shared).toHaveTitle(sharedOriginal);
+ await expect.poll(()=>[...streams.values()].reduce((n,sockets)=>n+sockets.size,0)).toBe(0);
+ // Reconnect while hidden must not start a new identity session. Only each
+ // actual foreground return triggers a fresh credential-bound marker.
+ await local.evaluate(()=>window.dispatchEvent(new Event('online')));
+ await shared.evaluate(()=>window.dispatchEvent(new Event('online')));
+ expect(sent.filter(x=>x.action==='frontdesk.bootstrap')).toHaveLength(previousLocal.length);
+ expect(sent.filter(x=>x.action==='shared-frontdesk.bootstrap')).toHaveLength(previousShared.length);
+ await local.evaluate(()=>fixtureSetHidden(false));await shared.evaluate(()=>fixtureSetHidden(false));
+ await expect.poll(()=>sent.filter(x=>x.action==='frontdesk.bootstrap').length).toBe(previousLocal.length+1);
+ await expect.poll(()=>sent.filter(x=>x.action==='shared-frontdesk.bootstrap').length).toBe(previousShared.length+1);
+ for(const [action,old] of [['frontdesk.bootstrap',previousLocal],['shared-frontdesk.bootstrap',previousShared]]){
+  const latest=sent.filter(x=>x.action===action).at(-1).portalIdle;
+  expect(latest.operation).toBe('begin');expect(latest.key).not.toBe(old.at(-1).portalIdle.key);
+ }
+ await expect(local.locator('#refresh')).toBeVisible();await expect(shared.locator('#refreshPortal')).toBeVisible();
  await local.close();await shared.close();
  await expect.poll(()=>[...streams.values()].reduce((n,sockets)=>n+sockets.size,0)).toBe(0);
 });

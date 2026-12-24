@@ -1906,7 +1906,7 @@ test('FRONTDESK_IDLE_POLICY — trusted activity renews; polls do not, and idle 
   'window.liff={init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=>"verified-desk",login:()=>{},logout:()=>{}};'}));
  await page.route('https://fixture.supabase.co/**',async route=>{
   const b=route.request().postDataJSON();calls.push(b);let data;
-  if(b.action==='frontdesk.public')data={name:'測試商家',frontdesk:{enabled:true,liffId:'2010999999-desk',idlePolicyVersion:1}};
+  if(b.action==='frontdesk.public')data={name:'測試商家',frontdesk:{enabled:true,liffId:'2010999999-desk',idlePolicyVersion:2,portalIdleMinutes:30}};
   else if(b.action==='frontdesk.bootstrap')data={staff:{displayName:'櫃檯人員',status:'approved',permissionMode:'review'}};
   else if(b.action==='frontdesk.sync.status')data={revision:'1'};
   else if(b.action==='frontdesk.idle')data={active:true};
@@ -1917,36 +1917,42 @@ test('FRONTDESK_IDLE_POLICY — trusted activity renews; polls do not, and idle 
  });
  await page.goto(base+'/frontdesk/?business=shop-a');
  await expect(page.locator('#bookings')).toContainText('測試預約');
- const initial=calls.find(x=>x.action==='frontdesk.bootstrap').frontdeskIdle;
+ const initial=calls.find(x=>x.action==='frontdesk.bootstrap').portalIdle;
  expect(initial.operation).toBe('begin');
  expect(initial.key).toMatch(/^[0-9a-f]{64}$/);
  await page.clock.fastForward(29*60*1000);
  await expect(page.locator('#bookings')).toContainText('測試預約');
  await page.locator('#themeToggleButton').click();
  await expect.poll(()=>calls.filter(x=>x.action==='frontdesk.idle').length).toBe(1);
- expect(calls.find(x=>x.action==='frontdesk.idle').frontdeskIdle).toEqual({key:initial.key,operation:'touch'});
- await expect.poll(()=>page.evaluate(()=>JSON.parse(sessionStorage.getItem('frontdesk-idle-v1:2010999999')).activityAt)).toBeGreaterThan(Date.parse('2026-12-08T05:28:00Z'));
- expect(calls.filter(x=>x.action==='frontdesk.sync.status').every(x=>x.frontdeskIdle?.operation==='check')).toBe(true);
+ expect(calls.find(x=>x.action==='frontdesk.idle').portalIdle).toEqual({key:initial.key,operation:'touch'});
+ await expect.poll(()=>page.evaluate(()=>JSON.parse(sessionStorage.getItem('frontdesk-idle-v1:2010999999:'+encodeURIComponent('https://fixture.supabase.co:shop-a:frontdesk'))).activityAt)).toBeGreaterThan(Date.parse('2026-12-08T05:28:00Z'));
+ expect(calls.filter(x=>x.action==='frontdesk.sync.status').every(x=>x.portalIdle?.operation==='check')).toBe(true);
  await page.clock.fastForward(30*60*1000+1);
  await expect(page.locator('#bookings')).toBeEmpty();
- await expect(page.getByRole('status').first()).toContainText('請重新登入');
+ await expect(page.getByRole('status').first()).toContainText('返回此頁時將自動重新登入');
+ await expect(page.locator('#refresh')).toBeHidden();
+ expect(calls.filter(x=>x.action==='frontdesk.bootstrap')).toHaveLength(1);
 });
 
 for (const scenario of ['hide open rejection', 'reauthenticate after an uncertain write', 'retry the same write after reauth', 'discard a prior staff member’s uncertain write']) {
  test('FRONTDESK_IDLE_RECOVERY — '+scenario,async({page})=>{
   const clock=new Date('2026-12-08T05:00:00Z');
   await page.clock.install({time:clock});
+  await page.addInitScript(()=>{
+   let hidden=false;Object.defineProperties(document,{hidden:{get:()=>hidden},visibilityState:{get:()=>hidden?'hidden':'visible'}});
+   window.fixtureSetHidden=value=>{hidden=value;document.dispatchEvent(new Event('visibilitychange'));};
+  });
   await page.route('https://static.line-scdn.net/**',r=>r.fulfill({contentType:'text/javascript',body:
-   'window.liff={init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=>"verified-desk"};'}));
+   'window.liffActivity={init:0,login:0,logout:0,openWindow:0};window.liff={init:async()=>{liffActivity.init++;},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=>"verified-desk",login:()=>{liffActivity.login++;},logout:()=>{liffActivity.logout++;},openWindow:()=>{liffActivity.openWindow++;}};'}));
   const same=scenario==='retry the same write after reauth';
   const different=scenario.startsWith('discard');
   const ids=[];
-  let bootstraps=0;
+  const bootstraps=[];
   await page.route('https://fixture.supabase.co/**',async route=>{
    const b=route.request().postDataJSON();let data;
-   if(b.action==='frontdesk.public')data={name:'測試商家',frontdesk:{enabled:true,liffId:'2010999999-desk',idlePolicyVersion:1}};
+   if(b.action==='frontdesk.public')data={name:'測試商家',frontdesk:{enabled:true,liffId:'2010999999-desk',idlePolicyVersion:2,portalIdleMinutes:30}};
    else if(b.action==='frontdesk.bootstrap'){
-    bootstraps++;data={staff:{id:b.idToken==='verified-other'?'other-staff':'initial-staff',displayName:b.idToken==='verified-other'?'另一位櫃檯人員':'櫃檯人員',status:'approved',permissionMode:'review'}};
+    bootstraps.push(b);data={staff:{id:b.idToken==='verified-other'?'other-staff':'initial-staff',displayName:b.idToken==='verified-other'?'另一位櫃檯人員':'櫃檯人員',status:'approved',permissionMode:'review'}};
    }else if(b.action==='frontdesk.sync.status')data={revision:'1'};
    else if(b.action==='frontdesk.idle')data={active:true};
    else if(b.action==='frontdesk.bookings')data={bookings:((!same&&!different&&ids.length)||ids.length>1)?[]:[{
@@ -1967,34 +1973,31 @@ for (const scenario of ['hide open rejection', 'reauthenticate after an uncertai
    await page.getByRole('button',{name:'確認預約',exact:true}).click();
    await expect(page.getByRole('button',{name:'重試相同操作'})).toBeVisible();
   }
+  const first=bootstraps[0];expect(first.portalIdle.operation).toBe('begin');
+  await page.evaluate(()=>fixtureSetHidden(true));
   await page.clock.fastForward(30*60*1000+1000);
   await expect(page.locator('#bookings')).toBeEmpty();
-  const login=page.getByRole('button',{name:'重新登入'});
-  await expect(login).toBeVisible();
+  await expect(page.locator('#refresh')).toBeHidden();
+  await expect(page.locator('#status')).toContainText('返回此頁時將自動重新登入');
+  await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+  expect(bootstraps).toHaveLength(1);
+  expect(ids).toHaveLength(scenario==='hide open rejection'?0:1);
+  await expect(page.locator('[data-frontdesk-rejection-dialog]')).toHaveCount(0);
+  await expect(page.locator('#account')).toBeEmpty();
+  // A different staff member is verified by the real bootstrap after return,
+  // never by a button click or by retaining previous private DOM.
+  if(different)await page.evaluate(()=>{window.liff.getIDToken=()=> 'verified-other';});
+  await page.evaluate(()=>fixtureSetHidden(false));
+  await expect.poll(()=>bootstraps.length).toBe(2);
+  expect(bootstraps[1].portalIdle.operation).toBe('begin');
+  expect(bootstraps[1].portalIdle.key).not.toBe(first.portalIdle.key);
+  await expect(page.locator('#refresh')).toBeVisible();
+  expect(await page.evaluate(()=>window.liffActivity)).toEqual({init:2,login:0,logout:0,openWindow:0});
   if(scenario==='hide open rejection'){
    await expect(page.locator('[data-frontdesk-rejection-dialog]')).toHaveCount(0);
    expect(ids).toHaveLength(0);
   }else{
-   // Mock the supported LIFF reauthentication handoff, without a live LINE account.
-   await page.evaluate(()=>{window.liff.openWindow=()=>{window.openedLogin=true;};});
-   await login.click();
-   await expect.poll(()=>page.evaluate(()=>window.openedLogin)).toBe(true);
-   expect(ids).toHaveLength(1);
-   // Emulate completion of the verified external LINE callback in the same
-   // document to exercise the in-memory request reconciliation. Real browser
-   // navigation drops the in-memory write and simply reloads the booking list.
-   await page.evaluate(switchStaff=>{
-    delete window.liff.openWindow;
-    if(switchStaff)window.liff.getIDToken=()=> 'verified-other';
-    window.liff.isInClient=()=>false;
-    const nonce='a'.repeat(32),url=new URL(location.href);
-    sessionStorage.setItem('frontdesk_line_reauth:shop-a',JSON.stringify({
-     nonce,pathname:url.pathname,business:'shop-a',liffId:'2010999999-desk',targetBusiness:null,createdAt:Date.now()
-    }));
-    url.searchParams.set('frontdesk_line_reauth',nonce);history.replaceState({},'',url);
-   },different);
-   await login.click();
-   await expect.poll(()=>bootstraps).toBeGreaterThan(1);
+   expect(ids).toHaveLength(1); // returning never replays an uncertain write
    if(different)await expect(page.locator('#account')).toContainText('另一位櫃檯人員');
    if(same||different){
     await page.getByRole('button',{name:same?'重試相同操作':'確認預約',exact:true}).click();

@@ -85,7 +85,9 @@ for(const width of [320,390,1280])test(`merchant card actions reflow at ${width}
  });
  const routine=card.getByRole('group',{name:'商家設定'});
  const lifecycle=card.getByRole('group',{name:'商家狀態與移除'});
- await expect(routine.getByRole('button')).toHaveCount(4);
+ await expect(routine.getByRole('button')).toHaveCount(5);
+ for(const label of ['設定閒置下線','一般管理員審核與權限','設定 LINE 登入與通知','調整開放功能','設定使用期限'])
+  await expect(routine.getByRole('button',{name:label,exact:label!=='一般管理員審核與權限'})).toBeVisible();
  await expect(lifecycle.getByRole('button',{name:'停用商家'})).toBeVisible();
  await expect(lifecycle.getByRole('button',{name:'永久移除商家'})).toBeVisible();
  expect(await card.evaluate(el=>{
