@@ -15,6 +15,26 @@ CREATE TABLE platform_private.portal_idle_sessions (
 ALTER TABLE platform_private.portal_idle_sessions ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON platform_private.portal_idle_sessions FROM PUBLIC,anon,authenticated,service_role;
 CREATE INDEX portal_idle_sessions_deadline_idx ON platform_private.portal_idle_sessions(deadline_at);
+CREATE INDEX portal_idle_sessions_active_tenant_idx ON platform_private.portal_idle_sessions(tenant_id) WHERE ended_at IS NULL;
+-- This trigger runs inside the same root policy CAS transaction. Persist the
+-- shorter deadline even if no browser visits during the shorter-policy window.
+CREATE FUNCTION platform_private.shorten_portal_idle_sessions()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $fn$
+DECLARE checked_at timestamptz:=clock_timestamp();
+BEGIN
+ UPDATE platform_private.portal_idle_sessions s
+ SET deadline_at=s.last_activity_at+make_interval(mins=>coalesce((NEW.policy->>s.portal_role)::integer,
+   CASE s.portal_role WHEN 'member' THEN 15 WHEN 'frontdesk' THEN 30 WHEN 'sharedFrontdesk' THEN 30 ELSE NULL END)),
+     ended_at=CASE WHEN s.last_activity_at+make_interval(mins=>coalesce((NEW.policy->>s.portal_role)::integer,
+   CASE s.portal_role WHEN 'member' THEN 15 WHEN 'frontdesk' THEN 30 WHEN 'sharedFrontdesk' THEN 30 ELSE NULL END))<=checked_at THEN checked_at END
+ WHERE s.tenant_id=NEW.tenant_id AND s.ended_at IS NULL
+   AND s.deadline_at>s.last_activity_at+make_interval(mins=>coalesce((NEW.policy->>s.portal_role)::integer,
+   CASE s.portal_role WHEN 'member' THEN 15 WHEN 'frontdesk' THEN 30 WHEN 'sharedFrontdesk' THEN 30 ELSE NULL END));
+ RETURN NEW;
+END $fn$;
+REVOKE ALL ON FUNCTION platform_private.shorten_portal_idle_sessions() FROM PUBLIC,anon,authenticated,service_role;
+CREATE TRIGGER portal_idle_policy_shorten_sessions AFTER INSERT OR UPDATE OF policy ON platform_private.portal_idle_policies
+ FOR EACH ROW EXECUTE FUNCTION platform_private.shorten_portal_idle_sessions();
 CREATE FUNCTION public.platform_portal_idle_session(p_tenant_id uuid,p_role text,p_actor text,p_channel text,p_key_hash text,p_operation text)
 RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path='' AS $fn$
 DECLARE caller_hash text; configured_minutes integer; checked_at timestamptz:=clock_timestamp(); current_session platform_private.portal_idle_sessions;
@@ -23,6 +43,8 @@ BEGIN
   OR coalesce(p_actor,'')!~'^U[0-9a-f]{32}$' OR coalesce(p_channel,'')!~'^[0-9]{5,30}$'
   OR coalesce(p_key_hash,'')!~'^[a-f0-9]{64}$' OR p_operation IS NULL OR p_operation NOT IN ('begin','check','touch','end')
   OR NOT EXISTS(SELECT 1 FROM platform_private.tenants WHERE id=p_tenant_id) THEN RETURN false; END IF;
+ PERFORM pg_advisory_xact_lock_shared(hashtextextended('portal-idle-tenant:'||p_tenant_id::text,0));
+ checked_at:=clock_timestamp();
  SELECT (policy->>p_role)::integer INTO configured_minutes FROM platform_private.portal_idle_policies WHERE tenant_id=p_tenant_id;
  configured_minutes:=coalesce(configured_minutes,CASE p_role WHEN 'member' THEN 15 WHEN 'frontdesk' THEN 30 WHEN 'sharedFrontdesk' THEN 30 ELSE NULL END);
  caller_hash:=encode(sha256(convert_to('portal-idle:'||p_actor,'UTF8')),'hex');

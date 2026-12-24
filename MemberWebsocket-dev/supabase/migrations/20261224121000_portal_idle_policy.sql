@@ -49,6 +49,12 @@ BEGIN
  END IF;
  IF p_expected_version IS NULL OR p_expected_version<0 OR p_request_id IS NULL OR NOT platform_private.valid_portal_idle_policy(p_policy)
  THEN RAISE EXCEPTION 'PLATFORM_INVALID_INPUT'; END IF;
+ -- Session checks/touches/selects take the matching tenant-scoped shared
+ -- lock before reading policy or locking a session. Only an edit in this
+ -- merchant is exclusive; unrelated stores never wait on its policy write.
+ -- Take it before tenant/session locks, so no old-policy touch can overwrite
+ -- a persisted shorter deadline from the policy triggers.
+ PERFORM pg_advisory_xact_lock(hashtextextended('portal-idle-tenant:'||p_tenant_id::text,0));
  -- Serialize first insert and subsequent CAS changes against the same tenant.
  PERFORM 1 FROM platform_private.tenants WHERE id=p_tenant_id FOR UPDATE;
  IF NOT FOUND THEN RAISE EXCEPTION 'PLATFORM_TENANT_NOT_FOUND'; END IF;

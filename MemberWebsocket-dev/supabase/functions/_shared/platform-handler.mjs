@@ -1941,6 +1941,11 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
       // Qualification and recipient-proof routes have their own identity scope.
       const scopedIdleMarker=body.portalIdle;
       if(scopedMerchantId)delete body.portalIdle;
+      const checkAdminIdle=async(tenantId,policy,marker,activity=false)=>{
+        if(!policy||(!activity&&marker===undefined&&policy.admin==null))return;
+        const audience=channel||await trustedAdminChannelId();
+        await verifyPortalIdle({rpc:async(name,args)=>{const result=await db.rpc(name,args);if(result.error)throw databaseError(result.error);return result.data;},tenantId,role:'admin',identity,channel:audience,configuredMinutes:policy.admin??null,input:marker,bootstrap:activity,activityEndpoint:activity});
+      };
       if(scopedMerchantId&&scopedIdlePolicy&&body.action!=='platform.merchant-admin.request'&&!body.action.startsWith('platform.notification-recipient.')){
         const marker=scopedIdleMarker;
         const activity=body.action==='platform.admin.idle';
@@ -1954,10 +1959,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           if(auth.error)throw databaseError(auth.error);
           if(!auth.data||(actor===scopedBusiness.ownerLineUserId&&!auth.data.tenant))throw new PlatformError(403,'BUSINESS_FORBIDDEN','尚未取得此商家的管理權限。');
         }
-        if(marker!==undefined||scopedIdlePolicy.admin!=null||activity){
-          const audience=channel||await trustedAdminChannelId();
-          await verifyPortalIdle({rpc:async(name,args)=>{const result=await db.rpc(name,args);if(result.error)throw databaseError(result.error);return result.data;},tenantId:scopedMerchantId,role:'admin',identity,channel:audience,configuredMinutes:scopedIdlePolicy.admin??null,input:marker,bootstrap:activity,activityEndpoint:activity});
-        }
+        await checkAdminIdle(scopedMerchantId,scopedIdlePolicy,marker,activity);
         if(activity)return json({ok:true,data:{active:true}});
       }
 
@@ -2052,6 +2054,11 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           throw new PlatformError(403,'BUSINESS_FORBIDDEN','無法存取其他商家的設定。');
         try { assertTenantIdentity(application?.tenant,identity); }
         catch(error) { throw new PlatformError(error.status,error.code,error.message); }
+        // The original singleton fallback can resolve an approved tenant even
+        // without a business field. Enforce the very same gate before returning
+        // its data or using that tenant in a write; never infer it from input.
+        if(body.business===undefined&&application?.tenant)
+          await checkAdminIdle(application.tenant.id,application.tenant.portal_idle_policy,scopedIdleMarker);
         return {application:application && {...application,tenant:undefined},
           tenant:application?.tenant ? publicTenant(application.tenant) : null};
       };

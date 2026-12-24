@@ -8,6 +8,23 @@ CREATE TABLE platform_private.routed_frontdesk_idle_sessions (
 ALTER TABLE platform_private.routed_frontdesk_idle_sessions ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON platform_private.routed_frontdesk_idle_sessions FROM PUBLIC,anon,authenticated,service_role;
 
+CREATE INDEX routed_frontdesk_idle_active_tenant_idx ON platform_private.routed_frontdesk_idle_sessions(selected_tenant_id) WHERE ended_at IS NULL;
+CREATE FUNCTION platform_private.shorten_routed_frontdesk_idle_sessions()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $fn$
+DECLARE checked_at timestamptz:=clock_timestamp();
+BEGIN
+ -- A source desk uses its own frontdesk policy until selection of another
+ -- merchant. The selected merchant's shared policy applies thereafter.
+ UPDATE platform_private.routed_frontdesk_idle_sessions s
+ SET deadline_at=s.last_activity_at+make_interval(mins=>coalesce((NEW.policy->>CASE WHEN s.source_id=s.selected_tenant_id THEN 'frontdesk' ELSE 'sharedFrontdesk' END)::integer,30)),
+     ended_at=CASE WHEN s.last_activity_at+make_interval(mins=>coalesce((NEW.policy->>CASE WHEN s.source_id=s.selected_tenant_id THEN 'frontdesk' ELSE 'sharedFrontdesk' END)::integer,30))<=checked_at THEN checked_at END
+ WHERE s.selected_tenant_id=NEW.tenant_id AND s.ended_at IS NULL
+   AND s.deadline_at>s.last_activity_at+make_interval(mins=>coalesce((NEW.policy->>CASE WHEN s.source_id=s.selected_tenant_id THEN 'frontdesk' ELSE 'sharedFrontdesk' END)::integer,30));
+ RETURN NEW;
+END $fn$;
+REVOKE ALL ON FUNCTION platform_private.shorten_routed_frontdesk_idle_sessions() FROM PUBLIC,anon,authenticated,service_role;
+CREATE TRIGGER portal_idle_policy_shorten_routed_sessions AFTER INSERT OR UPDATE OF policy ON platform_private.portal_idle_policies
+ FOR EACH ROW EXECUTE FUNCTION platform_private.shorten_routed_frontdesk_idle_sessions();
 -- Resolve only an existing authorized store. The original operations also
 -- enforce their own operation-specific grant in the actual data transaction.
 CREATE FUNCTION platform_private.routed_frontdesk_idle_access(p_source uuid,p_actor text,p_channel text,p_issued_at timestamptz,p_target_slug text,p_scope text)
@@ -49,12 +66,28 @@ REVOKE ALL ON FUNCTION platform_private.routed_frontdesk_idle_access(uuid,text,t
 
 CREATE FUNCTION public.platform_routed_frontdesk_idle(p_source uuid,p_actor text,p_channel text,p_issued_at timestamptz,p_target_slug text,p_scope text,p_key_hash text,p_operation text)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path='' AS $fn$
-DECLARE route jsonb;current_route jsonb;target uuid;active_slug text; caller_hash text; current_row platform_private.routed_frontdesk_idle_sessions; checked_at timestamptz;effective_deadline timestamptz;minutes integer; target_minutes integer;
+DECLARE route jsonb;current_route jsonb;target uuid;active_slug text; caller_hash text; current_row platform_private.routed_frontdesk_idle_sessions; checked_at timestamptz;effective_deadline timestamptz;minutes integer; target_minutes integer; prior_selection uuid; locked_target uuid; tenant_lock bigint;
 BEGIN
  IF coalesce(p_actor,'')!~'^U[0-9a-f]{32}$' OR coalesce(p_channel,'')!~'^[0-9]{5,30}$' OR p_issued_at IS NULL OR NOT isfinite(p_issued_at)
   OR p_scope IS NULL OR p_scope NOT IN ('any','read','notify') OR p_operation IS NULL OR p_operation NOT IN ('policy','begin','check','touch','select')
   OR (p_operation<>'policy' AND coalesce(p_key_hash,'')!~'^[a-f0-9]{64}$') OR (p_operation='begin' AND p_target_slug IS NOT NULL)
  THEN RAISE EXCEPTION 'PLATFORM_INVALID_INPUT'; END IF;
+ IF p_operation<>'policy' THEN
+  -- Serialize only the same browser's selection before taking policy locks.
+  -- Root edits never acquire this key lock. The stored selection cannot
+  -- change underneath us, even while an unrelated merchant edits policy.
+  PERFORM pg_advisory_xact_lock(hashtextextended('routed-frontdesk-idle-key:'||p_key_hash,0));
+  SELECT selected_tenant_id INTO prior_selection FROM platform_private.routed_frontdesk_idle_sessions WHERE key_hash=p_key_hash;
+  IF p_target_slug IS NULL THEN locked_target:=p_source;
+  ELSE SELECT id INTO locked_target FROM platform_private.tenants WHERE slug=p_target_slug; END IF;
+  -- Take both involved stores' shared locks in a single stable numeric order
+  -- before any authorization reads or session row locks. A root policy write
+  -- only takes its own exclusive tenant lock and then the affected rows.
+  FOR tenant_lock IN SELECT DISTINCT hashtextextended('portal-idle-tenant:'||t::text,0)
+   FROM unnest(ARRAY[prior_selection,locked_target]) t WHERE t IS NOT NULL ORDER BY 1 LOOP
+   PERFORM pg_advisory_xact_lock_shared(tenant_lock);
+  END LOOP;
+ END IF;
  caller_hash:=encode(sha256(convert_to('routed-frontdesk-idle:'||p_actor,'UTF8')),'hex');
  BEGIN
  route:=platform_private.routed_frontdesk_idle_access(p_source,p_actor,p_channel,p_issued_at,p_target_slug,p_scope);
@@ -71,7 +104,9 @@ BEGIN
   RAISE;
  END;
  IF p_operation='policy' THEN RETURN route; END IF;
- target:=(route->>'tenantId')::uuid;target_minutes:=(route->>'minutes')::integer;
+ target:=(route->>'tenantId')::uuid;
+ IF target IS DISTINCT FROM locked_target THEN RETURN jsonb_build_object('active',false); END IF;
+ target_minutes:=(route->>'minutes')::integer;
  checked_at:=clock_timestamp();
  IF p_operation='begin' THEN
   INSERT INTO platform_private.routed_frontdesk_idle_sessions(key_hash,source_id,actor_hash,channel_id,selected_tenant_id,last_activity_at,deadline_at)

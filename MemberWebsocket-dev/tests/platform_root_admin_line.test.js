@@ -275,3 +275,39 @@ test('AC-IDLE-FLP-ADMIN-002: platform ordinary merchant role marker requires rea
  grant=true;active=false;const expired=await call('platform.admin.idle',{business:'shop-a',portalIdle:{key,operation:'check'}});assert.equal(expired.status,401);assert.equal(expired.body.error.code,'PORTAL_IDLE_EXPIRED');
  const root=await call('platform.root.admin-line.assignments');assert.equal(root.status,200,JSON.stringify({root,calls}));assert.equal(calls.filter(x=>x.name==='platform_portal_idle_session').length,2);
 });
+
+test('AC-IDLE-FLP-ADMIN-003: implicit single owner uses same configured idle gate as selected merchant',async()=>{
+ const {createPlatformHandler}=await import('../supabase/functions/_shared/platform-handler.mjs');
+ const actor='U'+'2'.repeat(32),tenantId='10000000-0000-4000-8000-000000000002',key='a'.repeat(64),calls=[];
+ const tenant={id:tenantId,slug:'shop-a',name:'合成',owner_line_user_id:actor,status:'active',runtime_schema:'business_'+tenantId.replaceAll('-',''),isolation_verified_at:'2026-01-01',isolation_version:'business-v1-20261019',features:{membership:true},line_config:{},portal_idle_policy:{member:null,admin:3}};
+ let active=false, qualified=true, ambiguous=false, hasApplication=true, hasPolicy=true;
+ const db={rpc:async(name,args)=>{calls.push({name,args});
+  if(name==='platform_business_context')return{data:tenant};
+  if(name==='consume_api_rate_limit'||name==='platform_is_super_admin')return{data:true};
+  if(name==='platform_my_application'||name==='platform_my_merchant_context'){
+   if(ambiguous)return{error:{message:'PLATFORM_BUSINESS_SELECTION_REQUIRED'}};
+   if(name==='platform_my_merchant_context'&&!qualified)return{error:{message:'TENANT_REAUTH_REQUIRED'}};
+   return{data:hasApplication?{status:'approved',slug:tenant.slug,qualificationId:tenantId,tenant:{...tenant,portal_idle_policy:hasPolicy?tenant.portal_idle_policy:{member:null,admin:null}}}:null};
+  }
+  if(name==='platform_merchant_setting_context')return{data:{tenant,permissions:{memberLineSettings:true},owner:true}};
+  if(name==='platform_portal_idle_session')return{data:active};
+  if(name==='platform_root_admin_line_assignments'||name==='platform_root_notification_recipient_logins'||name==='platform_list_tenants')return{data:[]};
+  throw Error(name);
+ }};
+ const handler=createPlatformHandler({db,allowedOrigins:new Set(),verifyIdentity:async()=>({lineUserId:actor,issuedAtMs:Date.now()-1000}),verifyApplicantIdentity:async()=>({lineUserId:actor,issuedAtMs:Date.now()-1000}),trustedAdminChannelId:async()=> '2010791619',encryptionKey:async()=>new Uint8Array(32)});
+ const call=async(action,payload={})=>{const response=await handler(new Request('https://fixture.local',{method:'POST',body:JSON.stringify({action,idToken:'fixture',...payload})}));return{status:response.status,body:await response.json()};};
+ const portalIdle={key,operation:'check'}, params={portalIdle,requestId:tenantId,expectedVersion:1};
+ for(const [action,extra] of [['platform.application.bootstrap',{}],['platform.line.save',{}],['platform.notifications.save',{feature:'membership',purpose:'member',mode:'disabled'}]]){
+  const expired=await call(action,{...params,...extra});assert.equal(expired.status,401,action);assert.equal(expired.body.error.code,'PORTAL_IDLE_EXPIRED');
+ }
+ assert.equal((await call('platform.application.bootstrap',{business:'shop-a',portalIdle})).status,401);
+ assert.equal((await call('platform.application.bootstrap')).body.error.code,'PORTAL_IDLE_REQUIRED');
+ assert.ok(calls.filter(c=>c.name==='platform_portal_idle_session').every(c=>c.args.p_tenant_id===tenantId&&c.args.p_role==='admin'&&c.args.p_operation==='check'));
+ active=true;const valid=await call('platform.application.bootstrap',{portalIdle});assert.equal(valid.status,200);assert.equal(valid.body.data.tenant.id,tenantId);assert.equal(valid.body.data.tenant.portal_idle_policy,undefined);
+ qualified=false;assert.notEqual((await call('platform.application.bootstrap',{portalIdle})).status,200);
+ qualified=true;ambiguous=true;assert.notEqual((await call('platform.application.bootstrap',{portalIdle})).status,200);
+ ambiguous=false;hasPolicy=false;assert.equal((await call('platform.application.bootstrap')).status,200);
+ hasApplication=false;assert.equal((await call('platform.application.bootstrap')).status,200);
+ active=false;assert.equal((await call('platform.root.admin-line.assignments')).status,200);
+ assert.ok(!calls.some(c=>c.name.startsWith('platform_save_')),'expired writes must never reach storage');
+});

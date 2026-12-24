@@ -25,6 +25,20 @@ test('AC-IDLE-FLP-SESSION-001: tenant role and LINE identity bound idle session 
   await h.db.query("update platform_private.portal_idle_sessions set last_activity_at=clock_timestamp()-interval '3 days',deadline_at=clock_timestamp()-interval '2 days' where key_hash=$1",[key]);
   assert.equal(await check('begin',ids[0],'frontdesk',manager,channel,'c'.repeat(64)),true);
   assert.equal(await check('begin'),false,'old terminal marker must not be recreated after cleanup');
+  const shortKey='d'.repeat(64),unaffected='e'.repeat(64),notYet='f'.repeat(64);
+  assert.equal(await check('begin',ids[0],'frontdesk',manager,channel,shortKey),true);
+  assert.equal(await check('begin',ids[1],'frontdesk',manager,channel,unaffected),true);
+  assert.equal(await check('begin',ids[0],'frontdesk',manager,channel,notYet),true);
+  await h.db.query("update platform_private.portal_idle_sessions set last_activity_at=clock_timestamp()-interval '20 minutes',deadline_at=clock_timestamp()+interval '40 minutes' where key_hash=$1",[shortKey]);
+  await save(0,3,{...policy,frontdesk:5});
+  await save(0,4,{...policy,frontdesk:60});
+  assert.equal(await check('check',ids[0],'frontdesk',manager,channel,shortKey),false,'expired without a request during shorter policy cannot resurrect');
+  assert.equal(await check('begin',ids[0],'frontdesk',manager,channel,shortKey),false);
+  assert.equal(await check('touch',ids[0],'frontdesk',manager,channel,shortKey),false);
+  assert.equal(await check('check',ids[1],'frontdesk',manager,channel,unaffected),true);
+  const pending=(await h.db.query('select * from platform_private.portal_idle_sessions where key_hash=$1',[notYet])).rows[0];
+  assert.equal(new Date(pending.deadline_at)-new Date(pending.last_activity_at),5*60000,'shortened deadline persisted even before expiry');
+  assert.equal(await check('touch',ids[0],'frontdesk',manager,channel,notYet),true);
   const fresh='b'.repeat(64);assert.equal(await check('begin',ids[0],'frontdesk',manager,channel,fresh),true);assert.equal(await check('end',ids[0],'frontdesk',manager,channel,fresh),true);assert.equal(await check('check',ids[0],'frontdesk',manager,channel,fresh),false);
   for(const role of ['anon','authenticated'])assert.equal((await h.db.query("select has_function_privilege($1,'public.platform_portal_idle_session(uuid,text,text,text,text,text)','execute') ok",[role])).rows[0].ok,false);
  }finally{await h.db.close();}
