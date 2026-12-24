@@ -290,6 +290,7 @@ jobs:
             MemberWebsocket-dev/admin/ticket-visibility.js \
             MemberWebsocket-dev/theme.js \
             MemberWebsocket-dev/user-tour.js \
+            MemberWebsocket-dev/user-practice.js \
             MemberWebsocket-dev/e2e-feature-coverage.js \
             MemberWebsocket-dev/e2e-scenario-graph.js \
             MemberWebsocket-dev/e2e-professional-tester.js \
