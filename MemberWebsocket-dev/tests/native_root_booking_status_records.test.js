@@ -109,3 +109,51 @@ test('status records retain the ordinary date windows, avoid duplicate bookings 
   assert.equal(rows.some(row=>Object.hasOwn(row,'requestId')),false);
  }
 });
+
+test('only the current confirmed booking with the matching successful system audit gets the LINE badge projection', async()=>{
+ const {readFileSync}=require('node:fs');
+ const vm=require('node:vm');
+ const {stripTypeScriptTypes}=require('node:module');
+ const source=readFileSync(new URL('../supabase/functions/booking-api/index.ts','file://'+__filename),'utf8');
+ const actor='system:line-quoted-reply';
+ const ids=Array.from({length:8},(_,i)=>'01234567-89ab-4def-8123-123456789ab'+i);
+ const rows=ids.map((id,i)=>({id,status:i===6?'cancelled':i===7?'pending':'confirmed',confirmed_by:i===1?'U'+'a'.repeat(32):actor,confirmed_at:'2026-12-23T09:00:00Z',booking_date:'2026-12-24',start_time:'09:00'}));
+ const audits=[
+  {target_id:ids[0]},
+  {target_id:ids[1]},
+  {target_id:ids[2],actor_role:'admin'},
+  {target_id:ids[3],result:'failed'},
+  {target_id:ids[4],metadata:{source:'manual'}},
+  // id 5 unknown history
+  {target_id:ids[6]},
+  {target_id:ids[7]},
+ ].map(a=>({actor_line_user_id:actor,actor_role:'system',target_type:'booking',action:'BOOKING_CONFIRMED',result:'success',metadata:{source:'line-quoted-reply',previousStatus:'pending'},...a}));
+ const queryLog=[];
+ let auditError=false;
+ const db={from(table){
+  let data=table==='bookings'?rows:audits;
+  const q={then(ok,fail){return Promise.resolve({data,error:table==='booking_audit_events'&&auditError?{message:'unavailable'}:null}).then(ok,fail)}};
+  for(const method of ['select','eq','gte','order','limit','in'])q[method]=(...args)=>{
+   queryLog.push([table,method,...args]);
+   if(table==='booking_audit_events'){
+    if(method==='eq')data=data.filter(row=>args[0].startsWith('metadata->>')?row.metadata?.[args[0].slice(11)]===args[1]:row[args[0]]===args[1]);
+    if(method==='in')data=data.filter(row=>args[1].includes(row[args[0]]));
+   }
+   return q;
+  };return q;
+ }};
+ const context=vm.createContext({taipeiDate:()=> '2026-12-24',addDays:()=> '2026-12-17',
+  hydrateBookings:async(db,rows)=>rows.map(r=>({bookingId:r.id,status:r.status,requestId:'private'})),mapDatabaseError:e=>e});
+ vm.runInContext(stripTypeScriptTypes(source.slice(source.indexOf('type AdminBookingRecordView'),source.indexOf('async function adminBookingSummary('))),context);
+ for(const view of ['confirmed','all',undefined]){
+  const output=await context.adminBookings(db,view);
+  assert.deepEqual(Array.from(output.filter(b=>b.lineReplyConfirmed===true),b=>b.bookingId),[ids[0]]);
+  for(const row of output)assert.equal(JSON.stringify(row).includes(actor),false);
+ }
+ auditError=true;
+ const unavailable=await context.adminBookings(db,'confirmed');
+ assert.equal(unavailable.length,6);
+ assert.equal(unavailable.some(row=>row.lineReplyConfirmed===true),false);
+ assert.ok(queryLog.some(q=>q[0]==='booking_audit_events'&&q[1]==='in'&&q[2]==='target_id'));
+ assert.ok(queryLog.filter(q=>q[0]==='booking_audit_events'&&q[1]==='in').every(q=>!q[3].includes(ids[1])&&!q[3].includes(ids[6])&&!q[3].includes(ids[7])));
+});

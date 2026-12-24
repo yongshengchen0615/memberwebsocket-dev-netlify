@@ -14,6 +14,7 @@ for(const prior of ['legacy','route_required','authorization_required']){
    const fresh=prior==='route_required';
    window.RootMobilerunSettings.open(document.querySelector('#relay'),async(action,body)=>{
     window.relayCalls.push({action,body});
+    if(action.endsWith('reply.read'))return {enabled:false,intervalMinutes:60,revision:null,rooms:[]};
     if(action.endsWith('.saveEnabled')){saved=true;empty=body.names.length===0;}
     return {mode:(fresh&&!saved)||empty?'off':'dedicated',configured:!fresh||saved,names:(fresh&&!saved)||empty?[]:['合成櫃檯'],
      revision:fresh&&!saved?null:'r2',epoch:fresh&&!saved?null:'e2',
@@ -37,7 +38,7 @@ for(const prior of ['legacy','route_required','authorization_required']){
   await page.getByRole('button',{name:'刪除',exact:true}).click();
   await page.getByRole('button',{name:'儲存',exact:true}).click();
   await expect(page.locator('#rootMerchantRelayDispatch')).toHaveText('已停用');
-  expect(await page.evaluate(()=>window.relayCalls.slice(1))).toEqual([
+  expect(await page.evaluate(()=>window.relayCalls.filter(c=>c.action.endsWith('.saveEnabled')))).toEqual([
    {action:'platform.root.mobilerun.settings.saveEnabled',body:{tenantId:'fixture-selected-shop',names:['合成櫃檯'],
     revision:prior==='route_required'?null:'r2',epoch:prior==='route_required'?null:'e2',enabled:true,includeQuota:true}},
    {action:'platform.root.mobilerun.settings.saveEnabled',body:{tenantId:'fixture-selected-shop',names:[],revision:'r2',epoch:'e2',enabled:false,includeQuota:true}},
@@ -53,6 +54,7 @@ test('relay settings no longer load or display recent delivery records',async({p
   window.RootMobilerunSettings.open(document.querySelector('#relay'),async(action,body)=>{
    window.relayCalls.push({action,body});
    if(action.endsWith('.reports'))throw new Error('settings must not request delivery records');
+   if(action.endsWith('reply.read'))return {enabled:false,intervalMinutes:60,revision:null,rooms:[]};
    return {mode:'dedicated',configured:true,names:['合成甲','合成乙','合成丙']};
   },{id:'fixture-selected-shop',name:'測試商家'});
  });
@@ -60,7 +62,7 @@ test('relay settings no longer load or display recent delivery records',async({p
  await expect(page.getByText('最近轉傳紀錄',{exact:true})).toHaveCount(0);
  await expect(page.getByRole('button',{name:'查詢轉傳紀錄'})).toHaveCount(0);
  await expect(page.getByRole('button',{name:'載入更早紀錄'})).toHaveCount(0);
- expect(await page.evaluate(()=>window.relayCalls)).toEqual([{action:'platform.root.mobilerun.settings.read',body:{tenantId:'fixture-selected-shop',includeQuota:true}}]);
+ expect(await page.evaluate(()=>window.relayCalls)).toEqual([{action:'platform.root.mobilerun.settings.read',body:{tenantId:'fixture-selected-shop',includeQuota:true}},{action:'platform.root.mobilerun.reply.read',body:{tenantId:'fixture-selected-shop'}}]);
 });
 
 test('AC-RELAY-SWITCH-002 explicit merchant switch preserves room names and does not write until save',async({page})=>{
@@ -71,6 +73,7 @@ test('AC-RELAY-SWITCH-002 explicit merchant switch preserves room names and does
   window.relayCalls=[];let saved={mode:'dedicated',configured:true,names:['合成甲','合成乙'],epoch:'e1',revision:'r1',testDispatchAvailable:true,activation:{state:'active',enabled:true}};
   window.RootMobilerunSettings.open(document.querySelector('#relay'),async(action,body)=>{
    window.relayCalls.push({action,body});
+   if(action.endsWith('reply.read'))return {enabled:false,intervalMinutes:60,revision:null,rooms:[]};
    if(action.endsWith('.saveEnabled'))saved={...saved,mode:body.enabled?'dedicated':'off',names:body.names,epoch:'e2',revision:'r2',activation:{state:body.enabled?'active':'route_required',enabled:body.enabled}};
    return saved;
   },{id:'fixture-selected-shop',name:'測試商家'});
@@ -78,7 +81,7 @@ test('AC-RELAY-SWITCH-002 explicit merchant switch preserves room names and does
  const toggle=page.getByRole('checkbox',{name:'啟用 LINE 預約轉傳'});
  await expect(toggle).toBeChecked();
  await toggle.uncheck();
- expect(await page.evaluate(()=>window.relayCalls.length)).toEqual(1);
+ expect(await page.evaluate(()=>window.relayCalls.map(c=>c.action.split('.').slice(-2).join('.')))).toEqual(['settings.read','reply.read']);
  await page.getByRole('button',{name:'儲存',exact:true}).click();
  await expect(page.locator('#rootMerchantRelayDispatch')).toHaveText('已停用');
  await expect(toggle).not.toBeChecked();

@@ -300,3 +300,67 @@ test('reservation shared settings show the copy URL option only for an enabled f
     assert.equal(Object.hasOwn(requests[1],'appendFrontdeskCopyLink'),false);
   }finally{observers.forEach(x=>x.disconnect());w.close()}
 });
+
+test('management summary: LINE confirmation uses only the confirmed record flag and keeps copy/forwarding disclosures untouched',()=>{
+ const source=fs.readFileSync(path.join(root,'admin/booking-panel-core.js'),'utf8');
+ const dom=new JSDOM('<!doctype html><div id="bookingAdminQueue"></div>',{runScripts:'outside-only'});
+ const w=dom.window;
+ try {
+  w.isFrontdeskReplacement=()=>false;
+  w.bookingContactName=()=> '合成會員';
+  w.participantItemsLabel=()=> '合成服務';
+  w.bookingVisibleItems=()=>[];
+  w.STORE_SERVICE_ID='store';
+  w.createBookingCopyButton=()=>w.document.createElement('button');
+  w.eval(source.slice(source.indexOf('  function renderBookingQueueSummary('),source.indexOf('  function linkedCancellationCopy('))+
+   '\nwindow.renderQueueSummaryForFixture=renderBookingQueueSummary;');
+  for(const native of [false,true]){
+   w.NativeAdminWorkbench=native?{}:undefined;
+   for(const [status,flag,expected] of [['confirmed',true,true],['confirmed',false,false],['confirmed',undefined,false],
+    ['confirmed','true',false],['pending',true,false],['cancelled',true,false],['no_show',true,false],['completed',true,false]]){
+    const row={...booking,status,lineReplyConfirmed:flag,memberDisplayName:'合成會員',adminNote:'LINE 聊天室回覆確認'};
+    const summary=w.renderQueueSummaryForFixture(row,{allowCopy:!native,historyPreview:native,group:null});
+    const badge=summary.querySelector('.booking-line-reply-confirmed');
+    assert.equal(Boolean(badge),expected,JSON.stringify({native,status,flag}));
+    if(expected){assert.equal(badge.textContent,'LINE 聊天室回覆確認');assert.equal(summary.lastElementChild,badge);}
+    if(!native)assert.ok(summary.querySelector('.booking-compact-copy-button'));
+    assert.equal(summary.querySelector('.booking-relay-sent-rooms'),null);
+   }
+  }
+ } finally {w.close();}
+});
+
+test('management summary sync: same-scope revision coalesces a held read, discards stale flags, and defers hidden views',async()=>{
+ const source=fs.readFileSync(path.join(root,'admin/booking-panel-core.js'),'utf8');
+ const dom=new JSDOM('<div id="bookingAdminQueue"></div>',{runScripts:'outside-only',pretendToBeVisual:true});
+ const w=dom.window;
+ let visibility='visible';
+ Object.defineProperty(w.document,'visibilityState',{get:()=>visibility});
+ const deferred=[];
+ const session={config:{business:'fixture-shop'}};
+ const state={filter:'confirmed',rootStatusRead:null,rootStatusResult:null,rootStatusSyncSignal:null,rootStatusSyncQueued:false};
+ Object.assign(w,{state,els:{bookingAdminQueueMessage:{}},BusinessContext:{generation:1},
+  NativeAdminWorkbench:{getSession:()=>session,request:async()=>new Promise(resolve=>deferred.push(resolve))},
+  rootStatusVisible:()=>state.filter==='confirmed'||state.filter==='all',
+  STATUS_LABELS:{confirmed:'已確認',no_show:'爽約',cancelled:'取消'},
+  renderBookingPendingBadge(){},renderBookings(){},showMessage(){},clearMessage(){},rootQueueDenied:()=>false,
+  clientError:()=>new Error('invalid response')});
+ try {
+  w.eval(source.slice(source.indexOf('  function rootStatusSyncVisible('),source.indexOf('  function clearRootEditDay('))+
+   '\nwindow.signal=onRootStatusSync;window.resume=refreshRootStatusFromSync;');
+  const signal=(revision,business='fixture-shop',generation=1)=>w.signal({detail:{revision,business,generation}});
+  signal('a','another-shop');signal('a','fixture-shop',2);assert.equal(deferred.length,0);
+  signal('a');assert.equal(deferred.length,1);
+  signal('b');signal('c');signal('c');assert.equal(deferred.length,1);
+  deferred[0]({bookings:[{bookingId:'stale',status:'confirmed',lineReplyConfirmed:true}]});
+  await tick(0);assert.equal(state.rootStatusResult,null);assert.equal(deferred.length,2);
+  deferred[1]({bookings:[{bookingId:'current',status:'confirmed'}]});
+  await tick(0);assert.equal(state.rootStatusResult.bookings[0].bookingId,'current');
+  signal('c');assert.equal(deferred.length,2);
+  visibility='hidden';signal('d');assert.equal(deferred.length,2);assert.equal(state.rootStatusSyncQueued,true);
+  visibility='visible';w.resume();assert.equal(deferred.length,3);
+  state.filter='pending';deferred[2]({bookings:[{bookingId:'late',status:'confirmed',lineReplyConfirmed:true}]});
+  await tick(0);assert.equal(state.rootStatusResult,null);
+  signal('e');assert.equal(deferred.length,3);
+ } finally {w.close();}
+});
