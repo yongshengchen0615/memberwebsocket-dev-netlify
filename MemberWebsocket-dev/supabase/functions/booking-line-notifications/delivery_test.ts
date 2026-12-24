@@ -1357,8 +1357,8 @@ Deno.test('copy URL in notification follows the same current merchant projection
   if(fail)throw Error('isolated fixture failure');
   return {data:{business,appendFrontdeskCopyLink:allowed,frontdeskCopyRoute:route}};
  }};
- assert(await frontdeskRouteForStore(db,'shop-a')===route);
- allowed=false;assert(await frontdeskRouteForStore(db,'shop-a')==='');
- allowed=true;business='shop-b';assert(await frontdeskRouteForStore(db,'shop-a')==='');
- business='shop-a';fail=true;assert(await frontdeskRouteForStore(db,'shop-a')==='');
+ assert(await frontdeskRouteForStore(db,'shop-a')===route,'current shared entrance is used');
+ allowed=false;assert(await frontdeskRouteForStore(db,'shop-a')==='','disabled preference omits the entrance');
+ allowed=true;business='shop-b';assert(await frontdeskRouteForStore(db,'shop-a')==='','other merchant projection cannot append an entrance');
+ business='shop-a';fail=true;assert(await frontdeskRouteForStore(db,'shop-a')==='','unavailable projection preserves the notice without a link');
 });
