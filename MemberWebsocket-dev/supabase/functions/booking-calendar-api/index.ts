@@ -111,9 +111,9 @@ async function consumeRateLimit(supabase: SupabaseClient, identity: Identity): P
   if (!data) throw new ApiError(429, "RATE_LIMITED", "請求過於密集，請稍後再試。");
 }
 
-async function requireJoinedMember(supabase: SupabaseClient, identity: Identity): Promise<{ id: string; membership_status: string; status: string; booking_allowed_technician_ids?: string[] | null }> {
+async function requireJoinedMember(supabase: SupabaseClient, identity: Identity): Promise<{ id: string; membership_status: string; status: string; booking_allowed_technician_ids?: string[] | null; booking_require_primary_technician?: boolean | null }> {
   const result = await supabase.from("members")
-    .select("id,membership_status,status,booking_allowed_technician_ids")
+    .select("id,membership_status,status,booking_allowed_technician_ids,booking_require_primary_technician")
     .eq("line_user_id", identity.lineUserId)
     .maybeSingle();
   if (result.error) throw new ApiError(503, "DATABASE_ERROR", "會員資料暫時無法確認。");
@@ -231,12 +231,12 @@ async function loadMemberPendingBookingGate(supabase: SupabaseClient, memberId: 
   return { blocked, limit, recordDates, records, ...(moreRecords ? { moreRecords: true } : {}) };
 }
 
-async function loadCalendar(supabase: SupabaseClient, month: string, memberId: string, allowed: Set<string> | null = null): Promise<Json> {
+async function loadCalendar(supabase: SupabaseClient, month: string, memberId: string, allowed: Set<string> | null = null, optionalPrimary = false): Promise<Json> {
   const startDate = `${month}-01`;
   const endDate = nextMonthStart(month);
   const [settingsResult, tierResult, holidaysResult, rows, leave, restrictedRoster] = await Promise.all([
     supabase.from("booking_settings")
-      .select("min_advance_days,max_advance_days,max_advance_months,booking_notice,holiday_notice,out_of_range_notice,work_start_time,work_end_time,phone_booking_number,require_primary_technician,primary_technician_id,technician_hours_enabled,pending_booking_limit")
+      .select("min_advance_days,max_advance_days,max_advance_months,booking_notice,work_start_time,work_end_time,phone_booking_number,require_primary_technician,primary_technician_id,technician_hours_enabled,pending_booking_limit")
       .eq("id", 1)
       .maybeSingle().then(async result => ({
         ...result,
@@ -253,8 +253,8 @@ async function loadCalendar(supabase: SupabaseClient, month: string, memberId: s
       .order("starts_on", { ascending: true })
       .limit(HOLIDAY_LIMIT + 1),
     loadMemberMonthTimes(supabase, memberId, startDate, endDate),
-    loadTechnicianClosedDates(supabase, startDate, endDate),
-    allowed === null ? null : loadTechnicianLeave(supabase,month,allowed),
+    loadTechnicianClosedDates(supabase, startDate, endDate,optionalPrimary?memberId:undefined),
+    allowed === null && !optionalPrimary ? null : loadTechnicianLeave(supabase,month,allowed,optionalPrimary?memberId:undefined),
   ]);
   if (settingsResult.error || !settingsResult.data) {
     throw new ApiError(503, "BOOKING_SETTINGS_MISSING", "預約共用設定暫時無法載入。");
@@ -271,8 +271,6 @@ async function loadCalendar(supabase: SupabaseClient, month: string, memberId: s
     throw new ApiError(503, "BOOKING_SETTINGS_INVALID", "預約共用設定不正確。");
   }
   const bookingNotice = String(settingsResult.data.booking_notice || "");
-  const holidayNotice = String(settingsResult.data.holiday_notice || "");
-  const outOfRangeNotice = String(settingsResult.data.out_of_range_notice || "");
 
   if (holidaysResult.error) throw new ApiError(503, "DATABASE_ERROR", "休假日資料暫時無法載入。");
   if ((holidaysResult.data || []).length > HOLIDAY_LIMIT) {
@@ -312,8 +310,8 @@ async function loadCalendar(supabase: SupabaseClient, month: string, memberId: s
   const allTechnicianLeaveDates = leave.allDates.filter(date => date >= today);
   // Apply the authenticated member restriction before showing the first date
   // cards. The normal unconfigured path keeps its existing parallel reads.
-  if (restrictedRoster !== null) {
-    const required = settingsResult.data.require_primary_technician !== false;
+  if (restrictedRoster !== null && allowed !== null) {
+    const required = !optionalPrimary && settingsResult.data.require_primary_technician !== false;
     const primary = settingsResult.data.primary_technician_id;
     const closed = new Set(allTechnicianLeaveDates);
     for(let date=startDate;date<endDate;date=addDays(date,1)){
@@ -333,7 +331,7 @@ async function loadCalendar(supabase: SupabaseClient, month: string, memberId: s
     primaryTechnicianLeaveDates,
     allTechnicianLeaveDates,
     ...(restrictedRoster === null ? {} : {memberTechnicianRoster:restrictedRoster}),
-    settings: { minAdvanceDays, maxAdvanceDays, bookingNotice, holidayNotice, outOfRangeNotice, phoneBookingNumber: String(settingsResult.data.phone_booking_number || ""),
+    settings: { minAdvanceDays, maxAdvanceDays, bookingNotice, phoneBookingNumber: String(settingsResult.data.phone_booking_number || ""),
       maxAdvanceMonths: settingsResult.data.max_advance_months ?? null, latestBookingDate, memberTechnicianRestricted: allowed !== null,
       ...(settingsResult.data.technician_hours_enabled === true ? {rosterHours:leave.rosterHours} : {
         legacyHours: {
@@ -350,15 +348,15 @@ async function loadCalendar(supabase: SupabaseClient, month: string, memberId: s
   };
 }
 
-async function loadTechnicianClosedDates(supabase: SupabaseClient, startDate: string, endExclusive: string) {
+async function loadTechnicianClosedDates(supabase: SupabaseClient, startDate: string, endExclusive: string, optionalMemberId?: string) {
   const yesterdayInTaipei = addDays(taipeiDate(), -1);
   const from = startDate < yesterdayInTaipei ? yesterdayInTaipei : startDate;
   const through = addDays(endExclusive, -1);
   if (from > through) return { primaryDates: [], allDates: [], rosterHours:null, hoursByDate:{}, monthReady: undefined };
   // Both scheduling modes share one authorized lookup, parallel with other
   // month reads. Only civil dates, never identities or leave notes, leave it.
-  const result = await supabase.rpc("platform_member_booking_technician_closed_dates",{
-    p_start_date: from,p_end_date: through,
+  const result = await supabase.rpc(optionalMemberId?"platform_member_optional_booking_closed_dates":"platform_member_booking_technician_closed_dates",{
+    p_start_date: from,p_end_date: through,...(optionalMemberId?{p_member_id:optionalMemberId}:{}),
   });
   if (result.error || !Array.isArray(result.data?.primaryDates) || !Array.isArray(result.data?.allDates))
     throw new ApiError(503,"TECHNICIAN_LEAVE_UNAVAILABLE","暫時無法確認技師的休假日。");
@@ -392,7 +390,7 @@ function safeTechnicianDisplayName(value: unknown): string {
 
 type TechnicianLeaveProjection = Json & { selectableTechnicianIdsByDate?: Record<string, string[]> };
 
-async function loadTechnicianLeave(supabase: SupabaseClient, month: string, allowed: Set<string> | null = null): Promise<TechnicianLeaveProjection> {
+async function loadTechnicianLeave(supabase: SupabaseClient, month: string, allowed: Set<string> | null = null, optionalMemberId?: string): Promise<TechnicianLeaveProjection> {
   // Work in Taipei civil days, including yesterday for an open overnight
   // business day. Never browse historical leave data through this surface.
   const first = `${month}-01`;
@@ -402,8 +400,8 @@ async function loadTechnicianLeave(supabase: SupabaseClient, month: string, allo
   if (startDate > endDate) return { month, technicianLeave: [] };
   // The scoped client binds p_tenant_id server-side. Ignore body tenant IDs,
   // staff IDs and arbitrary date ranges; the member can only request a month.
-  const result = await supabase.rpc("platform_member_booking_date_technicians", {
-    p_start_date: startDate, p_end_date: endDate,
+  const result = await supabase.rpc(optionalMemberId?"platform_member_optional_booking_date_technicians":"platform_member_booking_date_technicians", {
+    p_start_date: startDate, p_end_date: endDate,...(optionalMemberId?{p_member_id:optionalMemberId}:{}),
   });
   if (result.error || !Array.isArray(result.data?.leave))
     throw new ApiError(503, "TECHNICIAN_LEAVE_UNAVAILABLE", "可預約技師名單暫時無法載入。");
@@ -465,9 +463,10 @@ serveBusiness('booking-calendar-api',async (request) => {
     await consumeRateLimit(supabase, identity);
     const member = await requireJoinedMember(supabase, identity);
     const allowed = member.booking_allowed_technician_ids == null ? null : memberTechnicianIds(member);
+    const optionalPrimary=member.booking_require_primary_technician===false;
     const data = body.view === "technician-leave"
-      ? await loadTechnicianLeave(supabase, month,allowed)
-      : await loadCalendar(supabase, month, member.id, allowed);
+      ? await loadTechnicianLeave(supabase, month,allowed,optionalPrimary?member.id:undefined)
+      : optionalPrimary?await loadCalendar(supabase, month, member.id, allowed,true):await loadCalendar(supabase, month, member.id, allowed);
     return response(origin, { ok: true, data });
   } catch (error) {
     return errorResponse(origin, error);

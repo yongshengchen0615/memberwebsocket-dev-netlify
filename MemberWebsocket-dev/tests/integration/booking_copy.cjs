@@ -102,6 +102,8 @@ for (const entry of ['admin']) {
         'message=' + (w.document.getElementById('bookingAdminServiceMessage')?.textContent || ''),
         'queue=' + String(queue.innerHTML || '').slice(0, 500),
       ].join(' | '));
+      const compact=queue.querySelector('summary.booking-general-compact-summary');
+      assert.match(compact.textContent,/預約項目：腳底40、肩頸 × 2/);
       button.click();
       button.click();
       await tick(20);
@@ -186,13 +188,13 @@ for (const fromFrontdesk of [true, false]) {
         assert.equal(card.querySelector('.booking-received-name'),null);
         assert.equal(card.querySelector('.booking-received-phone'),null);
         assert.doesNotMatch(card.textContent,/管理端登記 · 非會員|未取得預約人資料|電話：—/);
-        assert.deepEqual(summaryFields,['日期：2026-09-17','預約時間：09:00','預約人：櫃檯人員預約']);
+        assert.deepEqual(summaryFields,['日期：2026-09-17','預約時間：09:00','預約人：櫃檯人員預約','預約項目：腳底40']);
       } else {
         assert.match(source.textContent,/管理端登記 · 非會員/);
         assert.equal(card.dataset.bookingFrontdeskReplacement,'false');
         assert.match(card.querySelector('.booking-received-name').textContent,/李小姐/);
         assert.match(card.querySelector('.booking-received-phone').textContent,/0912345678/);
-        assert.deepEqual(summaryFields,['日期：2026-09-17','預約時間：09:00','預約人：李小姐','電話：0912345678']);
+        assert.deepEqual(summaryFields,['日期：2026-09-17','預約時間：09:00','預約人：李小姐','電話：0912345678','預約項目：腳底40']);
       }
     } finally {observers.forEach(observer=>observer.disconnect());w.close();}
   });
@@ -251,4 +253,50 @@ test('technician editor retains draft choices when the catalog updates before an
     assert.equal(d.getElementById('bookingAdminTechnicianName').value, '');
     assert.ok(d.getElementById('bookingAdminTechnicianModal').classList.contains('hidden'));
   } finally { w.close(); }
+});
+
+test('reservation shared settings show the copy URL option only for an enabled frontdesk and round-trip it',async()=>{
+  const dom=new JSDOM(fs.readFileSync(path.join(root,'admin/index.html'),'utf8'),{url:'https://example.test/admin/',runScripts:'outside-only'}),w=dom.window;
+  const config={supabaseUrl:'https://fixture.supabase.co',supabasePublishableKey:'fixture-key'};
+  const system={loadConfig:async()=>config};w.MemberSystem=system;w.BookingSystem=system;
+  const observers=[],NativeObserver=w.MutationObserver;w.MutationObserver=class extends NativeObserver{constructor(cb){super(cb);observers.push(this)}};
+  const requests=[];
+  let settings={workStartTime:'09:00',workEndTime:'18:00',slotIntervalMinutes:30,minAdvanceDays:0,maxAdvanceDays:30,pendingBookingLimit:0,storeServiceMinutes:10,frontdeskCopySettingAvailable:true,appendFrontdeskCopyLink:true,updatedAt:'2026-12-23T00:00:00Z'};
+  w.fetch=async(_url,init)=>{
+    const body=JSON.parse(init.body),{action}=body;
+    let data;
+    if(action==='admin.booking.bootstrap')data={bookings:[],settings:{}};
+    else if(action==='admin.booking.manage.bootstrap')data={settings,services:[],serviceTypes:[]};
+    else if(action==='admin.booking.resources.bootstrap')data={settings:{maxPartySize:1},technicians:[]};
+    else if(action==='admin.booking.summary')data={pendingCount:0,unreadCount:0,latestNotificationId:0};
+    else if(action==='admin.booking.notifications.read')data={unreadCount:0,latestNotificationId:0};
+    else if(action==='admin.booking.settings.save'){
+      requests.push(body);settings={...settings,...(Object.hasOwn(body,'appendFrontdeskCopyLink')?{appendFrontdeskCopyLink:body.appendFrontdeskCopyLink}:{}),updatedAt:'2026-12-23T01:00:00Z'};
+      data={settings};
+    }else throw Error('unexpected test route '+action);
+    return new Response(JSON.stringify({ok:true,data}));
+  };
+  const load=file=>w.eval(fs.readFileSync(path.join(root,file),'utf8'));
+  try {
+    load('admin/admin-session.js');w.MemberAdminSession.establish(config,'fixture-token');
+    load('admin/booking-panel-core.js');
+    if(!w.document.getElementById('bookingTab')){w.document.dispatchEvent(new w.Event('DOMContentLoaded'));await tick(20)}
+    w.document.getElementById('bookingTab').click();
+    w.document.getElementById('bookingAdminSettingsSubtab').click();
+    const input=await waitFor(()=>{const i=w.document.getElementById('bookingAdminAppendFrontdeskCopyLink');return i&&!i.disabled&&i.checked?i:null});
+    assert.ok(input,'enabled merchant should see checked default');
+    input.checked=false;input.dispatchEvent(new w.Event('change',{bubbles:true}));
+    assert.equal(w.document.getElementById('bookingAdminDiscardSettingsButton').disabled,false);
+    w.document.getElementById('bookingAdminSettingsForm').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
+    assert.ok(await waitFor(()=>requests.length===1));
+    assert.equal(requests[0].appendFrontdeskCopyLink,false);
+    assert.ok(await waitFor(()=>w.document.getElementById('bookingAdminSettingsMessage').textContent.includes('已儲存')));
+    assert.equal(input.checked,false);
+    settings={...settings,frontdeskCopySettingAvailable:false};
+    w.dispatchEvent(new w.Event('member-admin:frontdesk-rejection-settings-updated'));
+    assert.ok(await waitFor(()=>input.disabled&&input.closest('section').hidden));
+    w.document.getElementById('bookingAdminSettingsForm').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
+    assert.ok(await waitFor(()=>requests.length===2));
+    assert.equal(Object.hasOwn(requests[1],'appendFrontdeskCopyLink'),false);
+  }finally{observers.forEach(x=>x.disconnect());w.close()}
 });

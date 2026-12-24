@@ -141,3 +141,62 @@ test('refreshing the same member does not clear current receipts or duplicate an
     assert.equal(f.w.document.querySelector('#bookingSnapshotHistory details').open, false);
   } finally { f.dom.window.close(); }
 });
+
+test('collapsed history keeps existing actions outside the disclosure and preserves handlers', () => {
+  const f = fixture();
+  try {
+    const { w } = f;
+    w.BookingSystem.memberProfile = async () => ({});
+    w.MembershipProgress = { render() {} };
+    w.eval(read('booking/member-ui.js'));
+    const card = w.document.createElement('article');
+    card.className = 'booking-item status-confirmed';
+    card.dataset.bookingId = 'booking-a';
+    card.innerHTML = '<div class="booking-item-top">時間</div><p>明細</p><div class="member-booking-format-totals">總計</div><div class="booking-actions"><button type="button">取消預約</button></div>';
+    let clicks = 0;
+    card.querySelector('button').addEventListener('click', () => clicks++);
+    w.document.getElementById('bookingList').append(card);
+    w.BookingMemberUI.organizeBookingHistory();
+    assert.equal(card.querySelector(':scope > details').open, false);
+    const button = card.querySelector(':scope > .booking-actions button');
+    assert.ok(button, 'existing action must remain outside the collapsed details');
+    button.click();
+    assert.equal(clicks, 1);
+    assert.equal(card.querySelector(':scope > details').open, false);
+    w.BookingMemberUI.organizeBookingHistory();
+    assert.equal(card.querySelectorAll('.booking-actions button').length, 1);
+    assert.ok(card.querySelector('details .booking-history-body p'));
+  } finally { f.dom.window.close(); }
+});
+
+test('receipt shortcuts are removed when latest card status or receipt metadata no longer permits them', async () => {
+  let rows = [{ bookingId: 'booking-a', updatedAt:'2026-12-24T00:00:00Z', canSubmitReceipt: true }];
+  const f = fixture(async () => ({ bookings: rows }));
+  try {
+    const card = f.w.document.createElement('article');
+    card.className = 'booking-item status-confirmed';
+    card.dataset.bookingId = 'booking-a';
+    f.w.document.getElementById('bookingList').append(card);
+    await f.w.BookingReceipts.refresh();
+    assert.equal(card.querySelectorAll(':scope > .booking-receipt-card-actions button').length, 1);
+    await f.w.BookingReceipts.refresh();
+    assert.equal(card.querySelectorAll(':scope > .booking-receipt-card-actions button').length, 1);
+    const shortcut = card.querySelector(':scope > .booking-receipt-card-actions button');
+    shortcut.click();
+    assert.equal(f.w.document.getElementById('bookingReceiptModal').classList.contains('hidden'), false);
+    assert.equal(f.w.document.getElementById('bookingReceiptSubmit').disabled, true, 'opening receipt control must not submit a write');
+    f.w.document.dispatchEvent(new f.w.KeyboardEvent('keydown', {key:'Escape'}));
+    assert.equal(f.w.document.getElementById('bookingReceiptModal').classList.contains('hidden'), true);
+    card.className = 'booking-item status-no_show';
+    shortcut.click();
+    assert.equal(f.w.document.getElementById('bookingReceiptModal').classList.contains('hidden'), true, 'stale status cannot open camera');
+    f.emit('booking:bookings-rendered', { recordsOnly: true });
+    assert.equal(card.querySelectorAll('.booking-receipt-card-actions button').length, 0, 'cached positive metadata must not reintroduce a revoked operation');
+    card.className = 'booking-item status-confirmed';
+    f.emit('booking:bookings-rendered', { recordsOnly: true });
+    assert.equal(card.querySelectorAll('.booking-receipt-card-actions button').length, 1);
+    rows = [];
+    await f.w.BookingReceipts.refresh();
+    assert.equal(card.querySelectorAll('[data-booking-receipt-control]').length, 0, 'missing latest metadata must clear existing controls');
+  } finally { f.dom.window.close(); }
+});

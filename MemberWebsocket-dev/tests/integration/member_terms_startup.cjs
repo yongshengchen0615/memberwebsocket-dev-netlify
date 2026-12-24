@@ -50,13 +50,14 @@ async function start(consentRequired, options = {}) {
   const w = dom.window;
   await new Promise((resolve) => w.addEventListener('load', resolve, { once: true }));
   const calls = [];
+  let realtimeUpdate;
   w.MemberSystem = {
     bindDialogKeyboard() {},
     loadConfig: async () => ({ brandName: 'Lumen Club', ...options.config }),
     signIn: options.signIn || (async () => 'fixture-token'),
     initials: () => '會',
     formatDate: (value) => value || '',
-    subscribeRealtime: () => () => {},
+    subscribeRealtime: (_config,_surface,update) => { realtimeUpdate=update; return () => {}; },
     request: async (_config, _surface, _token, action, payload) => {
       calls.push({ action, payload });
       if (action === 'user.member.bootstrap') {
@@ -80,10 +81,16 @@ async function start(consentRequired, options = {}) {
   if (options.liff) w.liff = options.liff;
   w.eval(memberPhone);
   if (options.loadProfileExtension) w.eval(profileExtension);
+  if(options.loadTour){
+    Object.defineProperty(w.crypto,'subtle',{value:require('node:crypto').webcrypto.subtle});
+    w.TextEncoder=TextEncoder;
+    w.eval(fs.readFileSync(path.join(root,'user-tour.js'),'utf8'));
+    w.document.dispatchEvent(new w.Event('DOMContentLoaded'));
+  }
   w.eval(app);
   w.dispatchEvent(new w.Event('DOMContentLoaded'));
   await new Promise((resolve) => setTimeout(resolve, 20));
-  return { dom, w, calls };
+  return { dom, w, calls, update: () => realtimeUpdate() };
 }
 
 for (const first of ['LINE 簡介', '會員資料']) {
@@ -312,4 +319,28 @@ test('member page initializes without showing the reconsent view when consent is
     assert.equal(w.document.getElementById('memberView').classList.contains('hidden'), false);
     assert.equal(w.document.getElementById('termsRenewView').classList.contains('hidden'), true);
   } finally { dom.window.close(); }
+});
+
+test('realtime member view transitions keep the actual manual tutorial reachable without reload',async()=>{
+ const current={...profile,lineUserId:'tour-member'};
+ let next={profile:current,terms,consentRequired:false};
+ const {dom,w,calls,update}=await start(false,{profile:current,bootstrapResult:()=>next,loadTour:true});
+ const doc=w.document;const get=id=>doc.getElementById(id);
+ const open=(view,title)=>{
+  const launcher=get(view).querySelector('[data-user-tour-open]')||get('openMemberTour');
+  launcher.click();
+  assert.equal(get('memberTourDialog').classList.contains('hidden'),false,view);
+  assert.ok([...doc.querySelectorAll('#memberTourTopics button')].some(b=>b.textContent===title));
+  get('memberTourDismiss').click();
+ };
+ try{
+  open('memberView','會員卡與個人資料');
+  next={profile:current,terms,consentRequired:true};await update();
+  open('termsRenewView','閱讀新版條款');
+  next={profile:current,terms,consentRequired:false};await update();
+  open('memberView','會員卡與個人資料');
+  next={profile:{...current,profileComplete:false,membershipRequired:true},terms,consentRequired:false};await update();
+  open('profileSetupView','加入會員');
+  assert.equal(calls.filter(c=>c.action==='user.member.terms.accept'||c.action==='user.member.profile.save').length,0);
+ }finally{dom.window.close()}
 });

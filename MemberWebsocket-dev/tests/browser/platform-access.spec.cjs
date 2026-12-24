@@ -364,6 +364,7 @@ async function installRootSettingsFixture(db){
  await db.exec(priceLock);
  await db.exec("alter table platform_private.tenants add column if not exists entitlements jsonb not null default '{}'::jsonb");
  await db.exec(read('20261205164000_root_merchant_settings_authority.sql'));
+ await db.exec(read('20261224005900_retire_booking_date_custom_messages.sql'));
  // This fixture omits the service-price migration; install the exact lock
  // into the native LINE writers before exercising the root-specific copies.
  await db.exec(`do $x$ declare sig text; body text; begin
@@ -414,6 +415,7 @@ test('root merchant settings use dedicated LINE at both requested routes without
   await h.db.exec(readTierMigration('20261205164529_root_preconfigure_membership_tiers.sql').split('DO $patch$')[0]);
   await h.db.exec(readTierMigration('20261205164552_tier_ticket_category_limits.sql'));
   await h.db.exec(readTierMigration('20261205164555_friend_booking_service_time_bonus.sql'));
+  await h.db.exec(readTierMigration('20261224006900_companion_booking_bonus_settings.sql'));
 
   const schema='business_'+tenant.id.replaceAll('-','');
   expect(schema).toMatch(/^business_[0-9a-f]{32}$/);
@@ -485,6 +487,8 @@ test('root merchant settings use dedicated LINE at both requested routes without
   expect(bookingMessages.messages.pendingMessage).toBe('根端測試訊息');
   expect(bookingMessages).not.toHaveProperty('bookings');
   const messageSave=requests.find(r=>r.action==='platform.root.merchant-entry.booking-messages.save');
+  expect(Object.keys(messageSave.messages).sort()).toEqual(['bookingNotice','onsiteEditMessage','pendingMessage','reminderMessage']);
+  await expect(page.locator('#rootMerchantBookingMessagesForm textarea[name=holidayNotice], #rootMerchantBookingMessagesForm textarea[name=outOfRangeNotice]')).toHaveCount(0);
   expect((await h.call({...messageSave,requestId:crypto.randomUUID()})).status).toBe(409);
   expect((await h.call({...messageSave,messages:{...messageSave.messages,sendTo:'U'+'2'.repeat(32)}})).status).toBe(400);
   expect((await h.call({...messageSave,expectedUpdatedAt:bookingMessages.updatedAt},'manager')).status).toBe(403);
@@ -512,11 +516,12 @@ test('root merchant settings use dedicated LINE at both requested routes without
   await gold.getByLabel('集點卡單次最多使用票券數').fill('2');
   await gold.getByLabel('每日最多使用活動票券數').fill('4');
   await gold.getByLabel('好友預約服務時數加成（%）').fill('33');
+  await gold.getByLabel('好友同行服務時數加成（%）').fill('17');
   await page.getByRole('button',{name:'儲存會員階級'}).click();
   await expect(page.locator('#rootMerchantSettingsStatus')).toHaveText('已儲存此商家的設定。');
   await expect(gold.getByLabel('卡面樣式')).toHaveValue('ocean');
   const tierGet={action:'platform.root.merchant-entry.membership-tiers.get',business:tenant.slug};
-  expect((await h.call(tierGet)).body.data.tiers.find(t=>t.tierKey==='gold')).toMatchObject({styleKey:'ocean',activityBonusPercent:8,pointTicketsPerUse:2,eventTicketsPerDay:4,friendBookingBonusPercent:33});
+  expect((await h.call(tierGet)).body.data.tiers.find(t=>t.tierKey==='gold')).toMatchObject({styleKey:'ocean',activityBonusPercent:8,pointTicketsPerUse:2,eventTicketsPerDay:4,friendBookingBonusPercent:33,companionBookingBonusPercent:17});
   expect((await h.call(tierGet,'manager')).status).toBe(403);
   await page.getByRole('button',{name:'載入會員條款'}).click();
   await expect(page.locator('#rootMerchantSettingsStatus')).toHaveText('已載入會員條款。');
@@ -2394,9 +2399,9 @@ async function openRootPending(page, {onRead, onConfirm, onDayCopy, onCancellati
   if(b.action==='platform.business.public')return ok({business:shop,name:'測試商家',features});
   if(b.action==='frontdesk.public'){
    expect(new URL(r.request().url()).pathname).toBe('/functions/v1/frontdesk-api');
-   expect(b).toEqual({action:'frontdesk.public',business:shop});
-   await onFrontdeskPublic?.();
-   return ok({business:shop,frontdesk:{enabled:true,loginChannelId:'2010791619',liffId:'2010791619-rootfixture'}});
+   expect(b).toEqual({action:'frontdesk.public',business:shop,includeCopyRoute:true});
+   const projection=await onFrontdeskPublic?.();
+   return ok({business:shop,frontdesk:{enabled:true,loginChannelId:'2010791619',liffId:'2010791619-rootfixture'},appendFrontdeskCopyLink:true,frontdeskCopyRoute:'https://liff.line.me/2010791619-rootfixture?business='+shop,...projection});
   }
   expect(b).toMatchObject({business:shop,surface:'admin',workbenchSession:'d'.repeat(64)});
   expect(b).not.toHaveProperty('idToken');
@@ -3005,6 +3010,7 @@ test('native root sees shared cancellation history in the ordinary booking filte
  const compact=card.locator('summary.booking-general-compact-summary');
  await expect(compact).toContainText('日期：2099-01-09');
  await expect(compact).toContainText('預約時間：10:00');
+ await expect(compact).toContainText('預約項目：合成服務');
  await compact.click();await expect(card).toHaveJSProperty('open',true);
  await expect(card.locator('.booking-received-summary')).toBeVisible();
  await expect(card.getByRole('button',{name:'確認取消'})).toHaveCount(0);
@@ -3013,7 +3019,7 @@ test('native root sees shared cancellation history in the ordinary booking filte
  await copy.click();
  await expect.poll(async()=>Boolean(await copy.getAttribute('title'))||
   await page.evaluate(()=>Boolean(window.fixtureCancellationCopies?.length))).toBe(true);
- if(await copy.getAttribute('title'))await copy.click();
+ if(await copy.getAttribute('title')){await expect(copy).toBeEnabled();await copy.click();}
  await expect.poll(()=>page.evaluate(()=>window.fixtureCancellationCopies?.length||0)).toBe(1);
  const content=await page.evaluate(()=>window.fixtureCancellationCopies[0]);
  expect(content).toMatch(/^------取消預約-----\n/);
@@ -3029,6 +3035,9 @@ test('native root sees shared cancellation history in the ordinary booking filte
  await expect.poll(()=>calls.filter(c=>c.action==='admin.booking.cancellation.records').length).toBe(2);
  await expect(page.getByRole('button',{name:'重新讀取取消預約'})).toBeEnabled();
  await copy.click();
+ await expect.poll(async()=>Boolean(await copy.getAttribute('title'))||
+  (await page.evaluate(()=>window.fixtureCancellationCopies?.length||0))===2).toBe(true);
+ if(await copy.getAttribute('title')){await expect(copy).toBeEnabled();await copy.click();}
  await expect.poll(()=>page.evaluate(()=>window.fixtureCancellationCopies?.length||0)).toBe(2);
  expect(await page.evaluate(()=>window.fixtureCancellationCopies[1])).toBe(content);
  const signal=revision=>page.evaluate(revision=>window.dispatchEvent(new CustomEvent('native-admin:booking-summary-updated',{
@@ -3044,6 +3053,9 @@ test('native root sees shared cancellation history in the ordinary booking filte
  await expect.poll(()=>reads).toBe(4);
  await expect(page.locator('#bookingCancellationReviewMessage')).toBeHidden();
  await copy.click();
+ await expect.poll(async()=>Boolean(await copy.getAttribute('title'))||
+  (await page.evaluate(()=>window.fixtureCancellationCopies?.length||0))===3).toBe(true);
+ if(await copy.getAttribute('title')){await expect(copy).toBeEnabled();await copy.click();}
  await expect.poll(()=>page.evaluate(()=>window.fixtureCancellationCopies?.length||0)).toBe(3);
  expect(await page.evaluate(()=>window.fixtureCancellationCopies[2])).toBe(content);
  await expect(filter).toContainText('取消預約');
@@ -3313,6 +3325,10 @@ test('native root copies a selected booking-calendar day through its workbench',
  const copy=workspace.getByRole('button',{name:'複製當日預約'});
  await expect(copy).toBeEnabled({timeout:4000});
  await copy.click();
+ await expect(workspace).toContainText('請再按一次複製');
+ expect(await page.evaluate(()=>window.fixtureDayCopy)).toBeUndefined();
+ await expect(copy).toBeEnabled();await copy.click();
+ await expect.poll(()=>page.evaluate(()=>window.fixtureDayCopy)).toContain('預約人：甲');
  const text=await page.evaluate(()=>window.fixtureDayCopy);
  expect(text).toContain('預約人：甲');
  expect(text).toContain('──────────');
@@ -5456,6 +5472,7 @@ const runNativeBookingSettings=focused=>async({page})=>{
   const monthMigration=read('20261223040000_booking_calendar_month_limit.sql');
   await h.db.exec(monthMigration.slice(monthMigration.indexOf('-- Root native')));
 
+
    const policyMigration=read('20261223043000_member_booking_technician_policy.sql');
    const setter=policyMigration.slice(policyMigration.indexOf('CREATE FUNCTION public.admin_member_booking_technician_policy('),policyMigration.indexOf('-- Check the final persisted assignments'));
    for(const tenant of [first,other]){
@@ -5467,6 +5484,12 @@ const runNativeBookingSettings=focused=>async({page})=>{
    await h.db.exec('ALTER TABLE public.members ADD COLUMN IF NOT EXISTS booking_allowed_technician_ids uuid[]');
    await h.db.exec(setter);
    await h.db.exec(read('20261223070600_member_booking_primary_lock.sql'));
+   await h.db.exec(read('20261224006000_member_primary_preference.sql'));
+  for(const tenant of [first,other])
+   await h.db.exec(`ALTER TABLE business_${tenant.id.replaceAll('-','')}.booking_settings ADD COLUMN append_frontdesk_copy_link boolean NOT NULL DEFAULT true`);
+  const copyPreference=read('20261224006600_booking_copy_frontdesk_preference.sql');
+  await h.db.exec(copyPreference.slice(copyPreference.indexOf('-- Root native')));
+
   }
 
   const typeSql=read('20260919084927_booking_service_type_completion_rewards.sql')
@@ -5532,6 +5555,21 @@ const runNativeBookingSettings=focused=>async({page})=>{
   expect(saved.maxAdvanceMonths).toBe(0);
   saved=(await check('admin.booking.settings.save',{...config,expectedUpdatedAt:saved.updatedAt,maxAdvanceMonths:null})).settings;
   expect(saved.maxAdvanceMonths).toBeNull();
+  // Root still has full management rights, but a disabled frontdesk cannot
+  // configure a URL preference; other booking settings remain editable.
+  expect(saved.frontdeskCopySettingAvailable).toBe(false);
+  expect((await call('admin.booking.settings.save',{...legacyConfig,expectedUpdatedAt:saved.updatedAt,appendFrontdeskCopyLink:false})).status).toBe(403);
+  await h.db.query("UPDATE platform_private.tenants SET features=features||'{\"frontdesk\":true}'::jsonb WHERE id=$1",[first.id]);
+  const copyConfig=(await check('admin.booking.manage.bootstrap')).settings;
+  expect(copyConfig).toMatchObject({frontdeskCopySettingAvailable:true,appendFrontdeskCopyLink:true});
+  saved=(await check('admin.booking.settings.save',{...legacyConfig,expectedUpdatedAt:copyConfig.updatedAt,appendFrontdeskCopyLink:false})).settings;
+  expect(saved).toMatchObject({appendFrontdeskCopyLink:false,maxAdvanceMonths:null});
+  expect((await h.db.query(`SELECT append_frontdesk_copy_link FROM business_${other.id.replaceAll('-','')}.booking_settings WHERE id=1`)).rows[0].append_frontdesk_copy_link).toBe(true);
+  saved=(await check('admin.booking.settings.save',{...legacyConfig,expectedUpdatedAt:saved.updatedAt})).settings;
+  expect(saved.appendFrontdeskCopyLink).toBe(false);
+  await h.db.query("UPDATE platform_private.tenants SET features=features||'{\"frontdesk\":false}'::jsonb WHERE id=$1",[first.id]);
+  expect((await check('admin.booking.manage.bootstrap')).settings).toMatchObject({frontdeskCopySettingAvailable:false,appendFrontdeskCopyLink:false});
+  expect((await call('admin.booking.settings.save',{...legacyConfig,expectedUpdatedAt:saved.updatedAt,appendFrontdeskCopyLink:true})).status).toBe(403);
   await h.db.exec('TRUNCATE public.api_rate_limits'); // New focused policy journey.
 
 
@@ -5554,16 +5592,31 @@ const runNativeBookingSettings=focused=>async({page})=>{
    expect((await h.db.query(`SELECT booking_allowed_technician_ids FROM business_${other.id.replaceAll('-','')}.members WHERE line_user_id=$1`,[lineUserId])).rows[0].booking_allowed_technician_ids).toBeNull();
    const cleared=await check('admin.booking.member-technicians.save',{...policy,expectedUpdatedAt:changed.member.updatedAt,allowedTechnicianIds:null});
    expect(cleared.member.allowedTechnicianIds).toBeNull();
+   expect(cleared.member.requirePrimaryTechnician).toBe(true);
+   expect((await call('admin.booking.member-technicians.save',{...policy,expectedUpdatedAt:cleared.member.updatedAt,requirePrimaryTechnician:'false'})).status).toBe(400);
+   const optionalTech=(await h.db.query(`insert into ${schema}.booking_technicians(name,is_active,created_by) values('可選技師',true,'fixture') returning id`)).rows[0].id;
+   const optional=await check('admin.booking.member-technicians.save',{...policy,expectedUpdatedAt:cleared.member.updatedAt,allowedTechnicianIds:[optionalTech],requirePrimaryTechnician:false});
+   expect(optional.member.requirePrimaryTechnician).toBe(false);expect(optional.primaryTechnicianId).toBe(technician);
+   expect(optional.member.allowedTechnicianIds).toEqual([optionalTech]);
+   expect((await check('admin.booking.member-technicians.get',{lineUserId})).member).toEqual(optional.member);
+   expect((await h.db.query(`select booking_require_primary_technician from business_${other.id.replaceAll('-','')}.members where line_user_id=$1`,[lineUserId])).rows[0].booking_require_primary_technician).toBeNull();
+
    await h.db.query('UPDATE platform_private.super_admins SET enabled=false WHERE line_user_id=$1',[h.root]);
    expect((await call('admin.booking.member-technicians.get',{lineUserId})).status).toBe(403);
    return;
   }
 
   const messages={expectedUpdatedAt:saved.updatedAt,requestId:crypto.randomUUID(),bookingNotice:'原表單預約規則',
-   pendingMessage:'請候確認',reminderMessage:'請準時',onsiteEditMessage:'請至現場詢問',holidayNotice:'',outOfRangeNotice:''};
+   pendingMessage:'請候確認',reminderMessage:'請準時',onsiteEditMessage:'請至現場詢問'};
+  await h.db.exec(`update ${schema}.booking_settings set holiday_notice='native old holiday',out_of_range_notice='native old range'`);
+  messages.expectedUpdatedAt=(await check('admin.booking.manage.bootstrap')).settings.updatedAt;
   const updated=await check('admin.booking.messages.save',messages);
   expect(updated.messages.pendingMessage).toBe('請候確認');
   expect(await check('admin.booking.messages.save',messages)).toEqual(updated);
+  const legacyMessage={...messages,expectedUpdatedAt:updated.updatedAt,requestId:crypto.randomUUID(),holidayNotice:'ignore holiday',outOfRangeNotice:'ignore range'};
+  const legacySaved=await check('admin.booking.messages.save',legacyMessage);
+  expect(await check('admin.booking.messages.save',legacyMessage)).toEqual(legacySaved);
+  expect((await h.db.query(`select holiday_notice,out_of_range_notice from ${schema}.booking_settings where id=1`)).rows[0]).toEqual({holiday_notice:'native old holiday',out_of_range_notice:'native old range'});
   const resource=await check('admin.booking.resources.bootstrap');
   expect(resource.technicians).toEqual(expect.arrayContaining([expect.objectContaining({technicianId:technician})]));
   expect(resource.settings).toMatchObject({allowMemberOnsiteFemale:true,allowMemberOnsiteGeneral:false});
@@ -8657,11 +8710,26 @@ test('native booking no-show retains scope and requires manual confirmation: '+m
    }else{
      const submit=modal.getByRole('button',{name:'確認標記爽約'});
      await expect(modal).toBeVisible();
-     await submit.click();
+     await expect(submit).toBeDisabled();
+     let prematureDialog=false;
+     const discardPremature=async dialog=>{prematureDialog=true;await dialog.dismiss();};
+     page.on('dialog',discardPremature);
+     await modal.locator('form').evaluate(form=>form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));
+     page.off('dialog',discardPremature);
+     expect(prematureDialog).toBe(false);
      expect(calls.filter(c=>c.action==='admin.booking.status.no-show')).toHaveLength(0);
      await modal.getByRole('checkbox',{name:/我已人工核對/}).check();
-     page.once('dialog',async dialog=>{expect(dialog.message()).toContain('確認標記爽約');await dialog.accept();});
+     await expect(submit).toBeEnabled();
+     // The shared capture handler still requires a second, explicit
+     // confirmation. Playwright otherwise auto-dismisses native dialogs.
+     let dismissed=false,accepted=false;
+     page.once('dialog',async dialog=>{expect(dialog.message()).toContain('確認標記爽約');dismissed=true;await dialog.dismiss();});
      await submit.click();
+     expect(dismissed).toBe(true);
+     await expect(modal).toBeVisible();await expect(submit).toBeEnabled();
+     expect(calls.filter(c=>c.action==='admin.booking.status.no-show')).toHaveLength(0);
+     page.once('dialog',async dialog=>{expect(dialog.message()).toContain('確認標記爽約');accepted=true;await dialog.accept();});
+     await submit.click();expect(accepted).toBe(true);
      if(mode==='uncertain'){
        await expect(submit).toBeDisabled();
        await expect(modal.getByRole('button',{name:'返回'})).toBeEnabled();
@@ -8856,7 +8924,7 @@ test('native completed order uses the ordinary correction editor: '+mode,async({
  if(mode==='saved')expect(calls.filter(c=>c.action==='admin.booking.status.records').map(c=>c.view)).toEqual(['completed','completed']);
 });
 
-for(const mode of ['history','pending','day','stale','fallback','fallback-expiry','incomplete','legacy','revoked','cancelled'])
+for(const mode of ['history','pending','day','stale','fallback','fallback-expiry','fallback-invalidation','incomplete','legacy','revoked','cancelled'])
 test('native collapsed copy reads verified details only on explicit click: '+mode,async({page})=>{
  await page.addInitScript(fallback=>{
   window.ClipboardItem=fallback?undefined:class{constructor(data){this.data=data;}};
@@ -8872,7 +8940,9 @@ test('native collapsed copy reads verified details only on explicit click: '+mod
  const gate=new Promise(resolve=>{release=resolve;});
  const started=new Promise(resolve=>{signal=resolve;});
  const people=[{position:1,gender:'female',technicianName:'技師甲',items:[{serviceTitle:'合成項目',quantity:1}]}];
+ let copyEnabled=true;
  const {queueTab,calls}=await openRootPending(page,{
+  onFrontdeskPublic:()=>copyEnabled?{}:{appendFrontdeskCopyLink:false,frontdeskCopyRoute:''},
   onStatusRecords:({body,ok})=>ok({bookings:body.view===(mode==='cancelled'?'all':'confirmed')?[booking]:[]}),
   onRead:({ok})=>ok({bookings:mode==='pending'?[booking]:[],rejectionReasons:[]}),
   onEditList:({ok})=>ok({bookings:[booking],groups:{}}),
@@ -8914,6 +8984,20 @@ test('native collapsed copy reads verified details only on explicit click: '+mod
   await copy.click();
   await expect(copy).toHaveText('再點一次複製');
   expect(calls.filter(c=>c.action==='admin.booking.record.detail')).toHaveLength(2);
+  return;
+ }else if(mode==='fallback-invalidation'){
+  await expect(copy).toHaveText('再點一次複製');
+  copyEnabled=false;
+  await page.evaluate(()=>window.BookingCopyText.invalidateFrontdesk());
+  await copy.click();
+  await expect(copy).toHaveText('再點一次複製');
+  expect(await page.evaluate(()=>window.fixtureBookingCopies||[])).toHaveLength(0);
+  expect(calls.filter(c=>c.action==='admin.booking.record.detail')).toHaveLength(2);
+  await copy.click();
+  await expect.poll(()=>page.evaluate(()=>window.fixtureBookingCopies?.length||0)).toBe(1);
+  const updated=(await page.evaluate(()=>window.fixtureBookingCopies))[0];
+  expect(updated).toContain('預約人：林小姐');
+  expect(updated).not.toContain('https://liff.line.me/');
   return;
  }else if(mode==='incomplete'){
   await expect(copy).toHaveText('無法複製，請更新預約');
@@ -9086,15 +9170,24 @@ test('native no-show restore returns corrected row to confirmed, scoped to selec
  let status='no_show';const rowData=()=>({bookingId,updatedAt,bookingDate:'2026-01-08',startTime:'10:00',endTime:'11:00',startAt:'2026-01-08T10:00:00+08:00',endAt:'2026-01-08T11:00:00+08:00',status,bookingSource:'member',memberDisplayName:'合成撤銷爽約',noShowAt:'2026-01-08T11:00:00+08:00',items:[]});
  const {queueTab,calls}=await openRootPending(page,{onRead:({ok})=>ok({bookings:[],rejectionReasons:[]}),onStatusRecords:({body,ok})=>ok({bookings:body.view===status?[rowData()]:[]}),
  onRecordDetail:({ok})=>ok({bookingId,updatedAt,contact:{bookingId},group:{participants:[],partySize:0}}),
- onNoShowRestore:({ok,body})=>{expect(body).toMatchObject({bookingId,expectedUpdatedAt:updatedAt,adminNote:'誤判核對'});status='confirmed';return ok({booking:{bookingId,status},alreadyApplied:false});}});
+ onNoShowRestore:({ok,body})=>{expect(body).toMatchObject({bookingId,expectedUpdatedAt:updatedAt});expect(body.adminNote).toBeUndefined();status='confirmed';return ok({booking:{bookingId,status},alreadyApplied:false});}});
  await queueTab.click();await page.locator('[data-booking-filter=no_show]').click();
  const row=page.locator('#bookingAdminQueue [data-booking-id="'+bookingId+'"]');
  await row.locator('summary').click();await row.getByRole('button',{name:'撤銷爽約'}).click();
- const modal=page.locator('#bookingAdminCrudModal');await modal.getByLabel('撤銷原因').fill('誤判核對');
- page.once('dialog',async d=>{await d.accept();});await modal.getByRole('button',{name:'確認撤銷'}).click();
+ const modal=page.locator('#bookingAdminCrudModal');await expect(modal.locator('[name=reason]')).toHaveCount(0);
+ const restore=modal.getByRole('button',{name:'確認撤銷'});
+ let dismissed=false,accepted=false;
+ page.once('dialog',async dialog=>{expect(dialog.message()).toContain('撤銷爽約');dismissed=true;await dialog.dismiss();});
+ await restore.click();expect(dismissed).toBe(true);
+ await expect(modal).toBeVisible();await expect(restore).toBeEnabled();
+ expect(calls.filter(c=>c.action==='admin.booking.status.no-show-restore')).toHaveLength(0);
+ page.once('dialog',async dialog=>{expect(dialog.message()).toContain('撤銷爽約');accepted=true;await dialog.accept();});
+ await restore.click();expect(accepted).toBe(true);
  await expect(modal).toBeHidden();await expect(row.locator('.booking-admin-status')).toHaveText('已確認');
  expect(calls.filter(c=>c.action==='admin.booking.status.no-show-restore')).toHaveLength(1);
  await expect(row.getByRole('button',{name:'撤銷爽約'})).toHaveCount(0);
+ if(!(await row.evaluate(el=>el.open)))await row.locator('summary').click();
+ await expect(row.locator('[data-no-show-id]')).toBeEnabled();
 });
 
 test('AC-952-UI-001 reply recognition is default off and explicitly saves scoped room and minutes',async({page})=>{
@@ -9117,6 +9210,7 @@ test('AC-952-UI-001 reply recognition is default off and explicitly saves scoped
  const enabled=page.getByLabel('啟用 LINE 預約回覆辨識');
  await expect(enabled).not.toBeChecked();
  await expect(page.getByText('回覆來源待人工確認',{exact:false})).toBeVisible();
+ await expect(page.getByText('目前儲存設定不會啟動手機或通知會員',{exact:false})).toBeVisible();
  await enabled.check();
  await page.getByLabel('檢查間隔（分鐘）').fill('25');
  await page.getByLabel('甲櫃檯',{exact:true}).check();

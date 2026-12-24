@@ -175,7 +175,7 @@ html[data-theme="dark"] .booking-day-footer .booking-day-out-of-range-notice {
 #bookingDateList #nextMonthButton { grid-column: 3; grid-row: 1; }
 .booking-date-list-status { margin: 0; color: var(--theme-text-muted); font-size: 13px; line-height: 1.5; }
 .booking-date-cards { display: grid; gap: 8px; }
-#bookingView :is(#bookingDateList, #bookingPendingLimitRecords) .booking-date-item.calendar-day {
+#bookingView :is(#bookingDateList, #bookingPendingLimitRecords, #bookingNoShowHistory) .booking-date-item.calendar-day {
   display: flex; flex-wrap: wrap; flex-direction: row; align-items: center; justify-content: flex-start; gap: 6px 12px;
   width: 100%; min-width: 0; min-height: 48px; padding: 10px 14px; border-radius: 12px;
   border: 1px solid var(--theme-border-strong); background: var(--theme-surface-raised);
@@ -196,18 +196,18 @@ html[data-theme="dark"] .booking-day-footer .booking-day-out-of-range-notice {
 
 /* Keep the date, existing reservations and roster names distinct on phones. */
 @media (max-width: 480px) {
-  #bookingView :is(#bookingDateList, #bookingPendingLimitRecords) .booking-date-item.calendar-day {
+  #bookingView :is(#bookingDateList, #bookingPendingLimitRecords, #bookingNoShowHistory) .booking-date-item.calendar-day {
     position: relative; column-gap: 9px; row-gap: 5px;
     padding: 11px 32px 11px 12px;
   }
-  :is(#bookingDateList, #bookingPendingLimitRecords) .booking-date-item::after {
+  :is(#bookingDateList, #bookingPendingLimitRecords, #bookingNoShowHistory) .booking-date-item::after {
     content: ''; position: absolute; inset-inline-end: 13px; inset-block-start: 18px;
     width: 7px; height: 7px; border-block-start: 2px solid currentColor;
     border-inline-end: 2px solid currentColor; opacity: .55; transform: rotate(45deg);
     pointer-events: none;
   }
-  :is(#bookingDateList, #bookingPendingLimitRecords) .booking-date-label,
-  :is(#bookingDateList, #bookingPendingLimitRecords) .booking-date-item .calendar-booking-times { flex-basis: 100%; }
+  :is(#bookingDateList, #bookingPendingLimitRecords, #bookingNoShowHistory) .booking-date-label,
+  :is(#bookingDateList, #bookingPendingLimitRecords, #bookingNoShowHistory) .booking-date-item .calendar-booking-times { flex-basis: 100%; }
 }
 
 .booking-date-item .booking-date-roster-only { color: var(--theme-text-muted, #51645a); }
@@ -215,16 +215,16 @@ html[data-theme="dark"] .booking-day-footer .booking-day-out-of-range-notice {
 #bookingPendingLimitRecords { list-style: none; padding: 0; margin: 0; }
 /* A single date can contain both statuses. Color each existing time strip,
    never the date card; legacy rows without verified status remain neutral. */
-#bookingView :is(#bookingDateList, #bookingPendingLimitRecords) .booking-date-item .calendar-booking-times small {
+#bookingView :is(#bookingDateList, #bookingPendingLimitRecords, #bookingNoShowHistory) .booking-date-item .calendar-booking-times small {
   min-width: 0; max-width: 100%; padding: 3px 8px; white-space: normal;
   overflow-wrap: anywhere; overflow: visible; text-align: left;
   background: var(--theme-surface-muted); color: var(--theme-text);
   font-size: 12px; line-height: 1.5; font-weight: 750;
 }
-#bookingView :is(#bookingDateList, #bookingPendingLimitRecords) .calendar-booking-times small[data-booking-time-status="pending"] {
+#bookingView :is(#bookingDateList, #bookingPendingLimitRecords, #bookingNoShowHistory) .calendar-booking-times small[data-booking-time-status="pending"] {
   background: var(--theme-warning-soft); color: var(--theme-warning-text);
 }
-#bookingView :is(#bookingDateList, #bookingPendingLimitRecords) .calendar-booking-times small[data-booking-time-status="confirmed"] {
+#bookingView :is(#bookingDateList, #bookingPendingLimitRecords, #bookingNoShowHistory) .calendar-booking-times small[data-booking-time-status="confirmed"] {
   background: var(--theme-positive-soft); color: var(--theme-positive-text);
 }
 
@@ -262,10 +262,15 @@ html[data-theme="dark"] .booking-day-footer .booking-day-out-of-range-notice {
 .booking-no-show-policy h3{font-size:15px;margin:0 0 4px}
 .booking-no-show-policy p{font-size:14px;margin:0}
 
-#bookingView :is(#bookingDateList, #bookingPendingLimitRecords) .calendar-booking-times small[data-booking-time-status="no_show"] {background:var(--theme-danger-soft);color:var(--theme-danger-text);}
-#bookingView :is(#bookingDateList, #bookingPendingLimitRecords) .calendar-booking-times small[data-booking-time-status="uncancellable"] {background:var(--theme-warning-soft);color:var(--theme-warning-text);}
+#bookingView :is(#bookingDateList, #bookingPendingLimitRecords, #bookingNoShowHistory) .calendar-booking-times small[data-booking-time-status="no_show"] {background:var(--theme-danger-soft);color:var(--theme-danger-text);}
+#bookingView :is(#bookingDateList, #bookingPendingLimitRecords, #bookingNoShowHistory) .calendar-booking-times small[data-booking-time-status="uncancellable"] {background:var(--theme-warning-soft);color:var(--theme-warning-text);}
 
 .booking-restriction-notice{box-sizing:border-box;min-width:0;max-width:100%;padding:12px 14px;margin:0 0 12px;border:1px solid var(--theme-warning-text);border-radius:12px;background:var(--theme-warning-soft);color:var(--theme-warning-text);overflow-wrap:anywhere;line-height:1.6}
 .booking-restriction-notice h3{font-size:16px;margin:0 0 4px}
 .booking-restriction-notice p{font-size:14px;margin:0}
 #bookingView[data-booking-restricted] :is(#bookingDateInstructions,#bookingDatePreviewStatus,#bookingDateTechnicianFilter,#bookingTechnicianLeaveStatus,#bookingDateListPhone,#bookingTicketGuide){display:none!important}
+
+.booking-no-show-history{display:grid;gap:8px;margin-block:12px;min-width:0}
+.booking-no-show-history h3{margin:0;color:var(--theme-text)}
+.booking-no-show-history-list{display:grid;gap:8px;min-width:0}
+#bookingDayModal[data-no-show-history-only] #bookingSnapshotHistory{display:none!important}

@@ -84,3 +84,16 @@ test('AC-006: memberBookingSettings applies tier override to actual booking sett
  assert.equal(fallback.settings.min_advance_days,7);
  assert.equal(fallback.settings.max_advance_days,30);
 });
+
+test('legacy single-member settings respect only a stored optional-primary preference while retaining tier bounds',async()=>{
+ const begin=booking.indexOf('async function memberBookingSettings('),end=booking.indexOf('\n}\n',begin)+2;
+ const {memberBookingPrimarySettings}=await import('../supabase/functions/_shared/member-booking-technician-policy.mjs');
+ const cfg={primary_technician_id:'10000000-0000-4000-8000-000000000001',require_primary_technician:true,min_advance_days:7,max_advance_days:30};
+ const callable=vm.runInNewContext(stripTypeScriptTypes(booking.slice(begin,end))+'\nmemberBookingSettings',{
+  Promise,Number,bookingSettings:async()=>cfg,bookingTierPrivileges:async()=>({minOnlineBookingDays:0,maxOnlineBookingDays:14}),memberBookingPrimarySettings});
+ const optional=await callable({}, {id:'member-A',booking_require_primary_technician:false});
+ assert.equal(optional.settings.require_primary_technician,false);assert.equal(optional.settings.primary_technician_id,cfg.primary_technician_id);
+ assert.equal(optional.settings.min_advance_days,0);assert.equal(optional.settings.max_advance_days,14);
+ const forged=await callable({}, {id:'member-B',requirePrimaryTechnician:false});
+ assert.equal(forged.settings.require_primary_technician,true);assert.equal(cfg.require_primary_technician,true);
+});

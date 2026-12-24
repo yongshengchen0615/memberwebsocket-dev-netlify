@@ -79,7 +79,7 @@
     const quotaInfo=live(quotaSection);
     const replySection=node('details');replySection.className='mobilerun-section mobilerun-reply-section';replySection.hidden=true;
     replySection.append(node('summary','LINE 預約回覆辨識'));
-    const replyHint=node('p','只辨識引用原始預約的明確成功回覆；其他訊息不通知會員。辨識尚待實機確認，目前儲存設定不會啟動手機。');
+    const replyHint=node('p','只辨識引用原始預約的明確成功回覆；其他訊息不通知會員。已確認 LINE 引用可找到原始預約；自動辨識仍待安全驗證，目前儲存設定不會啟動手機或通知會員。');
     replyHint.className='hint';replySection.append(replyHint);
     const replyForm=node('form');replyForm.className='mobilerun-reply-form';replySection.append(replyForm);
     const replyEnabled=input(replyForm,'啟用 LINE 預約回覆辨識','input',{type:'checkbox',disabled:true});

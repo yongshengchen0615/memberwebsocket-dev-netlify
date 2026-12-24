@@ -26,7 +26,7 @@ export function formatRelayBooking(booking,{allowContact=false,allowNotes=false,
   const header=booking.eventKind==='cancelled'?'-----取消預約-----\n':'';
   const text=globalThis.BookingCopyText.formatClipboard(sanitized,{includePhone:allowContact});
   const frontdeskText=text.replace(/^日期：([^\n]+)\n時間：/,'預約日期：$1\n預約時間：');
-  return header+(frontdeskFormat?frontdeskText:text)+(replyReference?'\n預約識別碼：'+replyReference:'');
+  return (replyReference?'預約識別碼：'+replyReference+'\n':'')+header+(frontdeskFormat?frontdeskText:text);
 }
 
 export function classifyRelayTask(job,task) {
@@ -123,7 +123,7 @@ export async function relayTick({queue,phone,onReceiptDiagnostic,onQueueWait,onW
   try{
     const [device,initial]=await Promise.all([phone.status(),queue.snapshot(lease)]);
     let snapshot=initial;
-    const replyResult=await replyWorkerTick({queue,phone,lease,snapshot,device});
+    const replyResult=await replyWorkerTick({queue,phone,lease,snapshot,device,onTaskMetrics});
     if(replyResult!==null)return replyResult;
     if(device.busy===false&&device.state==='ready'&&snapshot.phase==='starting'){
       // At startup, reconcile readiness and reserve a stop in one atomic

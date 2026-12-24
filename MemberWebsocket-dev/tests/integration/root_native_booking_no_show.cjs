@@ -152,6 +152,74 @@ async function verify(setup) {
     await q("select S.admin_booking_no_show($1,'revoke',$2)",[owner,{bookingId:counted,reason:'誤判',expectedUpdatedAt:(await read(counted)).updated_at}]);
     assert.equal((await policy.status()).restricted,false,'取消由此事件造成的限制');
     assert.equal((await read(counted)).status,'confirmed');
+    // Exercise the metadata backfill with real removal guards installed.
+    await db.exec(migration('20261128214500_member_removal_booking_risk_cleanup.sql'));
+    const remarkFile=path.resolve(__dirname,'../../supabase/migrations/20261224090000_booking_no_show_remark.sql');
+    const oldHistory=(await q('select marked_at::text,marked_by,revoked_at::text,revoked_by,revoke_reason from S.booking_no_show_events where booking_id=$1',[counted]))[0];
+    if(fs.existsSync(remarkFile))await db.exec(fs.readFileSync(remarkFile,'utf8'));
+    const restoredVersion=(await read(counted)).updated_at;
+    await assert.rejects(q("update S.bookings set status='no_show' where id=$1",[counted]),/BOOKING_NO_SHOW_NOT_ALLOWED/);
+    assert.deepEqual((await q("select S.admin_mark_booking_no_show($1,$2,$3,'重新核對') result",[owner,counted,restoredVersion]))[0].result,{alreadyApplied:false});
+    const againMarked=(await read(counted)).updated_at;
+    assert.deepEqual((await q("select S.admin_mark_booking_no_show($1,$2,$3,'重新核對') result",[owner,counted,restoredVersion]))[0].result,{alreadyApplied:true});
+    await assert.rejects(q("select S.admin_mark_booking_no_show($1,$2,$3,'過期核對')",[owner,counted,countedVersion]),/BOOKING_CONFLICT/);
+    assert.equal((await policy.status()).restricted,true);
+    const history=await q('select id,marked_at::text,marked_by,revoked_at::text,revoked_by,revoke_reason from S.booking_no_show_events where booking_id=$1 order by marked_at',[counted]);
+    assert.equal(history.length,2);
+    assert.deepEqual(Object.fromEntries(Object.entries(history[0]).filter(([k])=>k!=='id')),oldHistory);
+    assert.notEqual(history[0].id,history[1].id);
+    assert.equal(history[1].revoked_at,null);
+    assert.deepEqual(await q('select source_event_id,revoked_at is null active from S.booking_restrictions where source_booking_id=$1 order by starts_at',[counted]),[{source_event_id:history[0].id,active:false},{source_event_id:history[1].id,active:true}]);
+    await q("select S.admin_booking_no_show($1,'revoke',$2)",[owner,{bookingId:counted,expectedUpdatedAt:againMarked}]);
+    assert.equal((await read(counted)).status,'confirmed');
+    assert.equal((await policy.status()).restricted,false);
+    const latest=(await q('select revoked_by,revoke_reason from S.booking_no_show_events where id=$1',[history[1].id]))[0];
+    assert.deepEqual(latest,{revoked_by:owner,revoke_reason:null});
+    await q("select S.admin_booking_no_show($1,'revoke',$2)",[owner,{bookingId:counted,expectedUpdatedAt:againMarked}]);
+    assert.equal((await q("select count(*)::int n from S.booking_audit_events where target_id=$1 and action='BOOKING_NO_SHOW_REVOKED'",[counted]))[0].n,2);
+    const thirdVersion=(await read(counted)).updated_at;
+    assert.equal((await call({booking:counted,expected:thirdVersion})).alreadyApplied,false);
+    await assert.rejects(q("select S.admin_booking_no_show($1,'revoke',$2)",[owner,{bookingId:counted,expectedUpdatedAt:againMarked}]),/BOOKING_CONFLICT/);
+    const thirdMarked=(await read(counted)).updated_at;
+    const noReasonRoot=()=>db.transaction(async tx=>{
+      await tx.exec('set local role service_role');
+      return (await tx.query('select public.platform_root_native_booking_no_show_restore($1,$2,$3,$4,$5) result',[t.slug,hash,counted,thirdMarked,null])).rows[0].result;
+    });
+    assert.equal((await noReasonRoot()).alreadyApplied,false);
+    assert.equal((await noReasonRoot()).alreadyApplied,true);
+    assert.equal((await q('select count(*)::int n from S.booking_no_show_events where booking_id=$1 and revoked_at is null',[counted]))[0].n,0);
+    assert.equal((await policy.status()).restricted,false);
+    await assert.rejects(q("select S.admin_booking_no_show($1,'release',$2)",[owner,{}]),/INVALID_APPEAL_REASON/);
+    // PostgreSQL CI runs the same fixture and additionally demonstrates
+    // true row-lock serialization of repeated mark/revoke requests.
+    if(typeof db.connect==='function'){
+      const a=await db.connect(), c=await db.connect();
+      const pid=(await c.query('select pg_backend_pid() pid')).rows[0].pid;
+      assert.notEqual((await a.query('select pg_backend_pid() pid')).rows[0].pid,pid);
+      const waitForLock=async()=>{
+        for(let attempt=0;attempt<100;attempt++){
+          if((await db.query('select wait_event_type from pg_stat_activity where pid=$1',[pid])).rows[0]?.wait_event_type==='Lock')return;
+          await new Promise(resolve=>setTimeout(resolve,20));
+        }
+        throw Error('EXPECTED_SECOND_CONNECTION_LOCK_WAIT');
+      };
+      const concurrent=async(sql,args)=>{
+        await a.query('begin');
+        try{
+          assert.equal((await a.query(sql,args)).rows[0].result.alreadyApplied,false);
+          const second=c.query(sql,args);second.catch(()=>{});
+          await waitForLock();await a.query('commit');
+          assert.equal((await second).rows[0].result.alreadyApplied,true);
+        }catch(error){await a.query('rollback');throw error;}
+      };
+      const version=(await read(counted)).updated_at;
+      await concurrent(`select ${s}.admin_mark_booking_no_show($1,$2,$3,'Concurrent fixture') result`,[owner,counted,version]);
+      assert.equal((await q('select count(*)::int n from S.booking_no_show_events where booking_id=$1 and revoked_at is null',[counted]))[0].n,1);
+      assert.equal((await policy.status()).restricted,true);
+      await concurrent(`select ${s}.admin_restore_booking_no_show($1,$2,$3,null) result`,[owner,counted,(await read(counted)).updated_at]);
+      assert.equal((await q('select count(*)::int n from S.booking_no_show_events where booking_id=$1 and revoked_at is null',[counted]))[0].n,0);
+      assert.equal((await policy.status()).restricted,false);
+    }
     const newer=await h.approve(owner,'no-show-newly-provisioned');
     const signed=(await db.query('select pg_get_functiondef($1::regprocedure) definition',
       [newer.runtime_schema+'.admin_mark_booking_no_show(text,uuid,timestamptz,text)'])).rows[0].definition;
@@ -159,12 +227,20 @@ async function verify(setup) {
     const futureRisk=(await db.query('select pg_get_functiondef($1::regprocedure) definition',[newer.runtime_schema+'.booking_record_no_show()'])).rows[0].definition;
     assert.match(futureRisk,/new\.start_at at time zone 'Asia\/Taipei'/i);
     assert.doesNotMatch(futureRisk,/new\.end_at/);
+    assert.match(futureRisk,/source_event_id/);
+    assert.equal((await db.query("select count(*)::int n from pg_indexes where schemaname=$1 and indexname='booking_no_show_one_active'",[newer.runtime_schema])).rows[0].n,1);
     // Older provisioning chain reinstalls the policy functions; the restore installer must safely reapply.
     await db.query('select platform_private.install_booking_risk($1)',[newer.runtime_schema]);
     await db.query('select platform_private.install_booking_no_show_restore($1)',[newer.runtime_schema]);
     await db.query('select platform_private.install_booking_no_show_restore($1)',[newer.runtime_schema]);
     const futureRestore=(await db.query('select pg_get_functiondef($1::regprocedure) definition',[newer.runtime_schema+'.admin_booking_no_show(text,text,jsonb)'])).rows[0].definition;
     assert.match(futureRestore,/admin_restore_booking_no_show/);
+    await db.query('select platform_private.install_booking_no_show_remark($1)',[newer.runtime_schema]);
+    await db.query('select platform_private.install_booking_no_show_remark($1)',[newer.runtime_schema]);
+    const restoredRisk=(await db.query('select pg_get_functiondef($1::regprocedure) definition',[newer.runtime_schema+'.admin_booking_no_show(text,text,jsonb)'])).rows[0].definition;
+    assert.match(restoredRisk,/p_action<>''?revoke''? and reason is null/);
+    const finalTrigger=(await db.query('select pg_get_functiondef($1::regprocedure) definition',[newer.runtime_schema+'.booking_record_no_show()'])).rows[0].definition;
+    assert.match(finalTrigger,/source_event_id/);
   } finally {await db.close();}
 }
 module.exports={name,verify};

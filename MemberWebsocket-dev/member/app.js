@@ -162,6 +162,7 @@
       if (result.consentRequired && state.profile.profileComplete) {
         await completeLoginProgress('請確認更新後的條款');
         showStartupView('termsRenew');
+        announceTourReady(state.profile);
         return;
       }
       if (!state.profile.profileComplete || state.profile.membershipRequired) {
@@ -199,16 +200,23 @@
       renderPhoneVerificationControls();
       updateTerms(latest.terms);
       if (latest.consentRequired && profile.profileComplete) {
+        const changed = els.termsRenewView.classList.contains('hidden');
         setView('termsRenew');
+        if (changed) announceTourReady(profile);
         return;
       }
       if (!profile.profileComplete || profile.membershipRequired) {
-        if (!els.memberView.classList.contains('hidden')) setView('profileSetup');
+        if (!els.memberView.classList.contains('hidden')) {
+          setView('profileSetup');
+          announceTourReady(profile);
+        }
         return;
       }
       if (await returnAfterJoin(profile)) return;
+      const changed = els.memberView.classList.contains('hidden');
       renderProfile(profile);
       setView('member');
+      if (changed) announceTourReady(profile);
     };
     // Subscribe regardless of the initial view so later authorization and
     // membership changes render even while setup or new terms are open.

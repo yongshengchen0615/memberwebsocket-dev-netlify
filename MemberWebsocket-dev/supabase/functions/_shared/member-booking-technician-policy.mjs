@@ -11,12 +11,20 @@ export function memberTechnicianIds(member) {
 export function memberTechnicianAllowed(allowed,id){
  return allowed===null || validId(id)&&allowed.has(id.toLowerCase());
 }
+// Derive the member policy from the verified member row only. Never accept a
+// client-supplied setting or mutate the shared merchant configuration.
+export function memberBookingPrimarySettings(settings,member){
+ const designated=validId(settings?.primary_technician_id);
+ const override=member?.booking_require_primary_technician;
+ const required=designated && (override===true || (override!==false && settings?.require_primary_technician===true));
+ return {...settings,require_primary_technician:required,member_primary_optional:designated && override===false};
+}
 // Onsite is not permission to name unassigned staff. For a restricted member
 // only an additional guest with the first participant explicitly on the
-// required permitted primary may use a merchant-enabled onsite mode. Actual
+// designated permitted primary (even if this member may opt out) may use a merchant-enabled onsite mode. Actual
 // service/gender mode and availability are validated by the group paths.
 export function memberGuestOnsiteOptionsAllowed(allowed,settings){
- return allowed===null || settings?.require_primary_technician===true &&
+ return allowed===null || (settings?.require_primary_technician===true || settings?.member_primary_optional===true) &&
   Number(settings?.max_party_size)>=2 && memberTechnicianAllowed(allowed,settings?.primary_technician_id) &&
   (settings?.allow_member_onsite_general===true || settings?.allow_member_onsite_female===true);
 }
@@ -55,9 +63,12 @@ export function memberTechnicianPolicyInput(body,write){
  const allowedTechnicianIds=body.allowedTechnicianIds;
  if(typeof expectedUpdatedAt!=='string'||expectedUpdatedAt.length>80||!Number.isFinite(Date.parse(expectedUpdatedAt))
     ||!Object.hasOwn(body,'allowedTechnicianIds'))return null;
- if(allowedTechnicianIds===null)return {lineUserId,expectedUpdatedAt,allowedTechnicianIds};
+ const hasPrimary=Object.hasOwn(body,'requirePrimaryTechnician');
+ if(hasPrimary && typeof body.requirePrimaryTechnician!=='boolean')return null;
+ const primary=hasPrimary?{requirePrimaryTechnician:body.requirePrimaryTechnician}:{};
+ if(allowedTechnicianIds===null)return {lineUserId,expectedUpdatedAt,allowedTechnicianIds,...primary};
  if(!Array.isArray(allowedTechnicianIds)||allowedTechnicianIds.length>500||allowedTechnicianIds.some(id=>!validId(id)))return null;
  const ids=allowedTechnicianIds.map(id=>id.toLowerCase());
  if(new Set(ids).size!==ids.length)return null;
- return {lineUserId,expectedUpdatedAt,allowedTechnicianIds:ids};
+ return {lineUserId,expectedUpdatedAt,allowedTechnicianIds:ids,...primary};
 }

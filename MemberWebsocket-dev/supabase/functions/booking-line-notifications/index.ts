@@ -377,7 +377,7 @@ serveBusiness('booking-line-notifications',async (request: Request) => {
         }
         if (job.channel === 'member' && String(job.event_key || '').includes(':completed:') && job.booking_id) {
           const settlement = await db.from('booking_completion_settlements')
-            .select('service_minutes,reward_details')
+            .select('service_minutes,reward_details,correction_context')
             .eq('booking_id', job.booking_id)
             .maybeSingle();
           if (!settlement.error && settlement.data) {
@@ -398,7 +398,7 @@ serveBusiness('booking-line-notifications',async (request: Request) => {
           if (adminCopyAllowed) {
             try {
               const current = await loadAdminCopyText(db, job.booking_id);
-              deliveryJob = {...deliveryJob,...current,bookingStatus:current.status,adminCopyFrontdeskRoute:frontdeskRouteForStore(businessContext())};
+              deliveryJob = {...deliveryJob,...current,bookingStatus:current.status,adminCopyFrontdeskRoute:await frontdeskRouteForStore(db,businessContext()?.slug || '')};
             } catch {
               // The original notice can still be delivered with the authenticated
               // booking link. A copy-data failure must not change routing or retry.

@@ -400,12 +400,17 @@ test('AC-FD-AUTO-002: saved redirect is private to verified LINE users and only 
  const {createFrontdeskHandler}=await import('../../supabase/functions/_shared/frontdesk-handler.mjs');
  const target='https://help.example.test/frontdesk-wait',tenant='10000000-0000-4000-8000-000000000007';
  let staff=null,tracked=false,proof=false,verified=true;
+ let copyReads=0,copyAllowed=true;
  const desk=createFrontdeskHandler({allowedOrigins:new Set(['https://allowed.test']),encryptionKey:()=>assert.fail('no secrets'),
   verifyIdentity:async token=>{assert.equal(token,'synthetic-staff');if(!verified)throw Error('unverified');return {lineUserId:'U'+'4'.repeat(32),issuedAtMs:Date.now()};},
   fetchImpl:()=>assert.fail('no provider call'), db:{rpc:async(name,args)=>{
    if(name==='consume_api_rate_limit')return {data:true};
    if(name==='platform_frontdesk_context')return {data:{id:tenant,slug:'shop-a',name:'合成商家',frontdesk:{
     enabled:true,liffId:'2010999999-desk',loginChannelId:'2010999999',...(tracked?{notificationSource:'borrowed'}:{}),pendingRedirectUrl:target}}};
+   if(name==='platform_booking_copy_frontdesk'){
+    copyReads++;assert.equal(args.p_tenant_id,tenant);
+    return {data:{business:'shop-a',appendFrontdeskCopyLink:copyAllowed,frontdeskCopyRoute:copyAllowed?'https://liff.line.me/2010999999-desk?business=shop-a':'',private:'must not expose'}};
+   }
    if(name==='platform_frontdesk_notification_route')return {data:{tracked:true,key:'borrowed-fixture',enabled:true}};
    if(name==='platform_frontdesk_notification_binding')return {data:proof};
    if(name==='platform_frontdesk_request'){assert.equal(args.p_tenant_id,tenant);return {data:{staff:staff&&{...staff}}};}
@@ -415,6 +420,13 @@ test('AC-FD-AUTO-002: saved redirect is private to verified LINE users and only 
   body:JSON.stringify({action,business:'shop-a',idToken:'synthetic-staff',syncLineName:false,pendingRedirectUrl:'https://ignored.example.test',...extra})}))).json();
  const get=async()=> (await run('frontdesk.bootstrap')).data;
  assert.equal((await run('frontdesk.public')).data.frontdesk.pendingRedirectUrl,undefined);
+ assert.equal(copyReads,0,'ordinary frontdesk login must not need a copy-entrance read');
+ const projection=(await run('frontdesk.public',{includeCopyRoute:true})).data;
+ assert.equal(projection.frontdeskCopyRoute,'https://liff.line.me/2010999999-desk?business=shop-a');
+ assert.equal(projection.private,undefined);
+ copyAllowed=false;assert.equal((await run('frontdesk.public',{includeCopyRoute:true})).data.frontdeskCopyRoute,'');
+ assert.equal(copyReads,2);
+
  verified=false; assert.equal((await run('frontdesk.bootstrap')).data,undefined);
  verified=true; assert.equal((await get()).pendingRedirectUrl,target);
  for(const status of ['rejected','suspended','pending']){

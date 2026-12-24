@@ -62,7 +62,7 @@ const matchesCorrectionQuote=(server,client)=>{
   return keys.length===Object.keys(client).length&&
     keys.every(key=>Object.hasOwn(client,key)&&matchesCorrectionQuote(server[key],client[key]));
 };
-const correctionQuoteKeys=new Set(['before','after','serviceMinutesDelta','pointDeltas','friendBookingBonusMinutesDelta','alreadyApplied']);
+const correctionQuoteKeys=new Set(['before','after','serviceMinutesDelta','pointDeltas','friendBookingBonusMinutesDelta','companionBookingBonusMinutesDelta','alreadyApplied']);
 const validCorrectionQuote=value=>record(value)&&Object.keys(value).every(key=>correctionQuoteKeys.has(key))&&
   [value.before,value.after].every(row=>record(row)&&Number.isSafeInteger(row.serviceMinutes)&&
     row.serviceMinutes>=0&&Array.isArray(row.rewards)&&Array.isArray(row.friendRewards)&&Number.isSafeInteger(row.friendRewardMinutes))&&
@@ -70,6 +70,7 @@ const validCorrectionQuote=value=>record(value)&&Object.keys(value).every(key=>c
   Array.isArray(value.pointDeltas)&&value.pointDeltas.every(row=>record(row)&&typeof row.memberId==='string'&&uuid.test(row.memberId)&&
     typeof row.pointCardId==='string'&&uuid.test(row.pointCardId)&&typeof row.cardTitle==='string'&&Number.isSafeInteger(row.delta))&&
   (value.friendBookingBonusMinutesDelta===undefined||Number.isSafeInteger(value.friendBookingBonusMinutesDelta))&&
+  (value.companionBookingBonusMinutesDelta===undefined||Number.isSafeInteger(value.companionBookingBonusMinutesDelta))&&
   (value.alreadyApplied===undefined||value.alreadyApplied===true);
 const SQL_ERRORS = {
   MESSAGE_PRESET_NOT_AVAILABLE:[400,'選擇的預設訊息目前無法使用。'],
@@ -993,8 +994,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
             if(Object.keys(body).some(key=>!fields.has(key))||typeof body.bookingId!=='string'||!uuid.test(body.bookingId)||
               !nativeDate(expected)||!validBookingCopyDate(expected.slice(0,10))||
               !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(expected)||
-              (body.adminNote!==undefined&&(typeof body.adminNote!=='string'||body.adminNote.length>500))||
-              (writeBookingNoShowRestore && (typeof body.adminNote!=='string'||!body.adminNote.trim())))
+              (body.adminNote!==undefined&&(typeof body.adminNote!=='string'||body.adminNote.length>500)))
               throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請重新確認預約版本與備註。');
             const permits=scope=>scope?.settingsOnly!==true&&scope?.features?.booking===true;
             if(!permits(tenant))throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通預約功能。');
@@ -2929,14 +2929,15 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         if(['platform.root.merchant-entry.booking-messages.get','platform.root.merchant-entry.booking-messages.save'].includes(body.action)){
           const params={...base};
           if(body.action.endsWith('.save')){
-            const fields=['bookingNotice','pendingMessage','reminderMessage','onsiteEditMessage','holidayNotice','outOfRangeNotice'];
+            const fields=['bookingNotice','pendingMessage','reminderMessage','onsiteEditMessage'];
+            const allowed=[...fields,'holidayNotice','outOfRangeNotice'];
             const supplied=body.messages;
             if(!uuid.test(body.requestId||'')||typeof body.expectedUpdatedAt!=='string'||body.expectedUpdatedAt.length>40
               ||!/^[0-9]{4}-[0-9]{2}-[0-9]{2}T/.test(body.expectedUpdatedAt)||!Number.isFinite(Date.parse(body.expectedUpdatedAt))
-              ||!supplied||typeof supplied!=='object'||Array.isArray(supplied)||Object.keys(supplied).length!==fields.length
-              ||!fields.every(key=>Object.hasOwn(supplied,key)&&typeof supplied[key]==='string'))
+              ||!supplied||typeof supplied!=='object'||Array.isArray(supplied)||Object.keys(supplied).some(key=>!allowed.includes(key)||typeof supplied[key]!=='string')
+              ||!fields.every(key=>Object.hasOwn(supplied,key)))
               throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請重新載入後完整填寫預約訊息。');
-            const messages=Object.fromEntries(fields.map(key=>[key,supplied[key].replace(/\r\n?/g,'\n')]));
+            const messages=Object.fromEntries(allowed.filter(key=>Object.hasOwn(supplied,key)).map(key=>[key,supplied[key].replace(/\r\n?/g,'\n')]));
             for(const [key,value] of Object.entries(messages)){
               if(Array.from(value).length>(key==='bookingNotice'?2000:400))
                 throw new PlatformError(400,'PLATFORM_INVALID_INPUT','預約說明限 2,000 字，其他訊息限 400 字。');

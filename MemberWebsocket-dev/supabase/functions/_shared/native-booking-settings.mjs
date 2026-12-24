@@ -9,7 +9,8 @@ export const nativeBookingWrites = new Set([
   'admin.booking.settings.save','admin.booking.messages.save','admin.booking.resources.settings.save','admin.booking.risk.save',
   'admin.booking.legacy-closures.archive','admin.booking.member-technicians.save',
 ]);
-const messageKeys=['bookingNotice','pendingMessage','reminderMessage','onsiteEditMessage','holidayNotice','outOfRangeNotice'];
+const messageKeys=['bookingNotice','pendingMessage','reminderMessage','onsiteEditMessage'];
+const legacyMessageKeys=['holidayNotice','outOfRangeNotice'];
 const fields=(input,names)=>Object.fromEntries(names.map(key=>[key,input[key]]));
 const integer=(value,min,max)=>Number.isSafeInteger(value)&&value>=min&&value<=max;
 const text=value=>typeof value==='string';
@@ -65,9 +66,10 @@ export function nativeBookingInput(body,{record,nativeDate,uuid}) {
   const {expectedUpdatedAt}=body;
   if(!nativeDate(expectedUpdatedAt))throw invalid('請重新載入這個設定，再儲存修改。');
   if(action==='admin.booking.messages.save'){
-    if(!uuid.test(body.requestId||'')||messageKeys.some(key=>!text(body[key])))throw invalid();
-    const messages=Object.fromEntries(messageKeys.map(key=>[key,body[key].replace(/\r\n?/g,'\n')]));
-    for(const key of messageKeys){
+    const suppliedKeys=[...messageKeys,...legacyMessageKeys.filter(key=>Object.hasOwn(body,key))];
+    if(!uuid.test(body.requestId||'')||suppliedKeys.some(key=>!text(body[key])))throw invalid();
+    const messages=Object.fromEntries(suppliedKeys.map(key=>[key,body[key].replace(/\r\n?/g,'\n')]));
+    for(const key of suppliedKeys){
       if(messages[key].length>(key==='bookingNotice'?2000:400)||
         ['pendingMessage','reminderMessage','onsiteEditMessage'].includes(key)&&!messages[key].trim())
         throw invalid('請確認通知文字及長度。');
@@ -95,6 +97,7 @@ export function nativeBookingInput(body,{record,nativeDate,uuid}) {
       body.snapshotLocationRequired&&body.snapshotLocations.length===0)
     throw invalid('請確認快照定位與地點資料。');
   if(body.ticketBookingRequired!==undefined&&typeof body.ticketBookingRequired!=='boolean')throw invalid();
+  if(body.appendFrontdeskCopyLink!==undefined&&typeof body.appendFrontdeskCopyLink!=='boolean')throw invalid();
   for(const key of ['workStartTime','workEndTime'])if(body[key]!==undefined&&
     (!text(body[key])||!/^([01][0-9]|2[0-3]):[0-5][05]$/.test(body[key])))throw invalid('請確認工作時段。');
   const storeServiceName=normalizeStoreServiceName(body.storeServiceName);
@@ -103,6 +106,7 @@ export function nativeBookingInput(body,{record,nativeDate,uuid}) {
     'storeServiceMinutes','workStartTime','workEndTime','snapshotLocationRequired','ticketBookingRequired']),
     ...(storeServiceName===undefined?{}:{storeServiceName}),
     ...(body.maxAdvanceMonths===undefined?{}:{maxAdvanceMonths:body.maxAdvanceMonths}),
+    ...(body.appendFrontdeskCopyLink===undefined?{}:{appendFrontdeskCopyLink:body.appendFrontdeskCopyLink}),
     phoneBookingNumber:body.phoneBookingNumber.trim(),snapshotLocations:body.snapshotLocations.map(point=>({
       ...fields(point,['latitude','longitude','radiusMeters']),name:point.name.trim(),
     }))};

@@ -38,7 +38,7 @@ test('Connection AC-002: monthly catalogue preserves labels, styles, privileges 
   assert.equal(result.tiers[0].label, '銅級自訂');
   assert.equal(result.tiers[0].styleKey, 'rose');
   assert.equal(result.tiers[0].privileges, null);
-  assert.deepEqual(result.tiers[2].privileges, { pointTicketsPerUse: 3, eventTicketsPerDay: 4, maxOnlineBookingDays: 20, minOnlineBookingDays: null, activityBonusPercent: 5, activityBonusPoints: 2, friendBookingBonusPercent: 17 });
+  assert.deepEqual(result.tiers[2].privileges, { pointTicketsPerUse: 3, eventTicketsPerDay: 4, maxOnlineBookingDays: 20, minOnlineBookingDays: null, activityBonusPercent: 5, activityBonusPoints: 2, friendBookingBonusPercent: 17, companionBookingBonusPercent: 0 });
   assert.deepEqual(result.tiers.map(tier => tier.offers.map(offer => offer.title).sort()), [
     ['通用券'], ['通用券'], ['通用券', '金級活動'], ['通用券', '金級活動'],
   ]);
@@ -730,14 +730,14 @@ test('AC-023: all four tiers show their own privilege values alongside the exist
   const keys=['general','silver','gold','platinum'];
   const result=buildMonthlyTierOverview({month:'2026-11',tierSettings:keys.map((tier_key,index)=>({
     tier_key,show_monthly_privileges:true,point_tickets_per_use:index+1,event_tickets_per_day:index+2,
-    max_online_booking_days:index+10,min_online_booking_days:index===0?0:null,activity_bonus_percent:index*5,activity_bonus_points:index*2,friend_booking_bonus_percent:index*3
+    max_online_booking_days:index+10,min_online_booking_days:index===0?0:null,activity_bonus_percent:index*5,activity_bonus_points:index*2,friend_booking_bonus_percent:index*3,companion_booking_bonus_percent:index*7
   }))});
   assert.equal(result.tiers.length,4);
   for(let index=0;index<4;index++){
     assert.equal(result.tiers[index].key,keys[index]);
     assert.deepEqual(result.tiers[index].privileges,{
       pointTicketsPerUse:index+1,eventTicketsPerDay:index+2,maxOnlineBookingDays:index+10,minOnlineBookingDays:index===0?0:null,
-      activityBonusPercent:index*5,activityBonusPoints:index*2,friendBookingBonusPercent:index*3
+      activityBonusPercent:index*5,activityBonusPoints:index*2,friendBookingBonusPercent:index*3,companionBookingBonusPercent:index*7
     });
     assert.deepEqual(result.tiers[index].offers,[]);
   }
@@ -755,7 +755,7 @@ test('AC-024: hidden tier removes privilege values only, preserving all tickets 
   assert.equal(result.tiers[1].privileges.pointTicketsPerUse,3);
   assert.equal(result.tiers[1].offers.length,2);
   assert.deepEqual(result.tiers[2].privileges,{
-    pointTicketsPerUse:0,eventTicketsPerDay:0,maxOnlineBookingDays:0,minOnlineBookingDays:null,activityBonusPercent:0,activityBonusPoints:0,friendBookingBonusPercent:0
+    pointTicketsPerUse:0,eventTicketsPerDay:0,maxOnlineBookingDays:0,minOnlineBookingDays:null,activityBonusPercent:0,activityBonusPoints:0,friendBookingBonusPercent:0,companionBookingBonusPercent:0
   },'legacy tiers remain visible with inherited limits');
 });
 

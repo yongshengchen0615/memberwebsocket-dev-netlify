@@ -2293,6 +2293,30 @@ test('shared edit form permits the primary on guest two, then reassigns and focu
  expect(await page.evaluate(()=>window.frontdeskSlotReads)).toHaveLength(1);
 });
 
+test('shared frontdesk companion form keeps the original member first and permits removing a guest',async({page})=>{
+ await page.setViewportSize({width:390,height:780});
+ await page.setContent('<dialog open aria-label="修改預約"></dialog>');
+ await page.addScriptTag({path:path.resolve(__dirname,'../../frontdesk-edit-form.js')});
+ await page.evaluate(()=>{
+  const node=(tag,text)=>{const el=document.createElement(tag);if(text)el.textContent=text;return el;};
+  const ui=window.FrontdeskBookingEditForm({node,close:()=>{},feedback:node('p'),
+   options:{bookingId:'demo',bookingDate:'2099-01-02',maxPartySize:3,companionOwnerLocked:true,
+    technicians:[{id:'tech',name:'技師',gender:'female'}],services:[{id:'ordinary',name:'一般服務',type:'腳底',active:true}],
+    participants:[{position:1,gender:'female',technicianId:'tech',items:[{serviceId:'ordinary',quantity:1}]},
+     {position:2,gender:'female',technicianId:'tech',friendName:'合成好友',items:[{serviceId:'ordinary',quantity:1}]}]},
+   loadSlots:async()=>({bookingId:'demo',bookingDate:'2099-01-02',slots:[]})});
+  document.querySelector('dialog').append(ui.form);
+ });
+ const form=page.getByRole('dialog',{name:'修改預約'}),first=form.locator('[data-edit-person="0"]'),second=form.locator('[data-edit-person="1"]');
+ await expect(first.getByRole('button',{name:'移除第 1 位預約人'})).toBeDisabled();
+ await expect(first.getByText('這是好友同行預約',{exact:false})).toBeVisible();
+ await second.locator('summary').click();
+ await expect(second.getByRole('button',{name:'移除第 2 位預約人'})).toBeEnabled();
+ await second.getByRole('button',{name:'移除第 2 位預約人'}).click();
+ await expect(second).toHaveCount(0);
+ await expect(first).toHaveCount(1);
+});
+
 test('frontdesk touch momentum catches an initially offscreen open required service before the bottom',async({browser})=>{
  const context=await browser.newContext({viewport:{width:390,height:720},hasTouch:true,isMobile:true,deviceScaleFactor:1});
  const page=await context.newPage();

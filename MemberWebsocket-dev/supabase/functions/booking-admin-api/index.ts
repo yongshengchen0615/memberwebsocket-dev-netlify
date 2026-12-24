@@ -54,6 +54,7 @@ function mapDatabaseError(error: unknown): ApiError {
   const message = `${raw?.message || ""} ${raw?.details || ""}`;
   const rules: Array<[string, number, string, string]> = [
     ["BOOKING_TECHNICIAN_UNAVAILABLE",409,"BOOKING_TECHNICIAN_UNAVAILABLE","此時段不在技師可服務時間內，請重新選擇。"],
+    ["FRONTDESK_UNAVAILABLE",403,"FRONTDESK_UNAVAILABLE","櫃檯功能尚未開啟。"],
     ["BOOKING_SETTINGS_CONFLICT", 409, "BOOKING_SETTINGS_CONFLICT", "預約共用設定已被其他操作更新，請重新整理後再試。"],
     ["BOOKING_SETTINGS_MISSING", 503, "BOOKING_SETTINGS_MISSING", "預約共用設定尚未完成。"],
     ["INVALID_WORK_HOURS", 400, "INVALID_WORK_HOURS", "工作時段至少 5 分鐘，且不可為零長度。"],
@@ -154,6 +155,8 @@ function settingsClient(row: any, storeService?: any): Json {
     minAdvanceDays: Number(row?.min_advance_days || 0),
     maxAdvanceDays: Number(row?.max_advance_days || 0),
     maxAdvanceMonths: row?.max_advance_months ?? null,
+    appendFrontdeskCopyLink: row?.append_frontdesk_copy_link !== false,
+    frontdeskCopySettingAvailable: businessContext()?.features?.frontdesk === true,
     pendingBookingLimit: Number(row?.pending_booking_limit ?? 0),
     phoneBookingNumber: String(row?.phone_booking_number || ""),
     storeServiceMinutes: Number(storeService?.duration_minutes || 10),
@@ -303,7 +306,7 @@ async function messagesSave(supabase: SupabaseClient, identity: Identity, body: 
     throw new ApiError(400, "INVALID_ONSITE_EDIT_MESSAGE", "現場修改提醒必須為 1–400 字。");
   }
   const onsiteEditMessage = hasOnsiteEditMessage ? preserveText(body.onsiteEditMessage, 401) : undefined;
-  // Older cached administrators omit this optional field; never erase existing notices.
+  // Retired inputs still validate for cached clients; never write or erase historic texts.
   const hasHolidayNotice = Object.prototype.hasOwnProperty.call(body, "holidayNotice");
   if (hasHolidayNotice && typeof body.holidayNotice !== "string") throw new ApiError(400, "INVALID_HOLIDAY_NOTICE", "休假提醒格式不正確。");
   const holidayNotice = hasHolidayNotice ? preserveText(body.holidayNotice, 401) : undefined;
@@ -326,8 +329,6 @@ async function messagesSave(supabase: SupabaseClient, identity: Identity, body: 
       pending_message: pendingMessage,
       reminder_message: reminderMessage,
       ...(hasOnsiteEditMessage ? { onsite_edit_message: onsiteEditMessage } : {}),
-      ...(hasHolidayNotice ? { holiday_notice: holidayNotice } : {}),
-      ...(hasOutOfRangeNotice ? { out_of_range_notice: outOfRangeNotice } : {}),
       updated_by: identity.lineUserId,
     })
     .eq("id", 1).eq("updated_at", expectedUpdatedAt)
@@ -339,8 +340,6 @@ async function messagesSave(supabase: SupabaseClient, identity: Identity, body: 
     pendingLength: pendingMessage.length,
     reminderLength: reminderMessage.length,
     ...(hasOnsiteEditMessage ? { onsiteEditLength: onsiteEditMessage?.length ?? 0 } : {}),
-    ...(hasHolidayNotice ? { holidayNoticeLength: holidayNotice?.length ?? 0 } : {}),
-    ...(hasOutOfRangeNotice ? { outOfRangeNoticeLength: outOfRangeNotice?.length ?? 0 } : {}),
   });
   return {
     messages: {
@@ -417,8 +416,18 @@ async function settingsSave(supabase: SupabaseClient, identity: Identity, body: 
     || !Number.isInteger(pendingBookingLimit) || pendingBookingLimit < 0 || pendingBookingLimit > 100)) {
     throw new ApiError(400, "INVALID_PENDING_BOOKING_LIMIT", "每位用戶待確認預約上限必須介於 0–100 筆；0 代表不限制。");
   }
-  const result = await supabase.rpc(maxAdvanceMonths === undefined ? "save_booking_shared_settings_v13" : "save_booking_shared_settings_v14", {
-    ...(maxAdvanceMonths === undefined ? {} : { p_max_advance_months: maxAdvanceMonths }),
+  const appendFrontdeskCopyLink = body.appendFrontdeskCopyLink;
+  if (appendFrontdeskCopyLink !== undefined) {
+    if (typeof appendFrontdeskCopyLink !== "boolean")
+      throw new ApiError(400,"PLATFORM_INVALID_INPUT","請選擇是否附上櫃檯入口網址。");
+    if (businessContext()?.features?.frontdesk !== true)
+      throw new ApiError(403,"FRONTDESK_UNAVAILABLE","櫃檯功能尚未開啟。");
+  }
+  const result = await supabase.rpc(appendFrontdeskCopyLink !== undefined ? "save_booking_shared_settings_v15"
+    : maxAdvanceMonths === undefined ? "save_booking_shared_settings_v13" : "save_booking_shared_settings_v14", {
+    ...(appendFrontdeskCopyLink !== undefined ? { p_append_frontdesk_copy_link: appendFrontdeskCopyLink,
+      p_change_max_advance_months: maxAdvanceMonths !== undefined, p_max_advance_months: maxAdvanceMonths ?? null }
+      : maxAdvanceMonths === undefined ? {} : { p_max_advance_months: maxAdvanceMonths }),
     p_pending_booking_limit: pendingBookingLimit ?? null,
     p_store_service_name: storeServiceName ?? null,
     p_max_end_overrun_minutes: usesRoster ? null : body.maxEndOverrunMinutes ?? null,
@@ -712,11 +721,12 @@ async function route(supabase: SupabaseClient, identity: Identity, action: strin
     const tenant = businessContext();
     if (tenant && tenant.features?.membership !== true) throw new ApiError(403,"BUSINESS_FORBIDDEN","目前沒有會員管理權限。");
     const write = action.endsWith(".save");
-    const input = memberTechnicianPolicyInput(body,write);
+    const input: { lineUserId: string; expectedUpdatedAt?: string; allowedTechnicianIds?: string[] | null; requirePrimaryTechnician?: boolean } | null = memberTechnicianPolicyInput(body,write);
     if (!input) throw new ApiError(400,"PLATFORM_INVALID_INPUT","請確認會員、技師及目前設定版本。");
     const result=await supabase.rpc("admin_member_booking_technician_policy",{
       p_actor:identity.lineUserId,p_line_user_id:input.lineUserId,p_write:write,
       p_expected_updated_at:input.expectedUpdatedAt??null,p_technicians:input.allowedTechnicianIds??null,
+      ...(Object.hasOwn(input,'requirePrimaryTechnician')?{p_require_primary:input.requirePrimaryTechnician}:{}),
     });
     if(result.error){
       const code=String(result.error.message||"");

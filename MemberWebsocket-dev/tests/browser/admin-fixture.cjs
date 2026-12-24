@@ -19,7 +19,7 @@ function fixture() {
     tierSettings:tiers.map((tierKey,i)=>({tierKey,requiredServiceMinutes:i*100,styleKey:'forest'})),
     terms:[{id:'terms-1',version:'1',title:'QA terms',summary:'QA summary',body:'QA terms body',effectiveAt:version,status:'active',required:true,reconsentExisting:false}],
     limits:{'pointcard-extension-api':{maxTicketsPerRedemption:1,updatedAt:version},'event-ticket-extension-api':{maxTicketsPerDay:1,updatedAt:version}},
-    settings:{workStartTime:'09:00',workEndTime:'18:00',allowEndOverrun:false,maxEndOverrunMinutes:0,minAdvanceDays:0,maxAdvanceDays:60,slotIntervalMinutes:30,storeServiceMinutes:10,bookingNotice:'QA notice',holidayNotice:'',outOfRangeNotice:'',onsiteEditMessage:'此預約已超過線上可修改時間，請至現場洽詢修改預約。',pendingMessage:'已收到預約，等待管理員確認。',rejectionMessage:'預約未通過，請重新預約。',reminderMessage:'請準時到店。',closedWeekdays:[],updatedAt:version,maxPartySize:2,primaryTechnicianId:'tech-1'},
+    settings:{workStartTime:'09:00',workEndTime:'18:00',allowEndOverrun:false,maxEndOverrunMinutes:0,minAdvanceDays:0,maxAdvanceDays:60,slotIntervalMinutes:30,storeServiceMinutes:10,bookingNotice:'QA notice',holidayNotice:'legacy holiday text',outOfRangeNotice:'legacy range text',onsiteEditMessage:'此預約已超過線上可修改時間，請至現場洽詢修改預約。',pendingMessage:'已收到預約，等待管理員確認。',rejectionMessage:'預約未通過，請重新預約。',reminderMessage:'請準時到店。',closedWeekdays:[],updatedAt:version,maxPartySize:2,primaryTechnicianId:'tech-1'},
     serviceTypes:[{id:'type-1',name:'Body',sortOrder:0,updatedAt:version}],
     services:[{serviceId:'service-1',title:'QA service',serviceType:'Body',durationMinutes:30,priceAmount:100,isActive:true,updatedAt:version,rewardRules:[]},{serviceId:'service-2',title:'QA second service',serviceType:'Body',durationMinutes:30,priceAmount:200,isActive:true,updatedAt:version,rewardRules:[]}],
     technicians:[{technicianId:'tech-1',name:'QA primary',sortOrder:0,isActive:true,updatedAt:version},{technicianId:'tech-2',name:'QA secondary',sortOrder:1,isActive:true,updatedAt:version}],
@@ -81,9 +81,9 @@ function transport(s, action, p={}, slug='api',record=true) {
     if(!m)throw Object.assign(new Error('member missing'),{code:'MEMBER_NOT_FOUND'});
     if(action.endsWith('.save')){
       if(p.expectedUpdatedAt!==m.updatedAt)throw Object.assign(new Error('stale version'),{code:'CONFLICT'});
-      m.allowedTechnicianIds=p.allowedTechnicianIds;m.updatedAt=stamp();
+      m.allowedTechnicianIds=p.allowedTechnicianIds;if(Object.hasOwn(p,'requirePrimaryTechnician'))m.requirePrimaryTechnicianOverride=p.requirePrimaryTechnician;m.updatedAt=stamp();
     }
-    return {member:{lineUserId:m.lineUserId,updatedAt:m.updatedAt,allowedTechnicianIds:m.allowedTechnicianIds??null},technicians:s.technicians.filter(t=>t.isActive),primaryTechnicianId:s.settings.primaryTechnicianId||null};
+    return {member:{lineUserId:m.lineUserId,updatedAt:m.updatedAt,allowedTechnicianIds:m.allowedTechnicianIds??null,requirePrimaryTechnician:Boolean(s.settings.primaryTechnicianId)&&m.requirePrimaryTechnicianOverride!==false,requirePrimaryTechnicianOverride:m.requirePrimaryTechnicianOverride??null},technicians:s.technicians.filter(t=>t.isActive),primaryTechnicianId:s.settings.primaryTechnicianId||null};
   }
   if(action==='admin.member.update'){const m=s.members.find(m=>m.lineUserId===p.lineUserId);return {member:save('members','memberId',{...m,...p,...p.profile})};}
   if(action==='admin.member.remove'){const m=s.members.find(m=>m.lineUserId===p.lineUserId);if(m.memberCode!==p.confirmMemberCode)throw Object.assign(new Error('confirmation mismatch'),{code:'CONFIRMATION_MISMATCH'});s.members=s.members.filter(m=>m.lineUserId!==p.lineUserId);return {state:'complete',jobId:'qa-removal'};}
@@ -165,7 +165,7 @@ function transport(s, action, p={}, slug='api',record=true) {
   if(action==='admin.booking.risk.get'&&s.noShowRisk)return s.noShowRisk;
   if(action==='admin.booking.risk.revoke'){
    const b=s.bookings.find(row=>row.bookingId===p.bookingId);
-   if(!b||b.status!=='no_show'||b.updatedAt!==p.expectedUpdatedAt||!p.reason)throw Error('invalid synthetic restore');
+   if(!b||b.status!=='no_show'||b.updatedAt!==p.expectedUpdatedAt||(p.reason!==undefined&&(typeof p.reason!=='string'||p.reason.length>500)))throw Error('invalid synthetic restore');
    b.status='confirmed';b.noShowAt=b.noShowAt||stamp();b.updatedAt=stamp();
    return s.noShowRisk||{policy:{enabled:false},events:[],restrictions:[]};
   }
@@ -177,14 +177,14 @@ function transport(s, action, p={}, slug='api',record=true) {
   }))};
   if(action==='admin.booking.group.details')return {bookingGroups:s.groups,technicians:s.technicians,primaryTechnicianId:s.settings.primaryTechnicianId};
   if(action==='admin.booking.messages.save'){
-    const keys=['bookingNotice','onsiteEditMessage','holidayNotice','outOfRangeNotice','pendingMessage','reminderMessage'];
+    const keys=['bookingNotice','onsiteEditMessage','pendingMessage','reminderMessage'];
     if(Object.prototype.hasOwnProperty.call(p,'rejectionMessage'))throw Object.assign(new Error('拒絕預約說明已移至櫃檯設定'),{code:'REJECTION_SETTINGS_MOVED'});
     if(!p.expectedUpdatedAt||p.expectedUpdatedAt!==s.settings.updatedAt)
       throw Object.assign(new Error('設定版本已變更，請重新載入。'),{code:'BOOKING_SETTINGS_CONFLICT'});
     for(const key of keys){
       if(typeof p[key]!=='string')throw Object.assign(new Error('缺少訊息內容'),{code:'INVALID_BOOKING_MESSAGE'});
       const limit=key==='bookingNotice'?2000:400;
-      if(p[key].length>limit||(!['bookingNotice','holidayNotice','outOfRangeNotice'].includes(key)&&!p[key].trim()))
+      if(p[key].length>limit||(key!=='bookingNotice'&&!p[key].trim()))
         throw Object.assign(new Error('訊息內容不符合長度限制'),{code:'INVALID_BOOKING_MESSAGE'});
     }
     s.settings={...s.settings,...Object.fromEntries(keys.map(key=>[key,p[key]])),updatedAt:stamp()};

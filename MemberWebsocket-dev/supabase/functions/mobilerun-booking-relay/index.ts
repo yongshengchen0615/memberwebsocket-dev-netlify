@@ -65,6 +65,8 @@ Deno.serve(async request => {
         replyBind:(l:string,s:string,t:string)=>replyCall('bind',l,s,t),
         replyAbandon:(l:string,s:string)=>replyCall('abandon',l,s),
         replyFinish:(l:string,s:string,t:string,o:string,refs:string[])=>replyCall('finish',l,s,t,o,null,refs),
+        replyFinishVerified:(l:string,s:string,t:string,success:string[],review:string[])=>
+          rpc('mobilerun_reply_finish_verified',{p_tenant:id,p_lease:l,p_scan:s,p_task:t,p_success_refs:success,p_review_refs:review}),
       acquire: async () => {
         const acquired=await rpc('mobilerun_relay_acquire_work',{p_tenant:id});
         replyRelevant=acquired?.replyRelevant===true;

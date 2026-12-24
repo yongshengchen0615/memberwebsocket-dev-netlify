@@ -20,6 +20,7 @@ export function frontdeskDatabaseError(error){
  const editErrors={
   SHARED_FRONTDESK_STORE_FORBIDDEN:[403,'此商家未開放給目前的共用櫃檯。'],
   FRONTDESK_EDIT_UNAVAILABLE:[409,'這筆預約目前無法在櫃檯修改，請交由管理端處理。'],
+  FRONTDESK_COMPANION_OWNER_REQUIRED:[409,'這是好友同行預約，第一位為預約會員本人，不可移除。若本人無法到場，請取消原預約，由同行者自行預約。'],
   FRONTDESK_EDIT_PARTY_LIMIT:[409,'預約人數超過此商家的每筆上限。請重新開啟修改畫面並減少預約人數。'],
   FRONTDESK_EDIT_DUPLICATE_SERVICE_TYPE:[400,'同一位預約人每種服務類型只能選一項，請移除重複類型的項目。'],
   FRONTDESK_EDIT_ADDON_REQUIRES_SERVICE:[400,'加購項目不能單獨預約，請同時選一項一般服務。'],
@@ -117,7 +118,15 @@ export function createFrontdeskHandler({db,allowedOrigins,verifyIdentity=(idToke
    const context=await rpc('platform_frontdesk_context',{p_slug:body.business});
    if(publicAction){
     const {pendingRedirectUrl:_,...publicFrontdesk}=context.frontdesk??{};
-    return json({ok:true,data:{business:context.slug,name:context.name,frontdesk:{...publicFrontdesk,idlePolicyVersion:frontdeskIdlePolicyVersion}}});
+    // This adjunct never changes frontdesk login readiness. A failed/missing
+    // projection omits the URL, even if an older standalone configuration exists.
+    let copy={appendFrontdeskCopyLink:false,frontdeskCopyRoute:''};
+    if(body.includeCopyRoute===true)try{
+     const data=await rpc('platform_booking_copy_frontdesk',{p_tenant_id:context.id});
+     if(data?.business===context.slug&&data.appendFrontdeskCopyLink===true&&typeof data.frontdeskCopyRoute==='string')
+      copy={appendFrontdeskCopyLink:true,frontdeskCopyRoute:data.frontdeskCopyRoute};
+    }catch{}
+    return json({ok:true,data:{business:context.slug,name:context.name,frontdesk:{...publicFrontdesk,idlePolicyVersion:frontdeskIdlePolicyVersion},...copy}});
    }
    const identity=await verifyIdentity(body.idToken,context.frontdesk?.loginChannelId);
    const identityHash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('frontdesk:'+context.id+':'+identity.lineUserId));

@@ -32,13 +32,13 @@ test('AC-RISK-UX-005/006/009: each action confirms exact target, reason and effe
   for(const [label,target,effect]of [['撤銷誤判','booking-A',/撤銷.*計次/],['人工解除','restriction-A',/保留.*計次/]]){
    const reason=h.root.querySelector('[name=action_reason]');assert.ok(reason,'action reason must be addressable');reason.value='合成核對理由';
    const button=h.button(label);button.focus();button.click();await tick();
-   assert.equal(h.calls.length,0);assert.match(h.confirmations.at(-1),new RegExp(target));assert.match(h.confirmations.at(-1),/QA-A/);assert.match(h.confirmations.at(-1),/合成核對理由/);assert.match(h.confirmations.at(-1),effect);
+   assert.equal(h.calls.length,0);assert.match(h.confirmations.at(-1),new RegExp(target));assert.match(h.confirmations.at(-1),/QA-A/);if(label==='人工解除')assert.match(h.confirmations.at(-1),/合成核對理由/);else assert.doesNotMatch(h.confirmations.at(-1),/原因：/);assert.match(h.confirmations.at(-1),effect);
    assert.equal(h.w.document.activeElement,button);assert.equal(reason.value,'合成核對理由');
   }
   h.consent(true);h.button('人工解除').click();await tick();assert.equal(h.calls.length,1);assert.equal(h.calls[0].action,'release');
   assert.match(h.root.querySelector('[role=status]').textContent,/人工解除/);assert.equal(h.button('記錄回覆'),undefined);
-  h.root.querySelector('[name=action_reason]').value='合成核對撤銷';h.button('撤銷誤判').click();await tick();
-  assert.equal(h.calls.length,2);assert.equal(h.calls[1].action,'revoke');assert.equal(h.calls[1].body.bookingId,'booking-A');assert.equal(h.calls[1].body.expectedUpdatedAt,'2026-10-24T00:01:00Z');
+  h.root.querySelector('[name=action_reason]').value='';h.button('撤銷誤判').click();await tick();
+  assert.equal(h.calls.length,2);assert.equal(h.calls[1].action,'revoke');assert.equal(h.calls[1].body.bookingId,'booking-A');assert.equal(h.calls[1].body.expectedUpdatedAt,'2026-10-24T00:01:00Z');assert.equal(h.calls[1].body.reason,undefined);
  }finally{h.dom.window.close();}
 });
 test('AC-RISK-UX-007: version conflict freezes stale writes and reload requires explicit draft discard',async()=>{
@@ -93,7 +93,7 @@ test('AC-RISK-UX-008: marking no-show explains actual policy counting and preser
  try{
   w.eval(`const state={busy:false,booking:{noShowRisk:{policy:{enabled:true,grace_minutes:15}}}};const els={bookingAdminCrudModalTitle:document.getElementById('title'),bookingAdminCrudModalBody:document.querySelector('main')};function noShowUnavailableReason(){return '';}function escapeHtml(value){const n=document.createElement('span');n.textContent=value;return n.innerHTML;}function closeModal(){}function showModal(){};${chunk};window.openRiskNoShow=openNoShow;`);
   w.openRiskNoShow({bookingId:'booking-A',memberCode:'QA-A',startAt:'2026-10-24T09:00:00',endAt:'2026-10-24T10:00:00'},'');
-  const text=w.document.querySelector('main').textContent;assert.match(text,/15 分鐘/);assert.match(text,/依.*政策計次/);assert.doesNotMatch(text,/不計入違規/);assert.match(text,/不核銷票券、不扣點/);assert.match(text,/booking-A/);
+  const text=w.document.querySelector('main').textContent;assert.match(text,/15 分鐘/);assert.match(text,/依.*政策計次/);assert.doesNotMatch(text,/不計入違規/);assert.match(text,/不核銷票券、不扣點/);assert.match(text,/booking-A/);assert.match(text,/10\/24.*09:00.*10:00/);const confirm=w.document.querySelector('[type=submit]');const checked=w.document.querySelector('[type=checkbox]');assert.equal(confirm.disabled,true);checked.click();assert.equal(confirm.disabled,false);checked.click();assert.equal(confirm.disabled,true);
  }finally{w.close();}
 });
 test('AC-RISK-UX-004: incomplete or impossible restriction dates never expose an active release action',()=>{

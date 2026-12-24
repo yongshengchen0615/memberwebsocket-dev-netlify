@@ -124,6 +124,7 @@ test('merchant reply settings use one verified shop and clear stale response aft
  const enabled=section.getByRole('checkbox',{name:'啟用 LINE 預約回覆辨識'});
  await expect(enabled).toBeEnabled();await expect(enabled).not.toBeChecked();
  await expect(section).toContainText('回覆來源待人工確認');
+ await expect(section).toContainText('目前儲存設定不會啟動手機或通知會員');
  await enabled.check();await section.getByRole('spinbutton',{name:'檢查間隔（分鐘）'}).fill('25');
  await section.getByRole('checkbox',{name:'合成櫃檯群'}).check();
  await section.getByRole('button',{name:'儲存辨識設定'}).click();

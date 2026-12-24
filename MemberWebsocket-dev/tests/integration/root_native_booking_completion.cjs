@@ -72,7 +72,41 @@ test('selected root can settle a confirmed member booking exactly once through c
     });
     await assert.rejects(preview({ slug: other.slug }), /WORKBENCH_SESSION_INVALID/);
     await assert.rejects(preview({ expected: '2020-01-01T00:00:00Z' }), /BOOKING_CONFLICT/);
+    await db.exec(migration('20261205164555_friend_booking_service_time_bonus.sql').split('CREATE FUNCTION platform_private.install_friend_booking_bonus_settings')[0]);
+    await db.exec(migration('20261224006800_booking_companion_identity.sql').split('-- Install into tenant write entrypoints')[0]);
+    await db.query('select platform_private.install_booking_companion_columns($1)',[s]);
+    await db.exec('DO $root_display$'+migration('20261224007100_booking_companion_staff_display.sql').split('DO $root_display$')[1]);
+    await db.exec(migration('20261221030000_root_native_completed_booking_correct.sql').split('do $upgrade$')[0]);
+    await db.query('select platform_private.install_root_completed_booking_correction($1)',[s]);
+    const normalMigration=migration('20261224007200_companion_normal_primary_reward.sql');
+    await db.exec(normalMigration.split('DO $rollout$')[0]);
+    await db.query('select platform_private.install_companion_normal_primary_reward($1)',[s]);
+    await db.exec('DO $root_preview$'+normalMigration.split('DO $root_preview$')[1].split('ALTER FUNCTION public.platform_provision_business')[0]);
     const read = await preview();
+    assert.equal(read.group.participants[0].friendName,null);
+    assert.equal(read.group.normalRewardFriend,null);
+    // Actual root session projection with another linked member as current
+    // primary recipient, rolled back before the original completion test.
+    const abort='QA_COMPANION_ROOT_PREVIEW_ROLLBACK';
+    await assert.rejects(db.transaction(async tx=>{
+      await tx.query(`update ${s}.members set is_test_account=true where id=$1`,[m]);
+      const friend=(await tx.query(`insert into ${s}.members(line_user_id,member_code,status,membership_status,is_test_account,display_name)
+       values($1,'QA-ROOT-COMPANION','active','active',true,'合成同行好友') returning id`,['U'+'8'.repeat(32)])).rows[0].id;
+      await tx.query(`insert into ${s}.member_friendships(member_a,member_b,requested_by,status)
+       values(least($1::uuid,$2::uuid),greatest($1::uuid,$2::uuid),$1,'accepted')`,[m,friend]);
+      await tx.query(`update ${s}.booking_participants set technician_id=null where booking_id=$1 and position=1`,[id]);
+      await tx.query(`insert into ${s}.booking_participants(booking_id,position,technician_id,friend_member_id,companion_selected)
+       values($1,2,$2,$3,true)`,[id,tech,friend]);
+      const stamp=(await tx.query(`update ${s}.bookings set party_size=2 where id=$1 returning updated_at::text`,[id])).rows[0].updated_at;
+      await tx.exec('set local role service_role');
+      const friendPreview=(await tx.query('select public.platform_root_native_booking_completion_preview($1,$2,$3,$4) result',[t.slug,hash,id,stamp])).rows[0].result;
+      assert.equal(friendPreview.group.participants[1].friendName,'合成同行好友');
+      assert.deepEqual(friendPreview.group.normalRewardFriend,{position:2,name:'合成同行好友',eligible:true});
+      assert.ok(!JSON.stringify(friendPreview.group).includes(friend));
+      throw Error(abort);
+    }),new RegExp(abort));
+
+
     assert.equal(read.booking.bookingId,id);
     assert.equal(read.booking.status,'confirmed');
     assert.equal(read.group.participants.length,1);

@@ -58,17 +58,20 @@
   const validBusiness = (value) => typeof value === 'string' &&
     value.length <= 40 && /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(value);
   function frontdeskRouteForStore(projection, business) {
-    const desk = projection?.frontdesk;
-    if (!validBusiness(business) || projection?.business !== business || desk?.enabled !== true ||
+    if (!validBusiness(business) || projection?.business !== business || projection.appendFrontdeskCopyLink === false) return '';
+    // New resolver is authoritative even when it returns no route.
+    if(Object.hasOwn(projection,'frontdeskCopyRoute'))return validatedFrontdeskLink(projection.frontdeskCopyRoute,business);
+    const desk = projection.frontdesk;
+    if (desk?.enabled !== true ||
         desk.sharedOutboundOnly === true || !/^[0-9]{5,30}-[A-Za-z0-9_-]{1,80}$/.test(desk.liffId || '') ||
         desk.liffId.split('-',1)[0] !== desk.loginChannelId) return '';
     return `https://liff.line.me/${desk.liffId}?business=${business}`;
   }
   // Supply only a route resolved for this booking by the authorized caller.
   // Never copy booking IDs, login markers or arbitrary redirect parameters.
-  function withFrontdeskLink(text, route, business) {
-    if (!text || typeof route !== 'string' || !/^https:\/\/liff\.line\.me\/\d{5,30}-[A-Za-z0-9_-]+\?/.test(route) ||
-        !validBusiness(business)) return text;
+  function validatedFrontdeskLink(route, business) {
+    if (typeof route !== 'string' || !/^https:\/\/liff\.line\.me\/\d{5,30}-[A-Za-z0-9_-]+\?/.test(route) ||
+        !validBusiness(business)) return '';
     try {
       const url = new URL(route);
       const params = url.searchParams;
@@ -78,13 +81,25 @@
           !/^\/[0-9]{5,30}-[A-Za-z0-9_-]+$/.test(url.pathname) ||
           keys.length !== new Set(keys).size || keys.some(key => !['business', 'targetBusiness'].includes(key)) ||
           !validBusiness(source) ||
-          (params.has('targetBusiness') ? params.get('targetBusiness') : source) !== business) return text;
-      return text+'\n\n'+url.href;
-    } catch { return text; }
+          (params.has('targetBusiness') ? params.get('targetBusiness') : source) !== business) return '';
+      return url.href;
+    } catch { return ''; }
+  }
+  function withFrontdeskLink(text,route,business) {
+    const valid=validatedFrontdeskLink(route,business);
+    return text&&valid?text+'\n\n'+valid:text;
   }
   // Prepare the backend-projected public entrance before the clipboard gesture.
   // Entries are keyed by deployment and merchant, never by the current tab URL.
   const entrances = new Map();
+  let frontdeskRevision=0;
+  function invalidateFrontdesk(){entrances.clear();frontdeskRevision++;}
+  const frontdeskCopyRevision=()=>frontdeskRevision;
+  // A pending request can complete after the clear, but its detached entry is
+  // no longer addressable and cannot restore an old route.
+  for(const event of ['business:features-changed','member-admin:frontdesk-rejection-settings-updated','pagehide'])
+    root.addEventListener?.(event,invalidateFrontdesk);
+
   function entryKey(config, business) {
     if (!validBusiness(business) || (config?.business && config.business !== business)) return '';
     try {
@@ -94,14 +109,17 @@
         ? url.origin + '/' + business : '';
     } catch { return ''; }
   }
-  function prepareFrontdesk(config, business) {
+  function prepareFrontdesk(config, business, forCopy=false) {
     const key = entryKey(config,business);
     if (!key || typeof config.supabasePublishableKey !== 'string' || !config.supabasePublishableKey ||
         typeof root.fetch !== 'function') return;
     const old = entrances.get(key);
-    if (old?.pending) return old.pending;
-    if (old && old.expires > Date.now()) return;
-    const current = {pending:null,expires:0,route:''};
+    if (old?.pending) {
+      if(forCopy)old.forCopy=true;
+      return old.pending;
+    }
+    if (old && old.expires > Date.now() && (!forCopy || old.forCopy)) return;
+    const current = {pending:null,expires:0,route:'',forCopy};
     entrances.set(key,current);
     if (entrances.size > 32) entrances.delete(entrances.keys().next().value);
     current.pending = Promise.resolve().then(async () => {
@@ -109,7 +127,7 @@
         method:'POST',cache:'no-store',redirect:'error',
         signal:AbortSignal.timeout(2500),
         headers:{'Content-Type':'application/json',apikey:config.supabasePublishableKey},
-        body:JSON.stringify({action:'frontdesk.public',business}),
+        body:JSON.stringify({action:'frontdesk.public',business,includeCopyRoute:true}),
       });
       if (response.ok) {
         const {ok,data} = await response.json();
@@ -117,17 +135,21 @@
       }
     }).catch(() => {}).finally(() => {
       current.pending = null;
-      current.expires = Date.now() + (current.route ? 60000 : 10000);
+      current.expires = Date.now() + (current.forCopy ? 10000 : 60000);
     });
     return current.pending;
   }
   const frontdeskChecking = '正在確認櫃檯入口…';
   const frontdeskReady = '請再按一次複製';
   function prepareClipboard(text,config,business) {
-    const pending = prepareFrontdesk(config,business);
+    const pending = prepareFrontdesk(config,business,true);
     if (pending) return {text:null,pending};
     const current = entrances.get(entryKey(config,business));
-    return {text:withFrontdeskLink(text,current?.route,business),pending:null};
+    const route=current?.forCopy ? current.route : '';
+    // The authorization belongs to this copy action only. A later action
+    // (including after a remote settings change) rechecks current permission.
+    if(current)current.forCopy=false;
+    return {text:withFrontdeskLink(text,route,business),pending:null};
   }
-  root.BookingCopyText = Object.freeze({format, withCancellationHeader, withFrontdeskLink, frontdeskRouteForStore, prepareFrontdesk, prepareClipboard, frontdeskChecking, frontdeskReady, genderLabel, contactGenderLabel, bookingPersonSalutation, participantGender, formatClipboard: (booking, options) => format(booking, true, options)});
+  root.BookingCopyText = Object.freeze({format, withCancellationHeader, withFrontdeskLink, frontdeskRouteForStore, prepareFrontdesk, prepareClipboard, invalidateFrontdesk, frontdeskCopyRevision, frontdeskChecking, frontdeskReady, genderLabel, contactGenderLabel, bookingPersonSalutation, participantGender, formatClipboard: (booking, options) => format(booking, true, options)});
 })(globalThis);

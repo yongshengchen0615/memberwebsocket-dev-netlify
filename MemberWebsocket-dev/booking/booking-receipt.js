@@ -1013,9 +1013,8 @@
     document.querySelectorAll('#bookingList [data-booking-id]').forEach((card) => {
       const bookingId = String(card.dataset.bookingId || '');
       const meta = state.metadataByBooking.get(bookingId);
-      if (!bookingId || !meta) return;
-
       card.querySelectorAll('[data-booking-receipt-control]').forEach((node) => node.remove());
+      if (!bookingId || !meta) return;
 
       const bound = meta.receipt?.status === 'bound';
       const awaitingReview = meta.receipt?.status === 'awaiting_review';
@@ -1040,7 +1039,7 @@
         card.append(note);
       }
 
-      if (canSubmitReceipt) {
+      if (canSubmitReceipt && card.classList.contains('status-confirmed')) {
         const actions = document.createElement('div');
         actions.dataset.bookingReceiptControl = '1';
         actions.className = 'booking-actions booking-receipt-card-actions';
@@ -1052,7 +1051,11 @@
           : pending
             ? '收據上傳未完成，重新拍攝'
             : '拍攝收據送出審核';
-        button.addEventListener('click', () => openModal(bookingId, meta.updatedAt));
+        button.addEventListener('click', () => {
+          if (!card.isConnected || !button.isConnected || !session() ||
+              !card.classList.contains('status-confirmed') || state.metadataByBooking.get(bookingId) !== meta) return;
+          openModal(bookingId, meta.updatedAt);
+        });
         actions.append(button);
         card.append(actions);
       }

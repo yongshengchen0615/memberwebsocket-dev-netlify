@@ -1,4 +1,4 @@
-import { memberTechnicianIds, memberTechnicianAllowed } from '../_shared/member-booking-technician-policy.mjs';
+import { memberTechnicianIds, memberTechnicianAllowed, memberBookingPrimarySettings } from '../_shared/member-booking-technician-policy.mjs';
 import { latestBookingDate as bookingHorizonEnd } from "../_shared/booking-date-horizon.mjs";
 import { displayStoreServiceName } from "../_shared/store-service-name.mjs";
 import { normalizeBookingReminder, bookingReminderMatches } from "../_shared/booking-reminder-preference.mjs";
@@ -109,7 +109,7 @@ function mapDatabaseError(error: unknown): ApiError {
   const rules: Array<[string, number, string, string]> = [
     ["BOOKING_RESTRICTED",403,"BOOKING_RESTRICTED","目前暫停線上預約，請重新整理查看到期時間。"],
     // Legacy SQL error also protects administrator revoke/release reason validation.
-    ["INVALID_APPEAL_REASON",400,"INVALID_RISK_ACTION_REASON","請填寫 1–500 字的撤銷或解除原因。"],
+    ["INVALID_APPEAL_REASON",400,"INVALID_RISK_ACTION_REASON","解除原因請填寫 1–500 字；撤銷備註不得超過 500 字。"],
     ["booking_no_show_policy",400,"INVALID_BOOKING_POLICY","請完整設定計次期間、門檻、限制期限與寬限。"],
     ["INVALID_BOOKING_ID",400,"INVALID_BOOKING_ID","預約識別格式不正確。"],
     ["BOOKING_NO_SHOW_TOO_EARLY",409,"BOOKING_NO_SHOW_TOO_EARLY","超過預約時間與適用寬限後才能標記爽約。"],
@@ -563,7 +563,8 @@ async function bookingTierPrivileges(supabase: SupabaseClient, member: any): Pro
 async function memberBookingSettings(supabase: SupabaseClient, member: any): Promise<{settings:any;privileges:any}> {
   const [settings, privileges] = await Promise.all([bookingSettings(supabase), bookingTierPrivileges(supabase, member)]);
   const tierDays = Number(privileges.maxOnlineBookingDays || 0);
-  return {settings: {...settings, ...(tierDays > 0 ? {max_advance_days:tierDays} : {}), ...(privileges.minOnlineBookingDays != null ? {min_advance_days:Number(privileges.minOnlineBookingDays)} : {})}, privileges};
+  const effective=typeof member?.booking_require_primary_technician==='boolean'?memberBookingPrimarySettings(settings,member):settings;
+  return {settings: {...effective, ...(tierDays > 0 ? {max_advance_days:tierDays} : {}), ...(privileges.minOnlineBookingDays != null ? {min_advance_days:Number(privileges.minOnlineBookingDays)} : {})}, privileges};
 }
 
 function memberBookingToday(settings: any): string {
@@ -936,6 +937,45 @@ function activeHistoryCancellationMode(body:Json): Json {
     : {};
 }
 
+// Only a light, authenticated-member projection is loaded at startup. Details
+// are fetched by date on demand; no staff notes, identity fields or benefits.
+async function userNoShowHistory(supabase:SupabaseClient,member:any,body:Json={}):Promise<Json>{
+  const today=taipeiDate();
+  const pageSize=50;
+  if(body.cursor!=null&&(typeof body.cursor!=="object"||Array.isArray(body.cursor)))
+    throw new ApiError(400,"INVALID_DATE","爽約紀錄讀取位置已失效，請重新整理。");
+  const cursor=body.cursor as Json | null | undefined;
+  const query=()=>supabase.from("bookings")
+    .select("id,booking_date,start_time,end_time,start_at,end_at,status")
+    .eq("member_id",member.id).eq("status","no_show")
+    .or("cancellation_requested_at.is.null,cancellation_reviewed_at.not.is.null");
+  let past=query().lt("booking_date",today);
+  if(cursor!=null){
+    const date=requireDate(cursor.date);
+    const time=String(cursor.time||"");
+    const id=requireUuid(cursor.id,"預約識別");
+    if(date>=today || new Date(date+"T00:00:00Z").toISOString().slice(0,10)!==date ||
+      !/^([01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(time))
+      throw new ApiError(400,"INVALID_DATE","爽約紀錄讀取位置已失效，請重新整理。");
+    past=past.or(`booking_date.lt.${date},and(booking_date.eq.${date},start_time.lt.${time}),and(booking_date.eq.${date},start_time.eq.${time},id.lt.${id})`);
+  }
+  const [pastResult,todayResult]=await Promise.all([
+    past.order("booking_date",{ascending:false}).order("start_time",{ascending:false}).order("id",{ascending:false}).limit(pageSize+1),
+    cursor==null?query().eq("booking_date",today).order("start_time").order("id").limit(101):null
+  ]);
+  if(pastResult.error)throw mapDatabaseError(pastResult.error);
+  if(todayResult?.error)throw mapDatabaseError(todayResult.error);
+  if((todayResult?.data||[]).length>100)throw new ApiError(503,"BOOKING_HISTORY_RESULT_LIMIT","當日爽約紀錄過多，請稍後再試。");
+  const rows=(pastResult.data||[]).slice(0,pageSize);
+  const more=(pastResult.data||[]).length>pageSize;
+  const last=rows.at(-1);
+  const records=[...rows,...(todayResult?.data||[])].map(row=>({
+    bookingDate:row.booking_date,startTime:String(row.start_time||"").slice(0,5),
+    endTime:String(row.end_time||"").slice(0,5),startAt:localTimestamp(row.start_at),endAt:localTimestamp(row.end_at),status:"no_show"
+  }));
+  return {records,more,nextCursor:more&&last?{date:last.booking_date,time:String(last.start_time).slice(0,8),id:last.id}:null};
+}
+
 async function userDayHistory(supabase: SupabaseClient, member: any, body: Json): Promise<Json> {
   const date = requireDate(body.bookingDate);
   if (new Date(date + "T00:00:00Z").toISOString().slice(0, 10) !== date) {
@@ -947,7 +987,11 @@ async function userDayHistory(supabase: SupabaseClient, member: any, body: Json)
     .select("*")
     .eq("member_id", member.id)
     .eq("booking_date", date);
-  const result = await (body.activeHistory === true ? activeMemberBookingQuery(query) : query)
+  if(body.noShowHistoryOnly===true&&date>=taipeiDate())
+    throw new ApiError(400,"INVALID_DATE","請選擇過往爽約日期。");
+  const scoped=body.noShowHistoryOnly===true?activeMemberBookingQuery(query.eq("status","no_show")):
+    body.activeHistory===true?activeMemberBookingQuery(query):query;
+  const result = await scoped
     .order("start_time", { ascending: false })
     .order("id", { ascending: false })
     .limit(limit + 1);
@@ -964,7 +1008,7 @@ async function userBootstrap(supabase: SupabaseClient, member: any, body:Json={}
   const recentQuery = historyByDate ? null : supabase.from("bookings").select("*").eq("member_id", member.id);
   const recentBookings = recentQuery && (activeHistory ? activeMemberBookingQuery(recentQuery) : recentQuery)
     .order("booking_date", { ascending: false }).order("start_time", { ascending: false }).limit(50);
-  const [settings, services, serviceTypeRewards, serviceTypes, bookingResult, noShowResult, privileges, target] = await Promise.all([
+  const [settings, services, serviceTypeRewards, serviceTypes, bookingResult, noShowResult, privileges, target, noShowHistory] = await Promise.all([
     bookingSettings(supabase),
     activeServices(supabase),
     bookingServiceTypeRewards(supabase),
@@ -980,6 +1024,7 @@ async function userBootstrap(supabase: SupabaseClient, member: any, body:Json={}
       .limit(50),
     bookingTierPrivileges(supabase, member),
     linkedBooking(supabase,bookingId,String(member.id),activeHistory),
+    activeHistory ? userNoShowHistory(supabase,member).catch(()=>({records:[],more:false,unavailable:true})) : null,
   ]);
   if (bookingResult?.error) throw mapDatabaseError(bookingResult.error);
   if (noShowResult?.error) throw mapDatabaseError(noShowResult.error);
@@ -996,6 +1041,7 @@ async function userBootstrap(supabase: SupabaseClient, member: any, body:Json={}
       storeServiceName:displayStoreServiceName(services.find(row=>row.id===STORE_SERVICE_ID)?.title) },
     services: services.map(serviceClient),
     ...activeHistoryCancellationMode(body),
+    ...(noShowHistory?{noShowHistory}:{}),
     ...(historyByDate ? { historyMode: "by-date", bookings: [] } : {
       bookings: await memberBookingRows(supabase, [...bookingRows.values()].sort((a, b) => `${b.booking_date} ${b.start_time}`.localeCompare(`${a.booking_date} ${a.start_time}`))),
     }),
@@ -1644,6 +1690,7 @@ async function route(supabase: SupabaseClient, identity: Identity, clientType: C
       if (restriction !== null) data.bookingRestriction = restriction;
       return data;
     }
+    if (action === "user.booking.no-show-history") return {noShowHistory:await userNoShowHistory(supabase,member,body)};
     if (action === "user.booking.slots") return await generateSlots(supabase, body, member);
     if (action === "user.booking.create" || action === "user.booking.update") {
       const updating=action === "user.booking.update";

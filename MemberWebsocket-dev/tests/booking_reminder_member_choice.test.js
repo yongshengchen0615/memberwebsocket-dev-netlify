@@ -126,3 +126,30 @@ test('AC-LEAD: request normalization and recovery distinguish relative and legac
   assert.equal(read({reminderEnabled:false,reminderLeadHours:1}),null);
   assert.equal(read({reminderEnabled:true,reminderLeadHours:1,reminderTime:'18:00'}),null);
 });
+
+test('AC-REMINDER-VALID: available reminder options use selected start and server clock, refresh on selection and prevent silently opting out',()=>{
+ const app=read('booking/app.js');
+ assert.match(app,/function refreshReminderOptions\(/);
+ assert.match(app,/function selectSlot[\s\S]*?refreshReminderOptions\(\)/);
+ assert.match(app,/due > currentServerTimeMs\(\)/);
+ assert.match(app,/提醒時間已過/);
+});
+
+test('AC-REMINDER-DISTANT: deadline scheduler caps browser delays and later re-evaluates',()=>{
+ const app=read('booking/app.js');
+ const source=app.slice(app.indexOf('  function refreshReminderOptions('),app.indexOf('  function resetReminderPreference('));
+ let now=Date.parse('2026-12-12T10:00:00+08:00'),callback;
+ const attempts=[], select={value:'none',options:[],replaceChildren(...options){this.options=options;}};
+ const state={selectedSlot:{},reminderWanted:'none'};
+ const refresh=require('node:vm').runInNewContext(source+';refreshReminderOptions',{
+  state,els:{bookingReminderLeadHours:select},document:{createElement:()=>({})},
+  reminderStart:()=>Date.parse('2027-01-12T10:00:00+08:00'),currentServerTimeMs:()=>now,
+  clearTimeout:()=>{},setTimeout:(fn,delay)=>{attempts.push(delay);callback=fn;return 1;}
+ });
+ refresh('none');
+ assert.equal(select.options.length,25);
+ assert.equal(attempts[0],2147483647);
+ now+=attempts[0];callback();
+ assert.equal(select.options.length,25);
+ assert.ok(attempts[1]>0&&attempts[1]<2147483647);
+});

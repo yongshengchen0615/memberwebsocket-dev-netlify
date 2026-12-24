@@ -52,7 +52,7 @@ async function mockPortal(page, overrides = {}) {
   const options = { inClient: true, loggedIn: true, chatType: 'utou',
     chatPermission: 'granted', chatScope: ['chat_message.write'], ...overrides };
   const fixture = {
-    requests: [], application: null, schedule: { ...defaultSchedule }, vacations: [], enabled: true, error: null,
+    requests: [], application: null, schedule: { ...defaultSchedule }, vacations: [], enabled: true, error: null, copyRouteEnabled:true, copyRouteReads:0,
   };
   await page.setViewportSize({ width: options.width || 390, height: 844 });
   await page.route('https://static.line-scdn.net/**', route => route.fulfill({ body: '' }));
@@ -78,10 +78,11 @@ async function mockPortal(page, overrides = {}) {
     chatPermission: options.chatPermission, chatScope: options.chatScope, sendFails: options.sendFails, staffToken });
   await page.route(merchantConfig.supabaseUrl+'/functions/v1/frontdesk-api',route=>{
     const payload=route.request().postDataJSON();
-    expect(payload).toEqual({action:'frontdesk.public',business:'shop-a'});
+    expect(payload).toEqual({action:'frontdesk.public',business:'shop-a',includeCopyRoute:true});
+    fixture.copyRouteReads++;
     return route.fulfill({json:{ok:true,data:{business:'shop-a',frontdesk:{
       enabled:true, loginChannelId:'2010791619',liffId:'2010791619-techfixture',
-    }}}});
+    },appendFrontdeskCopyLink:fixture.copyRouteEnabled,frontdeskCopyRoute:fixture.copyRouteEnabled?'https://liff.line.me/2010791619-techfixture?business=shop-a':''}}});
   });
   await page.route(endpoint, async route => {
     if (route.request().method() === 'OPTIONS')
@@ -828,6 +829,11 @@ test('daily calendar reads all results once and copies only the projected visibl
   await expect(page.locator('#bookingDayList li')).toHaveCount(32);
   const calls=fixture.requests.filter(x=>x.action==='technician.booking.day');
   expect(calls).toEqual([{date,action:'technician.booking.day',business:'shop-a',idToken:staffToken}]);
+  const firstReads=fixture.copyRouteReads;
+  await page.getByRole('button',{name:'複製當日預約',exact:true}).click();
+  await expect(page.locator('#bookingDayStatus')).toHaveText('請再按一次複製');
+  expect(fixture.copyRouteReads).toBe(firstReads+1);
+  expect(await page.evaluate(()=>window.written)).toEqual([]);
   await page.getByRole('button',{name:'複製當日預約',exact:true}).click();
   await expect(page.locator('#bookingDayStatus')).toContainText('已複製');
   const [text]=await page.evaluate(()=>window.written);
@@ -840,6 +846,16 @@ test('daily calendar reads all results once and copies only the projected visibl
   expect(text).not.toContain('電話：');
   expect(text).not.toContain('0912345678');
   expect(text).toContain('\n\nhttps://liff.line.me/2010791619-techfixture?business=shop-a');
+  fixture.copyRouteEnabled=false;
+  await page.locator('#bookingDayCopy').click();
+  await expect(page.locator('#bookingDayStatus')).toHaveText('請再按一次複製');
+  expect((await page.evaluate(()=>window.written)).length).toBe(1);
+  await page.locator('#bookingDayCopy').click();
+  await expect(page.locator('#bookingDayStatus')).toContainText('已複製');
+  const copies=await page.evaluate(()=>window.written);
+  expect(copies).toHaveLength(2);
+  expect(copies[1]).toBe(text.replace('\n\nhttps://liff.line.me/2010791619-techfixture?business=shop-a',''));
+
   await days.nth(1).click();
   await expect(page.locator('#bookingDayStatus')).toHaveText(nextDate+'｜沒有預約。');
   await expect(page.locator('#bookingDayCopy')).toBeHidden();
@@ -859,6 +875,8 @@ test('daily calendar clears stale snapshots, handles partial data and offers man
   fixture.bookingDays={[date]:{date,complete:true,bookings:[row]},
     [nextDate]:{date:nextDate,complete:false,bookings:[row]}};
   await days.first().click();
+  await page.locator('#bookingDayCopy').click();
+  await expect(page.locator('#bookingDayStatus')).toHaveText('請再按一次複製');
   await page.locator('#bookingDayCopy').click();
   await expect(page.locator('#bookingDayList li')).toContainText(date+' 23:45 至 '+nextDate+' 00:15');
   await expect(page.locator('#bookingDayManualText')).toHaveValue([

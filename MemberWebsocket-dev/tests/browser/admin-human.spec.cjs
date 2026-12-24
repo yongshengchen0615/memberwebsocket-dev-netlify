@@ -102,7 +102,7 @@ test('MEMBER_TECHNICIAN_POLICY — member360 persists selected staff and restore
   const button=p.getByRole('button',{name:'可預約技師',exact:true});
   await button.click();
   const panel=p.getByRole('region',{name:'指定會員可預約技師'});
-  const enabled=typeof panel.getByLabel==='function'?panel.getByLabel('只允許預約以下技師'):panel.locator('form > label input');
+  const enabled=panel.locator('form > label').filter({hasText:'只允許預約以下技師'}).locator('input');
   const first=typeof panel.getByLabel==='function'?panel.getByLabel('QA primary',{exact:true}):panel.locator('fieldset input[value="tech-1"]');
   const second=typeof panel.getByLabel==='function'?panel.getByLabel('QA secondary',{exact:true}):panel.locator('fieldset input[value="tech-2"]');
   await expect(enabled).toBeEnabled();
@@ -125,12 +125,34 @@ test('MEMBER_TECHNICIAN_POLICY — member360 persists selected staff and restore
   await expect.poll(()=>calls(info.fixture,'admin.booking.member-technicians.save').length).toBe(2);
   expect(info.fixture.members[0].allowedTechnicianIds).toBe(null);
 });
+test('MEMBER_PRIMARY_OPTION — individual opt-out is editable, saved and reopens without changing merchant designation',async({page:p},info)=>{
+  info.fixture.settings.primaryTechnicianId='tech-1';
+  info.fixture.members[0].allowedTechnicianIds=['tech-1','tech-2'];
+  await p.setViewportSize?.({width:320,height:740});await openMember360(p);
+  const button=p.getByRole('button',{name:'可預約技師',exact:true});await button.click();
+  const panel=p.getByRole('region',{name:'指定會員可預約技師'});
+  const required=panel.locator('form > label').filter({hasText:'必須預約主要技師'}).locator('input');
+  const first=panel.locator('fieldset input[value="tech-1"]');const second=panel.locator('fieldset input[value="tech-2"]');
+  await expect(required).toBeChecked();await expect(first).toBeDisabled();
+  await required.uncheck();await expect(first).toBeEnabled();await first.uncheck();await expect(second).toBeChecked();
+  await panel.getByRole('button',{name:'儲存',exact:true}).click();await expect(panel.getByRole('status')).toContainText('已儲存');
+  expect(info.fixture.members[0].requirePrimaryTechnicianOverride).toBe(false);
+  expect(info.fixture.members[0].allowedTechnicianIds).toEqual(['tech-2']);
+  expect(info.fixture.settings.primaryTechnicianId).toBe('tech-1');
+  await button.click();await button.click();await expect(required).not.toBeChecked();
+  await expect(first).not.toBeChecked();await expect(first).toBeEnabled();
+  await required.check();await expect(first).toBeChecked();await expect(first).toBeDisabled();
+  await panel.getByRole('button',{name:'儲存',exact:true}).click();await expect(panel.getByRole('status')).toContainText('已儲存');
+  expect(info.fixture.members[0].requirePrimaryTechnicianOverride).toBe(true);
+  expect(info.fixture.members[0].allowedTechnicianIds).toEqual(['tech-1','tech-2']);
+  if(typeof p.setViewportSize==='function')expect(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});
 test('MEMBER_TECHNICIAN_POLICY_LAYOUT — member360 technician selector keeps compact controls across screen sizes',async({page:p},info)=>{
  info.fixture.settings.primaryTechnicianId='';
  await p.setViewportSize?.({width:320,height:740});await openMember360(p);
  await p.getByRole('button',{name:'可預約技師',exact:true}).click();
  const panel=p.getByRole('region',{name:'指定會員可預約技師'});
- const enabled=panel.locator('form > label input');
+ const enabled=panel.locator('form > label').filter({hasText:'只允許預約以下技師'}).locator('input');
  const first=panel.locator('fieldset input[value="tech-1"]');
  const second=panel.locator('fieldset input[value="tech-2"]');
  await expect(enabled).toBeEnabled();
@@ -156,7 +178,7 @@ test('MEMBER_TECHNICIAN_PRIMARY_LOCK — member360 always includes configured pr
  const button=p.getByRole('button',{name:'可預約技師',exact:true});
  await button.click();
  const panel=p.getByRole('region',{name:'指定會員可預約技師'});
- const enabled=panel.locator('form > label input');
+ const enabled=panel.locator('form > label').filter({hasText:'只允許預約以下技師'}).locator('input');
  const primary=panel.locator('fieldset input[value="tech-1"]');
  const secondary=panel.locator('fieldset input[value="tech-2"]');
  await expect(panel.locator('fieldset input').first()).toHaveValue('tech-1');
@@ -216,7 +238,7 @@ test('MEMBER_TIERS — edit threshold, style and tier privileges, save and reloa
     await expect(card).toHaveCount(1);
     await expect(card.locator('#tier'+suffix+'Minutes')).toHaveCount(1);
     await expect(card.locator('#tier'+suffix+'Style')).toHaveCount(1);
-    await expect(card.locator('[data-tier-key="'+tierKey+'"][data-tier-perk]')).toHaveCount(8);
+    await expect(card.locator('[data-tier-key="'+tierKey+'"][data-tier-perk]')).toHaveCount(9);
   }
   await fill(p,'tierSilverMinutes','120');
   await select(p,'tierSilverStyle','ocean');
@@ -229,6 +251,7 @@ test('MEMBER_TIERS — edit threshold, style and tier privileges, save and reloa
     activityBonusPercent:'25',
     activityBonusPoints:'2',
     friendBookingBonusPercent:'33',
+    companionBookingBonusPercent:'17',
   };
   for(const [key,value] of Object.entries(privileged))
     await p.locator('[data-tier-key="silver"][data-tier-perk="'+key+'"]').fill(value);
@@ -248,6 +271,8 @@ test('MEMBER_TIERS — edit threshold, style and tier privileges, save and reloa
   await expect(p.locator('#tierSilverStyle')).toHaveValue('ocean');
   await expect(p.locator('[data-tier-key="silver"][data-tier-perk="pointTicketsPerUse"]')).toHaveValue('4');
   await expect(p.locator('[data-tier-key="silver"][data-tier-perk="eventTicketsPerDay"]')).toHaveValue('3');
+  await expect(p.locator('[data-tier-key="silver"][data-tier-perk="friendBookingBonusPercent"]')).toHaveValue('33');
+  await expect(p.locator('[data-tier-key="silver"][data-tier-perk="companionBookingBonusPercent"]')).toHaveValue('17');
   await expect(p.locator('[data-tier-key="silver"][data-tier-perk="showMonthlyPrivileges"]')).not.toBeChecked();
   await expect(p.locator('[data-tier-key="gold"][data-tier-perk="showMonthlyPrivileges"]')).toBeChecked();
   for(const [key,value] of Object.entries(privileged))
@@ -1296,16 +1321,19 @@ test('TICKET_BOOKING_POLICY_ENTRY — point and event views explain service-spec
   await expect(p.locator('#bookingAdminSnapshotLocationRequired')).toBeVisible();
 });
 test('BOOKING_SHARED_SETTINGS — overnight hours, advance window, common time without global reminder',async({page:p},info)=>{
-  Object.assign(info.fixture.settings,{slotBufferMinutes:10,maxEndOverrunMinutes:30});
+  Object.assign(info.fixture.settings,{slotBufferMinutes:10,maxEndOverrunMinutes:30,frontdeskCopySettingAvailable:true,appendFrontdeskCopyLink:true});
   await booking(p,'bookingAdminSettingsSubtab');await fill(p,'bookingAdminStartTime','20:00');await fill(p,'bookingAdminEndTime','02:00');await fill(p,'bookingAdminSlotInterval','15');
   await expect(p.locator('#bookingAdminSlotBufferMinutes,#bookingAdminMaxEndOverrunMinutes')).toHaveCount(0);
   await fill(p,'bookingAdminAdvanceDays','1');await fill(p,'bookingAdminMaxAdvanceDays','30');await fill(p,'bookingAdminMaxAdvanceMonths','1');await fill(p,'bookingAdminPhoneNumber','06-1234567');await fill(p,'bookingAdminStoreServiceMinutes','15');
+  await expect(p.locator('#bookingAdminAppendFrontdeskCopyLink')).toBeChecked();
+  await p.locator('#bookingAdminAppendFrontdeskCopyLink').uncheck();
   await p.locator('#bookingAdminSnapshotLocationRequired').check();
   await p.evaluate(() => window.TicketLocationEditors.snapshot.set([{name:'QA 指定門市',latitude:25.033964,longitude:121.564468,radiusMeters:100}]));
   await expect(p.locator('#bookingAdminReminderEnabled, #bookingAdminReminderTime')).toHaveCount(0);await click(p,'bookingAdminSaveSettingsButton');
   await expect.poll(()=>calls(info.fixture,'admin.booking.settings.save').length).toBe(1);await expect(p.locator('#bookingAdminSettingsMessage')).toContainText('儲存');
-  expect(info.fixture.settings).toMatchObject({workEndTime:'02:00',maxAdvanceMonths:1,phoneBookingNumber:'06-1234567',snapshotLocationRequired:true,slotBufferMinutes:10,maxEndOverrunMinutes:30});
+  expect(info.fixture.settings).toMatchObject({workEndTime:'02:00',maxAdvanceMonths:1,phoneBookingNumber:'06-1234567',snapshotLocationRequired:true,slotBufferMinutes:10,maxEndOverrunMinutes:30,appendFrontdeskCopyLink:false});
   await p.reload();await booking(p,'bookingAdminSettingsSubtab');await expect(p.locator('#bookingAdminPhoneNumber')).toHaveValue('06-1234567');await expect(p.locator('#bookingAdminMaxAdvanceMonths')).toHaveValue('1');
+  await expect(p.locator('#bookingAdminAppendFrontdeskCopyLink')).not.toBeChecked();
   await expect(p.locator('#bookingAdminSnapshotLocationRequired')).toBeChecked();await p.locator('#bookingAdminSnapshotLocationRequired').uncheck();
   await click(p,'bookingAdminSaveSettingsButton');await expect.poll(()=>info.fixture.settings.snapshotLocationRequired).toBe(false);
   for(const call of calls(info.fixture,'admin.booking.settings.save')){
@@ -1313,6 +1341,13 @@ test('BOOKING_SHARED_SETTINGS — overnight hours, advance window, common time w
     expect(Object.hasOwn(call.payload, 'maxEndOverrunMinutes')).toBe(false);
   }
   expect(info.fixture.settings).toMatchObject({slotBufferMinutes:10,maxEndOverrunMinutes:30});
+  info.fixture.settings.frontdeskCopySettingAvailable=false;
+  await p.reload();await booking(p,'bookingAdminSettingsSubtab');
+  await expect(p.locator('#bookingAdminAppendFrontdeskCopyLink')).toBeHidden();
+  await fill(p,'bookingAdminAdvanceDays','2');await click(p,'bookingAdminSaveSettingsButton');
+  await expect.poll(()=>calls(info.fixture,'admin.booking.settings.save').length).toBe(3);
+  expect(Object.hasOwn(calls(info.fixture,'admin.booking.settings.save').at(-1).payload,'appendFrontdeskCopyLink')).toBe(false);
+
 });
 test('BOOKING_MESSAGES_SETTINGS — one save, reload, invalid input and conflicting drafts',async({page:p},info)=>{
   await booking(p,'bookingAdminMessagesSubtab');
@@ -1342,27 +1377,26 @@ test('BOOKING_MESSAGES_SETTINGS — one save, reload, invalid input and conflict
   await expect(reminderPreview).not.toContainText('\\');
   await fill(p,'bookingAdminReminderMessage','您的預約即將開始，請準時到場。');
   await fill(p,'bookingAdminOnsiteEditMessage','預約超過線上修改期限，請至現場辦理。');
-  await fill(p,'bookingAdminHolidayNotice','技師休假提醒：請改選其他日期。');
-  await fill(p,'bookingAdminOutOfRangeNotice','超出範圍通知：請另選日期。');
   await expect(save).toBeEnabled();
   await click(p,'bookingAdminMessagesSave');
   await expect.poll(()=>calls(info.fixture,'admin.booking.messages.save').length).toBe(1);
-  await expect(p.locator('#bookingAdminMessagesStatus')).toContainText('六項訊息已一次儲存');
+  await expect(p.locator('#bookingAdminMessagesStatus')).toContainText('四項訊息已一次儲存');
   expect(info.fixture.settings.bookingNotice).toBe('QA line 1\\nQA line 2');
   expect(info.fixture.settings.pendingMessage).toBe('預約已送出，請等待管理員確認。');
   expect(Object.hasOwn(calls(info.fixture,'admin.booking.messages.save')[0].payload,'rejectionMessage')).toBe(false);
   expect(info.fixture.settings.reminderMessage).toBe('您的預約即將開始，請準時到場。');
   expect(info.fixture.settings.onsiteEditMessage).toBe('預約超過線上修改期限，請至現場辦理。');
-  expect(info.fixture.settings.holidayNotice).toBe('技師休假提醒：請改選其他日期。');
-  expect(info.fixture.settings.outOfRangeNotice).toBe('超出範圍通知：請另選日期。');
-  expect(calls(info.fixture,'admin.booking.messages.save')[0].payload.outOfRangeNotice).toBe('超出範圍通知：請另選日期。');
+  expect(info.fixture.settings.holidayNotice).toBe('legacy holiday text');
+  expect(info.fixture.settings.outOfRangeNotice).toBe('legacy range text');
+  expect(Object.hasOwn(calls(info.fixture,'admin.booking.messages.save')[0].payload,'outOfRangeNotice')).toBe(false);
+  expect(Object.hasOwn(calls(info.fixture,'admin.booking.messages.save')[0].payload,'holidayNotice')).toBe(false);
   expect(calls(info.fixture,'admin.booking.messages.save')[0].payload.onsiteEditMessage).toBe('預約超過線上修改期限，請至現場辦理。');
   await p.reload();
   await booking(p,'bookingAdminMessagesSubtab');
   await expect(p.locator('#bookingAdminNotice')).toHaveValue('QA line 1\\nQA line 2');
   await expect(p.locator('#bookingAdminOnsiteEditMessage')).toHaveValue('預約超過線上修改期限，請至現場辦理。');
-  await expect(p.locator('#bookingAdminHolidayNotice')).toHaveValue('技師休假提醒：請改選其他日期。');
-  await expect(p.locator('#bookingAdminOutOfRangeNotice')).toHaveValue('超出範圍通知：請另選日期。');
+  await expect(p.locator('#bookingAdminHolidayNotice')).toHaveCount(0);
+  await expect(p.locator('#bookingAdminOutOfRangeNotice')).toHaveCount(0);
   await expect(p.locator('#bookingAdminPendingMessage')).toHaveValue('預約已送出，請等待管理員確認。');
   await fill(p,'bookingAdminPendingMessage',' ');
   await click(p,'bookingAdminMessagesSave');
@@ -1416,12 +1450,22 @@ test('BOOKING_LINE_COPY_LINK — authorized LIFF fallback opens only its booking
     requestedStore=payload.business;
     reads++;
     if (entranceGate) await entranceGate;
-    expect(payload).toEqual({action:'frontdesk.public',business:'fixture-merchant'});
+    expect(payload).toEqual({action:'frontdesk.public',business:'fixture-merchant',includeCopyRoute:true});
     return route.fulfill({json:{ok:true,data:{
       business:'fixture-merchant',frontdesk:{enabled:true,loginChannelId:'2010791619',liffId:'2010791619-fixture-desk'},
+      appendFrontdeskCopyLink:true,frontdeskCopyRoute:'https://liff.line.me/2010791619-fixture-desk?business=fixture-merchant',
     }}});
   });
   const frontdesk='https://liff.line.me/2010791619-fixture-desk?business=fixture-merchant';
+  const completeCopy=async button=>{
+    await button.click();
+    await expect.poll(async()=>Boolean(await button.getAttribute('title'))||Boolean(await p.evaluate(()=>window.lastCopied))).toBe(true);
+    if(await button.getAttribute('title')){
+      expect(await p.evaluate(()=>window.lastCopied)).toBeUndefined();
+      await expect(button).toBeEnabled();await button.click();
+    }
+  };
+
   const target=new URL(p.url());
   target.searchParams.set('directAwardScope','1');
   target.searchParams.set('bookingId',id);
@@ -1433,11 +1477,12 @@ test('BOOKING_LINE_COPY_LINK — authorized LIFF fallback opens only its booking
   await expect(card).toContainText('請按「複製預約內容」將完整資料複製到剪貼簿');
   expect(await p.evaluate(()=>window.lastCopied)).toBeUndefined();
   await expect.poll(()=>requestedStore).toBe('fixture-merchant');
-  await card.locator('.booking-received-summary .booking-copy-button').click();
+  await completeCopy(card.locator('.booking-received-summary .booking-copy-button'));
   await expect.poll(()=>p.evaluate(()=>window.lastCopied)).toMatch(/日期：[0-9-]+\n時間：10:00\n預約人：QA先生\n電話：0912345678/);
   expect((await p.evaluate(()=>window.lastCopied)).endsWith('\n\n'+frontdesk)).toBe(true);
   expect(info.fixture.calls.some(c=>c.payload?.bookingId===id)).toBe(true);
 
+  const readsBeforeRefresh=reads;
   let releaseEntrance;
   entranceGate = new Promise(resolve=>{releaseEntrance=resolve;});
   await p.evaluate(()=>{
@@ -1450,7 +1495,7 @@ test('BOOKING_LINE_COPY_LINK — authorized LIFF fallback opens only its booking
   await copy.click();
   await expect(copy).toHaveText('正在確認櫃檯入口…');
   expect(await p.evaluate(()=>window.lastCopied)).toBeUndefined();
-  await expect.poll(()=>reads).toBe(2);
+  await expect.poll(()=>reads).toBe(readsBeforeRefresh+1);
   entranceGate = null;
   releaseEntrance();
   await expect(copy).toHaveText('請再按一次複製');
@@ -1476,7 +1521,7 @@ test('BOOKING_LINE_COPY_LINK — authorized LIFF fallback opens only its booking
     if(cancelled) await expect(card).toHaveAttribute('data-booking-copy-cancellation','true');
     else expect(await card.getAttribute('data-booking-copy-cancellation')).toBeNull();
     expect(await p.evaluate(()=>window.lastCopied)).toBeUndefined();
-    await card.locator('.booking-received-summary .booking-copy-button').click();
+    await completeCopy(card.locator('.booking-received-summary .booking-copy-button'));
     await expect.poll(()=>p.evaluate(()=>window.lastCopied)).toMatch(cancelled
       ? /^------取消預約-----\n日期：[0-9-]+\n時間：10:00\n預約人：QA先生\n電話：0912345678/
       : /^日期：[0-9-]+\n時間：10:00/);
@@ -1487,10 +1532,10 @@ test('BOOKING_LINE_COPY_LINK — authorized LIFF fallback opens only its booking
   await p.goto(target.href);
   await expect(card).toHaveAttribute('data-booking-id',id);
   expect(await card.getAttribute('data-booking-copy-cancellation')).toBeNull();
-  await card.locator('.booking-received-summary .booking-copy-button').click();
+  await completeCopy(card.locator('.booking-received-summary .booking-copy-button'));
   await expect.poll(()=>p.evaluate(()=>window.lastCopied)).toMatch(/^日期：[0-9-]+\n時間：10:00/);
 });
-test('BOOKING_QUEUE_COLLAPSIBLE — four summary fields and original actions only after opening',async({page:p},info)=>{
+test('BOOKING_QUEUE_COLLAPSIBLE — five summary fields, compact copy and original actions only after opening',async({page:p},info)=>{
   seedBooking(info.fixture);
   await booking(p,'bookingAdminQueueSubtab');
   const row=p.locator('#bookingAdminQueue > [data-booking-id="booking-1"]');
@@ -1498,9 +1543,10 @@ test('BOOKING_QUEUE_COLLAPSIBLE — four summary fields and original actions onl
   await expect(summary).toBeVisible();
   const summaryFields=()=>summary.evaluate(node=>JSON.stringify([...node.children].filter(field=>field.matches('span,strong')).map(field=>field.textContent)));
   await expect.poll(summaryFields).toBe(JSON.stringify([
-    `日期：${today()}`,'預約時間：10:00','預約人：QA先生','電話：0912345678',
+    `日期：${today()}`,'預約時間：10:00','預約人：QA先生','電話：0912345678','預約項目：QA service',
   ]));
   await expect(summary.locator('strong')).toHaveText('預約人：QA先生');
+  await expect(summary.locator('.booking-compact-copy-button')).toBeVisible();
   await expect(row.getByRole('button',{name:'確認預約',includeHidden:true})).toBeHidden();
   // Only Chromium simulates native keyboard activation; the DOM lane clicks the same disclosure.
   if(typeof summary.press==='function')await summary.press('Enter');
@@ -2463,7 +2509,7 @@ for(const width of [390,1280])test('BOOKING_CANCELLATION_COPY_'+width+' — actu
  const card=p.locator('#bookingCancellationReviewList details.booking-general-collapsible');
  await expect(card).toHaveCount(1);await expect(card).not.toHaveAttribute('open','');
  const compact=card.locator('summary.booking-general-compact-summary');
- await expect(compact).toContainText('日期：2026-12-31');await expect(compact).toContainText('預約人：QA先生');
+ await expect(compact).toContainText('日期：2026-12-31');await expect(compact).toContainText('預約人：QA先生');await expect(compact).toContainText('預約項目：QA service');
  await compact.locator('.booking-compact-copy-button').click();await expect(card).not.toHaveAttribute('open','');
  await compact.click();await expect(card).toHaveAttribute('open','');await expect(card.locator('.booking-received-summary')).toBeVisible();
  await card.locator('.booking-received-summary .booking-copy-button').click();
@@ -2487,7 +2533,9 @@ for(const width of [390,1280])test('BOOKING_NO_SHOW_'+width+' — explicit confi
  info.fixture.bookings[0].startAt='2000-01-01T10:00:00+08:00';info.fixture.bookings[0].endAt='2000-01-01T10:30:00+08:00';
  await booking(p,'bookingAdminQueueSubtab');const row=await expandGeneralBooking(p);
  await row.getByRole('button',{name:'爽約',exact:true}).click();await expect(p.locator('#bookingAdminCrudModal')).toContainText('不核銷票券、不扣點');
- await p.locator('#bookingAdminCrudModal button[type="submit"]').click();expect(calls(info.fixture,'admin.booking.status.update')).toHaveLength(0);
+ await expect(p.locator('#bookingAdminCrudModal button[type="submit"]')).toBeDisabled();
+ await p.locator('#bookingAdminCrudModal form').evaluate(form=>form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));
+ expect(calls(info.fixture,'admin.booking.status.update')).toHaveLength(0);
  await p.locator('#bookingAdminCrudModal input[type="checkbox"]').check();await p.locator('#bookingAdminCrudModal button[type="submit"]').click();
  await expect(p.locator('#bookingAdminCrudModal')).toBeHidden();expect(info.fixture.bookings[0].status).toBe('no_show');expect(calls(info.fixture,'admin.booking.status.update')).toHaveLength(1);
  expect(calls(info.fixture,'admin.booking.status.complete')).toHaveLength(0);await expect(p.locator('#bookingAdminPendingCount')).toHaveText('0');
@@ -2676,11 +2724,18 @@ test('BOOKING_NO_SHOW_RESTORE — ordinary administrator returns corrected booki
  saved.startAt='2000-01-01T10:00:00+08:00';saved.endAt='2000-01-01T10:30:00+08:00';saved.noShowAt='2000-01-01T11:00:00+08:00';
  await booking(p,'bookingAdminQueueSubtab');await p.locator('[data-booking-filter="no_show"]').click();
  const row=await expandGeneralBooking(p);await row.getByRole('button',{name:'撤銷爽約',exact:true}).click();
- const modal=p.locator('#bookingAdminCrudModal');const reason=modal.locator('label').filter({hasText:'撤銷原因'});await expect(reason).toHaveCount(1);await reason.locator('textarea[name=reason]').fill('誤判核對');
+ const modal=p.locator('#bookingAdminCrudModal');await expect(modal.locator('textarea[name=reason]')).toHaveCount(0);
  await modal.getByRole('button',{name:'確認撤銷'}).click();await expect(modal).toBeHidden();
  expect(saved.status).toBe('confirmed');expect(calls(info.fixture,'admin.booking.risk.revoke')).toHaveLength(1);
+ expect(calls(info.fixture,'admin.booking.risk.revoke')[0].payload.reason).toBe(undefined);
  await expect(p.locator('#bookingAdminQueue')).toContainText('已確認');
  await expect(p.locator('#bookingAdminQueue').getByRole('button',{name:'撤銷爽約'})).toHaveCount(0);
+ const restored=await expandGeneralBooking(p);await expect(restored.locator('[data-no-show-id]')).toBeEnabled();await expect(restored.locator('[data-no-show-id] + small')).toHaveCount(0);
+ await restored.locator('[data-no-show-id]').click();
+ await expect(modal.locator('button[type=submit]')).toBeDisabled();
+ await modal.locator('input[type=checkbox]').check();await expect(modal.locator('button[type=submit]')).toBeEnabled();
+ await modal.locator('button[type=submit]').click();await expect(modal).toBeHidden();
+ expect(saved.status).toBe('no_show');expect(calls(info.fixture,'admin.booking.status.update')).toHaveLength(1);
 });
 
 test('BOOKING_NO_SHOW_GRACE_LIVE — elapsed appointment prompts manual review without an automatic write',async({page:p},info)=>{
@@ -2689,8 +2744,8 @@ test('BOOKING_NO_SHOW_GRACE_LIVE — elapsed appointment prompts manual review w
  b.startAt=new Date(Date.now()-15*60000+8000).toISOString();b.endAt=new Date(Date.parse(b.startAt)+30*60000).toISOString();
  await booking(p,'bookingAdminQueueSubtab');await p.locator('[data-booking-filter="confirmed"]').click();
  const row=await expandGeneralBooking(p),action=row.locator('[data-no-show-id]');
- await expect(action).toBeDisabled();
- await expect(row.locator('small').filter({hasText:/^爽約待審核$/})).toBeVisible({timeout:12000});
- await expect(action).toBeEnabled();expect(calls(info.fixture,'admin.booking.status.update')).toHaveLength(0);
+ await expect(action).toBeDisabled();await expect(row.locator('[data-no-show-id] + small')).toHaveCount(0);
+ await expect(action).toBeEnabled({timeout:12000});
+ await expect(row.locator('small').filter({hasText:/^爽約待審核$/})).toHaveCount(0);expect(calls(info.fixture,'admin.booking.status.update')).toHaveLength(0);
  expect(b.status).toBe('confirmed');
 });

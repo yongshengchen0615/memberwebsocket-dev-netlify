@@ -262,3 +262,20 @@ test('saved occupied slot does not change when current store reserved minutes ch
   assert.equal(preview.hasStoreReserveDifference, true);
   assert.match(source, /預約占用時間依建立預約時保存的分鐘及原時段/);
 });
+
+test('linked primary friend is the normal award recipient; unavailable friend cannot silently give owner normal rewards',()=>{
+  const group={normalRewardFriend:{position:2,name:'合成同行好友',eligible:true},participants:[
+    {technicianId:'other',items:[{serviceId:'b',unitDurationMinutes:40,unitPriceAmount:400,quantity:1}]},
+    {technicianId:'main-tech',friendName:'合成同行好友',items:[{serviceId:'a',unitDurationMinutes:30,unitPriceAmount:300,quantity:2}]}
+  ]};
+  const types=[{name:'腳底',rewardMinutesPerPoint:30,rewardPointCardId:'reward',rewardPointCardTitle:'測試卡'}];
+  const eligible=calculate({booking,group,types});
+  assert.equal(eligible.serviceMinutes,60);assert.equal(eligible.totalRewardPoints,2);
+  assert.equal(eligible.people[0].eligibleMinutes,0);assert.equal(eligible.people[1].eligibleMinutes,60);
+  const markup=render({booking:{...booking,bookingId:'test-booking',memberDisplayName:'預約本人'},group,types}).html;
+  assert.match(markup,/正常獎勵會員<\/dt><dd>合成同行好友/);
+  assert.match(markup,/預約本人不取得該服務的獎勵或同行加成/);
+  const disabled={...group,normalRewardFriend:{...group.normalRewardFriend,eligible:false}};
+  const zero=calculate({booking,group:disabled,types});
+  assert.equal(zero.serviceMinutes,0);assert.equal(zero.totalRewardPoints,0);
+});

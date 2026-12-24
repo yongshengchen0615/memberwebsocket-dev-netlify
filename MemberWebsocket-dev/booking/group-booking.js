@@ -15,6 +15,7 @@
     maxPartySize: 1,
     partySize: 1,
     primaryTechnicianId: '',
+    memberPrimaryOptional: false,
     requirePrimaryTechnician: true,
     memberTechnicianRestricted: false,
     allowMemberOnsiteFemale: undefined,
@@ -31,6 +32,8 @@
     memberProfileGender: '',
     profileGenderApplied: false,
     participantNotes: [],
+    companionFriends: [],
+    participantFriends: [],
     serviceTypeRules: new Map(),
     services: [],
     serviceTypeRewards: [],
@@ -74,9 +77,11 @@
             Object.prototype.hasOwnProperty.call(groups, booking.bookingId) ? groups[booking.bookingId] : null)),
         };
       }
+      state.companionFriends = Array.isArray(group.companionFriends) ? group.companionFriends : [];
       state.maxPartySize = clamp(Number(group.settings?.maxPartySize || 1), 1, 10);
       state.primaryTechnicianId = String(group.settings?.primaryTechnicianId || '');
       state.requirePrimaryTechnician = group.settings?.requirePrimaryTechnician !== false;
+      state.memberPrimaryOptional = group.settings?.memberPrimaryOptional === true;
       state.memberTechnicianRestricted = group.settings?.memberTechnicianRestricted === true;
       state.allowMemberOnsiteFemale = group.settings?.allowMemberOnsiteFemale;
       state.allowMemberOnsiteGeneral = group.settings?.allowMemberOnsiteGeneral;
@@ -102,10 +107,14 @@
       }
       ensureParticipantCount(!state.catalogReady);
       state.catalogReady = true;
+      const companionGenderChanged=syncSelectedCompanionGenders();
+      if(companionGenderChanged)reconcileParticipantTechnicians();
       base.settings = {
         ...(base.settings || {}),
         maxPartySize: state.maxPartySize,
         primaryTechnicianId: state.primaryTechnicianId,
+        primaryTechnicianName: group.settings?.primaryTechnicianName || '',
+        memberPrimaryOptional: state.memberPrimaryOptional,
         requirePrimaryTechnician: state.requirePrimaryTechnician,
         memberTechnicianRestricted: group.settings?.memberTechnicianRestricted === true,
         allowMemberOnsiteFemale: state.allowMemberOnsiteFemale,
@@ -114,6 +123,7 @@
       base.technicians = state.technicians;
       base.bookings = (base.bookings || []).map((booking) => normalizeBookingForMember(booking, state.bookingGroups.get(booking.bookingId)));
       renderGroupControls();
+      if(companionGenderChanged){updateSelectionSummary();reloadSlots();}
       return base;
     }
 
@@ -190,6 +200,8 @@
     const memberId = String(event?.detail?.profile?.lineUserId || '');
     if (state.historyMemberId && memberId !== state.historyMemberId) {
       state.bookingGroups.clear();
+      state.companionFriends=[];
+      state.participantFriends=[];
       invalidateDatedTechnicianScope();
     }
     state.historyMemberId = memberId;
@@ -438,6 +450,9 @@
     if (state.participantOnsite.length > state.partySize) state.participantOnsite.length = state.partySize;
     while (state.extras.length < Math.max(0, state.partySize - 1)) state.extras.push([]);
     if (state.extras.length > Math.max(0, state.partySize - 1)) state.extras.length = Math.max(0, state.partySize - 1);
+    while (state.participantFriends.length < state.partySize) state.participantFriends.push('');
+    if (state.participantFriends.length > state.partySize) state.participantFriends.length = state.partySize;
+    if (state.participantFriends.length) state.participantFriends[0]='';
     while (state.participantNotes.length < state.partySize) state.participantNotes.push('');
     if (state.participantNotes.length > state.partySize) state.participantNotes.length = state.partySize;
     while (state.participantGenders.length < state.partySize) state.participantGenders.push('');
@@ -473,7 +488,7 @@
       const heading = document.createElement('span');
       heading.className = 'participant-heading';
       const title = document.createElement('strong');
-      title.textContent = participantLabel(index);
+      title.textContent = participantLabel(index) + (friendFor(index) ? ' · ' + friendFor(index).name : '');
       const missingItems = document.createElement('small');
       missingItems.className = 'participant-item-warning';
       missingItems.textContent = '還未選擇預約項目';
@@ -499,6 +514,7 @@
 
       const body = document.createElement('div');
       body.className = 'participant-card-body';
+      if (index > 0 && (state.companionFriends.length || state.participantFriends[index])) body.appendChild(createCompanionField(index));
       body.appendChild(createParticipantGenderField(index));
       const genderPending = mustSelectParticipantGender(index);
       if (genderPending) {
@@ -611,8 +627,69 @@
     }
   }
 
+  function friendFor(index) {
+    return state.companionFriends.find(friend => friend.id === state.participantFriends[index]);
+  }
+
+  function syncSelectedCompanionGenders() {
+    let changed=false;
+    for(let index=1;index<state.partySize;index++){
+      const gender=friendFor(index)?.gender;
+      // Unknown/removed friends remain an explicit unavailable selection;
+      // a current verified profile supersedes only its own participant draft.
+      if(['male','female'].includes(gender) && state.participantGenders[index]!==gender){
+        state.participantGenders[index]=gender;
+        changed=true;
+      }
+    }
+    return changed;
+  }
+
+  function createCompanionField(index) {
+    const label = document.createElement('label');
+    // This optional identity picker must never be a required gender target.
+    label.className = 'participant-friend-field';
+    const title = document.createElement('span');
+    title.textContent = '同行好友（選填）';
+    const select = document.createElement('select');
+    select.dataset.participantFriend = String(index);
+    select.setAttribute('aria-label', participantLabel(index) + '同行好友');
+    const ordinary = document.createElement('option');
+    ordinary.value = '';
+    ordinary.textContent = '一般同行者';
+    select.append(ordinary);
+    for (const friend of state.companionFriends) {
+      const option = document.createElement('option');
+      option.value = friend.id;
+      option.textContent = friend.name || '好友';
+      option.disabled = state.participantFriends.some((id,i) => i !== index && id === friend.id);
+      select.append(option);
+    }
+    if (state.participantFriends[index] && !friendFor(index)) {
+      const unavailable = document.createElement('option');
+      unavailable.value = state.participantFriends[index];
+      unavailable.textContent = '此好友目前不可選，請重新選擇';
+      unavailable.disabled = true;
+      select.append(unavailable);
+    }
+    select.value = state.participantFriends[index] || '';
+    select.addEventListener('change', () => {
+      state.participantFriends[index] = select.value;
+      const friend = friendFor(index);
+      state.participantGenders[index] = friend?.gender || '';
+      reconcileParticipantTechnicians();
+      state.openCardIndex = index;
+      renderParticipantCards();
+      reloadSlots();
+    });
+    const hint = document.createElement('small');
+    hint.textContent = '本人完成主要技師服務後，才依本人的會員階級計算同行好友實際完成的合格服務時數加成。';
+    label.append(title,select,hint);
+    return label;
+  }
+
   function createParticipantGenderField(index) {
-    const profileLocked = index === 0 && Boolean(state.memberProfileGender);
+    const profileLocked = index === 0 && Boolean(state.memberProfileGender) || index > 0 && Boolean(friendFor(index)?.gender);
     const wrap = document.createElement('label');
     wrap.className = 'participant-gender-field';
     const title = document.createElement('span');
@@ -640,7 +717,7 @@
     if (profileLocked) {
       const note = document.createElement('small');
       note.className = 'participant-gender-profile-notice';
-      note.textContent = '依會員稱謂帶入，如需更改請先更新會員資料。';
+      note.textContent = index === 0 ? '依會員稱謂帶入，如需更改請先更新會員資料。' : '依好友會員資料帶入。';
       wrap.append(note);
     }
     return wrap;
@@ -712,7 +789,7 @@
   };
   const needsPrimaryBeforeOnsite = () => state.requirePrimaryTechnician && !hasChosenPrimary();
   const restrictedGuestOnsiteAllowed = index => !state.memberTechnicianRestricted ||
-    (index>0 && state.partySize>1 && state.requirePrimaryTechnician &&
+    (index>0 && state.partySize>1 && (state.requirePrimaryTechnician||state.memberPrimaryOptional) &&
       state.participantTechnicians[0]===state.primaryTechnicianId && hasChosenPrimary());
   function onsiteOptionAllowed(index) {
     if (requiresSinglePrimary() || allNamedDateStaffFilter() || !restrictedGuestOnsiteAllowed(index)) return false;
@@ -1287,6 +1364,7 @@
       gender: state.participantGenders[0] || '',
       items: state.primaryItems,
       memberNote: String(state.participantNotes[0] || '').trim(),
+      ...(strict ? {friendMemberId:null} : {}),
     }];
     for (let index = 0; index < state.extras.length; index += 1) {
       const items = extraSelectionsToItems(state.extras[index]);
@@ -1295,7 +1373,15 @@
         return null;
       }
       if (!validateCompanionItems(items, participantLabel(index + 1), strict)) return null;
+      const friendId = state.participantFriends[index + 1] || null;
+      if (friendId && !friendFor(index + 1)) {
+        if (strict) throw clientError('INVALID_BOOKING_COMPANION','同行好友已不可選，請重新選擇。');
+        return null;
+      }
       participants.push({
+        // Slot queries need service/gender/technician only; a member identity
+        // belongs to the actual write, not the availability payload/cache key.
+        ...(strict ? {friendMemberId:friendId} : {}),
         technicianId: state.participantTechnicians[index + 1] || null,
         gender: state.participantGenders[index + 1] || '',
         items,
@@ -1319,6 +1405,7 @@
     const participants = Array.isArray(group.participants) ? group.participants : [];
     state.participantTechnicians = participants.map((participant) => String(participant.technicianId || ''));
     state.participantGenders = participants.map((participant) => String(participant.gender || ''));
+    state.participantFriends = participants.map(participant => String(participant.friendMemberId || ''));
     state.participantNotes = participants.map((participant) => String(participant.memberNote || ''));
     state.primaryItems = Array.isArray(participants[0]?.items)
       ? participants[0].items.map((item) => ({ serviceId: item.serviceId, quantity: Number(item.quantity || 1) }))
@@ -1327,8 +1414,10 @@
     state.participantOnsite = participants.map(() => false);
     ensureParticipantCount(false);
     syncSelfParticipantGender();
+    const companionGenderChanged=syncSelectedCompanionGenders();
     state.participantOnsite = participants.map((participant,index) =>
       participant.technicianId ? false : onsiteMode(index));
+    if(companionGenderChanged)reconcileParticipantTechnicians();
     state.openCardIndex = 0;
     renderGroupControls();
   }
@@ -1343,6 +1432,7 @@
     state.participantTechnicians = [initialTechnicianId()];
     state.participantOnsite = [false];
     state.participantNotes = [''];
+    state.participantFriends = [''];
     state.participantGenders = [''];
     syncSelfParticipantGender();
     state.openCardIndex = 0;
@@ -1503,7 +1593,7 @@
       card.className = 'group-confirm-participant';
 
       const title = document.createElement('strong');
-      title.textContent = participantLabel(index);
+      title.textContent = participantLabel(index) + (friendFor(index) ? ' · ' + friendFor(index).name : '');
       const items = document.createElement('p');
       items.textContent = `預約項目：${metric.labels.join('、')}`;
       const technician = document.createElement('p');
@@ -1562,7 +1652,7 @@
       const card = document.createElement('div');
       card.className = 'group-history-participant';
       const title = document.createElement('strong');
-      title.textContent = participantLabel(index);
+      title.textContent = participantLabel(index) + (index>0 && participant.friendName ? ' · ' + participant.friendName : '');
 
       const items = Array.isArray(participant?.items) ? participant.items : [];
       const itemLine = document.createElement('p');
@@ -1610,6 +1700,7 @@
       !state.participantTechnicians.slice(0, state.partySize).includes(state.primaryTechnicianId),
     primaryTechnicianOffers,
     notesSnapshot: () => state.participantNotes.slice(0, state.partySize),
+    friendsSnapshot: () => state.participantFriends.slice(0, state.partySize),
     gendersSnapshot: () => state.participantGenders.slice(0, state.partySize),
     primaryMemberNote: () => String(state.participantNotes[0] || '').trim(),
   });

@@ -11,8 +11,6 @@
     minimumDate: '',
     maximumDate: '',
     phoneBookingNumber: '',
-    holidayNotice: '',
-    outOfRangeNotice: '',
     services: [],
     config: null,
     occupancyRequestSeq: 0,
@@ -26,7 +24,9 @@
     lastDateTrigger: null,
     holidayTrigger: null,
     historyDate: '',
+    historyOnlyNoShow:false,
     linkedRecordOpened: false,
+    linkedNoShowScrollDate: '',
     returnToDayAfterAppointment: false,
     memberId: '',
     startupCalendar: null,
@@ -42,6 +42,8 @@
     workingTechnicianIdsByDate: null,
     dateFilterRoster: [],
     dateFilterPrimaryId: '',
+    dateFilterDesignatedId: '',
+    dateFilterDesignation: null,
     dateFilterRosterKnown: false,
     dateFilterSelected: new Set(),
     dateFilterLimit: 1,
@@ -90,6 +92,7 @@
     els.closeBookingDayButton?.addEventListener('click', () => closeDayModal(true));
     els.startDayBookingButton?.addEventListener('click', () => {
       const date = state.historyDate;
+      if (state.historyOnlyNoShow) return;
       if (state.pendingBookingGate?.blocked || !state.confirmedMonths.has(date.slice(0, 7)) || bookingBlockReason(date)) return;
       if (!dateMatchesTechnicians(date)) return;
       state.returnToDayAfterAppointment = true;
@@ -146,6 +149,11 @@
       scheduleMonthOccupancyReload();
     });
     window.addEventListener('booking:record-data-changed', revalidateVisibleMonth);
+    window.addEventListener('booking:no-show-history-open',event=>{
+      const {date,trigger}=event.detail||{};
+      if(/^\d{4}-\d{2}-\d{2}$/.test(date||'')&&date<taipeiDate(new Date(window.MemberBookingGrace?.now?.()||Date.now())))openDayModal(date,trigger,true);
+    });
+    window.addEventListener('booking:no-show-history-rollover',renderCalendar);
     window.addEventListener('booking:created', () => {
       revalidateVisibleMonth();
       closeAppointmentModal(state.returnToDayAfterAppointment);
@@ -157,12 +165,15 @@
     });
     window.addEventListener('booking:selection-changed', syncAfterSelectionMutation);
     window.addEventListener('booking:bookings-rendered', (event) => {
-      if (event.detail?.recordsOnly) return;
+      if (event.detail?.recordsOnly) {
+        revealLinkedNoShowTarget();
+        return;
+      }
       syncMemberBookingTimes(event.detail?.bookings);
-      revealLinkedRecord();
+      revealLinkedRecord(event.detail?.linkedNoShowDate);
       if (!currentStartupCalendar()) scheduleMonthOccupancyReload();
     });
-    window.addEventListener('booking:snapshot-history-rendered', revealLinkedRecord);
+    window.addEventListener('booking:snapshot-history-rendered', () => revealLinkedRecord());
     document.addEventListener('visibilitychange',()=>{if(!document.hidden){renderCalendar();window.dispatchEvent(new Event('booking:grace-expired'));}});
     window.addEventListener('pagehide',()=>window.clearTimeout(state.graceTimer));
     window.addEventListener('booking:member-loaded', event => {
@@ -305,8 +316,6 @@
     const hasMonthRule=Object.hasOwn(detail.settings || {},'maxAdvanceMonths');
     if(hasMonthRule)state.maxAdvanceMonths=detail.settings.maxAdvanceMonths;
     if (detail.settings?.phoneBookingNumber !== undefined) state.phoneBookingNumber = safePhoneBookingNumber(detail.settings.phoneBookingNumber);
-    if (typeof detail.settings?.holidayNotice === 'string') state.holidayNotice = detail.settings.holidayNotice.slice(0, 400);
-    if (typeof detail.settings?.outOfRangeNotice === 'string') state.outOfRangeNotice = detail.settings.outOfRangeNotice.slice(0, 400);
     state.minimumDate = addDays(state.today, minAdvanceDays);
     const authorizedEnd = detail.settings?.latestBookingDate;
     state.maximumDate = (state.maxAdvanceMonths == null || hasMonthRule) && typeof authorizedEnd === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(authorizedEnd)
@@ -334,8 +343,9 @@
   }
 
   function memberIntervals(date) {
-    const local = state.memberBookedByDate.get(date) || [];
-    const extra = state.occupiedByDate.get(date) || [];
+    const notPastNoShow=item=>item.status!=='no_show'||date>=taipeiDate(new Date(window.MemberBookingGrace?.now?.()||Date.now()));
+    const local = (state.memberBookedByDate.get(date) || []).filter(notPastNoShow);
+    const extra = (state.occupiedByDate.get(date) || []).filter(notPastNoShow);
     const key = item => [item.startTime, item.endTime, item.startAt || date, item.endAt || date].join('|');
     const groups = new Map();
     for (const item of local) {
@@ -364,7 +374,6 @@
   }
 
   function graceDeadline(record, date) {
-    if(record.status==='confirmed'&&record.noShowRestored)return null;
     return window.MemberBookingGrace?.deadline({...record,bookingDate:date}) ?? null;
   }
   function displayTimeStatus(record,date) {
@@ -601,6 +610,7 @@
     const cfg = detail.settings || {};
     if (!Array.isArray(detail.technicians)) return;
     const previousPrimary=state.dateFilterPrimaryId;
+    const previousDesignated=state.dateFilterDesignatedId;
     const previousIds=state.dateFilterRoster.map(tech=>tech.technicianId).join(',');
     const seen = new Set();
     const roster=detail.technicians.filter(tech =>
@@ -608,12 +618,17 @@
       typeof tech.name === 'string' && tech.name.trim() && !seen.has(tech.technicianId) && seen.add(tech.technicianId));
     // The group response is already scoped by the member's saved permission.
     // Never invent a primary or show an unassigned name from an old roster.
-    const primary=typeof cfg.primaryTechnicianId==='string'&&seen.has(cfg.primaryTechnicianId)?cfg.primaryTechnicianId:'';
+    const designated=typeof cfg.primaryTechnicianId==='string'?cfg.primaryTechnicianId:'';
+    const primary=cfg.requirePrimaryTechnician!==false&&seen.has(designated)?designated:'';
     state.dateFilterPrimaryId=primary;
-    state.dateFilterAvailable = Boolean(primary) || (cfg.requirePrimaryTechnician === false && !cfg.primaryTechnicianId);
+    state.dateFilterDesignatedId=designated;
+    state.dateFilterDesignation=cfg.requirePrimaryTechnician===false&&designated&&!seen.has(designated)&&
+      typeof cfg.primaryTechnicianName==='string'&&cfg.primaryTechnicianName.trim()
+      ? {technicianId:designated,name:cfg.primaryTechnicianName.trim().slice(0,120),displayOnly:true}:null;
+    state.dateFilterAvailable = Boolean(primary) || cfg.requirePrimaryTechnician === false;
     state.dateFilterRoster = state.dateFilterAvailable ? roster : [];
     state.dateFilterLimit = Math.max(1, Math.min(10, Math.trunc(Number(cfg.maxPartySize) || 1)));
-    if(state.dateFilterRosterKnown&&(previousPrimary!==primary||previousIds!==state.dateFilterRoster.map(tech=>tech.technicianId).join(','))){
+    if(state.dateFilterRosterKnown&&(previousPrimary!==primary||previousDesignated!==designated||previousIds!==state.dateFilterRoster.map(tech=>tech.technicianId).join(','))){
       state.technicianLeaveMonth='';
       state.workingTechniciansByDate=null;
       state.workingTechnicianIdsByDate=null;
@@ -647,7 +662,10 @@
   }
   function visibleDateFilterRoster() {
     const primary=state.dateFilterPrimaryId;
-    if(!primary)return state.dateFilterRoster;
+    if(!primary){
+      const designated=state.dateFilterDesignatedId;
+      return [...(state.dateFilterDesignation?[state.dateFilterDesignation]:[]),...state.dateFilterRoster.filter(t=>t.technicianId===designated),...state.dateFilterRoster.filter(t=>t.technicianId!==designated)];
+    }
     const current=state.technicianLeaveMonth===state.month&&dateFilterWorkingIdMap();
     const shared=new Set();
     if(current)for(const [date,ids] of Object.entries(current)){
@@ -670,11 +688,11 @@
       els.bookingDateTechnicianChoices.replaceChildren();
       return;
     }
-    const primary=state.dateFilterPrimaryId;
+    const primary=state.dateFilterPrimaryId,designated=state.dateFilterDesignatedId;
     const existing = [...els.bookingDateTechnicianChoices.querySelectorAll('input')];
     const sameRoster = existing.length === roster.length && existing.every((input,i) =>
       input.value === roster[i].technicianId && input.dataset.label === roster[i].name&&
-      input.dataset.primary===String(input.value===primary));
+      input.dataset.primary===String(input.value===designated)&&input.dataset.displayOnly===String(Boolean(roster[i].displayOnly)));
     if (!sameRoster) {
       els.bookingDateTechnicianChoices.replaceChildren(...roster.map(tech => {
         const label = document.createElement('label');
@@ -682,22 +700,25 @@
         input.type = 'checkbox';
         input.value = tech.technicianId;
         input.dataset.label = tech.name;
-        input.dataset.primary=String(input.value===primary);
+        input.dataset.primary=String(input.value===designated);
+        input.dataset.displayOnly=String(Boolean(tech.displayOnly));
         input.addEventListener('change', () => {
+          if(input.dataset.displayOnly==='true'){input.checked=false;return;}
           if(input.value===state.dateFilterPrimaryId){input.checked=true;return;}
           if (!input.checked) state.dateFilterSelected.delete(input.value);
           else if (selectedFilterIds().length < state.dateFilterLimit) state.dateFilterSelected.add(input.value);
           renderCalendar();
         });
         const name = document.createElement('span');
-        name.textContent = tech.name+(input.value===primary?'（主要技師）':'');
+        name.textContent = tech.name+(input.value===designated?'（主要技師）':'')+(tech.displayOnly?'・目前未開放':'');
         label.append(input, name);
         return label;
       }));
     }
     for (const input of els.bookingDateTechnicianChoices.querySelectorAll('input')) {
-      input.checked = input.value===primary||state.dateFilterSelected.has(input.value);
-      input.disabled = input.value===primary||!input.checked && selectedFilterIds().length >= state.dateFilterLimit;
+      const displayOnly=input.dataset.displayOnly==='true';
+      input.checked = !displayOnly&&(input.value===primary||state.dateFilterSelected.has(input.value));
+      input.disabled = displayOnly||input.value===primary||!input.checked && selectedFilterIds().length >= state.dateFilterLimit;
     }
     els.bookingDateTechnicianLimit.textContent = `已選 ${selectedFilterIds().length} / ${state.dateFilterLimit} 位；${primary?'主要技師固定勾選，':''}只篩選同日上班，不代表有空位。`;
     els.bookingDateTechnicianClear.disabled = state.dateFilterSelected.size === 0;
@@ -856,17 +877,19 @@
     return '';
   }
 
-  function openDayModal(date, trigger) {
+  function openDayModal(date, trigger, noShowHistoryOnly=false) {
     if (!els.bookingDayModal) return;
     closeAppointmentModal(false);
     state.historyDate = date;
+    state.historyOnlyNoShow=noShowHistoryOnly;
+    els.bookingDayModal.toggleAttribute('data-no-show-history-only',noShowHistoryOnly);
     state.lastDateTrigger = trigger || null;
-    els.bookingDayTitle.textContent = `${formatDate(date)}｜當日紀錄`;
+    els.bookingDayTitle.textContent = `${formatDate(date)}｜${noShowHistoryOnly?'爽約紀錄':'當日紀錄'}`;
     // Open the prompt first, then let the (potentially expensive) record render update it.
     els.bookingDayModal.classList.remove('hidden');
     document.body.classList.add('booking-day-open');
     updateDayAction();
-    window.dispatchEvent(new CustomEvent('booking:history-date-selected', { detail: { date } }));
+    window.dispatchEvent(new CustomEvent('booking:history-date-selected', { detail: { date,...(noShowHistoryOnly?{noShowHistoryOnly:true}:{}) } }));
     window.setTimeout(() => els.closeBookingDayButton?.focus(), 0);
   }
 
@@ -891,13 +914,13 @@
     const preview = els.bookingView?.hasAttribute?.('data-booking-date-preview') === true;
     const confirmed = Boolean(date && state.confirmedMonths.has(date.slice(0, 7)));
     const blocked = state.pendingBookingGate?.blocked === true;
-    const reason = reservationRestricted() ? '因爽約次數已達限制，暫時無法線上預約' : blocked ? '待確認預約已達上限，暫時無法新增預約。'
+    const reason = state.historyOnlyNoShow?'此日期已過，只能查閱爽約紀錄。':reservationRestricted() ? '因爽約次數已達限制，暫時無法線上預約' : blocked ? '待確認預約已達上限，暫時無法新增預約。'
       : bookingBlockReason(date) || (!confirmed ? '尚未確認此日期的開放狀態。' : '') || (!dateMatchesTechnicians(date) ? '此日不符合已選技師的上班日期。' : '');
     const holidays = state.holidaysByDate.get(date) || [];
     const isHoliday = holidays.length > 0;
     const phone = safePhoneBookingNumber(state.phoneBookingNumber);
     // Online lead-time rules do not block merchant-assisted phone enquiries.
-    const phoneAllowed = Boolean(!reservationRestricted() && !blocked && phone && date && confirmed && reason && !phoneBookingBlockReason(date));
+    const phoneAllowed = Boolean(!state.historyOnlyNoShow && !reservationRestricted() && !blocked && phone && date && confirmed && reason && !phoneBookingBlockReason(date));
     // All dates outside online-booking range must hide online action.
     const phoneOnly = Boolean(phoneAllowed && reason && date < state.minimumDate);
     if (els.startDayBookingButton) {
@@ -930,10 +953,9 @@
       // This notice is exclusively for dates beyond the merchant's maximum booking horizon.
       // Past and phone-only lead-time dates remain silent; holiday notices take priority.
       const showRangeNotice = Boolean(date && state.maximumDate && date > state.maximumDate && !isHoliday);
-      const custom = String(state.outOfRangeNotice || '').trim();
       els.bookingDayOutOfRangeNotice.hidden = !showRangeNotice;
       els.bookingDayOutOfRangeNotice.textContent = showRangeNotice
-        ? (custom || '此日期不在開放線上預約範圍，請選擇其他日期，或洽店家詢問。') : '';
+        ? '此日期不在開放線上預約範圍，請選擇其他日期，或洽店家詢問。' : '';
     }
     if (els.bookingDayHolidayDetails) {
       els.bookingDayHolidayDetails.hidden = !holidays.length;
@@ -942,8 +964,6 @@
   }
 
   function holidayNoticeText(holidays) {
-    const configuredNotice = String(state.holidayNotice || '').trim();
-    if (configuredNotice) return configuredNotice;
     const technicianHoliday = holidays.some(item => /技師|師傅/.test(String(item.title || '')));
     return technicianHoliday
       ? '技師休假提醒：當日無法預約，請改選其他日期。'
@@ -1002,6 +1022,9 @@
   function closeDayModal(returnFocus) {
     if (!els.bookingDayModal || els.bookingDayModal.classList.contains('hidden')) return;
     els.bookingDayModal.classList.add('hidden');
+    state.historyOnlyNoShow=false;
+    state.linkedNoShowScrollDate='';
+    els.bookingDayModal.removeAttribute('data-no-show-history-only');
     window.dispatchEvent(new Event('booking:history-closed'));
     document.body.classList.remove('booking-day-open');
     if (returnFocus) window.setTimeout(focusDateTrigger, 0);
@@ -1010,7 +1033,7 @@
   function focusDateTrigger() {
     const date = state.historyDate || state.selectedDate;
     if (state.lastDateTrigger?.isConnected) {state.lastDateTrigger.focus();return;}
-    const trigger = els.calendarGrid?.querySelector(`[data-date="${date}"]`);
+    const trigger = els.calendarGrid?.querySelector(`[data-date="${date}"]`) || document.querySelector(`#bookingNoShowHistory [data-no-show-date="${date}"]`);
     (trigger || (state.pendingBookingGate?.blocked ? els.bookingPendingLimitTitle : els.calendarMonthLabel))?.focus();
   }
 
@@ -1035,6 +1058,8 @@
     state.workingTechnicianIdsByDate = null;
     state.dateFilterRoster = [];
     state.dateFilterPrimaryId = '';
+    state.dateFilterDesignatedId = '';
+    state.dateFilterDesignation = null;
     state.dateFilterRosterKnown = false;
     state.dateFilterSelected.clear();
     state.dateFilterAvailable = false;
@@ -1051,11 +1076,10 @@
     state.historyDate = '';
     state.lastDateTrigger = null;
     state.services = [];
-    state.holidayNotice = '';
-    state.outOfRangeNotice = '';
     if (els.bookingPhoneServiceReference) els.bookingPhoneServiceReference.hidden = true;
     els.bookingPhoneServiceList?.replaceChildren();
     state.linkedRecordOpened = false;
+    state.linkedNoShowScrollDate = '';
     state.memberBookedByDate.clear();
     state.occupiedByDate.clear();
     state.holidaysByDate.clear();
@@ -1063,8 +1087,27 @@
     renderCalendar();
   }
 
-  function revealLinkedRecord() {
+  function revealLinkedNoShowTarget() {
+    if (!state.linkedNoShowScrollDate || !state.historyOnlyNoShow ||
+      state.historyDate !== state.linkedNoShowScrollDate || els.bookingDayModal?.classList.contains('hidden')) return;
+    const target = els.bookingList?.querySelector('.booking-detail-target');
+    if (!target || target.dataset.bookingDate !== state.linkedNoShowScrollDate) return;
+    state.linkedNoShowScrollDate = '';
+    window.requestAnimationFrame?.(() => {
+      if (target.isConnected && state.historyOnlyNoShow && !els.bookingDayModal?.classList.contains('hidden')) {
+        target.scrollIntoView?.({block:'center'});
+      }
+    });
+  }
+
+  function revealLinkedRecord(linkedNoShowDate) {
     if (state.linkedRecordOpened) return;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(linkedNoShowDate || '')) {
+      state.linkedRecordOpened = true;
+      state.linkedNoShowScrollDate = linkedNoShowDate;
+      openDayModal(linkedNoShowDate, document.querySelector(`#bookingNoShowHistory [data-no-show-date="${linkedNoShowDate}"]`), true);
+      return;
+    }
     const target = document.querySelector('#bookingList .booking-detail-target, #bookingSnapshotHistory .booking-detail-target');
     const date = target?.dataset.bookingDate || target?.dataset.recordDate;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '')) return;
@@ -1241,7 +1284,7 @@
     // existing merchant-controlled onsite option for additional participants.
     const named=loaded?namedFilterIds():state.dateFilterSelected.size?selectedFilterIds():[];
     const detail={date,technicianIds,...(named.length?{selectedTechnicianIds:named,
-      ...(state.dateFilterPrimaryId&&!state.dateFilterSelected.size?{primaryOnlyDefault:true}:{})}:{})};
+      ...(named.length===1&&named[0]===state.dateFilterDesignatedId?{primaryOnlyDefault:true}:{})}:{})};
     window.dispatchEvent(new CustomEvent('booking:date-technicians-updated',{detail}));
   }
 

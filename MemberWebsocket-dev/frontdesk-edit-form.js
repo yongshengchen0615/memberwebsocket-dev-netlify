@@ -21,12 +21,14 @@
    return services.some(isAddon)&&!services.some(service=>!isAddon(service))?'加購項目不能單獨保留，請搭配一般項目。':'';
   };
   const makeSelection=(p={})=>({
-   position:p.position,gender:p.gender??'',existing:!!p.position,technicianId:p.technicianId||null,
+   position:p.position,gender:p.gender??'',existing:!!p.position,technicianId:p.technicianId||null,friendName:String(p.friendName||''),
    categoryState:{openCategory:''},
    originalItems:new Map((p.items||[]).map(item=>[item.serviceId,item])),
    items:new Map((p.items||[]).map(item=>[item.serviceId,{...item}])),
   });
   const people=options.participants.map(makeSelection), expanded=new Set([0]), max=Math.min(10,Math.max(1,Math.trunc(Number(options.maxPartySize)||1)));
+  const ownerRemovalLocked=options.companionOwnerLocked===true;
+  const ownerRemovalHint='這是好友同行預約，第一位為預約會員本人，不可移除。若本人無法到場，請取消原預約，由同行者自行預約。';
   const primarySelected=()=>Boolean(primary&&people.some(p=>p.technicianId===primary));
   const soloPrimary=()=>options.primaryRequired===true&&people.length===1;
   const fitsTechnician=(service,tech,person)=>tech&&
@@ -108,7 +110,7 @@
    summaryPeople.replaceChildren();
    for(const [index,p] of people.entries()){
     const row=node('div');
-    row.append(node('strong','第 '+(index+1)+' 位：'+(technicians.find(t=>t.id===p.technicianId)?.name||'現場安排')));
+    row.append(node('strong','第 '+(index+1)+' 位'+(p.friendName?' · '+p.friendName:'')+'：'+(technicians.find(t=>t.id===p.technicianId)?.name||'現場安排')));
     row.append(node('p',[...p.items.values()].map(item=>
      (serviceMap.get(item.serviceId)?.name||item.title||'原服務項目')+(item.quantity>1?' × '+item.quantity:'')).join('、')||'尚未選擇服務'));
     summaryPeople.append(row);
@@ -149,7 +151,7 @@
    }finally{if(seq===slotEpoch&&form.isConnected)slotButton.disabled=!complete();}
   }
   function removePerson(index){
-   if(people.length<=1)return;
+   if(people.length<=1||(index===0&&ownerRemovalLocked))return;
    const removed=people.splice(index,1)[0];
    reassignmentNotice='';
    const previous=[...expanded];expanded.clear();
@@ -193,7 +195,7 @@
     : '此商家每筆最多 '+max+' 位。';
    peopleFields.replaceChildren();
    for(const [index,p] of people.entries()){
-    const title='第 '+(index+1)+' 位預約';
+    const title='第 '+(index+1)+' 位預約'+(p.friendName?' · '+p.friendName:'');
     const card=node('details');card.className='frontdesk-edit-participant-card';
     card.dataset.editPerson=String(index);card.open=expanded.has(index);
     card.ontoggle=()=>{if(card.isConnected){if(card.open)expanded.add(index);else expanded.delete(index);}};
@@ -362,7 +364,13 @@
     }
     if(people.length>1){
      const actions=node('div');actions.className='frontdesk-edit-actions';
-     actions.append(button('移除第 '+(index+1)+' 位預約人',()=>removePerson(index)));
+     const remove=button('移除第 '+(index+1)+' 位預約人',()=>removePerson(index));
+     if(index===0&&ownerRemovalLocked){
+      remove.disabled=true;
+      const hint=node('p',ownerRemovalHint);hint.className='frontdesk-service-empty';hint.setAttribute('role','note');
+      person.append(hint);
+     }
+     actions.append(remove);
      person.append(actions);
     }
     peopleFields.append(card);

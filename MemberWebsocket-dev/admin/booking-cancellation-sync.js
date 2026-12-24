@@ -503,6 +503,9 @@
       const phone = String(row.contactPhone || '');
       fields.push(['span','電話',(window.BookingContactPhone?.format(phone) ?? phone) || '—']);
     }
+    const summaryItems = Array.isArray(row.participants) && row.participants.length
+      ? row.participants.flatMap(person => person.items || []) : (Array.isArray(row.items) ? row.items : []);
+    fields.push(['span','預約項目',participantItemsLabel(summaryItems.filter(item => item.serviceId !== '00000000-0000-4000-8000-000000000010'))]);
     for (const [tag,label,value] of fields) {
       const field = document.createElement(tag);
       field.textContent = `${label}：${value}`;

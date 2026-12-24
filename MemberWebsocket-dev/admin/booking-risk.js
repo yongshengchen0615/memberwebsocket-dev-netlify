@@ -110,9 +110,9 @@
     section.append(refresh,status);
     return;
    }
-   const reasonLabel=node('label','撤銷／解除原因（必填）',{for:'bookingRisk-action-reason'}),reason=node('input','',{id:'bookingRisk-action-reason',name:'action_reason',type:'text',maxLength:500});reasonLabel.append(reason);
+   const reasonLabel=node('label','人工解除限制原因（必填）',{for:'bookingRisk-action-reason'}),reason=node('input','',{id:'bookingRisk-action-reason',name:'action_reason',type:'text',maxLength:500});reasonLabel.append(reason);
     const recordsIntro=node('div','',{class:'booking-risk-records-intro'});
-    recordsIntro.append(node('h4','爽約與限制紀錄'),node('p','操作前請確認會員、預約及原因；系統只會處理指定的紀錄。'));
+    recordsIntro.append(node('h4','爽約與限制紀錄'),node('p','操作前請確認會員和預約；只有人工解除限制需要填寫原因。'));
     const recordTools=node('div','',{class:'booking-risk-record-tools'});
     recordTools.append(reasonLabel,refresh);section.append(recordsIntro,recordTools,status);
     const records=node('div','',{class:'booking-risk-records'});
@@ -128,10 +128,10 @@
     button.addEventListener('click',()=>{
      if(busy||conflict)return;
      if(dirty){status.textContent='有未儲存的政策變更，請先儲存或還原再處理紀錄。';return;}
-     if(!reason.value.trim()){status.textContent='請先填寫核對原因。';reason.focus();return;}
-     const message=label+'\n會員：'+member(record)+'\n目標：'+Object.values(body).join(' / ')+'\n原因：'+reason.value.trim()+'\n'+effects[kind]+'\n確認執行？';
-     if(!window.confirm(message)){status.textContent='已取消'+label+'，原因已保留。';button.focus();return;}
-     void run(kind,{...body,reason:reason.value.trim()});
+     if(kind==='release'&&!reason.value.trim()){status.textContent='請先填寫核對原因。';reason.focus();return;}
+     const message=label+'\n會員：'+member(record)+'\n目標：'+Object.values(body).join(' / ')+(kind==='release'?'\n原因：'+reason.value.trim():'')+'\n'+effects[kind]+'\n確認執行？';
+     if(!window.confirm(message)){status.textContent='已取消'+label+(kind==='release'?'，原因已保留。':'。');button.focus();return;}
+     void run(kind,kind==='release'?{...body,reason:reason.value.trim()}:body);
     });return button;
    };
    const detail=(li,text)=>li.append(node('p',text,{class:'booking-risk-record-detail'}));

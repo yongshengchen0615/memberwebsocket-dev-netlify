@@ -717,7 +717,7 @@
     for (const [index, person] of people.entries()) {
       if (!person) continue;
       const participant = node('section');
-      participant.append(node('h4', '第 ' + (Number(person.position) || index + 1) + ' 位'),
+      participant.append(node('h4', '第 ' + (Number(person.position) || index + 1) + ' 位'+(person.friendName?' · '+person.friendName:'')),
         node('p', '預約項目：' + (serviceList(person.services) || '未提供')),
         node('p', '預約技師：' + (person.technician || '現場安排')));
       if (person.note) participant.append(node('p', '個別備註：' + person.note));

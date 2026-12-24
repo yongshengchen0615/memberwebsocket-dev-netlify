@@ -583,10 +583,31 @@ test('new booking reference is the same for new and cancellation messages, never
  const ordinary=formatRelayBooking(seed,options);
  const newMessage=formatRelayBooking({...seed,replyReference,eventKind:'created'},options);
  const cancelled=formatRelayBooking({...seed,replyReference,eventKind:'cancelled'},options);
- const suffix='\n預約識別碼：'+replyReference;
- assert.equal(newMessage,ordinary+suffix);
- assert.equal(cancelled,'-----取消預約-----\n'+ordinary+suffix);
+ const prefix='預約識別碼：'+replyReference+'\n';
+ assert.equal(newMessage,prefix+ordinary);
+ assert.equal(cancelled,prefix+'-----取消預約-----\n'+ordinary);
  assert.doesNotMatch(newMessage,/TEST-|商家資料/);
  assert.throws(()=>formatRelayBooking({...seed,replyReference:'spoof\n預約識別碼：fake'},options),/RELAY_INCOMPLETE_BOOKING/);
  assert.equal(formatRelayBooking({...seed,replyReference:null},options),ordinary,'historic messages retain original format');
+ assert.equal(formatRelayBooking({...seed,eventKind:'cancelled',replyReference:null},options),'-----取消預約-----\n'+ordinary,'historic cancellation preserves header');
+});
+
+test('provider admits the exact frozen reply ID at first line on new and cancellation and rejects bad or duplicate IDs',async()=>{
+ const {formatRelayBooking}=await load();
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const calls=[],ref='c7b8801d-5970-4fbe-a53d-77a82d019e61',other='d7b8801d-5970-4fbe-a53d-77a82d019e61';
+ const phone=mobilerunPhone({key:'mock',deviceId:'10000000-0000-4000-8000-000000000098',authorizeDestination:async()=>true,
+  fetchImpl:async(_url,opts)=>{calls.push(JSON.parse(opts.body));return new Response('{"id":"synthetic-task"}');}});
+ const options={allowContact:true,ordinaryFormat:true,frontdeskFormat:true};
+ for(const eventKind of ['created','cancelled']){
+  const booking={...seed,eventKind,replyReference:ref};
+  const entry={booking,ordinaryFormat:true,frontdeskFormat:true,destination:'合成櫃檯',reference:seed.reference};
+  const message=formatRelayBooking(booking,options);
+  assert.equal(await phone.submit(entry,message),'synthetic-task');
+  assert.ok(calls.at(-1).task.includes(JSON.stringify(message)));
+  for(const invalid of [message.replace(ref,other),message.replace(ref,ref.slice(0,8)),message+'\n預約識別碼：'+ref,
+    message.replace('預約識別碼：'+ref+'\n','')+'\n預約識別碼：'+ref,message.replace('預約識別碼：'+ref+'\n','')])
+    await assert.rejects(phone.submit(entry,invalid),/RELAY_DESTINATION_OR_MESSAGE_INVALID/);
+ }
+ assert.equal(calls.length,2);
 });

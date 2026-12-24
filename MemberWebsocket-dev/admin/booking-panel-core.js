@@ -61,8 +61,8 @@
       && ['points','events','calendar'].some(feature=>window.BusinessWorkspace?.allows?.(feature)===true)
     : ['points','events','calendar'].some(feature=>window.BusinessWorkspace?.allows?.(feature)!==false);
   const canConfigureSnapshot=()=>snapshotModeAllowed()||Boolean(window.NativeAdminWorkbench&&canConfigureBooking());
-  const SETTINGS_INPUT_IDS = ['bookingAdminStartTime','bookingAdminEndTime','bookingAdminSlotInterval','bookingAdminAdvanceDays','bookingAdminMaxAdvanceDays','bookingAdminMaxAdvanceMonths','bookingAdminPendingBookingLimit','bookingAdminPhoneNumber','bookingAdminStoreServiceName','bookingAdminStoreServiceMinutes','bookingAdminSnapshotLocationRequired'];
-  const MESSAGE_INPUT_IDS = ['bookingAdminNotice','bookingAdminOnsiteEditMessage','bookingAdminHolidayNotice','bookingAdminOutOfRangeNotice','bookingAdminPendingMessage','bookingAdminReminderMessage'];
+  const SETTINGS_INPUT_IDS = ['bookingAdminStartTime','bookingAdminEndTime','bookingAdminSlotInterval','bookingAdminAdvanceDays','bookingAdminMaxAdvanceDays','bookingAdminMaxAdvanceMonths','bookingAdminPendingBookingLimit','bookingAdminPhoneNumber','bookingAdminStoreServiceName','bookingAdminStoreServiceMinutes','bookingAdminAppendFrontdeskCopyLink','bookingAdminSnapshotLocationRequired'];
+  const MESSAGE_INPUT_IDS = ['bookingAdminNotice','bookingAdminOnsiteEditMessage','bookingAdminPendingMessage','bookingAdminReminderMessage'];
   const els = {};
   let phoneRequiredGuard, phoneMissingFields;
 
@@ -205,6 +205,11 @@
                 </label>
               </section>
 
+              <section id="bookingAdminFrontdeskCopySetting" class="booking-admin-settings-block booking-admin-settings-rule hidden" hidden aria-labelledby="bookingAdminFrontdeskCopyHeading">
+                <div class="booking-admin-settings-block-heading"><h4 id="bookingAdminFrontdeskCopyHeading">複製預約資料</h4></div>
+                <label class="booking-admin-toggle"><input id="bookingAdminAppendFrontdeskCopyLink" type="checkbox" disabled><span><strong>附上櫃檯入口網址</strong><small>勾選後，複製的預約資料尾端會附上目前商家可使用的櫃檯入口；未設定有效入口時不附上。</small></span></label>
+              </section>
+
               <section id="bookingAdminSnapshotSettings" class="booking-admin-settings-block booking-admin-settings-rule" aria-labelledby="bookingAdminSnapshotHeading">
                 <div class="booking-admin-settings-block-heading"><h4 id="bookingAdminSnapshotHeading">快照模式</h4></div>
                 <p id="bookingAdminSnapshotPreactivation" class="field-help" hidden>可預先儲存定位設定，等開通預約及任一支援快照的功能後才套用。</p>
@@ -223,7 +228,7 @@
           </form>
           <details id="bookingReplySettings" class="booking-admin-settings-block" hidden>
             <summary>LINE 預約回覆辨識</summary>
-            <p class="field-help">只辨識引用原始預約的明確成功回覆；其他訊息不通知會員。辨識尚待實機確認，目前儲存設定不會啟動手機。</p>
+            <p class="field-help">只辨識引用原始預約的明確成功回覆；其他訊息不通知會員。已確認 LINE 引用可找到原始預約；自動辨識仍待安全驗證，目前儲存設定不會啟動手機或通知會員。</p>
             <form class="booking-admin-form" novalidate>
               <label class="booking-admin-toggle"><input type="checkbox" id="bookingReplyEnabled" disabled><span>啟用 LINE 預約回覆辨識</span></label>
               <label class="booking-admin-settings-field">檢查間隔（分鐘）<input type="number" id="bookingReplyMinutes" min="1" max="1440" step="1" inputmode="numeric" disabled></label>
@@ -237,7 +242,7 @@
 
 
         <section id="bookingAdminMessagesPanel" class="booking-admin-card booking-admin-settings-panel booking-admin-messages-panel hidden" role="tabpanel" aria-labelledby="bookingAdminMessagesSubtab">
-          <div class="booking-admin-section-heading"><div><p class="kicker">Message settings</p><h3>訊息設定</h3><p>依照會員看到訊息的位置，分別設定預約頁說明與 LINE 通知內容。六項訊息會在按下「儲存所有訊息」後一起更新。</p></div></div>
+          <div class="booking-admin-section-heading"><div><p class="kicker">Message settings</p><h3>訊息設定</h3><p>依照會員看到訊息的位置，分別設定預約頁說明與 LINE 通知內容。四項訊息會在按下「儲存所有訊息」後一起更新。</p></div></div>
           <div class="booking-admin-messages-help" role="note" aria-label="設定前須知">
             <div><strong>編輯與儲存</strong><span>先調整下方文字，可隨時還原尚未儲存的變更；只有儲存成功才會套用。</span></div>
             <div><strong>顯示與發送</strong><span>會員端文字只在指定畫面顯示；LINE 通知依現有預約事件與提醒排程發送，不會因儲存設定立即群發。</span></div>
@@ -248,7 +253,7 @@
               <section class="booking-admin-messages-group" aria-labelledby="bookingAdminMessagesAudienceHeading">
                 <div class="booking-admin-messages-group-heading">
                   <span class="booking-admin-messages-step" aria-hidden="true">01</span>
-                  <div><h4 id="bookingAdminMessagesAudienceHeading">會員端顯示訊息</h4><p>顯示在會員操作預約的網頁，不會因為修改這四項文字而額外發送 LINE。</p></div>
+                  <div><h4 id="bookingAdminMessagesAudienceHeading">會員端顯示訊息</h4><p>顯示在會員操作預約的網頁，不會因為修改這兩項文字而額外發送 LINE。</p></div>
                 </div>
                 <div class="booking-admin-messages-card-grid">
                   <section class="booking-admin-settings-block booking-admin-settings-notice" aria-labelledby="bookingAdminNoticeHeading">
@@ -262,30 +267,6 @@
                       <small>適合說明報到、遲到及取消規則。支援換行；最多 2,000 字，不會作為 LINE 推播文字。</small>
                     </label>
                     <div class="booking-admin-message-count-row"><output id="bookingAdminNoticeCount" for="bookingAdminNotice" aria-label="預約說明字數">0 / 2,000 字</output></div>
-                  </section>
-                  <section class="booking-admin-settings-block booking-admin-settings-notice" aria-labelledby="bookingAdminHolidayNoticeHeading">
-                    <div class="booking-admin-settings-block-heading">
-                      <div><span class="booking-admin-settings-eyebrow">會員選擇休假日時</span><h4 id="bookingAdminHolidayNoticeHeading">休假提醒</h4></div>
-                      <span class="booking-admin-settings-badge">休假日才顯示</span>
-                    </div>
-                    <label class="booking-admin-settings-field booking-admin-settings-notice-field">
-                      <span>會員查看休假日期時的提示文字</span>
-                      <textarea id="bookingAdminHolidayNotice" maxlength="400" rows="4" placeholder="例如：技師休假提醒：當日暫停線上預約，請改選其他日期。"></textarea>
-                      <small>可自訂 0–400 字並支援換行；留空使用系統預設提醒。只有休假日期顯示，不會發送 LINE，也不會開放當日預約。</small>
-                    </label>
-                    <div class="booking-admin-message-count-row"><output id="bookingAdminHolidayNoticeCount" for="bookingAdminHolidayNotice" aria-label="休假提醒字數">0 / 400 字</output></div>
-                  </section>
-                  <section class="booking-admin-settings-block booking-admin-settings-notice" aria-labelledby="bookingAdminOutOfRangeNoticeHeading">
-                    <div class="booking-admin-settings-block-heading">
-                      <div><span class="booking-admin-settings-eyebrow">會員選擇非線上預約日期時</span><h4 id="bookingAdminOutOfRangeNoticeHeading">超出可預約範圍提醒</h4></div>
-                      <span class="booking-admin-settings-badge">不在可預約範圍才顯示</span>
-                    </div>
-                    <label class="booking-admin-settings-field booking-admin-settings-notice-field">
-                      <span>會員查看未開放線上預約日期時的提示文字</span>
-                      <textarea id="bookingAdminOutOfRangeNotice" maxlength="400" rows="4" placeholder="例如：此日期尚未開放線上預約，請選擇其他日期或洽店家詢問。"></textarea>
-                      <small>可自訂 0–400 字並支援換行；留空使用系統預設提醒。包含過去、未達提前天數與超過預約天數的日期；休假日優先顯示休假提醒。只顯示於會員端，不發送 LINE。</small>
-                    </label>
-                    <div class="booking-admin-message-count-row"><output id="bookingAdminOutOfRangeNoticeCount" for="bookingAdminOutOfRangeNotice" aria-label="超出可預約範圍提醒字數">0 / 400 字</output></div>
                   </section>
                   <section class="booking-admin-settings-block booking-admin-settings-notice" aria-labelledby="bookingAdminOnsiteEditMessageHeading">
                     <div class="booking-admin-settings-block-heading">
@@ -345,7 +326,7 @@
             </div>
             <p id="bookingAdminMessagesStatus" class="form-message hidden" role="status" aria-live="polite"></p>
             <div class="booking-admin-settings-actions">
-              <p><strong>六項訊息一次儲存</strong><span>儲存成功後才同步更新；若其他管理員同時修改，系統會保留本頁草稿並提示衝突，不會直接覆寫。</span><span id="bookingAdminMessagesDraftStatus" class="booking-admin-settings-draft-status" role="status" aria-live="polite">設定載入中…</span></p>
+              <p><strong>四項訊息一次儲存</strong><span>儲存成功後才同步更新；若其他管理員同時修改，系統會保留本頁草稿並提示衝突，不會直接覆寫。</span><span id="bookingAdminMessagesDraftStatus" class="booking-admin-settings-draft-status" role="status" aria-live="polite">設定載入中…</span></p>
               <div class="booking-admin-settings-action-buttons">
                 <button id="bookingAdminMessagesDiscard" class="button button-outline" type="button" disabled>還原未儲存變更</button>
                 <button id="bookingAdminMessagesSave" class="button button-dark" type="submit" disabled>儲存所有訊息</button>
@@ -497,7 +478,7 @@
 
   function cacheElements() {
     [
-      'bookingTab','bookingPanel','bookingAdminSyncStatus','bookingAdminSettingsForm','bookingAdminStartTime','bookingAdminEndTime','bookingAdminSlotInterval','bookingAdminHoursPreview','bookingAdminAdvanceDays','bookingAdminMaxAdvanceDays','bookingAdminMaxAdvanceMonths','bookingAdminPendingBookingLimit','bookingAdminPhoneNumber','bookingAdminStoreServiceName','bookingAdminStoreServiceMinutes','bookingAdminSnapshotLocationRequired','bookingAdminNotice','bookingAdminOnsiteEditMessage','bookingAdminHolidayNotice','bookingAdminOutOfRangeNotice','bookingAdminMessagesForm','bookingAdminMessagesStatus','bookingAdminMessagesDraftStatus','bookingAdminMessagesSave','bookingAdminMessagesDiscard','bookingAdminPendingMessage','bookingAdminPendingMessagePreview','bookingAdminReminderMessage','bookingAdminReminderMessagePreview','bookingAdminSettingsMessage','bookingAdminDraftStatus','bookingAdminDiscardSettingsButton','bookingAdminSaveSettingsButton',
+      'bookingTab','bookingPanel','bookingAdminSyncStatus','bookingAdminSettingsForm','bookingAdminStartTime','bookingAdminEndTime','bookingAdminSlotInterval','bookingAdminHoursPreview','bookingAdminAdvanceDays','bookingAdminMaxAdvanceDays','bookingAdminMaxAdvanceMonths','bookingAdminPendingBookingLimit','bookingAdminPhoneNumber','bookingAdminStoreServiceName','bookingAdminStoreServiceMinutes','bookingAdminAppendFrontdeskCopyLink','bookingAdminSnapshotLocationRequired','bookingAdminNotice','bookingAdminOnsiteEditMessage','bookingAdminMessagesForm','bookingAdminMessagesStatus','bookingAdminMessagesDraftStatus','bookingAdminMessagesSave','bookingAdminMessagesDiscard','bookingAdminPendingMessage','bookingAdminPendingMessagePreview','bookingAdminReminderMessage','bookingAdminReminderMessagePreview','bookingAdminSettingsMessage','bookingAdminDraftStatus','bookingAdminDiscardSettingsButton','bookingAdminSaveSettingsButton',
       'bookingAdminNewTypeButton','bookingAdminTypeMessage','bookingAdminTypeList','bookingAdminTypeEmpty','bookingAdminTypeOrderStatus','bookingAdminDiscardTypeOrderButton','bookingAdminSaveTypeOrderButton','bookingAdminServiceCount','bookingAdminPendingCount','bookingAdminAccessiblePendingCount','bookingAdminConfirmedCount',
       'bookingAdminSubtabs','bookingAdminTechnicianSubtabs','technicianPanel','technicianCatalogStatus','bookingAdminTechniciansSubtab','bookingAdminServicesSubtab','bookingAdminSettingsSubtab','bookingAdminMessagesSubtab','bookingAdminRiskSubtab','bookingAdminRiskPanel','bookingAdminRiskMount','bookingAdminRiskOpenAdvanceSettings','bookingAdminQueueSubtab','bookingAdminQueueSubtabCount','bookingAdminTechniciansPanel','bookingAdminServicesPanel','bookingAdminSettingsPanel','bookingAdminMessagesPanel','bookingAdminQueuePanel','bookingAdminStandardMode','bookingAdminAccessibleMode','bookingAdminStandardModeCount','bookingAdminAccessibleModeCount','bookingAdminStandardQueueView','bookingAdminNewServiceButton','bookingAdminBatchAddButton','bookingAdminBatchEditButton','bookingAdminBatchDeleteButton','bookingAdminServiceMessage','bookingAdminServiceList','bookingAdminPendingServiceEdits','bookingAdminPendingServiceRemovals','bookingAdminServiceEmpty','bookingAdminQueue','bookingAdminQueueMessage','bookingAdminQueueEmpty','bookingAdminPhoneCreateButton',
       'bookingAdminCrudModal','bookingAdminCrudModalTitle','bookingAdminCrudModalBody','bookingAdminCrudModalClose'
@@ -1417,6 +1398,9 @@
       const catalogChanged = JSON.stringify(state.catalog || {}) !== JSON.stringify(nextCatalog);
       const selectionChanged = [...state.selected].sort().join('|') !== [...nextSelected].sort().join('|');
 
+      if(state.booking.settings?.frontdeskCopySettingAvailable!==nextBooking.settings.frontdeskCopySettingAvailable||
+         state.booking.settings?.appendFrontdeskCopyLink!==nextBooking.settings.appendFrontdeskCopyLink)
+        window.BookingCopyText?.invalidateFrontdesk?.();
       state.booking = nextBooking;
       if (!booking.riskError) renderRiskSettings();
       state.catalog = nextCatalog;
@@ -1531,8 +1515,10 @@
     };
   }
   function compareSettingsSignature(signature) {
-    return JSON.stringify(canConfigureSnapshot() ? signature : signature.fields.filter((_,index)=>
-      SETTINGS_INPUT_IDS[index]!=='bookingAdminSnapshotLocationRequired'));
+    const fields=signature.fields.filter((_,index)=>
+      (canConfigureSnapshot()||SETTINGS_INPUT_IDS[index]!=='bookingAdminSnapshotLocationRequired')&&
+      (state.booking.settings?.frontdeskCopySettingAvailable===true||SETTINGS_INPUT_IDS[index]!=='bookingAdminAppendFrontdeskCopyLink'));
+    return JSON.stringify(canConfigureSnapshot()?{fields,locations:signature.locations}:fields);
   }
   function updateSettingsDraft() {
     if (state.settingsBaseline === null || !els.bookingAdminDraftStatus) return;
@@ -1552,7 +1538,7 @@
   }
 
   function renderMessageLengths() {
-    for (const [id, max] of [['bookingAdminNotice', 2000], ['bookingAdminOnsiteEditMessage', 400], ['bookingAdminHolidayNotice', 400], ['bookingAdminOutOfRangeNotice', 400], ['bookingAdminPendingMessage', 400], ['bookingAdminReminderMessage', 400]]) {
+    for (const [id, max] of [['bookingAdminNotice', 2000], ['bookingAdminOnsiteEditMessage', 400], ['bookingAdminPendingMessage', 400], ['bookingAdminReminderMessage', 400]]) {
       const output = document.getElementById(id + 'Count');
       if (!output || !els[id]) continue;
       output.textContent = String(els[id].value || '').length.toLocaleString('zh-TW') + ' / ' + max.toLocaleString('zh-TW') + ' 字';
@@ -1571,7 +1557,7 @@
       : state.messagesDirty
         ? (serverVersion !== state.messagesDraftVersion
           ? '伺服器已有新版設定；草稿已保留。請先核對最新資料，再重新修改。'
-          : '六項訊息有未儲存的修改。')
+          : '四項訊息有未儲存的修改。')
         : '訊息已同步，目前沒有未儲存的變更。';
   }
 
@@ -1583,8 +1569,6 @@
     const settings = state.booking.settings || {};
     els.bookingAdminNotice.value = String(settings.bookingNotice || '');
     els.bookingAdminOnsiteEditMessage.value = String(settings.onsiteEditMessage || '此預約已超過線上可修改時間，請至現場洽詢修改預約。');
-    els.bookingAdminHolidayNotice.value = String(settings.holidayNotice || '');
-    els.bookingAdminOutOfRangeNotice.value = String(settings.outOfRangeNotice || '');
     els.bookingAdminPendingMessage.value = String(settings.pendingMessage || '我們已收到您的預約申請，請等待管理員確認；確認後會再透過 LINE 通知您。');
     els.bookingAdminReminderMessage.value = String(settings.reminderMessage || '請準時到場；如需調整請至預約頁操作。');
     state.messagesBaseline = currentMessagesSignature();
@@ -1649,6 +1633,22 @@
       field.hidden = settings.technicianHoursEnabled === true;
       field.classList.toggle('hidden', field.hidden);
       for(const input of field.querySelectorAll('input'))input.disabled=field.hidden;
+    }
+    const copySection=document.getElementById('bookingAdminFrontdeskCopySetting');
+    const copyInput=els.bookingAdminAppendFrontdeskCopyLink;
+    const copyAvailable=settings.frontdeskCopySettingAvailable===true;
+    if(copySection){
+      const wasHidden=copySection.hidden;
+      copySection.hidden=!copyAvailable;
+      copySection.classList.toggle('hidden',!copyAvailable);
+      copyInput.disabled=!copyAvailable;
+      // A change in feature availability discards only this now-inapplicable
+      // draft field; other settings remain exactly as the administrator entered.
+      if(!copyAvailable||wasHidden||!state.settingsDirty||force){
+        copyInput.checked=copyAvailable&&settings.appendFrontdeskCopyLink!==false;
+        if(state.settingsBaseline&&(wasHidden||!copyAvailable))
+          state.settingsBaseline.fields[SETTINGS_INPUT_IDS.indexOf('bookingAdminAppendFrontdeskCopyLink')]=copyInput.checked;
+      }
     }
     const badge=document.getElementById('bookingAdminHoursSourceBadge');
     if(badge)badge.textContent=settings.technicianHoursEnabled===true?'依技師班表':'每日共用';
@@ -2048,13 +2048,9 @@
     const fields = {
       bookingNotice: String(els.bookingAdminNotice.value || '').replace(/\r\n?/g, '\n'),
       onsiteEditMessage: String(els.bookingAdminOnsiteEditMessage.value || '').replace(/\r\n?/g, '\n'),
-      holidayNotice: String(els.bookingAdminHolidayNotice.value || '').replace(/\r\n?/g, '\n'),
-      outOfRangeNotice: String(els.bookingAdminOutOfRangeNotice.value || '').replace(/\r\n?/g, '\n'),
       pendingMessage: String(els.bookingAdminPendingMessage.value || '').replace(/\r\n?/g, '\n'),
       reminderMessage: String(els.bookingAdminReminderMessage.value || '').replace(/\r\n?/g, '\n'),
     };
-    if (fields.holidayNotice.length > 400) return showMessage(els.bookingAdminMessagesStatus, '休假提醒不可超過 400 字。', 'error');
-    if (fields.outOfRangeNotice.length > 400) return showMessage(els.bookingAdminMessagesStatus, '超出可預約範圍提醒不可超過 400 字。', 'error');
     if (fields.bookingNotice.length > 2000) return showMessage(els.bookingAdminMessagesStatus, '預約說明不可超過 2,000 字。', 'error');
     if (!fields.onsiteEditMessage.trim() || fields.onsiteEditMessage.length > 400) {
       return showMessage(els.bookingAdminMessagesStatus, '現場修改提醒必須為 1–400 字。', 'error');
@@ -2082,8 +2078,8 @@
       renderMessages(true);
       if (!state.settingsDirty) renderSettings(true);
       showMessage(els.bookingAdminMessagesStatus, parkedBooking()
-        ? '六項訊息已預先儲存，開通預約後套用。'
-        : '六項訊息已一次儲存；拒絕預約說明以「櫃檯設定」的拒絕原因為準。', 'success');
+        ? '四項訊息已預先儲存，開通預約後套用。'
+        : '四項訊息已一次儲存；拒絕預約說明以「櫃檯設定」的拒絕原因為準。', 'success');
     } catch (error) {
       const conflict = /CONFLICT|STALE_VERSION|VERSION_MISMATCH/i.test(String(error?.code || ''));
       showMessage(els.bookingAdminMessagesStatus, conflict
@@ -2132,6 +2128,9 @@
     if (!Number.isInteger(storeServiceMinutes) || storeServiceMinutes < 1 || storeServiceMinutes > 720) return showMessage(els.bookingAdminSettingsMessage, '店內服務分鐘必須介於 1–720 分鐘。', 'error');
     if (state.booking.settings?.technicianHoursEnabled !== true && (!/^\d{2}:\d{2}$/.test(workStartTime) || !/^\d{2}:\d{2}$/.test(workEndTime) || workStartTime === workEndTime || [workStartTime, workEndTime].some((time) => Number(time.slice(0, 2)) > 23 || Number(time.slice(3)) > 59 || Number(time.slice(3)) % 5 !== 0))) return showMessage(els.bookingAdminSettingsMessage, '工作時間格式錯誤或時段長度為零。', 'error');
     if (!Number.isInteger(slotIntervalMinutes) || slotIntervalMinutes < 5 || slotIntervalMinutes > 120 || slotIntervalMinutes % 5 !== 0) return showMessage(els.bookingAdminSettingsMessage, '切分間隔須為 5–120 分鐘的 5 分鐘倍數。', 'error');
+    const appendFrontdeskCopyLink=els.bookingAdminAppendFrontdeskCopyLink.checked;
+    const copySettingChanged=state.booking.settings?.frontdeskCopySettingAvailable===true&&
+      appendFrontdeskCopyLink!==(state.booking.settings?.appendFrontdeskCopyLink!==false);
     const snapshotAllowed = canConfigureSnapshot();
     // Unrelated settings saves must round-trip the stored snapshot policy, not
     // a hidden editor, while these feature grants are disabled.
@@ -2158,6 +2157,7 @@
         minAdvanceDays,
         maxAdvanceDays,
         ...(monthsChanged ? { maxAdvanceMonths } : {}),
+        ...(copySettingChanged ? { appendFrontdeskCopyLink } : {}),
         pendingBookingLimit,
         phoneBookingNumber,
         storeServiceMinutes,
@@ -2166,9 +2166,10 @@
         snapshotLocations,
         expectedUpdatedAt: state.settingsDraftVersion,
       }, true);
-      if (!result.settings || !result.settings.updatedAt || (monthsChanged && result.settings.maxAdvanceMonths !== maxAdvanceMonths) || (storeServiceNameChanged && result.settings.storeServiceName !== storeServiceName))
+      if (!result.settings || !result.settings.updatedAt || (monthsChanged && result.settings.maxAdvanceMonths !== maxAdvanceMonths) || (storeServiceNameChanged && result.settings.storeServiceName !== storeServiceName) || (copySettingChanged && result.settings.appendFrontdeskCopyLink !== appendFrontdeskCopyLink))
         throw clientError('API_RESPONSE_UNCERTAIN', '儲存回應缺少可確認的版本或名稱；請重新載入核對後再操作。');
       state.booking.settings = result.settings;
+      if(copySettingChanged)window.BookingCopyText?.invalidateFrontdesk?.();
       renderSettings(true);
       showMessage(els.bookingAdminSettingsMessage, '預約與票券共用設定已儲存。', 'success');
     } catch (error) {
@@ -2182,6 +2183,7 @@
       state.busy = false;
       finishPending?.();
       for (const [control, disabled] of previousDisabled) control.disabled = disabled;
+      els.bookingAdminAppendFrontdeskCopyLink.disabled=state.booking.settings?.frontdeskCopySettingAvailable!==true;
       els.bookingAdminSettingsForm.removeAttribute('aria-busy');
       els.bookingAdminSaveSettingsButton.disabled = false;
       els.bookingAdminSaveSettingsButton.textContent = '儲存預約與票券設定';
@@ -2753,7 +2755,7 @@
     let requestId = '';
     people.forEach((person,index) => {
       const section = document.createElement('fieldset'); section.dataset.correctionPosition = person.position || index+1;
-      const legend = document.createElement('legend'); legend.textContent = `第 ${index+1} 位 · ${person.technicianName || '現場安排'}`; section.append(legend);
+      const legend = document.createElement('legend'); legend.textContent = `第 ${index+1} 位${person.friendName ? ' · ' + person.friendName : ''} · ${person.technicianName || '現場安排'}`; section.append(legend);
       const existing = new Map((person.items || []).map(item => [item.serviceId,item]));
       const services = new Map((state.catalog.services || []).map(service => [service.serviceId,service]));
       for (const item of person.items || []) if (!services.has(item.serviceId)) services.set(item.serviceId,{serviceId:item.serviceId,title:item.serviceTitle,durationMinutes:item.unitDurationMinutes});
@@ -2796,8 +2798,11 @@
           throw clientError('API_RESPONSE_ERROR','無法確認補正預覽，請重新讀取。');
         const preview=`服務對象的會員服務時間：${adjustment.before.serviceMinutes} → ${adjustment.after.serviceMinutes} 分鐘（差額 ${adjustment.serviceMinutesDelta>=0?'+':''}${adjustment.serviceMinutesDelta}）\n${Number(adjustment.before.friendRewardMinutes||0)!==Number(adjustment.after.friendRewardMinutes||0)?`代預約會員的獎勵時間：${adjustment.before.friendRewardMinutes} → ${adjustment.after.friendRewardMinutes} 分鐘\n`:''}`+(adjustment.pointDeltas||[]).map(item=>`${item.memberId===(native?result.booking.memberId:booking.memberId)?'預約會員':'服務對象'} · ${item.cardTitle}：${item.delta>=0?'+':''}${item.delta} 點`).join('\n');
         const friendDelta = adjustment.friendBookingBonusMinutesDelta;
-        const confirmation = Number.isInteger(friendDelta) && friendDelta !== 0
+        const friendConfirmation = Number.isInteger(friendDelta) && friendDelta !== 0
           ? preview.trimEnd() + `\n好友預約服務時數加成：${friendDelta>0?'+':''}${friendDelta} 分鐘` : preview;
+        const companionDelta = adjustment.companionBookingBonusMinutesDelta;
+        const confirmation = Number.isInteger(companionDelta) && companionDelta !== 0
+          ? friendConfirmation.trimEnd() + `\n好友同行服務時數加成：${companionDelta>0?'+':''}${companionDelta} 分鐘` : friendConfirmation;
         form.querySelector('[data-correction-preview]').textContent=confirmation;
         if (!window.confirm(`${confirmation}\n\n原因：${reason}\n確認追加補正？`)) return;
         if(!applicable())return;
@@ -3533,7 +3538,7 @@
     }
   }
 
-  function renderBookingQueueSummary(booking, { allowCopy, historyPreview=false }) {
+  function renderBookingQueueSummary(booking, { allowCopy, historyPreview=false, group }) {
     const summary = document.createElement('summary');
     summary.className = 'booking-general-compact-summary';
     const replacement = isFrontdeskReplacement(booking);
@@ -3547,6 +3552,10 @@
       const phone = String(booking.contactPhone || '');
       fields.push(['span', '電話', (window.BookingContactPhone?.format(phone) ?? phone) || '—']);
     }
+    const summaryItems = Array.isArray(booking.participants) && booking.participants.length
+      ? booking.participants.flatMap(person => person.items || [])
+      : group?.participants?.length ? group.participants.flatMap(person => person.items || []) : bookingVisibleItems(booking);
+    fields.push(['span', '預約項目', participantItemsLabel(summaryItems.filter(item => item.serviceId !== STORE_SERVICE_ID))]);
     for (const [tag, label, value] of fields) {
       const field = document.createElement(tag);
       field.textContent = `${label}：${value}`;
@@ -3617,7 +3626,7 @@
       const cancellationCopy = linkedCancellationCopy(booking,query);
       const linkedCopy = linked && (query.get('bookingAction') === 'copy' || cancellationCopy);
       card.open = existingCard?.open ?? linked;
-      card.append(renderBookingQueueSummary(booking, { allowCopy: !window.NativeAdminWorkbench, historyPreview:Boolean(window.NativeAdminWorkbench) }));
+      card.append(renderBookingQueueSummary(booking, { allowCopy: !window.NativeAdminWorkbench, historyPreview:Boolean(window.NativeAdminWorkbench), group }));
       if (window.NativeAdminWorkbench) {
         attachRootSummaryCopy(card,booking,day);
         card.dataset.bookingMemberName = booking.memberDisplayName || bookingContactName(booking);
@@ -3761,9 +3770,6 @@
           noShow.setAttribute('aria-label', visibleReason ? `爽約：${visibleReason}` : '爽約');
           if (!isPhoneBooking(booking)) {
             actions.append(noShow);
-            const hint = document.createElement('small');
-            const reviewHint = visibleReason || noShowReviewHint(reason,state.booking.noShowRisk?.policy);
-            hint.textContent = reviewHint; hint.hidden = !reviewHint; actions.append(hint);
           }
         }
         if (booking.status === 'pending') {
@@ -4222,7 +4228,7 @@
       block.className = 'booking-group-admin-participant';
 
       const heading = document.createElement('strong');
-      heading.textContent = participantLabel(index);
+      heading.textContent = participantLabel(index)+(participant.friendName ? ' · ' + participant.friendName : '');
       const items = document.createElement('p');
       items.textContent = `預約項目：${participantItemsLabel(participant.items)}`;
       const tech = document.createElement('p');
@@ -4604,7 +4610,7 @@
           const subtotalAmount = unitPrice * quantity;
           const serviceType = String(snapshot?.serviceType || item.serviceType || catalog?.serviceType || '');
           const countsTowardMembership = Boolean(snapshot?.countsTowardMembership ?? item.countsTowardMembership ?? catalog?.countsTowardMembership ?? true);
-          const isEligible = isPrimary && countsTowardMembership;
+          const isEligible = isPrimary && countsTowardMembership && group?.normalRewardFriend?.eligible !== false;
           personMinutes += subtotalMinutes;
           personAmount += subtotalAmount;
           if (isEligible) {
@@ -4623,7 +4629,7 @@
       allServiceMinutes += personMinutes;
       totalAmount += personAmount;
       return {
-        label: participantLabel(index),
+        label: participantLabel(index)+(person.friendName ? ' · ' + person.friendName : ''),
         gender: globalThis.BookingCopyText?.participantGender?.(person,index,booking.firstParticipantGender) || '',
         technicianName: String(person.technicianName || '現場安排'),
         isPrimary, items, personMinutes, personAmount, eligibleMinutes,
@@ -4707,7 +4713,7 @@
         <section class="booking-completion-preview-section" aria-labelledby="bookingCompletionInfoTitle">
           <h3 id="bookingCompletionInfoTitle"><span aria-hidden="true">01</span> 預約資料</h3>
           <dl class="booking-completion-preview-context">
-            <div><dt>受服務會員</dt><dd>${escapeHtml(group?.serviceRecipientName || booking.memberDisplayName || '會員')}</dd></div>
+            <div><dt>${group?.normalRewardFriend ? '正常獎勵會員' : '受服務會員'}</dt><dd>${escapeHtml(group?.normalRewardFriend ? (group.normalRewardFriend.eligible ? group.normalRewardFriend.name : '同行好友目前不符合獎勵資格') : group?.serviceRecipientName || booking.memberDisplayName || '會員')}</dd></div>
             <div><dt>預約人</dt><dd>${escapeHtml(booking.memberDisplayName || '會員')}${booking.memberCode ? `（${escapeHtml(booking.memberCode)}）` : ''}</dd></div>
             <div><dt>預約日期</dt><dd>${escapeHtml(booking.bookingDate || '—')}</dd></div>
             <div><dt>預約時段</dt><dd>${escapeHtml(booking.startTime || '—')}–${escapeHtml(booking.endTime || '—')}</dd></div>
@@ -4717,6 +4723,7 @@
           </dl>
           ${booking.memberNote ? `<div class="booking-completion-preview-note"><strong>會員備註</strong><p>${escapeHtml(booking.memberNote)}</p></div>` : ''}
           ${adminNote ? `<div class="booking-completion-preview-note"><strong>管理端備註</strong><p>${escapeHtml(adminNote)}</p></div>` : ''}
+          ${group?.normalRewardFriend ? '<p class="booking-completion-preview-assignment">主要技師服務由同行好友完成，正常獎勵歸符合資格的好友本人；預約本人不取得該服務的獎勵或同行加成。</p>' : ''}
           ${group?.serviceRecipientMemberCode ? `<p class="booking-completion-preview-assignment">好友代約：受服務會員 ${escapeHtml(group.serviceRecipientMemberCode)}；票券使用預約建立者的資產。</p>` : ''}
         </section>
         <section class="booking-completion-preview-section" aria-labelledby="bookingCompletionItemsTitle">
@@ -4823,7 +4830,7 @@
     const rows=[...(state.rootStatusResult?.bookings||[]),...(state.rootEditDay?.bookings||[]),...(state.booking.bookings||[])];
     for(const button of document.querySelectorAll('[data-no-show-id]')){
       const booking=rows.find(row=>String(row.bookingId)===button.dataset.noShowId);
-      if(!booking||booking.noShowAt)continue;
+      if(!booking)continue;
       const raw=String(booking.startAt||'');
       const start=Date.parse(/(?:Z|[+-]\d{2}:?\d{2})$/.test(raw)?raw:raw+'+08:00');
       const deadline=start+policy.grace_minutes*60000;
@@ -4841,9 +4848,6 @@
       const visibleReason=noShowDisplayReason(reason);
       button.disabled=Boolean(reason)||state.busy;button.title=visibleReason;
       button.setAttribute('aria-label',visibleReason ? `爽約：${visibleReason}` : '爽約');
-      const hint=button.nextElementSibling;
-      const reviewHint=visibleReason||noShowReviewHint(reason,state.booking.noShowRisk?.policy);
-      if(hint?.tagName==='SMALL') { hint.textContent=reviewHint; hint.hidden=!reviewHint; }
     }
     scheduleNoShowReviewBoundary();
   }
@@ -4852,12 +4856,7 @@
     return reason === NO_SHOW_EARLY_REASON ? '' : reason;
   }
 
-  function noShowReviewHint(reason,policy) {
-    return !reason && policy?.enabled===true ? '爽約待審核' : '';
-  }
-
   function noShowUnavailableReason(booking, policy = {}) {
-    if (booking.status==='confirmed' && booking.noShowAt) return '此筆爽約已撤銷。';
     if (booking.receiptSubmissionId || String(booking.requestId || '').startsWith('receipt-register:')) return '快照請使用獨立審核流程。';
     if (!['pending', 'confirmed'].includes(booking.status)) return '只有待確認或已確認的一般預約可標記。';
     if (booking.cancellationRequestedAt && !booking.cancellationReviewedAt) return '預約資料尚未更新，請重新讀取後再操作。';
@@ -4996,7 +4995,6 @@
     submit.title=visibleReason;
     if(visibleReason)submit.setAttribute('aria-label','爽約：'+visibleReason);
     actions.append(submit);
-    const hint=document.createElement('small');hint.textContent=visibleReason||noShowReviewHint(reason,state.booking.noShowRisk?.policy);hint.hidden=!hint.textContent;actions.append(hint);
     if(!card.contains(actions))card.append(actions);
   }
 
@@ -5010,20 +5008,19 @@
     const scope=window.BusinessContext?.generation;
     const current=()=>scope===window.BusinessContext?.generation&&canUseBookingSetting('risk')&&(!origin||origin.current());
     els.bookingAdminCrudModalTitle.textContent='撤銷爽約';
-    els.bookingAdminCrudModalBody.innerHTML='<form class="booking-admin-form"><p>撤銷後將回到確認預約，重新核對這次爽約造成的計次及限制，保留原操作紀錄。</p><label>撤銷原因<textarea name="reason" required maxlength="500"></textarea></label><div data-modal-message class="form-message hidden"></div><div class="booking-admin-modal-actions"><button data-cancel type="button" class="button button-outline">返回</button><button type="submit" class="button button-dark">確認撤銷</button></div></form>';
+    els.bookingAdminCrudModalBody.innerHTML='<form class="booking-admin-form"><p>撤銷後將回到確認預約，重新核對這次爽約造成的計次及限制，保留原操作紀錄。</p><div data-modal-message class="form-message hidden"></div><div class="booking-admin-modal-actions"><button data-cancel type="button" class="button button-outline">返回</button><button type="submit" class="button button-dark">確認撤銷</button></div></form>';
     const form=els.bookingAdminCrudModalBody.querySelector('form');
     form.querySelector('[data-cancel]').addEventListener('click',closeModal);
     form.addEventListener('submit',async event=>{
       event.preventDefault();if(state.busy||!form.reportValidity()||!current())return;
-      const reason=form.elements.reason.value.trim();if(!reason)return;
       const submit=form.querySelector('[type=submit]');submit.disabled=true;
       let succeeded=false;
       await runModalAction(async()=>{
         if(origin){
-          const result=await window.NativeAdminWorkbench.request('admin.booking.status.no-show-restore',{bookingId:booking.bookingId,expectedUpdatedAt:booking.updatedAt,adminNote:reason});
+          const result=await window.NativeAdminWorkbench.request('admin.booking.status.no-show-restore',{bookingId:booking.bookingId,expectedUpdatedAt:booking.updatedAt});
           if(result?.booking?.bookingId!==booking.bookingId||result.booking.status!=='confirmed')throw clientError('API_RESPONSE_UNCERTAIN','無法確認是否已撤銷，請重新讀取預約。');
         }else{
-          await bookingRiskRequest('revoke',{bookingId:booking.bookingId,expectedUpdatedAt:booking.updatedAt,reason});
+          await bookingRiskRequest('revoke',{bookingId:booking.bookingId,expectedUpdatedAt:booking.updatedAt});
         }
         if(!current())return false;
         succeeded=true;
@@ -5039,22 +5036,39 @@
     const reason = noShowUnavailableReason(booking,policy);
     if (reason) { showMessage(els.bookingAdminQueueMessage, reason, 'error'); return; }
     els.bookingAdminCrudModalTitle.textContent = '確認標記爽約';
-    const impact = policy?.enabled ? `爽約會依目前政策計次；預約時間須超過 ${Number(policy.grace_minutes) || 0} 分鐘，達門檻時限制新的線上預約。` : '爽約政策目前停用；保留這筆爽約紀錄，不依政策執行限制。';
-    els.bookingAdminCrudModalBody.innerHTML = `<form class="booking-admin-form"${native?' data-native-booking-no-show':''}><p>${escapeHtml(booking.memberDisplayName || '會員')} · ${escapeHtml(booking.memberCode || '')}</p><p>預約：${escapeHtml(booking.bookingId || '')}</p><p>${escapeHtml(booking.startAt || '')}–${escapeHtml(booking.endAt || '')}（台北）</p><p>確認此會員未到場？此操作不核銷票券、不扣點；僅解除本筆未使用票券的保留。</p><p>${escapeHtml(impact)}</p><label><input type="checkbox" required> 我已人工核對，確認這筆預約爽約。</label><div data-modal-message class="form-message hidden"></div><div class="booking-admin-modal-actions"><button data-cancel type="button" class="button button-outline">返回</button><button type="submit" class="button button-danger">確認標記爽約</button></div></form>`;
+    const validThreshold = Number.isInteger(policy?.threshold_count) && policy.threshold_count > 0 &&
+      Number.isInteger(policy?.lookback_days) && policy.lookback_days > 0 &&
+      Number.isInteger(policy?.duration_count) && policy.duration_count > 0 && ['weeks','months'].includes(policy.duration_unit);
+    const impact = policy?.enabled ? `爽約會依目前政策計次（寬限 ${Number(policy.grace_minutes) || 0} 分鐘）。${validThreshold ? `最近 ${policy.lookback_days} 天達 ${policy.threshold_count} 次，限制新線上預約 ${policy.duration_count} ${policy.duration_unit==='weeks'?'週':'個月'}。` : '達門檻時限制新的線上預約。'}` : '爽約制度目前停用；仍保留本次紀錄，不依政策執行限制。';
+    const parseTaipei = raw => {
+      const text=String(raw||'');
+      return new Date(/(?:Z|[+-]\d{2}:?\d{2})$/.test(text)?text:text+'+08:00');
+    };
+    const start=parseTaipei(booking.startAt),end=parseTaipei(booking.endAt);
+    const fdate=new Intl.DateTimeFormat('zh-TW',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'});
+    const ftime=new Intl.DateTimeFormat('zh-TW',{timeZone:'Asia/Taipei',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+    const startText=Number.isFinite(start.getTime())?fdate.format(start)+' '+ftime.format(start):'未提供';
+    const endText=Number.isFinite(end.getTime())?(Number.isFinite(start.getTime())&&fdate.format(start)===fdate.format(end)?ftime.format(end):fdate.format(end)+' '+ftime.format(end)):'未提供';
+    els.bookingAdminCrudModalBody.innerHTML = `<form class="booking-admin-form booking-no-show-confirm"${native?' data-native-booking-no-show':''}><section class="booking-no-show-summary" aria-label="預約摘要"><strong>${escapeHtml(booking.memberDisplayName || '會員')}</strong><span>${escapeHtml(booking.memberCode || '')}</span><strong>${escapeHtml(startText)}–${escapeHtml(endText)}</strong><small>預約編號：${escapeHtml(booking.bookingId || '')}</small></section><section class="booking-no-show-impact"><strong>標記後的影響</strong><p>${escapeHtml(impact)}</p><p>不核銷票券、不扣點；僅解除本筆未使用票券的保留。</p></section><label class="booking-no-show-check"><input type="checkbox" required><span>我已人工核對，確認這筆預約爽約。</span></label><div data-modal-message class="form-message hidden"></div><div class="booking-admin-modal-actions"><button data-cancel type="button" class="button button-outline">返回</button><button type="submit" class="button button-danger" disabled>確認標記爽約</button></div></form>`;
     const form = els.bookingAdminCrudModalBody.querySelector('form');
     form.querySelector('[data-cancel]').addEventListener('click', closeModal);
+    const check=form.querySelector('input[type=checkbox]'), submit=form.querySelector('[type=submit]');
+    let submitLocked=false;
+    const updateSubmit=()=>{submit.disabled=submitLocked||!check.checked||state.busy||Boolean(native&&!native.current());};
+    check.addEventListener('change',updateSubmit);
     form.addEventListener('submit', async e => {
-      e.preventDefault(); if (!form.reportValidity() || state.busy) return;
-      const submit=form.querySelector('[type=submit]'); submit.disabled=true; submit.textContent='正在標記…';
+      e.preventDefault(); if (!check.checked || !form.reportValidity() || state.busy || submit.disabled) return;
+      submit.disabled=true; submit.textContent='正在標記…';
       if (!native) {
         await runModalAction(() => bookingRequest('admin.booking.status.update', {
           bookingId:booking.bookingId,expectedUpdatedAt:booking.updatedAt,status:'no_show',adminNote,
         }, true));
-        submit.disabled=false;submit.textContent='確認標記爽約';
+        submit.disabled=!check.checked;submit.textContent='確認標記爽約';
         return;
       }
       let requiresRead=false;
       if (!native.current()) {
+        submitLocked=true;
         showMessage(form.querySelector('[data-modal-message]'),'預約頁面已變更，請重新讀取。','error');
         return;
       }
@@ -5086,7 +5100,8 @@
           showMessage(els.bookingAdminQueueMessage,'已標記爽約，請重新讀取預約。','error');
         }
       },false);
-      submit.disabled=requiresRead||!native.current();
+      submitLocked=requiresRead||!native.current();
+      updateSubmit();
       submit.textContent='確認標記爽約';
     });
     showModal();
@@ -5297,6 +5312,23 @@
       showMessage(els.bookingAdminQueueMessage,'請先選擇拒絕原因。','error');return;
     }
     if (status === 'completed') {
+      const existingGroup=state.booking.groups?.[booking.bookingId];
+      if (existingGroup?.participants?.some(person=>person.companionSelected===true)) {
+        if(state.busy)return;
+        const scope=window.BusinessContext?.generation;
+        state.busy=true;
+        const finishPending=window.AdminBookingUX?.begin?.();
+        try {
+          const fresh=await groupDetailsRequest('admin.booking.group.details',{bookingIds:[booking.bookingId]});
+          if(window.BusinessContext?.generation!==scope)return;
+          const group=fresh?.bookingGroups?.[booking.bookingId];
+          if(!group||!Object.hasOwn(group,'normalRewardFriend'))throw clientError('API_RESPONSE_ERROR','無法確認同行好友的獎勵資格，請重新讀取。');
+          openCompletionPreview(booking,adminNote,group);
+        }catch(error){
+          if(window.BusinessContext?.generation===scope)showMessage(els.bookingAdminQueueMessage,error?.message||'無法讀取結算資料。','error');
+        }finally{state.busy=false;finishPending?.();}
+        return;
+      }
       openCompletionPreview(booking, adminNote);
       return;
     }
