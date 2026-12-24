@@ -21,7 +21,7 @@
    return services.some(isAddon)&&!services.some(service=>!isAddon(service))?'加購項目不能單獨保留，請搭配一般項目。':'';
   };
   const makeSelection=(p={})=>({
-   position:p.position,gender:p.gender??'',existing:!!p.position,technicianId:p.technicianId||null,
+   position:p.position,gender:p.gender??'',existing:!!p.position,technicianId:p.technicianId||null,friendName:String(p.friendName||''),
    categoryState:{openCategory:''},
    originalItems:new Map((p.items||[]).map(item=>[item.serviceId,item])),
    items:new Map((p.items||[]).map(item=>[item.serviceId,{...item}])),
@@ -108,7 +108,7 @@
    summaryPeople.replaceChildren();
    for(const [index,p] of people.entries()){
     const row=node('div');
-    row.append(node('strong','第 '+(index+1)+' 位：'+(technicians.find(t=>t.id===p.technicianId)?.name||'現場安排')));
+    row.append(node('strong','第 '+(index+1)+' 位'+(p.friendName?' · '+p.friendName:'')+'：'+(technicians.find(t=>t.id===p.technicianId)?.name||'現場安排')));
     row.append(node('p',[...p.items.values()].map(item=>
      (serviceMap.get(item.serviceId)?.name||item.title||'原服務項目')+(item.quantity>1?' × '+item.quantity:'')).join('、')||'尚未選擇服務'));
     summaryPeople.append(row);
@@ -193,7 +193,7 @@
     : '此商家每筆最多 '+max+' 位。';
    peopleFields.replaceChildren();
    for(const [index,p] of people.entries()){
-    const title='第 '+(index+1)+' 位預約';
+    const title='第 '+(index+1)+' 位預約'+(p.friendName?' · '+p.friendName:'');
     const card=node('details');card.className='frontdesk-edit-participant-card';
     card.dataset.editPerson=String(index);card.open=expanded.has(index);
     card.ontoggle=()=>{if(card.isConnected){if(card.open)expanded.add(index);else expanded.delete(index);}};

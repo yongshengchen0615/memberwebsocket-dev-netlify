@@ -1240,6 +1240,7 @@
       startTime,
       memberNote: window.BookingGroupUI?.primaryMemberNote?.() ?? String(els.memberNote.value || ''),
       participantNotes: window.BookingGroupUI?.notesSnapshot?.() || [],
+      participantFriends: window.BookingGroupUI?.friendsSnapshot?.() || [],
       participantGenders: window.BookingGroupUI?.gendersSnapshot?.() || [],
       ...reminderPreference(),
       benefits,

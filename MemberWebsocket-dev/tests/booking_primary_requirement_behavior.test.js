@@ -15,6 +15,7 @@ for(const slug of ['booking-group-api','booking-group-slots-api']) {
  function db(required=true,primaryId=primary,allowOnsite=undefined,restricted=false) {
   const cfg={max_party_size:2,primary_technician_id:primaryId,require_primary_technician:required,...(allowOnsite===undefined?{}:{allow_member_onsite_female:allowOnsite,technician_hours_enabled:true})};
   return {async rpc(name,args){
+    if(name==='booking_companion_friends'){assert.equal(args.p_owner,'member-verified');return {data:[],error:null};}
     assert.equal(name,'member_booking_tier_privileges');
     assert.equal(args.p_member_id,'member-verified');
     return {data:{minOnlineBookingDays:null,maxOnlineBookingDays:0},error:null};

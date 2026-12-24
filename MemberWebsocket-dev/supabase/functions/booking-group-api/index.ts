@@ -69,6 +69,7 @@ function mapDbError(error: any): ApiError {
     ["BOOKING_ONSITE_UNAVAILABLE",409,"BOOKING_ONSITE_UNAVAILABLE","現場安排條件已變更，請重新整理並選擇可服務的技師。"],
     ["MEMBER_TECHNICIAN_RESTRICTED",409,"MEMBER_TECHNICIAN_RESTRICTED","請選擇商家為你開放的技師。"],
     ["BOOKING_TECHNICIAN_UNAVAILABLE",409,"BOOKING_TECHNICIAN_UNAVAILABLE","此時段不在技師可服務時間內，請重新選擇。"],
+    ["INVALID_BOOKING_COMPANION",409,"INVALID_BOOKING_COMPANION","好友同行資料已變更，請重新整理並選擇好友。"],
     ["REQUEST_ID_CONFLICT",409,"REQUEST_ID_CONFLICT","同一操作識別不可更換受服務者。"],
     ["BOOKING_RESTRICTED",403,"BOOKING_RESTRICTED","目前暫停線上預約，請重新整理查看到期時間。"],
     ["BOOKING_SLOT_TAKEN",409,"BOOKING_SLOT_TAKEN","選擇的技師在這段時間剛被預約，請選擇其他時間。"],
@@ -233,11 +234,11 @@ async function isActiveBookingHoliday(s: SupabaseClient, date: string) {
   return Boolean(result.data?.length);
 }
 
-async function groupData(s: SupabaseClient, bookingIds: string[]) {
+async function groupData(s: SupabaseClient, bookingIds: string[], companionFriends: any[] = []) {
   if (!bookingIds.length) return new Map<string,Json>();
   const [bookings, parts] = await Promise.all([
     s.from("bookings").select("id,technician_id,party_size,service_recipient_member_id,booking_technicians(name),recipient:members!bookings_service_recipient_member_id_fkey(member_code,display_name)").in("id",bookingIds),
-    s.from("booking_participants").select("id,booking_id,position,technician_id,gender,member_note,booking_technicians(name)").in("booking_id",bookingIds).order("position",{ascending:true}),
+    s.from("booking_participants").select("id,booking_id,position,technician_id,gender,member_note,friend_member_id,booking_technicians(name)").in("booking_id",bookingIds).order("position",{ascending:true}),
   ]);
   if (bookings.error) throw mapDbError(bookings.error); if (parts.error) throw mapDbError(parts.error);
   const partIds = (parts.data || []).map((p:any) => p.id); let itemRows:any[] = [];
@@ -247,10 +248,11 @@ async function groupData(s: SupabaseClient, bookingIds: string[]) {
   }
   const byPart = new Map<string,any[]>();
   for (const x of itemRows) { const a=byPart.get(x.participant_id)||[]; a.push(itemClient(x)); byPart.set(x.participant_id,a); }
+  const companionNames = new Map((companionFriends||[]).map((f:any)=>[f.id,f.name]));
   const byBookingParts = new Map<string,any[]>();
   for (const p of parts.data || []) {
     const a = byBookingParts.get(p.booking_id) || [];
-    a.push({ position:Number(p.position), technicianId:p.technician_id || "", technicianName:(p.booking_technicians as any)?.name || "現場安排", gender:p.gender || "", memberNote:p.member_note || "", items:byPart.get(p.id) || [] });
+    a.push({ position:Number(p.position), technicianId:p.technician_id || "", technicianName:(p.booking_technicians as any)?.name || "現場安排", gender:p.gender || "", memberNote:p.member_note || "", friendMemberId:p.friend_member_id || null, friendName:companionNames.get(p.friend_member_id)||"", items:byPart.get(p.id) || [] });
     byBookingParts.set(p.booking_id,a);
   }
   const out = new Map<string,Json>();
@@ -267,7 +269,9 @@ async function fullBooking(s: SupabaseClient, id: string) {
   if (br.error) throw mapDbError(br.error);
   if (ir.error) throw mapDbError(ir.error);
   if (benefitResult.error) throw mapDbError(benefitResult.error);
-  const items=(ir.data||[]).map(itemClient), benefits=(benefitResult.data||[]).filter((x:any)=>["points","event"].includes(String(x.benefit_kind||""))).map((x:any)=>({kind:x.benefit_kind,id:x.benefit_ref,title:x.title_snapshot||"可用權益",status:x.status||"pending",cancellationReason:x.result?.cancellationReason||"",redeemedAt:x.redeemed_at||null})), g=(await groupData(s,[id])).get(id)||{}, r=br.data;
+  const friendList=await s.rpc("booking_companion_friends",{p_owner:br.data.member_id});
+  if (friendList.error) throw mapDbError(friendList.error);
+  const items=(ir.data||[]).map(itemClient), benefits=(benefitResult.data||[]).filter((x:any)=>["points","event"].includes(String(x.benefit_kind||""))).map((x:any)=>({kind:x.benefit_kind,id:x.benefit_ref,title:x.title_snapshot||"可用權益",status:x.status||"pending",cancellationReason:x.result?.cancellationReason||"",redeemedAt:x.redeemed_at||null})), g=(await groupData(s,[id],friendList.data||[])).get(id)||{}, r=br.data;
   return { bookingId:r.id, requestId:r.request_id, serviceId:r.service_id, serviceTitle:items.map((x:any)=>x.serviceTitle).join(" + ")||"預約項目", items, benefits, totalDurationMinutes:Number(r.total_duration_minutes||30), totalAmount:items.reduce((sum:number,x:any)=>sum+Number(x.subtotalAmount||0),0), memberId:r.member_id, memberDisplayName:r.members?.display_name||"", memberCode:r.members?.member_code||"", bookingDate:r.booking_date, startTime:String(r.start_time||"").slice(0,5), endTime:String(r.end_time||"").slice(0,5), startAt:localTimestamp(r.start_at), endAt:localTimestamp(r.end_at), status:r.status, memberNote:r.member_note||"", reminderEnabled:r.reminder_enabled===true, reminderLeadHours:r.reminder_lead_hours??null, reminderTime:String(r.reminder_time||"18:00:00").slice(0,5), adminNote:r.admin_note||"", completedAt:r.completed_at||null, confirmedAt:r.confirmed_at, rejectedAt:r.rejected_at, cancelledAt:r.cancelled_at, createdAt:r.created_at, updatedAt:r.updated_at, contactSource:r.contact_source||"member", contactSurname:r.contact_surname||"", contactSalutation:r.contact_salutation||"", contactPhone:r.service_recipient_member_id ? "" : formatBookingPhone(r.contact_phone||""), ...g };
 }
 
@@ -280,6 +284,7 @@ async function normalizeGroup(s: SupabaseClient, m: any, body: Json, recipientSa
   const active = allowed === null ? await activeTechs(s, memberRead) : filterMemberTechnicians(await activeTechs(s, true), allowed), techMap = new Map(active.map((x:any)=>[String(x.id),x]));
   if (cfg.require_primary_technician !== false && !techMap.has(primaryId)) throw new ApiError(409,"BOOKING_PRIMARY_TECHNICIAN_DISABLED","主要技師目前未開放預約。");
 
+  const selectedFriends = new Set<string>();
   const serviceIds = new Set<string>(), selectedTechs = new Set<string>(), normalized:Json[] = [];
   let primarySelected = false;
   for (const p of raw) {
@@ -313,7 +318,13 @@ async function normalizeGroup(s: SupabaseClient, m: any, body: Json, recipientSa
       throw new ApiError(400,"BOOKING_PARTICIPANT_GENDER_REQUIRED",`請選擇第 ${normalized.length + 1} 位預約人的性別。`);
     }
     if (persistedGender && requestedGender && requestedGender !== persistedGender) throw new ApiError(409,"BOOKING_PROFILE_GENDER_MISMATCH","預約人性別與會員稱謂不一致，請重新整理或更新會員資料。");
-    normalized.push({ technicianId:techId || null, gender:persistedGender || requestedGender, items, ...(hasNote ? {memberNote:p.memberNote.trim()} : {}) });
+    const hasFriend = Object.prototype.hasOwnProperty.call(p,"friendMemberId");
+    const friendMemberId = hasFriend && p.friendMemberId !== null ? uuid(p.friendMemberId,"同行好友") : null;
+    if (friendMemberId && (!normalized.length || friendMemberId===m.id || selectedFriends.has(friendMemberId))) {
+      throw new ApiError(409,"INVALID_BOOKING_COMPANION","同一筆多人預約不可重複選擇好友，第一位必須是本人。");
+    }
+    if (friendMemberId) selectedFriends.add(friendMemberId);
+    normalized.push({ technicianId:techId || null, gender:persistedGender || requestedGender, items, ...(hasNote ? {memberNote:p.memberNote.trim()} : {}), ...(hasFriend ? {friendMemberId} : {}) });
   }
   if (cfg.require_primary_technician !== false && !primarySelected) throw new ApiError(400,"BOOKING_PRIMARY_TECHNICIAN_REQUIRED","每筆預約至少要有一位選擇主要技師。");
 
@@ -366,12 +377,15 @@ async function memberDayHistory(s: SupabaseClient, m: any, body: Json) {
     throw new ApiError(400, "INVALID_DATE", "請選擇正確的預約日期。");
   }
   const query = s.from("bookings").select("id").eq("member_id",m.id).eq("booking_date", date);
-  const br = await (body.activeHistory === true ? activeMemberBookingQuery(query) : query)
-    .order("start_time",{ascending:false}).order("id",{ascending:false}).limit(101);
+  const [br,friends] = await Promise.all([
+    (body.activeHistory === true ? activeMemberBookingQuery(query) : query).order("start_time",{ascending:false}).order("id",{ascending:false}).limit(101),
+    s.rpc("booking_companion_friends",{p_owner:m.id}),
+  ]);
+  if(friends.error)throw mapDbError(friends.error);
   if (br.error) throw mapDbError(br.error);
   const rows = br.data || [];
   if (rows.length > 100) throw new ApiError(503,"BOOKING_HISTORY_RESULT_LIMIT","當日預約紀錄過多，請聯絡店家查詢。");
-  const groups = await groupData(s,rows.map((row:any)=>row.id));
+  const groups = await groupData(s,rows.map((row:any)=>row.id),friends.data||[]);
   return {historyDate:date,bookingGroups:Object.fromEntries(groups)};
 }
 
@@ -380,11 +394,13 @@ async function memberBootstrap(s: SupabaseClient, m: any, body:Json = {}) {
   const query = settingsOnly ? null : s.from("bookings").select("id").eq("member_id",m.id);
   const recent = query && (body.activeHistory === true ? activeMemberBookingQuery(query) : query)
     .order("created_at",{ascending:false}).limit(50);
-  const [merchantCfg,unfilteredTechs,br] = await Promise.all([
+  const [merchantCfg,unfilteredTechs,br,friends] = await Promise.all([
     settings(s), activeTechs(s, true),
     recent,
+    s.rpc("booking_companion_friends",{p_owner:m.id}),
   ]);
   if (br?.error) throw mapDbError(br.error);
+  if (friends.error) throw mapDbError(friends.error);
   const cfg=typeof m?.booking_require_primary_technician==='boolean'?memberBookingPrimarySettings(merchantCfg,m):merchantCfg;
   let primaryTechnicianName="";
   if(cfg.member_primary_optional===true && cfg.primary_technician_id){
@@ -401,8 +417,8 @@ async function memberBootstrap(s: SupabaseClient, m: any, body:Json = {}) {
   const allowed = m?.booking_allowed_technician_ids == null ? null : memberTechnicianIds(m);
   const techs = allowed === null ? unfilteredTechs : filterMemberTechnicians(unfilteredTechs,allowed);
   const onsiteAllowed=memberGuestOnsiteOptionsAllowed(allowed,cfg) && (allowed===null || techs.some((tech:any)=>String(tech.id)===String(cfg.primary_technician_id)));
-  const ids=(br?.data||[]).map((x:any)=>x.id), groups=await groupData(s,ids);
-  return { settings:{ maxPartySize:Number(cfg.max_party_size||1), requirePrimaryTechnician:cfg.require_primary_technician !== false,primaryTechnicianId:cfg.primary_technician_id||"", ...(cfg.member_primary_optional===true?{memberPrimaryOptional:true,primaryTechnicianName}:{}), memberTechnicianRestricted:allowed!==null,allowMemberOnsiteFemale:onsiteAllowed?cfg.allow_member_onsite_female:false,allowMemberOnsiteGeneral:onsiteAllowed?cfg.allow_member_onsite_general:false, updatedAt:cfg.updated_at }, technicians:techs.map(techClient), bookingGroups:Object.fromEntries([...groups.entries()]), ...(settingsOnly ? {historyMode:"settings-only"} : {}) };
+  const ids=(br?.data||[]).map((x:any)=>x.id), groups=await groupData(s,ids,friends.data||[]);
+  return { settings:{ maxPartySize:Number(cfg.max_party_size||1), requirePrimaryTechnician:cfg.require_primary_technician !== false,primaryTechnicianId:cfg.primary_technician_id||"", ...(cfg.member_primary_optional===true?{memberPrimaryOptional:true,primaryTechnicianName}:{}), memberTechnicianRestricted:allowed!==null,allowMemberOnsiteFemale:onsiteAllowed?cfg.allow_member_onsite_female:false,allowMemberOnsiteGeneral:onsiteAllowed?cfg.allow_member_onsite_general:false, updatedAt:cfg.updated_at }, technicians:techs.map(techClient), companionFriends:friends.data||[], bookingGroups:Object.fromEntries([...groups.entries()]), ...(settingsOnly ? {historyMode:"settings-only"} : {}) };
 }
 
 async function slots(s: SupabaseClient, m: any, body: Json) {
@@ -668,7 +684,8 @@ async function recoverCommittedMemberOnsiteWrite(s: SupabaseClient, m: any, body
       || ("isDelegatedBooking" in booking && booking.isDelegatedBooking)) return null;
   const reminder=reminderInput(body);
   if (booking.bookingDate!==dateValue(body.bookingDate) || booking.startTime!==timeValue(body.startTime)
-      || !bookingReminderMatches(booking,reminder)) {
+      || !bookingReminderMatches(booking,reminder)
+      || (Array.isArray(body.participants) && body.participants.some((p:any,index:number)=>(p.friendMemberId||null)!==(booking.participants?.[index]?.friendMemberId||null)))) {
     throw new ApiError(409,"REQUEST_ID_CONFLICT","操作識別碼已用於其他內容，請重新整理。");
   }
   return {booking};

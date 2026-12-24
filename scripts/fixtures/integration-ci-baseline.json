@@ -112,6 +112,11 @@
   [
     "node",
     "--test",
+    "MemberWebsocket-dev/tests/integration/booking_companion_identity.cjs"
+  ],
+  [
+    "node",
+    "--test",
     "MemberWebsocket-dev/tests/integration/tier_ticket_category_settings.cjs"
   ],
   [

@@ -1241,3 +1241,41 @@ test('mobile service category colors match across member, admin, snapshot and de
     }
   }
 });
+
+test('AC-COMPANION-UI-001 — mobile attendee choice shows only names and prevents selecting a friend twice', async ({page})=>{
+  await page.setViewportSize({width:320,height:720});
+  await page.emulateMedia({reducedMotion:'reduce'});
+  const errors=[];page.on('pageerror',err=>errors.push(err.message));
+  await page.setContent(`<!doctype html><html lang="zh-Hant"><body><main id="bookingView">
+    <fieldset class="service-picker-fieldset"><legend>服務項目</legend></fieldset>
+    <fieldset class="selected-service-fieldset"><legend>已選項目</legend></fieldset>
+    <div id="selectionSummary"></div><div id="formMessage"></div><input id="bookingDate" value="">
+    </main></body></html>`);
+  await page.addStyleTag({content:'body{margin:0}#bookingView{padding:8px;box-sizing:border-box}'});
+  for(const file of ['booking/group-booking.css','booking/required-scroll.css','booking/service-category-picker.css'])
+    await page.addStyleTag({content:read(file)});
+  const f1='20000000-0000-4000-8000-000000000001',f2='20000000-0000-4000-8000-000000000002';
+  await page.evaluate(({f1,f2})=>{
+    window.CompanionFixture={settings:{maxPartySize:3,requirePrimaryTechnician:false},technicians:[],bookingGroups:{},companionFriends:[
+      {id:f1,name:'合成測試同行好友甲',gender:'female'},{id:f2,name:'LongSyntheticCompanionNameWithoutSpaces',gender:'male'}]};
+    window.BookingSystem={request:async(_config,_type,_token,action)=>action==='user.booking.group.bootstrap'?
+      window.CompanionFixture:{settings:{},bookings:[],services:[]},clientError:(code,message)=>Object.assign(new Error(message),{code})};
+    window.fetch=async()=>new Response(JSON.stringify({ok:true,data:window.CompanionFixture}),{status:200});
+  },{f1,f2});
+  await page.addScriptTag({content:read('booking/group-booking.js')});
+  await page.evaluate(async()=>{
+    document.dispatchEvent(new Event('DOMContentLoaded',{bubbles:true}));
+    await BookingSystem.request({supabaseUrl:'https://fixture.supabase.co',supabasePublishableKey:'test'},'member','fixture-token','user.booking.bootstrap');
+  });
+  await expect(page.locator('[data-participant-friend="0"]')).toHaveCount(0);
+  await page.locator('.participant-add-button').click();
+  const second=page.locator('[data-participant-friend="1"]');
+  await expect(second.locator('option')).toHaveText(['一般同行者','合成測試同行好友甲','LongSyntheticCompanionNameWithoutSpaces']);
+  await second.selectOption(f2);
+  await expect(page.locator('[data-participant-index="1"] summary')).toContainText('LongSyntheticCompanionNameWithoutSpaces');
+  await page.locator('.participant-add-button').click();
+  await expect(page.locator('[data-participant-friend="2"] option[value="'+f2+'"]')).toBeDisabled();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+  await expect(page.locator('body')).not.toContainText(f2);
+  expect(errors).toEqual([]);
+});

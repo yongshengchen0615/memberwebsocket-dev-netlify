@@ -82,3 +82,7 @@ html[data-theme="dark"] #bookingView .participant-card .service-add-button {
   font-size: 13px;
   line-height: 1.6;
 }
+
+/* Friend names may be long; keep native mobile selection within its card. */
+#bookingView .participant-friend-field select{max-width:100%;min-width:0}
+#bookingView .participant-friend-field small,#bookingView .participant-heading>strong{overflow-wrap:anywhere;min-width:0}
