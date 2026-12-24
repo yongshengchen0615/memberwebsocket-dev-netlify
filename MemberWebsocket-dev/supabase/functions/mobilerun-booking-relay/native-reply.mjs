@@ -16,6 +16,7 @@ function descendants(root){
 function bounded(n,s){const b=n?.boundsInScreen;return n?.isVisibleToUser===true&&n.isEnabled===true&&b&&
   [b.left,b.right,b.top,b.bottom].every(Number.isSafeInteger)&&b.left>=0&&b.top>=0&&b.right<=s.width&&b.bottom<=s.height&&b.right>b.left&&b.bottom>b.top?b:null;}
 const contained=(child,parent)=>child.left>=parent.left&&child.right<=parent.right&&child.top>=parent.top&&child.bottom<=parent.bottom;
+const intersects=(a,b)=>a.left<b.right&&b.left<a.right&&a.top<b.bottom&&b.top<a.bottom;
 function aligned(bounds,screen){
   const center=(bounds.left+bounds.right)/2/screen.width;
   return center<0.48&&bounds.left<screen.width*0.25?'incoming':center>0.52&&bounds.right>screen.width*0.75?'outgoing':null;
@@ -46,6 +47,10 @@ function readScreen(state,chat){
   const nodes=descendants(state.a11y_tree);if(!nodes)return null;
   const headers=nodes.filter(n=>resource(n,'header_title')&&bounded(n,screen));
   if(headers.length!==1||headers[0].text!==chat)return null;
+  // A visible native quote may physically obscure a target even when the
+  // semantic agent omitted it, its reference is different, or its row is
+  // ambiguous. Inspect only native hit bounds, not its unrelated contents.
+  const quoteHits=nodes.filter(n=>resource(n,'chat_ui_replied_original')).map(node=>({node,bounds:bounded(node,screen)})).filter(hit=>hit.bounds);
   const rows=[];let nativeRows=0,unknownDirections=0;
   for(const node of nodes.filter(n=>resource(n,'chat_ui_row_text_message'))){
     const bounds=bounded(node,screen);if(!bounds)continue;
@@ -57,7 +62,7 @@ function readScreen(state,chat){
     if(!direction){unknownDirections++;continue;}
     rows.push({bounds,direction,quotes,texts});
   }
-  return {screen,rows,nativeRows,unknownDirections};
+  return {screen,rows,nativeRows,unknownDirections,quoteHits};
 }
 function originals(view,ref){return view.rows.filter(row=>row.direction==='outgoing'&&!row.quotes.length&&row.texts.length===1&&
   bounded(row.texts[0],view.screen)&&contained(row.texts[0].boundsInScreen,row.bounds)&&exactLine(row.texts[0].text,ref));}
@@ -80,13 +85,14 @@ function quoteTargetDetails(view,ref,checkText){
     const cb=bounded(contents[0],view.screen);
     if(!cb||!contained(cb,qb)){failures.add('quote_geometry_invalid');continue;}
     if(!exactLine(contents[0].text,ref)){failures.add('reference_not_exact');continue;}
+    if(view.quoteHits.some(hit=>hit.node!==quote&&intersects(hit.bounds,qb))){failures.add('ambiguous_target');continue;}
     matches.push({point:{x:Math.round((qb.left+qb.right)/2),y:Math.round((qb.top+qb.bottom)/2)},original:contents[0].text});
   }
   if(matches.length===1)return {target:matches[0],reason:'unique_target'};
   if(matches.length>1)return rejected('ambiguous_target');
   // Fixed reason only. This diagnostic never includes text, coordinates,
   // raw UI or counts from unrelated messages in a logged failure.
-  return rejected(['reference_not_exact','quote_content_invalid','reply_text_invalid','quote_geometry_invalid','quote_shape_invalid'].find(x=>failures.has(x))??'no_incoming_quote');
+  return rejected(['ambiguous_target','reference_not_exact','quote_content_invalid','reply_text_invalid','quote_geometry_invalid','quote_shape_invalid'].find(x=>failures.has(x))??'no_incoming_quote');
 }
 export function nativeQuoteTarget(state,chat,ref,replyText){
   return quoteTargetDetails(readScreen(state,chat),ref,text=>text===replyText).target;

@@ -1,4 +1,4 @@
-import { replyScanSpec, verifiedReplyDecisions, nativeReviewCandidate, redactNativeReply } from './reply.mjs';
+import { replyScanSpec, verifiedReplyDecisions, nativeReviewCandidates, redactNativeReply } from './reply.mjs';
 import { nativeQuoteTarget, nativeQuoteOriginal, nativeRoomMatches, nativeDiagnosticTarget, nativeDiagnosticOriginal } from './native-reply.mjs';
 import { validRelayDestination } from '../_shared/mobilerun-route-input.mjs';
 
@@ -228,19 +228,26 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
         output.chatUnique!==true||!Array.isArray(output.observations)||output.observations.length>20)
         return {terminal:true,outcome:'uncertain',candidates:[],review:[],...(task.metrics?{metrics:task.metrics}:{})};
       const observations=verifiedReplyDecisions(entry,output);
-      const semantic=nativeReviewCandidate(entry,output,observations);
+      const semanticCandidates=nativeReviewCandidates(entry,output,observations);
       let verified=null,nativeReview=null;
       // At most one independent native quote tap, and two UI reads under a
       // live exact task/merchant/device scope. Never trust generated coordinates.
-      if(semantic){
-        const ref=semantic.reference;
+      if(semanticCandidates.length){
         try{
           if(await authorizeReplyScan(entry)===true){
             const device=await call(route);
             if(device?.id===deviceId&&device.platform==='android'&&device.state==='ready'&&(device.activeTaskId===null||device.activeTaskId==='')&&await authorizeReplyScan(entry)===true){
               const before=await call(route+'/ui-state');
-              const target=nativeQuoteTarget(before,entry.chat,ref,semantic.text);
-              if(target&&await authorizeReplyScan(entry)===true){
+              // Do not reject distinct valid references just because several
+              // were observed. A single native screen must independently
+              // locate each candidate; only one unambiguous, non-overlapping
+              // tap is allowed. All others remain pending for later scans.
+              const visible=semanticCandidates.map(semantic=>({semantic,target:nativeQuoteTarget(before,entry.chat,semantic.reference,semantic.text)})).filter(item=>item.target);
+              // The native parser rejects overlap against every visible native
+              // quote, including messages omitted by the semantic agent.
+              const selected=visible[0];
+              if(selected&&await authorizeReplyScan(entry)===true){
+                const {semantic,target}=selected,ref=semantic.reference;
                 await call(route+'/tap','POST',target.point);
                 if(await authorizeReplyScan(entry)===true){
                   const after=await call(route+'/ui-state');

@@ -666,3 +666,43 @@ test('AC-REPLY-PROOF-009: hidden, disabled or out-of-card quote content cannot a
  const outside=incoming();outside.children[0].children[0].boundsInScreen.left=100;
  assert.equal(nativeDiagnosticTarget(screen([outside],chat),chat,a).target,null,'quote content outside its native card cannot authorize tap');
 });
+
+test('AC-REPLY-PROOF-010: simultaneous distinct successes independently verify one visible exact reference without ambiguous or duplicate confirmation',async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const deviceId='10000000-0000-4000-8000-000000000098',scanA='10000000-0000-4000-8000-000000000060',scanB='10000000-0000-4000-8000-000000000061',entry={...scope,id:scanA,dispatchLease:b,taskId:'scan-bound'};
+ const ready={id:deviceId,platform:'android',state:'ready',activeTaskId:null};
+ const move=(row,dy)=>{const shifted=({...row,boundsInScreen:{...row.boundsInScreen,top:row.boundsInScreen.top+dy,bottom:row.boundsInScreen.bottom+dy},children:row.children.map(child=>move(child,dy))});return shifted;};
+ const aReply='幫您安排好了', bReply='已完成預約';
+ const tests=[
+  {name:'only second candidate visible',observations:[candidate(a),candidate(b,{replyText:bReply})],before:screen([incoming(b,bReply)]),after:screen([outgoing(b)]),verified:b,point:{x:335,y:720}},
+  {name:'two distinct visible candidates, deterministic scope order',observations:[candidate(b,{replyText:bReply}),candidate(a)],before:screen([incoming(a,aReply),move(incoming(b,bReply),500)]),after:screen([outgoing(a)]),verified:a,point:{x:335,y:720}},
+  {name:'new scan rotates priority when first remains pending',scanId:scanB,observations:[candidate(a),candidate(b,{replyText:bReply})],before:screen([incoming(a,aReply),move(incoming(b,bReply),500)]),after:screen([outgoing(b)]),verified:b,point:{x:335,y:1220}},
+  {name:'ambiguous first quote and independent second candidate',observations:[candidate(a),candidate(b,{replyText:bReply})],before:screen([incoming(a,aReply),move(incoming(a,aReply),400),move(incoming(b,bReply),900)]),after:screen([outgoing(b)]),verified:b,point:{x:335,y:1620}},
+  {name:'conflicting first reply never overrides; exact second eligible',observations:[candidate(a),candidate(a,{classification:'not_success',replyText:'尚未安排'}),candidate(b,{replyText:bReply})],before:screen([incoming(a,aReply),move(incoming(b,bReply),500)]),after:screen([outgoing(b)]),verified:b,point:{x:335,y:1220}},
+  {name:'no visible valid reference, retain review without tap',observations:[candidate(a),candidate(b,{replyText:bReply})],before:screen([incoming(c,aReply)]),after:screen([]),verified:null},
+  {name:'overlapping distinct native quote rectangles cannot authorize physical tap',observations:[candidate(a),candidate(b,{replyText:bReply})],before:screen([incoming(a,aReply),move(incoming(b,bReply),40)]),after:screen([outgoing(a)]),verified:null},
+ ];
+ for(const s of tests){const calls=[];let reads=0;const scanEntry={...entry,id:s.scanId??scanA};const phone=mobilerunPhone({key:'mock',deviceId,authorizeReplyScan:async x=>x.id===scanEntry.id&&x.dispatchLease===b&&x.taskId==='scan-bound',fetchImpl:async(url,o)=>{
+  calls.push([url,o.method,o.body]);
+  if(url.endsWith('/tasks/scan-bound'))return Response.json({task:{id:'scan-bound',deviceId,terminal:true,status:'completed',output:{outcome:'observed',chat:scope.chat,chatUnique:true,observations:s.observations}}});
+  if(url.endsWith('/ui-state'))return Response.json(++reads===1?s.before:s.after);
+  if(url.endsWith('/tap'))return new Response(null,{status:204});
+  return Response.json(ready);
+ }});
+ const result=await phone.inspectReplyScan(scanEntry);assert.deepEqual(result.candidates,s.verified?[s.verified]:[],s.name);
+ assert.deepEqual(new Set(result.review),new Set([a,b].filter(ref=>ref!==s.verified)),s.name);
+ const taps=calls.filter(x=>x[0].endsWith('/tap'));assert.equal(taps.length,s.verified?1:0,s.name);if(s.verified)assert.deepEqual(JSON.parse(taps[0][2]),s.point,s.name);
+ assert.ok(reads<=2,s.name);
+ }
+});
+
+test('AC-REPLY-PROOF-011: overlapping native quote excluded by semantic model still prevents ambiguous target tap',async()=>{
+ const {nativeQuoteTarget,nativeDiagnosticTarget}=await import('../supabase/functions/mobilerun-booking-relay/native-reply.mjs');
+ const chat='櫃檯通知(測試)';
+ const shift=(row,dy)=>({...row,boundsInScreen:{...row.boundsInScreen,top:row.boundsInScreen.top+dy,bottom:row.boundsInScreen.bottom+dy},children:row.children.map(child=>shift(child,dy))});
+ const state=screen([incoming(b,'已完成預約'),shift(incoming(a,'確認預約'),40)],chat);
+ assert.equal(nativeQuoteTarget(state,chat,b,'已完成預約'),null,'other native card intersects the target, independently of model selection');
+ assert.equal(nativeDiagnosticTarget(state,chat,b).target,null);
+ const proof=nativeDiagnosticTarget(screen([incoming(b,'已完成預約'),shift(incoming(a,'確認預約'),450)],chat),chat,b);
+ assert.ok(proof.target,'separate non-intersecting quote in same chat is not ambiguity');
+});
