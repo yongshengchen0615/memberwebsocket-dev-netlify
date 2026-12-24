@@ -69,6 +69,10 @@ test('reply scan phone adapter requires a live server authorization and submits 
  assert.equal(calls.length,1);
  const body=JSON.parse(calls[0].opts.body);
  assert.equal(body.deviceId,id);assert.equal(body.recordingEnabled,false);
+ assert.equal(body.vision,true,'use screenshot vision to disambiguate native quote UI');
+ assert.equal(body.accessibility,true,'keep independent native accessibility evidence');
+ assert.match(body.task,/screenshot.*native/i);
+ assert.match(body.task,/original booking bubble.*outside the visible screen/i);
  assert.match(body.task,/Never send/);assert.ok(body.outputSchema.properties.observations);
 });
 

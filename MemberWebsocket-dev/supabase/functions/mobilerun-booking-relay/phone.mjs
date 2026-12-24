@@ -210,7 +210,7 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
         // A delayed continuation after the budget response must not use an
         // older estimate. This is a local check, not an extra DB/device read.
         if(!Number.isFinite(submitDeadline)||submitDeadline-now()<replyPostBudgetMs)throw Error('REPLY_SCAN_LEASE_BUDGET');
-        const r=await call('/tasks','POST',{deviceId,...spec,maxSteps:30,executionTimeout:115,recordingEnabled:false});
+        const r=await call('/tasks','POST',{deviceId,...spec,maxSteps:30,executionTimeout:115,vision:true,accessibility:true,recordingEnabled:false});
         if(!TASK_ID.test(r?.id??''))throw Error('RELAY_TASK_ID_UNKNOWN');
         return r.id;
       });
