@@ -200,3 +200,54 @@ test('receipt shortcuts are removed when latest card status or receipt metadata 
     assert.equal(card.querySelectorAll('[data-booking-receipt-control]').length, 0, 'missing latest metadata must clear existing controls');
   } finally { f.dom.window.close(); }
 });
+
+
+test('my bookings: asynchronously refreshed receipt actions stay above complete details without disturbing summary focus or other actions', async () => {
+  let rows = [
+    { bookingId:'eligible', updatedAt:'2026-12-24T00:00:00Z', canSubmitReceipt:true, receipt:{status:'awaiting_review'} },
+    { bookingId:'bound', updatedAt:'2026-12-24T00:00:00Z', canSubmitReceipt:false, receipt:{status:'bound'} },
+    { bookingId:'no-show', updatedAt:'2026-12-24T00:00:00Z', canSubmitReceipt:true },
+    { bookingId:'receipt-only', updatedAt:'2026-12-24T00:00:00Z', canSubmitReceipt:true },
+  ];
+  const f=fixture(async()=>({bookings:rows}));
+  try {
+    const {w}=f,doc=w.document;w.BookingSystem.memberProfile=async()=>({});w.MembershipProgress={render(){}};
+    w.eval(read('booking/member-ui.js'));
+    const list=doc.getElementById('bookingList');
+    const card=(id,status,actions=false,visibleStatus=status)=>{
+      const el=doc.createElement('article');el.className='booking-item status-'+status;el.dataset.bookingId=id;
+      el.innerHTML='<div class="booking-item-top"><span>2026/12/24 09:00</span><span class="status-badge status-'+visibleStatus+'">'+(visibleStatus==='uncancellable'?'無法取消預約':status==='no_show'?'爽約':'已確認')+'</span></div><p>服務與票券明細 '+id+'</p><div class="member-booking-format-totals">60 分鐘</div>'+(actions?'<div class="booking-actions"><button type="button">修改預約</button><button type="button">取消預約</button></div>':'');
+      list.append(el);return el;
+    };
+    const eligible=card('eligible','confirmed',true),bound=card('bound','confirmed'),noShow=card('no-show','no_show'),receiptOnly=card('receipt-only','confirmed',false,'uncancellable'),empty=card('empty','pending');
+    let edit=0,cancel=0;const editButton=eligible.querySelector('.booking-actions button'),cancelButton=eligible.querySelector('.booking-actions button:last-child');
+    editButton.addEventListener('click',()=>edit++);cancelButton.addEventListener('click',()=>cancel++);
+    const organize=()=>w.BookingMemberUI.organizeBookingHistory();
+    organize();const detail=el=>el.querySelector(':scope > details.booking-history-native');const body=el=>detail(el).querySelector('.booking-history-body');
+    const order=el=>{
+      assert.equal(el.lastElementChild,detail(el),'full native disclosure is after ALL shortcut rows');
+      for(const row of el.querySelectorAll(':scope > .booking-actions'))assert.ok(row.compareDocumentPosition(detail(el)) & w.Node.DOCUMENT_POSITION_FOLLOWING,'each action precedes details');
+      assert.equal(body(el).querySelectorAll('.booking-actions').length,0);
+    };
+    const summary=detail(eligible).querySelector('summary');summary.click();summary.focus();
+    await w.BookingReceipts.refresh();
+    order(eligible);order(bound);order(noShow);order(receiptOnly);order(empty);
+    assert.equal(detail(eligible).open,true);assert.equal(doc.activeElement,summary);
+    assert.equal(eligible.querySelectorAll(':scope > .booking-actions button').length,3);
+    assert.ok(eligible.querySelector(':scope > .booking-receipt-card-actions button'));
+    assert.match(body(eligible).textContent,/收據已送出/);assert.match(body(bound).textContent,/收據已確認/);
+    assert.equal(noShow.querySelectorAll('button').length,0);assert.equal(noShow.querySelector('.status-badge').textContent,'爽約');
+    assert.equal(empty.querySelectorAll('button').length,0);assert.equal(receiptOnly.querySelector('.status-badge').textContent,'無法取消預約');
+    summary.click();assert.equal(detail(eligible).open,false);editButton.click();cancelButton.click();assert.equal(edit,1);assert.equal(cancel,1);assert.equal(detail(eligible).open,false);
+    await w.BookingReceipts.refresh();order(eligible);assert.equal(eligible.querySelectorAll(':scope > .booking-receipt-card-actions button').length,1);
+    const receiptButton=eligible.querySelector(':scope > .booking-receipt-card-actions button');receiptButton.click();
+    assert.equal(doc.getElementById('bookingReceiptModal').classList.contains('hidden'),false);assert.equal(doc.getElementById('bookingReceiptSubmit').disabled,true);
+    doc.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape'}));assert.equal(detail(eligible).open,false);
+    // Receipt metadata can also arrive before the accordion is created. Reusing the same render path must preserve order.
+    const early=card('early','confirmed',true);rows.push({bookingId:'early',updatedAt:'2026-12-24T00:00:00Z',canSubmitReceipt:true});
+    await w.BookingReceipts.refresh();organize();order(early);assert.equal(early.querySelectorAll(':scope > .booking-actions button').length,3);
+    rows=[];await w.BookingReceipts.refresh();order(eligible);assert.equal(eligible.querySelectorAll(':scope > .booking-actions button').length,2);assert.equal(body(eligible).querySelectorAll('[data-booking-receipt-control]').length,0);
+    f.emit('booking:member-loaded',{profile:{lineUserId:'member-b'}});f.emit('booking:bookings-rendered',{recordsOnly:true});
+    assert.equal(doc.querySelectorAll('[data-booking-receipt-control]').length,0,'member change cannot retain a shortcut for the prior identity');
+  } finally {f.dom.window.close();}
+});

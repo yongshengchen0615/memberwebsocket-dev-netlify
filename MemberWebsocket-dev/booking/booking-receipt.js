@@ -1016,6 +1016,11 @@
       card.querySelectorAll('[data-booking-receipt-control]').forEach((node) => node.remove());
       if (!bookingId || !meta) return;
 
+      // The history accordion may already exist when receipt metadata arrives.
+      // Keep actions before the disclosure, and receipt notes in its body;
+      // if not yet organized, the normal accordion will place them later.
+      const disclosure = card.querySelector(':scope > details.booking-history-native');
+      const detailBody = disclosure?.querySelector(':scope > .booking-history-body') || card;
       const bound = meta.receipt?.status === 'bound';
       const awaitingReview = meta.receipt?.status === 'awaiting_review';
       const pending = meta.receipt?.status === 'pending_upload';
@@ -1025,7 +1030,7 @@
         note.dataset.bookingReceiptControl = '1';
         note.className = 'booking-receipt-status is-bound';
         note.textContent = '收據已確認 · 服務完成';
-        card.append(note);
+        detailBody.append(note);
         return;
       }
 
@@ -1036,7 +1041,7 @@
         note.dataset.bookingReceiptControl = '1';
         note.className = 'booking-receipt-status';
         note.textContent = '收據已送出 · 等待管理端確認；重新拍攝會覆蓋目前快照';
-        card.append(note);
+        detailBody.append(note);
       }
 
       if (canSubmitReceipt && card.classList.contains('status-confirmed')) {
@@ -1057,7 +1062,7 @@
           openModal(bookingId, meta.updatedAt);
         });
         actions.append(button);
-        card.append(actions);
+        card.insertBefore(actions, disclosure);
       }
     });
   }

@@ -298,3 +298,50 @@ test('AC-BOOK-NATIVE-003: match working multi-person details/summary disclosure 
     await context.close();
   }
 });
+
+for (const [width,height,theme] of [[320,520,'light'],[390,600,'dark'],[1280,840,'light']]) {
+  test(`AC-BOOK-HISTORY-RECEIPT-ORDER: real receipt decoration keeps all quick actions above details at ${width}px ${theme}`, async ({page})=>{
+    await page.setViewportSize({width,height});
+    await page.goto(baseUrl+'/booking/');
+    const card=page.locator('#bookingList .booking-item.status-confirmed');
+    const details=card.locator(':scope > details.booking-history-native');
+    const summary=details.locator(':scope > summary');
+    await expect(summary).toBeVisible();
+    await page.evaluate(theme=>{
+      document.documentElement.dataset.theme=theme;
+      window.bookingReceiptFixtureRows=[{bookingId:'confirmed-1',updatedAt:'2026-12-24T00:00:00Z',canSubmitReceipt:true,receipt:{status:'awaiting_review'}}];
+      window.BookingSystem.getSession=()=>({config:{},idToken:'fixture'});
+      window.BookingSystem.request=async()=>({bookings:window.bookingReceiptFixtureRows});
+      window.BookingBenefits={getItems:()=>[]};
+    },theme);
+    // Load the unchanged production asset from the existing same-origin fixture server.
+    // The real page CSP permits self, not inline scripts.
+    await page.addScriptTag({url:baseUrl+'/booking/booking-receipt.js'});
+    await summary.press('Enter');
+    await expect(details).toHaveAttribute('open','');
+    await page.evaluate(()=>window.BookingReceipts.refresh());
+    const receipt=card.getByRole('button',{name:'重新拍攝並覆蓋收據'});
+    await expect(receipt).toBeVisible();
+    await expect(summary).toBeFocused();
+    const layout=async()=>card.evaluate(el=>{
+      const disclosure=el.querySelector(':scope > details.booking-history-native');
+      const summary=disclosure.firstElementChild;
+      const rows=[...el.querySelectorAll(':scope > .booking-actions')];
+      return {afterAll:el.lastElementChild===disclosure&&rows.every(row=>row.compareDocumentPosition(disclosure)&Node.DOCUMENT_POSITION_FOLLOWING),
+        buttonsAbove:rows.every(row=>row.getBoundingClientRect().bottom<=summary.getBoundingClientRect().top+1),
+        contentBelow:disclosure.querySelector('.booking-history-body').getBoundingClientRect().top>=summary.getBoundingClientRect().bottom-1,
+        fits:el.scrollWidth<=el.clientWidth+1};
+    });
+    expect(await layout()).toEqual({afterAll:true,buttonsAbove:true,contentBelow:true,fits:true});
+    await page.evaluate(()=>window.BookingReceipts.refresh());
+    await expect(receipt).toHaveCount(1);await expect(summary).toBeFocused();
+    await summary.press('Space');await expect(details).not.toHaveAttribute('open');
+    await expect(receipt).toBeVisible();
+    await expect(details.locator('.booking-history-body .booking-receipt-status')).not.toBeVisible();
+    await card.getByRole('button',{name:'修改預約'}).click();
+    await expect(details).not.toHaveAttribute('open');
+    await expect(card).toHaveAttribute('data-edit-clicks','1');
+    await page.evaluate(()=>{window.bookingReceiptFixtureRows=[];return window.BookingReceipts.refresh();});
+    await expect(receipt).toHaveCount(0);await expect(card.getByRole('button',{name:'修改預約'})).toBeVisible();
+  });
+}
