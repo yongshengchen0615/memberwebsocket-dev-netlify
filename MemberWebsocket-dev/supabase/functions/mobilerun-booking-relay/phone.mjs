@@ -1,3 +1,5 @@
+import { replyScanSpec, verifiedReplyDecisions } from './reply.mjs';
+import { nativeQuoteTarget, nativeQuoteOriginal } from './native-reply.mjs';
 import { validRelayDestination } from '../_shared/mobilerun-route-input.mjs';
 
 const HOST='https://api.mobilerun.ai/v1';
@@ -23,8 +25,9 @@ function terminalMetrics(task) {
 
 /** @param {{key:string|undefined,deviceId:string,fetchImpl?:typeof fetch,
  * now?:(()=>number),onObservation?:((event:{stage:string,elapsedMs:number,outcome:'ok'|'error'})=>void),
+ * authorizeReplyScan?:((entry:{id:string,dispatchLease:string,chat:string,references:string[],taskId?:string})=>boolean|Promise<boolean>)|null,
  * authorizeDestination?:((entry:{id:string,destination:string,dispatchLease:string,ordinaryFormat?:boolean})=>boolean|Promise<boolean>)|null}} options */
-export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestination=null,now=()=>performance.now(),onObservation}) {
+export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestination=null,authorizeReplyScan=null,now=()=>performance.now(),onObservation}) {
   if(typeof key!=='string'||!key||!DEVICE_ID.test(deviceId??''))throw Error('RELAY_PROVIDER_NOT_CONFIGURED');
   async function call(path,method='GET',payload) {
     const res=await fetchImpl(HOST+path,{
@@ -34,6 +37,7 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
     });
     if(!res.ok)throw Error('RELAY_PROVIDER_HTTP_'+res.status);
     const raw=await res.text();
+    if(path.endsWith('/ui-state')&&raw.length>2000000)throw Error('RELAY_UI_STATE_TOO_LARGE');
     return raw?JSON.parse(raw):null;
   }
   // Only fixed stages, elapsed API time and success/failure leave this adapter.
@@ -59,6 +63,15 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
     return result;
   }
   const route='/devices/'+deviceId;
+  async function inspectTask(id,stage='terminal_inspect_api'){
+    if(!TASK_ID.test(id??''))throw Error('RELAY_TASK_ID_INVALID');
+    return await observe(stage,async()=>{
+      const r=await call('/tasks/'+id);
+      if(r?.task?.id!==id||r.task.deviceId!==deviceId)throw Error('RELAY_TASK_DEVICE_MISMATCH');
+      const metrics=terminalMetrics(r.task);
+      return {terminal:r.task.terminal===true,status:r.task.status,output:r.task.output,...(metrics?{metrics}:{})};
+    },result=>result.terminal);
+  }
   return {
     async status(){
       const r=await call(route);
@@ -76,8 +89,17 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
         : ordinary
         ? /^(?:-----取消預約-----\n)?日期：\d{4}-\d{2}-\d{2}\n時間：\d{2}:\d{2}\n預約人：[^\n]+\n電話：[^\n]+\n/
         : /^(?:-----取消預約-----\n)?日期：\d{4}-\d{2}-\d{2}\n時間：\d{2}:\d{2}\n預約人：[^\n]+\n/;
+      // The reference is public, opaque and frozen with the booking. New
+      // messages may carry it only once as the first line; historic jobs
+      // without a reference preserve the original field order.
+      const expectedRef=entry?.booking?.replyReference;
+      const referenceLines=typeof message==='string'?(message.match(/^預約識別碼[：:].*$/gm)??[]):[];
+      const expectedPrefix=expectedRef==null?'':'預約識別碼：'+expectedRef+'\n';
+      const referenceValid=expectedRef==null?referenceLines.length===0:
+        typeof expectedRef==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(expectedRef)&&
+        typeof message==='string'&&message.startsWith(expectedPrefix)&&referenceLines.length===1;
       if(!validRelayDestination(destination)||(frontdesk&&(!ordinary||authorizeDestination===null))||(ordinary&&!frontdesk&&destination!==DESTINATION)||!/^TEST-[A-F0-9]{8,16}$/.test(entry.reference??'')||
-        typeof message!=='string'||!messageHeader.test(message)||message.includes(entry.reference)||
+        typeof message!=='string'||!referenceValid||!messageHeader.test(message.slice(expectedPrefix.length))||message.includes(entry.reference)||
         (!ordinary&&/^電話：(?!（電話未轉傳）$)/m.test(message))||
         /^(?:【測試預約|測試編號[：:]|原預約編號[：:]\s*TEST-)/m.test(message)||message.length>4200) {
         throw Error('RELAY_DESTINATION_OR_MESSAGE_INVALID');
@@ -102,14 +124,55 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
         return r.id;
       });
     },
-    async inspect(id){
-      if(!TASK_ID.test(id??''))throw Error('RELAY_TASK_ID_INVALID');
-      return await observe('terminal_inspect_api',async()=>{
-        const r=await call('/tasks/'+id);
-        if(r?.task?.id!==id||r.task.deviceId!==deviceId)throw Error('RELAY_TASK_DEVICE_MISMATCH');
-        const metrics=terminalMetrics(r.task);
-        return {terminal:r.task.terminal===true,status:r.task.status,output:r.task.output,...(metrics?{metrics}:{})};
-      },result=>result.terminal);
+    async submitReplyScan(entry){
+      const spec=replyScanSpec(entry);
+      if(!authorizeReplyScan||await authorizeReplyScan(entry)!==true)throw Error('REPLY_SCAN_UNAUTHORIZED');
+      return await observe('reply_scan_submit_api',async()=>{
+        const r=await call('/tasks','POST',{deviceId,...spec,maxSteps:30,executionTimeout:115,recordingEnabled:false});
+        if(!TASK_ID.test(r?.id??''))throw Error('RELAY_TASK_ID_UNKNOWN');
+        return r.id;
+      });
     },
+    async inspectReplyScan(entry){
+      // Check current scan scope and the bound task ID before reading provider
+      // output. The result is a semantic observation, never confirmation authority.
+      replyScanSpec(entry);
+      if(!TASK_ID.test(entry?.taskId??'')||!authorizeReplyScan||await authorizeReplyScan(entry)!==true)
+        throw Error('REPLY_SCAN_UNAUTHORIZED');
+      const task=await inspectTask(entry.taskId,'reply_scan_inspect_api');
+      if(!task.terminal)return {terminal:false,outcome:'waiting',candidates:[],review:[]};
+      const output=task.output;
+      if(task.status!=='completed'||output?.outcome!=='observed'||output.chat!==entry.chat||
+        output.chatUnique!==true||!Array.isArray(output.observations)||output.observations.length>20)
+        return {terminal:true,outcome:'uncertain',candidates:[],review:[],...(task.metrics?{metrics:task.metrics}:{})};
+      const observations=verifiedReplyDecisions(entry,output);
+      const semanticCandidates=observations.filter(row=>row.decision==='success');
+      let verified=null;
+      // At most one independent native quote tap, and two UI reads under a
+      // live exact task/merchant/device scope. Never trust generated coordinates.
+      if(semanticCandidates.length===1){
+        const ref=semanticCandidates[0].reference;
+        const semantic=output.observations.find(o=>o?.reference===ref);
+        try{
+          if(await authorizeReplyScan(entry)===true){
+            const device=await call(route);
+            if(device?.id===deviceId&&device.platform==='android'&&device.state==='ready'&&(device.activeTaskId===null||device.activeTaskId==='')&&await authorizeReplyScan(entry)===true){
+              const before=await call(route+'/ui-state');
+              const target=nativeQuoteTarget(before,entry.chat,ref,semantic.replyText.trim());
+              if(target&&await authorizeReplyScan(entry)===true){
+                await call(route+'/tap','POST',target.point);
+                if(await authorizeReplyScan(entry)===true){
+                  const after=await call(route+'/ui-state');
+                  if(nativeQuoteOriginal(after,entry.chat,ref,target)&&await authorizeReplyScan(entry)===true)verified=ref;
+                }
+              }
+            }
+          }
+        }catch{/* Missing/denied/ambiguous native evidence never confirms. */}
+      }
+      return {terminal:true,outcome:'observed',candidates:verified?[verified]:[],
+        review:observations.filter(row=>row.reference!==verified).map(row=>row.reference),...(task.metrics?{metrics:task.metrics}:{})};
+    },
+    inspect:inspectTask,
   };
 }

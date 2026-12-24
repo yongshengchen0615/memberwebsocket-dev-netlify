@@ -66,9 +66,9 @@ test('before-start no-show remains disabled without rendering its time warning',
 
   assert.match(core, /noShow\.disabled = Boolean\(reason\); noShow\.title = visibleReason/);
   assert.match(core, /noShow\.setAttribute\('aria-label', visibleReason \?/);
-  assert.match(core, /const hint = document.createElement\('small'\)/);
+  assert.doesNotMatch(core, /const reviewHint = visibleReason \|\| noShowReviewHint/);
   assert.match(core, /button\.disabled=Boolean\(reason\)\|\|state\.busy;button\.title=visibleReason/);
-  assert.match(core, /hint\.textContent=reviewHint; hint\.hidden=!reviewHint/);
+  assert.doesNotMatch(core, /hint\.textContent=reviewHint; hint\.hidden=!reviewHint/);
 
   const loader = fs.readFileSync(path.join(root, 'admin/booking-panel.js'), 'utf8');
   const html = fs.readFileSync(path.join(root, 'admin/index.html'), 'utf8');
@@ -76,11 +76,14 @@ test('before-start no-show remains disabled without rendering its time warning',
   assert.match(html, /no-show-history-20261014-1-hide-early-hint-20261015-1/);
 });
 
-test('eligible elapsed member booking shows no-show awaiting review, not an already-confirmed no-show',()=>{
- const start=core.indexOf('  function noShowReviewHint('),end=core.indexOf('  function noShowUnavailableReason(',start);
- assert.ok(start>=0&&end>start);
- const ctx=vm.createContext({});vm.runInContext(core.slice(start,end),ctx);
- assert.equal(ctx.noShowReviewHint('',{enabled:true}),'爽約待審核');
- assert.equal(ctx.noShowReviewHint('尚未超過',{enabled:true}),'');
- assert.equal(ctx.noShowReviewHint('',{enabled:false}),'');
+test('restored overdue booking may be marked again; no inline text beside the action',()=>{
+ const start=core.indexOf('  function noShowUnavailableReason('),end=core.indexOf('  function nativeBookingBenefitsRights(',start);
+ const now=Date.parse('2026-10-25T10:16:00+08:00');
+ const ctx=vm.createContext({Date:class extends Date{static now(){return now;}},NO_SHOW_EARLY_REASON:'超過預約時間後才能標記爽約。'});
+ vm.runInContext(core.slice(start,end),ctx);
+ const booking={status:'confirmed',startAt:'2026-10-25T10:00:00',noShowAt:'2026-10-25T10:15:01+08:00'};
+ assert.equal(ctx.noShowUnavailableReason(booking,{enabled:true,grace_minutes:15}),'');
+ assert.match(ctx.noShowUnavailableReason({...booking,startAt:'2026-10-25T10:10:00'},{enabled:true,grace_minutes:15}),/15 分鐘寬限/);
+ assert.match(ctx.noShowUnavailableReason({...booking,status:'no_show'},{enabled:true,grace_minutes:15}),/待確認或已確認/);
+ assert.doesNotMatch(core,/noShowReviewHint\(/);
 });

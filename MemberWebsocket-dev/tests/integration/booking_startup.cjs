@@ -8,7 +8,7 @@ const { setImmediate: nextTurn } = require('node:timers/promises');
 const root = path.join(__dirname, '../..');
 
 if (!process.argv.includes('--fixture')) {
-  for (const mode of ['success', 'group-error', 'unauthorized', 'membership-required']) {
+  for (const mode of ['success', 'group-error', 'unauthorized', 'membership-required', 'noshow-history', 'noshow-history-past', 'noshow-history-retry', 'noshow-history-link', 'noshow-history-link-older', 'noshow-history-link-denied', 'noshow-history-link-normal']) {
     test(`booking entrypoint remains usable (${mode})`, () => {
       const result = spawnSync(process.execPath, [__filename, '--fixture', mode], { encoding: 'utf8', timeout: 5000 });
       assert.equal(result.error, undefined, 'Booking observers must not starve the event loop');
@@ -25,7 +25,7 @@ async function fixture(mode) {
   const vc = new VirtualConsole();
   vc.on('jsdomError', error => errors.push(error.message));
   const dom = new JSDOM(fs.readFileSync(path.join(root, 'booking/index.html'), 'utf8'), {
-    url: 'https://example.test/MemberWebsocket-dev/booking/', runScripts: 'outside-only', pretendToBeVisual: true, virtualConsole: vc,
+    url: 'https://example.test/MemberWebsocket-dev/booking/' + (mode.startsWith('noshow-history-link') ? '?bookingId=30000000-0000-4000-8000-000000000002' : ''), runScripts: 'outside-only', pretendToBeVisual: true, virtualConsole: vc,
   });
   const w = dom.window;
   w.addEventListener('booking:bookings-rendered', (event) => bookingRenderEvents.push(event.detail));
@@ -45,11 +45,40 @@ async function fixture(mode) {
   const item = { serviceId, serviceTitle: '腳底40', unitDurationMinutes: 40, unitPriceAmount: 800, quantity: 1 };
   const booking = { bookingId, bookingDate: '2099-01-02', startTime: '09:00', endTime: '09:50', status: 'confirmed', totalDurationMinutes: 50, totalAmount: 800, items: [item] };
   const base = { today: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Taipei' }), settings: { minAdvanceDays: 0, workStartTime: '09:00', workEndTime: '18:00', bookingNotice: '測試商家預約說明\n請準時到場' }, services: [{ serviceId, title: '腳底40', durationMinutes: 40, priceAmount: 800, isActive: true }], bookings: [booking] };
+  if (mode.startsWith('noshow-history')) {
+    booking.bookingDate = '2026-12-24';
+    booking.startAt = '2026-12-24T09:00:00+08:00';
+    booking.endAt = '2026-12-24T09:50:00+08:00';
+    base.today = booking.bookingDate;
+    base.serverNow = '2026-12-24T09:16:00+08:00';
+    base.bookingRestriction = { restricted:false, policy:{ enabled:true,graceMinutes:15,thresholdCount:3,lookbackDays:90,durationCount:2,durationUnit:'weeks' } };
+  }
+  const historicalBooking={...booking,bookingId:'past-noshow',bookingDate:'2026-12-23',startAt:'2026-12-23T09:00:00+08:00',endAt:'2026-12-23T09:50:00+08:00',status:'no_show'};
+  const crossingBooking={...historicalBooking,bookingId:'past-crossing',startTime:'01:00',endTime:'02:00',startAt:'2026-12-24T01:00:00+08:00',endAt:'2026-12-24T02:00:00+08:00'};
+  const linkMode=mode.startsWith('noshow-history-link');
+  const linkedBookingId='30000000-0000-4000-8000-000000000002';
+  const linkedDate=mode==='noshow-history-link-older'?'2025-01-02':historicalBooking.bookingDate;
+  const linkedBooking={...historicalBooking,bookingId:linkedBookingId,bookingDate:linkedDate,startAt:linkedDate+'T09:00:00+08:00',endAt:linkedDate+'T09:50:00+08:00'};
+  const dayQueries=[],linkedScrolls=[];
+  if(linkMode){
+    if(mode==='noshow-history-link-older')base.bookingRestriction.policy.enabled=false;
+    base.noShowHistory={records:[historicalBooking],more:mode==='noshow-history-link-older',nextCursor:mode==='noshow-history-link-older'?{date:'2026-12-23',time:'09:00:00',id:bookingId}:null};
+    if(mode==='noshow-history-link-normal'){
+      base.bookings=[{...booking,bookingId:linkedBookingId}];
+    } else if(mode!=='noshow-history-link-denied') base.bookings=[booking,linkedBooking];
+  }
+  let rejectNoShowPage, noShowPageCalls=0;
+  if(mode==='noshow-history-retry'){base.noShowHistory={records:[historicalBooking],more:true,nextCursor:{date:'2026-12-23',time:'09:00:00',id:bookingId}};}
+  if(mode==='noshow-history-past'){
+    base.noShowHistory={records:[historicalBooking,crossingBooking],more:false,nextCursor:null};
+    base.bookings=[booking,historicalBooking];
+  }
   const config = { supabaseUrl: 'https://fixture.supabase.co', supabaseFunctionUrl: 'https://fixture.supabase.co/functions/v1/api', supabasePublishableKey: 'fixture-key', bookingLiffId: 'fixture-liff' };
   const serviceScrolls = [];
   let mobilePicker = false;
   w.matchMedia = query => ({ matches: mobilePicker && query === '(max-width: 768px)' });
   w.HTMLElement.prototype.scrollIntoView = function (options) {
+    if(this.matches('.booking-detail-target')) linkedScrolls.push(this.dataset.bookingId);
     if (this.matches('.service-picker-fieldset > legend')) serviceScrolls.push({ target: this, options });
   };
   w.liff = { init: async () => {}, isLoggedIn: () => true, isInClient: () => true, getIDToken: () => 'fixture-token' };
@@ -63,6 +92,7 @@ async function fixture(mode) {
     };
     if (body.action === 'user.member.bootstrap') data = { profile: { displayName: '測試', membershipRequired: mode === 'membership-required' } };
     if (body.action === 'user.booking.group.bootstrap') {
+      if((mode==='noshow-history-past'||linkMode)&&body.view==='day-history')return new Response(JSON.stringify({ok:true,data:{historyDate:body.bookingDate,bookingGroups:{}}}));
       if (mode === 'group-error') return new Response(JSON.stringify({ ok: false, error: { code: 'API_ERROR', message: '多人預約讀取失敗' } }), { status: 503 });
       data = { settings: { maxPartySize: 3, primaryTechnicianId: technicianId }, technicians: [{ technicianId, name: '測試技師', isActive: true }], bookingGroups: { [bookingId]: { partySize: 1, participants: [{ technicianId, technicianName: '測試技師', items: [item] }] } } };
     }
@@ -96,7 +126,18 @@ async function fixture(mode) {
     addDays: (date, days) => new Date(Date.parse(date + 'T00:00:00Z') + days * 86400000).toISOString().slice(0, 10),
     formatDate: date => date, clientError: (code, message) => Object.assign(new Error(message), { code }),
     request: async (_config, _type, _token, action, payload) => {
+      if(mode==='noshow-history-retry'&&action==='user.booking.no-show-history'){
+        noShowPageCalls++;
+        if(noShowPageCalls===1)return new Promise((_resolve,reject)=>{rejectNoShowPage=reject;});
+        return {noShowHistory:{records:[{...historicalBooking,bookingDate:'2026-12-21',startAt:'2026-12-21T09:00:00+08:00',endAt:'2026-12-21T09:50:00+08:00'}],more:false,nextCursor:null}};
+      }
       if (mode === 'unauthorized') throw Object.assign(new Error('登入已失效'), { code: 'AUTH_INVALID' });
+      if(linkMode&&action==='user.booking.no-show-history')throw new Error('Link should not crawl history pages');
+      if(linkMode&&action==='user.booking.bootstrap'&&payload?.view==='day-history'){
+        dayQueries.push(payload);
+        return {historyDate:payload.bookingDate,cancellationMode:'unavailable',bookings:payload.noShowHistoryOnly&&payload.bookingDate===linkedDate&&mode!=='noshow-history-link-denied'?[linkedBooking]:[]};
+      }
+      if(mode==='noshow-history-past'&&action==='user.booking.bootstrap'&&payload?.view==='day-history'&&payload.noShowHistoryOnly)return {historyDate:payload.bookingDate,cancellationMode:'unavailable',bookings:[historicalBooking]};
       if (action === 'member.list' || action === 'member.request') return transportRequest(_config, _type, _token, action, payload);
       if (action.startsWith('user.booking.group.')) {
         const response = await w.fetch('', { body: JSON.stringify({ ...payload, action }) });
@@ -116,6 +157,71 @@ async function fixture(mode) {
     }
     await tick(600);
     assert.deepEqual(errors, []);
+    if(linkMode){
+      const modal=el('bookingDayModal');
+      if(mode==='noshow-history-link-denied'){
+        assert.ok(modal.classList.contains('hidden'),'unknown or unowned link must not open history');
+        assert.equal(dayQueries.length,0);assert.equal(el('bookingList').querySelector('.booking-detail-target'),null);return;
+      }
+      assert.equal(modal.classList.contains('hidden'),false,'authorized linked booking opens the record modal');
+      if(mode==='noshow-history-link-normal'){
+        assert.equal(modal.hasAttribute('data-no-show-history-only'),false);
+        assert.equal(el('bookingList').querySelector('.booking-detail-target')?.dataset.bookingId,linkedBookingId);return;
+      }
+      assert.equal(modal.hasAttribute('data-no-show-history-only'),true);
+      assert.equal(dayQueries.length,1);assert.equal(dayQueries[0].bookingDate,linkedDate);assert.equal(dayQueries[0].noShowHistoryOnly,true);
+      const target=el('bookingList').querySelector('.booking-detail-target');
+      assert.equal(target?.dataset.bookingId,linkedBookingId);assert.match(target.textContent,/爽約/);
+      assert.equal(target.querySelector('.booking-actions'),null);
+      assert.ok(linkedScrolls.includes(linkedBookingId),'linked historical card is scrolled into view even after the date fetch');
+      assert.equal(el('bookingList').querySelectorAll('.booking-item').length,1);
+      const close=el('closeBookingDayButton');
+      close.click();await tick(80);
+      assert.ok(modal.classList.contains('hidden'));
+      assert.equal(w.document.activeElement.dataset.noShowDate,linkedDate,'closing returns focus to the linked date even outside the first page');
+      assert.ok(el('bookingNoShowHistory').querySelector('[data-no-show-date="'+linkedDate+'"]'),'linked older date remains reachable without paging');
+      return;
+    }
+    if(mode==='noshow-history-retry'){
+      const initial=el('bookingNoShowHistory').querySelector('[data-no-show-more]');initial.click();await tick(40);
+      assert.ok(rejectNoShowPage);assert.equal(initial.disabled,true);
+      w.document.dispatchEvent(new w.Event('visibilitychange'));await tick(40);
+      const current=el('bookingNoShowHistory').querySelector('[data-no-show-more]');assert.notEqual(current,initial,'visibility recovery replaces the current button');assert.equal(current.disabled,true);
+      rejectNoShowPage(new Error('synthetic network failure'));await tick(40);
+      assert.match(el('bookingNoShowHistoryStatus').textContent,/請再試一次/);
+      assert.equal(el('bookingNoShowHistory').querySelector('[data-no-show-more]').disabled,false,'Current visible button must reenable after failed in-flight request');
+      el('bookingNoShowHistory').querySelector('[data-no-show-more]').click();await tick(80);
+      assert.equal(noShowPageCalls,2);assert.ok(el('bookingNoShowHistory').querySelector('[data-no-show-date="2026-12-21"]'));return;
+    }
+    if(mode==='noshow-history-past'){
+      const history=el('bookingNoShowHistory');
+      assert.ok(history,'Past no-show record has dedicated section');
+      assert.equal(history.previousElementSibling.id,'bookingNoShowPolicy');
+      assert.equal(history.querySelectorAll('[data-no-show-date]').length,1);
+      const times=[...history.querySelectorAll('[data-booking-time-status=no_show]')].map(row=>row.textContent);
+      assert.deepEqual(times,['隔日 01:00–02:00（隔日結束） 爽約','09:00–09:50 爽約'],'Business date preserves actual cross-midnight start/end labels');
+      history.querySelector('[data-no-show-date="2026-12-23"]').click();
+      await tick(100);
+      const modal=el('bookingDayModal');assert.equal(modal.classList.contains('hidden'),false);
+      assert.ok(modal.hasAttribute('data-no-show-history-only'));
+      const card=el('bookingList').querySelector('[data-booking-id="past-noshow"]');assert.ok(card,'past details retain no-show status through contact/group wrappers');
+      assert.match(card.textContent,/爽約/);
+      assert.equal(card.querySelector('.booking-actions'),null);assert.equal(el('startDayBookingButton').hidden,true);
+      assert.equal(el('bookingList').querySelector('[data-booking-id="'+bookingId+'"]'),null);
+      return;
+    }
+    if (mode === 'noshow-history') {
+      assert.equal(el('bookingView').classList.contains('hidden'), false);
+      const card = el('bookingList').querySelector('.booking-item[data-booking-id]');
+      assert.ok(card, 'Member booking history should render');
+      const status = card.querySelector(':scope > .booking-item-top .status-badge');
+      assert.equal(status.textContent, '無法取消預約', 'Overdue not-yet-confirmed no-show is visible while collapsed');
+      assert.ok(status.classList.contains('status-uncancellable'));
+      assert.equal(card.querySelectorAll('.booking-note').length, 0, 'Do not place a duplicate warning in hidden details');
+      assert.equal(card.querySelector('.booking-actions .text-danger-button'), null, 'Overdue appointment cannot be cancelled');
+      assert.equal(card.classList.contains('status-no_show'), false, 'Pending admin review is not a confirmed no-show');
+      return;
+    }
     if (mode !== 'success') {
       assert.equal(el('errorView').classList.contains('hidden'), false);
       assert.equal(el('bookingView').classList.contains('hidden'), true);

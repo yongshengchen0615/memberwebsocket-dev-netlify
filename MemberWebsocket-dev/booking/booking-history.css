@@ -24,7 +24,8 @@
 .booking-service-group-no_show .booking-service-group-count{background:#fff0eb;color:#a34832}
 .booking-service-group-no_show .booking-service-group-empty{background:#fffaf7}
 .booking-item.status-no_show{border-color:rgba(163,72,50,.26)}
-.booking-item .status-badge.status-no_show{background:#fff0eb;color:#a34832}
+.booking-item .status-badge.status-no_show{background:var(--theme-danger-soft);color:var(--theme-danger-text)}
+.booking-item .status-badge.status-uncancellable{background:var(--theme-warning-soft);color:var(--theme-warning-text)}
 
 /* Shared status tabs remain for the separate snapshot history. */
 #bookingList.booking-list{gap:12px}
