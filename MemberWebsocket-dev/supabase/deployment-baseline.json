@@ -390,7 +390,8 @@
     "20261224090800_mobilerun_reply_worker.sql",
     "20261224090900_mobilerun_reply_review_summary.sql",
     "20261224091000_mobilerun_reply_confirmation.sql",
-    "20261224100000_service_grant_catalog_categories.sql"],
+    "20261224100000_service_grant_catalog_categories.sql",
+    "20261224120000_mobilerun_reply_inherit_rooms.sql"],
   "testingOnlyFunctions": ["mobilerun-booking-relay"],
   "functions": [
     "api",

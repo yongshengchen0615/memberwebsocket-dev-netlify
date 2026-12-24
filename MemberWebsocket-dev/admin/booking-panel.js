@@ -25,7 +25,7 @@
         browserAsset.searchParams.set('calendar-month-limit', '20261223-1');
         browserAsset.searchParams.set('no-show-start-policy', '20261223-1');
         browserAsset.searchParams.set('companion-booking', '20261224-1');
-        browserAsset.searchParams.set('mobilerun-reply-settings', '20261224-2');
+        browserAsset.searchParams.set('mobilerun-reply-inherit', '20261224-1');
       }
       script.src = browserAsset.href;
     }

@@ -118,6 +118,8 @@ test('PostgreSQL 17 AC-REPLY-LOCK: quoted confirmation never waits behind an in-
    '20261224090700_mobilerun_reply_scope_fence.sql','20261224090800_mobilerun_reply_worker.sql','20261224090900_mobilerun_reply_review_summary.sql'])await db.exec(migrate(file));
  await db.exec(migrate('20261213001500_root_native_booking_confirmation.sql').split('-- Keep the production owner')[0]);
  await db.exec(migrate('20261224091000_mobilerun_reply_confirmation.sql'));
+ await db.exec(migrate('20261224120000_mobilerun_reply_inherit_rooms.sql'));
+ assert.equal((await db.query('select native_quote_verified from platform_private.mobilerun_reply_runtime where singleton')).rows[0].native_quote_verified,false,'new migration never enables native capability');
  const a=await db.connect(),b=await db.connect();
  const q=(c,sql,args=[])=>(c.query(sql,args)).then(r=>r.rows[0]?.v);
  await a.query("insert into platform_private.tenants(id,runtime_schema,slug,status,name) values($1,$2,'synthetic','active','合成商家')",[tenant,schema]);
@@ -125,7 +127,7 @@ test('PostgreSQL 17 AC-REPLY-LOCK: quoted confirmation never waits behind an in-
  await a.query('insert into platform_private.super_admins values($1,$2,true,true)',[admin,root]);
  await q(a,'select public.platform_mobilerun_save_enabled_route($1,$2,null,null,$3) v',[root,tenant,['合成共用櫃檯']]);
  const room=await q(a,'select destination_id v from platform_private.mobilerun_destination_targets($1)',[tenant]);
- const current=await q(a,'select platform_private.mobilerun_reply_settings_write($1,true,30,$2::uuid[],null) v',[tenant,[room]]);
+ const current=await q(a,'select platform_private.mobilerun_reply_settings_write($1,true,30,null,null) v',[tenant]);
  assert.equal(current.enabled,true);
  await a.query("update platform_private.mobilerun_reply_runtime set native_quote_verified=true where singleton");
  const prepare=async()=>{
@@ -173,4 +175,21 @@ test('PostgreSQL 17 AC-REPLY-LOCK: quoted confirmation never waits behind an in-
  assert.deepEqual((await Promise.all([finish(a,next),finish(b,next)])).toSorted(),[false,true]);
  assert.equal(await q(a,`select status v from ${schema}.bookings where id=$1`,[next.booking]),'confirmed');
  assert.equal(await q(a,`select count(*)::int v from ${schema}.booking_audit_events where target_id=$1 and action='BOOKING_CONFIRMED'`,[next.booking]),1);
+ // Two physical connections: remove the forwarding room while native reply
+ // completion is waiting on the common queue lock. The committed revocation
+ // must be visible to the stale worker and the booking must stay pending.
+ const removed=await prepare();
+ const cfg=await q(a,"select public.platform_mobilerun_route_settings($1,$2,'read',null,null,null,null) v",[root,tenant]);
+ await a.query('begin');
+ let late;
+ try{
+  await q(a,'select public.platform_mobilerun_save_enabled_route($1,$2,$3,$4,$5::text[]) v',[root,tenant,cfg.epoch,cfg.revision,[]]);
+  late=finish(b,removed);
+  await a.query('commit');
+ }catch(error){await a.query('rollback');if(late)await late.catch(()=>{});throw error;}
+ await late;
+ assert.equal(await q(a,`select status v from ${schema}.bookings where id=$1`,[removed.booking]),'pending');
+ assert.equal(await q(a,`select count(*)::int v from ${schema}.booking_audit_events where target_id=$1 and action='BOOKING_CONFIRMED'`,[removed.booking]),0);
+ assert.equal(await q(a,'select platform_private.mobilerun_reply_scan_scope($1) v',[removed.scan]),null);
+ assert.equal(await q(a,'select count(*)::int v from platform_private.mobilerun_reply_candidates($1,$2,20)',[tenant,room]),0);
 });

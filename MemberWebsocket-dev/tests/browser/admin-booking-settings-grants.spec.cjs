@@ -126,11 +126,12 @@ test('merchant reply settings use one verified shop and clear stale response aft
  await expect(section).toContainText('回覆來源待人工確認');
  await expect(section).toContainText('目前儲存設定不會啟動手機或通知會員');
  await enabled.check();await section.getByRole('spinbutton',{name:'檢查間隔（分鐘）'}).fill('25');
- await section.getByRole('checkbox',{name:'合成櫃檯群'}).check();
+ await expect(section.getByRole('checkbox',{name:'合成櫃檯群'})).toHaveCount(0);
+ await expect(section).toContainText('自動沿用此商家已設定的所有預約轉傳聊天室（1 個）');
  await section.getByRole('button',{name:'儲存辨識設定'}).click();
  await expect(section).toContainText('已儲存辨識設定');
  const saved=data.calls.find(c=>c.action==='platform.mobilerun.reply.save');
- expect(saved.payload).toEqual({business:'fixture-merchant',idToken:'local-fixture',enabled:true,intervalMinutes:25,destinations:[id],revision:null});
+ expect(saved.payload).toEqual({business:'fixture-merchant',idToken:'local-fixture',enabled:true,intervalMinutes:25,revision:null});
  expect(await section.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
  let release;data.hold={action:'platform.mobilerun.reply.read',wait:new Promise(r=>release=r)};
  await section.getByRole('button',{name:'重新讀取辨識設定'}).click();

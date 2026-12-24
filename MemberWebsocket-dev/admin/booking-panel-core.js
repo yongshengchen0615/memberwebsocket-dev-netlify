@@ -232,7 +232,7 @@
             <form class="booking-admin-form" novalidate>
               <label class="booking-admin-toggle"><input type="checkbox" id="bookingReplyEnabled" disabled><span>啟用 LINE 預約回覆辨識</span></label>
               <label class="booking-admin-settings-field">檢查間隔（分鐘）<input type="number" id="bookingReplyMinutes" min="1" max="1440" step="1" inputmode="numeric" disabled></label>
-              <fieldset id="bookingReplyRooms" disabled><legend>辨識聊天室</legend></fieldset>
+              <p id="bookingReplyRooms" class="field-help"></p>
               <div id="bookingReplyReviews"></div>
               <p id="bookingReplyStatus" role="status" aria-live="polite"></p>
               <div class="booking-admin-settings-action-buttons"><button class="button button-outline" type="button" id="bookingReplyReload">重新讀取辨識設定</button><button class="button button-dark" type="submit" id="bookingReplySave" disabled>儲存辨識設定</button></div>
@@ -953,16 +953,16 @@
   function sameReplyScope(a,b){return Boolean(a&&b&&a.business===b.business&&a.idToken===b.idToken&&a.key===b.key&&a.origin===b.origin&&a.generation===b.generation);}
   function replyControls(){
     if(!replyUi)return;
-    const {enabled,minutes,rooms,save,reload}=replyUi;
+    const {enabled,minutes,save,reload}=replyUi;
     enabled.disabled=Boolean(replyRequest||!replyData);
-    minutes.disabled=rooms.disabled=enabled.disabled||!enabled.checked;
+    minutes.disabled=enabled.disabled||!enabled.checked;
     save.disabled=enabled.disabled;reload.disabled=Boolean(replyRequest);
   }
   function clearReplySettings(){
     if(!replyUi)return;
     replySequence++;replyRequest?.abort();replyRequest=null;replyScope=null;replyData=null;
     replyUi.section.open=false;replyUi.section.hidden=true;replyUi.enabled.checked=false;
-    replyUi.minutes.value='';replyUi.rooms.replaceChildren(Object.assign(document.createElement('legend'),{textContent:'辨識聊天室'}));
+    replyUi.minutes.value='';replyUi.rooms.textContent='';
     replyUi.reviews.replaceChildren();replyUi.status.textContent='';replyControls();
   }
   function syncReplySettings(){
@@ -975,15 +975,7 @@
     if(typeof value?.enabled!=='boolean'||!Number.isInteger(value.intervalMinutes)||value.intervalMinutes<1||
       value.intervalMinutes>1440||!Array.isArray(value.rooms))throw Error('Invalid reply settings');
     replyData=value;replyUi.enabled.checked=value.enabled;replyUi.minutes.value=String(value.intervalMinutes);
-    replyUi.rooms.replaceChildren(Object.assign(document.createElement('legend'),{textContent:'辨識聊天室'}));
-    for(const room of value.rooms){
-      if(typeof room.id!=='string'||typeof room.name!=='string')continue;
-      const label=document.createElement('label');label.className='booking-admin-toggle';
-      const input=document.createElement('input');input.type='checkbox';input.value=room.id;input.checked=room.selected===true;
-      const title=document.createElement('span');title.textContent=room.name;title.style.overflowWrap='anywhere';
-      label.append(input,title);replyUi.rooms.append(label);
-    }
-    if(!value.rooms.length)replyUi.rooms.append(Object.assign(document.createElement('p'),{textContent:'請先儲存此商家的轉傳聊天室。'}));
+    replyUi.rooms.textContent=value.rooms.length?'自動沿用此商家已設定的所有預約轉傳聊天室（'+value.rooms.length+' 個）。':'目前沒有已設定的預約轉傳聊天室；新增後自動沿用。';
     replyUi.reviews.replaceChildren();
     for(const review of (Array.isArray(value.reviews)?value.reviews.slice(0,20):[])){
       const reason={source_unverified:'回覆來源待人工確認',read_uncertain:'讀取結果不明'}[review.reason];
@@ -998,9 +990,9 @@
     if(!replyScope||replyRequest||write&&!replyData)return;
     const scope=replyScope, seq=++replySequence;
     const data=write?{enabled:replyUi.enabled.checked,intervalMinutes:Number(replyUi.minutes.value),
-      destinations:[...replyUi.rooms.querySelectorAll('input:checked')].map(input=>input.value),revision:replyData.revision??null}:{};
-    if(write&&(!Number.isInteger(data.intervalMinutes)||data.intervalMinutes<1||data.intervalMinutes>1440||data.enabled&&!data.destinations.length)){
-      replyUi.status.textContent='請設定 1–1440 分鐘，啟用時至少勾選一個聊天室。';return;
+      revision:replyData.revision??null}:{};
+    if(write&&(!Number.isInteger(data.intervalMinutes)||data.intervalMinutes<1||data.intervalMinutes>1440||data.enabled&&!replyData.enabled&&!replyData.rooms.length)){
+      replyUi.status.textContent='請設定 1–1440 分鐘，首次啟用須先儲存預約轉傳聊天室。';return;
     }
     const controller=new AbortController();replyRequest=controller;replyData=null;replyControls();
     // timer-policy: deadline; reason=bound settings read or uncertain save without automatic retry; cleanup=finally or session revoke abort; test=admin-booking-settings-grants.spec.cjs

@@ -2272,14 +2272,13 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         const allowed=new Set(['action','idToken',root?'tenantId':'business',...(save?['enabled','intervalMinutes','destinations','revision']:[])]);
         if(!validId(tenantId)||Object.keys(body).some(key=>!allowed.has(key))||
           (save&&(typeof body.enabled!=='boolean'||!Number.isInteger(body.intervalMinutes)||body.intervalMinutes<1||body.intervalMinutes>1440||
-            !Array.isArray(body.destinations)||body.destinations.length>20||body.destinations.some(id=>!validId(id))||
-            new Set(body.destinations).size!==body.destinations.length||
-            (body.enabled&&body.destinations.length===0)||(body.revision!==null&&!validId(body.revision)))))
+            (body.destinations!==undefined&&(!Array.isArray(body.destinations)||body.destinations.length>20||body.destinations.some(id=>!validId(id))||
+            new Set(body.destinations).size!==body.destinations.length))||(body.revision!==null&&!validId(body.revision)))))
           throw new PlatformError(400,'RELAY_REPLY_INVALID','請確認聊天室與檢查分鐘數。');
         const result=await db.rpc('platform_mobilerun_reply_settings',{
           p_actor:actor,p_tenant:tenantId,p_issued_at:new Date(identity.issuedAtMs).toISOString(),
           p_root:root,p_action:save?'save':'read',p_enabled:save?body.enabled:null,p_interval:save?body.intervalMinutes:null,
-          p_destinations:save?body.destinations:null,p_revision:save?body.revision:null
+          p_destinations:save?(body.destinations??null):null,p_revision:save?body.revision:null
         });
         if(result.error)throw databaseError(result.error);
         return json({ok:true,data:result.data});

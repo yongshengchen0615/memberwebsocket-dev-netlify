@@ -94,6 +94,8 @@ test('root reply settings API uses verified actor, refuses production and malfor
  assert.equal(last.name,'platform_mobilerun_reply_settings');
  assert.equal(last.args.p_actor,actor);assert.equal(last.args.p_tenant,a);assert.equal(last.args.p_root,true);
  assert.equal(last.args.p_interval,30);assert.deepEqual(last.args.p_destinations,[b]);
+ assert.equal((await run(true,{destinations:undefined})).status,200,'inherit all configured forwarding rooms without sending selection');
+ assert.equal(calls.at(-1).args.p_destinations,null);
 });
 
 test('ordinary settings route derives tenant from the verified selected store and never accepts an actor or store-ID override',async()=>{
@@ -118,6 +120,8 @@ test('ordinary settings route derives tenant from the verified selected store an
  assert.equal((await run(false)).status,403);
  assert.equal((await run(true)).status,200);
  const last=calls.at(-1);assert.equal(last.args.p_root,false);assert.equal(last.args.p_actor,actor);assert.equal(last.args.p_tenant,a);
+ assert.equal((await run(true,{destinations:undefined})).status,200,'ordinary route also inherits current forwarding rooms');
+ assert.equal(calls.at(-1).args.p_destinations,null);
 });
 
 test('reply inspection verifies current scan scope but independent native-source evidence is unavailable, so model output never grants confirmation',async()=>{
