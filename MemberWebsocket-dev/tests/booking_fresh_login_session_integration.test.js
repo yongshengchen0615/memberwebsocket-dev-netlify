@@ -16,10 +16,9 @@ const config = {
   adminLiffId: 'test-admin-liff'
 };
 
-function createHarness({ testMode = false, rejectClaim = false, rejectStatus = false } = {}) {
+function createHarness({ testMode = false, rejectClaim = false, rejectStatus = false, withIdle=false, local=new Map(), fixtureToken='line-verified-id-token', server=null } = {}) {
   const calls = [];
   let sessionToken = testMode ? 'fixture-test-session' : '';
-  const local = new Map();
   const window = {
     crypto: webcrypto,
     localStorage: {
@@ -39,7 +38,7 @@ function createHarness({ testMode = false, rejectClaim = false, rejectStatus = f
       init: async () => {},
       isInClient: () => true,
       isLoggedIn: () => true,
-      getIDToken: () => 'line-verified-id-token',
+      getIDToken: () => fixtureToken,
       logout() {},
       closeWindow() { calls.push(['close']); }
     }
@@ -60,6 +59,7 @@ function createHarness({ testMode = false, rejectClaim = false, rejectStatus = f
   const fetch = async (_endpoint, init) => {
     const body = JSON.parse(init.body);
     calls.push(['request', body.action, body.idToken, body.testSessionToken || '']);
+    if(server){const result=await server(body);return{ok:result.ok!==false,status:result.ok===false?409:200,json:async()=>result,clone(){return this;}};}
     const denied = (rejectClaim && body.action === 'user.booking.session.claim')
       || (rejectStatus && body.action === 'user.booking.session.status');
     return {
@@ -70,6 +70,7 @@ function createHarness({ testMode = false, rejectClaim = false, rejectStatus = f
       clone() { return this; }
     };
   };
+  if(withIdle){window.document=document;document.hidden=false;document.getElementById=()=>null;document.body={removeAttribute(){}};window.removeEventListener=()=>{};vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../member-surface-idle.js'),'utf8'),{window});}
   vm.runInNewContext(common, { window, document, navigator, fetch, AbortController, Blob });
   vm.runInNewContext(fresh, { window, document, navigator, fetch, AbortController, Blob, URL });
   return { window, calls, local };
@@ -129,4 +130,24 @@ test('no ID token and no test session cannot register a booking session', async 
   );
   assert.equal(h.window.BookingSystem.getSession(), null);
   assert.equal(h.calls.filter(x => x[1] === 'user.booking.session.claim').length, 0);
+});
+
+test('AC-IDLE-FLP-IDENTITY-004: ordinary booking callback claims the new verified actor with one fresh marker, same identity retains it',async()=>{
+ const local=new Map(),owners=new Map(),rows=[];
+ const server=body=>{
+  if(body.action.endsWith('.session.claim')){
+   rows.push(body);const old=owners.get(body.portalIdle.key);
+   if(old&&old!==body.idToken)return{ok:false,error:{code:'IDLE_IDENTITY_CHANGED',message:'verified mismatch'}};
+   owners.set(body.portalIdle.key,body.idToken);
+  }
+  return{ok:true,data:{state:'active'}};
+ };
+ const cfg={...config,business:'shop-a',portalIdleMinutes:3,portalIdlePolicyVersion:2};
+ const h=token=>createHarness({withIdle:true,local,fixtureToken:token,server});
+ const first=h('A');await first.window.BookingSystem.signIn(cfg,'booking',{deferPresence:true});
+ const next=h('B'),attempt=await next.window.BookingSystem.prepareIdleSignIn(cfg);
+ await next.window.BookingSystem.completeSignIn(cfg,'booking','B',{idleAttempt:attempt,deferPresence:true});
+ assert.equal(rows.length,3);assert.equal(rows[1].portalIdle.key,rows[0].portalIdle.key);assert.notEqual(rows[2].portalIdle.key,rows[0].portalIdle.key);
+ assert.equal(next.window.BookingSystem.getSession().idToken,'B');
+ const same=h('B');await same.window.BookingSystem.signIn(cfg,'booking',{deferPresence:true});assert.equal(rows[3].portalIdle.key,rows[2].portalIdle.key);
 });

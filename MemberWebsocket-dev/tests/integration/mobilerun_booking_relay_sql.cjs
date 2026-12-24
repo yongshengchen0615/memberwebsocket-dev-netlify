@@ -2445,7 +2445,7 @@ test('AC-REPLY-SHARED-ACTIONS: one settings footer validates both drafts, separa
   if(action.endsWith('reply.read'))return structuredClone(reply);
   if(action.endsWith('settings.saveEnabled')){
    if(failRoute)throw Object.assign(new Error('合成轉傳失敗'),{status:400,code:'RELAY_ROUTE_INVALID'});
-   route={...route,mode:body.enabled?'dedicated':'off',names:body.names,revision:'r2',activation:{state:body.enabled?'active':'route_required',enabled:body.enabled}};
+   route={...route,mode:body.enabled?'dedicated':'off',names:body.names,revision:'r2',testDispatchAvailable:body.enabled,activation:{state:body.enabled?'active':'route_required',enabled:body.enabled}};
    reply={...reply,rooms:body.enabled?body.names.map((name,i)=>({id:String(i),name})):[]};
    return structuredClone(route);
   }
@@ -2525,7 +2525,7 @@ test('AC-REPLY-SHARED-ACTIONS-ACTIVATION: reply-only never activates legacy forw
   submit();await wait();assert.deepEqual(writes(),['reply.save','settings.saveEnabled']);assert.equal(route.activation.state,'active');
   submit();await wait();assert.equal(writes().length,2);
   w.RootMobilerunSettings.clear();
-  route={...route,mode:'off',names:[],revision:'r3',activation:{state:'route_required',enabled:false}};
+  route={...route,mode:'off',names:[],revision:'r3',testDispatchAvailable:false,activation:{state:'route_required',enabled:false}};
   reply={enabled:false,intervalMinutes:60,revision:'s3',rooms:[]};
   await open();section=p.querySelector('.mobilerun-reply-section');section.open=true;await wait();
   section.querySelector('input[type=checkbox]').checked=true;
@@ -2613,6 +2613,8 @@ test('AC-REPLY-SHARED-UNKNOWN-ROUTE: reverting a lost route write cannot change 
   calls.push({action,body});
   if(action.endsWith('settings.read')&&failRead===true)throw Error('readback unavailable');
   if(action.endsWith('settings.read')&&failRead==='malformed')return {mode:'dedicated',names:['乙']};
+  if(action.endsWith('settings.read')&&failRead==='null-version')return {...route,revision:null,epoch:null};
+  if(action.endsWith('settings.read')&&failRead==='missing-configured'){const {configured,...rest}=route;return rest;}
   if(action.endsWith('settings.saveEnabled')){
    route={...route,names:body.names,revision:'r2'};reply={...reply,rooms:body.names.map(name=>({id:name,name}))};
    if(lost){lost=false;throw Error('response lost');}
@@ -2633,7 +2635,7 @@ test('AC-REPLY-SHARED-UNKNOWN-ROUTE: reverting a lost route write cannot change 
   assert.match(p.querySelector('footer').textContent,/重新讀取/);
   const reload=[...p.querySelectorAll('button')].find(b=>b.textContent==='重新讀取');
   failRead=true;reload.click();await wait();submit();await wait();assert.equal(writes().length,1);
-  failRead='malformed';reload.click();await wait();submit();await wait();assert.equal(writes().length,1);
+  for(const bad of ['malformed','null-version','missing-configured']){failRead=bad;reload.click();await wait();submit();await wait();assert.equal(writes().length,1,bad);}
   failRead=false;reload.click();await wait();
   assert.equal(room().value,'甲','explicit read preserves current desired room even after a failed or malformed readback');assert.equal(section.querySelector('input[type=checkbox]').checked,true);
   assert.equal(writes().length,1,'readback never writes');
@@ -2683,4 +2685,40 @@ test('AC-REPLY-SHARED-UNKNOWN-ORDINARY: reverted ordinary reply draft cannot mas
   submit();await wait();assert.equal(reply.enabled,false);assert.equal(writes().length,2);
   assert.ok(calls.every(c=>c.business==='fixture'&&c.idToken==='synthetic'));
  }finally{w.close();}
+});
+
+test('AC-REPLY-SHARED-ROUTE-RECEIPT: malformed save receipts cannot authorize a reply write, valid legacy recovery remains possible',async()=>{
+ const {JSDOM}=require('jsdom'),wait=()=>new Promise(r=>setImmediate(r));
+ const source=readFileSync(resolve(__dirname,'../../platform/mobilerun-settings.js'),'utf8');
+ for(const malformed of [{mode:'off'},{configured:false},{revision:null},{epoch:null},{activation:{state:'active',enabled:false}},{activation:{state:'legacy',enabled:true}}]){
+  const d=new JSDOM('<dialog></dialog>',{runScripts:'outside-only'}),w=d.window,p=w.document.querySelector('dialog');
+  p.showModal=()=>p.open=true;p.close=()=>p.open=false;
+  let route={configured:true,mode:'dedicated',names:['甲'],revision:'r1',epoch:'e1',testDispatchAvailable:true,activation:{state:'active',enabled:true}};
+  let reply={enabled:false,intervalMinutes:60,revision:'s1',rooms:[{id:'a',name:'甲'}]},bad=true;
+  const calls=[];
+  try{
+   w.eval(source);w.RootMobilerunSettings.open(p,async(action,body)=>{
+    calls.push({action,body});
+    if(action.endsWith('settings.saveEnabled')){
+     route={...route,configured:true,mode:body.enabled?'dedicated':'off',names:body.names,revision:'r2',epoch:'e2',activation:{state:'legacy',enabled:true,contactAuthorizationRequired:false}};
+     reply={...reply,rooms:body.names.map(name=>({id:name,name}))};
+     return {...route,...(bad?malformed:{})};
+    }
+    if(action.endsWith('reply.save'))reply={...reply,enabled:body.enabled,intervalMinutes:body.intervalMinutes,revision:'s2'};
+    return structuredClone(action.includes('.reply.')?reply:route);
+   },{id:'shop',name:'甲商家'});await wait();
+   const section=p.querySelector('.mobilerun-reply-section');section.open=true;await wait();
+   const submit=()=>p.querySelector('#rootMerchantRelayForm').dispatchEvent(new w.Event('submit',{cancelable:true}));
+   const writes=()=>calls.filter(c=>c.action.endsWith('saveEnabled')||c.action.endsWith('reply.save'));
+   const room=()=>p.querySelector('.mobilerun-room-list input');
+   [...p.querySelectorAll('button')].find(b=>b.textContent==='修改').click();room().value='乙';section.querySelector('input[type=checkbox]').checked=true;
+   submit();await wait();
+   assert.equal(writes().length,1,JSON.stringify(malformed));assert.match(p.querySelector('footer').textContent,/重新讀取/);
+   submit();await wait();assert.equal(writes().length,1);
+   bad=false;route={configured:false,mode:'off',names:[],revision:null,epoch:null,testDispatchAvailable:true,activation:{state:'legacy',enabled:true,contactAuthorizationRequired:false}};
+   [...p.querySelectorAll('button')].find(b=>b.textContent==='重新讀取').click();await wait();
+   assert.equal(room().value,'乙');assert.equal(section.querySelector('input[type=checkbox]').checked,true);
+   submit();await wait();assert.equal(writes().length,3);assert.equal(reply.enabled,true);
+  }finally{w.close();}
+ }
 });

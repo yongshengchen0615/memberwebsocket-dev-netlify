@@ -281,6 +281,23 @@
     quotaSubtract.addEventListener('click',()=>void saveQuota('decrease'));
     unlimited.addEventListener('change',()=>void saveQuota(unlimited.checked?'unlimited-on':'unlimited-off'));
     amount.addEventListener('input',()=>{quotaInfo.textContent='';});
+    // The merchant SQL returns a route/list version atomically. A legacy
+    // unsaved route has no epoch (and may have no list revision), but a
+    // configured merchant route cannot be reconciled from missing versions.
+    function hasRouteVersion(data){
+      if(!data||typeof data.configured!=='boolean'||!['off','dedicated','shared'].includes(data.mode)||
+        !Array.isArray(data.names)||data.names.length>maxRooms||new Set(data.names).size!==data.names.length||
+        data.names.some(name=>typeof name!=='string'||!name.trim()||name.length>maxRoomNameLength))return false;
+      const version=value=>typeof value==='string'&&value.length>0;
+      if(data.configured?!version(data.epoch)||!version(data.revision):
+        data.epoch!==null||data.mode!=='off'||!(data.revision===null&&!data.names.length||version(data.revision)))return false;
+      const a=data.activation;
+      return typeof data.testDispatchAvailable==='boolean'&&typeof a?.enabled==='boolean'&&
+        ['legacy','active','inactive','route_required','authorization_required','unavailable'].includes(a.state)&&
+        (a.state!=='legacy'||typeof a.contactAuthorizationRequired==='boolean')&&
+        (a.state!=='active'||a.enabled&&data.configured&&data.mode==='dedicated'&&data.names.length>0)&&
+        data.testDispatchAvailable===['legacy','active'].includes(a.state);
+    }
     function routeEnabled(data){
       return !(data.configured===true&&data.mode==='off')&&
         (typeof data.activation?.enabled==='boolean'?data.activation.enabled:data.mode==='dedicated'&&!!data.names?.length);
@@ -341,11 +358,7 @@
       try {
         const data=await request(prefix+'settings.read',{tenantId,includeQuota:true});
         if(current(seq)){
-          if(preserve&&(!data||!['off','dedicated','shared'].includes(data.mode)||!Array.isArray(data.names)||
-            data.names.length>maxRooms||data.names.some(name=>typeof name!=='string'||!name.trim()||name.length>maxRoomNameLength)||
-            !Object.hasOwn(data,'revision')||!Object.hasOwn(data,'epoch')||
-            !(data.revision===null||typeof data.revision==='string'&&data.revision.length>0)||
-            !(data.epoch===null||typeof data.epoch==='string'&&data.epoch.length>0)))
+          if(preserve&&!hasRouteVersion(data))
             throw Error('無法確認目前轉傳設定，已保留輸入；請重新讀取。');
           apply(data);
           if(preserve){
@@ -433,8 +446,8 @@
           const data=await request(prefix+'settings.saveEnabled',{tenantId,
             epoch:state.current.epoch??null,revision:state.current.revision??null,names:list,enabled:forwarding,includeQuota:true});
           if(!current(seq))return;
-          if(!data||!Array.isArray(data.names)||typeof data.mode!=='string'||
-            JSON.stringify(data.names)!==JSON.stringify(list)||(!forwarding&&data.mode!=='off'))
+          if(!hasRouteVersion(data)||!data.configured||data.mode!==(forwarding?'dedicated':'off')||
+            JSON.stringify(data.names)!==JSON.stringify(list))
             throw Error('無法確認轉傳設定，已保留輸入；請重新讀取。');
           apply(data);routeSaved=true;
           const activation=data.activation;

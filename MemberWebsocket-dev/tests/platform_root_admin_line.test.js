@@ -323,3 +323,25 @@ test('AC-IDLE-FLP-ADMIN-003: implicit single owner uses same configured idle gat
  active=false;assert.equal((await call('platform.root.admin-line.assignments')).status,200);
  assert.equal(calls.filter(c=>c.name.startsWith('platform_save_')).length,4,'only four explicitly valid writes reached storage');
 });
+
+test('AC-IDLE-FLP-IDENTITY-007: ordinary platform idle claim exposes only verified same-scope conflict after current operator authorization',async()=>{
+ const {createPlatformHandler}=await import('../supabase/functions/_shared/platform-handler.mjs'),actor='U'+'3'.repeat(32),owner='U'+'2'.repeat(32),tenantId='10000000-0000-4000-8000-000000000002',calls=[];
+ const tenant={id:tenantId,slug:'shop-a',name:'合成',owner_line_user_id:owner,status:'active',runtime_schema:'business_'+tenantId.replaceAll('-',''),isolation_verified_at:'2026-01-01',isolation_version:'business-v1-20261019',features:{},line_config:{},portal_idle_policy:{member:null,admin:3}};
+ let granted=false,changed=true,active=false;
+ const db={rpc:async(name,args)=>{calls.push({name,args});
+  if(name==='platform_business_context')return{data:tenant};
+  if(name==='consume_api_rate_limit')return{data:true};
+  if(name==='platform_operator_authorization')return{data:granted?{tenant}:null};
+  if(name==='platform_portal_idle_session')return{data:active};
+  if(name==='platform_portal_idle_identity_changed')return{data:changed};
+  throw Error(name);
+ }};
+ const handler=createPlatformHandler({db,allowedOrigins:new Set(),verifyIdentity:async()=>({lineUserId:actor,issuedAtMs:Date.now()-1000}),verifyApplicantIdentity:async()=>({lineUserId:actor,issuedAtMs:Date.now()-1000}),trustedAdminChannelId:async()=> '2010791619',encryptionKey:async()=>new Uint8Array(32)});
+ const call=async(operation,key='a'.repeat(64))=>{const response=await handler(new Request('https://fixture.local',{method:'POST',body:JSON.stringify({action:'platform.admin.idle',idToken:'fixture',business:'shop-a',portalIdle:{key,operation}})}));return{status:response.status,body:await response.json()};};
+ assert.equal((await call('begin')).status,403);assert.ok(!calls.some(c=>c.name==='platform_portal_idle_identity_changed'));
+ granted=true;const conflict=await call('begin');assert.equal(conflict.status,409);assert.equal(conflict.body.error.code,'IDLE_IDENTITY_CHANGED');assert.ok(!JSON.stringify(conflict.body).includes(owner));
+ assert.equal(calls.find(c=>c.name==='platform_portal_idle_identity_changed').args.p_actor,actor);
+ changed=false;assert.equal((await call('begin')).status,401);const before=calls.filter(c=>c.name==='platform_portal_idle_identity_changed').length;
+ assert.equal((await call('check')).status,401);assert.equal(calls.filter(c=>c.name==='platform_portal_idle_identity_changed').length,before);
+ active=true;assert.equal((await call('begin','b'.repeat(64))).status,200);
+});

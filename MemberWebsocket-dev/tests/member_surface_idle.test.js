@@ -4,7 +4,7 @@ const {readFileSync}=require('node:fs');
 const path=require('node:path');
 const vm=require('node:vm');
 const fixtures=()=> {
-  let now=1000;
+  let now=1000,uuidSeq=0;
   const storage=new Map(), interfaces=[];
   const open=(scope='alpha',minutes)=>{
     const events=new Map(), schedule=new Map(); let seq=0,expired=0;
@@ -12,7 +12,7 @@ const fixtures=()=> {
       removeEventListener:(t,f)=>events.get(t)?.delete(f),
       setTimeout:(f,delay)=>{schedule.set(++seq,{f,at:now+delay});return seq},
       clearTimeout:id=>schedule.delete(id),
-      crypto:{randomUUID:()=>String(interfaces.length)+'-'+(++seq)},
+      crypto:{randomUUID:()=>('00000000-0000-4000-8000-'+(++uuidSeq).toString(16).padStart(12,'0'))},
       localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>{storage.set(k,v);for(const other of interfaces)if(other.host!==host)other.emit('storage',{key:k})}},
       document:{hidden:false}};
     const vmContext={window:host,Date:{now:()=>now}};
@@ -78,4 +78,41 @@ test('AC-IDLE-FLP-MEMBER-002: expiry hides member view and relogins only on retu
  t.emit('online');assert.equal(reloads,0);doc.hidden=false;t.emit('visibilitychange');assert.equal(reloads,1);t.emit('focus');assert.equal(reloads,1);
  page=t.host.MemberSurfaceIdle.createPage(config,()=>expired++);assert.ok(page.start(await page.prepare()));
  doc.hidden=true;t.emit('visibilitychange');f.advance(2*minute);doc.hidden=false;t.emit('visibilitychange');assert.equal(expired,2);assert.equal(reloads,2,'suspended timer notices expiry during actual return');
+});
+
+for(const role of ['member','admin'])test('AC-IDLE-FLP-FOCUS '+role+': blur while visible, timeout, offline return then online starts exactly one fresh login',async()=>{
+ const f=fixtures(),t=f.open();let reloads=0,logouts=0,expired=0;const nodes=new Map(),store=new Map();
+ const make=()=>({setAttribute(){},removeAttribute(){},append(...children){this.children=(this.children||[]).concat(children);},querySelector(){return this.children?.find(n=>n.tag==='button')||null},remove(){nodes.delete(this.id);}});
+ const doc=t.host.document;Object.assign(doc,{body:{...make(),append(node){nodes.set(node.id,node);}},querySelectorAll:()=>[],getElementById:id=>nodes.get(id),createElement:tag=>({...make(),tag})});
+ Object.assign(t.host,{location:{pathname:role==='admin'?'/admin/':'/booking/',reload(){reloads++;}},sessionStorage:{getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)},navigator:{onLine:true},liff:{isInClient:()=>true,isLoggedIn:()=>true,logout(){logouts++;}}});
+ const page=t.host.MemberSurfaceIdle.createPage({supabaseUrl:'https://fixture',business:'qa',portalIdleRole:role,portalIdleMinutes:2,portalIdlePolicyVersion:2},()=>{expired++;page.stop();});
+ assert.ok(page.start(await page.prepare()));
+ t.emit('blur');assert.equal(doc.hidden,false);
+ f.advance(2*minute);t.run();assert.equal(expired,1);assert.equal(reloads,0);assert.equal(logouts,0);
+ t.emit('online');assert.equal(reloads,0,'network recovery while away must not login');
+ t.host.navigator.onLine=false;t.emit('focus');assert.equal(reloads,0);
+ t.host.navigator.onLine=true;t.emit('online');assert.equal(reloads,1,'return after earlier blur must start automatic sign-in');
+ t.emit('focus');t.emit('online');assert.equal(reloads,1);
+});
+
+test('AC-IDLE-FLP-IDENTITY-005: rotation ticket CAS refuses a changed/expired generation, without overwriting the competing page',()=>{
+ const f=fixtures(),a=f.open(),b=f.open();assert.ok(a.api.start(a.api.prepare()));
+ const old=a.api.prepare(),rotate=a.api.rotate(old);assert.ok(rotate);assert.ok(b.api.start(b.api.rotate(b.api.prepare())));
+ assert.equal(a.api.start(rotate),false);assert.equal(b.api.active(),true);
+ const c=f.open('gamma');assert.ok(c.api.start(c.api.prepare()));
+ const ticket=c.api.rotate(c.api.prepare());f.advance(15*minute);assert.equal(c.api.start(ticket),false);
+});
+test('AC-IDLE-FLP-IDENTITY-006: platform and dedicated admin scope reuse verified marker then rotate once on verified mismatch',async()=>{
+ const f=fixtures(),t=f.open();const nodes=new Map(),store=new Map(),owners=new Map(),rows=[];
+ const make=()=>({setAttribute(){},removeAttribute(){},append(...children){this.children=(this.children||[]).concat(children);},querySelector(){return this.children?.find(n=>n.tag==='button')||null},remove(){nodes.delete(this.id);}});
+ const doc=t.host.document;Object.assign(doc,{body:{...make(),append(node){nodes.set(node.id,node);}},querySelectorAll:()=>[],getElementById:id=>nodes.get(id),createElement:tag=>({...make(),tag})});
+ Object.assign(t.host,{location:{pathname:'/admin/workspace.html',reload(){assert.fail('unexpected reload');}},sessionStorage:{getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)},navigator:{onLine:true},liff:{isInClient:()=>true}});
+ const cfg={supabaseUrl:'https://fixture',business:'qa',adminLiffId:'2010791619-admin',portalIdleMinutes:2};
+ const start=actor=>t.host.MemberSurfaceIdle.startAdminScope(cfg,async(action,payload)=>{
+  assert.equal(action,'platform.admin.idle');assert.equal(payload.business,'qa');const key=payload.portalIdle.key;rows.push(key);
+  if(owners.has(key)&&owners.get(key)!==actor)throw Object.assign(Error('verified mismatch'),{code:'IDLE_IDENTITY_CHANGED'});
+  owners.set(key,actor);
+ },()=>{});
+ const a=await start('A');a.stop();const same=await start('A');same.stop();assert.equal(rows[0],rows[1]);
+ const b=await start('B');assert.equal(rows.length,4);assert.equal(rows[2],rows[0]);assert.notEqual(rows[3],rows[0]);assert.equal(b.marker().key,rows[3]);b.stop();
 });

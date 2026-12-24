@@ -20,6 +20,14 @@ export async function verifyPortalIdle({rpc,tenantId,role,identity,channel,confi
  const operation=backgroundOnly?'check':input.operation;
  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(input.key));
  const keyHash=Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('');
- const ok=await rpc('platform_portal_idle_session',{p_tenant_id:tenantId,p_role:role,p_actor:identity.lineUserId,p_channel:channel,p_key_hash:keyHash,p_operation:operation});
- if(ok!==true)throw new PlatformError(401,'PORTAL_IDLE_EXPIRED','登入工作階段已閒置逾時，請重新開啟入口。');
+ const scope={p_tenant_id:tenantId,p_role:role,p_actor:identity.lineUserId,p_channel:channel,p_key_hash:keyHash};
+ const ok=await rpc('platform_portal_idle_session',{...scope,p_operation:operation});
+ if(ok!==true){
+   // Only an already provider/role-verified ordinary fresh-login request can
+   // learn that its live marker belongs to a different actor. No old identity
+   // is returned; normal checks, touches, and expired markers never qualify.
+   if(operation==='begin'&&bootstrap&&['member','admin'].includes(role)&&await rpc('platform_portal_idle_identity_changed',scope)===true)
+     throw new PlatformError(409,'IDLE_IDENTITY_CHANGED','請以已驗證的新帳號建立登入工作階段。');
+   throw new PlatformError(401,'PORTAL_IDLE_EXPIRED','登入工作階段已閒置逾時，請重新開啟入口。');
+ }
 }

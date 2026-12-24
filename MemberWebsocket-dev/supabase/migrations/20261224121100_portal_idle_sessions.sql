@@ -88,4 +88,22 @@ BEGIN
 END $fn$;
 REVOKE ALL ON FUNCTION public.platform_portal_idle_session(uuid,text,text,text,text,text) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.platform_portal_idle_session(uuid,text,text,text,text,text) TO service_role;
+-- Narrow classification for the provider-verified fresh begin gateway.
+-- It cannot grant, update, or revive the old marker. Only a different actor
+-- in its exact ordinary role/tenant/channel can make a fresh-key claim.
+CREATE FUNCTION public.platform_portal_idle_identity_changed(p_tenant_id uuid,p_role text,p_actor text,p_channel text,p_key_hash text)
+RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path='' AS $fn$
+DECLARE checked_at timestamptz;
+BEGIN
+ IF p_role IS NULL OR p_role NOT IN ('member','admin') OR coalesce(p_actor,'')!~'^U[0-9a-f]{32}$'
+  OR coalesce(p_channel,'')!~'^[0-9]{5,30}$' OR coalesce(p_key_hash,'')!~'^[a-f0-9]{64}$' OR p_tenant_id IS NULL THEN RETURN false; END IF;
+ PERFORM pg_advisory_xact_lock_shared(hashtextextended('portal-idle-tenant:'||p_tenant_id::text,0));
+ checked_at:=clock_timestamp();
+ RETURN EXISTS(SELECT 1 FROM platform_private.portal_idle_sessions s
+  WHERE s.key_hash=p_key_hash AND s.tenant_id=p_tenant_id AND s.portal_role=p_role AND s.channel_id=p_channel
+   AND s.actor_hash<>encode(sha256(convert_to('portal-idle:'||p_actor,'UTF8')),'hex')
+   AND s.ended_at IS NULL AND s.deadline_at>checked_at);
+END $fn$;
+REVOKE ALL ON FUNCTION public.platform_portal_idle_identity_changed(uuid,text,text,text,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.platform_portal_idle_identity_changed(uuid,text,text,text,text) TO service_role;
 NOTIFY pgrst,'reload schema';
