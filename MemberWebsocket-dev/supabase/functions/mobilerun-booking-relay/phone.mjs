@@ -1,5 +1,5 @@
 import { replyScanSpec, verifiedReplyDecisions, nativeReviewCandidate, redactNativeReply } from './reply.mjs';
-import { nativeQuoteTarget, nativeQuoteOriginal, nativeRoomMatches } from './native-reply.mjs';
+import { nativeQuoteTarget, nativeQuoteOriginal, nativeRoomMatches, nativeDiagnosticTarget } from './native-reply.mjs';
 import { validRelayDestination } from '../_shared/mobilerun-route-input.mjs';
 
 const HOST='https://api.mobilerun.ai/v1';
@@ -73,6 +73,26 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
     },result=>result.terminal);
   }
   return {
+    // Only invoked by the signed one-time diagnostic worker with a private
+    // permit. Never construct a provider AI task, resume or stop the phone.
+    async nativeQuoteDiagnostic(scope,authorize){
+      const result={sameCredentialAccess:false,scopeOk:false,rawStructureOk:false,targetUnique:false,jumpVerified:false};
+      if(scope?.chat!==DESTINATION||!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(scope?.reference??'')||typeof authorize!=='function')return result;
+      const allowed=async()=>{try{result.scopeOk=await authorize()===true;}catch{result.scopeOk=false;}return result.scopeOk;};
+      const ready=async()=>{const d=await call(route);return d?.id===deviceId&&d.platform==='android'&&d.state==='ready'&&(d.activeTaskId===null||d.activeTaskId==='');};
+      try{
+        if(!await allowed()||!await ready()||!await allowed())return result;
+        const before=await call(route+'/ui-state');result.sameCredentialAccess=true;
+        const proof=nativeDiagnosticTarget(before,scope.chat,scope.reference);
+        result.rawStructureOk=proof.rawStructureOk;result.targetUnique=Boolean(proof.target);
+        if(!proof.target||!await allowed()||!await ready()||!await allowed())return result;
+        await call(route+'/tap','POST',proof.target.point);
+        if(!await allowed())return result;
+        const after=await call(route+'/ui-state');
+        result.jumpVerified=nativeQuoteOriginal(after,scope.chat,scope.reference,proof.target)&&await allowed();
+      }catch{/* No raw provider error, text, original body or device data leaves this boundary. */}
+      return result;
+    },
     async status(){
       const r=await call(route);
       if(r?.id!==deviceId||r.platform!=='android')throw Error('RELAY_DEVICE_MISMATCH');

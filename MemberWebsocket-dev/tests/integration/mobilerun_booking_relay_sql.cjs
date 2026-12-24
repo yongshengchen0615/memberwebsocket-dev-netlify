@@ -2032,6 +2032,36 @@ test('AC-REPLY-CONFIRM: real quoted-reply transaction invokes the existing membe
     const id=await one(`select (${schema}.create_group_booking_request_v2($1,$2,current_date+3,$3,$4,'')).id v`,['BOOK-'+crypto.randomUUID(),person,time,[{technicianId:null,items:[{serviceId:service,quantity:1}]}]]);
     await emitMemberAudit(schema,line,id);return id;
   };
+  // Race: A claims with no ordinary work; B's audited booking becomes queued
+  // before provider authorization. An exception must never be invented after claim.
+  await db.exec('begin');try{
+    const unprioritized=await one("select public.mobilerun_reply_worker($1,$2,'claim') v",[other.id,warmLease]);
+    assert.equal(unprioritized.id,replyScan);assert.equal(unprioritized.priorityRoom,false);
+    const verifyLate=()=>one("select public.mobilerun_reply_worker($1,$2,'authorize',$3,null,null,$4,$5::uuid[]) v",[other.id,warmLease,replyScan,unprioritized.chat,unprioritized.references]);
+    assert.equal(await verifyLate(),true,'ordinary-free claim initially valid');
+    assert.equal(await one("select priority_room_at_claim v from platform_private.mobilerun_reply_scans where id=$1",[replyScan]),false);
+    assert.equal(await one("select public.mobilerun_reply_worker($1,$2,'defer_late_normal',$3) v",[other.id,warmLease,replyScan]),false,'no ordinary arrival cannot defer a valid claim');
+    const lateBooking=await bookingAt(s,h.m,h.svc,'16:00',memberLine);
+    await db.exec('set constraints all immediate');
+    const lateJob=await one("select id v from platform_private.mobilerun_booking_relay_jobs where tenant_id=$1 and booking_id=$2 and status='queued'",[t.id,lateBooking]);assert.ok(lateJob);
+    assert.equal(await one('select platform_private.mobilerun_queue_disposition(j) v from platform_private.mobilerun_booking_relay_jobs j where id=$1',[lateJob]),null);
+    assert.equal(await one('select platform_private.mobilerun_reply_priority_room($1,destination_id,route_epoch) v from platform_private.mobilerun_reply_scans where id=$2',[other.id,replyScan]),true,'warm affinity alone would allow false-at-claim priority');
+    assert.equal(await verifyLate(),false,'new ordinary work cannot gain an unproved same-room exception after claim');
+    const deferLate=(lease=warmLease)=>one("select public.mobilerun_reply_worker($1,$2,'defer_late_normal',$3) v",[other.id,lease,replyScan]);
+    assert.notEqual(await deferLate(crypto.randomUUID()),true);
+    await db.query("update platform_private.mobilerun_reply_runtime set native_quote_verified=false where singleton");
+    assert.equal(await verifyLate(),false);assert.equal(await deferLate(),false,'disabled native capability cannot defer/requeue');
+    await db.query("update platform_private.mobilerun_reply_runtime set native_quote_verified=true where singleton");
+    await db.query("update platform_private.mobilerun_reply_settings set enabled=false where tenant_id=$1",[other.id]);
+    assert.equal(await verifyLate(),false);assert.equal(await deferLate(),false,'revoked shop scope cannot requeue');
+    await db.query("update platform_private.mobilerun_reply_settings set enabled=true where tenant_id=$1",[other.id]);
+    assert.equal(await deferLate(),true,'known pre-submit refusal safely defers without provider task');
+    assert.deepEqual(await one("select jsonb_build_object('status',status,'task',provider_task_id,'deferred',warm_priority_deferred) v from platform_private.mobilerun_reply_scans where id=$1",[replyScan]),{status:'queued',task:null,deferred:true});
+    await db.query("update platform_private.mobilerun_booking_relay_lanes set lease_id=null,lease_until=null where tenant_id=$1",[other.id]);
+    assert.equal(await one('select public.mobilerun_relay_next_tenant() v'),t.id,'B dispatches before deferred A scan');
+    const lateLease=(await one('select public.mobilerun_relay_acquire_work($1) v',[t.id])).lease;
+    assert.equal((await one("select public.mobilerun_relay_worker($1,'claim',$2,null,null) v",[t.id,lateLease])).id,lateJob);
+  }finally{await db.exec('rollback');}
   const bNext=await bookingAt(s,h.m,h.svc,'16:00',memberLine);
   const bJob=await one("select id v from platform_private.mobilerun_booking_relay_jobs where tenant_id=$1 and booking_id=$2 and status='queued'",[t.id,bNext]);assert.ok(bJob);
   // Aging the synthetic receipt must preserve its original already-effective
@@ -2047,6 +2077,8 @@ test('AC-REPLY-CONFIRM: real quoted-reply transaction invokes the existing membe
   const newLease=(await one('select public.mobilerun_relay_acquire_work($1) v',[other.id])).lease;
   const claimed=await one("select public.mobilerun_reply_worker($1,$2,'claim') v",[other.id,newLease]);
   assert.equal(claimed.id,replyScan);assert.equal(claimed.priorityRoom,true);
+  assert.equal(await one("select priority_room_at_claim v from platform_private.mobilerun_reply_scans where id=$1",[replyScan]),true,'only actual priority claim persists the exception');
+  assert.equal(await one("select public.mobilerun_reply_worker($1,$2,'defer_late_normal',$3) v",[other.id,newLease,replyScan]),false,'actual priority claim must use native-room proof path');
   assert.equal(await one("select public.mobilerun_reply_worker($1,$2,'authorize',$3,null,null,$4,$5::uuid[]) v",[other.id,newLease,replyScan,claimed.chat,claimed.references]),true);
   assert.equal(await one("select public.mobilerun_reply_worker($1,$2,'defer_room',$3) v",[other.id,newLease,replyScan]),true,'unverified native header is deferred, not scanned or counted as confirmation');
   await db.query("update platform_private.mobilerun_booking_relay_lanes set lease_id=null,lease_until=null where tenant_id=$1",[other.id]);
@@ -2148,6 +2180,21 @@ test('AC-REPLY-CONFIRM: real quoted-reply transaction invokes the existing membe
     assert.equal(await one('select public.mobilerun_reply_finish_observed($1,$2,$3,$4,array[]::uuid[],$5::uuid[],$6::jsonb) v',[other.id,aReplyLease,negativeScan.id,negativeTask,[freshRef],{reference:freshRef,decision:'not_success',text:'尚未登記'}]),true);
     const negative=(await readSettings()).reviewRecords[0];assert.equal(negative.confirmed,false);assert.equal(negative.aiDecision,'not_success');assert.equal(negative.manualDecision,null);
     assert.deepEqual(await otherNoticeSnapshot(),before);assert.equal(await one(`select status v from ${os}.bookings where id=$1`,[freshBooking]),'pending');
+    // The independently native-proven receipt may finish, but raw obvious
+    // contact fragments must never reach stored records or administrator output.
+    for(const fragment of ['line.me/ti/p/~example-contact','liff.line.me/example','wa.me/example','t.me/example-contact','contact.example.com/demo','0912.345.678','+886 (912).345.678','＋８８６．９１２．３４５．６７８']){
+      const task=crypto.randomUUID(),scan=await one("insert into platform_private.mobilerun_reply_scans(tenant_id,destination_id,revision,route_epoch,refs,status,provider_task_id,phone_cycle) select tenant_id,destination_id,revision,route_epoch,refs,'running',$2,phone_cycle from platform_private.mobilerun_reply_scans where id=$1 returning id v",[negativeScan.id,task]);
+      assert.equal(await one('select public.mobilerun_reply_finish_observed($1,$2,$3,$4,array[]::uuid[],$5::uuid[],$6::jsonb) v',[other.id,aReplyLease,scan,task,[freshRef],{reference:freshRef,decision:'not_success',text:fragment+'，尚未登記'}]),true);
+      assert.equal((await readSettings()).reviewRecords.length,1,'raw contact must not create a semantic record');
+      assert.equal(await one('select count(*)::int v from platform_private.mobilerun_reply_semantic_records where tenant_id=$1 and reply_text like $2',[other.id,'%'+fragment+'%']),0);
+    }
+    const maskedTask=crypto.randomUUID(),maskedScan=await one("insert into platform_private.mobilerun_reply_scans(tenant_id,destination_id,revision,route_epoch,refs,status,provider_task_id,phone_cycle) select tenant_id,destination_id,revision,route_epoch,refs,'running',$2,phone_cycle from platform_private.mobilerun_reply_scans where id=$1 returning id v",[negativeScan.id,maskedTask]);
+    assert.equal(await one('select public.mobilerun_reply_finish_observed($1,$2,$3,$4,array[]::uuid[],$5::uuid[],$6::jsonb) v',[other.id,aReplyLease,maskedScan,maskedTask,[freshRef],{reference:freshRef,decision:'not_success',text:'［已隱藏］，尚未登記'}]),true);
+    assert.ok((await readSettings()).reviewRecords.some(r=>r.text==='［已隱藏］，尚未登記'),'meaningful masked wording remains visible');
+    const dateTask=crypto.randomUUID(),dateScan=await one("insert into platform_private.mobilerun_reply_scans(tenant_id,destination_id,revision,route_epoch,refs,status,provider_task_id,phone_cycle) select tenant_id,destination_id,revision,route_epoch,refs,'running',$2,phone_cycle from platform_private.mobilerun_reply_scans where id=$1 returning id v",[negativeScan.id,dateTask]);
+    assert.equal(await one('select public.mobilerun_reply_finish_observed($1,$2,$3,$4,array[]::uuid[],$5::uuid[],$6::jsonb) v',[other.id,aReplyLease,dateScan,dateTask,[freshRef],{reference:freshRef,decision:'unclear',text:'已安排12/24 19:00'}]),true);
+    assert.ok((await readSettings()).reviewRecords.some(r=>r.text==='已安排12/24 19:00'),'ordinary date/time wording remains visible');
+    assert.deepEqual(await otherNoticeSnapshot(),before);
     const uncertainTask=crypto.randomUUID(),uncertainScan=await one("insert into platform_private.mobilerun_reply_scans(tenant_id,destination_id,revision,route_epoch,refs,status,provider_task_id,phone_cycle) select tenant_id,destination_id,revision,route_epoch,refs,'running',$2,phone_cycle from platform_private.mobilerun_reply_scans where id=$1 returning id v",[negativeScan.id,uncertainTask]);
     assert.equal(await one("select public.mobilerun_reply_worker($1,$2,'finish',$3,$4,'observed',null,$5::uuid[]) v",[other.id,aReplyLease,uncertainScan,uncertainTask,[freshRef]]),true);
     assert.ok((await readSettings()).reviews.some(r=>r.reason==='source_unverified'&&r.count===1),'later unverified quote remains in generic review despite prior native record');
@@ -2238,4 +2285,117 @@ test('AC-REPLY-LABEL-UI: root can explicitly mark a native reply, ordinary admin
  const ordinary=x.document.querySelector('#bookingReplySettings');ordinary.open=true;ordinary.dispatchEvent(new x.Event('toggle'));await wait();
  assert.equal(ordinary.querySelectorAll('.mobilerun-reply-record').length,3);assert.equal(ordinary.querySelectorAll('.mobilerun-reply-record input,.mobilerun-reply-record button').length,0);assert.match(ordinary.textContent,/總管理員已標記為確認預約/);assert.equal(ordinary.querySelector('img'),null);
  assert.equal(serverCalls.length,1);x.dispatchEvent(new x.Event('member-admin-session-cleared'));assert.equal(ordinary.querySelectorAll('.mobilerun-reply-record').length,0,'session/merchant change clears sensitive records');a.window.close();
+});
+
+test('AC-REPLY-PROOF-003: real private diagnostic permit is once-only, exact TEST binding and idle lease, with original bookings and capability gate unchanged',async()=>{
+ const db=new PGlite(),root='U'+'a'.repeat(32),staff='U'+'b'.repeat(32),schema='business_0870f970075f444dba5388374ffc2706';
+ const migration=name=>readFileSync(resolve(__dirname,'../../supabase/migrations',name),'utf8');
+ const one=async(sql,args=[])=>(await db.query(sql,args)).rows[0]?.v;
+ try{
+  await db.exec(`create role anon;create role authenticated;create role service_role;create schema platform_private;create schema ${schema};
+   create table platform_private.tenants(id uuid primary key,runtime_schema text,slug text,status text,name text,expires_at timestamptz,features jsonb default '{"booking":true}');
+   create table public.admins(id uuid primary key,line_user_id text,role text,status text);
+   create table platform_private.super_admins(admin_id uuid,line_user_id text,singleton boolean,enabled boolean);
+   create table ${schema}.booking_audit_events(actor_line_user_id text,actor_role text,result text,target_type text,action text,target_id text,metadata jsonb);
+   create table ${schema}.bookings(id uuid primary key,updated_at timestamptz not null,contact_source text,status text,start_at timestamp not null,
+     member_id uuid,request_id text,cancellation_requested_at timestamptz,cancellation_reviewed_at timestamptz,admin_note text,confirmed_by text,confirmed_at timestamptz);
+   create schema vault;create table vault.decrypted_secrets(name text,decrypted_secret text);
+   create schema net;create table net.calls(body jsonb,url text,headers jsonb,timeout_ms integer);
+   create function net.http_post(url text,body jsonb,headers jsonb,timeout_milliseconds int) returns bigint language sql as $$insert into net.calls values($2,$1,$3,$4);select 1::bigint$$;
+   insert into vault.decrypted_secrets values('mobilerun_relay_worker_secret','synthetic-test-worker-key');`);
+  for(const file of ['20261217201700_mobilerun_booking_relay_queue.sql','20261218001500_mobilerun_cancel_request_snapshot.sql','20261218030128_mobilerun_destination_routes.sql',
+   '20261218085800_mobilerun_contact_authorization.sql','20261219000500_mobilerun_multishop_event_scope.sql','20261219001000_mobilerun_shared_device.sql',
+   '20261219001500_mobilerun_shared_dispatch.sql','20261219002000_mobilerun_multishop_payload.sql','20261219002500_mobilerun_connect_shared_worker.sql',
+   '20261219003000_mobilerun_shop_activation.sql','20261219003500_mobilerun_queue_cleanup.sql','20261219004000_mobilerun_shop_status.sql','20261219004500_mobilerun_self_serve_activation.sql',
+   '20261219071000_mobilerun_legacy_contact_confirmation.sql','20261219083630_mobilerun_save_and_enable_route.sql','20261219103200_mobilerun_contact_failure_reason.sql',
+   '20261219113200_mobilerun_recent_room_queue.sql','20261220003000_mobilerun_relay_queue_wait_observation.sql','20261222122200_mobilerun_device_webhook_wake.sql',
+   '20261224090100_mobilerun_booking_reply_reference.sql','20261224090200_mobilerun_reply_scope.sql','20261224090300_mobilerun_reply_scan_queue.sql',
+   '20261224090400_mobilerun_reply_review_receipt.sql','20261224090500_mobilerun_reply_scan_claim.sql','20261224090600_mobilerun_reply_wake_gate.sql',
+   '20261224090700_mobilerun_reply_scope_fence.sql','20261224090800_mobilerun_reply_worker.sql','20261224090900_mobilerun_reply_review_summary.sql'])await db.exec(migration(file));
+  await db.exec(migration('20261213001500_root_native_booking_confirmation.sql').split('-- Keep the production owner')[0]);
+  for(const file of ['20261224091000_mobilerun_reply_confirmation.sql','20261224120000_mobilerun_reply_inherit_rooms.sql','20261224120100_mobilerun_reply_warm_cycle.sql',
+   '20261224120200_mobilerun_reply_semantic_review.sql','20261224120300_mobilerun_native_quote_diagnostic.sql'])await db.exec(migration(file));
+  assert.equal(await one('select count(*)::int v from platform_private.mobilerun_native_diagnostic_permits'),0,'migration never arms');
+  assert.equal(await one('select native_quote_verified v from platform_private.mobilerun_reply_runtime where singleton'),false);
+  await db.query("insert into platform_private.tenants(id,runtime_schema,slug,status,name) values($1,$2,'m-ff3d6e0d817f4cb2adb813d01b798e61','active','合成指定測試店'),($3,'other','other','active','其他合成店')",[A,schema,B]);
+  await db.query("insert into public.admins values($1,$3,'admin','active'),($2,$4,'admin','active')",[A,B,root,staff]);
+  await db.query('insert into platform_private.super_admins values($1,$2,true,true)',[A,root]);
+  await db.query("insert into platform_private.mobilerun_booking_relay_lanes(tenant_id,enabled,phase) values($1,true,'off')",[A]);
+  const route=await one('select public.platform_mobilerun_save_enabled_route($1,$2,null,null,$3) v',[root,A,['櫃檯通知(測試)','其他合成群']]);
+  const destination=await one("select destination_id v from platform_private.mobilerun_destination_targets($1) where chat_name='櫃檯通知(測試)'",[A]);
+  const otherDest=await one("select destination_id v from platform_private.mobilerun_destination_targets($1) where chat_name='其他合成群'",[A]);
+  await one('select platform_private.mobilerun_reply_settings_write($1,true,30,null,null) v',[A]);
+  const prepare=async(booking,sent=true)=>{
+   const version=await one(`insert into ${schema}.bookings(id,updated_at,contact_source,status,start_at,member_id,request_id,admin_note)
+    values($1,clock_timestamp(),'member','pending','2099-01-01 09:30',$2,$3,'合成備註') returning updated_at::text v`,[booking,crypto.randomUUID(),'BOOK-'+crypto.randomUUID()]);
+   assert.equal(await one("select platform_private.mobilerun_relay_enqueue_snapshot($1,$2,$3,'created','{}',false) v",[A,booking,version]),true);
+   if(sent)await db.query("update platform_private.mobilerun_booking_relay_jobs set status='sent',provider_task_id=gen_random_uuid()::text where tenant_id=$1 and booking_id=$2",[A,booking]);
+   return await one("select reply_reference v from platform_private.mobilerun_dispatch_events where tenant_id=$1 and booking_id=$2 and event_kind='created'",[A,booking]);
+  };
+  const ref=await prepare(first),epoch=route.epoch;
+  const arm=(actor=root,t=A,d=destination,e=epoch,r=ref)=>one('select public.platform_mobilerun_native_diagnostic_arm($1,$2,$3,$4,$5) v',[actor,t,d,e,r]);
+  const dispatch=(p,actor=root,t=A)=>one('select public.platform_mobilerun_native_diagnostic_dispatch($1,$2,$3) v',[actor,t,p]);
+  const claim=p=>one('select public.mobilerun_native_diagnostic_claim($1) v',[p]);
+  const auth=(p,l)=>one('select public.mobilerun_native_diagnostic_authorize($1,$2) v',[p,l]);
+  const proof={sameCredentialAccess:true,scopeOk:true,rawStructureOk:true,targetUnique:true,jumpVerified:true};
+  const finish=(p,l,r=proof)=>one('select public.mobilerun_native_diagnostic_finish($1,$2,$3::jsonb) v',[p,l,r]);
+  const gate=()=>one('select native_quote_verified v from platform_private.mobilerun_reply_runtime where singleton');
+  await assert.rejects(arm(staff),/PLATFORM_ADMIN_REQUIRED/);
+  assert.equal(await arm(root,B),null);assert.equal(await arm(root,A,otherDest),null);assert.equal(await arm(root,A,destination,crypto.randomUUID()),null);assert.equal(await arm(root,A,destination,epoch,crypto.randomUUID()),null);
+  assert.equal(await one("select has_function_privilege('authenticated','public.platform_mobilerun_native_diagnostic_arm(text,uuid,uuid,uuid,uuid)','execute') v"),false);
+  const p=await arm();assert.ok(p);assert.equal(await arm(),null,'another live unconsumed permit cannot be created');
+  assert.equal(await claim(p),null,'arming alone cannot reach signed worker');
+  assert.equal(await dispatch(p,staff),false);assert.equal(await dispatch(p,root,B),false);
+  assert.equal(await dispatch(p),true);assert.equal(await dispatch(p),false);
+  assert.equal(await one('select count(*)::int v from net.calls'),1);
+  const internal=(await db.query('select * from net.calls')).rows[0];
+  assert.deepEqual(internal.body,{});assert.equal(internal.url,'https://bmwhojszsnxliekkhrka.supabase.co/functions/v1/mobilerun-booking-relay');
+  assert.deepEqual(internal.headers,{'content-type':'application/json','x-relay-worker':'synthetic-test-worker-key','x-relay-native-proof':p});
+  assert.equal(await one("select has_function_privilege('authenticated','public.platform_mobilerun_native_diagnostic_dispatch(text,uuid,uuid)','execute') v"),false);
+  const scope=await claim(p);assert.deepEqual(Object.keys(scope).sort(),['chat','lease','reference']);assert.equal(scope.reference,ref);assert.equal(scope.chat,'櫃檯通知(測試)');
+  assert.equal(await claim(p),null,'one signed claim consumes once');assert.equal(await auth(p,scope.lease),true);assert.equal(await auth(p,crypto.randomUUID()),false);
+  assert.equal(await one('select phase v from platform_private.mobilerun_booking_relay_lanes where tenant_id=$1',[A]),'off');
+  assert.equal(await one('select public.mobilerun_relay_acquire_work($1) v',[A]),null,'existing worker cannot contend on borrowed lease');
+  assert.deepEqual(await finish(p,scope.lease),proof);assert.equal(await auth(p,scope.lease),false);assert.equal(await claim(p),null);
+  assert.equal(await one('select lease_id v from platform_private.mobilerun_booking_relay_lanes where tenant_id=$1',[A]),null);
+  assert.equal(await gate(),false,'positive five booleans never open gate');
+  assert.equal(await one(`select status v from ${schema}.bookings where id=$1`,[first]),'pending');
+  assert.equal(await one('select count(*)::int v from net.calls'),1);assert.equal(await one('select count(*)::int v from platform_private.mobilerun_reply_scans'),0);
+  const expired=await arm();await db.query("update platform_private.mobilerun_native_diagnostic_permits set armed_at=statement_timestamp()-interval '11 minutes',expires_at=statement_timestamp()-interval '1 minute' where id=$1",[expired]);
+  assert.equal(await dispatch(expired),false);assert.equal(await claim(expired),null);assert.equal(await claim(expired),null);assert.ok(await one('select consumed_at::text v from platform_private.mobilerun_native_diagnostic_permits where id=$1',[expired]));
+  const revoked=await arm();await db.query('update platform_private.super_admins set enabled=false');assert.equal(await dispatch(revoked),false);assert.equal(await claim(revoked),null);await db.query('update platform_private.super_admins set enabled=true');assert.equal(await claim(revoked),null);
+  const arrival=await arm();assert.equal(await dispatch(arrival),true);const borrowed=await claim(arrival);assert.ok(borrowed);await prepare(second,false);
+  assert.equal(await auth(arrival,borrowed.lease),false,'new ordinary booking interrupts diagnostic before the next physical operation');
+  const denied=await finish(arrival,borrowed.lease);assert.equal(denied.scopeOk,false);assert.equal(denied.jumpVerified,false);
+  assert.equal((await one('select public.mobilerun_relay_next_work() v')).tenantId,A,'legitimate queue survives and can now proceed');
+  const busy=await arm();assert.ok(busy);assert.equal(await dispatch(busy),false);assert.equal(await claim(busy),null);assert.equal(await claim(busy),null,'busy consumes, never retries');
+  await db.query("update platform_private.mobilerun_booking_relay_jobs set status='cancelled' where tenant_id=$1 and booking_id=$2",[A,second]);
+  const managed=await arm();assert.ok(managed);await db.query("update platform_private.mobilerun_reply_runtime set phone_cycle=gen_random_uuid(),cycle_managed=true where singleton");
+  assert.equal(await dispatch(managed),false);assert.equal(await claim(managed),null,'inconsistent managed physical cycle cannot be borrowed for diagnosis even when all lanes look off');
+  await db.query("update platform_private.mobilerun_reply_runtime set phone_cycle=null,cycle_managed=false where singleton");
+  const malformed=await arm();assert.equal(await dispatch(malformed),true);const malformedLease=await claim(malformed);assert.ok(malformedLease);
+  const invalid=await finish(malformed,malformedLease.lease,{...proof,rawText:'synthetic must never persist'});
+  assert.deepEqual(invalid,{sameCredentialAccess:false,scopeOk:false,rawStructureOk:false,targetUnique:false,jumpVerified:false});
+  assert.deepEqual(await one('select result v from platform_private.mobilerun_native_diagnostic_permits where id=$1',[malformed]),invalid);
+  const timed=await arm();assert.equal(await dispatch(timed),true);const timedLease=await claim(timed);assert.ok(timedLease);
+  await db.query("update platform_private.mobilerun_booking_relay_lanes set lease_until=clock_timestamp()-interval '1 second' where tenant_id=$1",[A]);
+  assert.equal(await auth(timed,timedLease.lease),false);assert.equal((await finish(timed,timedLease.lease)).jumpVerified,false);assert.equal(await claim(timed),null);
+  // The real active route changes while the diagnostic holds a valid lease.
+  await db.exec('begin');try{
+   const changed=await arm();assert.equal(await dispatch(changed),true);const changedLease=await claim(changed);assert.ok(changedLease);
+   await one('select public.platform_mobilerun_save_enabled_route($1,$2,$3,$4,$5) v',[root,A,route.epoch,route.revision,['其他合成群']]);
+   assert.equal(await auth(changed,changedLease.lease),false);assert.equal((await finish(changed,changedLease.lease)).jumpVerified,false);
+  }finally{await db.exec('rollback');}
+  const absentSecret=await arm();assert.ok(absentSecret);await db.query("delete from vault.decrypted_secrets where name='mobilerun_relay_worker_secret'");
+  assert.equal(await dispatch(absentSecret),false);assert.equal(await claim(absentSecret),null);
+  await db.query("insert into vault.decrypted_secrets values('mobilerun_relay_worker_secret','synthetic-test-worker-key')");
+  assert.equal(await dispatch(absentSecret),false,'missing config cannot retry after secret is restored');
+  await db.exec('begin');try{
+   const transportFailure=await arm();assert.ok(transportFailure);
+   await db.exec("create or replace function net.http_post(url text,body jsonb,headers jsonb,timeout_milliseconds int) returns bigint language sql as $$ select null::bigint $$");
+   assert.equal(await dispatch(transportFailure),false);assert.equal(await dispatch(transportFailure),false);assert.equal(await claim(transportFailure),null);
+  }finally{await db.exec('rollback');}
+  const stale=await arm();assert.ok(stale);await db.query(`update ${schema}.bookings set status='cancelled' where id=$1`,[first]);assert.equal(await dispatch(stale),false);assert.equal(await claim(stale),null);assert.equal(await claim(stale),null);
+  assert.equal(await gate(),false);assert.equal(await one('select count(*)::int v from net.calls'),4,'only explicitly dispatched permits generate synthetic internal POST; no real service');
+ }finally{await db.close();}
 });

@@ -99,8 +99,8 @@ begin
  -- canonical success or review outcome already recorded above.
  update platform_private.mobilerun_reply_scans set room_verified_at=clock_timestamp() where id=p_scan;
  if char_length(wording) not between 1 and 300 or wording ~ '[[:cntrl:]]'
-  or wording ~* '(https?://|www\.|[[:alnum:]._%+-]+@[[:alnum:].-]+\.[[:alpha:]]{2,}|[0-9]([[:space:]()-]*[0-9]){6,}|[A-Z][12][0-9]{8}|預約識別碼|-----取消預約-----)'
-  or wording ~ '(姓名|電話|手機|地址|身分證|身份證|聯絡方式|帳號)[[:space:]]*[:：]' then return true;end if;
+  or wording ~* '(https?://|www\.|[[:alnum:]._%+-]+@[[:alnum:].-]+\.[[:alpha:]]{2,}|[A-Z0-9-]+(\.[A-Z0-9-]+)*\.[A-Z]{2,24}|[0-9０-９]([[:space:]().（）．－–—-]*[0-9０-９]){6,}|[A-Z][12][0-9]{8}|預約識別碼|-----取消預約-----)'
+  or wording ~* '(姓名|電話|手機|地址|身分證|身份證|聯絡方式|LINE[[:space:]]*ID|帳號)[[:space:]]*[:：]' then return true;end if;
  insert into platform_private.mobilerun_reply_semantic_records(tenant_id,destination_id,reference,reply_text,ai_decision)
   values(p_tenant,scan.destination_id,ref,wording,decision) on conflict(tenant_id,destination_id,reference,reply_text) do nothing;
  -- This exact scan alone now has proven source evidence. A later uncertain

@@ -15,7 +15,8 @@ create index mobilerun_reply_scans_cycle_scope on platform_private.mobilerun_rep
 -- authority. Aged global FIFO (4m), any active task or unrelated later
 -- terminal outcome defeats affinity; native header is independently checked
 -- immediately before a reply can preempt a different room's normal queue.
-alter table platform_private.mobilerun_reply_scans add column warm_priority_deferred boolean not null default false, add column room_verified_at timestamptz;
+alter table platform_private.mobilerun_reply_scans add column warm_priority_deferred boolean not null default false, add column room_verified_at timestamptz,
+ add column priority_room_at_claim boolean not null default false;
 create function platform_private.mobilerun_warm_room()
 returns table(tenant_id uuid,destination_id uuid,route_epoch uuid)
 language sql set search_path='' as $$
@@ -421,9 +422,18 @@ begin
   -- Only opaque references reach this endpoint. Always review, never confirm.
   if not verified then return 'false'::jsonb;end if;
   return to_jsonb(platform_private.mobilerun_reply_record_review(p_tenant,p_lease,p_scan,p_task,p_outcome,p_refs));
+ when 'defer_late_normal' then
+  -- Only a known pre-POST refusal caused by newly arrived ordinary work may
+  -- requeue an unprioritized claim. Revoked or ambiguous work stays terminal.
+  if not verified or not lane.enabled or lane.phase<>'owned' or not normal_work
+   or scan.id is distinct from p_scan or scan.status<>'submitting' or scan.claim_lease is distinct from p_lease
+   or scan.provider_task_id is not null or scan.priority_room_at_claim
+   or scope is null then return 'false'::jsonb;end if;
+  update platform_private.mobilerun_reply_scans set status='queued',claim_lease=null,warm_priority_deferred=true,priority_room_at_claim=false,updated_at=clock_timestamp() where id=p_scan;
+  return 'true'::jsonb;
  when 'defer_room' then
   if not verified or scan.id is distinct from p_scan or scan.status<>'submitting' or scan.claim_lease is distinct from p_lease or scan.provider_task_id is not null then return 'false'::jsonb;end if;
-  update platform_private.mobilerun_reply_scans set status='queued',claim_lease=null,warm_priority_deferred=true,updated_at=clock_timestamp() where id=p_scan;
+  update platform_private.mobilerun_reply_scans set status='queued',claim_lease=null,warm_priority_deferred=true,priority_room_at_claim=false,updated_at=clock_timestamp() where id=p_scan;
   return 'true'::jsonb;
  when 'abandon' then
   -- Ambiguous submissions/receipts never queue themselves again.
@@ -612,7 +622,7 @@ begin
   end if;
   if not exists(select 1 from platform_private.mobilerun_booking_relay_lanes
    where tenant_id=p_tenant and lease_id=p_lease and lease_until>clock_timestamp()) then return null;end if;
-  update platform_private.mobilerun_reply_scans set status='submitting',claim_lease=p_lease,updated_at=clock_timestamp() where id=scan.id;
+  update platform_private.mobilerun_reply_scans set status='submitting',claim_lease=p_lease,priority_room_at_claim=normal_work,updated_at=clock_timestamp() where id=scan.id;
   return scope||jsonb_build_object('id',scan.id,'dispatchLease',p_lease,'priorityRoom',normal_work);
  end loop;
  return null;
@@ -643,7 +653,7 @@ begin
    join platform_private.mobilerun_booking_relay_lanes l using(tenant_id)
    where j.status in('submitting','running') or
    (l.enabled and j.status='queued' and platform_private.mobilerun_queue_disposition(j) is null and
-    (scan.warm_priority_deferred or not platform_private.mobilerun_reply_priority_room(scan.tenant_id,scan.destination_id,scan.route_epoch))))
+    (not scan.priority_room_at_claim or scan.warm_priority_deferred or not platform_private.mobilerun_reply_priority_room(scan.tenant_id,scan.destination_id,scan.route_epoch))))
   then return false;end if;
  elsif scan.status<>'running' or scan.provider_task_id is distinct from p_task then return false;
  end if;

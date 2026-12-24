@@ -95,8 +95,9 @@ export function redactNativeReply(text){
   const masked=text.trim()
     .replace(/(?:https?:\/\/|www\.)[^\s，。！？；]+/giu,'［已隱藏］')
     .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/giu,'［已隱藏］')
+    .replace(/[A-Z0-9-]+(?:\.[A-Z0-9-]+)*\.[A-Z]{2,24}(?:[/:?#][^\s，。！？；,;]*)?/giu,'［已隱藏］')
     .replace(/(?:姓名|電話|手機|地址|身分證|身份證|聯絡方式|LINE\s*ID|帳號)\s*[:：]?\s*[^，。！？；,;]+[，,]?/giu,'［已隱藏］，')
-    .replace(/\+?\d(?:[\s()-]*\d){6,}/g,'［已隱藏］')
+    .replace(/[+＋]?[0-9０-９](?:[\s().（）．\-－–—]*[0-9０-９]){6,}/gu,'［已隱藏］')
     .replace(/\b[A-Z][12]\d{8}\b/giu,'［已隱藏］')
     .replace(/^[\p{Script=Han}]{1,4}(?:先生|小姐|太太|女士)(?:[：:，,\s]|您好)?/u,'［已隱藏］');
   return masked.replace(/［已隱藏］|[，。！？；,;\s]/g,'').length?masked:null;
@@ -186,6 +187,8 @@ export async function replyWorkerTick({queue,phone,lease,snapshot,device,onTaskM
         return await queue.replyDeferRoom(lease,entry.id)===true?'reply_deferred':'reply_changed';
       }
       if(error?.message==='REPLY_SCAN_UNAUTHORIZED'){
+        if(entry.priorityRoom!==true&&typeof queue.replyDeferLateNormal==='function'&&
+          await queue.replyDeferLateNormal(lease,entry.id)===true)return 'reply_deferred';
         await queue.replyAbandon(lease,entry.id);return 'reply_review';
       }
       // A lost provider response may mean an already-running task. Keep the

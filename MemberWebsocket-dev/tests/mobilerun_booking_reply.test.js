@@ -343,6 +343,21 @@ test('same-room priority requires authenticated fresh raw native header, and mis
  assert.deepEqual(calls,[[b,a]]);
 });
 
+test('late ordinary work rejects false-priority claim before provider POST and only safely defers current scope',async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const {replyWorkerTick}=await load();
+ const deviceId='10000000-0000-4000-8000-000000000098',entry={...scope,id:a,dispatchLease:b,priorityRoom:false};
+ for(const deferrable of [true,false]){
+  const calls=[];
+  const phone=mobilerunPhone({key:'mock',deviceId,authorizeReplyScan:async()=>{calls.push('authorize');return false;},fetchImpl:async()=>assert.fail('no provider request on rejected preflight')});
+  const queue={replySnapshot:async()=>({eligible:true,priorityRoom:false,active:null}),replyClaim:async()=>entry,
+   replyDeferLateNormal:async(l,s)=>{assert.equal(l,b);assert.equal(s,a);calls.push('defer');return deferrable;},
+   replyAbandon:async()=>{calls.push('abandon');return true;}};
+  assert.equal(await replyWorkerTick({queue,phone,lease:b,snapshot:{phase:'owned',active:null,queued:0},device:{state:'ready',busy:false}}),deferrable?'reply_deferred':'reply_review');
+  assert.deepEqual(calls,deferrable?['authorize','defer']:['authorize','defer','abandon']);
+ }
+});
+
 test('known terminal reply releases managed phone immediately only with fresh idle and durable global reserve',async()=>{
  const {replyWorkerTick}=await load();
  for(const scen of [{durable:true,ready:true,reserved:true},{durable:true,ready:true,reserved:false},{durable:true,ready:false,reserved:true},{durable:false,ready:true,reserved:true}]){
@@ -354,10 +369,21 @@ test('known terminal reply releases managed phone immediately only with fresh id
  }
 });
 
+test('semantic wording masks obvious bare contact links and dotted/international separated phones',async()=>{
+ const {redactNativeReply}=await load();
+ for(const fragment of ['line.me/ti/p/~example-contact','liff.line.me/example','wa.me/example','t.me/example-contact','contact.example.com/demo','0912.345.678','+886 (912).345.678','＋８８６．９１２．３４５．６７８']){
+  const result=redactNativeReply(fragment+'，尚未登記');
+  assert.equal(result,'［已隱藏］，尚未登記','obvious contact fragment must be fully masked');
+  assert.equal(redactNativeReply(fragment),null,'contact-only content is omitted');
+ }
+ assert.equal(redactNativeReply('已幫您登記，請準時到店'),'已幫您登記，請準時到店');
+ for(const wording of ['已安排12/24 19:00','12月24日19:00已安排','已安排2026/12/24 19:00'])assert.equal(redactNativeReply(wording),wording,'ordinary dates/times preserve meaning');
+});
+
 test('AC-REPLY-LABEL-001: a uniquely native-proven non-confirming or uncertain reply retains only sanitized relevant text, never auto-confirms',async()=>{
  const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
  const deviceId='10000000-0000-4000-8000-000000000098',entry={...scope,id:a,dispatchLease:b,taskId:'scan-bound'};
- for(const sample of [{text:'尚未登記',classification:'not_success',decision:'not_success'}, {text:'可能可以',classification:'unclear',decision:'unclear'}, {text:'電話 0912345678，尚未登記',classification:'not_success',decision:'not_success',redacted:true}]){
+ for(const sample of [{text:'尚未登記',classification:'not_success',decision:'not_success'}, {text:'可能可以',classification:'unclear',decision:'unclear'}, {text:'電話 0912345678，尚未登記',classification:'not_success',decision:'not_success',redacted:true}, {text:'line.me/ti/p/~example-contact，尚未登記',classification:'not_success',decision:'not_success',redacted:true,fragment:'line.me/ti/p/~example-contact'}, {text:'＋８８６．９１２．３４５．６７８，尚未登記',classification:'not_success',decision:'not_success',redacted:true,fragment:'＋８８６．９１２．３４５．６７８'}]){
   let reads=0,taps=0;
   const fetchImpl=async(url)=>{
    if(url.endsWith('/tasks/scan-bound'))return Response.json({task:{id:'scan-bound',deviceId,terminal:true,status:'completed',output:{outcome:'observed',chat:scope.chat,chatUnique:true,observations:[{...candidate(),classification:sample.classification,replyText:sample.text}]}}});
@@ -370,7 +396,7 @@ test('AC-REPLY-LABEL-001: a uniquely native-proven non-confirming or uncertain r
   const result=await phone.inspectReplyScan(entry);
   assert.deepEqual(result.candidates,[]);assert.deepEqual(result.review,[a]);
   assert.equal(result.nativeReview?.reference,a);assert.equal(result.nativeReview?.decision,sample.decision);
-  if(sample.redacted){assert.ok(!result.nativeReview.text.includes('0912345678'));assert.ok(result.nativeReview.text.includes('尚未登記'));}else assert.equal(result.nativeReview.text,sample.text);
+  if(sample.redacted){assert.ok(!result.nativeReview.text.includes(sample.fragment??'0912345678'));assert.ok(result.nativeReview.text.includes('尚未登記'));}else assert.equal(result.nativeReview.text,sample.text);
   assert.equal(taps,1);assert.equal(reads,2);
  }
 });
@@ -389,4 +415,53 @@ test('AC-REPLY-LABEL-API: root-only TEST endpoint never accepts actor or provide
  assert.equal((await run(true,{actor:'forged'})).status,400);assert.equal((await run(true,{text:'forged reply'})).status,400);assert.equal((await run(true,{confirmed:'false'})).status,400);
  assert.ok(calls.every(x=>x.name!=='platform_mobilerun_reply_review_label'));
  assert.equal((await run(true)).status,200);assert.deepEqual(calls.at(-1),{name:'platform_mobilerun_reply_review_label',args:{p_actor:actor,p_tenant:a,p_record:b,p_revision:c,p_confirmed:false}});
+});
+
+test('AC-REPLY-PROOF-001: independent diagnostic on exact ready idle test phone returns only five booleans, never sends or starts a task',async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const deviceId='10000000-0000-4000-8000-000000000098',chat='櫃檯通知(測試)',privateText='合成回覆 不得輸出';
+ const entry={chat,reference:a};
+ for(const scenario of [
+  {name:'verified native jump',ok:true}, {name:'wrong room',before:screen([incoming(a,privateText)],'別群')},
+  {name:'duplicate quote',before:screen([incoming(a,privateText),incoming(a,privateText)],chat)},
+  {name:'wrong original',after:screen([outgoing(b)],chat),tapped:true},
+  {name:'busy',busy:true}, {name:'missing idle evidence',unknownBusy:true}, {name:'stopped',state:'stopped'},
+  {name:'wrong device',wrongDevice:true}, {name:'raw access denied',denyRaw:true}, {name:'revoked before tap',revokeAt:3},
+  {name:'device becomes busy before tap',busyOnSecond:true}, {name:'revoked immediately after tap',revokeAt:5,tapped:true},
+  {name:'revoked after after-state read',revokeAt:6,tapped:true}, {name:'wrong scoped room',wrongScope:true}
+ ]){
+  let calls=[],reads=0,taps=0,checks=0,statusReads=0;
+  const phone=mobilerunPhone({key:'synthetic-key',deviceId,fetchImpl:async(url,opts)=>{
+   calls.push([url,opts.method]);assert.equal(opts.headers.Authorization,'Bearer synthetic-key');
+   if(url.endsWith('/devices/'+deviceId)){statusReads++;return Response.json({id:scenario.wrongDevice?'other':deviceId,state:scenario.state??'ready',platform:'android',...(scenario.unknownBusy?{}:{activeTaskId:scenario.busy||(scenario.busyOnSecond&&statusReads>1)?'busy':null})});}
+   if(url.endsWith('/ui-state')){if(scenario.denyRaw)return new Response('',{status:403});return Response.json(++reads===1?scenario.before??screen([incoming(a,privateText)],chat):scenario.after??screen([outgoing(a)],chat));}
+   if(url.endsWith('/tap')){taps++;return new Response(null,{status:204});}
+   assert.fail('diagnostic must not call any other provider operation');
+  }});
+  const result=await phone.nativeQuoteDiagnostic(scenario.wrongScope?{...entry,chat:'外部群'}:entry,async()=>++checks<(scenario.revokeAt??Infinity));
+  if(scenario.wrongScope)assert.equal(calls.length,0);
+  assert.deepEqual(Object.keys(result).sort(),['sameCredentialAccess','scopeOk','rawStructureOk','targetUnique','jumpVerified'].sort(),scenario.name);
+  assert.ok(Object.values(result).every(v=>typeof v==='boolean'));assert.equal(result.jumpVerified,Boolean(scenario.ok),scenario.name);
+  assert.ok(!JSON.stringify(result).includes(privateText));assert.ok(reads<=2);assert.ok(taps<=1);
+  if(scenario.ok){assert.deepEqual(Object.values(result),[true,true,true,true,true]);assert.equal(reads,2);assert.equal(taps,1);}
+  else assert.equal(taps,scenario.tapped?1:0,scenario.name);
+  assert.ok(calls.every(([url,method])=>method==='GET'||url.endsWith('/tap')));
+ }
+});
+
+test('AC-REPLY-PROOF-002: single-use orchestration does not contact provider on denied claim and finalizes on every acquired failure',async()=>{
+ const {runNativeDiagnostic,emptyNativeProof}=await import('../supabase/functions/mobilerun-booking-relay/native-diagnostic.mjs');
+ let claimed=false,phoneCalls=0,finished=0;
+ const args={permit:a,claim:async permit=>{assert.equal(permit,a);if(claimed)return null;claimed=true;return {lease:b,chat:'櫃檯通知(測試)',reference:c};},
+  authorize:async(permit,lease)=>{assert.equal(permit,a);assert.equal(lease,b);return true;},
+  finish:async(permit,lease,result)=>{assert.equal(permit,a);assert.equal(lease,b);assert.deepEqual(result,emptyNativeProof());finished++;return result;},
+  phoneFactory:()=>{phoneCalls++;throw Error('synthetic secret must not be returned');}};
+ assert.deepEqual(await runNativeDiagnostic(args),emptyNativeProof());assert.equal(finished,1);assert.equal(phoneCalls,1);
+ assert.deepEqual(await runNativeDiagnostic(args),emptyNativeProof());assert.equal(phoneCalls,1);assert.equal(finished,1);
+ assert.deepEqual(await runNativeDiagnostic({...args,permit:'invalid'}),emptyNativeProof());
+ const source=require('node:fs').readFileSync(require('node:path').resolve(__dirname,'../supabase/functions/mobilerun-booking-relay/index.ts'),'utf8');
+ assert.match(source,/diagnosticHeader!==null&&workerHeader===null\) return respond\(401\)/);
+ assert.ok(source.indexOf('!await equal(')<source.indexOf('await runNativeDiagnostic('),'same worker secret checked before diagnostic');
+ assert.match(source,/phoneFactory:\(\)=>mobilerunPhone\(\{key:Deno.env.get\('MOBILERUN_API_KEY'\),deviceId\}\)/);
+ assert.match(source,/Response.json\(proof,\{headers:\{'Cache-Control':'no-store'\}\}\)/);
 });

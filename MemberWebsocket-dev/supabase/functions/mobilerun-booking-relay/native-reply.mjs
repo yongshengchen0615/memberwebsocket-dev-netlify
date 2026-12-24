@@ -44,19 +44,30 @@ function readScreen(state,chat){
 }
 function originals(view,ref){return view.rows.filter(row=>row.direction==='outgoing'&&!row.quotes.length&&row.texts.length===1&&
   bounded(row.texts[0],view.screen)&&contained(row.texts[0].boundsInScreen,row.bounds)&&exactLine(row.texts[0].text,ref));}
-export function nativeQuoteTarget(state,chat,ref,replyText){
-  const view=readScreen(state,chat);if(!view||originals(view,ref).length)return null;
+function quoteTarget(view,ref,checkText){
+  if(!view||originals(view,ref).length)return null;
   const matches=[];
   for(const row of view.rows){
     if(row.direction!=='incoming'||row.quotes.length!==1||row.texts.length!==1)continue;
     const quote=row.quotes[0],reply=row.texts[0];
     const qb=bounded(quote,view.screen),rb=bounded(reply,view.screen);
-    if(!qb||!rb||!contained(qb,row.bounds)||!contained(rb,row.bounds)||reply.text!==replyText||qb.bottom>rb.top)continue;
+    if(!qb||!rb||!contained(qb,row.bounds)||!contained(rb,row.bounds)||!checkText(reply.text)||qb.bottom>rb.top)continue;
     const contents=descendants(quote)?.filter(n=>resource(n,'chat_ui_content_text'))??[];
     if(contents.length!==1||!exactLine(contents[0].text,ref))continue;
     matches.push({point:{x:Math.round((qb.left+qb.right)/2),y:Math.round((qb.top+qb.bottom)/2)},original:contents[0].text});
   }
   return matches.length===1?matches[0]:null;
+}
+export function nativeQuoteTarget(state,chat,ref,replyText){
+  return quoteTarget(readScreen(state,chat),ref,text=>text===replyText);
+}
+
+// Strictly private diagnostic: unique incoming native quote of the exact
+// authorized reference, independent of a generated model text. The original
+// body is used only in memory for the after-jump comparison.
+export function nativeDiagnosticTarget(state,chat,ref){
+  const view=readScreen(state,chat);
+  return {rawStructureOk:Boolean(view),target:quoteTarget(view,ref,text=>typeof text==='string'&&text.trim().length>0&&text.length<=300&&!/[\u0000-\u001f\u007f]/.test(text))};
 }
 export function nativeQuoteOriginal(state,chat,ref,target){
   const view=readScreen(state,chat);if(!view||!target)return false;
