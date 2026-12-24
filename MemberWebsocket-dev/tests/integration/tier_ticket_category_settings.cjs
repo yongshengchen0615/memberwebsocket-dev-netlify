@@ -418,6 +418,12 @@ test('AC-005: a member-origin settlement credits the requesting friend using the
       }
       assert.equal(await sum(a),804);
     }
+    // The earlier post-booking acceptance becomes eligible for newer
+    // bookings as the clock advances. Explicitly end that independent
+    // relation so this final fixture measures only A's frozen 33% rate,
+    // rather than relying on completing the suite within a one-second window.
+    await one(`update ${s}.member_friendships set status='removed' where requested_by=$1
+      and member_a=least($1::uuid,$2::uuid) and member_b=greatest($1::uuid,$2::uuid)`,[later,b]);
     const tier=(await one(`select ${s}.current_tier_key($1) k`,[a])).k;
     await one(`update ${s}.membership_tier_settings set friend_booking_bonus_percent=33 where tier_key=$1`,[tier]);
     const nonQualifying=(await one(`insert into ${s}.booking_services(title,duration_minutes,price_amount,service_type,

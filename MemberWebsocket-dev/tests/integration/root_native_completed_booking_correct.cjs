@@ -19,6 +19,13 @@ test('native completed correction shares preview rollback, ledger and real root 
     await db.exec(migration('20261205164555_friend_booking_service_time_bonus.sql').split('CREATE FUNCTION platform_private.install_friend_booking_bonus_settings')[0]);
     await db.exec(migration('20261205164556_friend_booking_time_settlement.sql'));
     await db.exec(migration('20261221030000_root_native_completed_booking_correct.sql'));
+    await db.exec(migration('20261224006800_booking_companion_identity.sql').split('-- Install into tenant write entrypoints')[0]);
+    for(const scope of [s,other.runtime_schema]){
+      await db.exec(`alter table ${scope}.membership_tier_settings add column companion_booking_bonus_percent integer not null default 0`);
+      await db.query('select platform_private.install_booking_companion_columns($1)',[scope]);
+    }
+    await db.exec(migration('20261224007000_companion_booking_settlement.sql'));
+
     const hash='1'.repeat(64);
     await db.query(`insert into platform_private.root_native_workbench_sessions
       (session_hash,actor,issued_at,tenant_id,surface,expires_at)
@@ -96,6 +103,64 @@ test('native completed correction shares preview rollback, ledger and real root 
     const snapshotOrdinary=(await q("select S.correct_completed_booking_request($1,$2,$3,'QA-ORDINARY-SNAPSHOT','QA correction',$4,false,null) r",
       [id,snapshotVersion,owner,JSON.stringify(participants)]))[0].r;
     assert.deepEqual((await call({key:'QA-ROOT-SNAPSHOT',expected:snapshotVersion})).adjustment,snapshotOrdinary);
+
+    // Actual primary service may count no normal membership time or points,
+    // while a valid accepted companion's completed service is eligible.
+    // Disabling membership must also fence this companion-only correction.
+    await q('update S.members set is_test_account=true where id=$1',[m]);
+    const friend=(await q(`insert into S.members(line_user_id,member_code,status,membership_status,is_test_account)
+      values($1,'QA-COMPANION-ROOT','active','active',true) returning id`,['U'+'4'.repeat(32)]))[0].id;
+    await q(`insert into S.member_friendships(member_a,member_b,requested_by,status)
+      values(least($1::uuid,$2::uuid),greatest($1::uuid,$2::uuid),$1,'accepted')`,[m,friend]);
+    await q("insert into S.booking_service_types(name) values('QA owner no awards')");
+    const ownerService=(await q(`insert into S.booking_services(title,duration_minutes,price_amount,service_type,counts_toward_membership,created_by)
+      values('QA owner actual service',60,100,'QA owner no awards',false,$1) returning id`,[owner]))[0].id;
+    const guestTech=(await q("insert into S.booking_technicians(name,created_by) values('QA companion technician',$1) returning id",[owner]))[0].id;
+    await q("update S.booking_settings set max_party_size=2,primary_technician_id=$1 where id=1",[tech]);
+    await q('update S.membership_tier_settings set companion_booking_bonus_percent=10');
+    const linkedPeople=[{technicianId:tech,friendMemberId:null,items:[{serviceId:ownerService,quantity:1}]},
+      {technicianId:guestTech,friendMemberId:friend,items:[{serviceId:svc,quantity:1}]}];
+    const linkedBooking=(await q("select (S.create_group_booking_request_v2($1,$2,current_date+5,'10:00',$3,'')).id id",
+      ['BOOK-QA-root-companion-only',m,JSON.stringify(linkedPeople)]))[0].id;
+    await q('select platform_private.persist_booking_companions($1,$2,$3,$4,false)',[s,linkedBooking,m,JSON.stringify(linkedPeople)]);
+    await db.transaction(async tx=>{
+      await tx.exec(`alter table ${s}.bookings disable trigger user`);
+      await tx.query(`update ${s}.bookings set status='confirmed',booking_date=current_date-1 where id=$1`,[linkedBooking]);
+      await tx.exec(`alter table ${s}.bookings enable trigger user`);
+    });
+    const linkedSettlement=(await q("select S.complete_booking_with_rewards_request($1,updated_at,$2,'') r from S.bookings where id=$1",[linkedBooking,owner]))[0].r;
+    assert.equal(linkedSettlement.serviceMinutes,0);
+    assert.deepEqual(linkedSettlement.rewards,[]);
+    assert.equal((await q('select credited_minutes from S.companion_booking_service_credits where booking_id=$1',[linkedBooking]))[0].credited_minutes,3);
+    const linkedVersion=(await q('select updated_at::text from S.bookings where id=$1',[linkedBooking]))[0].updated_at;
+    const linkedChange=[{position:1,items:[{serviceId:ownerService,quantity:1,minutes:60}]},
+      {position:2,items:[{serviceId:svc,quantity:1,minutes:60}]}];
+    const linkedCall=(opts={})=>call({booking:linkedBooking,expected:linkedVersion,people:linkedChange,key:'QA-ROOT-COMPANION-ONLY',...opts});
+    const linkedPreview=(await linkedCall()).adjustment;
+    assert.equal(linkedPreview.serviceMinutesDelta,0);
+    assert.deepEqual(linkedPreview.pointDeltas,[]);
+    assert.equal(linkedPreview.companionBookingBonusMinutesDelta,3);
+    const beforeLinked=await minutes(),beforeLinkedPoints=await points();
+    await q("update platform_private.tenants set features=jsonb_set(features,'{membership}','false') where id=$1",[t.id]);
+    const unchangedCompanion=structuredClone(linkedChange);unchangedCompanion[1].items[0].minutes=30;
+    assert.equal((await linkedCall({people:unchangedCompanion,key:'QA-ROOT-COMPANION-ZERO-DELTA'})).adjustment.companionBookingBonusMinutesDelta,0);
+    await assert.rejects(linkedCall(),/FEATURE_DISABLED/);
+    await assert.rejects(linkedCall({apply:true,preview:linkedPreview}),/FEATURE_DISABLED/);
+    await assert.rejects(q("select S.correct_completed_booking_request($1,$2,$3,'QA-ORDINARY-COMPANION-DENIED','QA correction',$4,false,null)",
+      [linkedBooking,linkedVersion,owner,JSON.stringify(linkedChange)]),/FEATURE_DISABLED/);
+    await assert.rejects(q("select S.correct_completed_booking_request($1,$2,$3,'QA-ORDINARY-COMPANION-DENIED','QA correction',$4,true,$5)",
+      [linkedBooking,linkedVersion,owner,JSON.stringify(linkedChange),linkedPreview]),/FEATURE_DISABLED/);
+    assert.equal(await minutes(),beforeLinked);
+    assert.equal(await points(),beforeLinkedPoints);
+    assert.equal((await q('select updated_at::text from S.bookings where id=$1',[linkedBooking]))[0].updated_at,linkedVersion);
+    assert.equal((await q('select credited_minutes from S.companion_booking_service_credits where booking_id=$1',[linkedBooking]))[0].credited_minutes,3);
+    assert.equal((await q('select count(*)::int n from S.booking_completion_adjustments where booking_id=$1',[linkedBooking]))[0].n,0);
+    await q("update platform_private.tenants set features=jsonb_set(features,'{membership}','true') where id=$1",[t.id]);
+    assert.equal((await linkedCall({apply:true,preview:linkedPreview})).adjustment.companionBookingBonusMinutesDelta,3);
+    assert.equal(await minutes(),beforeLinked+3);
+    assert.equal((await linkedCall({apply:true,preview:linkedPreview})).adjustment.alreadyApplied,true);
+    assert.equal(await minutes(),beforeLinked+3);
+
 
   }finally{await db.close();}
 });

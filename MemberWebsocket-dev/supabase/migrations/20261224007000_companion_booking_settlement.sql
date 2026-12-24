@@ -26,6 +26,21 @@ BEGIN
 END $fn$;
 REVOKE ALL ON FUNCTION platform_private.companion_qualified_minutes(text,uuid,uuid,uuid[]) FROM PUBLIC,anon,authenticated,service_role;
 
+-- Corrections affecting a membership ledger require the current merchant grant,
+-- regardless of whether the normal settlement awarded any minutes or points.
+CREATE FUNCTION platform_private.require_companion_credit_membership(p_schema text)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $guard$
+BEGIN
+ PERFORM 1 FROM platform_private.tenants t
+  WHERE t.runtime_schema=p_schema AND t.status='active'
+    AND (t.expires_at IS NULL OR t.expires_at>statement_timestamp())
+    AND t.features->'membership'='true'::jsonb AND t.features->'booking'='true'::jsonb
+  FOR SHARE NOWAIT;
+ IF NOT FOUND THEN RAISE EXCEPTION 'PLATFORM_FEATURE_DISABLED'; END IF;
+EXCEPTION WHEN lock_not_available THEN RAISE EXCEPTION 'BOOKING_CONFLICT: COMPANION_BOOKING_BONUS_BUSY';
+END $guard$;
+REVOKE ALL ON FUNCTION platform_private.require_companion_credit_membership(text) FROM PUBLIC,anon,authenticated,service_role;
+
 CREATE FUNCTION platform_private.post_companion_booking_credit()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $fn$
 DECLARE s text:=TG_TABLE_SCHEMA; row record; participant record; ids uuid[]:='{}';
@@ -89,6 +104,7 @@ BEGIN
   delta:=minutes-row.credited_minutes;
   IF delta IS DISTINCT FROM (NEW.result->>'companionBookingBonusMinutesDelta')::integer THEN RAISE EXCEPTION 'CORRECTION_PREVIEW_STALE'; END IF;
   IF delta=0 THEN RETURN NULL; END IF;
+  PERFORM platform_private.require_companion_credit_membership(s);
   EXECUTE format('SELECT coalesce(sum(minutes),0) FROM %I.service_time_entries WHERE member_id=$1',s) INTO prior USING row.owner_member_id;
   IF prior+delta<0 THEN RAISE EXCEPTION 'INVALID_SERVICE_TIME_BALANCE'; END IF;
   EXECUTE format($q$INSERT INTO %1$I.service_time_entries(entry_id,member_id,minutes,note,created_by,request_id,entry_kind)
@@ -142,15 +158,26 @@ BEGIN
   src:=platform_private.friend_booking_bonus_replace_once(src,anchor,format($patch$
  result:=CASE WHEN %1$I.preview_companion_booking_bonus_delta(b.id) IS NULL THEN result
    ELSE result||jsonb_build_object('companionBookingBonusMinutesDelta',%1$I.preview_companion_booking_bonus_delta(b.id)) END;
- %2$s$patch$,p_schema,anchor));
+ IF coalesce((result->>'companionBookingBonusMinutesDelta')::integer,0)<>0 THEN
+  PERFORM platform_private.require_companion_credit_membership(%3$L);
+ END IF;
+ %2$s$patch$,p_schema,anchor,p_schema));
   EXECUTE src;
  END LOOP;
 END $fn$;
 REVOKE ALL ON FUNCTION platform_private.install_companion_booking_settlement(text) FROM PUBLIC,anon,authenticated,service_role;
 
 DO $rollout$
-DECLARE s text;
+DECLARE s text; src text;
 BEGIN
+ -- Keep the root wrapper's explicit current-merchant authorization contract
+ -- complete, including this distinct companion-only correction delta.
+ SELECT pg_get_functiondef('public.platform_root_native_completed_booking_correct(text,text,uuid,timestamptz,text,text,jsonb,boolean,jsonb,integer)'::regprocedure) INTO STRICT src;
+ src:=platform_private.friend_booking_bonus_replace_once(src,
+  $a$or coalesce((solved->>'friendBookingBonusMinutesDelta')::integer,0)<>0))$a$,
+  $a$or coalesce((solved->>'friendBookingBonusMinutesDelta')::integer,0)<>0
+       or coalesce((solved->>'companionBookingBonusMinutesDelta')::integer,0)<>0))$a$);
+ EXECUTE src;
  FOR s IN SELECT runtime_schema FROM platform_private.tenants WHERE runtime_schema IS NOT NULL LOOP
   PERFORM platform_private.install_companion_booking_settlement(s);
  END LOOP;
