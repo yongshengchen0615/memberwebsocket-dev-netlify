@@ -200,7 +200,7 @@
     "merchant-name-editor.css": "3cd520f804df4fd043903a8e61598f3e9f406d3160a70846ecb52424d6c86138",
     "admin/client-title-shortcut.js": "e58a075b65e2ad51f2f92b52c9aec6e6127a3c135f791b98bca52fe1a55238a4",
     "admin/booking-admin-ux.js": "392b8dd3e4e82c06d553e22e5eb92a630668de5c8dbf3c92bcedde9afed306fa",
-    "admin/index.html": "730e7d556dfb55c805a60d2736896572b9f4b80f77c0dc41915234c1dfb06634",
+    "admin/index.html": "84e370fb5f0e803c625636e87cc260f9f99beb7dc37f6acad42ac5162ddaba8a",
     "admin/app.js": "786a5d277cd29023394750e54075262655c80a21a681ec5225ac078f5eb42516",
     "admin/member-workspace-tabs.js": "3dfa5e2758a2249c65326ead147a07440e1df2e01c87c828b9cefd8e66aea0a1",
     "admin/terms.js": "428cd037f1daa11ac92212bc918b44c675b943fec4ef3b6f9f4254e15dc8b6d6",
@@ -211,11 +211,11 @@
     "admin/fixed-ticket-calendar-option.js": "4e5ba8dfb098237023694d2a5d4382f10d71d9cea2aaec54b4c971ded4b526cf",
     "admin/pointcard-redemption-limit.js": "33a207b12800ca75ea92a9112d16116d158e6a33e3d31a854db838fea58745d4",
     "admin/event-ticket-redemption-limit.js": "e7c7b020fd0d9fefec973dc7ed739e60d2d4961537a9cc28ed3308e0fda988e8",
-    "admin/booking-panel.js": "cbb3970cecc937bd3d8c287ea0bbb9995b1dae7b217041c72c4795e231199174",
-    "admin/booking-panel-core.js": "7ea045b0dfb69e4f534972fe5e52916c34c434cef757903767b88de697617c56",
+    "admin/booking-panel.js": "777bab9605f46b8690d46dd0c7ac82e0a37cd70e4e20611fdf59a2433da61088",
+    "admin/booking-panel-core.js": "00d3c95af26eb57ab7fa1b8116d7a477b824ab0356522598ecadcb4ee14d7ef8",
     "admin/booking-resources.js": "9e3186cdca267bd219ab6a59df60adcd27aa57759aa53186ad77950d15425663",
     "admin/booking-always-open.js": "9cb236902a7f3f36cf3fe4c3f13fbbac622f000c72d36ec34f7d4dde08e6e54a",
-    "admin/booking-cancellation-sync.js": "f54ba76f93a866ccd8161f4aa8807753a4619566e756d94fc2bdc37e869c3f61",
+    "admin/booking-cancellation-sync.js": "12349d86e45874bb2cb5fd4c86819a318e27fd858a85f09cc68a313ff42cb591",
     "admin/booking-receipt-admin.js": "a1fa4d5b78cc911fbfd0bc4137ada79b68ab8a2ffd5a4267b7d791c856331e41",
     "admin/booking-accessible-admin.js": "5b4c4755870ff613ce20304502d056632905534301f16c6d2052f23bae8891a8",
     "admin/ticket-visibility.js": "974db8bd1819d720713299ea83bb48490702cd876ba7ce9522953423abcdb9d1",
@@ -1152,5 +1152,7 @@
   "lineMerchantScenarioReview": "2026-12-22：商家 LINE 設定僅新增同商家已驗證名稱投影與唯讀通知情境；權限、LIFF、通知 Channel、個人綁定、發送及重試原規則不改，原 62 個管理端操作旅程不移除。新增同店更名、舊版回覆、切店、窄畫面及中央商家列表實際隔離後端測試。完整同版回歸、CI、審查與 TEST 發布仍須另行確認。",
   "bookingCalendarMonthReview": "2026-12-23 #894：維持原 BOOKING_SHARED_SETTINGS 旅程及原夜間工作、時段、定位、電話設定，新加曆月上限欄位，測設定 1、儲存後重整仍為 1。總管原生設定交易另測空值、0、舊版省略、權限、版本衝突，既有測試未移除。完整同版回歸及部署仍待。",
   "memberTechnicianPrimaryReview": "2026-12-23 第三輪：盤點會員360原有名單、限制開關、儲存／重開、樹狀權限與回退。新增 MEMBER_TECHNICIAN_PRIMARY_LOCK 旅程覆核主要技師最前且勾選反灰、非主要可選、取消原限制不被擅改；保留無主技師原選擇、布局與CAS／跨店測試，總管相同元件及實際RPC另驗。admin/app.js audited SHA256依已檢查變更重新計算。",
-  "memberTechnicianPolicyReview": "2026-12-23 #894：新增 MEMBER_TECHNICIAN_POLICY 320px 會員360旅程，儲存指定技師、讀回、恢復不限；原 MEMBER_360 及狀態、發放、歷史測試保留。同店總管原生交易、版本衝突及權限另驗證。12/23 第一輪：原保存旅程保留；新增 MEMBER_TECHNICIAN_POLICY_LAYOUT 覆蓋320、390、768、1280窄版/桌機與緊湊原生勾選，總管獨立合成UI測試與原有授權交易不變。"
+  "memberTechnicianPolicyReview": "2026-12-23 #894：新增 MEMBER_TECHNICIAN_POLICY 320px 會員360旅程，儲存指定技師、讀回、恢復不限；原 MEMBER_360 及狀態、發放、歷史測試保留。同店總管原生交易、版本衝突及權限另驗證。12/23 第一輪：原保存旅程保留；新增 MEMBER_TECHNICIAN_POLICY_LAYOUT 覆蓋320、390、768、1280窄版/桌機與緊湊原生勾選，總管獨立合成UI測試與原有授權交易不變。",
+  "bookingCopyPreferenceReview": "2026-12-24 #973：BOOKING_SHARED_SETTINGS 增加真實商家可附上櫃檯網址、關閉時隱藏、保存再讀與不送隱藏欄；BOOKING_QUEUE 相關普通、多人、櫃檯及取消摘要與複製維持，原跨店與權限檢查不減少。孤立 DOM、格式、設定交易與共用入口路由另驗。",
+  "bookingCopyPreferenceRegressionReview":"2026-12-24 #973：舊4欄固定斷言更新為完整五欄並保留收合時可複製、原預約操作仍隱藏；技師與原生總管真實瀏覽器 fixture 明確要求公開網址查詢的專用旗標與新第二手勢、重新讀取權限及不附過時網址，並保持原資料、跨店、電話隱私、日期寬度、撤權、部分資料與不確定結果各斷言。"
 }

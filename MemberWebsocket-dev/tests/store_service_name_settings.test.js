@@ -38,3 +38,11 @@ test('calendar month horizon distinguishes omitted, null, zero, and invalid valu
  for(const maxAdvanceMonths of [-1,13,1.5,'1',true,{},[]])
   await assert.rejects(read({maxAdvanceMonths}),error=>error?.code==='PLATFORM_INVALID_INPUT');
 });
+
+test('optional reservation copy URL setting accepts only a boolean and preserves omitted old-client value', async () => {
+ assert.equal(Object.hasOwn(await read({}),'appendFrontdeskCopyLink'),false);
+ for (const appendFrontdeskCopyLink of [true,false])
+  assert.equal((await read({appendFrontdeskCopyLink})).appendFrontdeskCopyLink,appendFrontdeskCopyLink);
+ for (const appendFrontdeskCopyLink of [null,0,1,'true','false',{},[]])
+  await assert.rejects(read({appendFrontdeskCopyLink}),error=>error?.code==='PLATFORM_INVALID_INPUT');
+});

@@ -1318,16 +1318,19 @@ test('TICKET_BOOKING_POLICY_ENTRY — point and event views explain service-spec
   await expect(p.locator('#bookingAdminSnapshotLocationRequired')).toBeVisible();
 });
 test('BOOKING_SHARED_SETTINGS — overnight hours, advance window, common time without global reminder',async({page:p},info)=>{
-  Object.assign(info.fixture.settings,{slotBufferMinutes:10,maxEndOverrunMinutes:30});
+  Object.assign(info.fixture.settings,{slotBufferMinutes:10,maxEndOverrunMinutes:30,frontdeskCopySettingAvailable:true,appendFrontdeskCopyLink:true});
   await booking(p,'bookingAdminSettingsSubtab');await fill(p,'bookingAdminStartTime','20:00');await fill(p,'bookingAdminEndTime','02:00');await fill(p,'bookingAdminSlotInterval','15');
   await expect(p.locator('#bookingAdminSlotBufferMinutes,#bookingAdminMaxEndOverrunMinutes')).toHaveCount(0);
   await fill(p,'bookingAdminAdvanceDays','1');await fill(p,'bookingAdminMaxAdvanceDays','30');await fill(p,'bookingAdminMaxAdvanceMonths','1');await fill(p,'bookingAdminPhoneNumber','06-1234567');await fill(p,'bookingAdminStoreServiceMinutes','15');
+  await expect(p.locator('#bookingAdminAppendFrontdeskCopyLink')).toBeChecked();
+  await p.locator('#bookingAdminAppendFrontdeskCopyLink').uncheck();
   await p.locator('#bookingAdminSnapshotLocationRequired').check();
   await p.evaluate(() => window.TicketLocationEditors.snapshot.set([{name:'QA 指定門市',latitude:25.033964,longitude:121.564468,radiusMeters:100}]));
   await expect(p.locator('#bookingAdminReminderEnabled, #bookingAdminReminderTime')).toHaveCount(0);await click(p,'bookingAdminSaveSettingsButton');
   await expect.poll(()=>calls(info.fixture,'admin.booking.settings.save').length).toBe(1);await expect(p.locator('#bookingAdminSettingsMessage')).toContainText('儲存');
-  expect(info.fixture.settings).toMatchObject({workEndTime:'02:00',maxAdvanceMonths:1,phoneBookingNumber:'06-1234567',snapshotLocationRequired:true,slotBufferMinutes:10,maxEndOverrunMinutes:30});
+  expect(info.fixture.settings).toMatchObject({workEndTime:'02:00',maxAdvanceMonths:1,phoneBookingNumber:'06-1234567',snapshotLocationRequired:true,slotBufferMinutes:10,maxEndOverrunMinutes:30,appendFrontdeskCopyLink:false});
   await p.reload();await booking(p,'bookingAdminSettingsSubtab');await expect(p.locator('#bookingAdminPhoneNumber')).toHaveValue('06-1234567');await expect(p.locator('#bookingAdminMaxAdvanceMonths')).toHaveValue('1');
+  await expect(p.locator('#bookingAdminAppendFrontdeskCopyLink')).not.toBeChecked();
   await expect(p.locator('#bookingAdminSnapshotLocationRequired')).toBeChecked();await p.locator('#bookingAdminSnapshotLocationRequired').uncheck();
   await click(p,'bookingAdminSaveSettingsButton');await expect.poll(()=>info.fixture.settings.snapshotLocationRequired).toBe(false);
   for(const call of calls(info.fixture,'admin.booking.settings.save')){
@@ -1335,6 +1338,13 @@ test('BOOKING_SHARED_SETTINGS — overnight hours, advance window, common time w
     expect(Object.hasOwn(call.payload, 'maxEndOverrunMinutes')).toBe(false);
   }
   expect(info.fixture.settings).toMatchObject({slotBufferMinutes:10,maxEndOverrunMinutes:30});
+  info.fixture.settings.frontdeskCopySettingAvailable=false;
+  await p.reload();await booking(p,'bookingAdminSettingsSubtab');
+  await expect(p.locator('#bookingAdminAppendFrontdeskCopyLink')).toBeHidden();
+  await fill(p,'bookingAdminAdvanceDays','2');await click(p,'bookingAdminSaveSettingsButton');
+  await expect.poll(()=>calls(info.fixture,'admin.booking.settings.save').length).toBe(3);
+  expect(Object.hasOwn(calls(info.fixture,'admin.booking.settings.save').at(-1).payload,'appendFrontdeskCopyLink')).toBe(false);
+
 });
 test('BOOKING_MESSAGES_SETTINGS — one save, reload, invalid input and conflicting drafts',async({page:p},info)=>{
   await booking(p,'bookingAdminMessagesSubtab');
@@ -1437,12 +1447,22 @@ test('BOOKING_LINE_COPY_LINK — authorized LIFF fallback opens only its booking
     requestedStore=payload.business;
     reads++;
     if (entranceGate) await entranceGate;
-    expect(payload).toEqual({action:'frontdesk.public',business:'fixture-merchant'});
+    expect(payload).toEqual({action:'frontdesk.public',business:'fixture-merchant',includeCopyRoute:true});
     return route.fulfill({json:{ok:true,data:{
       business:'fixture-merchant',frontdesk:{enabled:true,loginChannelId:'2010791619',liffId:'2010791619-fixture-desk'},
+      appendFrontdeskCopyLink:true,frontdeskCopyRoute:'https://liff.line.me/2010791619-fixture-desk?business=fixture-merchant',
     }}});
   });
   const frontdesk='https://liff.line.me/2010791619-fixture-desk?business=fixture-merchant';
+  const completeCopy=async button=>{
+    await button.click();
+    await expect.poll(async()=>Boolean(await button.getAttribute('title'))||Boolean(await p.evaluate(()=>window.lastCopied))).toBe(true);
+    if(await button.getAttribute('title')){
+      expect(await p.evaluate(()=>window.lastCopied)).toBeUndefined();
+      await expect(button).toBeEnabled();await button.click();
+    }
+  };
+
   const target=new URL(p.url());
   target.searchParams.set('directAwardScope','1');
   target.searchParams.set('bookingId',id);
@@ -1454,11 +1474,12 @@ test('BOOKING_LINE_COPY_LINK — authorized LIFF fallback opens only its booking
   await expect(card).toContainText('請按「複製預約內容」將完整資料複製到剪貼簿');
   expect(await p.evaluate(()=>window.lastCopied)).toBeUndefined();
   await expect.poll(()=>requestedStore).toBe('fixture-merchant');
-  await card.locator('.booking-received-summary .booking-copy-button').click();
+  await completeCopy(card.locator('.booking-received-summary .booking-copy-button'));
   await expect.poll(()=>p.evaluate(()=>window.lastCopied)).toMatch(/日期：[0-9-]+\n時間：10:00\n預約人：QA先生\n電話：0912345678/);
   expect((await p.evaluate(()=>window.lastCopied)).endsWith('\n\n'+frontdesk)).toBe(true);
   expect(info.fixture.calls.some(c=>c.payload?.bookingId===id)).toBe(true);
 
+  const readsBeforeRefresh=reads;
   let releaseEntrance;
   entranceGate = new Promise(resolve=>{releaseEntrance=resolve;});
   await p.evaluate(()=>{
@@ -1471,7 +1492,7 @@ test('BOOKING_LINE_COPY_LINK — authorized LIFF fallback opens only its booking
   await copy.click();
   await expect(copy).toHaveText('正在確認櫃檯入口…');
   expect(await p.evaluate(()=>window.lastCopied)).toBeUndefined();
-  await expect.poll(()=>reads).toBe(2);
+  await expect.poll(()=>reads).toBe(readsBeforeRefresh+1);
   entranceGate = null;
   releaseEntrance();
   await expect(copy).toHaveText('請再按一次複製');
@@ -1497,7 +1518,7 @@ test('BOOKING_LINE_COPY_LINK — authorized LIFF fallback opens only its booking
     if(cancelled) await expect(card).toHaveAttribute('data-booking-copy-cancellation','true');
     else expect(await card.getAttribute('data-booking-copy-cancellation')).toBeNull();
     expect(await p.evaluate(()=>window.lastCopied)).toBeUndefined();
-    await card.locator('.booking-received-summary .booking-copy-button').click();
+    await completeCopy(card.locator('.booking-received-summary .booking-copy-button'));
     await expect.poll(()=>p.evaluate(()=>window.lastCopied)).toMatch(cancelled
       ? /^------取消預約-----\n日期：[0-9-]+\n時間：10:00\n預約人：QA先生\n電話：0912345678/
       : /^日期：[0-9-]+\n時間：10:00/);
@@ -1508,10 +1529,10 @@ test('BOOKING_LINE_COPY_LINK — authorized LIFF fallback opens only its booking
   await p.goto(target.href);
   await expect(card).toHaveAttribute('data-booking-id',id);
   expect(await card.getAttribute('data-booking-copy-cancellation')).toBeNull();
-  await card.locator('.booking-received-summary .booking-copy-button').click();
+  await completeCopy(card.locator('.booking-received-summary .booking-copy-button'));
   await expect.poll(()=>p.evaluate(()=>window.lastCopied)).toMatch(/^日期：[0-9-]+\n時間：10:00/);
 });
-test('BOOKING_QUEUE_COLLAPSIBLE — four summary fields and original actions only after opening',async({page:p},info)=>{
+test('BOOKING_QUEUE_COLLAPSIBLE — five summary fields, compact copy and original actions only after opening',async({page:p},info)=>{
   seedBooking(info.fixture);
   await booking(p,'bookingAdminQueueSubtab');
   const row=p.locator('#bookingAdminQueue > [data-booking-id="booking-1"]');
@@ -1519,9 +1540,10 @@ test('BOOKING_QUEUE_COLLAPSIBLE — four summary fields and original actions onl
   await expect(summary).toBeVisible();
   const summaryFields=()=>summary.evaluate(node=>JSON.stringify([...node.children].filter(field=>field.matches('span,strong')).map(field=>field.textContent)));
   await expect.poll(summaryFields).toBe(JSON.stringify([
-    `日期：${today()}`,'預約時間：10:00','預約人：QA先生','電話：0912345678',
+    `日期：${today()}`,'預約時間：10:00','預約人：QA先生','電話：0912345678','預約項目：QA service',
   ]));
   await expect(summary.locator('strong')).toHaveText('預約人：QA先生');
+  await expect(summary.locator('.booking-compact-copy-button')).toBeVisible();
   await expect(row.getByRole('button',{name:'確認預約',includeHidden:true})).toBeHidden();
   // Only Chromium simulates native keyboard activation; the DOM lane clicks the same disclosure.
   if(typeof summary.press==='function')await summary.press('Enter');
@@ -2484,7 +2506,7 @@ for(const width of [390,1280])test('BOOKING_CANCELLATION_COPY_'+width+' — actu
  const card=p.locator('#bookingCancellationReviewList details.booking-general-collapsible');
  await expect(card).toHaveCount(1);await expect(card).not.toHaveAttribute('open','');
  const compact=card.locator('summary.booking-general-compact-summary');
- await expect(compact).toContainText('日期：2026-12-31');await expect(compact).toContainText('預約人：QA先生');
+ await expect(compact).toContainText('日期：2026-12-31');await expect(compact).toContainText('預約人：QA先生');await expect(compact).toContainText('預約項目：QA service');
  await compact.locator('.booking-compact-copy-button').click();await expect(card).not.toHaveAttribute('open','');
  await compact.click();await expect(card).toHaveAttribute('open','');await expect(card.locator('.booking-received-summary')).toBeVisible();
  await card.locator('.booking-received-summary .booking-copy-button').click();

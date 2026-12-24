@@ -208,3 +208,58 @@ test('shared frontdesk foundation: root-only explicit grants, current Login iden
   }
  }finally{await h.db.close();}
 });
+
+test('copy entrance: exact merchant feature, saved preference, root consent and effective source route',async()=>{
+ const {PGlite}=require('@electric-sql/pglite');const db=new PGlite();
+ const a='10000000-0000-4000-8000-000000000001',b='10000000-0000-4000-8000-000000000002';
+ const schema='business_'+a.replaceAll('-',''),other='business_'+b.replaceAll('-','');
+ try {
+  await db.exec(`create role anon;create role authenticated;create role service_role;
+   create schema platform_private;create schema ${schema};create schema ${other};
+   create table platform_private.tenants(id uuid primary key,slug text,owner_line_user_id text,status text,runtime_schema text,features jsonb,expires_at timestamptz,module_line jsonb);
+   create table platform_private.admin_qualifications(applicant_line_user_id text primary key,status text);
+   insert into platform_private.admin_qualifications values('owner-a','approved'),('owner-b','approved');
+   insert into platform_private.tenants values
+    ('${a}','shop-a','owner-a','active','${schema}','{"booking":true,"frontdesk":true}',now()+interval '1 day','{"booking":{"frontdesk":{"enabled":true,"liffId":"2010111999-local","loginChannelId":"2010111999"}}}'),
+    ('${b}','shop-b','owner-b','active','${other}','{"booking":true,"frontdesk":true}',now()+interval '1 day','{"booking":{"frontdesk":{"enabled":true,"liffId":"2010111998-other","loginChannelId":"2010111998"}}}');
+   create table ${schema}.booking_settings(id int primary key,append_frontdesk_copy_link boolean not null);
+   create table ${other}.booking_settings(id int primary key,append_frontdesk_copy_link boolean not null);
+   insert into ${schema}.booking_settings values(1,true);insert into ${other}.booking_settings values(1,false);
+   create table platform_private.shared_frontdesk_portal(singleton boolean,enabled boolean,liff_id text,login_channel_id text);
+   insert into platform_private.shared_frontdesk_portal values(true,true,'2010111222-shared','2010111222');
+   create table platform_private.shared_frontdesk_stores(tenant_id uuid,enabled boolean);
+   create table platform_private.shared_frontdesk_merchant_consents(tenant_id uuid,enabled boolean);
+   -- Existing source eligibility has its own integration suite. Inject only
+   -- its already-authorized return contract for resolving the public URL.
+   create table platform_private.fixture_effective_source(tenant_id uuid,route jsonb);
+   create function platform_private.merchant_frontdesk_shared_active(t platform_private.tenants) returns jsonb
+   language sql as $$select route from platform_private.fixture_effective_source where tenant_id=t.id$$;
+  `);
+  const tenantFn=sql('20261119150000_frontdesk_independent_feature_grant.sql');
+  await db.exec(tenantFn.slice(tenantFn.indexOf('create or replace function platform_private.frontdesk_tenant'),tenantFn.indexOf('create or replace function public.platform_frontdesk_admin')));
+  const migration='20261224006700_booking_copy_frontdesk_route.sql';
+  if(require('node:fs').existsSync(path.join(__dirname,'../../supabase/migrations',migration)))await db.exec(sql(migration));
+  const read=async id=>(await db.query('select public.platform_booking_copy_frontdesk($1) r',[id])).rows[0].r;
+  const expected=route=>({business:'shop-a',appendFrontdeskCopyLink:true,frontdeskCopyRoute:route});
+  const local='https://liff.line.me/2010111999-local?business=shop-a';
+  assert.deepEqual(await read(a),expected(local));
+  assert.deepEqual(await read(b),{business:'shop-b',appendFrontdeskCopyLink:false,frontdeskCopyRoute:''});
+  await db.query('insert into platform_private.shared_frontdesk_stores values($1,true)',[a]);
+  assert.deepEqual(await read(a),expected(local),'root grant alone not active');
+  await db.query('insert into platform_private.shared_frontdesk_merchant_consents values($1,true)',[a]);
+  assert.deepEqual(await read(a),expected('https://liff.line.me/2010111222-shared?business=shop-a'));
+  await db.query('insert into platform_private.fixture_effective_source values($1,$2)',[a,{business:'shop-b',liffId:'2010111998-other',loginChannelId:'2010111998',envelope:'private',staff:'private'}]);
+  assert.deepEqual(await read(a),expected('https://liff.line.me/2010111998-other?business=shop-b&targetBusiness=shop-a'));
+  await db.query("update platform_private.fixture_effective_source set route=route||'{\"liffId\":\"bad\"}'::jsonb where tenant_id=$1",[a]);
+  assert.deepEqual(await read(a),expected(''),'invalid authoritative source cannot fall back');
+  await db.exec('delete from platform_private.fixture_effective_source;update platform_private.shared_frontdesk_merchant_consents set enabled=false');
+  assert.deepEqual(await read(a),expected(local));
+  await db.exec(`update ${schema}.booking_settings set append_frontdesk_copy_link=false`);
+  assert.deepEqual(await read(a),{business:'shop-a',appendFrontdeskCopyLink:false,frontdeskCopyRoute:''});
+  await db.exec(`update platform_private.tenants set features='{"booking":true,"frontdesk":false}' where id='${a}'`);
+  await assert.rejects(read(a),/FRONTDESK_UNAVAILABLE/);
+  await assert.rejects(read('10000000-0000-4000-8000-000000000099'),/FRONTDESK_UNAVAILABLE/);
+  const grants=(await db.query("select has_function_privilege('anon','public.platform_booking_copy_frontdesk(uuid)','execute') a,has_function_privilege('authenticated','public.platform_booking_copy_frontdesk(uuid)','execute') b,has_function_privilege('service_role','public.platform_booking_copy_frontdesk(uuid)','execute') s")).rows[0];
+  assert.deepEqual(grants,{a:false,b:false,s:true});
+ }finally{await db.close()}
+});

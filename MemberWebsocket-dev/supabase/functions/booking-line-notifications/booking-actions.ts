@@ -4,9 +4,13 @@ export const withCancellationHeader = (text:string):string =>
   (globalThis as any).BookingCopyText.withCancellationHeader(text);
 export const withFrontdeskLink = (text:string, route:string, business:string):string =>
   (globalThis as any).BookingCopyText.withFrontdeskLink(text,route,business);
-export const frontdeskRouteForStore = (context: any):string =>
-  (globalThis as any).BookingCopyText.frontdeskRouteForStore(
-    {business:context?.slug,frontdesk:context?.module_line?.booking?.frontdesk}, context?.slug);
+export async function frontdeskRouteForStore(db:any,business:string):Promise<string> {
+  try {
+    const result=await db.rpc('platform_booking_copy_frontdesk');
+    if(result.error||typeof result.data?.frontdeskCopyRoute!=='string'||result.data.appendFrontdeskCopyLink!==true)return '';
+    return (globalThis as any).BookingCopyText.frontdeskRouteForStore(result.data,business);
+  } catch { return ''; }
+}
 const STORE = '00000000-0000-4000-8000-000000000010';
 export async function loadAdminCopyText(db: any, bookingId: string): Promise<{copyText:string;status:string}> {
   const [booking, participants] = await Promise.all([

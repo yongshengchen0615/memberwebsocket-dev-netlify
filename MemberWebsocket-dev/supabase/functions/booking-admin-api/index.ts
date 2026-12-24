@@ -54,6 +54,7 @@ function mapDatabaseError(error: unknown): ApiError {
   const message = `${raw?.message || ""} ${raw?.details || ""}`;
   const rules: Array<[string, number, string, string]> = [
     ["BOOKING_TECHNICIAN_UNAVAILABLE",409,"BOOKING_TECHNICIAN_UNAVAILABLE","此時段不在技師可服務時間內，請重新選擇。"],
+    ["FRONTDESK_UNAVAILABLE",403,"FRONTDESK_UNAVAILABLE","櫃檯功能尚未開啟。"],
     ["BOOKING_SETTINGS_CONFLICT", 409, "BOOKING_SETTINGS_CONFLICT", "預約共用設定已被其他操作更新，請重新整理後再試。"],
     ["BOOKING_SETTINGS_MISSING", 503, "BOOKING_SETTINGS_MISSING", "預約共用設定尚未完成。"],
     ["INVALID_WORK_HOURS", 400, "INVALID_WORK_HOURS", "工作時段至少 5 分鐘，且不可為零長度。"],
@@ -154,6 +155,8 @@ function settingsClient(row: any, storeService?: any): Json {
     minAdvanceDays: Number(row?.min_advance_days || 0),
     maxAdvanceDays: Number(row?.max_advance_days || 0),
     maxAdvanceMonths: row?.max_advance_months ?? null,
+    appendFrontdeskCopyLink: row?.append_frontdesk_copy_link !== false,
+    frontdeskCopySettingAvailable: businessContext()?.features?.frontdesk === true,
     pendingBookingLimit: Number(row?.pending_booking_limit ?? 0),
     phoneBookingNumber: String(row?.phone_booking_number || ""),
     storeServiceMinutes: Number(storeService?.duration_minutes || 10),
@@ -413,8 +416,18 @@ async function settingsSave(supabase: SupabaseClient, identity: Identity, body: 
     || !Number.isInteger(pendingBookingLimit) || pendingBookingLimit < 0 || pendingBookingLimit > 100)) {
     throw new ApiError(400, "INVALID_PENDING_BOOKING_LIMIT", "每位用戶待確認預約上限必須介於 0–100 筆；0 代表不限制。");
   }
-  const result = await supabase.rpc(maxAdvanceMonths === undefined ? "save_booking_shared_settings_v13" : "save_booking_shared_settings_v14", {
-    ...(maxAdvanceMonths === undefined ? {} : { p_max_advance_months: maxAdvanceMonths }),
+  const appendFrontdeskCopyLink = body.appendFrontdeskCopyLink;
+  if (appendFrontdeskCopyLink !== undefined) {
+    if (typeof appendFrontdeskCopyLink !== "boolean")
+      throw new ApiError(400,"PLATFORM_INVALID_INPUT","請選擇是否附上櫃檯入口網址。");
+    if (businessContext()?.features?.frontdesk !== true)
+      throw new ApiError(403,"FRONTDESK_UNAVAILABLE","櫃檯功能尚未開啟。");
+  }
+  const result = await supabase.rpc(appendFrontdeskCopyLink !== undefined ? "save_booking_shared_settings_v15"
+    : maxAdvanceMonths === undefined ? "save_booking_shared_settings_v13" : "save_booking_shared_settings_v14", {
+    ...(appendFrontdeskCopyLink !== undefined ? { p_append_frontdesk_copy_link: appendFrontdeskCopyLink,
+      p_change_max_advance_months: maxAdvanceMonths !== undefined, p_max_advance_months: maxAdvanceMonths ?? null }
+      : maxAdvanceMonths === undefined ? {} : { p_max_advance_months: maxAdvanceMonths }),
     p_pending_booking_limit: pendingBookingLimit ?? null,
     p_store_service_name: storeServiceName ?? null,
     p_max_end_overrun_minutes: usesRoster ? null : body.maxEndOverrunMinutes ?? null,
