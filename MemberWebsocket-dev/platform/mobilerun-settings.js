@@ -85,7 +85,7 @@
     const replyEnabled=input(replyForm,'啟用 LINE 預約回覆辨識','input',{type:'checkbox',disabled:true});
     replyEnabled.parentElement.className='mobilerun-confirm';
     const replyMinutes=input(replyForm,'檢查間隔（分鐘）','input',{type:'number',min:1,max:1440,step:1,inputMode:'numeric',disabled:true});
-    const replyRooms=node('fieldset');replyRooms.append(node('legend','辨識聊天室'));replyForm.append(replyRooms);
+    const replyRooms=node('p');replyRooms.className='hint';replyForm.append(replyRooms);
     const replyReviews=node('div');replyForm.append(replyReviews);
     const replyStatus=live(replyForm);
     const replyActions=node('div');replyActions.className='form-actions';replyForm.append(replyActions);
@@ -96,7 +96,6 @@
       const unavailable=state.busy||replyBusy||!replyData;
       replyEnabled.disabled=unavailable;
       replyMinutes.disabled=unavailable||!replyEnabled.checked;
-      replyRooms.disabled=replyMinutes.disabled;
       replySave.disabled=unavailable;
       replyReload.disabled=state.busy||replyBusy;
     }
@@ -104,13 +103,7 @@
       if(typeof value?.enabled!=='boolean'||!Number.isInteger(value.intervalMinutes)||value.intervalMinutes<1||value.intervalMinutes>1440||!Array.isArray(value.rooms))
         throw Error('目前無法讀取辨識設定。');
       replyData=value;replyEnabled.checked=value.enabled;replyMinutes.value=String(value.intervalMinutes);
-      replyRooms.replaceChildren(node('legend','辨識聊天室'));
-      for(const room of value.rooms){
-        if(typeof room.id!=='string'||typeof room.name!=='string')continue;
-        const field=input(replyRooms,room.name,'input',{type:'checkbox',value:room.id,checked:room.selected===true});
-        field.parentElement.className='mobilerun-confirm';
-      }
-      if(!value.rooms.length)replyRooms.append(node('p','請先儲存此商家的轉傳聊天室。'));
+      replyRooms.textContent=value.rooms.length?'自動沿用此商家已設定的所有預約轉傳聊天室（'+value.rooms.length+' 個）。':'目前沒有已設定的預約轉傳聊天室；新增後自動沿用。';
       replyReviews.replaceChildren();
       for(const review of (Array.isArray(value.reviews)?value.reviews.slice(0,20):[])){
         const reason={source_unverified:'回覆來源待人工確認',read_uncertain:'讀取結果不明'}[review.reason];
@@ -134,16 +127,15 @@
     replyEnabled.addEventListener('change',syncReply);
     replyForm.addEventListener('submit',async event=>{
       event.preventDefault();if(state.busy||replyBusy||!replyData||view!==state)return;
-      const destinations=Array.from(replyRooms.querySelectorAll('input:checked'),input=>input.value);
       const intervalMinutes=Number(replyMinutes.value);
       if(!Number.isInteger(intervalMinutes)||intervalMinutes<1||intervalMinutes>1440||
-          (replyEnabled.checked&&!destinations.length)){
-        replyStatus.textContent='請設定 1–1440 分鐘，啟用時至少勾選一個聊天室。';return;
+          (replyEnabled.checked&&!replyData.enabled&&!replyData.rooms.length)){
+        replyStatus.textContent='請設定 1–1440 分鐘，首次啟用須先儲存預約轉傳聊天室。';return;
       }
       const seq=++replySequence;replyBusy=true;lock(true);replyStatus.textContent='正在儲存…';
       try{
         const value=await request(prefix+'reply.save',{tenantId,enabled:replyEnabled.checked,intervalMinutes,
-          destinations,revision:replyData.revision??null});
+          revision:replyData.revision??null});
         if(view===state&&seq===replySequence){readReply(value);replyStatus.textContent='已儲存辨識設定。';}
       }catch{if(view===state&&seq===replySequence){replyData=null;replyStatus.textContent='無法確認是否儲存，請重新讀取後再操作。';}}
       finally{if(view===state&&seq===replySequence){replyBusy=false;lock(false);}}
@@ -297,7 +289,7 @@
             ? '此商家目前設定為不轉傳。'
             : data.testDispatchAvailable?'目前使用此商家專用聊天室。':'可以預先設定；此商家目前未開放實際轉傳。';
       info.textContent='';
-      replyData=null;replySection.open=false;replySection.hidden=data.testDispatchAvailable!==true;replyRooms.replaceChildren(node('legend','辨識聊天室'));replyReviews.replaceChildren();syncReply();
+      replyData=null;replySection.open=false;replySection.hidden=data.testDispatchAvailable!==true;replyRooms.textContent='';replyReviews.replaceChildren();syncReply();
     }
     async function load() {
       const seq=++state.fetchSequence;

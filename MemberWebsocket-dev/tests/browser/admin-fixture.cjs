@@ -37,9 +37,9 @@ function transport(s, action, p={}, slug='api',record=true) {
   if(action==='platform.mobilerun.reply.read'||action==='platform.mobilerun.reply.save'){
     if(!s.replySettings||p.business!=='fixture-merchant'||p.idToken!=='local-fixture'||s.operatorCapabilities?.bookingSettings?.shared===false)throw Object.assign(new Error('QA denied'),{code:'BUSINESS_FORBIDDEN'});
     if(action.endsWith('save')){
-      const fields=['business','destinations','enabled','idToken','intervalMinutes','revision'];
+      const fields=['business','enabled','idToken','intervalMinutes','revision'];
       if(Object.keys(p).sort().join(',')!==fields.sort().join(',')||p.revision!==s.replySettings.revision)throw Object.assign(new Error('QA revision'),{code:'RELAY_CONFIG_CONFLICT'});
-      s.replySettings={...s.replySettings,enabled:p.enabled,intervalMinutes:p.intervalMinutes,revision:'20000000-0000-4000-8000-000000000099',rooms:s.replySettings.rooms.map(room=>({...room,selected:p.destinations.includes(room.id)}))};
+      s.replySettings={...s.replySettings,enabled:p.enabled,intervalMinutes:p.intervalMinutes,revision:'20000000-0000-4000-8000-000000000099',rooms:s.replySettings.rooms.map(room=>({...room,selected:true}))};
     }
     return structuredClone(s.replySettings);
   }

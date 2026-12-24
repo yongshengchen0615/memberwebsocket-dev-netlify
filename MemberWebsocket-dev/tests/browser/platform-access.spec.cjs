@@ -9203,7 +9203,7 @@ test('AC-952-UI-001 reply recognition is default off and explicitly saves scoped
   const request=async(action,body)=>{
    window.replyCalls.push({action,body});
    if(action.endsWith('reply.read'))return {enabled:false,intervalMinutes:60,revision:null,rooms:[room],reviews:[{checkedAt:'2026-12-23T10:00:00Z',reason:'source_unverified',count:1}]};
-   if(action.endsWith('reply.save'))return {enabled:body.enabled,intervalMinutes:body.intervalMinutes,revision:'saved',rooms:[{...room,selected:body.destinations.includes(room.id)}]};
+   if(action.endsWith('reply.save'))return {enabled:body.enabled,intervalMinutes:body.intervalMinutes,revision:'saved',rooms:[{...room,selected:true}]};
    return {mode:'dedicated',names:[room.name],revision:'route-v1',epoch:'route-e1',testDispatchAvailable:true};
   };
   window.RootMobilerunSettings.open(document.querySelector('#relay'),request,{id:'shop-one',name:'甲商家'});
@@ -9215,11 +9215,12 @@ test('AC-952-UI-001 reply recognition is default off and explicitly saves scoped
  await expect(page.getByText('目前儲存設定不會啟動手機或通知會員',{exact:false})).toBeVisible();
  await enabled.check();
  await page.getByLabel('檢查間隔（分鐘）').fill('25');
- await page.getByLabel('甲櫃檯',{exact:true}).check();
+ await expect(page.getByLabel('甲櫃檯',{exact:true})).toHaveCount(0);
+ await expect(page.getByText('自動沿用此商家已設定的所有預約轉傳聊天室（1 個）。',{exact:true})).toBeVisible();
  await page.getByRole('button',{name:'儲存辨識設定'}).click();
  await expect(page.getByRole('status').filter({hasText:'已儲存辨識設定'})).toBeVisible();
  expect(await page.evaluate(()=>window.replyCalls.filter(c=>c.action.endsWith('reply.save')))).toEqual([{
-  action:'platform.root.mobilerun.reply.save',body:{tenantId:'shop-one',enabled:true,intervalMinutes:25,destinations:['a-room'],revision:null}
+  action:'platform.root.mobilerun.reply.save',body:{tenantId:'shop-one',enabled:true,intervalMinutes:25,revision:null}
  }]);
  await enabled.uncheck();
  await page.getByRole('button',{name:'儲存辨識設定'}).click();

@@ -1944,5 +1944,86 @@ test('AC-REPLY-CONFIRM: real quoted-reply transaction invokes the existing membe
   assert.equal(await one(`select status v from ${os}.bookings where id=$1`,[human.id]),'confirmed');
   assert.deepEqual(await one("select results v from platform_private.mobilerun_reply_scans where id=$1",[staleScan]),[{reference:refB,decision:'review'}]);
   assert.equal(await one('select count(*)::int v from net.calls'),0,'no live outgoing HTTP');
+  // Roll the existing deployment forward without rewriting historical room receipts.
+  const inherit=resolve(__dirname,'../../supabase/migrations/20261224120000_mobilerun_reply_inherit_rooms.sql');
+  await db.exec(readFileSync(inherit,'utf8'));
+  const readSettings=()=>one("select public.platform_mobilerun_reply_settings($1,$2,null,true,'read') v",[root,other.id]);
+  const beforeInherit=await readSettings();
+  const saved=await one("select public.platform_mobilerun_reply_settings($1,$2,null,true,'save',true,25,null,$3) v",[root,other.id,beforeInherit.revision]);
+  assert.equal(saved.enabled,true);assert.equal(saved.intervalMinutes,25);
+  const changeRooms=async names=>{
+    const cfg=await one("select public.platform_mobilerun_route_settings($1,$2,'read',null,null,null,null) v",[root,other.id]);
+    return one('select public.platform_mobilerun_save_enabled_route($1,$2,$3,$4,$5::text[]) v',[root,other.id,cfg.epoch,cfg.revision,names]);
+  };
+  const extraRoom='合成第二櫃檯';
+  await changeRooms([room,extraRoom]);
+  const afterAdd=await readSettings();
+  assert.equal(afterAdd.revision,saved.revision,'forwarding edits do not replace reply settings revision');
+  assert.equal(afterAdd.rooms.length,2);assert.ok(afterAdd.rooms.every(r=>r.selected),'all active forwarding rooms automatically included');
+  const extraId=afterAdd.rooms.find(r=>r.name===extraRoom).id;
+  const candidates=async id=>(await db.query('select reference from platform_private.mobilerun_reply_candidates($1,$2,20)',[other.id,id])).rows.map(r=>r.reference);
+  assert.deepEqual(await candidates(extraId),[],'new room has never received old original');
+  const newcomer='U'+'8'.repeat(32),newMember=await one(`insert into ${os}.members(line_user_id,member_code,invite_code,status,membership_status,is_test_account)
+    values($1,'QA-INHERITED','ABCD123458','active','active',true) returning id v`,[newcomer]);
+  await db.query(`update ${os}.members set is_test_account=false where id=$1`,[newMember]);
+  const newBooking=await one(`select (${os}.create_group_booking_request_v2($1,$2,current_date+3,'14:00',$3,'')).id v`,
+    ['BOOK-'+crypto.randomUUID(),newMember,[{technicianId:null,items:[{serviceId:osvc,quantity:1}]}]]);
+  await emitMemberAudit(os,newcomer,newBooking);
+  const newRef=await one("select reply_reference v from platform_private.mobilerun_dispatch_events where tenant_id=$1 and booking_id=$2 and event_kind='created'",[other.id,newBooking]);
+  assert.ok(newRef);assert.deepEqual(await candidates(extraId),[],'queued not sent');
+  await db.query("update platform_private.mobilerun_booking_relay_jobs set status='sent',provider_task_id=$4 where tenant_id=$1 and booking_id=$2 and destination_id=$3",[other.id,newBooking,extraId,crypto.randomUUID()]);
+  assert.deepEqual(await candidates(extraId),[newRef],'newly added room automatically yields only actually sent pending original');
+  await db.query("update platform_private.mobilerun_booking_relay_lanes set phase='off',lease_id=null,lease_until=null where tenant_id=$1",[other.id]);
+  await db.query("update platform_private.mobilerun_reply_settings set next_check_at=now()-interval '1 minute' where tenant_id=$1",[other.id]);
+  await one('select platform_private.mobilerun_reply_plan_due() v');
+  const newScan=await one("select id v from platform_private.mobilerun_reply_scans where tenant_id=$1 and destination_id=$2 and status='queued'",[other.id,extraId]);
+  assert.ok(newScan);const scanTask=crypto.randomUUID(),scanLease=crypto.randomUUID();
+  await db.query("update platform_private.mobilerun_reply_scans set status='running',provider_task_id=$2 where id=$1",[newScan,scanTask]);
+  await db.query("update platform_private.mobilerun_booking_relay_lanes set phase='owned',lease_id=$2,lease_until=clock_timestamp()+interval '45 seconds' where tenant_id=$1",[other.id,scanLease]);
+  assert.ok(await one('select platform_private.mobilerun_reply_scan_scope($1) v',[newScan]));
+  await changeRooms([room]);
+  assert.equal(await one('select platform_private.mobilerun_reply_scan_scope($1) v',[newScan]),null);
+  assert.deepEqual(await candidates(extraId),[]);
+  assert.equal(await one('select platform_private.mobilerun_reply_authorize_scope($1,$2,$3,$4,$5,$6::uuid[]) v',[other.id,scanLease,newScan,scanTask,extraRoom,[newRef]]),false,'removed room cannot be read even with prior active lease and reference');
+  const lateResult=await one('select public.mobilerun_reply_finish_verified($1,$2,$3,$4,$5::uuid[],array[]::uuid[]) v',[other.id,scanLease,newScan,scanTask,[newRef]]);
+  if(lateResult)assert.equal(await one('select status v from platform_private.mobilerun_reply_scans where id=$1',[newScan]),'cancelled','a stale result only closes the scan');
+  assert.equal(await one(`select count(*)::int v from ${os}.notice_outbox where booking_id=$1 and channel='member'`,[newBooking]),0,'no member confirmation from delayed now-revoked native result');
+  assert.equal(await one(`select status v from ${os}.bookings where id=$1`,[newBooking]),'pending');
+  await changeRooms([]);
+  const empty=await readSettings();assert.equal(empty.enabled,true,'opt-in intent retained with zero rooms');assert.deepEqual(empty.rooms,[]);
+  assert.deepEqual(await candidates(bRoom),[]);
+  await db.query("update platform_private.mobilerun_reply_settings set next_check_at=now()-interval '1 minute' where tenant_id=$1",[other.id]);
+  assert.equal(await one('select platform_private.mobilerun_reply_plan_due() v'),0,'no forwarding rooms creates no new scans');
+  await changeRooms([room,extraRoom]);
+  const restored=await readSettings();assert.equal(restored.enabled,true);assert.equal(restored.revision,saved.revision);
+  const readded=restored.rooms.find(r=>r.name===extraRoom).id;assert.notEqual(readded,extraId);
+  assert.deepEqual(await candidates(readded),[],'same name with new binding never inherits historical sends');
+  await assert.rejects(one("select public.platform_mobilerun_reply_settings($1,$2,null,true,'save',true,25,$3::uuid[],$4) v",[root,other.id,[aRoom],restored.revision]),/RELAY_REPLY_INVALID/);
+  await assert.rejects(one("select public.platform_mobilerun_reply_settings($1,$2,null,true,'save',true,25,$3::uuid[],$4) v",[root,other.id,[extraId],restored.revision]),/RELAY_REPLY_INVALID/);
+  assert.equal((await readSettings()).revision,restored.revision,'rejected stale/foreign room never changes settings');
+  await changeRooms([]);
+  const disabled=await one("select public.platform_mobilerun_reply_settings($1,$2,null,true,'save',false,25,null,$3) v",[root,other.id,restored.revision]);
+  await assert.rejects(one("select public.platform_mobilerun_reply_settings($1,$2,null,true,'save',true,25,null,$3) v",[root,other.id,disabled.revision]),/RELAY_REPLY_INVALID/);
+  await changeRooms([room]);assert.equal((await readSettings()).enabled,false,'explicit opt-out never automatically enables recognition');
+  assert.equal(await one('select count(*)::int v from net.calls'),0,'no live outgoing HTTP');
  }finally{await db.close();}
+});
+
+// Both actual settings DOM implementations use the same inheritance contract.
+test('AC-REPLY-INHERIT-UI: both administrator routes expose only opt-in and interval, never a separate room selector',async()=>{
+const {JSDOM}=require('jsdom');
+const src=file=>readFileSync(resolve(__dirname,'../../',file),'utf8');
+const wait=()=>new Promise(resolve=>setImmediate(resolve));
+
+const d=new JSDOM('<dialog id="relay"></dialog>',{runScripts:'outside-only'}),w=d.window,p=w.document.querySelector('dialog');p.showModal=()=>{p.open=true;};p.close=()=>{p.open=false;};
+let calls=[],rooms=[{id:'a',name:'甲櫃檯',selected:true}];
+w.eval(src('platform/mobilerun-settings.js'));
+await w.RootMobilerunSettings.open(p,async(action,body)=>{calls.push({action,body});if(action.endsWith('reply.read'))return {enabled:false,intervalMinutes:60,revision:null,rooms};if(action.endsWith('reply.save'))return {enabled:body.enabled,intervalMinutes:body.intervalMinutes,revision:'ok',rooms};return {mode:'dedicated',names:['甲櫃檯'],revision:'v1',epoch:'e1',testDispatchAvailable:true};},{id:'shop',name:'合成商家'});
+await wait();let section=p.querySelector('.mobilerun-reply-section');section.open=true;section.dispatchEvent(new w.Event('toggle'));await wait();
+assert.equal(section.querySelectorAll('input[type=checkbox]').length,1,'root no redundant room controls');assert.match(section.textContent,/自動沿用/);section.querySelector('input[type=checkbox]').checked=true;section.querySelector('form').dispatchEvent(new w.Event('submit',{cancelable:true}));await wait();const b=calls.find(x=>x.action.endsWith('reply.save')).body;assert.equal(Object.hasOwn(b,'destinations'),false);assert.equal(b.enabled,true);d.window.close();
+const source=src('admin/booking-panel-core.js');const html=source.slice(source.indexOf('<details id="bookingReplySettings"'),source.indexOf('</details>',source.indexOf('<details id="bookingReplySettings"'))+10);
+const a=new JSDOM(html,{runScripts:'outside-only'}),x=a.window;let serverCalls=[];x.MemberAdminSession={get:()=>({config:{mobilerunReplySettingsPreview:true,supabaseUrl:'https://synthetic.test',business:'fixture'},idToken:'synthetic'})};x.BusinessWorkspace={allows:()=>true};x.fetch=async(url,opts)=>{const body=JSON.parse(opts.body);serverCalls.push(body);return {ok:true,json:async()=>({ok:true,data:{enabled:body.enabled??false,intervalMinutes:body.intervalMinutes??60,revision:null,rooms}})};};
+const c=source.slice(source.indexOf('  let replyUi,'),source.indexOf('  async function context()'));x.eval('function canUseBookingSetting(){return true;}\n'+c+'\nmountReplySettings();');
+section=x.document.querySelector('#bookingReplySettings');section.open=true;section.dispatchEvent(new x.Event('toggle'));await wait();assert.equal(section.querySelectorAll('input[type=checkbox]').length,1,'ordinary admin no redundant room controls');assert.match(section.textContent,/自動沿用/);section.querySelector('input[type=checkbox]').checked=true;section.querySelector('form').dispatchEvent(new x.Event('submit',{cancelable:true}));await wait();const saved=serverCalls.find(x=>x.action.endsWith('reply.save'));assert.equal(Object.hasOwn(saved,'destinations'),false);assert.equal(saved.enabled,true);a.window.close();
+
 });
