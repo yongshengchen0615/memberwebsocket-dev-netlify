@@ -124,7 +124,8 @@ Deno.serve(async request => {
         claim:(permit:string)=>rpc('mobilerun_native_diagnostic_claim',{p_permit:permit}),
         authorize:(permit:string,lease:string)=>rpc('mobilerun_native_diagnostic_authorize',{p_permit:permit,p_lease:lease}),
         finish:(permit:string,lease:string,result:Record<string,boolean>)=>rpc('mobilerun_native_diagnostic_finish',{p_permit:permit,p_lease:lease,p_result:result}),
-        phoneFactory:()=>mobilerunPhone({key:Deno.env.get('MOBILERUN_API_KEY'),deviceId})});
+        phoneFactory:()=>mobilerunPhone({key:Deno.env.get('MOBILERUN_API_KEY'),deviceId,
+          onNativeDiagnostic:({stage,outcome,httpStatus})=>console.info(JSON.stringify({event:'mobilerun_native_diagnostic',stage,outcome,...(httpStatus===undefined?{}:{httpStatus})}))})});
       return Response.json(proof,{headers:{'Cache-Control':'no-store'}});
     }
     if (workerHeader!==null){await run();return respond(204);}

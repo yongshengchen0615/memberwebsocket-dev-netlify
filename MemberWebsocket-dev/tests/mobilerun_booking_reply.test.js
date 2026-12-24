@@ -465,7 +465,7 @@ test('AC-REPLY-PROOF-002: single-use orchestration does not contact provider on 
  const source=require('node:fs').readFileSync(require('node:path').resolve(__dirname,'../supabase/functions/mobilerun-booking-relay/index.ts'),'utf8');
  assert.match(source,/diagnosticHeader!==null&&workerHeader===null\) return respond\(401\)/);
  assert.ok(source.indexOf('!await equal(')<source.indexOf('await runNativeDiagnostic('),'same worker secret checked before diagnostic');
- assert.match(source,/phoneFactory:\(\)=>mobilerunPhone\(\{key:Deno.env.get\('MOBILERUN_API_KEY'\),deviceId\}\)/);
+ assert.match(source,/phoneFactory:\(\)=>mobilerunPhone\(\{key:Deno.env.get\('MOBILERUN_API_KEY'\),deviceId,\s*onNativeDiagnostic:\(\{stage,outcome,httpStatus\}\)=>console.info\(JSON.stringify\(\{event:'mobilerun_native_diagnostic',stage,outcome,/);
  assert.match(source,/Response.json\(proof,\{headers:\{'Cache-Control':'no-store'\}\}\)/);
 });
 
@@ -521,4 +521,63 @@ test('AC-REPLY-LEASE-LOCAL-DEADLINE: event-loop stall after the budget response 
   onObservation:()=>{},fetchImpl:async()=>{posts++;return Response.json({id:'synthetic-task'});}});
  await assert.rejects(phone.submitReplyScan({...scope,id:a,dispatchLease:b}),/REPLY_SCAN_LEASE_BUDGET/);
  assert.equal(posts,0);
+});
+
+test('AC-REPLY-PROOF-003: bounded anonymous diagnostic stages identify actual failure and never change call count or proof',async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const deviceId='10000000-0000-4000-8000-000000000098',chat='櫃檯通知(測試)',key='synthetic-key-no-log',privateText='synthetic-private-text-no-log';
+ const ready={id:deviceId,platform:'android',state:'ready',activeTaskId:null};
+ const goodDevice={stage:'device_get_initial',outcome:'ok',httpStatus:200};
+ const stateEvent=outcome=>({stage:'device_ready_initial',outcome});
+ const outcomeEvent=(stage,outcome,httpStatus)=>({stage,outcome,...(httpStatus===undefined?{}:{httpStatus})});
+ const rawError=()=>new Error('private-error-no-log');
+ const scenarios=[
+  {device:()=>new Response(privateText,{status:403}),events:[outcomeEvent('device_get_initial','http_error',403)]},
+  {device:()=>new Response(privateText,{status:429}),events:[outcomeEvent('device_get_initial','http_error',429)]},
+  {device:()=>{throw rawError()},events:[outcomeEvent('device_get_initial','transport_error')]},
+  {device:()=>{throw new DOMException(privateText,'TimeoutError')},events:[outcomeEvent('device_get_initial','timeout')]},
+  {device:()=>new Response(privateText),events:[outcomeEvent('device_get_initial','invalid_json',200)]},
+  {device:()=>({ok:true,status:200,text:async()=>{throw rawError()}}),events:[outcomeEvent('device_get_initial','body_error',200)]},
+  {device:()=>Response.json({...ready,id:'wrong-private-device'}),events:[goodDevice,stateEvent('identity_mismatch')]},
+  {device:()=>Response.json({...ready,platform:'ios'}),events:[goodDevice,stateEvent('platform_mismatch')]},
+  {device:()=>Response.json({...ready,state:'stopped'}),events:[goodDevice,stateEvent('not_ready')]},
+  {device:()=>Response.json({id:deviceId,platform:'android',state:'ready'}),events:[goodDevice,stateEvent('task_field_missing')]},
+  {device:()=>Response.json({...ready,activeTaskId:123}),events:[goodDevice,stateEvent('task_field_invalid')]},
+  {device:()=>Response.json({...ready,activeTaskId:'private-active-task'}),events:[goodDevice,stateEvent('busy')]},
+  ...[403,429].map(status=>({ui:()=>new Response(privateText,{status}),events:[goodDevice,stateEvent('ready'),outcomeEvent('ui_get_before','http_error',status)]})),
+  {ui:()=>new Response(privateText),events:[goodDevice,stateEvent('ready'),outcomeEvent('ui_get_before','invalid_json',200)]},
+  {ui:()=>new Response('x'.repeat(2000001)),events:[goodDevice,stateEvent('ready'),outcomeEvent('ui_get_before','body_limit',200)]},
+  {ui:()=>Response.json({privateText}),access:true,events:[goodDevice,stateEvent('ready'),outcomeEvent('ui_get_before','ok',200)]},
+ ];
+ for (const s of scenarios){
+  let calls=[],events=[],normal=[];
+  const phone=mobilerunPhone({key,deviceId,onObservation:e=>normal.push(e),onNativeDiagnostic:e=>events.push(e),fetchImpl:async(url,o)=>{
+   assert.equal(o.method,'GET');calls.push(url);
+   if(url.endsWith('/ui-state'))return s.ui();
+   assert.ok(url.endsWith(deviceId));return s.device?s.device():Response.json(ready);
+  }});
+  const proof=await phone.nativeQuoteDiagnostic({chat,reference:a},async()=>true);
+  assert.deepEqual(proof,{sameCredentialAccess:Boolean(s.access),scopeOk:true,rawStructureOk:false,targetUnique:false,jumpVerified:false});
+  assert.deepEqual(events,s.events);assert.equal(calls.length,s.ui?2:1);assert.deepEqual(normal,[]);
+  const serialized=JSON.stringify(events);for(const marker of [deviceId,key,chat,a,privateText,'private-error-no-log','wrong-private-device','private-active-task'])assert.ok(!serialized.includes(marker));
+ }
+ let ordinaryNative=[];
+ const normal=mobilerunPhone({key,deviceId,onNativeDiagnostic:e=>ordinaryNative.push(e),fetchImpl:async()=>Response.json(ready)});
+ assert.deepEqual(await normal.status(),{state:'ready',busy:false});assert.deepEqual(ordinaryNative,[]);
+ for(const empty of [null,'']){
+  const result=async(sink)=>{
+   let events=[],calls=[],reads=0;
+   const phone=mobilerunPhone({key,deviceId,onNativeDiagnostic:(e)=>{events.push(e);sink?.()},fetchImpl:async(url,o)=>{
+    calls.push([url,o.method]);
+    if(url.endsWith('/tap'))return new Response(null,{status:204});
+    if(url.endsWith('/ui-state'))return Response.json(++reads===1?screen([incoming(a,privateText)],chat):screen([outgoing(a)],chat));
+    return Response.json({...ready,activeTaskId:empty});
+   }});
+   return {proof:await phone.nativeQuoteDiagnostic({chat,reference:a},async()=>true),calls,events};
+  };
+  const success=await result(),throws=await result(()=>{throw rawError()});
+  assert.deepEqual(success,throws);assert.deepEqual(Object.values(success.proof),[true,true,true,true,true]);
+  assert.equal(success.calls.length,5);
+  assert.deepEqual(success.events,[goodDevice,stateEvent('ready'),outcomeEvent('ui_get_before','ok',200),outcomeEvent('device_get_before_tap','ok',200),outcomeEvent('device_ready_before_tap','ready'),outcomeEvent('ui_get_after','ok',200)]);
+ }
 });
