@@ -235,8 +235,11 @@
       awaitingDetails = false;
       showView('booking');
       state.startupTiming?.('預約資料就緒');
-      window.requestAnimationFrame?.(() => document.querySelector('.booking-detail-target')?.scrollIntoView?.({block:'center'}));
-      window.dispatchEvent(new CustomEvent('user-tour:ready', { detail: { surface: 'booking', profile: state.profile } }));
+      window.requestAnimationFrame?.(() => {
+        // Linked no-show history is revealed by the date-specific calendar handler.
+        if(!document.getElementById('bookingDayModal')?.hasAttribute('data-no-show-history-only'))document.querySelector('.booking-detail-target')?.scrollIntoView?.({block:'center'});
+      });
+      window.dispatchEvent(new CustomEvent('user-tour:ready', { detail: { surface: 'booking', profile: state.profile, practiceCapabilities: {groupBooking:Number(state.data.settings?.maxPartySize)>1,cancelBooking:state.data.cancellationMode==='direct',modifyBooking:state.data.cancellationMode==='direct',primaryRequired:Boolean(state.data.settings?.primaryTechnicianId&&state.data.settings?.requirePrimaryTechnician!==false&&state.data.settings?.memberPrimaryOptional!==true),reminder:Boolean(document.getElementById('bookingReminderLeadHours'))} } }));
       window.BookingBenefits?.setServiceContext?.(
         bookingBenefitServiceContext(), window.BookingGroupUI?.partySize?.() || 1
       );
