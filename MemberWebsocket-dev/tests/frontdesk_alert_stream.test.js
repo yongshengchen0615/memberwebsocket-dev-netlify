@@ -141,11 +141,14 @@ function frameFor(rows) {
  return { type: 'snapshot', alertSnapshot: { complete: true, rows } };
 }
 
-test('AC-FD-STREAM-007: an idle denial forwards only the expected recovery code', async () => {
- const h=harness(),r=await open(h);
- h.ready();await r.read();
- h.readAs(async()=>{throw Object.assign(Error('private account details'),{status:401,code:'FRONTDESK_IDLE_EXPIRED'});});
- h.change();
- assert.deepEqual(decode(await r.read()),{type:'revoked',status:401,code:'FRONTDESK_IDLE_EXPIRED'});
- assert.equal((await r.read()).done,true);
+test('AC-FD-STREAM-007: an idle denial forwards only the expected recovery codes', async () => {
+ const codes=['FRONTDESK_IDLE_EXPIRED','PORTAL_IDLE_REQUIRED','PORTAL_IDLE_REVOKED','PORTAL_IDLE_EXPIRED'];
+ for(const [status,code,expected] of [...codes.map(c=>[401,c,{type:'revoked',status:401,code:c}]),[401,'UNRELATED',{type:'revoked',status:401}],[401,'PORTAL_IDLE_INVALID',{type:'revoked',status:401}],[403,'PORTAL_IDLE_EXPIRED',{type:'revoked',status:403}]]){
+  const h=harness(),r=await open(h);
+  h.ready();await r.read();
+  h.readAs(async()=>{throw Object.assign(Error('private account details'),{status,code});});
+  h.change();
+  assert.deepEqual(decode(await r.read()),expected);
+  assert.equal((await r.read()).done,true);
+ }
 });

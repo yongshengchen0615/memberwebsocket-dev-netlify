@@ -177,6 +177,31 @@ test('AC-FD-BROWSER-001: both real pages flash only off-tab; in-page status pers
   expect(keys).toHaveLength(old.length+1);expect(keys.slice(0,-1)).toEqual(old);expect(keys.at(-1)).not.toBe(old.at(-1));
  }
  for(const page of [local,shared])expect(await page.evaluate(()=>window.liffActivity)).toEqual({init:2,login:0,logout:0,openWindow:0});
+ // A shortened root policy uses the modern server code; the transport must
+ // preserve it even when the local deadline has not yet elapsed. Repeat the
+ // real return path without weakening the original legacy expiry above.
+ await expect.poll(()=>[...streams.values()].reduce((n,sockets)=>n+sockets.size,0)).toBe(2);
+ await local.evaluate(()=>fixtureSetHidden(true));await shared.evaluate(()=>fixtureSetHidden(true));
+ const secondLocal=beginKeys(sent.filter(x=>x.action==='frontdesk.bootstrap'));
+ const secondShared=beginKeys(sent.filter(x=>x.action==='shared-frontdesk.bootstrap'));
+ emit({type:'revoked',status:401,code:'PORTAL_IDLE_EXPIRED'});
+ await expect(local.locator('#refresh')).toBeHidden();await expect(shared.locator('#refreshPortal')).toBeHidden();
+ await expect(local.locator('#bookings')).toBeEmpty();await expect(local.locator('#account')).toBeEmpty();await expect(shared.locator('#staffPanel')).toBeHidden();
+ await expect(local.locator('#status')).toContainText('返回此頁時將自動重新登入');
+ await expect(shared.locator('#portalStatus')).toContainText('返回此頁時將自動重新登入');
+ await expect.poll(()=>[...streams.values()].reduce((n,sockets)=>n+sockets.size,0)).toBe(0);
+ await local.evaluate(()=>window.dispatchEvent(new Event('online')));await shared.evaluate(()=>window.dispatchEvent(new Event('online')));
+ for(const page of [local,shared])expect(await page.evaluate(()=>window.liffActivity)).toEqual({init:2,login:0,logout:0,openWindow:0});
+ expect(beginKeys(sent.filter(x=>x.action==='frontdesk.bootstrap'))).toEqual(secondLocal);
+ expect(beginKeys(sent.filter(x=>x.action==='shared-frontdesk.bootstrap'))).toEqual(secondShared);
+ await local.evaluate(()=>fixtureSetHidden(false));await shared.evaluate(()=>fixtureSetHidden(false));
+ await expect.poll(()=>beginCount('frontdesk.bootstrap')).toBe(secondLocal.length+1);
+ await expect.poll(()=>beginCount('shared-frontdesk.bootstrap')).toBe(secondShared.length+1);
+ await expect(local.locator('#refresh')).toBeVisible();await expect(shared.locator('#refreshPortal')).toBeVisible();
+ for(const page of [local,shared])expect(await page.evaluate(()=>window.liffActivity)).toEqual({init:3,login:0,logout:0,openWindow:0});
+ for(const [action,old] of [['frontdesk.bootstrap',secondLocal],['shared-frontdesk.bootstrap',secondShared]]){
+  const keys=beginKeys(sent.filter(x=>x.action===action));expect(keys).toHaveLength(old.length+1);expect(keys.slice(0,-1)).toEqual(old);
+ }
  await local.close();await shared.close();
  await expect.poll(()=>[...streams.values()].reduce((n,sockets)=>n+sockets.size,0)).toBe(0);
 });
