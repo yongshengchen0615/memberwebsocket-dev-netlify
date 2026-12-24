@@ -2057,8 +2057,10 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         // The original singleton fallback can resolve an approved tenant even
         // without a business field. Enforce the very same gate before returning
         // its data or using that tenant in a write; never infer it from input.
-        if(body.business===undefined&&application?.tenant)
+        if(body.business===undefined&&application?.tenant){
           await checkAdminIdle(application.tenant.id,application.tenant.portal_idle_policy,scopedIdleMarker);
+          delete body.portalIdle;
+        }
         return {application:application && {...application,tenant:undefined},
           tenant:application?.tenant ? publicTenant(application.tenant) : null};
       };

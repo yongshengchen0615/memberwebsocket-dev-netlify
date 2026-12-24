@@ -55,6 +55,10 @@ test('AC-IDLE-FLP-CONTEXT-001: authorized singleton and explicit merchant projec
    await assert.rejects(h.call('platform_my_application',[other],role),/permission denied/);
    await assert.rejects(h.call('platform_my_merchant_context',[other,singleton.slug,issued()],role),/permission denied/);
   }
+  for(const signature of ['public.platform_my_application(text)','public.platform_my_application_before_portal_idle(text)','public.platform_my_merchant_context(text,text,timestamptz)','public.platform_my_merchant_context_before_portal_idle(text,text,timestamptz)']){
+   for(const role of ['anon','authenticated'])assert.equal((await h.db.query("select has_function_privilege($1,$2,'execute') allowed",[role,signature])).rows[0].allowed,false);
+   assert.equal((await h.db.query("select has_function_privilege('service_role',$1,'execute') allowed",[signature])).rows[0].allowed,true);
+  }
   const q=await h.call('platform_my_admin_qualification',[other]);
   await h.call('platform_review_admin_qualification',[root,q.id,q.version,'suspended','Stop',crypto.randomUUID()]);
   await assert.rejects(h.call('platform_my_merchant_context',[other,singleton.slug,issued()]),/PLATFORM_QUALIFICATION_REQUIRED/);
