@@ -647,3 +647,22 @@ test('AC-REPLY-PROOF-007: diagnostic after a unique native tap distinguishes mis
   for(const marker of [a,b,chat,id,'other'])assert.ok(!JSON.stringify(events).includes(marker));
  }
 });
+
+test('AC-REPLY-PROOF-008: alignment fallback requires an actual full-width row and visible contained native quote content',async()=>{
+ const {nativeDiagnosticTarget}=await import('../supabase/functions/mobilerun-booking-relay/native-reply.mjs');
+ const chat='櫃檯通知(測試)';
+ const centered=native('chat_ui_row_text_message','',[180,600,900,930],[
+  native('chat_ui_replied_original','',[190,630,450,810],[native('chat_ui_content_text',msg(a),[200,640,440,800])]),
+  native('chat_ui_message_text','確認預約',[190,830,450,915])]);
+ assert.equal(nativeDiagnosticTarget(screen([centered],chat),chat,a).target,null,'middle-width row must not be inferred as incoming');
+});
+test('AC-REPLY-PROOF-009: hidden, disabled or out-of-card quote content cannot authorize a native tap',async(t)=>{
+ const {nativeDiagnosticTarget}=await import('../supabase/functions/mobilerun-booking-relay/native-reply.mjs');
+ const chat='櫃檯通知(測試)';
+ const hidden=incoming();hidden.children[0].children[0].isVisibleToUser=false;
+ assert.equal(nativeDiagnosticTarget(screen([hidden],chat),chat,a).target,null,'hidden quote text cannot authorize tap');
+ const disabled=incoming();disabled.children[0].children[0].isEnabled=false;
+ assert.equal(nativeDiagnosticTarget(screen([disabled],chat),chat,a).target,null,'disabled quote content cannot authorize tap');
+ const outside=incoming();outside.children[0].children[0].boundsInScreen.left=100;
+ assert.equal(nativeDiagnosticTarget(screen([outside],chat),chat,a).target,null,'quote content outside its native card cannot authorize tap');
+});

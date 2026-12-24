@@ -26,6 +26,7 @@ function aligned(bounds,screen){
 function rowDirection(bounds,quotes,texts,screen){
   const outer=aligned(bounds,screen);
   if(outer)return outer;
+  if(bounds.left>screen.width*0.05||bounds.right<screen.width*0.95)return null;
   if(texts.length!==1||quotes.length>1)return null;
   const anchors=[...quotes,texts[0]].map(n=>bounded(n,screen));
   if(anchors.some(b=>!b||!contained(b,bounds)))return null;
@@ -76,6 +77,8 @@ function quoteTargetDetails(view,ref,checkText){
     if(!checkText(reply.text)){failures.add('reply_text_invalid');continue;}
     const contents=descendants(quote)?.filter(n=>resource(n,'chat_ui_content_text'))??[];
     if(contents.length!==1){failures.add('quote_content_invalid');continue;}
+    const cb=bounded(contents[0],view.screen);
+    if(!cb||!contained(cb,qb)){failures.add('quote_geometry_invalid');continue;}
     if(!exactLine(contents[0].text,ref)){failures.add('reference_not_exact');continue;}
     matches.push({point:{x:Math.round((qb.left+qb.right)/2),y:Math.round((qb.top+qb.bottom)/2)},original:contents[0].text});
   }
