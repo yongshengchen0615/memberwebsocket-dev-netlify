@@ -314,7 +314,9 @@ for (const [width,height,theme] of [[320,520,'light'],[390,600,'dark'],[1280,840
       window.BookingSystem.request=async()=>({bookings:window.bookingReceiptFixtureRows});
       window.BookingBenefits={getItems:()=>[]};
     },theme);
-    await page.addScriptTag({content:fs.readFileSync(path.join(root,'booking/booking-receipt.js'),'utf8')});
+    // Load the unchanged production asset from the existing same-origin fixture server.
+    // The real page CSP permits self, not inline scripts.
+    await page.addScriptTag({url:baseUrl+'/booking/booking-receipt.js'});
     await summary.press('Enter');
     await expect(details).toHaveAttribute('open','');
     await page.evaluate(()=>window.BookingReceipts.refresh());
