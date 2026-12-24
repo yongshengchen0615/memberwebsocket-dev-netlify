@@ -5,3 +5,6 @@
 .booking-reminder-fieldset small{line-height:1.6}
 .booking-reminder-confirm{margin:.75rem 0;font-weight:600}
 @media(max-width:600px){.booking-reminder-fieldset{padding:.75rem}.booking-reminder-clock select{max-width:100%;width:100%}}
+
+.booking-reminder-clock[hidden],.booking-reminder-unavailable[hidden]{display:none}
+.booking-reminder-unavailable{margin:0;line-height:1.6;color:var(--theme-text);overflow-wrap:anywhere}

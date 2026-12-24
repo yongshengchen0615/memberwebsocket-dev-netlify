@@ -625,3 +625,60 @@ test('optional member legacy transactions keep the actual named technician, repl
   }
  }finally{await h.db.close()}
 });
+
+test('AC-REMINDER-EMPTY: actual member form hides an unavailable reminder choice and restores available times without opting in', async () => {
+  const { JSDOM } = require('jsdom');
+  const root=path.resolve(__dirname,'../..');
+  const dom=new JSDOM(fs.readFileSync(path.join(root,'booking/index.html'),'utf8'),{
+    url:'https://example.test/booking/',runScripts:'outside-only',pretendToBeVisual:true
+  });
+  const w=dom.window;
+  const listen=w.addEventListener.bind(w);
+  w.addEventListener=(type,...args)=>{if(type!=='DOMContentLoaded')listen(type,...args);};
+  w.eval(fs.readFileSync(path.join(root,'booking/app.js'),'utf8').trimEnd().replace(/\}\)\(\);$/, `
+    window.__reminder={state,els,refreshReminderOptions,restoreReminderPreference,reminderPreference,reminderError,reminderReviewChanged:typeof reminderReviewChanged==='function'?reminderReviewChanged:null,openBenefitStep,confirmBooking};
+  })();`));
+  try{
+    const {state,els,refreshReminderOptions,restoreReminderPreference,reminderPreference,reminderError,reminderReviewChanged,openBenefitStep,confirmBooking}=w.__reminder;
+    for(const el of w.document.querySelectorAll('[id]'))els[el.id]=el;
+    const choose=els.bookingReminderLeadHours, unavailable=els.bookingReminderUnavailable;
+    const values=()=>[...choose.options].map(o=>o.value);
+    const prefs=()=>JSON.parse(JSON.stringify(reminderPreference()));
+    const clock=time=>{state.serverClockEpochMs=Date.parse(time);state.serverClockMonotonicMs=w.performance.now();};
+    const slot=(date,time)=>{state.selectedSlot={startAt:date+'T'+time+':00+08:00',startTime:time};};
+    clock('2026-12-24T09:30:00+08:00');slot('2026-12-24','10:00');
+    refreshReminderOptions('none');
+    assert.equal(choose.closest('.booking-reminder-clock').hidden,true);
+    assert.equal(unavailable.hidden,false);assert.equal(unavailable.textContent,'本次預約無可用的提醒時間。');
+    assert.deepEqual(values(),['none']);assert.deepEqual(prefs(),{reminderEnabled:false});assert.equal(reminderError(),'');
+    slot('2026-12-24','12:00');refreshReminderOptions();
+    assert.equal(choose.closest('.booking-reminder-clock').hidden,false);assert.equal(unavailable.hidden,true);
+    assert.deepEqual(values(),['none','1','2']);assert.deepEqual(prefs(),{reminderEnabled:false});
+    refreshReminderOptions('2');state.reminderReviewedPreference=JSON.stringify(prefs());
+    clock('2026-12-24T11:00:00+08:00');refreshReminderOptions();
+    assert.deepEqual(values(),['none']);assert.deepEqual(prefs(),{reminderEnabled:false});
+    assert.equal(reminderReviewChanged(),true,'expired reviewed choice must require explicit review again');
+    // Both stages share the actual write guard. No booking call must be made
+    // when the summary or selected benefits were reviewed with a prior reminder.
+    state.selections=[{serviceId:'service'}];els.bookingDate.value='2026-12-24';
+    let writes=0;w.BookingSystem={request:async()=>{writes++;throw new Error('unexpected write');}};
+    els.bookingConfirmModal.classList.remove('hidden');
+    await openBenefitStep();
+    assert.match(els.bookingConfirmMessage.textContent,/預約內容已變更/);
+    els.bookingConfirmModal.classList.add('hidden');
+    els.bookingBenefitModal.classList.remove('hidden');
+    await confirmBooking(false);
+    assert.match(els.bookingBenefitSubmitMessage.textContent,/提醒時間已更新/);
+    assert.equal(writes,0);
+
+    slot('2026-12-24','14:00');refreshReminderOptions();
+    assert.equal(choose.value,'none','available again never opts the member back in automatically');
+    // Preserve an existing valid saved edit setting when slots are temporarily reloading.
+    state.editing={bookingId:'owned'};
+    const saved={reminderEnabled:true,reminderLeadHours:1};
+    restoreReminderPreference(saved);state.selectedSlot=null;refreshReminderOptions();
+    slot('2026-12-24','14:00');refreshReminderOptions();
+    assert.deepEqual(prefs(),saved);assert.deepEqual(saved,{reminderEnabled:true,reminderLeadHours:1});
+    assert.equal(unavailable.hidden,true);
+  }finally{dom.window.close();}
+});

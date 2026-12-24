@@ -22,6 +22,7 @@
     editing: null,
     legacyReminderTime: null,
     reminderWanted: 'none',
+    reminderReviewedPreference: null,
     reminderBoundaryTimer: 0,
     realtimeUnsubscribe: null,
     bookingRenderCount: 0,
@@ -60,7 +61,7 @@
       'loadingView', 'errorView', 'errorTitle', 'errorMessage', 'joinMemberButton', 'retryButton', 'bookingView',
       'memberName', 'memberProfileName', 'memberCode', 'memberTier',
       'bookingForm', 'servicePicker', 'serviceEmpty', 'selectedServiceList', 'selectedServiceEmpty', 'selectionSummary',
-      'bookingDate', 'slotHint', 'slotGrid', 'retryBookingSlotsButton', 'memberNote', 'bookingReminderLeadHours', 'bookingReminderConfirmSummary', 'formMessage', 'submitBookingButton',
+      'bookingDate', 'slotHint', 'slotGrid', 'retryBookingSlotsButton', 'memberNote', 'bookingReminderLeadHours', 'bookingReminderUnavailable', 'bookingReminderConfirmSummary', 'formMessage', 'submitBookingButton',
       'bookingList', 'bookingEmpty', 'bookingManagementStatus', 'bookingHistoryState', 'bookingHistoryStatus', 'retryBookingHistoryButton', 'bookingConfirmModal', 'closeBookingConfirmButton', 'cancelBookingConfirmButton',
       'bookingConfirmSummary', 'bookingConfirmMessage', 'confirmBookingButton',
       'bookingBenefitModal', 'closeBookingBenefitButton', 'backToBookingReviewButton',
@@ -1144,7 +1145,7 @@
     const prior = select.value;
     if (wanted !== undefined) state.reminderWanted = wanted;
     else if (prior) state.reminderWanted = prior;
-    const desired = state.reminderWanted;
+    let desired = state.reminderWanted;
     const start = reminderStart();
     const options = [['none', '不提醒']];
     const boundaries = [];
@@ -1155,8 +1156,15 @@
       if (state.legacyReminderTime) add('legacy', `保留原設定：前一天 ${state.legacyReminderTime}`, legacyReminderDue(start));
       for (let hours = 1; hours <= 24; hours += 1) add(String(hours), `預約前 ${hours} 小時`, start - hours * 3600000);
     }
+    // With a selected time but no usable advance reminder, the only lawful
+    // preference is off. Do not require the member to select a no-op menu.
+    const unavailable = Number.isFinite(start) && options.length === 1;
+    if (unavailable) desired = state.reminderWanted = 'none';
+    const clock = select.closest?.('.booking-reminder-clock');
+    if (clock) clock.hidden = unavailable;
+    if (els.bookingReminderUnavailable) els.bookingReminderUnavailable.hidden = !unavailable;
     if (!options.some(([value]) => value === desired)) {
-      // Do not silently convert an expired opted-in reminder to no reminder.
+      // When another usable reminder exists, require an explicit replacement or opt-out.
       options.unshift(['', Number.isFinite(start) ? '提醒時間已過，請重新選擇' : '選擇預約時段後確認提醒']);
     }
     const value = options.some(([v]) => v === desired) ? desired : '';
@@ -1174,6 +1182,7 @@
   }
 
   function resetReminderPreference() {
+    state.reminderReviewedPreference = null;
     state.legacyReminderTime = null;
     refreshReminderOptions('none');
   }
@@ -1213,6 +1222,11 @@
       : '';
   }
 
+  function reminderReviewChanged() {
+    return state.reminderReviewedPreference != null &&
+      state.reminderReviewedPreference !== JSON.stringify(reminderPreference());
+  }
+
   function openConfirmation(event) {
     event.preventDefault();
     if (state.submitting) return;
@@ -1222,9 +1236,11 @@
     if (!items.length || !els.bookingDate.value || !state.selectedSlot) {
       return showFormMessage('請完整選擇預約項目、日期與時間。', 'error');
     }
+    refreshReminderOptions();
     const reminderValidation = reminderError();
     if (reminderValidation) return showFormMessage(reminderValidation, 'error');
     const { reminderEnabled, reminderLeadHours, reminderTime } = reminderPreference();
+    state.reminderReviewedPreference = JSON.stringify(reminderPreference());
     els.bookingReminderConfirmSummary.textContent = !reminderEnabled ? 'LINE 提醒：不提醒'
       : reminderTime ? `LINE 提醒：前一天 ${reminderTime}（台北時間）`
       : `LINE 提醒：預約前 ${reminderLeadHours} 小時`;
@@ -1318,7 +1334,8 @@
     if (!state.selectedSlot && state.loadingSlots) return showConfirmMessage('正在重新確認可預約時段，請稍後再繼續。', 'error');
     if (pendingBookingLimitReached()) return showConfirmMessage(pendingBookingLimitMessage(), 'error');
     if (bookingRestricted()) return showConfirmMessage('目前暫停新的線上預約，請聯絡店家。', 'error');
-    if (!selectedItems().length || !els.bookingDate.value || reminderError()) {
+    if (state.reminderReviewedPreference != null) refreshReminderOptions();
+    if (!selectedItems().length || !els.bookingDate.value || reminderError() || reminderReviewChanged()) {
       return showConfirmMessage('預約內容已變更，請返回重新確認。', 'error');
     }
     if (!state.selectedSlot) {
@@ -1411,6 +1428,8 @@
     const items = selectedItems();
     const bookingDate = els.bookingDate.value;
     const startTime = state.selectedSlot?.startTime || '';
+    if (state.reminderReviewedPreference != null) refreshReminderOptions();
+    if (reminderReviewChanged()) return showConfirmMessage('提醒時間已更新，請返回重新確認預約內容。', 'error');
     const reminderValidation = reminderError();
     if (reminderValidation) return showConfirmMessage(reminderValidation, 'error');
     if (!items.length || !bookingDate || !startTime) {
@@ -1933,7 +1952,6 @@
     state.selections = bookingVisibleItems(booking).filter((item) => activeIds.has(item.serviceId))
       .flatMap((item) => Array.from({ length: Number(item.quantity || 1) }, () => ({ serviceId: item.serviceId, selectionId: crypto.randomUUID() })));
     els.memberNote.value = booking.memberNote || '';
-    restoreReminderPreference(booking);
     window.BookingBenefits?.setBookingContext?.(booking.bookingId);
     window.BookingBenefits?.setSelection?.(booking.benefits || []);
     els.bookingDate.value = booking.bookingDate;
@@ -1942,6 +1960,7 @@
     state.selectedSlot = booking.startTime
       ? { startTime: String(booking.startTime), endTime: String(booking.endTime || ''), startAt: booking.startAt, endAt: booking.endAt }
       : null;
+    restoreReminderPreference(booking);
     updateEditingLabel();
     window.dispatchEvent(new CustomEvent('booking:edit', { detail: { date: els.bookingDate.value } }));
     showFormMessage('修改送出後將以新內容暫時保留時段，重新等待櫃檯或管理端確認；原預約時間可能釋出。請確認服務總時長不影響後續預約。', 'success');
