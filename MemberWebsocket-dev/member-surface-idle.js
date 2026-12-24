@@ -89,14 +89,23 @@
       return { previous: state?.generation || '', generation:host.crypto.randomUUID(), fresh: true };
     }
 
+    // Called only after the server verifies a fresh begin belongs to a
+    // different actor in this exact scope. Do not write until its retry is
+    // authorized, and never renew the prior actor's live generation.
+    function rotate(attempt) {
+      const state=read(),now=Date.now();
+      if(!attempt||attempt.fresh||state?.generation!==attempt.generation||!alive(state,now))return null;
+      return {previous:state.generation,generation:host.crypto.randomUUID(),fresh:true,rotation:true};
+    }
+
     function start(attempt) {
       if (!attempt) return false;
       let state = read();
       const now = Date.now();
-      if (attempt.fresh && (state?.generation || '') === attempt.previous && !alive(state, now)) {
+      if (attempt.fresh && (state?.generation || '') === attempt.previous && (attempt.rotation?alive(state,now):!alive(state, now))) {
         state = { generation:attempt.generation, lastActive: now };
         write(state);
-      } else if (!alive(state, now) || (attempt.previous && state.generation !== attempt.previous)) {
+      } else if (!alive(state, now) || state.generation !== attempt.generation) {
         return false;
       }
       stop();
@@ -112,7 +121,7 @@
       if(expected&&state?.generation===expected)write({generation:expected,lastActive:Date.now()-limit});
       stop();
     }
-    return { prepare, start, active, stop, invalidate, generation:()=>generation };
+    return { prepare, rotate, start, active, stop, invalidate, generation:()=>generation };
   }
 
   function createPage(config, onExpire, onActivity) {
@@ -123,7 +132,17 @@
     const modern=config.portalIdlePolicyVersion===2;
     const minutes=Number.isSafeInteger(config.portalIdleMinutes)&&config.portalIdleMinutes>0?config.portalIdleMinutes:15;
     const message = !modern?`已閒置 ${minutes} 分鐘，請重新登入此頁面。`:role==='admin'&&!config.portalIdleMinutes?'登入設定已更新或工作階段已閒置逾時，返回此頁時將自動重新登入。':`已閒置 ${minutes} 分鐘，返回此頁時將自動重新登入。`;
-    let hidden=doc.hidden, away=doc.hidden, waiting=false, returned=false, reloading=false;
+    let hidden=doc.hidden, away=doc.hidden, waiting=false, returned=false, reloading=false, tracking=false;
+    // A desktop can lose focus without becoming hidden. Track this throughout
+    // the active session; it is navigation state, never trusted interaction.
+    function trackAway(event){
+      hidden=doc.hidden;
+      if(event.type==='blur'||hidden)away=true;
+      else if(event.type==='focus'||event.type==='visibilitychange'||(event.type==='pageshow'&&event.persisted))away=false;
+    }
+    function startTracking(){if(!modern||tracking)return;tracking=true;for(const e of ['visibilitychange','blur','focus','pageshow'])host.addEventListener(e,trackAway,CAPTURE);}
+    function stopTracking(){if(!tracking)return;tracking=false;for(const e of ['visibilitychange','blur','focus','pageshow'])host.removeEventListener(e,trackAway,CAPTURE);}
+    startTracking();
     function clearReturn(){for(const e of ['visibilitychange','blur','focus','pageshow','online'])host.removeEventListener(e,receiveReturn,CAPTURE);waiting=false;}
     function receiveReturn(event){
       const type=event.type;
@@ -170,7 +189,7 @@
     }
 
     function dismiss() {
-      clearReturn();
+      clearReturn();startTracking();
       doc.getElementById('memberIdleView')?.remove();
       doc.body.removeAttribute('data-member-idle-locked');
       try { host.sessionStorage.removeItem(intentKey); } catch (_) {}
@@ -191,7 +210,8 @@
     function lock(event) {
       show(() => { setIntent(); host.location.reload(); });
       if(modern&&!waiting&&!reloading){
-        waiting=true;hidden=doc.hidden;away=doc.hidden;returned=false;
+        stopTracking();
+        waiting=true;hidden=doc.hidden;away=Boolean(away||doc.hidden||(typeof doc.hasFocus==='function'&&!doc.hasFocus()));returned=false;
         for(const event of ['visibilitychange','blur','focus','pageshow','online'])host.addEventListener(event,receiveReturn,CAPTURE);
         // A web LIFF can discard its own credentials, never the LINE App.
         if(host.liff?.isInClient?.()===false&&host.liff?.isLoggedIn?.())try{host.liff.logout();}catch(_){}
@@ -223,6 +243,18 @@
         if (!modern&&!hasIntent()) await new Promise(resolve => show(() => { setIntent(); resolve(); }));
         return { ticket: timer.prepare({ explicit: true }), resume: true };
       },
+      // Only the server's verified conflict can select a fresh identity
+      // marker; no token decoding, local identity hint, or recurring retry.
+      claim: async (attempt,send) => {
+        try{await send(attempt);}
+        catch(error){
+          if(!modern||error?.code!=='IDLE_IDENTITY_CHANGED'||!attempt?.ticket)throw error;
+          const rotated=timer.rotate(attempt.ticket);
+          if(!rotated)throw Object.assign(Error('登入工作階段已閒置逾時。'),{code:'MEMBER_IDLE_EXPIRED'});
+          attempt.ticket=rotated;attempt.resume=true;
+          await send(attempt);
+        }
+      },
       start: attempt => {
         if (!timer.start(attempt.ticket)) { lock(); return false; }
         dismiss();
@@ -231,7 +263,7 @@
       marker,
       invalidate:attempt=>timer.invalidate(attempt?.ticket),
       active: timer.active,
-      stop: timer.stop,
+      stop: ()=>{timer.stop();stopTracking();clearReturn();},
       lock
     };
   }
@@ -241,8 +273,8 @@
     const send=portalIdle=>request('platform.admin.idle',{business:config.business,portalIdle});
     const page=createPage({...config,portalIdleRole:'admin',portalIdlePolicyVersion:2},onExpire,send);
     const attempt=await page.prepare();
-    try{await send(page.marker('begin',attempt));if(!page.start(attempt))throw Object.assign(Error('登入工作階段已閒置逾時。'),{code:'PORTAL_IDLE_EXPIRED'});return page;}
-    catch(error){if(error?.code?.startsWith('PORTAL_IDLE_')){page.invalidate(attempt);page.lock();}throw error;}
+    try{await page.claim(attempt,a=>send(page.marker('begin',a)));if(!page.start(attempt))throw Object.assign(Error('登入工作階段已閒置逾時。'),{code:'PORTAL_IDLE_EXPIRED'});return page;}
+    catch(error){if(error?.code?.startsWith('PORTAL_IDLE_')||error?.code==='MEMBER_IDLE_EXPIRED'||attempt.resume){page.invalidate(attempt);page.lock();}throw error;}
   }
   function lockAdminScope(config){const page=createPage({...config,portalIdleRole:'admin',portalIdlePolicyVersion:2},()=>{});page.lock();return page;}
   host.MemberSurfaceIdle = { create, createPage, startAdminScope,lockAdminScope };
