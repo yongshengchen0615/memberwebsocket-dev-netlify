@@ -88,16 +88,34 @@ export function nativeReviewCandidate(scope,result,decisions){
   return {reference,text,decision};
 }
 
+// Preserve only complete, valid standalone calendar date + time tokens. Split
+// around them only for phone masking; URL/contact/identity checks still see
+// the original wording, and malformed or phone-adjacent tokens stay suspect.
+function maskReplyPhones(wording){
+  const mask=value=>value.replace(/[+＋]?[0-9０-９](?:[\s().（）．\-－–—]*[0-9０-９]){6,}/gu,'［已隱藏］');
+  let result='',cursor=0;
+  for(const token of wording.matchAll(/([0-9]{4})-([0-9]{2})-([0-9]{2}) ([0-9]{2}):([0-9]{2})/g)){
+    const [year,month,day,hour,minute]=token.slice(1).map(Number);
+    const days=[31,year%4===0&&(year%100!==0||year%400===0)?29:28,31,30,31,30,31,31,30,31,30,31];
+    const before=wording.slice(0,token.index),after=wording.slice(token.index+token[0].length);
+    if(year<1||month<1||month>12||day<1||day>days[month-1]||hour>23||minute>59||
+      /[A-Z0-9０-９+＋]$/iu.test(before)||/[0-9０-９+＋][\s().（）．\-－–—]*$/u.test(before)||
+      /^[A-Z0-9０-９]/iu.test(after)||/^[\s().（）．\-－–—]*[0-9０-９]/u.test(after))continue;
+    result+=mask(wording.slice(cursor,token.index))+token[0];cursor=token.index+token[0].length;
+  }
+  return result+mask(wording.slice(cursor));
+}
+
 // Only after independent native proof. Preserve the meaningful wording, not
 // obvious contact/identifier fragments, links, or an original booking body.
 export function redactNativeReply(text){
   if(typeof text!=='string'||!text.trim()||text.length>300||/[\u0000-\u001f\u007f]/.test(text)||/預約識別碼|-----取消預約-----/.test(text))return null;
-  const masked=text.trim()
+  const contactMasked=text.trim()
     .replace(/(?:https?:\/\/|www\.)[^\s，。！？；]+/giu,'［已隱藏］')
     .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/giu,'［已隱藏］')
     .replace(/[A-Z0-9-]+(?:\.[A-Z0-9-]+)*\.[A-Z]{2,24}(?:[/:?#][^\s，。！？；,;]*)?/giu,'［已隱藏］')
-    .replace(/(?:姓名|電話|手機|地址|身分證|身份證|聯絡方式|LINE\s*ID|帳號)\s*[:：]?\s*[^，。！？；,;]+[，,]?/giu,'［已隱藏］，')
-    .replace(/[+＋]?[0-9０-９](?:[\s().（）．\-－–—]*[0-9０-９]){6,}/gu,'［已隱藏］')
+    .replace(/(?:姓名|電話|手機|地址|身分證|身份證|聯絡方式|LINE\s*ID|帳號)\s*[:：]?\s*[^，。！？；,;]+[，,]?/giu,'［已隱藏］，');
+  const masked=maskReplyPhones(contactMasked)
     .replace(/\b[A-Z][12]\d{8}\b/giu,'［已隱藏］')
     .replace(/^[\p{Script=Han}]{1,4}(?:先生|小姐|太太|女士)(?:[：:，,\s]|您好)?/u,'［已隱藏］');
   return masked.replace(/［已隱藏］|[，。！？；,;\s]/g,'').length?masked:null;
@@ -183,6 +201,10 @@ export async function replyWorkerTick({queue,phone,lease,snapshot,device,onTaskM
       if(!taskId||await queue.replyBind(lease,entry.id,taskId)!==true)return 'reply_wait';
       return 'reply_claim';
     }catch(error){
+      if(error?.message==='REPLY_SCAN_LEASE_BUDGET'&&typeof queue.replyDeferBudget==='function'){
+        const deferred=await queue.replyDeferBudget(lease,entry.id);
+        return deferred==='queued'?'reply_deferred':deferred==='review'?'reply_review':'reply_changed';
+      }
       if(error?.message==='REPLY_SCAN_ROOM_UNVERIFIED'&&typeof queue.replyDeferRoom==='function'){
         return await queue.replyDeferRoom(lease,entry.id)===true?'reply_deferred':'reply_changed';
       }

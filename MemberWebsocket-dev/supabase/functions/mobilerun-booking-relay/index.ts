@@ -69,6 +69,7 @@ Deno.serve(async request => {
         replyAbandon:(l:string,s:string)=>replyCall('abandon',l,s),
         replyDeferRoom:(l:string,s:string)=>replyCall('defer_room',l,s),
         replyDeferLateNormal:(l:string,s:string)=>replyCall('defer_late_normal',l,s),
+        replyDeferBudget:(l:string,s:string)=>replyCall('defer_budget',l,s),
         replyReserveStop:(l:string,s:string)=>replyCall('reserve_stop_after_reply',l,s),
         replyFinish:(l:string,s:string,t:string,o:string,refs:string[])=>replyCall('finish',l,s,t,o,null,refs),
         replyFinishObserved:(l:string,s:string,t:string,success:string[],review:string[],observation:{reference:string,decision:string,text:string})=>
@@ -108,6 +109,7 @@ Deno.serve(async request => {
     const phone=mobilerunPhone({key:Deno.env.get('MOBILERUN_API_KEY'),deviceId,
       authorizeDestination: async entry=>await authorizeDispatch(entry)===true,
       authorizeReplyScan:async entry=>await replyCall('authorize',entry.dispatchLease,entry.id,entry.taskId??null,null,entry.chat,entry.references)===true,
+      replySubmitBudget:entry=>replyCall('submit_budget',entry.dispatchLease,entry.id,null,null,entry.chat,entry.references),
       onObservation: ({stage,elapsedMs,outcome})=>console.info(JSON.stringify({event:'mobilerun_relay_api_timing',stage,elapsedMs,outcome}))});
     await relayTick({queue,phone,
       onWarmContinuation:({elapsedMs,outcome}:{elapsedMs:number,outcome:string})=>console.info(JSON.stringify({event:'mobilerun_relay_warm_continuation',stage:'receipt_to_next_dispatch',elapsedMs,outcome})),

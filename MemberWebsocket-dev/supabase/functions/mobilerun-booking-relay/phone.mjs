@@ -6,6 +6,8 @@ const HOST='https://api.mobilerun.ai/v1';
 const DEVICE_ID=/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
 const TASK_ID=/^[A-Za-z0-9-]{1,100}$/;
 const DESTINATION='櫃檯通知(測試)';
+const providerPostTimeoutMs=15000,priorityReadTimeoutMs=6000,bindReceiptMarginMs=5000;
+const replyPostBudgetMs=providerPostTimeoutMs+bindReceiptMarginMs;
 
 // Provider task details already returned by the verified terminal GET.
 // Never log raw task, timestamps, IDs or output. creditsUsed is the provider's
@@ -26,12 +28,13 @@ function terminalMetrics(task) {
 /** @param {{key:string|undefined,deviceId:string,fetchImpl?:typeof fetch,
  * now?:(()=>number),onObservation?:((event:{stage:string,elapsedMs:number,outcome:'ok'|'error'})=>void),
  * authorizeReplyScan?:((entry:{id:string,dispatchLease:string,chat:string,references:string[],taskId?:string})=>boolean|Promise<boolean>)|null,
+ * replySubmitBudget?:((entry:{id:string,dispatchLease:string,chat:string,references:string[]})=>number|null|Promise<number|null>)|null,
  * authorizeDestination?:((entry:{id:string,destination:string,dispatchLease:string,ordinaryFormat?:boolean})=>boolean|Promise<boolean>)|null}} options */
-export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestination=null,authorizeReplyScan=null,now=()=>performance.now(),onObservation}) {
+export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestination=null,authorizeReplyScan=null,replySubmitBudget=null,now=()=>performance.now(),onObservation}) {
   if(typeof key!=='string'||!key||!DEVICE_ID.test(deviceId??''))throw Error('RELAY_PROVIDER_NOT_CONFIGURED');
-  async function call(path,method='GET',payload) {
+  async function call(path,method='GET',payload,timeoutMs=providerPostTimeoutMs) {
     const res=await fetchImpl(HOST+path,{
-      method,redirect:'error',signal:AbortSignal.timeout(15000),
+      method,redirect:'error',signal:AbortSignal.timeout(timeoutMs),
       headers:{Authorization:'Bearer '+key,'content-type':'application/json'},
       ...(payload?{body:JSON.stringify(payload)}:{}),
     });
@@ -146,15 +149,45 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
     },
     async submitReplyScan(entry){
       const spec=replyScanSpec(entry);
-      if(!authorizeReplyScan||await authorizeReplyScan(entry)!==true)throw Error('REPLY_SCAN_UNAUTHORIZED');
+      // DB clock is authoritative. Subtract the *entire* local round-trip
+      // from its remaining value to avoid assuming a zero-latency RPC. This
+      // never extends or steals the original 45-second shared lease.
+      const requireBudget=async(required)=>{
+        if(typeof replySubmitBudget!=='function')throw Error('REPLY_SCAN_UNAUTHORIZED');
+        const start=now(),remaining=await replySubmitBudget(entry),elapsed=Math.ceil(now()-start);
+        if(!Number.isSafeInteger(remaining)||remaining<0||remaining>45000)throw Error('REPLY_SCAN_UNAUTHORIZED');
+        if(!Number.isSafeInteger(elapsed)||elapsed<0||remaining-elapsed<required)throw Error('REPLY_SCAN_LEASE_BUDGET');
+        return start+remaining;
+      };
+      const priorityRead=async(path)=>{
+        const start=now();
+        try{
+          const value=await call(path,'GET',undefined,priorityReadTimeoutMs);
+          if(now()-start>=priorityReadTimeoutMs)throw Error('REPLY_SCAN_LEASE_BUDGET');
+          return value;
+        }catch(error){
+          if(now()-start>=priorityReadTimeoutMs||error?.name==='TimeoutError'||error?.name==='AbortError')throw Error('REPLY_SCAN_LEASE_BUDGET');
+          throw error;
+        }
+      };
+      let submitDeadline;
       if(entry.priorityRoom===true){
-        // Only an authorized, idle ready device with a matching native header
-        // may prefer this room over an unrelated ordinary queue.
-        try{const d=await call(route);if(d?.id!==deviceId||d.platform!=='android'||d.state!=='ready'||(d.activeTaskId!==null&&d.activeTaskId!=='')||await authorizeReplyScan(entry)!==true)throw Error('RELAY_ROOM');
-          if(!nativeRoomMatches(await call(route+'/ui-state'),entry.chat)||await authorizeReplyScan(entry)!==true)throw Error('RELAY_ROOM');
-        }catch{throw Error('REPLY_SCAN_ROOM_UNVERIFIED');}
-      }
+        // Both preflight requests are strictly read-only and shorter than a
+        // provider submit. Reserve the POST deadline and binding margin before
+        // each, then reauthorize the exact scope immediately before POST.
+        await requireBudget(replyPostBudgetMs+2*priorityReadTimeoutMs);
+        try{
+          const d=await priorityRead(route);
+          if(d?.id!==deviceId||d.platform!=='android'||d.state!=='ready'||(d.activeTaskId!==null&&d.activeTaskId!==''))throw Error('RELAY_ROOM');
+          await requireBudget(replyPostBudgetMs+priorityReadTimeoutMs);
+          if(!nativeRoomMatches(await priorityRead(route+'/ui-state'),entry.chat))throw Error('RELAY_ROOM');
+          submitDeadline=await requireBudget(replyPostBudgetMs);
+        }catch(error){if(error?.message==='REPLY_SCAN_LEASE_BUDGET')throw error;throw Error('REPLY_SCAN_ROOM_UNVERIFIED');}
+      }else submitDeadline=await requireBudget(replyPostBudgetMs);
       return await observe('reply_scan_submit_api',async()=>{
+        // A delayed continuation after the budget response must not use an
+        // older estimate. This is a local check, not an extra DB/device read.
+        if(!Number.isFinite(submitDeadline)||submitDeadline-now()<replyPostBudgetMs)throw Error('REPLY_SCAN_LEASE_BUDGET');
         const r=await call('/tasks','POST',{deviceId,...spec,maxSteps:30,executionTimeout:115,recordingEnabled:false});
         if(!TASK_ID.test(r?.id??''))throw Error('RELAY_TASK_ID_UNKNOWN');
         return r.id;

@@ -16,7 +16,8 @@ create index mobilerun_reply_scans_cycle_scope on platform_private.mobilerun_rep
 -- terminal outcome defeats affinity; native header is independently checked
 -- immediately before a reply can preempt a different room's normal queue.
 alter table platform_private.mobilerun_reply_scans add column warm_priority_deferred boolean not null default false, add column room_verified_at timestamptz,
- add column priority_room_at_claim boolean not null default false;
+ add column priority_room_at_claim boolean not null default false,
+ add column budget_deferrals smallint not null default 0 check(budget_deferrals between 0 and 1);
 create function platform_private.mobilerun_warm_room()
 returns table(tenant_id uuid,destination_id uuid,route_epoch uuid)
 language sql set search_path='' as $$
@@ -416,12 +417,29 @@ begin
   return platform_private.mobilerun_reply_claim(p_tenant,p_lease);
  when 'authorize' then
   return to_jsonb(verified and platform_private.mobilerun_reply_authorize_scope(p_tenant,p_lease,p_scan,p_task,p_chat,p_refs));
+ when 'submit_budget' then
+  -- Exact existing submit authority; no lease extension, no provider task.
+  if p_task is not null or not verified or not platform_private.mobilerun_reply_authorize_scope(p_tenant,p_lease,p_scan,null,p_chat,p_refs) then return null;end if;
+  return to_jsonb(greatest(0,floor(extract(epoch from lane.lease_until-clock_timestamp())*1000)::integer));
  when 'bind' then
   return to_jsonb(platform_private.mobilerun_reply_bind_task(p_tenant,p_lease,p_scan,p_task));
  when 'finish' then
   -- Only opaque references reach this endpoint. Always review, never confirm.
   if not verified then return 'false'::jsonb;end if;
   return to_jsonb(platform_private.mobilerun_reply_record_review(p_tenant,p_lease,p_scan,p_task,p_outcome,p_refs));
+ when 'defer_budget' then
+  -- Only the trusted worker's proven no-POST budget refusal may use this
+  -- path, under the current legal lease/scope. One requeue at most in this
+  -- physical cycle; an expired or ambiguous accepted task is never requeued.
+  if not verified or not lane.enabled or lane.phase<>'owned' or lane.lease_until<=clock_timestamp()
+   or scan.id is distinct from p_scan or scan.status<>'submitting' or scan.claim_lease is distinct from p_lease
+   or scan.provider_task_id is not null or scope is null then return 'false'::jsonb;end if;
+  if scan.budget_deferrals>=1 then
+   update platform_private.mobilerun_reply_scans set status='review',results=null,updated_at=clock_timestamp() where id=p_scan;
+   return to_jsonb('review'::text);
+  end if;
+  update platform_private.mobilerun_reply_scans set status='queued',claim_lease=null,warm_priority_deferred=true,priority_room_at_claim=false,budget_deferrals=1,updated_at=clock_timestamp() where id=p_scan;
+  return to_jsonb('queued'::text);
  when 'defer_late_normal' then
   -- Only a known pre-POST refusal caused by newly arrived ordinary work may
   -- requeue an unprioritized claim. Revoked or ambiguous work stays terminal.

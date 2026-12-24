@@ -62,7 +62,7 @@ test('reply scan phone adapter requires a live server authorization and submits 
  const denied=mobilerunPhone({key:'mock',deviceId:id,fetchImpl});
  await assert.rejects(denied.submitReplyScan(entry),/REPLY_SCAN_UNAUTHORIZED/);
  assert.equal(calls.length,0);
- const phone=mobilerunPhone({key:'mock',deviceId:id,fetchImpl,authorizeReplyScan:async x=>x.id===a&&x.dispatchLease===b});
+ const phone=mobilerunPhone({key:'mock',deviceId:id,fetchImpl,replySubmitBudget:async x=>x.id===a&&x.dispatchLease===b?45000:null});
  await assert.rejects(phone.submitReplyScan({...entry,dispatchLease:c}),/REPLY_SCAN_UNAUTHORIZED/);
  assert.equal(calls.length,0);
  assert.equal(await phone.submitReplyScan(entry),'synthetic-task');
@@ -325,7 +325,7 @@ test('same-room priority requires authenticated fresh raw native header, and mis
  const deviceId='10000000-0000-4000-8000-000000000098',entry={...scope,id:a,dispatchLease:b,priorityRoom:true};
  for(const scen of [{name:'exact native room',ok:true},{name:'wrong header',chat:'別群'},{name:'missing idle evidence',unknownBusy:true},{name:'busy',busy:true},{name:'revoked after read',revoked:true}]){
   const calls=[];let auth=0;
-  const phone=mobilerunPhone({key:'mock',deviceId,authorizeReplyScan:async()=>++auth<(scen.revoked?3:Infinity),fetchImpl:async(url,opts)=>{
+  const phone=mobilerunPhone({key:'mock',deviceId,replySubmitBudget:async()=>++auth<(scen.revoked?3:Infinity)?45000:null,fetchImpl:async(url,opts)=>{
    calls.push([url,opts.method]);
    if(url.endsWith('/devices/'+deviceId))return Response.json({id:deviceId,platform:'android',state:'ready',...(scen.unknownBusy?{}:{activeTaskId:scen.busy?'busy-task':null})});
    if(url.endsWith('/ui-state'))return Response.json(screen([incoming()],scen.chat??scope.chat));
@@ -349,7 +349,7 @@ test('late ordinary work rejects false-priority claim before provider POST and o
  const deviceId='10000000-0000-4000-8000-000000000098',entry={...scope,id:a,dispatchLease:b,priorityRoom:false};
  for(const deferrable of [true,false]){
   const calls=[];
-  const phone=mobilerunPhone({key:'mock',deviceId,authorizeReplyScan:async()=>{calls.push('authorize');return false;},fetchImpl:async()=>assert.fail('no provider request on rejected preflight')});
+  const phone=mobilerunPhone({key:'mock',deviceId,replySubmitBudget:async()=>{calls.push('authorize');return null;},fetchImpl:async()=>assert.fail('no provider request on rejected preflight')});
   const queue={replySnapshot:async()=>({eligible:true,priorityRoom:false,active:null}),replyClaim:async()=>entry,
    replyDeferLateNormal:async(l,s)=>{assert.equal(l,b);assert.equal(s,a);calls.push('defer');return deferrable;},
    replyAbandon:async()=>{calls.push('abandon');return true;}};
@@ -377,7 +377,10 @@ test('semantic wording masks obvious bare contact links and dotted/international
   assert.equal(redactNativeReply(fragment),null,'contact-only content is omitted');
  }
  assert.equal(redactNativeReply('已幫您登記，請準時到店'),'已幫您登記，請準時到店');
- for(const wording of ['已安排12/24 19:00','12月24日19:00已安排','已安排2026/12/24 19:00'])assert.equal(redactNativeReply(wording),wording,'ordinary dates/times preserve meaning');
+ for(const wording of ['已安排12/24 19:00','12月24日19:00已安排','已安排2026/12/24 19:00','已安排2026-12-24 19:00','已安排2028-02-29 09:30','已安排2026-12-24 19:00，另2028-02-29 09:30'])assert.equal(redactNativeReply(wording),wording,'ordinary dates/times preserve meaning');
+ for(const fragment of ['2026-02-29 19:00','2100-02-29 19:00','2026-04-31 19:00','2026-13-24 19:00','2026-12-24 25:00','2026-12-24 19:60','0912-345-678 19:00','0912 2026-12-24 19:00','2026-12-24 19:00 0912345678'])assert.ok(!redactNativeReply(fragment+'，尚未登記')?.includes(fragment),'malformed or phone-adjacent datetime stays masked');
+ assert.equal(redactNativeReply('已安排2026-12-24 19:00，0912.345.678'),'已安排2026-12-24 19:00，［已隱藏］');
+ for(const wording of ['電話：2026-12-24 19:00，尚未登記','電話 2026-12-24 19:00，尚未登記','手機2026-12-24 19:00，尚未登記'])assert.equal(redactNativeReply(wording),'［已隱藏］，尚未登記','explicit contact label wins over a date lookalike');
 });
 
 test('AC-REPLY-LABEL-001: a uniquely native-proven non-confirming or uncertain reply retains only sanitized relevant text, never auto-confirms',async()=>{
@@ -464,4 +467,58 @@ test('AC-REPLY-PROOF-002: single-use orchestration does not contact provider on 
  assert.ok(source.indexOf('!await equal(')<source.indexOf('await runNativeDiagnostic('),'same worker secret checked before diagnostic');
  assert.match(source,/phoneFactory:\(\)=>mobilerunPhone\(\{key:Deno.env.get\('MOBILERUN_API_KEY'\),deviceId\}\)/);
  assert.match(source,/Response.json\(proof,\{headers:\{'Cache-Control':'no-store'\}\}\)/);
+});
+
+test('AC-REPLY-LEASE-BUDGET: slow priority preflight cannot POST without enough original lease for receipt and task binding',async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const deviceId='10000000-0000-4000-8000-000000000098';
+ for(const scenario of [
+  {name:'initial status 12s, two slow reads would cross lease',initial:12000,readMs:12000,expectedPost:false},
+  {name:'initial status 15s cannot afford preflight',initial:15000,readMs:1000,expectedPost:false},
+  {name:'slow raw read consumed budget',initial:5000,readMs:6500,rpcMs:1200,expectedPost:false},
+  {name:'fast priority path',initial:2000,readMs:1000,postMs:12000,expectedPost:true},
+  {name:'normal path insufficient before POST',initial:26000,normal:true,expectedPost:false},
+  {name:'fast normal path',initial:1000,normal:true,postMs:12000,expectedPost:true}
+ ]){
+  let elapsed=scenario.initial,posts=0,reads=0;
+  const entry={...scope,id:a,dispatchLease:b,priorityRoom:!scenario.normal};
+  const phone=mobilerunPhone({key:'mock',deviceId,now:()=>elapsed,authorizeReplyScan:async()=>true,
+   replySubmitBudget:async()=>{const remaining=45000-elapsed;elapsed+=(scenario.rpcMs??0);return remaining;},
+   fetchImpl:async(url,opts)=>{
+    if(url.endsWith('/devices/'+deviceId)){elapsed+=scenario.readMs??0;return Response.json({id:deviceId,platform:'android',state:'ready',activeTaskId:null});}
+    if(url.endsWith('/ui-state')){reads++;elapsed+=scenario.readMs??0;return Response.json(screen([incoming()]));}
+    if(url.endsWith('/tasks')&&opts.method==='POST'){posts++;elapsed+=scenario.postMs??12000;return Response.json({id:'synthetic-read-task'});}
+    assert.fail('unexpected request');
+   }});
+  if(scenario.expectedPost){assert.equal(await phone.submitReplyScan(entry),'synthetic-read-task');assert.equal(posts,1);assert.ok(elapsed<45000,'receipt still inside original lease');}
+  else{await assert.rejects(phone.submitReplyScan(entry),/REPLY_SCAN_LEASE_BUDGET|REPLY_SCAN_ROOM_UNVERIFIED/);assert.equal(posts,0,scenario.name);}
+ }
+});
+
+
+test('AC-REPLY-LEASE-DEFER: only known no-POST budget refusal is requeued, and a known accepted fast task binds current lease',async()=>{
+ const {replyWorkerTick}=await load();
+ for(const scenario of [{error:'REPLY_SCAN_LEASE_BUDGET',deferred:'queued',outcome:'reply_deferred'},
+  {error:'REPLY_SCAN_LEASE_BUDGET',deferred:'review',outcome:'reply_review'},
+  {error:'REPLY_SCAN_LEASE_BUDGET',deferred:null,outcome:'reply_changed'},
+  {error:'RELAY_PROVIDER_HTTP_503',outcome:'reply_wait'}, {outcome:'reply_claim'}]){
+  const calls=[];const entry={...scope,id:a,dispatchLease:b,priorityRoom:true};
+  const queue={replySnapshot:async()=>({eligible:true,priorityRoom:true,active:null}),replyClaim:async()=>entry,
+   replyDeferBudget:async(l,s)=>{assert.equal(l,b);assert.equal(s,a);calls.push('defer');return scenario.deferred;},
+   replyBind:async(l,s,t)=>{assert.equal(l,b);assert.equal(s,a);assert.equal(t,'accepted-task');calls.push('bind');return true;},
+   replyAbandon:async()=>assert.fail('cannot abandon/requeue an ambiguous accepted provider request')};
+  const phone={submitReplyScan:async()=>{if(scenario.error)throw Error(scenario.error);return 'accepted-task';}};
+  const outcome=await replyWorkerTick({queue,phone,lease:b,snapshot:{phase:'owned',active:null,queued:1},device:{state:'ready',busy:false}});
+  assert.equal(outcome,scenario.outcome);
+  assert.deepEqual(calls,scenario.error==='REPLY_SCAN_LEASE_BUDGET'?['defer']:scenario.error?[]:['bind']);
+ }
+});
+
+test('AC-REPLY-LEASE-LOCAL-DEADLINE: event-loop stall after the budget response cannot reach provider POST',async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const deviceId='10000000-0000-4000-8000-000000000098';let reads=0,posts=0;
+ const phone=mobilerunPhone({key:'mock',deviceId,now:()=>++reads>=3?2000:0,replySubmitBudget:async()=>21000,
+  onObservation:()=>{},fetchImpl:async()=>{posts++;return Response.json({id:'synthetic-task'});}});
+ await assert.rejects(phone.submitReplyScan({...scope,id:a,dispatchLease:b}),/REPLY_SCAN_LEASE_BUDGET/);
+ assert.equal(posts,0);
 });

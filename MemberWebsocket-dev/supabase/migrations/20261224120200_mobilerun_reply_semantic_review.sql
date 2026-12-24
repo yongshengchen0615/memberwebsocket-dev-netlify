@@ -54,6 +54,32 @@ returns jsonb language sql stable set search_path='' as $$
   and (room_verified_at is null or coalesce(jsonb_array_length(results),0)>0) order by updated_at desc,id desc limit 20) recent;
 $$;
 
+-- Ignore only independently validated calendar datetime tokens for PHONE
+-- detection. Other contact checks still inspect the actual unmodified text.
+create function platform_private.mobilerun_reply_phone_guard_text(p_wording text)
+returns text language plpgsql immutable set search_path='' as $$
+declare token text[]; rest text:=p_wording; prior text:=''; checked text:=''; before_token text; after_token text; at_pos integer; calendar_ok boolean;
+begin
+ if p_wording is null or char_length(p_wording)>300 then return p_wording;end if;
+ for token in select regexp_matches(p_wording,'(([0-9]{4})-([0-9]{2})-([0-9]{2}) ([0-9]{2}):([0-9]{2}))','g') loop
+  at_pos:=strpos(rest,token[1]);
+  before_token:=substr(rest,1,at_pos-1);after_token:=substr(rest,at_pos+char_length(token[1]));
+  prior:=prior||before_token;
+  calendar_ok:=false;
+  begin
+   perform pg_catalog.make_date(token[2]::integer,token[3]::integer,token[4]::integer);
+   calendar_ok:=token[2]::integer>=1 and token[5]::integer<=23 and token[6]::integer<=59;
+  exception when datetime_field_overflow then calendar_ok:=false;
+  end;
+  if prior ~* '[A-Z0-9０-９+＋]$' or prior ~ '[0-9０-９+＋][[:space:]().（）．－–—-]*$'
+   or after_token ~* '^[A-Z0-9０-９]' or after_token ~ '^[[:space:]().（）．－–—-]*[0-9０-９]' then calendar_ok:=false;end if;
+  checked:=checked||before_token||case when calendar_ok then '［日期時間］' else token[1] end;
+  prior:=prior||token[1];rest:=after_token;
+ end loop;
+ return checked||rest;
+end $$;
+revoke all on function platform_private.mobilerun_reply_phone_guard_text(text) from public,anon,authenticated,service_role;
+
 -- Dedicated service-role entry point, not a browser write. Hold the same
 -- shared lease fence and revalidate the entire authorized native scan scope
 -- before committing the ORIGINAL finish path; a cancelled stale scan is not
@@ -99,8 +125,9 @@ begin
  -- canonical success or review outcome already recorded above.
  update platform_private.mobilerun_reply_scans set room_verified_at=clock_timestamp() where id=p_scan;
  if char_length(wording) not between 1 and 300 or wording ~ '[[:cntrl:]]'
-  or wording ~* '(https?://|www\.|[[:alnum:]._%+-]+@[[:alnum:].-]+\.[[:alpha:]]{2,}|[A-Z0-9-]+(\.[A-Z0-9-]+)*\.[A-Z]{2,24}|[0-9０-９]([[:space:]().（）．－–—-]*[0-9０-９]){6,}|[A-Z][12][0-9]{8}|預約識別碼|-----取消預約-----)'
-  or wording ~* '(姓名|電話|手機|地址|身分證|身份證|聯絡方式|LINE[[:space:]]*ID|帳號)[[:space:]]*[:：]' then return true;end if;
+  or wording ~* '(https?://|www\.|[[:alnum:]._%+-]+@[[:alnum:].-]+\.[[:alpha:]]{2,}|[A-Z0-9-]+(\.[A-Z0-9-]+)*\.[A-Z]{2,24}|[A-Z][12][0-9]{8}|預約識別碼|-----取消預約-----)'
+  or platform_private.mobilerun_reply_phone_guard_text(wording) ~ '[0-9０-９]([[:space:]().（）．－–—-]*[0-9０-９]){6,}'
+  or wording ~* '(姓名|電話|手機|地址|身分證|身份證|聯絡方式|LINE[[:space:]]*ID|帳號)[[:space:]]*([:：]|[+＋]?[0-9０-９])' then return true;end if;
  insert into platform_private.mobilerun_reply_semantic_records(tenant_id,destination_id,reference,reply_text,ai_decision)
   values(p_tenant,scan.destination_id,ref,wording,decision) on conflict(tenant_id,destination_id,reference,reply_text) do nothing;
  -- This exact scan alone now has proven source evidence. A later uncertain

@@ -2080,6 +2080,33 @@ test('AC-REPLY-CONFIRM: real quoted-reply transaction invokes the existing membe
   assert.equal(await one("select priority_room_at_claim v from platform_private.mobilerun_reply_scans where id=$1",[replyScan]),true,'only actual priority claim persists the exception');
   assert.equal(await one("select public.mobilerun_reply_worker($1,$2,'defer_late_normal',$3) v",[other.id,newLease,replyScan]),false,'actual priority claim must use native-room proof path');
   assert.equal(await one("select public.mobilerun_reply_worker($1,$2,'authorize',$3,null,null,$4,$5::uuid[]) v",[other.id,newLease,replyScan,claimed.chat,claimed.references]),true);
+  // Exact live DB lease budget before provider POST. Simulate time passing,
+  // never extend the original lease via the production path.
+  await db.exec('begin');try{
+    const budget=(scan=claimed,lease=newLease)=>one("select public.mobilerun_reply_worker($1,$2,'submit_budget',$3,null,null,$4,$5::uuid[]) v",[other.id,lease,scan.id,scan.chat,scan.references]);
+    const plenty=await budget();assert.ok(Number.isInteger(plenty)&&plenty>=20000&&plenty<=45000,'fresh authorized lease reports remaining milliseconds');
+    assert.equal(await budget(claimed,crypto.randomUUID()),null,'wrong lease never reports budget');
+    assert.equal(await one("select public.mobilerun_reply_worker($1,$2,'defer_budget',$3) v",[other.id,crypto.randomUUID(),replyScan]),null,'foreign lease cannot defer');
+    await db.query("update platform_private.mobilerun_booking_relay_lanes set lease_until=clock_timestamp()-interval '1 second' where tenant_id=$1",[other.id]);
+    assert.equal(await budget(),null,'expired lease cannot authorize submission');
+    assert.equal(await one("select public.mobilerun_reply_worker($1,$2,'defer_budget',$3) v",[other.id,newLease,replyScan]),null,'expired worker cannot requeue an uncertain claim');
+    await db.query("update platform_private.mobilerun_booking_relay_lanes set lease_until=clock_timestamp()+interval '9 seconds' where tenant_id=$1",[other.id]);
+    const low=await budget();assert.ok(low>0&&low<10000,'DB budget reflects consumed time, no hidden renewal');
+    assert.equal(await one("select public.mobilerun_reply_worker($1,$2,'defer_budget',$3) v",[other.id,newLease,replyScan]),'queued');
+    assert.equal(await one('select status v from platform_private.mobilerun_reply_scans where id=$1',[replyScan]),'queued');
+    assert.equal(await one('select provider_task_id v from platform_private.mobilerun_reply_scans where id=$1',[replyScan]),null);
+    assert.equal(await one('select public.mobilerun_relay_next_tenant() v'),null,'live original lease is not bypassed');
+    await one("select public.mobilerun_relay_worker($1,'release',$2) v",[other.id,newLease]);
+    assert.equal(await one('select public.mobilerun_relay_next_tenant() v'),t.id,'ordinary arrival wins after safe pre-POST deferral');
+    await db.query("update platform_private.mobilerun_booking_relay_jobs set status='cancelled' where id=$1",[bJob]);
+    const retryLease=(await one('select public.mobilerun_relay_acquire_work($1) v',[other.id])).lease;
+    const retry=await one("select public.mobilerun_reply_worker($1,$2,'claim') v",[other.id,retryLease]);assert.equal(retry.id,replyScan);
+    assert.equal(retry.priorityRoom,false,'retried scan no longer preempts normal work');
+    await db.query("update platform_private.mobilerun_booking_relay_lanes set lease_until=clock_timestamp()+interval '9 seconds' where tenant_id=$1",[other.id]);
+    assert.equal(await one("select public.mobilerun_reply_worker($1,$2,'defer_budget',$3) v",[other.id,retryLease,replyScan]),'review','maximum one requeue within physical cycle');
+    assert.equal(await one('select status v from platform_private.mobilerun_reply_scans where id=$1',[replyScan]),'review');
+    assert.equal(await one("select public.mobilerun_reply_worker($1,$2,'defer_budget',$3) v",[other.id,retryLease,replyScan]),false,'terminal scan cannot be requeued');
+  }finally{await db.exec('rollback');}
   assert.equal(await one("select public.mobilerun_reply_worker($1,$2,'defer_room',$3) v",[other.id,newLease,replyScan]),true,'unverified native header is deferred, not scanned or counted as confirmation');
   await db.query("update platform_private.mobilerun_booking_relay_lanes set lease_id=null,lease_until=null where tenant_id=$1",[other.id]);
   assert.equal(await one('select public.mobilerun_relay_next_tenant() v'),t.id,'deferred room no longer preempts ordinary work');
@@ -2092,7 +2119,10 @@ test('AC-REPLY-CONFIRM: real quoted-reply transaction invokes the existing membe
   const nextShop=await one('select public.mobilerun_relay_next_tenant() v');assert.equal(nextShop,t.id,'same newly sent room can now scan first');
   const bReplyLease=(await one('select public.mobilerun_relay_acquire_work($1) v',[t.id])).lease;
   const bScan=await one("select public.mobilerun_reply_worker($1,$2,'claim') v",[t.id,bReplyLease]);assert.ok(bScan);
+  const bindBudget=await one("select public.mobilerun_reply_worker($1,$2,'submit_budget',$3,null,null,$4,$5::uuid[]) v",[t.id,bReplyLease,bScan.id,bScan.chat,bScan.references]);assert.ok(bindBudget>=20000);
   const bTask=crypto.randomUUID();assert.equal(await one("select public.mobilerun_reply_worker($1,$2,'bind',$3,$4) v",[t.id,bReplyLease,bScan.id,bTask]),true);
+  assert.equal(await one("select public.mobilerun_reply_worker($1,$2,'defer_budget',$3) v",[t.id,bReplyLease,bScan.id]),false,'accepted/bound provider task must never requeue');
+  assert.equal(await one('select provider_task_id v from platform_private.mobilerun_reply_scans where id=$1',[bScan.id]),bTask);
   assert.equal(await one("select public.mobilerun_reply_worker($1,$2,'finish',$3,$4,'observed',null,array[]::uuid[]) v",[t.id,bReplyLease,bScan.id,bTask]),true,'no reply terminal read counts once in this round');
   await db.query("update platform_private.mobilerun_booking_relay_lanes set lease_id=null,lease_until=null where tenant_id=$1",[t.id]);
   assert.equal(await one('select public.mobilerun_relay_next_tenant() v'),other.id,'same round drains remaining lawful cross-shop reply');
@@ -2182,7 +2212,7 @@ test('AC-REPLY-CONFIRM: real quoted-reply transaction invokes the existing membe
     assert.deepEqual(await otherNoticeSnapshot(),before);assert.equal(await one(`select status v from ${os}.bookings where id=$1`,[freshBooking]),'pending');
     // The independently native-proven receipt may finish, but raw obvious
     // contact fragments must never reach stored records or administrator output.
-    for(const fragment of ['line.me/ti/p/~example-contact','liff.line.me/example','wa.me/example','t.me/example-contact','contact.example.com/demo','0912.345.678','+886 (912).345.678','＋８８６．９１２．３４５．６７８']){
+    for(const fragment of ['line.me/ti/p/~example-contact','liff.line.me/example','wa.me/example','t.me/example-contact','contact.example.com/demo','0912.345.678','+886 (912).345.678','＋８８６．９１２．３４５．６７８','2026-02-29 19:00','2100-02-29 19:00','2026-04-31 19:00','2026-13-24 19:00','2026-12-24 25:00','2026-12-24 19:60','0912-345-678 19:00','0912 2026-12-24 19:00','2026-12-24 19:00 0912345678','已安排2026-12-24 19:00，0912.345.678','電話：2026-12-24 19:00','電話 2026-12-24 19:00','手機2026-12-24 19:00']){
       const task=crypto.randomUUID(),scan=await one("insert into platform_private.mobilerun_reply_scans(tenant_id,destination_id,revision,route_epoch,refs,status,provider_task_id,phone_cycle) select tenant_id,destination_id,revision,route_epoch,refs,'running',$2,phone_cycle from platform_private.mobilerun_reply_scans where id=$1 returning id v",[negativeScan.id,task]);
       assert.equal(await one('select public.mobilerun_reply_finish_observed($1,$2,$3,$4,array[]::uuid[],$5::uuid[],$6::jsonb) v',[other.id,aReplyLease,scan,task,[freshRef],{reference:freshRef,decision:'not_success',text:fragment+'，尚未登記'}]),true);
       assert.equal((await readSettings()).reviewRecords.length,1,'raw contact must not create a semantic record');
@@ -2191,9 +2221,11 @@ test('AC-REPLY-CONFIRM: real quoted-reply transaction invokes the existing membe
     const maskedTask=crypto.randomUUID(),maskedScan=await one("insert into platform_private.mobilerun_reply_scans(tenant_id,destination_id,revision,route_epoch,refs,status,provider_task_id,phone_cycle) select tenant_id,destination_id,revision,route_epoch,refs,'running',$2,phone_cycle from platform_private.mobilerun_reply_scans where id=$1 returning id v",[negativeScan.id,maskedTask]);
     assert.equal(await one('select public.mobilerun_reply_finish_observed($1,$2,$3,$4,array[]::uuid[],$5::uuid[],$6::jsonb) v',[other.id,aReplyLease,maskedScan,maskedTask,[freshRef],{reference:freshRef,decision:'not_success',text:'［已隱藏］，尚未登記'}]),true);
     assert.ok((await readSettings()).reviewRecords.some(r=>r.text==='［已隱藏］，尚未登記'),'meaningful masked wording remains visible');
+    for(const wording of ['已安排12/24 19:00','12月24日19:00已安排','已安排2026/12/24 19:00','已安排2026-12-24 19:00','已安排2028-02-29 09:30','已安排2026-12-24 19:00，另2028-02-29 09:30','已安排2026-12-24 19:00，［已隱藏］']){
     const dateTask=crypto.randomUUID(),dateScan=await one("insert into platform_private.mobilerun_reply_scans(tenant_id,destination_id,revision,route_epoch,refs,status,provider_task_id,phone_cycle) select tenant_id,destination_id,revision,route_epoch,refs,'running',$2,phone_cycle from platform_private.mobilerun_reply_scans where id=$1 returning id v",[negativeScan.id,dateTask]);
-    assert.equal(await one('select public.mobilerun_reply_finish_observed($1,$2,$3,$4,array[]::uuid[],$5::uuid[],$6::jsonb) v',[other.id,aReplyLease,dateScan,dateTask,[freshRef],{reference:freshRef,decision:'unclear',text:'已安排12/24 19:00'}]),true);
-    assert.ok((await readSettings()).reviewRecords.some(r=>r.text==='已安排12/24 19:00'),'ordinary date/time wording remains visible');
+    assert.equal(await one('select public.mobilerun_reply_finish_observed($1,$2,$3,$4,array[]::uuid[],$5::uuid[],$6::jsonb) v',[other.id,aReplyLease,dateScan,dateTask,[freshRef],{reference:freshRef,decision:'unclear',text:wording}]),true);
+    assert.ok((await readSettings()).reviewRecords.some(r=>r.text===wording),'ordinary date/time wording remains visible');
+    }
     assert.deepEqual(await otherNoticeSnapshot(),before);
     const uncertainTask=crypto.randomUUID(),uncertainScan=await one("insert into platform_private.mobilerun_reply_scans(tenant_id,destination_id,revision,route_epoch,refs,status,provider_task_id,phone_cycle) select tenant_id,destination_id,revision,route_epoch,refs,'running',$2,phone_cycle from platform_private.mobilerun_reply_scans where id=$1 returning id v",[negativeScan.id,uncertainTask]);
     assert.equal(await one("select public.mobilerun_reply_worker($1,$2,'finish',$3,$4,'observed',null,$5::uuid[]) v",[other.id,aReplyLease,uncertainScan,uncertainTask,[freshRef]]),true);
