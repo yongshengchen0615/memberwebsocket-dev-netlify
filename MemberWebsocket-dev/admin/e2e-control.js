@@ -6806,10 +6806,9 @@
       if (!loaded || !service) return skip('沒有可供本輪服務發放的有效主服務；未發放。',{mainService:true},{mainService:false});
       const checkbox = Array.from(document.querySelectorAll('#grantServiceList [data-service-grant-id]')).find(input => input.dataset.serviceGrantId === service.serviceId);
       if (!checkbox) return fail('服務項目 catalog 與 UI 不一致。',{serviceVisible:true},{serviceVisible:false});
-      document.getElementById('previewServiceGrantButton')?.click();
-      const emptyRejected = /請選擇服務項目/.test(document.getElementById('grantFormMessage')?.textContent || '');
+      const emptyRejected = document.getElementById('saveGrantButton')?.disabled===true &&
+        !document.getElementById('previewServiceGrantButton') && /請選擇服務項目/.test(document.getElementById('grantServicePreview')?.textContent || '');
       checkbox.click();
-      document.getElementById('previewServiceGrantButton')?.click();
       const previewReady = Boolean(await waitFor(() => !document.getElementById('saveGrantButton')?.disabled, 8000));
       const items = [{serviceId:service.serviceId,quantity:1}];
       const previewData = await window.MemberSystem.request(session.config,'admin',session.idToken,'admin.service-grants.preview',{lineUserId:account.lineUserId,items});

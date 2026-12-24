@@ -51,7 +51,7 @@ function transport(s, action, p={}, slug='api',record=true) {
     const n=++s.seq;const template=s.members[0];s.members.push({...template,memberId:'member-'+n,lineUserId:'test:member-'+n,memberCode:'TEST'+n,serviceMinutesTotal:0});return {settings:s.testSettings,accounts:s.members.filter(m=>m.isTestAccount)};
   }
   if(action==='admin.test-mode.delete-accounts'){const count=s.members.length;s.members=s.members.filter(m=>!p.memberIds.includes(m.memberId));return {deletedAccountCount:count-s.members.length};}
-  if(action==='admin.service-grants.catalog')return {services:s.services.filter(x=>x.isActive).map(x=>({...x,countsTowardMembership:true,requiresCompanionService:false}))};
+  if(action==='admin.service-grants.catalog')return {serviceTypes:[...s.serviceTypes].sort((a,b)=>a.sortOrder-b.sortOrder).map(type=>type.name),services:s.services.filter(x=>x.isActive&&!x.deletedAt).map(x=>({...x,countsTowardMembership:true,requiresCompanionService:false}))};
   if(action==='admin.service-grants.preview' || action==='admin.service-grants.add'){
     const member=s.members.find(m=>m.lineUserId===p.lineUserId);
     const items=p.items.map(item=>({...s.services.find(service=>service.serviceId===item.serviceId),quantity:item.quantity}));

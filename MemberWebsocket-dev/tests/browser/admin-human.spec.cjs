@@ -2056,7 +2056,7 @@ async function runRetiredMemberContract(p,info,key){
   if(key==='ADMIN_SERVICE_GRANT_JOURNEY'){
     await serviceGrant(p);
     await p.locator('#grantServiceList [data-service-grant-id]').first().check();
-    await click(p,'previewServiceGrantButton');
+    await expect(p.locator('#previewServiceGrantButton')).toHaveCount(0);
     await expect(p.locator('#grantServicePreview')).toContainText('分鐘');
     await expect(p.locator('#saveGrantButton')).toBeEnabled();
     await click(p,'saveGrantButton');await expect(p.locator('#grantModal')).toBeHidden();
@@ -2457,24 +2457,51 @@ test('MEMBER_REMOVE — cancelled or mismatched confirmation has no effects; con
 
 async function serviceGrant(p){await openMember360(p);await p.getByRole('button',{name:'＋ 發放'}).click();await select(p,'grantMode','services');await expect(p.locator('#grantServiceList [data-service-grant-id]')).toHaveCount(2);}
 test('MEMBER_SERVICE_GRANT — empty selection, quantity, preview invalidation, double-submit and parent return',async({page:p},info)=>{
-  await serviceGrant(p);await click(p,'previewServiceGrantButton');await expect(p.locator('#grantFormMessage')).toContainText('請選擇服務項目');expect(calls(info.fixture,'admin.service-grants.preview')).toHaveLength(0);
-  await p.locator('#grantServiceList [data-service-grant-id]').first().check();await click(p,'previewServiceGrantButton');await expect(p.locator('#saveGrantButton')).toBeEnabled();
-  await p.locator('#grantServiceList input[type=number]').first().fill('2');await p.locator('#grantServiceList input[type=number]').first().evaluate(input=>input.dispatchEvent(new Event('change',{bubbles:true}))); await expect(p.locator('#saveGrantButton')).toBeDisabled();
-  await click(p,'previewServiceGrantButton');await expect(p.locator('#grantServicePreview')).toContainText('+60 分鐘');
+  await serviceGrant(p);await expect(p.locator('#previewServiceGrantButton')).toHaveCount(0);await expect(p.locator('#grantServicePreview')).toContainText('請選擇服務項目');await expect(p.locator('#saveGrantButton')).toBeDisabled();expect(calls(info.fixture,'admin.service-grants.preview')).toHaveLength(0);
+  await p.locator('#grantServiceList [data-service-grant-id]').first().check();await expect(p.locator('#saveGrantButton')).toBeEnabled();
+  await p.locator('#grantServiceList input[type=number]').first().fill('2');await p.locator('#grantServiceList input[type=number]').first().evaluate(input=>input.dispatchEvent(new Event('change',{bubbles:true})));
+  await expect(p.locator('#grantServicePreview')).toContainText('+60 分鐘');await expect(p.locator('#saveGrantButton')).toBeEnabled();expect(calls(info.fixture,'admin.service-grants.preview')).toHaveLength(2);
   await p.locator('#saveGrantButton').evaluate(button=>{button.click();button.click();});await expect(p.locator('#grantModal')).toBeHidden();await expect(p.locator('#memberRecordsModal')).toBeVisible();
   expect(calls(info.fixture,'admin.service-grants.add')).toHaveLength(1);expect(info.fixture.members[0].serviceMinutesTotal).toBe(60);expect(info.fixture.grants[0].items[0].quantity).toBe(2);
   expect(info.fixture.grants[0].points).toBe(undefined);expect(info.fixture.grants[0].serviceTime).toBe(undefined);expect(info.fixture.grants[0].messagePresetId).toBe('');
 });
+for(const width of [390,1280])test('MEMBER_SERVICE_GRANT_CATEGORIES_'+width+' — ordered groups, same-type confirmation and auto preview without automatic issue',async({page:p},info)=>{
+ if(typeof p.setViewportSize==='function')await p.setViewportSize({width,height:844});
+ info.fixture.serviceTypes=[{id:'type-body',name:'Body',sortOrder:9},{id:'type-foot',name:'Foot',sortOrder:1}];
+ info.fixture.services.push({...info.fixture.services[0],serviceId:'foot-high',serviceType:'Foot',title:'高價足底',priceAmount:1200},
+  {...info.fixture.services[0],serviceId:'foot-low',serviceType:'Foot',title:'低價足底服務項目長名稱測試',priceAmount:800},
+  {...info.fixture.services[0],serviceId:'unclassified',serviceType:null,title:'合法未分類'},
+  {...info.fixture.services[0],serviceId:'inactive',serviceType:'Foot',title:'不可選停用服務',isActive:false});
+ await openMember360(p);await p.getByRole('button',{name:'＋ 發放'}).click();await select(p,'grantMode','services');
+ const list=p.locator('#grantServiceList');await expect(list.locator('[data-grant-service-category]')).toHaveCount(3);
+ expect(Array.from(await list.evaluate(el=>Array.from(el.querySelectorAll('[data-grant-service-category]')).map(row=>row.dataset.grantServiceCategory)))).toEqual(['Foot','Body','未分類']);
+ expect(Array.from(await list.evaluate(el=>Array.from(el.querySelectorAll('[data-service-grant-id]')).map(row=>row.dataset.serviceGrantId)))).toEqual(['foot-low','foot-high','service-1','service-2','unclassified']);
+ await expect(p.locator('#previewServiceGrantButton')).toHaveCount(0);
+ const low=list.locator('[data-service-grant-id=foot-low]'),high=list.locator('[data-service-grant-id=foot-high]');
+ await low.check();await expect(p.locator('#saveGrantButton')).toBeEnabled();
+ const category=list.locator('[data-grant-service-category=Foot]');await category.locator('summary').click();
+ await expect(low).toBeHidden();await category.locator('summary').click();await expect(low).toBeChecked();
+ expect(calls(info.fixture,'admin.service-grants.preview')).toHaveLength(1);
+ // Use click (rather than check) so the intentional cancellation can restore unchecked state.
+ let message='';p.removeAllListeners('dialog');p.on('dialog',d=>{message=d.message();return d.dismiss();});await high.click();
+ expect(message).toContain('相同類型「Foot」');await expect(high).not.toBeChecked();expect(calls(info.fixture,'admin.service-grants.preview')).toHaveLength(1);
+ p.removeAllListeners('dialog');p.on('dialog',d=>d.accept());await high.check();
+ await expect(p.locator('#grantServicePreview')).toContainText('+60 分鐘');await expect(p.locator('#saveGrantButton')).toBeEnabled();
+ await low.uncheck();await expect(p.locator('#grantServicePreview')).toContainText('+30 分鐘');
+ expect(calls(info.fixture,'admin.service-grants.add')).toHaveLength(0);
+ if(typeof p.screenshot==='function')expect(await list.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+ await click(p,'saveGrantButton');await expect(p.locator('#grantModal')).toBeHidden();expect(calls(info.fixture,'admin.service-grants.add')).toHaveLength(1);
+});
 test('MEMBER_SERVICE_GRANT_STALE — server conflict invalidates preview and leaves balance unchanged',async({page:p},info)=>{
-  await serviceGrant(p);await p.locator('#grantServiceList [data-service-grant-id]').first().check();await click(p,'previewServiceGrantButton');await expect(p.locator('#saveGrantButton')).toBeEnabled();
+  await serviceGrant(p);await p.locator('#grantServiceList [data-service-grant-id]').first().check();await expect(p.locator('#saveGrantButton')).toBeEnabled();
   info.fixture.fault={action:'admin.service-grants.add',code:'SERVICE_GRANT_PREVIEW_STALE'};await click(p,'saveGrantButton');await expect(p.locator('#grantFormMessage')).toBeVisible();await expect(p.locator('#saveGrantButton')).toBeDisabled();expect(info.fixture.grants).toHaveLength(0);expect(info.fixture.members[0].serviceMinutesTotal).toBe(0);
-  await click(p,'previewServiceGrantButton');await expect(p.locator('#saveGrantButton')).toBeEnabled();await click(p,'saveGrantButton');await expect(p.locator('#grantModal')).toBeHidden();expect(info.fixture.grants).toHaveLength(1);
+  await p.locator('#grantServiceList [data-service-grant-id]').first().uncheck();await expect(p.locator('#saveGrantButton')).toBeDisabled();await p.locator('#grantServiceList [data-service-grant-id]').first().check();await expect(p.locator('#saveGrantButton')).toBeEnabled();await click(p,'saveGrantButton');await expect(p.locator('#grantModal')).toBeHidden();expect(info.fixture.grants).toHaveLength(1);
 });
 test('MEMBER_SERVICE_GRANT_RETRY — uncertain commit locks writes until refresh and readback shows one credit',async({page:p},info)=>{
-  await serviceGrant(p);await p.locator('#grantServiceList [data-service-grant-id]').first().check();await click(p,'previewServiceGrantButton');await expect(p.locator('#saveGrantButton')).toBeEnabled();
+  await serviceGrant(p);await p.locator('#grantServiceList [data-service-grant-id]').first().check();await expect(p.locator('#saveGrantButton')).toBeEnabled();
   info.fixture.fault={action:'admin.service-grants.add',afterCommit:true,code:'API_RESPONSE_UNCERTAIN'};await click(p,'saveGrantButton');await expect(p.locator('#grantFormMessage')).toBeVisible();expect(info.fixture.grants).toHaveLength(1);
   await expect(p.locator('#saveGrantButton')).toBeDisabled();await p.locator('#saveGrantButton').evaluate(button=>button.click());expect(calls(info.fixture,'admin.service-grants.add')).toHaveLength(1);
-  await p.reload();await serviceGrant(p);await p.locator('#grantServiceList [data-service-grant-id]').first().check();await click(p,'previewServiceGrantButton');await expect(p.locator('#saveGrantButton')).toBeEnabled();
+  await p.reload();await serviceGrant(p);await p.locator('#grantServiceList [data-service-grant-id]').first().check();await expect(p.locator('#saveGrantButton')).toBeEnabled();
   expect(info.fixture.grants).toHaveLength(1);expect(info.fixture.members[0].serviceMinutesTotal).toBe(30);expect(calls(info.fixture,'admin.service-grants.add')).toHaveLength(1);
 });
 test('MEMBER_SERVICE_GRANT_CATALOG_FAILURE — empty/error catalog blocks submit and manual mode recovers',async({page:p},info)=>{

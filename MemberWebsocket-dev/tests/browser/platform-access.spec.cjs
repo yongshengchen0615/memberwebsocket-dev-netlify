@@ -3756,7 +3756,7 @@ test('native root service grant catalog lists only active services for the selec
   const features={membership:true,points:true,events:false,calendar:false,integrations:false,booking:true,testing:false,usage:false};
   const first=await h.approve('U'+'2'.repeat(32),'native-service-grant-one',features);
   const second=await h.approve('U'+'2'.repeat(32),'native-service-grant-two',features);
-  for(const file of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql','20261212171000_root_native_service_item_grants.sql'])
+  for(const file of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql','20261212171000_root_native_service_item_grants.sql','20261224100000_service_grant_catalog_categories.sql'])
    await h.db.exec(fs.readFileSync(path.join(root,'supabase/migrations',file),'utf8'));
   const seed=async(shop,title,active)=>{
    const schema='business_'+shop.id.replaceAll('-','');
@@ -3779,10 +3779,12 @@ test('native root service grant catalog lists only active services for the selec
   };
   const catalog=await call();
   expect(catalog.status,JSON.stringify(catalog.body)).toBe(200);
-  expect(catalog.body.data.services).toEqual([
+  expect(catalog.body.data.serviceTypes).toContain('測試分類');
+  expect(catalog.body.data.services.map(({priceAmount,...item})=>item)).toEqual([
    {serviceId:active,title:'本店服務',serviceType:'測試分類',durationMinutes:31,countsTowardMembership:true,requiresCompanionService:false},
    {serviceId:'00000000-0000-4000-8000-000000000010',title:'到店準備',serviceType:null,durationMinutes:10,countsTowardMembership:false,requiresCompanionService:false},
   ]);
+  expect(catalog.body.data.services.every(item=>typeof item.priceAmount==='number')).toBe(true);
   expect((await call({business:second.slug})).status).toBeGreaterThanOrEqual(400);
   expect((await call({tenantId:second.id})).status).toBe(400);
   await h.db.query("update platform_private.tenants set features=jsonb_set(features,'{points}','false') where id=$1",[first.id]);
@@ -4256,13 +4258,13 @@ test('native Member 360 selects services, confirms a preview and sends no LINE p
  await page.locator('#memberRecordsOverview').getByRole('button',{name:'＋ 發放',exact:true}).click();
  await expect(page.locator('#grantMode')).toBeVisible();
  await page.locator('#grantMode').selectOption('services');
+ await expect(page.locator('#saveGrantButton')).toBeDisabled();
  await page.locator('[data-service-grant-id="'+serviceId+'"]').check();
  await expect(page.locator('#grantMessageSection')).toBeVisible();
  await expect(page.locator('#grantMessagePreset')).toBeEnabled();
  await expect(page.locator('#grantMessagePreset option')).toHaveCount(1);
  await expect(page.locator('#grantMessagePreset')).toHaveValue('');
- await expect(page.locator('#saveGrantButton')).toBeDisabled();
- await page.locator('#previewServiceGrantButton').click();
+ await expect(page.locator('#previewServiceGrantButton')).toHaveCount(0);
  await expect(page.locator('#grantServicePreview')).toContainText('45 分鐘');
  expect(calls.filter(b=>b.action==='admin.service-grants.add')).toHaveLength(0);
  await page.locator('#saveGrantButton').click();
@@ -9082,7 +9084,7 @@ test('native Member 360 grant notifies without conflating award: '+mode,async({p
  if(mode==='services'){
   await modal.locator('#grantMode').selectOption('services');
   await modal.locator('[data-service-grant-id]').check();
-  await modal.locator('#previewServiceGrantButton').click();
+  await expect(modal.locator('#previewServiceGrantButton')).toHaveCount(0);
   await expect(modal.locator('#grantServicePreview')).toContainText('30 分鐘');
   await preset.selectOption(two.presetId);
  }else if(mode==='manual-points'){
