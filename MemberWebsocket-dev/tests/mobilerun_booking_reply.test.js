@@ -706,3 +706,14 @@ test('AC-REPLY-PROOF-011: overlapping native quote excluded by semantic model st
  const proof=nativeDiagnosticTarget(screen([incoming(b,'已完成預約'),shift(incoming(a,'確認預約'),450)],chat),chat,b);
  assert.ok(proof.target,'separate non-intersecting quote in same chat is not ambiguity');
 });
+
+test('AC-REPLY-PROOF-012: overlapping duplicate reference remains ambiguous even when another copy is clear',async()=>{
+ const {nativeQuoteTarget,nativeDiagnosticTarget}=await import('../supabase/functions/mobilerun-booking-relay/native-reply.mjs');
+ const chat='櫃檯通知(測試)',reply='幫您安排好了';
+ const shift=(row,dy)=>({...row,boundsInScreen:{...row.boundsInScreen,top:row.boundsInScreen.top+dy,bottom:row.boundsInScreen.bottom+dy},children:row.children.map(child=>shift(child,dy))});
+ const state=screen([incoming(a,reply),shift(incoming(a,reply),450),shift(incoming(b,'確認預約'),500)],chat);
+ assert.equal(nativeQuoteTarget(state,chat,a,reply),null,'an overlapping duplicate must not be removed from the uniqueness check');
+ const proof=nativeDiagnosticTarget(state,chat,a);
+ assert.equal(proof.target,null);
+ assert.equal(proof.reason,'ambiguous_target');
+});

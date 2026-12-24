@@ -88,8 +88,10 @@ function quoteTargetDetails(view,ref,checkText){
     if(view.quoteHits.some(hit=>hit.node!==quote&&intersects(hit.bounds,qb))){failures.add('ambiguous_target');continue;}
     matches.push({point:{x:Math.round((qb.left+qb.right)/2),y:Math.round((qb.top+qb.bottom)/2)},original:contents[0].text});
   }
+  // An exact matching quote excluded for physical overlap still counts as
+  // ambiguous evidence for this reference; never let a second clear copy win.
+  if(matches.length>1||failures.has('ambiguous_target'))return rejected('ambiguous_target');
   if(matches.length===1)return {target:matches[0],reason:'unique_target'};
-  if(matches.length>1)return rejected('ambiguous_target');
   // Fixed reason only. This diagnostic never includes text, coordinates,
   // raw UI or counts from unrelated messages in a logged failure.
   return rejected(['ambiguous_target','reference_not_exact','quote_content_invalid','reply_text_invalid','quote_geometry_invalid','quote_shape_invalid'].find(x=>failures.has(x))??'no_incoming_quote');
