@@ -2648,7 +2648,7 @@
     let requestId = '';
     people.forEach((person,index) => {
       const section = document.createElement('fieldset'); section.dataset.correctionPosition = person.position || index+1;
-      const legend = document.createElement('legend'); legend.textContent = `第 ${index+1} 位 · ${person.technicianName || '現場安排'}`; section.append(legend);
+      const legend = document.createElement('legend'); legend.textContent = `第 ${index+1} 位${person.friendName ? ' · ' + person.friendName : ''} · ${person.technicianName || '現場安排'}`; section.append(legend);
       const existing = new Map((person.items || []).map(item => [item.serviceId,item]));
       const services = new Map((state.catalog.services || []).map(service => [service.serviceId,service]));
       for (const item of person.items || []) if (!services.has(item.serviceId)) services.set(item.serviceId,{serviceId:item.serviceId,title:item.serviceTitle,durationMinutes:item.unitDurationMinutes});
@@ -2691,8 +2691,11 @@
           throw clientError('API_RESPONSE_ERROR','無法確認補正預覽，請重新讀取。');
         const preview=`服務對象的會員服務時間：${adjustment.before.serviceMinutes} → ${adjustment.after.serviceMinutes} 分鐘（差額 ${adjustment.serviceMinutesDelta>=0?'+':''}${adjustment.serviceMinutesDelta}）\n${Number(adjustment.before.friendRewardMinutes||0)!==Number(adjustment.after.friendRewardMinutes||0)?`代預約會員的獎勵時間：${adjustment.before.friendRewardMinutes} → ${adjustment.after.friendRewardMinutes} 分鐘\n`:''}`+(adjustment.pointDeltas||[]).map(item=>`${item.memberId===(native?result.booking.memberId:booking.memberId)?'預約會員':'服務對象'} · ${item.cardTitle}：${item.delta>=0?'+':''}${item.delta} 點`).join('\n');
         const friendDelta = adjustment.friendBookingBonusMinutesDelta;
-        const confirmation = Number.isInteger(friendDelta) && friendDelta !== 0
+        const friendConfirmation = Number.isInteger(friendDelta) && friendDelta !== 0
           ? preview.trimEnd() + `\n好友預約服務時數加成：${friendDelta>0?'+':''}${friendDelta} 分鐘` : preview;
+        const companionDelta = adjustment.companionBookingBonusMinutesDelta;
+        const confirmation = Number.isInteger(companionDelta) && companionDelta !== 0
+          ? friendConfirmation.trimEnd() + `\n好友同行服務時數加成：${companionDelta>0?'+':''}${companionDelta} 分鐘` : friendConfirmation;
         form.querySelector('[data-correction-preview]').textContent=confirmation;
         if (!window.confirm(`${confirmation}\n\n原因：${reason}\n確認追加補正？`)) return;
         if(!applicable())return;
@@ -4121,7 +4124,7 @@
       block.className = 'booking-group-admin-participant';
 
       const heading = document.createElement('strong');
-      heading.textContent = participantLabel(index);
+      heading.textContent = participantLabel(index)+(participant.friendName ? ' · ' + participant.friendName : '');
       const items = document.createElement('p');
       items.textContent = `預約項目：${participantItemsLabel(participant.items)}`;
       const tech = document.createElement('p');
@@ -4503,7 +4506,7 @@
           const subtotalAmount = unitPrice * quantity;
           const serviceType = String(snapshot?.serviceType || item.serviceType || catalog?.serviceType || '');
           const countsTowardMembership = Boolean(snapshot?.countsTowardMembership ?? item.countsTowardMembership ?? catalog?.countsTowardMembership ?? true);
-          const isEligible = isPrimary && countsTowardMembership;
+          const isEligible = isPrimary && countsTowardMembership && group?.normalRewardFriend?.eligible !== false;
           personMinutes += subtotalMinutes;
           personAmount += subtotalAmount;
           if (isEligible) {
@@ -4522,7 +4525,7 @@
       allServiceMinutes += personMinutes;
       totalAmount += personAmount;
       return {
-        label: participantLabel(index),
+        label: participantLabel(index)+(person.friendName ? ' · ' + person.friendName : ''),
         gender: globalThis.BookingCopyText?.participantGender?.(person,index,booking.firstParticipantGender) || '',
         technicianName: String(person.technicianName || '現場安排'),
         isPrimary, items, personMinutes, personAmount, eligibleMinutes,
@@ -4606,7 +4609,7 @@
         <section class="booking-completion-preview-section" aria-labelledby="bookingCompletionInfoTitle">
           <h3 id="bookingCompletionInfoTitle"><span aria-hidden="true">01</span> 預約資料</h3>
           <dl class="booking-completion-preview-context">
-            <div><dt>受服務會員</dt><dd>${escapeHtml(group?.serviceRecipientName || booking.memberDisplayName || '會員')}</dd></div>
+            <div><dt>${group?.normalRewardFriend ? '正常獎勵會員' : '受服務會員'}</dt><dd>${escapeHtml(group?.normalRewardFriend ? (group.normalRewardFriend.eligible ? group.normalRewardFriend.name : '同行好友目前不符合獎勵資格') : group?.serviceRecipientName || booking.memberDisplayName || '會員')}</dd></div>
             <div><dt>預約人</dt><dd>${escapeHtml(booking.memberDisplayName || '會員')}${booking.memberCode ? `（${escapeHtml(booking.memberCode)}）` : ''}</dd></div>
             <div><dt>預約日期</dt><dd>${escapeHtml(booking.bookingDate || '—')}</dd></div>
             <div><dt>預約時段</dt><dd>${escapeHtml(booking.startTime || '—')}–${escapeHtml(booking.endTime || '—')}</dd></div>
@@ -4616,6 +4619,7 @@
           </dl>
           ${booking.memberNote ? `<div class="booking-completion-preview-note"><strong>會員備註</strong><p>${escapeHtml(booking.memberNote)}</p></div>` : ''}
           ${adminNote ? `<div class="booking-completion-preview-note"><strong>管理端備註</strong><p>${escapeHtml(adminNote)}</p></div>` : ''}
+          ${group?.normalRewardFriend ? '<p class="booking-completion-preview-assignment">主要技師服務由同行好友完成，正常獎勵歸符合資格的好友本人；預約本人不取得該服務的獎勵或同行加成。</p>' : ''}
           ${group?.serviceRecipientMemberCode ? `<p class="booking-completion-preview-assignment">好友代約：受服務會員 ${escapeHtml(group.serviceRecipientMemberCode)}；票券使用預約建立者的資產。</p>` : ''}
         </section>
         <section class="booking-completion-preview-section" aria-labelledby="bookingCompletionItemsTitle">
@@ -5196,6 +5200,23 @@
       showMessage(els.bookingAdminQueueMessage,'請先選擇拒絕原因。','error');return;
     }
     if (status === 'completed') {
+      const existingGroup=state.booking.groups?.[booking.bookingId];
+      if (existingGroup?.participants?.some(person=>person.companionSelected===true)) {
+        if(state.busy)return;
+        const scope=window.BusinessContext?.generation;
+        state.busy=true;
+        const finishPending=window.AdminBookingUX?.begin?.();
+        try {
+          const fresh=await groupDetailsRequest('admin.booking.group.details',{bookingIds:[booking.bookingId]});
+          if(window.BusinessContext?.generation!==scope)return;
+          const group=fresh?.bookingGroups?.[booking.bookingId];
+          if(!group||!Object.hasOwn(group,'normalRewardFriend'))throw clientError('API_RESPONSE_ERROR','無法確認同行好友的獎勵資格，請重新讀取。');
+          openCompletionPreview(booking,adminNote,group);
+        }catch(error){
+          if(window.BusinessContext?.generation===scope)showMessage(els.bookingAdminQueueMessage,error?.message||'無法讀取結算資料。','error');
+        }finally{state.busy=false;finishPending?.();}
+        return;
+      }
       openCompletionPreview(booking, adminNote);
       return;
     }

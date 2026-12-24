@@ -590,6 +590,7 @@ function tierSettingsClient(rows: any[]): any[] {
     minOnlineBookingDays: row.min_online_booking_days == null ? null : Number(row.min_online_booking_days),
     activityBonusPercent: Number(row.activity_bonus_percent || 0),
     friendBookingBonusPercent: Number(row.friend_booking_bonus_percent || 0),
+    companionBookingBonusPercent: Number(row.companion_booking_bonus_percent || 0),
     activityBonusPoints: Number(row.activity_bonus_points || 0),
     showMonthlyPrivileges: row.show_monthly_privileges !== false,
     updatedAt: row.updated_at,

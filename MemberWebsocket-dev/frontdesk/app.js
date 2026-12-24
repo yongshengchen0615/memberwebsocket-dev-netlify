@@ -517,7 +517,7 @@
    const participantGroup=node('div');participantGroup.className='frontdesk-participants';
    for(const [index,person] of people.entries()){
     const section=node('section');section.className='frontdesk-participant';
-    const title=node('h4',ordinal(Number(person.position)||index+1)+'位預約');section.append(title);
+    const title=node('h4',ordinal(Number(person.position)||index+1)+'位預約'+(person.friendName?' · '+person.friendName:''));section.append(title);
     section.append(node('p','預約項目：'+serviceText(person.services)));
     section.append(node('p','預約技師：'+String(person.technician||'現場安排')));
     if(String(person.note||'').trim()){const note=node('p','個別備註：'+String(person.note).trim());note.className='frontdesk-note';section.append(note);}

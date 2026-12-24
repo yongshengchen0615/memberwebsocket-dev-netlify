@@ -7,7 +7,7 @@ const { JSDOM } = require('jsdom');
 const root = path.join(__dirname, '../..');
 const source = fs.readFileSync(path.join(root, 'booking/group-booking.js'), 'utf8');
 
-async function setup(initialPartySize = 2, maxPartySize = 3) {
+async function setup(initialPartySize = 2, maxPartySize = 3, companionFriends = [], options = {}) {
   const dom = new JSDOM(`<!doctype html><html><body>
     <div id="appointmentPanel"><div class="booking-selection-modal-body">
       <fieldset class="service-picker-fieldset"><legend>可選預約項目</legend><div id="servicePicker"></div></fieldset>
@@ -21,6 +21,13 @@ async function setup(initialPartySize = 2, maxPartySize = 3) {
   });
   const w = dom.window;
   const scrolls = [];
+  const notices=[];
+  const technicians=options.technicians||[{technicianId:'tech-1',name:'主要技師',isActive:true}];
+  const services=options.services||[{serviceId:'20000000-0000-4000-8000-000000000001',title:'測試服務',durationMinutes:40,priceAmount:800,isActive:true}];
+  let getMissingFields=()=>[];
+  w.BookingRequiredScroll={installBookingDialog(_scroller,missingFields){
+    getMissingFields=missingFields;return {clear(){},refresh(){}};
+  }};
   w.HTMLElement.prototype.scrollIntoView = function (options) {
     scrolls.push({ element: this, options });
   };
@@ -31,33 +38,32 @@ async function setup(initialPartySize = 2, maxPartySize = 3) {
     request: async (_config, _type, _token, action) => action === 'user.booking.group.bootstrap'
       ? {
           settings: { maxPartySize, primaryTechnicianId: 'tech-1' },
-          technicians: [{ technicianId: 'tech-1', name: '主要技師', isActive: true }],
-          bookingGroups: {},
+          technicians,serviceTypeRules:options.serviceTypeRules||[],
+          bookingGroups: {}, companionFriends,
         }
       : {
           settings: {}, bookings: [],
-          services: [{
-            serviceId: '20000000-0000-4000-8000-000000000001',
-            title: '測試服務', durationMinutes: 40, priceAmount: 800, isActive: true,
-          }],
+          services,
         },
     clientError: (code, message) => Object.assign(new Error(message), { code }),
+    showNotice: (message)=>notices.push(message),
   };
   w.fetch = async () => new Response(JSON.stringify({
     ok: true,
     data: {
       settings: { maxPartySize, primaryTechnicianId: 'tech-1' },
-      technicians: [{ technicianId: 'tech-1', name: '主要技師', isActive: true }],
-      bookingGroups: {},
+      technicians,serviceTypeRules:options.serviceTypeRules||[],
+      bookingGroups: {}, companionFriends,
     },
   }), { status: 200 });
 
   w.eval(source);
   w.document.dispatchEvent(new w.Event('DOMContentLoaded', { bubbles: true }));
-  await w.BookingSystem.request(
+  const bootstrap=()=>w.BookingSystem.request(
     { supabaseUrl: 'https://fixture.supabase.co', supabasePublishableKey: 'fixture-key' },
     'member', 'fixture-token', 'user.booking.bootstrap',
   );
+  await bootstrap();
   assert.equal(w.document.getElementById('bookingPartySize'), null, 'The dropdown must not return');
   for (let index = 1; index < initialPartySize; index += 1) {
     const add = w.document.querySelector('.participant-add-button');
@@ -71,11 +77,64 @@ async function setup(initialPartySize = 2, maxPartySize = 3) {
     scrolls.length = 0;
   }
   return {
-    dom, w, scrolls,
+    dom, w, scrolls, bootstrap, notices, getMissingFields:()=>getMissingFields(),
     card: (index) => w.document.querySelector(`.participant-card[data-participant-index="${index}"]`),
     warning: (index) => w.document.querySelector(`.participant-card[data-participant-index="${index}"] .participant-item-warning`),
   };
 }
+
+test('AC-COMPANION-GENDER: optional friends never intercept the mandatory gender scroll target',async()=>{
+  const friend='20000000-0000-4000-8000-000000000002';
+  const f=await setup(2,3,[{id:friend,name:'合成同行好友',gender:'female'}]);
+  try {
+    f.card(1).querySelector('summary').click();
+    const card=f.card(1),optional=card.querySelector('.participant-friend-field');
+    assert.ok(optional);
+    assert.equal(optional.querySelector('select').required,false);
+    const required=f.getMissingFields().find(row=>row.message?.includes('第二位')&&row.message?.includes('請選擇性別'));
+    assert.ok(required,'ordinary companion must still supply gender');
+    assert.equal(required.element.querySelector('select').required,true,'required scroll targets the actual gender, never optional friend');
+    assert.notEqual(required.element,optional);
+    const select=optional.querySelector('select');select.value=friend;
+    select.dispatchEvent(new f.w.Event('change',{bubbles:true}));
+    assert.equal(f.getMissingFields().some(row=>row.message?.includes('第二位')&&row.message?.includes('請選擇性別')),false,
+      'a valid linked friend with verified gender satisfies the same required field');
+  } finally{f.dom.window.close();}
+});
+
+test('AC-COMPANION-GENDER-REFRESH: accepted friend gender refresh invalidates only incompatible technician',async()=>{
+  const friend='20000000-0000-4000-8000-000000000002',serviceId='20000000-0000-4000-8000-000000000001';
+  const companions=[{id:friend,name:'合成同行好友',gender:'male'}];
+  const f=await setup(2,3,companions,{technicians:[
+    {technicianId:'tech-1',name:'主要技師',gender:'male',isActive:true},
+    {technicianId:'tech-2',name:'同行男技師',gender:'male',allowedServiceIds:[serviceId],isActive:true},
+    {technicianId:'tech-3',name:'同行女技師',gender:'female',allowedServiceIds:[serviceId],isActive:true}],
+    services:[{serviceId,title:'測試限性別服務',durationMinutes:60,priceAmount:800,isActive:true,femaleRequiresFemaleTechnician:true}]});
+  try{
+    f.card(1).querySelector('summary').click();
+    const select=(selector,value)=>{const el=f.card(1).querySelector(selector);el.value=value;el.dispatchEvent(new f.w.Event('change',{bubbles:true}));};
+    select('[data-participant-friend="1"]',friend);
+    f.card(1).querySelector('.service-add-button').click();
+    select('.participant-technician-field select','tech-2');
+    assert.equal(f.card(1).querySelector('.participant-gender-field select').value,'male');
+    assert.equal(f.card(1).querySelector('.participant-technician-field select').value,'tech-2');
+    assert.equal(f.card(1).querySelectorAll('.selected-service-item').length,1);
+    companions[0]={...companions[0],gender:'female'};
+    await f.bootstrap();
+    const gender=f.card(1).querySelector('.participant-gender-field select');
+    const staff=f.card(1).querySelector('.participant-technician-field select');
+    assert.equal(gender.value,'female','fresh verified profile replaces the stale locked gender');
+    assert.equal(gender.disabled,true);
+    assert.equal(staff.value,'');
+    assert.ok(![...staff.options].some(o=>o.value==='tech-2'));
+    assert.ok([...staff.options].some(o=>o.value==='tech-3'));
+    assert.equal(f.card(1).querySelectorAll('.selected-service-item').length,1,'service stays selected');
+    assert.ok(f.notices.some(message=>message.includes('原先選擇的技師已移除')));
+    select('.participant-technician-field select','tech-3');
+    await f.bootstrap();
+    assert.equal(f.card(1).querySelector('.participant-technician-field select').value,'tech-3','same-gender refresh preserves eligible draft');
+  }finally{f.dom.window.close();}
+});
 
 test('AC-001: other participants with no selected services show a small warning in their heading', async () => {
   const f = await setup();

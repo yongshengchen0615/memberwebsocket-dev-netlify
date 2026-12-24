@@ -65,9 +65,9 @@ html[data-theme="dark"] #bookingView .participant-card .service-add-button {
 
 
 /* Gender and compatible-technician selectors use the same per-participant palette. */
-#bookingView .participant-gender-field{display:grid;gap:6px;min-width:0;margin-top:14px}
-#bookingView .participant-gender-field>span{font-weight:700}
-#bookingView .participant-gender-field select{box-sizing:border-box;width:100%;min-height:44px;padding:10px 12px;border:1px solid rgb(var(--participant-rgb) / .36);border-radius:12px;background:transparent;color:inherit;font:inherit}
+#bookingView :is(.participant-gender-field,.participant-friend-field){display:grid;gap:6px;min-width:0;margin-top:14px}
+#bookingView :is(.participant-gender-field,.participant-friend-field)>span{font-weight:700}
+#bookingView :is(.participant-gender-field,.participant-friend-field) select{box-sizing:border-box;width:100%;min-height:44px;padding:10px 12px;border:1px solid rgb(var(--participant-rgb) / .36);border-radius:12px;background:transparent;color:inherit;font:inherit}
 #bookingView .participant-card .participant-technician-field{margin-top:0}
 #bookingView .participant-card .participant-technician-field small{display:block;font-size:.82rem;line-height:1.5;color:var(--theme-text-muted,#506458)}
 
@@ -82,3 +82,7 @@ html[data-theme="dark"] #bookingView .participant-card .service-add-button {
   font-size: 13px;
   line-height: 1.6;
 }
+
+/* Friend names may be long; keep native mobile selection within its card. */
+#bookingView .participant-friend-field select{max-width:100%;min-width:0}
+#bookingView .participant-friend-field small,#bookingView .participant-heading>strong{overflow-wrap:anywhere;min-width:0}

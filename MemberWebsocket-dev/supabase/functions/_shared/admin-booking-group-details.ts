@@ -35,7 +35,7 @@ export async function groupDetails(
     supabase.from("booking_settings").select("primary_technician_id").eq("id", 1).single(),
     supabase.from("booking_services").select("duration_minutes").eq("id", STORE_SERVICE_ID).maybeSingle(),
     supabase.from("booking_participants")
-      .select("id,booking_id,position,technician_id,gender,member_note,booking_technicians(name)")
+      .select("id,booking_id,position,technician_id,gender,member_note,companion_selected,friend:members!booking_participants_friend_member_id_fkey(display_name),booking_technicians(name)")
       .in("booking_id", bookingIds)
       .order("position", { ascending: true }),
     supabase.from("bookings").select("id,recipient:members!bookings_service_recipient_member_id_fkey(member_code,display_name)").in("id",bookingIds),
@@ -46,6 +46,9 @@ export async function groupDetails(
   const primaryTechnicianId = String(settingsResult.data?.primary_technician_id || "");
   const storeServiceMinutes = Math.max(0, Number(storeResult.data?.duration_minutes || 0));
   const participants = participantsResult.data || [];
+  const companionPreview = bookingIds.length===1 && participants.some((p:any)=>p.companion_selected===true)
+    ? await supabase.rpc("booking_companion_primary_preview",{p_booking_ids:bookingIds}) : {data:{},error:null};
+  if(companionPreview.error)throw createError(500,"DATABASE_ERROR","無法確認同行好友的獎勵資格。");
   const participantIds = participants.map((row: any) => String(row.id));
   let itemRows: any[] = [];
   if (participantIds.length) {
@@ -77,6 +80,8 @@ export async function groupDetails(
       technicianId,
       gender: String(row.gender || ""),
       memberNote: String(row.member_note || ''),
+      friendName: String((row.friend as any)?.display_name || ''),
+      companionSelected: row.companion_selected===true,
       technicianName: technicianId ? String((row.booking_technicians as any)?.name || "未命名技師") : "現場安排",
       isPrimaryTechnician: Boolean(technicianId && technicianId === primaryTechnicianId),
       items,
@@ -95,6 +100,7 @@ export async function groupDetails(
     bookingGroups[bookingId] = {
       serviceRecipientMemberCode:(recipients.get(bookingId) as any)?.member_code||"",
       serviceRecipientName:(recipients.get(bookingId) as any)?.display_name||"",
+      normalRewardFriend:companionPreview.data?.[bookingId]||null,
       partySize: rows.length,
       participants: rows,
       totalDurationMinutes: rows.reduce((max, row) => Math.max(max, Number(row.totalMinutes || 0)), 0),

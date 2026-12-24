@@ -239,7 +239,43 @@ test('frontdesk edit changes service plus technician atomically, sends only scop
    await h.db.exec(migration.slice(0,migration.indexOf('create function platform_private.frontdesk_scoped_technician_workspace')));
    migration=source('20261124233000_frontdesk_modification_review_and_rejection_reasons.sql');
    await h.db.exec(migration.slice(0,migration.indexOf('-- The existing reason IDs')));
+   await h.db.exec(source('20261205162900_frontdesk_remove_selected_participant.sql'));
    await h.db.exec(source('20261215155500_frontdesk_booking_view_edit.sql'));
+   // Companion staff display is name only, under the same scoped reviewer.
+   await h.db.exec(source('20261205164555_friend_booking_service_time_bonus.sql').split('CREATE FUNCTION platform_private.install_friend_booking_bonus_settings')[0]);
+   await h.db.exec(source('20261224006800_booking_companion_identity.sql').split('-- Install into tenant write entrypoints')[0]);
+   await h.db.query('select platform_private.install_booking_companion_columns($1)',[s]);
+   const friend=(await sql("insert into SHOP.members(line_user_id,member_code,status,membership_status,is_test_account,display_name) values($1,'QA-COMPANION-STAFF','active','active',true,'合成同行姓名') returning id",[identity('9')]))[0].id;
+   await sql('update SHOP.booking_participants set friend_member_id=$2,companion_selected=true where booking_id=$1 and position=2',[group,friend]);
+   await h.db.exec(source('20261224007100_booking_companion_staff_display.sql').split('DO $root_display$')[0]);
+   const projected=(await h.db.query('select platform_private.frontdesk_booking_json($1,$2) r',[s,group])).rows[0].r;
+   assert.equal(projected.participants[1].friendName,'合成同行姓名');
+   assert.ok(!JSON.stringify(projected.participants).includes(friend));
+   assert.ok(!JSON.stringify(projected.participants).includes('QA-COMPANION-STAFF'));
+   const groupDisplay=await call('options',{bookingId:group});
+   assert.equal(groupDisplay.participants[1].friendName,'合成同行姓名');
+   assert.ok(!JSON.stringify(groupDisplay.participants).includes(friend));
+   assert.equal(groupDisplay.companionOwnerLocked,true,'existing friend booking must identify the nonremovable booking owner without exposing an ID');
+   const firstRemoved={bookingId:group,expectedUpdatedAt:groupDisplay.updatedAt,
+    participants:[{position:1,sourcePosition:2,technicianId:a,items:groupDisplay.participants[1].items.map(({serviceId,quantity})=>({serviceId,quantity}))}]};
+   const beforeOwnerRemoval=await sql('select id,position,friend_member_id,companion_selected from SHOP.booking_participants where booking_id=$1 order by position',[group]);
+   const companionEdit=(action,body)=>rpc('platform_merchant_source_frontdesk_request',[t.id,staff,login,now(),'desk-edit-fixture','booking.edit.'+action,body]);
+   for(const route of [call,companionEdit]) for(const action of ['slots','save']){
+    await h.db.exec('savepoint companion_owner_denial');
+    try{
+     await assert.rejects(route(action,action==='slots'?firstRemoved:{...firstRemoved,requestId:crypto.randomUUID(),startTime:'10:00'}),/FRONTDESK_COMPANION_OWNER_REQUIRED/);
+    }finally{await h.db.exec('rollback to savepoint companion_owner_denial; release savepoint companion_owner_denial;');}
+    assert.deepEqual(await sql('select id,position,friend_member_id,companion_selected from SHOP.booking_participants where booking_id=$1 order by position',[group]),beforeOwnerRemoval);
+    assert.equal((await call('options',{bookingId:group})).updatedAt,groupDisplay.updatedAt);
+   }
+   // Deleted friend's marker must still prevent promotion to first, with no name.
+   await sql('update SHOP.booking_participants set friend_member_id=NULL where booking_id=$1 and position=2',[group]);
+   const deletedFriend=await call('options',{bookingId:group});
+   assert.equal(deletedFriend.companionOwnerLocked,true);
+   assert.equal(deletedFriend.participants[1].friendName,null);
+   await sql('update SHOP.booking_participants set friend_member_id=$2 where booking_id=$1 and position=2',[group,friend]);
+
+
    const setViews=(confirmed,modification)=>sql('update platform_private.frontdesk_staff set allow_confirmed_bookings=$1,allow_modification_review=$2 where tenant_id=$3',[confirmed,modification,t.id]);
    const edit=(action,body)=>rpc('platform_merchant_source_frontdesk_request',[t.id,staff,login,now(),'desk-edit-fixture','booking.edit.'+action,body]);
    // Same authorized synthetic booking in both routes. The actual adopted
