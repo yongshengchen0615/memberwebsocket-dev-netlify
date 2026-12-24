@@ -8238,7 +8238,7 @@ test('AC-895-004 saving a chat does not indicate forwarding for an unsupported m
   window.relayCalls=[];
   const request=async(action,body)=>{
    window.relayCalls.push({action,body});
-   if(action.endsWith('.saveEnabled'))throw new Error('此商家無法開通轉傳。');
+   if(action.endsWith('.saveEnabled'))throw Object.assign(new Error('此商家無法開通轉傳。'),{status:400,code:'RELAY_ROUTE_INVALID'});
    if(action.endsWith('reply.read'))return {enabled:false,intervalMinutes:60,revision:null,rooms:[]};
    return {mode:'off',configured:false,names:[],testDispatchAvailable:false};
   };
@@ -8304,7 +8304,7 @@ test('AC-RELAY-LIST-001 edits individual chat rows locally, saves once, and lets
   window.RootMobilerunSettings.open(document.querySelector('#relay'),async(action,body)=>{
    window.relayCalls.push({action,body});
    if(action.endsWith('.saveEnabled')){
-    if(fails){fails=false;throw new Error('儲存失敗，請重試');}
+    if(fails){fails=false;throw Object.assign(new Error('儲存失敗，請重試'),{status:400,code:'RELAY_ROUTE_INVALID'});}
     return {names:body.names,mode:'dedicated',revision:'v2',epoch:'e2',activation:{state:'active',enabled:true}};
    }
    return {names:['甲櫃檯','乙櫃檯'],mode:'dedicated',revision:'v1',epoch:'e1'};

@@ -976,7 +976,7 @@
   }
 
   // Isolate reply-recognition controls from the existing reservation-settings save.
-  let replyUi, replyScope, replyData, replyRequest, replySequence = 0, replyNeedsReadback = false;
+  let replyUi, replyScope, replyData, replyRequest, replySequence = 0, replyNeedsReadback = false, replyPendingDraft = null;
   function currentReplyScope() {
     const session=window.MemberAdminSession?.get?.(), config=session?.config;
     if(window.NativeAdminWorkbench||window.BusinessWorkspace?.allows('booking')!==true||
@@ -995,7 +995,7 @@
   }
   function clearReplySettings(){
     if(!replyUi)return;
-    replySequence++;replyRequest?.abort();replyRequest=null;replyScope=null;replyData=null;replyNeedsReadback=false;
+    replySequence++;replyRequest?.abort();replyRequest=null;replyScope=null;replyData=null;replyNeedsReadback=false;replyPendingDraft=null;
     replyUi.section.open=false;replyUi.section.hidden=true;replyUi.enabled.checked=false;
     replyUi.minutes.value='';replyUi.rooms.textContent='';
     replyUi.reviews.replaceChildren();replyUi.status.textContent='';replyControls();
@@ -1044,8 +1044,11 @@
     if(write&&(!Number.isInteger(data.intervalMinutes)||data.intervalMinutes<1||data.intervalMinutes>1440||data.enabled&&!replyData.enabled&&!replyData.rooms.length)){
       replyUi.status.textContent='請設定 1–1440 分鐘，首次啟用須先儲存預約轉傳聊天室。';return;
     }
-    if(write&&data.enabled===replyData.enabled&&data.intervalMinutes===replyData.intervalMinutes){
+    if(write&&!replyNeedsReadback&&data.enabled===replyData.enabled&&data.intervalMinutes===replyData.intervalMinutes){
       replyUi.status.textContent='沒有需要儲存的變更。';return;
+    }
+    if(!write&&(replyNeedsReadback||replyPendingDraft)&&replyData){
+      replyPendingDraft={enabled:replyUi.enabled.checked,minutes:replyUi.minutes.value};
     }
     const controller=new AbortController();replyRequest=controller;if(!write){replyData=null;replyNeedsReadback=false;}
     replyUi.reviews.replaceChildren();replyControls();
@@ -1063,6 +1066,7 @@
       if(write&&replyNeedsReadback){
         const previous=replyData,fresh=await request('read',{});
         if(!valid())return;
+        if(!fresh||!Object.hasOwn(fresh,'revision')||!(fresh.revision===null||typeof fresh.revision==='string'&&fresh.revision.length>0))throw Error('Unavailable');
         if(fresh?.enabled===data.enabled&&fresh?.intervalMinutes===data.intervalMinutes){
           renderReplySettings(fresh);replyNeedsReadback=false;replyUi.status.textContent='已儲存辨識設定。';return;
         }
@@ -1075,7 +1079,13 @@
       const result=await request(write?'save':'read',data);
       if(valid()){
         if(write&&(result?.enabled!==data.enabled||result?.intervalMinutes!==data.intervalMinutes))throw Error('Unavailable');
-        renderReplySettings(result);replyNeedsReadback=false;replyUi.status.textContent=write?'已儲存辨識設定。':'';
+        if(!write&&replyPendingDraft&&(!result||!Object.hasOwn(result,'revision')||
+          !(result.revision===null||typeof result.revision==='string'&&result.revision.length>0)))throw Error('Unavailable');
+        renderReplySettings(result);replyNeedsReadback=false;
+        if(!write&&replyPendingDraft){
+          replyUi.enabled.checked=replyPendingDraft.enabled;replyUi.minutes.value=replyPendingDraft.minutes;replyPendingDraft=null;
+          replyUi.status.textContent='已重新讀取目前設定，保留未確認的輸入；請確認後再儲存。';replyControls();
+        }else replyUi.status.textContent=write?'已儲存辨識設定。':'';
       }
     }catch{
       if(valid()){if(write)replyNeedsReadback=true;replyUi.status.textContent=write?'無法確認辨識設定是否儲存，已保留輸入；請重試或重新讀取。':'暫時無法讀取辨識設定。';}
