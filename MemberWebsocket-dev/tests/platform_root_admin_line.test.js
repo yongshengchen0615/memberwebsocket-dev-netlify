@@ -279,7 +279,7 @@ test('AC-IDLE-FLP-ADMIN-002: platform ordinary merchant role marker requires rea
 test('AC-IDLE-FLP-ADMIN-003: implicit single owner uses same configured idle gate as selected merchant',async()=>{
  const {createPlatformHandler}=await import('../supabase/functions/_shared/platform-handler.mjs');
  const actor='U'+'2'.repeat(32),tenantId='10000000-0000-4000-8000-000000000002',key='a'.repeat(64),calls=[];
- const tenant={id:tenantId,slug:'shop-a',name:'合成',owner_line_user_id:actor,status:'active',runtime_schema:'business_'+tenantId.replaceAll('-',''),isolation_verified_at:'2026-01-01',isolation_version:'business-v1-20261019',features:{membership:true},line_config:{},portal_idle_policy:{member:null,admin:3}};
+ const tenant={id:tenantId,slug:'shop-a',name:'合成',owner_line_user_id:actor,status:'active',runtime_schema:'business_'+tenantId.replaceAll('-',''),isolation_verified_at:'2026-01-01',isolation_version:'business-v1-20261019',features:{membership:true,points:false,events:false,calendar:false,booking:false,integrations:false,testing:false,usage:false},credentials_configured:true,line_config:{adminChannelId:'2010791619',adminLiffId:'2010791619-admin',memberChannelId:'2010787602',memberLiffId:'2010787602-member',messagingChannelId:'2010123456'},portal_idle_policy:{member:null,admin:3}};
  let active=false, qualified=true, ambiguous=false, hasApplication=true, hasPolicy=true;
  const db={rpc:async(name,args)=>{calls.push({name,args});
   if(name==='platform_business_context')return{data:tenant};
@@ -291,23 +291,35 @@ test('AC-IDLE-FLP-ADMIN-003: implicit single owner uses same configured idle gat
   }
   if(name==='platform_merchant_setting_context')return{data:{tenant,permissions:{memberLineSettings:true},owner:true}};
   if(name==='platform_portal_idle_session')return{data:active};
+  if(['platform_save_my_line_for_merchant','platform_save_notification_route_for_merchant'].includes(name))return{data:tenant};
   if(name==='platform_root_admin_line_assignments'||name==='platform_root_notification_recipient_logins'||name==='platform_list_tenants')return{data:[]};
   throw Error(name);
  }};
  const handler=createPlatformHandler({db,allowedOrigins:new Set(),verifyIdentity:async()=>({lineUserId:actor,issuedAtMs:Date.now()-1000}),verifyApplicantIdentity:async()=>({lineUserId:actor,issuedAtMs:Date.now()-1000}),trustedAdminChannelId:async()=> '2010791619',encryptionKey:async()=>new Uint8Array(32)});
  const call=async(action,payload={})=>{const response=await handler(new Request('https://fixture.local',{method:'POST',body:JSON.stringify({action,idToken:'fixture',...payload})}));return{status:response.status,body:await response.json()};};
  const portalIdle={key,operation:'check'}, params={portalIdle,requestId:tenantId,expectedVersion:1};
- for(const [action,extra] of [['platform.application.bootstrap',{}],['platform.line.save',{}],['platform.notifications.save',{feature:'membership',purpose:'member',mode:'disabled'}]]){
+ const writes=[['platform.line.save',{line:tenant.line_config,credentials:{}},'platform_save_my_line_for_merchant'],['platform.notifications.save',{feature:'membership',purpose:'member',mode:'disabled'},'platform_save_notification_route_for_merchant']];
+ for(const [action,extra] of [['platform.application.bootstrap',{}],...writes]){
   const expired=await call(action,{...params,...extra});assert.equal(expired.status,401,action);assert.equal(expired.body.error.code,'PORTAL_IDLE_EXPIRED');
+  const omitted=await call(action,{requestId:tenantId,expectedVersion:1,...extra});assert.equal(omitted.status,401,action);assert.equal(omitted.body.error.code,'PORTAL_IDLE_REQUIRED');
  }
+ assert.ok(!calls.some(c=>c.name.startsWith('platform_save_')),'expired and omitted writes must never reach storage');
  assert.equal((await call('platform.application.bootstrap',{business:'shop-a',portalIdle})).status,401);
  assert.equal((await call('platform.application.bootstrap')).body.error.code,'PORTAL_IDLE_REQUIRED');
  assert.ok(calls.filter(c=>c.name==='platform_portal_idle_session').every(c=>c.args.p_tenant_id===tenantId&&c.args.p_role==='admin'&&c.args.p_operation==='check'));
  active=true;const valid=await call('platform.application.bootstrap',{portalIdle});assert.equal(valid.status,200);assert.equal(valid.body.data.tenant.id,tenantId);assert.equal(valid.body.data.tenant.portal_idle_policy,undefined);
+ for(const [action,extra,rpc] of writes){
+  const first=await call(action,{...params,...extra});assert.equal(first.status,200,JSON.stringify(first.body));
+  const original=calls.findLast(c=>c.name===rpc).args;
+  const second=await call(action,{...params,...extra,portalIdle:{key:'c'.repeat(64),operation:'check'}});assert.equal(second.status,200,JSON.stringify(second.body));
+  const replay=calls.findLast(c=>c.name===rpc).args;assert.equal(replay.p_payload_hash,original.p_payload_hash);
+  assert.equal(replay.p_tenant_id,tenantId);assert.equal(replay.p_actor,actor);
+  assert.ok(!JSON.stringify(replay).includes('portalIdle')&&!JSON.stringify(replay).includes('c'.repeat(64)),'marker never becomes business payload or hash input');
+ }
  qualified=false;assert.notEqual((await call('platform.application.bootstrap',{portalIdle})).status,200);
  qualified=true;ambiguous=true;assert.notEqual((await call('platform.application.bootstrap',{portalIdle})).status,200);
  ambiguous=false;hasPolicy=false;assert.equal((await call('platform.application.bootstrap')).status,200);
  hasApplication=false;assert.equal((await call('platform.application.bootstrap')).status,200);
  active=false;assert.equal((await call('platform.root.admin-line.assignments')).status,200);
- assert.ok(!calls.some(c=>c.name.startsWith('platform_save_')),'expired writes must never reach storage');
+ assert.equal(calls.filter(c=>c.name.startsWith('platform_save_')).length,4,'only four explicitly valid writes reached storage');
 });
