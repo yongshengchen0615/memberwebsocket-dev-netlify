@@ -8711,10 +8711,25 @@ test('native booking no-show retains scope and requires manual confirmation: '+m
      const submit=modal.getByRole('button',{name:'確認標記爽約'});
      await expect(modal).toBeVisible();
      await expect(submit).toBeDisabled();
+     let prematureDialog=false;
+     const discardPremature=async dialog=>{prematureDialog=true;await dialog.dismiss();};
+     page.on('dialog',discardPremature);
      await modal.locator('form').evaluate(form=>form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));
+     page.off('dialog',discardPremature);
+     expect(prematureDialog).toBe(false);
      expect(calls.filter(c=>c.action==='admin.booking.status.no-show')).toHaveLength(0);
      await modal.getByRole('checkbox',{name:/我已人工核對/}).check();
-     await expect(submit).toBeEnabled();await submit.click();
+     await expect(submit).toBeEnabled();
+     // The shared capture handler still requires a second, explicit
+     // confirmation. Playwright otherwise auto-dismisses native dialogs.
+     let dismissed=false,accepted=false;
+     page.once('dialog',async dialog=>{expect(dialog.message()).toContain('確認標記爽約');dismissed=true;await dialog.dismiss();});
+     await submit.click();
+     expect(dismissed).toBe(true);
+     await expect(modal).toBeVisible();await expect(submit).toBeEnabled();
+     expect(calls.filter(c=>c.action==='admin.booking.status.no-show')).toHaveLength(0);
+     page.once('dialog',async dialog=>{expect(dialog.message()).toContain('確認標記爽約');accepted=true;await dialog.accept();});
+     await submit.click();expect(accepted).toBe(true);
      if(mode==='uncertain'){
        await expect(submit).toBeDisabled();
        await expect(modal.getByRole('button',{name:'返回'})).toBeEnabled();
@@ -9160,7 +9175,14 @@ test('native no-show restore returns corrected row to confirmed, scoped to selec
  const row=page.locator('#bookingAdminQueue [data-booking-id="'+bookingId+'"]');
  await row.locator('summary').click();await row.getByRole('button',{name:'撤銷爽約'}).click();
  const modal=page.locator('#bookingAdminCrudModal');await expect(modal.locator('[name=reason]')).toHaveCount(0);
- await modal.getByRole('button',{name:'確認撤銷'}).click();
+ const restore=modal.getByRole('button',{name:'確認撤銷'});
+ let dismissed=false,accepted=false;
+ page.once('dialog',async dialog=>{expect(dialog.message()).toContain('撤銷爽約');dismissed=true;await dialog.dismiss();});
+ await restore.click();expect(dismissed).toBe(true);
+ await expect(modal).toBeVisible();await expect(restore).toBeEnabled();
+ expect(calls.filter(c=>c.action==='admin.booking.status.no-show-restore')).toHaveLength(0);
+ page.once('dialog',async dialog=>{expect(dialog.message()).toContain('撤銷爽約');accepted=true;await dialog.accept();});
+ await restore.click();expect(accepted).toBe(true);
  await expect(modal).toBeHidden();await expect(row.locator('.booking-admin-status')).toHaveText('已確認');
  expect(calls.filter(c=>c.action==='admin.booking.status.no-show-restore')).toHaveLength(1);
  await expect(row.getByRole('button',{name:'撤銷爽約'})).toHaveCount(0);
