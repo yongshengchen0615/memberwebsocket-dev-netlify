@@ -674,6 +674,33 @@ test('AC-FMR-001/002: frontdesk separates new and member-modified bookings with 
  }finally{w.close();}
 });
 
+test('AC-FRONTDESK-COMPANION-OWNER: protect first booking member only for linked companion bookings',()=>{
+ const dom=new JSDOM('<body></body>',{url:'https://desk.test/',runScripts:'outside-only'}),w=dom.window;
+ try{
+  w.HTMLElement.prototype.scrollIntoView=function(){};
+  w.eval(fs.readFileSync(path.join(__dirname,'../../frontdesk-edit-form.js'),'utf8'));
+  const node=(tag,txt)=>{const e=w.document.createElement(tag);if(txt!=null)e.textContent=txt;return e};
+  const options={bookingDate:'2099-01-02',maxPartySize:2,technicians:[{id:'a',name:'技師甲'},{id:'b',name:'技師乙'}],
+    services:[{id:'foot',name:'腳底',type:'腳底',active:true}],participants:[
+     {position:1,technicianId:'a',items:[{serviceId:'foot',quantity:1}]},
+     {position:2,friendName:'合成同行好友',technicianId:'b',items:[{serviceId:'foot',quantity:1}]}]};
+  const mount=locked=>{const {form}=w.FrontdeskBookingEditForm({node,options:{...options,companionOwnerLocked:locked},feedback:node('p'),close:()=>{},loadSlots:()=>{throw Error('unexpected slot lookup')}});w.document.body.append(form);return form;};
+  const remove=(form,index)=>[...form.querySelectorAll('[data-edit-person="'+index+'"] button')].find(button=>button.textContent.includes('移除第'));
+  const locked=mount(true);
+  assert.equal(remove(locked,0).disabled,true,'first person is protected before submission');
+  assert.match(locked.textContent,/第一位.*預約會員本人.*不可移除/);
+  remove(locked,0).onclick();
+  assert.equal(locked.querySelectorAll('[data-edit-person]').length,2,'direct invocation cannot remove protected owner');
+  assert.equal(remove(locked,1).disabled,false);
+  remove(locked,1).click();
+  assert.equal(locked.querySelectorAll('[data-edit-person]').length,1,'ordinary companion removal remains available');
+  const ordinary=mount(false);
+  assert.equal(remove(ordinary,0).disabled,false);
+  remove(ordinary,0).click();
+  assert.equal(ordinary.querySelectorAll('[data-edit-person]').length,1,'legacy unlinked reservation can remove original first');
+ }finally{w.close();}
+});
+
 test('AC-FRONTDESK-GENDER-GATE-ROUND2: new guest needs gender before technician and service; original legacy sex stays read-only',()=>{
  const dom=new JSDOM('<body></body>',{url:'https://desk.test/',runScripts:'outside-only'}),w=dom.window;
  try{

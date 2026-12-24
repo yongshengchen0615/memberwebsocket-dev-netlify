@@ -107,6 +107,8 @@
       }
       ensureParticipantCount(!state.catalogReady);
       state.catalogReady = true;
+      const companionGenderChanged=syncSelectedCompanionGenders();
+      if(companionGenderChanged)reconcileParticipantTechnicians();
       base.settings = {
         ...(base.settings || {}),
         maxPartySize: state.maxPartySize,
@@ -121,6 +123,7 @@
       base.technicians = state.technicians;
       base.bookings = (base.bookings || []).map((booking) => normalizeBookingForMember(booking, state.bookingGroups.get(booking.bookingId)));
       renderGroupControls();
+      if(companionGenderChanged){updateSelectionSummary();reloadSlots();}
       return base;
     }
 
@@ -626,6 +629,20 @@
 
   function friendFor(index) {
     return state.companionFriends.find(friend => friend.id === state.participantFriends[index]);
+  }
+
+  function syncSelectedCompanionGenders() {
+    let changed=false;
+    for(let index=1;index<state.partySize;index++){
+      const gender=friendFor(index)?.gender;
+      // Unknown/removed friends remain an explicit unavailable selection;
+      // a current verified profile supersedes only its own participant draft.
+      if(['male','female'].includes(gender) && state.participantGenders[index]!==gender){
+        state.participantGenders[index]=gender;
+        changed=true;
+      }
+    }
+    return changed;
   }
 
   function createCompanionField(index) {
@@ -1389,7 +1406,6 @@
     state.participantTechnicians = participants.map((participant) => String(participant.technicianId || ''));
     state.participantGenders = participants.map((participant) => String(participant.gender || ''));
     state.participantFriends = participants.map(participant => String(participant.friendMemberId || ''));
-    state.participantFriends.forEach((_,index)=>{if (index>0 && friendFor(index)?.gender) state.participantGenders[index]=friendFor(index).gender;});
     state.participantNotes = participants.map((participant) => String(participant.memberNote || ''));
     state.primaryItems = Array.isArray(participants[0]?.items)
       ? participants[0].items.map((item) => ({ serviceId: item.serviceId, quantity: Number(item.quantity || 1) }))
@@ -1398,8 +1414,10 @@
     state.participantOnsite = participants.map(() => false);
     ensureParticipantCount(false);
     syncSelfParticipantGender();
+    const companionGenderChanged=syncSelectedCompanionGenders();
     state.participantOnsite = participants.map((participant,index) =>
       participant.technicianId ? false : onsiteMode(index));
+    if(companionGenderChanged)reconcileParticipantTechnicians();
     state.openCardIndex = 0;
     renderGroupControls();
   }

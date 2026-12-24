@@ -27,6 +27,8 @@
    items:new Map((p.items||[]).map(item=>[item.serviceId,{...item}])),
   });
   const people=options.participants.map(makeSelection), expanded=new Set([0]), max=Math.min(10,Math.max(1,Math.trunc(Number(options.maxPartySize)||1)));
+  const ownerRemovalLocked=options.companionOwnerLocked===true;
+  const ownerRemovalHint='這是好友同行預約，第一位為預約會員本人，不可移除。若本人無法到場，請取消原預約，由同行者自行預約。';
   const primarySelected=()=>Boolean(primary&&people.some(p=>p.technicianId===primary));
   const soloPrimary=()=>options.primaryRequired===true&&people.length===1;
   const fitsTechnician=(service,tech,person)=>tech&&
@@ -149,7 +151,7 @@
    }finally{if(seq===slotEpoch&&form.isConnected)slotButton.disabled=!complete();}
   }
   function removePerson(index){
-   if(people.length<=1)return;
+   if(people.length<=1||(index===0&&ownerRemovalLocked))return;
    const removed=people.splice(index,1)[0];
    reassignmentNotice='';
    const previous=[...expanded];expanded.clear();
@@ -362,7 +364,13 @@
     }
     if(people.length>1){
      const actions=node('div');actions.className='frontdesk-edit-actions';
-     actions.append(button('移除第 '+(index+1)+' 位預約人',()=>removePerson(index)));
+     const remove=button('移除第 '+(index+1)+' 位預約人',()=>removePerson(index));
+     if(index===0&&ownerRemovalLocked){
+      remove.disabled=true;
+      const hint=node('p',ownerRemovalHint);hint.className='frontdesk-service-empty';hint.setAttribute('role','note');
+      person.append(hint);
+     }
+     actions.append(remove);
      person.append(actions);
     }
     peopleFields.append(card);
