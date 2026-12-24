@@ -8110,7 +8110,8 @@ test('AC-895-001 root relay editor edits only the opened merchant without queryi
     id:'event-1',bookingId:'booking-1',createdAt:'2026-12-18T01:00:00Z',mode:'dedicated',
     eventKind:'created',destination:'甲櫃檯',status:'review',reason:'chat_ambiguous',
    }],hasMore:false};
-   if(action.endsWith('.saveEnabled'))return {mode:body.names.length?'dedicated':'off',names:body.names,revision:'v2',epoch:'e2',testDispatchAvailable:true,activation:{state:'active',enabled:true}};
+   if(action.endsWith('reply.read'))return {enabled:false,intervalMinutes:60,revision:null,rooms:[]};
+   if(action.endsWith('.saveEnabled'))return {mode:body.enabled?'dedicated':'off',configured:true,names:body.names,revision:'v2',epoch:'e2',testDispatchAvailable:body.enabled,activation:{state:body.enabled?'active':'route_required',enabled:body.enabled}};
    return body.tenantId?{mode:'dedicated',names:['甲櫃檯'],revision:'v1',epoch:'e1',testDispatchAvailable:true}
     :{mode:null,names:['共用櫃檯'],revision:'shared'};
   };
@@ -8123,7 +8124,7 @@ test('AC-895-001 root relay editor edits only the opened merchant without queryi
  await expect(page.getByLabel('轉傳方式')).toHaveCount(0);
  expect(await page.evaluate(()=>window.relayCalls)).toEqual([{
   action:'platform.root.mobilerun.settings.read',body:{tenantId:'fixture-shop',includeQuota:true},
- }]);
+ },{action:'platform.root.mobilerun.reply.read',body:{tenantId:'fixture-shop'}}]);
  await expect(page.getByText('最近轉傳紀錄',{exact:true})).toHaveCount(0);
  await expect(page.getByRole('button',{name:'查詢轉傳紀錄'})).toHaveCount(0);
  expect(await page.evaluate(()=>window.relayCalls.some(c=>c.action.endsWith('.reports')))).toBe(false);
@@ -8168,6 +8169,7 @@ test('AC-895-002 platform renders the relay editor only inside each authorized m
    const body=route.request().postDataJSON();
    if(body.action.startsWith('platform.root.mobilerun.')){
     calls.push([body.action,body.tenantId]);
+    if(body.action.endsWith('reply.read'))return route.fulfill({json:{ok:true,data:{enabled:false,intervalMinutes:60,revision:null,rooms:[]}}});
     return route.fulfill({json:{ok:true,data:{
      configured:true,mode:body.tenantId===a.id?'shared':'dedicated',
      names:[body.tenantId===a.id?'甲預存專用':'乙已啟用'],revision:'fixture',epoch:'fixture',
@@ -8198,10 +8200,12 @@ test('AC-895-002 platform renders the relay editor only inside each authorized m
   const next=page.getByRole('dialog',{name:routeButton+'｜'+b.slug,exact:true});
   await expect(next.getByRole('textbox',{name:'聊天室 1',exact:true})).toHaveValue('乙已啟用');
   expect(await next.evaluate(el=>el.scrollWidth)).toBeLessThanOrEqual(await next.evaluate(el=>el.clientWidth+1));
+  await expect(next.getByRole('button',{name:'關閉',exact:true})).toBeEnabled();
   await page.keyboard.press('Escape');
   await expect(next).toHaveCount(0);
   expect(calls).toEqual([
-   ['platform.root.mobilerun.settings.read',a.id],['platform.root.mobilerun.settings.read',b.id],
+   ['platform.root.mobilerun.settings.read',a.id],['platform.root.mobilerun.reply.read',a.id],
+   ['platform.root.mobilerun.settings.read',b.id],['platform.root.mobilerun.reply.read',b.id],
   ]);
   capability=false;
   await page.locator('#rootSyncNow').click();
@@ -8235,6 +8239,7 @@ test('AC-895-004 saving a chat does not indicate forwarding for an unsupported m
   const request=async(action,body)=>{
    window.relayCalls.push({action,body});
    if(action.endsWith('.saveEnabled'))throw new Error('此商家無法開通轉傳。');
+   if(action.endsWith('reply.read'))return {enabled:false,intervalMinutes:60,revision:null,rooms:[]};
    return {mode:'off',configured:false,names:[],testDispatchAvailable:false};
   };
   window.RootMobilerunSettings.open(document.querySelector('#relay'),request,{id:'fixture-new-shop',name:'新商家'});
@@ -8247,6 +8252,7 @@ test('AC-895-004 saving a chat does not indicate forwarding for an unsupported m
  await expect(page.locator('#rootMerchantRelayDispatch')).toHaveText('尚未開放');
  expect(await page.evaluate(()=>window.relayCalls.map(call=>[call.action,call.body.tenantId]))).toEqual([
   ['platform.root.mobilerun.settings.read','fixture-new-shop'],
+  ['platform.root.mobilerun.reply.read','fixture-new-shop'],
   ['platform.root.mobilerun.settings.saveEnabled','fixture-new-shop'],
  ]);
  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
@@ -9186,7 +9192,7 @@ test('AC-895-ROUND2 existing chat names cancel back to the prior value and the s
   window.RootMobilerunSettings.open(document.querySelector('#relay'),async(action,body)=>{
    window.relayCalls.push({action,body});
    if(action.endsWith('.saveEnabled')){names=body.names;enabled=body.enabled;}
-   return {names,mode:'dedicated',configured:true,revision:'v1',epoch:'e1',testDispatchAvailable:true,
+   return {names,mode:enabled?'dedicated':'off',configured:true,revision:'v1',epoch:'e1',testDispatchAvailable:true,
     activation:{state:enabled?'active':'inactive',enabled},quota:{unlimited:false,available:3,reserved:0,revision:'q'}};
   },{id:'shop-one',name:'商家甲'});
  });
@@ -9265,13 +9271,67 @@ test('AC-952-UI-001 reply recognition is default off and explicitly saves scoped
  await page.getByLabel('檢查間隔（分鐘）').fill('25');
  await expect(page.getByLabel('甲櫃檯',{exact:true})).toHaveCount(0);
  await expect(page.getByText('自動沿用此商家已設定的所有預約轉傳聊天室（1 個）。',{exact:true})).toBeVisible();
- await page.getByRole('button',{name:'儲存辨識設定'}).click();
+ await expect(page.getByRole('button',{name:'重新讀取辨識設定'})).toHaveCount(0);
+ await expect(page.getByRole('button',{name:'儲存辨識設定'})).toHaveCount(0);
+ await expect(page.locator('#relay footer').getByRole('button',{name:'重新讀取',exact:true})).toHaveCount(1);
+ await expect(page.locator('#relay footer').getByRole('button',{name:'儲存',exact:true})).toHaveCount(1);
+ await page.getByRole('button',{name:'儲存',exact:true}).click();
  await expect(page.getByRole('status').filter({hasText:'已儲存辨識設定'})).toBeVisible();
  expect(await page.evaluate(()=>window.replyCalls.filter(c=>c.action.endsWith('reply.save')))).toEqual([{
   action:'platform.root.mobilerun.reply.save',body:{tenantId:'shop-one',enabled:true,intervalMinutes:25,revision:null}
  }]);
  await enabled.uncheck();
- await page.getByRole('button',{name:'儲存辨識設定'}).click();
- expect(await page.evaluate(()=>window.replyCalls.filter(c=>c.action.endsWith('reply.save')).at(-1).body)).toMatchObject({enabled:false,revision:'saved'});
+ await page.getByRole('button',{name:'儲存',exact:true}).click();
+ await expect.poll(()=>page.evaluate(()=>window.replyCalls.filter(c=>c.action.endsWith('reply.save')).at(-1).body)).toMatchObject({enabled:false,revision:'saved'});
+ expect(await page.evaluate(()=>window.replyCalls.filter(c=>c.action.endsWith('settings.saveEnabled')))).toHaveLength(0);
+ await page.getByRole('button',{name:'重新讀取',exact:true}).click();
+ await expect.poll(()=>page.evaluate(()=>window.replyCalls.filter(c=>c.action.endsWith('settings.read')).length)).toBe(2);
+ await expect.poll(()=>page.evaluate(()=>window.replyCalls.filter(c=>c.action.endsWith('reply.read')).length)).toBe(2);
  await expect.poll(()=>page.evaluate(()=>document.querySelector('#relay').scrollWidth<=document.querySelector('#relay').clientWidth)).toBe(true);
+});
+
+test('AC-952-SHARED-SETTINGS browser: common footer retains successful forwarding, retries only reply, and can disable both',async({page})=>{
+ await page.setViewportSize({width:320,height:740});
+ await page.setContent('<dialog id="relay" class="root-mobilerun-settings"></dialog>');
+ await page.addStyleTag({content:fs.readFileSync(path.join(root,'platform/platform.css'),'utf8')});
+ await page.addScriptTag({content:fs.readFileSync(path.join(root,'platform/mobilerun-settings.js'),'utf8')});
+ await page.evaluate(()=>{
+  window.settingCalls=[];window.replyFailure=true;
+  let route={mode:'dedicated',names:['甲'],configured:true,revision:'r1',epoch:'e1',testDispatchAvailable:true,activation:{state:'active',enabled:true}},reply={enabled:false,intervalMinutes:60,revision:'s1',rooms:[{id:'a',name:'甲'}]};
+  window.RootMobilerunSettings.open(document.querySelector('#relay'),async(action,body)=>{
+   window.settingCalls.push({action,body});
+   if(action.endsWith('settings.saveEnabled')){
+    route={...route,mode:body.enabled?'dedicated':'off',names:body.names,revision:'r2',testDispatchAvailable:body.enabled,activation:{state:body.enabled?'active':'route_required',enabled:body.enabled}};
+    reply={...reply,rooms:body.enabled?body.names.map((name,i)=>({id:String(i),name})):[]};
+   }else if(action.endsWith('reply.save')){
+    if(window.replyFailure)throw Error('合成失敗');
+    reply={...reply,enabled:body.enabled,intervalMinutes:body.intervalMinutes,revision:'s2'};
+   }
+   return structuredClone(action.includes('.reply.')?reply:route);
+  },{id:'shop',name:'合成商家'});
+ });
+ const dialog=page.locator('#relay'),footer=dialog.locator('footer'),save=footer.getByRole('button',{name:'儲存',exact:true});
+ await expect(save).toBeEnabled();
+ await dialog.getByText('LINE 預約回覆辨識',{exact:true}).click();
+ const reply=dialog.getByLabel('啟用 LINE 預約回覆辨識'),forward=dialog.getByLabel('啟用 LINE 預約轉傳');
+ await reply.check();const minutes=dialog.getByLabel('檢查間隔（分鐘）');await minutes.fill('25');
+ await dialog.getByRole('button',{name:'新增聊天室'}).click();await dialog.getByRole('textbox',{name:'聊天室 2'}).fill('乙');
+ await save.click();
+ await expect(footer.getByRole('status')).toContainText('轉傳設定已儲存');
+ await expect(minutes).toHaveValue('25');
+ await expect(dialog.getByRole('textbox',{name:'聊天室 2'})).toHaveValue('乙');
+ await page.evaluate(()=>window.replyFailure=false);
+ await save.click();
+ await expect(footer.getByRole('status')).toContainText('已儲存辨識設定');
+ const writes=()=>page.evaluate(()=>window.settingCalls.filter(c=>c.action.endsWith('saveEnabled')||c.action.endsWith('reply.save')).map(c=>c.action.split('.').slice(-2).join('.')));
+ expect(await writes()).toEqual(['settings.saveEnabled','reply.save','reply.save']);
+ await forward.uncheck();await reply.uncheck();await save.click();
+ await expect(footer.getByRole('status')).toContainText('已儲存辨識設定');
+ await expect(reply).not.toBeChecked();await expect(forward).not.toBeChecked();await expect(reply).toBeEnabled();
+ expect(await writes()).toEqual(['settings.saveEnabled','reply.save','reply.save','settings.saveEnabled','reply.save']);
+ for(const theme of ['light','dark']){
+  await page.emulateMedia({colorScheme:theme});
+  await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);
+  expect(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+ }
 });

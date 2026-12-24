@@ -28,6 +28,7 @@
         browserAsset.searchParams.set('mobilerun-reply-inherit', '20261224-1');
         browserAsset.searchParams.set('mobilerun-reply-semantic', '20261224-1');
         browserAsset.searchParams.set('reply-confirmation-badge', '20261224-1');
+        browserAsset.searchParams.set('reply-shared-actions', '20261224-1');
       }
       script.src = browserAsset.href;
     }

@@ -79,9 +79,9 @@
     const quotaInfo=live(quotaSection);
     const replySection=node('details');replySection.className='mobilerun-section mobilerun-reply-section';replySection.hidden=true;
     replySection.append(node('summary','LINE 預約回覆辨識'));
-    const replyHint=node('p','只辨識引用原始預約的回覆；只有明確確認的回覆才能通知會員，其他已核實文字僅供查看。已確認 LINE 引用可找到原始預約；自動辨識仍待安全驗證，目前儲存設定不會啟動手機或通知會員。');
+    const replyHint=node('p','只辨識引用原始預約的回覆；只有明確確認的回覆才能通知會員，其他已核實文字僅供查看。已確認 LINE 引用可找到原始預約；自動辨識仍待安全驗證，目前儲存設定不會啟動手機或通知會員。未啟用有效轉傳時不會檢查聊天室。');
     replyHint.className='hint';replySection.append(replyHint);
-    const replyForm=node('form');replyForm.className='mobilerun-reply-form';replySection.append(replyForm);
+    const replyForm=node('div');replyForm.className='mobilerun-reply-form';replySection.append(replyForm);
     const replyEnabled=input(replyForm,'啟用 LINE 預約回覆辨識','input',{type:'checkbox',disabled:true});
     replyEnabled.parentElement.className='mobilerun-confirm';
     const replyMinutes=input(replyForm,'檢查間隔（分鐘）','input',{type:'number',min:1,max:1440,step:1,inputMode:'numeric',disabled:true});
@@ -89,16 +89,11 @@
     const replyReviews=node('div');replyForm.append(replyReviews);
     const replyRecords=node('div');replyRecords.className='mobilerun-reply-records';replyForm.append(replyRecords);
     const replyStatus=live(replyForm);
-    const replyActions=node('div');replyActions.className='form-actions';replyForm.append(replyActions);
-    const replyReload=button(replyActions,'重新讀取辨識設定'),replySave=button(replyActions,'儲存辨識設定','submit');
-    replyReload.disabled=replySave.disabled=true;
-    let replyData=null,replyBusy=false,replySequence=0;
+    let replyData=null,replyBusy=false,replySequence=0,replyRetry=false;
     function syncReply(){
       const unavailable=state.busy||replyBusy||!replyData;
       replyEnabled.disabled=unavailable;
       replyMinutes.disabled=unavailable||!replyEnabled.checked;
-      replySave.disabled=unavailable;
-      replyReload.disabled=state.busy||replyBusy;
       for(const control of replyRecords.querySelectorAll('input,button'))control.disabled=unavailable;
     }
     function renderReplyRecords(records){
@@ -148,36 +143,26 @@
       }
       renderReplyRecords(value.reviewRecords);syncReply();
     }
-    async function loadReply(){
-      if(state.busy||replyBusy||view!==state)return;
-      const seq=++replySequence;replyBusy=true;replyData=null;replyRecords.replaceChildren();lock(true);replyStatus.textContent='讀取中…';
+    function resetReply(){
+      replyData=null;replyRetry=false;replyEnabled.checked=false;replyMinutes.value='';
+      replyRooms.textContent='';replyReviews.replaceChildren();replyRecords.replaceChildren();
+      replyStatus.textContent='';syncReply();
+    }
+    async function refreshReply(seq){
+      if(replySection.hidden)return true;
       try{
         const value=await request(prefix+'reply.read',{tenantId});
-        if(view===state&&seq===replySequence){readReply(value);replyStatus.textContent='';}
-      }catch{if(view===state&&seq===replySequence)replyStatus.textContent='暫時無法讀取辨識設定。';}
-      finally{if(view===state&&seq===replySequence){replyBusy=false;lock(false);}}
-    }
-    replySection.addEventListener('toggle',()=>{if(replySection.open&&!replyData)void loadReply();});
-    replyReload.addEventListener('click',()=>void loadReply());
-    replyEnabled.addEventListener('change',syncReply);
-    replyForm.addEventListener('submit',async event=>{
-      event.preventDefault();if(state.busy||replyBusy||!replyData||view!==state)return;
-      const intervalMinutes=Number(replyMinutes.value);
-      if(!Number.isInteger(intervalMinutes)||intervalMinutes<1||intervalMinutes>1440||
-          (replyEnabled.checked&&!replyData.enabled&&!replyData.rooms.length)){
-        replyStatus.textContent='請設定 1–1440 分鐘，首次啟用須先儲存預約轉傳聊天室。';return;
+        if(!current(seq))return false;
+        readReply(value);replyStatus.textContent='';return true;
+      }catch{
+        if(current(seq)){resetReply();replyStatus.textContent='暫時無法讀取辨識設定。';}
+        return false;
       }
-      const seq=++replySequence;replyBusy=true;lock(true);replyStatus.textContent='正在儲存…';
-      try{
-        const value=await request(prefix+'reply.save',{tenantId,enabled:replyEnabled.checked,intervalMinutes,
-          revision:replyData.revision??null});
-        if(view===state&&seq===replySequence){readReply(value);replyStatus.textContent='已儲存辨識設定。';}
-      }catch{if(view===state&&seq===replySequence){replyData=null;replyRecords.replaceChildren();replyStatus.textContent='無法確認是否儲存，請重新讀取後再操作。';}}
-      finally{if(view===state&&seq===replySequence){replyBusy=false;lock(false);}}
-    });
+    }
+    replyEnabled.addEventListener('change',syncReply);
     panel.replaceChildren(header,introduction,form,quotaSection,replySection,footer);
     panel.setAttribute('aria-labelledby',heading.id);
-    const state={panel,tenantId,heading,current:null,fetchSequence:0,busy:false,switchTouched:false,quota:null};
+    const state={panel,tenantId,heading,current:null,fetchSequence:0,busy:false,switchTouched:false,quota:null,routeUnconfirmed:false};
     view=state;
     const current=(seq)=>view===state&&seq===state.fetchSequence;
 
@@ -292,10 +277,17 @@
     quotaSubtract.addEventListener('click',()=>void saveQuota('decrease'));
     unlimited.addEventListener('change',()=>void saveQuota(unlimited.checked?'unlimited-on':'unlimited-off'));
     amount.addEventListener('input',()=>{quotaInfo.textContent='';});
+    function routeEnabled(data){
+      return !(data.configured===true&&data.mode==='off')&&
+        (typeof data.activation?.enabled==='boolean'?data.activation.enabled:data.mode==='dedicated'&&!!data.names?.length);
+    }
+    function needsActivation(data){
+      return ['authorization_required','inactive','route_required'].includes(data.activation?.state)||
+        (data.activation?.state==='legacy'&&data.activation.contactAuthorizationRequired===true);
+    }
     function apply(data) {
       state.current=data;state.switchTouched=false;applyQuota(data.quota);
-      enabled.checked=!(data.configured===true&&data.mode==='off')&&
-        (typeof data.activation?.enabled==='boolean'?data.activation.enabled:data.mode==='dedicated'&&!!data.names?.length);
+      enabled.checked=routeEnabled(data);
       rooms.replaceChildren();
       for(const name of data.names||[])addRoom(name);
       dispatchValue.textContent=data.testDispatchAvailable===false?'尚未開放'
@@ -324,17 +316,26 @@
             ? '此商家目前設定為不轉傳。'
             : data.testDispatchAvailable?'目前使用此商家專用聊天室。':'可以預先設定；此商家目前未開放實際轉傳。';
       info.textContent='';
-      replyData=null;replySection.open=false;replySection.hidden=data.testDispatchAvailable!==true;replyRooms.textContent='';replyReviews.replaceChildren();syncReply();
+      if(enabled.checked&&needsActivation(data))
+        listHint.textContent+=' 若要開通或重新確認收件授權，請直接按「儲存」；只修改辨識不會開通轉傳。';
+      // This TEST root dialog already has merchant-scoped read authority.
+      // A disabled forwarding switch is not a revocation of reply settings.
+      replySection.hidden=false;
+      syncReply();
     }
     async function load() {
       const seq=++state.fetchSequence;
-      state.current=null;replySection.hidden=true;replySection.open=false;replyReviews.replaceChildren();enabled.checked=false;state.switchTouched=false;state.quota=null;quotaSummary.textContent='額度讀取中';delete quotaSummary.dataset.exhausted;quotaInfo.textContent='';amount.value='';
+      state.current=null;state.routeUnconfirmed=false;replySection.hidden=true;replySection.open=false;resetReply();enabled.checked=false;state.switchTouched=false;state.quota=null;quotaSummary.textContent='額度讀取中';delete quotaSummary.dataset.exhausted;quotaInfo.textContent='';amount.value='';
       rooms.replaceChildren();listHint.textContent='';
       dispatchValue.textContent='讀取中';delete dispatchValue.dataset.state;
       lock(true);info.textContent='正在讀取聊天室設定…';
       try {
         const data=await request(prefix+'settings.read',{tenantId,includeQuota:true});
-        if(current(seq))apply(data);
+        if(current(seq)){
+          apply(data);
+          const ok=await refreshReply(seq);
+          if(current(seq)&&!ok)info.textContent='已讀取轉傳設定；辨識設定暫時無法讀取。';
+        }
       } catch(error) {
         if(current(seq)){
           dispatchValue.textContent='目前無法確認';
@@ -360,21 +361,86 @@
       }
       const forwarding=enabled.checked;
       if(forwarding&&!list.length){info.textContent='啟用轉傳前，請至少新增一個聊天室，或關閉轉傳。';add.focus();return;}
+      const intervalMinutes=Number(replyMinutes.value);
+      const replyDraft=!replySection.hidden&&replyData?{enabled:replyEnabled.checked,intervalMinutes,revision:replyData.revision??null}:null;
+      const replyEdited=Boolean(replyDraft&&(replyDraft.enabled!==replyData.enabled||replyDraft.intervalMinutes!==replyData.intervalMinutes));
+      const routeEdited=forwarding!==routeEnabled(state.current)||JSON.stringify(list)!==JSON.stringify(state.current.names||[]);
+      const routeNeedsExplicitActivation=!routeEdited&&!replyEdited&&forwarding&&list.length>0&&needsActivation(state.current);
+      const routeWrite=routeEdited||routeNeedsExplicitActivation;
+      if(replyEdited&&(!Number.isInteger(intervalMinutes)||intervalMinutes<1||intervalMinutes>1440||
+        (replyDraft.enabled&&!replyData.enabled&&!(routeWrite?forwarding&&list.length>0:(replyData.rooms.length>0||replyRetry&&forwarding&&list.length>0))))){
+        replySection.open=true;replyStatus.textContent='請設定 1–1440 分鐘，首次啟用須有已設定的預約轉傳聊天室。';
+        info.textContent='請先確認辨識設定，尚未儲存任何變更。';return;
+      }
+      if(replyEdited&&state.routeUnconfirmed&&!routeWrite){
+        info.textContent='轉傳啟用尚未確認，請重新讀取；辨識設定未儲存。';return;
+      }
+      if(!routeWrite&&!replyEdited){info.textContent='沒有需要儲存的變更。';return;}
       const seq=++state.fetchSequence;
-      lock(true);info.textContent='正在儲存聊天室設定…';
+      let routeSaved=false,phase='route',routeMessage='';
+      lock(true);info.textContent='正在儲存設定…';
       try{
-        const data=await request(prefix+'settings.saveEnabled',{tenantId,
-          epoch:state.current.epoch??null,revision:state.current.revision??null,names:list,enabled:forwarding,includeQuota:true});
-        if(current(seq)){
-          apply(data);
+        if(routeWrite){
+          const data=await request(prefix+'settings.saveEnabled',{tenantId,
+            epoch:state.current.epoch??null,revision:state.current.revision??null,names:list,enabled:forwarding,includeQuota:true});
+          if(!current(seq))return;
+          if(!data||!Array.isArray(data.names)||typeof data.mode!=='string'||
+            JSON.stringify(data.names)!==JSON.stringify(list)||(!forwarding&&data.mode!=='off'))
+            throw Error('無法確認轉傳設定，已保留輸入；請重新讀取。');
+          apply(data);routeSaved=true;
           const activation=data.activation;
           const ready=activation?.state==='active'||
             (activation?.state==='legacy'&&activation.enabled===true&&activation.contactAuthorizationRequired===false);
-          info.textContent=!forwarding?'已儲存，這間商家不會轉傳新的預約通知。'
+          routeMessage=!forwarding?'已儲存，這間商家不會轉傳新的預約通知。'
             :ready?'已儲存並啟用轉傳；不會補送既有預約。':'無法確認轉傳已啟用，請重新讀取設定。';
+          state.routeUnconfirmed=forwarding&&!ready;
+          if(state.routeUnconfirmed){info.textContent=routeMessage+(replyEdited?' 辨識設定未儲存。':'');return;}
+          if(replyEdited)replyRetry=true;
+        }
+        if(replyEdited){
+          phase='reply';
+          if(replySection.hidden)throw Error('目前無法儲存辨識設定。');
+          replyStatus.textContent='正在儲存辨識設定…';
+          // After route changes / an uncertain previous write, re-read only
+          // the reply settings. An applied prior save needs no second write;
+          // a changed revision must never be silently overwritten.
+          if(replyRetry){
+            const previous=replyData;
+            const fresh=await request(prefix+'reply.read',{tenantId});
+            if(!current(seq))return;
+            if(fresh?.enabled===replyDraft.enabled&&fresh?.intervalMinutes===replyDraft.intervalMinutes){
+              readReply(fresh);replyRetry=false;replyStatus.textContent='';
+              info.textContent=(routeMessage?routeMessage+' ':'')+'已儲存辨識設定。';return;
+            }
+            if((fresh?.revision??null)!==replyDraft.revision||fresh?.enabled!==previous.enabled||fresh?.intervalMinutes!==previous.intervalMinutes)
+              throw Error('辨識設定已更新，請重新讀取。');
+            readReply(fresh);
+            replyEnabled.checked=replyDraft.enabled;replyMinutes.value=String(replyDraft.intervalMinutes);syncReply();
+            if(replyDraft.enabled&&!fresh.enabled&&!fresh.rooms.length)
+              throw Error('首次啟用須有有效的預約轉傳聊天室。');
+          }
+          const value=await request(prefix+'reply.save',{tenantId,...replyDraft});
+          if(!current(seq))return;
+          if(value?.enabled!==replyDraft.enabled||value?.intervalMinutes!==replyDraft.intervalMinutes)
+            throw Error('無法確認辨識設定。');
+          readReply(value);replyRetry=false;replyStatus.textContent='';
+          info.textContent=(routeMessage?routeMessage+' ':'')+'已儲存辨識設定。';
+        }else{
+          // Routing changes may affect inherited rooms. Re-read without writing
+          // the independent reply setting or resetting its schedule.
+          const ok=await refreshReply(seq);
+          if(current(seq))info.textContent=routeMessage+(ok?'':' 辨識設定暫時無法讀取。');
         }
       }catch(error){
-        if(current(seq))info.textContent=errorText(error,'無法確認是否已儲存，請重新讀取再檢查。');
+        if(current(seq)){
+          if(phase==='reply'){
+            replyRetry=true;replyRecords.replaceChildren();
+            replyStatus.textContent='辨識設定未能確認儲存，已保留輸入；請重試或重新讀取。';
+            info.textContent=(routeSaved?'轉傳設定已儲存；':'')+replyStatus.textContent;
+          }else{
+            info.textContent=errorText(error,'無法確認是否已儲存，請重新讀取再檢查。')+(replyEdited?' 辨識設定未儲存。':'');
+          }
+        }
       }finally{if(current(seq))lock(false);}
     }
     form.addEventListener('submit',submit);
