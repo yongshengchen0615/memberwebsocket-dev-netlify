@@ -992,8 +992,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
             if(Object.keys(body).some(key=>!fields.has(key))||typeof body.bookingId!=='string'||!uuid.test(body.bookingId)||
               !nativeDate(expected)||!validBookingCopyDate(expected.slice(0,10))||
               !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(expected)||
-              (body.adminNote!==undefined&&(typeof body.adminNote!=='string'||body.adminNote.length>500))||
-              (writeBookingNoShowRestore && (typeof body.adminNote!=='string'||!body.adminNote.trim())))
+              (body.adminNote!==undefined&&(typeof body.adminNote!=='string'||body.adminNote.length>500)))
               throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請重新確認預約版本與備註。');
             const permits=scope=>scope?.settingsOnly!==true&&scope?.features?.booking===true;
             if(!permits(tenant))throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通預約功能。');

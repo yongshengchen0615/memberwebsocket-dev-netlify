@@ -3660,9 +3660,6 @@
           noShow.setAttribute('aria-label', visibleReason ? `爽約：${visibleReason}` : '爽約');
           if (!isPhoneBooking(booking)) {
             actions.append(noShow);
-            const hint = document.createElement('small');
-            const reviewHint = visibleReason || noShowReviewHint(reason,state.booking.noShowRisk?.policy);
-            hint.textContent = reviewHint; hint.hidden = !reviewHint; actions.append(hint);
           }
         }
         if (booking.status === 'pending') {
@@ -4722,7 +4719,7 @@
     const rows=[...(state.rootStatusResult?.bookings||[]),...(state.rootEditDay?.bookings||[]),...(state.booking.bookings||[])];
     for(const button of document.querySelectorAll('[data-no-show-id]')){
       const booking=rows.find(row=>String(row.bookingId)===button.dataset.noShowId);
-      if(!booking||booking.noShowAt)continue;
+      if(!booking)continue;
       const raw=String(booking.startAt||'');
       const start=Date.parse(/(?:Z|[+-]\d{2}:?\d{2})$/.test(raw)?raw:raw+'+08:00');
       const deadline=start+policy.grace_minutes*60000;
@@ -4740,9 +4737,6 @@
       const visibleReason=noShowDisplayReason(reason);
       button.disabled=Boolean(reason)||state.busy;button.title=visibleReason;
       button.setAttribute('aria-label',visibleReason ? `爽約：${visibleReason}` : '爽約');
-      const hint=button.nextElementSibling;
-      const reviewHint=visibleReason||noShowReviewHint(reason,state.booking.noShowRisk?.policy);
-      if(hint?.tagName==='SMALL') { hint.textContent=reviewHint; hint.hidden=!reviewHint; }
     }
     scheduleNoShowReviewBoundary();
   }
@@ -4751,12 +4745,7 @@
     return reason === NO_SHOW_EARLY_REASON ? '' : reason;
   }
 
-  function noShowReviewHint(reason,policy) {
-    return !reason && policy?.enabled===true ? '爽約待審核' : '';
-  }
-
   function noShowUnavailableReason(booking, policy = {}) {
-    if (booking.status==='confirmed' && booking.noShowAt) return '此筆爽約已撤銷。';
     if (booking.receiptSubmissionId || String(booking.requestId || '').startsWith('receipt-register:')) return '快照請使用獨立審核流程。';
     if (!['pending', 'confirmed'].includes(booking.status)) return '只有待確認或已確認的一般預約可標記。';
     if (booking.cancellationRequestedAt && !booking.cancellationReviewedAt) return '預約資料尚未更新，請重新讀取後再操作。';
@@ -4895,7 +4884,6 @@
     submit.title=visibleReason;
     if(visibleReason)submit.setAttribute('aria-label','爽約：'+visibleReason);
     actions.append(submit);
-    const hint=document.createElement('small');hint.textContent=visibleReason||noShowReviewHint(reason,state.booking.noShowRisk?.policy);hint.hidden=!hint.textContent;actions.append(hint);
     if(!card.contains(actions))card.append(actions);
   }
 
@@ -4909,20 +4897,19 @@
     const scope=window.BusinessContext?.generation;
     const current=()=>scope===window.BusinessContext?.generation&&canUseBookingSetting('risk')&&(!origin||origin.current());
     els.bookingAdminCrudModalTitle.textContent='撤銷爽約';
-    els.bookingAdminCrudModalBody.innerHTML='<form class="booking-admin-form"><p>撤銷後將回到確認預約，重新核對這次爽約造成的計次及限制，保留原操作紀錄。</p><label>撤銷原因<textarea name="reason" required maxlength="500"></textarea></label><div data-modal-message class="form-message hidden"></div><div class="booking-admin-modal-actions"><button data-cancel type="button" class="button button-outline">返回</button><button type="submit" class="button button-dark">確認撤銷</button></div></form>';
+    els.bookingAdminCrudModalBody.innerHTML='<form class="booking-admin-form"><p>撤銷後將回到確認預約，重新核對這次爽約造成的計次及限制，保留原操作紀錄。</p><div data-modal-message class="form-message hidden"></div><div class="booking-admin-modal-actions"><button data-cancel type="button" class="button button-outline">返回</button><button type="submit" class="button button-dark">確認撤銷</button></div></form>';
     const form=els.bookingAdminCrudModalBody.querySelector('form');
     form.querySelector('[data-cancel]').addEventListener('click',closeModal);
     form.addEventListener('submit',async event=>{
       event.preventDefault();if(state.busy||!form.reportValidity()||!current())return;
-      const reason=form.elements.reason.value.trim();if(!reason)return;
       const submit=form.querySelector('[type=submit]');submit.disabled=true;
       let succeeded=false;
       await runModalAction(async()=>{
         if(origin){
-          const result=await window.NativeAdminWorkbench.request('admin.booking.status.no-show-restore',{bookingId:booking.bookingId,expectedUpdatedAt:booking.updatedAt,adminNote:reason});
+          const result=await window.NativeAdminWorkbench.request('admin.booking.status.no-show-restore',{bookingId:booking.bookingId,expectedUpdatedAt:booking.updatedAt});
           if(result?.booking?.bookingId!==booking.bookingId||result.booking.status!=='confirmed')throw clientError('API_RESPONSE_UNCERTAIN','無法確認是否已撤銷，請重新讀取預約。');
         }else{
-          await bookingRiskRequest('revoke',{bookingId:booking.bookingId,expectedUpdatedAt:booking.updatedAt,reason});
+          await bookingRiskRequest('revoke',{bookingId:booking.bookingId,expectedUpdatedAt:booking.updatedAt});
         }
         if(!current())return false;
         succeeded=true;
@@ -4938,22 +4925,39 @@
     const reason = noShowUnavailableReason(booking,policy);
     if (reason) { showMessage(els.bookingAdminQueueMessage, reason, 'error'); return; }
     els.bookingAdminCrudModalTitle.textContent = '確認標記爽約';
-    const impact = policy?.enabled ? `爽約會依目前政策計次；預約時間須超過 ${Number(policy.grace_minutes) || 0} 分鐘，達門檻時限制新的線上預約。` : '爽約政策目前停用；保留這筆爽約紀錄，不依政策執行限制。';
-    els.bookingAdminCrudModalBody.innerHTML = `<form class="booking-admin-form"${native?' data-native-booking-no-show':''}><p>${escapeHtml(booking.memberDisplayName || '會員')} · ${escapeHtml(booking.memberCode || '')}</p><p>預約：${escapeHtml(booking.bookingId || '')}</p><p>${escapeHtml(booking.startAt || '')}–${escapeHtml(booking.endAt || '')}（台北）</p><p>確認此會員未到場？此操作不核銷票券、不扣點；僅解除本筆未使用票券的保留。</p><p>${escapeHtml(impact)}</p><label><input type="checkbox" required> 我已人工核對，確認這筆預約爽約。</label><div data-modal-message class="form-message hidden"></div><div class="booking-admin-modal-actions"><button data-cancel type="button" class="button button-outline">返回</button><button type="submit" class="button button-danger">確認標記爽約</button></div></form>`;
+    const validThreshold = Number.isInteger(policy?.threshold_count) && policy.threshold_count > 0 &&
+      Number.isInteger(policy?.lookback_days) && policy.lookback_days > 0 &&
+      Number.isInteger(policy?.duration_count) && policy.duration_count > 0 && ['weeks','months'].includes(policy.duration_unit);
+    const impact = policy?.enabled ? `爽約會依目前政策計次（寬限 ${Number(policy.grace_minutes) || 0} 分鐘）。${validThreshold ? `最近 ${policy.lookback_days} 天達 ${policy.threshold_count} 次，限制新線上預約 ${policy.duration_count} ${policy.duration_unit==='weeks'?'週':'個月'}。` : '達門檻時限制新的線上預約。'}` : '爽約制度目前停用；仍保留本次紀錄，不依政策執行限制。';
+    const parseTaipei = raw => {
+      const text=String(raw||'');
+      return new Date(/(?:Z|[+-]\d{2}:?\d{2})$/.test(text)?text:text+'+08:00');
+    };
+    const start=parseTaipei(booking.startAt),end=parseTaipei(booking.endAt);
+    const fdate=new Intl.DateTimeFormat('zh-TW',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'});
+    const ftime=new Intl.DateTimeFormat('zh-TW',{timeZone:'Asia/Taipei',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+    const startText=Number.isFinite(start.getTime())?fdate.format(start)+' '+ftime.format(start):'未提供';
+    const endText=Number.isFinite(end.getTime())?(Number.isFinite(start.getTime())&&fdate.format(start)===fdate.format(end)?ftime.format(end):fdate.format(end)+' '+ftime.format(end)):'未提供';
+    els.bookingAdminCrudModalBody.innerHTML = `<form class="booking-admin-form booking-no-show-confirm"${native?' data-native-booking-no-show':''}><section class="booking-no-show-summary" aria-label="預約摘要"><strong>${escapeHtml(booking.memberDisplayName || '會員')}</strong><span>${escapeHtml(booking.memberCode || '')}</span><strong>${escapeHtml(startText)}–${escapeHtml(endText)}</strong><small>預約編號：${escapeHtml(booking.bookingId || '')}</small></section><section class="booking-no-show-impact"><strong>標記後的影響</strong><p>${escapeHtml(impact)}</p><p>不核銷票券、不扣點；僅解除本筆未使用票券的保留。</p></section><label class="booking-no-show-check"><input type="checkbox" required><span>我已人工核對，確認這筆預約爽約。</span></label><div data-modal-message class="form-message hidden"></div><div class="booking-admin-modal-actions"><button data-cancel type="button" class="button button-outline">返回</button><button type="submit" class="button button-danger" disabled>確認標記爽約</button></div></form>`;
     const form = els.bookingAdminCrudModalBody.querySelector('form');
     form.querySelector('[data-cancel]').addEventListener('click', closeModal);
+    const check=form.querySelector('input[type=checkbox]'), submit=form.querySelector('[type=submit]');
+    let submitLocked=false;
+    const updateSubmit=()=>{submit.disabled=submitLocked||!check.checked||state.busy||Boolean(native&&!native.current());};
+    check.addEventListener('change',updateSubmit);
     form.addEventListener('submit', async e => {
-      e.preventDefault(); if (!form.reportValidity() || state.busy) return;
-      const submit=form.querySelector('[type=submit]'); submit.disabled=true; submit.textContent='正在標記…';
+      e.preventDefault(); if (!check.checked || !form.reportValidity() || state.busy || submit.disabled) return;
+      submit.disabled=true; submit.textContent='正在標記…';
       if (!native) {
         await runModalAction(() => bookingRequest('admin.booking.status.update', {
           bookingId:booking.bookingId,expectedUpdatedAt:booking.updatedAt,status:'no_show',adminNote,
         }, true));
-        submit.disabled=false;submit.textContent='確認標記爽約';
+        submit.disabled=!check.checked;submit.textContent='確認標記爽約';
         return;
       }
       let requiresRead=false;
       if (!native.current()) {
+        submitLocked=true;
         showMessage(form.querySelector('[data-modal-message]'),'預約頁面已變更，請重新讀取。','error');
         return;
       }
@@ -4985,7 +4989,8 @@
           showMessage(els.bookingAdminQueueMessage,'已標記爽約，請重新讀取預約。','error');
         }
       },false);
-      submit.disabled=requiresRead||!native.current();
+      submitLocked=requiresRead||!native.current();
+      updateSubmit();
       submit.textContent='確認標記爽約';
     });
     showModal();

@@ -24,6 +24,7 @@
     lastDateTrigger: null,
     holidayTrigger: null,
     historyDate: '',
+    historyOnlyNoShow:false,
     linkedRecordOpened: false,
     returnToDayAfterAppointment: false,
     memberId: '',
@@ -90,7 +91,7 @@
     els.closeBookingDayButton?.addEventListener('click', () => closeDayModal(true));
     els.startDayBookingButton?.addEventListener('click', () => {
       const date = state.historyDate;
-      if (state.pendingBookingGate?.blocked || !state.confirmedMonths.has(date.slice(0, 7)) || bookingBlockReason(date)) return;
+      if (state.historyOnlyNoShow || state.pendingBookingGate?.blocked || !state.confirmedMonths.has(date.slice(0, 7)) || bookingBlockReason(date)) return;
       if (!dateMatchesTechnicians(date)) return;
       state.returnToDayAfterAppointment = true;
       closeDayModal(false);
@@ -146,6 +147,11 @@
       scheduleMonthOccupancyReload();
     });
     window.addEventListener('booking:record-data-changed', revalidateVisibleMonth);
+    window.addEventListener('booking:no-show-history-open',event=>{
+      const {date,trigger}=event.detail||{};
+      if(/^\d{4}-\d{2}-\d{2}$/.test(date||'')&&date<taipeiDate(new Date(window.MemberBookingGrace?.now?.()||Date.now())))openDayModal(date,trigger,true);
+    });
+    window.addEventListener('booking:no-show-history-rollover',renderCalendar);
     window.addEventListener('booking:created', () => {
       revalidateVisibleMonth();
       closeAppointmentModal(state.returnToDayAfterAppointment);
@@ -332,8 +338,9 @@
   }
 
   function memberIntervals(date) {
-    const local = state.memberBookedByDate.get(date) || [];
-    const extra = state.occupiedByDate.get(date) || [];
+    const notPastNoShow=item=>item.status!=='no_show'||date>=taipeiDate(new Date(window.MemberBookingGrace?.now?.()||Date.now()));
+    const local = (state.memberBookedByDate.get(date) || []).filter(notPastNoShow);
+    const extra = (state.occupiedByDate.get(date) || []).filter(notPastNoShow);
     const key = item => [item.startTime, item.endTime, item.startAt || date, item.endAt || date].join('|');
     const groups = new Map();
     for (const item of local) {
@@ -362,7 +369,6 @@
   }
 
   function graceDeadline(record, date) {
-    if(record.status==='confirmed'&&record.noShowRestored)return null;
     return window.MemberBookingGrace?.deadline({...record,bookingDate:date}) ?? null;
   }
   function displayTimeStatus(record,date) {
@@ -866,17 +872,19 @@
     return '';
   }
 
-  function openDayModal(date, trigger) {
+  function openDayModal(date, trigger, noShowHistoryOnly=false) {
     if (!els.bookingDayModal) return;
     closeAppointmentModal(false);
     state.historyDate = date;
+    state.historyOnlyNoShow=noShowHistoryOnly;
+    els.bookingDayModal.toggleAttribute('data-no-show-history-only',noShowHistoryOnly);
     state.lastDateTrigger = trigger || null;
-    els.bookingDayTitle.textContent = `${formatDate(date)}｜當日紀錄`;
+    els.bookingDayTitle.textContent = `${formatDate(date)}｜${noShowHistoryOnly?'爽約紀錄':'當日紀錄'}`;
     // Open the prompt first, then let the (potentially expensive) record render update it.
     els.bookingDayModal.classList.remove('hidden');
     document.body.classList.add('booking-day-open');
     updateDayAction();
-    window.dispatchEvent(new CustomEvent('booking:history-date-selected', { detail: { date } }));
+    window.dispatchEvent(new CustomEvent('booking:history-date-selected', { detail: { date,...(noShowHistoryOnly?{noShowHistoryOnly:true}:{}) } }));
     window.setTimeout(() => els.closeBookingDayButton?.focus(), 0);
   }
 
@@ -901,13 +909,13 @@
     const preview = els.bookingView?.hasAttribute?.('data-booking-date-preview') === true;
     const confirmed = Boolean(date && state.confirmedMonths.has(date.slice(0, 7)));
     const blocked = state.pendingBookingGate?.blocked === true;
-    const reason = reservationRestricted() ? '因爽約次數已達限制，暫時無法線上預約' : blocked ? '待確認預約已達上限，暫時無法新增預約。'
+    const reason = state.historyOnlyNoShow?'此日期已過，只能查閱爽約紀錄。':reservationRestricted() ? '因爽約次數已達限制，暫時無法線上預約' : blocked ? '待確認預約已達上限，暫時無法新增預約。'
       : bookingBlockReason(date) || (!confirmed ? '尚未確認此日期的開放狀態。' : '') || (!dateMatchesTechnicians(date) ? '此日不符合已選技師的上班日期。' : '');
     const holidays = state.holidaysByDate.get(date) || [];
     const isHoliday = holidays.length > 0;
     const phone = safePhoneBookingNumber(state.phoneBookingNumber);
     // Online lead-time rules do not block merchant-assisted phone enquiries.
-    const phoneAllowed = Boolean(!reservationRestricted() && !blocked && phone && date && confirmed && reason && !phoneBookingBlockReason(date));
+    const phoneAllowed = Boolean(!state.historyOnlyNoShow && !reservationRestricted() && !blocked && phone && date && confirmed && reason && !phoneBookingBlockReason(date));
     // All dates outside online-booking range must hide online action.
     const phoneOnly = Boolean(phoneAllowed && reason && date < state.minimumDate);
     if (els.startDayBookingButton) {
@@ -1009,6 +1017,8 @@
   function closeDayModal(returnFocus) {
     if (!els.bookingDayModal || els.bookingDayModal.classList.contains('hidden')) return;
     els.bookingDayModal.classList.add('hidden');
+    state.historyOnlyNoShow=false;
+    els.bookingDayModal.removeAttribute('data-no-show-history-only');
     window.dispatchEvent(new Event('booking:history-closed'));
     document.body.classList.remove('booking-day-open');
     if (returnFocus) window.setTimeout(focusDateTrigger, 0);
@@ -1017,7 +1027,7 @@
   function focusDateTrigger() {
     const date = state.historyDate || state.selectedDate;
     if (state.lastDateTrigger?.isConnected) {state.lastDateTrigger.focus();return;}
-    const trigger = els.calendarGrid?.querySelector(`[data-date="${date}"]`);
+    const trigger = els.calendarGrid?.querySelector(`[data-date="${date}"]`) || document.querySelector(`#bookingNoShowHistory [data-no-show-date="${date}"]`);
     (trigger || (state.pendingBookingGate?.blocked ? els.bookingPendingLimitTitle : els.calendarMonthLabel))?.focus();
   }
 

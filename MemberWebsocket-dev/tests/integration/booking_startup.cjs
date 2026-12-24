@@ -8,7 +8,7 @@ const { setImmediate: nextTurn } = require('node:timers/promises');
 const root = path.join(__dirname, '../..');
 
 if (!process.argv.includes('--fixture')) {
-  for (const mode of ['success', 'group-error', 'unauthorized', 'membership-required']) {
+  for (const mode of ['success', 'group-error', 'unauthorized', 'membership-required', 'noshow-history', 'noshow-history-past']) {
     test(`booking entrypoint remains usable (${mode})`, () => {
       const result = spawnSync(process.execPath, [__filename, '--fixture', mode], { encoding: 'utf8', timeout: 5000 });
       assert.equal(result.error, undefined, 'Booking observers must not starve the event loop');
@@ -45,6 +45,19 @@ async function fixture(mode) {
   const item = { serviceId, serviceTitle: '腳底40', unitDurationMinutes: 40, unitPriceAmount: 800, quantity: 1 };
   const booking = { bookingId, bookingDate: '2099-01-02', startTime: '09:00', endTime: '09:50', status: 'confirmed', totalDurationMinutes: 50, totalAmount: 800, items: [item] };
   const base = { today: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Taipei' }), settings: { minAdvanceDays: 0, workStartTime: '09:00', workEndTime: '18:00', bookingNotice: '測試商家預約說明\n請準時到場' }, services: [{ serviceId, title: '腳底40', durationMinutes: 40, priceAmount: 800, isActive: true }], bookings: [booking] };
+  if (mode.startsWith('noshow-history')) {
+    booking.bookingDate = '2026-12-24';
+    booking.startAt = '2026-12-24T09:00:00+08:00';
+    booking.endAt = '2026-12-24T09:50:00+08:00';
+    base.today = booking.bookingDate;
+    base.serverNow = '2026-12-24T09:16:00+08:00';
+    base.bookingRestriction = { restricted:false, policy:{ enabled:true,graceMinutes:15,thresholdCount:3,lookbackDays:90,durationCount:2,durationUnit:'weeks' } };
+  }
+  const historicalBooking={...booking,bookingId:'past-noshow',bookingDate:'2026-12-23',startAt:'2026-12-23T09:00:00+08:00',endAt:'2026-12-23T09:50:00+08:00',status:'no_show'};
+  if(mode==='noshow-history-past'){
+    base.noShowHistory={records:[historicalBooking],more:false,nextCursor:null};
+    base.bookings=[booking,historicalBooking];
+  }
   const config = { supabaseUrl: 'https://fixture.supabase.co', supabaseFunctionUrl: 'https://fixture.supabase.co/functions/v1/api', supabasePublishableKey: 'fixture-key', bookingLiffId: 'fixture-liff' };
   const serviceScrolls = [];
   let mobilePicker = false;
@@ -63,6 +76,7 @@ async function fixture(mode) {
     };
     if (body.action === 'user.member.bootstrap') data = { profile: { displayName: '測試', membershipRequired: mode === 'membership-required' } };
     if (body.action === 'user.booking.group.bootstrap') {
+      if(mode==='noshow-history-past'&&body.view==='day-history')return new Response(JSON.stringify({ok:true,data:{historyDate:body.bookingDate,bookingGroups:{}}}));
       if (mode === 'group-error') return new Response(JSON.stringify({ ok: false, error: { code: 'API_ERROR', message: '多人預約讀取失敗' } }), { status: 503 });
       data = { settings: { maxPartySize: 3, primaryTechnicianId: technicianId }, technicians: [{ technicianId, name: '測試技師', isActive: true }], bookingGroups: { [bookingId]: { partySize: 1, participants: [{ technicianId, technicianName: '測試技師', items: [item] }] } } };
     }
@@ -97,6 +111,7 @@ async function fixture(mode) {
     formatDate: date => date, clientError: (code, message) => Object.assign(new Error(message), { code }),
     request: async (_config, _type, _token, action, payload) => {
       if (mode === 'unauthorized') throw Object.assign(new Error('登入已失效'), { code: 'AUTH_INVALID' });
+      if(mode==='noshow-history-past'&&action==='user.booking.bootstrap'&&payload?.view==='day-history'&&payload.noShowHistoryOnly)return {historyDate:payload.bookingDate,cancellationMode:'unavailable',bookings:[historicalBooking]};
       if (action === 'member.list' || action === 'member.request') return transportRequest(_config, _type, _token, action, payload);
       if (action.startsWith('user.booking.group.')) {
         const response = await w.fetch('', { body: JSON.stringify({ ...payload, action }) });
@@ -116,6 +131,33 @@ async function fixture(mode) {
     }
     await tick(600);
     assert.deepEqual(errors, []);
+    if(mode==='noshow-history-past'){
+      const history=el('bookingNoShowHistory');
+      assert.ok(history,'Past no-show record has dedicated section');
+      assert.equal(history.previousElementSibling.id,'bookingNoShowPolicy');
+      assert.equal(history.querySelectorAll('[data-no-show-date]').length,1);
+      history.querySelector('[data-no-show-date="2026-12-23"]').click();
+      await tick(100);
+      const modal=el('bookingDayModal');assert.equal(modal.classList.contains('hidden'),false);
+      assert.ok(modal.hasAttribute('data-no-show-history-only'));
+      const card=el('bookingList').querySelector('[data-booking-id="past-noshow"]');assert.ok(card,'past details retain no-show status through contact/group wrappers');
+      assert.match(card.textContent,/爽約/);
+      assert.equal(card.querySelector('.booking-actions'),null);assert.equal(el('startDayBookingButton').hidden,true);
+      assert.equal(el('bookingList').querySelector('[data-booking-id="'+bookingId+'"]'),null);
+      return;
+    }
+    if (mode === 'noshow-history') {
+      assert.equal(el('bookingView').classList.contains('hidden'), false);
+      const card = el('bookingList').querySelector('.booking-item[data-booking-id]');
+      assert.ok(card, 'Member booking history should render');
+      const status = card.querySelector(':scope > .booking-item-top .status-badge');
+      assert.equal(status.textContent, '無法取消預約', 'Overdue not-yet-confirmed no-show is visible while collapsed');
+      assert.ok(status.classList.contains('status-uncancellable'));
+      assert.equal(card.querySelectorAll('.booking-note').length, 0, 'Do not place a duplicate warning in hidden details');
+      assert.equal(card.querySelector('.booking-actions .text-danger-button'), null, 'Overdue appointment cannot be cancelled');
+      assert.equal(card.classList.contains('status-no_show'), false, 'Pending admin review is not a confirmed no-show');
+      return;
+    }
     if (mode !== 'success') {
       assert.equal(el('errorView').classList.contains('hidden'), false);
       assert.equal(el('bookingView').classList.contains('hidden'), true);

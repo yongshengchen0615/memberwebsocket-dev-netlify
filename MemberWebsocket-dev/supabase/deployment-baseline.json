@@ -373,7 +373,8 @@
     "20261224006400_member_primary_persisted_guards.sql",
     "20261224006500_member_optional_legacy_guard.sql",
     "20261224006600_booking_copy_frontdesk_preference.sql",
-    "20261224006700_booking_copy_frontdesk_route.sql"],
+    "20261224006700_booking_copy_frontdesk_route.sql",
+    "20261224090000_booking_no_show_remark.sql"],
   "testingOnlyFunctions": ["mobilerun-booking-relay"],
   "functions": [
     "api",

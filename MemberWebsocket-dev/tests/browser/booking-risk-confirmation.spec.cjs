@@ -9,6 +9,7 @@ for(const width of [390,1280])test(`AC-RISK-UX-002_005_009_${width} — keyboard
   await h.db.exec(shared.slice(0,shared.indexOf('create function public.platform_root_native_booking_no_show(')));
   await h.db.exec(migration('20261223061000_booking_no_show_start_boundary.sql'));
   await h.db.exec(migration('20261223070400_booking_no_show_restore.sql'));
+  await h.db.exec(migration('20261224090000_booking_no_show_remark.sql'));
   const {helpers}=require('../integration/fixtures/booking-risk-cases.cjs'),x=await helpers(h);
   await x.enable();await x.save({threshold_count:1});const booking=await x.past(await h.make());await x.mark(booking);
   const before=(await x.risk('get')).restrictions[0];
@@ -19,15 +20,15 @@ for(const width of [390,1280])test(`AC-RISK-UX-002_005_009_${width} — keyboard
   await page.exposeFunction('riskRequest',(action,body)=>x.risk(action,body.policy||body));
   await page.evaluate(data=>window.BookingRiskSettings.mount(document.querySelector('main'),{data,request:window.riskRequest}),await x.risk('get'));
   await expect(page.getByText('限制：'+before.id+'；來源預約：'+booking,{exact:true})).toBeVisible();
-  const reason=page.getByLabel('撤銷／解除原因（必填）'),revoke=page.getByRole('button',{name:'撤銷誤判',exact:true});
-  await reason.fill('合成誤判核對');
-  page.once('dialog',async d=>{expect(d.message()).toContain(booking);expect(d.message()).toContain('QA-NOTIFY');expect(d.message()).toContain('合成誤判核對');await d.dismiss();});
+  const reason=page.getByLabel('人工解除限制原因（必填）'),revoke=page.getByRole('button',{name:'撤銷誤判',exact:true});
+  await reason.fill('');
+  page.once('dialog',async d=>{expect(d.message()).toContain(booking);expect(d.message()).toContain('QA-NOTIFY');expect(d.message()).not.toContain('原因：');await d.dismiss();});
   await revoke.focus();await page.keyboard.press('Enter');
-  await expect(revoke).toBeFocused();await expect(reason).toHaveValue('合成誤判核對');expect((await x.status()).restricted).toBe(true);
+  await expect(revoke).toBeFocused();await expect(reason).toHaveValue('');expect((await x.status()).restricted).toBe(true);
   page.once('dialog',d=>d.accept());await page.keyboard.press('Enter');
   await expect(page.getByRole('status')).toContainText('已撤銷');await expect(page.getByRole('status')).toBeFocused();
   expect((await x.status()).restricted).toBe(false);expect((await h.q('select status from S.bookings where id=$1',[booking]))[0].status).toBe('confirmed');
-  const after=await x.risk('get');expect(after.events[0].revoke_reason).toBe('合成誤判核對');expect(after.restrictions[0].policy_snapshot).toEqual(before.policy_snapshot);expect(after.restrictions[0].ends_at).toBe(before.ends_at);
+  const after=await x.risk('get');expect(after.events[0].revoke_reason).toBeNull();expect(after.restrictions[0].policy_snapshot).toEqual(before.policy_snapshot);expect(after.restrictions[0].ends_at).toBe(before.ends_at);
   expect((await h.q("select count(*)::int n from S.booking_audit_events where action='BOOKING_RISK_REVOKE'"))[0].n).toBe(1);
   await page.getByLabel('啟用限制',{exact:true}).uncheck();page.once('dialog',async d=>{expect(d.message()).toContain('紀錄不刪除');await d.dismiss();});
   await page.getByRole('button',{name:'儲存政策'}).click();expect((await x.risk('get')).policy.enabled).toBe(true);

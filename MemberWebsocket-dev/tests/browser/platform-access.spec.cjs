@@ -9153,13 +9153,15 @@ test('native no-show restore returns corrected row to confirmed, scoped to selec
  let status='no_show';const rowData=()=>({bookingId,updatedAt,bookingDate:'2026-01-08',startTime:'10:00',endTime:'11:00',startAt:'2026-01-08T10:00:00+08:00',endAt:'2026-01-08T11:00:00+08:00',status,bookingSource:'member',memberDisplayName:'合成撤銷爽約',noShowAt:'2026-01-08T11:00:00+08:00',items:[]});
  const {queueTab,calls}=await openRootPending(page,{onRead:({ok})=>ok({bookings:[],rejectionReasons:[]}),onStatusRecords:({body,ok})=>ok({bookings:body.view===status?[rowData()]:[]}),
  onRecordDetail:({ok})=>ok({bookingId,updatedAt,contact:{bookingId},group:{participants:[],partySize:0}}),
- onNoShowRestore:({ok,body})=>{expect(body).toMatchObject({bookingId,expectedUpdatedAt:updatedAt,adminNote:'誤判核對'});status='confirmed';return ok({booking:{bookingId,status},alreadyApplied:false});}});
+ onNoShowRestore:({ok,body})=>{expect(body).toMatchObject({bookingId,expectedUpdatedAt:updatedAt});expect(body.adminNote).toBeUndefined();status='confirmed';return ok({booking:{bookingId,status},alreadyApplied:false});}});
  await queueTab.click();await page.locator('[data-booking-filter=no_show]').click();
  const row=page.locator('#bookingAdminQueue [data-booking-id="'+bookingId+'"]');
  await row.locator('summary').click();await row.getByRole('button',{name:'撤銷爽約'}).click();
- const modal=page.locator('#bookingAdminCrudModal');await modal.getByLabel('撤銷原因').fill('誤判核對');
+ const modal=page.locator('#bookingAdminCrudModal');await expect(modal.locator('[name=reason]')).toHaveCount(0);
  page.once('dialog',async d=>{await d.accept();});await modal.getByRole('button',{name:'確認撤銷'}).click();
  await expect(modal).toBeHidden();await expect(row.locator('.booking-admin-status')).toHaveText('已確認');
  expect(calls.filter(c=>c.action==='admin.booking.status.no-show-restore')).toHaveLength(1);
  await expect(row.getByRole('button',{name:'撤銷爽約'})).toHaveCount(0);
+ if(!(await row.evaluate(el=>el.open)))await row.locator('summary').click();
+ await expect(row.locator('[data-no-show-id]')).toBeEnabled();
 });

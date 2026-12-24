@@ -12,14 +12,14 @@ test('native no-show uses scoped write, exact version and excludes caller actor 
  let scope={tenantId,actor,business,features},config={id:tenantId,slug:business,runtime_schema:schema,
    status:'active',version:1,isolation_verified_at:'2025-01-01',isolation_version:'business-v1-20261019',entitlements:DEFAULT_ENTITLEMENTS,features};
  const data={booking:{bookingId,status:'no_show'},alreadyApplied:false};
- let result={data},count=0;
+ let result={data},count=0,expectedNote='已核對';
  const handler=createPlatformHandler({allowedOrigins:new Set([origin]),verifyIdentity:()=>assert.fail('not ordinary identity'),
  db:{rpc:async(name,args)=>{
   if(name==='platform_root_merchant_workbench_session')return args.p_slug===business?{data:scope}:{error:{message:'WORKBENCH_SESSION_INVALID'}};
   if(name==='platform_business_context_v2')return {data:config};
   if(name==='consume_api_rate_limit'){assert.equal(args.p_is_write,true);return {data:true};}
   assert.equal(name,action.endsWith('-restore')?'platform_root_native_booking_no_show_restore':'platform_root_native_booking_no_show');count++;
-  assert.deepEqual(args,{p_slug:business,p_session_hash:await sha(JSON.stringify(['workbench-session',origin,'a'.repeat(64)])),p_booking:bookingId,p_expected:version,p_note:'已核對'});
+  assert.deepEqual(args,{p_slug:business,p_session_hash:await sha(JSON.stringify(['workbench-session',origin,'a'.repeat(64)])),p_booking:bookingId,p_expected:version,p_note:expectedNote});
   return result;
  }}});
  async function sha(v){return Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(v))).toString('hex');}
@@ -40,11 +40,14 @@ test('native no-show uses scoped write, exact version and excludes caller actor 
  result={data:{booking:{bookingId,status:'confirmed'},alreadyApplied:false}};
  const uncertain=await send();assert.equal(uncertain.status,503);assert.equal((await uncertain.json()).error.code,'API_RESPONSE_UNCERTAIN');
  action='admin.booking.status.no-show-restore';
- assert.equal((await send({adminNote:' '})).status,400);
  assert.equal((await send({actor})).status,400);
  assert.equal((await send({business:'other-shop'})).status,401);
  assert.equal((await send({surface:'frontdesk'})).status,403);
  result={data:{booking:{bookingId,status:'confirmed'},alreadyApplied:false}};
+ expectedNote='';
+ assert.equal((await send({adminNote:undefined})).status,200);
+ assert.equal((await send({adminNote:' '})).status,200);
+ expectedNote='已核對';
  const restored=await send();assert.equal(restored.status,200);assert.deepEqual((await restored.json()).data,result.data);
  result={data:{booking:{bookingId,status:'no_show'},alreadyApplied:false}};assert.equal((await send()).status,503);
 });
