@@ -145,10 +145,14 @@
       // Admin sessions are verified per request using the admin LINE channel
       // and server-side role; member single-device claims apply only to users.
       if (idToken && surface !== 'admin') {
-        await claimBrowserSession(config, surface, idToken,attempt);
+        const claim=a=>claimBrowserSession(config,surface,idToken,a);
+        if(attempt&&idlePage?.claim)await idlePage.claim(attempt,claim);else await claim(attempt);
         if (surface === 'member') window.performance?.mark?.('member-startup:session-claimed');
       }
-      if(idleAdmin)await sendRequest(config,surface,idToken,'admin.session.claim',{portalIdle:idlePage?.marker('begin',attempt)});
+      if(idleAdmin){
+        const claim=a=>sendRequest(config,surface,idToken,'admin.session.claim',{portalIdle:idlePage?.marker('begin',a)});
+        if(attempt&&idlePage?.claim)await idlePage.claim(attempt,claim);else await claim(attempt);
+      }
       if (attempt && !idlePage.start(attempt)) throw idleExpiredError();
       sessions.set(surface, Object.freeze({ config, idToken: String(idToken || '') }));
       if (surface !== 'admin' && !deferPresence) await startPresence(config, surface, idToken);

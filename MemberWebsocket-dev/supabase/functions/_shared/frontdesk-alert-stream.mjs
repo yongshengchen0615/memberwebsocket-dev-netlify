@@ -2,6 +2,7 @@ import { frontdeskAlertProjection } from './frontdesk-alert-snapshot.mjs';
 import { PlatformError } from './platform-policy.mjs';
 
 const encoder = new TextEncoder();
+const idleDenialCodes = new Set(['FRONTDESK_IDLE_EXPIRED','PORTAL_IDLE_REQUIRED','PORTAL_IDLE_REVOKED','PORTAL_IDLE_EXPIRED']);
 
 // Transport callbacks are private server hints. Only an authorized read can
 // produce a frame, and hints never become an empty snapshot on failure.
@@ -38,7 +39,7 @@ export function frontdeskAlertStream({ subscribe, snapshot, signal, baseline, pu
    controller.enqueue(encoder.encode(JSON.stringify({ type: 'snapshot', alertSnapshot: result }) + '\n'));
   } catch (error) {
    finish(true, [401, 403].includes(error?.status) ? { type: 'revoked', status: error.status,
-    ...(error.status===401 && error.code==='FRONTDESK_IDLE_EXPIRED' ? {code:error.code} : {}) } : { type: 'retry' });
+    ...(error.status===401 && idleDenialCodes.has(error.code) ? {code:error.code} : {}) } : { type: 'retry' });
   } finally {
    reading = false;
    if (queued && !closed) { queued = false; void read(); }

@@ -70,7 +70,7 @@ function harness(server, local = new Map(), options = {}) {
         ? { ok: false, status: 401, error: { code: result.code || 'SESSION_REPLACED', message: '已被其他裝置登入取代。' } }
         : { ok: true, status: 200, data: result.data || {} }) };
   };
-  if(options.withIdle){window.document=document;document.hidden=false;document.getElementById=()=>null;document.body={removeAttribute(){}};window.removeEventListener=()=>{};vm.runInNewContext(fs.readFileSync(path.join(root,'member-surface-idle.js'),'utf8'),{window});}
+  if(options.withIdle){window.document=document;document.hidden=false;const nodes=new Map(),make=()=>({setAttribute(){},removeAttribute(){},append(...children){this.children=(this.children||[]).concat(children);},querySelector(){return this.children?.find(n=>n.tag==='button')||null},remove(){nodes.delete(this.id);}});document.getElementById=id=>nodes.get(id)||null;document.createElement=tag=>({...make(),tag});document.body={...make(),append(node){nodes.set(node.id,node);}};window.removeEventListener=()=>{};vm.runInNewContext(fs.readFileSync(path.join(root,'member-surface-idle.js'),'utf8'),{window});}
   vm.runInNewContext(member, { window, document, fetch, URL, AbortController });
   return { window, calls, local, emit: event => onRealtime?.({ new: { scope: 'all', event_type: event } }) };
 }
@@ -167,4 +167,49 @@ test('AC-IDLE-FLP-ADMIN-001: configured ordinary admin claims its own marker; bl
  assert.equal(rows[0].action,'admin.session.claim');assert.equal(rows[0].portalIdle.operation,'begin');assert.equal(rows[1].portalIdle.operation,'check');assert.equal(rows[1].portalIdle.key,rows[0].portalIdle.key);
  const blank=harness(server,new Map(),{withIdle:true});const before=rows.length;await blank.window.MemberSystem.signIn({...cfg,portalIdleMinutes:null},'admin');assert.equal(rows.length,before);
  const root=harness(server,new Map(),{withIdle:true});root.window.NativeAdminWorkbench={getSession:()=>null};await root.window.MemberSystem.signIn(cfg,'admin');assert.equal(rows.length,before);
+});
+
+test('AC-IDLE-FLP-IDENTITY-001: verified different account receives one new marker, same account across member pages keeps it',async()=>{
+ const local=new Map(),rows=[],owners=new Map();
+ const verified={'A-token':'A','A-new-token':'A','B-token':'B','B-other-token':'B'};
+ const server=body=>{
+  if(!body.action.endsWith('.session.claim'))return{data:{state:'active'}};
+  rows.push(body);
+  const actor=verified[body.idToken];
+  if(!actor)return{ok:false,code:'AUTH_INVALID'};
+  const old=owners.get(body.portalIdle.key);
+  if(old&&old!==actor)return{ok:false,code:'IDLE_IDENTITY_CHANGED'};
+  owners.set(body.portalIdle.key,actor);return{data:{state:'claimed'}};
+ };
+ const cfg={...config,business:'shop-a',portalIdlePolicyVersion:2,portalIdleMinutes:3};
+ const sign=async(token,surface)=>harness(server,local,{withIdle:true,token}).window.MemberSystem.signIn(cfg,surface,{deferPresence:true});
+ await sign('A-token','member');await sign('A-new-token','points');
+ assert.equal(rows.length,2);assert.equal(rows[0].portalIdle.key,rows[1].portalIdle.key);
+ await sign('B-token','event');
+ assert.equal(rows.length,4,'one verified mismatch then one fresh claim');assert.equal(rows[2].portalIdle.key,rows[0].portalIdle.key);assert.notEqual(rows[3].portalIdle.key,rows[0].portalIdle.key);
+ await sign('B-other-token','calendar');assert.equal(rows[4].portalIdle.key,rows[3].portalIdle.key);
+ assert.equal(owners.size,2);
+});
+
+test('AC-IDLE-FLP-IDENTITY-003: ordinary admin rotates on verified mismatch only, failed retry never overwrites a live previous marker',async()=>{
+ const local=new Map(),rows=[],owners=new Map();let deny=false;
+ const server=body=>{
+  if(body.action!=='admin.session.claim')return{data:{state:'active'}};
+  rows.push(body);const old=owners.get(body.portalIdle.key);
+  if(old&&old!==body.idToken)return{ok:false,code:'IDLE_IDENTITY_CHANGED'};
+  if(deny)return{ok:false,code:'AUTH_INVALID'};
+  owners.set(body.portalIdle.key,body.idToken);return{data:{state:'claimed'}};
+ };
+ const cfg={...config,business:'shop-a',portalIdlePolicyVersion:2,portalIdleMinutes:3};
+ const sign=token=>harness(server,local,{withIdle:true,token}).window.MemberSystem.signIn(cfg,'admin');
+ await sign('A');const original=rows[0].portalIdle.key,storageKey=[...local.keys()].find(k=>k.startsWith('member-surface-idle-v1:'));const originalState=local.get(storageKey);
+ deny=true;await assert.rejects(sign('B'),e=>e.code==='AUTH_INVALID');
+ assert.equal(rows.length,3);assert.equal(rows[1].portalIdle.key,original);assert.notEqual(rows[2].portalIdle.key,original);assert.equal(local.get(storageKey),originalState);
+ deny=false;await sign('B');assert.equal(rows.length,5);assert.equal(rows[3].portalIdle.key,original);assert.notEqual(rows[4].portalIdle.key,original);assert.notEqual(local.get(storageKey),originalState);
+ await sign('B');assert.equal(rows[5].portalIdle.key,rows[4].portalIdle.key);
+ const unchanged=local.get(storageKey);
+ const denied=harness(body=>({ok:false,code:'IDLE_IDENTITY_CHANGED'}),local,{withIdle:true,token:'C'});
+ await assert.rejects(denied.window.MemberSystem.signIn(cfg,'admin'),e=>e.code==='IDLE_IDENTITY_CHANGED');
+ assert.equal(denied.calls.filter(c=>c[1]==='admin.session.claim').length,2,'exactly one retry even when server repeats conflict');
+ assert.equal(local.get(storageKey),unchanged);
 });
