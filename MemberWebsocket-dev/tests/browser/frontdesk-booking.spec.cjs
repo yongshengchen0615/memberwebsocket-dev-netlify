@@ -1899,6 +1899,21 @@ test('AC-DESK-PERSON-001: remove the chosen person without a quantity editor or 
  expect(calls.find(x=>x.action==='frontdesk.booking.edit.save').bookingDate).toBeUndefined();
 });
 
+// A bootstrap is also used by normal authorized revision synchronization.
+// Only begin creates a new session; every subsequent check must keep that
+// exact marker instead of silently beginning/touching another session.
+function assertIdleBootstrapSequence(calls,expectedBegins){
+ let current=null;const begins=[];
+ for(const {portalIdle} of calls){
+  expect(portalIdle?.key).toMatch(/^[0-9a-f]{64}$/);
+  if(portalIdle.operation==='begin'){
+   expect(begins).not.toContain(portalIdle.key);current=portalIdle.key;begins.push(current);
+  }else{expect(portalIdle.operation).toBe('check');expect(portalIdle.key).toBe(current);}
+ }
+ expect(begins).toHaveLength(expectedBegins);
+ return begins;
+}
+
 test('FRONTDESK_IDLE_POLICY — trusted activity renews; polls do not, and idle clears visible booking data',async({page})=>{
  const calls=[];
  await page.clock.install({time:new Date('2026-12-08T05:00:00Z')});
@@ -1931,7 +1946,10 @@ test('FRONTDESK_IDLE_POLICY — trusted activity renews; polls do not, and idle 
  await expect(page.locator('#bookings')).toBeEmpty();
  await expect(page.getByRole('status').first()).toContainText('返回此頁時將自動重新登入');
  await expect(page.locator('#refresh')).toBeHidden();
- expect(calls.filter(x=>x.action==='frontdesk.bootstrap')).toHaveLength(1);
+ const bootstraps=calls.filter(x=>x.action==='frontdesk.bootstrap');
+ expect(assertIdleBootstrapSequence(bootstraps,1)).toEqual([initial.key]);
+ expect(bootstraps.some(x=>x.portalIdle.operation==='check')).toBe(true);
+ expect(calls.filter(x=>x.action==='frontdesk.idle')).toHaveLength(1);
 });
 
 for (const scenario of ['hide open rejection', 'reauthenticate after an uncertain write', 'retry the same write after reauth', 'discard a prior staff member’s uncertain write']) {
@@ -1974,13 +1992,19 @@ for (const scenario of ['hide open rejection', 'reauthenticate after an uncertai
    await expect(page.getByRole('button',{name:'重試相同操作'})).toBeVisible();
   }
   const first=bootstraps[0];expect(first.portalIdle.operation).toBe('begin');
+  await expect.poll(()=>bootstraps.some(b=>b.portalIdle?.operation==='check')).toBe(true);
+  expect(assertIdleBootstrapSequence(bootstraps,1)).toEqual([first.portalIdle.key]);
+  const beforeHidden=bootstraps.length;
+  expect(await page.evaluate(()=>window.liffActivity)).toEqual({init:1,login:0,logout:0,openWindow:0});
   await page.evaluate(()=>fixtureSetHidden(true));
   await page.clock.fastForward(30*60*1000+1000);
   await expect(page.locator('#bookings')).toBeEmpty();
   await expect(page.locator('#refresh')).toBeHidden();
   await expect(page.locator('#status')).toContainText('返回此頁時將自動重新登入');
   await page.evaluate(()=>window.dispatchEvent(new Event('online')));
-  expect(bootstraps).toHaveLength(1);
+  expect(bootstraps).toHaveLength(beforeHidden);
+  expect(assertIdleBootstrapSequence(bootstraps,1)).toEqual([first.portalIdle.key]);
+  expect(await page.evaluate(()=>window.liffActivity)).toEqual({init:1,login:0,logout:0,openWindow:0});
   expect(ids).toHaveLength(scenario==='hide open rejection'?0:1);
   await expect(page.locator('[data-frontdesk-rejection-dialog]')).toHaveCount(0);
   await expect(page.locator('#account')).toBeEmpty();
@@ -1988,9 +2012,9 @@ for (const scenario of ['hide open rejection', 'reauthenticate after an uncertai
   // never by a button click or by retaining previous private DOM.
   if(different)await page.evaluate(()=>{window.liff.getIDToken=()=> 'verified-other';});
   await page.evaluate(()=>fixtureSetHidden(false));
-  await expect.poll(()=>bootstraps.length).toBe(2);
-  expect(bootstraps[1].portalIdle.operation).toBe('begin');
-  expect(bootstraps[1].portalIdle.key).not.toBe(first.portalIdle.key);
+  await expect.poll(()=>bootstraps.filter(b=>b.portalIdle?.operation==='begin').length).toBe(2);
+  const [oldKey,newKey]=assertIdleBootstrapSequence(bootstraps,2);
+  expect(oldKey).toBe(first.portalIdle.key);expect(newKey).not.toBe(oldKey);
   await expect(page.locator('#refresh')).toBeVisible();
   expect(await page.evaluate(()=>window.liffActivity)).toEqual({init:2,login:0,logout:0,openWindow:0});
   if(scenario==='hide open rejection'){
@@ -2011,6 +2035,7 @@ for (const scenario of ['hide open rejection', 'reauthenticate after an uncertai
     expect(ids).toHaveLength(1);
    }
   }
+  expect(assertIdleBootstrapSequence(bootstraps,2)).toEqual([oldKey,newKey]);
  });
 }
 
