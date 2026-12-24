@@ -27,6 +27,34 @@ test('native grant notice proof is selected-tenant, preset-bound and issued at m
     await tx.exec('set local role '+role);
     return (await tx.query(`select public.${f}(${args.map((_,i)=>'$'+(i+1)).join(',')}) r`,args)).rows[0].r;
   });
+  const catalogMigration=path.resolve(__dirname,'../../supabase/migrations/20261224100000_service_grant_catalog_categories.sql');
+  // The actual prior catalog is the RED baseline; the migration must preserve
+  // existing and future merchants, scope, and the original award calculations.
+  await q("insert into S.booking_service_types(name,sort_order)values('後排分類',90),('先排分類',0)");
+  const catalogRows=(await q(`insert into S.booking_services(title,service_type,duration_minutes,price_amount,is_active,counts_toward_membership,requires_companion_service,created_by)
+    values('先排高價','先排分類',60,1300,true,true,false,$1),('先排低價','先排分類',40,800,true,true,false,$1),
+    ('後排有效','後排分類',20,450,true,true,false,$1),('停用不得出現','先排分類',40,100,false,true,false,$1) returning id,title`,[owner]));
+  await db.query(`insert into ${other.runtime_schema}.booking_service_types(name,sort_order)values('他店分類',0)`);
+  await db.exec(fs.readFileSync(catalogMigration,'utf8'));
+  const ordinaryCatalog=(await q('select S.admin_service_grant_catalog($1) result',[owner]))[0].result;
+  const nativeCatalog=await rpc('platform_root_native_service_grant_catalog',[t.slug,hash]);
+  assert.deepEqual(nativeCatalog,ordinaryCatalog);
+  assert.ok(Array.isArray(nativeCatalog.serviceTypes),'catalog must include actual merchant category setting order');
+  assert.ok(nativeCatalog.serviceTypes.indexOf('先排分類')<nativeCatalog.serviceTypes.indexOf('後排分類'));
+  assert.ok(!nativeCatalog.serviceTypes.includes('他店分類'));
+  const list=new Map(nativeCatalog.services.map(item=>[item.title,item]));
+  for(const [title,amount] of [['先排高價',1300],['先排低價',800],['後排有效',450]])assert.equal(list.get(title).priceAmount,amount);
+  assert.equal(nativeCatalog.services.find(item=>item.serviceId==='00000000-0000-4000-8000-000000000010').serviceType,null);assert.equal(list.has('停用不得出現'),false);
+  assert.deepEqual(list.get('先排高價').serviceId,catalogRows.find(row=>row.title==='先排高價').id);
+  await assert.rejects(q('select S.admin_service_grant_catalog($1)',[memberLine]),/ADMIN_REQUIRED/);
+  assert.deepEqual((await db.query("select has_function_privilege('anon',$1,'execute') anon,has_function_privilege('authenticated',$1,'execute') member,has_function_privilege('service_role',$1,'execute') server",[s+'.admin_service_grant_catalog(text)'])).rows[0],{anon:false,member:false,server:true});
+  await assert.rejects(rpc('platform_root_native_service_grant_catalog',[other.slug,hash]),/WORKBENCH_SESSION_INVALID/);
+  await assert.rejects(rpc('platform_root_native_service_grant_catalog',[t.slug,hash],'authenticated'),/permission denied/);
+  const future=await h.approve(owner,'grant-catalog-new');
+  await db.query(`insert into ${future.runtime_schema}.booking_service_types(name,sort_order)values('新店分類',0)`);
+  const futureCatalog=(await db.query(`select ${future.runtime_schema}.admin_service_grant_catalog($1) result`,[owner])).rows[0].result;
+  assert.ok(futureCatalog.serviceTypes.includes('新店分類'));
+  assert.ok(!futureCatalog.serviceTypes.includes('先排分類'));
   const call=({key=crypto.randomUUID(),preset='PRESET-A',slug=t.slug,member=memberLine,minutes=40,legacy=false,role}={})=>
     rpc('platform_root_native_member_manual_grant',[slug,hash,member,key,null,minutes,...(legacy?[]:[preset])],role);
   const total=async()=> (await q('select coalesce(sum(minutes),0)::int n from S.service_time_entries where member_id=$1',[m]))[0].n;

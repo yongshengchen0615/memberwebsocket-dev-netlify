@@ -10,3 +10,13 @@
 .grant-service-preview p {margin:4px 0;}
 .grant-service-fields button {min-height:44px;}
 .grant-service-fields :focus-visible {outline:3px solid var(--theme-focus-ring);outline-offset:2px;}
+/* Keep category labels and selected quantity controls readable in the existing
+   modal at narrow widths, using the existing light/dark theme tokens. */
+.grant-service-category{display:grid;gap:8px;min-width:0;padding:10px;border:1px solid var(--theme-border);border-radius:12px;background:var(--theme-surface-muted)}
+.grant-service-category>summary{overflow-wrap:anywhere;line-height:1.45;min-height:44px;padding-block:10px;cursor:pointer}
+.grant-service-category>summary small{color:var(--theme-text-muted);font-size:12px}
+.grant-service-category-rows{display:grid;gap:8px;min-width:0}
+.grant-service-row{min-width:0;grid-template-columns:24px minmax(0,1fr) minmax(48px,64px);background:var(--theme-surface)}
+.grant-service-row input[type=number]{width:100%;min-width:0;min-height:44px;padding-inline:4px}
+.grant-service-row label{padding-block:6px;cursor:pointer}
+@media(max-width:480px){.grant-service-category{padding:6px}.grant-service-row{padding:8px;gap:6px}}

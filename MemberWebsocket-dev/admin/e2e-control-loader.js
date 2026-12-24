@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const E2E_CONTROL_SRC = './e2e-control.js?v=qa-e2e-20261010-2-consent-scope-scope-complete-20261015-1-scope-execution-20261016-1&lazy=20261016-1&participant-edit-picker=20261223-1';
+  const E2E_CONTROL_SRC = './e2e-control.js?v=grant-category-20261224-1-qa-e2e-20261010-2-consent-scope-scope-complete-20261015-1-scope-execution-20261016-1&lazy=20261016-1&participant-edit-picker=20261223-1';
   let loadPromise = null;
   let phase = 'idle';
   let errorCode = '';

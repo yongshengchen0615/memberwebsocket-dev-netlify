@@ -56,7 +56,7 @@
       'memberModal', 'closeMemberModal', 'memberForm', 'memberLineUserId', 'memberExpectedUpdatedAt', 'memberIdentity', 'memberTier', 'memberStatus', 'memberFormMessage', 'cancelMemberButton', 'saveMemberButton',
       'memberRecordsModal', 'closeMemberRecordsModal', 'memberRecordsIdentity', 'memberRecordsOverview', 'memberRecordsModalMessage', 'memberRecordsOpenUsage', 'memberUsagePanel', 'memberUsageSearch', 'memberUsageSelect', 'memberUsagePrev', 'memberUsageNext', 'memberUsagePageStatus', 'memberUsageRosterMessage', 'memberUsageIntro', 'memberUsageSelectedLabel', 'memberRecordsSummary', 'memberRecordsTabs', 'memberRecordsSubfilter', 'memberRecordsFilterStatus', 'memberRecordsList', 'memberRecordsEmpty', 'memberRecordsMessage',
       'directEventAwardForm', 'directEventAwardMember', 'directEventAwardTicket', 'directEventAwardNotifyLine', 'directEventAwardStatus', 'directEventAwardReload', 'directEventAwardCancel', 'directEventAwardSubmit',
-      'grantMode', 'grantServiceFields', 'grantServiceStatus', 'grantServiceList', 'previewServiceGrantButton', 'grantServicePreview', 'grantModal', 'closeGrantModal', 'grantForm', 'grantMemberId', 'grantMemberName', 'grantStampsEnabled', 'grantStampsFields', 'grantCardId', 'grantStampAmount', 'grantPointRows', 'addGrantPointButton', 'grantPointHint', 'grantServiceTimeEnabled', 'grantServiceTimeFields', 'grantServiceTimeMinutes', 'grantMessageSection', 'grantMessagePreset', 'grantMessagePreview', 'manageGrantMessagesButton', 'grantFormMessage', 'cancelGrantButton', 'saveGrantButton', 'grantSuccessNotice',
+      'grantMode', 'grantServiceFields', 'grantServiceStatus', 'grantServiceList', 'grantServicePreview', 'grantModal', 'closeGrantModal', 'grantForm', 'grantMemberId', 'grantMemberName', 'grantStampsEnabled', 'grantStampsFields', 'grantCardId', 'grantStampAmount', 'grantPointRows', 'addGrantPointButton', 'grantPointHint', 'grantServiceTimeEnabled', 'grantServiceTimeFields', 'grantServiceTimeMinutes', 'grantMessageSection', 'grantMessagePreset', 'grantMessagePreview', 'manageGrantMessagesButton', 'grantFormMessage', 'cancelGrantButton', 'saveGrantButton', 'grantSuccessNotice',
       'messagePresetModal', 'closeMessagePresetModal', 'messagePresetForm', 'messagePresetList', 'messagePresetId', 'messagePresetExpectedUpdatedAt', 'messagePresetTitle', 'messagePresetBody', 'messagePresetStatus', 'messagePresetFormMessage', 'newMessagePresetButton', 'saveMessagePresetButton'
     ].forEach((id) => { els[id] = document.getElementById(id); });
     window.TicketLocationEditors.init();
@@ -386,7 +386,7 @@
     els.grantForm.addEventListener('submit', saveGrant);
     els.grantMode.addEventListener('change', changeGrantMode);
     els.grantServiceList.addEventListener('change', invalidateServicePreview);
-    els.previewServiceGrantButton.addEventListener('click', previewServiceGrant);
+    els.grantServiceList.addEventListener('input', event => { if (event.target.matches('input[type=number]')) invalidateServicePreview(event); });
     els.cancelGrantButton.addEventListener('click', closeGrantModal);
     els.closeGrantModal.addEventListener('click', closeGrantModal);
     els.grantModal.addEventListener('click', (event) => { if (shouldDismissModalFromBackdrop(event, els.grantModal)) closeGrantModal(); });
@@ -4751,7 +4751,7 @@
     state.grantRequestId = '';
     openedGrantPermissions='';
     nativeGrantPresetView=null;
-    serviceGrant.version++;
+    resetServiceGrantView();
     els.grantModal.classList.add('hidden');
     if (!els.memberRecordsModal.classList.contains('hidden')) {
       state.memberRecords.childOpener?.focus({ preventScroll: true });
@@ -4795,10 +4795,29 @@
     els.grantServiceTimeFields.classList.toggle('hidden', !addServiceTime);
     els.grantServiceTimeMinutes.disabled = !addServiceTime;
   }
-  const serviceGrant = { version: 0, preview: null };
-  function resetServiceGrant() {
-    serviceGrant.version++;
+  const serviceGrant = { view: null, preview: null };
+  function resetServiceGrantView() {
+    serviceGrant.view = null;
     serviceGrant.preview = null;
+  }
+  function serviceGrantCurrent(view) {
+    return !!view && serviceGrant.view === view &&
+      state.config === view.config && state.idToken === view.token &&
+      window.BusinessContext?.generation === view.generation && window.BusinessContext?.slug === view.business &&
+      els.grantMemberId.value === view.member && els.grantMode.value === 'services' &&
+      !els.grantModal.classList.contains('hidden') && openedGrantPermissions === grantPermissionSignature() &&
+      canUseGrantOption('byService') && (!view.native || view.inScope());
+  }
+  function clearStaleGrantView(view) {
+    if (!view || serviceGrant.view!==view || serviceGrantCurrent(view)) return;
+    resetServiceGrantView();
+    els.grantServiceList.replaceChildren();
+    els.grantServiceStatus.textContent='會員或商家已變更，請重新開啟發放。';
+    els.grantServicePreview.textContent='尚未取得有效發放明細。';
+    els.saveGrantButton.disabled=true;
+  }
+  function resetServiceGrant() {
+    resetServiceGrantView();
     els.grantMode.value = 'manual';
     els.grantMode.disabled = false;
     els.grantServiceFields.hidden = true;
@@ -4806,22 +4825,84 @@
     syncGrantPermissionFields(false);
     els.saveGrantButton.disabled = state.writeConfirmationRequired;
   }
-  function invalidateServicePreview() {
-    serviceGrant.version++;
-    serviceGrant.preview = null;
-    state.grantRequestId = createRequestId();
-    els.grantServicePreview.textContent = '項目已變更，請重新預覽並確認。';
-    els.saveGrantButton.disabled = true;
-    els.previewServiceGrantButton.disabled = false;
+  function grantServiceType(value) { return String(value || '').trim(); }
+  function grantServiceTypeKey(value) { return grantServiceType(value).toLocaleLowerCase('zh-Hant-TW'); }
+  function syncGrantServiceQuantities() {
     els.grantServiceList.querySelectorAll('[data-service-grant-id]').forEach(input => {
-      input.closest('.grant-service-row').querySelector('input[type="number"]').disabled = !input.checked;
+      input.closest('.grant-service-row').querySelector('input[type="number"]').disabled = state.grantSaving || !input.checked;
     });
+  }
+  function renderGrantServiceCatalog(result) {
+    if (!Array.isArray(result?.services)) throw Error('無法讀取有效服務項目。');
+    const groups = new Map(),sorter = window.BookingServicePriceSort;
+    for (const item of result.services) {
+      const type = grantServiceType(item.serviceType),key = grantServiceTypeKey(type);
+      if (!groups.has(key)) groups.set(key,{label:type || '未分類',entries:[]});
+      groups.get(key).entries.push(item);
+    }
+    const ordered = sorter?.sortGroupsByType([...groups.values()],result.serviceTypes) || [...groups.values()];
+    for (const group of ordered) {
+      const category=document.createElement('details');category.className='grant-service-category';category.open=true;
+      category.dataset.grantServiceCategory=group.label;
+      const heading=document.createElement('summary');
+      const name=document.createElement('strong');name.textContent=group.label;
+      const count=document.createElement('small');count.textContent='（'+group.entries.length+' 項）';heading.append(name,count);
+      category.setAttribute('aria-label',group.label+'服務項目');
+      const rows=document.createElement('div');rows.className='grant-service-category-rows';
+      for (const item of sorter?.sortEntriesByPrice(group.entries) || group.entries) {
+        const row = document.createElement('div'); row.className = 'grant-service-row';
+        const input = document.createElement('input'); input.type = 'checkbox'; input.dataset.serviceGrantId = item.serviceId;
+        input.dataset.serviceGrantType=grantServiceType(item.serviceType);input.dataset.serviceGrantTitle=item.title;
+        input.id = 'grant-service-' + item.serviceId;
+        const label = document.createElement('label'); label.htmlFor = input.id;
+        const title = document.createElement('strong'); title.textContent = item.title;
+        const hint = document.createElement('small'); hint.textContent = `${item.durationMinutes} 分鐘${item.countsTowardMembership ? '' : ' · 不計會員時間'}${item.requiresCompanionService ? ' · 需搭配主服務' : ''}`;
+        label.append(title, hint);
+        const quantity = document.createElement('input'); quantity.type = 'number'; quantity.min = '1'; quantity.max = '2'; quantity.step = '1'; quantity.value = '1'; quantity.disabled = true; quantity.setAttribute('aria-label', item.title + '數量');
+        row.append(input, label, quantity);rows.append(row);
+      }
+      category.append(heading,rows);els.grantServiceList.append(category);
+    }
+  }
+  function collectServiceGrantItems() {
+    return [...els.grantServiceList.querySelectorAll('[data-service-grant-id]:checked')].map(input => ({
+      serviceId: input.dataset.serviceGrantId,
+      quantity: Number(input.closest('.grant-service-row').querySelector('input[type="number"]').value)
+    }));
+  }
+  function grantItemsKey(items) {
+    return JSON.stringify(items.map(({serviceId,quantity})=>({serviceId,quantity})).sort((a,b)=>a.serviceId.localeCompare(b.serviceId)));
+  }
+  function invalidateServicePreview(event) {
+    const view=serviceGrant.view;
+    if (state.grantSaving) return;
+    if (!serviceGrantCurrent(view)) {clearStaleGrantView(view);return;}
+    const input=event?.target;
+    if (event?.type==='change' && input?.matches('[data-service-grant-id]:checked')) {
+      const type=input.dataset.serviceGrantType, key=grantServiceTypeKey(type);
+      const same=[...els.grantServiceList.querySelectorAll('[data-service-grant-id]:checked')].filter(other=>other!==input&&key&&grantServiceTypeKey(other.dataset.serviceGrantType)===key);
+      if (same.length && !window.confirm(`目前已選擇相同類型「${type}」的項目：${[...new Set(same.map(other=>other.dataset.serviceGrantTitle))].join('、')}。\n\n仍要加入這個預約項目嗎？`)) {
+        input.checked=false;syncGrantServiceQuantities();return;
+      }
+    }
+    syncGrantServiceQuantities();
+    const items=collectServiceGrantItems(),key=grantItemsKey(items);
+    // Both input and change may fire for a single numeric edit.
+    if (key===view.key) return;
+    view.key=key;view.latest=null;serviceGrant.preview=null;
+    state.grantRequestId=createRequestId();els.saveGrantButton.disabled=true;
+    hideMessage(els.grantFormMessage);
+    if (!items.length) {els.grantServicePreview.textContent='請選擇服務項目，即會顯示發放明細。';return;}
+    if (items.some(item=>!Number.isInteger(item.quantity)||item.quantity<1||item.quantity>2)||items.length>30) {
+      els.grantServicePreview.textContent='請確認服務項目，數量須為 1–2 的整數，每次最多 30 項。';return;
+    }
+    view.latest={items,key};els.grantServicePreview.textContent='正在計算發放明細…';
+    void previewServiceGrant(view);
   }
   async function changeGrantMode() {
     if(els.grantMode.value==='services'&&!canUseGrantOption('byService'))els.grantMode.value='manual';
     const services = els.grantMode.value === 'services';
-    const version = ++serviceGrant.version;
-    serviceGrant.preview = null;
+    resetServiceGrantView();
     state.grantRequestId = createRequestId();
     els.grantStampsEnabled.checked = false;
     els.grantServiceTimeEnabled.checked = false;
@@ -4832,68 +4913,60 @@
     syncGrantPermissionFields(services);
     els.saveGrantButton.disabled = services || state.writeConfirmationRequired;
     if (!services) return;
+    const view=serviceGrant.view={config:state.config,token:state.idToken,generation:window.BusinessContext?.generation,
+      business:window.BusinessContext?.slug,member:els.grantMemberId.value,native:Boolean(window.NativeAdminWorkbench),
+      inScope:nativeGrantScope(),key:'[]',latest:null,inFlight:false};
     els.grantServiceList.replaceChildren();
     els.grantServiceStatus.textContent = '正在載入有效服務項目…';
-    els.grantServicePreview.textContent = '請選擇服務項目並預覽。';
-    els.previewServiceGrantButton.disabled = true;
+    els.grantServicePreview.textContent = '請選擇服務項目，即會顯示發放明細。';
     try {
-      const result = await window.MemberSystem.request(state.config, 'admin', state.idToken, 'admin.service-grants.catalog', {});
-      if (version !== serviceGrant.version) return;
-      for (const item of result.services || []) {
-        const row = document.createElement('div'); row.className = 'grant-service-row';
-        const input = document.createElement('input'); input.type = 'checkbox'; input.dataset.serviceGrantId = item.serviceId;
-        input.id = 'grant-service-' + item.serviceId;
-        const label = document.createElement('label'); label.htmlFor = input.id;
-        const title = document.createElement('strong'); title.textContent = item.title;
-        const hint = document.createElement('small'); hint.textContent = `${item.serviceType || '服務'} · ${item.durationMinutes} 分鐘${item.countsTowardMembership ? '' : ' · 不計會員時間'}${item.requiresCompanionService ? ' · 需搭配主服務' : ''}`;
-        label.append(title, hint);
-        const quantity = document.createElement('input'); quantity.type = 'number'; quantity.min = '1'; quantity.max = '2'; quantity.step = '1'; quantity.value = '1'; quantity.disabled = true; quantity.setAttribute('aria-label', item.title + '數量');
-        row.append(input, label, quantity); els.grantServiceList.append(row);
-      }
+      const result = await window.MemberSystem.request(view.config, 'admin', view.token, 'admin.service-grants.catalog', {});
+      if (!serviceGrantCurrent(view)) {clearStaleGrantView(view);return;}
+      renderGrantServiceCatalog(result);
       els.grantServiceStatus.textContent = els.grantServiceList.children.length ? '選擇實際服務項目與數量；點數按現有服務類型規則計算。' : '目前沒有有效服務項目，可改用手動發放。';
-      els.previewServiceGrantButton.disabled = !els.grantServiceList.children.length;
     } catch (error) {
-      if (version !== serviceGrant.version) return;
+      if (!serviceGrantCurrent(view)) {clearStaleGrantView(view);return;}
       els.grantServiceStatus.textContent = error.message || '服務項目載入失敗，請切換登記方式後重試。';
     }
-  }
-  function collectServiceGrantItems() {
-    return [...els.grantServiceList.querySelectorAll('[data-service-grant-id]:checked')].map(input => ({
-      serviceId: input.dataset.serviceGrantId,
-      quantity: Number(input.closest('.grant-service-row').querySelector('input[type="number"]').value)
-    }));
   }
   function serviceGrantSummary(preview) {
     return [(preview.points || []).map(point => `${point.cardTitle} +${point.amount} 點`).join('、'), `會員服務時間 +${preview.serviceMinutes} 分鐘`].filter(Boolean).join('；');
   }
-  async function previewServiceGrant() {
-    if (state.grantSaving || !canUseGrantOption('byService')) return;
-    const items = collectServiceGrantItems();
-    if (!items.length || items.some(item => !Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > 2)) return showMessage(els.grantFormMessage, '請選擇服務項目，數量須為 1–2 的整數。');
-    const version = ++serviceGrant.version;
-    serviceGrant.preview = null;
-    els.previewServiceGrantButton.disabled = true;
-    els.saveGrantButton.disabled = true;
-    els.grantServicePreview.textContent = '正在計算發放明細…';
-    hideMessage(els.grantFormMessage);
+  async function previewServiceGrant(view) {
+    if (!serviceGrantCurrent(view) || view.inFlight || !view.latest || state.grantSaving) return;
+    const selected=view.latest;view.inFlight=true;
     try {
-      const result = await window.MemberSystem.request(state.config, 'admin', state.idToken, 'admin.service-grants.preview', { lineUserId: els.grantMemberId.value, items });
-      if (version !== serviceGrant.version) return;
-      serviceGrant.preview = result.preview;
-      const lines = result.preview.items.map(item => { const line = document.createElement('p'); line.textContent = `${item.title} ×${item.quantity} · ${item.durationMinutes * item.quantity} 分鐘`; return line; });
-      const total = document.createElement('strong'); total.textContent = serviceGrantSummary(result.preview);
+      const result=await window.MemberSystem.request(view.config,'admin',view.token,'admin.service-grants.preview',{lineUserId:view.member,items:selected.items});
+      if (!serviceGrantCurrent(view)) {clearStaleGrantView(view);return;}
+      if (view.latest?.key!==selected.key) return;
+      if (!Array.isArray(result?.preview?.items) || grantItemsKey(result.preview.items)!==selected.key) throw Error('無法確認發放明細，請重新選擇項目。');
+      serviceGrant.preview=result.preview;
+      const lines=result.preview.items.map(item=>{const line=document.createElement('p');line.textContent=`${item.title} ×${item.quantity} · ${item.durationMinutes*item.quantity} 分鐘`;return line;});
+      const total=document.createElement('strong');total.textContent=serviceGrantSummary(result.preview);
       els.grantServicePreview.replaceChildren(...lines,total);
-      els.saveGrantButton.disabled = state.writeConfirmationRequired;
+      els.saveGrantButton.disabled=state.writeConfirmationRequired;
     } catch (error) {
-      if (version === serviceGrant.version) { els.grantServicePreview.textContent = '尚未取得有效預覽。'; handleActionError(error, els.grantFormMessage); }
-    } finally { if (version === serviceGrant.version) els.previewServiceGrantButton.disabled = false; }
+      if (!serviceGrantCurrent(view)) {clearStaleGrantView(view);return;}
+      if (view.latest?.key===selected.key) {
+        els.grantServicePreview.textContent='尚未取得有效預覽，請重新選擇項目。';
+        handleActionError(error,els.grantFormMessage);
+      }
+    } finally {
+      view.inFlight=false;
+      // No timer or polling. Collapse intermediate changes into the latest
+      // selection while the previous read is outstanding.
+      if (serviceGrantCurrent(view)&&view.latest&&view.latest.key!==selected.key) void previewServiceGrant(view);
+    }
   }
   async function saveServiceItemGrant() {
-    if (!serviceGrant.preview) return showMessage(els.grantFormMessage, '請先預覽並確認發放明細。');
-    const native=Boolean(window.NativeAdminWorkbench);
-    if(!canUseGrantOption('byService'))return;
-    const payload = { lineUserId: els.grantMemberId.value, requestId: state.grantRequestId, items: collectServiceGrantItems(), expectedPreview: serviceGrant.preview, ...grantMessagePresetPayload(native) };
-    const inScope=nativeGrantScope();
+    const view=serviceGrant.view,items=collectServiceGrantItems();
+    if(state.grantSaving||state.writeConfirmationRequired)return;
+    if(!serviceGrantCurrent(view)){clearStaleGrantView(view);return;}
+    if (!serviceGrant.preview||view.key!==grantItemsKey(items)||grantItemsKey(serviceGrant.preview.items)!==view.key)
+      return showMessage(els.grantFormMessage, '請確認已取得最新發放明細。');
+    const native=view.native;
+    const payload = { lineUserId:view.member, requestId:state.grantRequestId,items,expectedPreview:serviceGrant.preview,...grantMessagePresetPayload(native) };
+    const inScope=view.inScope;
     state.grantSaving = true;
     if(native)els.grantMessagePreset.disabled=true;
     els.grantMode.disabled = true;
@@ -4901,7 +4974,7 @@
     setSaving(els.saveGrantButton, true, '正在依服務項目登記發放…', '發放中…');
     try {
       const result = await window.MemberSystem.request(state.config, 'admin', state.idToken, 'admin.service-grants.add', payload);
-      if(native&&!inScope())return;
+      if(!serviceGrantCurrent(view)){clearStaleGrantView(view);return;}
       if (result.member) state.members = replaceById(state.members,result.member,'lineUserId');
       const details = serviceGrantSummary(result.grant?.preview || payload.expectedPreview);
       state.grantSaving = false;
@@ -4911,14 +4984,17 @@
       const notice = result.notification?.status === 'failed' ? '；' + result.notification.message : '';
       await refreshAfterSuccessfulWrite('發放完成：' + details + notice, null, false);
     } catch (error) {
-      if (error.code === 'SERVICE_GRANT_PREVIEW_STALE') serviceGrant.preview = null;
-      if(!native||inScope())handleActionError(error, els.grantFormMessage);
+      if(serviceGrantCurrent(view)) {
+        if (error.code === 'SERVICE_GRANT_PREVIEW_STALE') {serviceGrant.preview=null;view.key=null;view.latest=null;els.grantServicePreview.textContent='發放明細已變更，請重新選擇項目。';}
+        handleActionError(error,els.grantFormMessage);
+      }
     } finally {
       state.grantSaving = false; els.grantMode.disabled = false;
-      els.grantServiceFields.querySelectorAll('input,button').forEach(node => node.disabled = false);
+      els.grantServiceFields.querySelectorAll('input[type=checkbox],button').forEach(node => node.disabled = false);
+      syncGrantServiceQuantities();
       setSaving(els.saveGrantButton, false);
       if(native)els.grantMessagePreset.disabled=nativeGrantPresetView?.state!=='ready';
-      if (!serviceGrant.preview) els.saveGrantButton.disabled = true;
+      if (!serviceGrant.preview||!serviceGrantCurrent(view)) els.saveGrantButton.disabled = true;
     }
   }
   async function saveGrant(event) {
