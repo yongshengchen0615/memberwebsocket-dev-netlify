@@ -162,7 +162,10 @@
     const isTestSession = Boolean(window.TestModeClient?.getSessionToken?.());
     if (!token && !isTestSession) throw clientError('AUTH_REQUIRED', '無法取得 LINE 登入憑證，請重新登入。');
     try {
-      if (!isTestSession) await claimBrowserSession(config, clientType, token,idleAttempt);
+      if (!isTestSession) {
+        const claim=a=>claimBrowserSession(config,clientType,token,a);
+        if(idleAttempt&&idlePage?.claim)await idlePage.claim(idleAttempt,claim);else await claim(idleAttempt);
+      }
       if (idleAttempt && !idlePage.start(idleAttempt)) throw idleExpiredError();
     } catch (error) {
       if(error?.code?.startsWith('PORTAL_IDLE_'))idlePage?.invalidate(idleAttempt);

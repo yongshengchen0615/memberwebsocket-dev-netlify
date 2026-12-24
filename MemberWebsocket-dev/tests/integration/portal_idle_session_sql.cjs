@@ -40,6 +40,23 @@ test('AC-IDLE-FLP-SESSION-001: tenant role and LINE identity bound idle session 
   assert.equal(new Date(pending.deadline_at)-new Date(pending.last_activity_at),5*60000,'shortened deadline persisted even before expiry');
   assert.equal(await check('touch',ids[0],'frontdesk',manager,channel,notYet),true);
   const fresh='b'.repeat(64);assert.equal(await check('begin',ids[0],'frontdesk',manager,channel,fresh),true);assert.equal(await check('end',ids[0],'frontdesk',manager,channel,fresh),true);assert.equal(await check('check',ids[0],'frontdesk',manager,channel,fresh),false);
+  const mk='1'.repeat(64),ak='2'.repeat(64);
+  assert.equal(await check('begin',ids[0],'member',manager,channel,mk),true);
+  assert.equal(await check('begin',ids[0],'admin',manager,channel,ak),true);
+  const changed=(k,tenant=ids[0],role='member',actor=root,ch=channel)=>h.db.transaction(async tx=>{
+   await tx.exec('set local role service_role');
+   return (await tx.query('select public.platform_portal_idle_identity_changed($1,$2,$3,$4,$5) r',[tenant,role,actor,ch,k])).rows[0].r;
+  });
+  assert.equal(await check('begin',ids[0],'member',root,channel,mk),false,'old marker never grants new actor');
+  assert.equal(await changed(mk),true,'verified different actor may claim a different fresh key');
+  assert.equal(await changed(ak,ids[0],'admin'),true);
+  assert.equal(await changed(mk,ids[1]),false);assert.equal(await changed(mk,ids[0],'admin'),false);assert.equal(await changed(mk,ids[0],'member',manager),false);
+  assert.equal(await changed(mk,ids[0],'member',root,'2010791620'),false);
+  assert.equal(await changed(key,ids[0],'frontdesk'),false);
+  await check('end',ids[0],'member',manager,channel,mk);assert.equal(await changed(mk),false,'revoked marker must not rotate');
+  await h.db.query("update platform_private.portal_idle_sessions set last_activity_at=clock_timestamp()-interval '61 minutes',deadline_at=clock_timestamp()-interval '1 minute' where key_hash=$1",[ak]);
+  assert.equal(await changed(ak,ids[0],'admin'),false,'expired marker must not rotate');
+  for(const role of ['anon','authenticated'])assert.equal((await h.db.query("select has_function_privilege($1,'public.platform_portal_idle_identity_changed(uuid,text,text,text,text)','execute') ok",[role])).rows[0].ok,false);
   for(const role of ['anon','authenticated'])assert.equal((await h.db.query("select has_function_privilege($1,'public.platform_portal_idle_session(uuid,text,text,text,text,text)','execute') ok",[role])).rows[0].ok,false);
  }finally{await h.db.close();}
 });
