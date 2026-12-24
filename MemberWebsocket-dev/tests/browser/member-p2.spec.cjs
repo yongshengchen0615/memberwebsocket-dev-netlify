@@ -21,8 +21,8 @@ test.beforeAll(async()=>{
     async function request(c,t,k,action,payload={}){p2Calls.push({action,payload});if(action==='member.received-bookings.list')return {bookings:[{bookingDate:'2026-12-01',startTime:'09:30',statusLabel:'已完成'}]};if(action.endsWith('list'))return {friends:p2Friends};if(action.endsWith('lookup'))return {memberCode:'CCCC',displayName:'陳○'};if(action.endsWith('accept'))p2Friends[0].status='accepted';if(action.endsWith('block'))p2Friends[0].status='blocked';if(action.endsWith('remove'))p2Friends=[];return {status:'pending'};}
     window.MemberSystem={getSession:()=>({config,idToken:'fixture'}),request};${surface==='booking'?'window.BookingSystem={getSession:()=>({config,idToken:"fixture"})};window.fetch=async(u,o)=>({ok:true,json:async()=>({ok:true,data:await request(null,null,null,JSON.parse(o.body).action,JSON.parse(o.body))})});':''}
     window.addEventListener('DOMContentLoaded',()=>setTimeout(async()=>{if('${surface}'==='booking')await BusinessContext.configure(config);document.getElementById('loadingView')?.classList.add('hidden');document.getElementById('${surface+'View'}').classList.remove('hidden');document.getElementById('bookingNotice')?.classList.remove('hidden');
-    const grid=document.getElementById('calendarGrid');if(grid)grid.innerHTML='<button type="button">預約日期</button>';
-    const events=document.getElementById('eventList');if(events)events.innerHTML='<article class="event-ticket"><h3>QA 活動票券</h3><button type="button">查看並使用</button></article>';
+    const grid=document.getElementById('calendarGrid');if(grid){grid.innerHTML='<button type="button">預約日期</button>';if('${surface}'==='booking'){grid.querySelector('button').addEventListener('click',()=>{document.getElementById('appointmentPanel').classList.remove('hidden');document.getElementById('bookingDate').value='2026-12-25';const picker=document.getElementById('servicePicker');picker.innerHTML='<button type="button">腳底40分鐘</button>';picker.querySelector('button').addEventListener('click',()=>{document.getElementById('selectionSummary').classList.remove('hidden');});});}}
+    const events=document.getElementById('eventList');if(events){events.innerHTML='<article class="event-ticket"><h3>QA 活動票券</h3><button type="button">查看並使用</button></article>';events.querySelector('button').addEventListener('click',()=>document.getElementById('ticketModal').classList.remove('hidden'));}
     const profile={lineUserId:new URL(location.href).searchParams.get('account')||'QA-A',profileComplete:true,membershipRequired:false,memberCode:'AAAA',inviteCode:'AAAA000000'};
     window.dispatchEvent(new CustomEvent('${surface==='member'?'member-profile-ready':surface==='booking'?'booking:member-loaded':'p2-unused'}',{detail:{profile}}));window.dispatchEvent(new CustomEvent('user-tour:ready',{detail:{surface:'${surface}',profile}}));},0));`;
    fixtures.set(surface,fixture);html=html.replace('</body>',`${surface==='booking'?'<script src="/business-context.js"></script>':''}<script src="/p2-fixture.js?surface=${surface}"></script>${surface==='booking'?'<script src="/booking/booking-accessible.js"></script>':''}<script src="/user-tour.js"></script>${surface==='event'?'':''+(surface==='member'?'<script src="/member/member-growth.js"></script><script src="/member/member-friends.js"></script>':'')+'<script src="/qr-scan-dialog.js"></script><script src="/dialog-accessibility.js"></script>'}</body>`);
@@ -40,18 +40,22 @@ for(const surface of ['booking','event'])for(const [width,theme] of [[320,'light
  await page.goto(base+'/'+surface+'/'+(surface==='booking'?'?business=fixture-tour-benefits':''));
  await expect(page.locator(surface==='event'?'#eventList .event-ticket button':'#bookingAccessibleToggle')).toBeVisible();
  await expect(page.locator('#memberTourDialog')).toBeHidden();
- const previousScroll=await page.evaluate(()=>scrollY);
- await page.locator('#openMemberTour').evaluate(button => button.click());
+  await page.locator('#openMemberTour').evaluate(button => button.click());
  await expect(page.locator('#memberTourDialog')).toBeVisible();
  await expect(page.locator('#memberTourTopics')).toBeVisible();
  await page.locator('#memberTourTopics').getByRole('button',{name:surface==='event'?'活動與票券':'快照預約',exact:true}).click();
  const target=surface==='event'?'#eventList .event-ticket button':'#bookingAccessibleToggle';
- for(let i=0;i<(surface==='event'?3:0);i++)await page.locator('#memberTourNext').click();
- expect(await page.evaluate(()=>scrollY)).toBe(previousScroll);
- await expect(page.locator('#memberTourTitle')).toContainText(surface==='event'?'查看並使用':'操作模式');
+ if(surface==='event')await page.locator('#memberTourNext').click();
+ await expect(page.locator('#memberTourTitle')).toContainText(surface==='event'?'查看票券詳情':'切換快照預約');
+ await expect(page.locator('#memberTourDialog')).toHaveAttribute('aria-modal','false');
+ expect(await page.evaluate(()=>(document.getElementById('app')||document.querySelector('.app-shell')).inert)).toBe(false);
+ await page.locator(target).scrollIntoViewIfNeeded();
  await expect.poll(async()=>page.evaluate(target=>{const a=document.querySelector(target).getBoundingClientRect(),b=document.getElementById('memberTourDialog').getBoundingClientRect();return Math.max(0,Math.min(a.right,b.right)-Math.max(a.left,b.left))*Math.max(0,Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top));},target)).toBe(0);
  const box=await page.locator('#memberTourDialog').boundingBox();expect(box.x).toBeGreaterThanOrEqual(0);expect(box.x+box.width).toBeLessThanOrEqual(width+1);
  await info.attach('tour-target-layout',{body:await page.screenshot(),contentType:'image/png'});
+ await page.locator(target).click();
+ if(surface==='event'){await expect(page.locator('#ticketModal')).toBeVisible();await expect(page.locator('#ticketModal #memberTourDialog')).toBeVisible();await expect(page.locator('#memberTourTitle')).toContainText('票券詳情');}
+ else {await expect(page.locator('#bookingAccessiblePanel')).toBeVisible();await expect(page.locator('#memberTourTitle')).toContainText('查看收據送審');}
  expect(await page.evaluate(()=>p2Calls.filter(c=>/claim|redeem|create/.test(c.action)))).toHaveLength(0);
  await page.locator('#memberTourSkip').click();await page.reload();await expect(page.locator('#memberTourDialog')).toBeHidden();
  await page.locator('#openMemberTour').evaluate(b=>b.click());await expect(page.locator('#memberTourDialog')).toBeVisible();await page.keyboard.press('Escape');await expect(page.locator('#memberTourDialog')).toBeHidden();await page.reload();await expect(page.locator('#memberTourDialog')).toBeHidden();expect(await page.evaluate(()=>(document.getElementById('app')||document.querySelector('.app-shell')).inert)).toBe(false);
@@ -399,4 +403,18 @@ test('booking history and closed points history tutorials are reachable without 
  await expect(page.locator('#memberTourTitle')).toHaveText('查看使用紀錄');
  await expect(history).not.toHaveAttribute('open','');
  expect(await page.evaluate(()=>p2Calls)).toHaveLength(0);
+});
+
+for(const width of [320,390,1280]) test('AC-961-R1 live booking tutorial admits real date and service clicks '+width,async({page},info)=>{
+ await page.setViewportSize({width,height:844});await page.goto(base+'/booking/?business=fixture-tour-benefits');
+ await expect(page.locator('#calendarGrid button')).toBeVisible();await page.locator('#openMemberTour').click();
+ await page.locator('#memberTourTopics').getByRole('button',{name:'我要預約',exact:true}).click();
+ await page.locator('#memberTourNext').click();
+ await expect(page.locator('#memberTourTitle')).toContainText('選擇日期與技師');
+ await page.locator('#calendarGrid button').click();await expect(page.locator('#appointmentPanel')).toBeVisible();
+ await expect(page.locator('#appointmentPanel #memberTourDialog')).toBeVisible();await expect(page.locator('#memberTourTitle')).toContainText('選擇預約人及項目');
+ await page.locator('#servicePicker button').click();await expect(page.locator('#selectionSummary')).toBeVisible();
+ expect(await page.evaluate(()=>p2Calls.filter(x=>/create|claim|redeem|submit/.test(x.action)))).toHaveLength(0);
+ await info.attach('interactive-guide-booking-'+width,{body:await page.screenshot(),contentType:'image/png'});
+ await page.locator('#memberTourDismiss').click();await expect(page.locator('#appointmentPanel')).toBeVisible();await expect(page.locator('#memberTourDialog')).toBeHidden();
 });

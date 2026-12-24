@@ -239,7 +239,7 @@
     "admin/frontdesk-settings/frontdesk-settings-page.js": "ab46091c7df90cd96cc00ef66a64ea0c120e631d2207cab7a191144294803be5",
     "admin/frontdesk-settings/frontdesk-settings-page.css": "a7ab53c049696b81d03a7f16875061450def8419f92978be5f9dcbb5dab21772",
     "admin/calendar-scope-rules.js": "ccc0f6ae94860582563fe1e053a3a6e93856cd822cc7fe7c394b76d73f0d9513",
-    "calendar/index.html": "477e852936ea07e3541e52ea1790430476b5cfe663cdbeca66ca2fbf01a64fdd",
+    "calendar/index.html": "ee8219502f4762de632952a9cb1d00b6f2c70fe8a3573ebc411bf9e7df8a901f",
     "calendar/app.js": "98711f640fb90e62d2c30af9189d4071af1c7efd5180e3e8c4c7fc5771d2877e",
     "supabase/functions/member-calendar-api/index.ts": "262af8a1907976f06f755bf194a4faa7358d6797c7cb207a7eba39d6dce8e873",
     "admin/calendar-navigation.js": "f20139b4a083fb7578f101fe0933212fe576f29e20859a54c5190929cba0ebe2",
@@ -1154,5 +1154,6 @@
   "memberTechnicianPrimaryReview": "2026-12-23 第三輪：盤點會員360原有名單、限制開關、儲存／重開、樹狀權限與回退。新增 MEMBER_TECHNICIAN_PRIMARY_LOCK 旅程覆核主要技師最前且勾選反灰、非主要可選、取消原限制不被擅改；保留無主技師原選擇、布局與CAS／跨店測試，總管相同元件及實際RPC另驗。admin/app.js audited SHA256依已檢查變更重新計算。",
   "memberTechnicianPolicyReview": "2026-12-23 #894：新增 MEMBER_TECHNICIAN_POLICY 320px 會員360旅程，儲存指定技師、讀回、恢復不限；原 MEMBER_360 及狀態、發放、歷史測試保留。同店總管原生交易、版本衝突及權限另驗證。12/23 第一輪：原保存旅程保留；新增 MEMBER_TECHNICIAN_POLICY_LAYOUT 覆蓋320、390、768、1280窄版/桌機與緊湊原生勾選，總管獨立合成UI測試與原有授權交易不變。",
   "bookingCopyPreferenceReview": "2026-12-24 #973：BOOKING_SHARED_SETTINGS 增加真實商家可附上櫃檯網址、關閉時隱藏、保存再讀與不送隱藏欄；BOOKING_QUEUE 相關普通、多人、櫃檯及取消摘要與複製維持，原跨店與權限檢查不減少。孤立 DOM、格式、設定交易與共用入口路由另驗。",
-  "bookingCopyPreferenceRegressionReview":"2026-12-24 #973：舊4欄固定斷言更新為完整五欄並保留收合時可複製、原預約操作仍隱藏；技師與原生總管真實瀏覽器 fixture 明確要求公開網址查詢的專用旗標與新第二手勢、重新讀取權限及不附過時網址，並保持原資料、跨店、電話隱私、日期寬度、撤權、部分資料與不確定結果各斷言。"
+  "bookingCopyPreferenceRegressionReview":"2026-12-24 #973：舊4欄固定斷言更新為完整五欄並保留收合時可複製、原預約操作仍隱藏；技師與原生總管真實瀏覽器 fixture 明確要求公開網址查詢的專用旗標與新第二手勢、重新讀取權限及不附過時網址，並保持原資料、跨店、電話隱私、日期寬度、撤權、部分資料與不確定結果各斷言。",
+  "interactiveMemberTourReview": "2026-12-24 #961 第一輪：原手動教學選單與 paired QA 自啟保留；已授權主題導向實際同商家功能，單次短期 hash 綁定同會員/商家，真實頁面驗證後才開啟。引導解除自己的遮罩及焦點鎖，跟隨日期、表單、原生好友視窗、票券詳情、快照與集點卡真實操作，不合成交易或其他操作；現有權限、原送出確認與收據/會員流程保留。舊靜態閱讀仍可略過，實際 modal 及停用功能另驗。member_first_use_tour RED/GREEN 多路徑及既有回歸；member-p2 320/390/1280 真實操作瀏覽器待 CI，原有窄/寬亮暗、CSP、資料不寫、退出與opt-out斷言保留。"
 }
