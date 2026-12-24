@@ -84,14 +84,13 @@ async function fixture(mode) {
     const nativeFrame=w.requestAnimationFrame.bind(w);
     w.requestAnimationFrame=callback=>{
       const linkedHandler=String(callback).includes('historyOnlyNoShow')&&String(callback).includes('scrollIntoView');
-      if(mode!=='noshow-history-link-rerender'&&(linkedHandler||(String(callback).includes('booking-detail-target')&&String(callback).includes('scrollIntoView')))){
+      // Control only the linked callback. jsdom may throttle native frames even
+      // while the simulated browser is visible, which would make the forced
+      // replacement test accidentally depend on host scheduling.
+      if(linkedHandler||(mode!=='noshow-history-link-rerender'&&String(callback).includes('booking-detail-target')&&String(callback).includes('scrollIntoView'))){
         if(linkedHandler)withheldLinkedFrame=callback;return 0;
       }
-      return nativeFrame(time=>{
-        if(linkedHandler&&!replacedLinkedTarget){const target=el('bookingList')?.querySelector('.booking-detail-target');if(target){target.replaceWith(target.cloneNode(true));replacedLinkedTarget=true;}}
-        if(linkedHandler)insideLinkedFrame=true;
-        try{callback(time);}finally{insideLinkedFrame=false;}
-      });
+      return nativeFrame(callback);
     };
   }
   w.HTMLElement.prototype.scrollIntoView = function (options) {
@@ -191,6 +190,14 @@ async function fixture(mode) {
       assert.equal(target?.dataset.bookingId,linkedBookingId);assert.match(target.textContent,/爽約/);
       assert.equal(target.querySelector('.booking-actions'),null);
       assert.ok(linkedScrolls.includes(linkedBookingId),'linked historical card is scrolled into view even after the date fetch');
+      if(mode==='noshow-history-link-rerender'){
+        assert.equal(typeof withheldLinkedFrame,'function','linked animation callback captured');
+        assert.equal(target.isConnected,true,'authorised old target exists before replacement');
+        const replacement=target.cloneNode(true);target.replaceWith(replacement);replacedLinkedTarget=true;
+        assert.equal(target.isConnected,false);assert.equal(replacement.isConnected,true);
+        insideLinkedFrame=true;try{withheldLinkedFrame(0);}finally{insideLinkedFrame=false;}
+        assert.ok(linkedScrollNodes.includes(replacement),'actual replacement node scrolled by the linked callback');
+      }
       const linkedNodes=linkedScrollNodes.filter(node=>node.dataset.bookingId===linkedBookingId);
       assert.equal(new Set(linkedNodes).size,linkedNodes.length,'the same linked DOM card is not scrolled twice');
       if(mode==='noshow-history-link-rerender'){assert.ok(linkedNodes.length>=2);assert.equal(replacedLinkedTarget,true);assert.ok(frameLinkedScrolls.includes(linkedBookingId));}
