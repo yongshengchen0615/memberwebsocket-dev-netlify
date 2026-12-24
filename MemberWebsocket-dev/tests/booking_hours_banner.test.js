@@ -65,5 +65,5 @@ test('AC-004: roster scheduling does not show legacy shop hours; older merchants
   assert.match(renderDate(day,[],shared).label,/^18:00～隔日 02:00 ·/);
   assert.deepEqual(renderDate(day,[],null),{hidden:true,label:''});
   assert.match(calendarApi,/technician_hours_enabled === true \? \{rosterHours:leave\.rosterHours\} : \{\s+legacyHours/);
-  assert.match(html,/calendar-flow\.js\?v=[^"]+&day-envelope=20261205-2&pending-limit-ui=20261207-3&amp;dated-staff=20261209-1&amp;working-roster=20261209-1&amp;tw-phone-display=20261210-1&amp;monthly-technician-leave=20261212-1&amp;pending-record-cards=20261223-1&amp;calendar-month-limit=20261223-1&amp;time-status=20261223-2&amp;technician-filter-ui=20261223-3&amp;retired-date-messages=20261224-1&amp;member-primary-preference=20261224-1&amp;no-show-round3=20261224-2"/);
+  assert.match(html,/calendar-flow\.js\?v=[^"]+&day-envelope=20261205-2&pending-limit-ui=20261207-3&amp;dated-staff=20261209-1&amp;working-roster=20261209-1&amp;tw-phone-display=20261210-1&amp;monthly-technician-leave=20261212-1&amp;pending-record-cards=20261223-1&amp;calendar-month-limit=20261223-1&amp;time-status=20261223-2&amp;technician-filter-ui=20261223-3&amp;retired-date-messages=20261224-1&amp;member-primary-preference=20261224-1&amp;no-show-round3=20261224-3"/);
 });

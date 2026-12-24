@@ -512,11 +512,23 @@
       /^\d{2}:\d{2}$/.test(row.startTime||'') && /^\d{2}:\d{2}$/.test(row.endTime||'');
   }
 
+  // The authenticated bootstrap already resolves an exact notification booking,
+  // even when it is older than the first history page. Never infer its date from
+  // the link itself or page through unrelated records to find it.
+  function linkedPastNoShow(bookings = state.data.bookings || []) {
+    const id = new URLSearchParams(window.location.search).get('bookingId');
+    if (!id) return null;
+    const today = taipeiCivilDate();
+    return bookings.find(row => String(row.bookingId) === id && isActiveBooking(row) &&
+      validNoShowHistoryRecord(row) && row.bookingDate < today) || null;
+  }
+
   function renderNoShowHistory() {
     window.clearTimeout(state.noShowHistoryTimer);
     if(!state.data.today||!state.noShowHistoryAllowed) return;
     const today=taipeiCivilDate(), projection=state.data.noShowHistory;
-    const source=Array.isArray(projection?.records)?projection.records:state.data.bookings||[];
+    const linked=linkedPastNoShow();
+    const source=Array.isArray(projection?.records)?[...projection.records,...(linked?[linked]:[])]:state.data.bookings||[];
     const grouped=new Map();
     for(const row of source.filter(validNoShowHistoryRecord)){
       if(row.bookingDate>=today)continue;
@@ -1783,6 +1795,9 @@
     window.dispatchEvent(new CustomEvent('booking:bookings-rendered', { detail: {
       renderCount: state.bookingRenderCount,
       recordsOnly,
+      // An exact authenticated linked row may be filtered out of normal cards.
+      // Pass only its date so the separate history view can fetch it safely.
+      linkedNoShowDate: recordsOnly ? '' : linkedPastNoShow(ordinaryBookings)?.bookingDate || '',
       // Only the authenticated member's already-loaded booking times; do not expose profile or tokens.
       bookings: ordinaryBookings.map(({ bookingDate, startTime, endTime, startAt, endAt, status, cancellationRequestedAt, cancellationReviewedAt, noShowAt }) => ({
         bookingDate, startTime, endTime, startAt, endAt, status, cancellationRequestedAt, cancellationReviewedAt, ...(status==='confirmed'&&noShowAt?{noShowRestored:true}:{}),

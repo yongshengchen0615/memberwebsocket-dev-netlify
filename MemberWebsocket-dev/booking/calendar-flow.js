@@ -26,6 +26,7 @@
     historyDate: '',
     historyOnlyNoShow:false,
     linkedRecordOpened: false,
+    linkedNoShowScrollDate: '',
     returnToDayAfterAppointment: false,
     memberId: '',
     startupCalendar: null,
@@ -164,12 +165,15 @@
     });
     window.addEventListener('booking:selection-changed', syncAfterSelectionMutation);
     window.addEventListener('booking:bookings-rendered', (event) => {
-      if (event.detail?.recordsOnly) return;
+      if (event.detail?.recordsOnly) {
+        revealLinkedNoShowTarget();
+        return;
+      }
       syncMemberBookingTimes(event.detail?.bookings);
-      revealLinkedRecord();
+      revealLinkedRecord(event.detail?.linkedNoShowDate);
       if (!currentStartupCalendar()) scheduleMonthOccupancyReload();
     });
-    window.addEventListener('booking:snapshot-history-rendered', revealLinkedRecord);
+    window.addEventListener('booking:snapshot-history-rendered', () => revealLinkedRecord());
     document.addEventListener('visibilitychange',()=>{if(!document.hidden){renderCalendar();window.dispatchEvent(new Event('booking:grace-expired'));}});
     window.addEventListener('pagehide',()=>window.clearTimeout(state.graceTimer));
     window.addEventListener('booking:member-loaded', event => {
@@ -1019,6 +1023,7 @@
     if (!els.bookingDayModal || els.bookingDayModal.classList.contains('hidden')) return;
     els.bookingDayModal.classList.add('hidden');
     state.historyOnlyNoShow=false;
+    state.linkedNoShowScrollDate='';
     els.bookingDayModal.removeAttribute('data-no-show-history-only');
     window.dispatchEvent(new Event('booking:history-closed'));
     document.body.classList.remove('booking-day-open');
@@ -1074,6 +1079,7 @@
     if (els.bookingPhoneServiceReference) els.bookingPhoneServiceReference.hidden = true;
     els.bookingPhoneServiceList?.replaceChildren();
     state.linkedRecordOpened = false;
+    state.linkedNoShowScrollDate = '';
     state.memberBookedByDate.clear();
     state.occupiedByDate.clear();
     state.holidaysByDate.clear();
@@ -1081,8 +1087,27 @@
     renderCalendar();
   }
 
-  function revealLinkedRecord() {
+  function revealLinkedNoShowTarget() {
+    if (!state.linkedNoShowScrollDate || !state.historyOnlyNoShow ||
+      state.historyDate !== state.linkedNoShowScrollDate || els.bookingDayModal?.classList.contains('hidden')) return;
+    const target = els.bookingList?.querySelector('.booking-detail-target');
+    if (!target || target.dataset.bookingDate !== state.linkedNoShowScrollDate) return;
+    state.linkedNoShowScrollDate = '';
+    window.requestAnimationFrame?.(() => {
+      if (target.isConnected && state.historyOnlyNoShow && !els.bookingDayModal?.classList.contains('hidden')) {
+        target.scrollIntoView?.({block:'center'});
+      }
+    });
+  }
+
+  function revealLinkedRecord(linkedNoShowDate) {
     if (state.linkedRecordOpened) return;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(linkedNoShowDate || '')) {
+      state.linkedRecordOpened = true;
+      state.linkedNoShowScrollDate = linkedNoShowDate;
+      openDayModal(linkedNoShowDate, document.querySelector(`#bookingNoShowHistory [data-no-show-date="${linkedNoShowDate}"]`), true);
+      return;
+    }
     const target = document.querySelector('#bookingList .booking-detail-target, #bookingSnapshotHistory .booking-detail-target');
     const date = target?.dataset.bookingDate || target?.dataset.recordDate;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '')) return;
