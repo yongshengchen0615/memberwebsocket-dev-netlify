@@ -1346,7 +1346,7 @@
       gender: state.participantGenders[0] || '',
       items: state.primaryItems,
       memberNote: String(state.participantNotes[0] || '').trim(),
-      friendMemberId: null,
+      ...(strict ? {friendMemberId:null} : {}),
     }];
     for (let index = 0; index < state.extras.length; index += 1) {
       const items = extraSelectionsToItems(state.extras[index]);
@@ -1361,7 +1361,9 @@
         return null;
       }
       participants.push({
-        friendMemberId: friendId,
+        // Slot queries need service/gender/technician only; a member identity
+        // belongs to the actual write, not the availability payload/cache key.
+        ...(strict ? {friendMemberId:friendId} : {}),
         technicianId: state.participantTechnicians[index + 1] || null,
         gender: state.participantGenders[index + 1] || '',
         items,

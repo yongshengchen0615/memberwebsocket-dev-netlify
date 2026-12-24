@@ -1274,7 +1274,9 @@ test('AC-COMPANION-UI-001 — mobile attendee choice shows only names and preven
   await second.selectOption(f2);
   await expect(page.locator('[data-participant-index="1"] summary')).toContainText('LongSyntheticCompanionNameWithoutSpaces');
   await page.locator('.participant-add-button').click();
-  await expect(page.locator('[data-participant-friend="2"] option[value="'+f2+'"]')).toBeDisabled();
+  const duplicate=page.locator('[data-participant-friend="2"] option[value="'+f2+'"]');
+  await expect(duplicate).toHaveJSProperty('disabled',true);
+  await expect(duplicate).toHaveAttribute('disabled','');
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
   await expect(page.locator('body')).not.toContainText(f2);
   expect(errors).toEqual([]);
