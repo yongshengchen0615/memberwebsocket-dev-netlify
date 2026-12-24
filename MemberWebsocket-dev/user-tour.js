@@ -52,49 +52,55 @@
   };
   // The topic list is local to the authenticated page; absent features are
   // excluded by the same visible-anchor test as individual teaching steps.
-  const tip=(selector,title,description,example)=>({selector,title,description,example});
+  const tip=(selector,title,description,example,interaction)=>({selector,title,description,example,...interaction});
   const tierAnchor='[data-member-monthly-tier-widget] > summary';
   const monthlyTopic=['本月階級優惠',[
-    tip(tierAnchor,'查看本月階級優惠','展開會員階級優惠，依自己目前的階級查看當月活動與票券。'),
-    tip(tierAnchor,'看懂優惠條件','服務時數加成、點數及票券的規則各自不同，依展開後的實際說明。','例：某活動在合格的60分鐘服務上加贈12分鐘。'),
-    tip(tierAnchor,'符合資格再使用','查看活動期間、限定服務及使用方式；顯示優惠不代表已領取或已核銷。'),
+    tip(tierAnchor,'查看本月階級優惠','請實際展開會員階級優惠。',null,{advanceWhen:'[data-member-monthly-tier-widget][open]',tryAction:true}),
+    tip('[data-member-monthly-tier-widget][open] [data-member-monthly-tier-overview]','看懂優惠條件','服務時數加成、點數及票券的規則各自不同，依展開後的實際說明。','例：某活動在合格的60分鐘服務上加贈12分鐘。'),
+    tip('[data-member-monthly-tier-widget][open] .member-monthly-benefits-notice','符合資格再使用','查看活動期間、限定服務及使用方式；顯示優惠不代表已領取或已核銷。'),
   ]];
   const TOPICS = {
     memberSetup: [
-      ['加入會員',[0,1,2,3]],
+      ['加入會員',[0,1,2,tip('#profileBirthdayPickerButton','設定生日','請點日期欄位，開啟真正的生日選擇視窗。',null,{advanceWhen:'#profileBirthdayPickerModal:not(.hidden)',tryAction:true}),tip('#profileBirthdayPickerModal .date-picker-fields','選擇生日','請自行選擇年月日；教學不會替你儲存。')]],
       ['電話與會員條款',[4,tip('#profilePhoneVerification','簡訊驗證','若這裡有簡訊驗證欄位，請自行取得驗證碼並輸入；教學不會發送簡訊。'),5,6]],
     ],
     memberTerms: [['閱讀新版條款',[0,1,2]]],
     member: [
-      ['會員卡與個人資料',[0,2,tip('.profile-details','修改會員資料','從現有的修改入口進入，依畫面提示完成必要驗證。教學不會儲存任何資料。')]],
+      ['會員卡與個人資料',[0,2,tip('.profile-details','修改會員資料','點選現有修改入口，可實際查看欄位；教學不會儲存資料。',null,{advanceWhen:'#allProfileEditModal:not(.hidden),#honorificEditModal:not(.hidden),#birthdayEditModal:not(.hidden),#phoneEditModal:not(.hidden)',tryAction:true}),tip('#allProfileEditModal:not(.hidden) .profile-unified-grid,#honorificEditModal:not(.hidden),#birthdayEditModal:not(.hidden),#phoneEditModal:not(.hidden)','查看修改欄位','確認原有欄位及驗證提示，正式儲存前請核對。')]],
       ['會員階級與升等',[1,tip('#membershipProgress','累積服務時數','依店家會員階級規則，符合資格的服務時數會累積至會員卡。'),tip('#membershipProgress','查看下一個階級','依目前進度查看差多少時數、下一級特權與限制。','例：距下一級差120分鐘，以頁面進度為準。')]],
-      ['好友中心',[tip('#openMemberFriends','開啟好友中心','從好友中心查看好友與邀請。'),tip('#openMemberFriends','邀請好友','依畫面指示使用對方會員編號送出好友邀請，不必在教學中真的送出。'),tip('#openMemberFriends','查看好友權益','好友回饋與同行加贈依目前階級、主要技師及店家規則；不是加入好友就會固定增加時數。')]],
+      ['好友中心',[tip('#openMemberFriends','開啟好友中心','請點選好友中心，查看真正的好友清單。',null,{advanceWhen:'#memberFriendsModal[open]',tryAction:true}),tip('#memberFriendsModal #friendAddForm','查找好友','你可以輸入好友的會員編號，查看對方資料；教學不會送出邀請。'),tip('#memberFriendsModal .member-friend-list-section','查看好友權益','好友回饋與同行加贈依目前階級、主要技師及店家規則；不是加入好友就會固定增加時數。')]],
       monthlyTopic,
     ],
     points: [
-      ['集點卡與點數',[1,2,tip('#activeCardView','使用點數','先確認點數餘額、優惠和使用期限。實際折抵需符合店家規則，教學不扣點。','例：先確認是否已達某張卡的5點折抵門檻。'),tip('#cardGuidancePanel','查看優惠說明','展開使用與優惠說明，了解該張卡的集點和兌換規則。')]],
-      ['票券與使用紀錄',[3,tip('.tickets-panel','查看票券條件','依各張票券說明確認期限、適用服務及使用限制，不因查看就扣點。'),4]],
-      ['點數轉贈',[tip('#pointTransferButton:enabled','查看點數轉贈','若店家與此卡允許轉贈，可以開啟轉贈方式。'),tip('#pointTransferButton:enabled','確認好友與點數','請核對好友名稱和點數餘額，再自行確認。'),tip('#pointTransferButton:enabled','避免轉錯','教學不會進行轉贈，請在真正操作時再次確認。')]],
+      ['集點卡與點數',[tip('#cardTabs button','切換集點卡','請選擇實際集點卡，查看它的點數及使用條件。',null,{advanceOn:'#cardTabs button:not(:disabled)',tryAction:true}),2,tip('#activeCardView','使用點數','先確認點數餘額、優惠和使用期限。實際折抵需符合店家規則，教學不扣點。','例：先確認是否已達某張卡的5點折抵門檻。'),tip('#cardGuidancePanel','查看優惠說明','展開使用與優惠說明，了解該張卡的集點和兌換規則。')]],
+      ['票券與使用紀錄',[3,tip('.tickets-panel','查看票券條件','依各張票券說明確認期限、適用服務及使用限制，不因查看就扣點。'),tip('#ticketHistoryDisclosure > summary','查看使用紀錄','請展開真正的票券使用紀錄。',null,{advanceWhen:'#ticketHistoryDisclosure[open]',tryAction:true}),tip('#ticketHistoryDisclosure[open]','核對紀錄','查看已使用票券及其結果。')]],
+      ['點數轉贈',[tip('#pointTransferButton:enabled','查看點數轉贈','請點選點數轉贈，開啟真正的操作視窗。',null,{advanceWhen:'#pointTransferModal:not(.hidden)',tryAction:true}),tip('#pointTransferModal #pointTransferMemberCode','確認好友','可自行查看或選擇好友，核對收件人。'),tip('#pointTransferModal #pointTransferAmount','確認點數','可以試著輸入點數，教學不會轉贈。'),tip('#pointTransferModal #pointTransferBalanceHint','避免轉錯','正式轉贈前請退出教學並核對好友與點數。')]],
       monthlyTopic,
     ],
     event: [
-      ['活動與票券',[1,tip('#eventList','查看活動內容','先確認活動期間與會員資格，只有符合條件的票券才可領取或使用。'),tip('#eventList','領取與使用不同','領取後仍需符合使用條件；使用時依頁面提示完成確認，教學不領取或核銷。','例：先領券，符合指定服務與期限才能使用。'),2,4]],
+      ['活動與票券',[1,tip('#eventList .event-ticket button','查看票券詳情','請點選查看票券的按鈕，閱讀原有使用條件。',null,{advanceWhen:'#ticketModal:not(.hidden)',tryAction:true,fallbackSelector:'#eventList'}),tip('#ticketModal #ticketModalDescription','票券詳情與使用條件','閱讀現在的票券、期限及適用服務；查看不會領取或核銷。',null,{fallbackSelector:'#eventList'}),tip('#ticketModal .instructions','領取與使用不同','先確認資格與可用預約，結束教學後再選擇是否使用。',null,{fallbackSelector:'#eventList'}),4]],
       ['票券使用紀錄',[3,tip('#usedTicketHistoryDisclosure > summary','展開票券紀錄','查看已使用與已轉贈票券。'),tip('#usedTicketHistoryDisclosure > summary','核對結果','點選紀錄查看使用時間、票券內容及實際結果。')]],
       monthlyTopic,
     ],
     calendar: [
-      ['行事曆與活動',[1,2,tip('#calendarGrid','點選日期','選擇有活動或休假的日期，查看真實內容與日期狀態。'),tip('#calendarOngoingTickets','常態票券','沒有完整活動日期的票券會列在常態票券區，以實際票券期限為準。')]],
+      ['行事曆與活動',[tip('.calendar-toolbar','切換月份','請試著用左右按鈕切換月份。',null,{advanceOn:'#previousMonthButton:not(:disabled),#nextMonthButton:not(:disabled),#todayButton:not(:disabled)',tryAction:true}),2,tip('#calendarGrid','點選日期','選擇有活動或休假的日期，查看真實內容與日期狀態。',null,{advanceWhen:'#calendarDetailModal:not(.hidden)',tryAction:true}),tip('#calendarDetailModal #calendarDetailItems','實際活動內容','查看當日活動、休假與票券使用條件。'),tip('#calendarOngoingTickets','常態票券','沒有完整活動日期的票券會列在常態票券區，以實際票券期限為準。')]],
       monthlyTopic,
     ],
     booking: [
-      ['我要預約',[2,tip('#bookingDateList','選擇日期與技師','依可預約日期和技師篩選選出想要的日期。'),tip('#bookingDateList','選擇預約人及項目','選日期後，依畫面順序選性別、服務與技師；多人時逐位填寫。','例：第一位選腳底40分鐘，再新增第二位。'),tip('#bookingDateList','選擇時間與優惠','按實際可選時段，並依頁面提示確認可使用的優惠與提醒。'),tip('#bookingDateList','確認後再送出','確認每位預約人、項目、時間、金額與預約資料，再自行送出。教學不會送出。')]],
-      ['快照預約',[1,tip('#bookingAccessibleToggle','依現場指示','快照模式供現場需要協助登記時使用，請依畫面提示操作。'),tip('#bookingAccessibleToggle','拍照與送審','檢查收據清楚、資料正確後再自行送審，教學不開啟相機或上傳。')]],
-      ['我的預約',[4,tip('#bookingDateList','辨識預約狀態','依畫面顯示的時間及狀態確認；同一天可有不同狀態的預約。'),tip('#bookingDateList','修改或取消','僅在該筆預約允許時才會出現按鈕，爽約寬限過後依店家規則處理。教學不會改約或取消。'),tip('#bookingDateList','拍攝收據','如該筆預約符合收據送審條件，收合卡上可開啟相應功能。')]],
+      ['我要預約',[2,tip('#bookingDateList','選擇日期與技師','請試著點選可預約的日期；接著會開啟真正的預約表單。',null,{advanceWhen:'#appointmentPanel:not(.hidden)',tryAction:true}),tip('#appointmentPanel #servicePicker','選擇預約人及項目','依畫面順序選性別、服務與技師；多人時逐位填寫。','例：第一位選腳底40分鐘，再新增第二位。',{advanceWhen:'#appointmentPanel #selectionSummary:not(.hidden)',tryAction:true}),tip('#appointmentPanel #slotGrid','選擇可預約時間','請選擇可用的時間，再查看正式預約內容。',null,{advanceWhen:'#slotGrid .slot-button.selected,#slotGrid .slot-button[aria-pressed="true"]',tryAction:true}),tip('#appointmentPanel #submitBookingButton:enabled','確認預約內容','點擊確認預約內容可檢查資料，這一步不會送出預約。',null,{advanceWhen:'#bookingConfirmModal:not(.hidden)',tryAction:true}),tip('#bookingConfirmModal #bookingConfirmSummary','檢查預約資料','再次核對每位預約人、服務、時間及金額；結束教學後再自行決定是否正式送出。')]],
+      ['快照預約',[tip('#bookingAccessibleToggle:enabled','切換快照預約','請點選快照模式，實際切換畫面。',null,{advanceWhen:'#bookingAccessiblePanel:not(.hidden)',tryAction:true}),tip('#bookingAccessiblePanel','查看收據送審','查看現場登記及收據送審流程。教學不開啟相機或上傳。'),tip('#bookingAccessibleTickets','查看可用票券','可自行查看實際可用票券；教學不核銷。')]],
+      ['我的預約',[tip('#bookingDateList','查看我的預約','請點選有預約的日期，開啟實際預約紀錄。',null,{advanceWhen:'#bookingDayModal:not(.hidden)',tryAction:true}),tip('#bookingDayModal','辨識預約狀態','依時間及狀態確認；展開可查看詳情。',null,{fallbackSelector:'#bookingDateList'}),tip('#bookingDayModal','修改或取消','僅在該筆預約允許時才會出現操作；教學不會修改或取消。',null,{fallbackSelector:'#bookingDateList'}),tip('#bookingDayModal','拍攝收據','符合收據送審條件才會顯示；教學不會拍照或送審。',null,{fallbackSelector:'#bookingDateList'})]],
       monthlyTopic,
     ],
   };
+  // Purpose-specific teaching links only; use established member routes and
+  // the current merchant grants, not a new general feature navigation menu.
+  const handoffKey='member-tour:feature-handoff';
+  const featureTopics={member:{grant:'membership',label:'會員卡教學',topic:'會員卡與個人資料'},booking:{grant:'booking',label:'預約教學',topic:'我要預約'},points:{grant:'points',label:'集點卡教學',topic:'集點卡與點數'},event:{grant:'events',label:'活動與票券教學',topic:'活動與票券'},calendar:{grant:'calendar',label:'行事曆教學',topic:'行事曆與活動'}};
   let choosingTopic = false;
   let manualTopicFlow = false;
+  let interactiveTopic = false;
+  let lastInteractiveHost = null;
   let surface = '';
   let activeSurface = '';
   let STEPS = [];
@@ -149,10 +155,12 @@
       if (stepIndex === STEPS.length - 1) close('complete');
       else move(1);
     });
+    document.addEventListener('click', onPracticeEvent, true);
+    document.addEventListener('change', onPracticeEvent, true);
     ui.memberTourDialog.addEventListener('keydown', (event) => {
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close('dismiss'); }
-      if (event.key !== 'Tab') return;
-      const focusable = Array.from(ui.memberTourDialog.querySelectorAll('button')).filter(button=>!button.disabled&&!button.closest('[hidden],.hidden'));
+      if (event.key !== 'Tab' || interactiveTopic) return;
+      const focusable = Array.from(ui.memberTourDialog.querySelectorAll('button,a[href]')).filter(button=>!button.disabled&&!button.closest('[hidden],.hidden'));
       const first = focusable[0];
       const last = focusable[focusable.length - 1];
       if (event.shiftKey && (document.activeElement === first || document.activeElement === ui.memberTourTitle)) {
@@ -292,6 +300,8 @@
     ui.memberTourDialog.dataset.storageKey = key;
     if (checkedKey === key) return;
     checkedKey = key;
+    const handoff=consumeHandoff(nextSurface,key);
+    if(handoff){queueAutoOpen(generation,key,handoff);return;}
     let saved = null;
     try { saved = JSON.parse(localStorage.getItem(key) || 'null'); } catch (_) { /* storage blocked */ }
     const skippedAt = saved?.skippedAt || (saved?.outcome === 'skip' ? saved.completedAt : null);
@@ -310,7 +320,7 @@
     autoOpenObserver = null;
   }
 
-  function queueAutoOpen(generation, key) {
+  function queueAutoOpen(generation, key, topicLabel = '') {
     stopAutoOpenObserver();
     const doc = window.document;
     if (!doc?.body || generation !== identityGeneration) return;
@@ -320,7 +330,8 @@
         return;
       }
       if (ui.view.classList.contains('hidden') || otherDialogOpen()) return;
-      if (open(null)) {
+      if (open(topicLabel?ui.openMemberTour:null)) {
+        if(topicLabel){const topic=visibleTopics().find(item=>item.label===topicLabel&&!item.destination); if(topic) selectTopic(topic); else close('missing');}
         stopAutoOpenObserver();
       }
     };
@@ -338,15 +349,18 @@
     if (!step) return null;
     const doc = window.document;
     if (!doc || typeof doc.querySelector !== 'function') return null;
-    for (const element of doc.querySelectorAll(step.selector)) {
-      if (!element.isConnected || element.closest('.hidden,[hidden],[aria-hidden="true"],[data-member-allowed="false"],dialog:not([open])')) continue;
-      const closed=element.closest('details:not([open])');
-      if (closed && !closed.querySelector(':scope > summary')?.contains(element)) continue;
-      const computed=window.getComputedStyle(element);
-      if (computed.display==='none'||computed.visibility==='hidden') continue;
-      return element;
+    for (const selector of [step.selector,step.fallbackSelector].filter(Boolean)) for (const element of doc.querySelectorAll(selector)) {
+      if (visiblePracticeElement(element)) return element;
     }
     return null;
+  }
+
+  function visiblePracticeElement(element) {
+    if(!element?.isConnected || element.closest('.hidden,[hidden],[aria-hidden="true"],[data-member-allowed="false"],dialog:not([open])'))return false;
+    const closed=element.closest('details:not([open])');
+    if(closed&&!closed.querySelector(':scope > summary')?.contains(element))return false;
+    const computed=window.getComputedStyle(element);
+    return computed.display!=='none'&&computed.visibility!=='hidden';
   }
 
   function taipeiDay(date) {
@@ -373,7 +387,7 @@
     if (window.BusinessContext?.slug && (!verifiedIdentity || verifiedScope !== currentScope())) return false;
     if (ui.view.classList.contains('hidden') || otherDialogOpen()) return false;
     STEPS = SURFACES[activeSurface];
-    manualTopicFlow = Boolean(trigger); choosingTopic = false;
+    manualTopicFlow = Boolean(trigger); choosingTopic = false; interactiveTopic=false;
     const first = findStep(0, 1);
     if (manualTopicFlow ? !visibleTopics().length : first < 0) return false; // DOM may still be loading: wait for the next mutation.
     opener = trigger;
@@ -382,46 +396,179 @@
     ui.memberTourOverlay.classList.remove('hidden');
     ui.memberTourDialog.classList.remove('hidden');
     ui.app.inert = true;
-    activeObserver = new MutationObserver(() => {
-      if (!active) return;
+    activeObserver = new MutationObserver(records => {
+      if (!active || !window.document?.body) return;
+      if (records.every(record => [ui.memberTourDialog,ui.memberTourOverlay,ui.memberTourFocus].some(node=>node.contains(record.target)))) return;
       if (verifiedScope !== currentScope()) close('switch');
       else if (ui.view.classList.contains('hidden')) close('missing');
       else if (choosingTopic) {
         const labels=visibleTopics().map(topic=>topic.label);
         const previous=Array.from(ui.topics.children).map(button=>button.textContent);
         if (JSON.stringify(labels)!==JSON.stringify(previous)) showTopics(true);
-      } else if (!available(stepIndex)) renderStep();
+      } else if (interactiveTopic) syncInteractiveStep();
+      else if (!available(stepIndex)) renderStep();
     });
-    activeObserver.observe(ui.view, { subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'hidden','aria-hidden','data-member-allowed','open'] });
+    activeObserver.observe(manualTopicFlow ? document.body : ui.view, { subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'hidden','aria-hidden','data-member-allowed','open','aria-pressed','disabled'] });
     if (manualTopicFlow) showTopics(); else renderStep();
     return true;
   }
 
+  function identityHash(key=storageKey){return key.split(':').at(-1);}
+
+  function consumeHandoff(nextSurface,key) {
+    try {
+      const raw=sessionStorage.getItem(handoffKey);
+      if(!raw)return '';
+      sessionStorage.removeItem(handoffKey); // single-use, including rejection
+      const pending=JSON.parse(raw), feature=featureTopics[nextSurface];
+      const age=Date.now()-pending.at;
+      if(!feature||!window.BusinessContext?.slug||pending.destination!==nextSurface||pending.business!==window.BusinessContext.slug||pending.hash!==identityHash(key)||!Number.isFinite(age)||age<0||age>600000||window.BusinessContext.allows?.(feature.grant)!==true)return '';
+      return feature.topic;
+    } catch{return '';}
+  }
+
   function visibleTopics() {
-    return (TOPICS[activeSurface] || []).map(([label,indices])=>({label,steps:indices.map(index=>typeof index==='number'?SURFACES[activeSurface][index]:index).filter(Boolean)})).filter(topic=>topic.steps.some(availableStep));
+    const local=(TOPICS[activeSurface] || []).map(([label,indices])=>({label,steps:indices.map(index=>typeof index==='number'?SURFACES[activeSurface][index]:index).filter(Boolean)})).filter(topic=>topic.steps.some(availableStep));
+    if(!featureTopics[activeSurface]||!storageKey||!verifiedIdentity||verifiedScope!==currentScope()||!window.BusinessContext?.slug)return local;
+    for(const [destination,feature] of Object.entries(featureTopics)){
+      if(destination===activeSurface||window.BusinessContext.allows?.(feature.grant)!==true)continue;
+      local.push({label:feature.label,destination});
+    }
+    return local;
+  }
+
+  function selectTopic({steps}) {
+    STEPS=steps;
+    const first=findStep(0,1);if(first<0){showTopics();return;}
+    choosingTopic=false;stepIndex=first;setPracticeMode(true);renderStep();
+  }
+
+  function teachingLink({destination,label}) {
+    const link=document.createElement('a');
+    link.dataset.tourDestination=destination;
+    const url=new URL('/'+destination+'/',location.origin);url.searchParams.set('business',window.BusinessContext.slug);
+    link.href=url.href;link.textContent=label;
+    link.addEventListener('click',event=>{
+      if(verifiedScope!==currentScope()||!verifiedIdentity||!storageKey||window.BusinessContext.allows?.(featureTopics[destination].grant)!==true){event.preventDefault();close('switch');return;}
+      try{sessionStorage.setItem(handoffKey,JSON.stringify({destination,business:window.BusinessContext.slug,hash:identityHash(),at:Date.now()}));}catch{ /* normal navigation remains available */ }
+      // Navigation is the user's explicit activation of the link, never a
+      // synthetic click or an arbitrary redirect target.
+    });
+    return link;
   }
 
   function showTopics(preserveFocus = false) {
     if (!active) return;
     const lastFocus = preserveFocus===true && ui.topics.contains(document.activeElement) ? document.activeElement.textContent : '';
     choosingTopic = true;
+    setPracticeMode(false);
     ui.topics.replaceChildren();
-    for (const {label,steps} of visibleTopics()) {
-      const button = document.createElement('button'); button.type='button'; button.textContent=label;
-      button.addEventListener('click',()=>{STEPS=steps;const first=findStep(0,1);if(first<0){showTopics();return;}choosingTopic=false;stepIndex=first;renderStep();});
+    for (const topic of visibleTopics()) {
+      if(topic.destination){ui.topics.append(teachingLink(topic));continue;}
+      const button = document.createElement('button'); button.type='button'; button.textContent=topic.label;
+      button.addEventListener('click',()=>selectTopic(topic));
       ui.topics.append(button);
     }
     if (!ui.topics.children.length) {close('missing');return;}
     ui.example.hidden=true;ui.example.textContent='';
     ui.topics.hidden=false;ui.topicsBack.hidden=true;ui.memberTourBack.hidden=true;ui.memberTourNext.hidden=true;
     ui.memberTourProgress.textContent='選擇主題';ui.memberTourDialog.style.setProperty('--member-tour-progress','0%');
-    ui.memberTourTitle.textContent='你想學什麼？';ui.memberTourDescription.textContent='挑選現在需要的功能，隨時都可以返回或關閉。';
+    ui.memberTourTitle.textContent='你想學什麼？';ui.memberTourDescription.textContent='挑選現在需要的功能，直接跟著實際畫面操作，隨時都能關閉。';
     ui.memberTourFocus.classList.add('hidden');positionMasks(null);
     for(const property of ['left','top','right','bottom'])ui.memberTourDialog.style.removeProperty(property);
     ui.memberTourDialog.classList.remove('member-tour-dialog-top');
     positionFocus();
     const restore=lastFocus && Array.from(ui.topics.children).find(button=>button.textContent===lastFocus);
     (restore||ui.memberTourTitle).focus({ preventScroll: true });
+  }
+
+  function setPracticeMode(enabled) {
+    interactiveTopic = enabled;
+    // The active guide is a named region, not a second dialog. Native feature
+    // Escape guards must continue to recognize only the real dialog.
+    ui.memberTourDialog.setAttribute('role', enabled?'region':'dialog');
+    if(enabled)ui.memberTourDialog.removeAttribute('aria-modal');
+    else ui.memberTourDialog.setAttribute('aria-modal','true');
+    ui.memberTourDialog.classList.toggle('member-tour-interactive', enabled);
+    ui.memberTourOverlay.classList.toggle('member-tour-interactive-mask', enabled);
+    // A tutorial must release only its own lock; tenant gates still apply.
+    ui.app.inert = !enabled;
+    if (!enabled) { suspendPractice(false);restorePracticeHost(); }
+  }
+
+  function suspendPractice(value) {
+    for(const element of [ui.memberTourOverlay,ui.memberTourFocus,ui.memberTourDialog]) element.classList.toggle('member-tour-practice-suspended',value);
+    // The booking calendar checks the native hidden property before handing
+    // Escape to its real dialog; CSS alone does not convey this state.
+    ui.memberTourDialog.hidden=value;
+  }
+
+  function restorePracticeHost() {
+    if (lastInteractiveHost) {
+      document.body.append(ui.memberTourOverlay,ui.memberTourFocus,ui.memberTourDialog);
+      lastInteractiveHost=null;
+    }
+  }
+
+  function placePracticeHost(target) {
+    if (!interactiveTopic) return;
+    const host=target?.closest('dialog[open],[role="dialog"][aria-modal="true"]');
+    if (host && host!==ui.memberTourDialog && !host.closest('.hidden,[hidden]')) {
+      if (host!==lastInteractiveHost) {
+        host.append(ui.memberTourOverlay,ui.memberTourFocus,ui.memberTourDialog);
+        lastInteractiveHost=host;
+      }
+    } else restorePracticeHost();
+  }
+
+  function activeFeatureModal() {
+    return Array.from(document.querySelectorAll('dialog[open],[role="dialog"][aria-modal="true"],[role="alertdialog"][aria-modal="true"]')).filter(modal=>modal!==ui.memberTourDialog&&!modal.closest('.hidden,[hidden],[aria-hidden="true"],[data-member-allowed="false"]')).sort((a,b)=>(a.matches('dialog[open]')?100000:Number.parseInt(getComputedStyle(a).zIndex,10)||0)-(b.matches('dialog[open]')?100000:Number.parseInt(getComputedStyle(b).zIndex,10)||0)).at(-1)||null;
+  }
+
+  function syncInteractiveStep() {
+    if (!active || !interactiveTopic || choosingTopic || !window.document?.body) return;
+    if(verifiedScope!==currentScope()){close('switch');return;}
+    const modal=activeFeatureModal();
+    if(modal && !modal.contains(available(stepIndex))){
+      const nextIndex=STEPS.findIndex((_,index)=>index>stepIndex&&modal.contains(available(index)));
+      if(nextIndex>=0){suspendPractice(false);stepIndex=nextIndex;renderStep();return;}
+      // An unrelated real feature dialog must own the viewport and keyboard.
+      suspendPractice(true);return;
+    }
+    suspendPractice(false);
+    const step=STEPS[stepIndex];
+    const next=step?.advanceWhen && availableStep({selector:step.advanceWhen});
+    if (next) {
+      const index=findStep(stepIndex+1,1);
+      if(index>=0){stepIndex=index;renderStep();return;}
+    }
+    if(!available(stepIndex)) {
+      const previous=findStep(stepIndex-1,-1);
+      if(previous>=0){stepIndex=previous;renderStep();} else close('missing');
+      return;
+    }
+    placePracticeHost(available(stepIndex));
+    queuePositionFocus();
+  }
+
+  function onPracticeEvent(event) {
+    if(!active || !interactiveTopic || choosingTopic || ui.memberTourDialog.contains(event.target)) return;
+    const step=STEPS[stepIndex],target=event.target;
+    if(!step || ui.memberTourDialog.hidden) return;
+    const userAction=event.type==='click'&&step.advanceOn&&target.closest?.(step.advanceOn);
+    // Each matching real button is eligible, not just the first highlighted
+    // item. Exclude disabled, hidden and permission-gated controls.
+    const acceptedAction=Boolean(userAction&&visiblePracticeElement(userAction)&&!userAction.closest('[inert],:disabled'));
+    if(!acceptedAction&&!available(stepIndex)?.contains(target)) return;
+    const position=stepIndex,steps=STEPS;
+    // The user's real action is handled normally by the feature. Only inspect
+    // the resulting visible DOM; never synthesize a submit, click or request.
+    queueMicrotask(()=>{
+      if(active&&interactiveTopic&&!choosingTopic&&position===stepIndex&&steps===STEPS&&acceptedAction){
+        const next=findStep(stepIndex+1,1);if(next>=0){stepIndex=next;renderStep();return;}
+      }
+      syncInteractiveStep();
+    });
   }
 
   function move(direction) {
@@ -446,6 +593,9 @@
       return;
     }
     const step = STEPS[stepIndex];
+    placePracticeHost(target);
+    ui.memberTourFocus.dataset.targetSelector=step.selector;
+    ui.topicsBack.hidden=!manualTopicFlow||Boolean(lastInteractiveHost);
     const visibleSteps = STEPS.map((_, index) => index).filter((index) => available(index));
     const visiblePosition = visibleSteps.indexOf(stepIndex) + 1;
     ui.memberTourProgress.textContent = `使用教學 ${visiblePosition} / ${visibleSteps.length}`;
@@ -454,12 +604,13 @@
     ui.memberTourDescription.textContent = step.description;
     ui.example.textContent=step.example||'';ui.example.hidden=!step.example;
     ui.memberTourBack.disabled = findStep(stepIndex - 1, -1) < 0;
-    ui.memberTourNext.textContent = findStep(stepIndex + 1, 1) < 0 ? '完成' : '下一步';
-    // Offscreen targets use the explanation without moving the underlying page.
+    ui.memberTourNext.textContent = interactiveTopic && step.tryAction ? '略過' : findStep(stepIndex + 1, 1) < 0 ? '完成' : '下一步';
+    // Preserve the member's current scroll position even while the live
+    // feature is usable; they can scroll or open the actual control.
     // Geometry must exist even when the page is backgrounded and rAF is throttled.
     positionFocus();
     queuePositionFocus();
-    ui.memberTourTitle.focus({ preventScroll: true });
+    if(!interactiveTopic)ui.memberTourTitle.focus({ preventScroll: true });
   }
 
   function queuePositionFocus() {
@@ -501,7 +652,7 @@
   }
 
   function positionFocus() {
-    if (!active) return;
+    if (!active || ui.memberTourDialog.classList.contains('member-tour-practice-suspended')) return;
     if (verifiedScope !== currentScope()) {close('switch');return;}
     const bounds=visibleViewportBounds();
     if (choosingTopic) {placeDialog(null,bounds);return;}
@@ -561,7 +712,16 @@
 
   function close(outcome) {
     if (!active) return;
-    active = false;choosingTopic=false;manualTopicFlow=false;
+    // Remember the actual feature dialog before relocating the teaching panel.
+    const featureModal=interactiveTopic&&outcome!=='switch'&&outcome!=='missing'?activeFeatureModal():null;
+    const priorFocus=document.activeElement;
+    active = false;choosingTopic=false;manualTopicFlow=false;interactiveTopic=false;
+    ui.memberTourDialog.setAttribute('role','dialog');
+    ui.memberTourDialog.setAttribute('aria-modal','true');
+    ui.memberTourDialog.classList.remove('member-tour-interactive');
+    ui.memberTourOverlay.classList.remove('member-tour-interactive-mask');
+    suspendPractice(false);
+    restorePracticeHost();
     ui.example.textContent='';ui.example.hidden=true;
     ui.topics.hidden=true;ui.topics.replaceChildren();ui.topicsBack.hidden=true;ui.memberTourBack.hidden=false;ui.memberTourNext.hidden=false;
     activeObserver?.disconnect();
@@ -570,6 +730,7 @@
     positionFrame = null;
     ui.memberTourOverlay.classList.add('hidden');
     ui.memberTourFocus.classList.add('hidden');
+    delete ui.memberTourFocus.dataset.targetSelector;
     positionMasks(null);
     ui.memberTourDialog.classList.add('hidden');
     ui.memberTourDialog.classList.remove('member-tour-dialog-top');
@@ -585,11 +746,18 @@
         if (outcome === 'complete') { const saved=JSON.parse(localStorage.getItem(storageKey)||'null');if(saved?.disabled!==true) localStorage.removeItem(storageKey); }
       } catch (_) { /* optional UX state */ }
     }
-    const focusTarget = opener?.isConnected
+    let modalTarget=featureModal && visiblePracticeElement(featureModal)
+      ? (featureModal.contains(priorFocus)&&!ui.memberTourDialog.contains(priorFocus)&&visiblePracticeElement(priorFocus)?priorFocus:Array.from(featureModal.querySelectorAll('button:not(:disabled),a[href],[tabindex]:not([tabindex="-1"])')).find(element=>visiblePracticeElement(element)&&!element.closest('[inert]')))
+      : null;
+    if(!modalTarget&&featureModal&&visiblePracticeElement(featureModal)){
+      if(!featureModal.hasAttribute('tabindex'))featureModal.tabIndex=-1;
+      modalTarget=featureModal;
+    }
+    const focusTarget = modalTarget || (opener?.isConnected
       ? opener
       : activeSurface === 'memberSetup'
         ? ui.view.querySelector('input:not([type="hidden"]), select, button:not([disabled])')
-        : ui.openMemberTour;
+        : ui.openMemberTour);
     opener = null;
     focusTarget?.focus({ preventScroll: true });
   }

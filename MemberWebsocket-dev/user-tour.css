@@ -207,3 +207,12 @@
 /* The visual viewport can shrink during browser chrome or on-screen keyboard changes. */
 .member-tour-dialog {box-sizing:border-box;max-width:var(--member-tour-visible-width,100vw);max-height:min(72dvh,500px,var(--member-tour-visible-height,100vh));}
 @media(max-width:620px){.member-tour-dialog{max-height:min(45dvh,var(--member-tour-visible-height,100vh));}}
+
+/* The live walkthrough does not block the feature being practised. */
+.member-tour-overlay.member-tour-interactive-mask { pointer-events:none; }
+.member-tour-interactive-mask .member-tour-mask { opacity:.18; }
+.member-tour-dialog.member-tour-interactive { pointer-events:auto; max-width:min(380px,var(--member-tour-visible-width,100vw)); }
+@media(max-width:620px){.member-tour-dialog.member-tour-interactive {max-height:min(34dvh,var(--member-tour-visible-height,100vh));padding:12px;}}
+.member-tour-topics a {display:block;min-height:44px;padding:10px 14px;box-sizing:border-box;border:1px solid var(--theme-border-strong,rgba(23,53,46,.18));border-radius:12px;background:var(--theme-surface-muted,#edf1ed);color:var(--theme-text,#17352e);font:inherit;font-weight:700;text-align:start;text-decoration:none;overflow-wrap:anywhere;}
+.member-tour-topics a:focus-visible{outline:2px solid var(--theme-accent,#df6b4d);outline-offset:2px;}
+.member-tour-practice-suspended {display:none!important;}
