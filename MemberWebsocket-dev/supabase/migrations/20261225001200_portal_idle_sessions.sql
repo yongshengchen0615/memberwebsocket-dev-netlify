@@ -95,7 +95,7 @@ CREATE FUNCTION public.platform_portal_idle_identity_changed(p_tenant_id uuid,p_
 RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path='' AS $fn$
 DECLARE checked_at timestamptz;
 BEGIN
- IF p_role IS NULL OR p_role NOT IN ('member','admin') OR coalesce(p_actor,'')!~'^U[0-9a-f]{32}$'
+ IF p_role IS NULL OR p_role NOT IN ('member','admin','technician') OR coalesce(p_actor,'')!~'^U[0-9a-f]{32}$'
   OR coalesce(p_channel,'')!~'^[0-9]{5,30}$' OR coalesce(p_key_hash,'')!~'^[a-f0-9]{64}$' OR p_tenant_id IS NULL THEN RETURN false; END IF;
  PERFORM pg_advisory_xact_lock_shared(hashtextextended('portal-idle-tenant:'||p_tenant_id::text,0));
  checked_at:=clock_timestamp();

@@ -320,3 +320,18 @@ test('AC-IDLE-FLP-DESK-ACTIVITY: active typing/scrolling renews configured desk 
  now+=16000;h.w.__idleTouchTest({...event,isTrusted:false});await new Promise(r=>setImmediate(r));assert.equal(h.calls.filter(c=>c[1]==='frontdesk.idle').length,1);
  }finally{h.close();}
 });
+
+test('AC-IDLE-FLP-ROUTED-FRESH: expired four-minute session cannot cap verified fresh sixty-minute begin',()=>{
+ const dom=new JSDOM(fixtureHtml,{url:entry,runScripts:'outside-only'}),w=dom.window;
+ try{w.eval(fs.readFileSync(path.join(__dirname,'../../frontdesk-browser-idle.js'),'utf8'));let now=1700000000000;
+  const open=()=>w.FrontdeskBrowserIdle.create({liffId:'2010999999-desk',scope:'routed-fresh',routed:true,minutes:30,now:()=>now});
+  const first=open();first.begin();first.acknowledge('begin',{minutes:4,remainingMs:240000});const firstKey=first.payload().key;
+  now+=240000;const fresh=open();assert.equal(fresh.restore(),'expired');fresh.begin();
+  assert.notEqual(fresh.payload().key,firstKey);assert.equal(fresh.payload().operation,'begin');
+  const start=now;now+=1000;fresh.acknowledge('begin',{minutes:60,remainingMs:3600000},start);
+  assert.equal(fresh.remainingMs(),3599000,'new key uses current server allowance, including request elapsed time');
+  now+=1000;fresh.acknowledge('check',{minutes:120,remainingMs:7200000},now);assert.equal(fresh.remainingMs(),3598000,'checks never extend');
+  fresh.acknowledge('select',{minutes:5,remainingMs:300000},now);assert.equal(fresh.remainingMs(),298000,'shorter store policy persists');
+  fresh.acknowledge('select',{minutes:90,remainingMs:5400000},now);assert.equal(fresh.remainingMs(),298000,'longer store selection never extends');
+ }finally{w.close();}
+});

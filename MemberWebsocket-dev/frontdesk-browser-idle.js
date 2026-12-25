@@ -33,6 +33,8 @@
         return 'ready';
       },
       begin() {
+        // A fresh key cannot inherit the preceding routed session's cap.
+        limit=minutes*60000;
         const bytes = crypto.getRandomValues(new Uint8Array(32));
         current = { key: Array.from(bytes, v => v.toString(16).padStart(2, '0')).join(''), activityAt: now() };
         pendingBegin = true;
@@ -49,7 +51,7 @@
         if (operation === 'touch') current = { key: current.key, activityAt: now() };
         if(dynamic){
           limit=policy.minutes*60000;
-          current={...current,minutes:policy.minutes,deadlineAt:Math.min(operation==='touch'?Infinity:oldDeadline,startedAt+policy.remainingMs)};
+          current={...current,minutes:policy.minutes,deadlineAt:Math.min(operation==='begin'||operation==='touch'?Infinity:oldDeadline,startedAt+policy.remainingMs)};
         }else if(operation==='check'||operation==='select')return;
         pendingBegin = false;
         save(current);

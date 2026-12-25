@@ -40,6 +40,7 @@ test('AC-IDLE-FLP-IDENTITY-002: gateway reports verified same-scope actor mismat
  assert.deepEqual(calls.map(c=>c.name),['platform_portal_idle_session','platform_portal_idle_identity_changed']);
  assert.equal(calls[1].args.p_actor,base.identity.lineUserId);assert.equal(calls[1].args.p_tenant_id,base.tenantId);assert.equal(calls[1].args.p_channel,base.channel);
  calls.length=0;await assert.rejects(verifyPortalIdle({...base,role:'admin'}),e=>e.code==='IDLE_IDENTITY_CHANGED');
+ calls.length=0;await assert.rejects(verifyPortalIdle({...base,role:'technician'}),e=>e.code==='IDLE_IDENTITY_CHANGED');
  calls.length=0;await assert.rejects(verifyPortalIdle({...base,input:{...base.input,operation:'check'}}),e=>e.code==='PORTAL_IDLE_EXPIRED');assert.equal(calls.length,1);
  calls.length=0;await assert.rejects(verifyPortalIdle({...base,role:'frontdesk'}),e=>e.code==='PORTAL_IDLE_EXPIRED');assert.equal(calls.length,1);
  mismatch=false;await assert.rejects(verifyPortalIdle(base),e=>e.code==='PORTAL_IDLE_EXPIRED');

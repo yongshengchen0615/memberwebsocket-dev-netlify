@@ -26,7 +26,7 @@ export async function verifyPortalIdle({rpc,tenantId,role,identity,channel,confi
    // Only an already provider/role-verified ordinary fresh-login request can
    // learn that its live marker belongs to a different actor. No old identity
    // is returned; normal checks, touches, and expired markers never qualify.
-   if(operation==='begin'&&bootstrap&&['member','admin'].includes(role)&&await rpc('platform_portal_idle_identity_changed',scope)===true)
+   if(operation==='begin'&&bootstrap&&['member','admin','technician'].includes(role)&&await rpc('platform_portal_idle_identity_changed',scope)===true)
      throw new PlatformError(409,'IDLE_IDENTITY_CHANGED','請以已驗證的新帳號建立登入工作階段。');
    throw new PlatformError(401,'PORTAL_IDLE_EXPIRED','登入工作階段已閒置逾時，請重新開啟入口。');
  }

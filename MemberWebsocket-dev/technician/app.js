@@ -1104,11 +1104,12 @@
         oaLink.hidden = false;
       }
       setStatus('正在驗證 LINE 身分…');
-      let restore='missing';
+      let restore='missing',idleVerified=false;
       if(merchant.portalIdleMinutes!=null){
         if(!window.PortalBrowserIdle)throw asError('無法確認閒置設定，請重新開啟入口。');
         idleSession=window.PortalBrowserIdle.create({scope:config.supabaseUrl+':'+business+':technician:'+merchant.liffId,minutes:merchant.portalIdleMinutes,
           onExpire:expireTechnicianIdle,onReturn:()=>void start(),onActivity:async portalIdle=>{
+            if(!idleVerified)return false;
             try{return (await request('technician.idle',{portalIdle})).active===true;}catch(error){if(error.denied&&idToken)fail(error);return false;}
           }});
         restore=idleSession.restore();
@@ -1119,8 +1120,22 @@
       if(idleSession&&restore!=='ready')idleSession.begin();
       idleSession?.watch();
       refresh.hidden = false;
-      const data = await request('technician.bootstrap');
+      // Claim the restored key using a fresh provider-verified login. SQL
+      // does not renew same-actor begin; only its narrow identity conflict
+      // permits one rotation to a different key.
+      const idle=idleSession;
+      const restored=restore==='ready'?idle?.payload('begin'):null;
+      let data;
+      try{
+        data=await request('technician.bootstrap',restored?{portalIdle:restored}:{});
+      }catch(error){
+        if(epoch!==marker||idle!==idleSession)return;
+        if(error.code!=='IDLE_IDENTITY_CHANGED'||!restored||!idle.rotate(restored.key))throw error;
+        data=await request('technician.bootstrap');
+      }
       if (epoch !== marker) return;
+      if(idle&&!idle.payload())return;
+      idleVerified=true;
       render(data);
       setStatus('已完成 LINE 身分驗證。');
     } catch (error) {

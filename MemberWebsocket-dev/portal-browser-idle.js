@@ -42,10 +42,14 @@
    for(const event of activity)host.removeEventListener(event,record,capture);
    host.removeEventListener('visibilitychange',visibility,capture);host.removeEventListener('blur',blur);host.removeEventListener('focus',focus);host.removeEventListener('pageshow',pageshow);host.removeEventListener('online',online);
   }
+  function begin(){epoch++;expired=false;returned=false;returnPending=false;lastTouch=-Infinity;const bytes=host.crypto.getRandomValues(new Uint8Array(32));current={key:Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join(''),lastActive:Date.now()};pendingBegin=true;}
   return Object.freeze({
    restore(){const saved=read();current=null;pendingBegin=false;expired=false;returned=false;returnPending=false;if(!saved)return 'missing';
     if(!remaining(saved)){expired=true;save({expired:true});return 'expired';}current=saved;return 'ready';},
-   begin(){epoch++;expired=false;returned=false;returnPending=false;lastTouch=-Infinity;const bytes=host.crypto.getRandomValues(new Uint8Array(32));current={key:Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join(''),lastActive:Date.now()};pendingBegin=true;},
+   begin,
+   // Only the verified fresh-login conflict may request rotation. Recheck the
+   // restored marker and original deadline before creating a different key.
+   rotate(expectedKey){const saved=read();if(pendingBegin||current?.key!==expectedKey||saved?.key!==expectedKey||!remaining(saved)||!active())return false;begin();if(watching)arm();return true;},
    payload(operation='check'){return active()?{key:current.key,operation:pendingBegin?'begin':operation}:null;},
    acknowledge(operation){if(operation==='begin'&&pendingBegin&&active()){pendingBegin=false;save(current);if(watching)arm();}},
    watch,stop,expire,remainingMs:()=>remaining(),
