@@ -31,7 +31,7 @@ async function setup(){
    await db.query('insert into platform_private.tenants values($1,$2)',[ids[i],slug(i)]);
    await db.query('insert into platform_private.qa_idle_grant values($1,true)',[ids[i]]);
   }
-  for(const file of ['20261224121000_portal_idle_policy.sql','20261224121100_portal_idle_sessions.sql','20261224121500_routed_frontdesk_idle.sql'])await db.exec(source(file));
+  for(const file of ['20261225001100_portal_idle_policy.sql','20261225001200_portal_idle_sessions.sql','20261225001600_routed_frontdesk_idle.sql'])await db.exec(source(file));
   for(const id of ids)await save(db,id,0,policy);
   return db;
  }catch(error){await db.close();throw error;}

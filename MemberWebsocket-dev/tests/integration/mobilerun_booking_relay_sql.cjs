@@ -2277,11 +2277,11 @@ let calls=[],rooms=[{id:'a',name:'甲櫃檯',selected:true}];
 w.eval(src('platform/mobilerun-settings.js'));
 await w.RootMobilerunSettings.open(p,async(action,body)=>{calls.push({action,body});if(action.endsWith('reply.read'))return {enabled:false,intervalMinutes:60,revision:null,rooms};if(action.endsWith('reply.save'))return {enabled:body.enabled,intervalMinutes:body.intervalMinutes,revision:'ok',rooms};return {mode:'dedicated',names:['甲櫃檯'],revision:'v1',epoch:'e1',testDispatchAvailable:true};},{id:'shop',name:'合成商家'});
 await wait();let section=p.querySelector('.mobilerun-reply-section');section.open=true;section.dispatchEvent(new w.Event('toggle'));await wait();
-assert.equal(section.querySelectorAll('input[type=checkbox]').length,1,'root no redundant room controls');assert.match(section.textContent,/自動沿用/);section.querySelector('input[type=checkbox]').checked=true;section.querySelector('form').dispatchEvent(new w.Event('submit',{cancelable:true}));await wait();const b=calls.find(x=>x.action.endsWith('reply.save')).body;assert.equal(Object.hasOwn(b,'destinations'),false);assert.equal(b.enabled,true);d.window.close();
+assert.equal(section.querySelectorAll('input[type=checkbox]').length,1,'root no redundant room controls');assert.match(section.textContent,/自動沿用/);section.querySelector('input[type=checkbox]').checked=true;p.querySelector('#rootMerchantRelayForm').dispatchEvent(new w.Event('submit',{cancelable:true}));await wait();const b=calls.find(x=>x.action.endsWith('reply.save')).body;assert.equal(Object.hasOwn(b,'destinations'),false);assert.equal(b.enabled,true);d.window.close();
 const source=src('admin/booking-panel-core.js');const html=source.slice(source.indexOf('<details id="bookingReplySettings"'),source.indexOf('</details>',source.indexOf('<details id="bookingReplySettings"'))+10);
 const a=new JSDOM(html,{runScripts:'outside-only'}),x=a.window;let serverCalls=[];x.MemberAdminSession={get:()=>({config:{mobilerunReplySettingsPreview:true,supabaseUrl:'https://synthetic.test',business:'fixture'},idToken:'synthetic'})};x.BusinessWorkspace={allows:()=>true};x.fetch=async(url,opts)=>{const body=JSON.parse(opts.body);serverCalls.push(body);return {ok:true,json:async()=>({ok:true,data:{enabled:body.enabled??false,intervalMinutes:body.intervalMinutes??60,revision:null,rooms}})};};
 const c=source.slice(source.indexOf('  let replyUi,'),source.indexOf('  async function context()'));x.eval('function canUseBookingSetting(){return true;}\n'+c+'\nmountReplySettings();');
-section=x.document.querySelector('#bookingReplySettings');section.open=true;section.dispatchEvent(new x.Event('toggle'));await wait();assert.equal(section.querySelectorAll('input[type=checkbox]').length,1,'ordinary admin no redundant room controls');assert.match(section.textContent,/自動沿用/);section.querySelector('input[type=checkbox]').checked=true;section.querySelector('form').dispatchEvent(new x.Event('submit',{cancelable:true}));await wait();const saved=serverCalls.find(x=>x.action.endsWith('reply.save'));assert.equal(Object.hasOwn(saved,'destinations'),false);assert.equal(saved.enabled,true);a.window.close();
+section=x.document.querySelector('#bookingReplySettings');section.open=true;section.dispatchEvent(new x.Event('toggle'));await wait();assert.equal(section.querySelectorAll('input[type=checkbox]').length,1,'ordinary admin no redundant room controls');assert.match(section.textContent,/自動沿用/);assert.deepEqual([...section.querySelectorAll('button')].map(b=>b.textContent),['重新讀取','儲存']);section.querySelector('form').dispatchEvent(new x.Event('submit',{cancelable:true}));await wait();assert.equal(serverCalls.filter(c=>c.action.endsWith('reply.save')).length,0);section.querySelector('input[type=checkbox]').checked=true;section.querySelector('form').dispatchEvent(new x.Event('submit',{cancelable:true}));await wait();const saved=serverCalls.find(x=>x.action.endsWith('reply.save'));assert.equal(Object.hasOwn(saved,'destinations'),false);assert.equal(saved.enabled,true);a.window.close();
 
 });
 
@@ -2346,7 +2346,7 @@ test('AC-REPLY-PROOF-003: real private diagnostic permit is once-only, exact TES
    '20261224090700_mobilerun_reply_scope_fence.sql','20261224090800_mobilerun_reply_worker.sql','20261224090900_mobilerun_reply_review_summary.sql'])await db.exec(migration(file));
   await db.exec(migration('20261213001500_root_native_booking_confirmation.sql').split('-- Keep the production owner')[0]);
   for(const file of ['20261224091000_mobilerun_reply_confirmation.sql','20261224120000_mobilerun_reply_inherit_rooms.sql','20261224120100_mobilerun_reply_warm_cycle.sql',
-   '20261224120200_mobilerun_reply_semantic_review.sql','20261224120300_mobilerun_native_quote_diagnostic.sql'])await db.exec(migration(file));
+   '20261224120200_mobilerun_reply_semantic_review.sql','20261224120300_mobilerun_native_quote_diagnostic.sql','20261225001000_mobilerun_native_covisible_proof.sql'])await db.exec(migration(file));
   assert.equal(await one('select count(*)::int v from platform_private.mobilerun_native_diagnostic_permits'),0,'migration never arms');
   assert.equal(await one('select native_quote_verified v from platform_private.mobilerun_reply_runtime where singleton'),false);
   await db.query("insert into platform_private.tenants(id,runtime_schema,slug,status,name) values($1,$2,'m-ff3d6e0d817f4cb2adb813d01b798e61','active','合成指定測試店'),($3,'other','other','active','其他合成店')",[A,schema,B]);
@@ -2429,5 +2429,311 @@ test('AC-REPLY-PROOF-003: real private diagnostic permit is once-only, exact TES
   }finally{await db.exec('rollback');}
   const stale=await arm();assert.ok(stale);await db.query(`update ${schema}.bookings set status='cancelled' where id=$1`,[first]);assert.equal(await dispatch(stale),false);assert.equal(await claim(stale),null);assert.equal(await claim(stale),null);
   assert.equal(await gate(),false);assert.equal(await one('select count(*)::int v from net.calls'),4,'only explicitly dispatched permits generate synthetic internal POST; no real service');
+  const directReference=await prepare(third);
+  const directProof={...proof,jumpVerified:false,directVerified:true};
+  for(const sample of [directProof,{...directProof,jumpVerified:true},{...directProof,scopeOk:false},{...directProof,directVerified:'true'},{...directProof,rawText:'forbidden'}]){
+   const permit=await arm(root,A,destination,epoch,directReference);assert.ok(permit);assert.equal(await dispatch(permit),true);
+   const claimed=await claim(permit);assert.ok(claimed);
+   const actual=await finish(permit,claimed.lease,sample);
+   if(sample===directProof)assert.deepEqual(actual,directProof);
+   else{assert.notEqual(actual.directVerified,true);assert.notEqual(actual.jumpVerified,true);}
+   assert.equal(await gate(),false);assert.equal(await one(`select status v from ${schema}.bookings where id=$1`,[third]),'pending');
+  }
+  const revokedDirect=await arm(root,A,destination,epoch,directReference);assert.equal(await dispatch(revokedDirect),true);
+  const revokedClaim=await claim(revokedDirect);await db.query('update platform_private.super_admins set enabled=false');
+  const revokedResult=await finish(revokedDirect,revokedClaim.lease,directProof);
+  assert.equal(revokedResult.scopeOk,false);assert.equal(revokedResult.directVerified,false);assert.equal(await gate(),false);
+
  }finally{await db.close();}
+});
+
+test('AC-REPLY-SHARED-ACTIONS: one settings footer validates both drafts, separates permissions and retains partial failures',async()=>{
+ const {JSDOM}=require('jsdom'),wait=()=>new Promise(r=>setImmediate(r));
+ const d=new JSDOM('<dialog></dialog>',{runScripts:'outside-only'}),w=d.window,p=w.document.querySelector('dialog');
+ p.showModal=()=>{p.open=true;};p.close=()=>{p.open=false;};
+ const source=readFileSync(resolve(__dirname,'../../platform/mobilerun-settings.js'),'utf8');
+ const calls=[];let failReply=false,failRoute=false,held=null,route={configured:true,mode:'dedicated',names:['甲'],revision:'r1',epoch:'e1',testDispatchAvailable:true,activation:{state:'active',enabled:true}},
+ reply={enabled:false,intervalMinutes:60,revision:'s1',rooms:[{id:'a',name:'甲'}],reviewRecords:[]};
+ const request=async(action,body)=>{
+  calls.push({action,body});
+  if(action.endsWith('settings.read'))return structuredClone(route);
+  if(action.endsWith('reply.read'))return structuredClone(reply);
+  if(action.endsWith('settings.saveEnabled')){
+   if(failRoute)throw Object.assign(new Error('合成轉傳失敗'),{status:400,code:'RELAY_ROUTE_INVALID'});
+   route={...route,mode:body.enabled?'dedicated':'off',names:body.names,revision:'r2',testDispatchAvailable:body.enabled,activation:{state:body.enabled?'active':'route_required',enabled:body.enabled}};
+   reply={...reply,rooms:body.enabled?body.names.map((name,i)=>({id:String(i),name})):[]};
+   return structuredClone(route);
+  }
+  if(action.endsWith('reply.save')){
+   if(held)await held;
+   if(failReply===true)throw new Error('合成辨識失敗');
+   reply={...reply,enabled:body.enabled,intervalMinutes:body.intervalMinutes,revision:'s2'};
+   if(failReply==='committed')throw new Error('合成辨識回應遺失');
+   return structuredClone(reply);
+  }
+  throw Error('unexpected '+action);
+ };
+ try{
+  w.eval(source);w.RootMobilerunSettings.open(p,request,{id:'shop-a',name:'甲商家'});await wait();
+  const find=title=>[...p.querySelectorAll('button')].filter(b=>b.textContent===title);
+  assert.equal(find('重新讀取').length,1);assert.equal(find('儲存').length,1);
+  assert.equal(find('重新讀取辨識設定').length+find('儲存辨識設定').length,0);
+  assert.deepEqual(calls.map(c=>c.action.split('.').slice(-2).join('.')),['settings.read','reply.read']);
+  const section=p.querySelector('.mobilerun-reply-section');section.open=true;await wait();
+  const enabled=section.querySelector('input[type=checkbox]'),minutes=section.querySelector('input[type=number]');
+  const writes=()=>calls.filter(c=>c.action.endsWith('saveEnabled')||c.action.endsWith('reply.save'));
+  const submit=()=>p.querySelector('#rootMerchantRelayForm').dispatchEvent(new w.Event('submit',{cancelable:true}));
+  submit();await wait();assert.equal(writes().length,0,'ordinary unchanged save does not write');
+  enabled.checked=true;enabled.dispatchEvent(new w.Event('change'));minutes.value='25';
+  submit();submit();await wait();assert.deepEqual(writes().map(c=>c.action.split('.').slice(-2).join('.')),['reply.save']);
+  const rooms=p.querySelector('.mobilerun-room-list');find('新增聊天室')[0].click();rooms.querySelector('li:last-child input').value='乙';
+  minutes.value='0';submit();await wait();assert.equal(writes().length,1,'bad reply value prevents partial forwarding write');
+  minutes.value='30';failRoute=true;submit();await wait();assert.equal(writes().length,2);assert.ok(writes().at(-1).action.endsWith('saveEnabled'));
+  failRoute=false;failReply=true;submit();await wait();
+  assert.deepEqual(writes().slice(-2).map(c=>c.action.split('.').slice(-2).join('.')),['settings.saveEnabled','reply.save']);
+  assert.equal(minutes.value,'30');assert.match(p.querySelector('footer').textContent,/轉傳.*已儲存/);assert.match(p.querySelector('footer').textContent,/辨識.*未/);
+  assert.deepEqual([...rooms.querySelectorAll('input')].map(x=>x.value),['甲','乙']);
+  failReply=false;const count=writes().length;submit();await wait();assert.equal(writes().length,count+1);assert.ok(writes().at(-1).action.endsWith('reply.save'));
+  assert.equal(reply.intervalMinutes,30);
+  // A lost response after commit is reconciled on the next explicit save
+  // without repeating that mutation.
+  failReply='committed';minutes.value='35';submit();await wait();
+  const committedCount=writes().length;assert.equal(reply.intervalMinutes,35);
+  failReply=false;submit();await wait();assert.equal(writes().length,committedCount);
+  assert.match(p.querySelector('footer').textContent,/已確認辨識設定，無須重複儲存/);
+  const before=calls.length;find('重新讀取')[0].click();await wait();
+  assert.deepEqual(calls.slice(before).map(c=>c.action.split('.').slice(-2).join('.')),['settings.read','reply.read']);
+  // Revoked tenant ignores the outstanding reply result and never dispatches an additional write.
+  section.open=true;minutes.value='40';let release;held=new Promise(r=>release=r);submit();await wait();
+  w.RootMobilerunSettings.sync([],false);release();await wait();assert.equal(p.children.length,0);
+  assert.ok(calls.every(c=>c.body.tenantId==='shop-a'));
+ }finally{w.close();}
+});
+
+test('AC-REPLY-SHARED-ACTIONS-ACTIVATION: reply-only never activates legacy forwarding; explicit unchanged activation remains, and first room may be saved with opt-in',async()=>{
+ const {JSDOM}=require('jsdom'),wait=()=>new Promise(r=>setImmediate(r));
+ const source=readFileSync(resolve(__dirname,'../../platform/mobilerun-settings.js'),'utf8');
+ const d=new JSDOM('<dialog></dialog>',{runScripts:'outside-only'}),w=d.window,p=w.document.querySelector('dialog');
+ p.showModal=()=>p.open=true;p.close=()=>p.open=false;
+ const calls=[];
+ let route={configured:true,mode:'dedicated',names:['甲'],revision:'r1',epoch:'e1',testDispatchAvailable:true,
+  activation:{state:'legacy',enabled:true,contactAuthorizationRequired:true}};
+ let reply={enabled:false,intervalMinutes:60,revision:'s1',rooms:[{id:'a',name:'甲'}]};
+ const request=async(action,body)=>{
+  calls.push({action,body});
+  if(action.endsWith('settings.saveEnabled')){
+   route={...route,mode:body.enabled?'dedicated':'off',names:body.names,activation:{state:body.enabled?'active':'route_required',enabled:body.enabled},revision:'r2',testDispatchAvailable:body.enabled};
+   reply={...reply,rooms:body.enabled?body.names.map((name,i)=>({id:String(i),name})):[]};
+  }
+  if(action.endsWith('reply.save'))reply={...reply,enabled:body.enabled,intervalMinutes:body.intervalMinutes,revision:'s2'};
+  return structuredClone(action.includes('.reply.')?reply:route);
+ };
+ const open=async()=>{w.RootMobilerunSettings.open(p,request,{id:'shop',name:'甲商家'});await wait();};
+ const submit=()=>p.querySelector('#rootMerchantRelayForm').dispatchEvent(new w.Event('submit',{cancelable:true}));
+ const writes=()=>calls.filter(c=>c.action.endsWith('saveEnabled')||c.action.endsWith('reply.save')).map(c=>c.action.split('.').slice(-2).join('.'));
+ try{
+  w.eval(source);await open();
+  let section=p.querySelector('.mobilerun-reply-section');section.open=true;await wait();
+  assert.match(p.textContent,/只修改辨識不會開通轉傳/);
+  section.querySelector('input[type=checkbox]').checked=true;submit();await wait();
+  assert.deepEqual(writes(),['reply.save']);assert.equal(route.activation.contactAuthorizationRequired,true);
+  submit();await wait();assert.deepEqual(writes(),['reply.save','settings.saveEnabled']);assert.equal(route.activation.state,'active');
+  submit();await wait();assert.equal(writes().length,2);
+  w.RootMobilerunSettings.clear();
+  route={...route,mode:'off',names:[],revision:'r3',testDispatchAvailable:false,activation:{state:'route_required',enabled:false}};
+  reply={enabled:false,intervalMinutes:60,revision:'s3',rooms:[]};
+  await open();section=p.querySelector('.mobilerun-reply-section');section.open=true;await wait();
+  section.querySelector('input[type=checkbox]').checked=true;
+  submit();await wait();assert.equal(writes().length,2,'no current or proposed room');
+  [...p.querySelectorAll('button')].find(b=>b.textContent==='新增聊天室').click();
+  p.querySelector('.mobilerun-room-list input').value='乙';
+  p.querySelector('#rootMerchantRelayForm input[type=checkbox]').checked=true;
+  submit();await wait();assert.deepEqual(writes().slice(-2),['settings.saveEnabled','reply.save']);assert.equal(reply.enabled,true);assert.equal(reply.rooms[0].name,'乙');
+  p.querySelector('#rootMerchantRelayForm input[type=checkbox]').checked=false;
+  section.querySelector('input[type=checkbox]').checked=false;
+  submit();await wait();
+  assert.deepEqual(writes().slice(-2),['settings.saveEnabled','reply.save']);
+  assert.equal(route.testDispatchAvailable,false);assert.equal(reply.enabled,false);
+  assert.equal(section.hidden,false,'reply settings are still independently visible after forwarding is off');
+  assert.equal(section.querySelector('input[type=checkbox]').disabled,false);
+ }finally{w.close();}
+});
+
+test('AC-REPLY-SHARED-ACTIONS-ORDINARY: standard controls save only changed scoped recognition settings and preserve a failed draft',async()=>{
+ const {JSDOM}=require('jsdom'),wait=()=>new Promise(r=>setImmediate(r));
+ const source=readFileSync(resolve(__dirname,'../../admin/booking-panel-core.js'),'utf8');
+ const start=source.indexOf('<details id="bookingReplySettings"');
+ const d=new JSDOM(source.slice(start,source.indexOf('</details>',start)+10),{runScripts:'outside-only'}),w=d.window;
+ let fail=false;const calls=[];
+ w.MemberAdminSession={get:()=>({config:{mobilerunReplySettingsPreview:true,supabaseUrl:'https://synthetic.test',business:'fixture'},idToken:'synthetic'})};
+ w.BusinessWorkspace={allows:()=>true};
+ w.fetch=async(url,opts)=>{const body=JSON.parse(opts.body);calls.push(body);if(fail&&body.action.endsWith('reply.save'))throw Error('synthetic');
+  return {ok:true,json:async()=>({ok:true,data:{enabled:body.enabled??false,intervalMinutes:body.intervalMinutes??60,revision:null,rooms:[{id:'a',name:'甲'}]}})};};
+ const run=source.slice(source.indexOf('  let replyUi,'),source.indexOf('  async function context()'));
+ try{
+  w.eval('function canUseBookingSetting(){return true;}\n'+run+'\nmountReplySettings();');
+  const section=w.document.querySelector('#bookingReplySettings');section.open=true;section.dispatchEvent(new w.Event('toggle'));await wait();
+  const submit=()=>section.querySelector('form').dispatchEvent(new w.Event('submit',{cancelable:true}));
+  const enabled=section.querySelector('input[type=checkbox]'),minutes=section.querySelector('input[type=number]');
+  submit();await wait();assert.equal(calls.filter(c=>c.action.endsWith('reply.save')).length,0);
+  enabled.checked=true;enabled.dispatchEvent(new w.Event('change'));minutes.value='35';fail=true;
+  submit();await wait();assert.equal(enabled.checked,true);assert.equal(minutes.value,'35');assert.match(section.textContent,/已保留輸入/);
+  fail=false;submit();await wait();assert.equal(calls.filter(c=>c.action.endsWith('reply.save')).length,2);
+  assert.ok(calls.every(c=>c.action==='platform.mobilerun.reply.read'||c.action==='platform.mobilerun.reply.save'));
+  assert.ok(calls.every(c=>c.business==='fixture'&&c.idToken==='synthetic'));
+ }finally{w.close();}
+});
+
+test('AC-REPLY-SHARED-ACTIONS-FENCE: a mismatched or revoked route receipt never starts a reply write',async()=>{
+ const {JSDOM}=require('jsdom'),wait=()=>new Promise(r=>setImmediate(r));
+ const d=new JSDOM('<dialog></dialog>',{runScripts:'outside-only'}),w=d.window,p=w.document.querySelector('dialog');
+ p.showModal=()=>p.open=true;p.close=()=>p.open=false;
+ const source=readFileSync(resolve(__dirname,'../../platform/mobilerun-settings.js'),'utf8');
+ const calls=[];let held=null,route={configured:true,mode:'dedicated',names:['甲'],revision:'r1',epoch:'e1',testDispatchAvailable:true,activation:{state:'active',enabled:true}};
+ const reply={enabled:false,intervalMinutes:60,revision:'s1',rooms:[{id:'a',name:'甲'}]};
+ const request=async(action,body)=>{
+  calls.push({action,body});
+  if(action.endsWith('settings.read'))return route;
+  if(action.endsWith('reply.read'))return reply;
+  if(action.endsWith('settings.saveEnabled')){
+   if(held)await held;
+   return {...route,names:held?body.names:['不相符']};
+  }
+  throw Error('unexpected '+action);
+ };
+ try{
+  w.eval(source);w.RootMobilerunSettings.open(p,request,{id:'shop-a',name:'甲商家'});await wait();
+  const section=p.querySelector('.mobilerun-reply-section');section.open=true;await wait();
+  const edit=[...p.querySelectorAll('button')].find(b=>b.textContent==='修改');
+  edit.click();const field=p.querySelector('.mobilerun-room-list input');field.value='乙';
+  section.querySelector('input[type=checkbox]').checked=true;
+  const submit=()=>p.querySelector('#rootMerchantRelayForm').dispatchEvent(new w.Event('submit',{cancelable:true}));
+  submit();await wait();assert.equal(field.value,'乙');
+  assert.match(p.querySelector('footer').textContent,/無法確認轉傳設定/);
+  assert.equal(calls.some(c=>c.action.endsWith('reply.save')),false);
+  let release;held=new Promise(r=>release=r);submit();await wait();
+  w.RootMobilerunSettings.sync([],false);release();await wait();
+  assert.equal(p.children.length,0);assert.equal(calls.some(c=>c.action.endsWith('reply.save')),false);
+  assert.ok(calls.every(c=>c.body.tenantId==='shop-a'));
+ }finally{w.close();}
+});
+
+test('AC-REPLY-SHARED-UNKNOWN-ROUTE: reverting a lost route write cannot change reply on a different actual route',async()=>{
+ const {JSDOM}=require('jsdom'),wait=()=>new Promise(r=>setImmediate(r));
+ const d=new JSDOM('<dialog></dialog>',{runScripts:'outside-only'}),w=d.window,p=w.document.querySelector('dialog');p.showModal=()=>p.open=true;p.close=()=>p.open=false;
+ const source=readFileSync(resolve(__dirname,'../../platform/mobilerun-settings.js'),'utf8');
+ let route={configured:true,mode:'dedicated',names:['甲'],revision:'r1',epoch:'e1',testDispatchAvailable:true,activation:{state:'active',enabled:true}},reply={enabled:false,intervalMinutes:60,revision:'s1',rooms:[{id:'a',name:'甲'}]},lost=true,failRead=false;
+ const calls=[];
+ const request=async(action,body)=>{
+  calls.push({action,body});
+  if(action.endsWith('settings.read')&&failRead===true)throw Error('readback unavailable');
+  if(action.endsWith('settings.read')&&failRead==='malformed')return {mode:'dedicated',names:['乙']};
+  if(action.endsWith('settings.read')&&failRead==='null-version')return {...route,revision:null,epoch:null};
+  if(action.endsWith('settings.read')&&failRead==='missing-configured'){const {configured,...rest}=route;return rest;}
+  if(action.endsWith('settings.saveEnabled')){
+   route={...route,names:body.names,revision:'r2'};reply={...reply,rooms:body.names.map(name=>({id:name,name}))};
+   if(lost){lost=false;throw Error('response lost');}
+  }
+  if(action.endsWith('reply.save'))reply={...reply,enabled:body.enabled,intervalMinutes:body.intervalMinutes,revision:'s2'};
+  return structuredClone(action.includes('.reply.')?reply:route);
+ };
+ try{
+  w.eval(source);w.RootMobilerunSettings.open(p,request,{id:'shop',name:'甲商家'});await wait();
+  const section=p.querySelector('.mobilerun-reply-section');section.open=true;await wait();
+  const room=()=>p.querySelector('.mobilerun-room-list input');
+  const submit=()=>p.querySelector('#rootMerchantRelayForm').dispatchEvent(new w.Event('submit',{cancelable:true}));
+  const writes=()=>calls.filter(c=>c.action.endsWith('saveEnabled')||c.action.endsWith('reply.save'));
+  [...p.querySelectorAll('button')].find(b=>b.textContent==='修改').click();room().value='乙';section.querySelector('input[type=checkbox]').checked=true;
+  submit();await wait();assert.equal(route.names[0],'乙');assert.equal(writes().length,1);
+  room().value='甲';submit();await wait();
+  assert.equal(writes().length,1,'unknown actual route blocks reply and every route write');
+  assert.match(p.querySelector('footer').textContent,/重新讀取/);
+  const reload=[...p.querySelectorAll('button')].find(b=>b.textContent==='重新讀取');
+  failRead=true;reload.click();await wait();submit();await wait();assert.equal(writes().length,1);
+  for(const bad of ['malformed','null-version','missing-configured']){failRead=bad;reload.click();await wait();submit();await wait();assert.equal(writes().length,1,bad);}
+  failRead=false;reload.click();await wait();
+  assert.equal(room().value,'甲','explicit read preserves current desired room even after a failed or malformed readback');assert.equal(section.querySelector('input[type=checkbox]').checked,true);
+  assert.equal(writes().length,1,'readback never writes');
+  submit();await wait();assert.equal(route.names[0],'甲');assert.equal(reply.enabled,true);assert.equal(writes().length,3);
+ }finally{w.close();}
+});
+test('AC-REPLY-SHARED-UNKNOWN-REPLY: root reverted draft after a lost reply commit must read actual settings before no-op or write',async()=>{
+ const {JSDOM}=require('jsdom'),wait=()=>new Promise(r=>setImmediate(r));
+ const d=new JSDOM('<dialog></dialog>',{runScripts:'outside-only'}),w=d.window,p=w.document.querySelector('dialog');p.showModal=()=>p.open=true;p.close=()=>p.open=false;
+ const source=readFileSync(resolve(__dirname,'../../platform/mobilerun-settings.js'),'utf8');
+ const route={configured:true,mode:'dedicated',names:['甲'],revision:'r1',epoch:'e1',testDispatchAvailable:true,activation:{state:'active',enabled:true}};
+ let reply={enabled:false,intervalMinutes:60,revision:'s1',rooms:[{id:'a',name:'甲'}]},lost=true;const calls=[];
+ try{
+  w.eval(source);w.RootMobilerunSettings.open(p,async(action,body)=>{
+   calls.push({action,body});
+   if(action.endsWith('reply.save')){reply={...reply,enabled:body.enabled,intervalMinutes:body.intervalMinutes,revision:'s2'};if(lost){lost=false;throw Error('reply response lost');}}
+   return structuredClone(action.includes('.reply.')?reply:route);
+  },{id:'shop',name:'甲商家'});await wait();
+  const section=p.querySelector('.mobilerun-reply-section');section.open=true;await wait();const field=section.querySelector('input[type=checkbox]');
+  const submit=()=>p.querySelector('#rootMerchantRelayForm').dispatchEvent(new w.Event('submit',{cancelable:true}));
+  const writes=()=>calls.filter(c=>c.action.endsWith('saveEnabled')||c.action.endsWith('reply.save'));
+  field.checked=true;submit();await wait();assert.equal(reply.enabled,true);
+  field.checked=false;submit();await wait();
+  assert.equal(writes().length,1);assert.ok(calls.at(-1).action.endsWith('reply.read'));assert.doesNotMatch(p.querySelector('footer').textContent,/沒有需要儲存/);
+  [...p.querySelectorAll('button')].find(b=>b.textContent==='修改').click();
+  p.querySelector('.mobilerun-room-list input').value='乙';submit();await wait();assert.equal(writes().length,1,'uncertain reply must be read before route mutation');
+  p.querySelector('.mobilerun-room-list input').value='甲';
+  [...p.querySelectorAll('button')].find(b=>b.textContent==='重新讀取').click();await wait();assert.equal(field.checked,false);assert.equal(writes().length,1);
+  submit();await wait();assert.equal(reply.enabled,false);assert.equal(writes().length,2);
+ }finally{w.close();}
+});
+test('AC-REPLY-SHARED-UNKNOWN-ORDINARY: reverted ordinary reply draft cannot mask an uncertain committed setting',async()=>{
+ const {JSDOM}=require('jsdom'),wait=()=>new Promise(r=>setImmediate(r));
+ const source=readFileSync(resolve(__dirname,'../../admin/booking-panel-core.js'),'utf8'),start=source.indexOf('<details id="bookingReplySettings"');
+ const d=new JSDOM(source.slice(start,source.indexOf('</details>',start)+10),{runScripts:'outside-only'}),w=d.window;
+ let reply={enabled:false,intervalMinutes:60,revision:'s1',rooms:[{id:'a',name:'甲'}]},lost=true;const calls=[];
+ w.MemberAdminSession={get:()=>({config:{mobilerunReplySettingsPreview:true,supabaseUrl:'https://synthetic.test',business:'fixture'},idToken:'synthetic'})};w.BusinessWorkspace={allows:()=>true};
+ w.fetch=async(url,opts)=>{const body=JSON.parse(opts.body);calls.push(body);if(body.action.endsWith('reply.save')){reply={...reply,enabled:body.enabled,intervalMinutes:body.intervalMinutes,revision:'s2'};if(lost){lost=false;throw Error('lost');}}return {ok:true,json:async()=>({ok:true,data:structuredClone(reply)})};};
+ try{
+  w.eval('function canUseBookingSetting(){return true;}\n'+source.slice(source.indexOf('  let replyUi,'),source.indexOf('  async function context()'))+'\nmountReplySettings();');
+  const section=w.document.querySelector('#bookingReplySettings');section.open=true;section.dispatchEvent(new w.Event('toggle'));await wait();
+  const field=section.querySelector('input[type=checkbox]'),submit=()=>section.querySelector('form').dispatchEvent(new w.Event('submit',{cancelable:true}));
+  const writes=()=>calls.filter(c=>c.action.endsWith('reply.save'));
+  field.checked=true;submit();await wait();assert.equal(reply.enabled,true);
+  field.checked=false;submit();await wait();assert.equal(writes().length,1);assert.ok(calls.at(-1).action.endsWith('reply.read'));assert.doesNotMatch(section.textContent,/沒有需要儲存/);
+  section.querySelector('#bookingReplyReload').click();await wait();assert.equal(field.checked,false);assert.equal(writes().length,1);
+  submit();await wait();assert.equal(reply.enabled,false);assert.equal(writes().length,2);
+  assert.ok(calls.every(c=>c.business==='fixture'&&c.idToken==='synthetic'));
+ }finally{w.close();}
+});
+
+test('AC-REPLY-SHARED-ROUTE-RECEIPT: malformed save receipts cannot authorize a reply write, valid legacy recovery remains possible',async()=>{
+ const {JSDOM}=require('jsdom'),wait=()=>new Promise(r=>setImmediate(r));
+ const source=readFileSync(resolve(__dirname,'../../platform/mobilerun-settings.js'),'utf8');
+ for(const malformed of [{mode:'off'},{configured:false},{revision:null},{epoch:null},{activation:{state:'active',enabled:false}},{activation:{state:'legacy',enabled:true}}]){
+  const d=new JSDOM('<dialog></dialog>',{runScripts:'outside-only'}),w=d.window,p=w.document.querySelector('dialog');
+  p.showModal=()=>p.open=true;p.close=()=>p.open=false;
+  let route={configured:true,mode:'dedicated',names:['甲'],revision:'r1',epoch:'e1',testDispatchAvailable:true,activation:{state:'active',enabled:true}};
+  let reply={enabled:false,intervalMinutes:60,revision:'s1',rooms:[{id:'a',name:'甲'}]},bad=true;
+  const calls=[];
+  try{
+   w.eval(source);w.RootMobilerunSettings.open(p,async(action,body)=>{
+    calls.push({action,body});
+    if(action.endsWith('settings.saveEnabled')){
+     route={...route,configured:true,mode:body.enabled?'dedicated':'off',names:body.names,revision:'r2',epoch:'e2',activation:{state:'legacy',enabled:true,contactAuthorizationRequired:false}};
+     reply={...reply,rooms:body.names.map(name=>({id:name,name}))};
+     return {...route,...(bad?malformed:{})};
+    }
+    if(action.endsWith('reply.save'))reply={...reply,enabled:body.enabled,intervalMinutes:body.intervalMinutes,revision:'s2'};
+    return structuredClone(action.includes('.reply.')?reply:route);
+   },{id:'shop',name:'甲商家'});await wait();
+   const section=p.querySelector('.mobilerun-reply-section');section.open=true;await wait();
+   const submit=()=>p.querySelector('#rootMerchantRelayForm').dispatchEvent(new w.Event('submit',{cancelable:true}));
+   const writes=()=>calls.filter(c=>c.action.endsWith('saveEnabled')||c.action.endsWith('reply.save'));
+   const room=()=>p.querySelector('.mobilerun-room-list input');
+   [...p.querySelectorAll('button')].find(b=>b.textContent==='修改').click();room().value='乙';section.querySelector('input[type=checkbox]').checked=true;
+   submit();await wait();
+   assert.equal(writes().length,1,JSON.stringify(malformed));assert.match(p.querySelector('footer').textContent,/重新讀取/);
+   submit();await wait();assert.equal(writes().length,1);
+   bad=false;route={configured:false,mode:'off',names:[],revision:null,epoch:null,testDispatchAvailable:true,activation:{state:'legacy',enabled:true,contactAuthorizationRequired:false}};
+   [...p.querySelectorAll('button')].find(b=>b.textContent==='重新讀取').click();await wait();
+   assert.equal(room().value,'乙');assert.equal(section.querySelector('input[type=checkbox]').checked,true);
+   submit();await wait();assert.equal(writes().length,3);assert.equal(reply.enabled,true);
+  }finally{w.close();}
+ }
 });

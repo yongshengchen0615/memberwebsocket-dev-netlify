@@ -69,6 +69,10 @@ test('reply scan phone adapter requires a live server authorization and submits 
  assert.equal(calls.length,1);
  const body=JSON.parse(calls[0].opts.body);
  assert.equal(body.deviceId,id);assert.equal(body.recordingEnabled,false);
+ assert.equal(body.vision,true,'use screenshot vision to disambiguate native quote UI');
+ assert.equal(body.accessibility,true,'keep independent native accessibility evidence');
+ assert.match(body.task,/screenshot.*native/i);
+ assert.match(body.task,/original booking bubble.*outside the visible screen/i);
  assert.match(body.task,/Never send/);assert.ok(body.outputSchema.properties.observations);
 });
 
@@ -578,6 +582,261 @@ test('AC-REPLY-PROOF-003: bounded anonymous diagnostic stages identify actual fa
   const success=await result(),throws=await result(()=>{throw rawError()});
   assert.deepEqual(success,throws);assert.deepEqual(Object.values(success.proof),[true,true,true,true,true]);
   assert.equal(success.calls.length,5);
-  assert.deepEqual(success.events,[goodDevice,stateEvent('ready'),outcomeEvent('ui_get_before','ok',200),outcomeEvent('device_get_before_tap','ok',200),outcomeEvent('device_ready_before_tap','ready'),outcomeEvent('ui_get_after','ok',200)]);
+  assert.deepEqual(success.events,[goodDevice,stateEvent('ready'),outcomeEvent('ui_get_before','ok',200),outcomeEvent('native_target','unique_target'),outcomeEvent('device_get_before_tap','ok',200),outcomeEvent('device_ready_before_tap','ready'),outcomeEvent('ui_get_after','ok',200),outcomeEvent('native_original','original_verified')]);
  }
+});
+
+test('AC-REPLY-PROOF-004: native LINE full-width row uses only consistently aligned, contained quote and reply bubbles', async()=>{
+ const {nativeDiagnosticTarget,nativeQuoteTarget,nativeQuoteOriginal}=await import('../supabase/functions/mobilerun-booking-relay/native-reply.mjs');
+ const chat='櫃檯通知(測試)', reply='確認預約';
+ const neutral=row=>({...row,boundsInScreen:{...row.boundsInScreen,left:0,right:1080}});
+ const before=screen([neutral(incoming(a,reply))],chat), after=screen([neutral(outgoing(a))],chat);
+ const proof=nativeDiagnosticTarget(before,chat,a);
+ assert.equal(proof.rawStructureOk,true);assert.deepEqual(proof.target?.point,{x:335,y:720});
+ assert.equal(proof.reason,'unique_target');
+ assert.equal(nativeQuoteOriginal(after,chat,a,proof.target),true);
+ assert.deepEqual(nativeQuoteTarget(before,chat,a,reply)?.point,{x:335,y:720});
+ const contradictory=neutral(incoming(a,reply));contradictory.children[1].boundsInScreen={left:600,right:1030,top:830,bottom:915};
+ assert.equal(nativeDiagnosticTarget(screen([contradictory],chat),chat,a).target,null);
+ const uncontained=neutral(incoming(a,reply));uncontained.children[0].boundsInScreen.top=550;
+ assert.equal(nativeDiagnosticTarget(screen([uncontained],chat),chat,a).target,null);
+ const ordinary=neutral(native('chat_ui_row_text_message','',[110,600,565,930],[native('chat_ui_message_text',reply,[140,830,530,915])]));
+ assert.equal(nativeDiagnosticTarget(screen([ordinary],chat),chat,a).target,null);
+});
+
+test('AC-REPLY-PROOF-005: private diagnostic identifies safe closed rejection reasons without quote contents', async()=>{
+ const {nativeDiagnosticTarget}=await import('../supabase/functions/mobilerun-booking-relay/native-reply.mjs');
+ const chat='櫃檯通知(測試)';
+ const cases=[
+  [screen([incoming(),outgoing()],chat),'original_already_visible'],
+  [screen([],chat),'no_native_rows'],
+  [screen([outgoing(b)],chat),'no_incoming_quote'],
+  [screen([incoming(b)],chat),'reference_not_exact'],
+  [screen([incoming(),incoming()],chat),'ambiguous_target'],
+ ];
+ const clipped=incoming();clipped.children[0].boundsInScreen.bottom=950;
+ cases.push([screen([clipped],chat),'quote_geometry_invalid']);
+ for(const [state,reason] of cases){const proof=nativeDiagnosticTarget(state,chat,a);assert.equal(proof.rawStructureOk,true);assert.equal(proof.target,null);assert.equal(proof.reason,reason);assert.ok(!JSON.stringify(proof).includes(a));}
+});
+
+test('AC-REPLY-PROOF-006: private worker reports only bounded native target rejection, never raw UI or extra device actions',async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const deviceId='10000000-0000-4000-8000-000000000098',chat='櫃檯通知(測試)',events=[],calls=[];
+ const privateText='合成勿輸出';
+ const phone=mobilerunPhone({key:'mock-key',deviceId,onNativeDiagnostic:event=>events.push(event),fetchImpl:async(url,opts)=>{
+  calls.push([url,opts.method]);
+  if(url.endsWith('/ui-state'))return Response.json(screen([incoming(b,privateText)],chat));
+  return Response.json({id:deviceId,platform:'android',state:'ready',activeTaskId:null});
+ }});
+ const proof=await phone.nativeQuoteDiagnostic({chat,reference:a},async()=>true);
+ assert.deepEqual(proof,{sameCredentialAccess:true,scopeOk:true,rawStructureOk:true,targetUnique:false,jumpVerified:false});
+ assert.deepEqual(events.filter(e=>e.stage==='native_target'),[{stage:'native_target',outcome:'reference_not_exact'}]);
+ assert.equal(calls.length,2);assert.ok(calls.every(([,method])=>method==='GET'));
+ for(const marker of [a,b,privateText,deviceId,chat,'mock-key'])assert.ok(!JSON.stringify(events).includes(marker));
+});
+
+test('AC-REPLY-PROOF-007: diagnostic after a unique native tap distinguishes missing original and exact content mismatch without logging data',async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const id='10000000-0000-4000-8000-000000000098',chat='櫃檯通知(測試)';
+ for(const [after,reason,verified] of [[screen([outgoing(b)],chat),'original_not_found',false],[screen([outgoing(a,msg(a)+'\nother')],chat),'original_content_mismatch',false],[screen([outgoing(),outgoing()],chat),'ambiguous_original',false],[screen([outgoing()],chat),'original_verified',true]]){
+  const events=[],calls=[];let reads=0;
+  const phone=mobilerunPhone({key:'mock',deviceId:id,onNativeDiagnostic:e=>events.push(e),fetchImpl:async(url,o)=>{
+   calls.push(o.method);if(url.endsWith('/tap'))return new Response(null,{status:204});
+   if(url.endsWith('/ui-state'))return Response.json(++reads===1?screen([incoming()],chat):after);
+   return Response.json({id,platform:'android',state:'ready',activeTaskId:null});
+  }});
+  const proof=await phone.nativeQuoteDiagnostic({chat,reference:a},async()=>true);
+  assert.equal(proof.targetUnique,true);assert.equal(proof.jumpVerified,verified);assert.equal(reads,2);assert.equal(calls.filter(x=>x==='POST').length,1);
+  assert.deepEqual(events.filter(x=>x.stage==='native_original'),[{stage:'native_original',outcome:reason}]);
+  for(const marker of [a,b,chat,id,'other'])assert.ok(!JSON.stringify(events).includes(marker));
+ }
+});
+
+test('AC-REPLY-PROOF-008: alignment fallback requires an actual full-width row and visible contained native quote content',async()=>{
+ const {nativeDiagnosticTarget}=await import('../supabase/functions/mobilerun-booking-relay/native-reply.mjs');
+ const chat='櫃檯通知(測試)';
+ const centered=native('chat_ui_row_text_message','',[180,600,900,930],[
+  native('chat_ui_replied_original','',[190,630,450,810],[native('chat_ui_content_text',msg(a),[200,640,440,800])]),
+  native('chat_ui_message_text','確認預約',[190,830,450,915])]);
+ assert.equal(nativeDiagnosticTarget(screen([centered],chat),chat,a).target,null,'middle-width row must not be inferred as incoming');
+});
+test('AC-REPLY-PROOF-009: hidden, disabled or out-of-card quote content cannot authorize a native tap',async(t)=>{
+ const {nativeDiagnosticTarget}=await import('../supabase/functions/mobilerun-booking-relay/native-reply.mjs');
+ const chat='櫃檯通知(測試)';
+ const hidden=incoming();hidden.children[0].children[0].isVisibleToUser=false;
+ assert.equal(nativeDiagnosticTarget(screen([hidden],chat),chat,a).target,null,'hidden quote text cannot authorize tap');
+ const disabled=incoming();disabled.children[0].children[0].isEnabled=false;
+ assert.equal(nativeDiagnosticTarget(screen([disabled],chat),chat,a).target,null,'disabled quote content cannot authorize tap');
+ const outside=incoming();outside.children[0].children[0].boundsInScreen.left=100;
+ assert.equal(nativeDiagnosticTarget(screen([outside],chat),chat,a).target,null,'quote content outside its native card cannot authorize tap');
+});
+
+test('AC-REPLY-PROOF-010: simultaneous distinct successes independently verify one visible exact reference without ambiguous or duplicate confirmation',async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const deviceId='10000000-0000-4000-8000-000000000098',scanA='10000000-0000-4000-8000-000000000060',scanB='10000000-0000-4000-8000-000000000061',entry={...scope,id:scanA,dispatchLease:b,taskId:'scan-bound'};
+ const ready={id:deviceId,platform:'android',state:'ready',activeTaskId:null};
+ const move=(row,dy)=>{const shifted=({...row,boundsInScreen:{...row.boundsInScreen,top:row.boundsInScreen.top+dy,bottom:row.boundsInScreen.bottom+dy},children:row.children.map(child=>move(child,dy))});return shifted;};
+ const aReply='幫您安排好了', bReply='已完成預約';
+ const tests=[
+  {name:'only second candidate visible',observations:[candidate(a),candidate(b,{replyText:bReply})],before:screen([incoming(b,bReply)]),after:screen([outgoing(b)]),verified:b,point:{x:335,y:720}},
+  {name:'two distinct visible candidates, deterministic scope order',observations:[candidate(b,{replyText:bReply}),candidate(a)],before:screen([incoming(a,aReply),move(incoming(b,bReply),500)]),after:screen([outgoing(a)]),verified:a,point:{x:335,y:720}},
+  {name:'new scan rotates priority when first remains pending',scanId:scanB,observations:[candidate(a),candidate(b,{replyText:bReply})],before:screen([incoming(a,aReply),move(incoming(b,bReply),500)]),after:screen([outgoing(b)]),verified:b,point:{x:335,y:1220}},
+  {name:'ambiguous first quote and independent second candidate',observations:[candidate(a),candidate(b,{replyText:bReply})],before:screen([incoming(a,aReply),move(incoming(a,aReply),400),move(incoming(b,bReply),900)]),after:screen([outgoing(b)]),verified:b,point:{x:335,y:1620}},
+  {name:'conflicting first reply never overrides; exact second eligible',observations:[candidate(a),candidate(a,{classification:'not_success',replyText:'尚未安排'}),candidate(b,{replyText:bReply})],before:screen([incoming(a,aReply),move(incoming(b,bReply),500)]),after:screen([outgoing(b)]),verified:b,point:{x:335,y:1220}},
+  {name:'no visible valid reference, retain review without tap',observations:[candidate(a),candidate(b,{replyText:bReply})],before:screen([incoming(c,aReply)]),after:screen([]),verified:null},
+  {name:'overlapping distinct native quote rectangles cannot authorize physical tap',observations:[candidate(a),candidate(b,{replyText:bReply})],before:screen([incoming(a,aReply),move(incoming(b,bReply),40)]),after:screen([outgoing(a)]),verified:null},
+ ];
+ for(const s of tests){const calls=[];let reads=0;const scanEntry={...entry,id:s.scanId??scanA};const phone=mobilerunPhone({key:'mock',deviceId,authorizeReplyScan:async x=>x.id===scanEntry.id&&x.dispatchLease===b&&x.taskId==='scan-bound',fetchImpl:async(url,o)=>{
+  calls.push([url,o.method,o.body]);
+  if(url.endsWith('/tasks/scan-bound'))return Response.json({task:{id:'scan-bound',deviceId,terminal:true,status:'completed',output:{outcome:'observed',chat:scope.chat,chatUnique:true,observations:s.observations}}});
+  if(url.endsWith('/ui-state'))return Response.json(++reads===1?s.before:s.after);
+  if(url.endsWith('/tap'))return new Response(null,{status:204});
+  return Response.json(ready);
+ }});
+ const result=await phone.inspectReplyScan(scanEntry);assert.deepEqual(result.candidates,s.verified?[s.verified]:[],s.name);
+ assert.deepEqual(new Set(result.review),new Set([a,b].filter(ref=>ref!==s.verified)),s.name);
+ const taps=calls.filter(x=>x[0].endsWith('/tap'));assert.equal(taps.length,s.verified?1:0,s.name);if(s.verified)assert.deepEqual(JSON.parse(taps[0][2]),s.point,s.name);
+ assert.ok(reads<=2,s.name);
+ }
+});
+
+test('AC-REPLY-PROOF-011: overlapping native quote excluded by semantic model still prevents ambiguous target tap',async()=>{
+ const {nativeQuoteTarget,nativeDiagnosticTarget}=await import('../supabase/functions/mobilerun-booking-relay/native-reply.mjs');
+ const chat='櫃檯通知(測試)';
+ const shift=(row,dy)=>({...row,boundsInScreen:{...row.boundsInScreen,top:row.boundsInScreen.top+dy,bottom:row.boundsInScreen.bottom+dy},children:row.children.map(child=>shift(child,dy))});
+ const state=screen([incoming(b,'已完成預約'),shift(incoming(a,'確認預約'),40)],chat);
+ assert.equal(nativeQuoteTarget(state,chat,b,'已完成預約'),null,'other native card intersects the target, independently of model selection');
+ assert.equal(nativeDiagnosticTarget(state,chat,b).target,null);
+ const proof=nativeDiagnosticTarget(screen([incoming(b,'已完成預約'),shift(incoming(a,'確認預約'),450)],chat),chat,b);
+ assert.ok(proof.target,'separate non-intersecting quote in same chat is not ambiguity');
+});
+
+test('AC-REPLY-PROOF-012: overlapping duplicate reference remains ambiguous even when another copy is clear',async()=>{
+ const {nativeQuoteTarget,nativeDiagnosticTarget}=await import('../supabase/functions/mobilerun-booking-relay/native-reply.mjs');
+ const chat='櫃檯通知(測試)',reply='幫您安排好了';
+ const shift=(row,dy)=>({...row,boundsInScreen:{...row.boundsInScreen,top:row.boundsInScreen.top+dy,bottom:row.boundsInScreen.bottom+dy},children:row.children.map(child=>shift(child,dy))});
+ const state=screen([incoming(a,reply),shift(incoming(a,reply),450),shift(incoming(b,'確認預約'),500)],chat);
+ assert.equal(nativeQuoteTarget(state,chat,a,reply),null,'an overlapping duplicate must not be removed from the uniqueness check');
+ const proof=nativeDiagnosticTarget(state,chat,a);
+ assert.equal(proof.target,null);
+ assert.equal(proof.reason,'ambiguous_target');
+});
+
+test('AC-REPLY-PROOF-013: native scroll viewport distinguishes truly offscreen originals from visible quote targets',async()=>{
+ const {nativeDiagnosticTarget,nativeDiagnosticOriginal,nativeQuoteTarget}=await import('../supabase/functions/mobilerun-booking-relay/native-reply.mjs');
+ const chat='櫃檯通知(測試)',reply='幫您安排好了';
+ const list=(rows,bounds=[0,500,1080,2000])=>screen([native('chat_ui_message_list','',bounds,rows,{isScrollable:true})],chat);
+ const outside=list([outgoing(a,msg(a),[460,200,1040,450]),incoming(a,reply)]);
+ const target=nativeDiagnosticTarget(outside,chat,a).target;
+ assert.ok(target,'a full original outside a verified native scroll viewport is not already visible');
+ assert.ok(nativeQuoteTarget(outside,chat,a,reply));
+ assert.equal(nativeDiagnosticOriginal(list([outgoing(a)]),chat,a,target).verified,true,'tap must reveal complete original inside viewport');
+ assert.equal(nativeDiagnosticOriginal(outside,chat,a,target).verified,false,'unchanged clipped original is not a verified jump');
+ const partial=list([outgoing(a,msg(a),[460,350,1040,700]),incoming(a,reply)]);
+ assert.equal(nativeDiagnosticTarget(partial,chat,a).target,null,'any partially visible original remains a blocker');
+ assert.equal(nativeDiagnosticTarget(list([incoming(a,reply)],[0,700,1080,2000]),chat,a).target,null,'clipped quote is never tappable');
+});
+
+test('AC-REPLY-PROOF-014: a visible partial duplicate or unknown native viewport never creates false uniqueness',async()=>{
+ const {nativeDiagnosticTarget,nativeDiagnosticOriginal}=await import('../supabase/functions/mobilerun-booking-relay/native-reply.mjs');
+ const chat='櫃檯通知(測試)',reply='幫您安排好了';
+ const shift=(row,dy)=>({...row,boundsInScreen:{...row.boundsInScreen,top:row.boundsInScreen.top+dy,bottom:row.boundsInScreen.bottom+dy},children:row.children.map(child=>shift(child,dy))});
+ const list=(rows,bounds=[0,700,1080,2000])=>screen([native('chat_ui_message_list','',bounds,rows,{isScrollable:true})],chat);
+ const duplicate=list([incoming(a,reply),shift(incoming(a,reply),500)]);
+ assert.equal(nativeDiagnosticTarget(duplicate,chat,a).target,null,'partially clipped duplicate cannot turn another exact match into a unique target');
+ const original=outgoing(a);original.children=[native('chat_ui_contents','',[0,0,1250,2000],original.children,{isScrollable:true})];
+ assert.equal(nativeDiagnosticTarget(screen([original,incoming()],chat),chat,a).target,null,'invalid scroll ancestry of original is not evidence of absence');
+ const target=nativeDiagnosticTarget(screen([incoming()],chat),chat,a).target;assert.ok(target);
+ assert.equal(nativeDiagnosticOriginal(list([outgoing(a)]),chat,a,target).verified,false,'partial original after tap cannot verify the complete original');
+});
+
+test('AC-REPLY-PROOF-015: independently authenticate co-visible original and incoming native quote without pretending a jump',async()=>{
+ const {nativeDiagnosticTarget,nativeQuoteTarget}=await import('../supabase/functions/mobilerun-booking-relay/native-reply.mjs');
+ const chat='櫃檯通知(測試)',reply='幫您安排好了',full=msg(a);
+ const orig=()=>outgoing(a,full,[460,185,1040,540]);
+ const good=screen([orig(),incoming(a,reply)],chat);
+ const direct=nativeDiagnosticTarget(good,chat,a);
+ assert.equal(direct.reason,'co_visible_verified');assert.equal(direct.directVerified,true);assert.equal(direct.target,null);
+ assert.equal(nativeQuoteTarget(good,chat,a,reply)?.directVerified,true);
+ assert.equal(nativeQuoteTarget(good,chat,a,'其他回覆'),null);
+ const list=(rows,bounds)=>screen([native('chat_ui_message_list','',bounds,rows,{isScrollable:true})],chat);
+ const cases=[
+  screen([outgoing(),incoming(a,reply)],chat), // physically overlapping
+  screen([orig(),incoming(a,reply,full+'\n不同資料')],chat),
+  screen([orig(),incoming(a,reply),orig()],chat),
+  screen([orig(),incoming(a,reply),incoming(a,'尚未安排')],chat),
+  screen([orig(),incoming(a,reply),incoming(a,reply)],chat),
+  screen([orig(),native('chat_ui_row_text_message','',[110,600,565,930],[native('chat_ui_message_text',reply,[140,830,530,915])])],chat),
+  screen([outgoing(a,full,[460,1000,1040,1300]),incoming(a,reply)],chat), // wrong order
+  list([orig(),incoming(a,reply)],[0,400,1080,2000]), // partially clipped original
+  screen([orig(),incoming(a,reply)],'其他群'),
+ ];
+ for(const state of cases){assert.notEqual(nativeDiagnosticTarget(state,chat,a).directVerified,true);assert.equal(nativeQuoteTarget(state,chat,a,reply),null);}
+});
+
+test('AC-REPLY-PROOF-016: co-visible diagnostics prove distinct mode with two native reads, no tap, and recheck live authority',async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const deviceId='10000000-0000-4000-8000-000000000098',chat='櫃檯通知(測試)',reply='幫您安排好了',full=msg(a);
+ const good=screen([outgoing(a,full,[460,185,1040,540]),incoming(a,reply)],chat);
+ for(const scen of [{ok:true},{after:screen([outgoing(a,full+'\n變更',[460,185,1040,540]),incoming(a,reply,full+'\n變更')],chat)},{after:screen([outgoing(a,full,[460,185,1040,540]),incoming(a,'尚未安排')],chat)},{after:screen([incoming(a,reply)],chat)},{revokeAt:5}]){
+   let reads=0,checks=0,events=[],calls=[];
+   const phone=mobilerunPhone({key:'mock',deviceId,onNativeDiagnostic:e=>events.push(e),fetchImpl:async(url,o)=>{
+      calls.push([url,o.method]);assert.equal(o.method,'GET');
+      if(url.endsWith('/ui-state'))return Response.json(++reads===1?good:scen.after??good);
+      return Response.json({id:deviceId,state:'ready',platform:'android',activeTaskId:null});
+   }});
+   const proof=await phone.nativeQuoteDiagnostic({chat,reference:a},async()=>++checks<(scen.revokeAt??Infinity));
+   assert.equal(proof.jumpVerified,false);
+   assert.equal(proof.directVerified,Boolean(scen.ok));
+   assert.equal(reads,2);
+   assert.ok(calls.every(([,m])=>m==='GET'));
+   assert.ok(!JSON.stringify(events).includes(full));assert.ok(!JSON.stringify(events).includes(reply));
+ }
+});
+
+test('AC-REPLY-PROOF-017: co-visible normal semantic scan requires unchanged independently proven native evidence, never taps',async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const deviceId='10000000-0000-4000-8000-000000000098',entry={...scope,id:a,dispatchLease:b,taskId:'scan-bound'};
+ const reply='幫您安排好了',full=msg(a);
+ const good=screen([outgoing(a,full,[460,185,1040,540]),incoming(a,reply)]);
+ for(const scen of [{ok:true},{after:screen([incoming(a,reply)])},{after:screen([outgoing(a,full+'\n變更',[460,185,1040,540]),incoming(a,reply,full+'\n變更')])},{revokeAt:4}]){
+   let reads=0,checks=0;
+   const phone=mobilerunPhone({key:'mock',deviceId,authorizeReplyScan:async()=>++checks<(scen.revokeAt??Infinity),fetchImpl:async(url,o)=>{
+     assert.equal(o.method,'GET');
+     if(url.endsWith('/tasks/scan-bound'))return Response.json({task:{id:'scan-bound',deviceId,terminal:true,status:'completed',output:{outcome:'observed',chat:scope.chat,chatUnique:true,observations:[candidate(a)]}}});
+     if(url.endsWith('/ui-state'))return Response.json(++reads===1?good:scen.after??good);
+     return Response.json({id:deviceId,state:'ready',platform:'android',activeTaskId:null});
+   }});
+   const result=await phone.inspectReplyScan(entry);
+   assert.deepEqual(result.candidates,scen.ok?[a]:[]);
+   if(scen.ok)assert.equal(result.nativeReview?.reference,a);
+ }
+});
+
+test('AC-REPLY-PROOF-018: signed orchestration preserves optional co-visible boolean separately from jump, rejects contradictory or malformed mode',async()=>{
+ const {runNativeDiagnostic,emptyNativeProof}=await import('../supabase/functions/mobilerun-booking-relay/native-diagnostic.mjs');
+ const proven={sameCredentialAccess:true,scopeOk:true,rawStructureOk:true,targetUnique:true,jumpVerified:false,directVerified:true};
+ for(const sample of [proven,{...proven,jumpVerified:true},{...proven,directVerified:'true'},{...proven,scopeOk:false}]){
+  let received;
+  const actual=await runNativeDiagnostic({permit:a,claim:async()=>({lease:b,chat:'櫃檯通知(測試)',reference:c}),authorize:async()=>true,finish:async(_p,_l,result)=>{received=result;return result;},phoneFactory:()=>({nativeQuoteDiagnostic:async()=>sample})});
+  if(sample===proven){assert.deepEqual(received,proven);assert.deepEqual(actual,proven);}
+  else {assert.notEqual(actual.directVerified,true);assert.notEqual(actual.jumpVerified,true);}
+ }
+});
+
+test('AC-REPLY-PROOF-019: directly visible proof cannot ignore screen-edge duplicate native anchors',async()=>{
+ const {nativeDiagnosticTarget,nativeQuoteTarget}=await import('../supabase/functions/mobilerun-booking-relay/native-reply.mjs');
+ const chat='櫃檯通知(測試)',reply='幫您安排好了',full=msg(a);
+ const original=()=>outgoing(a,full,[460,185,1040,540]);
+ const quote=()=>incoming(a,reply);
+ const shift=(node,dy)=>({...node,boundsInScreen:{...node.boundsInScreen,top:node.boundsInScreen.top+dy,bottom:node.boundsInScreen.bottom+dy},children:node.children.map(child=>shift(child,dy))});
+ const cases=[
+  screen([original(),quote(),shift(original(),-300)],chat),
+  screen([original(),quote(),shift(original(),2050)],chat),
+  screen([original(),quote(),shift(quote(),-700)],chat),
+  screen([original(),quote(),shift(quote(),1670)],chat),
+ ];
+ for(const state of cases){assert.notEqual(nativeDiagnosticTarget(state,chat,a).directVerified,true);assert.equal(nativeQuoteTarget(state,chat,a,reply),null);}
+ const entirelyOffscreen=screen([original(),quote(),shift(original(),-600),shift(quote(),2000)],chat);
+ assert.equal(nativeDiagnosticTarget(entirelyOffscreen,chat,a).directVerified,true,'fully outside screen is not visible ambiguity');
 });

@@ -39,7 +39,7 @@ test('AC-MMA-C001: explicit context resolves exact approved owned merchant, neve
 
 test('AC-IDLE-FLP-CONTEXT-001: authorized singleton and explicit merchant project the same idle policy without changing grants',async()=>{
  const h=await setup();try{
-  for(const file of ['20261224121000_portal_idle_policy.sql','20261224121400_member_admin_portal_idle_context.sql'])
+  for(const file of ['20261225001100_portal_idle_policy.sql','20261225001500_member_admin_portal_idle_context.sql'])
    await h.db.exec(fs.readFileSync(path.join(dir,file),'utf8'));
   await h.qualify(other);
   const singleton=await h.review(await h.submit(other,'merchant-singleton','Singleton'),'approved',features(['booking']));

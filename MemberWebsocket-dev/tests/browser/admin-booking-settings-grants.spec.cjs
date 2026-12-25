@@ -128,13 +128,13 @@ test('merchant reply settings use one verified shop and clear stale response aft
  await enabled.check();await section.getByRole('spinbutton',{name:'檢查間隔（分鐘）'}).fill('25');
  await expect(section.getByRole('checkbox',{name:'合成櫃檯群'})).toHaveCount(0);
  await expect(section).toContainText('自動沿用此商家已設定的所有預約轉傳聊天室（1 個）');
- await section.getByRole('button',{name:'儲存辨識設定'}).click();
+ await section.getByRole('button',{name:'儲存',exact:true}).click();
  await expect(section).toContainText('已儲存辨識設定');
  const saved=data.calls.find(c=>c.action==='platform.mobilerun.reply.save');
  expect(saved.payload).toEqual({business:'fixture-merchant',idToken:'local-fixture',enabled:true,intervalMinutes:25,revision:null});
  expect(await section.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
  let release;data.hold={action:'platform.mobilerun.reply.read',wait:new Promise(r=>release=r)};
- await section.getByRole('button',{name:'重新讀取辨識設定'}).click();
+ await section.getByRole('button',{name:'重新讀取',exact:true}).click();
  await expect.poll(()=>data.calls.filter(x=>x.action==='platform.mobilerun.reply.read').length).toBe(2);
  data.operatorCapabilities.bookingSettings.shared=false;
  await page.evaluate(d=>window.BusinessWorkspace.apply(d),{features:data.features,business:{slug:'fixture-merchant',name:'測試商家'},operatorCapabilities:data.operatorCapabilities});
