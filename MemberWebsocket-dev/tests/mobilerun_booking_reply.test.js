@@ -823,3 +823,20 @@ test('AC-REPLY-PROOF-018: signed orchestration preserves optional co-visible boo
   else {assert.notEqual(actual.directVerified,true);assert.notEqual(actual.jumpVerified,true);}
  }
 });
+
+test('AC-REPLY-PROOF-019: directly visible proof cannot ignore screen-edge duplicate native anchors',async()=>{
+ const {nativeDiagnosticTarget,nativeQuoteTarget}=await import('../supabase/functions/mobilerun-booking-relay/native-reply.mjs');
+ const chat='櫃檯通知(測試)',reply='幫您安排好了',full=msg(a);
+ const original=()=>outgoing(a,full,[460,185,1040,540]);
+ const quote=()=>incoming(a,reply);
+ const shift=(node,dy)=>({...node,boundsInScreen:{...node.boundsInScreen,top:node.boundsInScreen.top+dy,bottom:node.boundsInScreen.bottom+dy},children:node.children.map(child=>shift(child,dy))});
+ const cases=[
+  screen([original(),quote(),shift(original(),-300)],chat),
+  screen([original(),quote(),shift(original(),2050)],chat),
+  screen([original(),quote(),shift(quote(),-700)],chat),
+  screen([original(),quote(),shift(quote(),1670)],chat),
+ ];
+ for(const state of cases){assert.notEqual(nativeDiagnosticTarget(state,chat,a).directVerified,true);assert.equal(nativeQuoteTarget(state,chat,a,reply),null);}
+ const entirelyOffscreen=screen([original(),quote(),shift(original(),-600),shift(quote(),2000)],chat);
+ assert.equal(nativeDiagnosticTarget(entirelyOffscreen,chat,a).directVerified,true,'fully outside screen is not visible ambiguity');
+});

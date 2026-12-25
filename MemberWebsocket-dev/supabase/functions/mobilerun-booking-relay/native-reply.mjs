@@ -28,6 +28,15 @@ const intersection=(a,b)=>({left:Math.max(a.left,b.left),right:Math.min(a.right,
 const validArea=b=>b.right>b.left&&b.bottom>b.top;
 const withinViewport=(view,node,bounds)=>{const v=view.viewports.get(node);return v&&!v.unknown&&(!v.clip||(validArea(v.clip)&&contained(bounds,v.clip)));};
 const overlapsViewport=(view,node,bounds)=>{const v=view.viewports.get(node);return v&&!v.unknown&&(!v.clip||(validArea(v.clip)&&intersects(bounds,v.clip)));};
+// A proof anchor must be fully bounded, but a duplicate needs only to
+// intersect the physical screen and a known viewport. Unknown geometry is
+// not evidence of absence. Do not discard clipped nodes using bounded().
+function potentiallyVisible(view,node){
+  const b=node?.boundsInScreen,v=view.viewports.get(node);
+  if(!b||![b.left,b.right,b.top,b.bottom].every(Number.isSafeInteger)||!validArea(b))return true;
+  if(!intersects(b,{left:0,top:0,right:view.screen.width,bottom:view.screen.height}))return false;
+  return !v||v.unknown||!v.clip||(validArea(v.clip)&&intersects(b,v.clip));
+}
 function aligned(bounds,screen){
   const center=(bounds.left+bounds.right)/2/screen.width;
   return center<0.48&&bounds.left<screen.width*0.25?'incoming':center>0.52&&bounds.right>screen.width*0.75?'outgoing':null;
@@ -88,6 +97,10 @@ function quoteTargetDetails(view,ref,checkText){
   const rejected=reason=>({target:null,reason});
   if(!view)return rejected('screen_invalid');
   const visibleOriginals=originals(view,ref);
+  const sameRefMessages=view.nodes.filter(n=>resource(n,'chat_ui_message_text')&&exactLine(n.text,ref)&&potentiallyVisible(view,n));
+  const sameRefQuotes=view.nodes.filter(n=>resource(n,'chat_ui_replied_original')&&potentiallyVisible(view,n)&&
+    descendants(n)?.some(c=>resource(c,'chat_ui_content_text')&&exactLine(c.text,ref)));
+  if(sameRefMessages.length&&!visibleOriginals.length)return rejected('original_already_visible');
   if(!view.nativeRows)return rejected('no_native_rows');
   const matches=[],failures=new Set();
   const incoming=view.rows.filter(row=>row.direction==='incoming'&&row.quotes.length);
@@ -113,7 +126,7 @@ function quoteTargetDetails(view,ref,checkText){
   }
   // An exact matching quote excluded for physical overlap still counts as
   // ambiguous evidence for this reference; never let a second clear copy win.
-  if(matches.length>1||failures.has('ambiguous_target'))return rejected('ambiguous_target');
+  if(matches.length>1||sameRefQuotes.length>1||failures.has('ambiguous_target'))return rejected('ambiguous_target');
   if(visibleOriginals.length){
     // A co-visible proof is a separate, stronger structural match, NOT a
     // successful jump. The native quotation card and the independently
@@ -122,10 +135,7 @@ function quoteTargetDetails(view,ref,checkText){
     // partial/duplicate native anchor or mismatched body stays unverified.
     if(matches.length!==1||visibleOriginals.length!==1)return rejected('original_already_visible');
     const match=matches[0],original=visibleOriginals[0],body=original.texts[0];
-    const sameRefQuotes=view.quoteHits.filter(hit=>descendants(hit.node)?.some(n=>resource(n,'chat_ui_content_text')&&exactLine(n.text,ref)));
-    const sameRefMessages=view.nodes.filter(n=>resource(n,'chat_ui_message_text')&&exactLine(n.text,ref)&&bounded(n,view.screen)&&
-      overlapsViewport(view,n,n.boundsInScreen));
-    if(sameRefQuotes.length!==1||sameRefQuotes[0].node!==match.quote||sameRefMessages.length!==1||sameRefMessages[0]!==body||
+    if(sameRefQuotes.length!==1||sameRefQuotes[0]!==match.quote||sameRefMessages.length!==1||sameRefMessages[0]!==body||
       !withinViewport(view,body,body.boundsInScreen)||!withinViewport(view,match.quote,match.quote.boundsInScreen)||
       original.bounds.bottom>match.row.bounds.top||intersects(original.bounds,match.row.bounds)||body.text!==match.original)
       return rejected('original_already_visible');
