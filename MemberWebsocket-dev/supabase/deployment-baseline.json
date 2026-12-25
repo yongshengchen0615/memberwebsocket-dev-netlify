@@ -402,7 +402,8 @@
     "20261225002000_technician_portal_idle_context.sql",
     "20261225002100_frontdesk_portal_idle_context.sql",
     "20261225002200_member_admin_portal_idle_context.sql",
-    "20261225002300_routed_frontdesk_idle.sql"],
+    "20261225002300_routed_frontdesk_idle.sql",
+    "20261225002350_mobilerun_reply_single_reference_round.sql"],
   "testingOnlyFunctions": ["mobilerun-booking-relay"],
   "functions": [
     "api",
