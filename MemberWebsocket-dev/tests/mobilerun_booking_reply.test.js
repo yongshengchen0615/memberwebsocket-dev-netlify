@@ -840,3 +840,33 @@ test('AC-REPLY-PROOF-019: directly visible proof cannot ignore screen-edge dupli
  const entirelyOffscreen=screen([original(),quote(),shift(original(),-600),shift(quote(),2000)],chat);
  assert.equal(nativeDiagnosticTarget(entirelyOffscreen,chat,a).directVerified,true,'fully outside screen is not visible ambiguity');
 });
+
+test('AC-REPLY-CAPTURE-001: authorized provider task uses one bounded native LINE capture preview only for candidate discovery',async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const deviceId='10000000-0000-4000-8000-000000000098',calls=[];
+ const phone=mobilerunPhone({key:'mock',deviceId,replySubmitBudget:async()=>45000,fetchImpl:async(url,opts)=>{
+   calls.push(JSON.parse(opts.body));return Response.json({id:'synthetic-task'});
+ }});
+ await phone.submitReplyScan({...scope,id:a,dispatchLease:b});
+ assert.equal(calls.length,1,'reuse existing bounded provider task');
+ const task=calls[0];assert.equal(task.maxSteps,30);assert.equal(task.executionTimeout,115);
+ assert.equal(task.vision,true);assert.equal(task.accessibility,true);assert.equal(task.recordingEnabled,false);
+ assert.match(task.task,/at most one LINE built-in chat capture/i);
+ assert.match(task.task,/latest up to 10 message bubbles/i);
+ assert.match(task.task,/preview only.*never save, download, share/i);
+ assert.match(task.task,/candidate discovery only/i);
+ assert.match(task.task,/close the capture preview.*exact chat header/i);
+ assert.match(task.task,/unavailable.*fall back to the existing native quote flow/i);
+ assert.match(task.task,/never.*screenshot.*as.*native anchor/i);
+ assert.deepEqual(Object.keys(task.outputSchema.properties).sort(),['chat','chatUnique','observations','outcome']);
+});
+
+test('AC-REPLY-CAPTURE-002: image-only success never passes normal or review candidate authority',async()=>{
+ const {verifiedReplyDecisions,nativeReviewCandidates}=await load();
+ for(const observation of [candidate(a,{anchor:undefined}),candidate(a,{anchor:anchor(a,{jumpAction:'screenshot'})})]){
+   const output={outcome:'observed',chat:scope.chat,chatUnique:true,observations:[observation]};
+   const decisions=verifiedReplyDecisions(scope,output);
+   assert.deepEqual(decisions,[{reference:a,decision:'review'}]);
+   assert.deepEqual(nativeReviewCandidates(scope,output,decisions),[]);
+ }
+});
