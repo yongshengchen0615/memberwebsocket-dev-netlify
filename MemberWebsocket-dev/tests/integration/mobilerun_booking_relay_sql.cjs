@@ -1923,6 +1923,19 @@ test('AC-REPLY-CONFIRM: real quoted-reply transaction invokes the existing membe
   const staleTask=crypto.randomUUID(),staleLease=crypto.randomUUID();
   await db.query("update platform_private.mobilerun_booking_relay_lanes set phase='owned',lease_id=$2,lease_until=clock_timestamp()+interval '45 seconds' where tenant_id=$1",[other.id,staleLease]);
   await db.query("update platform_private.mobilerun_reply_scans set status='running',provider_task_id=$2 where id=$1",[staleScan,staleTask]);
+  // Three same-store originals: only the middle one receives a legitimate
+  // reply; the two untouched originals must remain pending with no notice.
+  await db.exec('begin');try{
+   const middle=otherBookings[1],scope=await one('select platform_private.mobilerun_reply_scan_scope($1) v',[staleScan]);
+   assert.ok(otherBookings.every(row=>scope.references.includes(row.ref)));
+   const states=async()=>Promise.all(otherBookings.map(row=>one(`select status v from ${os}.bookings where id=$1`,[row.id])));
+   const counts=async()=>Promise.all(otherBookings.map(row=>one(`select count(*)::int v from ${os}.notice_outbox where booking_id=$1 and channel='member' and event_key like '%:confirmed:%'`,[row.id])));
+   const finishMiddle=()=>one('select public.mobilerun_reply_finish_verified($1,$2,$3,$4,$5::uuid[],array[]::uuid[]) v',[other.id,staleLease,staleScan,staleTask,[middle.ref]]);
+   assert.deepEqual(await states(),['pending','pending','pending']);assert.deepEqual(await counts(),[0,0,0]);
+   assert.equal(await finishMiddle(),true);await db.exec('set constraints all immediate'); // exercise deferred outbox before rolling back this scenario
+   assert.deepEqual(await states(),['pending','confirmed','pending']);assert.deepEqual(await counts(),[0,1,0]);
+   assert.equal(await finishMiddle(),false);assert.deepEqual(await counts(),[0,1,0]);
+  }finally{await db.exec('rollback');}
   // Human confirmation before our result uses the original helper/provenance.
   const [cancel,reject,human]=otherBookings;
   await db.query(`update ${os}.bookings set status='cancelled',cancelled_by=$2,cancelled_at=clock_timestamp() where id=$1`,[cancel.id,owner]);
@@ -2346,7 +2359,7 @@ test('AC-REPLY-PROOF-003: real private diagnostic permit is once-only, exact TES
    '20261224090700_mobilerun_reply_scope_fence.sql','20261224090800_mobilerun_reply_worker.sql','20261224090900_mobilerun_reply_review_summary.sql'])await db.exec(migration(file));
   await db.exec(migration('20261213001500_root_native_booking_confirmation.sql').split('-- Keep the production owner')[0]);
   for(const file of ['20261224091000_mobilerun_reply_confirmation.sql','20261224120000_mobilerun_reply_inherit_rooms.sql','20261224120100_mobilerun_reply_warm_cycle.sql',
-   '20261224120200_mobilerun_reply_semantic_review.sql','20261224120300_mobilerun_native_quote_diagnostic.sql','20261225001000_mobilerun_native_covisible_proof.sql'])await db.exec(migration(file));
+   '20261224120200_mobilerun_reply_semantic_review.sql','20261224120300_mobilerun_native_quote_diagnostic.sql','20261225001000_mobilerun_native_covisible_proof.sql','20261225001700_mobilerun_scoped_reply_confirmation_trial.sql'])await db.exec(migration(file));
   assert.equal(await one('select count(*)::int v from platform_private.mobilerun_native_diagnostic_permits'),0,'migration never arms');
   assert.equal(await one('select native_quote_verified v from platform_private.mobilerun_reply_runtime where singleton'),false);
   await db.query("insert into platform_private.tenants(id,runtime_schema,slug,status,name) values($1,$2,'m-ff3d6e0d817f4cb2adb813d01b798e61','active','合成指定測試店'),($3,'other','other','active','其他合成店')",[A,schema,B]);
@@ -2443,6 +2456,52 @@ test('AC-REPLY-PROOF-003: real private diagnostic permit is once-only, exact TES
   const revokedClaim=await claim(revokedDirect);await db.query('update platform_private.super_admins set enabled=false');
   const revokedResult=await finish(revokedDirect,revokedClaim.lease,directProof);
   assert.equal(revokedResult.scopeOk,false);assert.equal(revokedResult.directVerified,false);assert.equal(await gate(),false);
+  // Scoped delivery trial: a verified existing TEST original alone does not
+  // enable any other candidate. Its actual recipient must be this root actor.
+  await db.query('update platform_private.super_admins set enabled=true');
+  await db.exec(`create table ${schema}.members(id uuid primary key,line_user_id text not null)`);
+  const trialProof=await arm(root,A,destination,epoch,directReference);assert.ok(trialProof);
+  assert.equal(await dispatch(trialProof),true);const trialBorrow=await claim(trialProof);assert.ok(trialBorrow);
+  assert.deepEqual(await finish(trialProof,trialBorrow.lease,directProof),directProof);
+  assert.equal(await one("select to_regprocedure('public.platform_mobilerun_reply_trial_arm(text,uuid)') is not null v"),true,'RED: exact one-time trial arm is required');
+  const armTrial=(actor=root,permit=trialProof)=>one('select public.platform_mobilerun_reply_trial_arm($1,$2) v',[actor,permit]);
+  await assert.rejects(armTrial(staff),/PLATFORM_ADMIN_REQUIRED/);
+  assert.equal(await armTrial(),null,'unverified recipient must be denied');
+  await db.query(`insert into ${schema}.members select member_id,$2 from ${schema}.bookings where id=$1`,[third,root]);
+  assert.equal(await one('select public.mobilerun_relay_next_work() v'),null,'previous native proof alone cannot start an actual delivery');
+  const pilot=await armTrial();assert.ok(pilot);assert.equal(await armTrial(),null,'diagnostic proof single-use');
+  const unscopedScan=await one("insert into platform_private.mobilerun_reply_scans(tenant_id,destination_id,revision,route_epoch,refs) select tenant_id,$2,revision,$3,array[$4::uuid] from platform_private.mobilerun_reply_settings where tenant_id=$1 returning id v",[A,otherDest,epoch,directReference]);
+  assert.equal(await one('select platform_private.mobilerun_reply_worker_scan_allowed($1) v',[unscopedScan]),false,'same merchant other configured room cannot become a trial candidate');
+  assert.equal(await gate(),false,'never enable global confirmation');
+  assert.deepEqual(await one('select public.mobilerun_relay_next_work() v'),{tenantId:A,replyRelevant:true});
+  const acquired=await one('select public.mobilerun_relay_acquire_work($1) v',[A]);assert.ok(acquired.lease);assert.equal(acquired.replyRelevant,true);
+  const pp=(a,scan=null,task=null,chat=null,refs=null)=>one('select public.mobilerun_reply_worker($1,$2,$3,$4,$5,null,$6,$7::uuid[]) v',[A,acquired.lease,a,scan,task,chat,refs]);
+  assert.equal(await pp('resume'),true);assert.equal(await pp('ready'),true);
+  const ps=await pp('claim');assert.equal(ps.id,pilot);assert.deepEqual(ps.references,[directReference]);assert.equal(ps.chat,'櫃檯通知(測試)');
+  assert.equal(await pp('authorize',pilot,null,ps.chat,[ref]),false);
+  assert.equal(await pp('authorize',pilot,null,ps.chat,[directReference]),true);
+  const pt='synthetic-one-booking-task';assert.equal(await pp('bind',pilot,pt),true);
+  const finishPilot=(refs)=>one('select public.mobilerun_reply_finish_verified($1,$2,$3,$4,$5::uuid[],array[]::uuid[]) v',[A,acquired.lease,pilot,pt,refs]);
+  assert.equal(await finishPilot([ref]),false,'wrong reference cannot confirm');
+  await db.exec('begin');try{
+   await db.query("update platform_private.mobilerun_reply_scans set created_at=clock_timestamp()-interval '11 minutes',trial_expires_at=clock_timestamp()-interval '1 minute' where id=$1",[pilot]);
+   assert.equal(await finishPilot([directReference]),false,'expired trial cannot confirm');
+  }finally{await db.exec('rollback');}
+  await db.query(`update ${schema}.members set line_user_id=$1`,[staff]);
+  assert.equal(await finishPilot([directReference]),false,'recipient changes fail closed');
+  await db.query(`update ${schema}.members set line_user_id=$1`,[root]);
+  const finishObserved=()=>one('select public.mobilerun_reply_finish_observed($1,$2,$3,$4,$5::uuid[],array[]::uuid[],$6::jsonb) v',[A,acquired.lease,pilot,pt,[directReference],{reference:directReference,decision:'success',text:'已幫您保留'}]);
+  assert.equal(await finishObserved(),true,'canonical observed confirmation used with one current exact reference');
+  assert.equal(await finishObserved(),false,'duplicate provider observation cannot confirm again');
+  assert.equal(await one('select count(*)::int v from platform_private.mobilerun_reply_semantic_records where tenant_id=$1 and reference=$2',[A,directReference]),1);
+  assert.equal(await one(`select status v from ${schema}.bookings where id=$1`,[third]),'confirmed');
+  assert.equal(await one(`select confirmed_by v from ${schema}.bookings where id=$1`,[third]),'system:line-quoted-reply');
+  assert.equal(await finishPilot([directReference]),false,'no duplicate confirmation');
+  assert.equal(await one(`select count(*)::int v from ${schema}.booking_audit_events where action='BOOKING_CONFIRMED' and target_id=$1`,[third]),1);
+  assert.equal(await gate(),false);
+  assert.equal(await one('select status v from platform_private.mobilerun_reply_scans where id=$1',[unscopedScan]),'queued');
+  assert.equal(await one('select platform_private.mobilerun_reply_worker_scan_allowed($1) v',[unscopedScan]),false);
+  assert.equal(await pp('reserve_stop_after_reply',pilot),true,'after a finished trial the managed phone stops even with an unapproved pending reply scan');
 
  }finally{await db.close();}
 });

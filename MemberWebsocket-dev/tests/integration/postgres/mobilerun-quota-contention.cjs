@@ -123,6 +123,7 @@ test('PostgreSQL 17 AC-REPLY-LOCK: quoted confirmation never waits behind an in-
  await db.exec(migrate('20261224120200_mobilerun_reply_semantic_review.sql'));
  await db.exec(migrate('20261224120300_mobilerun_native_quote_diagnostic.sql'));
  await db.exec(migrate('20261225001000_mobilerun_native_covisible_proof.sql'));
+ await db.exec(migrate('20261225001700_mobilerun_scoped_reply_confirmation_trial.sql'));
  assert.equal((await db.query('select native_quote_verified from platform_private.mobilerun_reply_runtime where singleton')).rows[0].native_quote_verified,false,'new migration never enables native capability');
  const a=await db.connect(),b=await db.connect();
  const q=(c,sql,args=[])=>(c.query(sql,args)).then(r=>r.rows[0]?.v);
@@ -240,5 +241,27 @@ test('PostgreSQL 17 AC-REPLY-LOCK: quoted confirmation never waits behind an in-
  assert.ok(results.every(r=>r.jumpVerified===false));
  assert.equal(await q(a,'select lease_id v from platform_private.mobilerun_booking_relay_lanes where tenant_id=$1',[fixed]),null);
  assert.equal(await q(a,`select status v from ${legacy}.bookings where id=$1`,[fixedBooking]),'pending');
+ assert.equal(await q(a,'select native_quote_verified v from platform_private.mobilerun_reply_runtime where singleton'),false);
+ // The scoped TEST trial has one proof, one scan, and one self-recipient.
+ await a.query(`create table ${legacy}.members(id uuid primary key,line_user_id text not null)`);
+ await a.query(`insert into ${legacy}.members select member_id,$2 from ${legacy}.bookings where id=$1`,[fixedBooking,root]);
+ const trialArm=c=>q(c,'select public.platform_mobilerun_reply_trial_arm($1,$2) v',[root,directPermit]);
+ const trials=(await Promise.all([trialArm(a),trialArm(b)])).filter(Boolean);assert.equal(trials.length,1);
+ assert.equal(await q(a,'select native_quote_verified v from platform_private.mobilerun_reply_runtime where singleton'),false);
+ const acquired=await q(a,'select public.mobilerun_relay_acquire_work($1) v',[fixed]);assert.equal(acquired.replyRelevant,true);
+ const worker=(action,scan=null,task=null)=>q(a,'select public.mobilerun_reply_worker($1,$2,$3,$4,$5) v',[fixed,acquired.lease,action,scan,task]);
+ assert.equal(await worker('resume'),true);assert.equal(await worker('ready'),true);
+ const selected=await worker('claim');assert.equal(selected.id,trials[0]);assert.deepEqual(selected.references,[fixedRef]);
+ const task=crypto.randomUUID();assert.equal(await worker('bind',selected.id,task),true);
+ const trialFinish=c=>q(c,'select public.mobilerun_reply_finish_observed($1,$2,$3,$4,$5::uuid[],array[]::uuid[],$6::jsonb) v',[fixed,acquired.lease,selected.id,task,[fixedRef],{reference:fixedRef,decision:'success',text:'已安排'}]);
+ await a.query('begin');try{
+  await a.query(`select id from ${legacy}.members for update`);
+  assert.equal(await trialFinish(b),false,'recipient row locked by another transaction must fail without waiting or notifying');
+  assert.equal(await q(b,`select status v from ${legacy}.bookings where id=$1`,[fixedBooking]),'pending');
+  await a.query('commit');
+ }catch(error){await a.query('rollback');throw error;}
+ assert.deepEqual((await Promise.all([trialFinish(a),trialFinish(b)])).toSorted(),[false,true]);
+ assert.equal(await q(a,`select status v from ${legacy}.bookings where id=$1`,[fixedBooking]),'confirmed');
+ assert.equal(await q(a,`select count(*)::int v from ${legacy}.booking_audit_events where target_id=$1 and action='BOOKING_CONFIRMED'`,[fixedBooking]),1);
  assert.equal(await q(a,'select native_quote_verified v from platform_private.mobilerun_reply_runtime where singleton'),false);
 });
