@@ -10,6 +10,15 @@
   const fields=(id,title,description,fields,extra={})=>({id,title,description,fields,...extra});
   const result=(id,title,description)=>act(id,title,description,'查看模擬結果',{result:true});
   const otp=id=>fields(id,'簡訊驗證','先按發送練習驗證碼，再輸入畫面上的六位數。',[input('otp','驗證碼','6 位數',{pattern:/^123456$/,inputMode:'numeric',maxLength:6})],{sendCode:true});
+  // Evaluate only the existing public edit rules against a synthetic future booking.
+  // No member booking or transaction is read or created by this capability.
+  function canPracticeOnlineEdit({settings,today,now,canModifyOnline}={}){
+    const minimum=Number(settings?.minAdvanceDays??0);
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(String(today||''))||!Number.isFinite(now)||typeof canModifyOnline!=='function'||!Number.isInteger(minimum)||minimum<0||minimum>365)return false;
+    const date=new Date(today+'T00:00:00Z');if(!Number.isFinite(date.getTime())||date.toISOString().slice(0,10)!==today)return false;
+    date.setUTCDate(date.getUTCDate()+Math.max(1,minimum));
+    return canModifyOnline({status:'confirmed',bookingDate:date.toISOString().slice(0,10),startTime:'10:00'},settings,today,now)===true;
+  }
   function buildPracticeJourney(surface,enabled=()=>false){
     const out=[],add=(...steps)=>out.push(...steps),has=key=>enabled(key);
     const monthly=()=>{if(has('tiers'))add(act('monthly','本月階級優惠','查看示例中的活動時間、階級與適用服務。','展開查看說明',{details:'示例：完成60分鐘服務，可加贈12分鐘。符合活動條件才有優惠。'}));};
@@ -66,12 +75,14 @@
       monthly();add(fields('calendar-month','切換月份','用左右按鈕切換練習月份。',[choice('month','月份切換',[['prev','‹ 上一個月'],['next','下一個月 ›']])]),fields('calendar-date','查看休假日與活動','點選日期卡片，查看練習活動。',[choice('date','有活動的日期',[['15','15日・會員活動'],['20','20日・公休']],{disabledValues:['20']})]),act('calendar-details','日期活動','查看當日活動與休假資訊。','查看日期說明',{details:'示例：會員活動依適用時間與服務條件；公休日無預約。'}),act('calendar-today','回本月','回到練習本月。','回到本月'),result('calendar-done','日曆練習完成','正式日曆沒有變動。'));break;
     case 'booking':
       monthly();
+      if(has('noShowPolicy'))add(act('booking-no-show-policy','爽約制度','先閱讀店家本頁規定，再查看練習情境。','查看爽約制度',{details:'寬限時間與累計限制依本頁店家設定。示例：超過寬限時間後不能自行取消，需等待管理員審核；不是由會員自行標記爽約。'}));
       if(!has('bookingBlocked')){
         add(act('booking-notice','預約說明','先閱讀練習預約規則。','確認',{details:'示例：預約日期、項目及服務時間由店家確認。'}),fields('booking-date','選擇預約日期','從練習日期卡片選擇，不占用名額。',[choice('date','可預約日期',[['tomorrow','明日・可預約'],['later','後日・可預約']])]),act('booking-day','日期預約資料','這一天尚有練習名額。','線上預約'),person('booking-person','第一位預約人（本人）'));
         if(has('groupBooking'))add(act('booking-add','多人預約','練習增加第二位預約人，逐位選擇。','增加預約人'),person('booking-companion','第二位預約人'));
         add(time('booking-time',[['10','10:00'],['14','14:00']]),act('booking-review','確認預約內容','核對每位練習預約人、服務、日期與時間。','下一步：選擇優惠',{reviewFrom:'booking-date'}),benefits('booking-benefits'),result('booking-result','模擬預約已送出','未占用名額、未扣點、未發出 LINE 通知。'));
-      }else add(act('booking-blocked','目前無法新增預約','查看店家設定的限制原因。','查看原因',{details:'示例：待確認預約已達上限，現有預約仍可查詢。'}));
+      }else add(act('booking-blocked','目前無法新增預約','查看店家設定的限制原因。','查看原因',{details:has('noShowRestricted')?'示例：因爽約次數達限制，暫時無法線上預約；既有預約仍可查詢。':'示例：待確認預約已達上限，現有預約仍可查詢。'}));
       add(act('booking-history','我的預約','查看練習日期中的預約紀錄。','查看預約資料',{details:'示例：明日10:00・已確認・腳底按摩'}));
+      if(has('noShowHistory'))add(fields('booking-no-show-history','爽約紀錄','點選練習日期查看紀錄。',[choice('date','爽約日期',[['past','昨日・爽約']])]),act('booking-no-show-record','查看爽約資料','查看練習紀錄；不變更正式狀態。','查看預約資料',{details:'示例：已過預約日期、由管理員確認為爽約；可查看原預約資料。'}));
       if(has('modifyBooking'))add(act('booking-edit-open','修改預約','開啟允許修改的示例預約。','修改預約'),person('booking-edit-person','修改預約項目'),time('booking-edit-time',[['14','14:00'],['15','15:00']]),act('booking-edit-review','確認修改內容','核對修改後的練習預約。','下一步：選擇優惠',{reviewFrom:'booking-edit-person'}),benefits('booking-edit-submit'),result('booking-edit-result','模擬改約完成','正式預約不受影響。'));
       if(has('cancelBooking'))add(act('booking-cancel-open','取消預約','開啟允許取消的示例預約。','取消預約'),act('booking-cancel-submit','確認取消預約','核對示例預約。','確認取消（模擬）'),result('booking-cancel-result','模擬取消完成','未取消正式預約或通知任何人。'));
       if(has('bookingReceipt'))add(act('booking-receipt-open','拍攝收據送出審核','在示例已確認預約中開啟收據。','拍攝收據送出審核'),act('booking-receipt-photo','拍攝收據','使用示例收據，不啟用相機。','拍攝收據（模擬）',{details:'示例收據：腳底按摩800元。'}),act('booking-receipt-submit','確認送出審核','已核對示例收據。','送出審核（模擬）'),result('booking-receipt-result','模擬收據送審完成','未上傳相片或變更預約。'));
@@ -191,5 +202,5 @@
     }
     render();return()=>{records=[];container.replaceChildren();delete container.dataset.step;};
   }
-  return {buildPracticeJourney,validatePracticeStep,mount};
+  return {buildPracticeJourney,validatePracticeStep,canPracticeOnlineEdit,mount};
 });

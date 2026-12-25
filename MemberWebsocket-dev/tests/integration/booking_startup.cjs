@@ -22,6 +22,7 @@ if (!process.argv.includes('--fixture')) {
 async function fixture(mode) {
   const errors = [];
   const bookingRenderEvents = [];
+  const practiceReady=[];
   const vc = new VirtualConsole();
   vc.on('jsdomError', error => errors.push(error.message));
   const dom = new JSDOM(fs.readFileSync(path.join(root, 'booking/index.html'), 'utf8'), {
@@ -29,6 +30,7 @@ async function fixture(mode) {
   });
   const w = dom.window;
   w.addEventListener('booking:bookings-rendered', (event) => bookingRenderEvents.push(event.detail));
+  w.addEventListener('user-tour:ready',event=>practiceReady.push(event.detail.practiceCapabilities));
   const el = id => w.document.getElementById(id);
   const tick = ms => new Promise(resolve => setTimeout(resolve, ms));
   let subscriptions = 0;
@@ -261,6 +263,8 @@ async function fixture(mode) {
     }
     assert.equal(el('bookingView').classList.contains('hidden'), false);
     assert.equal(subscriptions, 1);
+    assert.equal(practiceReady.at(-1)?.modifyBooking,true,'future synthetic edit follows actual policy even while cancellation is unavailable');
+    assert.equal(practiceReady.at(-1)?.cancelBooking,false,'unavailable cancellation must not be taught');
     assert.equal(bookingNotice, '測試商家預約說明\n請準時到場', 'Member bootstrap must pass its scoped multiline notice to the renderer');
     assert.ok(bookingRenderEvents.length > 0, 'Bootstrap must publish the signed-in member booking times to calendar');
     assert.deepEqual(

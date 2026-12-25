@@ -239,7 +239,7 @@
         // Linked no-show history is revealed by the date-specific calendar handler.
         if(!document.getElementById('bookingDayModal')?.hasAttribute('data-no-show-history-only'))document.querySelector('.booking-detail-target')?.scrollIntoView?.({block:'center'});
       });
-      window.dispatchEvent(new CustomEvent('user-tour:ready', { detail: { surface: 'booking', profile: state.profile, practiceCapabilities: {groupBooking:Number(state.data.settings?.maxPartySize)>1,cancelBooking:state.data.cancellationMode==='direct',modifyBooking:state.data.cancellationMode==='direct',primaryRequired:Boolean(state.data.settings?.primaryTechnicianId&&state.data.settings?.requirePrimaryTechnician!==false&&state.data.settings?.memberPrimaryOptional!==true),reminder:Boolean(document.getElementById('bookingReminderLeadHours'))} } }));
+      window.dispatchEvent(new CustomEvent('user-tour:ready', { detail: { surface: 'booking', profile: state.profile, practiceCapabilities: bookingPracticeCapabilities() } }));
       window.BookingBenefits?.setServiceContext?.(
         bookingBenefitServiceContext(), window.BookingGroupUI?.partySize?.() || 1
       );
@@ -421,7 +421,7 @@
       state.startupHistory = null;
       if (reusedStartupResult || !loadDayHistory()) renderBookings();
       applySelectionConstraints(false);
-      window.dispatchEvent(new CustomEvent('booking:settings-updated', { detail: { settings: state.data.settings, today: state.data.today, technicians: state.data.technicians } }));
+      window.dispatchEvent(new CustomEvent('booking:settings-updated', { detail: { settings: state.data.settings, today: state.data.today, technicians: state.data.technicians, practiceCapabilities: bookingPracticeCapabilities() } }));
       let pendingGateRefresh = null;
       window.dispatchEvent(new CustomEvent('booking:record-data-changed', { detail: { waitUntil: promise => { pendingGateRefresh = promise; } } }));
       if (pendingGateRefresh && await pendingGateRefresh === false) return false;
@@ -1068,7 +1068,7 @@
       syncServerClock(result.serverNow);
       if (result.settings) {
         state.data.settings = { ...state.data.settings, ...result.settings };
-        window.dispatchEvent(new CustomEvent('booking:settings-updated', { detail: { settings: state.data.settings, today: state.data.today, technicians: state.data.technicians } }));
+        window.dispatchEvent(new CustomEvent('booking:settings-updated', { detail: { settings: state.data.settings, today: state.data.today, technicians: state.data.technicians, practiceCapabilities: bookingPracticeCapabilities() } }));
       }
       // Settings received with the result can close an out-of-policy date.
       if (!current()) return;
@@ -1871,6 +1871,14 @@
 
   function onsiteEditMessage() {
     return String(state.data.settings?.onsiteEditMessage || window.BookingOnsiteEditPolicy.DEFAULT_MESSAGE).trim();
+  }
+
+  function bookingPracticeCapabilities(){
+    const settings=state.data.settings;
+    return {groupBooking:Number(settings?.maxPartySize)>1,cancelBooking:state.data.cancellationMode==='direct',
+      modifyBooking:window.MemberPractice?.canPracticeOnlineEdit?.({settings,today:state.data.today,now:currentServerTimeMs(),canModifyOnline:window.BookingOnsiteEditPolicy?.canModifyOnline})===true,
+      primaryRequired:Boolean(settings?.primaryTechnicianId&&settings?.requirePrimaryTechnician!==false&&settings?.memberPrimaryOptional!==true),
+      reminder:Boolean(els.bookingReminderLeadHours)};
   }
 
   function canEditOnline(booking) {

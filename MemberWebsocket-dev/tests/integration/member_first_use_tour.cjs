@@ -710,3 +710,22 @@ test('R2 blocked booking omits new booking while real requestSubmit is blocked a
 test('R2 direct typed receiver is sufficient and changing an earlier field clears later OTP practice',async()=>{
  const current=await page({surface:'points',query:''});try{await current.ready();const d=current.w.document;d.getElementById('pointTransferButton').disabled=false;d.getElementById('openMemberTour').click();const visited=completePractice(current,(id,p)=>{if(id==='points-lookup')assert.equal(p.querySelector('[data-practice-recipient-picker]').hidden,true);});assert.ok(visited.includes('points-transfer-result'));}finally{current.dom.window.close();}
 });
+test('R2 no-show practice is conditional, permits only mock history view, and closes on updated policy',async()=>{
+ const current=await page({surface:'booking',query:''}),{w,dialog}=current,d=w.document;
+ try {
+   await current.ready();
+   const policy=d.createElement('section');policy.id='bookingNoShowPolicy';policy.textContent='爽約制度';
+   const history=d.createElement('section');history.id='bookingNoShowHistory';history.textContent='爽約紀錄';
+   d.querySelector('main[data-user-tour]').append(policy,history);
+   let writes=0;w.fetch=()=>{writes++;throw Error('write forbidden');};history.addEventListener('click',()=>writes++);
+   d.getElementById('openMemberTour').click();
+   const visited=completePractice(current,(id,p)=>{
+     if(id==='booking-no-show-history'){p.querySelector('.member-practice-actions button:last-child').click();assert.equal(p.dataset.step,id);}
+   });
+   assert.ok(visited.includes('booking-no-show-policy'));assert.ok(visited.includes('booking-no-show-history'));assert.ok(visited.includes('booking-no-show-record'));assert.equal(writes,0);
+   d.getElementById('openMemberTour').click();policy.remove();await tick();
+   assert.equal(dialog.classList.contains('hidden'),true);
+   d.getElementById('openMemberTour').click();const onlyHistory=completePractice(current);
+   assert.ok(!onlyHistory.includes('booking-no-show-policy'));assert.ok(onlyHistory.includes('booking-no-show-history'));
+ }finally{current.dom.window.close();}
+});

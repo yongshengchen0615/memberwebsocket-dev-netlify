@@ -19,3 +19,5 @@ UI 靈感先前已查：https://codepen.io/jon49/pen/QYJYNW 與 https://codepen.
 三遍核對：實際 HTML handler/必要欄位與端點；跨role/scope/無寫入及失效清理；同新SHA完整Node、實際DOM/SQL、治理與remote Chromium/CI；沒有實機結果不聲稱已可驗收。原管理工作旅程不變，資產版本及 reviewed source 僅按實際位元組更新。
 
 新整合版首輪原startup success冷啟動偶發5s逾時，其餘13項皆通過；同一原門檻交替比較前置aa3f862/新19296ef3各3次均通過（前置3.98/4.67/3.36秒、新4.15/3.56/3.47秒）。另確定性關閉document後paired observer仍排程的RED（jsdom錯誤）補上生命週期防護與實際DOM回歸，沒有新增timer或變更原期限。
+
+12/25 恢復修正：核對最新已合併TEST f8f13a1。爽約制度僅在實際頁面顯示時練習，已過日期紀錄可獨立查看並模擬點日期，不冒充會員/管理員操作；進入限制時依真實頁面原因說明爽約或待確認上限，權限/政策改變即清除重開。修改預約與取消為不同能力：使用原 BookingOnsiteEditPolicy 對獨立合成未來預約判斷，不引用真實預約；正式取消仍依既有 direct 狀態。原提醒選單依模擬的有效未來時段練習，非真草稿決定。純源RED兩項→GREEN，實際DOM兩項與原startup success獨立能力通過，無交易或外部操作；待同版全量與審查。

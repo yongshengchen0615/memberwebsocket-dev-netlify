@@ -54,7 +54,7 @@
   let manualPractice = false;
   let previousInert = false;
   let currentCapabilities = {};
-  let practiceBlocked = false;
+  let practiceBookingState = '';
   let currentProfileVerification = false;
   let accessEnded = false;
   let surface = '';
@@ -140,8 +140,8 @@
     window.addEventListener('booking:settings-updated', event=>{
       if(surface!=='booking')return;
       const settings=event.detail?.settings;if(!settings)return;
-      const next={...currentCapabilities,groupBooking:Number(settings.maxPartySize)>1,primaryRequired:Boolean(settings.primaryTechnicianId&&settings.requirePrimaryTechnician!==false&&settings.memberPrimaryOptional!==true)};
-      if(manualPractice&&active&&['groupBooking','primaryRequired'].some(key=>currentCapabilities[key]!==next[key]))close('switch');
+      const next={...currentCapabilities,...event.detail.practiceCapabilities,groupBooking:Number(settings.maxPartySize)>1,primaryRequired:Boolean(settings.primaryTechnicianId&&settings.requirePrimaryTechnician!==false&&settings.memberPrimaryOptional!==true)};
+      if(manualPractice&&active&&['groupBooking','primaryRequired','modifyBooking','cancelBooking','reminder'].some(key=>currentCapabilities[key]!==next[key]))close('switch');
       currentCapabilities=next;
     });
     window.addEventListener('member:access-ended', () => {accessEnded=true;identityGeneration++;verifiedIdentity='';verifiedScope='';storageKey='';checkedKey='';currentCapabilities={};currentProfileVerification=false;if(active)close('switch');});
@@ -375,6 +375,9 @@
       case 'profileEdit': return visible('#editAllProfileButton:enabled');
       case 'receivedHistory': return visible('#memberReceivedBookingHistory > summary');
       case 'bookingBlocked': return visible('#bookingRestrictionNotice,#bookingPendingLimitNotice');
+      case 'noShowPolicy': return visible('#bookingNoShowPolicy');
+      case 'noShowHistory': return visible('#bookingNoShowHistory');
+      case 'noShowRestricted': return visible('#bookingRestrictionNotice');
       case 'benefits': return window.BusinessContext?.allows ? ['points','events'].some(grant=>window.BusinessContext.allows(grant)===true):true;
       case 'snapshotLocation': return visible('#bookingSnapshotLocationRetry:enabled');
       case 'editOtp': return currentProfileVerification;
@@ -390,6 +393,8 @@
     }
   }
 
+  function bookingPracticeState(){return ['bookingBlocked','noShowPolicy','noShowHistory','noShowRestricted'].map(practiceCapability).join(':');}
+
   function open(trigger) {
     if(active)return true;
     if(!window.document?.body||accessEnded||document.body.hasAttribute('data-member-idle-locked'))return false;
@@ -401,13 +406,13 @@
     const first=findStep(0,1),journey=trigger&&window.MemberPractice?.buildPracticeJourney(activeSurface,practiceCapability);
     if(trigger?!journey?.length:first<0)return false;
     opener=trigger;stepIndex=Math.max(0,first);previousInert=Boolean(ui.app.inert);active=true;manualPractice=Boolean(trigger);
-    practiceBlocked=activeSurface==='booking'&&practiceCapability('bookingBlocked');
+    practiceBookingState=activeSurface==='booking'?bookingPracticeState():'';
     ui.memberTourOverlay.classList.remove('hidden');ui.memberTourDialog.classList.remove('hidden');ui.app.inert=true;
     activeObserver=new MutationObserver(records=>{
       if(!active||!window.document?.body)return;
       if(records.every(record=>[ui.memberTourDialog,ui.memberTourOverlay,ui.memberTourFocus].some(node=>node.contains(record.target))))return;
       if(verifiedScope!==currentScope())close('switch');
-      else if(ui.view.classList.contains('hidden')||(manualPractice&&(otherDialogOpen()||(activeSurface==='booking'&&practiceBlocked!==practiceCapability('bookingBlocked')))))close('missing');
+      else if(ui.view.classList.contains('hidden')||(manualPractice&&(otherDialogOpen()||(activeSurface==='booking'&&practiceBookingState!==bookingPracticeState()))))close('missing');
       else if(!manualPractice&&!available(stepIndex))renderStep();
     });
     activeObserver.observe(manualPractice?document.body:ui.view,{subtree:true,childList:true,attributes:true,attributeFilter:['class','hidden','aria-hidden','data-member-allowed','open','aria-pressed','disabled']});
