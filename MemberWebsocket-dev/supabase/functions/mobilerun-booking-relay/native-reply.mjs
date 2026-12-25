@@ -46,7 +46,17 @@ function aligned(bounds,screen){
 // a reply, one native quote, both visible, contained and aligned to one side.
 function rowDirection(bounds,quotes,texts,screen){
   const outer=aligned(bounds,screen);
-  if(outer)return outer;
+  if(outer){
+    // A row container can span much of the display even when its midpoint
+    // leans to one side. Positively opposite native body/quote alignment is
+    // incompatible with that direction; uncertainty is never confirmation.
+    for(const node of [...quotes,...texts]){
+      const child=bounded(node,screen);
+      const side=child&&contained(child,bounds)?aligned(child,screen):null;
+      if(side&&side!==outer)return null;
+    }
+    return outer;
+  }
   if(bounds.left>screen.width*0.05||bounds.right<screen.width*0.95)return null;
   if(texts.length!==1||quotes.length>1)return null;
   const anchors=[...quotes,texts[0]].map(n=>bounded(n,screen));

@@ -3119,24 +3119,31 @@ test('native root uses ordinary confirmed and no-show status filters without eag
 test('native confirmed history shows the quoted-reply source only on collapsed confirmed cards and refreshes with the existing revision',async({page})=>{
  const id='70000000-0000-4000-8000-000000000039',manual='70000000-0000-4000-8000-000000000038';
  let source=false,revision='booking-source-initial',reads=0;
+ const receipts=[{status:'accepted',time:'2026-12-25T09:00:00Z'}];
  const {queueTab}=await openRootPending(page,{syncRevision:()=>revision,onStatusRecords:({ok,body})=>{
   reads++;
   const base={status:body.view,bookingDate:'2099-01-09',startTime:'14:30',endTime:'15:30',
    updatedAt:'2099-01-08T02:00:00.123456Z',items:[{serviceTitle:'合成服務',quantity:1}]};
-  return ok({bookings:[{...base,bookingId:id,memberDisplayName:'合成來源',lineReplyConfirmed:source},
+  return ok({bookings:[{...base,bookingId:id,memberDisplayName:'合成來源',lineReplyConfirmed:source,...(source?{lineReplyMemberNotices:receipts}:{})},
     {...base,bookingId:manual,memberDisplayName:'人工確認'}]});
  },onRecordDetail:({ok,body})=>ok({bookingId:body.bookingId,updatedAt:body.expectedUpdatedAt,frontdeskReplacement:false,
-  contact:{bookingId:body.bookingId},group:{participants:[],partySize:0}})});
+  contact:{bookingId:body.bookingId},group:{participants:[],partySize:0},
+  ...(source&&body.bookingId===id?{lineReplyMemberNotices:receipts}:{})})});
  await queueTab.click();
  await page.locator('[data-booking-filter=confirmed]').click();
  const row=page.locator('#bookingAdminQueue [data-booking-id="'+id+'"]');
  const badge=row.locator('summary .booking-line-reply-confirmed');
+ const notice=row.locator(':scope > .booking-line-reply-member-notice');
  await expect(row).toContainText('合成來源');
  await expect(badge).toHaveCount(0);
+ await expect(notice).toHaveCount(0);
  expect(reads).toBe(1);
  source=true;revision='booking-source-now-confirmed';
  await page.evaluate(()=>window.dispatchEvent(new Event('online')));
  await expect(badge).toHaveText('LINE 聊天室回覆確認');
+ await expect(notice).toHaveCount(1);
+ await expect(notice).toBeHidden();
+ await expect(page.locator(`#bookingAdminQueue [data-booking-id="${manual}"] .booking-line-reply-member-notice`)).toHaveCount(0);
  await expect(page.locator('#bookingAdminQueue [data-booking-id="'+manual+'"] .booking-line-reply-confirmed')).toHaveCount(0);
  expect(reads).toBe(2);
  for(const colorScheme of ['light','dark']){
@@ -3152,8 +3159,13 @@ test('native confirmed history shows the quoted-reply source only on collapsed c
  await row.locator('summary').click();
  await expect(row).toHaveJSProperty('open',true);
  await expect(badge).toBeHidden();
+ await expect(notice).toBeVisible();
+ await expect(notice).toContainText('LINE 回覆確認通知');
+ await expect(notice).toContainText('2026/12/25 17:00｜已送出');
+ expect(await notice.evaluate(el=>el.parentElement.lastElementChild===el)).toBe(true);
  await row.locator('summary').click();
  await expect(badge).toBeVisible();
+ await expect(notice).toBeHidden();
  // A source/booking state change must not leave a formerly confirmed label.
  source=false;revision='booking-source-manual';
  await page.locator('[data-booking-filter=confirmed]').click();
