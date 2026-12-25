@@ -104,3 +104,17 @@ test('UI-456 published operating screens avoid server jargon while preserving tr
  assert.match(read('admin/business-line-settings.js'),/重新核對的資料與剛才儲存的設定不一致；請重試相同操作，避免覆蓋資料。/);
  assert.match(read('platform/index.html'),/到期後管理員與用戶都無法使用；恢復權限不會延長期限/);
 });
+
+test('UI-456 ordinary service errors and notification feedback use plain language without changing status codes',async()=>{
+ const root='supabase/functions/';
+ const {bookingAdminDatabaseError}=await import('../supabase/functions/_shared/booking-admin-database-error.mjs');
+ for (const code of ['57014','55P03'])assert.deepEqual(bookingAdminDatabaseError({code}),{
+  status:503,code:'BOOKING_DATABASE_BUSY',message:'系統暫時忙碌，請先重新整理確認預約狀態，再決定是否重試。'});
+ const api=read(root+'api/index.ts');
+ assert.match(api,/目前不支援此操作，請重新整理後再試。/);
+ assert.match(api,/目前的網站入口未獲授權使用會員服務，請從店家提供的入口開啟。/);
+ assert.match(read(root+'grant-automation/index.ts'),/發放已成功，但 LINE 通知尚未設定。/);
+ assert.match(read(root+'_shared/platform-crypto.mjs'),/CREDENTIAL_STORAGE_UNAVAILABLE', '目前無法安全讀取或保存 LINE 設定，請聯絡平台管理員。'/);
+ for(const f of ['api/index.ts','booking-api/index.ts','booking-admin-api/index.ts','booking-receipt-api/index.ts','_shared/auth-contract.ts','_shared/business-runtime.ts','_shared/platform-handler.mjs'])
+   assert.doesNotMatch(read(root+f),/Supabase server 設定尚未完成|不支援的 API action|此網站來源未被允許使用會員 API|伺服器憑證/);
+});

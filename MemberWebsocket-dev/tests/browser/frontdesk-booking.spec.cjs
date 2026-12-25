@@ -1966,6 +1966,7 @@ for (const scenario of ['hide open rejection', 'reauthenticate after an uncertai
   const different=scenario.startsWith('discard');
   const ids=[];
   const bootstraps=[];
+  let bookingReads=0;
   await page.route('https://fixture.supabase.co/**',async route=>{
    const b=route.request().postDataJSON();let data;
    if(b.action==='frontdesk.public')data={name:'測試商家',frontdesk:{enabled:true,liffId:'2010999999-desk',idlePolicyVersion:2,portalIdleMinutes:30}};
@@ -1973,9 +1974,9 @@ for (const scenario of ['hide open rejection', 'reauthenticate after an uncertai
     bootstraps.push(b);data={staff:{id:b.idToken==='verified-other'?'other-staff':'initial-staff',displayName:b.idToken==='verified-other'?'另一位櫃檯人員':'櫃檯人員',status:'approved',permissionMode:'review'}};
    }else if(b.action==='frontdesk.sync.status')data={revision:'1'};
    else if(b.action==='frontdesk.idle')data={active:true};
-   else if(b.action==='frontdesk.bookings')data={bookings:((!same&&!different&&ids.length)||ids.length>1)?[]:[{
+   else if(b.action==='frontdesk.bookings'){bookingReads++;data={bookings:((!same&&!different&&ids.length)||ids.length>1)?[]:[{
      id:'10000000-0000-4000-8000-000000000001',status:'pending',updatedAt:'2026-12-08T00:00:00Z',
-     name:'測試預約',partySize:1,startAt:'2026-12-08T10:00:00',endAt:'2026-12-08T11:00:00',services:[{title:'測試服務',quantity:1}]}]};
+     name:'測試預約',partySize:1,startAt:'2026-12-08T10:00:00',endAt:'2026-12-08T11:00:00',services:[{title:'測試服務',quantity:1}]}]};}
    else if(b.action==='frontdesk.booking.update'){
     ids.push(b.requestId);if(ids.length===1)return route.abort('failed');data={booking:{status:b.status}};
    }else throw Error('UNEXPECTED_ACTION '+b.action);
@@ -1984,6 +1985,14 @@ for (const scenario of ['hide open rejection', 'reauthenticate after an uncertai
   page.on('dialog',dialog=>dialog.accept());
   await page.goto(base+'/frontdesk/?business=shop-a');
   await expect(page.locator('#bookings')).toContainText('測試預約');
+  // Observe the genuine foreground heartbeat before the intentional uncertain
+  // write. A pending write must suspend background refresh, so waiting for
+  // a new bootstrap after it starts would depend on an uncontrolled race.
+  const first=bootstraps[0];expect(first.portalIdle.operation).toBe('begin');
+  await expect.poll(()=>bootstraps.some(b=>b.portalIdle?.operation==='check')).toBe(true);
+  await expect.poll(()=>bookingReads).toBeGreaterThanOrEqual(2);
+  await expect(page.locator('#bookings')).toContainText('測試預約');
+  expect(assertIdleBootstrapSequence(bootstraps,1)).toEqual([first.portalIdle.key]);
   if(scenario==='hide open rejection'){
    await page.getByRole('button',{name:'拒絕預約',exact:true}).click();
    await expect(page.getByRole('dialog')).toContainText('原預約資料');
@@ -1991,8 +2000,7 @@ for (const scenario of ['hide open rejection', 'reauthenticate after an uncertai
    await page.getByRole('button',{name:'確認預約',exact:true}).click();
    await expect(page.getByRole('button',{name:'重試相同操作'})).toBeVisible();
   }
-  const first=bootstraps[0];expect(first.portalIdle.operation).toBe('begin');
-  await expect.poll(()=>bootstraps.some(b=>b.portalIdle?.operation==='check')).toBe(true);
+  expect(bootstraps.some(b=>b.portalIdle?.operation==='check')).toBe(true);
   expect(assertIdleBootstrapSequence(bootstraps,1)).toEqual([first.portalIdle.key]);
   const beforeHidden=bootstraps.length;
   expect(await page.evaluate(()=>window.liffActivity)).toEqual({init:1,login:0,logout:0,openWindow:0});

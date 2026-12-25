@@ -60,7 +60,7 @@ export async function verifyLineIdTokenContract(args: {
 
   const url = (businessEnv("SUPABASE_URL") || "").trim();
   const key = (businessEnv("SUPABASE_SERVICE_ROLE_KEY") || "").trim();
-  if (!url || !key) throw createError(503, "SUPABASE_CONFIG_MISSING", "Supabase server 設定尚未完成。");
+  if (!url || !key) throw createError(503, "SUPABASE_CONFIG_MISSING", "服務尚未完成設定，請聯絡管理員。");
 
   const { createClient, assertMemberPortalIdle } = await import('./business-runtime.ts');
   const supabase = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });

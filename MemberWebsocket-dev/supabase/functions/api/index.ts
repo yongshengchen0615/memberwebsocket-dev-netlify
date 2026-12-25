@@ -295,7 +295,7 @@ function clientTypeForAction(action: string): ClientType {
   if (action === "user.calendar.bootstrap" || action === "user.calendar.date.details") return "calendar";
   if (action === "user.booking.benefits" || action === "user.booking.event-ticket.claim") return "booking";
   if (action.startsWith("admin.")) return "admin";
-  throw new ApiError(404,"ACTION_NOT_FOUND","不支援的 API action。");
+  throw new ApiError(404,"ACTION_NOT_FOUND","目前不支援此操作，請重新整理後再試。");
 }
 
 async function channelIdFor(clientType: ClientType): Promise<string> {
@@ -348,7 +348,7 @@ async function verifyLineIdToken(idToken: string, clientType: ClientType, allowL
 function dbClient(): SupabaseClient {
   const url = env("SUPABASE_URL");
   const key = env("SUPABASE_SERVICE_ROLE_KEY");
-  if (!url || !key) throw new ApiError(503,"SUPABASE_CONFIG_MISSING","Supabase server 設定尚未完成。");
+  if (!url || !key) throw new ApiError(503,"SUPABASE_CONFIG_MISSING","服務尚未完成設定，請聯絡管理員。");
   return createClient(url,key,{ auth: { persistSession: false, autoRefreshToken: false } });
 }
 
@@ -1874,7 +1874,7 @@ async function pushGrantNotification(
   nativeVisibility?: {points:boolean;events:boolean},
 ): Promise<GrantNotificationResult> {
   const token = await lineMessagingToken(supabase);
-  if (!token) return { status:"failed",message:"LINE Messaging API 尚未設定。" };
+  if (!token) return { status:"failed",message:"LINE 通知尚未設定。" };
 
   const greetingName = asText(memberDisplayName,120) || "會員";
   const announcement = asText(presetMessage,1000);
@@ -2764,7 +2764,7 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
     return { profile,items:visibleItems.filter((item:any) => item.startsOn <= date && (item.endsOn || item.startsOn) >= date) };
   }
 
-  if (!action.startsWith("admin.")) throw new ApiError(404,"ACTION_NOT_FOUND","不支援的 API action。");
+  if (!action.startsWith("admin.")) throw new ApiError(404,"ACTION_NOT_FOUND","目前不支援此操作，請重新整理後再試。");
   const admin = await authorizeAdmin(supabase,identity);
   if(action==='admin.member-event-tickets.catalog'||action==='admin.member-event-tickets.issue'){
     const issue=action==='admin.member-event-tickets.issue';
@@ -3327,13 +3327,13 @@ async function normalizeCalendarUsageRules(supabase: SupabaseClient, item: Json)
     };
   }
 
-  throw new ApiError(404,"ACTION_NOT_FOUND","不支援的 API action。");
+  throw new ApiError(404,"ACTION_NOT_FOUND","目前不支援此操作，請重新整理後再試。");
 }
 
 async function handleRequest(request: Request): Promise<Response> {
   const origin = request.headers.get("Origin");
   try {
-    if (origin && !allowedOrigins().has(origin)) throw new ApiError(403,"ORIGIN_NOT_ALLOWED","此網站來源未被允許使用會員 API。");
+    if (origin && !allowedOrigins().has(origin)) throw new ApiError(403,"ORIGIN_NOT_ALLOWED","目前的網站入口未獲授權使用會員服務，請從店家提供的入口開啟。");
     if (request.method === "OPTIONS") return new Response(null,{ status:204,headers:corsHeaders(origin) });
     if (request.method === "GET") return json(origin,{ ok:true,status:200,data:{ service:"MemberWebsocket Supabase Native",version:"1.0.0" } });
     if (request.method !== "POST") throw new ApiError(405,"METHOD_NOT_ALLOWED","不支援的 HTTP method。");
@@ -3344,9 +3344,9 @@ async function handleRequest(request: Request): Promise<Response> {
     const requestedClientType = asText(body.clientType,20);
     const idToken = asText(body.idToken,10000);
     const testSessionToken = asText(body.testSessionToken,200);
-    if (!action) throw new ApiError(400,"INVALID_ACTION","API action 不合法。");
+    if (!action) throw new ApiError(400,"INVALID_ACTION","無法辨識此操作，請重新整理後再試。");
     const clientType = clientTypeForAction(action);
-    if (requestedClientType && requestedClientType !== clientType) throw new ApiError(400,"CLIENT_TYPE_MISMATCH","Client type 與 API action 不一致。");
+    if (requestedClientType && requestedClientType !== clientType) throw new ApiError(400,"CLIENT_TYPE_MISMATCH","此入口無法執行這項操作，請使用正確的入口。");
     if (!idToken && !(testSessionToken && clientType !== "admin")) throw new ApiError(401,"AUTH_REQUIRED","需要 LINE 登入。");
 
     const supabase = dbClient();

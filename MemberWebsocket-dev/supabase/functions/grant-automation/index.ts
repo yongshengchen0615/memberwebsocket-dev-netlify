@@ -35,7 +35,7 @@ function requireText(value: unknown, label: string, max = 100): string {
 function dbClient(): SupabaseClient {
   const url = env("SUPABASE_URL");
   const key = env("SUPABASE_SERVICE_ROLE_KEY");
-  if (!url || !key) throw new ApiError(503,"SUPABASE_CONFIG_MISSING","Supabase server 設定尚未完成。");
+  if (!url || !key) throw new ApiError(503,"SUPABASE_CONFIG_MISSING","服務尚未完成設定，請聯絡管理員。");
   return createClient(url,key,{ auth:{ persistSession:false,autoRefreshToken:false } });
 }
 function allowedOrigins(): Set<string> {
@@ -120,7 +120,7 @@ async function auditLine(supabase: SupabaseClient, actor: string, target: string
 }
 async function pushLine(supabase: SupabaseClient, actor: string, lineUserId: string, requestId: string, message: string): Promise<Json> {
   const token = await lineToken(supabase);
-  if (!token) return { status:"failed",message:"發放已成功，但 LINE Messaging API 尚未設定。" };
+  if (!token) return { status:"failed",message:"發放已成功，但 LINE 通知尚未設定。" };
   let lineResponse: Response;
   try {
     const flexMessage = buildLineFlexNotice(message,{
@@ -290,7 +290,7 @@ serveBusiness('grant-automation',async (request: Request) => {
   try {
     const body = await readJsonObject(request, MAX_REQUEST_BYTES, ApiError);
     const action = requireText(body.action,"API action",100);
-    if (!["admin.member-grants.add","admin.calendar-items.save","admin.calendar-items.list"].includes(action)) throw new ApiError(404,"ACTION_NOT_FOUND","不支援的 API action。");
+    if (!["admin.member-grants.add","admin.calendar-items.save","admin.calendar-items.list"].includes(action)) throw new ApiError(404,"ACTION_NOT_FOUND","目前不支援此操作，請重新整理後再試。");
     const identity = await verifyAdminIdToken(requireText(body.idToken,"LINE ID token",5000));
     const supabase = dbClient();
     await authorizeAdmin(supabase,identity);

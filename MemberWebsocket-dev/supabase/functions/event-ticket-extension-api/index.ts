@@ -234,7 +234,7 @@ async function saveAdminSetting(origin: string | null, body: Json) {
 serveBusiness('event-ticket-extension-api',async (request) => {
   const origin = request.headers.get("Origin");
   try {
-    if (origin && !allowedOrigins().has(origin)) throw new ApiError(403, "ORIGIN_NOT_ALLOWED", "此網站來源未被允許使用會員 API。");
+    if (origin && !allowedOrigins().has(origin)) throw new ApiError(403, "ORIGIN_NOT_ALLOWED", "目前的網站入口未獲授權使用會員服務，請從店家提供的入口開啟。");
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
     if (request.method !== "POST") throw new ApiError(405, "METHOD_NOT_ALLOWED", "不支援的 HTTP method。");
     const raw = await request.text();

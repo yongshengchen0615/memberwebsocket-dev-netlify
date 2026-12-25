@@ -104,7 +104,7 @@ function activityLinkName(value: unknown): string {
 function dbClient(): SupabaseClient {
   const url = env("SUPABASE_URL");
   const key = env("SUPABASE_SERVICE_ROLE_KEY");
-  if (!url || !key) throw new ApiError(503, "SUPABASE_CONFIG_MISSING", "Supabase server 設定尚未完成。");
+  if (!url || !key) throw new ApiError(503, "SUPABASE_CONFIG_MISSING", "服務尚未完成設定，請聯絡管理員。");
   return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
 }
 
@@ -290,8 +290,8 @@ async function handleRequest(request: Request): Promise<Response> {
     const action = asText(body.action, 80);
     const requestedClientType = asText(body.clientType, 20);
     const idToken = asText(body.idToken, 10000);
-    const clientType: ClientType = action.startsWith("admin.") ? "admin" : action.startsWith("user.") ? "event" : (() => { throw new ApiError(404, "ACTION_NOT_FOUND", "不支援的 API action。"); })();
-    if (requestedClientType && requestedClientType !== clientType) throw new ApiError(400, "CLIENT_TYPE_MISMATCH", "Client type 與 API action 不一致。");
+    const clientType: ClientType = action.startsWith("admin.") ? "admin" : action.startsWith("user.") ? "event" : (() => { throw new ApiError(404, "ACTION_NOT_FOUND", "目前不支援此操作，請重新整理後再試。"); })();
+    if (requestedClientType && requestedClientType !== clientType) throw new ApiError(400, "CLIENT_TYPE_MISMATCH", "此入口無法執行這項操作，請使用正確的入口。");
     if (!idToken) throw new ApiError(401, "AUTH_REQUIRED", "需要 LINE 登入。");
 
     const identity = await verifyLineIdToken(idToken, clientType);
@@ -304,11 +304,11 @@ async function handleRequest(request: Request): Promise<Response> {
       await authorizeAdmin(supabase, identity.lineUserId);
       if (action === "admin.event-ticket-links.list") data = await adminList(supabase);
       else if (action === "admin.event-ticket-links.save") data = await adminSave(supabase, identity.lineUserId, body);
-      else throw new ApiError(404, "ACTION_NOT_FOUND", "不支援的 API action。");
+      else throw new ApiError(404, "ACTION_NOT_FOUND", "目前不支援此操作，請重新整理後再試。");
     } else {
       const member = await requireMember(supabase, identity.lineUserId);
       if (action === "user.event-ticket-links.list") data = await memberList(supabase, member, body);
-      else throw new ApiError(404, "ACTION_NOT_FOUND", "不支援的 API action。");
+      else throw new ApiError(404, "ACTION_NOT_FOUND", "目前不支援此操作，請重新整理後再試。");
     }
     return json(origin, { ok: true, status: 200, data }, 200);
   } catch (error) {
