@@ -196,11 +196,13 @@ async function termsForMember(supabase: SupabaseClient, member: any, includeCont
   const scopes = member?.is_test_account === true ? ["e2e", "production"] : ["production"];
   let terms: any = null;
   for (const scope of scopes) {
-    let query = supabase.from("membership_terms")
-      .select(includeContent ? "id,scope,e2e_member_id,version,title,summary,body,required,effective_at,reconsent_existing,activated_at"
-        : "id,scope,e2e_member_id,version,required,effective_at,reconsent_existing,activated_at")
-      .eq("scope", scope)
-      .eq("status", "active");
+    // Preserve literal projections for the PostgREST type-level parser.
+    // A union inside select() parses shared prefixes instead of complete lists.
+    const table = supabase.from("membership_terms");
+    const projected = includeContent
+      ? table.select("id,scope,e2e_member_id,version,title,summary,body,required,effective_at,reconsent_existing,activated_at")
+      : table.select("id,scope,e2e_member_id,version,required,effective_at,reconsent_existing,activated_at");
+    let query = projected.eq("scope", scope).eq("status", "active");
     if (scope === "e2e") query = query.eq("e2e_member_id", member.id);
     const result = await query.maybeSingle();
     if (result.error) throw new ApiError(503, "TERMS_UNAVAILABLE", "暫時無法讀取會員條款。");
