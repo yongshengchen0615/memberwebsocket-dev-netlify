@@ -268,13 +268,22 @@
     };
   }
 
-  async function startAdminScope(config,request,onExpire){
+  async function startAdminScope(config,request,onExpire,current=()=>true){
     if(!config.business||!Number.isSafeInteger(config.portalIdleMinutes)||config.portalIdleMinutes<1)return null;
     const send=portalIdle=>request('platform.admin.idle',{business:config.business,portalIdle});
     const page=createPage({...config,portalIdleRole:'admin',portalIdlePolicyVersion:2},onExpire,send);
     const attempt=await page.prepare();
-    try{await page.claim(attempt,a=>send(page.marker('begin',a)));if(!page.start(attempt))throw Object.assign(Error('登入工作階段已閒置逾時。'),{code:'PORTAL_IDLE_EXPIRED'});return page;}
-    catch(error){if(error?.code?.startsWith('PORTAL_IDLE_')||error?.code==='MEMBER_IDLE_EXPIRED'||attempt.resume){page.invalidate(attempt);page.lock();}throw error;}
+    try{
+      if(!current()){page.stop();return null;}
+      await page.claim(attempt,a=>send(page.marker('begin',a)));
+      if(!current()){page.stop();return null;}
+      if(!page.start(attempt))throw Object.assign(Error('登入工作階段已閒置逾時。'),{code:'PORTAL_IDLE_EXPIRED'});
+      return page;
+    }catch(error){
+      if(!current()){page.stop();return null;}
+      if(error?.code?.startsWith('PORTAL_IDLE_')||error?.code==='MEMBER_IDLE_EXPIRED'||attempt.resume){page.invalidate(attempt);page.lock();}
+      throw error;
+    }
   }
   function lockAdminScope(config){const page=createPage({...config,portalIdleRole:'admin',portalIdlePolicyVersion:2},()=>{});page.lock();return page;}
   host.MemberSurfaceIdle = { create, createPage, startAdminScope,lockAdminScope };

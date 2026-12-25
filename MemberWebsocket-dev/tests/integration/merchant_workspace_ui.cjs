@@ -699,3 +699,65 @@ test('AC-IDLE-FLP-ADMIN-UI: selected ordinary settings establish marker; changin
  }finally{blank.close();}
  const rootScope=await mount({merchant:false,includeIdle:true,idleMinutes:3});try{assert.equal(rootScope.calls.some(b=>b.action==='platform.admin.idle'||b.portalIdle),false);}finally{rootScope.close();}
 });
+
+
+// A delayed begin can settle after the merchant selector has already moved on.
+for(const next of ['', 'merchant-b','merchant-a'])test('AC-IDLE-FLP-ADMIN-RACE: deferred begin after '+(next||'deselection')+' cannot affect current workspace',async()=>{
+ const shops=[application('a'),application('b')];let release,blocked=true;
+ const h=await mount({q:qualification(),applications:shops,includeIdle:true,handler(input){
+  if(input.action==='platform.business.public')return {portalIdlePolicy:{admin:input.business==='merchant-a'?1:3}};
+  if(input.action==='platform.admin.idle'){
+   if(input.business==='merchant-a'&&blocked){blocked=false;return new Promise(resolve=>{release=resolve;});}
+   return {active:true};
+  }
+  if(input.action==='platform.application.bootstrap')return {tenant:shops.find(s=>s.slug===input.business).tenant,application:{status:'approved'}};
+ }});
+ try{
+  const selector=h.d.querySelector('#merchantSharedBusinessSelect');
+  const select=value=>{selector.value=value;selector.dispatchEvent(new h.w.Event('change',{bubbles:true}));};
+  select('merchant-a');await settle();assert.ok(release);
+  if(next==='merchant-a'){select('merchant-b');await settle();}
+  select(next);await settle();
+  const expectedMarker=next?h.w.MemberSurfaceIdle.activeAdminMarker(next)?.key:undefined;
+  if(next)assert.ok(expectedMarker,'current selection has its own claimed marker');
+  const before=h.calls.filter(x=>x.action==='platform.application.bootstrap').length;
+  release({active:true});await settle();
+  assert.equal(h.calls.filter(x=>x.action==='platform.application.bootstrap').length,before,'stale begin must not bootstrap old selection');
+  assert.equal(selector.value,next);
+  assert.equal(h.d.getElementById('memberIdleView'),null);
+  if(next)assert.equal(h.w.MemberSurfaceIdle.activeAdminMarker(next)?.key,expectedMarker);
+  // Advance only the stale A deadline. The currently selected B must not be
+  // logged out; for reselecting A, don't expire the legitimate current timer.
+  if(next!=='merchant-a'){
+   const localNow=h.w.Date.now();h.w.Date.now=()=>localNow+61_000;
+   h.w.dispatchEvent(new h.w.Event('focus'));await settle();
+   assert.equal(selector.value,next);
+   assert.equal(h.d.getElementById('memberIdleView'),null);
+  }
+ }finally{release?.({active:true});await settle();h.close();}
+});
+
+test('AC-IDLE-FLP-ADMIN-RACE: a late idle rejection cannot lock the newly selected merchant',async()=>{
+ const shops=[application('a'),application('b')];let release;
+ const h=await mount({q:qualification(),applications:shops,includeIdle:true,handler(input){
+  if(input.action==='platform.business.public')return {portalIdlePolicy:{admin:3}};
+  if(input.action==='platform.admin.idle'){
+   if(input.business==='merchant-a')return new Promise(resolve=>{release=resolve;});
+   return {active:true};
+  }
+  if(input.action==='platform.application.bootstrap')return {tenant:shops.find(s=>s.slug===input.business).tenant,application:{status:'approved'}};
+ }});
+ try{
+  const selector=h.d.querySelector('#merchantSharedBusinessSelect');
+  const select=value=>{selector.value=value;selector.dispatchEvent(new h.w.Event('change',{bubbles:true}));};
+  select('merchant-a');await settle();assert.ok(release);
+  select('merchant-b');await settle();
+  const marker=h.w.MemberSurfaceIdle.activeAdminMarker('merchant-b')?.key;assert.ok(marker);
+  release({status:401,error:{code:'PORTAL_IDLE_EXPIRED',message:'late expired A'}});
+  await settle();
+  assert.equal(selector.value,'merchant-b');
+  assert.equal(h.w.MemberSurfaceIdle.activeAdminMarker('merchant-b')?.key,marker);
+  assert.equal(h.d.getElementById('memberIdleView'),null);
+  assert.equal(h.d.getElementById('qualificationWorkspace').hidden,false);
+ }finally{release?.({active:true});await settle();h.close();}
+});

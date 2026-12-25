@@ -5,7 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname, '../platform/app.js'), 'utf8');
-const begin = source.indexOf('  async function request(action, payload = {}) {');
+const begin = source.indexOf('  async function request(action, payload = {}, scopeCurrent = null) {');
 const end = source.indexOf('  function featureRequirements()', begin);
 assert.ok(begin >= 0 && end > begin, 'platform request must remain independently testable');
 const requestExpression = '(' + source.slice(begin, end).trim() + ')';

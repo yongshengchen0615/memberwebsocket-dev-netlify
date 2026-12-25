@@ -2252,7 +2252,9 @@
   function uncertainError() { return Object.assign(new Error('儲存結果尚未確認。請重試同一操作，避免重複建立。'),{uncertain:true}); }
   // Only user-initiated mutations use blocking Loading; rootSync, account
   // status and merchant discovery polling must remain non-blocking.
-  async function request(action, payload = {}) {
+  async function request(action, payload = {}, scopeCurrent = null) {
+    const staleScope=()=>Object.assign(Error('商家已切換。'),{code:'STALE_MERCHANT_SCOPE'});
+    if(scopeCurrent&&!scopeCurrent())throw staleScope();
     // Keep the transport independently testable; do not rely on a module
     // global or a DOM while gateway/auth failure tests execute in isolation.
     const foregroundWrites = new Set([
@@ -2304,6 +2306,7 @@
       catch { throw uncertainError(); }
       let body;
       try { body=await response.json(); } catch { throw uncertainError(); }
+      if(scopeCurrent&&!scopeCurrent())throw staleScope();
       if(portalIdle&&requestCredential!==state.idToken)throw Object.assign(Error('登入工作階段已結束。'),{code:'PORTAL_IDLE_EXPIRED'});
       if (!response.ok || !body.ok) {
         if(merchantEntry&&body.error?.code?.startsWith('PORTAL_IDLE_')){adminIdleScope?.invalidate();showLoginGate('登入工作階段已閒置逾時。');if(adminIdleScope)adminIdleScope.lock();else if(idleTarget)adminIdleScope=window.MemberSurfaceIdle?.lockAdminScope({...state.config,business:idleTarget});throw Object.assign(Error(body.error.message||'登入工作階段已結束。'),{code:body.error.code});}
@@ -3760,7 +3763,7 @@
     if(!isAccount()||state.qualification?.status!=='approved')return;
     if(adminIdleScope&&!adminIdleScope.active())return;
     const option=slug ? state.ownerApplications.find(item=>item.slug===slug && configurableMerchant(item)) : null;
-    if(slug && !option){resetCentralMerchant('此商家目前沒有設定權限，請重新選擇。');return;}
+    if(slug && !option){adminIdleScope?.stop();adminIdleScope=null;resetCentralMerchant('此商家目前沒有設定權限，請重新選擇。');return;}
     if(centralMerchantSlug===slug && centralMerchantTenant){
       if(focus)el('merchantUnifiedLineSettings')?.scrollIntoView?.({block:'start',behavior:'smooth'});
       return;
@@ -3776,19 +3779,23 @@
       try{const url=new URL(location.href);url.searchParams.delete('merchant');url.searchParams.delete('settings');history.replaceState(history.state,'',url.href);}catch{}
       return;
     }
+    adminIdleScope?.stop();adminIdleScope=null;
     resetCentralMerchant();
     const epoch=centralMerchantEpoch,select=el('merchantSharedBusinessSelect');
     centralMerchantSlug=slug;select.value=slug;
+    const current=()=>workspaceAlive()&&epoch===centralMerchantEpoch&&centralMerchantSlug===slug;
+    const scopedRequest=(action,payload)=>request(action,payload,current);
     el('merchantUnifiedLineStatus').textContent='正在載入「'+(option.tenant?.name||option.businessName)+'」的設定…';
     if(focus)el('merchantUnifiedLineSettings')?.scrollIntoView?.({block:'start',behavior:'smooth'});
     try {
       if(window.MemberSurfaceIdle?.startAdminScope){
-        const settings=await request('platform.business.public',{business:slug});
-        if(!workspaceAlive()||epoch!==centralMerchantEpoch||centralMerchantSlug!==slug)return;
-        adminIdleScope?.stop();
-        adminIdleScope=await window.MemberSurfaceIdle.startAdminScope({...state.config,business:slug,portalIdleMinutes:settings.portalIdlePolicy?.admin??null},request,()=>showLoginGate('登入工作階段已閒置逾時。'));
+        const settings=await scopedRequest('platform.business.public',{business:slug});
+        if(!current())return;
+        const scope=await window.MemberSurfaceIdle.startAdminScope({...state.config,business:slug,portalIdleMinutes:settings.portalIdlePolicy?.admin??null},scopedRequest,()=>{if(current())showLoginGate('登入工作階段已閒置逾時。');},current);
+        if(!current()){scope?.stop();return;}
+        adminIdleScope=scope;
       }
-      const result=await request('platform.application.bootstrap',{business:slug});
+      const result=await scopedRequest('platform.application.bootstrap',{business:slug});
       if(!workspaceAlive()||epoch!==centralMerchantEpoch || centralMerchantSlug!==slug)return;
       const tenant=result.tenant;
       if(!tenant||tenant.slug!==slug||result.application?.status!=='approved'||tenant.status!=='active'||tenant.expired)
@@ -3797,7 +3804,7 @@
       const lineRoot=el('merchantCentralLineMount'),sharedRoot=el('merchantCentralSharedLineSettings');
       if(!lineRoot || !sharedRoot || !window.BusinessLineSettings?.mount)throw Error('會員端 LINE 設定元件尚未載入，請重新整理。');
       window.BusinessLineSettings.mount({root:lineRoot,sharedRoot,data:{tenant},
-        request:(action,payload)=>request(action,{...payload,business:slug}),
+        request:(action,payload)=>scopedRequest(action,{...payload,business:slug}),
         onNameUpdate:updated=>{
           if(!workspaceAlive()||epoch!==centralMerchantEpoch||centralMerchantSlug!==slug||updated.id!==centralMerchantTenant?.id)return;
           el('merchantUnifiedLineStatus').textContent='目前編輯：'+updated.name+'（'+slug+'）。會員端 LINE 設定僅套用於這間商家。';
@@ -3814,7 +3821,8 @@
       el('merchantUnifiedLineStatus').textContent='目前編輯：'+tenant.name+'（'+slug+'）。會員端 LINE 設定僅套用於這間商家。';
       try {const url=new URL(location.href);url.searchParams.set('settings','shared');url.searchParams.set('merchant',slug);history.replaceState(history.state,'',url.href);}catch{}
     } catch(error) {
-      if(!workspaceAlive()||epoch!==centralMerchantEpoch)return;
+      if(!current())return;
+      adminIdleScope?.stop();adminIdleScope=null;
       resetCentralMerchant('無法載入商家設定：'+error.message);
     }
   }
