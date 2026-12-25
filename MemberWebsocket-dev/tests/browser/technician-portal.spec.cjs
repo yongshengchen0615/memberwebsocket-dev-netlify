@@ -667,7 +667,7 @@ test('admin-managed holidays are labelled, visually distinct and read-only for t
   ]);
 });
 
-test('large text fits the technician schedule and an actual schedule control remains usable',async({page})=>{
+test('large text fits the technician schedule and an actual schedule control remains usable',async({page},info)=>{
  const fixture=await mockPortal(page,{width:320});
  fixture.application={status:'approved',linked:true,displayName:'大型文字的測試技師名稱'};
  await page.goto(origin+'/technician/?business=shop-a');
@@ -675,6 +675,26 @@ test('large text fits the technician schedule and an actual schedule control rem
  await page.evaluate(()=>document.documentElement.style.fontSize='200%');
  const save=page.getByRole('button',{name:'儲存工作時間'});
  await expect(save).toBeVisible();
+ for(const theme of ['light','dark']){
+  await page.evaluate(theme=>window.LumenTheme.set(theme),theme);
+  for(const viewport of [{width:320,height:844},{width:360,height:800},{width:768,height:1024},{width:844,height:390}]){
+   await page.setViewportSize(viewport);
+   await save.focus();
+   const audit=await save.evaluate(b=>{
+    const box=b.getBoundingClientRect(),style=getComputedStyle(b);
+    const bg=getComputedStyle(b.closest('.portal-card')).backgroundColor;
+    const rgb=s=>s.match(/[\d.]+/g).slice(0,3).map(Number);
+    const lum=s=>rgb(s).map(v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;}).reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0);
+    const ratio=(x,y)=>(Math.max(lum(x),lum(y))+.05)/(Math.min(lum(x),lum(y))+.05);
+    return {fits:document.documentElement.scrollWidth<=innerWidth+1&&box.left>=0&&box.right<=innerWidth+1&&b.scrollWidth<=b.clientWidth+1&&b.scrollHeight<=b.clientHeight+1,focus:ratio(style.outlineColor,bg),style:style.outlineStyle};
+   });
+   expect(audit.fits,theme+' '+viewport.width+' technician save').toBe(true);
+   // Focus ring is adjacent to the containing card, not to the button fill.
+   expect(audit.style).toBe('solid');expect(audit.focus).toBeGreaterThanOrEqual(3);
+   if(viewport.width===320||viewport.width===768) await info.attach(`technician-large-${theme}-${viewport.width}`,{body:await page.screenshot({fullPage:true}),contentType:'image/png'});
+  }
+ }
+ await page.setViewportSize({width:320,height:844});
  expect(await save.evaluate(b=>{
   const box=b.getBoundingClientRect();
   return document.documentElement.scrollWidth<=innerWidth&&box.left>=0&&box.right<=innerWidth+1

@@ -2297,7 +2297,7 @@
     try {
       const url = new URL(state.config.supabaseFunctionUrl);
       url.pathname = url.pathname.replace(/\/api\/?$/, '/platform-api');
-      if (!url.pathname.endsWith('/platform-api')) throw new Error('總管理員 API 設定不正確。');
+      if (!url.pathname.endsWith('/platform-api')) throw new Error('總管理端服務入口設定不正確，請檢查平台設定。');
       const requestCredential=state.idToken;
       const idleTarget=merchantEntry?(payload.business||selectedBusiness):null;
       const portalIdle=merchantEntry&&idleTarget?(payload.portalIdle||window.MemberSurfaceIdle?.activeAdminMarker?.(idleTarget)):undefined;

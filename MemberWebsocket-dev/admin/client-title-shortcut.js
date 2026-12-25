@@ -72,7 +72,7 @@
     const url = new URL(config.supabaseFunctionUrl);
     url.pathname = url.pathname.replace(/\/api\/?$/, '/platform-api');
     if (!url.pathname.endsWith('/platform-api') || url.protocol !== 'https:')
-      throw new Error('管理端 API 設定不正確。');
+      throw new Error('管理端服務入口設定不正確，請聯絡總管理員。');
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 20000);
     try {

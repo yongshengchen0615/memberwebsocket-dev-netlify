@@ -9,7 +9,7 @@ html[data-theme] body.line-auth-standalone {
     max(24px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
   background: var(--theme-bg);
   color: var(--theme-text);
-  font: 16px/1.65 system-ui, -apple-system, "Noto Sans TC", sans-serif;
+  font: 1rem/1.65 system-ui, -apple-system, "Noto Sans TC", sans-serif;
 }
 .line-auth-standalone *, .line-auth-standalone *::before, .line-auth-standalone *::after { box-sizing: border-box; }
 .line-auth-standalone main {

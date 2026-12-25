@@ -54,6 +54,9 @@ test('UI-456 user-visible introductory and credential copy is plain without obsc
    assert.match(html,/LIFF ID/);
    assert.doesNotMatch(html,/憑證只儲存在後端/);
  }
+ const recipient=read('admin/merchant-notification-self.html');
+ assert.match(recipient,/登入管理端的 LINE 帳號可以不同。/);
+ assert.doesNotMatch(recipient,/Provider|LIFF/);
 });
 
 test('UI-456 response messages keep DATABASE_ERROR status/code but use clear next steps',()=>{
@@ -73,5 +76,21 @@ test('UI-456 response messages keep DATABASE_ERROR status/code but use clear nex
    const text=read('supabase/functions/'+file);
    assert.match(text,new RegExp('ApiError\\(500,\\s*"DATABASE_ERROR",\\s*"目前無法確認'+operation+'結果，請先查看紀錄，避免重複操作。"'),file);
    assert.doesNotMatch(text,/"DATABASE_ERROR",\s*"資料庫暫時無法完成/,file);
+ }
+});
+
+test('UI-456 configuration failures retain code and tell the person how to recover without developer terminology',()=>{
+ const member=read('member-system.js');
+ assert.match(member,/clientError\('CONFIG_ERROR', '平台連線網址尚未設定，請聯絡總管理員。'\)/);
+ assert.match(member,/clientError\('AUTH_REQUIRED', '無法確認 LINE 登入身分，請重新開啟原入口；若仍無法登入，請聯絡店家或管理員。'\)/);
+ assert.doesNotMatch(member,/clientError\('[^']+', '[^']*(Supabase|Edge Function|ID token|openid scope)/);
+ const booking=read('booking/common.js');
+ assert.match(booking,/clientError\('CONFIG_INVALID', '預約服務入口與平台設定不一致，請聯絡店家。'\)/);
+ assert.doesNotMatch(booking,/clientError\('[^']+', '[^']*Supabase/);
+ for(const f of ['platform/app.js','admin/frontdesk-settings/frontdesk-settings-page.js','admin/client-title-shortcut.js']){
+  assert.doesNotMatch(read(f),/new Error\('[^']*API 設定不正確/);
+ }
+ for(const f of ['admin/merchant-admin-request.js','admin/merchant-notification-self.js','admin/notification-recipient-link.js','admin/native-admin-workbench.js']){
+   assert.doesNotMatch(read(f),/Error\('[^']*(openid scope|ID token|API 設定不正確)/,f);
  }
 });

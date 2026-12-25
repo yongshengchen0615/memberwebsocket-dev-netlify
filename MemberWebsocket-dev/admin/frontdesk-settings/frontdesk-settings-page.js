@@ -143,7 +143,7 @@
     try {
     const endpoint = new URL(config.supabaseFunctionUrl);
     endpoint.pathname = endpoint.pathname.replace(/\/api\/?$/, '/platform-api');
-    if (!endpoint.pathname.endsWith('/platform-api')) throw new Error('商家 API 設定不正確。');
+    if (!endpoint.pathname.endsWith('/platform-api')) throw new Error('商家服務入口設定不正確，請聯絡總管理員。');
     let response;
     try {
       response = await fetch(endpoint.href, {
@@ -256,7 +256,7 @@
         return;
       }
       idToken = window.liff.getIDToken() || '';
-      if (!idToken) throw new Error('無法取得 LINE 身分憑證，請確認 openid 權限。');
+      if (!idToken) throw new Error('無法確認 LINE 登入身分，請重新開啟原入口；若仍無法登入，請聯絡總管理員。');
       if(window.MemberSurfaceIdle?.startAdminScope)adminIdleScope=await window.MemberSurfaceIdle.startAdminScope(config,request,()=>dismiss('登入工作階段已閒置逾時。',false));
       const data = await request('platform.frontdesk.access');
       if (epoch !== currentEpoch) return;

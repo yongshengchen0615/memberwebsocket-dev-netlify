@@ -1535,9 +1535,10 @@ html[data-theme] :where(.modal-heading, .ticket-modal-heading, .profile-edit-mod
 }
 
 /* Membership progress is a semantic tier surface, not a neutral theme card.
-   theme.css loads after member/membership-progress.css, so preserve the server-derived
-   tier palette explicitly in both light and dark modes. */
-html[data-theme] .membership-progress[data-membership-tier-style] {
+   theme.css loads after member/membership-progress.css, so preserve the default and server-derived
+   tier palette explicitly, including loading state in both light and dark modes. */
+html[data-theme] .membership-progress[data-membership-tier-style],
+html[data-theme] .membership-progress {
   color: #fdf7ed;
   background: var(--membership-card-background);
   background-color: var(--membership-card-background);
@@ -1545,12 +1546,14 @@ html[data-theme] .membership-progress[data-membership-tier-style] {
   box-shadow: 0 16px 36px rgba(23, 53, 46, .16);
 }
 
-html[data-theme="dark"] .membership-progress[data-membership-tier-style] {
+html[data-theme="dark"] .membership-progress[data-membership-tier-style],
+html[data-theme="dark"] .membership-progress {
   border-color: rgba(253, 247, 237, .18);
   box-shadow: 0 18px 42px rgba(0, 0, 0, .30);
 }
 
-html[data-theme] .membership-progress[data-membership-tier-style] h2 {
+html[data-theme] .membership-progress[data-membership-tier-style] h2,
+html[data-theme] .membership-progress h2 {
   color: #fdf7ed;
 }
 
@@ -1558,19 +1561,27 @@ html[data-theme] .membership-progress[data-membership-tier-style] :where(
   .membership-progress-kicker,
   .membership-progress-current,
   .membership-progress-remaining
+),
+html[data-theme] .membership-progress :where(
+  .membership-progress-kicker,
+  .membership-progress-current,
+  .membership-progress-remaining
 ) {
   color: var(--membership-card-soft);
 }
 
-html[data-theme] .membership-progress[data-membership-tier-style] .membership-progress-summary {
+html[data-theme] .membership-progress[data-membership-tier-style] .membership-progress-summary,
+html[data-theme] .membership-progress .membership-progress-summary {
   color: rgba(253, 247, 237, .74);
 }
 
-html[data-theme] .membership-progress[data-membership-tier-style] .membership-progress-track {
+html[data-theme] .membership-progress[data-membership-tier-style] .membership-progress-track,
+html[data-theme] .membership-progress .membership-progress-track {
   background: rgba(253, 247, 237, .2);
 }
 
-html[data-theme] .membership-progress[data-membership-tier-style] .membership-progress-track span {
+html[data-theme] .membership-progress[data-membership-tier-style] .membership-progress-track span,
+html[data-theme] .membership-progress .membership-progress-track span {
   background: linear-gradient(90deg, var(--membership-card-accent), var(--membership-card-soft));
 }
 

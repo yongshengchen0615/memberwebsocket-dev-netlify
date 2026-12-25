@@ -68,9 +68,10 @@ for (const fixture of fixtures) test(`UI-456 ${fixture.page}: real static layout
       if(size.width===320||size.width===1280)await info.attach(`${fixture.page}-${mode}-${size.width}`,{body:await page.screenshot({fullPage:true}),contentType:'image/png'});
     }
     await page.setViewportSize({width:390,height:844});
-    await page.evaluate(()=>{document.body.style.fontSize='32px';});
+    await page.evaluate(()=>{document.documentElement.style.fontSize='200%';});
+    expect(await page.locator('body').evaluate(el=>parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(32);
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
-    await page.evaluate(()=>{document.body.style.fontSize='';});
+    await page.evaluate(()=>{document.documentElement.style.fontSize='';});
   }
   expect(await page.locator('main').evaluate(el=>getComputedStyle(el).backgroundColor)).not.toBe(base);
   await page.reload();

@@ -25,7 +25,7 @@
     if (!/^https:\/\/[a-z0-9]+\.supabase\.co$/i.test(config.supabaseUrl || '') ||
         endpoint.origin !== config.supabaseUrl || !/^\/functions\/v1\/api\/?$/.test(endpoint.pathname) ||
         endpoint.search || endpoint.hash || endpoint.username || endpoint.password || !config.supabasePublishableKey) {
-      throw Object.assign(new Error('商家 API 設定不正確。'), { code: 'CONFIG_ERROR' });
+      throw Object.assign(new Error('商家服務入口設定不正確，請聯絡總管理員。'), { code: 'CONFIG_ERROR' });
     }
     endpoint.pathname = '/functions/v1/platform-api';
     let response, result;

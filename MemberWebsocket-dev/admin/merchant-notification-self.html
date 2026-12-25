@@ -1,11 +1,12 @@
 <!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer"><title>商家通知管理員｜個人收件者綁定</title>
 <link rel="stylesheet" href="../theme.css?v=standalone-theme-20261225-1">
-<link rel="stylesheet" href="./standalone-auth.css?v=20261225-1">
+<link rel="stylesheet" href="./standalone-auth.css?v=20261225-2">
 <script src="../theme.js?v=m3-ui-20260929-1"></script>
-<script src="https://static.line-scdn.net/liff/edge/2/sdk.js" defer></script><script src="./merchant-notification-self.js?v=recipient-self-20261202-simple-3" defer></script>
+<script src="https://static.line-scdn.net/liff/edge/2/sdk.js" defer></script><script src="./merchant-notification-self.js?v=recipient-self-20261202-simple-3&amp;plain-config=20261225-2" defer></script>
 </head><body class="line-auth-standalone"><main><h1>綁定我的通知 LINE</h1>
-<p>已獲商家授權的管理員，點下方按鈕到 LINE 完成驗證，再回本頁即可自動綁定。管理員登入與接收通知可以使用不同的 LINE 設定，但通知驗證入口必須與通知官方帳號屬於同一組 LINE 服務設定（Provider）。</p>
+<p>取得商家管理權限後，請用要接收通知的 LINE 帳號完成驗證，返回本頁後系統會自動綁定。登入管理端的 LINE 帳號可以不同。</p>
+<p class="help">若無法驗證，請聯絡總管理員確認通知入口與官方帳號設定一致。</p>
 <p id="bindingStatus" role="status" aria-live="polite">正在檢查登入狀態…</p>
 <button id="startBinding" type="button">開始綁定通知 LINE</button>
 <a id="bindingLink" target="_blank" rel="noopener noreferrer" hidden>開啟 LINE 驗證</a>

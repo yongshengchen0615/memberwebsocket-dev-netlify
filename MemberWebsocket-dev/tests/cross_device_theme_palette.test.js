@@ -54,6 +54,29 @@ for (const mode of ['light','dark']) {
   });
 }
 
+test('UI-456 booking helper, labels and weekday text follow readable shared palette in both themes',()=>{
+  const css=read('booking/booking-typography.css');
+  // The exact dark booking offers screenshot had dark-green fixed helper
+  // text on #252b27 (3.04:1); use existing semantic tokens, not another palette.
+  for(const [name,next] of [['text','text'],['text-strong','text'],['text-muted','text-muted'],['text-soft','text-subtle']]){
+    assert.match(css,new RegExp(`--booking-${name}:\\s*var\\(--theme-${next}(?:,\\s*[^)]+)?\\);`));
+    for(const mode of ['light','dark']){
+      const resolve=palette(mode);
+      for(const surface of ['--theme-surface','--theme-surface-raised','--theme-surface-muted'])assert.ok(contrast(resolve('--theme-'+next),resolve(surface))>=4.5,`${mode} ${name} ${surface}`);
+    }
+  }
+  assert.match(css,/\.booking-confirm-summary \.booking-confirm-contact-formatted\s*\{[^}]*background:\s*var\(--theme-surface-raised/);
+});
+
+test('UI-456 membership tier default/loading card keeps its own readable palette before the tier is loaded',()=>{
+  assert.match(theme,/html\[data-theme\] \.membership-progress :where\([^)]*\.membership-progress-kicker[^)]*\)\s*\{\s*color:\s*var\(--membership-card-soft\)/);
+  const css=read('member/membership-progress.css');
+  for(const [,bg,soft] of css.matchAll(/--membership-card-background:\s*(#[0-9a-f]{6});[^}]*?--membership-card-soft:\s*(#[0-9a-f]{6});/gi)){
+    const parse=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16)).concat(1);
+    assert.ok(contrast(parse(soft),parse(bg))>=4.5,`${soft} on ${bg}`);
+  }
+});
+
 for (const [page, hiddenIds] of [
   ['merchant-admin-request', ['submitMerchantAdminRequest']],
   ['merchant-notification-self', ['bindingLink','bindingCountdown','finishBinding']],
@@ -68,6 +91,7 @@ for (const [page, hiddenIds] of [
   assert.match(css, /background:\s*var\(--theme-bg\)/);
   assert.match(css, /background:\s*var\(--theme-surface-raised\)/);
   assert.match(css, /color:\s*var\(--theme-text\)/);
+  assert.match(css, /font:\s*1rem\/1\.65/,'ordinary text follows the browser root text preference');
   assert.match(css, /\[hidden\]\s*\{\s*display:\s*none\s*!important/);
   for (const id of hiddenIds) assert.match(html, new RegExp(`<[^>]+id="${id}"[^>]+\\bhidden\\b`), id);
   assert.ok(html.includes(`./${page}.js`), 'original authorization script is preserved');
