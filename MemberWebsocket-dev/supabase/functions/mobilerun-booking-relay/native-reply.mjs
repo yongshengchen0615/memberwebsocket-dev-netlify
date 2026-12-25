@@ -79,7 +79,7 @@ function readScreen(state,chat){
     if(!direction){unknownDirections++;continue;}
     rows.push({bounds,direction,quotes,texts});
   }
-  return {...view,rows,nativeRows,unknownDirections,quoteHits:visibleQuoteHits};
+  return {...view,rows,nativeRows,unknownDirections,quoteHits:visibleQuoteHits,nodes};
 }
 function originals(view,ref){return view.rows.filter(row=>row.direction==='outgoing'&&!row.quotes.length&&row.texts.length===1&&
   bounded(row.texts[0],view.screen)&&contained(row.texts[0].boundsInScreen,row.bounds)&&
@@ -87,7 +87,7 @@ function originals(view,ref){return view.rows.filter(row=>row.direction==='outgo
 function quoteTargetDetails(view,ref,checkText){
   const rejected=reason=>({target:null,reason});
   if(!view)return rejected('screen_invalid');
-  if(originals(view,ref).length)return rejected('original_already_visible');
+  const visibleOriginals=originals(view,ref);
   if(!view.nativeRows)return rejected('no_native_rows');
   const matches=[],failures=new Set();
   const incoming=view.rows.filter(row=>row.direction==='incoming'&&row.quotes.length);
@@ -109,18 +109,36 @@ function quoteTargetDetails(view,ref,checkText){
       failures.add(overlapsViewport(view,quote,qb)?'ambiguous_target':'quote_geometry_invalid');continue;
     }
     if(view.quoteHits.some(hit=>hit.node!==quote&&intersects(hit.bounds,qb))){failures.add('ambiguous_target');continue;}
-    matches.push({point:{x:Math.round((qb.left+qb.right)/2),y:Math.round((qb.top+qb.bottom)/2)},original:contents[0].text});
+    matches.push({point:{x:Math.round((qb.left+qb.right)/2),y:Math.round((qb.top+qb.bottom)/2)},original:contents[0].text,reply:reply.text,quote,row});
   }
   // An exact matching quote excluded for physical overlap still counts as
   // ambiguous evidence for this reference; never let a second clear copy win.
   if(matches.length>1||failures.has('ambiguous_target'))return rejected('ambiguous_target');
-  if(matches.length===1)return {target:matches[0],reason:'unique_target'};
+  if(visibleOriginals.length){
+    // A co-visible proof is a separate, stronger structural match, NOT a
+    // successful jump. The native quotation card and the independently
+    // rendered full outgoing message must be distinct, fully visible,
+    // unique, ordered, and identical in full. A copied plain text, any
+    // partial/duplicate native anchor or mismatched body stays unverified.
+    if(matches.length!==1||visibleOriginals.length!==1)return rejected('original_already_visible');
+    const match=matches[0],original=visibleOriginals[0],body=original.texts[0];
+    const sameRefQuotes=view.quoteHits.filter(hit=>descendants(hit.node)?.some(n=>resource(n,'chat_ui_content_text')&&exactLine(n.text,ref)));
+    const sameRefMessages=view.nodes.filter(n=>resource(n,'chat_ui_message_text')&&exactLine(n.text,ref)&&bounded(n,view.screen)&&
+      overlapsViewport(view,n,n.boundsInScreen));
+    if(sameRefQuotes.length!==1||sameRefQuotes[0].node!==match.quote||sameRefMessages.length!==1||sameRefMessages[0]!==body||
+      !withinViewport(view,body,body.boundsInScreen)||!withinViewport(view,match.quote,match.quote.boundsInScreen)||
+      original.bounds.bottom>match.row.bounds.top||intersects(original.bounds,match.row.bounds)||body.text!==match.original)
+      return rejected('original_already_visible');
+    return {target:null,directVerified:true,directEvidence:{original:match.original,reply:match.reply},reason:'co_visible_verified'};
+  }
+  if(matches.length===1){const {point,original}=matches[0];return {target:{point,original},reason:'unique_target'};}
   // Fixed reason only. This diagnostic never includes text, coordinates,
   // raw UI or counts from unrelated messages in a logged failure.
   return rejected(['ambiguous_target','reference_not_exact','quote_content_invalid','reply_text_invalid','quote_geometry_invalid','quote_shape_invalid'].find(x=>failures.has(x))??'no_incoming_quote');
 }
 export function nativeQuoteTarget(state,chat,ref,replyText){
-  return quoteTargetDetails(readScreen(state,chat),ref,text=>text===replyText).target;
+  const proof=quoteTargetDetails(readScreen(state,chat),ref,text=>text===replyText);
+  return proof.directVerified===true?{directVerified:true,...proof.directEvidence}:proof.target;
 }
 
 // Strictly private diagnostic: unique incoming native quote of the exact

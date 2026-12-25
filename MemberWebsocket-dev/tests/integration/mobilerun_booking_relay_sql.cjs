@@ -2346,7 +2346,7 @@ test('AC-REPLY-PROOF-003: real private diagnostic permit is once-only, exact TES
    '20261224090700_mobilerun_reply_scope_fence.sql','20261224090800_mobilerun_reply_worker.sql','20261224090900_mobilerun_reply_review_summary.sql'])await db.exec(migration(file));
   await db.exec(migration('20261213001500_root_native_booking_confirmation.sql').split('-- Keep the production owner')[0]);
   for(const file of ['20261224091000_mobilerun_reply_confirmation.sql','20261224120000_mobilerun_reply_inherit_rooms.sql','20261224120100_mobilerun_reply_warm_cycle.sql',
-   '20261224120200_mobilerun_reply_semantic_review.sql','20261224120300_mobilerun_native_quote_diagnostic.sql'])await db.exec(migration(file));
+   '20261224120200_mobilerun_reply_semantic_review.sql','20261224120300_mobilerun_native_quote_diagnostic.sql','20261225001000_mobilerun_native_covisible_proof.sql'])await db.exec(migration(file));
   assert.equal(await one('select count(*)::int v from platform_private.mobilerun_native_diagnostic_permits'),0,'migration never arms');
   assert.equal(await one('select native_quote_verified v from platform_private.mobilerun_reply_runtime where singleton'),false);
   await db.query("insert into platform_private.tenants(id,runtime_schema,slug,status,name) values($1,$2,'m-ff3d6e0d817f4cb2adb813d01b798e61','active','合成指定測試店'),($3,'other','other','active','其他合成店')",[A,schema,B]);
@@ -2429,6 +2429,21 @@ test('AC-REPLY-PROOF-003: real private diagnostic permit is once-only, exact TES
   }finally{await db.exec('rollback');}
   const stale=await arm();assert.ok(stale);await db.query(`update ${schema}.bookings set status='cancelled' where id=$1`,[first]);assert.equal(await dispatch(stale),false);assert.equal(await claim(stale),null);assert.equal(await claim(stale),null);
   assert.equal(await gate(),false);assert.equal(await one('select count(*)::int v from net.calls'),4,'only explicitly dispatched permits generate synthetic internal POST; no real service');
+  const directReference=await prepare(third);
+  const directProof={...proof,jumpVerified:false,directVerified:true};
+  for(const sample of [directProof,{...directProof,jumpVerified:true},{...directProof,scopeOk:false},{...directProof,directVerified:'true'},{...directProof,rawText:'forbidden'}]){
+   const permit=await arm(root,A,destination,epoch,directReference);assert.ok(permit);assert.equal(await dispatch(permit),true);
+   const claimed=await claim(permit);assert.ok(claimed);
+   const actual=await finish(permit,claimed.lease,sample);
+   if(sample===directProof)assert.deepEqual(actual,directProof);
+   else{assert.notEqual(actual.directVerified,true);assert.notEqual(actual.jumpVerified,true);}
+   assert.equal(await gate(),false);assert.equal(await one(`select status v from ${schema}.bookings where id=$1`,[third]),'pending');
+  }
+  const revokedDirect=await arm(root,A,destination,epoch,directReference);assert.equal(await dispatch(revokedDirect),true);
+  const revokedClaim=await claim(revokedDirect);await db.query('update platform_private.super_admins set enabled=false');
+  const revokedResult=await finish(revokedDirect,revokedClaim.lease,directProof);
+  assert.equal(revokedResult.scopeOk,false);assert.equal(revokedResult.directVerified,false);assert.equal(await gate(),false);
+
  }finally{await db.close();}
 });
 

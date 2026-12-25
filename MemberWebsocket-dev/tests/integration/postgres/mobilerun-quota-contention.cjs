@@ -122,6 +122,7 @@ test('PostgreSQL 17 AC-REPLY-LOCK: quoted confirmation never waits behind an in-
  await db.exec(migrate('20261224120100_mobilerun_reply_warm_cycle.sql'));
  await db.exec(migrate('20261224120200_mobilerun_reply_semantic_review.sql'));
  await db.exec(migrate('20261224120300_mobilerun_native_quote_diagnostic.sql'));
+ await db.exec(migrate('20261225001000_mobilerun_native_covisible_proof.sql'));
  assert.equal((await db.query('select native_quote_verified from platform_private.mobilerun_reply_runtime where singleton')).rows[0].native_quote_verified,false,'new migration never enables native capability');
  const a=await db.connect(),b=await db.connect();
  const q=(c,sql,args=[])=>(c.query(sql,args)).then(r=>r.rows[0]?.v);
@@ -226,6 +227,17 @@ test('PostgreSQL 17 AC-REPLY-LOCK: quoted confirmation never waits behind an in-
  const proof={sameCredentialAccess:true,scopeOk:true,rawStructureOk:true,targetUnique:true,jumpVerified:true};
  const complete=c=>q(c,'select public.mobilerun_native_diagnostic_finish($1,$2,$3::jsonb) v',[permits[0],claims[0].lease,proof]);
  assert.deepEqual((await Promise.all([complete(a),complete(b)])).map(r=>r.jumpVerified).toSorted(),[false,true]);
+ assert.equal(await q(a,'select lease_id v from platform_private.mobilerun_booking_relay_lanes where tenant_id=$1',[fixed]),null);
+ assert.equal(await q(a,`select status v from ${legacy}.bookings where id=$1`,[fixedBooking]),'pending');
+ assert.equal(await q(a,'select native_quote_verified v from platform_private.mobilerun_reply_runtime where singleton'),false);
+ const directPermit=await arm(a);assert.ok(directPermit);
+ assert.equal(await q(a,'select public.platform_mobilerun_native_diagnostic_dispatch($1,$2,$3) v',[root,fixed,directPermit]),true);
+ const directClaim=await q(a,'select public.mobilerun_native_diagnostic_claim($1) v',[directPermit]);assert.ok(directClaim);
+ const directResult={...proof,jumpVerified:false,directVerified:true};
+ const directComplete=c=>q(c,'select public.mobilerun_native_diagnostic_finish($1,$2,$3::jsonb) v',[directPermit,directClaim.lease,directResult]);
+ const results=await Promise.all([directComplete(a),directComplete(b)]);
+ assert.equal(results.filter(r=>r.directVerified===true).length,1);
+ assert.ok(results.every(r=>r.jumpVerified===false));
  assert.equal(await q(a,'select lease_id v from platform_private.mobilerun_booking_relay_lanes where tenant_id=$1',[fixed]),null);
  assert.equal(await q(a,`select status v from ${legacy}.bookings where id=$1`,[fixedBooking]),'pending');
  assert.equal(await q(a,'select native_quote_verified v from platform_private.mobilerun_reply_runtime where singleton'),false);
