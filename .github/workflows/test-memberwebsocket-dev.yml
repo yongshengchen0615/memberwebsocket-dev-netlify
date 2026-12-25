@@ -256,10 +256,10 @@ jobs:
         run: node -e "require('playwright').chromium.launch().then(browser => browser.close())"
         working-directory: MemberWebsocket-dev/tests/browser
       - name: Run real-browser admin, member, receipt and location flows
-        # All former priority subsets are included in this unfiltered baseline.
-        # File-level sharding preserves each spec's fixture and serial semantics.
-        run: npm test -- --shard=${{ matrix.shard }}/4
-        working-directory: MemberWebsocket-dev/tests/browser
+        # Measure file-level durations rather than balancing only case counts.
+        # Full Playwright discovery and per-shard case inventory must match;
+        # all specs retain serial fixtures, retries, timeout and failure gates.
+        run: node scripts/run-browser-shard.mjs ${{ matrix.shard }}
       - name: Save browser diagnostics
         if: always()
         uses: actions/upload-artifact@v4

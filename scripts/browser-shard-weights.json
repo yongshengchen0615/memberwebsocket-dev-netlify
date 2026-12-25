@@ -1,0 +1,428 @@
+{
+  "sourceCommit": "f8f13a1da8c4d6ffe0f878174c3e84a56cfe3644",
+  "sourceRun": 51715327847,
+  "weights": {
+    "admin-access-lifecycle.spec.cjs": {
+      "seconds": 7,
+      "cases": 1
+    },
+    "admin-booking-settings-grants.spec.cjs": {
+      "seconds": 11,
+      "cases": 4
+    },
+    "admin-booking-ux.spec.cjs": {
+      "seconds": 3,
+      "cases": 7
+    },
+    "admin-booking-vacation.spec.cjs": {
+      "seconds": 1,
+      "cases": 2
+    },
+    "admin-calendar-navigation.spec.cjs": {
+      "seconds": 40,
+      "cases": 14
+    },
+    "admin-calendar-workflow.spec.cjs": {
+      "seconds": 29,
+      "cases": 7
+    },
+    "admin-google-calendar.spec.cjs": {
+      "seconds": 46,
+      "cases": 12
+    },
+    "admin-human.spec.cjs": {
+      "seconds": 607,
+      "cases": 201
+    },
+    "admin-membership-action-grants.spec.cjs": {
+      "seconds": 14,
+      "cases": 5
+    },
+    "admin-points-operation-grants.spec.cjs": {
+      "seconds": 4,
+      "cases": 1
+    },
+    "admin-quick-actions.spec.cjs": {
+      "seconds": 6,
+      "cases": 5
+    },
+    "admin-service-catalog-grants.spec.cjs": {
+      "seconds": 7,
+      "cases": 2
+    },
+    "admin-technician-roster-grants.spec.cjs": {
+      "seconds": 24,
+      "cases": 11
+    },
+    "async-action-feedback.spec.cjs": {
+      "seconds": 2,
+      "cases": 6
+    },
+    "booking-benefit-review.spec.cjs": {
+      "seconds": 8,
+      "cases": 24
+    },
+    "booking-calendar-day-records.spec.cjs": {
+      "seconds": 50,
+      "cases": 28
+    },
+    "booking-calendar-times.spec.cjs": {
+      "seconds": 13,
+      "cases": 18
+    },
+    "booking-calendar-today-contrast.spec.cjs": {
+      "seconds": 2,
+      "cases": 12
+    },
+    "booking-connection-transport.spec.cjs": {
+      "seconds": 2,
+      "cases": 6
+    },
+    "booking-early-date-preview.spec.cjs": {
+      "seconds": 41,
+      "cases": 38
+    },
+    "booking-group-guidance.spec.cjs": {
+      "seconds": 19,
+      "cases": 27
+    },
+    "booking-history-tabs.spec.cjs": {
+      "seconds": 6,
+      "cases": 12
+    },
+    "booking-hours-banner.spec.cjs": {
+      "seconds": 1,
+      "cases": 6
+    },
+    "booking-item-prices.spec.cjs": {
+      "seconds": 2,
+      "cases": 6
+    },
+    "booking-mobile-category-picker.spec.cjs": {
+      "seconds": 3,
+      "cases": 7
+    },
+    "booking-mode.spec.cjs": {
+      "seconds": 5,
+      "cases": 5
+    },
+    "booking-risk-confirmation.spec.cjs": {
+      "seconds": 5,
+      "cases": 2
+    },
+    "booking-risk-recovery.spec.cjs": {
+      "seconds": 1,
+      "cases": 2
+    },
+    "booking-risk-workspace.spec.cjs": {
+      "seconds": 1,
+      "cases": 3
+    },
+    "booking-risk.spec.cjs": {
+      "seconds": 8,
+      "cases": 4
+    },
+    "booking-service-group-ui.spec.cjs": {
+      "seconds": 1,
+      "cases": 4
+    },
+    "booking-technician-workspace.spec.cjs": {
+      "seconds": 29,
+      "cases": 7
+    },
+    "booking-ticket-party-size.spec.cjs": {
+      "seconds": 1,
+      "cases": 1
+    },
+    "business-activation.spec.cjs": {
+      "seconds": 10,
+      "cases": 1
+    },
+    "business-context-dom.spec.cjs": {
+      "seconds": 1,
+      "cases": 2
+    },
+    "business-sync-lifecycle.spec.cjs": {
+      "seconds": 1,
+      "cases": 2
+    },
+    "business-sync.spec.cjs": {
+      "seconds": 1,
+      "cases": 1
+    },
+    "calendar-date-offer-groups.spec.cjs": {
+      "seconds": 3,
+      "cases": 12
+    },
+    "client-startup-critical-path.spec.cjs": {
+      "seconds": 8,
+      "cases": 16
+    },
+    "crud-transport.spec.cjs": {
+      "seconds": 3,
+      "cases": 20
+    },
+    "deployment-version.spec.cjs": {
+      "seconds": 4,
+      "cases": 8
+    },
+    "e2e-refresh.spec.cjs": {
+      "seconds": 2,
+      "cases": 2
+    },
+    "e2e-scope-execution.spec.cjs": {
+      "seconds": 1,
+      "cases": 2
+    },
+    "event-summary-refresh.spec.cjs": {
+      "seconds": 1,
+      "cases": 2
+    },
+    "event-ticket-amount-display.spec.cjs": {
+      "seconds": 1,
+      "cases": 2
+    },
+    "event-ticket-booking-amount.spec.cjs": {
+      "seconds": 11,
+      "cases": 7
+    },
+    "event-ticket-booking-guide.spec.cjs": {
+      "seconds": 2,
+      "cases": 4
+    },
+    "event-ticket-eligibility-groups.spec.cjs": {
+      "seconds": 5,
+      "cases": 9
+    },
+    "event-ticket-friend-transfer.spec.cjs": {
+      "seconds": 8,
+      "cases": 14
+    },
+    "event-ticket-relative-validity.spec.cjs": {
+      "seconds": 1,
+      "cases": 2
+    },
+    "feature-dependencies.spec.cjs": {
+      "seconds": 2,
+      "cases": 2
+    },
+    "feature-grant-sync.spec.cjs": {
+      "seconds": 19,
+      "cases": 3
+    },
+    "frontdesk-booking.spec.cjs": {
+      "seconds": 60,
+      "cases": 71
+    },
+    "frontdesk-custom-rejection.spec.cjs": {
+      "seconds": 2,
+      "cases": 2
+    },
+    "frontdesk-shared-ops-mode.spec.cjs": {
+      "seconds": 5,
+      "cases": 8
+    },
+    "frontdesk-tab-alert.spec.cjs": {
+      "seconds": 6,
+      "cases": 1
+    },
+    "line-capabilities.spec.cjs": {
+      "seconds": 7,
+      "cases": 2
+    },
+    "line-merchant-name-scenarios.spec.cjs": {
+      "seconds": 1,
+      "cases": 2
+    },
+    "line-settings-theme.spec.cjs": {
+      "seconds": 1,
+      "cases": 3
+    },
+    "line-webhook.spec.cjs": {
+      "seconds": 5,
+      "cases": 2
+    },
+    "member-activity-subfilters.spec.cjs": {
+      "seconds": 11,
+      "cases": 6
+    },
+    "member-feature-grants.spec.cjs": {
+      "seconds": 4,
+      "cases": 3
+    },
+    "member-friend-center-ux.spec.cjs": {
+      "seconds": 1,
+      "cases": 3
+    },
+    "member-invitations.spec.cjs": {
+      "seconds": 2,
+      "cases": 2
+    },
+    "member-join-routing.spec.cjs": {
+      "seconds": 19,
+      "cases": 25
+    },
+    "member-join-terms.spec.cjs": {
+      "seconds": 6,
+      "cases": 9
+    },
+    "member-p2.spec.cjs": {
+      "seconds": 36,
+      "cases": 46
+    },
+    "member-profile-confirmation.spec.cjs": {
+      "seconds": 2,
+      "cases": 3
+    },
+    "member-startup-chain.spec.cjs": {
+      "seconds": 2,
+      "cases": 4
+    },
+    "merchant-notification-self-simple.spec.cjs": {
+      "seconds": 1,
+      "cases": 2
+    },
+    "merchant-recipient-simple-binding.spec.cjs": {
+      "seconds": 14,
+      "cases": 9
+    },
+    "merchant-workspace-theme.spec.cjs": {
+      "seconds": 2,
+      "cases": 3
+    },
+    "merchant-workspace-v2.spec.cjs": {
+      "seconds": 82,
+      "cases": 24
+    },
+    "mobilerun-legacy-contact.spec.cjs": {
+      "seconds": 2,
+      "cases": 7
+    },
+    "monthly-tier-full-offers.spec.cjs": {
+      "seconds": 3,
+      "cases": 7
+    },
+    "monthly-tier-member-card-style.spec.cjs": {
+      "seconds": 2,
+      "cases": 5
+    },
+    "notification-settings.spec.cjs": {
+      "seconds": 20,
+      "cases": 14
+    },
+    "platform-access.spec.cjs": {
+      "seconds": 330,
+      "cases": 180
+    },
+    "platform-connection-efficiency.spec.cjs": {
+      "seconds": 3,
+      "cases": 6
+    },
+    "platform-expiry.spec.cjs": {
+      "seconds": 5,
+      "cases": 1
+    },
+    "platform-permanent-removal.spec.cjs": {
+      "seconds": 5,
+      "cases": 6
+    },
+    "platform-theme.spec.cjs": {
+      "seconds": 9,
+      "cases": 5
+    },
+    "pointcard-active-ticket-scope.spec.cjs": {
+      "seconds": 1,
+      "cases": 3
+    },
+    "points-transfer.spec.cjs": {
+      "seconds": 11,
+      "cases": 12
+    },
+    "portal-navigation.spec.cjs": {
+      "seconds": 4,
+      "cases": 20
+    },
+    "product-platform.spec.cjs": {
+      "seconds": 60,
+      "cases": 35
+    },
+    "realtime-connection-lifecycle.spec.cjs": {
+      "seconds": 1,
+      "cases": 2
+    },
+    "receipt-location.spec.cjs": {
+      "seconds": 18,
+      "cases": 23
+    },
+    "root-snapshot-parity.spec.cjs": {
+      "seconds": 35,
+      "cases": 14
+    },
+    "settings-layout.spec.cjs": {
+      "seconds": 32,
+      "cases": 7
+    },
+    "shared-frontdesk-staff.spec.cjs": {
+      "seconds": 19,
+      "cases": 28
+    },
+    "snapshot-history-tabs.spec.cjs": {
+      "seconds": 4,
+      "cases": 9
+    },
+    "technician-portal-admin.spec.cjs": {
+      "seconds": 4,
+      "cases": 8
+    },
+    "technician-portal.spec.cjs": {
+      "seconds": 22,
+      "cases": 35
+    },
+    "ticket-policy-settings.spec.cjs": {
+      "seconds": 8,
+      "cases": 3
+    },
+    "ticket-selection.spec.cjs": {
+      "seconds": 2,
+      "cases": 5
+    },
+    "ticket-service-groups-persistence.spec.cjs": {
+      "seconds": 7,
+      "cases": 2
+    },
+    "ui-layout.spec.cjs": {
+      "seconds": 61,
+      "cases": 26
+    }
+  },
+  "originalShards": [
+    {
+      "shard": 1,
+      "files": 16,
+      "cases": 330,
+      "seconds": 859,
+      "wallSeconds": 861.387
+    },
+    {
+      "shard": 2,
+      "files": 37,
+      "cases": 342,
+      "seconds": 284,
+      "wallSeconds": 276.579
+    },
+    {
+      "shard": 3,
+      "files": 25,
+      "cases": 372,
+      "seconds": 566,
+      "wallSeconds": 562.319
+    },
+    {
+      "shard": 4,
+      "files": 20,
+      "cases": 250,
+      "seconds": 311,
+      "wallSeconds": 307.661
+    }
+  ]
+}
