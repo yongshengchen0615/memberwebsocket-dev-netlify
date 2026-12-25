@@ -1,0 +1,77 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const read=name=>fs.readFileSync(path.join(__dirname,'..',name),'utf8');
+
+test('UI-456 loading and confirmation copy uses ordinary language and keeps submission protections',()=>{
+ const loading=read('async-action-feedback.js');
+ assert.match(loading,/請勿重複點擊，正在等待處理結果。/);
+ assert.doesNotMatch(loading,/等待後端回覆/);
+ const booking=read('admin/booking-admin-ux.js');
+ assert.match(booking,/請勿重複點擊，正在等待處理結果。/);
+ assert.match(booking,/確認後才會送出，請以系統顯示的處理結果為準。/);
+ assert.match(booking,/if \(!window\.confirm\(`/);
+ const benefit=read('booking/booking-benefits.js');
+ assert.match(benefit,/服務完成時，系統會再次確認優惠是否符合使用條件。/);
+ assert.doesNotMatch(benefit,/由後端再次驗證/);
+});
+
+test('UI-456 admin authorization explains a lawful route instead of instructing access-table edits',()=>{
+ const html=read('admin/index.html');
+ assert.match(html,/請聯絡總管理員完成授權後，再重新整理本頁。/);
+ assert.doesNotMatch(html,/Supabase → Table Editor/);
+ const app=read('admin/app.js');
+ assert.match(app,/此 LINE 帳號尚未授權/);
+ assert.match(app,/請聯絡總管理員確認此帳號的管理權限。/);
+ assert.doesNotMatch(app,/GAS 已記錄|Admins 資料表|請檢查 Admins 的 role 與 status/);
+});
+
+test('UI-456 unsuccessful saves retain actionable warnings and no false success',()=>{
+ const app=read('admin/app.js');
+ for (const label of ['預約組合','最低預約金額','預約人數條件','活動票券使用期限','會員活動使用條件']) {
+   assert.ok(app.includes(`未能完整儲存${label}`),label);
+ }
+ assert.match(app,/請勿使用此票券/);
+ assert.doesNotMatch(app,/後端未保留|API 與資料庫已升級/);
+ const line=read('admin/business-line-settings.js');
+ assert.match(line,/尚未送出，原有設定不變。/);
+ assert.doesNotMatch(line,/資料庫沒有變更|後端版本/);
+ const platform=read('platform/app.js');
+ assert.match(platform,/正在儲存管理設定，請稍候/);
+ const desk=read('admin/frontdesk-settings/frontdesk-settings-page.js');
+ assert.match(desk,/正在儲存櫃檯設定，請稍候/);
+});
+
+test('UI-456 user-visible introductory and credential copy is plain without obscuring official field names',()=>{
+ const home=read('index.html');
+ assert.match(home,/會員系統測試站/);
+ assert.doesNotMatch(home,/Supabase Dev|獨立 LIFF|Supabase 測試站/);
+ for(const file of ['admin/workspace.html','platform/index.html']){
+   const html=read(file);
+   assert.match(html,/憑證會安全保存，不會在畫面上顯示。/);
+   assert.match(html,/Messaging API Channel ID/);
+   assert.match(html,/LIFF ID/);
+   assert.doesNotMatch(html,/憑證只儲存在後端/);
+ }
+});
+
+test('UI-456 response messages keep DATABASE_ERROR status/code but use clear next steps',()=>{
+ const responses={
+   'booking-api/index.ts':'預約操作',
+   'booking-contact-api/booking.ts':'預約操作',
+   'booking-admin-api/index.ts':'預約管理操作',
+   'booking-admin-operations/index.ts':'預約操作',
+   'booking-group-api/index.ts':'預約操作',
+   'grant-automation/index.ts':'操作',
+   'event-ticket-links/index.ts':'操作',
+   'event-ticket-extension-api/index.ts':'操作',
+   'pointcard-extension-api/index.ts':'操作',
+   'api/index.ts':'操作',
+ };
+ for(const [file,operation] of Object.entries(responses)){
+   const text=read('supabase/functions/'+file);
+   assert.match(text,new RegExp('ApiError\\(500,\\s*"DATABASE_ERROR",\\s*"目前無法確認'+operation+'結果，請先查看紀錄，避免重複操作。"'),file);
+   assert.doesNotMatch(text,/"DATABASE_ERROR",\s*"資料庫暫時無法完成/,file);
+ }
+});

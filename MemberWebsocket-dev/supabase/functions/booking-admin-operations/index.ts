@@ -114,7 +114,7 @@ function mapDatabaseError(error: unknown): ApiError {
     ["DUPLICATE_BOOKING_SERVICE", 400, "DUPLICATE_BOOKING_SERVICE", "同一個服務項目只能選擇一次。"],
   ];
   for (const [needle, status, code, userMessage] of rules) if (message.includes(needle)) return new ApiError(status, code, userMessage);
-  return new ApiError(500, "DATABASE_ERROR", "資料庫暫時無法完成預約操作。");
+  return new ApiError(500, "DATABASE_ERROR", "目前無法確認預約操作結果，請先查看紀錄，避免重複操作。");
 }
 function normalizeError(error: unknown): ApiError {
   return error instanceof ApiError ? error : mapDatabaseError(error);

@@ -88,7 +88,7 @@ function mapDatabaseError(error: unknown): ApiError {
   ];
   for (const [needle, status, code, userMessage] of rules) if (message.includes(needle)) return new ApiError(status, code, userMessage);
   if (raw?.code === "23505") return new ApiError(409, "DUPLICATE_VALUE", "資料重複，請使用其他名稱。" );
-  return new ApiError(500, "DATABASE_ERROR", "資料庫暫時無法完成預約管理操作。" );
+  return new ApiError(500, "DATABASE_ERROR", "目前無法確認預約管理操作結果，請先查看紀錄，避免重複操作。" );
 }
 function dbClient(body: Record<string, any> = {}): SupabaseClient {
   const url = env("SUPABASE_URL");

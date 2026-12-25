@@ -62,7 +62,7 @@ function panelFor({root,tenant,request}){
  const inviteSection=create('section','','business-line-recipient-invites');
  inviteSection.dataset.merchantAdmins='true';
  inviteSection.append(create('h3','商家通知管理員授權'));
- const adminDescription=create('p','商家擁有者核准後，受邀管理員只能管理自己的通知收件者；其他預約、會員與票券操作仍依原後端權限判斷。','business-shared-description');
+ const adminDescription=create('p','商家擁有者核准後，受邀管理員只能管理自己的通知收件者；其他預約、會員與票券操作仍依原有管理權限開放。','business-shared-description');
  const requestLink=create('a','取得管理員權限申請入口');
  requestLink.target='_blank';requestLink.rel='noopener noreferrer';
  requestLink.href=new URL('./merchant-admin-request.html?business='+encodeURIComponent(tenant.slug)+'&liffId='+encodeURIComponent(tenant.line?.adminLiffId||''),location.href).href;

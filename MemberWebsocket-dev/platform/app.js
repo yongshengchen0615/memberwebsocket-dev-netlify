@@ -2291,7 +2291,7 @@
       'platform.notifications.test',
     ]);
     const finishFeedback = foregroundWrites.has(action) && typeof window !== 'undefined'
-      ? window.AsyncActionFeedback?.begin('正在儲存管理設定並等待後端確認…') : null;
+      ? window.AsyncActionFeedback?.begin('正在儲存管理設定，請稍候…') : null;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(),20000);
     try {

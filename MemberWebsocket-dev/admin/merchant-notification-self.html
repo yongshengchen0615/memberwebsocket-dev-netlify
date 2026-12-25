@@ -1,9 +1,11 @@
 <!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer"><title>商家通知管理員｜個人收件者綁定</title>
-<style>body{margin:0;background:#f4f7fa;color:#142435;font:16px/1.6 -apple-system,BlinkMacSystemFont,sans-serif}main{max-width:540px;margin:5vh auto;padding:26px;border-radius:14px;background:#fff}h1{font-size:1.35rem}button,a{display:inline-block;margin:5px;padding:9px 13px;border-radius:8px;background:#184d6f;color:#fff;text-decoration:none;border:0;cursor:pointer}</style>
+<link rel="stylesheet" href="../theme.css?v=standalone-theme-20261225-1">
+<link rel="stylesheet" href="./standalone-auth.css?v=20261225-1">
+<script src="../theme.js?v=m3-ui-20260929-1"></script>
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js" defer></script><script src="./merchant-notification-self.js?v=recipient-self-20261202-simple-3" defer></script>
-</head><body><main><h1>綁定我的通知 LINE</h1>
-<p>已獲商家授權的管理員，點下方按鈕到 LINE 完成驗證，再回本頁即可自動綁定。登入與收件者可以使用不同 Provider，但通知用 LIFF 必須與通知官方帳號屬於同一 Provider。</p>
+</head><body class="line-auth-standalone"><main><h1>綁定我的通知 LINE</h1>
+<p>已獲商家授權的管理員，點下方按鈕到 LINE 完成驗證，再回本頁即可自動綁定。管理員登入與接收通知可以使用不同的 LINE 設定，但通知驗證入口必須與通知官方帳號屬於同一組 LINE 服務設定（Provider）。</p>
 <p id="bindingStatus" role="status" aria-live="polite">正在檢查登入狀態…</p>
 <button id="startBinding" type="button">開始綁定通知 LINE</button>
 <a id="bindingLink" target="_blank" rel="noopener noreferrer" hidden>開啟 LINE 驗證</a>

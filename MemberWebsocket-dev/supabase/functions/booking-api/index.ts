@@ -194,7 +194,7 @@ function mapDatabaseError(error: unknown): ApiError {
   if (raw?.code === "23P01" || raw?.code === "23505") {
     return new ApiError(409, "BOOKING_SLOT_TAKEN", "這段時間已被預約，請選擇其他時間。");
   }
-  return new ApiError(500, "DATABASE_ERROR", "資料庫暫時無法完成預約操作。");
+  return new ApiError(500, "DATABASE_ERROR", "目前無法確認預約操作結果，請先查看紀錄，避免重複操作。");
 }
 
 function dbClient(body: Record<string, any> = {}): SupabaseClient {

@@ -117,7 +117,7 @@ function mapDbError(error: any): ApiError {
   ];
   for (const [needle, status, code, message] of rules) if (text.includes(needle)) return new ApiError(status, code, message);
   if (error?.code === "23P01" || error?.code === "23505") return new ApiError(409, "BOOKING_SLOT_TAKEN", "選擇的技師在這段時間已被預約。");
-  return new ApiError(500, "DATABASE_ERROR", "資料庫暫時無法完成預約操作。");
+  return new ApiError(500, "DATABASE_ERROR", "目前無法確認預約操作結果，請先查看紀錄，避免重複操作。");
 }
 function fail(origin: string | null, error: unknown) {
   const e = error instanceof ApiError ? error : mapDbError(error);

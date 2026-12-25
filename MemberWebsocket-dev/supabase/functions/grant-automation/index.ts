@@ -69,7 +69,7 @@ function mapError(error: unknown): ApiError {
     ["CALENDAR_ITEM_NOT_FOUND",404,"CALENDAR_ITEM_NOT_FOUND","找不到日曆項目。"],
   ];
   for (const [needle,status,code,userMessage] of rules) if (message.includes(needle)) return new ApiError(status,code,userMessage);
-  return new ApiError(500,"DATABASE_ERROR","資料庫暫時無法完成操作。");
+  return new ApiError(500,"DATABASE_ERROR","目前無法確認操作結果，請先查看紀錄，避免重複操作。");
 }
 async function sha256(value: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value));

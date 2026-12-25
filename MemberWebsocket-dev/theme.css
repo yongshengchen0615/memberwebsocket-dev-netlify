@@ -3273,7 +3273,8 @@ html[data-theme="light"] {
   --theme-danger: var(--md-sys-color-error);
   --theme-danger-soft: var(--md-sys-color-error-container);
   --theme-link: #7d3525;
-  --theme-focus-ring: rgba(29, 74, 59, .28);
+  --theme-focus-ring: var(--md-sys-color-primary);
+  --theme-placeholder: var(--theme-text-subtle);
   --theme-overlay: rgba(0, 0, 0, .44);
   --theme-shadow: var(--md-sys-elevation-level1);
   --theme-modal-shadow: var(--md-sys-elevation-level3);
@@ -3335,7 +3336,7 @@ html[data-theme="dark"] {
   --theme-danger: var(--md-sys-color-error);
   --theme-danger-soft: #3b1916;
   --theme-link: #ffc3b3;
-  --theme-focus-ring: rgba(165, 208, 189, .30);
+  --theme-focus-ring: var(--md-sys-color-primary);
   --theme-overlay: rgba(0, 0, 0, .60);
   --theme-shadow: 0 1px 2px rgba(0, 0, 0, .28), 0 3px 10px rgba(0, 0, 0, .20);
   --theme-modal-shadow: 0 8px 20px rgba(0, 0, 0, .36), 0 24px 56px rgba(0, 0, 0, .32);

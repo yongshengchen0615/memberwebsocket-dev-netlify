@@ -139,7 +139,7 @@
       'platform.frontdesk.staff.delete',
     ]).has(action);
     const finishFeedback = isWrite
-      ? window.AsyncActionFeedback?.begin('正在儲存櫃檯設定並等待後端確認…') : null;
+      ? window.AsyncActionFeedback?.begin('正在儲存櫃檯設定，請稍候…') : null;
     try {
     const endpoint = new URL(config.supabaseFunctionUrl);
     endpoint.pathname = endpoint.pathname.replace(/\/api\/?$/, '/platform-api');

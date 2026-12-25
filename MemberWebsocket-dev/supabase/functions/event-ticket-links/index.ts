@@ -147,7 +147,7 @@ async function authorizeAdmin(supabase: SupabaseClient, lineUserId: string): Pro
 
 async function requireMember(supabase: SupabaseClient, lineUserId: string): Promise<any> {
   const result = await supabase.from("members").select("id,line_user_id,status,membership_status").eq("line_user_id", lineUserId).maybeSingle();
-  if (result.error) throw new ApiError(500, "DATABASE_ERROR", "資料庫暫時無法完成操作。");
+  if (result.error) throw new ApiError(500, "DATABASE_ERROR", "目前無法確認操作結果，請先查看紀錄，避免重複操作。");
   if (!result.data || result.data.membership_status !== "active") {
     throw new ApiError(403, "MEMBERSHIP_REQUIRED", "請先完成會員加入後再使用此功能。");
   }

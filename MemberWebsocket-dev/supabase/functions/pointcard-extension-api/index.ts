@@ -104,7 +104,7 @@ function mapRpcError(error: unknown): ApiError {
   if (message.includes("LOCATION_REQUIRED")) return new ApiError(400, "LOCATION_REQUIRED", "核銷前請允許定位並取得目前位置。");
   if (message.includes("LOCATION_INVALID")) return new ApiError(400, "LOCATION_INVALID", "定位精度不足或資料已過期，請重新定位。");
   if (message.includes("LOCATION_OUT_OF_RANGE")) return new ApiError(403, "LOCATION_OUT_OF_RANGE", "目前不在其中一張票券的核銷範圍內。");
-  return new ApiError(500, "DATABASE_ERROR", "資料庫暫時無法完成操作。");
+  return new ApiError(500, "DATABASE_ERROR", "目前無法確認操作結果，請先查看紀錄，避免重複操作。");
 }
 
 async function memberSetting(origin: string | null, body: Json) {
@@ -152,7 +152,7 @@ async function redeemTickets(origin: string | null, body: Json) {
   if (rpc.error) throw mapRpcError(rpc.error);
 
   const member = await supabase.from("members").select("id").eq("line_user_id", identity.lineUserId).single();
-  if (member.error) throw new ApiError(500, "DATABASE_ERROR", "資料庫暫時無法完成操作。");
+  if (member.error) throw new ApiError(500, "DATABASE_ERROR", "目前無法確認操作結果，請先查看紀錄，避免重複操作。");
   const used = await supabase.from("point_tickets")
     .select("ticket_id,ticket_type,ticket_title,threshold_stamps,points_spent,result,used_at,point_cards(card_id,title)")
     .eq("member_id", member.data.id).in("ticket_id", ticketIds);

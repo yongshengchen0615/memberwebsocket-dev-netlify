@@ -493,11 +493,11 @@
       // from the deployment-pinned verifier. A notice-only edit must not force
       // them to migrate or rewrite their sign-in identity.
       if(changed && !validForm(shared.form)){
-        shared.status.textContent='登入欄位未通過格式或 Channel／LIFF 對應檢查；尚未提交，資料庫沒有變更。';
+        shared.status.textContent='登入資料的格式或對應入口不正確；尚未送出，原有設定不變。';
         return;
       }
       if(adminRoute?.dirty && !validForm(adminRoute.form)){
-        shared.status.textContent='管理員通知 Channel 或 Token 尚未填寫正確；尚未提交，資料庫沒有變更。';
+        shared.status.textContent='管理員通知的 Channel ID 或 Token 尚未填寫正確；尚未送出，原有設定不變。';
         adminRoute.status.textContent=shared.status.textContent;
         return;
       }
@@ -576,7 +576,7 @@
           ? '管理員通知儲存被拒絕；既有登入資料未變更。'
           : '儲存被拒絕，登入與管理員通知設定均未更新。';
       const channelAdvice=error.code==='LINE_CHANNEL_IN_USE'
-        ? ' 目前資料與其他商家的 Channel 所有權衝突。管理員通知的純推播通道允許共用，但登入、會員通知或其他接收 Webhook 的設定仍須使用本商家授權的 Channel；請確認本次提交的欄位與後端版本。'
+        ? ' 這組 LINE 設定已屬於其他商家。管理員通知可以共用，但登入、會員通知及接收訊息的設定仍須使用本商家已授權的 LINE Channel；請確認填寫資料及商家授權。'
         : '';
       shared.status.textContent=explanation+' '+error.message+channelAdvice;
       if(adminRoute)adminRoute.status.textContent=shared.status.textContent;

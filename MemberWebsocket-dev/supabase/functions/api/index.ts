@@ -258,7 +258,7 @@ function mapDatabaseError(error: unknown): ApiError {
   for (const [needle,status,code,userMessage] of rules) {
     if (message.includes(needle)) return new ApiError(status,code,userMessage);
   }
-  return new ApiError(500,"DATABASE_ERROR","資料庫暫時無法完成操作。");
+  return new ApiError(500,"DATABASE_ERROR","目前無法確認操作結果，請先查看紀錄，避免重複操作。");
 }
 
 function presenceActionInfo(action: string): { clientType: ClientType; surface: string; event: "online"|"offline"|"heartbeat" } | null {
