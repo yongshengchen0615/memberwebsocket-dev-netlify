@@ -50,6 +50,7 @@ test('shared membership assets use one cache version across every client entry',
     assert.match(html,/user-tour\.js[^"]+tour-policy=20261225-1/,relativePath+' policy cache');
     assert.match(html,/user-practice\.js[^"]+policy=20261225-1/,relativePath+' practice policy cache');
     assert.match(html,/user-tour\.js[^"]+tour-p2=20261225-1/,relativePath+' review cache');
+    assert.match(html,/user-tour\.js[^"]+tour-points-refresh=20261225-1/,relativePath+' point capability refresh cache');
     assert.match(html,/user-practice\.js[^"]+p2=20261225-1/,relativePath+' practice review cache');
     assert.ok(html.indexOf('user-practice.js?v=20261224-2')>0 && html.indexOf('user-practice.js?v=20261224-2')<html.indexOf('user-tour.js?v='),relativePath+' practice loaded before lifecycle');
   }

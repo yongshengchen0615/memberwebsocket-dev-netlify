@@ -54,7 +54,7 @@
   let manualPractice = false;
   let previousInert = false;
   let currentCapabilities = {};
-  let practiceBookingState = '';
+  let practiceDomState = '';
   let practiceSession = 0, manualSnapshotPolicy = null;
   let currentProfileVerification = false;
   let accessEnded = false;
@@ -402,7 +402,10 @@
     }
   }
 
-  function bookingPracticeState(){return ['bookingBlocked','noShowPolicy','noShowHistory','noShowRestricted'].map(practiceCapability).join(':');}
+  function domPracticeState(){
+    const keys=activeSurface==='booking'?['bookingBlocked','noShowPolicy','noShowHistory','noShowRestricted']:activeSurface==='points'?['pointTransfer']:[];
+    return keys.map(practiceCapability).join(':');
+  }
 
   function open(trigger) {
     if(active)return true;
@@ -416,13 +419,13 @@
     const first=findStep(0,1),journey=trigger&&window.MemberPractice?.buildPracticeJourney(activeSurface,practiceCapability);
     if(trigger?!journey?.length:first<0)return false;
     opener=trigger;stepIndex=Math.max(0,first);previousInert=Boolean(ui.app.inert);active=true;manualPractice=Boolean(trigger);
-    practiceBookingState=activeSurface==='booking'?bookingPracticeState():'';
+    practiceDomState=domPracticeState();
     ui.memberTourOverlay.classList.remove('hidden');ui.memberTourDialog.classList.remove('hidden');ui.app.inert=true;
     activeObserver=new MutationObserver(records=>{
       if(!active||!window.document?.body)return;
       if(records.every(record=>[ui.memberTourDialog,ui.memberTourOverlay,ui.memberTourFocus].some(node=>node.contains(record.target))))return;
       if(verifiedScope!==currentScope())close('switch');
-      else if(ui.view.classList.contains('hidden')||(manualPractice&&(otherDialogOpen()||(activeSurface==='booking'&&practiceBookingState!==bookingPracticeState()))))close('missing');
+      else if(ui.view.classList.contains('hidden')||(manualPractice&&(otherDialogOpen()||practiceDomState!==domPracticeState())))close('missing');
       else if(!manualPractice&&!available(stepIndex))renderStep();
     });
     activeObserver.observe(manualPractice?document.body:ui.view,{subtree:true,childList:true,attributes:true,attributeFilter:['class','hidden','aria-hidden','data-member-allowed','open','aria-pressed','disabled']});

@@ -775,3 +775,22 @@ test('R2 shared capture accepts native practice summary Tab toward next control'
   assert.equal(d.activeElement,summary,'common capture must not return to close button');
  }finally{w.dispatchEvent(new w.Event('pagehide'));current.dom.window.close();}
 });
+
+test('R2 actual points transfer qualification changes invalidate practice in both directions without a transfer write',async()=>{
+ const current=await page({surface:'points',query:''}),{w,dialog}=current,d=w.document;
+ try{
+  await current.ready();let balance=6,reads=0,writes=0;
+  w.MemberSystem={getSession:()=>({config:{},idToken:'synthetic'}),request:async(_config,_surface,_token,op)=>{if(op!=='points.transfer.options'){writes++;throw Error('unexpected write');}reads++;return {cards:[{cardId:'demo-card',title:'練習卡',balance}]};}};
+  w.fetch=()=>{writes++;throw Error('unexpected network');};
+  w.eval(fs.readFileSync(path.join(root,'points/point-transfer.js'),'utf8'));
+  w.dispatchEvent(new w.CustomEvent('user-tour:ready',{detail:{surface:'points',profile:{...profile(),memberCode:'DEMO-001'}}}));
+  const change=async stamps=>{balance=stamps;w.dispatchEvent(new w.CustomEvent('pointcard:active-changed',{detail:{cardId:'demo-card',title:'練習卡',stamps,transferEligible:true}}));await tick();};
+  const button=d.getElementById('pointTransferButton'),launcher=d.getElementById('openMemberTour'),practice=d.getElementById('memberPractice');
+  await change(6);assert.equal(button.disabled,false,'real transfer is eligible');launcher.click();assert.equal(dialog.classList.contains('hidden'),false);
+  await change(3);assert.equal(dialog.classList.contains('hidden'),false,'same capability keeps practice');
+  await change(0);assert.equal(button.disabled,true,'real reserved balance blocks transfer');assert.equal(dialog.classList.contains('hidden'),true,'withdrawn eligibility clears existing practice');assert.equal(practice.children.length,0);
+  launcher.click();assert.ok(!completePractice(current).includes('points-transfer-result'));
+  launcher.click();assert.equal(dialog.classList.contains('hidden'),false);await change(4);assert.equal(button.disabled,false,'real newly funded transfer is eligible');assert.equal(dialog.classList.contains('hidden'),true,'newly available operation invalidates older practice');assert.equal(practice.children.length,0);
+  const beforeReplay=reads;launcher.click();assert.ok(completePractice(current).includes('points-transfer-result'));assert.equal(reads,beforeReplay,'practice alone adds no real option reads');assert.equal(writes,0);assert.equal(d.getElementById('pointTransferModal').classList.contains('hidden'),true);
+ }finally{current.dom.window.close();}
+});
