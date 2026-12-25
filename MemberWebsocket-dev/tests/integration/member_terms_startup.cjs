@@ -73,6 +73,7 @@ async function start(consentRequired, options = {}) {
         if (typeof options.profileSaveResult === 'function') return options.profileSaveResult(payload);
         return { profile: { ...currentProfile, profileComplete: true, membershipRequired: false } };
       }
+      if (action === 'user.member.phone.send' && options.phoneSendResult) return options.phoneSendResult(payload);
       if (action === 'user.member.oa.check' && options.oaCheck) return options.oaCheck();
       throw new Error(`Unexpected action: ${action}`);
     },
@@ -343,4 +344,31 @@ test('realtime member view transitions keep the actual manual tutorial reachable
   open('profileSetupView','加入會員');
   assert.equal(calls.filter(c=>c.action==='user.member.terms.accept'||c.action==='user.member.profile.save').length,0);
  }finally{dom.window.close()}
+});
+
+test('AC898-008: actual enrollment page prevents an unavailable SMS region, normalizes a legal phone, and preserves cooldown',async()=>{
+ const pending={profileComplete:false,membershipRequired:true,phoneVerificationCountryCodes:['+886','+86','+852','+853','+65','+60']};
+ const {dom,w,calls}=await start(false,{profile:pending,loadProfileExtension:true,
+  bootstrapResult:()=>({profile:pending,terms,phoneVerificationRequired:true}),
+  phoneSendResult:()=>({sent:true,retryAfterSeconds:120})});
+ const get=id=>w.document.getElementById(id);
+ const send=get('profilePhoneSendCodeButton');
+ const choose=(code,value)=>{get('profileCountryCode').value=code;get('profileCountryCode').dispatchEvent(new w.Event('change',{bubbles:true}));
+  get('profilePhone').value=value;get('profilePhone').dispatchEvent(new w.Event('input',{bubbles:true}));};
+ try{
+  assert.match(get('profileCountryCode').querySelector('option[value="+81"]').textContent,/未開放簡訊/);
+  choose('+81','09012345678');send.click();
+  await new Promise(r=>setTimeout(r,15));
+  assert.match(get('profilePhoneVerificationMessage').textContent,/尚未開放/);
+  assert.equal(calls.filter(c=>c.action==='user.member.phone.send').length,0);
+  choose('+60','011-12345678');send.click();
+  await new Promise(r=>setTimeout(r,15));
+  assert.equal(calls.filter(c=>c.action==='user.member.phone.send').at(-1).payload.phone,'+601112345678');
+  assert.match(get('profilePhoneVerificationMessage').textContent,/驗證碼已發送/);
+  get('profilePhoneCode').value='123456';choose('+65','81234567');
+  assert.equal(get('profilePhoneCode').value,'');
+  assert.equal(send.disabled,true);
+  send.click();
+  assert.equal(calls.filter(c=>c.action==='user.member.phone.send').length,1);
+ }finally{dom.window.close();}
 });

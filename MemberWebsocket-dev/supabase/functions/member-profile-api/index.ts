@@ -163,6 +163,7 @@ async function profileFor(supabase: SupabaseClient, member: any, includeTierPres
     phone: normalizePhone(member.phone) || member.phone || "",
     phoneVerified: Boolean(member.phone_verified_at && member.phone_verified_e164 === normalizePhone(member.phone)),
     phoneVerificationRequired: requirePhoneOtp(),
+    phoneVerificationCountryCodes: phoneVerificationCountryCodes(),
     profileLastConfirmedAt: profileLastConfirmedAt(member),
     profileNextEditableAt: profileNextEditableAt(member),
     surname,
@@ -227,14 +228,35 @@ function isValidPhone(value: string): boolean {
 
 
 function requirePhoneOtp(): boolean { return (env("PHONE_VERIFY_REQUIRED") || env("TWILIO_VERIFY_REQUIRED")).toLowerCase() === "true"; }
+// Bird's six destinations were enabled by the owner; the explicit server
+// setting remains authoritative, including a restrictive rollback. Keep the
+// existing Twilio default and explicitly configured legacy selector regions.
+const BIRD_DEFAULT_SMS_CODES = ["+886", "+86", "+852", "+853", "+65", "+60"];
+const KNOWN_PHONE_COUNTRY_CODES = new Set([...BIRD_DEFAULT_SMS_CODES,
+  "+81", "+82", "+66", "+84", "+63", "+62", "+1", "+44", "+61", "+64", "+91", "+971", "+33", "+49"]);
+const SMS_MOBILE_FORMATS: Record<string, RegExp> = {
+  "+886": /^\+8869\d{8}$/,
+  "+86": /^\+861[3-9]\d{9}$/,
+  "+852": /^\+852[4-9]\d{7}$/,
+  "+853": /^\+8536\d{7}$/,
+  "+65": /^\+65[89]\d{7}$/,
+  "+60": /^\+60(?:11\d{8}|1[02346789]\d{7})$/,
+};
+function phoneVerificationCountryCodes(): string[] {
+  const explicit = env("PHONE_VERIFY_ALLOWED_COUNTRY_CODES") || env("TWILIO_VERIFY_ALLOWED_COUNTRY_CODES");
+  if (!explicit) return (env("PHONE_VERIFY_PROVIDER") || "twilio").toLowerCase() === "bird"
+    ? [...BIRD_DEFAULT_SMS_CODES] : ["+886"];
+  return [...new Set(explicit.split(",").map(s => s.trim()).filter(code => KNOWN_PHONE_COUNTRY_CODES.has(code)))];
+}
 function checkSmsCountry(phone: string): void {
-  const countries = (env("PHONE_VERIFY_ALLOWED_COUNTRY_CODES") || env("TWILIO_VERIFY_ALLOWED_COUNTRY_CODES") || "+886").split(",").map(s => s.trim()).filter(Boolean);
-  if (!countries.some(code => /^\+[1-9]\d{0,3}$/.test(code) && phone.startsWith(code))) {
+  const country = [...KNOWN_PHONE_COUNTRY_CODES].sort((a, b) => b.length - a.length).find(code => phone.startsWith(code));
+  if (!country || !phoneVerificationCountryCodes().includes(country)) {
     throw new ApiError(400, "PHONE_COUNTRY_UNAVAILABLE", "目前尚未開放此國碼的手機簡訊驗證。");
   }
-  // Taiwan SMS verification is for mobile numbers, not landlines.
-  if (phone.startsWith("+886") && !/^\+8869\d{8}$/.test(phone)) {
-    throw new ApiError(400, "PHONE_MOBILE_REQUIRED", "請輸入可接收簡訊的台灣手機號碼。");
+  const format = SMS_MOBILE_FORMATS[country];
+  if (!isValidPhone(phone) || (format && !format.test(phone))) {
+    throw new ApiError(400, "PHONE_MOBILE_REQUIRED", country === "+886"
+      ? "請輸入可接收簡訊的台灣手機號碼。" : "請輸入此地區正確且可接收簡訊的手機號碼。");
   }
 }
 async function twilioVerify(endpoint: "Verifications" | "VerificationCheck", values: Record<string, string>): Promise<Record<string, unknown>> {
@@ -302,6 +324,12 @@ async function phoneVerification(endpoint: "Verifications" | "VerificationCheck"
       throw new ApiError(400, "PHONE_OTP_INVALID", "驗證碼不正確、已失效或嘗試次數過多，請重新確認。");
     }
     return { status: "approved" };
+  }
+  // Bird chooses the channel from the destination configuration, not from
+  // the phone recipient or a caller's "sms" label. A pending result alone
+  // is not evidence that SMS was even attempted. Never resend on ambiguity.
+  if (data.last_channel !== "sms") {
+    throw new ApiError(503, "PHONE_VERIFY_UNAVAILABLE", "暫時無法確認簡訊已發送，請稍後再試或聯繫管理員。");
   }
   return data as Record<string, unknown>;
 }

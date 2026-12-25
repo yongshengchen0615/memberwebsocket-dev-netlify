@@ -31,6 +31,7 @@ function harness(options = {}) {
   let claimedPhone = null;
   let conflictOnCommit = false;
   const verifiedCode = '123456';
+  const requestedNumbers = new Set();
   const db = {
     rpc(name, args) {
       if (name === 'member_commit_verified_phone') {
@@ -123,7 +124,11 @@ function harness(options = {}) {
       if (options.rawResponse) return new Response(options.rawResponse, { status: options.remoteStatus || 200 });
       if (options.remoteStatus) return new Response(JSON.stringify({ error: { message: 'fixture-upstream-secret' } }), { status: options.remoteStatus });
       if (options.remoteBody) return new Response(JSON.stringify(options.remoteBody), { status: 200 });
-      if (String(url).endsWith('/check')) return new Response(JSON.stringify({ success: payload.code === verifiedCode, reason: payload.code === verifiedCode ? null : 'incorrect_code' }), { status: 200 });
+      if (String(url).endsWith('/check')) {
+        const success = payload.code === verifiedCode && (!options.strictPhone || requestedNumbers.has(payload.to.phone_number));
+        return new Response(JSON.stringify({success, reason: success ? null : 'incorrect_code'}), { status: 200 });
+      }
+      requestedNumbers.add(payload.to.phone_number);
       return new Response(JSON.stringify({ status: 'pending', last_channel: 'sms' }), { status: 200 });
     }
     const address = String(url);
@@ -606,4 +611,71 @@ test('AC-SMS-011: tenant-scoped membership routes only the global cooldown RPC t
   assert.match(runtime, /if\(name==='reserve_phone_sms_cooldown'\)return control\(\)\.rpc\(name/);
   assert.match(profile, /supabase\.rpc\("reserve_phone_sms_cooldown"/);
   assert.doesNotMatch(profile, /supabase\.schema\("public"\)\.rpc\("reserve_phone_sms_cooldown"/);
+});
+
+test('AC898-001: Bird default explicitly exposes approved six-region SMS scope, Twilio default stays Taiwan', async () => {
+  const bird = harness({ provider: 'bird' });
+  const bootstrap = await bird.call('user.member.bootstrap');
+  assert.deepEqual(bootstrap.body.data.profile.phoneVerificationCountryCodes, ['+886', '+86', '+852', '+853', '+65', '+60']);
+  const twilio = harness();
+  assert.deepEqual((await twilio.call('user.member.bootstrap')).body.data.profile.phoneVerificationCountryCodes, ['+886']);
+  const disabled = harness({ provider: 'bird', env: { PHONE_VERIFY_ALLOWED_COUNTRY_CODES: '+886,+65,+65' } });
+  assert.deepEqual((await disabled.call('user.member.bootstrap')).body.data.profile.phoneVerificationCountryCodes, ['+886', '+65']);
+  assert.equal((await disabled.call('user.member.phone.send', {phone:'+60123456789'})).body.error.code, 'PHONE_COUNTRY_UNAVAILABLE');
+  assert.equal(disabled.requests.length, 0);
+});
+test('AC898-002: six-region mobile format, binding and invalid local numbers use the same guarded route', async () => {
+  for (const [number, invalid] of [
+    ['+886912345678', '+886223456789'],
+    ['+8613812345678', '+861012345678'],
+    ['+85261234567', '+85221234567'],
+    ['+85361234567', '+85328123456'],
+    ['+6581234567', '+6561234567'],
+    ['+60123456789', '+60312345678'],
+    ['+601112345678', '+60111234567'],
+  ]) {
+    const h = harness({provider:'bird'});
+    const wrong = await h.call('user.member.phone.send', {phone:invalid});
+    assert.equal(wrong.body.error.code, 'PHONE_MOBILE_REQUIRED', invalid);
+    assert.equal(h.requests.length, 0);
+    assert.equal((await h.call('user.member.phone.send', {phone:number})).status, 200, number);
+    const badCode = await h.call('user.member.profile.save', {...join,phone:number,otpCode:'000000'});
+    assert.equal(badCode.body.error.code, 'PHONE_OTP_INVALID');
+    assert.equal(h.member.membership_status, 'pending');
+    const finish = await h.call('user.member.profile.save', {...join,phone:number,otpCode:'123456'});
+    assert.equal(finish.status, 200, number);
+    assert.equal(h.member.phone_verified_e164, number);
+    assert.ok(h.requests.every(r => r.payload.to.phone_number === number));
+  }
+});
+test('AC898-003: malformed short configuration prefixes may not silently authorize unrelated regions', async () => {
+  const h = harness({provider:'bird', env:{PHONE_VERIFY_ALLOWED_COUNTRY_CODES:'+8,+8861,+886'}});
+  assert.deepEqual((await h.call('user.member.bootstrap')).body.data.profile.phoneVerificationCountryCodes, ['+886']);
+  assert.equal((await h.call('user.member.phone.send', {phone:'+8613812345678'})).body.error.code, 'PHONE_COUNTRY_UNAVAILABLE');
+  assert.equal(h.requests.length, 0);
+});
+
+test('AC898-005: changing region after SMS send cannot reuse the earlier phone verification', async () => {
+  const h=harness({provider:'bird',strictPhone:true});
+  const first='+886912345678', changed='+60123456789';
+  assert.equal((await h.call('user.member.phone.send',{phone:first})).status,200);
+  const wrong=await h.call('user.member.profile.save',{...join,phone:changed,otpCode:'123456'});
+  assert.equal(wrong.body.error.code,'PHONE_OTP_INVALID');
+  assert.equal(h.member.membership_status,'pending');
+  assert.equal(h.member.phone_verified_e164,null);
+  assert.equal(h.requests.at(-1).payload.to.phone_number,changed);
+  assert.equal((await h.call('user.member.phone.send',{phone:changed})).status,200);
+  assert.equal((await h.call('user.member.profile.save',{...join,phone:changed,otpCode:'123456'})).status,200);
+  assert.equal(h.member.phone_verified_e164,changed);
+});
+
+test('AC898-009: Bird pending response from a non-SMS channel must not claim SMS success or retry',async()=>{
+  for(const channel of ['telegram','whatsapp','voice','flash_call',null]){
+    const h=harness({provider:'bird',remoteBody:{status:'pending',last_channel:channel}});
+    const result=await h.call('user.member.phone.send',{phone:'+60123456789'});
+    assert.equal(result.status,503,channel);
+    assert.equal(result.body.error.code,'PHONE_VERIFY_UNAVAILABLE');
+    assert.equal(h.requests.length,1,'no automatic second paid send');
+    assert.equal(h.cooldownReservations.length,1,'reservation retained on unknown delivery');
+  }
 });

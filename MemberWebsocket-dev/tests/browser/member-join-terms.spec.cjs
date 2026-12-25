@@ -8,6 +8,11 @@ test.beforeAll(async()=>{server=http.createServer((req,res)=>{try{const u=new UR
 const terms=${JSON.stringify(terms)},incomplete=${JSON.stringify(incomplete)};
 const active={...incomplete,memberCode:'QA-VERIFIED-1',surname:'林',salutation:'ms',birthday:'1991-01-01',phone:'+886912345678',phoneVerified:true,membershipRequired:false,profileComplete:true,joinedAt:'2026-10-05T00:00:00Z'};
 let activeProfile=structuredClone(active);
+if(location.search.includes('regions=1')){
+  const codes=['+886','+86','+852','+853','+65','+60'];
+  incomplete.phoneVerificationCountryCodes=codes;
+  activeProfile.phoneVerificationCountryCodes=codes;
+}
 window.qaJoinCalls=[];window.TestModeClient={getSessionToken:()=> 'qa-test-session'};
 if(location.search.includes('slow-line=1')){
  window.TestModeClient=null;
@@ -155,4 +160,42 @@ for(const input of [
   await page.goto(url);
   await expect(page.locator('#memberView')).toBeVisible();
   await expect(page).toHaveURL(url);
+});
+
+test('AC898-006: new member chooses an enabled region on a narrow screen and cannot reuse another phone code', async ({page}) => {
+  await page.setViewportSize({width:320,height:720});
+  await page.clock.install({time:new Date('2026-11-30T12:00:00Z')});
+  await page.goto(base+'/member-join?otp=1&regions=1');
+  await expect(page.locator('#profileSetupView')).toBeVisible();
+  const select=page.locator('#profileCountryCode');
+  await expect(select.locator('option[value="+60"]')).toHaveText('馬來西亞 +60');
+  await expect(select.locator('option[value="+81"]')).toContainText('未開放簡訊');
+  await select.selectOption('+81');
+  await page.locator('#profilePhone').fill('09012345678');
+  await page.locator('#profilePhoneSendCodeButton').click();
+  await expect(page.locator('#profilePhoneVerificationMessage')).toContainText('尚未開放');
+  expect(await page.evaluate(()=>qaJoinCalls.filter(x=>x.action==='user.member.phone.send'))).toHaveLength(0);
+  await select.selectOption('+60');
+  await page.locator('#profilePhone').fill('01112345678');
+  await page.locator('#profilePhoneSendCodeButton').click();
+  await expect(page.locator('#profilePhoneVerificationMessage')).toContainText('驗證碼已發送');
+  await page.locator('#profilePhoneCode').fill('123456');
+  await select.selectOption('+65');
+  await page.locator('#profilePhone').fill('81234567');
+  await expect(page.locator('#profilePhoneCode')).toHaveValue('');
+  await expect(page.locator('#profilePhoneSendCodeButton')).toBeDisabled();
+  await page.clock.fastForward(120000);
+  await expect(page.locator('#profilePhoneSendCodeButton')).toBeEnabled();
+  await page.locator('#profilePhoneSendCodeButton').click();
+  await expect(page.locator('#profilePhoneVerificationMessage')).toContainText('驗證碼已發送');
+  await page.locator('#profileSurname').fill('林');
+  await page.locator('#profileSalutation').selectOption('mr');
+  await page.evaluate(()=>{const e=document.getElementById('profileBirthday');e.value='1990-01-15';e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));});
+  await page.locator('#profilePhoneCode').fill('123456');
+  await page.locator('#joinTermsAccepted').check();
+  await page.locator('#saveProfileButton').click();
+  await expect(page.locator('#memberView')).toBeVisible();
+  const calls=await page.evaluate(()=>qaJoinCalls);
+  expect(calls.filter(x=>x.action==='user.member.phone.send').map(x=>x.payload.phone)).toEqual(['+601112345678','+6581234567']);
+  expect(calls.filter(x=>x.action==='user.member.profile.save').map(x=>x.payload.phone)).toEqual(['+6581234567']);
 });

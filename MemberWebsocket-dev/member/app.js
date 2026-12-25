@@ -390,6 +390,7 @@
   }
 
   function renderPhoneVerificationControls() {
+    window.MemberPhone?.markSmsRegions?.(els.profileCountryCode, state.phoneVerificationRequired, state.profile?.phoneVerificationCountryCodes);
     els.profilePhoneVerification.classList.toggle('hidden', !state.phoneVerificationRequired);
     if (!state.phoneOtpSending) {
       window.MemberPhone?.renderSmsCooldownButton?.(els.profilePhoneSendCodeButton,
@@ -415,6 +416,8 @@
     if (!state.phoneVerificationRequired || state.phoneOtpSending || window.MemberPhone?.smsCooldownRemaining?.() > 0) return;
     const phone = window.MemberPhone?.compose(els.profileCountryCode.value, els.profilePhone.value) || '';
     if (!phone) return showPhoneVerificationMessage('請先輸入正確且可接收簡訊的手機號碼。');
+    const smsError = window.MemberPhone?.smsValidationMessage?.(phone, state.profile?.phoneVerificationCountryCodes);
+    if (smsError) return showPhoneVerificationMessage(smsError);
     state.phoneOtpSending = true;
     const finishFeedback = window.AsyncActionFeedback?.begin('正在發送手機驗證碼…');
     els.profilePhoneSendCodeButton.disabled = true;
@@ -454,6 +457,8 @@
     if (!/^\d{4}-\d{2}-\d{2}$/.test(birthday)) return showMessage('請填寫正確的生日。');
     if (!phone) return showMessage('請選擇國碼並填寫正確的電話號碼。');
     if (state.phoneVerificationRequired) {
+      const smsError = window.MemberPhone?.smsValidationMessage?.(phone, state.profile?.phoneVerificationCountryCodes);
+      if (smsError) return showMessage(smsError);
       if (state.phoneOtpSentTo !== phone) return showMessage('請先發送此手機號碼的簡訊驗證碼。');
       if (!/^[0-9]{6}$/.test(String(els.profilePhoneCode.value || '').trim())) {
         return showMessage('請輸入收到的簡訊驗證碼。');

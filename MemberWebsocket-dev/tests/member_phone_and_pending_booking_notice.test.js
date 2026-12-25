@@ -71,3 +71,34 @@ test('snapshot receipt retains the shared LINE sender without re-enabling member
   assert.equal(browserResult.reason, 'not_in_line_chat');
   assert.equal(sent.length, 1);
 });
+
+test('AC898-004: region indicator and validation reflect server policy without altering an old stored phone', () => {
+  const sandbox = {window:{}};
+  vm.runInNewContext(read('member/member-phone.js'), sandbox);
+  const phone = sandbox.window.MemberPhone;
+  const options=phone.COUNTRY_CODES.map(([value,textContent])=>({value,textContent}));
+  const select={value:'+81',options};
+  const allowed=['+886','+86','+852','+853','+65','+60'];
+  phone.markSmsRegions(select,true,allowed);
+  assert.equal(select.value,'+81','existing selection cannot be silently replaced');
+  assert.match(options.find(o=>o.value==='+81').textContent,/未開放簡訊/);
+  assert.equal(options.find(o=>o.value==='+60').textContent,'馬來西亞 +60');
+  phone.markSmsRegions(select,true,['+886']);
+  assert.match(options.find(o=>o.value==='+60').textContent,/未開放簡訊/);
+  phone.markSmsRegions(select,false,[]);
+  assert.equal(options.find(o=>o.value==='+81').textContent,'日本 +81');
+  const examples=[['+886','0912-345-678','+886912345678'],['+86','13812345678','+8613812345678'],
+    ['+852','6123 4567','+85261234567'],['+853','6123 4567','+85361234567'],
+    ['+65','8123 4567','+6581234567'],['+60','012-3456789','+60123456789'],['+60','011-12345678','+601112345678']];
+  for(const [code,local,canonical] of examples){
+    assert.equal(phone.compose(code,local),canonical);
+    assert.equal(phone.smsValidationMessage(canonical,allowed),'');
+    const roundtrip=phone.split(canonical);
+    assert.equal(phone.compose(roundtrip.countryCode,roundtrip.localNumber),canonical);
+  }
+  for(const invalid of ['+886223456789','+861012345678','+85221234567','+85328123456','+6561234567','+60312345678','+60111234567'])
+    assert.match(phone.smsValidationMessage(invalid,allowed),/手機號碼/);
+  assert.match(phone.smsValidationMessage('+819012345678',allowed),/尚未開放/);
+  assert.equal(phone.smsValidationMessage('+819012345678',undefined),'','older response stays server-validated');
+  assert.equal(phone.normalizeStored('+819012345678'),'+819012345678','existing stored contact does not get rewritten');
+});

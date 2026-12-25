@@ -54,6 +54,7 @@
     $('allProfileSalutation').value = String(p.salutation || '');
     $('allProfileBirthday').value = String(p.birthday || '');
     const parts = window.MemberPhone?.split?.(p.phone) || { countryCode: '+886', localNumber: p.phone || '' };
+    window.MemberPhone?.markSmsRegions?.($('allProfileCountryCode'), p.phoneVerificationRequired, p.phoneVerificationCountryCodes);
     $('allProfileCountryCode').value = parts.countryCode;
     $('allProfilePhone').value = parts.localNumber;
     $('allProfileReason').value = '';
@@ -90,6 +91,8 @@
     if (saving || sending || locked(profile) || (window.MemberPhone?.smsCooldownRemaining?.() || 0) > 0) return;
     const next = phoneValue();
     if (!next || next === normalize(profile?.phone)) return message('請先填寫需要變更的新電話號碼。');
+    const smsError = window.MemberPhone?.smsValidationMessage?.(next, profile?.phoneVerificationCountryCodes);
+    if (smsError) return message(smsError);
     sending = true; message('');
     $('allProfileSendCodeButton').disabled = true;
     const finish = window.AsyncActionFeedback?.begin?.('正在發送新電話驗證碼…');
@@ -119,6 +122,8 @@
       && birthday === String(profile.birthday || '') && !phoneChanged) return message('資料沒有變更，不必重新確認。');
     if (reason.length < 5 || reason.length > 500) return message('請填寫 5～500 字的再次修改原因。');
     const otpCode = val('allProfileOtpCode');
+    const smsError = phoneChanged && profile.phoneVerificationRequired === true && window.MemberPhone?.smsValidationMessage?.(phone, profile.phoneVerificationCountryCodes);
+    if (smsError) return message(smsError);
     if (phoneChanged && profile.phoneVerificationRequired === true && (sentPhone !== phone || !/^\d{6}$/.test(otpCode))) {
       return message('更換電話必須先完成新號碼的簡訊驗證。');
     }
