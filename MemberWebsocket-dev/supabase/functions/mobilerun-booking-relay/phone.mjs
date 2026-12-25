@@ -1,4 +1,4 @@
-import { replyScanSpec, pendingNativeJump, verifiedReplyDecisions, nativeReviewCandidates, redactNativeReply } from './reply.mjs';
+import { replyScanSpec, pendingNativeJump, verifiedReplyDecisions, nativeReviewCandidates, nativeReplyReview } from './reply.mjs';
 import { nativeQuoteProof, nativeJumpProof, nativeRoomMatches, nativeDiagnosticTarget, nativeDiagnosticOriginal } from './native-reply.mjs';
 import { validRelayDestination } from '../_shared/mobilerun-route-input.mjs';
 
@@ -304,9 +304,8 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
                 }
                 if(proved&&await allowed()){
                   const decision=semantic.afterJump?semantic.afterJump():semantic.decision;
-                  if(decision==='success')verified=ref;
-                  const text=redactNativeReply(semantic.text);
-                  if(text)nativeReview={reference:ref,decision,text};
+                  nativeReview=nativeReplyReview(ref,decision,semantic.text);
+                  if(nativeReview?.decision==='success')verified=ref;
                 }
               }
             }

@@ -53,7 +53,7 @@ export function replyScanSpec(scope){
 // Semantic classification is not a fixed positive phrase list. These
 // conservative vetoes protect against common explicit contradictions and
 // questions even if the provider incorrectly marks them as success.
-const veto=/(?:[？?]|(?:尚未|還沒|未能|不能|無法|不一定|不確定|沒有位|滿了|客滿|取消|改成|改為|改約|改期|換技師|如果|若有|假如|晚點|稍等|等待|詢問|再確認|待確認|應該|可能|等一下|等通知|尚待)|(?:未|沒有|沒|不曾|不予|不)(?:能)?(?:成功|成立|預約|約成功|登記|完成|確認|安排|保留)|預約失敗|\b(?:not|never)\s+(?:yet\s+)?(?:booked|confirmed|registered|arranged|reserved)\b)/iu;
+const veto=/(?:[？?嗎]|是否|請問|失敗|(?:沒(?:有)?|無)空(?:位|檔)|(?:尚未|還沒|未能|不能|無法|不一定|不確定|沒有位|滿了|客滿|取消|改成|改為|改約|改期|換技師|如果|若有|假如|晚點|稍等|等待|詢問|再確認|待確認|應該|可能|等一下|等通知|尚待)|(?:未|沒有|沒|不曾|不予|不)(?:能)?(?:成功|成立|預約|約成功|登記|完成|確認|安排|保留)|\b(?:not|never)\s+(?:yet\s+)?(?:booked|confirmed|registered|arranged|reserved)\b)/iu;
 const acknowledgement=/^(?:收到|好的?|ok|okay|嗯+|了解|知道了|謝謝|感謝)(?:[。！!，\s~～🙏👍]*)$/iu;
 
 // Structured anchor evidence is stronger than a yes/no model claim, but
@@ -173,6 +173,16 @@ export function redactNativeReply(text){
     .replace(/\b[A-Z][12]\d{8}\b/giu,'［已隱藏］')
     .replace(/^[\p{Script=Han}]{1,4}(?:先生|小姐|太太|女士)(?:[：:，,\s]|您好)?/u,'［已隱藏］');
   return masked.replace(/［已隱藏］|[，。！？；,;\s]/g,'').length?masked:null;
+}
+
+// A provider label alone, with no reviewable words after masking, must
+// never reach the legacy confirmation path. Keep meaningful negatives.
+export function nativeReplyReview(reference,decision,raw){
+  const text=redactNativeReply(raw);
+  if(!text)return null;
+  const words=text.replace(/［已隱藏］/gu,'').trim();
+  if(decision==='success'&&(!/\p{L}/u.test(words)||acknowledgement.test(words)))decision='unclear';
+  return {reference,decision,text};
 }
 
 // Called only under the ordinary relay's acquired shared lease. The database
