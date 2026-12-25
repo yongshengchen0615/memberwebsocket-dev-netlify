@@ -76,7 +76,7 @@ test('reply scan phone adapter requires a live server authorization and submits 
  assert.match(body.task,/Never send/);assert.ok(body.outputSchema.properties.observations);
 });
 
-test('root reply settings API uses verified actor, refuses production and malformed values',async()=>{
+test('root retired reply settings reject every stale read or write without a recognition RPC',async()=>{
  const {createPlatformHandler}=await import('../supabase/functions/_shared/platform-handler.mjs');
  const calls=[],actor='U'+'1'.repeat(32);
  const run=async(root,input={},url='https://bmwhojszsnxliekkhrka.supabase.co')=>{
@@ -86,23 +86,14 @@ test('root reply settings API uses verified actor, refuses production and malfor
     return {error:{message:'unexpected rpc'}};}}});
   return handler(new Request('https://fixture.test',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'platform.root.mobilerun.reply.save',idToken:'synthetic',tenantId:a,enabled:true,intervalMinutes:30,destinations:[b],revision:null,...input})}));
  };
- assert.equal((await run(false)).status,403);
- assert.equal((await run(true,{},'https://production.fixture.test')).status,404);
- assert.equal((await run(true,{intervalMinutes:0})).status,400);
- assert.equal((await run(true,{intervalMinutes:1.5})).status,400);
- assert.equal((await run(true,{destinations:[b,b]})).status,400);
- assert.equal((await run(true,{actor:'forged'})).status,400);
+ for(const root of [true,false])for(const input of [{},{intervalMinutes:0},{intervalMinutes:1.5},{destinations:[b,b]},{actor:'forged'},{destinations:undefined},{action:'platform.root.mobilerun.reply.read'}]){
+  assert.equal((await run(root,input)).status,410);
+ }
+ assert.equal((await run(true,{},'https://production.fixture.test')).status,410);
  assert.ok(calls.every(x=>x.name!=='platform_mobilerun_reply_settings'));
- assert.equal((await run(true)).status,200);
- const last=calls.at(-1);
- assert.equal(last.name,'platform_mobilerun_reply_settings');
- assert.equal(last.args.p_actor,actor);assert.equal(last.args.p_tenant,a);assert.equal(last.args.p_root,true);
- assert.equal(last.args.p_interval,30);assert.deepEqual(last.args.p_destinations,[b]);
- assert.equal((await run(true,{destinations:undefined})).status,200,'inherit all configured forwarding rooms without sending selection');
- assert.equal(calls.at(-1).args.p_destinations,null);
 });
 
-test('ordinary settings route derives tenant from the verified selected store and never accepts an actor or store-ID override',async()=>{
+test('ordinary retired settings cannot read or enable recognition even with stale client state',async()=>{
  const {createPlatformHandler}=await import('../supabase/functions/_shared/platform-handler.mjs');
  const actor='U'+'2'.repeat(32),calls=[];
  const row={id:a,name:'Synthetic store',slug:'fixture-shop',owner_line_user_id:'U'+'1'.repeat(32),
@@ -120,12 +111,10 @@ test('ordinary settings route derives tenant from the verified selected store an
     return {error:{message:'unexpected rpc'}};}}});
   return handler(new Request('https://fixture.test',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'platform.mobilerun.reply.save',idToken:'synthetic',business:row.slug,enabled:true,intervalMinutes:60,destinations:[b],revision:null,...input})}));
  };
- assert.equal((await run(true,{tenantId:c})).status,400);
- assert.equal((await run(false)).status,403);
- assert.equal((await run(true)).status,200);
- const last=calls.at(-1);assert.equal(last.args.p_root,false);assert.equal(last.args.p_actor,actor);assert.equal(last.args.p_tenant,a);
- assert.equal((await run(true,{destinations:undefined})).status,200,'ordinary route also inherits current forwarding rooms');
- assert.equal(calls.at(-1).args.p_destinations,null);
+ for(const allowed of [true,false])for(const input of [{},{tenantId:c},{destinations:undefined},{actor:'forged'},{action:'platform.mobilerun.reply.read'}]){
+  assert.equal((await run(allowed,input)).status,410);
+ }
+ assert.ok(calls.every(x=>x.name!=='platform_mobilerun_reply_settings'));
 });
 
 test('reply inspection verifies current scan scope but independent native-source evidence is unavailable, so model output never grants confirmation',async()=>{
@@ -409,7 +398,7 @@ test('AC-REPLY-LABEL-001: a uniquely native-proven non-confirming or uncertain r
 });
 
 
-test('AC-REPLY-LABEL-API: root-only TEST endpoint never accepts actor or provider text, and marks only the selected record',async()=>{
+test('AC-REPLY-LABEL-API: retired label route cannot disclose or change historical records',async()=>{
  const {createPlatformHandler}=await import('../supabase/functions/_shared/platform-handler.mjs');
  const calls=[],actor='U'+'1'.repeat(32);
  const run=async(root,input={},url='https://bmwhojszsnxliekkhrka.supabase.co')=>{
@@ -418,10 +407,11 @@ test('AC-REPLY-LABEL-API: root-only TEST endpoint never accepts actor or provide
     if(name==='platform_mobilerun_reply_review_label')return {data:{reviewRecords:[]}};return {error:{message:'unexpected rpc'}};}}});
   return handler(new Request('https://fixture.test',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'platform.root.mobilerun.reply.label',idToken:'synthetic',tenantId:a,recordId:b,revision:c,confirmed:false,...input})}));
  };
- assert.equal((await run(false)).status,403);assert.equal((await run(true,{},'https://production.fixture.test')).status,404);
- assert.equal((await run(true,{actor:'forged'})).status,400);assert.equal((await run(true,{text:'forged reply'})).status,400);assert.equal((await run(true,{confirmed:'false'})).status,400);
+ for(const root of [false,true])for(const input of [{},{actor:'forged'},{text:'forged reply'},{confirmed:'false'}]){
+  assert.equal((await run(root,input)).status,410);
+ }
+ assert.equal((await run(true,{},'https://production.fixture.test')).status,410);
  assert.ok(calls.every(x=>x.name!=='platform_mobilerun_reply_review_label'));
- assert.equal((await run(true)).status,200);assert.deepEqual(calls.at(-1),{name:'platform_mobilerun_reply_review_label',args:{p_actor:actor,p_tenant:a,p_record:b,p_revision:c,p_confirmed:false}});
 });
 
 test('AC-REPLY-PROOF-001: independent diagnostic on exact ready idle test phone returns only five booleans, never sends or starts a task',async()=>{
@@ -468,9 +458,10 @@ test('AC-REPLY-PROOF-002: single-use orchestration does not contact provider on 
  assert.deepEqual(await runNativeDiagnostic({...args,permit:'invalid'}),emptyNativeProof());
  const source=require('node:fs').readFileSync(require('node:path').resolve(__dirname,'../supabase/functions/mobilerun-booking-relay/index.ts'),'utf8');
  assert.match(source,/diagnosticHeader!==null&&workerHeader===null\) return respond\(401\)/);
- assert.ok(source.indexOf('!await equal(')<source.indexOf('await runNativeDiagnostic('),'same worker secret checked before diagnostic');
- assert.match(source,/phoneFactory:\(\)=>mobilerunPhone\(\{key:Deno.env.get\('MOBILERUN_API_KEY'\),deviceId,\s*onNativeDiagnostic:\(\{stage,outcome,httpStatus\}\)=>console.info\(JSON.stringify\(\{event:'mobilerun_native_diagnostic',stage,outcome,/);
- assert.match(source,/Response.json\(proof,\{headers:\{'Cache-Control':'no-store'\}\}\)/);
+ assert.ok(source.indexOf('!await equal(')<source.indexOf('if(diagnosticHeader!==null)return respond(410)'),'same worker secret checked before refusing diagnostic');
+ assert.doesNotMatch(source,/runNativeDiagnostic|replySnapshot:|authorizeReplyScan:|replySubmitBudget:|replyFinishObserved:/);
+ assert.match(source,/adoptReady:\(l:string\)=>replyCall\('adopt_ready',l\)/);
+ assert.match(source,/releaseExternalIdle:\(l:string\)=>replyCall\('release_external_idle',l\)/);
 });
 
 test('AC-REPLY-LEASE-BUDGET: slow priority preflight cannot POST without enough original lease for receipt and task binding',async()=>{

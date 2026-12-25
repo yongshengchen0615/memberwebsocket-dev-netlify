@@ -3116,7 +3116,7 @@ test('native root uses ordinary confirmed and no-show status filters without eag
  expect(calls.filter(c=>c.action==='admin.booking.status.records').map(c=>c.view)).toEqual(['confirmed','no_show']);
 });
 
-test('native confirmed history shows the quoted-reply source only on collapsed confirmed cards and refreshes with the existing revision',async({page})=>{
+test('native confirmed history preserves bookings and refreshes without the retired recognition label',async({page})=>{
  const id='70000000-0000-4000-8000-000000000039',manual='70000000-0000-4000-8000-000000000038';
  let source=false,revision='booking-source-initial',reads=0;
  const {queueTab}=await openRootPending(page,{syncRevision:()=>revision,onStatusRecords:({ok,body})=>{
@@ -3136,7 +3136,7 @@ test('native confirmed history shows the quoted-reply source only on collapsed c
  expect(reads).toBe(1);
  source=true;revision='booking-source-now-confirmed';
  await page.evaluate(()=>window.dispatchEvent(new Event('online')));
- await expect(badge).toHaveText('LINE 聊天室回覆確認');
+ await expect(badge).toHaveCount(0);
  await expect(page.locator('#bookingAdminQueue [data-booking-id="'+manual+'"] .booking-line-reply-confirmed')).toHaveCount(0);
  expect(reads).toBe(2);
  for(const colorScheme of ['light','dark']){
@@ -3145,15 +3145,15 @@ test('native confirmed history shows the quoted-reply source only on collapsed c
   await expect(page.locator('html')).toHaveAttribute('data-theme',colorScheme);
   for(const width of [320,390,768,1280]){
    await page.setViewportSize({width,height:740});
-   await expect(badge).toBeVisible();
+   await expect(badge).toHaveCount(0);
    expect(await row.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
   }
  }
  await row.locator('summary').click();
  await expect(row).toHaveJSProperty('open',true);
- await expect(badge).toBeHidden();
+ await expect(badge).toHaveCount(0);
  await row.locator('summary').click();
- await expect(badge).toBeVisible();
+ await expect(badge).toHaveCount(0);
  // A source/booking state change must not leave a formerly confirmed label.
  source=false;revision='booking-source-manual';
  await page.locator('[data-booking-filter=confirmed]').click();
@@ -9246,89 +9246,56 @@ test('native no-show restore returns corrected row to confirmed, scoped to selec
  await expect(row.locator('[data-no-show-id]')).toBeEnabled();
 });
 
-test('AC-952-UI-001 reply recognition is default off and explicitly saves scoped room and minutes',async({page})=>{
+test('AC-952-UI-001 root settings retain forwarding only, even with historical reply configuration',async({page})=>{
  await page.setViewportSize({width:320,height:750});
  await page.setContent('<dialog id="relay"></dialog>');
  await page.addStyleTag({content:fs.readFileSync(path.join(root,'platform/platform.css'),'utf8')});
  await page.addScriptTag({content:fs.readFileSync(path.join(root,'platform/mobilerun-settings.js'),'utf8')});
  await page.evaluate(()=>{
   window.replyCalls=[];
-  const room={id:'a-room',name:'甲櫃檯',selected:false};
-  const request=async(action,body)=>{
+  window.RootMobilerunSettings.open(document.querySelector('#relay'),async(action,body)=>{
    window.replyCalls.push({action,body});
-   if(action.endsWith('reply.read'))return {enabled:false,intervalMinutes:60,revision:null,rooms:[room],reviews:[{checkedAt:'2026-12-23T10:00:00Z',reason:'source_unverified',count:1}]};
-   if(action.endsWith('reply.save'))return {enabled:body.enabled,intervalMinutes:body.intervalMinutes,revision:'saved',rooms:[{...room,selected:true}]};
-   return {mode:'dedicated',names:[room.name],revision:'route-v1',epoch:'route-e1',testDispatchAvailable:true};
-  };
-  window.RootMobilerunSettings.open(document.querySelector('#relay'),request,{id:'shop-one',name:'甲商家'});
+   return {configured:true,mode:'dedicated',names:['甲櫃檯'],revision:'route-v1',epoch:'route-e1',testDispatchAvailable:true,activation:{state:'active',enabled:true},reviewRecords:[{text:'舊回覆'}]};
+  },{id:'shop-one',name:'甲商家'});
  });
- await page.getByText('LINE 預約回覆辨識',{exact:true}).click();
- const enabled=page.getByLabel('啟用 LINE 預約回覆辨識');
- await expect(enabled).not.toBeChecked();
- await expect(page.getByText('回覆來源待人工確認',{exact:false})).toBeVisible();
- await expect(page.getByText('目前儲存設定不會啟動手機或通知會員',{exact:false})).toBeVisible();
- await enabled.check();
- await page.getByLabel('檢查間隔（分鐘）').fill('25');
- await expect(page.getByLabel('甲櫃檯',{exact:true})).toHaveCount(0);
- await expect(page.getByText('自動沿用此商家已設定的所有預約轉傳聊天室（1 個）。',{exact:true})).toBeVisible();
- await expect(page.getByRole('button',{name:'重新讀取辨識設定'})).toHaveCount(0);
- await expect(page.getByRole('button',{name:'儲存辨識設定'})).toHaveCount(0);
+ await expect(page.getByRole('textbox',{name:'聊天室 1'})).toHaveValue('甲櫃檯');
+ await expect(page.getByText('LINE 預約回覆辨識',{exact:true})).toHaveCount(0);
+ await expect(page.getByText('舊回覆',{exact:true})).toHaveCount(0);
  await expect(page.locator('#relay footer').getByRole('button',{name:'重新讀取',exact:true})).toHaveCount(1);
  await expect(page.locator('#relay footer').getByRole('button',{name:'儲存',exact:true})).toHaveCount(1);
- await page.getByRole('button',{name:'儲存',exact:true}).click();
- await expect(page.getByRole('status').filter({hasText:'已儲存辨識設定'})).toBeVisible();
- expect(await page.evaluate(()=>window.replyCalls.filter(c=>c.action.endsWith('reply.save')))).toEqual([{
-  action:'platform.root.mobilerun.reply.save',body:{tenantId:'shop-one',enabled:true,intervalMinutes:25,revision:null}
- }]);
- await enabled.uncheck();
- await page.getByRole('button',{name:'儲存',exact:true}).click();
- await expect.poll(()=>page.evaluate(()=>window.replyCalls.filter(c=>c.action.endsWith('reply.save')).at(-1).body)).toMatchObject({enabled:false,revision:'saved'});
- expect(await page.evaluate(()=>window.replyCalls.filter(c=>c.action.endsWith('settings.saveEnabled')))).toHaveLength(0);
  await page.getByRole('button',{name:'重新讀取',exact:true}).click();
  await expect.poll(()=>page.evaluate(()=>window.replyCalls.filter(c=>c.action.endsWith('settings.read')).length)).toBe(2);
- await expect.poll(()=>page.evaluate(()=>window.replyCalls.filter(c=>c.action.endsWith('reply.read')).length)).toBe(2);
+ expect(await page.evaluate(()=>window.replyCalls.filter(c=>c.action.includes('.reply.')))).toHaveLength(0);
  await expect.poll(()=>page.evaluate(()=>document.querySelector('#relay').scrollWidth<=document.querySelector('#relay').clientWidth)).toBe(true);
 });
 
-test('AC-952-SHARED-SETTINGS browser: common footer retains successful forwarding, retries only reply, and can disable both',async({page})=>{
+test('AC-952-SHARED-SETTINGS browser: ordinary forwarding retains room edit, reread and independent switch',async({page})=>{
  await page.setViewportSize({width:320,height:740});
  await page.setContent('<dialog id="relay" class="root-mobilerun-settings"></dialog>');
  await page.addStyleTag({content:fs.readFileSync(path.join(root,'platform/platform.css'),'utf8')});
  await page.addScriptTag({content:fs.readFileSync(path.join(root,'platform/mobilerun-settings.js'),'utf8')});
  await page.evaluate(()=>{
-  window.settingCalls=[];window.replyFailure=true;
-  let route={mode:'dedicated',names:['甲'],configured:true,revision:'r1',epoch:'e1',testDispatchAvailable:true,activation:{state:'active',enabled:true}},reply={enabled:false,intervalMinutes:60,revision:'s1',rooms:[{id:'a',name:'甲'}]};
+  window.settingCalls=[];
+  let route={mode:'dedicated',names:['甲'],configured:true,revision:'r1',epoch:'e1',testDispatchAvailable:true,activation:{state:'active',enabled:true}};
   window.RootMobilerunSettings.open(document.querySelector('#relay'),async(action,body)=>{
    window.settingCalls.push({action,body});
-   if(action.endsWith('settings.saveEnabled')){
-    route={...route,mode:body.enabled?'dedicated':'off',names:body.names,revision:'r2',testDispatchAvailable:body.enabled,activation:{state:body.enabled?'active':'route_required',enabled:body.enabled}};
-    reply={...reply,rooms:body.enabled?body.names.map((name,i)=>({id:String(i),name})):[]};
-   }else if(action.endsWith('reply.save')){
-    if(window.replyFailure)throw Error('合成失敗');
-    reply={...reply,enabled:body.enabled,intervalMinutes:body.intervalMinutes,revision:'s2'};
-   }
-   return structuredClone(action.includes('.reply.')?reply:route);
+   if(action.endsWith('settings.saveEnabled'))route={...route,mode:body.enabled?'dedicated':'off',names:body.names,revision:'r2',testDispatchAvailable:body.enabled,activation:{state:body.enabled?'active':'route_required',enabled:body.enabled}};
+   return structuredClone(route);
   },{id:'shop',name:'合成商家'});
  });
  const dialog=page.locator('#relay'),footer=dialog.locator('footer'),save=footer.getByRole('button',{name:'儲存',exact:true});
  await expect(save).toBeEnabled();
- await dialog.getByText('LINE 預約回覆辨識',{exact:true}).click();
- const reply=dialog.getByLabel('啟用 LINE 預約回覆辨識'),forward=dialog.getByLabel('啟用 LINE 預約轉傳');
- await reply.check();const minutes=dialog.getByLabel('檢查間隔（分鐘）');await minutes.fill('25');
+ const forward=dialog.getByLabel('啟用 LINE 預約轉傳');
+ await expect(dialog.getByText('LINE 預約回覆辨識',{exact:true})).toHaveCount(0);
  await dialog.getByRole('button',{name:'新增聊天室'}).click();await dialog.getByRole('textbox',{name:'聊天室 2'}).fill('乙');
  await save.click();
- await expect(footer.getByRole('status')).toContainText('轉傳設定已儲存');
- await expect(minutes).toHaveValue('25');
+ await expect(footer.getByRole('status')).toContainText('已儲存並啟用轉傳');
  await expect(dialog.getByRole('textbox',{name:'聊天室 2'})).toHaveValue('乙');
- await page.evaluate(()=>window.replyFailure=false);
- await save.click();
- await expect(footer.getByRole('status')).toContainText('已儲存辨識設定');
- const writes=()=>page.evaluate(()=>window.settingCalls.filter(c=>c.action.endsWith('saveEnabled')||c.action.endsWith('reply.save')).map(c=>c.action.split('.').slice(-2).join('.')));
- expect(await writes()).toEqual(['settings.saveEnabled','reply.save','reply.save']);
- await forward.uncheck();await reply.uncheck();await save.click();
- await expect(footer.getByRole('status')).toContainText('已儲存辨識設定');
- await expect(reply).not.toBeChecked();await expect(forward).not.toBeChecked();await expect(reply).toBeEnabled();
- expect(await writes()).toEqual(['settings.saveEnabled','reply.save','reply.save','settings.saveEnabled','reply.save']);
+ await forward.uncheck();await save.click();
+ await expect(footer.getByRole('status')).toContainText('不會轉傳新的預約通知');
+ await expect(forward).not.toBeChecked();
+ expect(await page.evaluate(()=>window.settingCalls.filter(c=>c.action.endsWith('saveEnabled')).map(c=>c.body.enabled))).toEqual([true,false]);
+ expect(await page.evaluate(()=>window.settingCalls.filter(c=>c.action.includes('.reply.')))).toHaveLength(0);
  for(const theme of ['light','dark']){
   await page.emulateMedia({colorScheme:theme});
   await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);
