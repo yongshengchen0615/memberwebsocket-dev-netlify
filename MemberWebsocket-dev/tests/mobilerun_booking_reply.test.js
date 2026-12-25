@@ -1024,3 +1024,58 @@ test('AC-REPLY-STALE-001: only an expired bound task missing at provider with a 
   assert.deepEqual(calls,release?['device','review']:expired&&!busy&&[404,410].includes(status)?['device']:[]);
  }
 });
+
+test('AC-REPLY-HANDOFF-001: both task modes end on a stable normal chat without keyboard, overlay or input',async()=>{
+ const {replyScanSpec}=await load();
+ for(const allowCapture of [true,false]){
+  const {task}=replyScanSpec({...scope,allowCapture});
+  assert.match(task,/before returning observed.*normal LINE chat.*exact header/i);
+  assert.match(task,/dismiss.*keyboard.*without typing.*sending/i);
+  assert.match(task,/search results.*preview.*menu.*overlay/i);
+  assert.match(task,/no focused editor.*stable/i);
+  assert.match(task,/chat_not_found.*chat itself.*reference/i);
+  assert.match(task,/within the existing step budget/i);
+ }
+});
+
+test('AC-REPLY-HANDOFF-002: invalid native screen is scoped to read stage, fail-closed, anonymous and bounded',async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const key='test-key-should-stay-private',deviceId='10000000-0000-4000-8000-000000000098';
+ const entry={...scope,id:a,dispatchLease:b,taskId:'scan-bound'};
+ const both=()=>screen([outgoing(a,msg(a),[460,185,1040,540]),incoming()]);
+ const check=async(states,stage,reason,expectedTaps,primary)=>{
+  const events=[],calls=[];let reads=0;
+  const phone=mobilerunPhone({key,deviceId,authorizeReplyScan:async()=>true,onNativeDiagnostic:e=>events.push(e),fetchImpl:async(url,o)=>{
+    calls.push([o.method,url.split('/').pop()]);
+    if(url.endsWith('/tasks/scan-bound'))return Response.json({task:{id:'scan-bound',deviceId,status:'completed',terminal:true,output:{outcome:'observed',chat:scope.chat,chatUnique:true,observations:[candidate(),candidate(b)]}}});
+    if(url.endsWith('/ui-state'))return Response.json(states[reads++]);
+    if(url.endsWith('/tap'))return Response.json({});
+    return Response.json({id:deviceId,state:'ready',platform:'android',activeTaskId:null});
+  }});
+  const out=await phone.inspectReplyScan(entry);
+  assert.deepEqual(out.candidates,[]);assert.deepEqual(out.review,[a,b]);assert.equal(out.nativeReview,undefined);
+  assert.equal(reads,states.length);assert.deepEqual(calls.filter(([method])=>method!=='GET'),expectedTaps?[['POST','tap']]:[]);
+  assert.ok(events.some(e=>e.outcome===primary),primary);
+  assert.deepEqual(events.filter(e=>e.stage.startsWith('native_screen_')),[{stage,outcome:reason}]);
+  for(const value of [key,deviceId,a,b,scope.chat,'私人資料',candidate().replyText,entry.taskId])assert.ok(!JSON.stringify(events).includes(value));
+ };
+ const cases=[
+  ['state_missing',()=>null],['state_missing',s=>{delete s.phone_state;}],
+  ['app_mismatch',s=>{s.phone_state.packageName='私人資料';}],
+  ['input_unknown',s=>{delete s.phone_state.isEditable;}],['input_unknown',s=>{s.phone_state.keyboardVisible='false';}],
+  ['keyboard_visible',s=>{s.phone_state.keyboardVisible=true;}],['editor_active',s=>{s.phone_state.isEditable=true;}],
+  ['dimensions_invalid',s=>{s.device_context.screen_bounds.width=0;}],
+  ['tree_invalid',s=>{s.a11y_tree.children.push(null);}],
+  ['header_unavailable',s=>{s.a11y_tree.children.shift();}],
+  ['header_ambiguous',s=>{s.a11y_tree.children.push(structuredClone(s.a11y_tree.children[0]));}],
+  ['header_mismatch',s=>{s.a11y_tree.children[0].text='私人資料';}],
+  ['header_clipped',s=>{s.a11y_tree=native('list','',[0,120,1080,2400],s.a11y_tree.children,{isScrollable:true});}],
+  ['viewport_unknown',s=>{s.a11y_tree.children.push(native('list','',[0,1000,1150,2000],[outgoing(b,'私人資料',[460,1200,1040,1450])],{isScrollable:true}));}]
+ ];
+ for(const [reason,mutate] of cases){
+  const state=both();
+  await check([mutate(state)===null?null:state],'native_screen_before',reason,0,'screen_invalid');
+ }
+ await check([both(),screen([incoming()],'私人資料')],'native_screen_after','header_mismatch',0,'co_visible_changed');
+ await check([screen([incoming()]),null],'native_screen_after','state_missing',1,'original_screen_invalid');
+});
