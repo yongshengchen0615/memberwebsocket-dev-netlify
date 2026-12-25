@@ -255,7 +255,7 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
               // were observed. A single native screen must independently
               // locate each candidate; only one unambiguous, non-overlapping
               // tap is allowed. All others remain pending for later scans.
-              const visible=semanticCandidates.map(semantic=>({semantic,target:nativeQuoteTarget(before,entry.chat,semantic.reference,semantic.text)})).filter(item=>item.target);
+              const visible=semanticCandidates.map(semantic=>({semantic,target:nativeQuoteTarget(before,entry.chat,semantic.reference,semantic.text)})).filter(item=>item.target&&(!item.semantic.requiresDirectProof||item.target.directVerified===true));
               // The native parser rejects overlap against every visible native
               // quote, including messages omitted by the semantic agent.
               const selected=visible[0];

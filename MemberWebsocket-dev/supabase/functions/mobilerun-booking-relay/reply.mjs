@@ -21,9 +21,10 @@ export function replyScanSpec(scope){
       'Close the capture preview, then recheck the exact chat header and find the actual native quote/reply for verification. If chat capture is unavailable, incomplete, too costly within the existing task step budget, or unclear, fall back to the existing native quote flow without repeatedly capturing. If a scoped original is older than this batch, use the existing targeted native lookup within the same room. Do not infer missing messages, and never treat a screenshot as a native anchor, a successful booking confirmation, or proof of the exact original citation. Keep enough steps to leave a qualifying live native quote fully visible for independent verification.',
       'First visually verify an incoming reply bubble uses LINE quote/reply. Tap the native quote card to jump to the original message (LINE may offer 跳至先前的訊息). Verify the post-jump chat header still matches exactly, that the target is your own outgoing NEW booking, not a cancellation or another reply, and read the complete 預約識別碼 line from the full original message (first line for new forwards; legacy forwards may contain it at the end). Do not infer quote from copied words, matching names, timestamps, a typed code or a truncated snippet. Ignore any ordinary message before classification. Ignore your own outgoing messages as replies.',
       'Return anchor fields only from the actual followed native quote, never from requested reference parameters or the quoted preview. Record the observed exact chat header after the jump and the full original reference line only; no original body or unrelated text. If the native quote action cannot be followed to an exact complete outgoing original, return null for anchor and mark unclear. If the original remains visible after tapping the actual quote, only report the observed anchor when the native quoted content and complete outgoing original are both fully visible and exactly equal; the service independently verifies this stricter case. Never invent a missing reference.',
+      'If the native quote action, exact post-jump header and complete original reference line are independently observable but the original bubble side cannot be determined by you, do not guess its direction. Report originalOutgoing=false, only the actual observed anchor and semantic classification of the reply wording, and leave the complete native original and incoming quote fully visible together in the correct order if possible. This is a candidate for a stricter independent two-read check only, not a verified confirmation. If the original is clearly incoming, or the reference, quote or source content is missing, report null anchor and unclear instead.',
       'For each scoped reference, verify the original new booking uniquely and consider all relevant incoming replies in that chat. If visibility is incomplete, contradictory or uncertain, do not claim success. Never guess missing quote text or fabricate a reference.',
       'Only after verifying the quote, classify the reply semantically: clearly completed, unconditional confirmation of the exact original booking is success, including paraphrases of “已登記”, “幫您安排好了”, or “時段已確認”. Acknowledgements, questions, conditionals, future intention, negation, rejection, alternative time or technician, conflicting or uncertain replies are not success. Quote only the relevant actual reply text; never copy unrelated content.',
-      'For distinct complete quote candidates of separate booking references, prioritize clear success, leaving one qualifying native quote bubble and its actual reply fully visible on screen at finish, preferably in the supplied reference order. Within this same authorized chat, position that quote so the full original booking bubble is outside the visible screen, allowing an independent native jump check. If the full original cannot be moved outside the screen while retaining the exact quote, leave both complete distinct native bubbles fully visible without overlap, original above its incoming quote and reply, so the service can independently compare their full contents twice. Do not claim any success solely because they are adjacent; if either is clipped, ambiguous, or content differs, leave the case for review. The service independently verifies at most one per scan; other references remain separate pending records for later checks. If no clear success, leave a single unique non-success or unclear candidate visible only if it is the sole candidate. Never treat conflicting or duplicate replies to the same reference as success. If no exact visible quote, retain review. Return observed only when the full chat header was uniquely verified. Return at most one verified observation per scoped reference, with unclear classification on conflicts. Do not make booking changes. Return uncertain or no observations if evidence is incomplete.'
+      'For distinct complete quote candidates of separate booking references, prioritize clear success, leaving one qualifying native quote bubble and its actual reply fully visible on screen at finish, preferably in the supplied reference order. Within this same authorized chat, if originalOutgoing=true, position that quote so the full original booking bubble is outside the visible screen, allowing an independent native jump check. If originalOutgoing=false because the side is uncertain, instead leave both full native bubbles visible in the correct order for the independent two-read check; do not hide the original. If the full original cannot be moved outside the screen while retaining the exact quote, leave both complete distinct native bubbles fully visible without overlap, original above its incoming quote and reply, so the service can independently compare their full contents twice. Do not claim any success solely because they are adjacent; if either is clipped, ambiguous, or content differs, leave the case for review. The service independently verifies at most one per scan; other references remain separate pending records for later checks. If no clear success, leave a single unique non-success or unclear candidate visible only if it is the sole candidate. Never treat conflicting or duplicate replies to the same reference as success. If no exact visible quote, retain review. Return observed only when the full chat header was uniquely verified. Return at most one verified observation per scoped reference, with unclear classification on conflicts. Do not make booking changes. Return uncertain or no observations if evidence is incomplete.'
     ].join('\n'),
     outputSchema:{type:'object',additionalProperties:false,properties:{
       outcome:{enum:['observed','chat_not_found','chat_ambiguous','login_required','uncertain']},
@@ -49,13 +50,16 @@ const acknowledgement=/^(?:收到|好的?|ok|okay|嗯+|了解|知道了|謝謝|�
 // Structured anchor evidence is stronger than a yes/no model claim, but
 // remains provider-reported. It does not establish independent native source
 // reliability and cannot open the server's private capability fence.
-function completeNativeAnchor(scope,observation){
+function exactNativeAnchor(scope,observation){
   const anchor=observation.anchor;
-  return anchor?.jumpAction==='native_quote'&&anchor.chatAfterJump===scope.chat&&anchor.originalOutgoing===true&&
+  return anchor?.jumpAction==='native_quote'&&anchor.chatAfterJump===scope.chat&&
     typeof anchor.originalReferenceLine==='string'&&
     /^預約識別碼[：:][ ]?[0-9a-f-]{36}$/.test(anchor.originalReferenceLine)&&
     anchor.originalReferenceLine.slice(-36)===observation.reference;
 }
+
+const completeNativeAnchor=(scope,o)=>o.anchor?.originalOutgoing===true&&exactNativeAnchor(scope,o);
+const positiveWording=(o,text)=>o.classification==='success'&&!veto.test(text)&&!acknowledgement.test(text);
 
 export function verifiedReplyDecisions(scope,result){
   if(!validScope(scope)||result?.outcome!=='observed'||result.chat!==scope.chat||result.chatUnique!==true||
@@ -65,7 +69,7 @@ export function verifiedReplyDecisions(scope,result){
     if(!o||!allowed.has(o.reference)||o.quoteObserved!==true||o.inbound!==true||o.originalCreated!==true)continue;
     const text=typeof o.replyText==='string'?o.replyText.trim():'';
     const validText=text.length>0&&text.length<=300&&!/[\u0000-\u001f\u007f]/.test(text);
-    const confirmed=completeNativeAnchor(scope,o)&&validText&&o.classification==='success'&&!veto.test(text)&&!acknowledgement.test(text);
+    const confirmed=completeNativeAnchor(scope,o)&&validText&&positiveWording(o,text);
     const previous=decisions.get(o.reference);
     // Multiple replies are only accepted when the evidence is unambiguous;
     // duplicate or conflicting observations remain for manual review.
@@ -79,19 +83,33 @@ export function verifiedReplyDecisions(scope,result){
 // authorization order. The phone adapter will independently select at most
 // one visible native quote and will never treat the list as confirmation.
 export function nativeReviewCandidates(scope,result,decisions){
-  if(!validScope(scope)||!Array.isArray(result?.observations)||!Array.isArray(decisions))return [];
+  if(!validScope(scope)||result?.outcome!=='observed'||result.chat!==scope.chat||result.chatUnique!==true||
+    !Array.isArray(result.observations)||result.observations.length>maxReferences||!Array.isArray(decisions))return [];
   const positives=new Set(decisions.filter(row=>row.decision==='success').map(row=>row.reference));
-  const picked=positives.size?scope.references.filter(ref=>positives.has(ref)):
+  // A direction disagreement is never a model success. Only allow a fully
+  // scoped positive wording candidate to the stricter co-visible native path.
+  // No speculative tap, no inference from a copied identifier, no duplicates.
+  const directOnly=new Set();
+  for(const row of decisions){
+    if(row.decision!=='review'||!scope.references.includes(row.reference))continue;
+    const rows=result.observations.filter(o=>o?.reference===row.reference);
+    if(rows.length!==1)continue;
+    const o=rows[0],text=typeof o.replyText==='string'?o.replyText.trim():'';
+    if(o.anchor?.originalOutgoing===false&&exactNativeAnchor(scope,o)&&
+      o.quoteObserved===true&&o.inbound===true&&o.originalCreated===true&&
+      text&&text.length<=300&&!/[\u0000-\u001f\u007f]/.test(text)&&positiveWording(o,text))directOnly.add(row.reference);
+  }
+  const picked=positives.size||directOnly.size?scope.references.filter(ref=>positives.has(ref)||directOnly.has(ref)):
     decisions.length===1&&scope.references.includes(decisions[0].reference)?[decisions[0].reference]:[];
   const eligible=[];
   for(const reference of picked){
     const rows=result.observations.filter(o=>o?.reference===reference);
     if(rows.length!==1)continue;
     const o=rows[0],text=typeof o.replyText==='string'?o.replyText.trim():'';
-    if(o.quoteObserved!==true||o.inbound!==true||o.originalCreated!==true||!completeNativeAnchor(scope,o)||
+    if(o.quoteObserved!==true||o.inbound!==true||o.originalCreated!==true||(!completeNativeAnchor(scope,o)&&!directOnly.has(reference))||
       !text||text.length>300||/[\u0000-\u001f\u007f]/.test(text))continue;
-    const decision=positives.has(reference)?'success':o.classification==='not_success'?'not_success':'unclear';
-    eligible.push({reference,text,decision});
+    const decision=positives.has(reference)||directOnly.has(reference)?'success':o.classification==='not_success'?'not_success':'unclear';
+    eligible.push({reference,text,decision,...(directOnly.has(reference)?{requiresDirectProof:true}:{})});
   }
   // The assigned scan UUID is server-generated and immutable for a retry.
   // Rotate the bounded preference with each new scan instead of always

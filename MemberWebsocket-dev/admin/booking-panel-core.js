@@ -3769,6 +3769,7 @@
             actions.append(...decisions);
           }
         }
+        window.BookingLineReplyNotice?.append(card,booking);
         if (existingCard) existingCard.remove();
         retainedCards.add(card);
         els.bookingAdminQueue.append(card);
@@ -3870,6 +3871,7 @@
         card.appendChild(actions);
       }
 
+      window.BookingLineReplyNotice?.append(card,booking);
       if (existingCard) existingCard.remove();
       retainedCards.add(card);
       els.bookingAdminQueue.appendChild(card);
@@ -3986,6 +3988,7 @@
           }));
         }
         box.replaceChildren(detail);
+        window.BookingLineReplyNotice?.append(card,result);
       } catch(error) {
         if (!current()) return;
         if ([401,403].includes(error?.status)) {

@@ -620,6 +620,7 @@
     if (row.adminNote) appendNote(article, `管理端說明：${row.adminNote}`, true);
 
 
+    window.BookingLineReplyNotice?.append(article,row);
     return article;
   }
 

@@ -37,3 +37,13 @@ test('UI-456 inventory covers every served HTML entrypoint including the fallbac
   assert.match(fallback,/http-equiv="refresh" content="0; url=\.\.\/\.\.\/admin\/#booking"/);
   assert.match(fallback,/href="\.\.\/\.\.\/admin\/#booking"/);
 });
+
+test('UI-456 saved theme is applied before rendering every served entry, not deferred until after parsing',()=>{
+ for(const name of entries){
+  const html=read(name);
+  const script=html.match(/<script\b[^>]*\bsrc="(?:\.\.\/)*theme\.js(?:\?[^"<>]*)?"[^>]*>/i);
+  assert.ok(script,name+' theme initializer exists');
+  assert.ok(script.index < html.indexOf('</head>'),name+' initializes before body');
+  assert.doesNotMatch(script[0],/\s(?:defer|async)(?:\s|=|>)/i,name+' must not defer saved theme until after parsing');
+ }
+});
