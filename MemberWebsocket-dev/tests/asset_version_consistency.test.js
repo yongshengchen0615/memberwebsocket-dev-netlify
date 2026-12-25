@@ -44,7 +44,10 @@ test('shared membership assets use one cache version across every client entry',
     assert.ok(html.includes('user-tour.js?v=participant-state-isolation-20261004-1'), relativePath);
     assert.ok(html.includes('tier-offers-tour-20261129-1'), relativePath + ': updated tour cache version');
     assert.equal((html.match(/tour-topics=20261224-1/g)||[]).length,2,relativePath+' updated tutorial script and styles');
-    assert.equal((html.match(/tour-interactive=20261224-3/g)||[]).length,2,relativePath+' interactive tutorial assets share current cache version');
+    assert.equal((html.match(/tour-interactive=20261224-3/g)||[]).length,2,relativePath+' prior tutorial cache lineage');
+    assert.equal((html.match(/tour-practice=20261224-2/g)||[]).length,2,relativePath+' practice lifecycle and CSS cache');
+    assert.match(html, /user-tour\.js[^"]+tour-lifecycle=20261224-1/, relativePath+' closed-document lifecycle cache');
+    assert.ok(html.indexOf('user-practice.js?v=20261224-2')>0 && html.indexOf('user-practice.js?v=20261224-2')<html.indexOf('user-tour.js?v='),relativePath+' practice loaded before lifecycle');
   }
 });
 

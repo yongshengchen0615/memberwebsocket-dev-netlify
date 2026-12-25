@@ -50,7 +50,7 @@
       await loadOffers(false);
       await completeLoginProgress('票卷已準備完成');
       setView('event');
-      window.dispatchEvent(new CustomEvent('user-tour:ready', { detail: { surface: 'event', profile: state.profile } }));
+      window.dispatchEvent(new CustomEvent('user-tour:ready', { detail: { surface: 'event', profile: state.profile, practiceCapabilities: {ticketGps:state.offers.some(o=>o.ticket?.requiresLocation===true),ticketTransfer:state.offers.some(canTransferTicket),ticketBinding:state.offers.some(canBindExistingBooking),ticketLottery:state.offers.some(o=>o.ticket?.ticketType==='lottery')} } }));
       window.MemberSystem.startSurfacePresence?.(state.config, 'event', state.idToken);
       window.MemberSystem.subscribeRealtime(state.config, 'event', () => {
         window.dispatchEvent(new CustomEvent('event:realtime-refresh'));

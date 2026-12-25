@@ -1366,7 +1366,7 @@
     const prefix = surface === 'member' ? 'member-tour:' : `user-tour:${surface}:`;
     const pairedRunner = new URLSearchParams(window.location.search).has('qaPair');
     const evidence = { surface, participantIndex: state.participantIndex, maskRegions: masks.map((mask) => mask.dataset.memberTourMask), steps: [], skippedToday: false, replayed: false, completed: false, stateRestored: false, forcedCleanup: false };
-    const expected = { overlayOutsideTarget: true, stepsNavigable: true, explicitDailySkip: true, manualReplay: true, completionClearsSkip: true, stateRestored: true };
+    const expected = { isolatedPracticeOverlay: true, stepsNavigable: true, explicitDailySkip: true, manualReplay: true, completionClearsSkip: true, stateRestored: true };
     if (![dialog, launcher, overlay, focus, app, next, back, skipButton, progress].every(Boolean)) {
       return fail('使用教學必要控制項缺失。', expected, evidence);
     }
@@ -1382,33 +1382,20 @@
       launcher.click();
       if (dialog.classList.contains('hidden') || !app.inert) throw new Error('手動開啟教學後，對話框未顯示或主畫面仍可操作。');
       if (skipButton.textContent.trim() !== '不再顯示') throw new Error('略過按鈕文案不正確。');
-      const topics=document.getElementById('memberTourTopics');
-      const firstTopic=topics?.querySelector('button');
-      if (!topics || topics.hidden || !firstTopic) throw new Error('手動開啟後未提供教學主題。');
-      firstTopic.click();
-      if (!topics.hidden) throw new Error('選擇主題後沒有進入教學步驟。');
-      overlay.click();
-      if (dialog.classList.contains('hidden')) throw new Error('點擊遮罩意外略過教學。');
-      const regions = new Set(masks.map((mask) => mask.dataset.memberTourMask));
-      if (regions.size !== 4 || !['top', 'right', 'bottom', 'left'].every((region) => regions.has(region))) {
-        throw new Error('高亮範圍外缺少四片遮罩。');
-      }
-      const spotlight = await waitFor(() => !focus.classList.contains('hidden') && Number.parseFloat(focus.style.width) > 0
-        && Number.parseFloat(focus.style.height) > 0 ? focus : null, 1500, 40);
-      if (!spotlight || overlay.classList.contains('hidden')) throw new Error('教學開啟後沒有顯示高亮區域或遮罩。');
-      const overlayColor = getComputedStyle(overlay).backgroundColor;
-      const maskColors = masks.map((mask) => getComputedStyle(mask).backgroundColor);
-      evidence.overlayColor = overlayColor;
-      evidence.maskColors = maskColors;
-      if (!/^(?:transparent|rgba?\(0,\s*0,\s*0,\s*0\))$/.test(overlayColor)
-        || maskColors.some((color) => !color || color === 'transparent' || /,\s*0\)$/.test(color))) {
-        throw new Error('遮罩沒有維持外側變暗、中心透明的樣式。');
-      }
-      if (masks.some((mask) => mask.style.display === 'none')
-        || !Number.parseFloat(masks.find((mask) => mask.dataset.memberTourMask === 'top').style.height)) {
-        throw new Error('高亮範圍外的遮罩未覆蓋畫面。');
-      }
-
+      const practice=document.getElementById('memberPractice');
+      if(!practice||practice.hidden||!practice.dataset.step||document.getElementById('memberTourTopics'))throw new Error('手動教學未直接開啟本頁練習。');
+      overlay.click();if(dialog.classList.contains('hidden')||app.inert!==true)throw new Error('遮罩意外解除真實主畫面保護。');
+      const regions=new Set(masks.map(mask=>mask.dataset.memberTourMask));
+      if(regions.size!==4||!focus.classList.contains('hidden')||overlay.classList.contains('hidden'))throw new Error('獨立練習遮罩不完整。');
+      const overlayColor=getComputedStyle(overlay).backgroundColor,maskColors=masks.map(mask=>getComputedStyle(mask).backgroundColor);
+      evidence.overlayColor=overlayColor;evidence.maskColors=maskColors;
+      if(maskColors.some(color=>!color||color==='transparent'||/,\s*0\)$/.test(color)))throw new Error('練習遮罩缺少背景。');
+      const topMask=masks.find(mask=>mask.dataset.memberTourMask==='top');
+      if(topMask.style.display==='none'||topMask.style.bottom!=='0px')throw new Error('練習遮罩未完整覆蓋真實頁面。');
+      let submitCount=0;const markSubmit=event=>{event.preventDefault();submitCount++;};
+      app.addEventListener('submit',markSubmit,{once:true});
+      const testForm=document.createElement('form');app.append(testForm);testForm.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));testForm.remove();app.removeEventListener('submit',markSubmit);
+      if(submitCount)throw new Error('練習期間真實提交事件未被攔截。');
       skipButton.click();
       if (!dialog.classList.contains('hidden') || app.inert) throw new Error('不再顯示後未關閉教學或恢復主畫面。');
       const changed = tourKeys().filter((key) => localStorage.getItem(key) !== before.get(key));
@@ -1425,32 +1412,36 @@
       launcher.click();
       if (dialog.classList.contains('hidden') || !app.inert) throw new Error('不再顯示後無法手動重播教學。');
       evidence.replayed = true;
-      if (topics.hidden || !topics.querySelector('button')) throw new Error('重播未回到主題選擇。');
-      topics.querySelector('button').click();
-      document.getElementById('memberTourTopicsBack')?.click();
-      if (topics.hidden || !topics.querySelector('button')) throw new Error('無法返回教學主題。');
-      topics.querySelector('button').click();
-      const first = progress.textContent.trim();
-      if (!/^使用教學 1 \/ \d+$/.test(first)) throw new Error('重播未從第一步開始。');
-      next.click();
-      if (!dialog.classList.contains('hidden')) {
-        const second = progress.textContent.trim();
-        if (second === first || back.disabled) throw new Error('下一步未更新內容或上一步無法操作。');
-        back.click();
-        if (progress.textContent.trim() !== first) throw new Error('上一步未回到第一步。');
-      } else {
-        throw new Error('教學第一步之後未顯示其餘步驟。');
+      const first=practice.dataset.step;
+      if(!/^使用教學 1 \/ \d+$/.test(progress.textContent.trim()))throw new Error('重播未從第一步開始。');
+      let checkedBack=false,checkedRequired=false;
+      for(let i=0;i<150&&!dialog.classList.contains('hidden');i++){
+        const id=practice.dataset.step;
+        if(i>0&&!checkedBack){practice.querySelector('.member-practice-actions button:first-child').click();if(practice.dataset.step!==first)throw new Error('上一步未回到第一步。');checkedBack=true;continue;}
+        const advance=()=>practice.querySelector('.member-practice-actions button:last-child')?.click();
+        if(!checkedRequired&&practice.querySelector('[data-field]')&&!practice.querySelector('[data-field="otp"]')){advance();if(practice.dataset.step!==id)throw new Error('必要操作未完成即可略過。');checkedRequired=true;}
+        for(const details of practice.querySelectorAll('details'))details.open=true;
+        if(practice.querySelector('[data-field="otp"]'))practice.querySelector('.member-practice-body > button')?.click();
+        for(const field of practice.querySelectorAll('[data-field]')){
+          if(field.querySelector('[data-birthday-open]')){
+            field.querySelector('[data-birthday-open]').click();
+            for(const [part,value] of [['year','1990'],['month','06'],['day','15']]){const select=field.querySelector('[data-date-part="'+part+'"]');select.value=value;select.dispatchEvent(new Event('change',{bubbles:true}));}
+            field.querySelector('[data-birthday-confirm]').click();continue;
+          }
+          const c=field.querySelector('input');
+          if(c){if(c.type==='checkbox')c.checked=true;else c.value={surname:'王',birthday:'1990-06-15',phone:'0912000000',reason:'練習確認資料修改',friendCode:'DEMO-002',amount:'2',otp:'123456',note:'練習'}[field.dataset.field]||'sample';c.dispatchEvent(new Event('input',{bubbles:true}));}
+          else if(field.querySelector('select')){const sel=field.querySelector('select');sel.selectedIndex=1;sel.dispatchEvent(new Event('change',{bubbles:true}));}
+          else field.querySelector('button:not([hidden]):not(:disabled)')?.click();
+        }
+        evidence.steps.push(id);advance();
       }
-      for (let index = 0; index < 12 && !dialog.classList.contains('hidden'); index += 1) {
-        evidence.steps.push(progress.textContent.trim());
-        next.click();
-      }
+      if(!checkedBack)throw new Error('缺少上一步回復測試。');
       if (!dialog.classList.contains('hidden') || app.inert || evidence.steps.length < 2) {
         throw new Error('教學未能逐步完成並恢復主畫面。');
       }
       if (JSON.parse(localStorage.getItem(touchedKey)||'null')?.disabled !== true) throw new Error('手動完成教學後永久選擇被清除。');
       evidence.completed = true;
-      outcome = pass('五個用戶端共用教學已完成遮罩、導覽、不再顯示、重播與狀態驗證。', expected, evidence);
+      outcome = pass('本頁獨立練習已驗證全頁隔離、必要操作、模擬結果、重播與狀態恢復。', expected, evidence);
     } catch (error) {
       outcome = fail(String(error?.message || error), expected, evidence);
     } finally {

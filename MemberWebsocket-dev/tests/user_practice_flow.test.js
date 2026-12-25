@@ -1,0 +1,33 @@
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {buildPracticeJourney,validatePracticeStep}=require('../user-practice.js');
+test('all member page and registration states have their own complete local practice through result',()=>{
+ for(const surface of ['memberSetup','memberTerms','member','points','event','calendar','booking']){
+  const steps=buildPracticeJourney(surface,key=>key!=='bookingBlocked');
+  assert.ok(steps.length>=2);assert.ok(steps.every(s=>s.fields?.length||s.action));assert.equal(steps.at(-1).result,true);
+ }
+});
+test('booking and modification require date, selections and benefit confirmation; unavailable features omitted',()=>{
+ const steps=buildPracticeJourney('booking',k=>k!=='bookingBlocked');
+ const date=steps.find(s=>s.id==='booking-date');assert.equal(validatePracticeStep(date,{}),false);assert.equal(validatePracticeStep(date,{date:'tomorrow'}),true);
+ assert.ok(steps.findIndex(s=>s.id==='booking-review')<steps.findIndex(s=>s.id==='booking-benefits'));
+ const edit=steps.find(s=>s.id==='booking-edit-submit');assert.equal(validatePracticeStep(edit,{}),false);assert.equal(validatePracticeStep(edit,{benefit:'none'}),true);
+ assert.ok(!buildPracticeJourney('booking',()=>false).some(s=>s.id.includes('snapshot')));
+ assert.ok(!buildPracticeJourney('booking',k=>k==='bookingBlocked').some(s=>s.id==='booking-date'));
+});
+test('OTP requires sending local practice code first and correct mock code',()=>{
+ const verify=buildPracticeJourney('memberSetup',()=>true).find(s=>s.id==='setup-verify');
+ assert.equal(validatePracticeStep(verify,{otp:'123456'}),false);assert.equal(validatePracticeStep(verify,{otp:'123456',sent:true}),true);assert.equal(validatePracticeStep(verify,{otp:'123455',sent:true}),false);
+});
+test('registration requires actual date picker confirmation and invalid birthday cannot proceed',()=>{
+ const step=buildPracticeJourney('memberSetup',k=>k==='birthdayRequired').find(s=>s.id==='setup-profile');
+ assert.equal(step.fields.find(f=>f.key==='birthday').type,'birthday-picker');
+ const data={surname:'王',salutation:'mr',country:'tw',phone:'0912000000'};
+ assert.equal(validatePracticeStep(step,{...data,birthday:'1990-02-30'}),false);
+ assert.equal(validatePracticeStep(step,{...data,birthday:'1990-06-15'}),true);
+});
+test('point transfer accepts one recipient code via typed or friend picker; positive in-balance amount only',()=>{
+ const steps=buildPracticeJourney('points',k=>k==='pointTransfer'),recipient=steps.find(s=>s.id==='points-lookup'),amount=steps.find(s=>s.id==='points-transfer');
+ assert.equal(recipient.fields[0].type,'member-recipient');assert.equal(validatePracticeStep(recipient,{friendCode:'DEMO-002'}),true);
+ assert.equal(validatePracticeStep(amount,{amount:'2'}),true);assert.equal(validatePracticeStep(amount,{amount:'7'}),false);assert.equal(validatePracticeStep(amount,{amount:'0'}),false);
+});
