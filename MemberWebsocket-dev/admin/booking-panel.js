@@ -31,7 +31,7 @@
         browserAsset.searchParams.set('reply-confirmation-badge', '20261224-1');
         browserAsset.searchParams.set('reply-shared-actions', '20261224-1');
         browserAsset.searchParams.set('reply-unknown-fence', '20261224-1');
-        browserAsset.searchParams.set('snapshot-correction-round5','20261225-1');
+        browserAsset.searchParams.set('snapshot-correction-round5','20261225-3');
       }
       script.src = browserAsset.href;
     }

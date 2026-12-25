@@ -204,7 +204,7 @@
     "merchant-name-editor.css": "3cd520f804df4fd043903a8e61598f3e9f406d3160a70846ecb52424d6c86138",
     "admin/client-title-shortcut.js": "e58a075b65e2ad51f2f92b52c9aec6e6127a3c135f791b98bca52fe1a55238a4",
     "admin/booking-admin-ux.js": "392b8dd3e4e82c06d553e22e5eb92a630668de5c8dbf3c92bcedde9afed306fa",
-    "admin/index.html": "c05d7290347d8a1e1be7e48d0f7e50bf3ec418e48f121ad6468fa8ffa5d19979",
+    "admin/index.html": "4f0f0d726b0b7026f11ce61a48df80b31251bd1d8f1e2792c471006ed976bc11",
     "admin/app.js": "9144fdedc47795df203655fd2636be22db8c400c7f5980c542535250be102f2f",
     "admin/member-workspace-tabs.js": "3dfa5e2758a2249c65326ead147a07440e1df2e01c87c828b9cefd8e66aea0a1",
     "admin/terms.js": "428cd037f1daa11ac92212bc918b44c675b943fec4ef3b6f9f4254e15dc8b6d6",
@@ -215,8 +215,8 @@
     "admin/fixed-ticket-calendar-option.js": "4e5ba8dfb098237023694d2a5d4382f10d71d9cea2aaec54b4c971ded4b526cf",
     "admin/pointcard-redemption-limit.js": "33a207b12800ca75ea92a9112d16116d158e6a33e3d31a854db838fea58745d4",
     "admin/event-ticket-redemption-limit.js": "e7c7b020fd0d9fefec973dc7ed739e60d2d4961537a9cc28ed3308e0fda988e8",
-    "admin/booking-panel.js": "a2e6c176e451842f9d78d8065615c0135543a8b5d99f239d61f75e2c3b43b83d",
-    "admin/booking-panel-core.js": "30866970447dc2c91f9953643c232635d36c96a26c8f57df903737a740e30369",
+    "admin/booking-panel.js": "de9fe15d450fb3aedf2881285ff90545a16f49c9230de684430c38408fc546f1",
+    "admin/booking-panel-core.js": "c67fd35c49b44d3b2d262542c980ce1021fe0f9680f60631956df2674ee93f89",
     "admin/booking-resources.js": "9e3186cdca267bd219ab6a59df60adcd27aa57759aa53186ad77950d15425663",
     "admin/booking-always-open.js": "9cb236902a7f3f36cf3fe4c3f13fbbac622f000c72d36ec34f7d4dde08e6e54a",
     "admin/booking-cancellation-sync.js": "ccbae50bc2d2fab6ddb3bde52cf7d3acf86f05feec17506909ef1590fd86223d",
@@ -698,7 +698,12 @@
         "AC-SNAPSHOT-FIFTH-001-320x340",
         "AC-SNAPSHOT-FIFTH-001-390x780",
         "AC-SNAPSHOT-FIFTH-001-844x390",
-        "AC-SNAPSHOT-FIFTH-006"
+        "AC-SNAPSHOT-FIFTH-006",
+        "AC-SNAPSHOT-FIFTH-P2-DENIED-preview",
+        "AC-SNAPSHOT-FIFTH-P2-DENIED-correct",
+        "AC-SNAPSHOT-FIFTH-P2-PAGE-leave",
+        "AC-SNAPSHOT-FIFTH-P2-PAGE-back",
+        "AC-SNAPSHOT-FIFTH-P2-PAGE-open"
       ]
     },
     {

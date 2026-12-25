@@ -22,7 +22,7 @@ test.beforeEach(async({page},info)=>{
       if((action||operation)==='admin.booking.resources.bootstrap'&&info.phoneResourceGate)await info.phoneResourceGate;
       await route.fulfill({json:{ok:true,data}});
     }
-    catch(e){await route.fulfill({status:400,json:{ok:false,error:{code:e.code,message:e.message}}});}
+    catch(e){await route.fulfill({status:e.status||400,json:{ok:false,error:{code:e.code,message:e.message}}});}
   };
   await page.route('https://fixture.supabase.co/**',handleFixtureRoute);
   // The canonical admin transport is served from the local fixture URL.
@@ -2844,4 +2844,49 @@ for(const [width,height] of [[320,340],[390,780],[844,390]])test(`AC-SNAPSHOT-FI
   await close.click();await expect(modal).toBeHidden();
   expect(calls(info.fixture,'admin.booking.receipt.register')).toHaveLength(0);
   expect(calls(info.fixture,'admin.booking.receipt.dismiss')).toHaveLength(0);
+});
+
+// Review P2: a live 403, not merely the cached feature flag, closes the
+// ordinary manager's snapshot correction; the old form cannot submit again.
+for(const denied of ['preview','correct'])test(`AC-SNAPSHOT-FIFTH-P2-DENIED-${denied} — authorization denial closes ordinary snapshot correction`,async({page:p},info)=>{
+  seedBooking(info.fixture,'completed');const b=info.fixture.bookings[0];b.bookingId='aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa';b.bookingSource='member';
+  info.fixture.groups[b.bookingId]={partySize:1,participants:[{position:1,technicianName:'QA Tech',items:b.items}]};
+  info.fixture.accessibleRecords=[{receiptId:'receipt-denied',status:'bound',reviewStatus:'completed',bookingId:b.bookingId,bookingStatus:'completed',bookingUpdatedAt:b.updatedAt,bookingPartySize:1,memberName:'QA Member',updatedAt:version}];
+  await booking(p,'bookingAdminQueueSubtab');await click(p,'bookingAdminAccessibleMode');await p.locator('[data-accessible-filter="completed"]').click();
+  await p.locator('[data-receipt-id="receipt-denied"]').getByRole('button',{name:'更正已完成訂單'}).click();
+  const modal=p.locator('#bookingAdminCrudModal');await expect(modal).toBeVisible();
+  await modal.locator('[data-editable-selected] [data-correction-minutes]').fill('60');await modal.locator('[data-correction-reason]').fill('QA snapshot correction');
+  info.fixture.fault={action:'admin.booking.completed.'+denied,code:'ADMIN_REQUIRED',status:403};
+  p.removeAllListeners('dialog');p.on('dialog',dialog=>dialog.accept());
+  await modal.locator('button[type="submit"]').click();await expect(modal).toBeHidden();
+  expect(calls(info.fixture,'admin.booking.completed.preview')).toHaveLength(1);
+  expect(calls(info.fixture,'admin.booking.completed.correct')).toHaveLength(denied==='correct'?1:0);
+  expect(b.items[0].unitDurationMinutes).toBe(30);expect(calls(info.fixture,'admin.booking.receipt.register')).toHaveLength(0);
+});
+for(const back of [false,true])test(`AC-SNAPSHOT-FIFTH-P2-PAGE-${back?'back':'leave'} — leaving booking invalidates delayed ordinary correction`,async({page:p},info)=>{
+  seedBooking(info.fixture,'completed');const b=info.fixture.bookings[0];b.bookingId='aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa';b.bookingSource='member';
+  info.fixture.groups[b.bookingId]={partySize:1,participants:[{position:1,technicianName:'QA Tech',items:b.items}]};
+  info.fixture.accessibleRecords=[{receiptId:'receipt-leave',status:'bound',reviewStatus:'completed',bookingId:b.bookingId,bookingStatus:'completed',bookingUpdatedAt:b.updatedAt,bookingPartySize:1,memberName:'QA Member',updatedAt:version}];
+  await booking(p,'bookingAdminQueueSubtab');await click(p,'bookingAdminAccessibleMode');await p.locator('[data-accessible-filter="completed"]').click();
+  let release;const baseline=calls(info.fixture,'admin.booking.group.details').length;
+  info.fixture.hold={action:'admin.booking.group.details',wait:new Promise(resolve=>{release=resolve;})};
+  await p.locator('[data-receipt-id="receipt-leave"]').getByRole('button',{name:'更正已完成訂單'}).click();
+  await expect.poll(()=>calls(info.fixture,'admin.booking.group.details').length).toBe(baseline+1);
+  await click(p,'membersTab');if(back)await click(p,'bookingTab');
+  release();await p.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  await expect(p.locator('#bookingAdminCrudModal')).toBeHidden();
+  expect(calls(info.fixture,'admin.booking.completed.preview')).toHaveLength(0);expect(calls(info.fixture,'admin.booking.completed.correct')).toHaveLength(0);
+});
+
+test('AC-SNAPSHOT-FIFTH-P2-PAGE-open — unrelated navigation closes an already-open snapshot draft',async({page:p},info)=>{
+  seedBooking(info.fixture,'completed');const b=info.fixture.bookings[0];b.bookingId='aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa';b.bookingSource='member';
+  info.fixture.groups[b.bookingId]={partySize:1,participants:[{position:1,technicianName:'QA Tech',items:b.items}]};
+  info.fixture.accessibleRecords=[{receiptId:'receipt-open',status:'bound',reviewStatus:'completed',bookingId:b.bookingId,bookingStatus:'completed',bookingUpdatedAt:b.updatedAt,bookingPartySize:1,memberName:'QA Member',updatedAt:version}];
+  await booking(p,'bookingAdminQueueSubtab');await click(p,'bookingAdminAccessibleMode');await p.locator('[data-accessible-filter="completed"]').click();
+  await p.locator('[data-receipt-id="receipt-open"]').getByRole('button',{name:'更正已完成訂單'}).click();
+  const modal=p.locator('#bookingAdminCrudModal');await expect(modal).toBeVisible();
+  // Navigation can also be triggered by an external surface command while
+  // the modal blocks ordinary pointer navigation.
+  await p.evaluate(()=>document.getElementById('membersTab').click());await expect(modal).toBeHidden();
+  expect(calls(info.fixture,'admin.booking.completed.preview')).toHaveLength(0);expect(calls(info.fixture,'admin.booking.completed.correct')).toHaveLength(0);
 });

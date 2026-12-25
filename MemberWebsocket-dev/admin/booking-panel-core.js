@@ -25,6 +25,7 @@
     acceptedCatalogRevision: 0,
     rootQueueRead: null,
     rootQueueGeneration: 0,
+    snapshotCorrectionNavigationEpoch: 0,
     rootStatusRead: null,
     rootStatusResult: null,
     rootStatusSyncSignal: null,
@@ -966,6 +967,8 @@
   }
 
   function deactivateBookingPanel() {
+    state.snapshotCorrectionNavigationEpoch++;
+    if (els.bookingAdminCrudModalBody.querySelector('[data-snapshot-booking-correction]')) closeModal(true);
     if (window.NativeAdminWorkbench) {
       clearRootBookingQueue();
       window.dispatchEvent(new Event('member-admin:native-cancellation-closed'));
@@ -1233,7 +1236,7 @@
     if (expectedScope && (window.NativeAdminWorkbench || window.BusinessContext?.generation !== expectedScope.generation ||
       config.business !== expectedScope.business || idToken !== expectedScope.idToken ||
       window.BusinessWorkspace?.allows('booking') === false)) {
-      throw clientError('BUSINESS_FORBIDDEN', '登入商家或預約權限已變更，請重新讀取。');
+      throw clientError('BUSINESS_FORBIDDEN', '登入商家或預約權限已變更，請重新讀取。',403);
     }
     if (window.NativeAdminWorkbench) {
       // Closed settings do not publish prices. Keep the regular quote and
@@ -1258,8 +1261,8 @@
       });
       const text = await response.text();
       let data;
-      try { data = JSON.parse(text); } catch { throw clientError(write ? 'API_RESPONSE_UNCERTAIN' : 'API_RESPONSE_ERROR', '預約服務回傳格式不正確。'); }
-      if (!response.ok || data?.ok !== true) throw clientError(String(data?.error?.code || 'API_ERROR'), String(data?.error?.message || '預約服務拒絕此操作。'));
+      try { data = JSON.parse(text); } catch { throw clientError(write ? 'API_RESPONSE_UNCERTAIN' : 'API_RESPONSE_ERROR', '預約服務回傳格式不正確。',response.status); }
+      if (!response.ok || data?.ok !== true) throw clientError(String(data?.error?.code || 'API_ERROR'), String(data?.error?.message || '預約服務拒絕此操作。'),response.status);
       return data.data || {};
     } catch (error) {
       // DOMException.code is a legacy number, not a booking API error code.
@@ -1312,7 +1315,7 @@
       return manageRequest('admin.booking.technician-leave.calendar', { business, startDate, endDate, ...(scope === 'primary' ? {scope} : {}) });
     },
   });
-  function clientError(code, message) { const error = new Error(message); error.code = code; return error; }
+  function clientError(code, message, status) { const error = new Error(message); error.code = code; if(Number.isInteger(status))error.status=status; return error; }
 
   function isBackgroundE2ERunner() {
     try {
@@ -2822,10 +2825,11 @@
   let snapshotCorrectionLoading=false;
   window.BookingCompletedCorrection=Object.freeze({async openFromReceipt(target, origin) {
     const native=window.NativeAdminWorkbench;
-    const scope=window.BusinessContext?.generation;
-    const selected=()=>scope===window.BusinessContext?.generation && state.subtab==='queue' &&
-      state.queueMode==='accessible' && snapshotModeAllowed() && canConfigureBooking() && !parkedBooking() &&
-      Boolean(origin?.selected?.()) && (!native || Boolean(native.getSession()));
+    const scope=window.BusinessContext?.generation, navigation=state.snapshotCorrectionNavigationEpoch, rootQueue=state.rootQueueGeneration;
+    const selected=()=>scope===window.BusinessContext?.generation && navigation===state.snapshotCorrectionNavigationEpoch &&
+      !els.bookingPanel.hidden && !els.bookingPanel.classList.contains('hidden') && els.bookingTab.getAttribute('aria-selected')==='true' &&
+      state.subtab==='queue' && state.queueMode==='accessible' && snapshotModeAllowed() && canConfigureBooking() && !parkedBooking() &&
+      Boolean(origin?.selected?.()) && (!native || (rootQueue===state.rootQueueGeneration && Boolean(native.getSession())));
     const current=()=>selected() && Boolean(origin?.current?.());
     if (snapshotCorrectionLoading || state.busy || !current() || !els.bookingAdminCrudModal?.classList.contains('hidden')) return;
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(target?.bookingId||'') ||
@@ -2862,7 +2866,7 @@
       if(!Array.isArray(people)||group.partySize!==target.partySize||people.length!==target.partySize||
         new Set(people.map(p=>p.position)).size!==target.partySize||people.some(p=>!Number.isInteger(p.position)||p.position<1||p.position>target.partySize||!Array.isArray(p.items)))
         throw clientError('API_RESPONSE_ERROR','預約人資料不完整，請重新讀取。');
-      openCompletedBookingModal(booking,group,{current,selected,request,refresh:origin.refresh,invalidate:origin.invalidate});
+      openCompletedBookingModal(booking,group,{snapshot:true,current,selected,request,refresh:origin.refresh,invalidate:origin.invalidate});
     }finally{snapshotCorrectionLoading=false;}
   }});
 
@@ -2870,7 +2874,7 @@
     els.bookingAdminCrudModalTitle.textContent = '更正已完成訂單';
     els.bookingAdminCrudModalBody.innerHTML = '<form class="booking-admin-form booking-participant-items-form"><p>填寫每位客人的實際項目與分鐘。系統會預覽點數及會員服務時間的差額，確認後追加補正紀錄。</p><fieldset data-correction-fields><div data-correction-people></div><label>更正原因<input data-correction-reason required maxlength="500"></label></fieldset><div data-correction-preview role="status" aria-live="polite"></div><div data-modal-message class="form-message hidden"></div><div class="booking-admin-modal-actions"><button data-cancel class="button button-outline" type="button">取消</button><button class="button button-dark" type="submit">預覽並確認補正</button></div></form>';
     const form = els.bookingAdminCrudModalBody.querySelector('form');
-    if(native){form.dataset.nativeBookingCorrection='true';nativeCorrectionCurrent=native.current;}
+    if(native){form.dataset.nativeBookingCorrection='true';if(native.snapshot)form.dataset.snapshotBookingCorrection='true';nativeCorrectionCurrent=native.current;}
     const applicable=()=>!native||(native.current()&&form.isConnected&&!els.bookingAdminCrudModal.classList.contains('hidden'));
     const request=(action,payload,mutation)=>native
       ? (native.request ? native.request(action,payload,mutation) : window.NativeAdminWorkbench.request(action,payload))
@@ -2943,7 +2947,12 @@
           showMessage(els.bookingAdminQueueMessage,refreshed?'已追加補正紀錄。':'已追加補正紀錄，請重新讀取預約。',refreshed?'success':'error');
       } catch(error) {
         if(!applicable())return;
-        if(native&&[401,403].includes(error?.status)){retry=false;if(window.NativeAdminWorkbench)rootQueueDenied(error);else{closeModal(true);native.invalidate();}return;}
+        if(native&&([401,403].includes(error?.status)||(native.snapshot&&['AUTH_REQUIRED','ADMIN_REQUIRED','BUSINESS_FORBIDDEN','FEATURE_DISABLED','PLATFORM_FEATURE_DISABLED'].includes(error?.code)))){
+          retry=false;
+          if(window.NativeAdminWorkbench&&[401,403].includes(error?.status))rootQueueDenied(error);
+          else {closeModal(true);native.invalidate();showMessage(els.bookingAdminQueueMessage,error?.message||'預約權限已變更，請重新讀取。','error');}
+          return;
+        }
         if(native&&['API_RESPONSE_UNCERTAIN','BOOKING_CONFLICT','BOOKING_NOT_FOUND','INVALID_BOOKING_TRANSITION'].includes(error?.code)){
           retry=false;
           closeModal(true);
