@@ -463,7 +463,7 @@ html[data-theme="dark"] .member-monthly-benefits {
   line-height: 1.6;
 }
 @media (max-width: 420px) {
-  .member-monthly-benefits-heading { gap: 4px 6px; padding: 5px 10px; flex-wrap: wrap; }
+  .member-monthly-benefits-heading { gap: 2px 6px; padding: 4px 10px; flex-wrap: wrap; }
   .member-monthly-benefits-heading .member-monthly-heading-tier { max-width: min(38vw, 130px); }
   .member-monthly-benefits-heading .member-monthly-heading-tier-name { padding: 2px 5px; font-size: 11px; }
   /* Keep the disclosure cue joined to its action when the narrow row wraps. */
