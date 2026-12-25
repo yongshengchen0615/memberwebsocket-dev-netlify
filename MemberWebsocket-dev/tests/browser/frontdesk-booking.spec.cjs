@@ -2222,8 +2222,14 @@ for(const [confirmed,modification] of [[false,true],[true,false],[false,false],[
   await expect.poll(()=>[...new Set(reads)]).toEqual(['new']);
   await expect(initial).toBeDisabled();
  }finally{releaseFirst();}
+ // The first sync revision triggers a second authorized load. During that
+ // load the toolbar is hidden, even if its buttons are already unlocked.
+ await expect.poll(()=>reads.slice(0,2)).toEqual(['new','new']);
+ await expect(page.locator('.frontdesk-empty')).toBeVisible();
+ await expect(initial).toBeVisible();
  await expect(initial).toBeEnabled();
  const geometry=await tabs.evaluate(nav=>({width:nav.clientWidth,scroll:nav.scrollWidth,rows:new Set([...nav.querySelectorAll('button:not([hidden])')].map(node=>node.offsetTop)).size}));
+ expect(geometry.width).toBeGreaterThan(0);
  expect(geometry.scroll).toBeLessThanOrEqual(geometry.width+1);
  if(confirmed&&modification)expect(geometry.rows).toBeGreaterThan(1);
  const allowed=modification?'modification':confirmed?'confirmed':null;
