@@ -955,3 +955,28 @@ test('AC-REPLY-PROOF-022: visible row direction cannot override an explicitly op
    native('chat_ui_message_text',msg(a),[155,190,475,535])]);
  assert.equal(nativeQuoteTarget(screen([wrongOriginal,incoming(a,wording)]),chat,a,wording),null);
 });
+
+test('AC-REPLY-PROOF-023: prioritize co-visible full original and reply without artificial scroll before jump fallback',async()=>{
+ const {replyScanSpec}=await load();const instructions=replyScanSpec(scope).task;
+ assert.match(instructions,/Prefer leaving the full original and its actual incoming quote fully visible together/i);
+ assert.match(instructions,/Only if co-visible proof is not possible,.*original booking bubble.*outside the visible screen/i);
+ assert.match(instructions,/at most one per scan/i);
+});
+
+test('AC-REPLY-PROOF-024: normal worker emits only closed native-proof reasons for observed reply, never raw text or identifiers',async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const key='secret-never-log',deviceId='10000000-0000-4000-8000-000000000098',entry={...scope,id:a,dispatchLease:b,taskId:'scan-bound'};
+ const text='已登記',obs=candidate(a,{replyText:text});
+ const checks=[{name:'visible ordinary text without quote',ui:screen([outgoing(a,msg(a),[460,185,1040,540])]),reason:'no_incoming_quote'},
+   {name:'wrong semantic text from native quote',ui:screen([incoming(a,'其他合法字')]),reason:'reply_text_invalid'}];
+ for(const c of checks){const events=[];let reads=0;const phone=mobilerunPhone({key,deviceId,authorizeReplyScan:async()=>true,onNativeDiagnostic:e=>events.push(e),fetchImpl:async(url,o)=>{
+   assert.equal(o.method,'GET');
+   if(url.endsWith('/tasks/scan-bound'))return Response.json({task:{id:'scan-bound',deviceId,status:'completed',terminal:true,output:{outcome:'observed',chat:scope.chat,chatUnique:true,observations:[obs]}}});
+   if(url.endsWith('/ui-state')){reads++;return Response.json(c.ui);}return Response.json({id:deviceId,state:'ready',platform:'android',activeTaskId:null});
+ }});
+ const out=await phone.inspectReplyScan(entry);assert.deepEqual(out.candidates,[]);assert.deepEqual(out.review,[a]);assert.equal(reads,1);
+ assert.ok(events.some(e=>e.stage==='native_target'&&e.outcome===c.reason),c.name);
+ assert.ok(events.every(e=>Object.keys(e).every(k=>['stage','outcome','httpStatus'].includes(k))));
+ for(const sensitive of [key,deviceId,entry.id,entry.taskId,scope.chat,text,'其他合法字'])assert.ok(!JSON.stringify(events).includes(sensitive));
+ }
+});

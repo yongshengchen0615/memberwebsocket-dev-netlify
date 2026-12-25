@@ -2091,6 +2091,72 @@ test('AC-REPLY-CONFIRM: real quoted-reply transaction invokes the existing membe
     const id=await one(`select (${schema}.create_group_booking_request_v2($1,$2,current_date+3,$3,$4,'')).id v`,['BOOK-'+crypto.randomUUID(),person,time,[{technicianId:null,items:[{serviceId:service,quantity:1}]}]]);
     await emitMemberAudit(schema,line,id);return id;
   };
+  // AC-REPLY-MULTI-ROUND: a current room may contain multiple different
+  // originals. Give every eligible reference its own bounded native task,
+  // preserving the same phone cycle and never re-reading an already tried
+  // reference in that cycle. Actual canonical confirmations, not model output.
+  await db.exec('begin');try{
+    const first=warmBooking, extra=[];
+    for(const [i,time] of [[0,'17:00'],[1,'18:00']]){
+      const line='U'+String(i+2).repeat(32);
+      const person=await one(`insert into ${os}.members(line_user_id,member_code,invite_code,status,membership_status,is_test_account)
+        values($1,$2,$3,'active','active',true) returning id v`,[line,'QA-ROUND-'+i,'CDEF12345'+i]);
+      await db.query(`update ${os}.members set is_test_account=false where id=$1`,[person]);
+      await db.exec('set constraints all deferred');
+      const id=await bookingAt(os,person,osvc,time,line);
+      await db.exec('set constraints all immediate');
+      await db.query("update platform_private.mobilerun_booking_relay_jobs set status='sent',provider_task_id=$2 where tenant_id=$1 and booking_id=$3 and event_kind='created'",[other.id,crypto.randomUUID(),id]);
+      extra.push(id);
+    }
+    const ids=[first,...extra];
+    // Isolated fixture: only these three originals are still eligible.
+    await db.query("update platform_private.mobilerun_booking_relay_jobs set status='cancelled' where event_kind='created' and not (booking_id=any($1::uuid[]))",[ids]);
+    await db.query("update platform_private.mobilerun_reply_scans set status='cancelled' where status in('queued','submitting','running')");
+    const cycleId=crypto.randomUUID();
+    await db.query("update platform_private.mobilerun_reply_runtime set phone_cycle=$1,cycle_started_at=clock_timestamp(),cycle_managed=true,cycle_tenant=$2 where singleton",[cycleId,other.id]);
+    await db.query("update platform_private.mobilerun_reply_settings set next_check_at=clock_timestamp()+interval '1 hour'");
+    await db.query("update platform_private.mobilerun_reply_settings set next_check_at=clock_timestamp()-interval '1 minute' where tenant_id=$1",[other.id]);
+    await db.exec(migration('20261225002350_mobilerun_reply_single_reference_round.sql'));
+    assert.equal(await one('select platform_private.mobilerun_reply_plan_due() v'),1);
+    const queued=()=>one("select jsonb_build_object('id',id,'refs',refs,'cycle',phone_cycle,'destination',destination_id) v from platform_private.mobilerun_reply_scans where tenant_id=$1 and status='queued'",[other.id]);
+    const refs=await Promise.all(ids.map(id=>one("select reply_reference v from platform_private.mobilerun_dispatch_events where tenant_id=$1 and booking_id=$2 and event_kind='created'",[other.id,id])));
+    const seen=new Set();
+    for(let i=0;i<3;i++){
+      assert.equal(await one('select platform_private.mobilerun_reply_plan_warm() v'),true);
+      const sc=await queued();
+      assert.equal(sc.refs.length,1,'each provider task must have one independently confirmable original');
+      assert.equal(sc.cycle,cycleId);assert.ok(refs.includes(sc.refs[0]));assert.ok(!seen.has(sc.refs[0]),'do not rescan a reference in this phone cycle');seen.add(sc.refs[0]);
+      const taskId=crypto.randomUUID();
+      await db.query("update platform_private.mobilerun_reply_scans set status='running',provider_task_id=$2 where id=$1",[sc.id,taskId]);
+      if(sc.refs[0]===refs[1]){
+        assert.equal(await one("select platform_private.mobilerun_reply_record_review($1,$2,$3,$4,'observed',array[]::uuid[]) v",[other.id,warmLease,sc.id,taskId]),true);
+      }else{
+        const confirm=()=>one('select public.mobilerun_reply_finish_verified($1,$2,$3,$4,$5::uuid[],array[]::uuid[]) v',[other.id,warmLease,sc.id,taskId,sc.refs]);
+        assert.equal(await confirm(),true);assert.equal(await confirm(),false,'no repeat of same completed scan');
+      }
+    }
+    assert.deepEqual([...seen].sort(),[...refs].sort());
+    assert.equal(await one('select platform_private.mobilerun_reply_plan_warm() v'),false,'no further scan when all three originals have been handled');
+    assert.deepEqual(await Promise.all(ids.map(id=>one(`select status v from ${os}.bookings where id=$1`,[id]))),['confirmed','pending','confirmed']);
+    assert.deepEqual(await Promise.all(ids.map(id=>one(`select count(*)::int v from ${os}.notice_outbox where booking_id=$1 and channel='member' and event_key like '%:confirmed:%'`,[id]))),[1,0,1]);
+    // A room is not held open indefinitely just because many valid
+    // originals remain. Add 17 distinct previously scanned references;
+    // the 20-ref cap must defer a newly eligible fourth to the next cycle.
+    await db.exec('set constraints all deferred');
+    const fourth=await bookingAt(os,newMember,osvc,'19:00',newcomer);
+    await db.exec('set constraints all immediate');
+    await db.query("update platform_private.mobilerun_booking_relay_jobs set status='sent',provider_task_id=$2 where tenant_id=$1 and booking_id=$3 and event_kind='created'",[other.id,crypto.randomUUID(),fourth]);
+    const fourthRef=await one("select reply_reference v from platform_private.mobilerun_dispatch_events where tenant_id=$1 and booking_id=$2 and event_kind='created'",[other.id,fourth]);
+    assert.ok(fourthRef);
+    const anyScan=await one("select id v from platform_private.mobilerun_reply_scans where tenant_id=$1 and phone_cycle=$2 limit 1",[other.id,cycleId]);
+    await db.query("insert into platform_private.mobilerun_reply_scans(tenant_id,destination_id,revision,route_epoch,refs,phone_cycle,status) select tenant_id,destination_id,revision,route_epoch,$2::uuid[],phone_cycle,'review' from platform_private.mobilerun_reply_scans where id=$1",[anyScan,Array.from({length:17},()=>crypto.randomUUID())]);
+    assert.equal(await one('select platform_private.mobilerun_reply_plan_warm() v'),false,'20 distinct references caps the warm room round');
+    assert.equal(await one(`select status v from ${os}.bookings where id=$1`,[fourth]),'pending');
+    const nextCycle=crypto.randomUUID();await db.query('update platform_private.mobilerun_reply_runtime set phone_cycle=$1 where singleton',[nextCycle]);
+    assert.equal(await one('select platform_private.mobilerun_reply_plan_warm() v'),true,'remaining reference may enter next legal cycle');
+    const later=await queued();assert.equal(later.cycle,nextCycle);assert.equal(later.refs.length,1);
+    assert.ok([refs[1],fourthRef].includes(later.refs[0]));
+  }finally{await db.exec('rollback');}
   // Race: A claims with no ordinary work; B's audited booking becomes queued
   // before provider authorization. An exception must never be invented after claim.
   await db.exec('begin');try{

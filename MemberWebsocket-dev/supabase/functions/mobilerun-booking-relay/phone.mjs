@@ -1,5 +1,5 @@
 import { replyScanSpec, verifiedReplyDecisions, nativeReviewCandidates, redactNativeReply } from './reply.mjs';
-import { nativeQuoteTarget, nativeQuoteOriginal, nativeRoomMatches, nativeDiagnosticTarget, nativeDiagnosticOriginal } from './native-reply.mjs';
+import { nativeQuoteProof, nativeRoomMatches, nativeDiagnosticTarget, nativeDiagnosticOriginal } from './native-reply.mjs';
 import { validRelayDestination } from '../_shared/mobilerun-route-input.mjs';
 
 const HOST='https://api.mobilerun.ai/v1';
@@ -36,8 +36,8 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
   // The one-time proof records only closed enums and actual HTTP status.
   // Never emit provider bodies, URLs, device identifiers or error messages.
   function diagnostic(stage,outcome,httpStatus=undefined){
-    if(!onNativeDiagnostic||!['device_get_initial','device_ready_initial','ui_get_before','device_get_before_tap','device_ready_before_tap','ui_get_after','native_target','native_original'].includes(stage)||
-      !['ok','http_error','timeout','transport_error','body_error','body_limit','invalid_json','identity_mismatch','platform_mismatch','not_ready','task_field_missing','task_field_invalid','busy','ready','original_already_visible','no_native_rows','direction_undetermined','no_incoming_quote','quote_shape_invalid','quote_geometry_invalid','reply_text_invalid','quote_content_invalid','reference_not_exact','unique_target','ambiguous_target','original_screen_invalid','original_not_found','ambiguous_original','original_content_mismatch','original_verified','co_visible_verified','co_visible_changed'].includes(outcome))return;
+    if(!onNativeDiagnostic||!['device_get_initial','device_ready_initial','ui_get_before','device_get_before_tap','device_ready_before_tap','ui_get_after','native_target','native_original','scope_authorize','native_tap'].includes(stage)||
+      !['ok','http_error','timeout','transport_error','body_error','body_limit','invalid_json','identity_mismatch','platform_mismatch','not_ready','task_field_missing','task_field_invalid','busy','ready','original_already_visible','no_native_rows','direction_undetermined','no_incoming_quote','quote_shape_invalid','quote_geometry_invalid','reply_text_invalid','quote_content_invalid','reference_not_exact','unique_target','ambiguous_target','original_screen_invalid','original_not_found','ambiguous_original','original_content_mismatch','original_verified','co_visible_verified','co_visible_changed','screen_invalid','scope_denied','direct_required'].includes(outcome))return;
     try{onNativeDiagnostic({stage,outcome,...(Number.isInteger(httpStatus)&&httpStatus>=100&&httpStatus<=599?{httpStatus}:{})});}catch{/* Observation must never change proof. */}
   }
   async function call(path,method='GET',payload,timeoutMs=providerPostTimeoutMs,diagnosticStage=undefined) {
@@ -247,33 +247,48 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
       // live exact task/merchant/device scope. Never trust generated coordinates.
       if(semanticCandidates.length){
         try{
-          if(await authorizeReplyScan(entry)===true){
-            const device=await call(route);
-            if(device?.id===deviceId&&device.platform==='android'&&device.state==='ready'&&(device.activeTaskId===null||device.activeTaskId==='')&&await authorizeReplyScan(entry)===true){
-              const before=await call(route+'/ui-state');
+          const allowed=async()=>{
+            const yes=await authorizeReplyScan(entry)===true;
+            if(!yes)diagnostic('scope_authorize','scope_denied');
+            return yes;
+          };
+          if(await allowed()){
+            const device=await call(route,'GET',undefined,providerPostTimeoutMs,'device_get_initial');
+            const readiness=device?.id!==deviceId?'identity_mismatch':device.platform!=='android'?'platform_mismatch':device.state!=='ready'?'not_ready':!Object.hasOwn(device,'activeTaskId')?'task_field_missing':
+              device.activeTaskId!==null&&typeof device.activeTaskId!=='string'?'task_field_invalid':device.activeTaskId!==null&&device.activeTaskId!==''?'busy':'ready';
+            diagnostic('device_ready_initial',readiness);
+            if(readiness==='ready'&&await allowed()){
+              const before=await call(route+'/ui-state','GET',undefined,providerPostTimeoutMs,'ui_get_before');
               // Do not reject distinct valid references just because several
               // were observed. A single native screen must independently
               // locate each candidate; only one unambiguous, non-overlapping
               // tap is allowed. All others remain pending for later scans.
-              const visible=semanticCandidates.map(semantic=>({semantic,target:nativeQuoteTarget(before,entry.chat,semantic.reference,semantic.text)})).filter(item=>item.target&&(!item.semantic.requiresDirectProof||item.target.directVerified===true));
+              const visible=semanticCandidates.map(semantic=>{
+                const {target,reason}=nativeQuoteProof(before,entry.chat,semantic.reference,semantic.text);
+                diagnostic('native_target',semantic.requiresDirectProof&&target&&target.directVerified!==true?'direct_required':reason);
+                return {semantic,target};
+              }).filter(item=>item.target&&(!item.semantic.requiresDirectProof||item.target.directVerified===true));
               // The native parser rejects overlap against every visible native
               // quote, including messages omitted by the semantic agent.
               const selected=visible[0];
-              if(selected&&await authorizeReplyScan(entry)===true){
+              if(selected&&await allowed()){
                 const {semantic,target}=selected,ref=semantic.reference;
                 let proved=false;
                 if(target.directVerified===true){
-                  const after=await call(route+'/ui-state');
-                  const again=nativeQuoteTarget(after,entry.chat,ref,semantic.text);
+                  const after=await call(route+'/ui-state','GET',undefined,providerPostTimeoutMs,'ui_get_after');
+                  const again=nativeQuoteProof(after,entry.chat,ref,semantic.text).target;
                   proved=again?.directVerified===true&&again.original===target.original&&again.reply===target.reply;
+                  diagnostic('native_original',proved?'co_visible_verified':'co_visible_changed');
                 }else{
-                  await call(route+'/tap','POST',target.point);
-                  if(await authorizeReplyScan(entry)===true){
-                    const after=await call(route+'/ui-state');
-                    proved=nativeQuoteOriginal(after,entry.chat,ref,target);
+                  await call(route+'/tap','POST',target.point,providerPostTimeoutMs,'native_tap');
+                  if(await allowed()){
+                    const after=await call(route+'/ui-state','GET',undefined,providerPostTimeoutMs,'ui_get_after');
+                    const originalProof=nativeDiagnosticOriginal(after,entry.chat,ref,target);
+                    proved=originalProof.verified;
+                    diagnostic('native_original',originalProof.reason);
                   }
                 }
-                if(proved&&await authorizeReplyScan(entry)===true){
+                if(proved&&await allowed()){
                   if(semantic.decision==='success')verified=ref;
                   const text=redactNativeReply(semantic.text);
                   if(text)nativeReview={reference:ref,decision:semantic.decision,text};
