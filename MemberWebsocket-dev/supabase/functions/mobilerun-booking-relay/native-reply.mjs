@@ -146,8 +146,8 @@ function quoteTargetDetails(view,ref,checkText,jumpStage=null){
   const visibleOriginals=originals(view,ref);
   const sameRefMessages=visibleReferenceBodies(view,ref);
   const cites=text=>jumpStage?Boolean(previewForJump(text,ref)):exactLine(text,ref);
-  const sameRefQuotes=jumpStage?relevantQuotes(view,ref):view.nodes.filter(n=>resource(n,'chat_ui_replied_original')&&potentiallyVisible(view,n)&&
-    descendants(n)?.some(c=>resource(c,'chat_ui_content_text')&&cites(c.text)));
+  // A shorter second card may contradict a full one in either flow.
+  const sameRefQuotes=relevantQuotes(view,ref);
   if(sameRefMessages.length&&!visibleOriginals.length)return rejected('original_already_visible');
   if(!view.nativeRows)return rejected('no_native_rows');
   const matches=[],failures=new Set();
@@ -195,17 +195,21 @@ function quoteTargetDetails(view,ref,checkText,jumpStage=null){
       if(sameRefQuotes.length!==1||sameRefQuotes[0]!==quote)return rejected('ambiguous_target');
       return {target:{point,preview:previewForJump(original,ref),quoteText:original,reply:matches[0].reply},reason:'unique_target'};
     }
-    return {target:{point,original},reason:'unique_target'};
+    return {target:{point,original,reply:matches[0].reply},reason:'unique_target'};
   }
   // Fixed reason only. This diagnostic never includes text, coordinates,
   // raw UI or counts from unrelated messages in a logged failure.
   return rejected(['ambiguous_target','reference_not_exact','quote_content_invalid','reply_text_invalid','quote_geometry_invalid','quote_shape_invalid'].find(x=>failures.has(x))??'no_incoming_quote');
 }
+// LINE may keep leading or trailing spaces trimmed by the task provider.
+// Never normalize the identifier, inner text, punctuation or control bytes.
+const sameReply=(native,reported)=>typeof native==='string'&&native.length<=300&&
+  native.replace(/^[ 　]+|[ 　]+$/gu,'')===reported;
 export function nativeJumpProof(state,chat,ref,replyText,onInvalid){
-  return quoteTargetDetails(readScreen(state,chat,onInvalid),ref,text=>text===replyText,'before');
+  return quoteTargetDetails(readScreen(state,chat,onInvalid),ref,text=>sameReply(text,replyText),'before');
 }
 export function nativeQuoteProof(state,chat,ref,replyText,onInvalid){
-  const proof=quoteTargetDetails(readScreen(state,chat,onInvalid),ref,text=>text===replyText);
+  const proof=quoteTargetDetails(readScreen(state,chat,onInvalid),ref,text=>sameReply(text,replyText));
   return {reason:proof.reason,target:proof.directVerified===true?{directVerified:true,...proof.directEvidence}:proof.target};
 }
 export function nativeQuoteTarget(state,chat,ref,replyText){
@@ -227,22 +231,22 @@ export function nativeDiagnosticOriginal(state,chat,ref,target,onInvalid){
   const bodies=visibleReferenceBodies(view,ref);
   if(matches.length!==1||bodies.length!==1||bodies[0]!==matches[0].texts[0])return {verified:false,reason:'ambiguous_original'};
   if(!withinViewport(view,matches[0].texts[0],matches[0].texts[0].boundsInScreen))return {verified:false,reason:'original_not_found'};
+  const body=matches[0].texts[0];
+  if(bookingBodies(view).some(n=>n!==body&&(target.preview?.partialId||n.text.includes(ref))))
+    return {verified:false,reason:'ambiguous_original'};
   if(target.preview){
     // exactLine above requires one entire identifier line from a new
     // outgoing booking. Never fill missing characters from the scope.
-    const body=matches[0].texts[0],bookings=bookingBodies(view);
-    const competing=bookings.some(n=>n!==body&&(target.preview.partialId||n.text.includes(ref)));
-    if(competing)return {verified:false,reason:'ambiguous_original'};
     const matchesPreview=target.preview.prefix?body.text.startsWith(target.preview.visible):body.text===target.preview.visible;
     if(!matchesPreview)return {verified:false,reason:'original_content_mismatch'};
-    // A jump may leave the original card in view. Only that one exact
-    // card and reply may remain. A second or conflicting quote blocks it.
-    if(relevantQuotes(view,ref).length){
-      const remaining=quoteTargetDetails(view,ref,text=>text===target.reply,'after');
-      if(!remaining.directVerified||remaining.directEvidence.original!==target.quoteText)
-        return {verified:false,reason:'ambiguous_original'};
-    }
-  }else if(matches[0].texts[0].text!==target.original)return {verified:false,reason:'original_content_mismatch'};
+  }else if(body.text!==target.original)return {verified:false,reason:'original_content_mismatch'};
+  // In both flows a quote remaining after the jump must be the same card
+  // and reply. A newly visible refusal or duplicate invalidates the proof.
+  if(relevantQuotes(view,ref).length){
+    const remaining=quoteTargetDetails(view,ref,text=>text===target.reply,'after');
+    if(!remaining.directVerified||remaining.directEvidence.original!==(target.quoteText??target.original))
+      return {verified:false,reason:'ambiguous_original'};
+  }
   return {verified:true,reason:'original_verified'};
 }
 export function nativeQuoteOriginal(state,chat,ref,target){

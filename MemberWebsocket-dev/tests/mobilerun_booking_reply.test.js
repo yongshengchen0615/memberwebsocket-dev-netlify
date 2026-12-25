@@ -1162,3 +1162,48 @@ test('AC-REPLY-JUMP-003: opening an authorized room never means searching messag
   assert.doesNotMatch(task,/targeted native lookup/i);
  }
 });
+
+test('AC-REPLY-JUMP-004: a legacy tap rejects conflicting same-booking cards, including shortened references',async()=>{
+ const {nativeQuoteTarget,nativeQuoteOriginal}=await import('../supabase/functions/mobilerun-booking-relay/native-reply.mjs');
+ const text='預約成功',first=incoming(a,text),top=outgoing(a,msg(a),[460,160,1040,500]);
+ const target=nativeQuoteTarget(screen([first]),scope.chat,a,text);
+ assert.ok(target?.point);
+ assert.equal(nativeQuoteOriginal(screen([top,first]),scope.chat,a,target),true);
+ assert.equal(nativeQuoteOriginal(screen([top,incoming(b,'無法登記')]),scope.chat,a,target),true);
+ const shift=node=>({...node,boundsInScreen:{...node.boundsInScreen,top:node.boundsInScreen.top+500,bottom:node.boundsInScreen.bottom+500},children:node.children.map(shift)});
+ for(const preview of [msg(a),'預約識別碼：'+a,'預約識別碼：'+a.slice(0,12)+'…']){
+  const conflicting=incoming(a,'無法登記',preview);
+  assert.equal(nativeQuoteOriginal(screen([top,conflicting]),scope.chat,a,target),false,'changed reply after tap');
+  assert.equal(nativeQuoteTarget(screen([first,shift(conflicting)]),scope.chat,a,text),null,'duplicate before tap');
+  assert.equal(nativeQuoteTarget(screen([top,first,shift(conflicting)]),scope.chat,a,text),null,'duplicate in co-visible mode');
+ }
+});
+
+for(const mode of ['native_quote_ready','native_quote']){
+ test('AC-REPLY-JUMP-005: '+mode+' never confirms bare contacts, questions or explicit failures even with a positive model decision',async()=>{
+  const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+  const deviceId='10000000-0000-4000-8000-000000000098',entry={...scope,references:[a],id:a,dispatchLease:b,taskId:'scan-bound'};
+  const handoff=mode==='native_quote_ready'?{originalCreated:false,anchor:{jumpAction:mode,chatAfterJump:'',originalOutgoing:false,originalReferenceLine:''}}:{};
+  const results=[];
+  for(const [wording,expected] of [
+   ['預約成功了嗎',false],['已登記嗎！',false],['這筆登記失敗',false],['沒有空位',false],['沒有空檔',false],['請問是否已確認',false],
+   ['0900000000',false],['https://example.test',false],['。',false],['👍',false],['10:30',false],['收到，0900000000',false],
+   ['已經為您保留時段',true],[' 預約成功　',true],['已幫您登記，0900000000',true]
+  ]){
+   const obs=candidate(a,{...handoff,replyText:wording.trim()});
+   let reads=0,taps=0;
+   const phone=mobilerunPhone({key:'mock',deviceId,authorizeReplyScan:async()=>true,fetchImpl:async url=>{
+    if(url.endsWith('/tasks/scan-bound'))return Response.json({task:{id:'scan-bound',deviceId,status:'completed',terminal:true,output:{outcome:'observed',chat:scope.chat,chatUnique:true,observations:[obs]}}});
+    if(url.endsWith('/ui-state'))return Response.json(++reads===1?screen([incoming(a,wording)]):screen([outgoing(a)]));
+    if(url.endsWith('/tap')){taps++;return new Response(null,{status:204});}
+    return Response.json({id:deviceId,state:'ready',platform:'android',activeTaskId:null});
+   }});
+   const result=await phone.inspectReplyScan(entry);
+   assert.ok(reads<=2&&taps<=1);
+   assert.ok(!JSON.stringify(result).includes('0900000000'));
+   if(JSON.stringify(result.candidates)!==JSON.stringify(expected?[a]:[])||
+     (result.nativeReview?.decision==='success')!==expected||(!expected&&!result.review.includes(a)))results.push(wording);
+  }
+  assert.deepEqual(results,[]);
+ });
+}
