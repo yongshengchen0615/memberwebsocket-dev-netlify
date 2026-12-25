@@ -199,6 +199,15 @@
       window.NativeAdminWorkbench.clear();
       window.location.assign('/platform/');
     });
+    window.addEventListener('member:access-ended',event=>{
+      if(event.detail?.code!=='ADMIN_IDLE_EXPIRED'||window.NativeAdminWorkbench)return;
+      state.idToken='';window.MemberAdminSession?.clear();stopAdminRealtime?.();stopAdminRealtime=null;stopMemberPresencePolling();stopLoginProgress();
+      state.memberRequestVersion++;state.memberRecords.requestVersion++;state.memberUsage.requestVersion++;
+      for(const key of ['members','tierSettings','cards','tickets','bookingServices','eventTickets','calendarItems','activityDrafts','messagePresets','operationalBookings'])state[key]=[];
+      state.memberRecords.data=null;state.memberRecords.member=null;state.memberUsage.members=[];state.stats={};
+      delete document.documentElement.dataset.memberAdminReady;setView('idle');
+      els.adminView.replaceChildren();for(const node of document.querySelectorAll('.modal,[role="dialog"]'))node.replaceChildren();
+    });
     window.addEventListener('native-admin:access-ended', (event) => {
       stopNativeSyncTimer();
       nativeSyncRevision = '';

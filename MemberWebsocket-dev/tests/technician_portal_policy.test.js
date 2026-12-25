@@ -362,3 +362,48 @@ test('TECH-ROSTER-ONLY pairing forwards no profile, service or lifecycle fields'
  await assert.rejects(fn({action,...input,name:'Unrequested profile update'}),error=>error.status===400);
  assert.equal(calls.length,1);
 });
+
+test('AC-IDLE-FLP-TECH-001: configured technician route verifies idle before protected reads and writes',async()=>{
+ const {createTechnicianHandler}=await imports(),calls=[];let expired=false,revoked=false;
+ const handle=createTechnicianHandler({allowedOrigins:new Set([origin]),encryptionKey:()=>key,verifyIdentity:async()=>identity,
+  db:{rpc:async(name,args)=>{calls.push({name,args});if(name==='platform_technician_public')return {data:{...context,portalIdleMinutes:5}};
+   if(name==='consume_api_rate_limit')return {data:true};if(name==='platform_portal_idle_session')return {data:!expired};
+   if(name==='platform_technician_request')return {data:{application:{status:revoked?'suspended':'approved',linked:true}}};
+   if(name==='platform_technician_booking_workspace')return {data:{bookings:[]}};assert.fail(name);}}});
+ const pub=await handle(req({action:'technician.public'}));assert.equal((await pub.json()).data.portalIdleMinutes,5);
+ const missing=await handle(memberWrite('technician.bootstrap',{}));assert.equal(missing.status,401);assert.equal((await missing.json()).error.code,'PORTAL_IDLE_REQUIRED');
+ assert.equal(calls.filter(c=>c.name==='platform_technician_request').length,0);
+ const portalIdle={key:'a'.repeat(64),operation:'begin'};
+ assert.equal((await handle(memberWrite('technician.bootstrap',{portalIdle}))).status,200);
+ assert.equal(calls.find(c=>c.name==='platform_portal_idle_session').args.p_role,'technician');
+ assert.equal(calls.find(c=>c.name==='platform_portal_idle_session').args.p_tenant_id,tenantId);
+ const prior=calls.length;assert.equal((await handle(memberWrite('technician.idle',{portalIdle:{...portalIdle,operation:'touch'}}))).status,200);
+ assert.deepEqual(calls.slice(prior).filter(c=>['platform_technician_request','platform_portal_idle_session'].includes(c.name)).map(c=>c.name),['platform_technician_request','platform_portal_idle_session']);
+ revoked=true;const count=calls.filter(c=>c.name==='platform_portal_idle_session').length;assert.equal((await handle(memberWrite('technician.idle',{portalIdle:{...portalIdle,operation:'touch'}}))).status,403);assert.equal(calls.filter(c=>c.name==='platform_portal_idle_session').length,count);revoked=false;
+ expired=true;const denied=await handle(memberWrite('technician.booking.list',{status:'confirmed',portalIdle:{...portalIdle,operation:'check'}}));
+ assert.equal(denied.status,401);assert.equal((await denied.json()).error.code,'PORTAL_IDLE_EXPIRED');
+ assert.equal(calls.filter(c=>c.name==='platform_technician_booking_workspace').length,0);
+});
+
+test('AC-IDLE-FLP-TECH-IDENTITY-GATE: provider-verified scoped identity conflict is bootstrap-only and never returns private data',async()=>{
+ const {createTechnicianHandler}=await imports();const calls=[];
+ let mismatch=true,expired=true;
+ const handle=createTechnicianHandler({allowedOrigins:new Set([origin]),encryptionKey:()=>key,verifyIdentity:async(idToken,channel)=>{assert.equal(idToken,'fixture');assert.equal(channel,context.loginChannelId);return identity;},
+  db:{rpc:async(name,args)=>{calls.push({name,args});if(name==='platform_technician_public')return {data:{...context,portalIdleMinutes:5}};
+   if(name==='consume_api_rate_limit')return {data:true};
+   if(name==='platform_portal_idle_session')return {data:!expired};
+   if(name==='platform_portal_idle_identity_changed')return {data:mismatch};
+   if(name==='platform_technician_request')return {data:{application:{status:'approved',linked:true}}};
+   assert.fail(name);}}});
+ const marker={key:'a'.repeat(64),operation:'begin'};
+ let res=await handle(memberWrite('technician.bootstrap',{portalIdle:marker}));
+ assert.equal(res.status,409);assert.equal((await res.json()).error.code,'IDLE_IDENTITY_CHANGED');
+ const scope=calls.find(c=>c.name==='platform_portal_idle_identity_changed').args;
+ assert.equal(scope.p_role,'technician');assert.equal(scope.p_actor,lineUserId);assert.equal(scope.p_channel,context.loginChannelId);assert.equal(scope.p_tenant_id,tenantId);
+ assert.equal(calls.filter(c=>c.name==='platform_technician_request').length,0);
+ const conflicts=()=>calls.filter(c=>c.name==='platform_portal_idle_identity_changed').length;
+ res=await handle(memberWrite('technician.bootstrap',{portalIdle:{...marker,operation:'check'}}));assert.equal(res.status,401);assert.equal(conflicts(),1);
+ res=await handle(memberWrite('technician.booking.list',{status:'confirmed',portalIdle:marker}));assert.equal(res.status,400);assert.equal(conflicts(),1);
+ mismatch=false;res=await handle(memberWrite('technician.bootstrap',{portalIdle:marker}));assert.equal(res.status,401);assert.equal((await res.json()).error.code,'PORTAL_IDLE_EXPIRED');assert.equal(calls.filter(c=>c.name==='platform_technician_request').length,0);
+ expired=false;res=await handle(memberWrite('technician.bootstrap',{portalIdle:{...marker,key:'b'.repeat(64)}}));assert.equal(res.status,200);assert.equal(calls.filter(c=>c.name==='platform_technician_request').length,1);
+});

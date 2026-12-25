@@ -1,3 +1,4 @@
+import { routedFrontdeskIdle } from './routed-frontdesk-idle.mjs';
 import { checkFrontdeskBrowserIdle, frontdeskIdlePolicyVersion } from './frontdesk-browser-idle.mjs';
 import { PlatformError } from './platform-policy.mjs';
 import { verifyFrontdeskIdToken } from './platform-auth.mjs';
@@ -106,7 +107,8 @@ export function createSharedFrontdeskHandler({db,allowedOrigins,trackBackground,
       const action=actionMap.get(body?.action);
       if (!action) throw invalid();
       const needsStore=!['public','bootstrap','apply','idle'].includes(action);
-      if (needsStore?(typeof body.business!=='string'||body.business.length<3||body.business.length>40||!businessSlug.test(body.business))
+      const idleStore=action==='idle'&&body.portalIdle!==undefined&&body.business!==undefined;
+      if (needsStore||idleStore?(typeof body.business!=='string'||body.business.length<3||body.business.length>40||!businessSlug.test(body.business))
         :body.business!==undefined) throw invalid();
       const reviewBusiness=body.reviewBusiness;
       if(reviewBusiness!==undefined&&(action!=='bootstrap'||typeof reviewBusiness!=='string'||
@@ -116,17 +118,17 @@ export function createSharedFrontdeskHandler({db,allowedOrigins,trackBackground,
       await rate('shared-frontdesk:ingress:'+(request.headers.get('x-forwarded-for')||'none').slice(0,220),false);
       const portal=await rpc('platform_shared_frontdesk_public');
       if (action==='public') return json({ok:true,data:{enabled:portal?.enabled===true,
-        ...(portal?.enabled===true&&typeof portal.liffId==='string'?{liffId:portal.liffId,idlePolicyVersion:frontdeskIdlePolicyVersion}:{})}});
+        ...(portal?.enabled===true&&typeof portal.liffId==='string'?{liffId:portal.liffId,idlePolicyVersion:portal.portalIdleRouting===true?2:frontdeskIdlePolicyVersion}:{})}});
       if (portal?.enabled!==true || typeof portal.loginChannelId!=='string')
         throw new PlatformError(403,'SHARED_FRONTDESK_UNAVAILABLE','共用櫃檯入口目前未開放。');
       const identity=await verifyIdentity(body.idToken,portal.loginChannelId);
       if(!/^U[0-9a-f]{32}$/.test(identity?.lineUserId||'')||!Number.isFinite(identity.issuedAtMs))
         throw new PlatformError(401,'SHARED_FRONTDESK_AUTH_INVALID','共用櫃檯登入已失效，請重新登入。');
       await rate('shared-frontdesk:actor:'+identity.lineUserId,action==='apply'||action==='notifications.verify'||['booking.update','booking.reject_phone','booking.edit.save'].includes(action));
-      if(action==='idle'&&body.frontdeskIdle===undefined)throw invalid();
-      const recheckIdle=()=>checkFrontdeskBrowserIdle({rpc,input:body.frontdeskIdle,action,identity,channel:portal.loginChannelId,bootstrap:action==='bootstrap'});
-      await recheckIdle();
-      if (action==='idle') return json({ok:true,data:{active:true}});
+      if(action==='idle'&&body.frontdeskIdle===undefined&&body.portalIdle===undefined)throw invalid();
+      const recheckIdle=()=>portal.portalIdleRouting===true?routedFrontdeskIdle({rpc,identity,channel:portal.loginChannelId,action,target:body.business??null,scope:action==='notifications.verify'?'notify':action==='idle'||alertInput?.accessOnly?'any':body.business?'read':'any',input:body.portalIdle,legacy:body.frontdeskIdle,background:action==='sync.status'}):checkFrontdeskBrowserIdle({rpc,input:body.frontdeskIdle,action,identity,channel:portal.loginChannelId,bootstrap:action==='bootstrap'});
+      const idleState=await recheckIdle();
+      if (action==='idle') return json({ok:true,data:{active:true,...(idleState?{portalIdleState:idleState}:{})}});
       const identityArgs={p_actor:identity.lineUserId,p_channel_id:portal.loginChannelId,
         p_issued_at:new Date(identity.issuedAtMs).toISOString()};
       if (alertInput) {
@@ -142,7 +144,7 @@ export function createSharedFrontdeskHandler({db,allowedOrigins,trackBackground,
         const {pendingRedirectUrl,...result}=raw??{};
         const redirect=reviewBusiness===undefined?null:normalizePendingRedirectUrl(pendingRedirectUrl,portal.liffId);
         return json({ok:true,data:{...result,...(redirect?{pendingRedirectUrl:redirect}:{}),
-          ...(result.staff?.status==='approved'?{technicianWorkspace:true}:{})}});
+          ...(result.staff?.status==='approved'?{technicianWorkspace:true}:{}),...(idleState?{portalIdleState:idleState}:{})}});
       }
       if (action==='apply') {
         const name=Array.from(String(identity.displayName||'LINE 使用者').replace(/[\u0000-\u001f\u007f-\u009f]/g,'').trim()).slice(0,120).join('');

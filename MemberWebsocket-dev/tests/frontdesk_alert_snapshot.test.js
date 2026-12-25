@@ -167,3 +167,38 @@ test('overflow forwards only a typed confirmation bit, not private topics or rec
  assert.throws(()=>frontdeskAlertProjection({complete:false,rows:[],hasPendingConfirmation:'true'}),e=>e.status===503);
  assert.throws(()=>frontdeskAlertProjection({complete:true,rows:[],hasPendingConfirmation:true}),e=>e.status===503);
 });
+
+test('AC-IDLE-FLP-FD-API: configured source frontdesk requires modern marker and denies booking reads after expiry',async()=>{
+ const {createFrontdeskHandler}=await import('../supabase/functions/_shared/frontdesk-handler.mjs');const calls=[];let expired=false,revoked=false;
+ const handler=createFrontdeskHandler({allowedOrigins,verifyIdentity:async()=>({lineUserId:actor,issuedAtMs:1780000000000}),db:{rpc:async(name,args)=>{
+  calls.push({name,args});if(name==='platform_frontdesk_context')return{data:{id:tenant,slug:'shop-a',name:'QA',portalIdleMinutes:5,frontdesk:{enabled:true,liffId:'2010999999-desk',loginChannelId:channel}}};
+  if(name==='consume_api_rate_limit')return{data:true};if(name==='platform_portal_idle_session')return{data:!expired};if(name==='platform_frontdesk_request')return{data:{staff:{status:revoked?'suspended':'approved'}}};return{error:{message:'UNEXPECTED_RPC:'+name}};
+ }}});
+ const post=body=>handler(new Request('https://api.test',{method:'POST',headers:{Origin:'https://desk.test'},body:JSON.stringify({business:'shop-a',idToken:'verified-token',...body})}));
+ const get=await post({action:'frontdesk.public'});const settings=(await get.json()).data.frontdesk;assert.equal(settings.idlePolicyVersion,2);assert.equal(settings.portalIdleMinutes,5);
+ const missing=await post({action:'frontdesk.bootstrap',frontdeskIdle:{key:'a'.repeat(64),operation:'begin'}});assert.equal(missing.status,401);assert.equal((await missing.json()).error.code,'PORTAL_IDLE_REQUIRED');
+ const proof={key:'b'.repeat(64),operation:'begin'};assert.equal((await post({action:'frontdesk.bootstrap',portalIdle:proof})).status,200);
+ const session=calls.find(c=>c.name==='platform_portal_idle_session');assert.equal(session.args.p_tenant_id,tenant);assert.equal(session.args.p_role,'frontdesk');
+ const prior=calls.length;assert.equal((await post({action:'frontdesk.idle',portalIdle:{...proof,operation:'touch'}})).status,200);
+ assert.deepEqual(calls.slice(prior).filter(c=>['platform_frontdesk_request','platform_portal_idle_session'].includes(c.name)).map(c=>c.name),['platform_frontdesk_request','platform_portal_idle_session']);
+ revoked=true;const count=calls.filter(c=>c.name==='platform_portal_idle_session').length;assert.equal((await post({action:'frontdesk.idle',portalIdle:{...proof,operation:'touch'}})).status,403);assert.equal(calls.filter(c=>c.name==='platform_portal_idle_session').length,count);revoked=false;
+ expired=true;const denied=await post({action:'frontdesk.bookings',portalIdle:{...proof,operation:'check'}});assert.equal(denied.status,401);assert.equal((await denied.json()).error.code,'PORTAL_IDLE_EXPIRED');
+ assert.equal(calls.filter(c=>c.name==='platform_frontdesk_request').length,3);
+});
+
+test('AC-IDLE-FLP-ROUTED-API: shared and source desk selection uses verified identity and background alerts never renew',async()=>{
+ for(const shared of [false,true]){
+  const {createFrontdeskHandler}=await import('../supabase/functions/_shared/frontdesk-handler.mjs');const {createSharedFrontdeskHandler}=await import('../supabase/functions/_shared/shared-frontdesk-handler.mjs');
+  const calls=[];let active=true,configured=true;const db={rpc:async(name,args)=>{calls.push({name,args});
+  if(name==='consume_api_rate_limit')return{data:true};if(name==='platform_frontdesk_context')return{data:{id:tenant,slug:'shop-a',frontdesk:{loginChannelId:channel,liffId:channel+'-desk'},portalIdleMinutes:null,portalIdleRouting:true}};if(name==='platform_shared_frontdesk_public')return{data:{enabled:true,liffId:channel+'-shared',loginChannelId:channel,portalIdleRouting:true}};
+  if(name==='platform_routed_frontdesk_idle')return{data:args.p_operation==='policy'?{configured}:{active,minutes:5,remainingMs:300000}};
+  if(name==='platform_frontdesk_alert_snapshot')return{data:{complete:true,rows:[],topic}};throw Error(name);}};
+  const handler=(shared?createSharedFrontdeskHandler:createFrontdeskHandler)({db,allowedOrigins,verifyIdentity:async()=>({lineUserId:actor,issuedAtMs:Date.now()-1000})});
+  const post=async(action,fields)=>handler(new Request('https://api.test',{method:'POST',headers:{Origin:'https://desk.test'},body:JSON.stringify({action:(shared?'shared-frontdesk':'frontdesk')+'.'+action,business:shared?'shop-b':'shop-a',...(!shared?{targetBusiness:'shop-b'}:{}),idToken:'verified-fixture',...fields})}));
+  const denied=await post('sync.status',{frontdeskIdle:idle,alertSnapshot:{}});assert.equal(denied.status,401);assert.equal(calls.some(x=>x.name==='platform_frontdesk_alert_snapshot'),false);
+  const chosen=await post('idle',{portalIdle:{key:idle.key,operation:'select'},actor:'forged'});assert.equal(chosen.status,200);assert.deepEqual((await chosen.json()).data.portalIdleState,{minutes:5,remainingMs:300000});
+  const selected=calls.findLast(x=>x.name==='platform_routed_frontdesk_idle').args;assert.equal(selected.p_actor,actor);assert.equal(selected.p_source,shared?null:tenant);assert.equal(selected.p_target_slug,'shop-b');assert.equal(selected.p_operation,'select');
+  const check=await post('sync.status',{portalIdle:idle,alertSnapshot:{}});assert.equal(check.status,200);assert.equal(calls.findLast(x=>x.name==='platform_routed_frontdesk_idle').args.p_operation,'check');
+  active=false;const expired=await post('sync.status',{portalIdle:{...idle,operation:'check'},alertSnapshot:{}});assert.equal(expired.status,401);assert.equal(calls.filter(x=>x.name==='platform_frontdesk_alert_snapshot').length,1);
+ }
+});

@@ -38,12 +38,13 @@ test.beforeAll(async () => {
     return res.write(JSON.stringify(snapshot(rows))+'\n');
    }
    const data = ({
-    'frontdesk.public': {name:store.name,frontdesk:{enabled:true,idlePolicyVersion:1,liffId}},
+    'frontdesk.public': {name:store.name,frontdesk:{enabled:true,idlePolicyVersion:2,portalIdleMinutes:30,liffId}},
     'frontdesk.bootstrap': {staff:{id:'fixture-person',displayName:'櫃檯',status:'approved',permissionMode:'review'}},
     'frontdesk.bookings': {bookings:[]},
     'frontdesk.sync.status': {revision:'1'},
-    'shared-frontdesk.public': {enabled:true,idlePolicyVersion:1,liffId},
-    'shared-frontdesk.bootstrap': {staff:{status:'approved',displayName:'共用櫃檯'},stores:[store]},
+    'shared-frontdesk.public': {enabled:true,idlePolicyVersion:2,liffId},
+    'shared-frontdesk.bootstrap': {staff:{status:'approved',displayName:'共用櫃檯'},stores:[store],portalIdleState:{minutes:30,remainingMs:1800000}},
+    'shared-frontdesk.idle': {active:true,portalIdleState:{minutes:30,remainingMs:1800000}},
     'shared-frontdesk.bookings.list': {bookings:[]},
     'shared-frontdesk.bookings': {bookings:[]},
    })[action];
@@ -73,7 +74,8 @@ test('AC-FD-BROWSER-001: both real pages flash only off-tab; in-page status pers
  await context.addInitScript(({project}) => {
   const originalFetch = window.fetch;
   window.fetch = (url,options) => originalFetch(String(url).startsWith(project+'/functions/v1/')?'/fixture-api':url,options);
-  window.liff = {init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=> 'fixture-id-token'};
+  window.liffActivity={init:0,login:0,logout:0,openWindow:0};
+  window.liff = {init:async()=>{liffActivity.init++;},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=> 'fixture-id-token',login:()=>{liffActivity.login++;},logout:()=>{liffActivity.logout++;},openWindow:()=>{liffActivity.openWindow++;}};
   // Headless Chromium can consider both top-level tabs visible. Control the
   // lifecycle notification deterministically while retaining real HTTP streams and DOM.
   let hidden = false;
@@ -89,7 +91,7 @@ test('AC-FD-BROWSER-001: both real pages flash only off-tab; in-page status pers
  await shared.goto(origin+'/frontdesk-shared/?business=shop-a');
  await expect.poll(()=>sent.filter(x=>x.alertSnapshot?.listen).map(x=>x.action).sort())
   .toEqual(['frontdesk.sync.status','shared-frontdesk.sync.status']);
- expect(sent.filter(x=>x.alertSnapshot?.listen).every(x=>x.frontdeskIdle.operation==='check')).toBe(true);
+ expect(sent.filter(x=>x.alertSnapshot?.listen).every(x=>x.portalIdle?.operation==='check'&&!x.frontdeskIdle)).toBe(true);
  const localOriginal = '', sharedOriginal = '共用櫃檯｜商家預約工作台';
  await expect(local.locator('#businessName')).toHaveText('測試商家｜櫃檯');
  await expect(localAlert).toHaveText('有新預約待處理');
@@ -134,11 +136,72 @@ test('AC-FD-BROWSER-001: both real pages flash only off-tab; in-page status pers
   else await expect(localAlert).toBeHidden();
  }
  // The alert can learn about idle expiry before a throttled alarm fires.
+ const previousLocal=sent.filter(x=>x.action==='frontdesk.bootstrap');
+ const previousShared=sent.filter(x=>x.action==='shared-frontdesk.bootstrap');
+ const beginKeys=calls=>{
+  let current=null;const keys=[];
+  for(const {portalIdle} of calls){
+   expect(portalIdle?.key).toMatch(/^[0-9a-f]{64}$/);
+   if(portalIdle.operation==='begin'){expect(keys).not.toContain(portalIdle.key);current=portalIdle.key;keys.push(current);}
+   else{expect(portalIdle.operation).toBe('check');expect(portalIdle.key).toBe(current);}
+  }
+  return keys;
+ };
+ const oldLocalKeys=beginKeys(previousLocal),oldSharedKeys=beginKeys(previousShared);
+ expect(oldLocalKeys).toHaveLength(1);expect(oldSharedKeys).toHaveLength(1);
+ for(const page of [local,shared])expect(await page.evaluate(()=>window.liffActivity)).toEqual({init:1,login:0,logout:0,openWindow:0});
  emit({type:'revoked',status:401,code:'FRONTDESK_IDLE_EXPIRED'});
- await expect(local.locator('#refresh')).toHaveText('重新登入');
- await expect(shared.locator('#refreshPortal')).toHaveText('重新登入');
- await expect(local.locator('#status')).toContainText('閒置 30 分鐘');
- await expect(shared.locator('#portalStatus')).toContainText('閒置 30 分鐘');
+ await expect(local.locator('#refresh')).toBeHidden();
+ await expect(shared.locator('#refreshPortal')).toBeHidden();
+ await expect(local.locator('#status')).toContainText('返回此頁時將自動重新登入');
+ await expect(shared.locator('#portalStatus')).toContainText('返回此頁時將自動重新登入');
+ await expect(local.locator('#bookings')).toBeEmpty();
+ await expect(local.locator('#account')).toBeEmpty();await expect(shared.locator('#staffPanel')).toBeHidden();
+ await expect(localAlert).toBeHidden();await expect(sharedAlert).toBeHidden();
+ await expect(local).toHaveTitle(localOriginal);await expect(shared).toHaveTitle(sharedOriginal);
+ await expect.poll(()=>[...streams.values()].reduce((n,sockets)=>n+sockets.size,0)).toBe(0);
+ // Reconnect while hidden must not start a new identity session. Only each
+ // actual foreground return triggers a fresh credential-bound marker.
+ await local.evaluate(()=>window.dispatchEvent(new Event('online')));
+ await shared.evaluate(()=>window.dispatchEvent(new Event('online')));
+ expect(sent.filter(x=>x.action==='frontdesk.bootstrap')).toHaveLength(previousLocal.length);
+ expect(sent.filter(x=>x.action==='shared-frontdesk.bootstrap')).toHaveLength(previousShared.length);
+ for(const page of [local,shared])expect(await page.evaluate(()=>window.liffActivity)).toEqual({init:1,login:0,logout:0,openWindow:0});
+ await local.evaluate(()=>fixtureSetHidden(false));await shared.evaluate(()=>fixtureSetHidden(false));
+ const beginCount=action=>sent.filter(x=>x.action===action&&x.portalIdle?.operation==='begin').length;
+ await expect.poll(()=>beginCount('frontdesk.bootstrap')).toBe(oldLocalKeys.length+1);
+ await expect.poll(()=>beginCount('shared-frontdesk.bootstrap')).toBe(oldSharedKeys.length+1);
+ await expect(local.locator('#refresh')).toBeVisible();await expect(shared.locator('#refreshPortal')).toBeVisible();
+ for(const [action,old] of [['frontdesk.bootstrap',oldLocalKeys],['shared-frontdesk.bootstrap',oldSharedKeys]]){
+  const keys=beginKeys(sent.filter(x=>x.action===action));
+  expect(keys).toHaveLength(old.length+1);expect(keys.slice(0,-1)).toEqual(old);expect(keys.at(-1)).not.toBe(old.at(-1));
+ }
+ for(const page of [local,shared])expect(await page.evaluate(()=>window.liffActivity)).toEqual({init:2,login:0,logout:0,openWindow:0});
+ // A shortened root policy uses the modern server code; the transport must
+ // preserve it even when the local deadline has not yet elapsed. Repeat the
+ // real return path without weakening the original legacy expiry above.
+ await expect.poll(()=>[...streams.values()].reduce((n,sockets)=>n+sockets.size,0)).toBe(2);
+ await local.evaluate(()=>fixtureSetHidden(true));await shared.evaluate(()=>fixtureSetHidden(true));
+ const secondLocal=beginKeys(sent.filter(x=>x.action==='frontdesk.bootstrap'));
+ const secondShared=beginKeys(sent.filter(x=>x.action==='shared-frontdesk.bootstrap'));
+ emit({type:'revoked',status:401,code:'PORTAL_IDLE_EXPIRED'});
+ await expect(local.locator('#refresh')).toBeHidden();await expect(shared.locator('#refreshPortal')).toBeHidden();
+ await expect(local.locator('#bookings')).toBeEmpty();await expect(local.locator('#account')).toBeEmpty();await expect(shared.locator('#staffPanel')).toBeHidden();
+ await expect(local.locator('#status')).toContainText('返回此頁時將自動重新登入');
+ await expect(shared.locator('#portalStatus')).toContainText('返回此頁時將自動重新登入');
+ await expect.poll(()=>[...streams.values()].reduce((n,sockets)=>n+sockets.size,0)).toBe(0);
+ await local.evaluate(()=>window.dispatchEvent(new Event('online')));await shared.evaluate(()=>window.dispatchEvent(new Event('online')));
+ for(const page of [local,shared])expect(await page.evaluate(()=>window.liffActivity)).toEqual({init:2,login:0,logout:0,openWindow:0});
+ expect(beginKeys(sent.filter(x=>x.action==='frontdesk.bootstrap'))).toEqual(secondLocal);
+ expect(beginKeys(sent.filter(x=>x.action==='shared-frontdesk.bootstrap'))).toEqual(secondShared);
+ await local.evaluate(()=>fixtureSetHidden(false));await shared.evaluate(()=>fixtureSetHidden(false));
+ await expect.poll(()=>beginCount('frontdesk.bootstrap')).toBe(secondLocal.length+1);
+ await expect.poll(()=>beginCount('shared-frontdesk.bootstrap')).toBe(secondShared.length+1);
+ await expect(local.locator('#refresh')).toBeVisible();await expect(shared.locator('#refreshPortal')).toBeVisible();
+ for(const page of [local,shared])expect(await page.evaluate(()=>window.liffActivity)).toEqual({init:3,login:0,logout:0,openWindow:0});
+ for(const [action,old] of [['frontdesk.bootstrap',secondLocal],['shared-frontdesk.bootstrap',secondShared]]){
+  const keys=beginKeys(sent.filter(x=>x.action===action));expect(keys).toHaveLength(old.length+1);expect(keys.slice(0,-1)).toEqual(old);
+ }
  await local.close();await shared.close();
  await expect.poll(()=>[...streams.values()].reduce((n,sockets)=>n+sockets.size,0)).toBe(0);
 });

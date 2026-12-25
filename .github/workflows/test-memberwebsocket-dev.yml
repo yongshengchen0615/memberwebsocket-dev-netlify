@@ -89,6 +89,11 @@ jobs:
             MemberWebsocket-dev/tests/integration/feature_dependencies.cjs \
             MemberWebsocket-dev/tests/integration/mobilerun_booking_relay_sql.cjs \
             MemberWebsocket-dev/tests/integration/product_platform.cjs \
+            MemberWebsocket-dev/tests/integration/portal_idle_policy_sql.cjs \
+            MemberWebsocket-dev/tests/integration/portal_idle_session_sql.cjs \
+            MemberWebsocket-dev/tests/integration/portal_idle_routed_sql.cjs \
+            MemberWebsocket-dev/tests/integration/portal_idle_settings_ui.cjs \
+            MemberWebsocket-dev/tests/integration/portal_idle_technician_ui.cjs \
             MemberWebsocket-dev/tests/integration/admin_qualification.cjs \
             MemberWebsocket-dev/tests/integration/admin_qualification_api.cjs \
             MemberWebsocket-dev/tests/integration/merchant_applications.cjs \
@@ -390,6 +395,7 @@ jobs:
           MemberWebsocket-dev/tests/integration/postgres/provisioning-contract.cjs
           MemberWebsocket-dev/tests/integration/postgres/booking-item-prices.cjs
           MemberWebsocket-dev/tests/integration/postgres/business-routing-contention.cjs
+          MemberWebsocket-dev/tests/integration/postgres/portal-idle-policy-contention.cjs
           MemberWebsocket-dev/tests/integration/postgres/member-verified-phone.cjs
           MemberWebsocket-dev/tests/integration/postgres/member-profile-cooldown.cjs
           MemberWebsocket-dev/tests/integration/postgres/phone-sms-cooldown.cjs

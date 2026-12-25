@@ -37,6 +37,34 @@ test('AC-MMA-C001: explicit context resolves exact approved owned merchant, neve
  }finally{await h.db.close();}
 });
 
+test('AC-IDLE-FLP-CONTEXT-001: authorized singleton and explicit merchant project the same idle policy without changing grants',async()=>{
+ const h=await setup();try{
+  for(const file of ['20261225001800_portal_idle_policy.sql','20261225002200_member_admin_portal_idle_context.sql'])
+   await h.db.exec(fs.readFileSync(path.join(dir,file),'utf8'));
+  await h.qualify(other);
+  const singleton=await h.review(await h.submit(other,'merchant-singleton','Singleton'),'approved',features(['booking']));
+  const policy={member:8,technician:null,admin:3,frontdesk:null,sharedFrontdesk:null};
+  await h.call('platform_root_portal_idle_policy',[root,singleton.tenant.id,0,policy,crypto.randomUUID()]);
+  const implicit=await h.call('platform_my_application',[other]),explicit=await h.call('platform_my_merchant_context',[other,singleton.slug,issued()]);
+  assert.equal(implicit.tenant.id,singleton.tenant.id);assert.equal(explicit.tenant.id,singleton.tenant.id);
+  assert.deepEqual(implicit.tenant.portal_idle_policy,{admin:3});assert.deepEqual(explicit.tenant.portal_idle_policy,{admin:3});
+  assert.deepEqual((await h.call('platform_my_merchant_context',[owner,h.a.slug,issued()])).tenant.portal_idle_policy,{admin:null});
+  await assert.rejects(h.call('platform_my_application',[owner]),/PLATFORM_BUSINESS_SELECTION_REQUIRED/);
+  await assert.rejects(h.call('platform_my_merchant_context',[owner,singleton.slug,issued()]),/PLATFORM_APPLICATION_NOT_FOUND/);
+  for(const role of ['anon','authenticated']){
+   await assert.rejects(h.call('platform_my_application',[other],role),/permission denied/);
+   await assert.rejects(h.call('platform_my_merchant_context',[other,singleton.slug,issued()],role),/permission denied/);
+  }
+  for(const signature of ['public.platform_my_application(text)','public.platform_my_application_before_portal_idle(text)','public.platform_my_merchant_context(text,text,timestamptz)','public.platform_my_merchant_context_before_portal_idle(text,text,timestamptz)']){
+   for(const role of ['anon','authenticated'])assert.equal((await h.db.query("select has_function_privilege($1,$2,'execute') allowed",[role,signature])).rows[0].allowed,false);
+   assert.equal((await h.db.query("select has_function_privilege('service_role',$1,'execute') allowed",[signature])).rows[0].allowed,true);
+  }
+  const q=await h.call('platform_my_admin_qualification',[other]);
+  await h.call('platform_review_admin_qualification',[root,q.id,q.version,'suspended','Stop',crypto.randomUUID()]);
+  await assert.rejects(h.call('platform_my_merchant_context',[other,singleton.slug,issued()]),/PLATFORM_QUALIFICATION_REQUIRED/);
+ }finally{await h.db.close();}
+});
+
 test('AC-MMA-C002: scoped LINE/module/notification writers isolate A/B and bind retry to tenant',async()=>{
  const h=await setup();try{
   const request=crypto.randomUUID(),hash='a'.repeat(64);

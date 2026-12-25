@@ -22,7 +22,8 @@ test('AC-002: production member sign-in uses verified LINE credentials rather th
   assert.doesNotMatch(code, /TestModeClient/);
   assert.match(code, /const idToken = await lineSignIn\(config, surface\)/);
   assert.match(code, /if \(idToken && surface !== 'admin'\)/);
-  assert.match(code, /claimBrowserSession\(config, surface, idToken\)/);
+  assert.match(code, /claimBrowserSession\(config, surface, idToken,attempt\)/);
+  assert.match(code, /portalIdle:idlePage\?\.marker\(\'begin\',attempt\)/, 'the verified LINE claim carries only its prepared idle marker');
 });
 
 test('AC-003: admin directory and history cannot select virtual members or QA actions', () => {

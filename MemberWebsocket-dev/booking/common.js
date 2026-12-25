@@ -113,7 +113,7 @@
   }
 
   function idleExpiredError() {
-    return clientError('MEMBER_IDLE_EXPIRED', '已閒置 15 分鐘，請重新登入此頁面。');
+    return clientError('MEMBER_IDLE_EXPIRED', '登入工作階段已閒置逾時，請重新開啟此頁面。');
   }
 
   function idleAllowsRequest() {
@@ -122,7 +122,10 @@
 
   function prepareIdleSignIn(config) {
     if (!window.MemberSurfaceIdle) return null;
-    idlePage ??= window.MemberSurfaceIdle.createPage(config, () => terminateAccessSession('MEMBER_IDLE_EXPIRED'));
+    idlePage ??= window.MemberSurfaceIdle.createPage(config, () => terminateAccessSession('MEMBER_IDLE_EXPIRED'),portalIdle=>{
+      if(!authenticatedSession)return;const {config:activeConfig,idToken}=authenticatedSession;
+      return postJson(String(activeConfig.supabaseUrl).replace(/\/$/,'')+'/functions/v1/api',activeConfig,{action:'user.booking.session.status',clientType:'booking',idToken,portalIdle},'登入連線');
+    });
     return idlePage.prepare();
   }
 
@@ -159,10 +162,14 @@
     const isTestSession = Boolean(window.TestModeClient?.getSessionToken?.());
     if (!token && !isTestSession) throw clientError('AUTH_REQUIRED', '無法取得 LINE 登入憑證，請重新登入。');
     try {
-      if (!isTestSession) await claimBrowserSession(config, clientType, token);
+      if (!isTestSession) {
+        const claim=a=>claimBrowserSession(config,clientType,token,a);
+        if(idleAttempt&&idlePage?.claim)await idlePage.claim(idleAttempt,claim);else await claim(idleAttempt);
+      }
       if (idleAttempt && !idlePage.start(idleAttempt)) throw idleExpiredError();
     } catch (error) {
-      if (idleAttempt?.resume || error?.code === 'MEMBER_IDLE_EXPIRED') idlePage?.lock();
+      if(error?.code?.startsWith('PORTAL_IDLE_'))idlePage?.invalidate(idleAttempt);
+      if (idleAttempt?.resume || error?.code === 'MEMBER_IDLE_EXPIRED'||error?.code?.startsWith('PORTAL_IDLE_')) idlePage?.lock();
       throw error;
     }
     authenticatedSession = { config, idToken: token };
@@ -180,7 +187,7 @@
   const LOGIN_BROWSER_KEY = 'member-login-browser-v1' + (window.BusinessContext?.slug ? ':'+window.BusinessContext.slug : '');
   const LOGIN_REGISTERED_KEY = 'member-login-registered-v1' + (window.BusinessContext?.slug ? ':'+window.BusinessContext.slug : '');
 
-  async function claimBrowserSession(config, clientType, idToken) {
+  async function claimBrowserSession(config, clientType, idToken,idleAttempt) {
     if (clientType === 'admin') return;
     let key;
     try {
@@ -196,7 +203,7 @@
     // New authenticated LIFF entry always claims a new login, silently.
     // An outdated LINE token cannot take over: the database rejects stale iat.
     await postJson(String(config.supabaseUrl).replace(/\/$/, '') + '/functions/v1/api', config,
-      { action:'user.' + clientType + '.session.claim', clientType, idToken, browserKey:key, mode:'login' },
+      { action:'user.' + clientType + '.session.claim', clientType, idToken, browserKey:key, mode:'login',portalIdle:idlePage?.marker('begin',idleAttempt) },
       '登入連線', { write:true });
     window.localStorage.setItem(LOGIN_REGISTERED_KEY, '1');
   }
@@ -268,10 +275,12 @@
     }
   }
 
-  async function handleRevokedPresenceResponse(response) {
+  async function handleRevokedPresenceResponse(response,context) {
     try {
       const payload = await response.json();
       const code = String(payload?.error?.code || '');
+      const current=authenticatedSession;if(!current||current.idToken!==context.idToken||current.config.business!==context.config.business)return;
+      if(['PORTAL_IDLE_REQUIRED','PORTAL_IDLE_EXPIRED','PORTAL_IDLE_REVOKED'].includes(code)){idlePage?.invalidate();terminateAccessSession('MEMBER_IDLE_EXPIRED');idlePage?.lock();return;}
       if (['SESSION_REPLACED', 'SESSION_REVOKED', 'MEMBER_REMOVED'].includes(code)) terminateAccessSession(code, payload.error.message);
     } catch (_) {}
   }
@@ -318,7 +327,7 @@
       reason,
       action: 'user.booking.presence.' + event,
       clientType: 'booking',
-      idToken: currentPresenceIdToken(context)
+      idToken: currentPresenceIdToken(context),portalIdle:context.portalIdle
     };
     return window.TestModeClient && typeof window.TestModeClient.payload === 'function'
       ? window.TestModeClient.payload(payload)
@@ -338,7 +347,7 @@
       keepalive: true,
       body: JSON.stringify(presenceBody(context, event, reason))
     }).then(async response => {
-      if (response?.status === 401) await handleRevokedPresenceResponse(response.clone());
+      if (response?.status === 401) await handleRevokedPresenceResponse(response.clone(),context);
       return response;
     }).catch(() => null);
   }
@@ -359,6 +368,7 @@
     const context = {
       config: { ...config },
       idToken: String(idToken || ''),
+      portalIdle:idlePage?.marker(),
       sessionId: createPresenceSessionId(),
       onlineRecorded: false,
       lastSeenSignalAt: 0,
@@ -615,7 +625,7 @@
         },
         cache: 'no-store',
         signal: controller.signal,
-        body: JSON.stringify(body),
+        body: JSON.stringify({...body,...(body.clientType!=='admin'?{portalIdle:body.portalIdle||idlePage?.marker(String(body.action||'').endsWith('.session.logout')?'end':'check')}: {})}),
       });
       assertRequestScope();
       if (response.ok && options.onSlotBatch && /^application\/x-ndjson(?:;|$)/i.test(response.headers.get('Content-Type') || '')) {
@@ -639,12 +649,13 @@
         const apiError = data && data.error || {};
         const apiErrorCode = String(apiError.code || 'API_ERROR');
         const error = clientError(apiErrorCode, String(apiError.message || `${serviceLabel}暫時無法完成操作。`), apiError.details || null);
-        if (['SESSION_REVOKED', 'SESSION_REPLACED', 'MEMBER_REMOVED', 'SYSTEM_MAINTENANCE'].includes(apiErrorCode)) {
+        if (['SESSION_REVOKED', 'SESSION_REPLACED', 'MEMBER_REMOVED', 'SYSTEM_MAINTENANCE','PORTAL_IDLE_REQUIRED','PORTAL_IDLE_EXPIRED','PORTAL_IDLE_REVOKED'].includes(apiErrorCode)) {
           const current = authenticatedSession;
           const currentScope = current && requestScope(current.config);
           if (!current ||
             (current === startingSession && current.idToken === body.idToken && currentScope === scopeAtStart)) {
-            terminateAccessSession(apiErrorCode, error.message);
+            if(apiErrorCode.startsWith('PORTAL_IDLE_')){idlePage?.invalidate();terminateAccessSession('MEMBER_IDLE_EXPIRED');idlePage?.lock();}
+            else terminateAccessSession(apiErrorCode, error.message);
           }
         }
         throw error;
@@ -1054,7 +1065,8 @@
   }
 
   async function logout() {
-    idlePage?.stop();
+    const idleEnd=idlePage?.marker('end');
+    idlePage?.invalidate();
     idlePage = null;
     try {
       const session = getSession();
@@ -1062,7 +1074,7 @@
       if (session?.idToken) {
         try {
           await postJson(String(session.config.supabaseUrl).replace(/\/$/, '') + '/functions/v1/api',
-            session.config, { action:'user.booking.session.logout',clientType:'booking',idToken:session.idToken },
+            session.config, { action:'user.booking.session.logout',clientType:'booking',idToken:session.idToken,portalIdle:idleEnd },
             '登出', {write:true});
         } catch (_) {}
       }

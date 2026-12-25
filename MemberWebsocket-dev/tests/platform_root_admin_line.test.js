@@ -263,3 +263,85 @@ test('AC-885-008 relay settings RPCs are TEST-only and require the current platf
   {p_actor:actor,p_tenant:tenant,p_expected_epoch:tenant,p_expected_revision:tenant,p_confirm_recipients:true});
  assert.equal(calls.at(-1).args?.p_action,'read','read confirmed settings after toggling');
 });
+
+test('AC-IDLE-FLP-ADMIN-002: platform ordinary merchant role marker requires real authority; verified root API remains exempt',async()=>{
+ const {createPlatformHandler}=await import('../supabase/functions/_shared/platform-handler.mjs');const actor='U'+'2'.repeat(32),tenantId='10000000-0000-4000-8000-000000000002',key='a'.repeat(64),calls=[];let grant=true,active=true;
+ const tenant={id:tenantId,slug:'shop-a',name:'合成',owner_line_user_id:actor,status:'active',runtime_schema:'business_'+tenantId.replaceAll('-',''),isolation_verified_at:'2026-01-01',isolation_version:'business-v1-20261019',features:{},line_config:{},portal_idle_policy:{member:null,admin:3}};
+ const db={rpc:async(name,args)=>{calls.push({name,args});if(name==='platform_business_context')return{data:tenant};if(name==='consume_api_rate_limit'||name==='platform_is_super_admin')return{data:true};if(name==='platform_merchant_setting_context')return{data:grant?{tenant}:null};if(name==='platform_portal_idle_session')return{data:active};if(name==='platform_root_admin_line_assignments'||name==='platform_root_notification_recipient_logins'||name==='platform_list_tenants')return{data:[]};throw Error(name);}};
+ const handler=createPlatformHandler({db,allowedOrigins:new Set(),verifyIdentity:async()=>({lineUserId:actor,issuedAtMs:Date.now()-1000}),verifyApplicantIdentity:async()=>({lineUserId:actor,issuedAtMs:Date.now()-1000}),trustedAdminChannelId:async()=> '2010791619',encryptionKey:async()=>new Uint8Array(32)});
+ const call=async(action,payload={})=>{const response=await handler(new Request('https://fixture.local',{method:'POST',body:JSON.stringify({action,idToken:'fixture',...payload})}));return{status:response.status,body:await response.json()};};
+ const begin=await call('platform.admin.idle',{business:'shop-a',portalIdle:{key,operation:'begin'}});assert.equal(begin.status,200);assert.equal(calls.find(x=>x.name==='platform_portal_idle_session').args.p_tenant_id,tenantId);
+ grant=false;const denied=await call('platform.admin.idle',{business:'shop-a',portalIdle:{key,operation:'touch'}});assert.equal(denied.status,403);assert.equal(calls.filter(x=>x.name==='platform_portal_idle_session').length,1);
+ grant=true;active=false;const expired=await call('platform.admin.idle',{business:'shop-a',portalIdle:{key,operation:'check'}});assert.equal(expired.status,401);assert.equal(expired.body.error.code,'PORTAL_IDLE_EXPIRED');
+ const root=await call('platform.root.admin-line.assignments');assert.equal(root.status,200,JSON.stringify({root,calls}));assert.equal(calls.filter(x=>x.name==='platform_portal_idle_session').length,2);
+});
+
+test('AC-IDLE-FLP-ADMIN-003: implicit single owner uses same configured idle gate as selected merchant',async()=>{
+ const {createPlatformHandler}=await import('../supabase/functions/_shared/platform-handler.mjs');
+ const actor='U'+'2'.repeat(32),tenantId='10000000-0000-4000-8000-000000000002',key='a'.repeat(64),calls=[];
+ const tenant={id:tenantId,slug:'shop-a',name:'合成',owner_line_user_id:actor,status:'active',runtime_schema:'business_'+tenantId.replaceAll('-',''),isolation_verified_at:'2026-01-01',isolation_version:'business-v1-20261019',features:{membership:true,points:false,events:false,calendar:false,booking:false,integrations:false,testing:false,usage:false},credentials_configured:true,line_config:{adminChannelId:'2010791619',adminLiffId:'2010791619-admin',memberChannelId:'2010787602',memberLiffId:'2010787602-member',messagingChannelId:'2010123456'},portal_idle_policy:{member:null,admin:3}};
+ let active=false, qualified=true, ambiguous=false, hasApplication=true, hasPolicy=true;
+ const db={rpc:async(name,args)=>{calls.push({name,args});
+  if(name==='platform_business_context')return{data:tenant};
+  if(name==='consume_api_rate_limit'||name==='platform_is_super_admin')return{data:true};
+  if(name==='platform_my_application'||name==='platform_my_merchant_context'){
+   if(ambiguous)return{error:{message:'PLATFORM_BUSINESS_SELECTION_REQUIRED'}};
+   if(name==='platform_my_merchant_context'&&!qualified)return{error:{message:'TENANT_REAUTH_REQUIRED'}};
+   return{data:hasApplication?{status:'approved',slug:tenant.slug,qualificationId:tenantId,tenant:{...tenant,portal_idle_policy:hasPolicy?tenant.portal_idle_policy:{member:null,admin:null}}}:null};
+  }
+  if(name==='platform_merchant_setting_context')return{data:{tenant,permissions:{memberLineSettings:true},owner:true}};
+  if(name==='platform_portal_idle_session')return{data:active};
+  if(['platform_save_my_line_for_merchant','platform_save_notification_route_for_merchant'].includes(name))return{data:tenant};
+  if(name==='platform_root_admin_line_assignments'||name==='platform_root_notification_recipient_logins'||name==='platform_list_tenants')return{data:[]};
+  throw Error(name);
+ }};
+ const handler=createPlatformHandler({db,allowedOrigins:new Set(),verifyIdentity:async()=>({lineUserId:actor,issuedAtMs:Date.now()-1000}),verifyApplicantIdentity:async()=>({lineUserId:actor,issuedAtMs:Date.now()-1000}),trustedAdminChannelId:async()=> '2010791619',encryptionKey:async()=>new Uint8Array(32)});
+ const call=async(action,payload={})=>{const response=await handler(new Request('https://fixture.local',{method:'POST',body:JSON.stringify({action,idToken:'fixture',...payload})}));return{status:response.status,body:await response.json()};};
+ const portalIdle={key,operation:'check'}, params={portalIdle,requestId:tenantId,expectedVersion:1};
+ const writes=[['platform.line.save',{line:tenant.line_config,credentials:{}},'platform_save_my_line_for_merchant'],['platform.notifications.save',{feature:'membership',purpose:'member',mode:'disabled'},'platform_save_notification_route_for_merchant']];
+ for(const [action,extra] of [['platform.application.bootstrap',{}],...writes]){
+  const expired=await call(action,{...params,...extra});assert.equal(expired.status,401,action);assert.equal(expired.body.error.code,'PORTAL_IDLE_EXPIRED');
+  const omitted=await call(action,{requestId:tenantId,expectedVersion:1,...extra});assert.equal(omitted.status,401,action);assert.equal(omitted.body.error.code,'PORTAL_IDLE_REQUIRED');
+ }
+ assert.ok(!calls.some(c=>c.name.startsWith('platform_save_')),'expired and omitted writes must never reach storage');
+ assert.equal((await call('platform.application.bootstrap',{business:'shop-a',portalIdle})).status,401);
+ assert.equal((await call('platform.application.bootstrap')).body.error.code,'PORTAL_IDLE_REQUIRED');
+ assert.ok(calls.filter(c=>c.name==='platform_portal_idle_session').every(c=>c.args.p_tenant_id===tenantId&&c.args.p_role==='admin'&&c.args.p_operation==='check'));
+ active=true;const valid=await call('platform.application.bootstrap',{portalIdle});assert.equal(valid.status,200);assert.equal(valid.body.data.tenant.id,tenantId);assert.equal(valid.body.data.tenant.portal_idle_policy,undefined);
+ for(const [action,extra,rpc] of writes){
+  const first=await call(action,{...params,...extra});assert.equal(first.status,200,JSON.stringify(first.body));
+  const original=calls.findLast(c=>c.name===rpc).args;
+  const second=await call(action,{...params,...extra,portalIdle:{key:'c'.repeat(64),operation:'check'}});assert.equal(second.status,200,JSON.stringify(second.body));
+  const replay=calls.findLast(c=>c.name===rpc).args;assert.equal(replay.p_payload_hash,original.p_payload_hash);
+  assert.equal(replay.p_tenant_id,tenantId);assert.equal(replay.p_actor,actor);
+  assert.ok(!JSON.stringify(replay).includes('portalIdle')&&!JSON.stringify(replay).includes('c'.repeat(64)),'marker never becomes business payload or hash input');
+ }
+ qualified=false;assert.notEqual((await call('platform.application.bootstrap',{portalIdle})).status,200);
+ qualified=true;ambiguous=true;assert.notEqual((await call('platform.application.bootstrap',{portalIdle})).status,200);
+ ambiguous=false;hasPolicy=false;assert.equal((await call('platform.application.bootstrap')).status,200);
+ hasApplication=false;assert.equal((await call('platform.application.bootstrap')).status,200);
+ active=false;assert.equal((await call('platform.root.admin-line.assignments')).status,200);
+ assert.equal(calls.filter(c=>c.name.startsWith('platform_save_')).length,4,'only four explicitly valid writes reached storage');
+});
+
+test('AC-IDLE-FLP-IDENTITY-007: ordinary platform idle claim exposes only verified same-scope conflict after current operator authorization',async()=>{
+ const {createPlatformHandler}=await import('../supabase/functions/_shared/platform-handler.mjs'),actor='U'+'3'.repeat(32),owner='U'+'2'.repeat(32),tenantId='10000000-0000-4000-8000-000000000002',calls=[];
+ const tenant={id:tenantId,slug:'shop-a',name:'合成',owner_line_user_id:owner,status:'active',runtime_schema:'business_'+tenantId.replaceAll('-',''),isolation_verified_at:'2026-01-01',isolation_version:'business-v1-20261019',features:{},line_config:{},portal_idle_policy:{member:null,admin:3}};
+ let granted=false,changed=true,active=false;
+ const db={rpc:async(name,args)=>{calls.push({name,args});
+  if(name==='platform_business_context')return{data:tenant};
+  if(name==='consume_api_rate_limit')return{data:true};
+  if(name==='platform_operator_authorization')return{data:granted?{tenant}:null};
+  if(name==='platform_portal_idle_session')return{data:active};
+  if(name==='platform_portal_idle_identity_changed')return{data:changed};
+  throw Error(name);
+ }};
+ const handler=createPlatformHandler({db,allowedOrigins:new Set(),verifyIdentity:async()=>({lineUserId:actor,issuedAtMs:Date.now()-1000}),verifyApplicantIdentity:async()=>({lineUserId:actor,issuedAtMs:Date.now()-1000}),trustedAdminChannelId:async()=> '2010791619',encryptionKey:async()=>new Uint8Array(32)});
+ const call=async(operation,key='a'.repeat(64))=>{const response=await handler(new Request('https://fixture.local',{method:'POST',body:JSON.stringify({action:'platform.admin.idle',idToken:'fixture',business:'shop-a',portalIdle:{key,operation}})}));return{status:response.status,body:await response.json()};};
+ assert.equal((await call('begin')).status,403);assert.ok(!calls.some(c=>c.name==='platform_portal_idle_identity_changed'));
+ granted=true;const conflict=await call('begin');assert.equal(conflict.status,409);assert.equal(conflict.body.error.code,'IDLE_IDENTITY_CHANGED');assert.ok(!JSON.stringify(conflict.body).includes(owner));
+ assert.equal(calls.find(c=>c.name==='platform_portal_idle_identity_changed').args.p_actor,actor);
+ changed=false;assert.equal((await call('begin')).status,401);const before=calls.filter(c=>c.name==='platform_portal_idle_identity_changed').length;
+ assert.equal((await call('check')).status,401);assert.equal(calls.filter(c=>c.name==='platform_portal_idle_identity_changed').length,before);
+ active=true;assert.equal((await call('begin','b'.repeat(64))).status,200);
+});

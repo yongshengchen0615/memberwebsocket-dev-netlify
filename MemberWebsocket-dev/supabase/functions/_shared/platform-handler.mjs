@@ -13,6 +13,8 @@ import { featureLineReady } from './merchant-onboarding.mjs';
 import { lineTokenAudienceHint, verifyMerchantAdminIdToken, canonicalMerchantAdminEndpoint } from './platform-auth.mjs';
 import { CLIENT_VERSION_SURFACES, FEATURES, PlatformError, publicTenant, validateTenant } from './platform-policy.mjs';
 import { normalizeEntitlements } from './platform-entitlements.mjs';
+import { normalizePortalIdlePolicy } from './portal-idle-policy.mjs';
+import { verifyPortalIdle } from './portal-idle-session.mjs';
 import { payloadHash, sealCredentials, openCredentials } from './platform-crypto.mjs';
 import { assertTenantIdentity, normalizeExpiry } from './tenant-access.mjs';
 import { validateNotificationRoute, verifyNotificationToken } from './notification-routes.mjs';
@@ -301,7 +303,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         if(!tenant.capabilities.dataPlaneVerified)throw new PlatformError(403,'TENANT_SUSPENDED','此商家尚未開放或已停用。');
         const module=body.feature && tenant.features[body.feature]===true?tenant.moduleLine?.[body.feature]:null;
         if(body.feature!==undefined && (!Object.hasOwn(FEATURES,body.feature)||tenant.features[body.feature]!==true))throw new PlatformError(403,'FEATURE_DISABLED','此功能尚未開放。');
-        return json({ok:true,data:{business:tenant.slug,name:tenant.name,siteTitle:tenant.siteTitle,clientVersionVisibility:tenant.clientVersionVisibility,features:tenant.features,entitlements:tenant.entitlements,
+        return json({ok:true,data:{business:tenant.slug,name:tenant.name,siteTitle:tenant.siteTitle,...(result.data.portal_idle_policy?{portalIdlePolicy:{member:result.data.portal_idle_policy.member??null,admin:result.data.portal_idle_policy.admin??null}}:{}),clientVersionVisibility:tenant.clientVersionVisibility,features:tenant.features,entitlements:tenant.entitlements,
           line:body.feature && featureLineReady(body.feature,{...tenant.line,...module?.line})?{...tenant.line,...module?.line}:tenant.onboarding.configurationComplete?tenant.line:{adminChannelId:tenant.line?.adminChannelId||'',adminLiffId:tenant.line?.adminLiffId||''}}});
       }
       // Anonymous recipient proof carries a five-minute, server-hashed
@@ -1878,11 +1880,11 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
       const frontdeskAction = frontdeskActions.includes(body.action);
       const technicianAction = isTechnicianAdminAction(body.action);
       const merchantSharedFrontdeskAction = sharedFrontdeskMerchantAction(body.action);
-      const applicantAction = frontdeskAction || technicianAction || merchantSharedFrontdeskAction || ['platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.webhook.check','platform.settings.access','platform.application.bootstrap','platform.application.ensure','platform.application.submit','platform.shared-login.save','platform.shared-login-notification.save','platform.assigned-liff.confirm','platform.assigned-liff.get','platform.line.save','platform.notifications.save','platform.notifications.test','platform.notification-recipient.status','platform.notification-recipient.config.save',
+      const applicantAction = frontdeskAction || technicianAction || merchantSharedFrontdeskAction || ['platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.webhook.check','platform.settings.access','platform.admin.idle','platform.application.bootstrap','platform.application.ensure','platform.application.submit','platform.shared-login.save','platform.shared-login-notification.save','platform.assigned-liff.confirm','platform.assigned-liff.get','platform.line.save','platform.notifications.save','platform.notifications.test','platform.notification-recipient.status','platform.notification-recipient.config.save',
         'platform.mobilerun.reply.read','platform.mobilerun.reply.save','platform.notification-recipient.begin','platform.notification-recipient.progress','platform.notification-recipient.finish','platform.notification-recipient.revoke','platform.notification-recipient.test',
         'platform.merchant-admin.request','platform.merchant-admin.list','platform.merchant-admin.review',
         'platform.qualification.bootstrap','platform.qualification.submit','platform.merchant.list','platform.merchant.get','platform.merchant.submit','platform.title.save','platform.merchant-name.get','platform.merchant-name.save'].includes(body.action);
-      let merchantAdminChannel=null, scopedMerchantId=null, scopedBusiness=null;
+      let merchantAdminChannel=null, scopedMerchantId=null, scopedBusiness=null, scopedIdlePolicy=null;
       if (applicantAction && body.business !== undefined) {
         if (typeof body.business !== 'string' || !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(body.business) || body.business.length > 40)
           throw new PlatformError(400,'INVALID_BUSINESS','商家入口格式不正確。');
@@ -1890,7 +1892,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         if (context.error) throw databaseError(context.error);
         if (!context.data) throw new PlatformError(403,'BUSINESS_FORBIDDEN','無法存取此商家設定。');
         const business = publicTenant(context.data);
-        scopedMerchantId=business.id;scopedBusiness=business;
+        scopedMerchantId=business.id;scopedBusiness=business;scopedIdlePolicy=context.data.portal_idle_policy??null;
         if (!business.capabilities.dataPlaneVerified) throw new PlatformError(403,'TENANT_SUSPENDED','此商家尚未開放或已停用。');
         // Trusted tenant record chooses the merchant Login audience.
         // A forged request body cannot select a Channel or grant an owner ID.
@@ -1928,12 +1930,39 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
       };
 
       if(['platform.webhook.status','platform.webhook.check'].includes(body.action))webhookActor=actor;
-      const readOnly = ['platform.mobilerun.reply.read','platform.root.mobilerun.reply.read','platform.root.merchant-workbench.access','platform.root.merchant-entry.grant-message-presets.get','platform.root.merchant-entry.booking-prices.list','platform.root.merchant-entry.booking-prices.get','platform.root.merchant-entry.fixed-tickets.get','platform.root.merchant-entry.member-activities.get','platform.root.merchant-entry.event-tickets.get','platform.root.merchant-entry.booking-no-show.get','platform.root.merchant-entry.point-ticket-templates.get','platform.root.merchant-entry.booking-resources.get','platform.root.merchant-entry.point-cards.get','platform.root.merchant-entry.technician-roster.get','platform.root.merchant-entry.technician-schedule.list','platform.root.merchant-entry.technician-schedule.get','platform.root.merchant-entry.booking-receipt-policy.get','platform.root.merchant-entry.booking-catalog.get','platform.root.merchant-entry.ticket-rules.get','platform.root.merchant-entry.membership-tiers.get','platform.root.merchant-entry.membership-terms.list','platform.root.merchant-entry.technician-line.get','platform.root.merchant-entry.frontdesk-line.get','platform.root.merchant-entry.module-line.get','platform.root.merchant-entry.frontdesk-share.get','platform.root.merchant-entry.booking-common.get','platform.root.merchant-entry.booking-messages.get','platform.root.merchant-entry.settings.get','platform.root.merchant-entry.get','platform.root.frontdesk-shared.source.get','platform.frontdesk.shared-ops.source.get','platform.root.frontdesk-shared.get','platform.frontdesk.shared-ops.get','platform.root.default-frontdesk.get','platform.technician.get','platform.technician.leave-policy.get','platform.settings.access','platform.merchant-name.get','platform.root.merchant-settings.list','platform.root.merchant-owner-permissions.get','platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.bootstrap','platform.application.bootstrap','platform.qualification.bootstrap','platform.qualification.list','platform.merchant.list','platform.merchant.get','platform.frontdesk.access','platform.frontdesk.get','platform.frontdesk.notification-source.get','platform.frontdesk.history.list','platform.notification-recipient.status','platform.notification-recipient.progress',
+      const readOnly = ['platform.root.portal-idle.get','platform.mobilerun.reply.read','platform.root.mobilerun.reply.read','platform.root.merchant-workbench.access','platform.root.merchant-entry.grant-message-presets.get','platform.root.merchant-entry.booking-prices.list','platform.root.merchant-entry.booking-prices.get','platform.root.merchant-entry.fixed-tickets.get','platform.root.merchant-entry.member-activities.get','platform.root.merchant-entry.event-tickets.get','platform.root.merchant-entry.booking-no-show.get','platform.root.merchant-entry.point-ticket-templates.get','platform.root.merchant-entry.booking-resources.get','platform.root.merchant-entry.point-cards.get','platform.root.merchant-entry.technician-roster.get','platform.root.merchant-entry.technician-schedule.list','platform.root.merchant-entry.technician-schedule.get','platform.root.merchant-entry.booking-receipt-policy.get','platform.root.merchant-entry.booking-catalog.get','platform.root.merchant-entry.ticket-rules.get','platform.root.merchant-entry.membership-tiers.get','platform.root.merchant-entry.membership-terms.list','platform.root.merchant-entry.technician-line.get','platform.root.merchant-entry.frontdesk-line.get','platform.root.merchant-entry.module-line.get','platform.root.merchant-entry.frontdesk-share.get','platform.root.merchant-entry.booking-common.get','platform.root.merchant-entry.booking-messages.get','platform.root.merchant-entry.settings.get','platform.root.merchant-entry.get','platform.root.frontdesk-shared.source.get','platform.frontdesk.shared-ops.source.get','platform.root.frontdesk-shared.get','platform.frontdesk.shared-ops.get','platform.root.default-frontdesk.get','platform.technician.get','platform.technician.leave-policy.get','platform.settings.access','platform.admin.idle','platform.merchant-name.get','platform.root.merchant-settings.list','platform.root.merchant-owner-permissions.get','platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.bootstrap','platform.application.bootstrap','platform.qualification.bootstrap','platform.qualification.list','platform.merchant.list','platform.merchant.get','platform.frontdesk.access','platform.frontdesk.get','platform.frontdesk.notification-source.get','platform.frontdesk.history.list','platform.notification-recipient.status','platform.notification-recipient.progress',
         'platform.merchant-admin.list','platform.root.merchant-operator.list','platform.root.admin-line.assignments','platform.assigned-liff.get'].includes(body.action);
       const rate = await db.rpc('consume_api_rate_limit',{p_principal_hash:await payloadHash(`platform:${actor}`),
         p_is_write:!readOnly,p_cost:1,p_read_limit:60,p_write_limit:15});
       if (rate.error) throw new PlatformError(503,'RATE_LIMIT_UNAVAILABLE','目前無法確認請求頻率。');
       if (!rate.data) throw new PlatformError(429,'RATE_LIMITED','操作過於頻繁，請稍後再試。');
+      // Administrative idle is additional to existing tenant access, never a
+      // permission grant. Root workbench routes were handled separately above.
+      // Qualification and recipient-proof routes have their own identity scope.
+      const scopedIdleMarker=body.portalIdle;
+      if(scopedMerchantId)delete body.portalIdle;
+      const checkAdminIdle=async(tenantId,policy,marker,activity=false)=>{
+        if(!policy||(!activity&&marker===undefined&&policy.admin==null))return;
+        const audience=channel||await trustedAdminChannelId();
+        await verifyPortalIdle({rpc:async(name,args)=>{const result=await db.rpc(name,args);if(result.error)throw databaseError(result.error);return result.data;},tenantId,role:'admin',identity,channel:audience,configuredMinutes:policy.admin??null,input:marker,bootstrap:activity,activityEndpoint:activity});
+      };
+      if(scopedMerchantId&&scopedIdlePolicy&&body.action!=='platform.merchant-admin.request'&&!body.action.startsWith('platform.notification-recipient.')){
+        const marker=scopedIdleMarker;
+        const activity=body.action==='platform.admin.idle';
+        if(activity){
+          const issuedAt=new Date(identity.issuedAtMs).toISOString();
+          // A new/renewed browser marker requires current approved owner or
+          // explicit operator authority, not just a valid LINE token.
+          const auth=actor===scopedBusiness.ownerLineUserId
+            ?await db.rpc('platform_merchant_setting_context',{p_actor:actor,p_tenant_id:scopedMerchantId,p_issued_at:issuedAt})
+            :await db.rpc('platform_operator_authorization',{p_actor:actor,p_tenant_id:scopedMerchantId,p_issued_at:issuedAt});
+          if(auth.error)throw databaseError(auth.error);
+          if(!auth.data||(actor===scopedBusiness.ownerLineUserId&&!auth.data.tenant))throw new PlatformError(403,'BUSINESS_FORBIDDEN','尚未取得此商家的管理權限。');
+        }
+        await checkAdminIdle(scopedMerchantId,scopedIdlePolicy,marker,activity);
+        if(activity)return json({ok:true,data:{active:true}});
+      }
+
       // Cosmetic LINE profile sync uses only LINE-verified identity. Never let
       // a database/profile outage lock an otherwise valid admin out.
       if (['platform.qualification.bootstrap','platform.application.bootstrap',
@@ -2025,6 +2054,13 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           throw new PlatformError(403,'BUSINESS_FORBIDDEN','無法存取其他商家的設定。');
         try { assertTenantIdentity(application?.tenant,identity); }
         catch(error) { throw new PlatformError(error.status,error.code,error.message); }
+        // The original singleton fallback can resolve an approved tenant even
+        // without a business field. Enforce the very same gate before returning
+        // its data or using that tenant in a write; never infer it from input.
+        if(body.business===undefined&&application?.tenant){
+          await checkAdminIdle(application.tenant.id,application.tenant.portal_idle_policy,scopedIdleMarker);
+          delete body.portalIdle;
+        }
         return {application:application && {...application,tenant:undefined},
           tenant:application?.tenant ? publicTenant(application.tenant) : null};
       };
@@ -3851,6 +3887,16 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         });
         if (result.error) throw databaseError(result.error);
         return json({ok:true,data:{tenant:publicTenant(result.data)}});
+      }
+      if (['platform.root.portal-idle.get','platform.root.portal-idle.save'].includes(body.action)) {
+        const save=body.action==='platform.root.portal-idle.save';
+        if(!uuid.test(body.tenantId||'')||(save&&(!Number.isSafeInteger(body.expectedVersion)||body.expectedVersion<0||body.expectedVersion>2147483646||!uuid.test(body.requestId||''))))
+          throw new PlatformError(400,'PLATFORM_INVALID_INPUT','商家、設定版本或操作識別碼不正確。');
+        const policy=save?normalizePortalIdlePolicy(body.policy):null;
+        const result=await db.rpc('platform_root_portal_idle_policy',{p_actor:actor,p_tenant_id:body.tenantId,
+          p_expected_version:save?body.expectedVersion:null,p_policy:policy,p_request_id:save?body.requestId:null});
+        if(result.error)throw databaseError(result.error);
+        return json({ok:true,data:result.data});
       }
       if (body.action === 'platform.tenant.features.save') {
         if (!uuid.test(body.requestId || '') || !uuid.test(body.tenantId || '')

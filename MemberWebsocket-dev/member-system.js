@@ -131,8 +131,12 @@
 
   async function signIn(config, surface, { deferPresence = false } = {}) {
     let attempt;
-    if (surface !== 'admin' && window.MemberSurfaceIdle) {
-      idlePage ??= window.MemberSurfaceIdle.createPage(config, () => terminateAccessSession('MEMBER_IDLE_EXPIRED'));
+    const idleAdmin=surface==='admin'&&config.business&&Number.isSafeInteger(config.portalIdleMinutes)&&config.portalIdleMinutes>0&&!window.NativeAdminWorkbench;
+    if ((surface !== 'admin'||idleAdmin) && window.MemberSurfaceIdle) {
+      idlePage ??= window.MemberSurfaceIdle.createPage(idleAdmin?{...config,portalIdleRole:'admin'}:config, () => terminateAccessSession(idleAdmin?'ADMIN_IDLE_EXPIRED':'MEMBER_IDLE_EXPIRED'),portalIdle=>{
+        const current=sessions.get(surface);if(!current)return;
+        return sendRequest(current.config,surface,current.idToken,surface==='admin'?'admin.session.status':'user.'+surface+'.session.status',{portalIdle});
+      });
       attempt = await idlePage.prepare();
     }
     try {
@@ -141,15 +145,21 @@
       // Admin sessions are verified per request using the admin LINE channel
       // and server-side role; member single-device claims apply only to users.
       if (idToken && surface !== 'admin') {
-        await claimBrowserSession(config, surface, idToken);
+        const claim=a=>claimBrowserSession(config,surface,idToken,a);
+        if(attempt&&idlePage?.claim)await idlePage.claim(attempt,claim);else await claim(attempt);
         if (surface === 'member') window.performance?.mark?.('member-startup:session-claimed');
+      }
+      if(idleAdmin){
+        const claim=a=>sendRequest(config,surface,idToken,'admin.session.claim',{portalIdle:idlePage?.marker('begin',a)});
+        if(attempt&&idlePage?.claim)await idlePage.claim(attempt,claim);else await claim(attempt);
       }
       if (attempt && !idlePage.start(attempt)) throw idleExpiredError();
       sessions.set(surface, Object.freeze({ config, idToken: String(idToken || '') }));
       if (surface !== 'admin' && !deferPresence) await startPresence(config, surface, idToken);
       return idToken;
     } catch (error) {
-      if (attempt?.resume || error?.code === 'MEMBER_IDLE_EXPIRED') idlePage?.lock();
+      if(error?.code?.startsWith('PORTAL_IDLE_'))idlePage?.invalidate(attempt);
+      if (attempt?.resume || error?.code === 'MEMBER_IDLE_EXPIRED'||error?.code?.startsWith('PORTAL_IDLE_')) idlePage?.lock();
       throw error;
     }
   }
@@ -186,14 +196,14 @@
     }
   }
 
-  async function claimBrowserSession(config, surface, idToken) {
+  async function claimBrowserSession(config, surface, idToken,attempt) {
     const browserKey = browserLoginKey();
     // Opening a LINE LIFF is a new authenticated login attempt, not a
     // background resume. The server atomically replaces older browser grants
     // only when the newly verified ID token was issued later.
     const mode = 'login';
     const action = surface === 'admin' ? 'admin.session.claim' : 'user.' + surface + '.session.claim';
-    await sendRequest(config, surface, idToken, action, { browserKey, mode });
+    await sendRequest(config, surface, idToken, action, { browserKey, mode, portalIdle:idlePage?.marker('begin',attempt) });
     window.localStorage.setItem(LOGIN_REGISTERED_KEY, '1');
   }
 
@@ -400,6 +410,7 @@
       clientType: definition.clientType,
       prefix: definition.prefix,
       idToken: String(idToken || ''),
+      portalIdle:idlePage?.marker(),
       sessionId: createPresenceSessionId(),
       onlineRecorded: false,
       lastSeenSignalAt: 0,
@@ -433,7 +444,7 @@
         reason,
         action: context.prefix + '.offline',
         clientType: context.clientType,
-        idToken: currentPresenceIdToken(context)
+        idToken: currentPresenceIdToken(context),portalIdle:context.portalIdle
       };
       const jsonBody = JSON.stringify(payload);
       // Send a simple POST to avoid CORS preflight during WebView teardown.
@@ -480,7 +491,7 @@
   }
 
   function idleExpiredError() {
-    return clientError('MEMBER_IDLE_EXPIRED', '已閒置 15 分鐘，請重新登入此頁面。');
+    return clientError('MEMBER_IDLE_EXPIRED', '登入工作階段已閒置逾時，請重新開啟此頁面。');
   }
 
   function idleAllowsRequest() {
@@ -489,7 +500,7 @@
 
   function request(config, clientType, idToken, action, payload = {}) {
     if (clientType === 'admin' && window.NativeAdminWorkbench) return window.NativeAdminWorkbench.request(action, payload);
-    if (clientType !== 'admin' && !idleAllowsRequest()) return Promise.reject(idleExpiredError());
+    if ((clientType !== 'admin'||idlePage) && !idleAllowsRequest()) return Promise.reject(idleExpiredError());
     const isWrite = isWriteAction(action);
     if (isWrite) {
       pendingReads.clear();
@@ -558,13 +569,13 @@
     const isWrite = isWriteAction(action);
     const timeoutMs = isWrite ? WRITE_TIMEOUT_MS : isFullBootstrap(clientType, action, payload) ? BOOTSTRAP_TIMEOUT_MS : READ_TIMEOUT_MS;
     const assertRequestScope = () => {
-      if (clientType !== 'admin' && !idleAllowsRequest()) throw idleExpiredError();
+      if ((clientType !== 'admin'||idlePage) && !idleAllowsRequest()) throw idleExpiredError();
       if (sessions.get(clientType) !== startingSession || currentRequestScope() !== scopeAtStart) {
         throw clientError(isWrite ? 'API_RESPONSE_UNCERTAIN' : 'REQUEST_SCOPE_CHANGED',
           isWrite ? '商家或登入狀態已變更，無法確認這次操作結果；請先重新整理確認，請勿重複送出。' : '商家或登入狀態已變更，請重新整理後再試。');
       }
     };
-    const attempts = isWrite ? 1 : 2;
+    const attempts = isWrite || verifiedJoinPayload?.portalIdle?.operation==='touch' ? 1 : 2;
     const deadline = Date.now() + timeoutMs;
     let lastError;
 
@@ -581,7 +592,7 @@
             'apikey': String(config.supabasePublishableKey)
           },
           cache: 'no-store',
-          body: JSON.stringify({ ...verifiedJoinPayload, action, clientType, idToken })
+          body: JSON.stringify({ ...verifiedJoinPayload, action, clientType, idToken, ...(idlePage||clientType!=='admin'?{portalIdle:verifiedJoinPayload?.portalIdle||idlePage?.marker(action.endsWith('.session.logout')?'end':'check')}: {}) })
         }, remaining, (response) => response.text());
 
         if (isTerminatingAccess) throw clientError('SESSION_REVOKED', '連線已結束，請重新登入。');
@@ -605,7 +616,7 @@
           const error = clientError(data && data.error && data.error.code || 'API_ERROR', data && data.error && data.error.message || '資料服務拒絕此請求。');
           error.status = Number(data && data.status || fetched.response.status || 0);
           error.details = data && data.error && data.error.details || null;
-          if (['SESSION_REVOKED', 'SESSION_REPLACED', 'MEMBER_REMOVED', 'SYSTEM_MAINTENANCE'].includes(error.code)) {
+          if (['SESSION_REVOKED', 'SESSION_REPLACED', 'MEMBER_REMOVED', 'SYSTEM_MAINTENANCE','PORTAL_IDLE_REQUIRED','PORTAL_IDLE_EXPIRED','PORTAL_IDLE_REVOKED'].includes(error.code)) {
             const current = sessions.get(clientType);
             const currentScope = current && JSON.stringify([current.config.supabaseUrl, current.config.supabaseFunctionUrl,
               current.config.supabasePublishableKey, window.BusinessContext?.slug || current.config.business || '', window.BusinessContext?.generation || 0]);
@@ -613,7 +624,11 @@
             // not a newly signed-in identity or a different merchant.
             if (!current ||
               (current === startingSession && current.idToken === idToken && currentScope === scopeAtStart)) {
-              terminateAccessSession(error.code, error.message);
+              if(error.code.startsWith('PORTAL_IDLE_')){
+                if(!idlePage&&clientType==='admin'&&config.business)idlePage=window.MemberSurfaceIdle?.createPage({...config,portalIdleRole:'admin',portalIdlePolicyVersion:2},()=>{});
+                idlePage?.invalidate();terminateAccessSession(clientType==='admin'?'ADMIN_IDLE_EXPIRED':'MEMBER_IDLE_EXPIRED');idlePage?.lock();
+              }
+              else terminateAccessSession(error.code, error.message);
             }
           }
           throw error;
@@ -1163,8 +1178,8 @@
 
   function terminateAccessSession(code, message) {
     if (isTerminatingAccess) return;
-    idleLocked = code === 'MEMBER_IDLE_EXPIRED';
-    if (idleLocked) void stopPresence('logout', true);
+    idleLocked = ['MEMBER_IDLE_EXPIRED','ADMIN_IDLE_EXPIRED'].includes(code);
+    if (code==='MEMBER_IDLE_EXPIRED') void stopPresence('logout', true);
     idlePage?.stop();
     isTerminatingAccess = true;
     if (typeof window.CustomEvent === 'function' && typeof window.dispatchEvent === 'function') window.dispatchEvent(new window.CustomEvent('member:access-ended', { detail: { code } }));
@@ -1180,7 +1195,7 @@
     clearPresenceHeartbeat();
     if (presenceContext) presenceContext.closed = true;
 
-    if (code === 'MEMBER_IDLE_EXPIRED') return;
+    if (idleLocked) return;
 
     const isRevoked = ['SESSION_REVOKED', 'SESSION_REPLACED', 'MEMBER_REMOVED'].includes(code);
     const notice = isRevoked
@@ -1209,7 +1224,8 @@
   }
 
   async function logout() {
-    idlePage?.stop();
+    const idleEnd=idlePage?.marker('end');
+    idlePage?.invalidate();
     idlePage = null;
     try {
       const active = [...sessions.entries()].find(([_, value]) => value && value.idToken);
@@ -1217,9 +1233,12 @@
         const [surface, value] = active;
         try {
           await sendRequest(value.config, surface, value.idToken,
-            'user.' + surface + '.session.logout', {});
+            'user.' + surface + '.session.logout', {portalIdle:idleEnd});
         } catch (_) {}
       }
+      // Configured ordinary admin logout ends only its role-scoped idle
+      // marker; the separate member single-device logout stays untouched.
+      if(active&&active[0]==='admin'&&idleEnd){const [,value]=active;try{await sendRequest(value.config,'admin',value.idToken,'admin.session.logout',{portalIdle:idleEnd});}catch(_){}}
       try { await withTimeout(stopPresence('logout', true), 1200, '上下線紀錄逾時。'); } catch (_) {}
       try { window.localStorage.removeItem(LOGIN_REGISTERED_KEY); window.localStorage.removeItem(LOGIN_BROWSER_KEY); } catch (_) {}
       sessions.clear();

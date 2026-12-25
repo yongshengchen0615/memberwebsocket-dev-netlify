@@ -201,6 +201,24 @@ test('shared switched store: validated consent, own pending queue, independently
   },error);
   await adopted('bookings',{},'SHARED_FRONTDESK_STORE_FORBIDDEN');
   await h.db.query('insert into platform_private.merchant_frontdesk_shared_choices values($1,1)',[b.id]);
+  // FLPItg5K: exercise the new session state against the already-installed
+  // real shared and adopted-source authorization functions, not just stubs.
+  for(const name of ['20261225001800_portal_idle_policy.sql','20261225002100_frontdesk_portal_idle_context.sql','20261225002300_routed_frontdesk_idle.sql'])await h.db.exec(sql(name));
+  const idlePolicy={member:null,technician:null,admin:null,frontdesk:4,sharedFrontdesk:5};
+  for(const [tenant,policy] of [[a,idlePolicy],[b,{...idlePolicy,sharedFrontdesk:60}]])await h.db.query('select public.platform_root_portal_idle_policy($1,$2,0,$3,$4)',[h.root,tenant.id,JSON.stringify(policy),crypto.randomUUID()]);
+  const routedIdle=async(source,actor,audience,key,operation,target=null)=>h.db.transaction(async tx=>{await tx.exec('set local role service_role');return(await tx.query("select public.platform_routed_frontdesk_idle($1,$2,$3,$4,$5,'any',$6,$7) result",[source,actor,audience,iat(),target,key,operation])).rows[0].result;});
+  const globalIdleKey='d'.repeat(64),sourceIdleKey='e'.repeat(64);
+  assert.equal((await routedIdle(null,staff,channel,globalIdleKey,'begin')).minutes,30);
+  assert.equal((await routedIdle(null,staff,channel,globalIdleKey,'select',a.slug)).minutes,5);
+  await assert.rejects(routedIdle(null,staff,channel,globalIdleKey,'select',b.slug),/SHARED_FRONTDESK_STORE_FORBIDDEN/);
+  assert.equal((await routedIdle(a.id,sourceStaff,sourceLogin,sourceIdleKey,'begin')).minutes,4);
+  const adoptedIdle=await routedIdle(a.id,sourceStaff,sourceLogin,sourceIdleKey,'select',b.slug);assert.equal(adoptedIdle.minutes,60);assert.ok(adoptedIdle.remainingMs<=4*60000);
+  assert.ok((await routedIdle(a.id,sourceStaff,sourceLogin,sourceIdleKey,'touch',b.slug)).remainingMs>=59*60000);
+  await h.db.query('delete from platform_private.merchant_frontdesk_shared_choices where tenant_id=$1',[b.id]);
+  assert.deepEqual(await routedIdle(a.id,sourceStaff,sourceLogin,sourceIdleKey,'check',b.slug),{active:false,revoked:true});
+  await h.db.query('insert into platform_private.merchant_frontdesk_shared_choices values($1,1)',[b.id]);
+  assert.equal((await routedIdle(a.id,sourceStaff,sourceLogin,sourceIdleKey,'begin')).active,false,'restored destination grant cannot revive old idle marker');
+
   const worker=(await toTenant(b,"insert into SHOP.booking_technicians(name) values('10號') returning id")).rows[0].id;
   await toTenant(b,'update SHOP.bookings set technician_id=$1 where id=$2',[worker,foreign.id]);
   const workTabs=await adopted('booking.technicians');

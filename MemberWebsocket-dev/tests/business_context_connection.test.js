@@ -102,3 +102,10 @@ test('AC-DISCOVERY-005: malformed or non-success public settings never gain acce
  await h.flush();h.calls[0].resolve({ok:true,json:async()=>{throw new SyntaxError('Unexpected token')}});await rejected;
  assert.equal(h.calls.length,1);assert.equal(h.timers.size,0);
 });
+
+for(const [path,role] of [['/member/','member'],['/points/','member'],['/event/','member'],['/calendar/','member'],['/booking/','member'],['/admin/','admin']])test('AC-IDLE-FLP-DISCOVERY: '+path+' applies only the verified merchant role minutes',async()=>{
+ const h=harness(path),cfg=h.config(),pending=h.context.configure(cfg);await h.flush();
+ const reply=(business,policy)=>({ok:true,json:async()=>({ok:true,data:{business,name:business,features:{events:true},line:{adminLiffId:'2010791619-shop-a',adminChannelId:'2010791619'},portalIdlePolicy:policy}})});
+ h.calls[0].resolve(reply('shop-a',{member:7,admin:23}));await pending;assert.equal(cfg.portalIdleMinutes,role==='admin'?23:7);
+ const next=h.context.refresh(cfg);await h.flush();h.calls[1].resolve(reply('shop-a',{member:null,admin:null}));await next;assert.equal(cfg.portalIdleMinutes,null);
+});

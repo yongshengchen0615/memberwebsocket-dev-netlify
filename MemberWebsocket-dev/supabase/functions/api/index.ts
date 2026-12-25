@@ -2414,6 +2414,7 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
   if (/^user\.(member|points|event|calendar|booking)\.session\.status$/.test(action)) {
     return { state:"active" };
   }
+  if(action==='admin.session.status'){await authorizeAdmin(supabase,identity);return {state:'active'};}
   if (/^(?:admin|user\.(?:member|points|event|calendar|booking))\.session\.claim$/.test(action)) {
     if (action.startsWith("admin.")) {
       // Admin workspaces may coexist on multiple devices. Do not claim or
