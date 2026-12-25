@@ -216,8 +216,8 @@ test('AC-018: booking and title tabs are mutually exclusive in both directions',
     document:{getElementById:id=>nodes[id]||null},
     CustomEvent: class { constructor(type){this.type=type;} },
     window:{BusinessWorkspace:{allows:()=>true},dispatchEvent:event=>events.push(event.type)},
-    els:{bookingTab:nodes.bookingTab,bookingPanel:nodes.bookingPanel},
-    state:{loading:true,subtab:'technicians'},
+    els:{bookingTab:nodes.bookingTab,bookingPanel:nodes.bookingPanel,bookingAdminCrudModalBody:{querySelector:()=>null}},
+    state:{loading:true,subtab:'technicians',snapshotCorrectionNavigationEpoch:0},
     setSubtab(){},refreshAll(){}
   };
   vm.runInNewContext(declaration+booking.slice(begin,end)+'\nthis.activate = activateBookingPanel; this.deactivate = deactivateBookingPanel;',context);
@@ -230,6 +230,7 @@ test('AC-018: booking and title tabs are mutually exclusive in both directions',
   assert.equal(nodes.bookingPanel.classes.has('hidden'),false);
   // The registered title click deactivates booking before the title controller opens.
   context.deactivate();
+  assert.equal(context.state.snapshotCorrectionNavigationEpoch,1);
   assert.equal(nodes.bookingTab.attrs['aria-selected'],'false');
   assert.equal(nodes.bookingPanel.classes.has('hidden'),true);
 });

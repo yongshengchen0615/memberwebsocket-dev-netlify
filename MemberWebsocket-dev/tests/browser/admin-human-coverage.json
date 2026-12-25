@@ -204,7 +204,7 @@
     "merchant-name-editor.css": "3cd520f804df4fd043903a8e61598f3e9f406d3160a70846ecb52424d6c86138",
     "admin/client-title-shortcut.js": "2a8ef462fce72f6204ce22bec1c723eeb5832218be3468a29c8474971f3fd23d",
     "admin/booking-admin-ux.js": "2a0255ef65ff5455520ba4b6d5328e8512a3559e6076784858bd3b8324c170cb",
-    "admin/index.html": "16c3e6b1c1b259aabe8baeadcef5f7099345d018d000e708e11e06b209148c68",
+    "admin/index.html": "ffc81c1a43f6fe953c1247ac17dae09b53608e482dd31b498d553ab30b739ab4",
     "admin/app.js": "a86eb45c48e6fe8cc3bafa6e6efca864971e0c1021be8f221fc4d96d75777d7b",
     "admin/member-workspace-tabs.js": "3dfa5e2758a2249c65326ead147a07440e1df2e01c87c828b9cefd8e66aea0a1",
     "admin/terms.js": "428cd037f1daa11ac92212bc918b44c675b943fec4ef3b6f9f4254e15dc8b6d6",
@@ -215,13 +215,13 @@
     "admin/fixed-ticket-calendar-option.js": "4e5ba8dfb098237023694d2a5d4382f10d71d9cea2aaec54b4c971ded4b526cf",
     "admin/pointcard-redemption-limit.js": "33a207b12800ca75ea92a9112d16116d158e6a33e3d31a854db838fea58745d4",
     "admin/event-ticket-redemption-limit.js": "e7c7b020fd0d9fefec973dc7ed739e60d2d4961537a9cc28ed3308e0fda988e8",
-    "admin/booking-panel.js": "8f15516f6fcc8e6b636b87541d23b114236741e2bd520b85f185576ac42e43bc",
-    "admin/booking-panel-core.js": "17ee5b1fb0219ce0ea527323dbadc4d407b929d2c274a29a044a8a1210a15fca",
+    "admin/booking-panel.js": "630aba721865ff0a6b23816e7f4d88238a971385ef26a3c6d89b456a96aee390",
+    "admin/booking-panel-core.js": "b8833a49f0ab3d4f104c0c7793814990640717955585af21fb2c59d7c25e1a82",
     "admin/booking-resources.js": "9e3186cdca267bd219ab6a59df60adcd27aa57759aa53186ad77950d15425663",
     "admin/booking-always-open.js": "9cb236902a7f3f36cf3fe4c3f13fbbac622f000c72d36ec34f7d4dde08e6e54a",
     "admin/booking-cancellation-sync.js": "ccbae50bc2d2fab6ddb3bde52cf7d3acf86f05feec17506909ef1590fd86223d",
     "admin/booking-receipt-admin.js": "a1fa4d5b78cc911fbfd0bc4137ada79b68ab8a2ffd5a4267b7d791c856331e41",
-    "admin/booking-accessible-admin.js": "5b4c4755870ff613ce20304502d056632905534301f16c6d2052f23bae8891a8",
+    "admin/booking-accessible-admin.js": "5d07378505f82fd358d31369f8bf584b6a0c5323b401e4fe3513ec5e3021aeef",
     "admin/ticket-visibility.js": "c564c87732a890d1ef3f3921995246ce652dd7e49e5e7ffdd850f45808f7432b",
     "admin/workspace.html": "e07060158d6a34d90623416163b5aa8f439e66902ff89ea2760610c627b96783",
     "platform/app.js": "248b5a063dc2e169145109f62b11fca66e797b0ae2ec858250ebeceb95f8b58b",
@@ -694,7 +694,20 @@
         "BOOKING_ACCESSIBLE_UNCERTAIN_REPLAY",
         "BOOKING_ACCESSIBLE_DOUBLE_SUBMIT",
         "BOOKING_ACCESSIBLE_READ_FAILURE",
-        "BOOKING_RELEASED_TICKET"
+        "BOOKING_RELEASED_TICKET",
+        "AC-SNAPSHOT-FIFTH-001-320x340",
+        "AC-SNAPSHOT-FIFTH-001-390x780",
+        "AC-SNAPSHOT-FIFTH-001-844x390",
+        "AC-SNAPSHOT-FIFTH-006",
+        "AC-SNAPSHOT-FIFTH-P2-DENIED-preview",
+        "AC-SNAPSHOT-FIFTH-P2-DENIED-correct",
+        "AC-SNAPSHOT-FIFTH-P2-PAGE-leave",
+        "AC-SNAPSHOT-FIFTH-P2-PAGE-back",
+        "AC-SNAPSHOT-FIFTH-P2-PAGE-open",
+        "AC-SNAPSHOT-FIFTH-P2-SUBTAB-Settings",
+        "AC-SNAPSHOT-FIFTH-P2-SUBTAB-Messages",
+        "AC-SNAPSHOT-FIFTH-P2-NESTED-bookingAdminSettingsSubtab",
+        "AC-SNAPSHOT-FIFTH-P2-NESTED-bookingAdminStandardMode"
       ]
     },
     {
@@ -1182,5 +1195,6 @@
   "crossDeviceAllEntrancesReview": "2026-12-25：以實際發布入口17頁盤點覆核全主題，舊預約管理轉址保留原目的地；獨立驗證頁文字依根字級放大。一般登入與設定錯誤僅白話替換，保留原錯誤代碼與授權。技師／共用櫃檯既有長文字操作測試保留全部原操作及斷言，增加亮暗、360、768及橫向與焦點對比；遠端實際結果仍需驗證。",
   "crossDeviceThemeStartupReview": "2026-12-25：四個櫃檯／技師入口原延遲 theme.js 至頁面解析完成，可能先呈現錯誤背景。統一沿用既有同步 head 初始化，仍由原 DOMContentLoaded 建立按鈕，不修改權限、主題儲存、既有業務腳本。17入口靜態測試及16實際HTML parser milestone、同源保存與重新整理隔離 Chromium fixture；fallback redirect 原路保留。遠端同版結果另查。",
   "crossDeviceMemberFieldContrastReview": "2026-12-25：會員初次填寫及修改欄位原高權重邊框使用裝飾色，無法達必要3:1，沿用既有Material必要控制邊界色，焦點保留原主色、不改日期/電話/生日或授權。新增靜態雙主題對比與隔離實際會員頁窄版欄位、日期及修改對話框測試；遠端同版結果另查。",
-  "crossDeviceFrontdeskControlBoundaryReview": "2026-12-25：原獨立櫃檯及管理設定必要輸入邊界使用裝飾性色，實值亮1.35:1、暗殼1.74:1、暗modal2.04:1，改原--fd-muted neutral，分別6.05、8.89、8.26:1，設定用原主題text-muted，焦點原primary，未改checkbox/radio、停用、提交、拒絕、技師選擇或權限。既有實際拒絕預約瀏覽器390/1280增加對比焦點斷言、原業務斷言保留。"
+  "crossDeviceFrontdeskControlBoundaryReview": "2026-12-25：原獨立櫃檯及管理設定必要輸入邊界使用裝飾性色，實值亮1.35:1、暗殼1.74:1、暗modal2.04:1，改原--fd-muted neutral，分別6.05、8.89、8.26:1，設定用原主題text-muted，焦點原primary，未改checkbox/radio、停用、提交、拒絕、技師選擇或權限。既有實際拒絕預約瀏覽器390/1280增加對比焦點斷言、原業務斷言保留。",
+  "snapshotReviewRound5Review": "2026-12-25：新增快照→同筆已完成預約之原更正入口，回讀必要booking version/人數、拒無關聯及不完整、正常更正預覽與取消；新窄版關閉幾何驗證已新增，真Chromium與總管路徑仍待驗，不宣稱全端完成。"
 }

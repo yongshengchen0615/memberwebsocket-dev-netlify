@@ -103,11 +103,16 @@ function readScreen(state,chat){
 function originals(view,ref){return view.rows.filter(row=>row.direction==='outgoing'&&!row.quotes.length&&row.texts.length===1&&
   bounded(row.texts[0],view.screen)&&contained(row.texts[0].boundsInScreen,row.bounds)&&
   overlapsViewport(view,row.texts[0],row.texts[0].boundsInScreen)&&exactLine(row.texts[0].text,ref));}
+// The outgoing anchor must be unique among all potentially visible bodies.
+// A clipped or opposite-side duplicate need not itself be a valid anchor.
+function visibleReferenceBodies(view,ref){
+  return view.nodes.filter(n=>resource(n,'chat_ui_message_text')&&exactLine(n.text,ref)&&potentiallyVisible(view,n));
+}
 function quoteTargetDetails(view,ref,checkText){
   const rejected=reason=>({target:null,reason});
   if(!view)return rejected('screen_invalid');
   const visibleOriginals=originals(view,ref);
-  const sameRefMessages=view.nodes.filter(n=>resource(n,'chat_ui_message_text')&&exactLine(n.text,ref)&&potentiallyVisible(view,n));
+  const sameRefMessages=visibleReferenceBodies(view,ref);
   const sameRefQuotes=view.nodes.filter(n=>resource(n,'chat_ui_replied_original')&&potentiallyVisible(view,n)&&
     descendants(n)?.some(c=>resource(c,'chat_ui_content_text')&&exactLine(c.text,ref)));
   if(sameRefMessages.length&&!visibleOriginals.length)return rejected('original_already_visible');
@@ -156,9 +161,12 @@ function quoteTargetDetails(view,ref,checkText){
   // raw UI or counts from unrelated messages in a logged failure.
   return rejected(['ambiguous_target','reference_not_exact','quote_content_invalid','reply_text_invalid','quote_geometry_invalid','quote_shape_invalid'].find(x=>failures.has(x))??'no_incoming_quote');
 }
-export function nativeQuoteTarget(state,chat,ref,replyText){
+export function nativeQuoteProof(state,chat,ref,replyText){
   const proof=quoteTargetDetails(readScreen(state,chat),ref,text=>text===replyText);
-  return proof.directVerified===true?{directVerified:true,...proof.directEvidence}:proof.target;
+  return {reason:proof.reason,target:proof.directVerified===true?{directVerified:true,...proof.directEvidence}:proof.target};
+}
+export function nativeQuoteTarget(state,chat,ref,replyText){
+  return nativeQuoteProof(state,chat,ref,replyText).target;
 }
 
 // Strictly private diagnostic: unique incoming native quote of the exact
@@ -173,7 +181,8 @@ export function nativeDiagnosticOriginal(state,chat,ref,target){
   const view=readScreen(state,chat);if(!view||!target)return {verified:false,reason:'original_screen_invalid'};
   const matches=originals(view,ref);
   if(matches.length===0)return {verified:false,reason:'original_not_found'};
-  if(matches.length!==1)return {verified:false,reason:'ambiguous_original'};
+  const bodies=visibleReferenceBodies(view,ref);
+  if(matches.length!==1||bodies.length!==1||bodies[0]!==matches[0].texts[0])return {verified:false,reason:'ambiguous_original'};
   if(!withinViewport(view,matches[0].texts[0],matches[0].texts[0].boundsInScreen))return {verified:false,reason:'original_not_found'};
   if(matches[0].texts[0].text!==target.original)return {verified:false,reason:'original_content_mismatch'};
   return {verified:true,reason:'original_verified'};

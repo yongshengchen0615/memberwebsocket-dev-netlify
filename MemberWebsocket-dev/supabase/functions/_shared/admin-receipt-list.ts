@@ -22,7 +22,7 @@ export async function adminList(supabase:SupabaseClient,makeError: (status:numbe
       receipt_id,booking_id,status,failure_reason,requested_benefits,requested_booking_id,created_at,updated_at,bound_at,
       members(display_name,member_code),
       bookings!booking_receipts_booking_id_fkey(
-        id,booking_date,start_time,status,total_duration_minutes,completed_at,
+        id,booking_date,start_time,status,total_duration_minutes,completed_at,updated_at,party_size,
         booking_items(service_id,service_title,unit_duration_minutes,quantity,service_type),
         booking_completion_settlements(service_minutes,reward_details,created_at),
         booking_completion_adjustments(after_settlement,created_at,id),
@@ -78,6 +78,8 @@ export async function adminList(supabase:SupabaseClient,makeError: (status:numbe
       bookingDate:booking?.booking_date||null,
       startTime:booking?.start_time?String(booking.start_time).slice(0,5):"",
       bookingStatus:String(booking?.status||""),
+      bookingUpdatedAt:booking?.id===row.booking_id?booking.updated_at||null:null,
+      bookingPartySize:booking?.id===row.booking_id?booking.party_size||null:null,
       totalDurationMinutes:Math.max(0,Number(booking?.total_duration_minutes||0)),
       serviceMinutes:Math.max(0,Number(settlement?.service_minutes||0)),
       points,
