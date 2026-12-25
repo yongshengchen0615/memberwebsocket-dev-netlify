@@ -8,6 +8,38 @@ const cancelSql=readFileSync(resolve(__dirname,'../../supabase/migrations/202612
 const routingSql=readFileSync(resolve(__dirname,'../../supabase/migrations/20261218030128_mobilerun_destination_routes.sql'),'utf8');
 const A='10000000-0000-4000-8000-000000000001',B='10000000-0000-4000-8000-000000000002';
 const first='20000000-0000-4000-8000-000000000001',second='20000000-0000-4000-8000-000000000002',third='20000000-0000-4000-8000-000000000003';
+// A recorded category of provider disagreement, reproduced with synthetic
+// native LINE rows and exact real SQL-backed authorization at every read.
+async function inspectDirectionDisputedQuote(entry,reference,wording,authorize) {
+ const {mobilerunPhone}=await import('../../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const deviceId=crypto.randomUUID(),PKG='jp.naver.line.android';
+ const originalText='預約日期：2099-01-01\n預約時間：09:30\n預約識別碼：'+reference;
+ const native=(id,text,[left,top,right,bottom],children=[])=>({packageName:PKG,resourceId:PKG+':id/'+id,text,className:'android.widget.TextView',
+   boundsInScreen:{left,top,right,bottom},isVisibleToUser:true,isEnabled:true,isClickable:true,children});
+ const original=native('chat_ui_row_text_message','',[460,185,1040,540],[native('chat_ui_message_text',originalText,[480,190,1020,535])]);
+ const quoted=native('chat_ui_row_text_message','',[110,600,565,930],[
+  native('chat_ui_replied_original','',[140,630,530,810],[native('chat_ui_content_text',originalText,[150,640,515,800])]),
+  native('chat_ui_message_text',wording,[140,830,530,915])]);
+ const nativeScreen={phone_state:{packageName:PKG,keyboardVisible:false,isEditable:false},device_context:{screen_bounds:{width:1080,height:2400}},
+  a11y_tree:{children:[native('header_title',entry.chat,[100,75,900,170]),original,quoted]}};
+ let reads=0,authorized=0;
+ const phone=mobilerunPhone({key:'synthetic-only',deviceId,authorizeReplyScan:async candidate=>{
+   authorized++;assert.equal(candidate.dispatchLease,entry.dispatchLease);return await authorize(candidate)===true;
+  },fetchImpl:async(url,opts)=>{
+   assert.equal(opts.method,'GET','direction dispute must never cause a native tap or send');
+   if(url.endsWith('/tasks/'+entry.taskId))return Response.json({task:{id:entry.taskId,deviceId,status:'completed',terminal:true,output:{
+      outcome:'observed',chat:entry.chat,chatUnique:true,observations:[{reference,quoteObserved:true,inbound:true,originalCreated:true,
+      replyText:wording,classification:'success',anchor:{jumpAction:'native_quote',chatAfterJump:entry.chat,originalOutgoing:false,originalReferenceLine:'預約識別碼：'+reference}}]}}});
+   if(url.endsWith('/ui-state')){reads++;return Response.json(nativeScreen);}
+   return Response.json({id:deviceId,state:'ready',platform:'android',activeTaskId:null});
+  }});
+ const observed=await phone.inspectReplyScan(entry);
+ assert.equal(reads,2);assert.ok(authorized>=5);
+ assert.deepEqual(observed.candidates,[reference]);
+ assert.deepEqual(observed.review,[]);
+ assert.deepEqual(observed.nativeReview,{reference,decision:'success',text:wording});
+ return observed;
+}
 test('relay SQL: queue does not lose an arrival or duplicate a claim around shutdown',async()=>{
  const db=new PGlite();
  try{
@@ -2244,7 +2276,16 @@ test('AC-REPLY-CONFIRM: real quoted-reply transaction invokes the existing membe
     assert.equal(await one("select public.mobilerun_reply_worker($1,$2,'finish',$3,$4,'observed',null,$5::uuid[]) v",[other.id,aReplyLease,uncertainScan,uncertainTask,[freshRef]]),true);
     assert.ok((await readSettings()).reviews.some(r=>r.reason==='source_unverified'&&r.count===1),'later unverified quote remains in generic review despite prior native record');
     const positiveTask=crypto.randomUUID(),positiveScan=await one("insert into platform_private.mobilerun_reply_scans(tenant_id,destination_id,revision,route_epoch,refs,status,provider_task_id,phone_cycle) select tenant_id,destination_id,revision,route_epoch,refs,'running',$2,phone_cycle from platform_private.mobilerun_reply_scans where id=$1 returning id v",[negativeScan.id,positiveTask]);
-    assert.equal(await one('select public.mobilerun_reply_finish_observed($1,$2,$3,$4,$5::uuid[],array[]::uuid[],$6::jsonb) v',[other.id,aReplyLease,positiveScan,positiveTask,[freshRef],{reference:freshRef,decision:'success',text:'已幫您登記'}]),true);
+    // Use the actual adapter output, not a hand-constructed success receipt.
+    // The full merchant fixture installs the established confirmation notice
+    // trigger and the adapter authorization is the real leased SQL scope.
+    const connected=await inspectDirectionDisputedQuote({
+      chat:negativeScan.chat,references:[freshRef],id:positiveScan,taskId:positiveTask,dispatchLease:aReplyLease
+    },freshRef,'已幫您登記',entry=>one("select public.mobilerun_reply_worker($1,$2,'authorize',$3,$4,null,$5,$6::uuid[]) v",
+      [other.id,entry.dispatchLease,entry.id,entry.taskId,entry.chat,entry.references]));
+    assert.equal(await one(`select status v from ${os}.bookings where id=$1`,[freshBooking]),'pending');
+    assert.equal(await one('select public.mobilerun_reply_finish_observed($1,$2,$3,$4,$5::uuid[],$6::uuid[],$7::jsonb) v',[other.id,aReplyLease,positiveScan,positiveTask,connected.candidates,connected.review,connected.nativeReview]),true);
+    assert.equal(await one('select public.mobilerun_reply_finish_observed($1,$2,$3,$4,$5::uuid[],$6::uuid[],$7::jsonb) v',[other.id,aReplyLease,positiveScan,positiveTask,connected.candidates,connected.review,connected.nativeReview]),false,'repeat receipt cannot confirm or enqueue a second notice');
     const positive=(await readSettings()).reviewRecords.find(r=>r.aiDecision==='success');assert.ok(positive);assert.equal(positive.confirmed,true);assert.equal(positive.manualDecision,null);
     assert.equal(await one(`select status v from ${os}.bookings where id=$1`,[freshBooking]),'confirmed');
     await db.exec('set constraints all immediate'); // Observe real deferred outbox writes inside rollback fixture.
@@ -2490,7 +2531,18 @@ test('AC-REPLY-PROOF-003: real private diagnostic permit is once-only, exact TES
   await db.query(`update ${schema}.members set line_user_id=$1`,[staff]);
   assert.equal(await finishPilot([directReference]),false,'recipient changes fail closed');
   await db.query(`update ${schema}.members set line_user_id=$1`,[root]);
-  const finishObserved=()=>one('select public.mobilerun_reply_finish_observed($1,$2,$3,$4,$5::uuid[],array[]::uuid[],$6::jsonb) v',[A,acquired.lease,pilot,pt,[directReference],{reference:directReference,decision:'success',text:'已幫您保留'}]);
+  // AC-REPLY-SCOPED-DIRECTION-E2E: replay the direction disagreement
+  // through the actual phone adapter, exact database-bound lease and native
+  // dual screen proof, then pass the resulting receipt to the real SQL
+  // transaction. All device responses are synthetic; no provider calls.
+  const wording='已幫您保留';
+  const observed=await inspectDirectionDisputedQuote({...ps,id:pilot,taskId:pt,dispatchLease:acquired.lease},directReference,wording,
+    entry=>pp('authorize',entry.id,entry.taskId,entry.chat,entry.references));
+  assert.deepEqual(observed.candidates,[directReference],'independent native evidence resolves semantic direction disagreement');
+  assert.deepEqual(observed.review,[]);
+  assert.deepEqual(observed.nativeReview,{reference:directReference,decision:'success',text:wording});
+  assert.equal(await one(`select status v from ${schema}.bookings where id=$1`,[third]),'pending','adapter alone does not write bookings');
+  const finishObserved=()=>one('select public.mobilerun_reply_finish_observed($1,$2,$3,$4,$5::uuid[],$6::uuid[],$7::jsonb) v',[A,acquired.lease,pilot,pt,observed.candidates,observed.review,observed.nativeReview]);
   assert.equal(await finishObserved(),true,'canonical observed confirmation used with one current exact reference');
   assert.equal(await finishObserved(),false,'duplicate provider observation cannot confirm again');
   assert.equal(await one('select count(*)::int v from platform_private.mobilerun_reply_semantic_records where tenant_id=$1 and reference=$2',[A,directReference]),1);

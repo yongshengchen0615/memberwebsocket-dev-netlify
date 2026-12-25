@@ -939,3 +939,19 @@ test('AC-REPLY-PROOF-021: three scoped bookings and only middle direction-disput
  assert.equal(result.nativeReview?.reference,b);
  assert.equal(reads,2);
 });
+
+test('AC-REPLY-PROOF-022: visible row direction cannot override an explicitly opposite native bubble',async()=>{
+ const {nativeQuoteTarget}=await import('../supabase/functions/mobilerun-booking-relay/native-reply.mjs');
+ const wording='幫您安排好了',chat=scope.chat;
+ // The row leans left but its actual message text is positively right-
+ // aligned. It must not serve as the incoming quote anchor.
+ const contradictory=native('chat_ui_row_text_message','',[0,600,930,930],[
+   native('chat_ui_replied_original','',[140,630,530,810],[native('chat_ui_content_text',msg(a),[150,640,515,800])]),
+   native('chat_ui_message_text',wording,[700,830,920,915])]);
+ assert.equal(nativeQuoteTarget(screen([contradictory]),chat,a,wording),null);
+ // The original row leans right, yet the actual body is left-aligned.
+ // A separate valid incoming reply must not make that a genuine sent message.
+ const wrongOriginal=native('chat_ui_row_text_message','',[150,185,1080,540],[
+   native('chat_ui_message_text',msg(a),[155,190,475,535])]);
+ assert.equal(nativeQuoteTarget(screen([wrongOriginal,incoming(a,wording)]),chat,a,wording),null);
+});
