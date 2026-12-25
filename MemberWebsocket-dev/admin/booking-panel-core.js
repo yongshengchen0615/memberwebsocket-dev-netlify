@@ -627,7 +627,9 @@
     updateSettingsDraft();
   }
   function setQueueMode(mode) {
+    const priorMode=state.queueMode;
     state.queueMode = mode === 'accessible' && snapshotModeAllowed() ? 'accessible' : 'standard';
+    if(priorMode==='accessible'&&state.queueMode!=='accessible')invalidateSnapshotCorrectionNavigation();
     const standard = state.queueMode === 'standard';
     if (!standard && window.NativeAdminWorkbench && ROOT_STATUS_FILTERS.has(state.filter)) {
       clearRootStatus();
@@ -736,6 +738,7 @@
     const rootQueue=visibility.queue;
     const wasQueue = state.subtab === 'queue';
     state.subtab=visibility[subtab]?subtab:(visibility.queue&&!native?'queue':allowed.find(key=>visibility[key]));
+    if(wasQueue&&state.subtab!=='queue')invalidateSnapshotCorrectionNavigation();
     if (native && els.bookingAdminQueueSubtab) {
       els.bookingAdminQueueSubtab.hidden = !rootQueue;
       els.bookingAdminQueueSubtab.disabled = !rootQueue;
@@ -966,9 +969,13 @@
     }
   }
 
-  function deactivateBookingPanel() {
+  function invalidateSnapshotCorrectionNavigation() {
     state.snapshotCorrectionNavigationEpoch++;
     if (els.bookingAdminCrudModalBody.querySelector('[data-snapshot-booking-correction]')) closeModal(true);
+  }
+
+  function deactivateBookingPanel() {
+    invalidateSnapshotCorrectionNavigation();
     if (window.NativeAdminWorkbench) {
       clearRootBookingQueue();
       window.dispatchEvent(new Event('member-admin:native-cancellation-closed'));

@@ -9348,7 +9348,7 @@ test('AC-952-SHARED-SETTINGS browser: common footer retains successful forwardin
  }
 });
 
-for(const mode of ['confirmed','stale','stale-filter','stale-page','stale-page-back','incomplete'])test('AC-SNAPSHOT-FIFTH-NATIVE — receipt opens original correction only with current complete detail: '+mode,async({page})=>{
+for(const mode of ['confirmed','stale','stale-filter','stale-page','stale-page-back','stale-subtab','incomplete'])test('AC-SNAPSHOT-FIFTH-NATIVE — receipt opens original correction only with current complete detail: '+mode,async({page})=>{
  const bookingId='70000000-0000-4000-8000-000000000072',updatedAt='2099-01-08T02:00:00.123456Z',next='2099-01-08T02:00:01.123456Z',serviceId='70000000-0000-4000-8000-000000000073';
  const record={receiptId:'BR-'+'d'.repeat(32),status:'bound',reviewStatus:'completed',bookingId,bookingStatus:'completed',bookingUpdatedAt:updatedAt,bookingPartySize:1,memberName:'合成快照',serviceMinutes:30};
  const adjustment={before:{serviceMinutes:30},after:{serviceMinutes:60},serviceMinutesDelta:30,pointDeltas:[]};
@@ -9365,6 +9365,7 @@ for(const mode of ['confirmed','stale','stale-filter','stale-page','stale-page-b
  if(mode.startsWith('stale')){
   if(mode==='stale')await page.locator('#bookingAdminStandardMode').click();
   else if(mode==='stale-filter'){await page.locator('[data-accessible-filter="pending"]').click();await page.locator('[data-accessible-filter="completed"]').click();}
+  else if(mode==='stale-subtab'){await page.locator('#bookingAdminSettingsSubtab').click();await queueTab.click();await page.locator('#bookingAdminAccessibleMode').click();}
   else {await page.locator('#membersTab').click();if(mode==='stale-page-back'){await page.locator('#bookingTab').click();await queueTab.click();}}
   const late=page.waitForResponse(res=>res.request().method()==='POST'&&res.request().postDataJSON()?.action==='admin.booking.record.detail');
   release();const response=await late;await response.finished();

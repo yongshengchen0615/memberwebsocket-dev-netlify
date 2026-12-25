@@ -193,13 +193,25 @@ test('accessible receipt camera sends a receipt without a booking and locks dupl
     }};
     w.supabase={createClient:()=>({storage:{from:()=>({uploadToSignedUrl:async()=>({})})}})};
     w.eval(read('booking/booking-receipt.js'));
-    w.BookingReceipts.openAccessible(); await tick();
+    // FileReader and camera authorization complete asynchronously. Await the
+    // observable readiness transitions, not a fixed 25ms delay. The existing
+    // visibility, exactly-once and disabled assertions still apply unchanged.
+    const until=async(predicate,label)=>{
+      const deadline=Date.now()+1500;
+      while(!predicate()&&Date.now()<deadline)await tick();
+      assert.ok(predicate(),label+': '+w.document.getElementById('bookingReceiptMessage')?.textContent);
+    };
+    w.BookingReceipts.openAccessible();
     const video=w.document.getElementById('bookingReceiptCamera');
+    const capture=w.document.getElementById('bookingReceiptCapture');
     Object.defineProperty(video,'videoWidth',{value:100}); Object.defineProperty(video,'videoHeight',{value:100});
-    w.document.getElementById('bookingReceiptCapture').click(); await tick();
+    await until(()=>!capture.disabled&&capture.textContent==='拍攝收據','camera ready');
+    capture.click();
+    await until(()=>video.hidden&&!w.document.getElementById('bookingReceiptPreviewWrap').classList.contains('hidden'),'photo accepted');
     assert.equal(video.hidden,true,'captured receipt hides camera while preserving receipt preview');
     assert.equal(w.document.getElementById('bookingReceiptPreviewWrap').classList.contains('hidden'),false);
-    const submit=w.document.getElementById('bookingReceiptSubmit'); submit.click(); submit.dispatchEvent(new w.Event('click')); await tick();
+    const submit=w.document.getElementById('bookingReceiptSubmit'); submit.click(); submit.dispatchEvent(new w.Event('click'));
+    await until(()=>calls.some(c=>c.action.endsWith('.finalize')),'receipt finalize entered');
     const prepares=calls.filter(c=>c.action.endsWith('.prepare'));
     assert.equal(prepares.length,1); assert.equal(prepares[0].payload.accessible,true); assert.equal(prepares[0].payload.bookingId,undefined);
     assert.equal(submit.disabled,true);
