@@ -8,7 +8,7 @@ const { setImmediate: nextTurn } = require('node:timers/promises');
 const root = path.join(__dirname, '../..');
 
 if (!process.argv.includes('--fixture')) {
-  for (const mode of ['success', 'group-error', 'unauthorized', 'membership-required', 'noshow-history', 'noshow-history-past', 'noshow-history-retry', 'noshow-history-link', 'noshow-history-link-older', 'noshow-history-link-denied', 'noshow-history-link-normal']) {
+  for (const mode of ['success', 'group-error', 'unauthorized', 'membership-required', 'noshow-history', 'noshow-history-past', 'noshow-history-retry', 'noshow-history-link', 'noshow-history-link-older', 'noshow-history-link-rerender', 'noshow-history-link-no-frame', 'noshow-history-link-closed-frame', 'noshow-history-link-denied', 'noshow-history-link-normal']) {
     test(`booking entrypoint remains usable (${mode})`, () => {
       const result = spawnSync(process.execPath, [__filename, '--fixture', mode], { encoding: 'utf8', timeout: 5000 });
       assert.equal(result.error, undefined, 'Booking observers must not starve the event loop');
@@ -22,6 +22,7 @@ if (!process.argv.includes('--fixture')) {
 async function fixture(mode) {
   const errors = [];
   const bookingRenderEvents = [];
+  const practiceReady=[];
   const vc = new VirtualConsole();
   vc.on('jsdomError', error => errors.push(error.message));
   const dom = new JSDOM(fs.readFileSync(path.join(root, 'booking/index.html'), 'utf8'), {
@@ -29,6 +30,7 @@ async function fixture(mode) {
   });
   const w = dom.window;
   w.addEventListener('booking:bookings-rendered', (event) => bookingRenderEvents.push(event.detail));
+  w.addEventListener('user-tour:ready',event=>practiceReady.push(event.detail.practiceCapabilities));
   const el = id => w.document.getElementById(id);
   const tick = ms => new Promise(resolve => setTimeout(resolve, ms));
   let subscriptions = 0;
@@ -57,12 +59,14 @@ async function fixture(mode) {
   const crossingBooking={...historicalBooking,bookingId:'past-crossing',startTime:'01:00',endTime:'02:00',startAt:'2026-12-24T01:00:00+08:00',endAt:'2026-12-24T02:00:00+08:00'};
   const linkMode=mode.startsWith('noshow-history-link');
   const linkedBookingId='30000000-0000-4000-8000-000000000002';
-  const linkedDate=mode==='noshow-history-link-older'?'2025-01-02':historicalBooking.bookingDate;
+  const olderLink=['noshow-history-link-older','noshow-history-link-rerender','noshow-history-link-no-frame','noshow-history-link-closed-frame'].includes(mode);
+  const linkedDate=olderLink?'2025-01-02':historicalBooking.bookingDate;
   const linkedBooking={...historicalBooking,bookingId:linkedBookingId,bookingDate:linkedDate,startAt:linkedDate+'T09:00:00+08:00',endAt:linkedDate+'T09:50:00+08:00'};
-  const dayQueries=[],linkedScrolls=[];
+  const dayQueries=[],linkedScrolls=[],linkedScrollNodes=[],frameLinkedScrolls=[];
+  let replacedLinkedTarget=false,insideLinkedFrame=false,withheldLinkedFrame=null;
   if(linkMode){
-    if(mode==='noshow-history-link-older')base.bookingRestriction.policy.enabled=false;
-    base.noShowHistory={records:[historicalBooking],more:mode==='noshow-history-link-older',nextCursor:mode==='noshow-history-link-older'?{date:'2026-12-23',time:'09:00:00',id:bookingId}:null};
+    if(olderLink)base.bookingRestriction.policy.enabled=false;
+    base.noShowHistory={records:[historicalBooking],more:olderLink,nextCursor:olderLink?{date:'2026-12-23',time:'09:00:00',id:bookingId}:null};
     if(mode==='noshow-history-link-normal'){
       base.bookings=[{...booking,bookingId:linkedBookingId}];
     } else if(mode!=='noshow-history-link-denied') base.bookings=[booking,linkedBooking];
@@ -77,8 +81,22 @@ async function fixture(mode) {
   const serviceScrolls = [];
   let mobilePicker = false;
   w.matchMedia = query => ({ matches: mobilePicker && query === '(max-width: 768px)' });
+  // Exercise replacement before paint and delayed/withheld linked frame.
+  if(['noshow-history-link-rerender','noshow-history-link-no-frame','noshow-history-link-closed-frame'].includes(mode)){
+    const nativeFrame=w.requestAnimationFrame.bind(w);
+    w.requestAnimationFrame=callback=>{
+      const linkedHandler=String(callback).includes('historyOnlyNoShow')&&String(callback).includes('scrollIntoView');
+      // Control only the linked callback. jsdom may throttle native frames even
+      // while the simulated browser is visible, which would make the forced
+      // replacement test accidentally depend on host scheduling.
+      if(linkedHandler||(mode!=='noshow-history-link-rerender'&&String(callback).includes('booking-detail-target')&&String(callback).includes('scrollIntoView'))){
+        if(linkedHandler)withheldLinkedFrame=callback;return 0;
+      }
+      return nativeFrame(callback);
+    };
+  }
   w.HTMLElement.prototype.scrollIntoView = function (options) {
-    if(this.matches('.booking-detail-target')) linkedScrolls.push(this.dataset.bookingId);
+    if(this.matches('.booking-detail-target')){linkedScrolls.push(this.dataset.bookingId);linkedScrollNodes.push(this);if(insideLinkedFrame)frameLinkedScrolls.push(this.dataset.bookingId);}
     if (this.matches('.service-picker-fieldset > legend')) serviceScrolls.push({ target: this, options });
   };
   w.liff = { init: async () => {}, isLoggedIn: () => true, isInClient: () => true, getIDToken: () => 'fixture-token' };
@@ -174,9 +192,23 @@ async function fixture(mode) {
       assert.equal(target?.dataset.bookingId,linkedBookingId);assert.match(target.textContent,/爽約/);
       assert.equal(target.querySelector('.booking-actions'),null);
       assert.ok(linkedScrolls.includes(linkedBookingId),'linked historical card is scrolled into view even after the date fetch');
+      if(mode==='noshow-history-link-rerender'){
+        assert.equal(typeof withheldLinkedFrame,'function','linked animation callback captured');
+        assert.equal(target.isConnected,true,'authorised old target exists before replacement');
+        const replacement=target.cloneNode(true);target.replaceWith(replacement);replacedLinkedTarget=true;
+        assert.equal(target.isConnected,false);assert.equal(replacement.isConnected,true);
+        insideLinkedFrame=true;try{withheldLinkedFrame(0);}finally{insideLinkedFrame=false;}
+        assert.ok(linkedScrollNodes.includes(replacement),'actual replacement node scrolled by the linked callback');
+      }
+      const linkedNodes=linkedScrollNodes.filter(node=>node.dataset.bookingId===linkedBookingId);
+      assert.equal(new Set(linkedNodes).size,linkedNodes.length,'the same linked DOM card is not scrolled twice');
+      if(mode==='noshow-history-link-rerender'){assert.ok(linkedNodes.length>=2);assert.equal(replacedLinkedTarget,true);assert.ok(frameLinkedScrolls.includes(linkedBookingId));}
+      if(mode==='noshow-history-link-no-frame'||mode==='noshow-history-link-closed-frame')assert.equal(typeof withheldLinkedFrame,'function','linked animation frame withheld');
       assert.equal(el('bookingList').querySelectorAll('.booking-item').length,1);
       const close=el('closeBookingDayButton');
-      close.click();await tick(80);
+      close.click();
+      if(mode==='noshow-history-link-closed-frame'){const count=linkedScrolls.length;withheldLinkedFrame(0);assert.equal(linkedScrolls.length,count,'late frame must not scroll closed modal');}
+      await tick(80);
       assert.ok(modal.classList.contains('hidden'));
       assert.equal(w.document.activeElement.dataset.noShowDate,linkedDate,'closing returns focus to the linked date even outside the first page');
       assert.ok(el('bookingNoShowHistory').querySelector('[data-no-show-date="'+linkedDate+'"]'),'linked older date remains reachable without paging');
@@ -231,6 +263,8 @@ async function fixture(mode) {
     }
     assert.equal(el('bookingView').classList.contains('hidden'), false);
     assert.equal(subscriptions, 1);
+    assert.equal(practiceReady.at(-1)?.modifyBooking,true,'future synthetic edit follows actual policy even while cancellation is unavailable');
+    assert.equal(practiceReady.at(-1)?.cancelBooking,false,'unavailable cancellation must not be taught');
     assert.equal(bookingNotice, '測試商家預約說明\n請準時到場', 'Member bootstrap must pass its scoped multiline notice to the renderer');
     assert.ok(bookingRenderEvents.length > 0, 'Bootstrap must publish the signed-in member booking times to calendar');
     assert.deepEqual(

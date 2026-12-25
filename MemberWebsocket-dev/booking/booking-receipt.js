@@ -1130,6 +1130,8 @@
   window.BookingReceipts = Object.freeze({
     openAccessible,
     beginSnapshotMode,
+    // The tutorial reads only the authoritative boolean, never enters real snapshot mode.
+    getPracticeSnapshotLocationPolicy: async () => (await loadSnapshotPolicy(false)).snapshotLocationRequired,
     endSnapshotMode,
     openAccessibleE2ESnapshot,
     openBooking: openModal,

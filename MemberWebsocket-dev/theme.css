@@ -3858,7 +3858,7 @@ html[data-theme] #profileSetupView :where(
 ) {
   color: var(--theme-text);
   background: var(--theme-surface-raised);
-  border-color: var(--theme-border-strong);
+  border-color: var(--md-sys-color-outline);
 }
 
 html[data-theme] #profileSetupView .date-input-display {
@@ -3933,7 +3933,20 @@ html[data-theme] #memberView :where(
 ) {
   color: var(--theme-text);
   background: var(--theme-surface);
-  border-color: var(--theme-border-strong);
+  border-color: var(--md-sys-color-outline);
+}
+
+html[data-theme] #profileSetupView :where(
+  .profile-form input:focus,
+  .profile-field select:focus,
+  .date-input-shell:focus-within,
+  .date-picker-fields select:focus
+),
+html[data-theme] #memberView :where(
+  .profile-edit-modal input:focus,
+  .profile-edit-modal select:focus
+) {
+  border-color: var(--md-sys-color-primary);
 }
 
 html[data-theme] #memberView .profile-edit-modal-actions {

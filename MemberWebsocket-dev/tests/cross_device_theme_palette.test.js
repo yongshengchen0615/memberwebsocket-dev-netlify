@@ -105,3 +105,17 @@ for (const [page, hiddenIds] of [
   for (const id of hiddenIds) assert.match(html, new RegExp(`<[^>]+id="${id}"[^>]+\\bhidden\\b`), id);
   assert.ok(html.includes(`./${page}.js`), 'original authorization script is preserved');
 });
+
+test('UI-456 member onboarding and profile edit input boundaries use the readable control outline, not decorative border',()=>{
+ const selectors=['#profileSetupView :where(','#memberView :where('];
+ const matches=[...theme.matchAll(/html\[data-theme\] (#profileSetupView|#memberView) :where\(([\s\S]*?)\)\s*\{([^}]+)\}/g)];
+ for(const [scope,required] of [['#profileSetupView','.date-input-shell'],['#memberView','.profile-edit-modal input']]){
+  const match=matches.find(m=>m[1]===scope&&m[2].includes(required)&&m[3].includes('border-color'));
+  assert.ok(match,scope+' explicit field style found');
+  assert.match(match[3],/border-color:\s*var\(--md-sys-color-outline\)/,scope+' enabled field outline');
+ }
+ for(const mode of ['light','dark']){
+  const resolve=palette(mode);
+  for(const surface of ['--theme-surface','--theme-surface-raised','--theme-surface-muted'])assert.ok(contrast(resolve('--md-sys-color-outline'),resolve(surface))>=3,mode+' '+surface+' control boundary');
+ }
+});

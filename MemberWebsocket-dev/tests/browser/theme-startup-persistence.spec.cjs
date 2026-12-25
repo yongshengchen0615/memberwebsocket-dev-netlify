@@ -33,3 +33,43 @@ for(const entry of entries)test('UI-456 early stored theme and reload '+entry,as
  expect(await page.evaluate(()=>window.themeAtBodyStart)).toBe('light');
  expect(await page.evaluate(()=>localStorage.getItem('lumen-color-theme-v1'))).toBe('light');
 });
+
+for(const mode of ['light','dark'])test('UI-456 member profile input boundaries and focus '+mode,async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ await page.emulateMedia({colorScheme:mode});
+ await page.route('**/*',route=>{
+  const u=new URL(route.request().url());
+  if(u.origin!==origin)return route.abort();
+  const file=path.resolve(root,'.'+u.pathname);
+  if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile())return route.fulfill({status:404,body:''});
+  if(file.endsWith('.js')&&file!==path.join(root,'theme.js'))return route.fulfill({contentType:'application/javascript',body:''});
+  return route.fulfill({contentType:file.endsWith('.html')?'text/html; charset=utf-8':file.endsWith('.css')?'text/css':file.endsWith('.js')?'application/javascript':'application/octet-stream',body:fs.readFileSync(file)});
+ });
+ await page.goto(origin+'/member/index.html');
+ await expect(page.locator('html')).toHaveAttribute('data-theme',mode);
+ // Show only the genuine profile setup state, not logged-in data.
+ await page.evaluate(()=>{
+  document.querySelector('#loadingView')?.classList.add('hidden');
+  document.querySelector('#profileSetupView').classList.remove('hidden');
+ });
+ const contrast=async(selector)=>page.locator(selector).evaluate(e=>{
+  const lum=s=>s.match(/[\d.]+/g).slice(0,3).map(Number).map(v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;}).reduce((n,v,i)=>n+v*[.2126,.7152,.0722][i],0);
+  const s=getComputedStyle(e),a=lum(s.borderTopColor),b=lum(s.backgroundColor);return (Math.max(a,b)+.05)/(Math.min(a,b)+.05);
+ });
+ for(const field of ['#profileSurname','#profileSalutation','.date-input-shell']){
+  await expect(page.locator(field)).toBeVisible();
+  expect(await contrast(field),field).toBeGreaterThanOrEqual(3);
+ }
+ await page.locator('#profileSurname').focus();
+ expect(await contrast('#profileSurname')).toBeGreaterThanOrEqual(3);
+ await page.evaluate(()=>{
+  document.querySelector('#profileSetupView').classList.add('hidden');
+  document.querySelector('#memberView').classList.remove('hidden');
+  document.querySelector('#birthdayEditModal').classList.remove('hidden');
+ });
+ await expect(page.locator('#birthdayEditInput')).toBeVisible();
+ expect(await contrast('#birthdayEditInput')).toBeGreaterThanOrEqual(3);
+ await page.locator('#birthdayEditInput').focus();
+ expect(await contrast('#birthdayEditInput')).toBeGreaterThanOrEqual(3);
+ // No actual account, mutation, data, or authentication involved.
+});

@@ -50,13 +50,18 @@
       await loadOffers(false);
       await completeLoginProgress('票卷已準備完成');
       setView('event');
-      window.dispatchEvent(new CustomEvent('user-tour:ready', { detail: { surface: 'event', profile: state.profile } }));
+      window.dispatchEvent(new CustomEvent('user-tour:ready', { detail: { surface: 'event', profile: state.profile, practiceCapabilities: eventPracticeCapabilities() } }));
       window.MemberSystem.startSurfacePresence?.(state.config, 'event', state.idToken);
       window.MemberSystem.subscribeRealtime(state.config, 'event', () => {
         window.dispatchEvent(new CustomEvent('event:realtime-refresh'));
         return loadOffers(false);
       });
     } catch (error) { stopLoginProgress(); showError(error); } finally { stopLoginProgress(); els.app.setAttribute('aria-busy', 'false'); }
+  }
+
+  function eventPracticeCapabilities(){
+    return {ticketGps:state.offers.some(o=>o.ticket?.requiresLocation===true),ticketTransfer:state.offers.some(canTransferTicket),
+      ticketBinding:state.offers.some(canBindExistingBooking),ticketLottery:state.offers.some(o=>o.ticket?.ticketType==='lottery')};
   }
 
   async function loadOffers(showBusy) {
@@ -82,6 +87,7 @@
         } else closeTicketModal();
       }
       appliedOfferVersion=readVersion;
+      window.dispatchEvent(new CustomEvent('user-tour:capabilities',{detail:{surface:'event',practiceCapabilities:eventPracticeCapabilities()}}));
       if (showBusy) setInlineStatus('票卷已更新。');
     } catch (error) { if (!showBusy) throw error; if (/^(AUTH_|MEMBERSHIP_REQUIRED|MEMBER_)/.test(String(error && error.code || ''))) showError(error); else setInlineStatus('更新失敗，畫面保留上次資料。請重新整理頁面後重試；使用時會重新驗證資格。', true); } finally { finishFeedback?.(); }
   }
