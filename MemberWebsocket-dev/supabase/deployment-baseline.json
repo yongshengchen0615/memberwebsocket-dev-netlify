@@ -394,7 +394,8 @@
     "20261224120000_mobilerun_reply_inherit_rooms.sql",
     "20261224120100_mobilerun_reply_warm_cycle.sql",
     "20261224120200_mobilerun_reply_semantic_review.sql",
-    "20261224120300_mobilerun_native_quote_diagnostic.sql"],
+    "20261224120300_mobilerun_native_quote_diagnostic.sql",
+    "20261225001000_mobilerun_native_covisible_proof.sql"],
   "testingOnlyFunctions": ["mobilerun-booking-relay"],
   "functions": [
     "api",

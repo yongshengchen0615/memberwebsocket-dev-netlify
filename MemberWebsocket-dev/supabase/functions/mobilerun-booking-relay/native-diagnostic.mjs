@@ -1,10 +1,15 @@
 // Shared signed-worker diagnostic orchestration, never an HTTP endpoint.
-// Keep only the five whitelisted booleans at each boundary.
+// Keep only whitelisted booleans at each boundary. Direct proof is optional and never a jump.
 const keys=['sameCredentialAccess','scopeOk','rawStructureOk','targetUnique','jumpVerified'];
 export const emptyNativeProof=()=>Object.fromEntries(keys.map(key=>[key,false]));
 function onlyProof(value){
   if(!value||!keys.every(key=>typeof value[key]==='boolean'))return emptyNativeProof();
-  return Object.fromEntries(keys.map(key=>[key,value[key]]));
+  const proof=Object.fromEntries(keys.map(key=>[key,value[key]]));
+  if(Object.hasOwn(value,'directVerified')){
+    if(typeof value.directVerified!=='boolean'||(value.directVerified&&value.jumpVerified))return emptyNativeProof();
+    proof.directVerified=value.directVerified&&keys.slice(0,4).every(key=>proof[key]===true);
+  }
+  return proof;
 }
 export async function runNativeDiagnostic({permit,claim,authorize,finish,phoneFactory}){
   if(!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(permit??''))return emptyNativeProof();

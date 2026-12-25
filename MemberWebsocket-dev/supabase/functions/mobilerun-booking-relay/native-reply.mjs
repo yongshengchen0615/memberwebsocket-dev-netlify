@@ -28,6 +28,15 @@ const intersection=(a,b)=>({left:Math.max(a.left,b.left),right:Math.min(a.right,
 const validArea=b=>b.right>b.left&&b.bottom>b.top;
 const withinViewport=(view,node,bounds)=>{const v=view.viewports.get(node);return v&&!v.unknown&&(!v.clip||(validArea(v.clip)&&contained(bounds,v.clip)));};
 const overlapsViewport=(view,node,bounds)=>{const v=view.viewports.get(node);return v&&!v.unknown&&(!v.clip||(validArea(v.clip)&&intersects(bounds,v.clip)));};
+// A proof anchor must be fully bounded, but a duplicate needs only to
+// intersect the physical screen and a known viewport. Unknown geometry is
+// not evidence of absence. Do not discard clipped nodes using bounded().
+function potentiallyVisible(view,node){
+  const b=node?.boundsInScreen,v=view.viewports.get(node);
+  if(!b||![b.left,b.right,b.top,b.bottom].every(Number.isSafeInteger)||!validArea(b))return true;
+  if(!intersects(b,{left:0,top:0,right:view.screen.width,bottom:view.screen.height}))return false;
+  return !v||v.unknown||!v.clip||(validArea(v.clip)&&intersects(b,v.clip));
+}
 function aligned(bounds,screen){
   const center=(bounds.left+bounds.right)/2/screen.width;
   return center<0.48&&bounds.left<screen.width*0.25?'incoming':center>0.52&&bounds.right>screen.width*0.75?'outgoing':null;
@@ -79,7 +88,7 @@ function readScreen(state,chat){
     if(!direction){unknownDirections++;continue;}
     rows.push({bounds,direction,quotes,texts});
   }
-  return {...view,rows,nativeRows,unknownDirections,quoteHits:visibleQuoteHits};
+  return {...view,rows,nativeRows,unknownDirections,quoteHits:visibleQuoteHits,nodes};
 }
 function originals(view,ref){return view.rows.filter(row=>row.direction==='outgoing'&&!row.quotes.length&&row.texts.length===1&&
   bounded(row.texts[0],view.screen)&&contained(row.texts[0].boundsInScreen,row.bounds)&&
@@ -87,7 +96,11 @@ function originals(view,ref){return view.rows.filter(row=>row.direction==='outgo
 function quoteTargetDetails(view,ref,checkText){
   const rejected=reason=>({target:null,reason});
   if(!view)return rejected('screen_invalid');
-  if(originals(view,ref).length)return rejected('original_already_visible');
+  const visibleOriginals=originals(view,ref);
+  const sameRefMessages=view.nodes.filter(n=>resource(n,'chat_ui_message_text')&&exactLine(n.text,ref)&&potentiallyVisible(view,n));
+  const sameRefQuotes=view.nodes.filter(n=>resource(n,'chat_ui_replied_original')&&potentiallyVisible(view,n)&&
+    descendants(n)?.some(c=>resource(c,'chat_ui_content_text')&&exactLine(c.text,ref)));
+  if(sameRefMessages.length&&!visibleOriginals.length)return rejected('original_already_visible');
   if(!view.nativeRows)return rejected('no_native_rows');
   const matches=[],failures=new Set();
   const incoming=view.rows.filter(row=>row.direction==='incoming'&&row.quotes.length);
@@ -109,18 +122,33 @@ function quoteTargetDetails(view,ref,checkText){
       failures.add(overlapsViewport(view,quote,qb)?'ambiguous_target':'quote_geometry_invalid');continue;
     }
     if(view.quoteHits.some(hit=>hit.node!==quote&&intersects(hit.bounds,qb))){failures.add('ambiguous_target');continue;}
-    matches.push({point:{x:Math.round((qb.left+qb.right)/2),y:Math.round((qb.top+qb.bottom)/2)},original:contents[0].text});
+    matches.push({point:{x:Math.round((qb.left+qb.right)/2),y:Math.round((qb.top+qb.bottom)/2)},original:contents[0].text,reply:reply.text,quote,row});
   }
   // An exact matching quote excluded for physical overlap still counts as
   // ambiguous evidence for this reference; never let a second clear copy win.
-  if(matches.length>1||failures.has('ambiguous_target'))return rejected('ambiguous_target');
-  if(matches.length===1)return {target:matches[0],reason:'unique_target'};
+  if(matches.length>1||sameRefQuotes.length>1||failures.has('ambiguous_target'))return rejected('ambiguous_target');
+  if(visibleOriginals.length){
+    // A co-visible proof is a separate, stronger structural match, NOT a
+    // successful jump. The native quotation card and the independently
+    // rendered full outgoing message must be distinct, fully visible,
+    // unique, ordered, and identical in full. A copied plain text, any
+    // partial/duplicate native anchor or mismatched body stays unverified.
+    if(matches.length!==1||visibleOriginals.length!==1)return rejected('original_already_visible');
+    const match=matches[0],original=visibleOriginals[0],body=original.texts[0];
+    if(sameRefQuotes.length!==1||sameRefQuotes[0]!==match.quote||sameRefMessages.length!==1||sameRefMessages[0]!==body||
+      !withinViewport(view,body,body.boundsInScreen)||!withinViewport(view,match.quote,match.quote.boundsInScreen)||
+      original.bounds.bottom>match.row.bounds.top||intersects(original.bounds,match.row.bounds)||body.text!==match.original)
+      return rejected('original_already_visible');
+    return {target:null,directVerified:true,directEvidence:{original:match.original,reply:match.reply},reason:'co_visible_verified'};
+  }
+  if(matches.length===1){const {point,original}=matches[0];return {target:{point,original},reason:'unique_target'};}
   // Fixed reason only. This diagnostic never includes text, coordinates,
   // raw UI or counts from unrelated messages in a logged failure.
   return rejected(['ambiguous_target','reference_not_exact','quote_content_invalid','reply_text_invalid','quote_geometry_invalid','quote_shape_invalid'].find(x=>failures.has(x))??'no_incoming_quote');
 }
 export function nativeQuoteTarget(state,chat,ref,replyText){
-  return quoteTargetDetails(readScreen(state,chat),ref,text=>text===replyText).target;
+  const proof=quoteTargetDetails(readScreen(state,chat),ref,text=>text===replyText);
+  return proof.directVerified===true?{directVerified:true,...proof.directEvidence}:proof.target;
 }
 
 // Strictly private diagnostic: unique incoming native quote of the exact
