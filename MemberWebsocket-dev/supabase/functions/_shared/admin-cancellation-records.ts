@@ -1,3 +1,4 @@
+import { readLineReplyMemberNotices } from './line-reply-member-notice-records.mjs';
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.57.0';
 import { verifiedFrontdeskReplacements } from './admin-booking-day-copy.ts';
 import { localTimestamp } from './booking-hours.ts';
@@ -25,7 +26,7 @@ export async function adminCancellationRecords(
   createError: (status:number,code:string,message:string)=>Error,
   view: 'legacy' | 'requests' | 'history' = 'legacy',
 ): Promise<Json> {
-  let query = supabase.from("bookings").select("id,request_id,status,member_id,cancelled_at,cancellation_reviewed_at,cancellation_decision,booking_date,start_time,end_time,start_at,end_at,total_duration_minutes,member_note,admin_note,cancellation_source_status,cancellation_requested_at,updated_at,contact_source,contact_surname,contact_salutation,contact_phone,technician_id,party_size,members!bookings_member_id_fkey(display_name,member_code,surname,salutation,phone),booking_technicians(name),service_recipient_member_id,recipient:members!bookings_service_recipient_member_id_fkey(salutation)");
+  let query = supabase.from("bookings").select("id,request_id,status,member_id,confirmed_by,confirmed_at,cancelled_at,cancellation_reviewed_at,cancellation_decision,booking_date,start_time,end_time,start_at,end_at,total_duration_minutes,member_note,admin_note,cancellation_source_status,cancellation_requested_at,updated_at,contact_source,contact_surname,contact_salutation,contact_phone,technician_id,party_size,members!bookings_member_id_fkey(display_name,member_code,surname,salutation,phone),booking_technicians(name),service_recipient_member_id,recipient:members!bookings_service_recipient_member_id_fkey(salutation)");
   if (view === 'history') {
     // Same rolling date floor as adminBookings, but only scan cancelled rows
     // and hydrate those rows rather than downloading the entire operations queue.
@@ -54,6 +55,8 @@ export async function adminCancellationRecords(
   const rows = result.data || [];
   const replacements=view==='history'?await verifiedFrontdeskReplacements(supabase,rows,
     ()=>createError(500,"DATABASE_ERROR","無法確認已取消預約的櫃檯來源。")):new Set<string>();
+  const notices = view==='history' ? await readLineReplyMemberNotices(supabase, rows
+    .filter((row:any)=>row.confirmed_by==='system:line-quoted-reply'&&row.confirmed_at).map((row:any)=>String(row.id))) : new Map();
   const bookingIds = rows.map((row: any) => row.id);
   async function related(table:string,columns:string,key:string,ids:string[],order:string,message:string){
     if (!ids.length) return [];
@@ -155,6 +158,7 @@ export async function adminCancellationRecords(
 
     return {
       ...cancellationClient(row),
+      ...(notices.get(String(row.id))?.length?{lineReplyMemberNotices:notices.get(String(row.id))}:{}),
       ...(view==='history'?{
         startAt:localTimestamp(row.start_at),endAt:localTimestamp(row.end_at),
         frontdeskReplacement:replacement,

@@ -65,6 +65,7 @@ test('status records retain the ordinary date windows, avoid duplicate bookings 
    assert.equal(today,'2026-12-21');assert.equal(offset,-7);return '2026-12-14';
   },
   mapDatabaseError:err=>err,
+  readLineReplyMemberNotices:(await import('../supabase/functions/_shared/line-reply-member-notice-records.mjs')).readLineReplyMemberNotices,
   hydrateBookings:async(db,rows)=>{
    db.slices.push(rows.map(row=>row.id));
    return rows.map(row=>({bookingId:row.id,status:row.status,requestId:'not-part-of-this-screen'}));
@@ -142,7 +143,7 @@ test('only the current confirmed booking with the matching successful system aud
    return q;
   };return q;
  }};
- const context=vm.createContext({taipeiDate:()=> '2026-12-24',addDays:()=> '2026-12-17',
+ const context=vm.createContext({readLineReplyMemberNotices:(await import('../supabase/functions/_shared/line-reply-member-notice-records.mjs')).readLineReplyMemberNotices,taipeiDate:()=> '2026-12-24',addDays:()=> '2026-12-17',
   hydrateBookings:async(db,rows)=>rows.map(r=>({bookingId:r.id,status:r.status,requestId:'private'})),mapDatabaseError:e=>e});
  vm.runInContext(stripTypeScriptTypes(source.slice(source.indexOf('type AdminBookingRecordView'),source.indexOf('async function adminBookingSummary('))),context);
  for(const view of ['confirmed','all',undefined]){
@@ -155,5 +156,9 @@ test('only the current confirmed booking with the matching successful system aud
  assert.equal(unavailable.length,6);
  assert.equal(unavailable.some(row=>row.lineReplyConfirmed===true),false);
  assert.ok(queryLog.some(q=>q[0]==='booking_audit_events'&&q[1]==='in'&&q[2]==='target_id'));
- assert.ok(queryLog.filter(q=>q[0]==='booking_audit_events'&&q[1]==='in').every(q=>!q[3].includes(ids[1])&&!q[3].includes(ids[6])&&!q[3].includes(ids[7])));
+ const badgeQueries=queryLog.filter((q,i)=>q[0]==='booking_audit_events'&&q[1]==='in'&&queryLog[i-1]?.[2]==='target_id');
+ assert.ok(badgeQueries.length>0);
+ assert.ok(badgeQueries.every(q=>!q[3].includes(ids[1])&&!q[3].includes(ids[6])&&!q[3].includes(ids[7])));
+ const noticeQueries=queryLog.filter((q,i)=>q[0]==='booking_audit_events'&&q[1]==='in'&&queryLog[i-1]?.[2]==='target_id,created_at');
+ assert.ok(noticeQueries.length>0&&noticeQueries.every(q=>!q[3].includes(ids[1])));
 });
