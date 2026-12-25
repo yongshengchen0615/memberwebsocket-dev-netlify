@@ -136,6 +136,14 @@ export function createClient(url:string,key:string,options?:any):import('npm:@su
      return control().rpc(name,{p_tenant_id:current.id});
    if(name==='platform_notification_admin_fanout')
      return control().rpc(name,{p_tenant_id:current.id});
+   // Separate first-join notice worker. A request/job cannot select another
+   // merchant, a recipient, a channel, or arbitrary message content.
+   if(name==='platform_queue_member_join_admin_notices'||name==='platform_claim_member_join_admin_notices')
+     return control().rpc(name,{p_tenant_id:current.id,p_limit:params?.p_limit});
+   if(name==='platform_read_member_join_admin_notice')
+     return control().rpc(name,{p_tenant_id:current.id,p_id:params?.p_id,p_attempt:params?.p_attempt});
+   if(name==='platform_finish_member_join_admin_notice')
+     return control().rpc(name,{p_tenant_id:current.id,p_id:params?.p_id,p_attempt:params?.p_attempt,p_result:params?.p_result});
    if(name==='platform_notification_delivery_recipient'){
      const adminRoute=current.module_line?.booking?.notifications?.admin;
      if(adminRoute?.mode!=='custom'||!/^U[0-9a-f]{32}$/.test(params?.p_actor||''))

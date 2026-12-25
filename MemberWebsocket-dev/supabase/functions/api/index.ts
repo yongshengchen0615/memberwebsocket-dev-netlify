@@ -2588,13 +2588,10 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
       p_surname:asText(body.surname,40),p_salutation:asText(body.salutation,10),
     });
     if (joined.error) throw mapDatabaseError(joined.error);
-    const result = await supabase.from("members").update({
-      birthday,
-      phone,
-      membership_status: "active",
-      joined_at: member.joined_at || new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    }).eq("id",member.id).select("*").single();
+    // The canonical consent transaction already saved the complete profile.
+    // Preserve the authoritative first-join timestamp (and concurrent edits);
+    // a second write from the stale pre-join row would corrupt that proof.
+    const result = await supabase.from("members").select("*").eq("id",member.id).single();
     if (result.error) throw mapDatabaseError(result.error);
     await supabase.from("audit_logs").insert({
       audit_id: requestId("AUD"), actor_line_user_id: identity.lineUserId, actor_role:"member",
