@@ -45,7 +45,7 @@ async function init(){
  if(!window.liff)throw Error('LINE 登入元件無法載入。');
  await liff.init({liffId});
  if(!liff.isLoggedIn()){liff.login({redirectUri:location.href});return false;}
- token=liff.getIDToken();if(!token)throw Error('管理端 LIFF 必須啟用 openid scope。');
+ token=liff.getIDToken();if(!token)throw Error('無法確認管理員 LINE 登入身分，請重新開啟管理端入口；若仍無法登入，請聯絡總管理員確認 LINE 登入設定。');
  const config=await fetch('/config.json',{cache:'no-store'});
  if(!config.ok)throw Error('無法取得系統環境設定。');
  cfg=await config.json();return true;

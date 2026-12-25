@@ -203,7 +203,7 @@ const SQL_ERRORS = {
   RELAY_ROUTE_INVALID:[400,'請確認轉傳模式與查詢條件。'],
   RELAY_DESTINATIONS_INVALID:[400,'請輸入不重複且不超過 120 個字的聊天室名稱。'],
   PLATFORM_TENANT_NOT_FOUND:[404,'找不到商家。'], PLATFORM_PROVISIONING_REQUIRED:[409,'商家尚未完成獨立資料環境驗證。'],
-  PLATFORM_SUPABASE_ONLY_APPROVAL:[403,'Platform 管理權限只能由 Supabase 管理者修改。'],
+  PLATFORM_SUPABASE_ONLY_APPROVAL:[403,'此權限只能由負責系統維護的授權管理者調整，無法在此頁操作。'],
   PLATFORM_ROOT_REQUIRED:[403,'只有最高管理員可以核准或撤銷 Platform 管理權。'],
   PLATFORM_SELF_OR_ROOT_REVIEW_FORBIDDEN:[403,'不可核准自己或變更最高管理員權限。'],
   PLATFORM_ACCESS_REQUEST_NOT_FOUND:[404,'找不到待審核的 Platform 管理員登入紀錄。'],
@@ -231,7 +231,7 @@ const SQL_ERRORS = {
   INVALID_SERVICE_ITEMS:[400,'請確認服務項目與數量。'],
   SERVICE_GRANT_PREVIEW_STALE:[409,'服務項目或集點規則已變更，請重新預覽。'],
   PLATFORM_REMOVAL_SCOPE_INVALID:[409,'資料歸屬無法安全確認，已停止移除。'],
-  PLATFORM_INVALID_INPUT:[400,'商家資料格式不正確。'], PLATFORM_APPLICATION_NOT_FOUND:[404,'找不到管理員申請。'], PLATFORM_APPLICATION_REVIEWED:[409,'申請已完成審核。'], PLATFORM_APPLICATION_NOT_APPROVED:[403,'申請尚未通過審核。'], PLATFORM_CREDENTIALS_REQUIRED:[400,'請完整設定 LINE 伺服器憑證。'], PLATFORM_IMMUTABLE_IDENTITY:[409,'已建立商家的代碼與管理員身分不可直接更換。'],
+  PLATFORM_INVALID_INPUT:[400,'商家資料格式不正確。'], PLATFORM_APPLICATION_NOT_FOUND:[404,'找不到管理員申請。'], PLATFORM_APPLICATION_REVIEWED:[409,'申請已完成審核。'], PLATFORM_APPLICATION_NOT_APPROVED:[403,'申請尚未通過審核。'], PLATFORM_CREDENTIALS_REQUIRED:[400,'請完整設定 LINE 通知憑證。'], PLATFORM_IMMUTABLE_IDENTITY:[409,'已建立商家的代碼與管理員身分不可直接更換。'],
 };
 export function databaseError(error) {
   for (const [code,[status,message]] of Object.entries(SQL_ERRORS)) if (String(error?.message || '').includes(code)) return new PlatformError(status,code,message);
@@ -3899,7 +3899,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
       // platform_private.super_admins.enabled in the Table Editor.
       if (body.action === 'platform.operator.review') {
         throw new PlatformError(403,'PLATFORM_SUPABASE_ONLY_APPROVAL',
-          'Platform 管理權限只能由 Supabase 管理者修改。');
+          '此權限只能由負責系統維護的授權管理者調整，無法在此頁操作。');
       }
       if (body.action === 'platform.application.approve') {
         if (!uuid.test(body.requestId || '') || !uuid.test(body.applicationId || ''))

@@ -48,7 +48,7 @@ const deploymentOrigins = Object.freeze({
 export function canonicalMerchantAdminEndpoint(projectUrl,slug){
   const origin=Object.hasOwn(deploymentOrigins,projectUrl)?deploymentOrigins[projectUrl]:null;
   if(!origin || typeof slug!=='string' || !/^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/.test(slug))
-    throw new PlatformError(503,'CANONICAL_ENDPOINT_UNAVAILABLE','無法確認商家專屬 LINE Endpoint 的部署網域。');
+    throw new PlatformError(503,'CANONICAL_ENDPOINT_UNAVAILABLE','無法確認商家專屬 LINE 入口網址，請聯絡平台管理員。');
   const endpoint=new URL('/admin/',origin);
   endpoint.searchParams.set('business',slug);
   return endpoint.toString();

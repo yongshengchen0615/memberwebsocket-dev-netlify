@@ -220,7 +220,7 @@ test('member onboarding spotlight reposition emits no blocked inline-style CSP v
   expect(states.every(mask => mask.position === 'absolute')).toBe(true);
 });
 
-for (const surface of ['member','points','event','calendar','booking']) for (const [theme, width] of [['light',390],['dark',390],['dark',320]]) {
+for (const surface of ['member','points','event','calendar','booking']) for (const [theme, width] of [['light',390],['dark',390],['light',320],['dark',320]]) {
   test('compact monthly tier offers appear in '+surface+' '+theme+' '+width+' only when opened, with one mobile tier panel',async({page},info)=>{
     await page.setViewportSize({width,height:844});
     await page.goto(base+'/'+surface+'/');
@@ -348,6 +348,22 @@ for (const surface of ['member','points','event','calendar','booking']) for (con
     await widget.locator('summary').click();
     expect(await widget.evaluate(node=>node.open)).toBe(false);
     await expect(action).toHaveText('展開查看');
+    // Actual page after the signed-in tier badge is populated: the action
+    // and disclosure arrow must wrap as one pill, not leave a lonely arrow.
+    const compactLayout=await widget.locator('summary').evaluate(node=>{
+      const action=node.querySelector('[data-member-monthly-tier-teaser]');
+      const outer=node.getBoundingClientRect(), inner=action.getBoundingClientRect();
+      const arrow=getComputedStyle(action,'::after');
+      return {standalone:getComputedStyle(node,'::after').display,
+        arrow:arrow.content, arrowDisplay:arrow.display,
+        contained:inner.left>=outer.left&&inner.right<=outer.right&&inner.bottom<=outer.bottom,
+        height:Math.round(outer.height)};
+    });
+    expect(compactLayout.standalone).toBe('none');
+    expect(compactLayout.arrow).toContain('⌄');
+    expect(compactLayout.arrowDisplay).not.toBe('none');
+    expect(compactLayout.contained).toBe(true);
+    expect(compactLayout.height).toBeLessThanOrEqual(66);
     await info.attach('compact-monthly-tier-'+surface,{body:await widget.screenshot(),contentType:'image/png'});
   });
 }

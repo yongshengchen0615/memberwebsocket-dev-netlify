@@ -117,7 +117,7 @@ function mapDbError(error: any): ApiError {
   ];
   for (const [needle, status, code, message] of rules) if (text.includes(needle)) return new ApiError(status, code, message);
   if (error?.code === "23P01" || error?.code === "23505") return new ApiError(409, "BOOKING_SLOT_TAKEN", "選擇的技師在這段時間已被預約。");
-  return new ApiError(500, "DATABASE_ERROR", "資料庫暫時無法完成預約操作。");
+  return new ApiError(500, "DATABASE_ERROR", "目前無法確認預約操作結果，請先查看紀錄，避免重複操作。");
 }
 function fail(origin: string | null, error: unknown) {
   const e = error instanceof ApiError ? error : mapDbError(error);
@@ -125,7 +125,7 @@ function fail(origin: string | null, error: unknown) {
 }
 function db(body: Record<string, any> = {}): SupabaseClient {
   const url = env("SUPABASE_URL"), key = env("SUPABASE_SERVICE_ROLE_KEY");
-  if (!url || !key) throw new ApiError(503, "SUPABASE_CONFIG_MISSING", "Supabase server 設定尚未完成。");
+  if (!url || !key) throw new ApiError(503, "SUPABASE_CONFIG_MISSING", "服務尚未完成設定，請聯絡管理員。");
   return withBookingPrices(createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false }, ...bookingPriceOptions(body) }), body);
 }
 function asText(value: unknown, max = 1000) { return String(value ?? "").trim().slice(0, max); }

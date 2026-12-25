@@ -122,7 +122,7 @@ test('AC-FD-NOTIFY-UI-001: merchant sees explicit LINE delivery eligibility and 
  for(const label of ['LINE 通知：已開啟','LINE 通知：已暫停','LINE 通知：無法接收'])
   assert.ok(admin.includes(label));
  assert.match(admin,/frontdesk-notification-badge/);
- assert.match(admin,/通知狀態依伺服器資料顯示/);
+ assert.match(admin,/通知狀態依目前已儲存的設定顯示/);
  assert.match(admin,/只授權本人控制通知，不會直接開啟通知/);
  assert.match(css,/\.frontdesk-notification-badge\[data-state="paused"\]/);
  assert.match(css,/\.frontdesk-staff-metrics/);

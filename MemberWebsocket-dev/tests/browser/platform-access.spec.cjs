@@ -8616,7 +8616,7 @@ for(const mode of ['active','disabled','uncertain']) test('native root dated con
   await acknowledgment.click();
   expect(writes().map(row=>row.confirmDisabledMember)).toEqual([undefined,true]);
  }else if(mode==='uncertain'){
-  await expect(modal.locator('[data-modal-message]')).toContainText('無法確認伺服器結果');
+  await expect(modal.locator('[data-modal-message]')).toContainText('無法確認操作結果');
   await expect(submit).toBeDisabled();
   expect(writes()).toHaveLength(1);
   expect(completed).toBe(false);

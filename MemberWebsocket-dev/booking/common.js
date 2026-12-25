@@ -89,7 +89,7 @@
         throw clientError('CONFIG_LOAD_FAILED', '無法載入預約設定，請確認連線後重新整理。');
       }
     }
-    if (!config.supabaseUrl || !config.supabasePublishableKey) throw clientError('CONFIG_INVALID', 'Supabase 設定不完整。');
+    if (!config.supabaseUrl || !config.supabasePublishableKey) throw clientError('CONFIG_INVALID', '預約服務設定尚未完成，請聯絡店家。');
     if(window.BusinessContext)await window.BusinessContext.configure(config);
     return config;
   }
@@ -543,7 +543,7 @@
     if (!/^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(project)
       || !/^https:\/\/[a-z0-9-]+\.supabase\.co\/functions\/v1\/[A-Za-z0-9_-]+$/i.test(endpoint)
       || !endpoint.toLowerCase().startsWith(project.toLowerCase() + '/functions/v1/')) {
-      return Promise.reject(clientError('CONFIG_INVALID', '預約服務必須使用同一 Supabase 專案。'));
+      return Promise.reject(clientError('CONFIG_INVALID', '預約服務入口與平台設定不一致，請聯絡店家。'));
     }
     // Unknown actions are mutations until explicitly established as safe reads.
     options = { ...options, write: options.write === true ||

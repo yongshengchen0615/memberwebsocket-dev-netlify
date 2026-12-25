@@ -185,7 +185,7 @@
    try{
     response=await fetch(endpoint,{method:'POST',cache:'no-store',signal:AbortSignal.timeout(15000),headers:{'Content-Type':'application/json',apikey:apiKey},body:payload});
     data=await response.json();
-   }catch{throw Object.assign(Error('無法確認伺服器結果，請重試相同操作。'),{uncertain:true});}
+   }catch{throw Object.assign(Error('無法確認操作結果，請重試相同操作。'),{uncertain:true});}
    if(!response.ok||!data?.ok)throw Object.assign(Error(data?.error?.message||'櫃檯服務暫時無法使用。'),{code:data?.error?.code,denied:response.status===401||(response.status===403&&data?.error?.code!=='FRONTDESK_BOOKING_VIEW_FORBIDDEN'),uncertain:response.status>=500});
    if(idle&&session===idleSession){session.acknowledge(idle.operation,data.data?.portalIdleState,startedAt);armFrontdeskIdle();}
    return data.data;
