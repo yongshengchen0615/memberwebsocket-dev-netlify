@@ -712,7 +712,9 @@ test('removing a guest keeps the required first technician and only its eligible
   await second.locator('summary').click();
   await expect(technician(second)).toBeDisabled();
   await second.locator('.participant-gender-field select').selectOption('male');
-  await expect(technician(second).locator('option[value="tech-foot"]')).toBeDisabled();
+  // Chromium's Playwright disabled matcher does not support option elements.
+  await expect(technician(second).locator('option[value="tech-foot"]')).toHaveAttribute('disabled','');
+  await expect(technician(second).locator('option[value="tech-foot"]')).toHaveJSProperty('disabled',true);
   await technician(second).selectOption('tech-body');
   await page.getByRole('button',{name:'移除第二位預約人'}).click();
   await expect(first).toHaveAttribute('open','');
@@ -1122,7 +1124,11 @@ for(const width of [390,1280]) test(`restricted primary-only group permits onsit
     date,technicianIds:['tech-body'],selectedTechnicianIds:['tech-foot'],primaryOnlyDefault:true
   }})),h.open);
   await expect(firstTech).toHaveValue('');
-  await second.locator('summary').click();
+  await expect(page.locator('#bookingNoticeModal')).toBeVisible();
+  await expect(page.locator('#bookingNoticeMessage')).toContainText('已移除不符合資格的技師');
+  await page.locator('#confirmBookingNoticeButton').click();
+  await expect(page.locator('#bookingNoticeModal')).toBeHidden();
+  if(!await second.locator('summary').evaluate(el=>el.parentElement.open))await second.locator('summary').click();
   await expect(secondTech.locator('option[value="onsite"]')).toHaveCount(0);
   await expect(page.locator('#submitBookingButton')).toBeDisabled();
  }finally{h.hold.release();}
