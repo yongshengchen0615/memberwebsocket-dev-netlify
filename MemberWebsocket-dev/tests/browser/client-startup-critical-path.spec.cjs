@@ -10,10 +10,11 @@ const online={member:'user.member.presence.online',points:'user.pointcard.presen
 function gate(){
  let done;const wait=new Promise(resolve=>{done=resolve;});return {wait,open:done};
 }
-async function open(page,surface,{pauseSettings=false,pausePresence=true,denyClaim=false,denySettings=false,holdSdk=false}={}){
- const calls=[],settings=gate(),presence=gate(),sdk=gate(),sdkRequests=[];
- await page.route(base+'/**',route=>{
+async function open(page,surface,{pauseSettings=false,pausePresence=true,denyClaim=false,denySettings=false,holdSdk=false,holdMerchantContext=false}={}){
+ const calls=[],requestScopes=[],settings=gate(),presence=gate(),sdk=gate(),sdkRequests=[],merchantContext=gate(),merchantContextRequests=[];
+ await page.route(base+'/**',async route=>{
   const req=new URL(route.request().url());
+  if(req.pathname==='/business-context.js'&&holdMerchantContext){merchantContextRequests.push(req.pathname);await merchantContext.wait;}
   if(['/config/config.json','/config.json'].includes(req.pathname))return route.fulfill({json:config});
   const p=req.pathname.endsWith('/')?req.pathname+'index.html':req.pathname;
   const file=path.resolve(root,'.'+p);
@@ -32,7 +33,7 @@ async function open(page,surface,{pauseSettings=false,pausePresence=true,denyCla
  await page.route(api+'/**',async route=>{
   if(route.request().method()!=='POST')return route.fulfill({status:204});
   const b=route.request().postDataJSON(),action=b.action||b.operation;
-  calls.push(action);
+  calls.push(action);requestScopes.push([action,b.business]);
   if(action?.endsWith('.session.claim')&&denyClaim)return route.fulfill({status:403,json:{ok:false,error:{code:'AUTH_INVALID',message:'測試登入拒絕'}}});
   if(action===online[surface]&&pausePresence)await presence.wait;
   if(action==='member.settings.get'&&pauseSettings)await settings.wait;
@@ -47,7 +48,7 @@ async function open(page,surface,{pauseSettings=false,pausePresence=true,denyCla
   return route.fulfill({json:{ok:true,data}});
  });
  await page.goto(base+'/'+surface+'/?business=synthetic-shop',{waitUntil:'commit'});
- return {calls,settings,presence,sdk,sdkRequests};
+ return {calls,requestScopes,settings,presence,sdk,sdkRequests,merchantContext,merchantContextRequests};
 }
 for(const surface of ['points','event','calendar','booking'])test(`${surface}: authorized first data and view do not wait on online presence`,async({page})=>{
  const h=await open(page,surface);
@@ -99,6 +100,38 @@ for(const surface of ['points','event','calendar'])test(`${surface}: a slow shar
   await expect.poll(()=>h.calls.some(action=>action?.endsWith('.sync.status'))).toBe(true);
   expect(h.sdkRequests).toHaveLength(0);
  }finally{h.presence.open();h.settings.open();h.sdk.open();}
+});
+
+// Real HTML and browser with only synthetic login/network responses. Holding
+// the merchant context must not prevent the existing public loading shell
+// from appearing. No protected view or merchant request may run ahead of it.
+for(const surface of ['member','points','event','calendar'])for(const denyClaim of [false,true])test(`AC-455-SHELL: ${surface} paints before merchant context, ${denyClaim?'denied login stays closed':'authorized login resumes'}`,async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ const h=await open(page,surface,{holdMerchantContext:true,pausePresence:false,denyClaim});
+ const view=page.locator('#'+surface+'View');
+ try{
+  await expect.poll(()=>h.merchantContextRequests.length).toBe(1);
+  await expect(page.locator('#loadingView')).toBeVisible({timeout:2200});
+  await expect(view).toBeHidden();
+  expect(h.calls).toEqual([]);
+  h.merchantContext.open();
+  await expect.poll(()=>h.calls.some(action=>action?.endsWith('.session.claim'))).toBe(true);
+  expect(h.requestScopes.filter(([action])=>action==='platform.business.public')).toContainEqual(['platform.business.public','synthetic-shop']);
+  const claim=h.calls.findIndex(action=>action?.endsWith('.session.claim'));
+  expect(h.calls.indexOf('platform.business.public')).toBeLessThan(claim);
+  expect(h.requestScopes[claim][1]).toBe('synthetic-shop');
+  const bootstrapAction=surface==='member'?'user.member.bootstrap':goal[surface];
+  if(denyClaim){
+   await expect(page.locator('#errorView')).toBeVisible();
+   await expect(view).toBeHidden();
+   expect(h.calls).not.toContain(bootstrapAction);
+   expect(h.calls).not.toContain(online[surface]);
+  }else{
+   await expect(view).toBeVisible({timeout:4500});
+   expect(h.calls.indexOf(bootstrapAction)).toBeGreaterThan(claim);
+   expect(h.requestScopes.filter(([action])=>action===bootstrapAction)).toContainEqual([bootstrapAction,'synthetic-shop']);
+  }
+ }finally{h.merchantContext.open();h.presence.open();h.settings.open();h.sdk.open();}
 });
 
 test('admin: paint the login prompt while merchant context is still loading',async({page})=>{
