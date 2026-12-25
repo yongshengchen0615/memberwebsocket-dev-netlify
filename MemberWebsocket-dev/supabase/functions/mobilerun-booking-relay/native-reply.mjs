@@ -156,9 +156,12 @@ function quoteTargetDetails(view,ref,checkText){
   // raw UI or counts from unrelated messages in a logged failure.
   return rejected(['ambiguous_target','reference_not_exact','quote_content_invalid','reply_text_invalid','quote_geometry_invalid','quote_shape_invalid'].find(x=>failures.has(x))??'no_incoming_quote');
 }
-export function nativeQuoteTarget(state,chat,ref,replyText){
+export function nativeQuoteProof(state,chat,ref,replyText){
   const proof=quoteTargetDetails(readScreen(state,chat),ref,text=>text===replyText);
-  return proof.directVerified===true?{directVerified:true,...proof.directEvidence}:proof.target;
+  return {reason:proof.reason,target:proof.directVerified===true?{directVerified:true,...proof.directEvidence}:proof.target};
+}
+export function nativeQuoteTarget(state,chat,ref,replyText){
+  return nativeQuoteProof(state,chat,ref,replyText).target;
 }
 
 // Strictly private diagnostic: unique incoming native quote of the exact
