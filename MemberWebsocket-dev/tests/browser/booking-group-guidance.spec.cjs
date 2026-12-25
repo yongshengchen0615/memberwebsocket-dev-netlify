@@ -208,10 +208,12 @@ test('mobile group booking scrolls expanded technician field into view and highl
   await first.locator('summary').evaluate(el=>el.click());
   await expect(rebound).toHaveCount(0);
   await first.locator('.participant-gender-field select').selectOption('male');
-  await first.locator('.participant-technician-field select').selectOption('');
-  await scrollPast(first.locator('.participant-technician-field'));
-  await expect(rebound).toHaveText(/第一位.*請選擇主要技師/);
-  await first.locator('.participant-technician-field select').selectOption('tech-1');
+  // Latest member rule: in a group as well as solo, the first primary
+  // selection is fixed. An unavailable primary must not be replaced by a companion.
+  const fixed=first.locator('.participant-technician-field select');
+  await expect(fixed).toBeDisabled();
+  await expect(fixed).toHaveValue('tech-1');
+  await expect(first.locator('summary strong')).toContainText('本人');
   await expect(rebound).toHaveCount(0);
   expect(errors).toEqual([]);
 });
@@ -918,39 +920,31 @@ test('required primary leaves applicable onsite choices for other guests and exp
  await expect(tech(0)).toHaveValue('');
  await showRoster(['primary','other']);
  await expect(tech(0)).toHaveValue('primary');
- // A solo booking cannot clear the required assignment. A group may leave
- // the first card blank while it assigns the primary to a different guest.
+ // Both solo and group keep the member's primary locked.
  await expect(tech(0)).toBeDisabled();
  await page.locator('.participant-add-button').click();
  await gender(1).selectOption('male');
  await expect(tech(1).locator('option[value="onsite"]')).toHaveText('現場安排');
- await guest(0).locator('summary').click();
- await tech(0).selectOption('');
- await showRoster(['primary','other']);
- await expect(tech(0)).toHaveValue('');
- await guest(1).locator('summary').click();
- await gender(1).selectOption('male');
+ await expect(tech(0)).toBeDisabled();
+ await expect(tech(0)).toHaveValue('primary');
+ await expect(guest(0).locator('summary strong')).toContainText('本人');
+ await expect(tech(1).locator('option[value="primary"]')).toHaveJSProperty('disabled',true);
  await guest(1).getByRole('button',{name:'第二位預約增加 一般項目'}).click();
- await expect(tech(1).locator('option[value="onsite"]')).toHaveCount(0);
- await tech(1).selectOption('primary');
- await guest(0).locator('summary').click();
- await expect(tech(0).locator('option[value="primary"]')).toHaveJSProperty('disabled',true);
- await expect(tech(0).locator('option[value="onsite"]')).toHaveText('現場安排');
- await tech(0).selectOption('onsite');
+ await tech(1).selectOption('other');
  await page.locator('.participant-add-button').click();
  await gender(2).selectOption('female');
  await expect(tech(2).locator('option[value="onsite"]')).toHaveText('現場安排');
  await tech(2).selectOption('onsite');
  await guest(2).getByRole('button',{name:'第三位預約增加 限定項目'}).click();
  await expect(tech(2).locator('option:checked')).toHaveText('現場安排女技師');
- await expect(tech(1)).toHaveValue('primary');
- await expect(tech(0)).toHaveValue('onsite');
+ await expect(tech(1)).toHaveValue('other');
+ await expect(tech(0)).toHaveValue('primary');
  await page.evaluate(()=>BookingSystem.request({},'member','fixture','user.booking.slots',{
   items:[{serviceId:'ordinary',quantity:1}],bookingDate:'2099-03-01',
  }));
  const expected=[
-  {technicianId:null,gender:'male',items:[{serviceId:'ordinary'}]},
   {technicianId:'primary',gender:'male',items:[{serviceId:'ordinary'}]},
+  {technicianId:'other',gender:'male',items:[{serviceId:'ordinary'}]},
   {technicianId:null,gender:'female',items:[{serviceId:'restricted'}]},
  ];
  expect(await page.evaluate(()=>window.groupCalls.at(-1))).toMatchObject({
@@ -962,9 +956,11 @@ test('required primary leaves applicable onsite choices for other guests and exp
  expect(await page.evaluate(()=>window.groupCalls.at(-1))).toMatchObject({
   action:'user.booking.group.create',payload:{participants:expected},
  });
- await guest(1).locator('summary').click();
- await tech(1).selectOption('other');
+ // Losing the required primary's actual roster availability must disable
+ // booking and remove guest onsite options, not move the primary to a companion.
+ await showRoster(['other']);
  await expect(tech(0)).toHaveValue('');
+ await expect(tech(0)).toBeDisabled();
  await expect(tech(2)).toHaveValue('');
  await expect(tech(0).locator('option[value="onsite"]')).toHaveCount(0);
  await expect(tech(2).locator('option[value="onsite"]')).toHaveCount(0);

@@ -168,7 +168,6 @@ async function normalizeGroup(supabase: ReturnType<typeof db>, body: Json, salut
   const serviceIds = new Set<string>();
   const selectedTechnicians = new Set<string>();
   const normalized: Json[] = [];
-  let primarySelected = false;
   for (const participant of rawParticipants) {
     if (!participant || !Array.isArray(participant.items) || participant.items.length < 1 || participant.items.length > 20) {
       throw new ApiError(400, "INVALID_BOOKING_ITEMS", "每一位預約人都至少要選擇一個項目。");
@@ -179,7 +178,6 @@ async function normalizeGroup(supabase: ReturnType<typeof db>, body: Json, salut
       if (!activeTechnicians.has(technicianId)) throw new ApiError(409, "BOOKING_TECHNICIAN_DISABLED", "選擇的技師目前未開放預約。");
       if (selectedTechnicians.has(technicianId)) throw new ApiError(400, "DUPLICATE_PARTICIPANT_TECHNICIAN", "同一位技師不能同時安排給兩位預約人。");
       selectedTechnicians.add(technicianId);
-      if (technicianId === primaryId) primarySelected = true;
     }
     const seen = new Set<string>();
     const items: Json[] = [];
@@ -205,7 +203,7 @@ async function normalizeGroup(supabase: ReturnType<typeof db>, body: Json, salut
     if (persistedGender && requestedGender && requestedGender !== persistedGender) throw new ApiError(409, "BOOKING_PROFILE_GENDER_MISMATCH", "預約人性別與會員稱謂不一致，請重新整理或更新會員資料。");
     normalized.push({ technicianId: technicianId || null, gender: persistedGender || requestedGender, items });
   }
-  if (settings.require_primary_technician !== false && !primarySelected) throw new ApiError(400, "BOOKING_PRIMARY_TECHNICIAN_REQUIRED", "每筆預約至少要有一位選擇主要技師。");
+  if (settings.require_primary_technician !== false && normalized[0]?.technicianId !== primaryId) throw new ApiError(400, "BOOKING_PRIMARY_TECHNICIAN_REQUIRED", "第一位本人必須預約主要技師。");
 
   const servicesResult = await supabase.from("booking_services").select("id,is_active,duration_minutes,price_amount,requires_companion_service,title,service_type,description,female_requires_female_technician").in("id", [...serviceIds, STORE_SERVICE_ID]);
   if (servicesResult.error) throw new ApiError(500, "DATABASE_ERROR", "無法讀取預約項目規則。");
