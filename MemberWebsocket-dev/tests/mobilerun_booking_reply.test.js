@@ -885,3 +885,57 @@ test('AC-REPLY-THREE-ONLY-B: three original reservations, only middle quoted rep
   if(url.endsWith('/tap')){taps++;return new Response(null,{status:204});}return Response.json(ready);
  }});const result=await phone.inspectReplyScan(scoped);assert.deepEqual(result.candidates,scenario.expected,scenario.name);assert.deepEqual(result.review,[],scenario.name);assert.equal(taps,scenario.expected.length,scenario.name);assert.equal(reads,scenario.expected.length*2,scenario.name);}
 });
+
+test('AC-REPLY-PROOF-020: a model direction disagreement can proceed only through stable co-visible outgoing native original proof',async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const deviceId='10000000-0000-4000-8000-000000000098',entry={...scope,id:a,dispatchLease:b,taskId:'scan-bound'};
+ const full=msg(a),reply='幫您安排好了';
+ const original=outgoing(a,full,[460,185,1040,540]),good=screen([original,incoming(a,reply)]);
+ const undecided=candidate(a,{anchor:anchor(a,{originalOutgoing:false})});
+ for(const s of [
+  {name:'independent two-read positive',ok:true,reads:2},
+  {name:'only quote visible, no speculative tap',before:screen([incoming(a,reply)]),reads:1},
+  {name:'original actually incoming',before:screen([outgoing(a,full,[100,185,550,540]),incoming(a,reply)]),reads:1},
+  {name:'duplicate incoming original',before:screen([original,outgoing(a,full,[100,185,550,540]),incoming(a,reply)]),reads:1},
+  {name:'native source disappears',after:screen([incoming(a,reply)]),reads:2},
+  {name:'quote and body mismatch',before:screen([original,incoming(a,reply,full+'\n不同資料')]),reads:1},
+  {name:'contradictory wording',obs:[{...undecided,replyText:'尚未安排'}],reads:0},
+  {name:'duplicate observation',obs:[undecided,undecided],reads:0},
+  {name:'wrong original reference',obs:[{...undecided,anchor:anchor(b,{originalOutgoing:false})}],reads:0},
+  {name:'missing direction',obs:[{...undecided,anchor:anchor(a,{originalOutgoing:undefined})}],reads:0},
+  {name:'revoked after first read',revokeAt:4,reads:1},
+  {name:'revoked after two reads',revokeAt:5,reads:2},
+ ]){
+  let reads=0,checks=0;
+  const phone=mobilerunPhone({key:'mock',deviceId,authorizeReplyScan:async()=>++checks<(s.revokeAt??Infinity),fetchImpl:async(url,o)=>{
+   assert.equal(o.method,'GET',s.name);
+   if(url.endsWith('/tasks/scan-bound'))return Response.json({task:{id:'scan-bound',deviceId,terminal:true,status:'completed',output:{outcome:'observed',chat:scope.chat,chatUnique:true,observations:s.obs??[undecided]}}});
+   if(url.endsWith('/ui-state'))return Response.json(++reads===1?s.before??good:s.after??good);
+   return Response.json({id:deviceId,state:'ready',platform:'android',activeTaskId:null});
+  }});
+  const result=await phone.inspectReplyScan(entry);
+  assert.deepEqual(result.candidates,s.ok?[a]:[],s.name);
+  assert.deepEqual(result.review,s.ok?[]:[a],s.name);
+  assert.equal(reads,s.reads,s.name);
+  assert.equal(result.nativeReview?.decision,s.ok?'success':undefined,s.name);
+ }
+});
+
+test('AC-REPLY-PROOF-021: three scoped bookings and only middle direction-disputed native quote confirms the middle booking',async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const deviceId='10000000-0000-4000-8000-000000000098',entry={...scope,references:[a,b,c],id:a,dispatchLease:b,taskId:'scan-bound'};
+ const wording='已幫您保留好了';
+ const state=screen([outgoing(b,msg(b),[460,185,1040,540]),incoming(b,wording),outgoing(c,msg(c),[460,1100,1040,1500])]);
+ let reads=0;
+ const phone=mobilerunPhone({key:'mock',deviceId,authorizeReplyScan:async()=>true,fetchImpl:async(url,o)=>{
+  assert.equal(o.method,'GET');
+  if(url.endsWith('/tasks/scan-bound'))return Response.json({task:{id:'scan-bound',deviceId,status:'completed',terminal:true,output:{outcome:'observed',chat:scope.chat,chatUnique:true,observations:[candidate(a),candidate(b,{replyText:wording,anchor:anchor(b,{originalOutgoing:false})}),candidate(c,{quoteObserved:false})]}}});
+  if(url.endsWith('/ui-state')){reads++;return Response.json(state);}
+  return Response.json({id:deviceId,state:'ready',platform:'android',activeTaskId:null});
+ }});
+ const result=await phone.inspectReplyScan(entry);
+ assert.deepEqual(result.candidates,[b]);
+ assert.deepEqual(result.review,[a]);
+ assert.equal(result.nativeReview?.reference,b);
+ assert.equal(reads,2);
+});
