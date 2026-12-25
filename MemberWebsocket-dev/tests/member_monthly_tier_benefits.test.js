@@ -796,3 +796,15 @@ test('AC-032: unset tier privileges are not advertised in the member catalogue',
   assert.match(source,/if \(rows\.length > 0\)/);
   assert.doesNotMatch(source,/依店家共用上限|無加成|無加點/);
 });
+
+test('AC-456 narrow monthly disclosure reserves one aligned action arrow instead of wrapping it alone',()=>{
+  const css=fs.readFileSync(path.resolve(__dirname,'../member/monthly-tier-benefits.css'),'utf8');
+  const mobile=css.slice(css.indexOf('@media (max-width: 420px)'));
+  // Real 320px Chromium measured 68px after the badge appeared. Reduce
+  // only vertical wrapper spacing, retaining both original touch-height rules.
+  assert.match(mobile,/\.member-monthly-benefits-heading\s*\{[^}]*gap:\s*2px 6px;[^}]*padding:\s*4px 10px/);
+  assert.match(mobile,/\.member-monthly-benefits-heading small\s*\{[^}]*min-height:\s*26px/);
+  assert.match(css,/\.member-monthly-benefits-heading\s*\{[^}]*min-height:\s*46px/);
+  assert.match(mobile,/\.member-monthly-benefits-heading::after\s*\{[^}]*display:\s*none/);
+  assert.match(mobile,/\.member-monthly-benefits-heading small::after\s*\{[^}]*content:\s*"⌄"/);
+});

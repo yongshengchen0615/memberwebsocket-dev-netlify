@@ -43,7 +43,7 @@ test('AC-005/008/010: API never trusts member expiry fields or allows silent sav
   assert.match(api, /validityMode: row\.validity_mode/);
   assert.match(api, /expiresAt: row\.expires_at/);
   assert.match(api, /validity_mode: validityMode/);
-  assert.match(admin, /後端未保留活動票券使用期限設定/);
+  assert.match(admin, /未能完整儲存活動票券使用期限設定/);
 });
 
 test('AC-004: member page displays owned deadline and disables expired use', () => {

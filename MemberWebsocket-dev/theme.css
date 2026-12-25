@@ -1535,9 +1535,10 @@ html[data-theme] :where(.modal-heading, .ticket-modal-heading, .profile-edit-mod
 }
 
 /* Membership progress is a semantic tier surface, not a neutral theme card.
-   theme.css loads after member/membership-progress.css, so preserve the server-derived
-   tier palette explicitly in both light and dark modes. */
-html[data-theme] .membership-progress[data-membership-tier-style] {
+   theme.css loads after member/membership-progress.css, so preserve the default and server-derived
+   tier palette explicitly, including loading state in both light and dark modes. */
+html[data-theme] .membership-progress[data-membership-tier-style],
+html[data-theme] .membership-progress {
   color: #fdf7ed;
   background: var(--membership-card-background);
   background-color: var(--membership-card-background);
@@ -1545,12 +1546,14 @@ html[data-theme] .membership-progress[data-membership-tier-style] {
   box-shadow: 0 16px 36px rgba(23, 53, 46, .16);
 }
 
-html[data-theme="dark"] .membership-progress[data-membership-tier-style] {
+html[data-theme="dark"] .membership-progress[data-membership-tier-style],
+html[data-theme="dark"] .membership-progress {
   border-color: rgba(253, 247, 237, .18);
   box-shadow: 0 18px 42px rgba(0, 0, 0, .30);
 }
 
-html[data-theme] .membership-progress[data-membership-tier-style] h2 {
+html[data-theme] .membership-progress[data-membership-tier-style] h2,
+html[data-theme] .membership-progress h2 {
   color: #fdf7ed;
 }
 
@@ -1558,19 +1561,27 @@ html[data-theme] .membership-progress[data-membership-tier-style] :where(
   .membership-progress-kicker,
   .membership-progress-current,
   .membership-progress-remaining
+),
+html[data-theme] .membership-progress :where(
+  .membership-progress-kicker,
+  .membership-progress-current,
+  .membership-progress-remaining
 ) {
   color: var(--membership-card-soft);
 }
 
-html[data-theme] .membership-progress[data-membership-tier-style] .membership-progress-summary {
+html[data-theme] .membership-progress[data-membership-tier-style] .membership-progress-summary,
+html[data-theme] .membership-progress .membership-progress-summary {
   color: rgba(253, 247, 237, .74);
 }
 
-html[data-theme] .membership-progress[data-membership-tier-style] .membership-progress-track {
+html[data-theme] .membership-progress[data-membership-tier-style] .membership-progress-track,
+html[data-theme] .membership-progress .membership-progress-track {
   background: rgba(253, 247, 237, .2);
 }
 
-html[data-theme] .membership-progress[data-membership-tier-style] .membership-progress-track span {
+html[data-theme] .membership-progress[data-membership-tier-style] .membership-progress-track span,
+html[data-theme] .membership-progress .membership-progress-track span {
   background: linear-gradient(90deg, var(--membership-card-accent), var(--membership-card-soft));
 }
 
@@ -1700,6 +1711,15 @@ html[data-theme] :where(.event-ticket h3, .booking-item-top strong, .service-cho
   }
 }
 
+
+/* The loading screen must be readable even before theme.js initializes.
+   The early legacy gradients remain in that brief fallback state. */
+html:not([data-theme]) .state-view.login-loading p:not(.kicker) {
+  color: var(--theme-text);
+}
+html[data-theme] .state-view.login-loading p:not(.kicker) {
+  color: var(--theme-text-muted);
+}
 
 /* Client dark-mode parity 2026-09-24
  * Every member-facing LIFF surface loads theme.css last. This layer converts
@@ -3273,7 +3293,8 @@ html[data-theme="light"] {
   --theme-danger: var(--md-sys-color-error);
   --theme-danger-soft: var(--md-sys-color-error-container);
   --theme-link: #7d3525;
-  --theme-focus-ring: rgba(29, 74, 59, .28);
+  --theme-focus-ring: var(--md-sys-color-primary);
+  --theme-placeholder: var(--theme-text-subtle);
   --theme-overlay: rgba(0, 0, 0, .44);
   --theme-shadow: var(--md-sys-elevation-level1);
   --theme-modal-shadow: var(--md-sys-elevation-level3);
@@ -3335,7 +3356,7 @@ html[data-theme="dark"] {
   --theme-danger: var(--md-sys-color-error);
   --theme-danger-soft: #3b1916;
   --theme-link: #ffc3b3;
-  --theme-focus-ring: rgba(165, 208, 189, .30);
+  --theme-focus-ring: var(--md-sys-color-primary);
   --theme-overlay: rgba(0, 0, 0, .60);
   --theme-shadow: 0 1px 2px rgba(0, 0, 0, .28), 0 3px 10px rgba(0, 0, 0, .20);
   --theme-modal-shadow: 0 8px 20px rgba(0, 0, 0, .36), 0 24px 56px rgba(0, 0, 0, .32);
@@ -3837,7 +3858,7 @@ html[data-theme] #profileSetupView :where(
 ) {
   color: var(--theme-text);
   background: var(--theme-surface-raised);
-  border-color: var(--theme-border-strong);
+  border-color: var(--md-sys-color-outline);
 }
 
 html[data-theme] #profileSetupView .date-input-display {
@@ -3912,7 +3933,20 @@ html[data-theme] #memberView :where(
 ) {
   color: var(--theme-text);
   background: var(--theme-surface);
-  border-color: var(--theme-border-strong);
+  border-color: var(--md-sys-color-outline);
+}
+
+html[data-theme] #profileSetupView :where(
+  .profile-form input:focus,
+  .profile-field select:focus,
+  .date-input-shell:focus-within,
+  .date-picker-fields select:focus
+),
+html[data-theme] #memberView :where(
+  .profile-edit-modal input:focus,
+  .profile-edit-modal select:focus
+) {
+  border-color: var(--md-sys-color-primary);
 }
 
 html[data-theme] #memberView .profile-edit-modal-actions {

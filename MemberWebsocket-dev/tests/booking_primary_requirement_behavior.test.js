@@ -47,6 +47,16 @@ for(const slug of ['booking-group-api','booking-group-slots-api']) {
   const p=body(other).participants[0];await assert.rejects(normalize(db(false,null),{participants:[p,p]}),{code:'DUPLICATE_PARTICIPANT_TECHNICIAN'});
   await assert.rejects(normalize(db(true,null),body(null)),{code:'BOOKING_PRIMARY_TECHNICIAN_MISSING'});
  });
+ test(slug+' AC894-603 requires the member rather than a companion to choose the designated technician',async()=>{
+  const first=body(other).participants[0],second=body(primary).participants[0];
+  await assert.rejects(normalize(db(true),{participants:[first,second]}),{code:'BOOKING_PRIMARY_TECHNICIAN_REQUIRED'});
+  await normalize(db(true),{participants:[second,first]});
+  const exempt={id:'member-verified',booking_require_primary_technician:false};
+  const invoke=slug==='booking-group-api'
+    ?actual(db(true),exempt,{participants:[first,second]})
+    :actual(db(true),{participants:[first,second]},'',false,null,exempt);
+  assert.equal((await invoke).participants[0].technicianId,other);
+ });
  test(slug+' only reads and accepts verified member technician list, including rejecting unassigned and forged IDs',async()=>{
   const verified={id:'member-verified',booking_allowed_technician_ids:[other]};
   const invoke=(client,selection)=>slug==='booking-group-api'

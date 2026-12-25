@@ -286,7 +286,7 @@ serveBusiness('scheduled-grant-messages',async (request: Request) => {
       await supabase.from("scheduled_grant_messages").update({
         status:terminal ? "failed" : "pending",
         scheduled_for:terminal ? row.scheduled_for : new Date(Date.now() + 2 * 60 * 1000).toISOString(),
-        last_error:"LINE Messaging API 尚未設定。",
+        last_error:"LINE 通知尚未設定。",
         updated_at:new Date().toISOString(),
       }).eq("id",row.id).eq("status","sending");
       await writeAudit(supabase,row,"failed",{ reason:"token_missing",terminal,attemptCount:attempts });

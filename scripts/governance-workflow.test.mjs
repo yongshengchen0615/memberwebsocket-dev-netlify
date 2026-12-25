@@ -117,3 +117,16 @@ test('Scrumban rules preserve DoR, DoD, all required statuses and deployment gat
     '等待部署', '觀察中', '已完成', '已阻塞',
   ]) assert.ok(agile.includes(state), 'Missing status ' + state);
 });
+
+test('the extended reminder suite uses an isolated PostgreSQL service and still runs in the full database lane', () => {
+  const integration = workflow.split(/^  integration:\s*$/m)[1].split(/^  [a-z-]+:\s*$/m)[0];
+  const postgres = workflow.split(/^  postgres-integration:\s*$/m)[1].split(/^  [a-z-]+:\s*$/m)[0];
+  const suite = 'MemberWebsocket-dev/tests/integration/booking_member_reminder.cjs';
+  assert.ok(integration.includes("matrix.suite == 'extended' && 'postgres:17' || ''"));
+  const step = integration.split('      - name: ').find(s => s.includes(suite));
+  assert.ok(step.includes("if: matrix.suite == 'extended'"));
+  assert.ok(step.includes('POSTGRES_TEST_PORT: ${{ job.services.postgres.ports[5432] }}'));
+  assert.ok(step.includes('POSTGRES_TEST_CONTAINER: ${{ job.services.postgres.id }}'));
+  assert.ok(step.includes('node --test ' + suite));
+  assert.ok(postgres.includes(suite));
+});

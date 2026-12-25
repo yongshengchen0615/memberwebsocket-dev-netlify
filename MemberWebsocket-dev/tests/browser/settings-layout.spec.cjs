@@ -120,7 +120,7 @@ for(const variant of [
   session.settings.updatedAt='2030-01-01T00:00:00.000Z';
   await page.locator('#bookingTab').click();
   await expect(draftPhone).toHaveValue('06-1234569');
-  await expect(draftStatus).toContainText('伺服器已有新版設定');
+  await expect(draftStatus).toContainText('設定已有更新');
   session.fault={action:'admin.booking.settings.save',code:'BOOKING_SETTINGS_CONFLICT'};
   await page.locator('#bookingAdminSaveSettingsButton').click();
   await expect(page.locator('#bookingAdminSettingsMessage')).toContainText('版本已變更');

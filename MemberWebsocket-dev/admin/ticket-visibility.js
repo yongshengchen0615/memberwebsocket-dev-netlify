@@ -48,7 +48,7 @@
             <option value="eligible_only">只顯示符合目前階級的內容</option>
             <option value="higher_preview">符合資格＋較高階級鎖定預覽</option>
           </select>
-          <small id="ticketVisibilityHelp">可預覽不代表可以領取或使用；伺服器仍會驗證會員等級及票券規則。</small>
+          <small id="ticketVisibilityHelp">可預覽不代表可以領取或使用；系統仍會驗證會員等級及票券規則。</small>
         </div>
         <div class="usage-policy-preview" aria-live="polite"><span>會員端效果預覽</span><strong id="ticketVisibilityPreviewTitle">正在讀取顯示規則…</strong><p id="ticketVisibilityPreview">設定載入後即可查看效果。</p></div>
       </div>

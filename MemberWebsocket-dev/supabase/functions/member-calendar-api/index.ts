@@ -299,7 +299,7 @@ serveBusiness('member-calendar-api',async (request: Request) => {
       return reply(origin, { ok:false,status:404,error:{ code:"ACTION_NOT_FOUND",message:"不支援的會員日曆操作。" } }, 404);
     }
     if (asText(body.clientType, 20) !== "calendar") {
-      return reply(origin, { ok:false,status:400,error:{ code:"CLIENT_TYPE_MISMATCH",message:"Client type 與 API action 不一致。" } }, 400);
+      return reply(origin, { ok:false,status:400,error:{ code:"CLIENT_TYPE_MISMATCH",message:"此入口無法執行這項操作，請使用正確的入口。" } }, 400);
     }
     if (!asText(body.idToken, 10_000) && !asText(body.testSessionToken, 200)) {
       return reply(origin, { ok:false,status:401,error:{ code:"AUTH_REQUIRED",message:"需要 LINE 登入。" } }, 401);

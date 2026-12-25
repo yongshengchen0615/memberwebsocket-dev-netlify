@@ -307,7 +307,7 @@
         const next = await request(PREFIX + 'get', {});
         if (!alive) return;
         if (!Number.isInteger(next?.version) || !next.portal || !next.rejectionPolicy ||
-            ![next.staff,next.stores,next.grants].every(Array.isArray)) throw new Error('伺服器回傳的設定不完整。');
+            ![next.staff,next.stores,next.grants].every(Array.isArray)) throw new Error('目前取得的設定不完整。');
         if (tab === 'source') {
           const source = await request(PREFIX + 'source.get', {});
           if (!alive) return;

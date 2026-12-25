@@ -3119,24 +3119,31 @@ test('native root uses ordinary confirmed and no-show status filters without eag
 test('native confirmed history shows the quoted-reply source only on collapsed confirmed cards and refreshes with the existing revision',async({page})=>{
  const id='70000000-0000-4000-8000-000000000039',manual='70000000-0000-4000-8000-000000000038';
  let source=false,revision='booking-source-initial',reads=0;
+ const receipts=[{status:'accepted',time:'2026-12-25T09:00:00Z'}];
  const {queueTab}=await openRootPending(page,{syncRevision:()=>revision,onStatusRecords:({ok,body})=>{
   reads++;
   const base={status:body.view,bookingDate:'2099-01-09',startTime:'14:30',endTime:'15:30',
    updatedAt:'2099-01-08T02:00:00.123456Z',items:[{serviceTitle:'合成服務',quantity:1}]};
-  return ok({bookings:[{...base,bookingId:id,memberDisplayName:'合成來源',lineReplyConfirmed:source},
+  return ok({bookings:[{...base,bookingId:id,memberDisplayName:'合成來源',lineReplyConfirmed:source,...(source?{lineReplyMemberNotices:receipts}:{})},
     {...base,bookingId:manual,memberDisplayName:'人工確認'}]});
  },onRecordDetail:({ok,body})=>ok({bookingId:body.bookingId,updatedAt:body.expectedUpdatedAt,frontdeskReplacement:false,
-  contact:{bookingId:body.bookingId},group:{participants:[],partySize:0}})});
+  contact:{bookingId:body.bookingId},group:{participants:[],partySize:0},
+  ...(source&&body.bookingId===id?{lineReplyMemberNotices:receipts}:{})})});
  await queueTab.click();
  await page.locator('[data-booking-filter=confirmed]').click();
  const row=page.locator('#bookingAdminQueue [data-booking-id="'+id+'"]');
  const badge=row.locator('summary .booking-line-reply-confirmed');
+ const notice=row.locator(':scope > .booking-line-reply-member-notice');
  await expect(row).toContainText('合成來源');
  await expect(badge).toHaveCount(0);
+ await expect(notice).toHaveCount(0);
  expect(reads).toBe(1);
  source=true;revision='booking-source-now-confirmed';
  await page.evaluate(()=>window.dispatchEvent(new Event('online')));
  await expect(badge).toHaveText('LINE 聊天室回覆確認');
+ await expect(notice).toHaveCount(1);
+ await expect(notice).toBeHidden();
+ await expect(page.locator(`#bookingAdminQueue [data-booking-id="${manual}"] .booking-line-reply-member-notice`)).toHaveCount(0);
  await expect(page.locator('#bookingAdminQueue [data-booking-id="'+manual+'"] .booking-line-reply-confirmed')).toHaveCount(0);
  expect(reads).toBe(2);
  for(const colorScheme of ['light','dark']){
@@ -3152,8 +3159,13 @@ test('native confirmed history shows the quoted-reply source only on collapsed c
  await row.locator('summary').click();
  await expect(row).toHaveJSProperty('open',true);
  await expect(badge).toBeHidden();
+ await expect(notice).toBeVisible();
+ await expect(notice).toContainText('LINE 回覆確認通知');
+ await expect(notice).toContainText('2026/12/25 17:00｜已送出');
+ expect(await notice.evaluate(el=>el.parentElement.lastElementChild===el)).toBe(true);
  await row.locator('summary').click();
  await expect(badge).toBeVisible();
+ await expect(notice).toBeHidden();
  // A source/booking state change must not leave a formerly confirmed label.
  source=false;revision='booking-source-manual';
  await page.locator('[data-booking-filter=confirmed]').click();
@@ -4476,15 +4488,21 @@ test('native root member 360 saves status on mobile without changing member deta
  await memberOverview.getByRole('button',{name:'狀態',exact:true}).click();
  await expect(page.locator('#memberStatus')).toHaveValue('disabled');
  await page.locator('#cancelMemberButton').click();
- const logout=memberOverview.getByRole('button',{name:'強制下線',exact:true});
+ await expect(memberOverview.getByRole('button',{name:'強制下線',exact:true})).toHaveCount(0);
+ await page.locator('#closeMemberRecordsModal').click();
+ const logout=page.locator('#memberTableBody').getByRole('button',{name:'強制下線',exact:true});
+ await expect(logout).toBeVisible();
  page.once('dialog',dialog=>dialog.dismiss());
  await logout.click();
  expect(calls.filter(call=>call.action==='admin.member.force-logout')).toHaveLength(0);
  page.once('dialog',dialog=>dialog.accept());
  await logout.click();
- await expect(page.locator('#memberRecordsModalMessage')).toContainText('已強制結束');
- await expect(memberOverview).toContainText('已停用');
+ await expect(page.locator('#syncStatus')).toContainText('已強制結束');
  expect(calls.filter(call=>call.action==='admin.member.force-logout')).toHaveLength(1);
+ await expect(page.locator('#memberTableBody')).toContainText('已停用');
+ await page.getByRole('button',{name:'會員 360',exact:true}).click();
+ await expect(memberOverview).toContainText('已停用');
+ await expect(memberOverview.getByRole('button',{name:'強制下線',exact:true})).toHaveCount(0);
  await page.locator('#closeMemberRecordsModal').click();
 
  await expect(page.locator('#memberTableBody')).toContainText('已停用');
@@ -8604,7 +8622,7 @@ for(const mode of ['active','disabled','uncertain']) test('native root dated con
   await acknowledgment.click();
   expect(writes().map(row=>row.confirmDisabledMember)).toEqual([undefined,true]);
  }else if(mode==='uncertain'){
-  await expect(modal.locator('[data-modal-message]')).toContainText('無法確認伺服器結果');
+  await expect(modal.locator('[data-modal-message]')).toContainText('無法確認操作結果');
   await expect(submit).toBeDisabled();
   expect(writes()).toHaveLength(1);
   expect(completed).toBe(false);
@@ -9334,4 +9352,35 @@ test('AC-952-SHARED-SETTINGS browser: common footer retains successful forwardin
   await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);
   expect(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
  }
+});
+
+for(const mode of ['confirmed','stale','stale-filter','stale-page','stale-page-back','stale-subtab','incomplete'])test('AC-SNAPSHOT-FIFTH-NATIVE — receipt opens original correction only with current complete detail: '+mode,async({page})=>{
+ const bookingId='70000000-0000-4000-8000-000000000072',updatedAt='2099-01-08T02:00:00.123456Z',next='2099-01-08T02:00:01.123456Z',serviceId='70000000-0000-4000-8000-000000000073';
+ const record={receiptId:'BR-'+'d'.repeat(32),status:'bound',reviewStatus:'completed',bookingId,bookingStatus:'completed',bookingUpdatedAt:updatedAt,bookingPartySize:1,memberName:'合成快照',serviceMinutes:30};
+ const adjustment={before:{serviceMinutes:30},after:{serviceMinutes:60},serviceMinutesDelta:30,pointDeltas:[]};
+ let stored=false, release, signal; const started=new Promise(resolve=>{signal=resolve;}),gate=new Promise(resolve=>{release=resolve;});
+ const {queueTab,calls}=await openRootPending(page,{
+  featureOverrides:{points:true},
+  onSnapshot:({body,ok})=>{expect(body.action).toBe('admin.booking.receipt.list');return ok({submissions:[],accessibleRecords:[{...record,bookingUpdatedAt:stored?next:updatedAt}]});},
+  onRecordDetail:async({body,ok})=>{expect(body).toMatchObject({bookingId,expectedUpdatedAt:updatedAt});signal();if(mode.startsWith('stale'))await gate;return ok({bookingId,updatedAt,frontdeskReplacement:false,contact:{bookingId},partySize:1,group:{partySize:1,participants:mode==='incomplete'?[]:[{position:1,technicianName:'合成技師',items:[{serviceId,serviceTitle:'推拿',quantity:1,unitDurationMinutes:30}]}]}});},
+  onCorrection:({body,ok})=>{expect(body).toMatchObject({bookingId,expectedUpdatedAt:updatedAt,participants:[{position:1,items:[{serviceId,minutes:60,quantity:1}]}]});if(body.action.endsWith('.preview'))return ok({adjustment,booking:{bookingId,updatedAt,status:'completed',memberId:bookingId}});expect(body.expectedPreview).toEqual(adjustment);stored=true;return ok({adjustment,booking:{bookingId,updatedAt:next,status:'completed'}});}
+ });
+ await queueTab.click();await page.locator('#bookingAdminAccessibleMode').click();await page.locator('[data-accessible-filter="completed"]').click();
+ await page.locator('#accessibleAdminQueueList').getByRole('button',{name:'更正已完成訂單',exact:true}).click();await started;
+ const modal=page.locator('#bookingAdminCrudModal');
+ if(mode.startsWith('stale')){
+  if(mode==='stale')await page.locator('#bookingAdminStandardMode').click();
+  else if(mode==='stale-filter'){await page.locator('[data-accessible-filter="pending"]').click();await page.locator('[data-accessible-filter="completed"]').click();}
+  else if(mode==='stale-subtab'){await page.locator('#bookingAdminSettingsSubtab').click();await queueTab.click();await page.locator('#bookingAdminAccessibleMode').click();}
+  else {await page.locator('#membersTab').click();if(mode==='stale-page-back'){await page.locator('#bookingTab').click();await queueTab.click();}}
+  const late=page.waitForResponse(res=>res.request().method()==='POST'&&res.request().postDataJSON()?.action==='admin.booking.record.detail');
+  release();const response=await late;await response.finished();
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  await expect(modal).toBeHidden();expect(calls.filter(x=>x.action.startsWith('admin.booking.completed.'))).toHaveLength(0);return;
+ }
+ if(mode==='incomplete'){await expect(page.locator('#accessibleAdminQueueList')).toContainText('預約人資料不完整');await expect(modal).toBeHidden();expect(calls.filter(x=>x.action.startsWith('admin.booking.completed.'))).toHaveLength(0);return;}
+ await expect(modal).toBeVisible();await modal.getByLabel('推拿 實際分鐘').fill('60');await modal.locator('[data-correction-reason]').fill('核對實際分鐘');
+ page.once('dialog',dialog=>dialog.accept());await modal.getByRole('button',{name:'預覽並確認補正'}).click();await expect(modal).toBeHidden();
+ expect(calls.filter(x=>x.action==='admin.booking.completed.correct')).toHaveLength(1);expect(calls.filter(x=>x.action==='admin.booking.receipt.register')).toHaveLength(0);
+ expect(stored).toBe(true);
 });

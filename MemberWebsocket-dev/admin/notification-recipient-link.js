@@ -30,7 +30,7 @@ async function run(){
   if(!window.liff.isLoggedIn()){window.liff.login({redirectUri:location.href});return;}
   const recipientIdToken=window.liff.getIDToken();
   if(typeof recipientIdToken!=='string'||recipientIdToken.length<30)
-   throw Error('LINE 未提供 ID token，請確認通知 LIFF 的 openid scope。');
+   throw Error('無法確認 LINE 通知收件者身分，請重新開啟通知驗證入口；若仍無法驗證，請聯絡商家管理員。');
   const configResponse=await fetch('/config.json',{cache:'no-store'});
   if(!configResponse.ok)throw Error('無法載入系統設定。');
   const cfg=await configResponse.json();

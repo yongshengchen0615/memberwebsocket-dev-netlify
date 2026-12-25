@@ -1,3 +1,4 @@
+import { readLineReplyMemberNotices } from '../_shared/line-reply-member-notice-records.mjs';
 import { memberTechnicianIds, memberTechnicianAllowed, memberBookingPrimarySettings } from '../_shared/member-booking-technician-policy.mjs';
 import { latestBookingDate as bookingHorizonEnd } from "../_shared/booking-date-horizon.mjs";
 import { displayStoreServiceName } from "../_shared/store-service-name.mjs";
@@ -194,13 +195,13 @@ function mapDatabaseError(error: unknown): ApiError {
   if (raw?.code === "23P01" || raw?.code === "23505") {
     return new ApiError(409, "BOOKING_SLOT_TAKEN", "這段時間已被預約，請選擇其他時間。");
   }
-  return new ApiError(500, "DATABASE_ERROR", "資料庫暫時無法完成預約操作。");
+  return new ApiError(500, "DATABASE_ERROR", "目前無法確認預約操作結果，請先查看紀錄，避免重複操作。");
 }
 
 function dbClient(body: Record<string, any> = {}): SupabaseClient {
   const url = env("SUPABASE_URL");
   const key = env("SUPABASE_SERVICE_ROLE_KEY");
-  if (!url || !key) throw new ApiError(503, "SUPABASE_CONFIG_MISSING", "Supabase server 設定尚未完成。");
+  if (!url || !key) throw new ApiError(503, "SUPABASE_CONFIG_MISSING", "服務尚未完成設定，請聯絡管理員。");
   return withBookingPrices(createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false }, ...bookingPriceOptions(body) }), body);
 }
 
@@ -1375,8 +1376,15 @@ async function managementBookingRows(supabase: SupabaseClient, rows: any[]): Pro
     if (!result.error) for (const event of result.data || []) verified.add(String(event.target_id));
   }
   const bookings = await hydrateBookings(supabase, rows);
-  return bookings.map(booking => verified.has(String(booking.bookingId)) && booking.status === "confirmed"
-    ? {...booking, lineReplyConfirmed: true} : booking);
+  const notices = await readLineReplyMemberNotices(supabase, rows
+    .filter(row => row.confirmed_by === actor && row.confirmed_at).map(row => String(row.id)));
+  return bookings.map(booking => {
+    const id = String(booking.bookingId);
+    const records = notices.get(id);
+    return {...booking,
+      ...(verified.has(id) && booking.status === "confirmed" ? {lineReplyConfirmed: true} : {}),
+      ...(records?.length ? {lineReplyMemberNotices: records} : {})};
+  });
 }
 async function adminBookings(supabase: SupabaseClient, view?: AdminBookingRecordView): Promise<Json[]> {
   const today = taipeiDate();

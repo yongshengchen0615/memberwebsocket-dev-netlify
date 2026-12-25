@@ -103,7 +103,7 @@ function mapDbError(error: any): ApiError {
     ["INVALID_PARTICIPANT_GENDER",400,"INVALID_PARTICIPANT_GENDER","預約人性別格式不正確。"],
     ["BOOKING_PRIMARY_TECHNICIAN_MISSING",409,"BOOKING_PRIMARY_TECHNICIAN_MISSING","管理端尚未設定主要技師，暫時無法建立預約。"],
     ["BOOKING_PRIMARY_TECHNICIAN_DISABLED",409,"BOOKING_PRIMARY_TECHNICIAN_DISABLED","主要技師目前未開放預約，請聯絡店家。"],
-    ["BOOKING_PRIMARY_TECHNICIAN_REQUIRED",400,"BOOKING_PRIMARY_TECHNICIAN_REQUIRED","每筆預約至少要有一位選擇主要技師。"],
+    ["BOOKING_PRIMARY_TECHNICIAN_REQUIRED",400,"BOOKING_PRIMARY_TECHNICIAN_REQUIRED","第一位本人必須預約主要技師。"],
     ["DUPLICATE_PARTICIPANT_TECHNICIAN",400,"DUPLICATE_PARTICIPANT_TECHNICIAN","同一筆多人預約中，同一位技師不能同時安排給兩位預約人。"],
     ["INVALID_PARTY_SIZE",400,"INVALID_PARTY_SIZE","預約人數超出目前允許範圍。"],
     ["INVALID_BOOKING_PARTICIPANTS",400,"INVALID_BOOKING_PARTICIPANTS","預約人員資料格式不正確。"],
@@ -117,7 +117,7 @@ function mapDbError(error: any): ApiError {
   ];
   for (const [needle, status, code, message] of rules) if (text.includes(needle)) return new ApiError(status, code, message);
   if (error?.code === "23P01" || error?.code === "23505") return new ApiError(409, "BOOKING_SLOT_TAKEN", "選擇的技師在這段時間已被預約。");
-  return new ApiError(500, "DATABASE_ERROR", "資料庫暫時無法完成預約操作。");
+  return new ApiError(500, "DATABASE_ERROR", "目前無法確認預約操作結果，請先查看紀錄，避免重複操作。");
 }
 function fail(origin: string | null, error: unknown) {
   const e = error instanceof ApiError ? error : mapDbError(error);
@@ -125,7 +125,7 @@ function fail(origin: string | null, error: unknown) {
 }
 function db(body: Record<string, any> = {}): SupabaseClient {
   const url = env("SUPABASE_URL"), key = env("SUPABASE_SERVICE_ROLE_KEY");
-  if (!url || !key) throw new ApiError(503, "SUPABASE_CONFIG_MISSING", "Supabase server 設定尚未完成。");
+  if (!url || !key) throw new ApiError(503, "SUPABASE_CONFIG_MISSING", "服務尚未完成設定，請聯絡管理員。");
   return withBookingPrices(createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false }, ...bookingPriceOptions(body) }), body);
 }
 function asText(value: unknown, max = 1000) { return String(value ?? "").trim().slice(0, max); }
@@ -286,7 +286,6 @@ async function normalizeGroup(s: SupabaseClient, m: any, body: Json, recipientSa
 
   const selectedFriends = new Set<string>();
   const serviceIds = new Set<string>(), selectedTechs = new Set<string>(), normalized:Json[] = [];
-  let primarySelected = false;
   for (const p of raw) {
     if (!p || !Array.isArray(p.items) || p.items.length < 1 || p.items.length > 20) throw new ApiError(400,"INVALID_BOOKING_ITEMS","每一位預約人都至少要選擇一個項目。");
     const techId = optionalUuid(p.technicianId,"技師");
@@ -294,7 +293,7 @@ async function normalizeGroup(s: SupabaseClient, m: any, body: Json, recipientSa
     if (techId) {
       if (!techMap.has(techId)) throw new ApiError(409,"BOOKING_TECHNICIAN_DISABLED","選擇的技師目前未開放預約。");
       if (selectedTechs.has(techId)) throw new ApiError(400,"DUPLICATE_PARTICIPANT_TECHNICIAN","同一位技師不能同時安排給兩位預約人。");
-      selectedTechs.add(techId); if (techId === primaryId) primarySelected = true;
+      selectedTechs.add(techId);
     }
     const items:Json[] = [], seen = new Set<string>();
     for (const x of p.items) {
@@ -326,7 +325,7 @@ async function normalizeGroup(s: SupabaseClient, m: any, body: Json, recipientSa
     if (friendMemberId) selectedFriends.add(friendMemberId);
     normalized.push({ technicianId:techId || null, gender:persistedGender || requestedGender, items, ...(hasNote ? {memberNote:p.memberNote.trim()} : {}), ...(hasFriend ? {friendMemberId} : {}) });
   }
-  if (cfg.require_primary_technician !== false && !primarySelected) throw new ApiError(400,"BOOKING_PRIMARY_TECHNICIAN_REQUIRED","每筆預約至少要有一位選擇主要技師。");
+  if (cfg.require_primary_technician !== false && normalized[0]?.technicianId !== primaryId) throw new ApiError(400,"BOOKING_PRIMARY_TECHNICIAN_REQUIRED","第一位本人必須預約主要技師。");
 
   const sr = await s.from("booking_services").select("*").in("id",[...serviceIds,STORE_SERVICE_ID]);
   if (sr.error) throw mapDbError(sr.error);

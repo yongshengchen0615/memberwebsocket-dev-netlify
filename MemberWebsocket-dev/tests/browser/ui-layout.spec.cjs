@@ -44,8 +44,9 @@ test.beforeAll(async()=>{
 test.afterAll(async()=>{await admin.close();await new Promise(r=>server.close(r));});
 async function fits(locator){const b=await locator.evaluate(el=>{const rect=el.getBoundingClientRect(),style=getComputedStyle(el);return {left:rect.left,right:rect.right,view:innerWidth,overflow:el.scrollWidth-el.clientWidth,clipsOverflow:['hidden','clip'].includes(style.overflowX)};});expect(b.left).toBeGreaterThanOrEqual(-1);expect(b.right).toBeLessThanOrEqual(b.view+1);if(!b.clipsOverflow)expect(b.overflow).toBeLessThanOrEqual(1);}
 async function capture(target,info,name,options={}){const file=info.outputPath(name+'.png');await target.screenshot({...options,animations:'disabled',path:file});await info.attach(name,{path:file,contentType:'image/png'});}
-for(const width of [320,390,1280])for(const theme of ['light','dark'])test(`shared layouts ${width} ${theme}`,async({page},info)=>{
- await page.setViewportSize({width,height:900});await page.emulateMedia({reducedMotion:'reduce'});await page.route('https://**',r=>r.abort());const errors=[];page.on('pageerror',e=>errors.push(e.message));let ticketStyle;
+for(const width of [320,390,768,844,1280])for(const theme of ['light','dark'])test(`shared layouts ${width} ${theme}`,async({page},info)=>{
+ const height=width===844?390:width===768?1024:900;
+ await page.setViewportSize({width,height});await page.emulateMedia({reducedMotion:'reduce'});await page.route('https://**',r=>r.abort());const errors=[];page.on('pageerror',e=>errors.push(e.message));let ticketStyle;
  for(const surface of surfaces){
   await page.goto(`${base}/${surface}/?theme=${theme}`);await expect(page.locator(`#${surface}View`)).toBeVisible();await fits(page.locator('.topbar'));
   // AC-031: the monthly disclosure stays visible on every member page.
@@ -54,6 +55,12 @@ for(const width of [320,390,1280])for(const theme of ['light','dark'])test(`shar
   await expect(page.locator('[data-member-monthly-tier-widget]')).toBeVisible();
   await expect(page.locator('[data-member-monthly-tier-widget] summary')).toContainText('本月階級優惠');
   if(surface==='member'){
+   const tierContrast=await page.locator('#membershipProgress .membership-progress-kicker').evaluate(el=>{
+    const card=el.closest('.membership-progress');
+    const lum=s=>s.match(/[\d.]+/g).slice(0,3).map(Number).map(v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;}).reduce((n,v,i)=>n+v*[.2126,.7152,.0722][i],0);
+    const fg=lum(getComputedStyle(el).color),bg=lum(getComputedStyle(card).backgroundColor);return (Math.max(fg,bg)+.05)/(Math.min(fg,bg)+.05);
+   });
+   expect(tierContrast,'membership loading card '+theme+' '+width).toBeGreaterThanOrEqual(4.5);
    await expect(page.locator('#openMemberFriends')).toBeVisible();
    await expect(page.locator('#memberFriendsModal')).toBeHidden();
    await page.locator('#openMemberFriends').click();
@@ -70,6 +77,12 @@ for(const width of [320,390,1280])for(const theme of ['light','dark'])test(`shar
    await expect(page.locator('#friendBookingRecipient, #bookingRecipientActions, #refreshFriends, #openBookingFriends, #bookingRecipientHelp')).toHaveCount(0);
    await page.locator('#bookingBenefitModal').evaluate(el=>el.classList.remove('hidden'));
    await expect(page.locator('#bookingBenefitModal')).toBeVisible();
+   const introContrast=await page.locator('#bookingBenefitIntro').evaluate(el=>{
+    const fg=getComputedStyle(el).color,bg=getComputedStyle(el.closest('.booking-benefit-modal-card')).backgroundColor;
+    const lum=s=>s.match(/[\d.]+/g).slice(0,3).map(Number).map(v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;}).reduce((n,v,i)=>n+v*[.2126,.7152,.0722][i],0);
+    const a=lum(fg),b=lum(bg);return (Math.max(a,b)+.05)/(Math.min(a,b)+.05);
+   });
+   expect(introContrast,'booking offer instructions in '+theme+' '+width).toBeGreaterThanOrEqual(4.5);
   }
   if(surface==='points'||surface==='booking'){
    const card=page.locator(surface==='booking'?'#bookingBenefitsList .ui-ticket':'#pointsView .ui-ticket').first();await expect(card).toBeVisible();await fits(card);

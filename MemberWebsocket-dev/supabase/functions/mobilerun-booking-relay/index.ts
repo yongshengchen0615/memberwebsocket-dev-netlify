@@ -110,7 +110,8 @@ Deno.serve(async request => {
       authorizeDestination: async entry=>await authorizeDispatch(entry)===true,
       authorizeReplyScan:async entry=>await replyCall('authorize',entry.dispatchLease,entry.id,entry.taskId??null,null,entry.chat,entry.references)===true,
       replySubmitBudget:entry=>replyCall('submit_budget',entry.dispatchLease,entry.id,null,null,entry.chat,entry.references),
-      onObservation: ({stage,elapsedMs,outcome})=>console.info(JSON.stringify({event:'mobilerun_relay_api_timing',stage,elapsedMs,outcome}))});
+      onObservation: ({stage,elapsedMs,outcome})=>console.info(JSON.stringify({event:'mobilerun_relay_api_timing',stage,elapsedMs,outcome})),
+      onNativeDiagnostic:({stage,outcome,httpStatus})=>console.info(JSON.stringify({event:'mobilerun_reply_native_diagnostic',stage,outcome,...(httpStatus===undefined?{}:{httpStatus})}))});
     await relayTick({queue,phone,
       onWarmContinuation:({elapsedMs,outcome}:{elapsedMs:number,outcome:string})=>console.info(JSON.stringify({event:'mobilerun_relay_warm_continuation',stage:'receipt_to_next_dispatch',elapsedMs,outcome})),
       onQueueWait:(elapsedMs: number)=>console.info(JSON.stringify({event:'mobilerun_relay_queue_wait',stage:'enqueue_to_claim',elapsedMs})),

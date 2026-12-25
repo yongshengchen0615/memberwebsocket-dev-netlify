@@ -814,6 +814,24 @@ for(const width of [390,1280])test('FRONTDESK_REJECTION_MODAL_'+width+' — on-s
  await expect(page).toHaveTitle('QA 櫃檯｜櫃檯工作台');
  const modal=page.locator('[role=dialog]'),phone=modal.locator('[data-phone-registration]');
  await expect(modal).toBeVisible();await expect(phone).toBeHidden();
+ // The color must be evaluated on the actual rendered field, not card decoration.
+ const readableControl=async locator=>{
+  const ratio=await locator.evaluate(el=>{
+   const rgb=s=>s.match(/[\d.]+/g).slice(0,3).map(Number);
+   const lum=s=>rgb(s).map(v=>v/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0);
+   const css=getComputedStyle(el),a=lum(css.borderTopColor),b=lum(css.backgroundColor);
+   return (Math.max(a,b)+.05)/(Math.min(a,b)+.05);
+  });
+  expect(ratio).toBeGreaterThanOrEqual(3);
+ };
+ const reasonPicker=modal.locator('[aria-label="選擇拒絕預約原因"]');
+ await readableControl(reasonPicker);
+ await reasonPicker.focus();
+ await page.keyboard.press('Tab');
+ await page.keyboard.press('Shift+Tab');
+ await expect(reasonPicker).toBeFocused();
+ await expect(reasonPicker).toHaveCSS('outline-style','solid');
+
  await expect(modal.getByRole('button',{name:'確認拒絕預約'})).toBeDisabled();
  await modal.locator('[aria-label="選擇拒絕預約原因"]').selectOption('technician_leave');
  await expect(phone).toBeHidden();
@@ -831,6 +849,7 @@ for(const width of [390,1280])test('FRONTDESK_REJECTION_MODAL_'+width+' — on-s
  await expect(phone.locator('.frontdesk-phone-service-option')).toHaveCount(0);
  const duration=phone.getByRole('combobox',{name:'衝突預約總時長'});
  await expect(duration).toHaveValue('60');
+ await readableControl(duration);
  await expect(duration.locator('option')).toHaveCount(custom?31:143);
  await expect(duration.locator('option[value="0"]')).toHaveCount(0);
  await expect(duration.locator('option[value="1430"]')).toHaveCount(custom?0:1);
@@ -840,6 +859,7 @@ for(const width of [390,1280])test('FRONTDESK_REJECTION_MODAL_'+width+' — on-s
  await expect(modal.getByRole('button',{name:'確認拒絕並登記現場預約'})).toBeEnabled();
  const time=phone.getByRole('combobox',{name:'衝突預約時間'});
  await expect(time).toHaveValue('11:00');
+ await readableControl(time);
  await expect(time.locator('option')).toHaveCount(custom?11:7);
  expect(await time.locator('option').evaluateAll(nodes=>nodes.map(n=>n.value)))
    .toEqual(custom?['11:00','11:06','11:12','11:18','11:24','11:30','11:36','11:42','11:48','11:54','12:00']
@@ -1966,6 +1986,7 @@ for (const scenario of ['hide open rejection', 'reauthenticate after an uncertai
   const different=scenario.startsWith('discard');
   const ids=[];
   const bootstraps=[];
+  let bookingReads=0;
   await page.route('https://fixture.supabase.co/**',async route=>{
    const b=route.request().postDataJSON();let data;
    if(b.action==='frontdesk.public')data={name:'測試商家',frontdesk:{enabled:true,liffId:'2010999999-desk',idlePolicyVersion:2,portalIdleMinutes:30}};
@@ -1973,9 +1994,9 @@ for (const scenario of ['hide open rejection', 'reauthenticate after an uncertai
     bootstraps.push(b);data={staff:{id:b.idToken==='verified-other'?'other-staff':'initial-staff',displayName:b.idToken==='verified-other'?'另一位櫃檯人員':'櫃檯人員',status:'approved',permissionMode:'review'}};
    }else if(b.action==='frontdesk.sync.status')data={revision:'1'};
    else if(b.action==='frontdesk.idle')data={active:true};
-   else if(b.action==='frontdesk.bookings')data={bookings:((!same&&!different&&ids.length)||ids.length>1)?[]:[{
+   else if(b.action==='frontdesk.bookings'){bookingReads++;data={bookings:((!same&&!different&&ids.length)||ids.length>1)?[]:[{
      id:'10000000-0000-4000-8000-000000000001',status:'pending',updatedAt:'2026-12-08T00:00:00Z',
-     name:'測試預約',partySize:1,startAt:'2026-12-08T10:00:00',endAt:'2026-12-08T11:00:00',services:[{title:'測試服務',quantity:1}]}]};
+     name:'測試預約',partySize:1,startAt:'2026-12-08T10:00:00',endAt:'2026-12-08T11:00:00',services:[{title:'測試服務',quantity:1}]}]};}
    else if(b.action==='frontdesk.booking.update'){
     ids.push(b.requestId);if(ids.length===1)return route.abort('failed');data={booking:{status:b.status}};
    }else throw Error('UNEXPECTED_ACTION '+b.action);
@@ -1984,6 +2005,14 @@ for (const scenario of ['hide open rejection', 'reauthenticate after an uncertai
   page.on('dialog',dialog=>dialog.accept());
   await page.goto(base+'/frontdesk/?business=shop-a');
   await expect(page.locator('#bookings')).toContainText('測試預約');
+  // Observe the genuine foreground heartbeat before the intentional uncertain
+  // write. A pending write must suspend background refresh, so waiting for
+  // a new bootstrap after it starts would depend on an uncontrolled race.
+  const first=bootstraps[0];expect(first.portalIdle.operation).toBe('begin');
+  await expect.poll(()=>bootstraps.some(b=>b.portalIdle?.operation==='check')).toBe(true);
+  await expect.poll(()=>bookingReads).toBeGreaterThanOrEqual(2);
+  await expect(page.locator('#bookings')).toContainText('測試預約');
+  expect(assertIdleBootstrapSequence(bootstraps,1)).toEqual([first.portalIdle.key]);
   if(scenario==='hide open rejection'){
    await page.getByRole('button',{name:'拒絕預約',exact:true}).click();
    await expect(page.getByRole('dialog')).toContainText('原預約資料');
@@ -1991,8 +2020,7 @@ for (const scenario of ['hide open rejection', 'reauthenticate after an uncertai
    await page.getByRole('button',{name:'確認預約',exact:true}).click();
    await expect(page.getByRole('button',{name:'重試相同操作'})).toBeVisible();
   }
-  const first=bootstraps[0];expect(first.portalIdle.operation).toBe('begin');
-  await expect.poll(()=>bootstraps.some(b=>b.portalIdle?.operation==='check')).toBe(true);
+  expect(bootstraps.some(b=>b.portalIdle?.operation==='check')).toBe(true);
   expect(assertIdleBootstrapSequence(bootstraps,1)).toEqual([first.portalIdle.key]);
   const beforeHidden=bootstraps.length;
   expect(await page.evaluate(()=>window.liffActivity)).toEqual({init:1,login:0,logout:0,openWindow:0});
@@ -2190,14 +2218,18 @@ for(const [confirmed,modification] of [[false,true],[true,false],[false,false],[
  const reads=[],tech='20000000-0000-4000-8000-000000000001',bookingViews={allowConfirmedBookings:confirmed,allowModificationReview:modification};
  await page.route('https://static.line-scdn.net/**',r=>r.fulfill({contentType:'text/javascript',body:
   "window.liff={init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=> 'verified-staff'};"}));
- await page.route('https://fixture.supabase.co/**',route=>{
+ // Hold the first list response. Recording the request does not mean
+ // that the desk finished loading or that its buttons are focusable.
+ let releaseFirst;
+ const listResponse=new Promise(resolve=>{releaseFirst=resolve;});
+ await page.route('https://fixture.supabase.co/**',async route=>{
   const p=route.request().postDataJSON();let data;
   if(p.action==='frontdesk.public')data={name:'測試店',frontdesk:{enabled:true,liffId:'2010999999-desk'}};
   else if(p.action==='frontdesk.bootstrap')data={staff:{status:'approved',permissionMode:'review',...bookingViews},technicianWorkspace:true,sharedStores:[]};
   else if(p.action==='frontdesk.booking.technicians')data={business:'shop-a',storeName:'測試店',bookingViews,
    technicians:[{technicianId:tech,name:'10號',pendingCount:1,newCount:1}]};
   else if(p.action==='frontdesk.booking.technician.list'){
-   reads.push(p.status);data={bookings:[],nextCursor:null};
+   reads.push(p.status);if(reads.length===1)await listResponse;data={bookings:[],nextCursor:null};
   }else if(p.action==='frontdesk.sync.status')data={revision:'1',bookingViews};
   else throw Error(p.action);
   return route.fulfill({json:{ok:true,data}});
@@ -2213,14 +2245,27 @@ for(const [confirmed,modification] of [[false,true],[true,false],[false,false],[
   if(allowed)await tab.toBeVisible();else await tab.toBeHidden();
  }
  // Existing synchronization may refresh the same authorized queue on startup.
- await expect.poll(()=>[...new Set(reads)]).toEqual(['new']);
+ const initial=tabs.locator('[data-view=new]');
+ try{
+  await expect.poll(()=>[...new Set(reads)]).toEqual(['new']);
+  await expect(initial).toBeDisabled();
+ }finally{releaseFirst();}
+ // The first sync revision triggers a second authorized load. During that
+ // load the toolbar is hidden, even if its buttons are already unlocked.
+ await expect.poll(()=>reads.slice(0,2)).toEqual(['new','new']);
+ await expect(page.locator('.frontdesk-empty')).toBeVisible();
+ await expect(initial).toBeVisible();
+ await expect(initial).toBeEnabled();
  const geometry=await tabs.evaluate(nav=>({width:nav.clientWidth,scroll:nav.scrollWidth,rows:new Set([...nav.querySelectorAll('button:not([hidden])')].map(node=>node.offsetTop)).size}));
+ expect(geometry.width).toBeGreaterThan(0);
  expect(geometry.scroll).toBeLessThanOrEqual(geometry.width+1);
  if(confirmed&&modification)expect(geometry.rows).toBeGreaterThan(1);
  const allowed=modification?'modification':confirmed?'confirmed':null;
  if(allowed) {
   const destination=tabs.locator('[data-view='+allowed+']');
+  await expect(destination).toBeEnabled();
   await destination.focus();
+  await expect(destination).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(destination).toHaveAttribute('aria-pressed','true');
   await expect(destination).toContainText('目前查看');
@@ -2429,4 +2474,32 @@ test('ordinary desk shows the same expired-booking edit restriction while preser
  await expect(expired.getByRole('button',{name:'確認預約',exact:true})).toBeVisible();
  await expect(future.getByRole('button',{name:'修改預約',exact:true})).toBeVisible();
  expect(calls.filter(x=>x.action==='frontdesk.booking.edit.options')).toHaveLength(0);
+});
+
+// Render the genuine administration controls with an isolated read-only
+// fixture; no staff, sign-in, or setting write takes place in this check.
+for(const mode of ['light','dark'])test('UI-456 frontdesk settings control boundary '+mode,async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ await page.goto(base+'/frontdesk/');
+ await page.setContent('<link rel="stylesheet" href="'+base+'/theme.css"><link rel="stylesheet" href="'+base+'/frontdesk/styles.css"><link rel="stylesheet" href="'+base+'/admin/frontdesk-settings/frontdesk-settings-page.css"><main id="root"></main>');
+ await page.evaluate(mode=>{document.documentElement.dataset.frontdeskPage='true';document.documentElement.dataset.theme=mode;},mode);
+ await page.addScriptTag({url:base+'/frontdesk-conflict-cadence.js'});
+ await page.addScriptTag({url:base+'/admin/frontdesk-settings.js'});
+ await page.evaluate(()=>{
+  window.controlAuditCalls=[];
+  window.FrontdeskSettings.mount({root:document.getElementById('root'),business:'shop-a',request:async(action,body)=>{
+   window.controlAuditCalls.push(action);return{version:1,frontdesk:{},staff:[]};
+  }});
+ });
+ await page.locator('summary').click();
+ const input=page.locator('[name=loginChannelId]');
+ await expect(input).toBeVisible();
+ const measured=await input.evaluate(el=>{
+  const lum=s=>s.match(/[\d.]+/g).slice(0,3).map(Number).map(v=>v/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0);
+  const css=getComputedStyle(el),a=lum(css.borderTopColor),b=lum(css.backgroundColor);return (Math.max(a,b)+.05)/(Math.min(a,b)+.05);
+ });
+ expect(measured).toBeGreaterThanOrEqual(3);
+ await input.focus();
+ await expect(input).toHaveCSS('outline-style','solid');
+ expect(await page.evaluate(()=>window.controlAuditCalls.some(a=>/save|update|batch/.test(a)))).toBe(false);
 });

@@ -77,7 +77,7 @@ test('AC-008: admin cannot silently lose minimum from stale server response',asy
   await page.locator('#eventTicketMinBookingAmount').fill('800');
   await page.locator('#saveEventTicketButton').click();
   expect(issuanceConfirmations).toEqual([expect.stringContaining('只有成功使用／核銷才計入上限')]);
-  await expect(page.locator('#eventTicketFormMessage')).toContainText('後端未保留最低預約金額');
+  await expect(page.locator('#eventTicketFormMessage')).toContainText('未能完整儲存最低預約金額');
   await expect(page.locator('#eventTicketMinBookingAmount')).toHaveValue('800');
   expect(session.calls.filter(x=>x.action==='admin.event-tickets.save')).toHaveLength(1);
 });

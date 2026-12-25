@@ -1,7 +1,7 @@
 (() => {
   'use strict';
   const state = { submissions: [], records: [], filter: 'pending', selected: null, busy: false, generation: 0, options: null };
-  let recordsGeneration = 0, queueGeneration = 0, verifyBeforeWrite = false;
+  let recordsGeneration = 0, queueGeneration = 0, modeEpoch = 0, verifyBeforeWrite = false;
   let requiredScroll = null;
   const el = id => document.getElementById(id);
   async function request(action, payload = {}) {
@@ -48,7 +48,9 @@
     panel.append(section);
     el('accessibleAdminQueueReload').addEventListener('click', () => void refresh());
     section.querySelectorAll('[data-accessible-filter]').forEach(button => button.addEventListener('click', () => {
-      state.filter = ['pending','completed','all'].includes(button.dataset.accessibleFilter) ? button.dataset.accessibleFilter : 'pending';
+      const next = ['pending','completed','all'].includes(button.dataset.accessibleFilter) ? button.dataset.accessibleFilter : 'pending';
+      if (state.filter !== next) modeEpoch++;
+      state.filter = next;
       renderQueue();
     }));
     syncQueueMode();
@@ -139,6 +141,12 @@
     if (Number.isNaN(date.getTime())) return '';
     return date.toLocaleString('zh-TW',{timeZone:'Asia/Taipei',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',...options});
   }
+  function correctionEligible(record) {
+    return record.reviewStatus === 'completed' && record.bookingStatus === 'completed' &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(record.bookingId || '') &&
+      typeof record.bookingUpdatedAt === 'string' && Number.isFinite(Date.parse(record.bookingUpdatedAt)) &&
+      Number.isInteger(record.bookingPartySize) && record.bookingPartySize >= 1 && record.bookingPartySize <= 10;
+  }
   function renderQueue() {
     ensureQueue();
     const list = el('accessibleAdminQueueList');
@@ -221,7 +229,34 @@
         if (receipt.reviewStatus === 'pending') void open(receipt);
         else void openRecord(receipt);
       });
-      card.append(info,button); list.append(card);
+      card.append(info,button);
+      if (correctionEligible(receipt)) {
+        const correct = document.createElement('button');
+        correct.type = 'button'; correct.className = 'button button-outline accessible-admin-review-button';
+        correct.textContent = '更正已完成訂單';
+        const feedback = document.createElement('small'); feedback.setAttribute('role','status');
+        const scope = window.BusinessContext?.generation;
+        correct.addEventListener('click',async () => {
+          const epoch=modeEpoch;
+          const selected = () => epoch===modeEpoch && scope === window.BusinessContext?.generation &&
+            el('bookingAdminQueuePanel')?.getAttribute('data-queue-mode') === 'accessible';
+          const current = () => selected() && state.records.some(row => correctionEligible(row) &&
+            row.receiptId === receipt.receiptId && row.bookingId === receipt.bookingId &&
+            row.bookingUpdatedAt === receipt.bookingUpdatedAt && row.bookingPartySize === receipt.bookingPartySize);
+          if (correct.disabled || !current()) return;
+          correct.disabled=true; feedback.textContent='';
+          try {
+            if (!window.BookingCompletedCorrection?.openFromReceipt) throw Error('目前無法開啟更正，請重新讀取。');
+            await window.BookingCompletedCorrection.openFromReceipt({bookingId:receipt.bookingId,
+              updatedAt:receipt.bookingUpdatedAt,partySize:receipt.bookingPartySize}, {
+              current,selected,refresh:()=>refresh(),invalidate:()=>{if(selected())void refresh();}
+            });
+          } catch (error) { if (current()) feedback.textContent=error?.message || '無法開啟更正，請重新讀取。'; }
+          finally { if(correct.isConnected) correct.disabled=false; }
+        });
+        card.append(correct); info.append(feedback);
+      }
+      list.append(card);
     });
   }
   function ensureRecordModal() {
@@ -833,6 +868,7 @@
         detail:{submissions:state.submissions,records:state.records},
       }));
       else renderQueue();
+      return true;
     } catch {
       if (native && current() && status && reload) {
         status.textContent = '目前無法讀取快照審核。'; reload.hidden = false;
@@ -954,6 +990,7 @@
     renderQueue();
   });
   window.addEventListener('member-admin:booking-queue-mode-changed', event => {
+    if(event.detail?.mode!== 'accessible')modeEpoch++;
     syncQueueMode();
     if (!window.NativeAdminWorkbench) return;
     if (event.detail?.mode === 'accessible') void refresh();

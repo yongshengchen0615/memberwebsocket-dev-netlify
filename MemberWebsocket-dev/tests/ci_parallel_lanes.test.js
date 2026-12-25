@@ -58,17 +58,11 @@ test('browser baseline is sharded without filtering cases or increasing its time
   const browser = workflow.split('\n  browser-e2e:')[1].split('\n  browser-syntax:')[0];
   assert.match(browser, /timeout-minutes: 15\n/);
   assert.match(browser, /fail-fast: false\n/);
-  assert.match(browser, /shard: \[1, 2, 3, 4\]/);
+  assert.match(browser, /shard: \[1, 2, 3, 4, 5, 6\]/);
   const commands = [...browser.matchAll(/^        run: (.+)$/gm)].map(match => match[1]);
-  assert.deepEqual(commands.filter(command => command.startsWith('npm test')||command.includes('run-browser-shard')), [
-    'node scripts/run-browser-shard.mjs ${{ matrix.shard }}',
-  ], 'Each shard validates the complete unfiltered case inventory and runs its exact unique file assignment');
-  const runner = fs.readFileSync(path.join(__dirname,'../../scripts/run-browser-shard.mjs'),'utf8');
-  assert.match(runner,/assertInventory\(list\(\[\]\),files\)/);
-  assert.match(runner,/assertShardList\(inventory,list\(patterns\),group\.files\)/);
-  assert.match(runner,/spawnSync\('npm',\['test','--',\.\.\.patterns\]/);
-  assert.match(runner,/process\.exitCode=result\.status===null\?1:result\.status/);
-  assert.doesNotMatch(runner,/--grep|--retries|--max-failures|--pass-with-no-tests/);
+  assert.deepEqual(commands.filter(command => command.startsWith('npm test')), [
+    'npm test -- --shard=${{ matrix.shard }}/6',
+  ], 'Each shard must run the complete unfiltered suite exactly once');
   assert.doesNotMatch(browser, /continue-on-error|--grep|--retries|--max-failures/);
 });
 

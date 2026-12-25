@@ -5,7 +5,7 @@ export function bookingAdminDatabaseError(error) {
     return {
       status: 503,
       code: 'BOOKING_DATABASE_BUSY',
-      message: '資料庫暫時忙碌，請先重新整理確認預約狀態，再決定是否重試。',
+      message: '系統暫時忙碌，請先重新整理確認預約狀態，再決定是否重試。',
     };
   }
   if (error?.message === 'BOOKING_DISABLED_MEMBER_CONFIRM_REQUIRED') {
