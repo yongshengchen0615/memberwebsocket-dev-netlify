@@ -1,4 +1,5 @@
 {
+  "monthlyDisclosureCompactReview": "2026-12-26 #456：同版實際截圖於320窄版、288px卡片顯示箭頭孤立換行。只更新共用五頁快取及窄版收合箭頭與操作文字同一區；原頁面授權、票券、活動、日曆與預約流程及原瀏覽器案例保留，另加亮色320及實際箭頭定位斷言，候選待遠端驗證。",
   "companionBooking957Review": "2026-12-24：好友同行只由已登入本人預約；好友選擇以姓名顯示，無會員編號或電話。會員 DOM 選擇、重複及失效 2/2；一般/共用櫃檯 UI/LINE/權限回歸25/25、實際編輯投影與通知交易回歸通過；會員階級分離設定、四級顯示及舊客戶端保留42/42；會員入口13/13；實際結算及補正以原始主要技師與本人參與者、合格同行分鐘及原階級比例驗證。MEMBER_TIERS Chromium 現有旅程新增獨立百分比保存/讀回，另新增 AC-COMPANION-UI-001 手機320px名稱、重複選擇及溢出；最新確認：若主要技師實際服務的是符合資格的同行好友，正常點數/分鐘歸好友本人，預約人不領同一服務/同行獎勵。實際結算60分鐘/2點及更正−30分鐘/−1點、預覽與通知防誤報通過。最終實際 Chromium CI 與跨端驗收仍待執行，原旅程及其他斷言均保留。",
   "tutorial961Round2Review": "2026-12-24 #961 第二輪：會員五頁及註冊/續簽獨立教學由本頁安全示例直接完整操作，原頁 inert、無跨頁教學或實際交易，必要欄位/真實控制順序/模擬送出結果，退出/撤權/閒置失效清理。原管理工作流程與測試清單保留；本輪重建後同版遠端CI/真機必須重新取證。原 calendar/index.html SHA 已按實際新增資產重算。",
   "tutorial961Review": "2026-12-24：五個會員頁共用教學入口及資產版本更新，註冊/續簽新增手動入口；既有管理員工作流不變。會員教學由 member-p2 真實窄/寬/亮暗視窗與 member_first_use_tour 實際 DOM 主題／焦點／跨商家／功能權限／零交易測試覆核，現有 admin-human 旅程與安全斷言保留。",
@@ -243,7 +244,7 @@
     "admin/frontdesk-settings/frontdesk-settings-page.js": "05b93c07dd5ad8279edf2ebc13c5dae9e903636bddc782a1d185132c9e666ab4",
     "admin/frontdesk-settings/frontdesk-settings-page.css": "a7ab53c049696b81d03a7f16875061450def8419f92978be5f9dcbb5dab21772",
     "admin/calendar-scope-rules.js": "ccc0f6ae94860582563fe1e053a3a6e93856cd822cc7fe7c394b76d73f0d9513",
-    "calendar/index.html": "73414dcb93224c0f1d051d05b4151939323a59938614f52a5f5eed90d77f2786",
+    "calendar/index.html": "94c531d6209c4ecd04c6e6f2e028c6f794885fa0d8004c04f36c90af41a690ac",
     "calendar/app.js": "98711f640fb90e62d2c30af9189d4071af1c7efd5180e3e8c4c7fc5771d2877e",
     "supabase/functions/member-calendar-api/index.ts": "8da26c98d3bbbebf53d3b2594990c19f6ad6618b6d878724b56d55f6352dd659",
     "admin/calendar-navigation.js": "f20139b4a083fb7578f101fe0933212fe576f29e20859a54c5190929cba0ebe2",
