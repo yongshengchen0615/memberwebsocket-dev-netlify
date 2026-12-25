@@ -1024,3 +1024,141 @@ test('AC-REPLY-STALE-001: only an expired bound task missing at provider with a 
   assert.deepEqual(calls,release?['device','review']:expired&&!busy&&[404,410].includes(status)?['device']:[]);
  }
 });
+
+test('AC-REPLY-HANDOFF-001: both task modes end on a stable normal chat without keyboard, overlay or input',async()=>{
+ const {replyScanSpec}=await load();
+ for(const allowCapture of [true,false]){
+  const {task}=replyScanSpec({...scope,allowCapture});
+  assert.match(task,/before returning observed.*normal LINE chat.*exact header/i);
+  assert.match(task,/dismiss.*keyboard.*without typing.*sending/i);
+  assert.match(task,/search results.*preview.*menu.*overlay/i);
+  assert.match(task,/no focused editor.*stable/i);
+  assert.match(task,/chat_not_found.*chat itself.*reference/i);
+  assert.match(task,/within the existing step budget/i);
+ }
+});
+
+test('AC-REPLY-HANDOFF-002: invalid native screen is scoped to read stage, fail-closed, anonymous and bounded',async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const key='test-key-should-stay-private',deviceId='10000000-0000-4000-8000-000000000098';
+ const entry={...scope,id:a,dispatchLease:b,taskId:'scan-bound'};
+ const both=()=>screen([outgoing(a,msg(a),[460,185,1040,540]),incoming()]);
+ const check=async(states,stage,reason,expectedTaps,primary)=>{
+  const events=[],calls=[];let reads=0;
+  const phone=mobilerunPhone({key,deviceId,authorizeReplyScan:async()=>true,onNativeDiagnostic:e=>events.push(e),fetchImpl:async(url,o)=>{
+    calls.push([o.method,url.split('/').pop()]);
+    if(url.endsWith('/tasks/scan-bound'))return Response.json({task:{id:'scan-bound',deviceId,status:'completed',terminal:true,output:{outcome:'observed',chat:scope.chat,chatUnique:true,observations:[candidate(),candidate(b)]}}});
+    if(url.endsWith('/ui-state'))return Response.json(states[reads++]);
+    if(url.endsWith('/tap'))return Response.json({});
+    return Response.json({id:deviceId,state:'ready',platform:'android',activeTaskId:null});
+  }});
+  const out=await phone.inspectReplyScan(entry);
+  assert.deepEqual(out.candidates,[]);assert.deepEqual(out.review,[a,b]);assert.equal(out.nativeReview,undefined);
+  assert.equal(reads,states.length);assert.deepEqual(calls.filter(([method])=>method!=='GET'),expectedTaps?[['POST','tap']]:[]);
+  assert.ok(events.some(e=>e.outcome===primary),primary);
+  assert.deepEqual(events.filter(e=>e.stage.startsWith('native_screen_')),[{stage,outcome:reason}]);
+  for(const value of [key,deviceId,a,b,scope.chat,'私人資料',candidate().replyText,entry.taskId])assert.ok(!JSON.stringify(events).includes(value));
+ };
+ const cases=[
+  ['state_missing',()=>null],['state_missing',s=>{delete s.phone_state;}],
+  ['app_mismatch',s=>{s.phone_state.packageName='私人資料';}],
+  ['input_unknown',s=>{delete s.phone_state.isEditable;}],['input_unknown',s=>{s.phone_state.keyboardVisible='false';}],
+  ['keyboard_visible',s=>{s.phone_state.keyboardVisible=true;}],['editor_active',s=>{s.phone_state.isEditable=true;}],
+  ['dimensions_invalid',s=>{s.device_context.screen_bounds.width=0;}],
+  ['tree_invalid',s=>{s.a11y_tree.children.push(null);}],
+  ['header_unavailable',s=>{s.a11y_tree.children.shift();}],
+  ['header_ambiguous',s=>{s.a11y_tree.children.push(structuredClone(s.a11y_tree.children[0]));}],
+  ['header_mismatch',s=>{s.a11y_tree.children[0].text='私人資料';}],
+  ['header_clipped',s=>{s.a11y_tree=native('list','',[0,120,1080,2400],s.a11y_tree.children,{isScrollable:true});}],
+  ['viewport_unknown',s=>{s.a11y_tree.children.push(native('list','',[0,1000,1150,2000],[outgoing(b,'私人資料',[460,1200,1040,1450])],{isScrollable:true}));}]
+ ];
+ for(const [reason,mutate] of cases){
+  const state=both();
+  await check([mutate(state)===null?null:state],'native_screen_before',reason,0,'screen_invalid');
+ }
+ await check([both(),screen([incoming()],'私人資料')],'native_screen_after','header_mismatch',0,'co_visible_changed');
+ await check([screen([incoming()]),null],'native_screen_after','state_missing',1,'original_screen_invalid');
+});
+
+test('AC-REPLY-JUMP-001: one scoped reservation hands off before tap; the preview is never the proof',async()=>{
+ const {replyScanSpec,verifiedReplyDecisions}=await load();
+ for(const allowCapture of [true,false]){
+  const {task,outputSchema}=replyScanSpec({...scope,references:[a],allowCapture});
+  assert.match(task,/native_quote_ready.*do not tap/i);
+  assert.match(task,/service.*tap.*預約識別碼：.*original/i);
+  assert.ok(outputSchema.properties.observations.items.properties.anchor.anyOf[1].properties.jumpAction.enum.includes('native_quote_ready'));
+ }
+ const pending=candidate(a,{originalCreated:false,anchor:{jumpAction:'native_quote_ready',chatAfterJump:'',originalOutgoing:false,originalReferenceLine:''}});
+ assert.deepEqual(verifiedReplyDecisions({...scope,references:[a]},{outcome:'observed',chat:scope.chat,chatUnique:true,observations:[pending]}),[]);
+});
+
+test('AC-REPLY-JUMP-002: one authenticated tap binds the exact original code before deciding and never guesses a booking',async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const deviceId='10000000-0000-4000-8000-000000000098';
+ const entry={...scope,references:[a],id:a,dispatchLease:b,taskId:'scan-bound'};
+ const marker={jumpAction:'native_quote_ready',chatAfterJump:'',originalOutgoing:false,originalReferenceLine:''};
+ const label='預約識別碼：',line=label+a,full=line+'\n日期：2026-12-28\n時間：10:00\n項目：合成',short=label+a.slice(0,12)+'…';
+ const reply='預約成功',quote=(text=line,wording=reply)=>incoming(a,wording,text);
+ const positive={taps:1,reads:2,decision:'success'};
+ for(const t of [
+  {name:'only identifier in preview',...positive},
+  {name:'abbreviated native preview with specific prefix',preview:short,...positive},
+  {name:'abbreviated body',preview:line+'\n日期：2026-12…',...positive},
+  {name:'full legacy original',preview:msg(a),after:screen([outgoing(a)]),...positive},
+  {name:'clipped reference after jump',after:screen([outgoing(a,short+'\n日期：2026-12-28\n時間：10:00')]),taps:1,reads:2},
+  {name:'not the jumped code',after:screen([outgoing(b)]),taps:1,reads:2},
+  {name:'duplicate reference lines',after:screen([outgoing(a,full+'\n'+line)]),taps:1,reads:2},
+  {name:'cancellation',after:screen([outgoing(a,full+'\n-----取消預約-----')]),taps:1,reads:2},
+  {name:'wrong room',after:screen([outgoing(a,full)],'別群'),taps:1,reads:2},
+  {name:'outgoing not new',before:screen([quote(),outgoing(a,full,[460,180,1040,510])]),reads:1},
+  {name:'copied code only',after:screen([outgoing(a,line)]),taps:1,reads:2},
+  {name:'incoming copy',after:screen([outgoing(a,full,[70,500,560,1100])]),taps:1,reads:2},
+  {name:'partial preview would match adjacent original',preview:short,after:screen([outgoing(a,full),outgoing(b,msg(b),[460,1160,1040,1500])]),taps:1,reads:2},
+  {name:'partial preview with wrong visible text',preview:line+'\n日期：2026-03…',taps:1,reads:2},
+  {name:'conflicting quote after jump',after:screen([outgoing(a,full,[460,180,1040,510]),quote(line,'無法登記')]),taps:1,reads:2},
+  {name:'same original card still visible after jump',after:screen([outgoing(a,full,[460,180,1040,510]),quote()]),...positive},
+  {name:'unmarked longer body after jump',preview:full.slice(0,-1),taps:1,reads:2},
+  {name:'second code with whitespace',after:screen([outgoing(a,full+'\n 預約識別碼：'+b)]),taps:1,reads:2},
+  {name:'other message partly hidden by screen edge',preview:short,after:screen([outgoing(a,full),outgoing(b,msg(b),[460,2100,1040,2500])]),taps:1,reads:2},
+  {name:'wrong preview',preview:label+b,reads:1},
+  {name:'missing quote reference',preview:'一般對話',reads:1},
+  {name:'no code fragment',preview:label+'…',reads:1},
+  {name:'ordinary success',before:screen([outgoing(a,reply,[70,500,560,1100])]),reads:1},
+  {name:'ambiguous quoted reply',before:screen([quote(),quote()]),reads:1},
+  {name:'actual reply differs',before:screen([quote(line,'尚未預約成功')]),reads:1},
+  {name:'ambiguous observation',twice:true},
+  {name:'multiple scoped references',refs:[a,b]},
+  {name:'agent supplies unverified anchor',marker:{...marker,originalReferenceLine:line}},
+  {name:'dismissed keyboard not established',before:{...screen([quote()]),phone_state:{packageName:PKG,keyboardVisible:true,isEditable:false}},reads:1},
+  {name:'authority lost before tap',reads:1,revokeAt:4},
+  {name:'authority lost after tap',reads:1,taps:1,revokeAt:5},
+  {name:'authority lost before commit',reads:2,taps:1,revokeAt:6},
+  ...['尚未預約成功','收到','可以嗎？','如果有空就幫您安排'].map(wording=>({name:wording,wording,taps:1,reads:2,decision:'unclear'})),
+  {name:'declined',wording:'目前客滿',classification:'not_success',taps:1,reads:2,decision:'not_success'}
+ ]){
+  let reads=0,taps=0,checks=0;const points=[];
+  const obs=candidate(a,{replyText:t.wording??reply,originalCreated:false,anchor:t.marker??marker,classification:t.classification??'success'});
+  const phone=mobilerunPhone({key:'mock',deviceId,authorizeReplyScan:async()=>++checks<(t.revokeAt??Infinity),fetchImpl:async(url,opts)=>{
+    if(url.endsWith('/tasks/scan-bound'))return Response.json({task:{id:'scan-bound',deviceId,status:'completed',terminal:true,output:{outcome:'observed',chat:scope.chat,chatUnique:true,observations:t.twice?[obs,obs]:[obs]}}});
+    if(url.endsWith('/ui-state'))return Response.json(++reads===1?t.before??screen([quote(t.preview,obs.replyText)]):t.after??screen([outgoing(a,full)]));
+    if(url.endsWith('/tap')){taps++;points.push(JSON.parse(opts.body));return new Response(null,{status:204});}
+    return Response.json({id:deviceId,state:'ready',platform:'android',activeTaskId:null});
+  }});
+  const actual=await phone.inspectReplyScan({...entry,references:t.refs??entry.references});
+  assert.equal(reads,t.reads??0,t.name);assert.equal(taps,t.taps??0,t.name);
+  assert.deepEqual(points,t.taps?[{x:335,y:720}]:[],t.name);
+  assert.deepEqual(actual.candidates,t.decision==='success'?[a]:[],t.name);
+  assert.equal(actual.nativeReview?.decision,t.decision,t.name);
+  if(t.decision)assert.equal(actual.nativeReview.reference,a);
+ }
+});
+
+test('AC-REPLY-JUMP-003: opening an authorized room never means searching messages for a copied code',async()=>{
+ const {replyScanSpec}=await load();
+ for(const allowCapture of [true,false])for(const references of [[a],[a,b]]){
+  const {task}=replyScanSpec({...scope,references,allowCapture});
+  assert.match(task,/never copy, type or paste.*identifier.*message search/i);
+  assert.match(task,/never use search results.*jump/i);
+  assert.doesNotMatch(task,/targeted native lookup/i);
+ }
+});
