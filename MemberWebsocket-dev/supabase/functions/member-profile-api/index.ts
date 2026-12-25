@@ -143,6 +143,11 @@ function ensureProfileEditable(member: any): void {
   }
 }
 
+function memberProfileComplete(member: any): boolean {
+  return member.membership_status === "active" && Boolean(member.birthday
+    && isValidPhone(normalizePhone(member.phone)) && asText(member.surname,40)
+    && ["mr","ms"].includes(asText(member.salutation,10).toLowerCase()));
+}
 async function profileFor(supabase: SupabaseClient, member: any, includeTierPresentations = false): Promise<Json> {
   const [settings, total] = await Promise.all([tierSettings(supabase), serviceMinutesTotal(supabase, member.id)]);
   let current = settings[0] || { tier_key: "general", tier_label: "銅級會員", required_service_minutes: 0, style_key: "forest" };
@@ -168,7 +173,7 @@ async function profileFor(supabase: SupabaseClient, member: any, includeTierPres
     surname,
     salutation,
     salutationLabel: salutation === "mr" ? "先生" : salutation === "ms" ? "小姐" : "",
-    profileComplete: member.membership_status === "active" && Boolean(member.birthday && isValidPhone(normalizePhone(member.phone)) && surname && ["mr", "ms"].includes(salutation)),
+    profileComplete: memberProfileComplete(member),
     membershipRequired: member.membership_status !== "active",
     serviceMinutesTotal: total,
     tierKey: current.tier_key,
@@ -187,12 +192,13 @@ async function profileFor(supabase: SupabaseClient, member: any, includeTierPres
     },
   };
 }
-async function termsForMember(supabase: SupabaseClient, member: any): Promise<{ terms: any; consentRequired: boolean }> {
+async function termsForMember(supabase: SupabaseClient, member: any, includeContent = true): Promise<{ terms: any; consentRequired: boolean }> {
   const scopes = member?.is_test_account === true ? ["e2e", "production"] : ["production"];
   let terms: any = null;
   for (const scope of scopes) {
     let query = supabase.from("membership_terms")
-      .select("id,scope,e2e_member_id,version,title,summary,body,required,effective_at,reconsent_existing,activated_at")
+      .select(includeContent ? "id,scope,e2e_member_id,version,title,summary,body,required,effective_at,reconsent_existing,activated_at"
+        : "id,scope,e2e_member_id,version,required,effective_at,reconsent_existing,activated_at")
       .eq("scope", scope)
       .eq("status", "active");
     if (scope === "e2e") query = query.eq("e2e_member_id", member.id);
@@ -572,12 +578,20 @@ serveBusiness('member-profile-api',async (request: Request) => {
     if (action === "user.member.bootstrap") {
       // Both reads use the same authenticated member, with no dependency on
       // each other. Do not emit a card if either required read fails.
-      const [profile, consent] = await Promise.all([
+      // A complete active member's first screen needs the consent decision,
+      // not the title, summary or potentially large terms body. Both reads
+      // still use the same verified member and run concurrently.
+      const compactCandidate=body.view === "first-screen" && member.status === "active" && memberProfileComplete(member);
+      const [profile, initialConsent] = await Promise.all([
         profileFor(supabase, member),
-        termsForMember(supabase, member),
+        termsForMember(supabase, member, !compactCandidate),
       ]);
-      const firstScreen = body.view === "first-screen" && member.status === "active"
-        && profile.profileComplete === true && profile.membershipRequired === false && !consent.consentRequired;
+      // A required consent or any unexpected non-compact profile must get a
+      // fresh full terms/consent snapshot; never show a metadata-only contract
+      // or reuse a stale version after the current terms change.
+      const consent=compactCandidate&&(initialConsent.consentRequired || profile.profileComplete!==true || profile.membershipRequired!==false)
+        ? await termsForMember(supabase, member) : initialConsent;
+      const firstScreen = compactCandidate && profile.profileComplete === true && profile.membershipRequired === false && !consent.consentRequired;
       const base = { profile, phoneVerificationRequired: requirePhoneOtp(), consentRequired: consent.consentRequired };
       return response(origin, { ok: true, status: 200, data: firstScreen ? base : {
         ...base, terms: consent.terms,

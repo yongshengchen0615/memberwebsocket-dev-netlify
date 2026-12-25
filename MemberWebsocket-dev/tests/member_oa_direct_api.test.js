@@ -9,8 +9,8 @@ async function harness(slug,options={}){
  const {requireMemberOaBeforeActivation}=await import('../supabase/functions/_shared/member-oa-registration-gate.mjs');
  const member={id:'member-a',line_user_id:lineUser,member_code:'MA',display_name:'Synthetic',status:'active',membership_status:'pending',created_at:'2026-01-01T00:00:00Z'};
  if(options.active)Object.assign(member,{membership_status:'active',birthday:'1990-01-01',phone:'+886912345678',surname:'林',salutation:'mr'});
- const terms={id:'terms-a',version:'v1',status:'active',scope:'production',required:true,effective_at:'2020-01-01T00:00:00Z',activated_at:options.reconsent?'2026-03-01T00:00:00Z':'2020-01-01T00:00:00Z',reconsent_existing:options.reconsent===true,title:'最新條款',summary:'概要',body:'完整會員條款。'.repeat(1000)};
- let consent=false,endpoint;const calls=[];
+ let terms={id:'terms-a',version:'v1',status:'active',scope:'production',required:true,effective_at:'2020-01-01T00:00:00Z',activated_at:options.reconsent?'2026-03-01T00:00:00Z':'2020-01-01T00:00:00Z',reconsent_existing:options.reconsent===true,title:'最新條款',summary:'概要',body:'完整會員條款。'.repeat(1000)};
+ let consent=false,endpoint;const calls=[],termsReads=[];
  const db={
   async rpc(name,args){
    if(name==='consume_api_rate_limit')return{data:options.rateLimit!==false,error:null};
@@ -22,11 +22,21 @@ async function harness(slug,options={}){
    return{data:true,error:null};
   },
   from(table){
-   if(table==='membership_terms')options.onTermsRead?.();
+   if(table==='membership_terms'){
+    options.onTermsRead?.();
+    if(options.replaceTermsOnRead===termsReads.length+1)terms={...terms,id:'terms-b',version:'v2',body:'更新條款完整內容'};
+   }
    let row=table==='members'?member:table==='membership_terms'?terms:table==='test_mode_settings'?{maintenance_enabled:false}:null;
+   let columns='*';
    assert.ok(['members','membership_terms','membership_consents','membership_tier_settings','test_mode_settings','audit_logs','realtime_events'].includes(table),table);
-   const q={select(){return q;},eq(){return q;},order(){return Promise.resolve({data:[],error:null});},
-    maybeSingle(){return Promise.resolve({data:row,error:null});},single(){return Promise.resolve({data:row,error:null});},
+   const q={select(fields){columns=fields??'*';return q;},eq(){return q;},order(){return Promise.resolve({data:[],error:null});},
+    maybeSingle(){
+     if(table!=='membership_terms')return Promise.resolve({data:row,error:null});
+     const projected=columns==='*'?row:Object.fromEntries(columns.split(',').filter(k=>Object.hasOwn(row,k)).map(k=>[k,row[k]]));
+     termsReads.push({columns,bytes:Buffer.byteLength(JSON.stringify(projected),'utf8')});
+     if(options.termsErrorAt===termsReads.length)return Promise.resolve({data:null,error:{message:'synthetic read failure'}});
+     return Promise.resolve({data:projected,error:null});
+    },single(){return Promise.resolve({data:row,error:null});},
     update(patch){Object.assign(member,patch);row=member;return q;},insert(){return q;},then(resolve,reject){return Promise.resolve({data:row,error:null}).then(resolve,reject);}};
    return q;
   },
@@ -56,7 +66,7 @@ async function harness(slug,options={}){
  if(slug==='api')source=source.replace('export default { fetch:','globalThis.apiExport = { fetch:');
  vm.runInContext(stripTypeScriptTypes(source),context);
  if(slug==='api')endpoint=context.apiExport.fetch;
- return{member,calls,hasConsent:()=>consent,async call(patch={}){
+ return{member,calls,termsReads,hasConsent:()=>consent,async call(patch={}){
   const response=await endpoint(new Request('https://example.invalid',{method:'POST',headers:{'content-type':'application/json',origin:'https://integrated-marketing-platform--memberwebsocket-dev-netlify.netlify.app'},body:JSON.stringify({action:'user.member.profile.save',clientType:'member',idToken:'synthetic-verified-id',lineAccessToken:'synthetic-access-token',birthday:'1990-01-01',phone:'+886912345678',surname:'林',salutation:'mr',termsId:terms.id,termsVersion:terms.version,accepted:true,...patch})}));
   return{status:response.status,body:await response.json()};
  }};
@@ -139,4 +149,37 @@ test('member bootstrap starts the verified terms read while tier data is pending
    new Promise((_,reject)=>{deadline=setTimeout(()=>reject(new Error('Expected the terms query before releasing the gated tier query')),2000);}),
   ]);
  }finally{clearTimeout(deadline);release();await pending;}
+});
+
+test('AC-455-MEMBER-001: complete authorized compact first screen reads metadata only, not hidden full terms over the storage connection',async()=>{
+ const h=await harness('member-profile-api',{active:true});
+ const full=await h.call({action:'user.member.bootstrap'});
+ const compact=await h.call({action:'user.member.bootstrap',view:'first-screen'});
+ assert.equal(full.status,200);assert.equal(compact.status,200);
+ assert.deepEqual(compact.body.data.profile,full.body.data.profile);
+ assert.equal(compact.body.data.terms,undefined);
+ assert.equal(compact.body.data.consentRequired,false);
+ assert.equal(h.termsReads.length,2,'no extra lookup in either normal first screen');
+ assert.ok(h.termsReads[0].columns.split(',').includes('body'));
+ assert.ok(!h.termsReads[1].columns.split(',').includes('body'));
+ assert.ok(h.termsReads[0].bytes-h.termsReads[1].bytes>=21000,'synthetic 7000-character terms are not transferred for the compact path');
+});
+
+test('AC-455-MEMBER-002: required consent retains current full contents and a failed content reload never grants access',async()=>{
+ const h=await harness('member-profile-api',{active:true,reconsent:true,replaceTermsOnRead:2});
+ const res=await h.call({action:'user.member.bootstrap',view:'first-screen'});
+ assert.equal(res.status,200);assert.equal(res.body.data.consentRequired,true);
+ assert.equal(res.body.data.terms.id,'terms-b');assert.equal(res.body.data.terms.body,'更新條款完整內容');
+ assert.equal(h.termsReads.length,2);
+ assert.ok(!h.termsReads[0].columns.split(',').includes('body'));
+ assert.ok(h.termsReads[1].columns.split(',').includes('body'));
+ const blocked=await harness('member-profile-api',{active:true,reconsent:true,termsErrorAt:2});
+ const error=await blocked.call({action:'user.member.bootstrap',view:'first-screen'});
+ assert.equal(error.status,503);assert.equal(error.body.error.code,'TERMS_UNAVAILABLE');
+ assert.equal(error.body.data,undefined);
+ const initial=await harness('member-profile-api');
+ const join=await initial.call({action:'user.member.bootstrap',view:'first-screen'});
+ assert.equal(join.status,200);assert.equal(join.body.data.terms.body.length,7000);
+ assert.equal(initial.termsReads.length,1,'pending registration still loads full terms directly');
+ assert.ok(initial.termsReads[0].columns.split(',').includes('body'));
 });
