@@ -72,7 +72,7 @@
     const url = new URL(config.supabaseFunctionUrl);
     url.pathname = url.pathname.replace(/\/api\/?$/, '/platform-api');
     if (!url.pathname.endsWith('/platform-api') || url.protocol !== 'https:')
-      throw new Error('管理端 API 設定不正確。');
+      throw new Error('管理端服務入口設定不正確，請聯絡總管理員。');
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 20000);
     try {
@@ -84,7 +84,7 @@
       });
       let body;
       try { body = await response.json(); }
-      catch { throw Object.assign(new Error('無法確認伺服器回應。'), {uncertain: true,status:response.status}); }
+      catch { throw Object.assign(new Error('無法確認操作結果。'), {uncertain: true,status:response.status}); }
       if (!response.ok || body?.ok !== true) {
         throw Object.assign(new Error(body?.error?.message || '無法完成設定。'), {
           status: response.status, code: body?.error?.code,

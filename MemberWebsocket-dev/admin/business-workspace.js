@@ -332,7 +332,7 @@
   if(canUseNativeTicketVisibility(data)&&!document.getElementById('nativeTicketVisibilityScript')){
    const script=document.createElement('script');
    script.id='nativeTicketVisibilityScript';
-   script.src='./ticket-visibility.js?v=root-ticket-visibility-20261208-1';
+   script.src='./ticket-visibility.js?v=root-ticket-visibility-20261208-1&plain-copy=20261225-3';
    script.dataset.nativeWorkbenchOnly='true';
    script.addEventListener('error',()=>script.remove(),{once:true});
    document.head.append(script);

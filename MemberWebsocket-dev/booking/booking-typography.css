@@ -1,10 +1,10 @@
 /* Booking typography and text hierarchy overrides. Loaded last on the member booking page. */
 :root {
-  --booking-text: #17352e;
-  --booking-text-strong: #25362c;
-  --booking-text-muted: #65776f;
-  --booking-text-soft: #7a8881;
-  --booking-line: rgba(23, 53, 46, .10);
+  --booking-text: var(--theme-text, #17352e);
+  --booking-text-strong: var(--theme-text, #25362c);
+  --booking-text-muted: var(--theme-text-muted, #414944);
+  --booking-text-soft: var(--theme-text-subtle, #5d6761);
+  --booking-line: var(--theme-border, rgba(23, 53, 46, .10));
 }
 
 body {
@@ -287,7 +287,7 @@ textarea {
   gap: 8px;
   border: 1px solid var(--booking-line);
   border-radius: 12px;
-  background: #fff;
+  background: var(--theme-surface-raised, #fff);
 }
 
 .booking-confirm-summary .booking-confirm-contact-title {

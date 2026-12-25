@@ -54,7 +54,7 @@ test('member-tier visibility UI separates visibility from actual eligibility', (
   assert.match(tier, /eligible_only/);
   assert.match(tier, /higher_preview/);
   assert.match(tier, /不改變會員資格或實際使用權限/);
-  assert.match(tier, /伺服器仍會驗證會員等級及票券規則/);
+  assert.match(tier, /系統仍會驗證會員等級及票券規則/);
   assert.match(tier, /較高階級專屬內容會以鎖定狀態顯示/);
   assert.match(tier, /有尚未儲存的變更/);
   assert.doesNotMatch(tier, /admin\.roles\.save|admin\.permissions\.save/);

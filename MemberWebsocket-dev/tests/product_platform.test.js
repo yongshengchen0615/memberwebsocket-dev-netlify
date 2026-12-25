@@ -48,7 +48,7 @@ test('AC-004: real AES-GCM encrypts independently, binds tenant id and rejects t
   await assert.rejects(openCredentials(tenantId,a,Buffer.alloc(32,9).toString('base64')));
   const tampered=Buffer.from(a.data,'base64');tampered[0]^=1;
   await assert.rejects(openCredentials(tenantId,{...a,data:tampered.toString('base64')},encryptionKey));
-  for(const key of ['',Buffer.alloc(16).toString('base64'),'not-base64'])await assert.rejects(sealCredentials(tenantId,credentials,key),/金鑰/);
+  for(const key of ['',Buffer.alloc(16).toString('base64'),'not-base64'])await assert.rejects(sealCredentials(tenantId,credentials,key),{status:503,code:'CREDENTIAL_STORAGE_UNAVAILABLE',message:'目前無法安全讀取或保存 LINE 設定，請聯絡平台管理員。'});
 });
 test('AC-004: response projection excludes ciphertext, actor fields and unexpected secret columns',async()=>{
   const {publicTenant}=await shared('platform-policy.mjs');const safe=publicTenant({id:tenantId,envelope:{data:'hidden'},channel_access_token:'hidden',created_by:root,credentials_configured:true});

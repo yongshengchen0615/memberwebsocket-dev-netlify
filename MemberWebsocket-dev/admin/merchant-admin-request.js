@@ -21,7 +21,7 @@ async function apply(){
   await liff.init({liffId});
   if(!liff.isLoggedIn()){liff.login({redirectUri:location.href});return;}
   const idToken=liff.getIDToken();
-  if(!idToken)throw Error('請確認此商家 LIFF 啟用了 openid scope。');
+  if(!idToken)throw Error('無法確認此商家的 LINE 登入身分，請聯絡總管理員確認登入設定。');
   const cfgResponse=await fetch('/config.json',{cache:'no-store'});
   if(!cfgResponse.ok)throw Error('無法載入系統設定。');
   const cfg=await cfgResponse.json(),url=cfg.supabaseFunctionUrl;

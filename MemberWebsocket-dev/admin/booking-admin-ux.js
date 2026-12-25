@@ -62,7 +62,7 @@
     element.setAttribute('role', 'status');
     element.setAttribute('aria-live', 'polite');
     element.setAttribute('aria-atomic', 'true');
-    element.textContent = '正在處理預約操作… 請勿重複點擊，系統正在等待後端回覆。';
+    element.textContent = '正在處理預約操作… 請勿重複點擊，正在等待處理結果。';
     document.body.append(element);
     return element;
   }
@@ -152,7 +152,7 @@
     if (!operation || form.getAttribute('aria-busy') === 'true') return;
     const submit = form.querySelector?.('[type="submit"]');
     if (submit?.disabled) return;
-    if (!window.confirm(`請再次確認：${operation}？\n\n確認後才會傳送至後端，並以後端實際回應為準。`)) cancel(event);
+    if (!window.confirm(`請再次確認：${operation}？\n\n確認後才會送出，請以系統顯示的處理結果為準。`)) cancel(event);
   }, true);
 
   document.addEventListener('click', (event) => {
