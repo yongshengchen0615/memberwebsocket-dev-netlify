@@ -2800,3 +2800,48 @@ test('BOOKING_LINE_REPLY_MEMBER_NOTICE — ordinary admin sees only LINE reply m
  await expect(notice).toBeHidden();
  expect(calls(info.fixture,'admin.booking.status.update')).toHaveLength(0);
 });
+
+// Existing completed-editor path, entered from a bound snapshot instead of
+// a standard booking list. Synthetic record only; no new settlement.
+test('AC-SNAPSHOT-FIFTH-006 — linked snapshot correction reuses preview and applies one booking adjustment',async({page:p},info)=>{
+  await p.setViewportSize?.({width:390,height:780});
+  seedBooking(info.fixture,'completed');
+  const b=info.fixture.bookings[0];b.bookingId='aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa';b.bookingSource='member';
+  info.fixture.groups[b.bookingId]={partySize:1,participants:[{position:1,technicianName:'QA Tech',items:b.items}]};
+  info.fixture.accessibleRecords=[{receiptId:'receipt-qa',status:'bound',reviewStatus:'completed',bookingId:b.bookingId,bookingStatus:'completed',bookingUpdatedAt:b.updatedAt,bookingPartySize:1,memberName:'QA Member',updatedAt:version,serviceMinutes:30}];
+  await booking(p,'bookingAdminQueueSubtab');await click(p,'bookingAdminAccessibleMode');await p.locator('[data-accessible-filter="completed"]').click();
+  const record=p.locator('#accessibleAdminQueueList [data-receipt-id="receipt-qa"]');
+  await expect(record.getByRole('button',{name:'查看紀錄'})).toBeVisible();
+  await record.getByRole('button',{name:'更正已完成訂單'}).click();
+  const modal=p.locator('#bookingAdminCrudModal');await expect(modal).toBeVisible();
+  await expect(modal.locator('[data-correction-service="service-1"]')).toBeChecked();
+  await modal.getByRole('button',{name:'取消',exact:true}).click();await expect(modal).toBeHidden();
+  expect(calls(info.fixture,'admin.booking.completed.correct')).toHaveLength(0);
+  await record.getByRole('button',{name:'更正已完成訂單'}).click();await expect(modal).toBeVisible();
+  await modal.locator('[data-editable-selected] [data-correction-minutes]').fill('60');
+  await modal.locator('[data-correction-reason]').fill('QA snapshot correction');
+  p.removeAllListeners('dialog');p.on('dialog',dialog=>dialog.accept());
+  await modal.locator('button[type="submit"]').click();await expect(modal).toBeHidden();
+  expect(calls(info.fixture,'admin.booking.completed.preview')).toHaveLength(1);
+  expect(calls(info.fixture,'admin.booking.completed.correct')).toHaveLength(1);
+  expect(calls(info.fixture,'admin.booking.completed.correct')[0].payload.bookingId).toBe(b.bookingId);
+  expect(calls(info.fixture,'admin.booking.receipt.register')).toHaveLength(0);
+  expect(info.fixture.bookings).toHaveLength(1);expect(b.status).toBe('completed');
+  expect(b.items[0].unitDurationMinutes).toBe(60);
+});
+
+for(const [width,height] of [[320,340],[390,780],[844,390]])test(`AC-SNAPSHOT-FIFTH-001-${width}x${height} — close stays reachable after required return`,async({page:p},info)=>{
+  if(typeof p.setViewportSize!=='function')return; // Native geometry must be verified by Chromium, not DOM replay.
+  await p.setViewportSize({width,height});await seedAccessible(p,info.fixture);
+  await fill(p,'accessibleAdminDate',today());await fill(p,'accessibleAdminTime','10:03');
+  const modal=p.locator('#accessibleAdminModal'),scroll=modal.locator('.accessible-admin-review-layout');
+  const services=p.locator('[data-snapshot-participant="1"] .accessible-admin-service-list');
+  await services.scrollIntoViewIfNeeded();
+  const bounds=await scroll.boundingBox();await p.mouse.move(bounds.x+bounds.width/2,bounds.y+bounds.height/2);await p.mouse.wheel(0,900);
+  await expect(scroll.locator('.booking-required-scroll-notice')).toBeVisible();
+  const close=modal.locator('#accessibleAdminClose');
+  expect(await close.evaluate(button=>{const r=button.getBoundingClientRect(),v=window.visualViewport;const x=v?.offsetLeft||0,y=v?.offsetTop||0,w=v?.width||innerWidth,h=v?.height||innerHeight;return r.left>=x&&r.top>=y&&r.right<=x+w+1&&r.bottom<=y+h+1&&button.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));})).toBe(true);
+  await close.click();await expect(modal).toBeHidden();
+  expect(calls(info.fixture,'admin.booking.receipt.register')).toHaveLength(0);
+  expect(calls(info.fixture,'admin.booking.receipt.dismiss')).toHaveLength(0);
+});

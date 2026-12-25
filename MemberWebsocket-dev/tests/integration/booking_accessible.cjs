@@ -309,3 +309,35 @@ test('receipt registration is owner scoped, atomic, replay safe, records real po
     }
   } finally {await db.close();}
 });
+
+test('AC-SNAPSHOT-FIFTH-004: only a linked completed booking offers correction, preserving receipt history',async()=>{
+  const dom=new JSDOM('<section id="bookingAdminQueuePanel" data-queue-mode="accessible"></section>',{url:'https://example.test/admin/',runScripts:'outside-only',pretendToBeVisual:true});
+  const w=dom.window;
+  try {
+    const updatedAt='2026-12-25T03:00:00Z';
+    const bookingId='aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa';
+    w.MemberSystem={getSession:()=>({config:{},idToken:'fixture'}),request:async()=>({})};
+    w.eval(read('admin/booking-accessible-admin.js'));await tick();
+    const records=[
+      {receiptId:'receipt-valid',status:'bound',reviewStatus:'completed',bookingId,bookingStatus:'completed',bookingUpdatedAt:updatedAt,bookingPartySize:1},
+      {receiptId:'receipt-missing',status:'bound',reviewStatus:'completed',bookingId:'',bookingStatus:'completed',bookingUpdatedAt:updatedAt,bookingPartySize:1},
+      {receiptId:'receipt-stale',status:'bound',reviewStatus:'completed',bookingId,bookingStatus:'cancelled',bookingUpdatedAt:updatedAt,bookingPartySize:1},
+      {receiptId:'receipt-pending',status:'awaiting_review',reviewStatus:'pending',bookingId,bookingStatus:'pending',bookingUpdatedAt:updatedAt}
+    ];
+    w.dispatchEvent(new w.CustomEvent('admin:accessible-receipts-updated',{detail:{records,submissions:[records[3]]}}));
+    w.document.querySelector('[data-accessible-filter="all"]').click();
+    const buttons=id=>[...w.document.querySelectorAll(`[data-receipt-id="${id}"] button`)].map(button=>button.textContent);
+    assert.deepEqual(buttons('receipt-valid'),['查看紀錄','更正已完成訂單']);
+    assert.deepEqual(buttons('receipt-missing'),['查看紀錄']);
+    assert.deepEqual(buttons('receipt-stale'),['查看紀錄']);
+    assert.deepEqual(buttons('receipt-pending'),['開始審核']);
+    let captured;
+    w.BookingCompletedCorrection={openFromReceipt:async(_target,origin)=>{captured=origin;}};
+    w.document.querySelector('[data-receipt-id="receipt-valid"] button:last-child').click();
+    assert.equal(captured.current(),true);
+    w.document.querySelector('[data-accessible-filter="pending"]').click();
+    assert.equal(captured.current(),false,'switching filter invalidates the delayed correction');
+    w.document.querySelector('[data-accessible-filter="all"]').click();
+    assert.equal(captured.current(),false,'switching back must not reactivate the previous intent');
+  }finally{w.dispatchEvent(new w.Event('pagehide'));w.close();}
+});

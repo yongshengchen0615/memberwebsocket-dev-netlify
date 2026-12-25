@@ -2817,6 +2817,55 @@
     });
   }
 
+  // A completed snapshot is a receipt linked to an existing booking. Reuse
+  // the normal correction editor and CAS transaction, never register again.
+  let snapshotCorrectionLoading=false;
+  window.BookingCompletedCorrection=Object.freeze({async openFromReceipt(target, origin) {
+    const native=window.NativeAdminWorkbench;
+    const scope=window.BusinessContext?.generation;
+    const selected=()=>scope===window.BusinessContext?.generation && state.subtab==='queue' &&
+      state.queueMode==='accessible' && snapshotModeAllowed() && canConfigureBooking() && !parkedBooking() &&
+      Boolean(origin?.selected?.()) && (!native || Boolean(native.getSession()));
+    const current=()=>selected() && Boolean(origin?.current?.());
+    if (snapshotCorrectionLoading || state.busy || !current() || !els.bookingAdminCrudModal?.classList.contains('hidden')) return;
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(target?.bookingId||'') ||
+      !Number.isFinite(Date.parse(target?.updatedAt)) || !Number.isInteger(target?.partySize) || target.partySize<1 || target.partySize>10)
+      throw clientError('INVALID_BOOKING_ID','預約資料不完整，請重新讀取。');
+    snapshotCorrectionLoading=true;
+    try {
+      let booking,group,request;
+      if(native){
+        const result=await native.request('admin.booking.record.detail',{bookingId:target.bookingId,expectedUpdatedAt:target.updatedAt});
+        if(!current())return;
+        if(result?.bookingId!==target.bookingId||result.updatedAt!==target.updatedAt||result.frontdeskReplacement!==false||
+          result.contact?.bookingId!==target.bookingId||result.partySize!==target.partySize)
+          throw clientError('BOOKING_CONFLICT','預約已更新或不適用，請重新讀取。');
+        booking={bookingId:target.bookingId,updatedAt:target.updatedAt,status:'completed',bookingSource:'member',...result.contact};
+        group=result.group;
+        request=(action,payload)=>native.request(action,payload);
+      }else{
+        const data=await bookingRequest('admin.booking.bootstrap',{bookingId:target.bookingId});
+        if(!current())return;
+        booking=data?.bookings?.find(row=>row.bookingId===target.bookingId);
+        if(booking?.updatedAt!==target.updatedAt||booking.status!=='completed'||booking.bookingSource!=='member'||booking.frontdeskReplacement===true||!booking.memberId)
+          throw clientError('BOOKING_CONFLICT','預約已更新或不適用，請重新讀取。');
+        const details=await groupDetailsRequest('admin.booking.group.details',{bookingIds:[target.bookingId]});
+        if(!current())return;
+        group=details?.bookingGroups?.[target.bookingId];
+        const session=await context();
+        if(!current())return;
+        const expectedScope={generation:scope,business:session.config.business,idToken:session.idToken};
+        request=(action,payload,write)=>requestFunction('booking-admin-operations',action,payload,write,expectedScope);
+      }
+      if(!current()||!els.bookingAdminCrudModal.classList.contains('hidden'))return;
+      const people=group?.participants;
+      if(!Array.isArray(people)||group.partySize!==target.partySize||people.length!==target.partySize||
+        new Set(people.map(p=>p.position)).size!==target.partySize||people.some(p=>!Number.isInteger(p.position)||p.position<1||p.position>target.partySize||!Array.isArray(p.items)))
+        throw clientError('API_RESPONSE_ERROR','預約人資料不完整，請重新讀取。');
+      openCompletedBookingModal(booking,group,{current,selected,request,refresh:origin.refresh,invalidate:origin.invalidate});
+    }finally{snapshotCorrectionLoading=false;}
+  }});
+
   function openCompletedBookingModal(booking, group, native = null) {
     els.bookingAdminCrudModalTitle.textContent = '更正已完成訂單';
     els.bookingAdminCrudModalBody.innerHTML = '<form class="booking-admin-form booking-participant-items-form"><p>填寫每位客人的實際項目與分鐘。系統會預覽點數及會員服務時間的差額，確認後追加補正紀錄。</p><fieldset data-correction-fields><div data-correction-people></div><label>更正原因<input data-correction-reason required maxlength="500"></label></fieldset><div data-correction-preview role="status" aria-live="polite"></div><div data-modal-message class="form-message hidden"></div><div class="booking-admin-modal-actions"><button data-cancel class="button button-outline" type="button">取消</button><button class="button button-dark" type="submit">預覽並確認補正</button></div></form>';
@@ -2824,7 +2873,7 @@
     if(native){form.dataset.nativeBookingCorrection='true';nativeCorrectionCurrent=native.current;}
     const applicable=()=>!native||(native.current()&&form.isConnected&&!els.bookingAdminCrudModal.classList.contains('hidden'));
     const request=(action,payload,mutation)=>native
-      ? window.NativeAdminWorkbench.request(action,payload)
+      ? (native.request ? native.request(action,payload,mutation) : window.NativeAdminWorkbench.request(action,payload))
       : operationsRequest(action,payload,mutation);
     const people = group?.participants?.length ? group.participants : [{position:1,items:booking.items || []}];
     let requestId = '';
@@ -2894,7 +2943,7 @@
           showMessage(els.bookingAdminQueueMessage,refreshed?'已追加補正紀錄。':'已追加補正紀錄，請重新讀取預約。',refreshed?'success':'error');
       } catch(error) {
         if(!applicable())return;
-        if(native&&[401,403].includes(error?.status)){retry=false;rootQueueDenied(error);return;}
+        if(native&&[401,403].includes(error?.status)){retry=false;if(window.NativeAdminWorkbench)rootQueueDenied(error);else{closeModal(true);native.invalidate();}return;}
         if(native&&['API_RESPONSE_UNCERTAIN','BOOKING_CONFLICT','BOOKING_NOT_FOUND','INVALID_BOOKING_TRANSITION'].includes(error?.code)){
           retry=false;
           closeModal(true);

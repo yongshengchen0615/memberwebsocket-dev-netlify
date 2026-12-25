@@ -9347,3 +9347,32 @@ test('AC-952-SHARED-SETTINGS browser: common footer retains successful forwardin
   expect(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
  }
 });
+
+for(const mode of ['confirmed','stale','stale-filter','incomplete'])test('AC-SNAPSHOT-FIFTH-NATIVE — receipt opens original correction only with current complete detail: '+mode,async({page})=>{
+ const bookingId='70000000-0000-4000-8000-000000000072',updatedAt='2099-01-08T02:00:00.123456Z',next='2099-01-08T02:00:01.123456Z',serviceId='70000000-0000-4000-8000-000000000073';
+ const record={receiptId:'BR-'+'d'.repeat(32),status:'bound',reviewStatus:'completed',bookingId,bookingStatus:'completed',bookingUpdatedAt:updatedAt,bookingPartySize:1,memberName:'合成快照',serviceMinutes:30};
+ const adjustment={before:{serviceMinutes:30},after:{serviceMinutes:60},serviceMinutesDelta:30,pointDeltas:[]};
+ let stored=false, release, signal; const started=new Promise(resolve=>{signal=resolve;}),gate=new Promise(resolve=>{release=resolve;});
+ const {queueTab,calls}=await openRootPending(page,{
+  featureOverrides:{points:true},
+  onSnapshot:({body,ok})=>{expect(body.action).toBe('admin.booking.receipt.list');return ok({submissions:[],accessibleRecords:[{...record,bookingUpdatedAt:stored?next:updatedAt}]});},
+  onRecordDetail:async({body,ok})=>{expect(body).toMatchObject({bookingId,expectedUpdatedAt:updatedAt});signal();if(mode==='stale'||mode==='stale-filter')await gate;return ok({bookingId,updatedAt,frontdeskReplacement:false,contact:{bookingId},partySize:1,group:{partySize:1,participants:mode==='incomplete'?[]:[{position:1,technicianName:'合成技師',items:[{serviceId,serviceTitle:'推拿',quantity:1,unitDurationMinutes:30}]}]}});},
+  onCorrection:({body,ok})=>{expect(body).toMatchObject({bookingId,expectedUpdatedAt:updatedAt,participants:[{position:1,items:[{serviceId,minutes:60,quantity:1}]}]});if(body.action.endsWith('.preview'))return ok({adjustment,booking:{bookingId,updatedAt,status:'completed',memberId:bookingId}});expect(body.expectedPreview).toEqual(adjustment);stored=true;return ok({adjustment,booking:{bookingId,updatedAt:next,status:'completed'}});}
+ });
+ await queueTab.click();await page.locator('#bookingAdminAccessibleMode').click();await page.locator('[data-accessible-filter="completed"]').click();
+ await page.locator('#accessibleAdminQueueList').getByRole('button',{name:'更正已完成訂單',exact:true}).click();await started;
+ const modal=page.locator('#bookingAdminCrudModal');
+ if(mode==='stale'||mode==='stale-filter'){
+  if(mode==='stale')await page.locator('#bookingAdminStandardMode').click();
+  else {await page.locator('[data-accessible-filter="pending"]').click();await page.locator('[data-accessible-filter="completed"]').click();}
+  const late=page.waitForResponse(res=>res.request().method()==='POST'&&res.request().postDataJSON()?.action==='admin.booking.record.detail');
+  release();const response=await late;await response.finished();
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  await expect(modal).toBeHidden();expect(calls.filter(x=>x.action.startsWith('admin.booking.completed.'))).toHaveLength(0);return;
+ }
+ if(mode==='incomplete'){await expect(page.locator('#accessibleAdminQueueList')).toContainText('預約人資料不完整');await expect(modal).toBeHidden();expect(calls.filter(x=>x.action.startsWith('admin.booking.completed.'))).toHaveLength(0);return;}
+ await expect(modal).toBeVisible();await modal.getByLabel('推拿 實際分鐘').fill('60');await modal.locator('[data-correction-reason]').fill('核對實際分鐘');
+ page.once('dialog',dialog=>dialog.accept());await modal.getByRole('button',{name:'預覽並確認補正'}).click();await expect(modal).toBeHidden();
+ expect(calls.filter(x=>x.action==='admin.booking.completed.correct')).toHaveLength(1);expect(calls.filter(x=>x.action==='admin.booking.receipt.register')).toHaveLength(0);
+ expect(stored).toBe(true);
+});
