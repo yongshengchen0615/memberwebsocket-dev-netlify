@@ -685,13 +685,13 @@ test('starts a member booking with the configured primary from the calendar rost
  }finally{h.hold.release();}
 });
 
-test('removing the only primary guest returns to the first technician and discards unavailable services',async({page})=>{
+test('removing a guest keeps the required first technician and only its eligible services',async({page})=>{
  await page.setViewportSize({width:390,height:844});
  const h=await fixture(page,{technicianFilter:true,requiredPrimaryDated:true});
  try{
   h.hold.release();
-  // The third-round user requirement permits only explicitly checked named
-  // coworkers; choose the other one before exercising the same old rebound.
+  // The first member stays fixed even in a group; checked coworkers
+  // remain available only to companions. Removing one must not change the first.
   await page.locator('#bookingDateTechnicianFilter input[value="tech-body"]').check();
   await page.locator('#calendarGrid').locator(`[data-date="${h.open}"]`).click();
   await page.locator('#startDayBookingButton').click();
@@ -705,19 +705,21 @@ test('removing the only primary guest returns to the first technician and discar
   await pick('腳底服務');
   await page.getByRole('button',{name:'增加第二位預約人'}).click();
   await first.locator('summary').click();
-  await first.getByRole('button',{name:/移除.*腳底服務/}).click();
-  await technician(first).selectOption('tech-body');
-  await pick('指壓服務');
+  await expect(technician(first)).toBeDisabled();
+  await expect(technician(first)).toHaveValue('tech-foot');
+  await expect(technician(first).locator('option[value="tech-body"]')).toHaveCount(0);
+  await expect(first.getByRole('button',{name:'增加 指壓服務',exact:true})).toHaveCount(0);
   await second.locator('summary').click();
   await expect(technician(second)).toBeDisabled();
   await second.locator('.participant-gender-field select').selectOption('male');
-  await technician(second).selectOption('tech-foot');
+  await expect(technician(second).locator('option[value="tech-foot"]')).toBeDisabled();
+  await technician(second).selectOption('tech-body');
   await page.getByRole('button',{name:'移除第二位預約人'}).click();
   await expect(first).toHaveAttribute('open','');
   await expect(technician(first)).toHaveValue('tech-foot');
-  await expect(first.getByRole('status').filter({hasText:'已改為主要技師'})).toBeFocused({timeout:1500});
-  await expect(first.locator('.selected-service-item')).toHaveCount(0);
-  await expect(first.locator('#servicePicker .service-category-trigger')).toHaveText([/腳底/]);
+  await expect(technician(first)).toBeDisabled();
+  await expect(first.locator('.selected-service-item')).toContainText('腳底服務');
+  await expect(first.getByRole('button',{name:'增加 指壓服務',exact:true})).toHaveCount(0);
   await expect(page.locator('#submitBookingButton')).toBeDisabled();
   expect(h.requests.filter(a=>a.action==='user.booking.group.create')).toHaveLength(0);
  }finally{h.hold.release();}
@@ -1113,7 +1115,13 @@ for(const width of [390,1280]) test(`restricted primary-only group permits onsit
   await expect(secondTech.locator('option:checked')).toHaveText('現場安排女技師');
   await expect.poll(()=>h.requests.find(x=>x.participants?.length===2)?.participants.map(p=>[p.technicianId,p.gender])).toEqual([['tech-foot','male'],[null,'female']]);
   await first.locator('summary').click();
-  await firstTech.selectOption('');
+  await expect(firstTech).toBeDisabled();
+  // Losing the day's primary roster must still invalidate the guest's
+  // onsite option and submission. Use the existing synthetic roster event.
+  await page.evaluate(date=>window.dispatchEvent(new CustomEvent('booking:date-technicians-updated',{detail:{
+    date,technicianIds:['tech-body'],selectedTechnicianIds:['tech-foot'],primaryOnlyDefault:true
+  }})),h.open);
+  await expect(firstTech).toHaveValue('');
   await second.locator('summary').click();
   await expect(secondTech.locator('option[value="onsite"]')).toHaveCount(0);
   await expect(page.locator('#submitBookingButton')).toBeDisabled();

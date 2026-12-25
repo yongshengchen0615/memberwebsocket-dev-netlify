@@ -225,7 +225,8 @@ test('AC-COMPANION-GENDER-SCROLL — ordinary companion with eligible friends re
   await first.locator('summary').evaluate(el=>el.click());
   await expect(first).toHaveAttribute('open','');
   await first.locator('.participant-gender-field select').selectOption('male');
-  await first.locator('.participant-technician-field select').selectOption('tech-1');
+  await expect(first.locator('.participant-technician-field select')).toBeDisabled();
+  await expect(first.locator('.participant-technician-field select')).toHaveValue('tech-1');
   await page.evaluate(()=>window.dispatchEvent(new CustomEvent('booking:selection-changed',{detail:{items:[{serviceId:'service-1',quantity:1}]}})));
   await second.locator('summary').evaluate(el=>el.click());
   await expect(second).toHaveAttribute('open','');
