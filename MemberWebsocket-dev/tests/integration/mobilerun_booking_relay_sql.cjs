@@ -2260,16 +2260,19 @@ test('AC-REPLY-CONFIRM: real quoted-reply transaction invokes the existing membe
     }
     // AC-REPLY-MULTI-SCALE: distinct synthetic members, one leased cycle per
     // profile. Only the provider receipt and LINE accessibility trees are fake.
-    for(const size of [5,10]){
+    // The new handoff supplies no post-jump evidence. Only the native tap
+    // can expose the full outgoing original behind the reference-only preview.
+    for(const singleJump of [false,true])for(const size of [5,10]){
       await db.exec('savepoint scale_replies');
       const started=performance.now(),group=crypto.randomUUID(),batch=[];
       await db.query("update platform_private.mobilerun_reply_scans set status='cancelled' where status='queued'");
       await db.query("update platform_private.mobilerun_booking_relay_jobs set status='cancelled' where event_kind='created' and status='sent'");
       await db.query("update platform_private.mobilerun_reply_runtime set phone_cycle=$1,cycle_started_at=clock_timestamp() where singleton",[group]);
       for(let n=1;n<=size;n++){
-        const line='U'+String(100*size+n).padStart(32,'0');
+        const memberKey=100*size+n+(singleJump?10000:0);
+        const line='U'+String(memberKey).padStart(32,'0');
         const person=await one(`insert into ${os}.members(line_user_id,member_code,invite_code,status,membership_status,is_test_account)
-          values($1,$2,$3,'active','active',true) returning id v`,[line,'QA-SCALE-'+size+'-'+n,'ABEF'+String(100*size+n).padStart(6,'0')]);
+          values($1,$2,$3,'active','active',true) returning id v`,[line,(singleJump?'QA-JUMP-':'QA-SCALE-')+size+'-'+n,'ABEF'+String(memberKey).padStart(6,'0')]);
         await db.query(`update ${os}.members set is_test_account=false where id=$1`,[person]);
         await db.exec('set constraints all deferred');
         const time=String(8+n).padStart(2,'0')+':30',id=await bookingAt(os,person,osvc,time,line);
@@ -2301,7 +2304,7 @@ test('AC-REPLY-CONFIRM: real quoted-reply transaction invokes the existing membe
             const y=180+i*205;
             if(kind==='image')return node('chat_ui_row_image_message','',110,y,530,y+185);
             if(kind==='original')return node('chat_ui_row_text_message','',460,y,1040,y+190,[node('chat_ui_message_text',item.body,480,y+5,1020,y+185)]);
-            const anchor=kind==='quote'?[node('chat_ui_replied_original','',140,y+5,530,y+115,[node('chat_ui_content_text',item.body,150,y+10,515,y+110)])]:[];
+            const anchor=kind==='quote'?[node('chat_ui_replied_original','',140,y+5,530,y+115,[node('chat_ui_content_text',singleJump?'預約識別碼：'+item.ref:item.body,150,y+10,515,y+110)])]:[];
             return node('chat_ui_row_text_message','',110,y,565,y+190,[...anchor,node('chat_ui_message_text',text,140,y+120,530,y+185)]);
           })]}});
       for(let i=0;i<size;i++){
@@ -2314,8 +2317,10 @@ test('AC-REPLY-CONFIRM: real quoted-reply transaction invokes the existing membe
         assert.equal(await one("select public.mobilerun_reply_worker($1,$2,'bind',$3,$4) v",[other.id,warmLease,claim.id,task]),true);
         const timeout=size===5&&row.n===2,unclear=size===5&&row.n===3,cancel=size===5&&row.n===4;
         const qIndex=latest.findIndex(x=>x.kind==='quote'&&x.item.ref===ref),quote=latest[qIndex];
-        const observations=quote?[{reference:ref,quoteObserved:true,inbound:true,originalCreated:true,classification:unclear?'unclear':'success',
-          replyText:quote.text,anchor:{jumpAction:'native_quote',chatAfterJump:room,originalOutgoing:true,originalReferenceLine:'預約識別碼：'+ref}}]:[];
+        const observations=quote?[{reference:ref,quoteObserved:true,inbound:true,originalCreated:!singleJump,classification:unclear?'unclear':'success',
+          replyText:quote.text,anchor:singleJump?
+            {jumpAction:'native_quote_ready',chatAfterJump:'',originalOutgoing:false,originalReferenceLine:''}:
+            {jumpAction:'native_quote',chatAfterJump:room,originalOutgoing:true,originalReferenceLine:'預約識別碼：'+ref}}]:[];
         let reads=0,taps=0;
         const phone=mobilerunPhone({key:'synthetic-only',deviceId,authorizeReplyScan:entry=>
           one("select public.mobilerun_reply_worker($1,$2,'authorize',$3,$4,null,$5,$6::uuid[]) v",
@@ -2360,7 +2365,7 @@ test('AC-REPLY-CONFIRM: real quoted-reply transaction invokes the existing membe
         assert.equal(semantic,ok?'success':size===5&&n===3?'unclear':undefined);
         results.push([n,status,notices.length]);
       }
-      console.log('AC-REPLY-MULTI-SCALE',JSON.stringify({size,milliseconds:Math.round(performance.now()-started),results}));
+      console.log('AC-REPLY-MULTI-SCALE',JSON.stringify({size,singleJump,milliseconds:Math.round(performance.now()-started),results}));
       await db.exec('rollback to scale_replies; release scale_replies');
     }
 

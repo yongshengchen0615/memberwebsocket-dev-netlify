@@ -1,5 +1,5 @@
-import { replyScanSpec, verifiedReplyDecisions, nativeReviewCandidates, redactNativeReply } from './reply.mjs';
-import { nativeQuoteProof, nativeRoomMatches, nativeDiagnosticTarget, nativeDiagnosticOriginal } from './native-reply.mjs';
+import { replyScanSpec, pendingNativeJump, verifiedReplyDecisions, nativeReviewCandidates, redactNativeReply } from './reply.mjs';
+import { nativeQuoteProof, nativeJumpProof, nativeRoomMatches, nativeDiagnosticTarget, nativeDiagnosticOriginal } from './native-reply.mjs';
 import { validRelayDestination } from '../_shared/mobilerun-route-input.mjs';
 
 const HOST='https://api.mobilerun.ai/v1';
@@ -250,7 +250,8 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
         output.chatUnique!==true||!Array.isArray(output.observations)||output.observations.length>20)
         return {terminal:true,outcome:'uncertain',candidates:[],review:[],...(task.metrics?{metrics:task.metrics}:{})};
       const observations=verifiedReplyDecisions(entry,output);
-      const semanticCandidates=nativeReviewCandidates(entry,output,observations);
+      const pending=pendingNativeJump(entry,output);
+      const semanticCandidates=pending?[pending]:nativeReviewCandidates(entry,output,observations);
       let verified=null,nativeReview=null;
       // At most one independent native quote tap, and two UI reads under a
       // live exact task/merchant/device scope. Never trust generated coordinates.
@@ -276,7 +277,8 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
               const beforeInvalid=reason=>diagnostic('native_screen_before',reason);
               const afterInvalid=reason=>diagnostic('native_screen_after',reason);
               const visible=semanticCandidates.map((semantic,index)=>{
-                const {target,reason}=nativeQuoteProof(before,entry.chat,semantic.reference,semantic.text,index===0?beforeInvalid:undefined);
+                const inspect=semantic.afterJump?nativeJumpProof:nativeQuoteProof;
+                const {target,reason}=inspect(before,entry.chat,semantic.reference,semantic.text,index===0?beforeInvalid:undefined);
                 diagnostic('native_target',semantic.requiresDirectProof&&target&&target.directVerified!==true?'direct_required':reason);
                 return {semantic,target};
               }).filter(item=>item.target&&(!item.semantic.requiresDirectProof||item.target.directVerified===true));
@@ -301,15 +303,17 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
                   }
                 }
                 if(proved&&await allowed()){
-                  if(semantic.decision==='success')verified=ref;
+                  const decision=semantic.afterJump?semantic.afterJump():semantic.decision;
+                  if(decision==='success')verified=ref;
                   const text=redactNativeReply(semantic.text);
-                  if(text)nativeReview={reference:ref,decision:semantic.decision,text};
+                  if(text)nativeReview={reference:ref,decision,text};
                 }
               }
             }
           }
         }catch{/* Missing/denied/ambiguous native evidence never confirms. */}
       }
+      if(pending&&!verified)observations.push({reference:pending.reference,decision:'review'});
       return {terminal:true,outcome:'observed',candidates:verified?[verified]:[],
         review:observations.filter(row=>row.reference!==verified).map(row=>row.reference),...(nativeReview?{nativeReview}:{}),...(task.metrics?{metrics:task.metrics}:{})};
     },

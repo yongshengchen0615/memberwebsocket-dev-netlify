@@ -66,7 +66,7 @@ function rowDirection(bounds,quotes,texts,screen){
 }
 function exactLine(text,ref){
   if(typeof text!=='string'||text.length>4200)return false;
-  const lines=text.split('\n').filter(line=>/^預約識別碼[：:]/.test(line));
+  const lines=text.split('\n').filter(line=>/^\s*預約識別碼\s*[：:]/u.test(line));
   return lines.length===1&&lines[0]==='預約識別碼：'+ref&&!text.includes('-----取消預約-----')&&
     /^(?:預約)?日期：\d{4}[-/]\d{2}[-/]\d{2}$/m.test(text)&&/^(?:預約)?時間：\d{2}:\d{2}$/m.test(text);
 }
@@ -117,13 +117,37 @@ function originals(view,ref){return view.rows.filter(row=>row.direction==='outgo
 function visibleReferenceBodies(view,ref){
   return view.nodes.filter(n=>resource(n,'chat_ui_message_text')&&exactLine(n.text,ref)&&potentiallyVisible(view,n));
 }
-function quoteTargetDetails(view,ref,checkText){
+// A native preview selects a tap, never the booking. A clipped preview
+// must show a matching prefix and explicit ellipsis. Keep the visible text
+// in memory only, to reject jumps to an adjacent, unrelated original.
+function previewForJump(text,ref){
+  if(typeof text!=='string'||text.length>4200||text.includes('-----取消預約-----'))return null;
+  const clipped=/(?:…|[.]{3})$/u.test(text);
+  const visible=clipped?text.replace(/(?:…|[.]{3})$/u,''):text;
+  const codes=visible.split('\n').filter(line=>/^\s*預約識別碼\s*[：:]/u.test(line));
+  if(codes.length!==1||!codes[0].startsWith('預約識別碼：'))return null;
+  const code=codes[0].slice('預約識別碼：'.length);
+  if(code===ref)return {visible,partialId:false,prefix:clipped||visible===codes[0]};
+  if(!clipped||code.length<8||!ref.startsWith(code)||!visible.endsWith(codes[0]))return null;
+  return {visible,partialId:true,prefix:true};
+}
+const bookingBodies=view=>view.nodes.filter(n=>resource(n,'chat_ui_message_text')&&typeof n.text==='string'&&
+  /預約識別碼[：:]|-----取消預約-----/.test(n.text)&&potentiallyVisible(view,n));
+function relevantQuotes(view,ref){
+  return view.nodes.filter(n=>resource(n,'chat_ui_replied_original')&&potentiallyVisible(view,n)&&
+    descendants(n)?.some(c=>resource(c,'chat_ui_content_text')&&typeof c.text==='string'&&
+      (c.text.includes(ref)||previewForJump(c.text,ref))));
+}
+function quoteTargetDetails(view,ref,checkText,jumpStage=null){
+  const awaitingJump=jumpStage==='before';
   const rejected=reason=>({target:null,reason});
   if(!view)return rejected('screen_invalid');
+  if(awaitingJump&&bookingBodies(view).some(n=>n.text.includes(ref)))return rejected('original_already_visible');
   const visibleOriginals=originals(view,ref);
   const sameRefMessages=visibleReferenceBodies(view,ref);
-  const sameRefQuotes=view.nodes.filter(n=>resource(n,'chat_ui_replied_original')&&potentiallyVisible(view,n)&&
-    descendants(n)?.some(c=>resource(c,'chat_ui_content_text')&&exactLine(c.text,ref)));
+  const cites=text=>jumpStage?Boolean(previewForJump(text,ref)):exactLine(text,ref);
+  const sameRefQuotes=jumpStage?relevantQuotes(view,ref):view.nodes.filter(n=>resource(n,'chat_ui_replied_original')&&potentiallyVisible(view,n)&&
+    descendants(n)?.some(c=>resource(c,'chat_ui_content_text')&&cites(c.text)));
   if(sameRefMessages.length&&!visibleOriginals.length)return rejected('original_already_visible');
   if(!view.nativeRows)return rejected('no_native_rows');
   const matches=[],failures=new Set();
@@ -139,7 +163,7 @@ function quoteTargetDetails(view,ref,checkText){
     if(contents.length!==1){failures.add('quote_content_invalid');continue;}
     const cb=bounded(contents[0],view.screen);
     if(!cb||!contained(cb,qb)){failures.add('quote_geometry_invalid');continue;}
-    if(!exactLine(contents[0].text,ref)){failures.add('reference_not_exact');continue;}
+    if(!cites(contents[0].text)){failures.add('reference_not_exact');continue;}
     if(!withinViewport(view,quote,qb)||!withinViewport(view,reply,rb)||!withinViewport(view,contents[0],cb)){
       // A partially visible exact duplicate remains ambiguous; a quote
       // demonstrably outside the viewport cannot obscure a visible target.
@@ -161,14 +185,24 @@ function quoteTargetDetails(view,ref,checkText){
     const match=matches[0],original=visibleOriginals[0],body=original.texts[0];
     if(sameRefQuotes.length!==1||sameRefQuotes[0]!==match.quote||sameRefMessages.length!==1||sameRefMessages[0]!==body||
       !withinViewport(view,body,body.boundsInScreen)||!withinViewport(view,match.quote,match.quote.boundsInScreen)||
-      original.bounds.bottom>match.row.bounds.top||intersects(original.bounds,match.row.bounds)||body.text!==match.original)
+      original.bounds.bottom>match.row.bounds.top||intersects(original.bounds,match.row.bounds)||(jumpStage!=='after'&&body.text!==match.original))
       return rejected('original_already_visible');
     return {target:null,directVerified:true,directEvidence:{original:match.original,reply:match.reply},reason:'co_visible_verified'};
   }
-  if(matches.length===1){const {point,original}=matches[0];return {target:{point,original},reason:'unique_target'};}
+  if(matches.length===1){
+    const {point,original,quote}=matches[0];
+    if(awaitingJump){
+      if(sameRefQuotes.length!==1||sameRefQuotes[0]!==quote)return rejected('ambiguous_target');
+      return {target:{point,preview:previewForJump(original,ref),quoteText:original,reply:matches[0].reply},reason:'unique_target'};
+    }
+    return {target:{point,original},reason:'unique_target'};
+  }
   // Fixed reason only. This diagnostic never includes text, coordinates,
   // raw UI or counts from unrelated messages in a logged failure.
   return rejected(['ambiguous_target','reference_not_exact','quote_content_invalid','reply_text_invalid','quote_geometry_invalid','quote_shape_invalid'].find(x=>failures.has(x))??'no_incoming_quote');
+}
+export function nativeJumpProof(state,chat,ref,replyText,onInvalid){
+  return quoteTargetDetails(readScreen(state,chat,onInvalid),ref,text=>text===replyText,'before');
 }
 export function nativeQuoteProof(state,chat,ref,replyText,onInvalid){
   const proof=quoteTargetDetails(readScreen(state,chat,onInvalid),ref,text=>text===replyText);
@@ -193,7 +227,22 @@ export function nativeDiagnosticOriginal(state,chat,ref,target,onInvalid){
   const bodies=visibleReferenceBodies(view,ref);
   if(matches.length!==1||bodies.length!==1||bodies[0]!==matches[0].texts[0])return {verified:false,reason:'ambiguous_original'};
   if(!withinViewport(view,matches[0].texts[0],matches[0].texts[0].boundsInScreen))return {verified:false,reason:'original_not_found'};
-  if(matches[0].texts[0].text!==target.original)return {verified:false,reason:'original_content_mismatch'};
+  if(target.preview){
+    // exactLine above requires one entire identifier line from a new
+    // outgoing booking. Never fill missing characters from the scope.
+    const body=matches[0].texts[0],bookings=bookingBodies(view);
+    const competing=bookings.some(n=>n!==body&&(target.preview.partialId||n.text.includes(ref)));
+    if(competing)return {verified:false,reason:'ambiguous_original'};
+    const matchesPreview=target.preview.prefix?body.text.startsWith(target.preview.visible):body.text===target.preview.visible;
+    if(!matchesPreview)return {verified:false,reason:'original_content_mismatch'};
+    // A jump may leave the original card in view. Only that one exact
+    // card and reply may remain. A second or conflicting quote blocks it.
+    if(relevantQuotes(view,ref).length){
+      const remaining=quoteTargetDetails(view,ref,text=>text===target.reply,'after');
+      if(!remaining.directVerified||remaining.directEvidence.original!==target.quoteText)
+        return {verified:false,reason:'ambiguous_original'};
+    }
+  }else if(matches[0].texts[0].text!==target.original)return {verified:false,reason:'original_content_mismatch'};
   return {verified:true,reason:'original_verified'};
 }
 export function nativeQuoteOriginal(state,chat,ref,target){
