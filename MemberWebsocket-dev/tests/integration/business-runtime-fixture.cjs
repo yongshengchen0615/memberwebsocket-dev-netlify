@@ -6,7 +6,7 @@ const q=id=>'"'+id.replaceAll('"','""')+'"';
 const migrations=path.resolve(__dirname,'../../supabase/migrations');
 const root='U'+'1'.repeat(32);
 module.exports=async(options={})=>{
- const db=options.db||new PGlite({extensions:{btree_gist}});
+ let db=options.db||new PGlite({extensions:{btree_gist}});
  try{
   await db.exec(`${options.rolesCreated?'':'create role anon;create role authenticated;create role service_role bypassrls;create role authenticator;'}
    create schema extensions;create extension btree_gist with schema extensions;
@@ -51,6 +51,15 @@ module.exports=async(options={})=>{
    const a=(await db.query('select public.platform_submit_application($1,$2,$3) a',[actor,slug,slug])).rows[0].a;
    return(await db.query('select public.platform_approve_application($1,$2,$3,$4) t',[root,a.id,features,crypto.randomUUID()])).rows[0].t;
   };
-  return{db,approve,root};
+  // Only the fixture's own in-memory instance can be restarted. Keep the
+  // dump private and retain the same database for all existing merchants.
+  const restartPGlite=async()=>{
+   if(options.db)throw Error('EXTERNAL_DB_RESTART_NOT_ALLOWED');
+   const loadDataDir=await db.dumpDataDir('none');
+   await db.close();
+   db=new PGlite({extensions:{btree_gist},loadDataDir});
+   await db.exec('set search_path=public,extensions;');
+  };
+  return{get db(){return db;},approve,root,restartPGlite};
  }catch(e){if(e.query)e.query=e.query.slice(0,300);await db.close();throw e;}
 };
