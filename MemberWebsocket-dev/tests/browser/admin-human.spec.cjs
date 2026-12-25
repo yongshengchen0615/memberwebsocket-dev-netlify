@@ -227,6 +227,9 @@ test('MEMBER_360 — status and grant actions, then history workspace member sel
   await expect(p.locator('#memberUsageSelectedLabel')).toContainText('·');
 });
 test('MEMBER_FORCE_LOGOUT — click revokes only the selected member and refreshes presence',async({page:p},info)=>{
+  await openMember360(p);
+  await expect(p.locator('#memberRecordsOverview').getByRole('button',{name:'強制下線',exact:true})).toHaveCount(0);
+  await p.locator('#closeMemberRecordsModal').click();
   await p.locator('[data-action="force-logout"]').first().click();await expect.poll(()=>calls(info.fixture,'admin.member.force-logout').length).toBe(1);expect(info.fixture.members[0].isOnline).toBe(false);expect(info.fixture.members[1].isOnline).toBe(true);
 });
 test('MEMBER_TIERS — edit threshold, style and tier privileges, save and reload',async({page:p},info)=>{
