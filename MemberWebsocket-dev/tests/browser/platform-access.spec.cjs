@@ -8124,7 +8124,7 @@ test('AC-895-001 root relay editor edits only the opened merchant without queryi
  await expect(page.getByLabel('轉傳方式')).toHaveCount(0);
  expect(await page.evaluate(()=>window.relayCalls)).toEqual([{
   action:'platform.root.mobilerun.settings.read',body:{tenantId:'fixture-shop',includeQuota:true},
- },{action:'platform.root.mobilerun.reply.read',body:{tenantId:'fixture-shop'}}]);
+ }]);
  await expect(page.getByText('最近轉傳紀錄',{exact:true})).toHaveCount(0);
  await expect(page.getByRole('button',{name:'查詢轉傳紀錄'})).toHaveCount(0);
  expect(await page.evaluate(()=>window.relayCalls.some(c=>c.action.endsWith('.reports')))).toBe(false);
@@ -8204,8 +8204,8 @@ test('AC-895-002 platform renders the relay editor only inside each authorized m
   await page.keyboard.press('Escape');
   await expect(next).toHaveCount(0);
   expect(calls).toEqual([
-   ['platform.root.mobilerun.settings.read',a.id],['platform.root.mobilerun.reply.read',a.id],
-   ['platform.root.mobilerun.settings.read',b.id],['platform.root.mobilerun.reply.read',b.id],
+   ['platform.root.mobilerun.settings.read',a.id],
+   ['platform.root.mobilerun.settings.read',b.id],
   ]);
   capability=false;
   await page.locator('#rootSyncNow').click();
@@ -8252,7 +8252,6 @@ test('AC-895-004 saving a chat does not indicate forwarding for an unsupported m
  await expect(page.locator('#rootMerchantRelayDispatch')).toHaveText('尚未開放');
  expect(await page.evaluate(()=>window.relayCalls.map(call=>[call.action,call.body.tenantId]))).toEqual([
   ['platform.root.mobilerun.settings.read','fixture-new-shop'],
-  ['platform.root.mobilerun.reply.read','fixture-new-shop'],
   ['platform.root.mobilerun.settings.saveEnabled','fixture-new-shop'],
  ]);
  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
