@@ -237,9 +237,9 @@
     "booking/common.js": "dafa34e78e7ea66bfd5ba857a58c9187cf5cb47cf507bd38fa80558b7e2ab067",
     "admin/frontdesk-settings.js": "c73c4dd74f3418537dd59a5272863db28e98c0c9e0278e120e72895316d45fef",
     "frontdesk/app.js": "a305d2eba831c5bd9ab6ec4babef7b58b95fc34be81b42b3f438c9aa65fc1afb",
-    "frontdesk/styles.css": "0ff24b33c5445b775a9a5d03dcc0e3514968923f2c69d4ab3339b279cffc8a3d",
-    "frontdesk/index.html": "4a94261eb0fce35696ddf42364c42bc409126fb66174492f6de01a8d67247188",
-    "admin/frontdesk-settings/index.html": "8be6eb3229247ece9b257e2a871b7ca9896784feef0e675890bcbe8b53dfbfdb",
+    "frontdesk/styles.css": "81cb7e94195fcf6439a4bd7f28247d2c5f399c3d1c9f127fe329592f7a5108e3",
+    "frontdesk/index.html": "8d1ba1e6057aafa980e2936583522f900003b3b467dde23a6ac04ce660733aba",
+    "admin/frontdesk-settings/index.html": "592c3d987ab97b2391c1d1f6d6172ffe01d889ca121c597d4740ce41cb44eafc",
     "admin/frontdesk-settings/frontdesk-settings-page.js": "05b93c07dd5ad8279edf2ebc13c5dae9e903636bddc782a1d185132c9e666ab4",
     "admin/frontdesk-settings/frontdesk-settings-page.css": "a7ab53c049696b81d03a7f16875061450def8419f92978be5f9dcbb5dab21772",
     "admin/calendar-scope-rules.js": "ccc0f6ae94860582563fe1e053a3a6e93856cd822cc7fe7c394b76d73f0d9513",
@@ -1181,5 +1181,6 @@
   "crossDevicePlainCopyReview": "2026-12-25 UI-456：核對一般及總管理、櫃檯的15個現行操作頁／程式的使用者說明，將伺服器等字詞改成白話，保留未確認操作、原重試、授權、草稿與版本衝突警告、官方LINE欄位名稱；載入檔版本更新，所有原操作及 mapped browser journeys 保持不變，16項來源SHA256按候選實際檔重算；既有5個文字期望只改新文案，原版本斷言保留並新增獨立文案快取參數，其餘判斷不放寬，需同版完整回歸與審查。再覆核已發布服務回應、會員日曆及一般API僅改可見字串，原狀態/錯誤代碼、來源及授權保留，更新2個來源hash。遠端C5F同版瀏覽器一組證實空名單重讀造成切商家後權限編輯收合；保持成功空名單範圍綁目前登入、仍拉該商家設定、遲到舊登入不回寫，原讀取/授權不放寬；隔離4情境（含舊登入未讀完時新登入開頁，只接續一次合法讀取）及原瀏覽器案例追加禁止重讀斷言，待同版遠端驗證。",
   "crossDeviceAllEntrancesReview": "2026-12-25：以實際發布入口17頁盤點覆核全主題，舊預約管理轉址保留原目的地；獨立驗證頁文字依根字級放大。一般登入與設定錯誤僅白話替換，保留原錯誤代碼與授權。技師／共用櫃檯既有長文字操作測試保留全部原操作及斷言，增加亮暗、360、768及橫向與焦點對比；遠端實際結果仍需驗證。",
   "crossDeviceThemeStartupReview": "2026-12-25：四個櫃檯／技師入口原延遲 theme.js 至頁面解析完成，可能先呈現錯誤背景。統一沿用既有同步 head 初始化，仍由原 DOMContentLoaded 建立按鈕，不修改權限、主題儲存、既有業務腳本。17入口靜態測試及16實際HTML parser milestone、同源保存與重新整理隔離 Chromium fixture；fallback redirect 原路保留。遠端同版結果另查。",
-  "crossDeviceMemberFieldContrastReview": "2026-12-25：會員初次填寫及修改欄位原高權重邊框使用裝飾色，無法達必要3:1，沿用既有Material必要控制邊界色，焦點保留原主色、不改日期/電話/生日或授權。新增靜態雙主題對比與隔離實際會員頁窄版欄位、日期及修改對話框測試；遠端同版結果另查。"
+  "crossDeviceMemberFieldContrastReview": "2026-12-25：會員初次填寫及修改欄位原高權重邊框使用裝飾色，無法達必要3:1，沿用既有Material必要控制邊界色，焦點保留原主色、不改日期/電話/生日或授權。新增靜態雙主題對比與隔離實際會員頁窄版欄位、日期及修改對話框測試；遠端同版結果另查。",
+  "crossDeviceFrontdeskControlBoundaryReview": "2026-12-25：原獨立櫃檯及管理設定必要輸入邊界使用裝飾性色，實值亮1.35:1、暗殼1.74:1、暗modal2.04:1，改原--fd-muted neutral，分別6.05、8.89、8.26:1，設定用原主題text-muted，焦點原primary，未改checkbox/radio、停用、提交、拒絕、技師選擇或權限。既有實際拒絕預約瀏覽器390/1280增加對比焦點斷言、原業務斷言保留。"
 }

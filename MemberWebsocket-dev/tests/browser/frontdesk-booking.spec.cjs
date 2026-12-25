@@ -814,6 +814,24 @@ for(const width of [390,1280])test('FRONTDESK_REJECTION_MODAL_'+width+' — on-s
  await expect(page).toHaveTitle('QA 櫃檯｜櫃檯工作台');
  const modal=page.locator('[role=dialog]'),phone=modal.locator('[data-phone-registration]');
  await expect(modal).toBeVisible();await expect(phone).toBeHidden();
+ // The color must be evaluated on the actual rendered field, not card decoration.
+ const readableControl=async locator=>{
+  const ratio=await locator.evaluate(el=>{
+   const rgb=s=>s.match(/[\d.]+/g).slice(0,3).map(Number);
+   const lum=s=>rgb(s).map(v=>v/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0);
+   const css=getComputedStyle(el),a=lum(css.borderTopColor),b=lum(css.backgroundColor);
+   return (Math.max(a,b)+.05)/(Math.min(a,b)+.05);
+  });
+  expect(ratio).toBeGreaterThanOrEqual(3);
+ };
+ const reasonPicker=modal.locator('[aria-label="選擇拒絕預約原因"]');
+ await readableControl(reasonPicker);
+ await reasonPicker.focus();
+ await page.keyboard.press('Tab');
+ await page.keyboard.press('Shift+Tab');
+ await expect(reasonPicker).toBeFocused();
+ await expect(reasonPicker).toHaveCSS('outline-style','solid');
+
  await expect(modal.getByRole('button',{name:'確認拒絕預約'})).toBeDisabled();
  await modal.locator('[aria-label="選擇拒絕預約原因"]').selectOption('technician_leave');
  await expect(phone).toBeHidden();
@@ -831,6 +849,7 @@ for(const width of [390,1280])test('FRONTDESK_REJECTION_MODAL_'+width+' — on-s
  await expect(phone.locator('.frontdesk-phone-service-option')).toHaveCount(0);
  const duration=phone.getByRole('combobox',{name:'衝突預約總時長'});
  await expect(duration).toHaveValue('60');
+ await readableControl(duration);
  await expect(duration.locator('option')).toHaveCount(custom?31:143);
  await expect(duration.locator('option[value="0"]')).toHaveCount(0);
  await expect(duration.locator('option[value="1430"]')).toHaveCount(custom?0:1);
@@ -840,6 +859,7 @@ for(const width of [390,1280])test('FRONTDESK_REJECTION_MODAL_'+width+' — on-s
  await expect(modal.getByRole('button',{name:'確認拒絕並登記現場預約'})).toBeEnabled();
  const time=phone.getByRole('combobox',{name:'衝突預約時間'});
  await expect(time).toHaveValue('11:00');
+ await readableControl(time);
  await expect(time.locator('option')).toHaveCount(custom?11:7);
  expect(await time.locator('option').evaluateAll(nodes=>nodes.map(n=>n.value)))
    .toEqual(custom?['11:00','11:06','11:12','11:18','11:24','11:30','11:36','11:42','11:48','11:54','12:00']
@@ -2437,4 +2457,32 @@ test('ordinary desk shows the same expired-booking edit restriction while preser
  await expect(expired.getByRole('button',{name:'確認預約',exact:true})).toBeVisible();
  await expect(future.getByRole('button',{name:'修改預約',exact:true})).toBeVisible();
  expect(calls.filter(x=>x.action==='frontdesk.booking.edit.options')).toHaveLength(0);
+});
+
+// Render the genuine administration controls with an isolated read-only
+// fixture; no staff, sign-in, or setting write takes place in this check.
+for(const mode of ['light','dark'])test('UI-456 frontdesk settings control boundary '+mode,async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ await page.goto(base+'/frontdesk/');
+ await page.setContent('<link rel="stylesheet" href="'+base+'/theme.css"><link rel="stylesheet" href="'+base+'/frontdesk/styles.css"><link rel="stylesheet" href="'+base+'/admin/frontdesk-settings/frontdesk-settings-page.css"><main id="root"></main>');
+ await page.evaluate(mode=>{document.documentElement.dataset.frontdeskPage='true';document.documentElement.dataset.theme=mode;},mode);
+ await page.addScriptTag({url:base+'/frontdesk-conflict-cadence.js'});
+ await page.addScriptTag({url:base+'/admin/frontdesk-settings.js'});
+ await page.evaluate(()=>{
+  window.controlAuditCalls=[];
+  window.FrontdeskSettings.mount({root:document.getElementById('root'),business:'shop-a',request:async(action,body)=>{
+   window.controlAuditCalls.push(action);return{version:1,frontdesk:{},staff:[]};
+  }});
+ });
+ await page.locator('summary').click();
+ const input=page.locator('[name=loginChannelId]');
+ await expect(input).toBeVisible();
+ const measured=await input.evaluate(el=>{
+  const lum=s=>s.match(/[\d.]+/g).slice(0,3).map(Number).map(v=>v/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0);
+  const css=getComputedStyle(el),a=lum(css.borderTopColor),b=lum(css.backgroundColor);return (Math.max(a,b)+.05)/(Math.min(a,b)+.05);
+ });
+ expect(measured).toBeGreaterThanOrEqual(3);
+ await input.focus();
+ await expect(input).toHaveCSS('outline-style','solid');
+ expect(await page.evaluate(()=>window.controlAuditCalls.some(a=>/save|update|batch/.test(a)))).toBe(false);
 });

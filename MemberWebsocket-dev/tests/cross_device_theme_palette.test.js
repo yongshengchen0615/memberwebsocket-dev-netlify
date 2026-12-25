@@ -119,3 +119,29 @@ test('UI-456 member onboarding and profile edit input boundaries use the readabl
   for(const surface of ['--theme-surface','--theme-surface-raised','--theme-surface-muted'])assert.ok(contrast(resolve('--md-sys-color-outline'),resolve(surface))>=3,mode+' '+surface+' control boundary');
  }
 });
+
+test('UI-456 independent frontdesk and settings enabled input borders use a neutral readable control color',()=>{
+ const css=read('frontdesk/styles.css');
+ const scopes=['.frontdesk-settings','.frontdesk-page .frontdesk-phone-form','.frontdesk-page .frontdesk-rejection-field','.frontdesk-page .frontdesk-rejection-form'];
+ const control=css.split('/* UI-456 necessary frontdesk input boundaries */')[1]||'';
+ for(const scope of scopes)assert.ok(control.includes(scope),scope+' needs readable input boundaries');
+ assert.match(control,/border-color:\s*var\(--fd-muted\)/);
+ assert.match(control,/outline:\s*3px solid var\(--fd-primary\)/);
+ assert.match(control,/:not\(\[type=checkbox\]\)/);
+ assert.match(control,/:not\(:disabled\)/);
+ // The four actual explicit shell/modal themes must keep their original
+ // neutral text color readable on the field fill. Decorative borders are
+ // not a substitute for a visible input boundary.
+ const blocks=[...css.matchAll(/(?:html\[data-theme="(?:dark|light)"\] )?\.frontdesk-page \.(?:frontdesk-shell|frontdesk-modal-backdrop)\s*\{([^}]+)\}/g)];
+ let compared=0;
+ for(const [,block] of blocks){
+  const card=block.match(/--fd-card:\s*(#[0-9a-f]{3,6});/i)?.[1];
+  const muted=block.match(/--fd-muted:\s*(#[0-9a-f]{3,6});/i)?.[1];
+  if(!card||!muted)continue;
+  const parse=x=>{if(x.length===4)x='#'+x.slice(1).split('').map(y=>y+y).join('');return [1,3,5].map(i=>parseInt(x.slice(i,i+2),16)).concat(1)};
+  assert.ok(contrast(parse(muted),parse(card))>=3,muted+' on '+card);
+  compared++;
+ }
+ assert.ok(compared>=4,'actual shell/modal palettes');
+ for(const mode of ['light','dark'])assert.ok(contrast(palette(mode)('--theme-text-muted'),palette(mode)('--theme-surface-raised'))>=3);
+});
