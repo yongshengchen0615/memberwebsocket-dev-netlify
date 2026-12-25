@@ -364,3 +364,23 @@ test('management summary sync: same-scope revision coalesces a held read, discar
   signal('e');assert.equal(deferred.length,3);
  } finally {w.close();}
 });
+
+test('AC952-012 expanded booking tail only displays source-bound member notice history, not normal notices',()=>{
+ const source=fs.readFileSync(path.join(root,'admin/booking-line-reply-notice.js'),'utf8');
+ const dom=new JSDOM('<details><summary>預約</summary><p>原始明細</p></details>',{runScripts:'outside-only'});
+ const w=dom.window,card=w.document.querySelector('details');
+ try{
+  w.eval(source);
+  assert.equal(w.BookingLineReplyNotice.append(card,{lineReplyConfirmed:true,notifications:[{status:'accepted',time:'2026-12-25T09:00:00Z'}]}),false);
+  assert.equal(card.lastElementChild.textContent,'原始明細');
+  assert.equal(w.BookingLineReplyNotice.append(card,{lineReplyMemberNotices:[{status:'accepted',time:'2026-12-25T09:00:00Z'},
+    {status:'sending',time:'2026-12-25T09:01:00Z'},{status:'pending',time:'bad timestamp'},{status:'<img>',time:'2026-12-25T09:00:00Z'}]}),true);
+  assert.equal(card.querySelector('summary').textContent,'預約');
+  assert.match(card.lastElementChild.textContent,/LINE 回覆確認通知/);
+  assert.match(card.lastElementChild.textContent,/2026\/12\/25 17:00/);
+  assert.match(card.lastElementChild.textContent,/已送出/);
+  assert.match(card.lastElementChild.textContent,/待確認送出結果/);
+  assert.doesNotMatch(card.lastElementChild.textContent,/已收到|bad timestamp|<img>/);
+  assert.equal(card.querySelector('.booking-line-reply-member-notice img'),null);
+ }finally{w.close();}
+});

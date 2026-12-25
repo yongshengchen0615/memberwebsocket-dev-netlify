@@ -1927,6 +1927,20 @@ test('AC-REPLY-CONFIRM: real quoted-reply transaction invokes the existing membe
   assert.equal((await h.state(a)).status,'confirmed');
   assert.equal((await h.state(a)).confirmed_by,'system:line-quoted-reply');
   assert.deepEqual(await notices(),[{channel:'member',recipient:memberLine,status:'pending'}]);
+  // AC952-012: the real deferred notice and system-source audit must share
+  // the exact transaction timestamp and actual event key, not just booking ID.
+  const linkedNotice=await q(`select a.target_id, a.created_at::text audit_time,
+      o.created_at::text notice_time, o.event_key, o.status
+    from S.booking_audit_events a join S.notice_outbox o on
+      o.booking_id::text=a.target_id and o.channel='member'
+      and o.created_at=a.created_at
+      and o.event_key=a.target_id||':confirmed:'||a.created_at::text
+    where a.target_id=$1 and a.action='BOOKING_CONFIRMED' and a.result='success'
+      and a.actor_role='system' and a.actor_line_user_id='system:line-quoted-reply'
+      and a.metadata->>'source'='line-quoted-reply'`,[a]);
+  assert.equal(linkedNotice.length,1);
+  assert.equal(linkedNotice[0].audit_time,linkedNotice[0].notice_time);
+  assert.equal(linkedNotice[0].status,'pending');
   assert.equal(await finish([refA]),false);
   assert.equal((await notices()).length,1,'one member confirmation notice only');
   assert.equal(await one(`select status v from ${os}.bookings where id=$1`,[b]),'pending');

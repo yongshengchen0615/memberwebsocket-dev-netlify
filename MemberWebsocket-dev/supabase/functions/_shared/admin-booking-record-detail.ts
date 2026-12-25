@@ -1,3 +1,4 @@
+import { readLineReplyMemberNotices } from './line-reply-member-notice-records.mjs';
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.57.0';
 import { adminBookingContactClient } from './admin-booking-contact.ts';
 import { groupDetails } from './admin-booking-group-details.ts';
@@ -29,7 +30,7 @@ export async function adminBookingRecordDetail(supabase:SupabaseClient,input:Inp
   // The version is compared by the database, preserving microseconds and SQL's
   // timestamp semantics. The browser never supplies a tenant, member or schema.
   const row=await supabase.from('bookings')
-    .select('id,request_id,updated_at,member_id,service_recipient_member_id,booking_date,admin_note,party_size')
+    .select('id,request_id,updated_at,member_id,service_recipient_member_id,booking_date,admin_note,party_size,confirmed_by,confirmed_at')
     .eq('id',bookingId).eq('updated_at',expectedUpdatedAt).maybeSingle();
   if (row.error) throw readError();
   if (!row.data) throw versionError();
@@ -60,6 +61,8 @@ export async function adminBookingRecordDetail(supabase:SupabaseClient,input:Inp
     legacyCopyParticipants=verifiedLegacyCopy(legacy.data,bookingId);
   }
 
+  const notices=row.data.confirmed_by==='system:line-quoted-reply'&&row.data.confirmed_at
+    ? (await readLineReplyMemberNotices(supabase,[bookingId])).get(bookingId) : undefined;
   const current=await supabase.from('bookings').select('id')
     .eq('id',bookingId).eq('updated_at',expectedUpdatedAt).maybeSingle();
   if(current.error) throw readError();
@@ -74,6 +77,7 @@ export async function adminBookingRecordDetail(supabase:SupabaseClient,input:Inp
     bookingId,updatedAt:row.data.updated_at,partySize:Math.max(1,Number(row.data.party_size||1)),frontdeskReplacement:omitted,
     contact:omitted?null:adminBookingContactClient(contact?.data),
     group,
+    ...(notices?.length?{lineReplyMemberNotices:notices}:{}),
     ...(legacyCopyParticipants?{legacyCopyParticipants}:{}),
   };
 }

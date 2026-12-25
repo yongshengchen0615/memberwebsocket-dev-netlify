@@ -9,6 +9,7 @@
       const browserAsset = new URL(script.src);
       browserAsset.searchParams.set('frontdesk-copy-link', '20261216-2');
       browserAsset.searchParams.set('copy-preference','20261224-2');
+      browserAsset.searchParams.set('reply-member-notice','20261225-1');
       browserAsset.searchParams.set('root-cancellation-parity', '20261221-1');
       browserAsset.searchParams.set('root-booking-copy', '20261221-1');
       browserAsset.searchParams.set('root-collapsed-copy', '20261221-1');
@@ -103,7 +104,9 @@
     ['booking-resources.js', 'booking-technician-disable-action-20260920-1-booking-settings-20261006-2-ui-20261006-1-gender-eligibility-20261201-1-editor-layout-20261201-1-technician-catalog-sync-20261204-1-technician-portal-20261204-1-technician-top-20261204-1-roster-lifecycle-20261204-1-review-20261205-1-availability-20261205-1-leave-calendar-20261205-1-mobile-caret-20261205-1-leave-toggle-20261205-1-ios-keyboard-20261205-1-manual-booking-20261205-1-required-gender-20261205-1-technician-editor-page-20261205-1-leave-policy-20261206-1-native-20261207-1-root-preconfigure-leave-20261208-1-root-preconfigure-shift-20261208-1-root-preconfigure-vacation-20261208-1-root-preconfigure-roster-20261208-1-root-discard-roster-20261208-1-onsite-female-policy-20261209-1-onsite-dual-20261209-1-line-assignment-20261209-1-dated-staff-20261209-1-technician-remove-feedback-20261209-1-linked-direct-remove-20261209-1-single-save-20261209-1-primary-selector-20261209-1-initial-leave-calendar-20261209-1-new-technician-all-services-20261209-1-leave-policy-ui-20261210-2-manual-technician-removal-20261210-1-monthly-leave-20261212-1-prestored-schedule-ux-20261212-1-technician-detail-grants-20261214-2'],
   ];
 
-  Promise.allSettled(preloadExtensions.map(([name, version]) => load(name, version)))
+  load('booking-line-reply-notice.js','reply-member-notice-20261225-1')
+    .catch(error=>console.error('booking notice module unavailable',error))
+    .then(()=>Promise.allSettled(preloadExtensions.map(([name, version]) => load(name, version))))
     .then((results) => {
       results.forEach((result, index) => {
         if (result.status === 'rejected') {
