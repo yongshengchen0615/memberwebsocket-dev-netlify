@@ -353,6 +353,14 @@
     return true;
   }
 
+  function bookingPracticeCapabilities(){
+    const settings=state.data.settings;
+    return {groupBooking:Number(settings?.maxPartySize)>1,cancelBooking:state.data.cancellationMode==='direct',
+      modifyBooking:window.MemberPractice?.canPracticeOnlineEdit?.({settings,today:state.data.today,now:currentServerTimeMs(),canModifyOnline:window.BookingOnsiteEditPolicy?.canModifyOnline})===true,
+      primaryRequired:Boolean(settings?.primaryTechnicianId&&settings?.requirePrimaryTechnician!==false&&settings?.memberPrimaryOptional!==true),
+      reminder:Boolean(els.bookingReminderLeadHours)};
+  }
+
   async function refresh(showMessage = true) {
     const refreshSequence = ++state.refreshSequence;
     if(state.noShowHistoryRequest){state.noShowHistoryRequest=null;const more=document.querySelector('#bookingNoShowHistory button[data-no-show-more]');if(more)more.disabled=false;}
@@ -1871,14 +1879,6 @@
 
   function onsiteEditMessage() {
     return String(state.data.settings?.onsiteEditMessage || window.BookingOnsiteEditPolicy.DEFAULT_MESSAGE).trim();
-  }
-
-  function bookingPracticeCapabilities(){
-    const settings=state.data.settings;
-    return {groupBooking:Number(settings?.maxPartySize)>1,cancelBooking:state.data.cancellationMode==='direct',
-      modifyBooking:window.MemberPractice?.canPracticeOnlineEdit?.({settings,today:state.data.today,now:currentServerTimeMs(),canModifyOnline:window.BookingOnsiteEditPolicy?.canModifyOnline})===true,
-      primaryRequired:Boolean(settings?.primaryTechnicianId&&settings?.requirePrimaryTechnician!==false&&settings?.memberPrimaryOptional!==true),
-      reminder:Boolean(els.bookingReminderLeadHours)};
   }
 
   function canEditOnline(booking) {
