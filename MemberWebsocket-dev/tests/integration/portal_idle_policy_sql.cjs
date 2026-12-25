@@ -6,7 +6,7 @@ test('AC-IDLE-FLP-SQL-001: root-only merchant idle policy is nullable, versioned
  const h=await fixture();try{const ids=[crypto.randomUUID(),crypto.randomUUID()];
   for(let i=0;i<2;i++)await h.db.query(`insert into platform_private.tenants(id,name,slug,owner_line_user_id,features,line_config,created_by,updated_by)
     values($1,$2,$3,$4,$5,'{}',$6,$6)`,[ids[i],`QA ${i}`,`idle-qa-${i}`,manager,JSON.stringify(h.tenant.features),root]);
-  await h.db.exec(source('20261225001100_portal_idle_policy.sql'));
+  await h.db.exec(source('20261225001800_portal_idle_policy.sql'));
   const run=(tenant=ids[0],version=null,policy=null,requestId=null,actor=root)=>h.db.transaction(async tx=>{
    await tx.exec('set local role service_role');return (await tx.query('select public.platform_root_portal_idle_policy($1,$2,$3,$4,$5) r',[actor,tenant,version,policy&&JSON.stringify(policy),requestId])).rows[0].r;});
   assert.deepEqual(await run(),{version:0,policy:empty});

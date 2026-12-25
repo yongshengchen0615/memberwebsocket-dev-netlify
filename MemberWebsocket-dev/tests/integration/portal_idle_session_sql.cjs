@@ -4,7 +4,7 @@ const source=name=>fs.readFileSync(path.join(__dirname,'../../supabase/migration
 test('AC-IDLE-FLP-SESSION-001: tenant role and LINE identity bound idle session has exact nonrenewing check, trusted touch and terminal expiry',async()=>{
  const h=await fixture();try{const ids=[crypto.randomUUID(),crypto.randomUUID()];
   for(let i=0;i<2;i++)await h.db.query(`insert into platform_private.tenants(id,name,slug,owner_line_user_id,features,line_config,created_by,updated_by) values($1,$2,$3,$4,$5,'{}',$6,$6)`,[ids[i],`QA ${i}`,`idle-session-${i}`,manager,JSON.stringify(h.tenant.features),root]);
-  for(const file of ['20261225001100_portal_idle_policy.sql','20261225001200_portal_idle_sessions.sql'])await h.db.exec(source(file));
+  for(const file of ['20261225001800_portal_idle_policy.sql','20261225001900_portal_idle_sessions.sql'])await h.db.exec(source(file));
   const policy={member:10,technician:20,admin:30,frontdesk:5,sharedFrontdesk:8};
   const save=(i,version,p)=>h.db.query('select public.platform_root_portal_idle_policy($1,$2,$3,$4,$5)',[root,ids[i],version,JSON.stringify(p),crypto.randomUUID()]);
   await save(0,0,policy);await save(1,0,{...policy,frontdesk:10});

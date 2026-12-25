@@ -53,6 +53,6 @@ test('AC-RL-005: only the server-verified admin context can drive quota elevatio
   const runtime = fs.readFileSync(path.resolve(__dirname, '../supabase/functions/_shared/business-runtime.ts'), 'utf8');
   assert.match(runtime, /import\s*\{\s*adminReadRateLimitParams\s*\}\s*from\s*['"]\.\/admin-rate-budget\.mjs['"]/);
   assert.match(runtime, /adminReadRateLimitParams\(name,\s*forwarded\s*\|\|\s*params,\s*current\.verifiedAdmin\?\.actor\)/);
-  assert.match(runtime, /if\(admin\)await assertBusinessAdmin\(c,body\)/);
+  assert.match(runtime, /if\(admin\)await assertBusinessAdmin\(c,body,name,action\)/);
   assert.doesNotMatch(runtime, /adminReadRateLimitParams\([^\n]*body\./, 'client JSON is never accepted as an admin authority');
 });

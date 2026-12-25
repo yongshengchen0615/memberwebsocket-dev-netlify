@@ -21,7 +21,7 @@ export function operatorFeatureScope(tenantFeatures,operatorGrants){
 // Null is the existing coarse grant. An explicit empty list gives the
 // operator access to approved module views, but no delegated mutations.
 const operatorReadActions=new Set([
- 'admin.bootstrap','admin.summary','admin.sync.status','admin.session.claim','admin.session.logout',
+ 'admin.bootstrap','admin.summary','admin.sync.status','admin.session.claim','admin.session.status','admin.session.logout',
  'admin.integration-overview','admin.members.list','admin.members.presence.list','admin.member-records.list',
  'admin.terms.list','admin.pointcards.list','admin.event-tickets.list','admin.event-ticket-links.list',
  'admin.fixed-tickets.list','admin.calendar-items.list','admin.ticket-visibility.get',

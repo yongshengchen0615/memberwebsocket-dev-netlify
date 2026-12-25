@@ -33,3 +33,16 @@ test('absent owner policy preserves legacy; a versioned reset preserves the conc
   {version:1,featureGrants:{membership:true}},{version:1,featureGrants:{membership:true},actionGrants:['membership.invalid']}])
   assert.throws(()=>configuredOwnerAdminScope(tenant,malformed),{status:503,code:'BUSINESS_ACCESS_UNAVAILABLE'});
 });
+
+test('AC-IDLE-FLP-ADMIN-SCOPED: approved read-only explicit grants allow session lifecycle only',async()=>{
+ const {configuredOwnerAdminScope,operatorFeatureScope,assertOperatorAction}=await policy();
+ const features={membership:true,points:true};const owner=configuredOwnerAdminScope(features,{version:2,featureGrants:{membership:true},actionGrants:[]});
+ const operator={membership:true,_grantVersion:1,_actionGrants:['membership.member-status']};
+ assert.ok(operatorFeatureScope(features,operator).membership);
+ for(const grants of [owner.actionGrants,operator._actionGrants]){
+  for(const action of ['admin.session.claim','admin.session.status','admin.session.logout'])assert.doesNotThrow(()=>assertOperatorAction(grants,'api',action,{}));
+  assert.throws(()=>assertOperatorAction(grants,'api','admin.member.remove',{}),{code:'OPERATOR_ACTION_FORBIDDEN'});
+  assert.throws(()=>assertOperatorAction(grants,'api','admin.session.forged',{}),{code:'OPERATOR_ACTION_FORBIDDEN'});
+ }
+ assert.equal(operatorFeatureScope(features,{membership:false}),null);
+});

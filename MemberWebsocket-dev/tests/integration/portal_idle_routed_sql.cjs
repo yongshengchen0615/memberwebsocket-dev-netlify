@@ -5,7 +5,7 @@ test('AC-IDLE-FLP-ROUTED-SQL-001: selected store policy, nonrenewing switch, exp
  const h=await fixture();try{
   const ids=[crypto.randomUUID(),crypto.randomUUID(),crypto.randomUUID()];
   for(let i=0;i<3;i++)await h.db.query(`insert into platform_private.tenants(id,name,slug,owner_line_user_id,features,line_config,created_by,updated_by) values($1,$2,$3,$4,$5,'{}',$6,$6)`,[ids[i],`QA ${i}`,`idle-routed-${i}`,manager,JSON.stringify(h.tenant.features),root]);
-  await h.db.exec(source('20261225001100_portal_idle_policy.sql'));
+  await h.db.exec(source('20261225001800_portal_idle_policy.sql'));
   // The real routing/session SQL runs below. Existing authority predicates are
   // stubbed with synthetic grant rows to isolate this migration's state machine.
   await h.db.exec(`create table platform_private.merchant_frontdesk_shared_source(singleton boolean,tenant_id uuid);
@@ -22,7 +22,7 @@ test('AC-IDLE-FLP-ROUTED-SQL-001: selected store policy, nonrenewing switch, exp
   await h.db.query('insert into platform_private.merchant_frontdesk_shared_source values(true,$1)',[ids[2]]);
   const policy={member:null,technician:null,admin:null,frontdesk:4,sharedFrontdesk:5};
   for(let i=0;i<3;i++)await h.db.query('select public.platform_root_portal_idle_policy($1,$2,0,$3,$4)',[root,ids[i],JSON.stringify({...policy,sharedFrontdesk:i===1?60:5}),crypto.randomUUID()]);
-  await h.db.exec(source('20261225001600_routed_frontdesk_idle.sql'));
+  await h.db.exec(source('20261225002300_routed_frontdesk_idle.sql'));
   const key='a'.repeat(64),channel='2010791619';
   const run=async(op,target=null,k=key,sourceId=null,actor=manager)=> (await h.db.query('select public.platform_routed_frontdesk_idle($1,$2,$3,clock_timestamp(),$4,\'any\',$5,$6) r',[sourceId,actor,channel,target,k,op])).rows[0].r;
   const state=async(k=key)=>(await h.db.query('select * from platform_private.routed_frontdesk_idle_sessions where key_hash=$1',[k])).rows[0];

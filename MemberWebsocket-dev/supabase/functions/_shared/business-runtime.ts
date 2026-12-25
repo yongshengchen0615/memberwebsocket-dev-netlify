@@ -275,7 +275,7 @@ async function resolve(body:any):Promise<Context|null>{
  if(!result.data&&slug)throw Object.assign(Error('找不到商家入口。'),{status:404,code:'BUSINESS_NOT_FOUND'});
  return result.data;
 }
-async function assertBusinessAdmin(c:Context,body:any){
+async function assertBusinessAdmin(c:Context,body:any,name:string,action:string){
  const qualification=c.owner_qualification_status,cutoff=c.admin_access_revoked_before;
  if(!Object.hasOwn(c,'owner_qualification_status')||![null,'approved','pending','rejected','suspended'].includes(qualification)
   ||!Object.hasOwn(c,'admin_access_revoked_before')||(cutoff!==null&&(typeof cutoff!=='string'||!Number.isFinite(Date.parse(cutoff))))
@@ -334,13 +334,18 @@ async function assertBusinessAdmin(c:Context,body:any){
  assertTenantIdentity(c,identity);
  c.verifiedAdminChannelId=adminChannel;
  c.verifiedAdmin={actor:identity.lineUserId,issuedAt:new Date(identity.issuedAtMs).toISOString()};
- // This path is the ordinary merchant admin, not the separately verified root
- // native workbench. Keep original grant/tenant/channel checks before idle.
+ // Scoped action grants must be authorized before an idle RPC can touch
+ // or create a deadline. The separate root-native path remains unchanged.
+ const {portalIdle,...grantBody}=body;
+ assertOperatorAction(c.operatorActionGrants,name,action,grantBody);
  if(c.portal_idle_policy){
-  const action=String(body.action||body.operation||'');
-  if((body.portalIdle?.operation==='touch'&&action!=='admin.session.status')||(body.portalIdle?.operation==='end'&&action!=='admin.session.logout'))
+  const sessionAction=name==='api'&&['admin.session.claim','admin.session.status','admin.session.logout'].includes(action);
+  if((portalIdle?.operation==='touch'&&!(sessionAction&&action==='admin.session.status'))||(portalIdle?.operation==='end'&&!(sessionAction&&action==='admin.session.logout')))
    throw Object.assign(Error('無法確認此頁面的登入工作階段。'),{status:400,code:'PORTAL_IDLE_INVALID'});
-  await verifyPortalIdle({rpc:async(name:string,args:any)=>{const result=await control().rpc(name,args);if(result.error)throw Object.assign(Error('目前無法確認登入工作階段。'),{status:503,code:'PORTAL_IDLE_UNAVAILABLE'});return result.data;},tenantId:c.id,role:'admin',identity,channel:adminChannel,configuredMinutes:c.portal_idle_policy.admin??null,input:body.portalIdle,bootstrap:action==='admin.session.claim',activityEndpoint:['admin.session.status','admin.session.logout'].includes(action)});
+  // A session action needs no private setup reads: verify merchant/feature
+  // availability before creating, renewing, or ending its idle marker.
+  if(sessionAction)assertBusinessAction(c,action,grantBody);
+  await verifyPortalIdle({rpc:async(name:string,args:any)=>{const result=await control().rpc(name,args);if(result.error)throw Object.assign(Error('目前無法確認登入工作階段。'),{status:503,code:'PORTAL_IDLE_UNAVAILABLE'});return result.data;},tenantId:c.id,role:'admin',identity,channel:adminChannel,configuredMinutes:c.portal_idle_policy.admin??null,input:portalIdle,bootstrap:sessionAction&&action==='admin.session.claim',activityEndpoint:sessionAction&&['admin.session.status','admin.session.logout'].includes(action)});
  }
 
  // Check the independent SQL authority again before external side effects.
@@ -516,12 +521,11 @@ export function businessHandler(name:string,handler:(request:Request)=>Response|
     const memberGroup=c.module_line?.membership?.line?.memberChannelId||c.line_config?.memberChannelId||rawEnv('LINE_MEMBER_CHANNEL_ID');
     if(/^\d{5,30}$/.test(memberGroup||''))c.portalIdleMemberGroup=memberGroup;
    }
-   if(admin)await assertBusinessAdmin(c,body);
+   if(admin)await assertBusinessAdmin(c,body,name,action);
    // Session transport is not a business mutation field. Keep it out of
    // canonical payload/operation hashes so an authorized correction retry
    // after genuine relogin never becomes a different write.
    delete body.portalIdle;
-   if(admin)assertOperatorAction(c.operatorActionGrants,name,action,body);
    if(jobs.has(name)&&!admin){
     if(tenantExpired(c))throw Object.assign(Error('使用期限已到，請聯絡總管理員。'),{code:'TENANT_EXPIRED',status:403});
     if(c.status!=='active')throw Object.assign(Error('此商家已停用。'),{code:'TENANT_SUSPENDED',status:403});

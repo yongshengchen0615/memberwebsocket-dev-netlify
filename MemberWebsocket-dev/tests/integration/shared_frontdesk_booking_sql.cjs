@@ -203,7 +203,7 @@ test('shared switched store: validated consent, own pending queue, independently
   await h.db.query('insert into platform_private.merchant_frontdesk_shared_choices values($1,1)',[b.id]);
   // FLPItg5K: exercise the new session state against the already-installed
   // real shared and adopted-source authorization functions, not just stubs.
-  for(const name of ['20261225001100_portal_idle_policy.sql','20261225001400_frontdesk_portal_idle_context.sql','20261225001600_routed_frontdesk_idle.sql'])await h.db.exec(sql(name));
+  for(const name of ['20261225001800_portal_idle_policy.sql','20261225002100_frontdesk_portal_idle_context.sql','20261225002300_routed_frontdesk_idle.sql'])await h.db.exec(sql(name));
   const idlePolicy={member:null,technician:null,admin:null,frontdesk:4,sharedFrontdesk:5};
   for(const [tenant,policy] of [[a,idlePolicy],[b,{...idlePolicy,sharedFrontdesk:60}]])await h.db.query('select public.platform_root_portal_idle_policy($1,$2,0,$3,$4)',[h.root,tenant.id,JSON.stringify(policy),crypto.randomUUID()]);
   const routedIdle=async(source,actor,audience,key,operation,target=null)=>h.db.transaction(async tx=>{await tx.exec('set local role service_role');return(await tx.query("select public.platform_routed_frontdesk_idle($1,$2,$3,$4,$5,'any',$6,$7) result",[source,actor,audience,iat(),target,key,operation])).rows[0].result;});

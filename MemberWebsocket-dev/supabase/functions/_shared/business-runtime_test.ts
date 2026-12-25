@@ -531,3 +531,42 @@ Deno.test('AC-IDLE-FLP-ADMIN-IDENTITY: approved role activity avoids unavailable
   const mutation=await call('admin.booking.settings.save');assert(mutation.status===503);assert(secretReads===1,'other authorized operations retain their original Messaging credential path');
  }finally{Deno.env.get=oldEnv;globalThis.fetch=previous;}
 });
+
+Deno.test('AC-IDLE-FLP-ADMIN-SCOPED: explicit owner/operator status is authorized before renewal; denied roles/actions do not touch idle RPC',async()=>{
+ const oldEnv=Deno.env.get,previous=globalThis.fetch;const operator='U'+'c'.repeat(32),outsider='U'+'d'.repeat(32);
+ let status='active',expiresAt:null|string=null,qualification='approved',operatorActive=true,invoked=0;const idleCalls:any[]=[];
+ Deno.env.get=(key:string)=>({SUPABASE_URL:'https://runtime-fixture.supabase.co',SUPABASE_PUBLIC_URL:'https://bmwhojszsnxliekkhrka.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'fixture'} as Record<string,string>)[key];
+ globalThis.fetch=(async(input:RequestInfo|URL,init?:RequestInit)=>{
+  const url=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url),body=typeof init?.body==='string'?JSON.parse(init.body.startsWith('{')?init.body:'{}'):{};
+  if(url.pathname.endsWith('/platform_default_admin_login_get'))return Response.json({adminLiffId:'2010791619-TestAdmin',version:1});
+  if(url.href==='https://integrated-marketing-platform--memberwebsocket-dev-netlify.netlify.app/config/config.json')return Response.json({supabaseUrl:'https://bmwhojszsnxliekkhrka.supabase.co',supabaseFunctionUrl:'https://bmwhojszsnxliekkhrka.supabase.co/functions/v1/api',adminLiffId:'2010791619-TestAdmin',platformLiffId:'2012065297-TestRoot'});
+  if(url.pathname.endsWith('/platform_business_context_v2'))return Response.json({...(body.p_slug==='merchant-b'?b:a),status,expires_at:expiresAt,owner_qualification_status:qualification,portal_idle_policy:{member:null,admin:3},owner_admin_permissions:{version:2,featureGrants:{membership:true},actionGrants:[]}});
+  if(url.pathname==='/oauth2/v2.1/verify')return Response.json(verified(init));
+  if(url.pathname.endsWith('/platform_operator_authorization'))return Response.json(operatorActive&&body.p_tenant_id===a.id&&body.p_actor===operator?{membership:true,_grantVersion:3,_actionGrants:[]}:null);
+  if(url.pathname.endsWith('/platform_portal_idle_session')){idleCalls.push(body);return Response.json(true);}
+  throw Error('unexpected '+url.pathname);
+ }) as typeof fetch;
+ try{
+  const invoke=async(request:Request)=>{invoked++;const body=await request.json();assert(!Object.hasOwn(body,'portalIdle'));return Response.json({ok:true,data:{state:'active'}});};
+  const handler=businessHandler('api',invoke),wrongEndpoint=businessHandler('booking-admin-api',invoke);
+  const call=(actor=ownerA,action='admin.session.status',operation='touch',business='merchant-a',route=handler)=>route(new Request('https://fixture.test',{method:'POST',body:JSON.stringify({action,business,idToken:token(actor),portalIdle:{key:'a'.repeat(64),operation}})}));
+  for(const actor of [ownerA,operator]){
+   for(const [action,operation] of [['admin.session.claim','begin'],['admin.session.status','touch'],['admin.session.logout','end']]){
+    const result=await call(actor,action,operation);assert(result.status===200,actor+' '+action+' denied');
+    assert(idleCalls.at(-1)?.p_actor===actor&&idleCalls.at(-1)?.p_tenant_id===a.id&&idleCalls.at(-1)?.p_role==='admin'&&idleCalls.at(-1)?.p_operation===operation);
+   }
+  }
+  const count=idleCalls.length,success=invoked;
+  for(const actor of [ownerA,operator]){
+   assert((await call(actor,'admin.member.remove','check')).status===403);
+   assert((await call(actor,'admin.session.status','touch','merchant-a',wrongEndpoint)).status===400);
+   assert((await call(actor,'admin.session.status','touch','merchant-b')).status===403);
+  }
+  assert((await call(outsider)).status===403);
+  operatorActive=false;assert((await call(operator)).status===403);
+  operatorActive=true;qualification='suspended';assert((await call()).status===403);qualification='approved';
+  status='suspended';assert((await call()).status===403);status='active';
+  expiresAt='2000-01-01T00:00:00Z';assert((await call()).status===403);expiresAt=null;
+  assert(idleCalls.length===count&&invoked===success,'denied request checked, created or renewed an idle marker');
+ }finally{Deno.env.get=oldEnv;globalThis.fetch=previous;}
+});

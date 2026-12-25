@@ -870,3 +870,18 @@ test('AC-REPLY-CAPTURE-002: image-only success never passes normal or review can
    assert.deepEqual(nativeReviewCandidates(scope,output,decisions),[]);
  }
 });
+
+test('AC-REPLY-THREE-ONLY-B: three original reservations, only middle quoted reply and no inference from other messages',async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const scoped={chat:scope.chat,references:[a,b,c],id:'10000000-0000-4000-8000-000000000060',dispatchLease:b,taskId:'scan-bound'};
+ const deviceId='10000000-0000-4000-8000-000000000098',ready={id:deviceId,platform:'android',state:'ready',activeTaskId:null};
+ const wording='已幫您保留好了';
+ const scenarios=[{name:'only B quote',obs:[candidate(b,{replyText:wording})],expected:[b]},
+ {name:'B quote plus ordinary A and own C',obs:[candidate(a,{quoteObserved:false}),candidate(b,{replyText:wording}),candidate(c,{inbound:false})],expected:[b]},
+ {name:'no replies',obs:[],expected:[]},{name:'plain B text and own A reply',obs:[candidate(b,{quoteObserved:false}),candidate(a,{inbound:false})],expected:[]}];
+ for(const scenario of scenarios){let reads=0,taps=0;const phone=mobilerunPhone({key:'mock',deviceId,authorizeReplyScan:async entry=>entry.id===scoped.id&&entry.dispatchLease===b&&entry.taskId===scoped.taskId,fetchImpl:async(url,opts)=>{
+  if(url.endsWith('/tasks/scan-bound'))return Response.json({task:{id:'scan-bound',deviceId,terminal:true,status:'completed',output:{outcome:'observed',chat:scope.chat,chatUnique:true,observations:scenario.obs}}});
+  if(url.endsWith('/ui-state'))return Response.json(++reads===1?screen([incoming(b,wording),outgoing(a,msg(a),[460,30,1040,490]),outgoing(c,msg(c),[460,1100,1040,1500])]):screen([outgoing(b)]));
+  if(url.endsWith('/tap')){taps++;return new Response(null,{status:204});}return Response.json(ready);
+ }});const result=await phone.inspectReplyScan(scoped);assert.deepEqual(result.candidates,scenario.expected,scenario.name);assert.deepEqual(result.review,[],scenario.name);assert.equal(taps,scenario.expected.length,scenario.name);assert.equal(reads,scenario.expected.length*2,scenario.name);}
+});
