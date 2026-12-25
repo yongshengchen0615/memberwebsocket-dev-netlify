@@ -70,6 +70,18 @@ jobs:
       fail-fast: false
       matrix:
         suite: [core, frontdesk-access, frontdesk-api, frontdesk-ui, frontdesk-login, technician-portal, extended]
+    services:
+      postgres:
+        image: ${{ matrix.suite == 'extended' && 'postgres:17' || '' }}
+        env:
+          POSTGRES_PASSWORD: synthetic-ci-only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -208,7 +220,18 @@ jobs:
         run: |
           node --max-old-space-size=1024 --test MemberWebsocket-dev/tests/integration/admin_human_journeys.cjs
           node --test MemberWebsocket-dev/tests/integration/ongoing_release_20261014.cjs MemberWebsocket-dev/tests/integration/ongoing_release_ui.cjs
+      - name: Check isolated merchant reminder and provisioning transactions
+        if: matrix.suite == 'extended'
+        env:
+          POSTGRES_TEST_PORT: ${{ job.services.postgres.ports[5432] }}
+          POSTGRES_TEST_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          test -n "$POSTGRES_TEST_PORT"
+          test -n "$POSTGRES_TEST_CONTAINER"
           node --test MemberWebsocket-dev/tests/integration/booking_member_reminder.cjs
+      - name: Check extended companion, runtime and booking flows
+        if: matrix.suite == 'extended'
+        run: |
           node --test MemberWebsocket-dev/tests/integration/booking_companion_identity.cjs
           node --test MemberWebsocket-dev/tests/integration/tier_ticket_category_settings.cjs
           node --test MemberWebsocket-dev/tests/integration/e2e_runtime_recycle_sql.cjs
