@@ -1383,7 +1383,8 @@
       if (dialog.classList.contains('hidden') || !app.inert) throw new Error('手動開啟教學後，對話框未顯示或主畫面仍可操作。');
       if (skipButton.textContent.trim() !== '不再顯示') throw new Error('略過按鈕文案不正確。');
       const practice=document.getElementById('memberPractice');
-      if(!practice||practice.hidden||!practice.dataset.step||document.getElementById('memberTourTopics'))throw new Error('手動教學未直接開啟本頁練習。');
+      const practiceReady=()=>practice&&!practice.hidden&&Boolean(practice.dataset.step)&&!dialog.classList.contains('hidden')&&app.inert;
+      if(!await waitFor(practiceReady)||document.getElementById('memberTourTopics'))throw new Error('手動教學未直接開啟本頁練習。');
       overlay.click();if(dialog.classList.contains('hidden')||app.inert!==true)throw new Error('遮罩意外解除真實主畫面保護。');
       const regions=new Set(masks.map(mask=>mask.dataset.memberTourMask));
       if(regions.size!==4||!focus.classList.contains('hidden')||overlay.classList.contains('hidden'))throw new Error('獨立練習遮罩不完整。');
@@ -1411,6 +1412,7 @@
 
       launcher.click();
       if (dialog.classList.contains('hidden') || !app.inert) throw new Error('不再顯示後無法手動重播教學。');
+      if(!await waitFor(practiceReady)||document.getElementById('memberTourTopics'))throw new Error('重播未開啟本頁練習。');
       evidence.replayed = true;
       const first=practice.dataset.step;
       if(!/^使用教學 1 \/ \d+$/.test(progress.textContent.trim()))throw new Error('重播未從第一步開始。');

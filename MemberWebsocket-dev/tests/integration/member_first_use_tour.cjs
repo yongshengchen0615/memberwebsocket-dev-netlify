@@ -500,7 +500,8 @@ test('the unified E2E runner completes the tutorial journey on all five client s
   const priorSkip = { [`user-tour:booking:${hash}`]: JSON.stringify({ outcome: 'skip', source: 'explicit', skippedAt: '2026-09-27T15:59:00Z' }) };
   const fixtures = ['member', 'points', 'event', 'calendar', 'booking'].map((surface) => ({ surface, saved: {} }));
   fixtures.push({ surface: 'booking', saved: priorSkip });
-  for (const { surface, saved } of fixtures) {
+  fixtures.push({surface:'booking',saved:{},asyncSnapshot:true});
+  for (const { surface, saved, asyncSnapshot=false } of fixtures) {
     const current = await page({ surface, saved, query: 'qaPair=tour-e2e' });
     const { w, dialog } = current;
     w.history.replaceState(null, '', `https://example.test/MemberWebsocket-dev/${surface}/?qaPair=tour-e2e`);
@@ -523,6 +524,8 @@ test('the unified E2E runner completes the tutorial journey on all five client s
       assert.ok(keys.indexOf('COMMON_TOUR_JOURNEY') < keys.indexOf('COMMON_CONFIG'), `${surface} ${suite}`);
     }
     await current.ready();
+    let snapshotReads=0;
+    if(asyncSnapshot){const toggle=w.document.getElementById('bookingAccessibleToggle');toggle.hidden=false;toggle.disabled=false;toggle.classList.remove('hidden');w.BookingReceipts={getPracticeSnapshotLocationPolicy:()=>{snapshotReads++;return new Promise(resolve=>w.setTimeout(()=>resolve(true),15));}};}
     const auto = await w.__tourQa.tourAutoStartCase();
     assert.equal(auto.status, 'passed', `${surface}: ${auto.message}`);
     assert.equal(dialog.classList.contains('hidden'), true);
@@ -531,6 +534,7 @@ test('the unified E2E runner completes the tutorial journey on all five client s
     w.document.getElementById('memberTourSkip').addEventListener('click',()=>w.localStorage.setItem(foreignKey,'concurrent-write'));
     const journey = await w.__tourQa.tourJourneyCase();
     assert.equal(journey.status, 'passed', `${surface}: ${journey.message}`);
+    if(asyncSnapshot){assert.equal(snapshotReads,2,'policy loaded on first practice and replay');assert.ok(journey.actual.steps.some(step=>step==='booking-snapshot-location'||step.id==='booking-snapshot-location'));}
     assert.ok(journey.actual.steps.length >= 2, surface);
     assert.equal(journey.actual.stateRestored, true, surface);
     assert.equal(w.localStorage.getItem(foreignKey),'concurrent-write',surface+' must preserve another participant state');
