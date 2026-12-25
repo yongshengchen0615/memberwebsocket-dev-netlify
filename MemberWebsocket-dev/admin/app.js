@@ -2183,15 +2183,6 @@
     const technicianEditor=memberTechnicianEditor(member,actions);
     if(window.NativeAdminWorkbench){
       if(window.BusinessWorkspace?.allows('membership')===true && canUseMemberAction('status'))actions.append(statusAction);
-      if(canUseMemberAction('forceLogout')){
-        const logoutAction=document.createElement('button');
-        logoutAction.type='button';
-        logoutAction.className='button button-outline member-records-action-secondary';
-        logoutAction.textContent='強制下線';
-        logoutAction.addEventListener('click',()=>forceMemberLogout(member,logoutAction,true));
-        actions.append(logoutAction);
-      }
-
       if(member.status==='active' && canUseMemberAction('manualGrant'))actions.append(grantAction);
       appendAwardAction();
       if(member.memberCode && canUseMemberAction('remove'))actions.append(removeAction);

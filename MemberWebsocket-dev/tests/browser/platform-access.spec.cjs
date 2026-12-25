@@ -4488,15 +4488,21 @@ test('native root member 360 saves status on mobile without changing member deta
  await memberOverview.getByRole('button',{name:'狀態',exact:true}).click();
  await expect(page.locator('#memberStatus')).toHaveValue('disabled');
  await page.locator('#cancelMemberButton').click();
- const logout=memberOverview.getByRole('button',{name:'強制下線',exact:true});
+ await expect(memberOverview.getByRole('button',{name:'強制下線',exact:true})).toHaveCount(0);
+ await page.locator('#closeMemberRecordsModal').click();
+ const logout=page.locator('#memberTableBody').getByRole('button',{name:'強制下線',exact:true});
+ await expect(logout).toBeVisible();
  page.once('dialog',dialog=>dialog.dismiss());
  await logout.click();
  expect(calls.filter(call=>call.action==='admin.member.force-logout')).toHaveLength(0);
  page.once('dialog',dialog=>dialog.accept());
  await logout.click();
- await expect(page.locator('#memberRecordsModalMessage')).toContainText('已強制結束');
- await expect(memberOverview).toContainText('已停用');
+ await expect(page.locator('#syncStatus')).toContainText('已強制結束');
  expect(calls.filter(call=>call.action==='admin.member.force-logout')).toHaveLength(1);
+ await expect(page.locator('#memberTableBody')).toContainText('已停用');
+ await page.getByRole('button',{name:'會員 360',exact:true}).click();
+ await expect(memberOverview).toContainText('已停用');
+ await expect(memberOverview.getByRole('button',{name:'強制下線',exact:true})).toHaveCount(0);
  await page.locator('#closeMemberRecordsModal').click();
 
  await expect(page.locator('#memberTableBody')).toContainText('已停用');
