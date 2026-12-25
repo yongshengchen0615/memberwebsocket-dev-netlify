@@ -145,3 +145,26 @@ test('UI-456 independent frontdesk and settings enabled input borders use a neut
  assert.ok(compared>=4,'actual shell/modal palettes');
  for(const mode of ['light','dark'])assert.ok(contrast(palette(mode)('--theme-text-muted'),palette(mode)('--theme-surface-raised'))>=3);
 });
+
+test('UI-456 root technician vacation selected date uses a readable foreground/background pair in both themes',()=>{
+  const css=read('platform/platform.css');
+  const selected=css.match(/\.root-settings-vacation-days button\[aria-pressed="true"\]\s*\{([^}]+)\}/)?.[1];
+  assert.ok(selected,'actual selected date style');
+  // The original white label on --ink flips to nearly white on white in dark mode.
+  for(const mode of ['light','dark']){
+    const resolve=palette(mode);
+    const lookup=key=>{
+      const value=selected.match(new RegExp('(?:^|;)\\s*'+key+'\\s*:\\s*([^;]+)'))[1].trim();
+      const token=/^var\((--[\w-]+)(?:,\s*[^)]+)?\)$/.exec(value)?.[1];
+      if(token==='--platform-primary')return resolve('--ui-primary');
+      if(token==='--platform-on-primary')return resolve('--ui-primary-contrast');
+      if(token)return resolve(token);
+      const hex=value.length===4?value.slice(1).split('').map(c=>c+c).join(''):value.slice(1);
+      return [0,2,4].map(i=>parseInt(hex.slice(i,i+2),16)).concat(1);
+    };
+    const ratio=contrast(lookup('color'),lookup('background'));
+    assert.ok(ratio>=4.5,mode+' selected date contrast '+ratio.toFixed(2)+':1');
+    assert.ok(contrast(lookup('background'),resolve('--theme-surface-muted'))>=3,mode+' selected date distinct from unselected');
+  }
+  assert.match(css,/\.root-settings-vacation-days button\[data-changed="true"\][^{]*\{[^}]*outline:\s*2px dashed currentColor/);
+});

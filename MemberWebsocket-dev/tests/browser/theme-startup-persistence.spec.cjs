@@ -73,3 +73,46 @@ for(const mode of ['light','dark'])test('UI-456 member profile input boundaries 
  expect(await contrast('#birthdayEditInput')).toBeGreaterThanOrEqual(3);
  // No actual account, mutation, data, or authentication involved.
 });
+
+test('UI-456 root existing vacation dates remain readable after changing theme',async({page})=>{
+ await page.setViewportSize({width:320,height:720});
+ await page.emulateMedia({colorScheme:'light'});
+ await page.route('**/*',route=>{
+  const u=new URL(route.request().url());
+  if(u.origin!==origin)return route.abort();
+  const file=path.resolve(root,'.'+u.pathname);
+  if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile())return route.fulfill({status:404,body:''});
+  if(file.endsWith('.js')&&file!==path.join(root,'theme.js'))return route.fulfill({contentType:'application/javascript',body:''});
+  return route.fulfill({contentType:file.endsWith('.html')?'text/html; charset=utf-8':file.endsWith('.css')?'text/css':file.endsWith('.js')?'application/javascript':'application/octet-stream',body:fs.readFileSync(file)});
+ });
+ await page.goto(origin+'/platform/index.html');
+ // No sign-in or writes: expose only the existing layout to synthetic state
+ // matching paintRootTechnicianVacationDays's actual button markup.
+ await page.evaluate(()=>{
+  for(const id of ['rootMerchantEntry','rootMerchantTechnicianSchedule','rootMerchantTechnicianVacationForm'])document.getElementById(id).hidden=false;
+  const rows=document.getElementById('rootMerchantTechnicianVacationDays');
+  for(const [day,off] of [[1,true],[2,false]]){
+   const button=document.createElement('button');button.type='button';button.className='secondary';
+   button.textContent=day;button.setAttribute('aria-label','2027-01-0'+day+' 休假');button.setAttribute('aria-pressed',String(off));
+   if(off)button.dataset.changed='true';
+   rows.append(button);
+  }
+ });
+ const rows=page.locator('#rootMerchantTechnicianVacationDays');
+ for(const mode of ['light','dark']){
+  await page.evaluate(mode=>window.LumenTheme.set(mode),mode);
+  await expect(page.locator('html')).toHaveAttribute('data-theme',mode);
+  await expect(rows.getByRole('button',{name:'2027-01-01 休假'})).toBeVisible();
+  const m=await rows.evaluate(el=>{
+   const lum=s=>s.match(/[\d.]+/g).slice(0,3).map(Number).map(v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;}).reduce((n,v,i)=>n+v*[.2126,.7152,.0722][i],0);
+   const ratio=(a,b)=>{a=lum(a);b=lum(b);return(Math.max(a,b)+.05)/(Math.min(a,b)+.05);};
+   const selected=getComputedStyle(el.querySelector('[aria-pressed="true"]'));
+   const unselected=getComputedStyle(el.querySelector('[aria-pressed="false"]'));
+   return {selected:ratio(selected.color,selected.backgroundColor),unselected:ratio(unselected.color,unselected.backgroundColor),distinct:ratio(selected.backgroundColor,unselected.backgroundColor),changed:selected.outlineStyle};
+  });
+  expect(m.selected,mode+' selected').toBeGreaterThanOrEqual(4.5);
+  expect(m.unselected,mode+' unselected').toBeGreaterThanOrEqual(4.5);
+  expect(m.distinct,mode+' states').toBeGreaterThanOrEqual(3);
+  expect(m.changed).toBe('dashed');
+ }
+});
