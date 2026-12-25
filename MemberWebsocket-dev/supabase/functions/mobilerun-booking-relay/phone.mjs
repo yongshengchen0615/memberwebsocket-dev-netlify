@@ -234,7 +234,14 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
       replyScanSpec(entry);
       if(!TASK_ID.test(entry?.taskId??'')||!authorizeReplyScan||await authorizeReplyScan(entry)!==true)
         throw Error('REPLY_SCAN_UNAUTHORIZED');
-      const task=await inspectTask(entry.taskId,'reply_scan_inspect_api');
+      let task;
+      try{task=await inspectTask(entry.taskId,'reply_scan_inspect_api');}
+      catch(error){
+        // Only a missing bound provider task, never a failed UI/device read.
+        if(error?.message==='RELAY_PROVIDER_HTTP_404'||error?.message==='RELAY_PROVIDER_HTTP_410')
+          throw Error('REPLY_SCAN_TASK_MISSING');
+        throw error;
+      }
       if(!task.terminal)return {terminal:false,outcome:'waiting',candidates:[],review:[]};
       const output=task.output;
       if(task.status!=='completed'||output?.outcome!=='observed'||output.chat!==entry.chat||
