@@ -2190,14 +2190,18 @@ for(const [confirmed,modification] of [[false,true],[true,false],[false,false],[
  const reads=[],tech='20000000-0000-4000-8000-000000000001',bookingViews={allowConfirmedBookings:confirmed,allowModificationReview:modification};
  await page.route('https://static.line-scdn.net/**',r=>r.fulfill({contentType:'text/javascript',body:
   "window.liff={init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=> 'verified-staff'};"}));
- await page.route('https://fixture.supabase.co/**',route=>{
+ // Hold the first list response. Recording the request does not mean
+ // that the desk finished loading or that its buttons are focusable.
+ let releaseFirst;
+ const listResponse=new Promise(resolve=>{releaseFirst=resolve;});
+ await page.route('https://fixture.supabase.co/**',async route=>{
   const p=route.request().postDataJSON();let data;
   if(p.action==='frontdesk.public')data={name:'測試店',frontdesk:{enabled:true,liffId:'2010999999-desk'}};
   else if(p.action==='frontdesk.bootstrap')data={staff:{status:'approved',permissionMode:'review',...bookingViews},technicianWorkspace:true,sharedStores:[]};
   else if(p.action==='frontdesk.booking.technicians')data={business:'shop-a',storeName:'測試店',bookingViews,
    technicians:[{technicianId:tech,name:'10號',pendingCount:1,newCount:1}]};
   else if(p.action==='frontdesk.booking.technician.list'){
-   reads.push(p.status);data={bookings:[],nextCursor:null};
+   reads.push(p.status);if(reads.length===1)await listResponse;data={bookings:[],nextCursor:null};
   }else if(p.action==='frontdesk.sync.status')data={revision:'1',bookingViews};
   else throw Error(p.action);
   return route.fulfill({json:{ok:true,data}});
@@ -2213,14 +2217,21 @@ for(const [confirmed,modification] of [[false,true],[true,false],[false,false],[
   if(allowed)await tab.toBeVisible();else await tab.toBeHidden();
  }
  // Existing synchronization may refresh the same authorized queue on startup.
- await expect.poll(()=>[...new Set(reads)]).toEqual(['new']);
+ const initial=tabs.locator('[data-view=new]');
+ try{
+  await expect.poll(()=>[...new Set(reads)]).toEqual(['new']);
+  await expect(initial).toBeDisabled();
+ }finally{releaseFirst();}
+ await expect(initial).toBeEnabled();
  const geometry=await tabs.evaluate(nav=>({width:nav.clientWidth,scroll:nav.scrollWidth,rows:new Set([...nav.querySelectorAll('button:not([hidden])')].map(node=>node.offsetTop)).size}));
  expect(geometry.scroll).toBeLessThanOrEqual(geometry.width+1);
  if(confirmed&&modification)expect(geometry.rows).toBeGreaterThan(1);
  const allowed=modification?'modification':confirmed?'confirmed':null;
  if(allowed) {
   const destination=tabs.locator('[data-view='+allowed+']');
+  await expect(destination).toBeEnabled();
   await destination.focus();
+  await expect(destination).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(destination).toHaveAttribute('aria-pressed','true');
   await expect(destination).toContainText('目前查看');
