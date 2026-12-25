@@ -10,7 +10,7 @@ const A='10000000-0000-4000-8000-000000000001',B='10000000-0000-4000-8000-000000
 const first='20000000-0000-4000-8000-000000000001',second='20000000-0000-4000-8000-000000000002',third='20000000-0000-4000-8000-000000000003';
 // A recorded category of provider disagreement, reproduced with synthetic
 // native LINE rows and exact real SQL-backed authorization at every read.
-async function inspectDirectionDisputedQuote(entry,reference,wording,authorize) {
+async function inspectDirectionDisputedQuote(entry,reference,wording,authorize,timeline=null) {
  const {mobilerunPhone}=await import('../../supabase/functions/mobilerun-booking-relay/phone.mjs');
  const deviceId=crypto.randomUUID(),PKG='jp.naver.line.android';
  const originalText='預約日期：2099-01-01\n預約時間：09:30\n預約識別碼：'+reference;
@@ -22,6 +22,20 @@ async function inspectDirectionDisputedQuote(entry,reference,wording,authorize) 
   native('chat_ui_message_text',wording,[140,830,530,915])]);
  const nativeScreen={phone_state:{packageName:PKG,keyboardVisible:false,isEditable:false},device_context:{screen_bounds:{width:1080,height:2400}},
   a11y_tree:{children:[native('header_title',entry.chat,[100,75,900,170]),original,quoted]}};
+ if(timeline){
+  const content=ref=>originalText.replace(reference,ref);
+  const rows=timeline.map(([kind,ref,reply],i)=>{
+   const y=180+i*205;
+   if(kind==='image')return native('chat_ui_row_image_message','',[110,y,530,y+185]);
+   if(kind==='original')return native('chat_ui_row_text_message','',[460,y,1040,y+190],[
+    native('chat_ui_message_text',content(ref),[480,y+5,1020,y+185])]);
+   const quote=kind==='quote'?[native('chat_ui_replied_original','',[140,y+5,530,y+115],[
+    native('chat_ui_content_text',content(ref),[150,y+10,515,y+110])])]:[];
+   return native('chat_ui_row_text_message','',[110,y,565,y+190],[
+    ...quote,native('chat_ui_message_text',reply,[140,y+120,530,y+185])]);
+  });
+  nativeScreen.a11y_tree.children.splice(1,2,...rows);
+ }
  let reads=0,authorized=0;
  const phone=mobilerunPhone({key:'synthetic-only',deviceId,authorizeReplyScan:async candidate=>{
    authorized++;assert.equal(candidate.dispatchLease,entry.dispatchLease);return await authorize(candidate)===true;
@@ -2116,10 +2130,50 @@ test('AC-REPLY-CONFIRM: real quoted-reply transaction invokes the existing membe
     await db.query("update platform_private.mobilerun_reply_runtime set phone_cycle=$1,cycle_started_at=clock_timestamp(),cycle_managed=true,cycle_tenant=$2 where singleton",[cycleId,other.id]);
     await db.query("update platform_private.mobilerun_reply_settings set next_check_at=clock_timestamp()+interval '1 hour'");
     await db.query("update platform_private.mobilerun_reply_settings set next_check_at=clock_timestamp()-interval '1 minute' where tenant_id=$1",[other.id]);
+    for(const file of ['20261224120200_mobilerun_reply_semantic_review.sql','20261224120300_mobilerun_native_quote_diagnostic.sql',
+      '20261225001000_mobilerun_native_covisible_proof.sql','20261225001700_mobilerun_scoped_reply_confirmation_trial.sql'])await db.exec(migration(file));
     await db.exec(migration('20261225002350_mobilerun_reply_single_reference_round.sql'));
+    await db.exec(migration('20261225002400_mobilerun_reply_capture_budget.sql'));
     assert.equal(await one('select platform_private.mobilerun_reply_plan_due() v'),1);
     const queued=()=>one("select jsonb_build_object('id',id,'refs',refs,'cycle',phone_cycle,'destination',destination_id) v from platform_private.mobilerun_reply_scans where tenant_id=$1 and status='queued'",[other.id]);
     const refs=await Promise.all(ids.map(id=>one("select reply_reference v from platform_private.mobilerun_dispatch_events where tenant_id=$1 and booking_id=$2 and event_kind='created'",[other.id,id])));
+    // Exercise the actual leased adapter → observed transaction → member
+    // outbox with synthetic native trees, alongside the verified-only path.
+    const [ra,rb,rc]=refs;
+    const prefix=[['original',ra],['plain',null,'預約成功'],['original',rb],['image'],['original',rc]];
+    const profiles=[
+      {timeline:[...prefix,['quote',rb,'已確認時段']],counts:[0,1,0]},
+      {timeline:[...prefix,['quote',rc,'已安排完成'],['plain',null,'收到'],['image'],['quote',ra,'已登記'],['plain',null,'好']],counts:[1,0,1]},
+      {timeline:prefix,counts:[0,0,0]},
+    ];
+    for(const {timeline,counts} of profiles){
+      await db.exec('savepoint separate_replies');
+      const scanned=new Set();
+      for(let i=0;i<3;i++){
+        assert.equal(await one('select platform_private.mobilerun_reply_plan_warm() v'),true);
+        const claim=await one("select public.mobilerun_reply_worker($1,$2,'claim') v",[other.id,warmLease]);
+        assert.equal(claim.allowCapture,i===0);assert.equal(claim.references.length,1);
+        const [ref]=claim.references,task=crypto.randomUUID();
+        assert.ok(refs.includes(ref)&&!scanned.has(ref));scanned.add(ref);
+        assert.equal(await one("select public.mobilerun_reply_worker($1,$2,'bind',$3,$4) v",[other.id,warmLease,claim.id,task]),true);
+        const reply=timeline.find(([kind,id])=>kind==='quote'&&id===ref);
+        if(!reply){
+          assert.equal(await one("select public.mobilerun_reply_worker($1,$2,'finish',$3,$4,'observed',null,array[]::uuid[]) v",[other.id,warmLease,claim.id,task]),true);
+          continue;
+        }
+        const actual=await inspectDirectionDisputedQuote({...claim,taskId:task},ref,reply[2],entry=>
+          one("select public.mobilerun_reply_worker($1,$2,'authorize',$3,$4,null,$5,$6::uuid[]) v",
+            [other.id,entry.dispatchLease,entry.id,entry.taskId,entry.chat,entry.references]),timeline);
+        const finish=()=>one('select public.mobilerun_reply_finish_observed($1,$2,$3,$4,$5::uuid[],$6::uuid[],$7::jsonb) v',
+          [other.id,warmLease,claim.id,task,actual.candidates,actual.review,actual.nativeReview]);
+        assert.equal(await finish(),true);assert.equal(await finish(),false,'never replay a successful observed scan');
+      }
+      assert.equal(await one('select platform_private.mobilerun_reply_plan_warm() v'),false);
+      await db.exec('set constraints all immediate');
+      assert.deepEqual(await Promise.all(ids.map(id=>one(`select status v from ${os}.bookings where id=$1`,[id]))),counts.map(n=>n?'confirmed':'pending'));
+      assert.deepEqual(await Promise.all(ids.map(id=>one(`select count(*)::int v from ${os}.notice_outbox where booking_id=$1 and channel='member' and event_key like '%:confirmed:%'`,[id]))),counts);
+      await db.exec('rollback to separate_replies; release separate_replies');
+    }
     const seen=new Set();
     for(let i=0;i<3;i++){
       assert.equal(await one('select platform_private.mobilerun_reply_plan_warm() v'),true);
@@ -2127,7 +2181,10 @@ test('AC-REPLY-CONFIRM: real quoted-reply transaction invokes the existing membe
       assert.equal(sc.refs.length,1,'each provider task must have one independently confirmable original');
       assert.equal(sc.cycle,cycleId);assert.ok(refs.includes(sc.refs[0]));assert.ok(!seen.has(sc.refs[0]),'do not rescan a reference in this phone cycle');seen.add(sc.refs[0]);
       const taskId=crypto.randomUUID();
-      await db.query("update platform_private.mobilerun_reply_scans set status='running',provider_task_id=$2 where id=$1",[sc.id,taskId]);
+      const claimed=await one("select public.mobilerun_reply_worker($1,$2,'claim') v",[other.id,warmLease]);
+      assert.equal(claimed.id,sc.id);assert.deepEqual(claimed.references,sc.refs);
+      assert.equal(claimed.allowCapture,i===0,'only one capture opportunity across independent claims in the same room and phone cycle');
+      assert.equal(await one("select public.mobilerun_reply_worker($1,$2,'bind',$3,$4) v",[other.id,warmLease,sc.id,taskId]),true);
       if(sc.refs[0]===refs[1]){
         assert.equal(await one("select platform_private.mobilerun_reply_record_review($1,$2,$3,$4,'observed',array[]::uuid[]) v",[other.id,warmLease,sc.id,taskId]),true);
       }else{
@@ -2156,6 +2213,8 @@ test('AC-REPLY-CONFIRM: real quoted-reply transaction invokes the existing membe
     assert.equal(await one('select platform_private.mobilerun_reply_plan_warm() v'),true,'remaining reference may enter next legal cycle');
     const later=await queued();assert.equal(later.cycle,nextCycle);assert.equal(later.refs.length,1);
     assert.ok([refs[1],fourthRef].includes(later.refs[0]));
+    const nextClaim=await one("select public.mobilerun_reply_worker($1,$2,'claim') v",[other.id,warmLease]);
+    assert.equal(nextClaim.allowCapture,true,'new phone cycle gets a fresh room budget');
   }finally{await db.exec('rollback');}
   // Race: A claims with no ordinary work; B's audited booking becomes queued
   // before provider authorization. An exception must never be invented after claim.

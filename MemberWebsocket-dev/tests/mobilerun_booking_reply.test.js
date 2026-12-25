@@ -295,6 +295,10 @@ test('terminal reply requires direct native exact-room, incoming quote tap, outg
   {name:'wrong reference',after:screen([outgoing(b)])},
   {name:'quote and original differ',after:screen([outgoing(a,msg(a)+'\n不同資料')])},
   {name:'duplicate originals',after:screen([outgoing(),outgoing()])},
+  {name:'partially visible duplicate after jump',after:screen([outgoing(),outgoing(a,msg(a),[460,2160,1040,2500])])},
+  {name:'opposite side duplicate after jump',after:screen([outgoing(),outgoing(a,msg(a),[100,1160,550,1500])])},
+  {name:'fully offscreen duplicate after jump',after:screen([outgoing(),outgoing(a,msg(a),[460,2500,1040,2800])]),success:true},
+  {name:'different reference visible after jump',after:screen([outgoing(),outgoing(b,msg(b),[460,1160,1040,1500])]),success:true},
   {name:'cancelled original',after:screen([outgoing(a,'預約識別碼：'+a+'\n-----取消預約-----\n預約日期：2026-12-25\n預約時間：09:00')])},
   {name:'duplicate reference in original',after:screen([outgoing(a,msg(a)+'\n預約識別碼：'+a)])},
   {name:'wrong room after jump',after:screen([outgoing()],'別群')},
@@ -847,7 +851,7 @@ test('AC-REPLY-CAPTURE-001: authorized provider task uses one bounded native LIN
  const phone=mobilerunPhone({key:'mock',deviceId,replySubmitBudget:async()=>45000,fetchImpl:async(url,opts)=>{
    calls.push(JSON.parse(opts.body));return Response.json({id:'synthetic-task'});
  }});
- await phone.submitReplyScan({...scope,id:a,dispatchLease:b});
+ await phone.submitReplyScan({...scope,id:a,dispatchLease:b,allowCapture:true});
  assert.equal(calls.length,1,'reuse existing bounded provider task');
  const task=calls[0];assert.equal(task.maxSteps,30);assert.equal(task.executionTimeout,115);
  assert.equal(task.vision,true);assert.equal(task.accessibility,true);assert.equal(task.recordingEnabled,false);
@@ -978,5 +982,45 @@ test('AC-REPLY-PROOF-024: normal worker emits only closed native-proof reasons f
  assert.ok(events.some(e=>e.stage==='native_target'&&e.outcome===c.reason),c.name);
  assert.ok(events.every(e=>Object.keys(e).every(k=>['stage','outcome','httpStatus'].includes(k))));
  for(const sensitive of [key,deviceId,entry.id,entry.taskId,scope.chat,text,'其他合法字'])assert.ok(!JSON.stringify(events).includes(sensitive));
+ }
+});
+
+test('AC-REPLY-CAPTURE-003: follow-up or unmarked room claims use native quotes only, no second LINE capture',async()=>{
+ const {replyScanSpec}=await load();
+ for(const allowCapture of [true,false,undefined,null,'true',1]){
+  const {task}=replyScanSpec({...scope,references:[a],allowCapture});
+  assert.equal(task.includes('attempt at most one LINE built-in chat capture'),allowCapture===true);
+  if(allowCapture!==true)assert.match(task,/do not open LINE.*capture/i);
+  assert.match(task,/actual LINE quote-card/);
+  assert.match(task,/complete 預約識別碼/);
+  assert.match(task,/Ignore any ordinary message/);
+ }
+});
+
+test('AC-REPLY-STALE-001: only an expired bound task missing at provider with a fresh idle device releases to review',async()=>{
+ const {replyWorkerTick}=await load();
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const deviceId='10000000-0000-4000-8000-000000000098';
+ for(const [status,expired,busy,fresh,release] of [
+  [404,true,false,null,true],[410,true,false,'',true],[404,false,false,null,false],
+  [404,true,true,null,false],[404,true,false,'other-task',false],[404,true,false,undefined,false],
+  [404,true,false,'offline',false],[503,true,false,null,false],[403,true,false,null,false],
+ ]){
+  const calls=[];
+  const phone=mobilerunPhone({key:'mock',deviceId,authorizeReplyScan:async()=>true,fetchImpl:async(url,opts)=>{
+   assert.equal(opts.method,'GET');
+   if(url.endsWith('/tasks/scan-bound'))return new Response(null,{status});
+   if(url.endsWith('/devices/'+deviceId)){
+    calls.push('device');
+    if(fresh==='offline')return new Response(null,{status:503});
+    return Response.json({id:deviceId,state:'ready',platform:'android',activeTaskId:fresh});
+   }
+   assert.fail('unexpected device operation');
+  }});
+  const queue={replySnapshot:async()=>({active:{id:a,status:'running',expired,taskId:'scan-bound',scope}}),
+   replyAbandon:async(l,id)=>{assert.equal(l,b);assert.equal(id,a);calls.push('review');return true;}};
+  const out=await replyWorkerTick({queue,phone,lease:b,snapshot:{phase:'owned'},device:{state:'ready',busy}});
+  assert.equal(out,release?'reply_review':'reply_wait');
+  assert.deepEqual(calls,release?['device','review']:expired&&!busy&&[404,410].includes(status)?['device']:[]);
  }
 });
