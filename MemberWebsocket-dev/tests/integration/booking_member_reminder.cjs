@@ -479,18 +479,12 @@ test('AC-LEAD: merchant approval provisions the real legacy installer chain afte
     // Optional primary is individually persisted, never a change to merchant settings.
     // All current and future runtime schemas must implement both old and new signatures.
     await h.db.exec(read('20261224006000_member_primary_preference.sql').split('-- Root workbench:')[0]);
-    // A fourth install in the same WASM session may trap on approval or
-    // teardown. Continue from the actual persisted catalog, never an empty
-    // fixture or a retried approval. Native PostgreSQL stays uninterrupted.
-    if(!pg){
-      const previous=h.db;
-      await h.restartPGlite();
-      assert.notEqual(h.db,previous);
-      const installed=await h.db.query('select id,runtime_schema from platform_private.tenants');
-      for(const shop of [before,fresh,later]){
-        assert.ok(installed.rows.some(t=>t.id===shop.id&&t.runtime_schema===shop.runtime_schema),
-          'the original merchant and runtime schema must survive restoration');
-      }
+    // Flush the in-memory fixture's WAL without replacing the live database.
+    if(!pg) await h.db.exec('CHECKPOINT');
+    const installed=await h.db.query('select id,runtime_schema from platform_private.tenants');
+    for(const shop of [before,fresh,later]){
+      assert.ok(installed.rows.some(t=>t.id===shop.id&&t.runtime_schema===shop.runtime_schema),
+        'each existing merchant must retain its runtime schema');
     }
     const optionalFuture=await h.approve('U'+'7'.repeat(32),'primary-option-future-shop');
     await h.db.query('select public.platform_provision_business($1)',[optionalFuture.id]);
