@@ -2778,7 +2778,7 @@ test('BOOKING_NO_SHOW_GRACE_LIVE — elapsed appointment prompts manual review w
 });
 
 test('BOOKING_LINE_REPLY_MEMBER_NOTICE — ordinary admin sees only LINE reply member confirmation at expanded tail',async({page:p},info)=>{
- await p.setViewportSize({width:390,height:900});
+ if(typeof p.setViewportSize==='function')await p.setViewportSize({width:390,height:900});
  seedBooking(info.fixture,'confirmed');
  const original=info.fixture.bookings[0];
  original.lineReplyConfirmed=true;
