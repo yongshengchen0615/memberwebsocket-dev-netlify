@@ -55,6 +55,7 @@
   let previousInert = false;
   let currentCapabilities = {};
   let practiceBookingState = '';
+  let practiceSession = 0, manualSnapshotPolicy = null;
   let currentProfileVerification = false;
   let accessEnded = false;
   let surface = '';
@@ -149,7 +150,14 @@
     window.addEventListener('pagehide', stopAutoOpenObserver, { once: true });
     window.addEventListener('beforeunload', stopAutoOpenObserver, { once: true });
     window.addEventListener('member-profile-ready', (event) => { void considerProfile(event.detail?.profile); });
-    window.addEventListener('user-tour:ready', (event) => { if (event.detail?.surface === surface) { currentCapabilities = event.detail.practiceCapabilities || {}; void considerProfile(event.detail.profile); } });
+    function applyPracticeCapabilities(detail){
+      if(detail?.surface!==surface||accessEnded)return;
+      const next=detail.practiceCapabilities||{};
+      if(manualPractice&&active&&Object.keys({...currentCapabilities,...next}).some(key=>Boolean(currentCapabilities[key])!==Boolean(next[key])))close('switch');
+      currentCapabilities=next;
+    }
+    window.addEventListener('user-tour:capabilities',event=>applyPracticeCapabilities(event.detail));
+    window.addEventListener('user-tour:ready', (event) => { if (event.detail?.surface === surface) { applyPracticeCapabilities(event.detail); void considerProfile(event.detail.profile); } });
   });
 
   function installControls() {
@@ -366,6 +374,8 @@
 
   function practiceCapability(key) {
     const visible=selector=>Array.from(document.querySelectorAll(selector)).some(visiblePracticeElement);
+    if(key==='snapshotLocation')return manualSnapshotPolicy===true;
+    if(key==='snapshotLocationUnknown')return manualSnapshotPolicy===null;
     if(Object.hasOwn(currentCapabilities,key))return currentCapabilities[key]===true;
     switch(key){
       case 'tiers': return visible('[data-member-monthly-tier-widget] > summary');
@@ -379,7 +389,6 @@
       case 'noShowHistory': return visible('#bookingNoShowHistory');
       case 'noShowRestricted': return visible('#bookingRestrictionNotice');
       case 'benefits': return window.BusinessContext?.allows ? ['points','events'].some(grant=>window.BusinessContext.allows(grant)===true):true;
-      case 'snapshotLocation': return visible('#bookingSnapshotLocationRetry:enabled');
       case 'editOtp': return currentProfileVerification;
       case 'bookingReceipt': return Boolean(document.querySelector('#bookingList [data-booking-receipt-control] button:enabled'));
       case 'friends': return visible('#openMemberFriends');
@@ -403,6 +412,7 @@
     const grant={member:'membership',memberSetup:'membership',memberTerms:'membership',points:'points',event:'events',calendar:'calendar',booking:'booking'}[activeSurface];
     if(trigger&&window.BusinessContext?.allows&&grant&&window.BusinessContext.allows(grant)===false)return false;
     STEPS=SURFACES[activeSurface];
+    manualSnapshotPolicy=null;
     const first=findStep(0,1),journey=trigger&&window.MemberPractice?.buildPracticeJourney(activeSurface,practiceCapability);
     if(trigger?!journey?.length:first<0)return false;
     opener=trigger;stepIndex=Math.max(0,first);previousInert=Boolean(ui.app.inert);active=true;manualPractice=Boolean(trigger);
@@ -418,12 +428,27 @@
     activeObserver.observe(manualPractice?document.body:ui.view,{subtree:true,childList:true,attributes:true,attributeFilter:['class','hidden','aria-hidden','data-member-allowed','open','aria-pressed','disabled']});
     if(manualPractice){
       ui.practice.hidden=false;ui.memberTourDialog.classList.add('member-tour-practice');ui.memberTourBack.hidden=true;ui.memberTourNext.hidden=true;ui.memberTourFocus.classList.add('hidden');positionMasks(null);
-      practiceCleanup=window.MemberPractice.mount(ui.practice,journey,()=>close('complete'),(step,index,count)=>{
-        ui.memberTourTitle.textContent=step.title;ui.memberTourDescription.textContent='練習模式・不會送出真實資料。'+step.description;
-        ui.memberTourProgress.textContent='使用教學 '+index+' / '+count;ui.memberTourDialog.style.setProperty('--member-tour-progress',Math.round(index/count*100)+'%');
-        ui.memberTourDialog.scrollTop=0;ui.memberTourTitle.focus({preventScroll:true});queuePositionFocus();
-      });
-      positionFocus();
+      const session=++practiceSession,scope=verifiedScope;
+      const mountPractice=steps=>{
+        if(!window.document?.body||!active||!manualPractice||practiceSession!==session||scope!==currentScope()||accessEnded)return;
+        practiceCleanup=window.MemberPractice.mount(ui.practice,steps,()=>close('complete'),(step,index,count)=>{
+          ui.memberTourTitle.textContent=step.title;ui.memberTourDescription.textContent='練習模式・不會送出真實資料。'+step.description;
+          ui.memberTourProgress.textContent='使用教學 '+index+' / '+count;ui.memberTourDialog.style.setProperty('--member-tour-progress',Math.round(index/count*100)+'%');
+          ui.memberTourDialog.scrollTop=0;ui.memberTourTitle.focus({preventScroll:true});queuePositionFocus();
+        });
+        positionFocus();
+      };
+      if(activeSurface==='booking'&&practiceCapability('snapshot')&&typeof window.BookingReceipts?.getPracticeSnapshotLocationPolicy==='function'){
+        ui.memberTourTitle.textContent='正在確認快照定位設定';
+        ui.memberTourDescription.textContent='只讀取店家的定位規則，不會啟用真實定位或相機。可以隨時關閉。';
+        ui.memberTourProgress.textContent='使用教學';
+        ui.memberTourTitle.focus({preventScroll:true});positionFocus();
+        Promise.resolve().then(()=>active&&practiceSession===session&&scope===currentScope()&&!accessEnded?window.BookingReceipts.getPracticeSnapshotLocationPolicy():null).then(value=>typeof value==='boolean'?value:null,()=>null).then(value=>{
+          if(!window.document?.body||!active||practiceSession!==session||scope!==currentScope()||accessEnded)return;
+          manualSnapshotPolicy=value;
+          mountPractice(window.MemberPractice.buildPracticeJourney(activeSurface,practiceCapability));
+        });
+      }else mountPractice(journey);
     }else renderStep();
     return true;
   }
@@ -567,7 +592,7 @@
 
   function close(outcome) {
     if (!active) return;
-    active=false;manualPractice=false;
+    active=false;manualPractice=false;practiceSession++;manualSnapshotPolicy=null;
     practiceCleanup?.();practiceCleanup=null;ui.practice.hidden=true;
     ui.memberTourDialog.classList.remove('member-tour-practice');ui.memberTourBack.hidden=false;ui.memberTourNext.hidden=false;
     activeObserver?.disconnect();

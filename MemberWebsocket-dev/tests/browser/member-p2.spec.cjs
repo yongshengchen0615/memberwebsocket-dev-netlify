@@ -387,3 +387,11 @@ test('R2 second point card selection changes practice only',async({page})=>{
  await page.goto(base+'/points/');await expect(page.locator('#pointsView')).toBeVisible();await page.locator('#openMemberTour').evaluate(b=>b.click());const panel=page.locator('#memberPractice');while(await panel.getAttribute('data-step')!=='points-tab'){for(const summary of await panel.locator('details:not([open]) > summary').all())await summary.click();await panel.locator('.member-practice-actions button').last().click();}
  await panel.getByRole('button',{name:'身體集點卡'}).click();await expect(panel.getByRole('button',{name:'身體集點卡'})).toHaveAttribute('aria-pressed','true');await panel.locator('.member-practice-actions button').last().click();await expect(panel).toHaveAttribute('data-step','points-progress');await page.locator('#memberTourDismiss').click();expect(await page.evaluate(()=>p2Calls)).toHaveLength(0);
 });
+test('R2 keyboard can open practice explanation and Tab onward to the next control',async({page})=>{
+ await page.goto(base+'/member/');await expect(page.locator('#memberView')).toBeVisible();await page.locator('#openMemberTour').evaluate(b=>b.click());
+ const panel=page.locator('#memberPractice'),summary=panel.locator('summary');await expect(summary).toBeVisible();
+ await summary.focus();await page.keyboard.press('Enter');await expect(panel.locator('details')).toHaveAttribute('open','');
+ await page.keyboard.press('Tab');await expect(panel.locator('.member-practice-actions button:last-child')).toBeFocused();
+ await page.keyboard.press('Enter');await expect(panel).not.toHaveAttribute('data-step','member-pass');
+ expect(await page.evaluate(()=>p2Calls)).toHaveLength(0);
+});

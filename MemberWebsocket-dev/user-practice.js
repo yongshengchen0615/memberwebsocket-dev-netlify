@@ -89,7 +89,8 @@
       if(has('snapshot')){
         add(act('booking-snapshot-open','快照模式','練習切換現場快照模式。','開啟快照模式'));
         if(has('snapshotLocation'))add(act('booking-snapshot-location','確認使用地點','使用示例定位，不開啟定位。','重新定位（模擬）',{details:'模擬結果：位於可使用地點。'}));
-        add(act('booking-snapshot-photo','拍攝收據','這裡使用示例收據，不開啟相機。','拍攝收據（模擬）',{details:'示例收據・服務40分鐘・800元'}),act('booking-snapshot-submit','送出審核','只使用示例收據。','送出審核（模擬）'),result('booking-snapshot-result','模擬送審完成','未拍照、定位或上傳任何資料。'),act('booking-snapshot-refresh','更新登記狀態','查看練習收據送審狀態。','更新登記狀態',{details:'示例：等待管理員審核。'}),act('booking-snapshot-recapture','重新拍攝收據','練習取代等待登記的示例收據。','重新拍攝（模擬）'),act('booking-snapshot-recapture-submit','確認重拍','送出新的示例收據。','送出審核（模擬）'),result('booking-snapshot-recapture-result','模擬替換完成','未覆蓋正式收據。'),act('booking-snapshot-withdraw','撤回登記','等待審核時練習撤回。','撤回登記'),act('booking-snapshot-withdraw-confirm','確認撤回登記','未核准票券不會核銷。','確認撤回（模擬）'),result('booking-snapshot-withdraw-result','模擬撤回完成','正式收據與票券不受影響。'),act('booking-snapshot-tickets','我的可用票券','向現場管理員出示示例票券。','查看可用票券',{details:'示例：腳底集點卡優惠。'}));
+        else if(has('snapshotLocationUnknown'))add(act('booking-snapshot-policy-unknown','確認定位規則','暫時無法確認店家定位設定，本輪不模擬送審；請稍後重新開啟使用教學。','了解後繼續',{details:'如果店家要求定位，需允許裝置定位並確認位於可使用地點。'}));
+        if(!has('snapshotLocationUnknown'))add(act('booking-snapshot-photo','拍攝收據','這裡使用示例收據，不開啟相機。','拍攝收據（模擬）',{details:'示例收據・服務40分鐘・800元'}),act('booking-snapshot-submit','送出審核','只使用示例收據。','送出審核（模擬）'),result('booking-snapshot-result','模擬送審完成','未拍照、定位或上傳任何資料。'),act('booking-snapshot-refresh','更新登記狀態','查看練習收據送審狀態。','更新登記狀態',{details:'示例：等待管理員審核。'}),act('booking-snapshot-recapture','重新拍攝收據','練習取代等待登記的示例收據。','重新拍攝（模擬）'),act('booking-snapshot-recapture-submit','確認重拍','送出新的示例收據。','送出審核（模擬）'),result('booking-snapshot-recapture-result','模擬替換完成','未覆蓋正式收據。'),act('booking-snapshot-withdraw','撤回登記','等待審核時練習撤回。','撤回登記'),act('booking-snapshot-withdraw-confirm','確認撤回登記','未核准票券不會核銷。','確認撤回（模擬）'),result('booking-snapshot-withdraw-result','模擬撤回完成','正式收據與票券不受影響。'),act('booking-snapshot-tickets','我的可用票券','向現場管理員出示示例票券。','查看可用票券',{details:'示例：腳底集點卡優惠。'}));
       }
       add(result('booking-done','預約練習完成','所有操作只使用示例資料。'));break;
     }
@@ -145,7 +146,7 @@
           list.append(make('li','總服務時間：'+Math.max(...duration,0)+'分鐘（各預約人最長服務時間）'),make('li','總金額：NT '+total));
         }body.append(list);
       }
-      if(step.details){const d=make('details','','member-practice-example');d.open=!!values.read;d.append(make('summary','查看完整說明'),make('p',step.details));d.addEventListener('toggle',()=>{if(d.open)set('read',true);});body.append(d);}
+      if(step.details){const d=make('details','','member-practice-example');d.open=!!values.read;const summary=make('summary','查看完整說明');summary.tabIndex=0;d.append(summary,make('p',step.details));d.addEventListener('toggle',()=>{if(d.open)set('read',true);});body.append(d);}
       if(step.sendCode){const code=make('p',values.sent?'練習驗證碼：123456':'','member-practice-example');code.setAttribute('aria-live','polite');body.append(btn('發送簡訊驗證碼（模擬）',()=>{set('sent',true);code.textContent='練習驗證碼：123456';}),code);}
       function makeInput(field){const c=make('input');c.type=field.type==='member-recipient'?'text':field.type;c.autocomplete='off';c.placeholder=field.placeholder||'';c.setAttribute('aria-label',field.label);if(field.required)c.required=true;if(field.inputMode)c.inputMode=field.inputMode;if(field.maxLength)c.maxLength=field.maxLength;if(field.type==='checkbox')c.checked=!!values[field.key];else c.value=values[field.key]||'';c.addEventListener('input',()=>{set(field.key,field.type==='checkbox'?c.checked:field.type==='member-recipient'?c.value.trim().toUpperCase():c.value);error.textContent='';});return c;}
       for(const field of step.fields||[]){

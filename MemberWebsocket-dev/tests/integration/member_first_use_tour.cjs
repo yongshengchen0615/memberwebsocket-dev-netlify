@@ -664,7 +664,7 @@ test('R2 booking full workflow with enabled options and isolated real modal, man
  const current=await page({surface:'booking',query:''});const {w,dialog}=current,d=w.document;
  try{
   await current.ready();const toggle=d.getElementById('bookingAccessibleToggle');toggle.hidden=false;toggle.disabled=false;toggle.classList.remove('hidden');
-  w.dispatchEvent(new w.CustomEvent('user-tour:ready',{detail:{surface:'booking',profile:profile(),practiceCapabilities:{groupBooking:true,modifyBooking:true,cancelBooking:true,reminder:true}}}));await tick();d.getElementById('openMemberTour').click();
+  w.dispatchEvent(new w.CustomEvent('user-tour:ready',{detail:{surface:'booking',profile:profile(),practiceCapabilities:{groupBooking:true,modifyBooking:true,cancelBooking:true,reminder:true}}}));await tick();w.BookingReceipts={getPracticeSnapshotLocationPolicy:async()=>false};d.getElementById('openMemberTour').click();await tick();
   const visited=completePractice(current,(id,p)=>{if(id==='booking-person'){assert.equal(p.querySelector('[data-field="technician"]').hidden,true);p.querySelector('.member-practice-actions button:last-child').click();assert.equal(p.dataset.step,id);}if(id==='booking-edit-submit'){p.querySelector('.member-practice-actions button:last-child').click();assert.equal(p.dataset.step,id);}});
   for(const id of ['booking-date','booking-person','booking-companion','booking-time','booking-review','booking-benefits','booking-result','booking-history','booking-edit-review','booking-edit-submit','booking-cancel-submit','booking-snapshot-submit','booking-snapshot-withdraw-result','booking-done'])assert.ok(visited.includes(id),id);
   for(const id of ['appointmentPanel','bookingAccessiblePanel','bookingDayModal'])assert.equal(d.getElementById(id).classList.contains('hidden'),true);
@@ -728,4 +728,46 @@ test('R2 no-show practice is conditional, permits only mock history view, and cl
    d.getElementById('openMemberTour').click();const onlyHistory=completePractice(current);
    assert.ok(!onlyHistory.includes('booking-no-show-policy'));assert.ok(onlyHistory.includes('booking-no-show-history'));
  }finally{current.dom.window.close();}
+});
+test('R2 snapshot practice obtains policy without starting snapshot, GPS, or media and rejects stale result',async()=>{
+ const current=await page({surface:'booking',query:''}),{w,dialog}=current,d=w.document;
+ try{
+  await current.ready();const toggle=d.getElementById('bookingAccessibleToggle');toggle.hidden=false;toggle.disabled=false;toggle.classList.remove('hidden');
+  const retry=d.getElementById('bookingSnapshotLocationRetry');retry.classList.add('hidden');
+  let reads=0,writes=0;let resolve;w.BookingReceipts={getPracticeSnapshotLocationPolicy(){reads++;return Promise.resolve(true);},beginSnapshotMode(){writes++;}};
+  w.fetch=()=>{writes++;throw Error('real write forbidden');};
+  d.getElementById('openMemberTour').click();await tick();
+  assert.equal(reads,1);assert.ok(completePractice(current).includes('booking-snapshot-location'));assert.equal(writes,0);
+  w.BookingReceipts.getPracticeSnapshotLocationPolicy=async()=>false;
+  d.getElementById('openMemberTour').click();await tick();let steps=completePractice(current);assert.ok(!steps.includes('booking-snapshot-location'));assert.ok(steps.includes('booking-snapshot-submit'));
+  w.BookingReceipts.getPracticeSnapshotLocationPolicy=async()=>{throw Error('weak network');};
+  d.getElementById('openMemberTour').click();await tick();steps=completePractice(current);assert.ok(steps.includes('booking-snapshot-policy-unknown'));assert.ok(!steps.includes('booking-snapshot-submit'));
+
+  w.BookingReceipts.getPracticeSnapshotLocationPolicy=()=>new Promise(r=>{resolve=r;});
+  d.getElementById('openMemberTour').click();await tick();d.getElementById('memberTourDismiss').click();resolve(true);await tick();
+  assert.equal(dialog.classList.contains('hidden'),true);assert.equal(d.getElementById('memberPractice').children.length,0);
+ }finally{current.dom.window.close();}
+});
+test('R2 event capability change discards active practice; subsequent journey follows new inventory',async()=>{
+ const current=await page({surface:'event',query:''}),{w,dialog}=current,d=w.document;
+ try{
+  await current.ready();
+  w.dispatchEvent(new w.CustomEvent('user-tour:capabilities',{detail:{surface:'event',practiceCapabilities:{ticketTransfer:true}}}));
+  d.getElementById('openMemberTour').click();assert.equal(dialog.classList.contains('hidden'),false);
+  w.dispatchEvent(new w.CustomEvent('user-tour:capabilities',{detail:{surface:'event',practiceCapabilities:{ticketTransfer:false,ticketBinding:true}}}));
+  assert.equal(dialog.classList.contains('hidden'),true);
+  d.getElementById('openMemberTour').click();const steps=completePractice(current);assert.ok(steps.includes('event-bind'));assert.ok(!steps.includes('event-transfer'));
+ }finally{current.dom.window.close();}
+});
+test('R2 shared capture accepts native practice summary Tab toward next control',async()=>{
+ const current=await page({query:''}),{w,dialog}=current,d=w.document;
+ try{
+  await current.ready();w.HTMLElement.prototype.getClientRects=function(){return this.closest('.hidden,[hidden],[inert]')?[]:[{}];};
+  w.eval(fs.readFileSync(path.join(root,'dialog-accessibility.js'),'utf8'));
+  d.getElementById('openMemberTour').click();await tick();
+  const summary=dialog.querySelector('summary');assert.ok(summary);summary.focus();assert.equal(d.activeElement,summary);
+  const e=new w.KeyboardEvent('keydown',{key:'Tab',bubbles:true,cancelable:true});summary.dispatchEvent(e);
+  assert.equal(e.defaultPrevented,false,'common capture must allow Tab past the summary');
+  assert.equal(d.activeElement,summary,'common capture must not return to close button');
+ }finally{w.dispatchEvent(new w.Event('pagehide'));current.dom.window.close();}
 });
