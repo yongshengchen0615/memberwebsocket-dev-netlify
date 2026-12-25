@@ -523,7 +523,7 @@ test('AC-LEAD: merchant approval provisions the real legacy installer chain afte
     // chain again for an actually newly approved merchant. The PGlite path
     // already provisions four complete schemas and is memory constrained.
     if(pg){
-      for(const n of ['20261224006100_member_optional_date_projection.sql','20261224006300_member_optional_booking_writers.sql','20261224006400_member_primary_persisted_guards.sql','20261224006500_member_optional_legacy_guard.sql'])await h.db.exec(read(n));
+      for(const n of ['20261224006100_member_optional_date_projection.sql','20261224006300_member_optional_booking_writers.sql','20261224006400_member_primary_persisted_guards.sql','20261224006500_member_optional_legacy_guard.sql','20261226000200_member_primary_first_participant.sql'])await h.db.exec(read(n));
       const latest=await h.approve('U'+'6'.repeat(32),'primary-option-full-chain');
       await h.db.query('select public.platform_provision_business($1)',[latest.id]);
       await h.db.exec('create table if not exists platform_private.admin_qualifications(applicant_line_user_id text,status text)');
@@ -539,6 +539,14 @@ test('AC-LEAD: merchant approval provisions the real legacy installer chain afte
       const parts=JSON.stringify([{technicianId:other,gender:'male',items:[{serviceId:service,quantity:1}]}]);
       const booking=await one(`select b.id,b.technician_id from ${s}.create_group_booking_with_benefits_reminder_v2('BOOK-fresh-complete-policy',$1,(now() at time zone 'Asia/Taipei')::date+5,'10:00',$2,'','member',null,null,null,'[]',false,'18:00',null::integer) b`,[member,parts]);
       assert.equal(booking.technician_id,other);
+      // AC894-604: the actual current 11-argument member writer must roll
+      // back a companion-only primary; verify the freshly provisioned guard.
+      await one(`update ${s}.members set booking_require_primary_technician=null where id=$1`,[member]);
+      await one(`update ${s}.booking_settings set max_party_size=2 where id=1`);
+      const group=(key,a,b)=>one(`select b.id from ${s}.create_group_booking_with_benefits_reminder_v2($1,$2,(now() at time zone 'Asia/Taipei')::date+7,'10:00',$3,'','member',null,null,null,'[]',false,'18:00',null::integer) b`,[key,member,JSON.stringify([{technicianId:a,gender:'male',items:[{serviceId:service,quantity:1}]},{technicianId:b,gender:'female',items:[{serviceId:service,quantity:1}]}])]);
+      await assert.rejects(group('BOOK-894-fresh-companion-only',other,main),/PRIMARY_TECHNICIAN_REQUIRED/);
+      assert.equal((await one(`select count(*)::int n from ${s}.bookings where request_id='BOOK-894-fresh-companion-only'`)).n,0);
+      assert.ok((await group('BOOK-894-fresh-self',main,other)).id);
       assert.equal((await one(`select require_primary_technician from ${s}.booking_settings where id=1`)).require_primary_technician,true);
       assert.equal((await one("select has_function_privilege('service_role',$1,'execute') allowed",[s+'.create_optional_member_booking_request_v2(text,uuid,date,time,jsonb,text,text,text,text,text)'])).allowed,false);
     }
@@ -586,12 +594,30 @@ test('optional member legacy transactions keep the actual named technician, repl
   await h.db.exec(read('20261205164420_member_suspended_technician_writes.sql').match(/create function platform_private\.member_booking_assignment_snapshot[\s\S]+?\$fn\$;/)[0]);
   await h.db.exec(read('20261224006400_member_primary_persisted_guards.sql'));
   await h.db.exec(read('20261224006500_member_optional_legacy_guard.sql'));
+  await h.db.exec(read('20261226000200_member_primary_first_participant.sql'));
   await one('select platform_private.install_member_optional_writers($1,$2)',[shop.id,s]);
   await one('select platform_private.install_member_optional_legacy_guard($1)',[s]);
   const booked=await make(member,'BOOK-optional-legacy',other,5);
   assert.equal(booked.technician_id,other);
   await assert.rejects(one(`select ${s}.create_booking_bundle_request('BOOK-old-optional-ui',$1,(now() at time zone 'Asia/Taipei')::date+8,'10:00',jsonb_build_array(jsonb_build_object('serviceId',$2::uuid,'quantity',1)),'')`,[member,item]),/MEMBER_TECHNICIAN_RESTRICTED/);
   await assert.rejects(make(peerId,'BOOK-required-peer',other,6),/PRIMARY_TECHNICIAN_REQUIRED/);
+  // AC894-604: actual persisted writer, not merely the browser/API hint.
+  await one(`update ${s}.booking_settings set max_party_size=2 where id=1`);
+  const pair=(a,b)=>JSON.stringify([{technicianId:a,gender:'male',items:[{serviceId:item,quantity:1}]},{technicianId:b,gender:'female',items:[{serviceId:item,quantity:1}]}]);
+  const makePair=(key,a,b,day)=>one(`select b.id from ${s}.create_group_booking_with_benefits_reminder_v2(
+   $1,$2::uuid,(now() at time zone 'Asia/Taipei')::date+$4::integer,'10:00'::time,$3::jsonb,'','member',null,null,null,'[]'::jsonb,false,'18:00'::time) b`,[key,peerId,pair(a,b),day]);
+  // This compact fixture installs the old reminder wrapper. Exercise the
+  // persisted guard on the real generated participant rows in a rollback;
+  // the full native installer test below verifies the current writer calls it.
+  await h.db.exec('begin');
+  try {
+   const reversed=await makePair('BOOK-894-companion-only',other,primary,10);
+   await assert.rejects(one(`select ${s}.assert_member_booking_technician_policy($1,$2)`,[peerId,reversed.id]),/PRIMARY_TECHNICIAN_REQUIRED/);
+  }finally{await h.db.exec('rollback');}
+  assert.equal((await one(`select count(*)::int n from ${s}.bookings where request_id='BOOK-894-companion-only'`)).n,0);
+  const first=await makePair('BOOK-894-self-required',primary,other,10);
+  await one(`select ${s}.assert_member_booking_technician_policy($1,$2)`,[peerId,first.id]);
+
   await assert.rejects(make(member,'BOOK-optional-unlisted',primary,6),/MEMBER_TECHNICIAN_RESTRICTED/);
   assert.equal((await make(member,'BOOK-optional-legacy',other,5)).id,booked.id);
   const updated=await one(`select b.id,b.technician_id,b.start_time::text from ${s}.update_group_booking_with_benefits_reminder_v2(
