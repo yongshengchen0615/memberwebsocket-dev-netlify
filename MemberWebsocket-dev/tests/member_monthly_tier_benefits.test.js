@@ -796,3 +796,10 @@ test('AC-032: unset tier privileges are not advertised in the member catalogue',
   assert.match(source,/if \(rows\.length > 0\)/);
   assert.doesNotMatch(source,/依店家共用上限|無加成|無加點/);
 });
+
+test('AC-456 narrow monthly disclosure reserves one aligned action arrow instead of wrapping it alone',()=>{
+  const css=fs.readFileSync(path.resolve(__dirname,'../member/monthly-tier-benefits.css'),'utf8');
+  const mobile=css.slice(css.indexOf('@media (max-width: 420px)'));
+  assert.match(mobile,/\.member-monthly-benefits-heading::after\s*\{[^}]*display:\s*none/);
+  assert.match(mobile,/\.member-monthly-benefits-heading small::after\s*\{[^}]*content:\s*"⌄"/);
+});
