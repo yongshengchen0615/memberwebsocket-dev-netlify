@@ -156,3 +156,22 @@ test('accessible history preserves released ticket reason without exposing raw r
   assert.equal(benefits[0].cancellationReason,'booking_services_changed');assert.equal(benefits[1].cancellationReason,'');
   assert.equal(benefits[0].title,'QA coupon');assert.equal(Object.hasOwn(benefits[0],'result'),false);assert.equal(JSON.stringify(result).includes('privateMetadata'),false);
 });
+
+test('AC-SNAPSHOT-FIFTH-005: history exposes the associated booking CAS version, never the receipt version',async()=>{
+  const code=listSource.slice(listSource.indexOf('async function adminList('));
+  const context=vm.createContext({ApiError:class extends Error {}});vm.runInContext(stripTypeScriptTypes(effectiveSettlementSource+code),context);
+  const receiptVersion='2026-12-25T00:00:00Z', bookingVersion='2026-12-25T00:10:00Z';
+  const row={receipt_id:'QA-RECEIPT',booking_id:body.bookingId,status:'bound',updated_at:receiptVersion,bookings:{id:body.bookingId,status:'completed',updated_at:bookingVersion,party_size:2}};
+  const missing={...row,receipt_id:'QA-UNLINKED',booking_id:null,bookings:null};
+  const mismatch={...row,receipt_id:'QA-MISMATCH',bookings:{...row.bookings,id:'other-booking'}};
+  let call=0; const projections=[];const q={select(v){projections.push(v);return q;},eq(){return q;},in(){return q;},order(){return q;},limit:async()=>({data:call++?[row,missing,mismatch]:[],error:null})};
+  const result=await context.adminList({from:()=>q},(...args)=>new Error(args.join(':')));
+  assert.match(projections[1],/id,booking_date,start_time,status,total_duration_minutes,completed_at,updated_at/);
+  assert.equal(result.accessibleRecords[0].bookingUpdatedAt,bookingVersion);
+  assert.equal(result.accessibleRecords[0].bookingPartySize,2);
+  assert.equal(result.accessibleRecords[0].updatedAt,receiptVersion);
+  assert.equal(result.accessibleRecords[1].bookingUpdatedAt,null);
+  assert.equal(result.accessibleRecords[1].bookingPartySize,null);
+  assert.equal(result.accessibleRecords[2].bookingUpdatedAt,null);
+  assert.equal(result.accessibleRecords[2].bookingPartySize,null);
+});

@@ -193,13 +193,25 @@ test('accessible receipt camera sends a receipt without a booking and locks dupl
     }};
     w.supabase={createClient:()=>({storage:{from:()=>({uploadToSignedUrl:async()=>({})})}})};
     w.eval(read('booking/booking-receipt.js'));
-    w.BookingReceipts.openAccessible(); await tick();
+    // FileReader and camera authorization complete asynchronously. Await the
+    // observable readiness transitions, not a fixed 25ms delay. The existing
+    // visibility, exactly-once and disabled assertions still apply unchanged.
+    const until=async(predicate,label)=>{
+      const deadline=Date.now()+1500;
+      while(!predicate()&&Date.now()<deadline)await tick();
+      assert.ok(predicate(),label+': '+w.document.getElementById('bookingReceiptMessage')?.textContent);
+    };
+    w.BookingReceipts.openAccessible();
     const video=w.document.getElementById('bookingReceiptCamera');
+    const capture=w.document.getElementById('bookingReceiptCapture');
     Object.defineProperty(video,'videoWidth',{value:100}); Object.defineProperty(video,'videoHeight',{value:100});
-    w.document.getElementById('bookingReceiptCapture').click(); await tick();
+    await until(()=>!capture.disabled&&capture.textContent==='拍攝收據','camera ready');
+    capture.click();
+    await until(()=>video.hidden&&!w.document.getElementById('bookingReceiptPreviewWrap').classList.contains('hidden'),'photo accepted');
     assert.equal(video.hidden,true,'captured receipt hides camera while preserving receipt preview');
     assert.equal(w.document.getElementById('bookingReceiptPreviewWrap').classList.contains('hidden'),false);
-    const submit=w.document.getElementById('bookingReceiptSubmit'); submit.click(); submit.dispatchEvent(new w.Event('click')); await tick();
+    const submit=w.document.getElementById('bookingReceiptSubmit'); submit.click(); submit.dispatchEvent(new w.Event('click'));
+    await until(()=>calls.some(c=>c.action.endsWith('.finalize')),'receipt finalize entered');
     const prepares=calls.filter(c=>c.action.endsWith('.prepare'));
     assert.equal(prepares.length,1); assert.equal(prepares[0].payload.accessible,true); assert.equal(prepares[0].payload.bookingId,undefined);
     assert.equal(submit.disabled,true);
@@ -308,4 +320,36 @@ test('receipt registration is owner scoped, atomic, replay safe, records real po
       await db.exec('reset role;');
     }
   } finally {await db.close();}
+});
+
+test('AC-SNAPSHOT-FIFTH-004: only a linked completed booking offers correction, preserving receipt history',async()=>{
+  const dom=new JSDOM('<section id="bookingAdminQueuePanel" data-queue-mode="accessible"></section>',{url:'https://example.test/admin/',runScripts:'outside-only',pretendToBeVisual:true});
+  const w=dom.window;
+  try {
+    const updatedAt='2026-12-25T03:00:00Z';
+    const bookingId='aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa';
+    w.MemberSystem={getSession:()=>({config:{},idToken:'fixture'}),request:async()=>({})};
+    w.eval(read('admin/booking-accessible-admin.js'));await tick();
+    const records=[
+      {receiptId:'receipt-valid',status:'bound',reviewStatus:'completed',bookingId,bookingStatus:'completed',bookingUpdatedAt:updatedAt,bookingPartySize:1},
+      {receiptId:'receipt-missing',status:'bound',reviewStatus:'completed',bookingId:'',bookingStatus:'completed',bookingUpdatedAt:updatedAt,bookingPartySize:1},
+      {receiptId:'receipt-stale',status:'bound',reviewStatus:'completed',bookingId,bookingStatus:'cancelled',bookingUpdatedAt:updatedAt,bookingPartySize:1},
+      {receiptId:'receipt-pending',status:'awaiting_review',reviewStatus:'pending',bookingId,bookingStatus:'pending',bookingUpdatedAt:updatedAt}
+    ];
+    w.dispatchEvent(new w.CustomEvent('admin:accessible-receipts-updated',{detail:{records,submissions:[records[3]]}}));
+    w.document.querySelector('[data-accessible-filter="all"]').click();
+    const buttons=id=>[...w.document.querySelectorAll(`[data-receipt-id="${id}"] button`)].map(button=>button.textContent);
+    assert.deepEqual(buttons('receipt-valid'),['查看紀錄','更正已完成訂單']);
+    assert.deepEqual(buttons('receipt-missing'),['查看紀錄']);
+    assert.deepEqual(buttons('receipt-stale'),['查看紀錄']);
+    assert.deepEqual(buttons('receipt-pending'),['開始審核']);
+    let captured;
+    w.BookingCompletedCorrection={openFromReceipt:async(_target,origin)=>{captured=origin;}};
+    w.document.querySelector('[data-receipt-id="receipt-valid"] button:last-child').click();
+    assert.equal(captured.current(),true);
+    w.document.querySelector('[data-accessible-filter="pending"]').click();
+    assert.equal(captured.current(),false,'switching filter invalidates the delayed correction');
+    w.document.querySelector('[data-accessible-filter="all"]').click();
+    assert.equal(captured.current(),false,'switching back must not reactivate the previous intent');
+  }finally{w.dispatchEvent(new w.Event('pagehide'));w.close();}
 });

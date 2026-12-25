@@ -148,5 +148,65 @@ test('native snapshot registration preserves the canonical receipt, settlement a
       assert.deepEqual(fnCheck,{installed:true,callable:false});
     }
     assert.deepEqual(await q('select line_user_id from S.admins where line_user_id=$1',[root]),[]);
+
+    // AC-SNAPSHOT-FIFTH-005: a truly registered snapshot with an already-used
+    // ticket must use the existing completed correction transaction, retaining
+    // its original receipt and settlement, and applying only the increment.
+    await q("update platform_private.tenants set features=features||$2::jsonb where id=$1",[t.id,JSON.stringify({points:true,membership:true,calendar:true,events:true})]);
+    await q('update S.booking_services set counts_toward_membership=true where id=$1',[svc]);
+    await db.exec("alter table platform_private.tenants add column if not exists entitlements jsonb not null default '{}'::jsonb");
+    for(const scope of [s,other.runtime_schema,fresh.runtime_schema])
+      await db.exec(`alter table ${scope}.membership_tier_settings add column if not exists friend_booking_bonus_percent integer not null default 0`);
+    await db.exec(migration('20261205164555_friend_booking_service_time_bonus.sql').split('CREATE FUNCTION platform_private.install_friend_booking_bonus_settings')[0]);
+    await db.exec(migration('20261109215000_booking_completion_calendar_bonus.sql'));
+    await db.exec(migration('20261205164556_friend_booking_time_settlement.sql'));
+    await db.exec(migration('20261221030000_root_native_completed_booking_correct.sql'));
+    await db.exec(migration('20261224006800_booking_companion_identity.sql').split('-- Install into tenant write entrypoints')[0]);
+    for(const scope of [s,other.runtime_schema,fresh.runtime_schema]){
+      await db.exec(`alter table ${scope}.membership_tier_settings add column if not exists companion_booking_bonus_percent integer not null default 0`);
+      await db.query('select platform_private.install_booking_companion_columns($1)',[scope]);
+    }
+    await db.exec(migration('20261224007000_companion_booking_settlement.sql'));
+    const target=withTicket.bookingId;
+    const linkedReceipt=()=>q('select receipt_id,booking_id,status,object_path,bound_at from S.booking_receipts where receipt_id=$1',[a.id]);
+    const originalSettlement=()=>q('select * from S.booking_completion_settlements where booking_id=$1',[target]);
+    const oldReceipt=await linkedReceipt(), oldSettlement=await originalSettlement();
+    const expected=(await q('select updated_at::text from S.bookings where id=$1',[target]))[0].updated_at;
+    const config=(await q('select version from platform_private.tenants where id=$1',[t.id]))[0].version;
+    const people=[{position:1,items:[{serviceId:svc,quantity:1,minutes:60}]}];
+    const correction=(apply,preview)=>db.transaction(async tx=>{
+      await tx.exec('set local role service_role');
+      return (await tx.query('select public.platform_root_native_completed_booking_correct($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) result',
+        [t.slug,hash,target,expected,'QA-ACTUAL-SNAPSHOT-CORRECTION','QA snapshot correction',JSON.stringify(people),apply,preview&&JSON.stringify(preview),config])).rows[0].result;
+    });
+    const preview=(await correction(false,null)).adjustment;
+    assert.equal(preview.serviceMinutesDelta,30);
+    assert.deepEqual(await linkedReceipt(),oldReceipt);
+    assert.deepEqual(await originalSettlement(),oldSettlement);
+    const saved=await correction(true,preview);
+    assert.equal(saved.booking.status,'completed');
+    assert.equal(saved.adjustment.serviceMinutesDelta,30);
+    assert.equal((await correction(true,preview)).adjustment.alreadyApplied,true);
+    assert.deepEqual(await linkedReceipt(),oldReceipt);
+    assert.deepEqual(await originalSettlement(),oldSettlement);
+    assert.equal(await claimState(a.claimId),'used');
+    assert.equal((await q('select count(*)::int n from S.booking_completion_adjustments where booking_id=$1',[target]))[0].n,1);
+    assert.equal((await q('select count(*)::int n from S.booking_receipts where booking_id=$1',[target]))[0].n,1);
+    const ordinaryTarget=ordinary.bookingId;
+    const ordinaryReceipt=await q('select receipt_id,booking_id,status,object_path,bound_at from S.booking_receipts where receipt_id=$1',[b.id]);
+    const ordinarySettlement=await q('select * from S.booking_completion_settlements where booking_id=$1',[ordinaryTarget]);
+    const ordinaryVersion=(await q('select updated_at::text from S.bookings where id=$1',[ordinaryTarget]))[0].updated_at;
+    const ordinaryCorrection=async(apply,preview)=>(await q("select S.correct_completed_booking_request($1,$2,$3,'QA-ACTUAL-ORDINARY-SNAPSHOT','QA snapshot correction',$4,$5,$6) result",
+      [ordinaryTarget,ordinaryVersion,owner,JSON.stringify(people),apply,preview&&JSON.stringify(preview)]))[0].result;
+    const ordinaryPreview=await ordinaryCorrection(false,null);
+    assert.equal(ordinaryPreview.serviceMinutesDelta,30);
+    assert.equal((await ordinaryCorrection(true,ordinaryPreview)).serviceMinutesDelta,30);
+    assert.equal((await ordinaryCorrection(true,ordinaryPreview)).alreadyApplied,true);
+    assert.deepEqual(await q('select receipt_id,booking_id,status,object_path,bound_at from S.booking_receipts where receipt_id=$1',[b.id]),ordinaryReceipt);
+    assert.deepEqual(await q('select * from S.booking_completion_settlements where booking_id=$1',[ordinaryTarget]),ordinarySettlement);
+    assert.equal(await claimState(b.claimId),'used');
+    assert.equal((await q('select status from S.bookings where id=$1',[ordinaryTarget]))[0].status,'completed');
+    assert.equal((await q('select count(*)::int n from S.booking_completion_adjustments where booking_id=$1',[ordinaryTarget]))[0].n,1);
+    assert.equal((await q('select count(*)::int n from S.booking_receipts where booking_id=$1',[ordinaryTarget]))[0].n,1);
   } finally {await db.close();}
 });

@@ -1152,3 +1152,13 @@ test('AC-REPLY-JUMP-002: one authenticated tap binds the exact original code bef
   if(t.decision)assert.equal(actual.nativeReview.reference,a);
  }
 });
+
+test('AC-REPLY-JUMP-003: opening an authorized room never means searching messages for a copied code',async()=>{
+ const {replyScanSpec}=await load();
+ for(const allowCapture of [true,false])for(const references of [[a],[a,b]]){
+  const {task}=replyScanSpec({...scope,references,allowCapture});
+  assert.match(task,/never copy, type or paste.*identifier.*message search/i);
+  assert.match(task,/never use search results.*jump/i);
+  assert.doesNotMatch(task,/targeted native lookup/i);
+ }
+});
