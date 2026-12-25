@@ -1712,6 +1712,15 @@ html[data-theme] :where(.event-ticket h3, .booking-item-top strong, .service-cho
 }
 
 
+/* The loading screen must be readable even before theme.js initializes.
+   The early legacy gradients remain in that brief fallback state. */
+html:not([data-theme]) .state-view.login-loading p:not(.kicker) {
+  color: var(--theme-text);
+}
+html[data-theme] .state-view.login-loading p:not(.kicker) {
+  color: var(--theme-text-muted);
+}
+
 /* Client dark-mode parity 2026-09-24
  * Every member-facing LIFF surface loads theme.css last. This layer converts
  * remaining light-only component colors while preserving semantic card/ticket colors.

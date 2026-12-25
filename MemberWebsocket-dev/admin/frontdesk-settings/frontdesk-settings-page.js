@@ -154,11 +154,11 @@
           : { action, ...payload, business, idToken })
       });
     } catch {
-      throw Object.assign(new Error('無法確認伺服器結果，請使用相同操作重試。'), { uncertain: true });
+      throw Object.assign(new Error('無法確認操作結果，請使用相同操作重試。'), { uncertain: true });
     }
     let body;
     try { body = await response.json(); }
-    catch { throw Object.assign(new Error('無法確認伺服器回應，請使用相同操作重試。'), { uncertain: true }); }
+    catch { throw Object.assign(new Error('無法確認操作結果，請使用相同操作重試。'), { uncertain: true }); }
     if (requestEpoch !== epoch) throw Object.assign(new Error('登入狀態已變更。'), { code: 'AUTH_INVALID' });
     if (!response.ok || !body.ok) {
       if(!nativeTarget&&body.error?.code?.startsWith('PORTAL_IDLE_')){adminIdleScope?.invalidate();dismiss('登入工作階段已閒置逾時。',false);if(adminIdleScope)adminIdleScope.lock();else adminIdleScope=window.MemberSurfaceIdle?.lockAdminScope(config);}

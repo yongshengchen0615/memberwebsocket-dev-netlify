@@ -84,7 +84,7 @@
       });
       let body;
       try { body = await response.json(); }
-      catch { throw Object.assign(new Error('無法確認伺服器回應。'), {uncertain: true,status:response.status}); }
+      catch { throw Object.assign(new Error('無法確認操作結果。'), {uncertain: true,status:response.status}); }
       if (!response.ok || body?.ok !== true) {
         throw Object.assign(new Error(body?.error?.message || '無法完成設定。'), {
           status: response.status, code: body?.error?.code,

@@ -2444,7 +2444,7 @@
     body.append(tip,controls,counts,feedback,settingsFeedback,list);
     panel.append(header,body);
     el('platformWorkspace')?.append(panel);
-    let busy=false,operators=[],selectedTenantId='',selectedOwnerId='';
+    let busy=false,operators=[],operatorsLoadedFor=null,selectedTenantId='',selectedOwnerId='';
     const pendingPurges=new Map();
     let settingsEpoch=0,settingsRead=null;
     const settingsForms=new Map(),settingsMounts=new Map(),operatorCards=new Map();
@@ -3032,27 +3032,38 @@
     }
     async function refresh(force=false){
       if((busy&&!force)||!state.idToken)return;
+      const readToken=state.idToken;
       busy=true;reload.disabled=true;feedback.textContent='正在讀取管理員審核情況…';
       try{
         const result=await request('platform.root.merchant-operator.list');
-        if(!state.idToken){operators=[];list.replaceChildren();return;}
-        operators=Array.isArray(result.operators)?result.operators:[];
+        if(!state.idToken){operators=[];operatorsLoadedFor=null;list.replaceChildren();return;}
+        if(state.idToken!==readToken)return;
+        if(!Array.isArray(result?.operators))throw uncertainError();
+        operators=result.operators;operatorsLoadedFor=readToken;
         updateTenantButtons();
         if(panel.open){clearSettingsForms();render();void refreshSettingsGrants(selectedTenantId);}
         feedback.textContent='已更新管理員名單。';
-      }catch(error){feedback.textContent=error.message||'無法讀取一般管理員審核紀錄。';}
-      finally{busy=false;reload.disabled=false;}
+      }catch(error){if(state.idToken===readToken)feedback.textContent=error.message||'無法讀取一般管理員審核紀錄。';}
+      finally{
+        busy=false;reload.disabled=false;
+        // If a different root login opened the editor during the old read,
+        // finish the single-flight read before starting one fresh authorized read.
+        if(panel.open&&state.idToken&&state.idToken!==readToken&&operatorsLoadedFor!==state.idToken)void refresh();
+      }
     }
     openMerchantOperatorReview=tenant=>{
       if(!state.idToken||!tenant?.id||panel.open)return;
       selectedTenantId=tenant.id;selectedOwnerId=tenant.ownerLineUserId||'';
+      if(operatorsLoadedFor!==state.idToken){operators=[];operatorsLoadedFor=null;}
       clearSettingsForms();
       merchantName.textContent=tenant.name+' · 僅管理此商家的申請與權限';
       filter.value='current';
       feedback.textContent='';
       render();
       panel.showModal();
-      if(!operators.length)void refresh();else void refreshSettingsGrants(selectedTenantId);
+      // A successfully loaded empty list is authoritative for this login.
+      // Reopening a merchant must not restart a global read and erase the editor.
+      if(operatorsLoadedFor!==state.idToken)void refresh();else void refreshSettingsGrants(selectedTenantId);
     };
     close.addEventListener('click',()=>{if(!busy)panel.close();});
     panel.addEventListener('cancel',event=>{if(busy)event.preventDefault();});
@@ -3467,7 +3478,7 @@
     if(!allowed)rootLineForm.elements.namedItem('notificationMode').value='disabled';
     rootNoticeFields();
     el('rootLineMessage').textContent=!endpoint
-      ?'無法取得伺服器核發的正式 HTTPS Endpoint，請重新整理或檢查部署環境，暫不允許儲存'+loadError+'。'
+      ?'無法取得正確的安全連線網址（HTTPS），請重新整理或檢查平台設定，目前不能儲存'+loadError+'。'
       :allowed?'總管理員將完成登入 Channel、管理端 LIFF、通知通道及通知驗證入口。若設定新 Provider，請先確認既有管理員可重新登入。':'此商家未核准預約，管理員通知保持停用。';
     el('rootLineSave').disabled=!endpoint;el('rootLineSave').textContent='儲存登入與通知配置';
     rootLineDialog.showModal();
@@ -4424,7 +4435,7 @@
         continue;
       }
       const feature=status?.features?.[key];
-      row(label,status?.adminReady?'管理功能已開放。'+(feature?.missing.length?'自有 LINE 入口尚缺：'+feature.missing.map(name=>lineLabels[name]||name).join('、'):'可使用下方專屬入口。'):!feature?'等待伺服器確認設定。':feature.missing.length?'尚缺：'+feature.missing.map(name=>lineLabels[name]||name).join('、')
+      row(label,status?.adminReady?'管理功能已開放。'+(feature?.missing.length?'自有 LINE 入口尚缺：'+feature.missing.map(name=>lineLabels[name]||name).join('、'):'可使用下方專屬入口。'):!feature?'等待系統確認設定。':feature.missing.length?'尚缺：'+feature.missing.map(name=>lineLabels[name]||name).join('、')
         :featureLiffNames[key]?'LIFF ID 已保存；用戶入口尚未開放。':'沿用共用 LINE 設定，無需額外 LIFF；功能尚未開放。',key);
     }
     const next=el('merchantNextAction');

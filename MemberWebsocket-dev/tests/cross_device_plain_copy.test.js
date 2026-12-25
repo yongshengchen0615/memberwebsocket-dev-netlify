@@ -94,3 +94,13 @@ test('UI-456 configuration failures retain code and tell the person how to recov
    assert.doesNotMatch(read(f),/Error\('[^']*(openid scope|ID token|API 設定不正確)/,f);
  }
 });
+
+test('UI-456 published operating screens avoid server jargon while preserving truthful retry and access warnings',()=>{
+ const paths=['platform/index.html','platform/shared-frontdesk-settings.js','platform/app.js','frontdesk/app.js','admin/index.html','admin/booking-panel-core.js','admin/booking-risk.js','admin/workspace.html','admin/frontdesk-settings/frontdesk-settings-page.js','admin/native-admin-workbench.js','admin/ticket-visibility.js','admin/business-line-settings.js','admin/client-title-shortcut.js','admin/merchant-notification-recipients.js','admin/frontdesk-settings.js'];
+ for(const file of paths)assert.doesNotMatch(read(file),/伺服器/,file);
+ assert.match(read('admin/booking-panel.js'),/copyAsset\.searchParams\.set\('plain-copy', '20261225-3'\)/);
+ assert.match(read('frontdesk/app.js'),/無法確認操作結果，請重試相同操作。/);
+ assert.match(read('admin/booking-panel-core.js'),/設定已有更新；本頁草稿已保留。請先記下變更並重新載入，避免覆寫他人修改。/);
+ assert.match(read('admin/business-line-settings.js'),/重新核對的資料與剛才儲存的設定不一致；請重試相同操作，避免覆蓋資料。/);
+ assert.match(read('platform/index.html'),/到期後管理員與用戶都無法使用；恢復權限不會延長期限/);
+});

@@ -68,6 +68,15 @@ test('UI-456 booking helper, labels and weekday text follow readable shared pale
   assert.match(css,/\.booking-confirm-summary \.booking-confirm-contact-formatted\s*\{[^}]*background:\s*var\(--theme-surface-raised/);
 });
 
+test('UI-456 login loading copy is readable before the theme script runs and in both saved themes',()=>{
+  assert.match(theme,/html:not\(\[data-theme\]\) \.state-view\.login-loading p:not\(\.kicker\)\s*\{\s*color:\s*var\(--theme-text\)/);
+  assert.match(theme,/html\[data-theme\] \.state-view\.login-loading p:not\(\.kicker\)\s*\{\s*color:\s*var\(--theme-text-muted\)/);
+  for(const mode of ['light','dark']){
+    const resolve=palette(mode);
+    assert.ok(contrast(resolve('--theme-text-muted'),resolve('--theme-bg'))>=4.5,`${mode} loading text`);
+  }
+});
+
 test('UI-456 membership tier default/loading card keeps its own readable palette before the tier is loaded',()=>{
   assert.match(theme,/html\[data-theme\] \.membership-progress :where\([^)]*\.membership-progress-kicker[^)]*\)\s*\{\s*color:\s*var\(--membership-card-soft\)/);
   const css=read('member/membership-progress.css');

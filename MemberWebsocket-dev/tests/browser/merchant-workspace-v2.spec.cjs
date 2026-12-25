@@ -193,10 +193,12 @@ test('AC-OP-GRANT-SYNC-003 expanded owner controls reconcile only this merchant 
   await expect(owner.locator('input[value="points.grant"]')).not.toBeChecked({timeout:7500});
   await expect(owner.locator('input[value="points.manage"]')).toBeChecked();
   await modal.getByRole('button',{name:'關閉一般管理員審核視窗'}).click();
+  const priorGlobalReads=browser.calls.filter(c=>c.action==='platform.root.merchant-operator.list').length;
   await page.locator('#tenantList .tenant-card').locator(`[data-merchant-operator-open="${other.id}"]`).click();
   await owner.locator('summary').click();
   await owner.getByRole('button',{name:'編輯個人功能權限'}).click();
   await expect(owner.locator('input[value="points.manage"]')).not.toBeChecked();
+  expect(browser.calls.filter(c=>c.action==='platform.root.merchant-operator.list')).toHaveLength(priorGlobalReads);
   expect(browser.calls.some(c=>c.action===request.action&&c.tenantId===tenant.id&&c.includeOwner===true)).toBe(true);
   expect(browser.errors).toEqual([]);
  }finally{await page.close();await h.db.close();}

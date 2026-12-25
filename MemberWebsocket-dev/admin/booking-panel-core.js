@@ -502,14 +502,14 @@
     els.bookingAdminMessagesDiscard.addEventListener('click', () => {
       if (state.messagesSaving || !state.messagesDirty || !canUseBookingSetting('messages')) return;
       renderMessages(true);
-      showMessage(els.bookingAdminMessagesStatus, '已還原至目前伺服器訊息；未儲存的修改已捨棄。', 'success');
+      showMessage(els.bookingAdminMessagesStatus, '已還原至目前儲存的訊息；未儲存的修改已捨棄。', 'success');
     });
     els.bookingAdminSettingsForm.addEventListener('input', (event) => { if (SETTINGS_INPUT_IDS.includes(event.target?.id)) updateSettingsDraft(); });
     els.bookingAdminSettingsForm.addEventListener('change', (event) => { if (SETTINGS_INPUT_IDS.includes(event.target?.id)) updateSettingsDraft(); });
     els.bookingAdminDiscardSettingsButton.addEventListener('click', () => {
       if (state.busy || !state.settingsDirty) return;
       renderSettings(true);
-      showMessage(els.bookingAdminSettingsMessage, '已還原至目前伺服器設定；未儲存的更改已捨棄。', 'success');
+      showMessage(els.bookingAdminSettingsMessage, '已還原至目前儲存的設定；未儲存的更改已捨棄。', 'success');
     });
     const snapshotRows = document.getElementById('bookingAdminSnapshotLocationRows');
     if (snapshotRows) new MutationObserver(() => updateSettingsDraft()).observe(snapshotRows, { childList: true, subtree: true });
@@ -1603,7 +1603,7 @@
       const serverVersion = String(state.booking.settings?.updatedAt || '');
       els.bookingAdminDraftStatus.textContent = state.settingsDirty
         ? (serverVersion !== state.settingsDraftVersion
-          ? '伺服器已有新版設定；本頁草稿已保留。請先記下變更並重新載入，避免覆寫他人修改。'
+          ? '設定已有更新；本頁草稿已保留。請先記下變更並重新載入，避免覆寫他人修改。'
           : '有未儲存的變更，離開前請儲存或還原。')
         : '目前設定已載入，尚未修改。';
     }
@@ -1631,7 +1631,7 @@
       ? '正在儲存全部訊息…'
       : state.messagesDirty
         ? (serverVersion !== state.messagesDraftVersion
-          ? '伺服器已有新版設定；草稿已保留。請先核對最新資料，再重新修改。'
+          ? '設定已有更新；草稿已保留。請先核對最新資料，再重新修改。'
           : '四項訊息有未儲存的修改。')
         : '訊息已同步，目前沒有未儲存的變更。';
   }
@@ -1823,7 +1823,7 @@
     els.bookingAdminSaveTypeOrderButton.disabled = state.busy || !dirty || conflict;
     els.bookingAdminSaveTypeOrderButton.textContent = state.busy ? '儲存中…' : '儲存排序';
     els.bookingAdminTypeOrderStatus.textContent = conflict
-      ? '排序草稿已保留，但伺服器的類型或版本已改變。請先還原排序再重新調整，以免覆蓋其他管理員的修改。'
+      ? '排序草稿已保留，但項目類別或版本已有變更。請先還原排序再重新調整，以免覆蓋其他管理員的修改。'
       : parkedBooking() ? (dirty ? '有未儲存的變更；按「儲存排序」可先保存，開通預約後才套用。' : '此順序可先儲存，開通預約後才套用。')
         : dirty ? '有未儲存的排序變更；可繼續上下移，完成後按「儲存排序」才會同步至管理端與會員端。'
           : '目前排序已儲存。上下移只調整本頁草稿，按「儲存排序」後才會正式套用。';
@@ -1932,7 +1932,7 @@
     state.typeOrderDraftIds = null;
     state.typeOrderBaseRows = null;
     renderTypes();
-    showMessage(els.bookingAdminTypeMessage, '已還原至目前伺服器排序，未儲存的移動已取消。', 'success');
+    showMessage(els.bookingAdminTypeMessage, '已還原至目前儲存的排序，未儲存的移動已取消。', 'success');
   }
 
   async function saveTypeOrder() {
@@ -1940,7 +1940,7 @@
     if (state.busy || !typeOrderChanged()) return;
     if (typeOrderConflict()) {
       updateTypeOrderDraftStatus();
-      return showMessage(els.bookingAdminTypeMessage, '伺服器項目類型已有更新，請先還原排序並重新調整。', 'error');
+      return showMessage(els.bookingAdminTypeMessage, '項目類型已有更新，請先還原排序並重新調整。', 'error');
     }
     const baseline = new Map(state.typeOrderBaseRows.map((row) => [row.id, row.updatedAt]));
     const orderedIds = state.typeOrderDraftIds.slice();
@@ -1962,7 +1962,7 @@
       const matches = orderedIds.join('|') === (state.catalog.serviceTypes || []).map((row) => row.id).join('|');
       showMessage(els.bookingAdminTypeMessage, matches
         ? (parkedBooking() ? '順序已預先儲存；開通預約後才套用。' : '排序已儲存；管理端與會員端將依新順序顯示。')
-        : '伺服器已確認排序提交，但重新載入的資料尚未核對成功，請重新整理確認。', matches ? 'success' : 'error');
+        : '系統已收到排序設定，但重新載入的資料尚未核對成功，請重新整理確認。', matches ? 'success' : 'error');
     } catch (error) {
       if (error?.code === 'BOOKING_SERVICE_TYPE_ORDER_CONFLICT') await refreshCatalogOrBooking(false);
       const uncertain = error?.code === 'API_RESPONSE_UNCERTAIN';
@@ -3232,7 +3232,7 @@
       const storeName = String(state.booking.settings?.storeServiceName || '店內服務');
       if (Number.isInteger(totalMinutes) && Number.isInteger(storeMinutes)) {
         durationLabel.textContent = '總服務時間：' + totalMinutes + ' 分鐘（' + (roster ? '最長一位的項目 ' : '項目 ') + minutes +
-          ' 分鐘＋' + storeName + ' ' + storeMinutes + ' 分鐘，依伺服器計算）';
+          ' 分鐘＋' + storeName + ' ' + storeMinutes + ' 分鐘，依系統計算）';
       } else {
         durationLabel.textContent = minutes > 0
           ? '項目服務 ' + minutes + ' 分鐘；正在確認' + storeName + '時間與總服務時間…'

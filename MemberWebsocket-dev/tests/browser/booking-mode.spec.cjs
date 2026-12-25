@@ -82,6 +82,15 @@ for(const variant of [
  expect(layout.buttonRight).toBeLessThanOrEqual(layout.viewport+1);
  expect(layout.pageWidth).toBeLessThanOrEqual(layout.viewport+1);
  expect(layout.calendarTop).toBeGreaterThan(layout.headerBottom);
+ // The initial calendar month label uses the same readable foreground
+ // as the actual populated calendar, including the dark loading state.
+ const monthContrast=await page.locator('#calendarMonthLabel').evaluate(el=>{
+   let current=el,background;
+   while(current){background=getComputedStyle(current).backgroundColor;if(background!=='rgba(0, 0, 0, 0)')break;current=current.parentElement;}
+   const lum=s=>s.match(/[\d.]+/g).slice(0,3).map(Number).map(v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;}).reduce((n,v,i)=>n+v*[.2126,.7152,.0722][i],0);
+   const a=lum(getComputedStyle(el).color),b=lum(background);return (Math.max(a,b)+.05)/(Math.min(a,b)+.05);
+ });
+ expect(monthContrast,'booking month '+variant.name).toBeGreaterThanOrEqual(4.5);
  const image=info.outputPath('booking-calendar-first.png');
  await page.screenshot({path:image});await info.attach('booking-calendar-first',{path:image,contentType:'image/png'});
  await page.locator('#memberNote').evaluate(el=>el.value='unsent draft');

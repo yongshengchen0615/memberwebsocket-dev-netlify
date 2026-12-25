@@ -184,7 +184,7 @@ async function saveConfig(epoch){
    business:s.tenant.slug,expectedVersion:s.tenant.version,
    messagingChannelId:s.channelId,loginChannelId:ch,loginLiffId:id});
   if(!Number.isSafeInteger(result?.version)||result.version<=s.tenant.version)
-   throw Error('伺服器未回報更新後的商家版本，請重新載入設定。');
+   throw Error('無法確認商家設定是否已更新，請重新載入設定。');
   s.tenant.version=result.version;
   if(!active(epoch))return;
   storeChallenge(s,'');s.configStatus.textContent='通知用 LINE LIFF 設定已儲存；更換 Provider 將撤銷舊綁定。';

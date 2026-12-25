@@ -13,7 +13,7 @@
   let expiryTimer = null;
   let config = null;
 
-  const uncertain = () => Object.assign(new Error('無法確認伺服器結果，請重新整理確認。'), {
+  const uncertain = () => Object.assign(new Error('無法確認操作結果，請重新整理確認。'), {
     code: 'API_RESPONSE_UNCERTAIN',
   });
   const requiresConfirmation = action =>
@@ -44,7 +44,7 @@
       });
     } catch {
       if (!reads.has(action)) throw uncertain();
-      throw Object.assign(new Error('無法確認伺服器結果，請重新整理確認。'), {code: 'NETWORK_ERROR'});
+      throw Object.assign(new Error('無法確認操作結果，請重新整理確認。'), {code: 'NETWORK_ERROR'});
     }
     // A proxy or the database gateway can fail after the transaction committed.
     // Only a well-formed business rejection can settle a pending issuance.
