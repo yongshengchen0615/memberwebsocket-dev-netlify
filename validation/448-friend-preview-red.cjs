@@ -178,7 +178,7 @@ test('AC505-068 actual root settlement attributes normal reward to the owner sel
      ['BOOK-'+crypto.randomUUID(),b,'10:00',JSON.stringify([{...firstItem,technicianId:tech}])])).id;
    const editing=await ownerSelected();
    const addFriend=async(line,n,phone,consent=true)=>{
-     const id=(await one("insert into S.members(line_user_id,member_code,display_name,status,membership_status) values($1,$2,$3,'active','active') returning id",[line,'QA-'+crypto.randomUUID(),n])).id;
+     const id=(await one("insert into S.members(line_user_id,member_code,display_name) values($1,$2,$3) returning id",[line,'QA-'+crypto.randomUUID(),n])).id;
      if(consent)await one("select S.accept_membership_terms($1,$2,$3,true,'1990-01-01',$4,$5,'mr') joined",[line,accepted.id,accepted.version,phone,n]);
      return id;
    };
