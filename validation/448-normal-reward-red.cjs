@@ -91,6 +91,12 @@ test('AC505-068 actual root settlement attributes normal reward to the owner sel
    friend:await q("select member_id,minutes from S.service_time_entries where request_id=$1 or request_id=$2 or request_id like $3",
      ['friend-booking:'+id,'companion-service:'+id,'friend-service:'+id+':%'])
   });
+  const trial=process.env.AC448_MINUTES_TRIAL==='1'
+    ? fs.readFileSync(path.resolve(__dirname,'../../../../validation/448-owner-minutes-trial.sql'),'utf8') : '';
+  if(trial){
+    await db.exec(migration('20261226042000_booking_exclusive_required_offer_scope.sql'));
+    await db.exec(trial);
+  }
   await tests.test('A selected configured second receives only A actual normal minutes and points',async()=>{
    const version=await confirm(aOwn);const result=await complete(aOwn,version);
    assert.equal(result.settlement.serviceMinutes,30);
@@ -134,6 +140,16 @@ test('AC505-068 actual root settlement attributes normal reward to the owner sel
    await db.exec(activityRules.replaceAll('public.',s+'.'));
    await db.exec(migration('20261129102000_tier_privileges.sql'));
    try{await db.exec(migration('20261226040600_booking_activity_exclusive_tier_activity.sql'));}catch(e){if(e.code!=='ENOENT')throw e;}
+   if(trial){
+    const history=async()=>({
+     settled:await q('select booking_id,member_id,service_minutes,reward_details,correction_context from S.booking_completion_settlements order by booking_id'),
+     ledgers:[await ledger(aOwn),await ledger(bOwn),await ledger(companion)]
+    });
+    const previous=await history();
+    assert.equal(previous.settled.length,3);
+    await db.exec(trial);
+    assert.deepEqual(await history(),previous,'installing the tier guard must not change posted settlements or ledgers');
+   }
    const sum=async id=>(await one('select coalesce(sum(minutes),0)::int n from S.service_time_entries where member_id=$1',[id])).n;
    const before=await sum(m);
    assert.equal(before,63,'A prior normal 30 + separate normal 30 + companion 3');
@@ -252,6 +268,28 @@ test('AC505-068 actual root settlement attributes normal reward to the owner sel
     assert.equal(original.service_minutes,30,'confirmed 30-minute service retains base minutes independently of booking rewards');
     assert.deepEqual(posted.minutes,[{member_id:b,minutes:30}]);
     assert.equal(after.invitee-before.invitee,30);
+    if(trial && !restored){
+     // The original technician now qualifies again. A correction changes
+     // service duration only, without granting previously unearned rewards.
+     const {version:config}=await one('select version from platform_private.tenants where id=$1',[t.id]);
+     const {updated_at:stamp}=await one('select updated_at::text from S.bookings where id=$1',[id]);
+     const parts=[{position:1,items:[{serviceId:svc,quantity:1,minutes:60}]}];
+     const correct=expected=>db.transaction(async tx=>{
+      await tx.exec('set local role service_role');
+      const args=[t.slug,token,id,stamp,'QA-448-SERVICE-ONLY-CORRECT','QA duration correction',
+        JSON.stringify(parts),Boolean(expected),expected&&JSON.stringify(expected),config];
+      return (await tx.query('select public.platform_root_native_completed_booking_correct($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) result',args)).rows[0].result.adjustment;
+     });
+     const plan=await correct(null);
+     assert.equal(plan.serviceMinutesDelta,30);
+     assert.deepEqual(plan.after.rewards,[]);
+     assert.deepEqual(await totals(),after);
+     await correct(plan);
+     assert.equal((await correct(plan)).alreadyApplied,true);
+     assert.deepEqual(await totals(),{...after,invitee:after.invitee+30});
+     assert.deepEqual(await credits(),[]);
+     console.log('AC448-ROSTER-REMOVED correction 30 -> 60: one +30 service adjustment, no points or referral');
+    }
    });
   }
  }finally{await db.close();}
