@@ -43,6 +43,7 @@ test('AC505-053 PG17 multi-designation dates use verified member and merchant, n
   `);
   // Exact production functions, not fixture implementations, supply roster grid,
   // early opening, suspension, optional/authorized projection and leave readiness.
+  await db.exec(read('20261204204000_booking_roster_matching_primitives.sql'));
   for(const [file,fn] of [
    ['20261205152800_member_show_manual_technicians.sql','platform_private.technician_shift_has_booking_grid'],
    ['20261205155000_technician_early_booking.sql','platform_private.technician_early_open'],
