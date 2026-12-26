@@ -42,7 +42,9 @@ test('global point and event limits retain independent backend operations and ze
     assert.match(src, /有尚未儲存的變更/);
     assert.match(src, /仍須符合|不會改變/);
   }
-  assert.match(point, /單次最多使用票券數/);
+  assert.match(point, /每日最多使用集點卡票券數/);
+  assert.doesNotMatch(point, /單次|張／次|每次核銷/);
+  assert.match(point, /同一天/);
   assert.match(event, /每日最多使用活動票券數/);
   assert.match(event, /Asia\/Taipei/);
 });

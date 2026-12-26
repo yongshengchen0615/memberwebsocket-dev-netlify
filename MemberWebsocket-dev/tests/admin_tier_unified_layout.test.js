@@ -28,9 +28,9 @@ test('AC-001: each membership level contains its threshold, card style, and nine
     assert.match(markup, new RegExp('id="tier' + suffix + 'Style"'));
     assert.match(markup, /class="tier-combined-basics"/);
     assert.match(markup, /class="tier-combined-perks"/);
-    assert.match(markup, /集點卡單次最多使用票券數/);
+    assert.match(markup, /每日最多使用集點卡票券數/);
     assert.match(markup, /每日最多使用活動票券數/);
-    assert.doesNotMatch(markup, /每筆預約可用票券張數|usableTicketsPerBooking/);
+    assert.doesNotMatch(markup, /每筆預約可用票券張數|usableTicketsPerBooking|集點卡單次|pointTicketsPerDay/);
     for (const perk of perks) {
       assert.match(markup, new RegExp('data-tier-key="' + key + '" data-tier-perk="' + perk + '"'));
     }
