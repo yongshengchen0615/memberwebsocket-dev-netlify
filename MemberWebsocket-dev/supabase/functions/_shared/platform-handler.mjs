@@ -4,7 +4,7 @@ import { validRelayDestination } from './mobilerun-route-input.mjs';
 import { validBookingCopyDate } from "./admin-booking-day-page.mjs";
 import { businessResponse } from './business-policy.mjs';
 import { validScopedLeaveCalendar } from './technician-leave-calendar.mjs';
-import { nativeBookingReads, nativeBookingWrites, nativeBookingInput, nativeCatalogReads, nativeCatalogWrites, nativeCatalogInput } from './native-booking-settings.mjs';
+import { nativeBookingReads, nativeBookingWrites, nativeBookingInput, validDesignationList, nativeCatalogReads, nativeCatalogWrites, nativeCatalogInput } from './native-booking-settings.mjs';
 import { nativeOfferInput, nativeOfferOutput, nativeOfferReads, nativeOfferWrites, nativeFixedInput, nativeFixedOutput, nativeFixedReads, nativeFixedWrites } from './native-offer-settings.mjs';
 import { adminPointSettingsClient } from './admin-point-settings.mjs';
 import { bookingPriceOptions, pricePublishTime } from './booking-price-publishing.mjs';
@@ -2795,8 +2795,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           if(body.action.endsWith('.save')){
             const max=body.maxPartySize,primary=body.primaryTechnicianId;
             const modern=Object.hasOwn(body,'primaryTechnicianIds'),ids=body.primaryTechnicianIds;
-            const validList=!modern||(Array.isArray(ids)&&ids.length<=500&&
-              ids.every(id=>typeof id==='string'&&uuid.test(id))&&new Set(ids.map(id=>id.toLowerCase())).size===ids.length&&
+            const validList=!modern||(validDesignationList(ids,uuid)&&
               (!Object.hasOwn(body,'primaryTechnicianId')||(primary??null)===(ids[0]??null)));
             if(!Number.isInteger(max)||max<1||max>10||(!modern&&!Object.hasOwn(body,'primaryTechnicianId'))||!validList
               ||(body.requirePrimaryTechnician!==undefined&&typeof body.requirePrimaryTechnician!=='boolean')

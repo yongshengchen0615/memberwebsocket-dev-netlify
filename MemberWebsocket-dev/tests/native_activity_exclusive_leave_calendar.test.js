@@ -12,7 +12,7 @@ const second={technicianId:b,displayName:'37',startDate:range.endDate,endDate:ra
 const data={scope,technicianIds:[b,a],technicianLeaves:[first,second]};
 const session={business,tenantId,actor:'U'+'a'.repeat(32),features:{booking:true}};
 
-async function fixture(){
+async function fixture(write=false){
  const {createPlatformHandler}=await import('../supabase/functions/_shared/platform-handler.mjs');
  const state={session,result:data,calls:[]};
  const handler=createPlatformHandler({allowedOrigins:new Set([origin]),verifyIdentity:()=>assert.fail('ordinary identity not applicable'),
@@ -21,7 +21,7 @@ async function fixture(){
     assert.equal(args.p_surface,'admin');
     return args.p_slug===business?{data:state.session}:{error:{message:'WORKBENCH_SESSION_INVALID'}};
    }
-   if(name==='consume_api_rate_limit'){assert.equal(args.p_is_write,false);return {data:true};}
+   if(name==='consume_api_rate_limit'){assert.equal(args.p_is_write,write);return {data:true};}
    assert.equal(name,'platform_root_native_booking_settings');
    state.calls.push(args);
    return {data:state.result};
@@ -78,4 +78,24 @@ test('AC505-CAL-EDGE: root rejects legacy roster, inconsistent IDs, extra fields
     {endDate:'2032-03-01'},{startDate:'2032-02-18'}].map(field=>({...data,technicianLeaves:[{...first,...field}]}))]){
   f.result=result;await f.send({},503);
  }
+});
+
+test('AC505 native admin forwards all selected designations to the verified workbench write',async()=>{
+ const f=await fixture(true);
+ const save={action:'admin.booking.resources.settings.save',expectedUpdatedAt:'2026-12-26T10:00:00Z',
+  maxPartySize:3,primaryTechnicianId:b,requirePrimaryTechnician:true,allowMemberOnsiteFemale:false,allowMemberOnsiteGeneral:true};
+ f.result={settings:{primaryTechnicianIds:[b,a]}};
+ await f.send({...save,primaryTechnicianIds:[b,a],p_tenant_id:'ignored'});
+ const {action:write,...settings}=save;
+ assert.equal(f.calls[0].p_slug,business);
+ assert.equal(f.calls[0].p_action,write);
+ assert.deepEqual(f.calls[0].p_input,{...settings,primaryTechnicianIds:[b,a]});
+ await f.send({...save,primaryTechnicianId:'',primaryTechnicianIds:[],requirePrimaryTechnician:false});
+ assert.deepEqual(f.calls[1].p_input.primaryTechnicianIds,[]);
+ assert.equal(f.calls[1].p_input.requirePrimaryTechnician,false);
+ await f.send(save);
+ assert.deepEqual(f.calls[2].p_input,settings,'scalar clients must not clear other designations');
+ for(const bad of [null,'',{},[a,b],[b,b],[b,'invalid'],[b,null],[],[b,tenantId,tenantId.toUpperCase()]])
+  await f.send({...save,primaryTechnicianIds:bad},400);
+ assert.equal(f.calls.length,3);
 });

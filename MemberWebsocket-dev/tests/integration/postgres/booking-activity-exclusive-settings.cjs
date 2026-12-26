@@ -81,8 +81,16 @@ test('AC505-CAL PG17 booking calendar projects only current same-merchant design
   ])await release(db,name);
   // Preserve the actual previous patch of this same calendar branch.
   await db.exec('DO $root$'+sql('20261223043000_member_booking_technician_policy.sql').split('DO $root$')[1]);
+  // Use the same tier and daily-ticket installers as the existing TEST before #505.
+  await db.exec("alter table platform_private.tenants add column if not exists entitlements jsonb not null default '{}'::jsonb");
+  await db.exec(sql('20261105044538_booking_item_price_publishing.sql').match(/create or replace function platform_private\.booking_price_authority_lock\(\)[\s\S]+?\$locks\$;/)[0]);
+  await db.exec(sql('20261205164000_root_merchant_settings_authority.sql').split('-- Use the established narrow root summary')[0]);
+  for(const fn of ['20261129102000_tier_privileges.sql','20261129130000_monthly_tier_privilege_visibility.sql','20261130062000_tier_min_online_booking_days.sql','20261205164050_root_merchant_membership_tiers.sql'])await release(db,fn);
+  await db.exec(sql('20261205164529_root_preconfigure_membership_tiers.sql').split('DO $patch$')[0]);
+  for (const fn of ['20261205164552_tier_ticket_category_limits.sql','20261205164555_friend_booking_service_time_bonus.sql','20261224006900_companion_booking_bonus_settings.sql']) await release(db,fn);
+  await release(db,'20261226010700_tier_daily_ticket_settings.sql');
+  await release(db,'20261226010800_point_ticket_daily_usage.sql');
   await release(db,migration);
-  await release(db,'20261226040100_booking_activity_exclusive_root_resources.sql');
   const tech=async(s,name)=>(await one(`insert into ${s}.booking_technicians(name) values($1) returning id`,[name])).id;
   const ten=await tech(A,'10'),thirtySeven=await tech(A,'37'),normal=await tech(A,'Other'),foreign=await tech(B,'Foreign');
   const configure=(s,ids)=>db.query(`update ${s}.booking_settings set primary_technician_ids=$1::uuid[] where id=1`,['{'+ids.join(',')+'}']);
@@ -132,6 +140,8 @@ test('AC505-CAL PG17 booking calendar projects only current same-merchant design
   await db.exec(sql('20261211191734_booking_month_technician_leave_ready.sql').split('do $patch$')[0]);
   await release(db,'20261224006100_member_optional_date_projection.sql');
   await release(db,'20261226033000_booking_activity_exclusive_dates.sql');
+  await release(db,'20261226040100_booking_activity_exclusive_root_resources.sql');
+  await release(db,'20261226041400_booking_activity_exclusive_root_direct_resources.sql');
   // Run the actual release wrapper twice against this isolated database.
   // A retry must skip the registered migration, including the native patch.
   const {loadReleasePlan,migrationSQL}=await import('../../../../scripts/supabase-release.mjs');
@@ -144,6 +154,31 @@ test('AC505-CAL PG17 booking calendar projects only current same-merchant design
   const {version,filename,checksum}=calendar[0];
   assert.deepEqual((await db.query('select version,filename,checksum from deployment_private.schema_releases')).rows,
    [{version,filename,checksum}]);
+  await t.test('AC505 calendar follows the ordered IDs saved by direct root 041400 for the same merchant',async()=>{
+   const write=async(ids)=>{
+    const version=await one(`select updated_at::text as stamp from ${A}.booking_settings where id=1`);
+    return service('select public.platform_root_merchant_booking_activity_exclusive_resources($1,$2,clock_timestamp(),$3,4,$4) result',
+     [h.root,a.slug,version.stamp,JSON.stringify({primaryTechnicianIds:ids})]);
+   };
+   await write([ten,thirtySeven]);
+   assert.deepEqual(await read(),{...expected,technicianIds:[ten,thirtySeven]});
+   assert.deepEqual(await root(),await read());
+   await write([thirtySeven]);
+   assert.deepEqual(await root(),{scope,technicianIds:[thirtySeven],technicianLeaves:[second]});
+   assert.deepEqual((await read(b.id)).technicianIds,[foreign]);
+   await write([thirtySeven,ten]);
+   assert.deepEqual(await root(),expected);
+  });
+  await t.test('new tenant after both 447 and 505 gets empty authorized calendar and daily quota RPC',async()=>{
+   const c=await h.approve('U'+'4'.repeat(32),'calendar-shop-c');
+   assert.deepEqual(await read(c.id),empty);
+   const C=identifier(c.runtime_schema);
+   assert.equal(await service(`select ${C}.booking_point_ticket_daily_usage($1,$2,null) result`,[crypto.randomUUID(),startDate]),0);
+   const person=await tech(C,'New');
+   await configure(C,[person]);
+   await leave(c.id,person,startDate);
+   assert.deepEqual(await read(c.id),{scope,technicianIds:[person],technicianLeaves:[{technicianId:person,displayName:'New',startDate,endDate:startDate}]});
+  });
   await t.test('native calendar uses verified merchant and exact new scope without widening legacy reads',async()=>{
    assert.deepEqual(await root(),expected);
    assert.deepEqual(await root({startDate,endDate,primaryOnly:true}),{scope:'primary',technicianLeaves:[{...second,endDate:'2099-02-01'}]});

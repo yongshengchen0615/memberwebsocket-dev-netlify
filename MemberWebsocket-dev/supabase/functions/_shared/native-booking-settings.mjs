@@ -19,6 +19,14 @@ const phone=value=>value===''||(/^[+]?[0-9][0-9 ()-]{4,24}$/.test(value)&&intege
 const validPoint=point=>point&&typeof point==='object'&&!Array.isArray(point)&&text(point.name)&&point.name.trim().length>0&&
   point.name.trim().length<=100&&numberIn(point.latitude,-90,90)&&numberIn(point.longitude,-180,180)&&integer(point.radiusMeters,50,2000);
 
+// Both workbench and direct root settings use the first ID as the legacy projection.
+// An omitted list is a scalar-only save. An explicit empty list clears the designation.
+export function validDesignationList(ids,uuid) {
+  return Array.isArray(ids) && ids.length <= 500 &&
+    ids.every(id => text(id) && uuid.test(id)) &&
+    new Set(ids.map(id => id.toLowerCase())).size === ids.length;
+}
+
 export function nativeBookingInput(body,{record,nativeDate,uuid}) {
   const action=body.action;
   if(action==='admin.booking.member-technicians.get'||action==='admin.booking.member-technicians.save'){
@@ -80,13 +88,17 @@ export function nativeBookingInput(body,{record,nativeDate,uuid}) {
     return {expectedUpdatedAt,requestId:body.requestId,messages};
   }
   if(action==='admin.booking.resources.settings.save'){
+    const hasIds=Object.hasOwn(body,'primaryTechnicianIds');
+    const ids=body.primaryTechnicianIds;
+    if(hasIds && (!validDesignationList(ids,uuid) || body.primaryTechnicianId!==(ids[0]||'')))
+      throw invalid('請確認活動專屬技師名單。');
     if(!integer(body.maxPartySize,1,10)||(body.requirePrimaryTechnician!==undefined&&typeof body.requirePrimaryTechnician!=='boolean')||
      !text(body.primaryTechnicianId)||body.primaryTechnicianId!==''&&!uuid.test(body.primaryTechnicianId))
       throw invalid('請確認預約人數與活動專屬技師。');
     if([body.allowMemberOnsiteFemale,body.allowMemberOnsiteGeneral].some(flag=>flag!==undefined&&typeof flag!=='boolean'))
       throw invalid('請確認現場安排設定。');
     return {...fields(body,['expectedUpdatedAt','maxPartySize','primaryTechnicianId','allowMemberOnsiteFemale','allowMemberOnsiteGeneral']),
-      requirePrimaryTechnician:Boolean(body.primaryTechnicianId)};
+      ...(hasIds?{primaryTechnicianIds:ids}:{}),requirePrimaryTechnician:Boolean(body.primaryTechnicianId)};
   }
   if(!integer(body.slotIntervalMinutes,5,120)||body.slotIntervalMinutes%5!==0||
      !integer(body.minAdvanceDays,0,365)||!integer(body.maxAdvanceDays,0,365)||
