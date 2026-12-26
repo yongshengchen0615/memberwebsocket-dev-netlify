@@ -381,7 +381,7 @@ test('PG17 AC-PARTY-001..008: real booking eligibility, tenant isolation, defaul
       assert.equal((await get('select stamps from '+s+'.point_balances where member_id=$1 and point_card_id=$2',[member,cardId])).stamps,5);
       const line=(await get('select line_user_id from '+s+'.members where id=$1',[member])).line_user_id;
       const request='QA-REDEEM-'+uuid();
-      const redeem=async()=>(await get('select '+s+'.redeem_point_tickets($1,$2,$3) result',[line,[pointTicket],request])).result;
+      const redeem=async()=>(await get('select '+s+'.redeem_point_tickets($1,$2::text[],$3) result',[line,'{'+pointTicket+'}',request])).result;
       assert.equal((await redeem()).alreadyApplied,false);
       assert.equal((await get('select stamps from '+s+'.point_balances where member_id=$1 and point_card_id=$2',[member,cardId])).stamps,4);
       assert.equal((await redeem()).alreadyApplied,true);
