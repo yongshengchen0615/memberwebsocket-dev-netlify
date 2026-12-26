@@ -820,3 +820,33 @@ for (const { name, primaryTechnicianIds, requirement, retireGuestService, option
     } finally { w.close(); }
   });
 }
+
+test('AC448-OFFER-CONDITIONS native disclosure reuses actual eligible offer descriptions and remaining count without changing compact choice cards',async()=>{
+ const full={...items[1],id:'full',selectionId:'full-claim',title:'全類型優惠',conditionLabel:'每日最多使用 2 張 · 預約項目限制：需預約「腳底」項目類型',requiredServiceIds:['foot40','foot60'],requiredServiceMatchMode:'any'};
+ const partial={...items[0],id:'partial',selectionId:'partial-claim',title:'指定項目優惠',conditionLabel:'預約項目限制：需預約「腳底40」項目 · 本卡可用 10 點 · 此票券需 5 點',requiredServiceIds:['foot40'],requiredServiceMatchMode:'any'};
+ const unavailable={...items[0],id:'locked',selectionId:'locked-claim',title:'不合格券',conditionLabel:'不應顯示',requiredServiceIds:['body60']};
+ let reads=0,remaining=1;
+ const h=fixture(()=>{reads++;return Promise.resolve({items:[full,partial,unavailable],eventTicketMaxPerDay:2,eventTicketRemaining:remaining,pointTicketMaxPerRedemption:2});});
+ try{
+  h.w.BookingBenefits.setServiceContext(['foot40']);
+  h.start();await nextTurn();
+  const details=h.el('bookingBenefitConditions'),list=h.el('bookingBenefitConditionsList'),choice=h.el('bookingBenefitsList');
+  assert.equal(details.hidden,false);assert.equal(details.open,false);
+  details.querySelector('summary').click();assert.equal(details.open,true);
+  assert.match(list.textContent,/腳底」項目類型/);
+  assert.match(list.textContent,/腳底40」項目/);
+  assert.doesNotMatch(list.textContent,/不合格券|不應顯示/);
+  assert.doesNotMatch(choice.textContent,/預約項目限制/);
+  assert.equal(choice.querySelectorAll('input').length,2);
+  assert.match(h.el('bookingBenefitLimits').textContent,/當日還可選 1 張/);
+  assert.equal(reads,1,'opening existing data does not fetch again');
+  h.w.BookingBenefits.setServiceContext(['foot60']);
+  assert.doesNotMatch(list.textContent,/指定項目優惠|腳底40/);
+  assert.match(list.textContent,/全類型優惠/);
+  remaining=null;h.w.BookingBenefits.syncNow();await nextTurn();
+  assert.doesNotMatch(h.el('bookingBenefitLimits').textContent,/當日還可選/,'unknown remaining is not a fabricated count');
+  assert.match(h.el('bookingBenefitLimits').textContent,/每日最多 2 張/);
+  h.w.BookingBenefits.setServiceContext(['other']);
+  assert.equal(details.hidden,true);assert.equal(list.childElementCount,0);
+ }finally{h.close();}
+});

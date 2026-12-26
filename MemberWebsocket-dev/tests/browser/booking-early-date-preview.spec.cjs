@@ -5,7 +5,7 @@ const line={memberLiffId:'2010787602-member',bookingLiffId:'2010787602-booking',
 const config={supabaseUrl:api,supabaseFunctionUrl:api+'/functions/v1/api',supabasePublishableKey:'fixture',...line};
 const profile={lineUserId:'U'+'1'.repeat(32),profileComplete:true,displayName:'合成會員',status:'active',surname:'陳',salutation:'mr',phone:'0912345678'};
 function gate(){let release;const wait=new Promise(r=>{release=r;});return{wait,release};}
-async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHistory=false,firstDayFailure=false,fixtureSite=site,querySuffix='',holdBookingSdk=false,holdSnapshotHistory=false,snapshotGrant=false,benefitGrant=false,pointsPreview=false,activityPreview=false,slotStreaming=false,holdBenefits=false,technicianFilter=false,collectiveLeave=false,dayRanges,optionalPrimary=false,noDesignation=false,requiredPrimaryDated=false,requiredEmptyWorking=false,requiredEmptyWorkingScoped=false,requiredEmptyWorkingClosed=false,restrictedOnsiteDisabled=false,restrictedFemaleService=false,pendingLimitFixture=false,pendingLimitRace=false,holdBusinessContext=false,dateStaffFilter=false,primaryDateStaffFilter=false,multiPrimaryDateStaff=false,manyDateStaff=false,limitedDateStaff=false,dateHorizon=false,invalidMonthHorizon=false}={}){
+async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHistory=false,firstDayFailure=false,fixtureSite=site,querySuffix='',holdBookingSdk=false,holdSnapshotHistory=false,snapshotGrant=false,benefitGrant=false,offerDetails=false,pointsPreview=false,activityPreview=false,slotStreaming=false,holdBenefits=false,technicianFilter=false,collectiveLeave=false,dayRanges,optionalPrimary=false,noDesignation=false,requiredPrimaryDated=false,requiredEmptyWorking=false,requiredEmptyWorkingScoped=false,requiredEmptyWorkingClosed=false,restrictedOnsiteDisabled=false,restrictedFemaleService=false,pendingLimitFixture=false,pendingLimitRace=false,holdBusinessContext=false,dateStaffFilter=false,primaryDateStaffFilter=false,multiPrimaryDateStaff=false,manyDateStaff=false,limitedDateStaff=false,dateHorizon=false,invalidMonthHorizon=false}={}){
  const hold=gate(),historyHold=gate(),sdkHold=gate(),snapshotHold=gate(),benefitsHold=gate(),calls=[],requests=[],sdkRequests=[];
  const contextRequested=gate(),contextHold=gate();
  const currentMonth=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit'}).format(new Date());
@@ -100,6 +100,10 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
   if(input.action==='user.member.bootstrap')data={profile};
   if(pendingLimitFixture&&input.action==='user.booking.sync.status')data={revision:String(syncRevision)};
   if(input.action==='user.booking.benefits'&&holdBenefits) await benefitsHold.wait;
+  if(input.action==='user.booking.benefits'&&offerDetails)data={eventTicketMaxPerDay:2,eventTicketRemaining:1,pointTicketMaxPerRedemption:1,items:[
+    {kind:'event',id:'fixture-offer',selectionId:'fixture-offer-claim',title:'腳底優惠券',selectable:true,locked:false,requiredServiceIds:['80000000-0000-4000-8000-000000000001'],requiredServiceMatchMode:'any',conditionLabel:'每日最多使用 2 張 · 預約項目限制：需預約「腳底」項目類型'},
+    {kind:'event',id:'fixture-other',selectionId:'fixture-other-claim',title:'不符合指壓券',selectable:true,locked:false,requiredServiceIds:['80000000-0000-4000-8000-000000000002'],requiredServiceMatchMode:'any',conditionLabel:'不符合不顯示'}
+  ]};
   if(slotStreaming&&input.action==='user.booking.group.bootstrap'&&input.view!=='day-history') data={settings:{maxPartySize:1,requirePrimaryTechnician:false},technicians:[]};
   if((technicianFilter||optionalPrimary||dateStaffFilter||limitedDateStaff||primaryDateStaffFilter||multiPrimaryDateStaff)&&input.action==='user.booking.group.bootstrap'&&input.view!=='day-history') data={
    settings:{maxPartySize:2,requirePrimaryTechnician:!(optionalPrimary||dateStaffFilter||limitedDateStaff),primaryTechnicianId:(dateStaffFilter||limitedDateStaff||noDesignation)?'':'tech-foot',...(noDesignation?{primaryTechnicianIds:[]}:{}),...(multiPrimaryDateStaff?{primaryTechnicianIds:['tech-foot','tech-body']}:{}),...(limitedDateStaff?{memberTechnicianRestricted:true,allowMemberOnsiteGeneral:false,allowMemberOnsiteFemale:false}:requiredEmptyWorkingScoped?{memberTechnicianRestricted:true}:{}),...((requiredPrimaryDated||primaryDateStaffFilter)?{allowMemberOnsiteGeneral:!restrictedOnsiteDisabled,allowMemberOnsiteFemale:!restrictedOnsiteDisabled}:{})},
@@ -763,8 +767,8 @@ test('only the expanded date shows its own roster envelope, without an additiona
 });
 
 for(const [named,race,none] of [[false,false,false],[true,false,false],[false,true,false],[false,false,true]]) test('optional primary benefit review uses the selected participants: '+named+' / cap race '+race+' / no designation '+none,async({page})=>{
- await page.setViewportSize({width:390,height:844});
- const h=await fixture(page,{slotStreaming:true,optionalPrimary:true,pendingLimitRace:race,benefitGrant:true,noDesignation:none});
+ await page.setViewportSize({width:named?320:390,height:844});
+ const h=await fixture(page,{slotStreaming:true,optionalPrimary:true,pendingLimitRace:race,benefitGrant:true,noDesignation:none,offerDetails:named});
  try{
   h.hold.release();
   await expect(page.locator('#bookingView')).toBeVisible();
@@ -785,6 +789,31 @@ for(const [named,race,none] of [[false,false,false],[true,false,false],[false,tr
   await page.locator('#confirmBookingButton').click();
   if(named) {
    await expect(page.locator('#bookingBenefitModal')).toBeVisible();
+   const details=page.locator('#bookingBenefitConditions'),summary=details.locator('summary');
+   await expect(summary).toBeVisible();
+   await expect(page.locator('#bookingBenefitsList')).not.toContainText('預約項目限制');
+   await expect(page.locator('#bookingBenefitLimits')).toContainText('當日還可選 1 張');
+   const readCount=h.calls.filter(x=>x==='user.booking.benefits').length;
+   await summary.focus();await page.keyboard.press('Enter');
+   await expect(details).toHaveAttribute('open','');
+   await expect(details).toContainText('需預約「腳底」項目類型');
+   await expect(details).not.toContainText('不符合指壓券');
+   for(const colorScheme of ['light','dark']){
+    await page.emulateMedia({colorScheme});
+    await expect(page.locator('html')).toHaveAttribute('data-theme',colorScheme);
+    const contrast=await details.evaluate(block=>{
+     const rgb=value=>value.match(/[\d.]+/g).slice(0,3).map(Number);
+     const luminance=rgb=>rgb.map(value=>value/255).map(value=>value<=.04045?value/12.92:Math.pow((value+.055)/1.055,2.4)).reduce((sum,value,index)=>sum+value*[.2126,.7152,.0722][index],0);
+     const a=luminance(rgb(getComputedStyle(block.querySelector('p')).color)),b=luminance(rgb(getComputedStyle(block).backgroundColor));
+     return (Math.max(a,b)+.05)/(Math.min(a,b)+.05);
+    });
+    expect(contrast).toBeGreaterThanOrEqual(4.5);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+   }
+   expect(h.calls.filter(x=>x==='user.booking.benefits')).toHaveLength(readCount);
+   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+   await page.keyboard.press('Enter');
+   await expect(details).not.toHaveAttribute('open','');
    expect(h.calls).not.toContain('user.booking.group.create');
   } else {
    await expect.poll(()=>h.requests.filter(x=>x.action==='user.booking.group.create').length).toBe(1);

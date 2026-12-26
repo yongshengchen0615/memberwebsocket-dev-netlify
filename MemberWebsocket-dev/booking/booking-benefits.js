@@ -81,14 +81,38 @@
     return eventTicketMaxPerDay > 0 ? Math.min(eventTicketRemaining, eventTicketMaxPerDay) : eventTicketRemaining;
   }
 
+  let visibleConditionItems=[];
+  function renderBenefitConditions(items){
+    const details=el('bookingBenefitConditions'),list=el('bookingBenefitConditionsList');
+    if(!details||!list)return;
+    list.replaceChildren();
+    const rows=new Map();
+    for(const item of items){
+      if(item?.kind==='calendar')continue;
+      const title=String(item?.title||'').trim(),condition=String(item?.conditionLabel||'').trim();
+      if(!title||!condition)continue;
+      const key=JSON.stringify([item.kind,title,condition]);
+      if(!rows.has(key))rows.set(key,{title,condition});
+    }
+    for(const row of rows.values()){
+      const block=document.createElement('div');
+      const title=document.createElement('strong');title.textContent=row.title;
+      const condition=document.createElement('p');condition.textContent=row.condition;
+      block.append(title,condition);list.append(block);
+    }
+    details.hidden=!rows.size;
+    if(details.hidden)details.open=false;
+  }
+
   function updateCategoryLimitHint() {
     const hint = el('bookingBenefitLimits');
     if (!hint) return;
+    if(!ownerEligible()){hint.hidden=true;hint.textContent='';return;}
     const parts = [];
     if (categoryLimitsReady && allowed({kind:'points'}) && pointTicketMaxPerRedemption > 0)
       parts.push(`集點卡單次最多 ${pointTicketMaxPerRedemption} 張`);
     if (categoryLimitsReady && allowed({kind:'event'}) && eventTicketMaxPerDay > 0)
-      parts.push(`活動票卷每日最多 ${eventTicketMaxPerDay} 張，當日還可選 ${Math.max(0, (eventSelectionLimit() ?? 0) - selectedEventCount())} 張活動票卷`);
+      parts.push(`活動票卷每日最多 ${eventTicketMaxPerDay} 張${eventTicketRemaining===null?'':`，當日還可選 ${Math.max(0, (eventSelectionLimit() ?? 0) - selectedEventCount())} 張活動票卷`}`);
     hint.hidden = !parts.length;
     const copy = parts.join('；');
     if (hint.textContent !== copy) hint.textContent = copy;
@@ -210,6 +234,7 @@
   }
 
   function setRefreshing(message) {
+    renderBenefitConditions([]);
     const list = el('bookingBenefitsList');
     const hasVisibleContent = renderedItems.length > 0 && Boolean(list?.children.length);
     state(hasVisibleContent ? 'ready' : 'loading', message);
@@ -346,8 +371,9 @@
     if (!list) return;
     const eventLimit = eventSelectionLimit();
     list.replaceChildren();
+    visibleConditionItems=[];
     // The snapshot flow reads the shared inventory above, independently of the booking draft.
-    if (!ownerEligible()) return updateReadyMessage(0);
+    if (!ownerEligible()){renderBenefitConditions([]);return updateReadyMessage(0);}
     let cardCount = 0;
 
     for (const kind of kindOrder) {
@@ -367,6 +393,7 @@
         return isSelected || pointBudget(item).affordable;
       });
       if (!groupItems.length) continue;
+      visibleConditionItems.push(...groupItems);
 
       const group = document.createElement('section');
       group.className = 'booking-benefit-group';
@@ -445,6 +472,7 @@
       group.append(heading, grid);
       list.appendChild(group);
     }
+    renderBenefitConditions(inventoryReady?visibleConditionItems:[]);
     updateReadyMessage(cardCount);
   }
 
@@ -551,7 +579,7 @@
       const previousEventCount = selectedEventCount();
       const selectionChanged = reconcileSelectedItems(nextItems, nextCategoryLimitsReady ? eventSelectionLimit() : null);
       if (changed || selectionChanged) render(nextItems);
-      else updateReadyMessage(el('bookingBenefitsList')?.querySelectorAll('.booking-benefit').length || 0);
+      else {renderBenefitConditions(ownerEligible()?visibleConditionItems:[]);updateReadyMessage(el('bookingBenefitsList')?.querySelectorAll('.booking-benefit').length || 0);}
       if (selectedEventCount() < previousEventCount)
         state('ready', '部分已選活動票卷不符合目前日期的可用張數或使用條件，已取消勾選。');
       if (selectionChanged || becameReady) emitSelectionChange();
