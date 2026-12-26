@@ -147,6 +147,50 @@ test('AC952-R02-01: real relay receipt joins the private native proof, rechecks 
       throw undo;
     }),error=>{if(error!==undo)throw error;return true;});
   };
+  await t.test('AC952-HISTORY five unique sent event mappings without runtime records, two also cancelled',async()=>{
+    // Simulate retention of relay history after the runtime rows are gone.
+    // Use the actual reference trigger and original event table, not payloads.
+    await scenario(async(tx,verify)=>{
+      const refs=[];
+      for(let i=0;i<5;i++){
+        const missing=crypto.randomUUID();
+        for(const kind of i===1||i===2?['created','cancelled']:['created']){
+          const event=await tx.query('insert into platform_private.mobilerun_dispatch_events(tenant_id,booking_id,event_kind) values($1,$2,$3) returning reply_reference',[tenant,missing,kind]);
+          if(kind==='created')refs.push(event.rows[0].reply_reference);
+          await tx.query(`insert into platform_private.mobilerun_booking_relay_jobs
+            select (jsonb_populate_record(null::platform_private.mobilerun_booking_relay_jobs,
+             to_jsonb(j)||jsonb_build_object('id',gen_random_uuid(),'booking_id',$2::uuid,'event_kind',$3::text,
+               'provider_task_id',$4::text))).*
+            from platform_private.mobilerun_booking_relay_jobs j where j.id=$1`,[job.id,missing,kind,'history-'+kind+'-'+i]);
+        }
+      }
+      assert.equal(new Set(refs).size,5);
+      const rows=(await tx.query(`select e.reply_reference,j.booking_id,b.id as current_id,
+          exists(select 1 from platform_private.mobilerun_booking_relay_jobs c
+            where c.tenant_id=j.tenant_id and c.booking_id=j.booking_id and c.event_kind='cancelled' and c.status='sent') cancelled
+        from platform_private.mobilerun_dispatch_events e
+        join platform_private.mobilerun_booking_relay_jobs j using(tenant_id,booking_id,event_kind)
+        left join ${s}.bookings b on b.id=e.booking_id
+        where e.reply_reference in (select jsonb_array_elements_text($1::jsonb)::uuid) and e.tenant_id=$2 and e.event_kind='created'
+          and j.status='sent' and j.chat_name=$3 and j.provider_task_id is not null`,[refs,tenant,room])).rows;
+      assert.equal(rows.length,5);assert.equal(rows.filter(r=>r.cancelled).length,2);
+      assert.equal(rows.filter(r=>r.current_id!=null).length,0);
+      for(const row of rows){
+        // Even attach a synthetic independent receipt to the absent booking.
+        await tx.query(`update synthetic_952.dispatch_receipts r set
+          job_id=j.id, booking_id=j.booking_id, provider_task_id=j.provider_task_id,
+          reply_reference=$1,sent_code=$1::uuid::text
+          from platform_private.mobilerun_booking_relay_jobs j
+          where j.booking_id=$2 and j.event_kind='created'`,[row.reply_reference,row.booking_id]);
+        assert.equal(await verify(null),null);
+        assert.equal(await verify({...expected,bookingId:row.booking_id}),null);
+      }
+      const keys=rows.map(r=>r.booking_id);
+      assert.equal((await tx.query(`select id from ${s}.bookings where id in (select jsonb_array_elements_text($1::jsonb)::uuid)`,[keys])).rowCount,0);
+      assert.equal((await tx.query(`select booking_id from ${s}.notice_outbox where booking_id in (select jsonb_array_elements_text($1::jsonb)::uuid)`,[keys])).rowCount,0);
+      assert.equal((await tx.query('select 1 from synthetic_952.consumed')).rowCount,0);
+    });
+  });
   await t.test('privileged grant and relay truth are rechecked after classification',async()=>{
     for(const mutation of [
       "update isolated_952.review set identity='substituted'",

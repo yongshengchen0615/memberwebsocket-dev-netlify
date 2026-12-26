@@ -67,6 +67,8 @@ async function scenario(options={}){
  const snapshot={complete:true,authorized:true,leaseId:record.leaseId,deviceId,roomId:record.roomId,
   routeEpoch:record.routeEpoch,destinationId:record.destinationId,authorizationVersion:record.authorizationVersion,
   tenantId:record.tenantId,bookingId:record.bookingId,bookingVersion:record.bookingVersion,status:'pending',cancelled:false,
+  dispatchEvent:{tenant_id:record.tenantId,booking_id:record.bookingId,event_kind:'created',reply_reference:record.replyReference},
+  currentBooking:{tenantId:record.tenantId,id:record.bookingId,status:'pending',version:record.bookingVersion},
   matchingJobs:options.collision?[job,{...job,tenant_id:'other-shop'}]:[job],
   nativeReceipt:options.noReceipt?null:binding,...options.snapshot};
  const services={
@@ -182,5 +184,19 @@ test('AC952-PAIR same-room collisions, stale, revoked, cancelled and undocumente
     {receipt:{nativeMessageId:null}},{receipt:{jobId:'other'}},{receipt:{roomId:'other'}},{receipt:{messageSha256:'0'.repeat(64)}}]){
    const {result,events}=await scenario(args);
    assert.equal(result.status,'pending');assert.deepEqual(events,[]);
+ }
+});
+
+test('AC952-HISTORY five sent full-code mappings without live bookings cause zero reads including two cancellations',async()=>{
+ for(let i=0;i<5;i++){
+   const id='dd01300'+i+'-3333-4ddd-9fff-000000000000';
+   const {result,events}=await scenario({code:id,scope:{replyReference:id,bookingId:'orphan-'+i},
+     snapshot:{currentBooking:null,cancelled:i===1||i===2}});
+   assert.equal(result.status,'pending');assert.deepEqual(events,[]);
+ }
+ for(const snapshot of [{dispatchEvent:null},{dispatchEvent:{event_kind:'cancelled'}},
+   {currentBooking:{tenantId:'shop-1',id:'booking-1',version:'ver-1',status:'cancelled'}},
+   {currentBooking:{tenantId:'shop-1',id:'booking-1',version:'ver-2',status:'pending'}}]){
+   assert.deepEqual((await scenario({snapshot})).events,[]);
  }
 });

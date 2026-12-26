@@ -23,6 +23,12 @@ function currentDelivery(s,snapshot,originalId){
     snapshot.cancelled!==false||!Array.isArray(snapshot.matchingJobs)||snapshot.matchingJobs.length!==1)return null;
   if(!['tenantId','roomId','deviceId','leaseId','routeEpoch','destinationId','authorizationVersion',
      'bookingId','bookingVersion'].every(k=>snapshot[k]===s[k]))return null;
+  // The original created-event UUID is authoritative. The historical job
+  // can outlive a deleted tenant booking. Neither recreates the other.
+  const {dispatchEvent:event,currentBooking:booking}=snapshot;
+  if(event?.event_kind!=='created'||event.tenant_id!==s.tenantId||event.booking_id!==s.bookingId||
+    event.reply_reference!==s.replyReference||booking?.tenantId!==s.tenantId||booking.id!==s.bookingId||
+    booking.version!==s.bookingVersion||booking.status!=='pending')return null;
   const job=snapshot.matchingJobs[0],receipt=snapshot.nativeReceipt;
   if(job?.status!=='sent'||job.event_kind!=='created'||job.id!==s.jobId||job.tenant_id!==s.tenantId||
     job.booking_id!==s.bookingId||job.booking_version!==s.bookingVersion||job.route_epoch!==s.routeEpoch||
