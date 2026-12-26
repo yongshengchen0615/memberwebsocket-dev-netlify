@@ -1,0 +1,56 @@
+name: Isolated synthetic PG17 pressure 20261226
+on:
+  push:
+    branches:
+      - codex/pressure-pg17-20261226
+permissions:
+  contents: read
+concurrency:
+  group: synthetic-pg17-pressure-20261226
+  cancel-in-progress: true
+jobs:
+  pressure:
+    name: Synthetic PG17 staged pressure
+    runs-on: ubuntu-latest
+    timeout-minutes: 28
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: synthetic-ci-only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: MemberWebsocket-dev/tests/integration/package-lock.json
+      - name: Install existing pinned isolated test tools
+        run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: MemberWebsocket-dev/tests/integration
+      - name: Test staged isolated PostgreSQL physical sessions
+        env:
+          POSTGRES_TEST_PORT: ${{ job.services.postgres.ports[5432] }}
+          POSTGRES_TEST_CONTAINER: ${{ job.services.postgres.id }}
+        run: >-
+          node --test --test-concurrency=1
+          --test-reporter=spec --test-reporter-destination=stdout
+          --test-reporter=junit --test-reporter-destination=pressure-pg17.xml
+          MemberWebsocket-dev/tests/integration/postgres/pressure-round-20261226.cjs
+      - name: Preserve actual measurements and failures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pressure-pg17-20261226-${{ github.run_attempt }}
+          path: |
+            pressure-pg17.json
+            pressure-pg17.xml
+          retention-days: 7
+          if-no-files-found: error
