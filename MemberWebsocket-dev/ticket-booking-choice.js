@@ -1,6 +1,25 @@
 (() => {
   'use strict';
   const fields = new WeakMap();
+  // The modal reuses its container. Keep only the original ID during practice,
+  // then let mount revalidate it against the next real set of eligible bookings.
+  function draft(container) {
+    const field = fields.get(container);
+    return field?.select?.value ?? field?.resume ?? '';
+  }
+  function beginPractice(container) {
+    if (!container || fields.get(container)?.saved !== undefined) return;
+    fields.set(container, { saved: draft(container) });
+    container.replaceChildren();
+  }
+  function endPractice(container, restore) {
+    if (!container) return;
+    const saved = fields.get(container)?.saved;
+    if (restore && saved === undefined) return;
+    fields.delete(container);
+    container.replaceChildren();
+    if (restore && saved) fields.set(container, { resume: saved });
+  }
   function common(tickets) {
     if (!tickets.length) return [];
     const lists = tickets.map(ticket => Array.isArray(ticket.eligibleBookings) ? ticket.eligibleBookings : []);
@@ -27,7 +46,7 @@
   }
   function mount(container, bookings, onChange = () => {}) {
     if (!container) return;
-    const previous = fields.get(container)?.value || '';
+    const previous = draft(container);
     const label = document.createElement('label');
     label.className = 'ticket-booking-choice';
     const title = document.createElement('strong'); title.textContent = '本次使用的預約';
@@ -46,10 +65,14 @@
     hint.textContent = bookings.some(booking => booking.bookingId === 'no-booking')
       ? '目前允許不綁定預約；效期、點數及定位要求仍會於使用時驗證。'
       : '需為本人、管理員已確認且尚未完成的預約；票券也須符合該筆預約的服務項目。';
-    label.append(title, select, hint); container.replaceChildren(label); fields.set(container, select);
-    select.addEventListener('change', onChange);
+    label.append(title, select, hint);
+    container.replaceChildren(label);
+    fields.set(container, { select, saved: fields.get(container)?.saved });
+    select.addEventListener('change', event => {
+      if (fields.get(container)?.select === select) onChange.call(select, event);
+    });
   }
-  function selected(container) { return fields.get(container)?.value || ''; }
-  function lock(container, value) { const select = fields.get(container); if (select) select.disabled = value; }
-  window.TicketBookingChoice = Object.freeze({common, eventOptions, mount, selected, lock});
+  function selected(container) { return fields.get(container)?.select?.value || ''; }
+  function lock(container, value) { const select = fields.get(container)?.select; if (select) select.disabled = value; }
+  window.TicketBookingChoice = Object.freeze({common, eventOptions, mount, selected, lock, beginPractice, endPractice});
 })();
