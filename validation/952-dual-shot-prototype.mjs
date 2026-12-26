@@ -24,7 +24,7 @@ function positiveWording(reply) {
   const text = reply?.text;
   return reply?.classification === 'success' && reply.unconditional === true &&
     reply.modifiedBooking === false && reply.conflicting === false && typeof text === 'string' &&
-    text.length <= 300 && !/[\u0000-\u001f\u007f]/.test(text) && completed.test(text);
+    text.length <= 300 && !/[\u0000-\u001f\u007f]/.test(text) && (text==='確認預約'||completed.test(text));
 }
 
 // The created dispatch event has its own immutable UUID. Never derive the
@@ -213,10 +213,13 @@ function currentEligible(latest, pair, row) {
   if (![processedBookingIds, processedOperationIds, processedCaptureDigests].every(Array.isArray) ||
       !processedBookingIds.every(isUuid) || !processedOperationIds.every(key) || !processedCaptureDigests.every(digest))
     return reject('dedup_state_unknown');
-  if (processedBookingIds.includes(row.bookingId) || processedOperationIds.includes(op.id) ||
+  const processed=latest.processedBookings===undefined?[]:latest.processedBookings;
+  if(!Array.isArray(processed)||!processed.every(r=>key(r?.tenantId)&&isUuid(r?.bookingId)))return reject('dedup_state_unknown');
+  if (processed.some(r=>r.tenantId===row.tenantId&&r.bookingId===row.bookingId)||
+      processedBookingIds.includes(row.bookingId) || processedOperationIds.includes(op.id) ||
       processedCaptureDigests.includes(first.sha256) || processedCaptureDigests.includes(second.sha256))
     return ignore('already_processed');
-  const rows = latest.bookings.filter(r => r?.bookingId === row.bookingId);
+  const rows = latest.bookings.filter(r => r?.tenantId===row.tenantId && r.bookingId===row.bookingId);
   if (rows.length !== 1) return reject('booking_state_unknown');
   const current = rows[0];
   if (current.tenantId !== row.tenantId || current.roomKey !== row.roomKey || current.deliveryId !== row.deliveryId ||
@@ -251,7 +254,7 @@ function evaluate(pair, vision, ledger, latest) {
   const {bookingId, tenantId, deliveryId, version} = current.row;
   // Keep the booking identity internal on a non-success, so another success
   // for that same booking cannot overrule it in the batch.
-  if (!positiveWording(vision.reply)) return {...reject('reply_not_clear_success'), bookingId};
+  if (!positiveWording(vision.reply)) return {...reject('reply_not_clear_success'), bookingId, tenantId};
   return {decision:'candidate', bookingId, tenantId, deliveryId, roomKey:op.roomKey,
     expectedVersion:version, authorizationVersion:op.authorizationVersion,
     operationId:op.id, firstDigest:first.sha256, secondDigest:second.sha256};
@@ -304,18 +307,19 @@ export function evaluateBatch(input) {
     rooms.set(room, (rooms.get(room) || 0) + 1);
     for (const id of messageIds[index]) messages.set(id, (messages.get(id) || 0) + 1);
   }
+  const bookingKey=result=>JSON.stringify([result.tenantId,result.bookingId]);
   const outcomes = entries.map((entry, index) => {
     const pair = entry?.pair;
     if (rooms.get(pair?.operation?.roomKey) > 20) return reject('room_limit_exceeded');
     if (duplicates.has(pair)) return reject('duplicate_batch_capture');
     if (messageIds[index].some(id => messages.get(id) > 1)) return reject('multiple_observations');
     const result = evaluate(pair, entry?.vision, ledger, latest);
-    if (result.bookingId) observations.set(result.bookingId, (observations.get(result.bookingId) || 0) + 1);
+    if (result.bookingId) observations.set(bookingKey(result), (observations.get(bookingKey(result)) || 0) + 1);
     return result;
   });
   const candidates = [], reviews = [], ignored = [];
   for (const result of outcomes) {
-    if (observations.get(result.bookingId) > 1) reviews.push({reason:'multiple_observations'});
+    if (observations.get(bookingKey(result)) > 1) reviews.push({reason:'multiple_observations'});
     else if (result.decision === 'candidate') candidates.push(result);
     else if (result.decision === 'ignore') ignored.push({reason:result.reason});
     else reviews.push({reason:result.reason});

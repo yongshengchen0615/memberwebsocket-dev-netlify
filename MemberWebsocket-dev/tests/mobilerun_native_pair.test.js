@@ -206,9 +206,9 @@ test('AC952-HISTORY five sent full-code mappings without live bookings cause zer
 // One synthetic scrollable chat, not a sequence of unrelated test devices.
 // The first quote crosses the upper edge. Every tap leaves the original on
 // screen until the collector returns to the same list by a bounded gesture.
-async function runBatch(count,mode=''){
+async function runBatch(count,mode='',walk=null){
  const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
- let jumped=null,clipped=true,clock=1,actions=[],frames=0,claims=0;
+ let jumped=null,clipped=!walk?.saved?.size,clock=1,actions=[],frames=0,claims=0;
  const scopes=Array.from({length:count},(_,i)=>{
    const replyReference='bb01300'+i+'-3333-4ddd-9fff-000000000000';
    const displayCode=replyReference.replaceAll('-','').slice(0,10);
@@ -216,6 +216,13 @@ async function runBatch(count,mode=''){
      jobId:'job-'+i,bookingId:'booking-'+i,bookingVersion:'2027-01-02T00:01:02.123456+00:00',providerTaskId:'task-'+i,
      authorizationVersion:'grant-v1',replyReference,displayCode,bookingDate:'2027-01-02',startTime:'09:00',messageSha256:digest(message(displayCode))};
  });
+ if(walk){
+   scopes[1].tenantId='shop-2';scopes[1].destinationId='dest-2';scopes[1].routeEpoch='epoch-2';
+   scopes[1].authorizationVersion='grant-v2';
+   if(walk.otherRoom)Object.assign(scopes[3],{roomId:'room-2',destinationId:'dest-3',bookingId:scopes[0].bookingId,
+     displayCode:scopes[0].displayCode,replyReference:scopes[0].replyReference,messageSha256:scopes[0].messageSha256});
+   if(walk.collision)scopes[1].displayCode=scopes[0].displayCode;
+ }
  if(mode==='duplicate')scopes[1]=scopes[0];
  if(mode==='different-room')scopes[1].roomId='room-2';
  const rowY=i=>113+99*i;
@@ -224,15 +231,18 @@ async function runBatch(count,mode=''){
      const y=rowY(i)-(clipped?24:0);
      return node('chat_ui_row_text_message','',[12,y,375,y+95],[
        node('chat_ui_replied_original','',[16,y+2,350,y+61],[node('chat_ui_content_text',message(displayCode),[20,y+3,346,y+60])]),
-       node('chat_ui_message_text',i===2?'收到':['確認','已登記','確認預約'][i%3],[18,y+62,349,y+90])]);
+       node('chat_ui_message_text',i===2?'收到':walk?'確認預約':['確認','已登記','確認預約'][i%3],[18,y+62,349,y+90])]);
    }):[original(message(scopes[jumped].displayCode))];
+   if(jumped===null&&walk?.otherRoom)rows.splice(3,1);
    if(jumped===null)rows.push(node('chat_ui_row_text_message','',[10,1110,299,1150],[node('chat_ui_message_text','確認',[11,1112,280,1140])]));
    const list=node('chat_list','',[5,105,715,1160],rows);
    list.isScrollable=mode!=='no-scroll';
    return state([list],jumped!==null&&mode==='wrong-header'?'異房':chat);
  };
- const phone=mobilerunPhone({key:'test-only',deviceId,now:()=>clock,fetchImpl:async(url,init)=>{
+ const calls=new Map();
+ const phone=mobilerunPhone({key:'test-only',deviceId,now:()=>mode==='timed'?performance.now():clock,fetchImpl:async(url,init)=>{
    const path=url.split('/devices/'+deviceId)[1];
+   calls.set(path||'status',(calls.get(path||'status')||0)+1);
    if(path==='')return Response.json({id:deviceId,platform:'android',state:'ready',activeTaskId:null});
    if(path==='/ui-state')return Response.json(view());
    if(path==='/screenshots')return new Response(png(mode==='reuse-source'&&frames===2?1:++frames),{headers:{'Content-Type':'image/png'}});
@@ -243,7 +253,7 @@ async function runBatch(count,mode=''){
      assert.ok(Math.min(args.startY,args.endY)>105&&Math.max(args.startY,args.endY)<1160);
      if(mode==='no-motion')return new Response(null,{status:204});
      if(jumped===null){assert.equal(clipped,true);assert.ok(args.endY>args.startY);clipped=false;}
-     else if(mode!=='stuck'){assert.ok(args.endY<args.startY);jumped=null;}
+     else if(mode!=='stuck'&&jumped!==walk?.stall){assert.ok(args.endY<args.startY);jumped=null;}
      if(mode==='timeout')clock+=120001;
      return new Response(null,{status:mode==='bad-response'?200:204});
    }
@@ -268,6 +278,49 @@ async function runBatch(count,mode=''){
    stagePrivate:async({scope,operationId,kind,png})=>({operationId,kind,frameId:(mode==='reuse-frame'?'same':operationId)+'-'+kind,redacted:true,private:true,
       tenantId:scope.tenantId,roomId:scope.roomId,authorizationVersion:scope.authorizationVersion,sourceSha256:digest(png)})
  };
+ if(walk){
+   let active=null;const sessions=[];
+   const key=s=>s.tenantId+':'+s.bookingId,ledger=walk.saved;
+   if(walk.spent){
+     for(const s of scopes)s.operationId=crypto.randomUUID();
+     services.claim=async s=>{
+       const fresh=!walk.spent.has(s.operationId);
+       walk.spent.add(s.operationId);
+       return fresh;
+     };
+   }
+   services.acquireRoom=async s=>{
+     assert.equal(active,null);active=s.tenantId;
+     sessions.push(active);clock+=2;
+     return {leaseId:crypto.randomUUID()};
+   };
+   services.releaseRoom=async s=>{assert.equal(s.tenantId,active);active=null;return !walk.releaseFailure};
+   const auth=services.authorize;
+   services.authorize=async s=>{
+     assert.equal(active,s.tenantId);
+     return auth(s);
+   };
+   services.progress={
+     lookup:async s=>ledger.get(key(s))??null,
+     claim:async s=>{
+       if(walk.busy==='uncertain')throw Error('write unacknowledged');
+       if(walk.busy||ledger.has(key(s)))return false;
+       ledger.set(key(s),{operationId:s.operationId,jobId:s.jobId,status:'claimed'});
+       return true;
+     },
+     finish:async(s,status,pair)=>{
+       assert.equal(ledger.get(key(s)).operationId,s.operationId);
+       if(walk.writeError)throw Error('uncertain');
+       if(status==='captured')assert.notEqual(pair.replyFrameId,pair.originalFrameId);
+       ledger.set(key(s),{operationId:s.operationId,jobId:s.jobId,status});
+       if(walk.timeUp)clock+=120001;
+       return status;
+     }
+   };
+   const result=await phone.collectReplyWork(scopes,services);
+   assert.equal(active,null);
+   return {result,actions,sessions,frames,calls:Object.fromEntries(calls)};
+ }
  const results=await phone.collectNativeReplies(scopes,services);
  return {results,actions,frames,claims};
 }
@@ -301,4 +354,73 @@ test('AC952-NAV-03 reused frame IDs, PNGs or native receipts block the next tap'
    assert.equal(results[0].status,'captured');
    assert.ok(results.slice(1).every(x=>x.status==='pending'),mode);
  }
+});
+
+
+test('AC952-WORK-01 identical replies in a shared chat get separate tenant leases, cross-room bookings only one capture',async()=>{
+ const saved=new Map();
+ const {result,actions,sessions}=await runBatch(5,'',{saved,otherRoom:true});
+ assert.deepEqual(sessions,['shop-1','shop-2','shop-1','shop-1','shop-1']);
+ assert.deepEqual(actions,['reveal',0,'return',1,'return',4,'return']);
+ assert.deepEqual(result.items.map(x=>x.status),['captured','captured','unmatched','saved','captured']);
+ assert.equal(saved.size,3);
+ assert.ok(result.items.every(x=>Number.isFinite(x.elapsedMs)&&x.elapsedMs>=0));
+ assert.doesNotMatch(JSON.stringify(result),/shop-|booking-|room-|lease-|確認|op-|bb013/);
+ const again=await runBatch(5,'',{saved,otherRoom:true});
+ assert.deepEqual(again.actions,[]);assert.equal(again.frames,0);
+});
+test('AC952-WORK-02 a common deadline or failed return saves previous operations, fresh lease resumes only untouched work',async()=>{
+ for(const mode of ['timeUp','stall','releaseFailure','writeError']){
+   const saved=new Map();
+   const options={saved,[mode]:mode==='stall'?1:true};
+   const {actions,result}=await runBatch(5,'',options);
+   const index=mode==='stall'?2:1;
+   assert.equal(result.nextIndex,index,mode);
+   assert.ok(result.items.slice(index).every(x=>x.status==='deferred'),mode);
+   assert.equal(result.items[0].status,mode==='writeError'?'review':'captured',mode);
+   if(mode==='stall')assert.equal(result.items[1].status,'review');
+   assert.equal(actions.filter(Number.isInteger).length,index,mode);
+   const resumed=await runBatch(5,'',{saved});
+   assert.ok(resumed.actions.filter(Number.isInteger).every(i=>i>=index),mode);
+   assert.equal(resumed.result.items[0].status,mode==='writeError'?'review':'saved');
+ }
+});
+test('AC952-WORK-03 contradictory shared codes and too many candidate scopes cannot open a lease',async()=>{
+ for(const [n,opts] of [[5,{collision:true}],[11,{}]]){
+   const run=await runBatch(n,'',{saved:new Map(),...opts});
+   assert.deepEqual(run.sessions,[]);assert.deepEqual(run.actions,[]);
+ }
+});
+
+
+test('AC952-WORK-04 local 5/10 timing includes two tenants, one ambiguous reply and one cross-room replay',async t=>{
+ for(const n of [5,10]){
+   const start=performance.now();
+   const {result,calls,frames}=await runBatch(n,'timed',{saved:new Map(),otherRoom:true});
+   const elapsed=Math.round(performance.now()-start);
+   assert.equal(result.reason,'complete');
+   assert.equal(result.nextIndex,n);
+   const accepted=result.items.filter(x=>x.status==='captured').length;
+   assert.equal(accepted,n-2);
+   assert.equal(frames,2*accepted);
+   assert.equal(calls['/tap'],accepted);
+   assert.equal(calls['/swipe'],accepted+1);
+   assert.equal(calls['/screenshots'],frames);
+   t.diagnostic(JSON.stringify({simulated:true,n,accepted,elapsed,ms:result.items.map(x=>x.elapsedMs),calls}));
+ }
+});
+
+test('AC952-WORK-05 busy progress lock never advances the cursor, fresh permits can resume without reusing a consumed claim',async()=>{
+ const saved=new Map(),spent=new Set();
+ for(const busy of ['blocked','uncertain']){
+   const first=await runBatch(5,'',{saved,spent,busy});
+   assert.equal(first.result.nextIndex,0);
+   assert.equal(first.result.reason,'retry_scope');
+   assert.equal(first.result.items[0].status,'deferred');
+   assert.deepEqual(first.actions,[]);
+ }
+ assert.equal(spent.size,2);
+ const resumed=await runBatch(5,'',{saved,spent});
+ assert.deepEqual(resumed.actions.filter(Number.isInteger),[0,1,3,4]);
+ assert.equal(resumed.result.reason,'complete');
 });

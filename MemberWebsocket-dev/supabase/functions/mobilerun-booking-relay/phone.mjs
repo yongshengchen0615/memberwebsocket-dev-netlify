@@ -2,6 +2,7 @@ import { replyScanSpec, pendingNativeJump, verifiedReplyDecisions, nativeReviewC
 import { nativeQuoteProof, nativeJumpProof, nativeRoomMatches, nativeDiagnosticTarget, nativeDiagnosticOriginal } from './native-reply.mjs';
 import { validRelayDestination } from '../_shared/mobilerun-route-input.mjs';
 
+import {runReplyWork} from './reply-work.mjs';
 import {collectNativePair,collectNativeBatch} from './native-pair.mjs';
 
 const HOST='https://api.mobilerun.ai/v1';
@@ -113,6 +114,7 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
   };
   return {
     collectNativeReply:(scope,services)=>collectNativePair(scope,services,collectionDevice),
+    collectReplyWork:(scopes,services)=>runReplyWork(scopes,services,collectionDevice),
     collectNativeReplies:(scopes,services)=>collectNativeBatch(scopes,services,collectionDevice),
     // Only invoked by the signed one-time diagnostic worker with a private
     // permit. Never construct a provider AI task, resume or stop the phone.

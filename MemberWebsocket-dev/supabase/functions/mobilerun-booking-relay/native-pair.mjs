@@ -5,7 +5,7 @@ const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}
 const key=s=>typeof s==='string'&&/^[a-zA-Z0-9_.:+-]{1,160}$/.test(s);
 const pending=()=>({status:'pending'});
 const hash=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),v=>v.toString(16).padStart(2,'0')).join('');
-function valid(s,deviceId){
+export function validCollectionScope(s,deviceId){
   return s.deviceId===deviceId && validRelayDestination(s.chat) &&
     [s.operationId,s.leaseId,s.tenantId,s.authorizationVersion,s.routeEpoch,s.destinationId,s.jobId,s.bookingId,s.bookingVersion,s.roomId,s.providerTaskId,s.replyReference,s.messageSha256].every(key) &&
     uuid.test(s.replyReference) && /^[0-9a-f]{64}$/.test(s.messageSha256) &&
@@ -84,7 +84,7 @@ async function readPng(response,screen){
 export async function collectNativePair(input,services,device,nav=null){
   try{
     const s=Object.freeze({...input});
-    if(!valid(s,device.id)||!['authorize','claim','stagePrivate'].every(k=>typeof services?.[k]==='function'))return pending();
+    if(!validCollectionScope(s,device.id)||!['authorize','claim','stagePrivate'].every(k=>typeof services?.[k]==='function'))return pending();
     const started=nav?.start??device.now();
     let previousTime=started;
     const inBudget=()=>{
@@ -137,11 +137,15 @@ export async function collectNativePair(input,services,device,nav=null){
       const next=await device.read();
       return sameScreen(next)&&await allowed()?next:null;
     };
-    let target=collectionQuote(before,s);
+    let target=collectionQuote(before,s),reserved=false;
     if(nav&&!target){
       const clipped=list.reveal;
       if(!clipped){nav.resume=true;return pending();}
       if(await hash(new TextEncoder().encode(clipped.body))!==s.messageSha256)return pending();
+      if(nav.reserve){
+        if(!await allowed()||!await nav.reserve())return pending();
+        reserved=true;
+      }
       before=await scroll(true,state=>{
         const anchor=collectionList(state,s)?.reveal;
         return anchor?.body===clipped.body&&anchor.reply===clipped.reply&&anchor.top===clipped.top;
@@ -176,6 +180,7 @@ export async function collectNativePair(input,services,device,nav=null){
         return {digest,id:receipt.frameId};
       }finally{png.fill(0);}
     };
+    if(nav?.reserve&&!reserved&&(!await allowed()||!await nav.reserve()))return pending();
     const reply=await capture('reply',sameQuote);
     if(!reply||!await idle())return pending();
     // Recheck immediately before tapping. Staging can take long enough for
@@ -216,7 +221,7 @@ export async function collectNativeBatch(inputs,services,device){
   const shared=['tenantId','leaseId','roomId','chat','routeEpoch','authorizationVersion','destinationId'];
   const unique=['operationId','jobId','providerTaskId','bookingId','replyReference','displayCode','messageSha256'];
   if(typeof services?.authorizeNavigation!=='function'||
-     scopes.some(s=>!valid(s,device.id)||shared.some(k=>s[k]!==first[k]))||
+     scopes.some(s=>!validCollectionScope(s,device.id)||shared.some(k=>s[k]!==first[k]))||
      unique.some(k=>new Set(scopes.map(s=>s[k])).size!==scopes.length))return results;
   const start=device.now(),nativeIds=new Set(),frames=new Set(),sources=new Set();
   for(const [index,scope] of scopes.entries()){

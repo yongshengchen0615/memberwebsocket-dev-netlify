@@ -357,3 +357,13 @@ test('native root settlement and snapshot dismissal migrations are restricted to
   assert.ok(testing.functions.includes('platform-api'));
   assert.ok(testing.functions.includes('booking-receipt-api'));
 });
+
+test('AC952 progress is a private TEST-only migration and never a production job', () => {
+  const root=path.resolve(import.meta.dirname,'..');
+  const name='20261226173500_mobilerun_reply_progress.sql';
+  const entries=env=>loadReleasePlan(root,env).migrations.filter(m=>m.filename===name);
+  assert.equal(entries('production').length,0);
+  const testing=entries('testing');
+  assert.equal(testing.length,1);
+  assert.doesNotMatch(testing[0].sql,/create\s+(?:or replace\s+)?function\s+public\.|grant\s+execute|cron\.schedule|net\.http_post|confirm_authorized_merchant_booking|insert\s+into\s+\S*notice_outbox/i);
+});

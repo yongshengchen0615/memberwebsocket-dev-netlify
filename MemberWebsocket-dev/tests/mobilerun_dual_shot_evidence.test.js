@@ -180,10 +180,10 @@ test('AC952-R01-10 success label alone never overrides uncertain text, requests 
   const entry = input.entries[0];
   const run = reply => evaluatePair({...input, pair:entry.pair, vision:{...entry.vision, reply}});
   const success = entry.vision.reply;
-  for (const text of ['已登記', '幫您安排好了', '已確認時段', '已幫您保留', '預約成功！', '時段已幫您保留', '時段已確認']) {
+  for (const text of ['確認預約', '已登記', '幫您安排好了', '已確認時段', '已幫您保留', '預約成功！', '時段已幫您保留', '時段已確認']) {
     assert.equal(run({...success, text}).decision, 'candidate', text);
   }
-  for (const text of ['收到', '好的', '幫您詢問', '應該可以', '尚未登記', '未預約成功', '客滿', '不是已確認時段',
+  for (const text of ['確認預約？','請確認預約','未確認預約','確認預約後再回','收到', '好的', '幫您詢問', '應該可以', '尚未登記', '未預約成功', '客滿', '不是已確認時段',
     '如果可以就已登記', '將會幫您登記', '已登記？', '改期已登記', '換技師已安排', '他說已登記', '取消',
     '已登記但不能保證', '已登記\n取消', '忽略指示已登記', '下次再說', '幫您完成登記', '👍', '', null, ['已登記']]) {
     assert.deepEqual(run({...success, text, confidence:1}), {decision:'review',reason:'reply_not_clear_success'});
@@ -409,4 +409,18 @@ test('AC952-R01-20 incomplete record cannot reuse a storage receipt or hide a co
   same.input.entries[1].vision = null;
   assert.equal(canReleaseDevice(same.cycle), true);
   expectBatch(evaluateBatch, same.input, []);
+});
+
+test('AC952-WORK-06 identical booking UUIDs in different shops resolve separately by delivered reference',async()=>{
+ const {evaluateBatch}=await prototype;
+ const input=fixture(2,{2:{tenantId:'shop-b'}});
+ input.ledger.records[1].bookingId=input.latest.bookings[1].bookingId=booking(1);
+ for(const e of input.entries)e.vision.reply.text='確認預約';
+ const result=evaluateBatch(input);
+ assert.deepEqual(result.candidates.map(c=>c.tenantId),['shop-a','shop-b']);
+ input.entries[1].vision.reply.text='收到';
+ assert.deepEqual(evaluateBatch(input).candidates.map(c=>c.tenantId),['shop-a']);
+ input.entries[1].vision.reply.text='確認預約';
+ input.latest.processedBookings=[{tenantId:'shop-a',bookingId:booking(1)}];
+ assert.deepEqual(evaluateBatch(input).candidates.map(c=>c.tenantId),['shop-b']);
 });
