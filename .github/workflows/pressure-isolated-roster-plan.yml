@@ -1,0 +1,57 @@
+name: Isolated roster duplicate-scan diagnostic
+on:
+  push:
+    branches:
+      - codex/pressure-roster-plan-20261226
+permissions:
+  contents: read
+concurrency:
+  group: synthetic-roster-plan-20261226
+  cancel-in-progress: true
+jobs:
+  modern:
+    name: Synthetic actual planner equivalence and scan diagnostic
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: synthetic-ci-only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: MemberWebsocket-dev/tests/integration/package-lock.json
+      - name: Install existing pinned isolated test tools
+        run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: MemberWebsocket-dev/tests/integration
+      - name: Compare exact final planner and verify isolated candidate writer
+        env:
+          POSTGRES_TEST_PORT: ${{ job.services.postgres.ports[5432] }}
+          POSTGRES_TEST_CONTAINER: ${{ job.services.postgres.id }}
+        run: >-
+          node --test --test-concurrency=1
+          --test-reporter=spec --test-reporter-destination=stdout
+          --test-reporter=junit --test-reporter-destination=pressure-roster-plan.xml
+          validation/pressure-roster-plan-20261226.cjs
+          MemberWebsocket-dev/tests/integration/postgres/booking-roster-contention.cjs
+      - name: Preserve measurements and native safety tests
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pressure-roster-plan-20261226-${{ github.run_attempt }}
+          path: |
+            pressure-roster-plan.json
+            pressure-roster-plan.xml
+          retention-days: 7
+          if-no-files-found: error
