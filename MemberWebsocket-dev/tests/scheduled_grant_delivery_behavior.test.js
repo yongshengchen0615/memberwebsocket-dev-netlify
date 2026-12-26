@@ -12,20 +12,30 @@ const source = fs.readFileSync(path.join(__dirname, '../supabase/functions/sched
 // The VM fixture strips imports from the Edge entrypoint, so load the actual
 // shared bounded-delivery helper into the same VM rather than mocking delivery.
 const batchSource = fs.readFileSync(path.join(__dirname, '../supabase/functions/_shared/notification-batches.mjs'), 'utf8');
-const code = batchSource.replace(/^export\s+/gm, '') + '\n' +
+const joinSource=fs.readFileSync(path.join(__dirname,'../supabase/functions/scheduled-grant-messages/member-join-admin-notices.mjs'),'utf8');
+const code = batchSource.replace(/^export\s+/gm, '') + '\n' + joinSource.replace(/^export\s+/gm,'')+'\n'+
   stripTypeScriptTypes(source.replace(/^import .*;\r?\n/gm, ''));
 const row = { id: '11111111-1111-4111-8111-111111111111', member_id: 'fixture-member', line_user_id: 'fixture-line', request_id: 'FIXED-fixture', schedule_id: 'fixture', message_text: '固定票券', attempt_count: 1 };
 
-function fixture({ url = '', status = 200, acceptedId = '', testMember = false, rows = [row], delivery = {action:'send'}, deliveryError = false, context = null, member = {}, claim = null } = {}) {
+function fixture({ url = '', status = 200, acceptedId = '', testMember = false, rows = [row], delivery = {action:'send'}, deliveryError = false, context = null, member = {}, claim = null, joinJobs = [], joinProof = null, joinQueueError = false } = {}) {
   const calls = [];
   const updates = [];
   const modules = [];
   const claims = [];
+  const joinCalls=[];
   let handler;
   const db = {
     async rpc(name, form) {
       if (name === 'fixed_ticket_notification_delivery') return { data:delivery, error:deliveryError ? new Error('fixture failure') : null };
       if (name === 'claim_due_grant_messages') { claims.push(JSON.parse(JSON.stringify(form))); return { data: rows, error: null }; }
+      if (name.startsWith('platform_')&&name.includes('member_join_admin_notice')) {
+        joinCalls.push({name,form});
+        if(name==='platform_queue_member_join_admin_notices')return {data:joinJobs.length,error:joinQueueError?Error('fixture'):null};
+        if(name==='platform_claim_member_join_admin_notices')return {data:joinJobs,error:null};
+        if(name==='platform_read_member_join_admin_notice')return {data:joinProof,error:null};
+        if(name==='platform_finish_member_join_admin_notice')return {data:true,error:null};
+      }
+
       if (name === 'get_line_messaging_token') return { data: 'fixture-channel-token', error: null };
       if (name === 'get_line_setting') return { data: url, error: null };
       if (name === 'member_service_minute_totals') return { data: [{ member_id:row.member_id,total_minutes:0 }], error:null };
@@ -57,12 +67,12 @@ function fixture({ url = '', status = 200, acceptedId = '', testMember = false, 
     buildLatestAvailableOffersSection: async () => '',
     TextEncoder, Request, Response, Headers, AbortSignal, crypto: webcrypto,
     fetch: async (_input, init) => {
-      calls.push({ retryKey: new Headers(init.headers).get('X-Line-Retry-Key'), body: JSON.parse(init.body), signal: init.signal });
+      calls.push({ token:new Headers(init.headers).get('Authorization'),retryKey: new Headers(init.headers).get('X-Line-Retry-Key'), body: JSON.parse(init.body), signal: init.signal });
       return new Response('', { status, headers: acceptedId ? { 'x-line-accepted-request-id': acceptedId } : {} });
     },
   });
   const dispatch = () => handler(new Request('https://fixture.test', { method: 'POST', headers: { 'x-dispatch-secret': 'fixture-secret' } }));
-  return { calls, updates, modules, claims, dispatch, handler };
+  return { calls, updates, modules, claims, joinCalls, dispatch, handler };
 }
 
 test('scheduled fixed-ticket dispatch uses the configured LINE URL and completes without a runtime reference error', async () => {
@@ -219,4 +229,27 @@ test('direct event award sends only the queued individual claim on the merchant 
     assert.equal(withheld.calls.length,0);
     assert.equal(withheld.updates.at(-1).status,'cancelled');
   }
+});
+
+
+test('AC444-007 existing authenticated worker drains join-admin notices even with no customer grant messages',async()=>{
+ const context={id:'40000000-0000-4000-8000-000000000004',features:{membership:true,booking:true},module_line:{booking:{notifications:{admin:{mode:'custom',channelId:'2010123456'}}}},notificationCredentials:{admin:'synthetic-admin-only-token'}};
+ const job={id:'30000000-0000-4000-8000-000000000003',attempt:1};
+ const proof={recipientId:'U'+'9'.repeat(32),channelId:'2010123456',leaseUntil:new Date(Date.now()+90_000).toISOString()};
+ const f=fixture({rows:[],context,joinJobs:[job],joinProof:proof});
+ const unauthorized=await f.handler(new Request('https://fixture.test',{method:'POST'}));
+ assert.equal(unauthorized.status,401);assert.equal(f.joinCalls.length,0);
+ const body=await (await f.dispatch()).json();
+ assert.equal(body.sent,0,'existing grant queue still reports zero');
+ assert.equal(body.memberJoinNotices.sent,1);
+ assert.equal(f.calls.length,1);
+ assert.equal(f.calls[0].token,'Bearer synthetic-admin-only-token');
+ assert.deepEqual(f.calls[0].body,{to:proof.recipientId,messages:[{type:'text',text:'有新會員成功加入，請至會員管理查看。'}]});
+ assert.equal(f.calls[0].retryKey,job.id);
+ assert.ok(f.joinCalls.every(c=>!Object.hasOwn(c.form,'p_tenant_id')));
+ const separate=fixture({context,joinQueueError:true});
+ const normal=await (await separate.dispatch()).json();
+ assert.equal(normal.sent,1,'join outage must not block the existing grant worker');
+ assert.equal(normal.memberJoinNotices.failed,1);
+ assert.equal(separate.calls[0].token,'Bearer fixture-channel-token');
 });

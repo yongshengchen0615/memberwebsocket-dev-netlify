@@ -183,3 +183,9 @@ button, input { line-height: 1.35; }
 
 /* Disabled member tier is a merchant-wide feature, not a hidden rank. */
 #memberPass .tier[hidden],#membershipProgress[hidden]{display:none!important}
+
+/* Join form: one clear first-error target, matched to the page theme. */
+.profile-form .join-field-invalid { outline: 2px solid var(--theme-danger-text, #a33f35); outline-offset: 3px; border-radius: 9px; scroll-margin: 24px; animation: join-field-attention 450ms ease-out 1; }
+.profile-form .join-field-validation { margin: 2px 0 0; color: var(--theme-danger-text, #a33f35); font-size: 12px; line-height: 1.45; font-weight: 700; overflow-wrap: anywhere; }
+@keyframes join-field-attention { from { outline-offset: 7px; } to { outline-offset: 3px; } }
+@media (prefers-reduced-motion: reduce) { .profile-form .join-field-invalid { animation: none; } }

@@ -356,7 +356,7 @@ test('R3 native signup practice uses original birthday, phone, terms and submit 
   const original=['profileSurname','profileSalutation','profileBirthday','profileCountryCode','profilePhone','profilePhoneCode'].map(id=>get(id).value);
   const beforeWrites=calls.filter(c=>c.action!=='user.member.bootstrap').length;
   get('profileSetupView').querySelector('[data-user-tour-open]').click();
-  assert.equal(get('app').inert,false,'native form remains usable');assert.equal(get('memberPractice').hidden,true,'no replacement form');
+  assert.equal(Boolean(get('app').inert),false,'native form remains usable');assert.equal(get('memberPractice').hidden,true,'no replacement form');assert.equal(get('memberTourDialog').getAttribute('role'),'region');assert.equal(get('memberTourDialog').classList.contains('hidden'),false);
   get('profileForm').requestSubmit();await tick();assert.equal(get('profileSetupView').classList.contains('hidden'),false,'incomplete fields may not finish practice');
   get('profileSurname').value='練習';get('profileSurname').dispatchEvent(new w.Event('input',{bubbles:true}));
   get('profileSalutation').value='mr';get('profileSalutation').dispatchEvent(new w.Event('change',{bubbles:true}));
@@ -384,10 +384,60 @@ test('R3 native renewed terms practice exercises original checkbox and confirmat
  const d=w.document,get=id=>d.getElementById(id),tick=()=>new Promise(resolve=>setTimeout(resolve,25));
  try{
   await tick();const original=get('renewTermsAccepted').checked;get('termsRenewView').querySelector('[data-user-tour-open]').click();
-  assert.equal(get('app').inert,false);assert.equal(get('memberPractice').hidden,true);
+  assert.equal(Boolean(get('app').inert),false);assert.equal(get('memberPractice').hidden,true);assert.equal(get('memberTourDialog').getAttribute('role'),'region');assert.equal(get('memberTourDialog').classList.contains('hidden'),false);
   get('renewTermsForm').requestSubmit();await tick();assert.doesNotMatch(get('memberTourTitle').textContent,/模擬同意完成/);
   get('renewTermsAccepted').checked=true;get('renewTermsAccepted').dispatchEvent(new w.Event('change',{bubbles:true}));get('renewTermsForm').requestSubmit();await tick();
   assert.match(get('memberTourTitle').textContent,/模擬同意完成/);assert.equal(calls.filter(c=>c.action==='user.member.terms.accept').length,0);assert.equal(get('memberView').classList.contains('hidden'),true);
   get('memberTourDismiss').click();assert.equal(get('renewTermsAccepted').checked,original);assert.equal(get('termsRenewView').classList.contains('hidden'),false);
+ }finally{dom.window.close();}
+});
+
+test('AC444-001 first missing signup field returns focus and highlights its entire group without a write',async()=>{
+ const pending={profileComplete:false,membershipRequired:true};
+ const {dom,w,calls}=await start(false,{profile:pending});
+ try{
+  const el=id=>w.document.getElementById(id);
+  const form=el('profileForm'),scrolls=[];
+  w.HTMLElement.prototype.scrollIntoView=function(){scrolls.push(this)};
+  const submit=()=>form.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
+  const change=(id,value)=>{const f=el(id);f.value=value;f.dispatchEvent(new w.Event('input',{bubbles:true}));f.dispatchEvent(new w.Event('change',{bubbles:true}));};
+  const expectError=(id,groupClass,pattern)=>{
+   const field=el(id);
+   assert.equal(w.document.activeElement,field);
+   assert.equal(field.getAttribute('aria-invalid'),'true');
+   assert.ok(field.closest(groupClass).classList.contains('join-field-invalid'));
+   const message=el('profileInlineValidation');
+   assert.ok(field.closest(groupClass).contains(message));
+   assert.match(message.textContent,pattern);
+   assert.ok(field.getAttribute('aria-describedby').split(/\s+/).includes(message.id));
+   assert.equal(calls.filter(c=>c.action==='user.member.profile.save').length,0);
+   assert.equal(scrolls.at(-1),field.closest(groupClass));
+  };
+  submit();expectError('profileSurname','.profile-field',/姓氏/);
+  change('profileSurname','王');assert.notEqual(el('profileSurname').getAttribute('aria-invalid'),'true');
+  submit();expectError('profileSalutation','.profile-field',/稱謂/);
+  change('profileSalutation','mr');submit();expectError('profileBirthdayPickerButton','.profile-field',/生日/);
+  assert.ok(el('profileBirthdayPickerButton').getAttribute('aria-describedby').includes('profileBirthdayHint'));
+  change('profileBirthday','1990-01-15');submit();expectError('profilePhone','.profile-field',/電話號碼/);
+  change('profilePhone','0912345678');submit();expectError('joinTermsAccepted','.terms-box',/同意會員條款/);
+  assert.equal(form.querySelectorAll('.join-field-invalid').length,1);
+ }finally{dom.window.close();}
+});
+
+test('AC444-002 OTP signup focuses the usable action or phone when cooldown disables it',async()=>{
+ const pending={profileComplete:false,membershipRequired:true};
+ const {dom,w,calls}=await start(false,{profile:pending,bootstrapResult:()=>({profile:pending,terms,phoneVerificationRequired:true})});
+ try{
+  const el=id=>w.document.getElementById(id);
+  el('profileSurname').value='王';el('profileSalutation').value='mr';el('profileBirthday').value='1990-01-15';el('profilePhone').value='0912345678';
+  const submit=()=>el('profileForm').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
+  submit();
+  assert.equal(w.document.activeElement,el('profilePhoneSendCodeButton'));
+  assert.match(el('profileInlineValidation').textContent,/先發送/);
+  el('profilePhoneSendCodeButton').disabled=true;
+  submit();
+  assert.equal(w.document.activeElement,el('profilePhone'));
+  assert.equal(el('profilePhone').getAttribute('aria-invalid'),'true');
+  assert.equal(calls.filter(c=>c.action==='user.member.phone.send'||c.action==='user.member.profile.save').length,0);
  }finally{dom.window.close();}
 });

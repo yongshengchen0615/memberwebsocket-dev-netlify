@@ -10,7 +10,7 @@ async function harness(slug,options={}){
  const member={id:'member-a',line_user_id:lineUser,member_code:'MA',display_name:'Synthetic',status:'active',membership_status:'pending',created_at:'2026-01-01T00:00:00Z'};
  if(options.active)Object.assign(member,{membership_status:'active',birthday:'1990-01-01',phone:'+886912345678',surname:'林',salutation:'mr'});
  let terms={id:'terms-a',version:'v1',status:'active',scope:'production',required:true,effective_at:'2020-01-01T00:00:00Z',activated_at:options.reconsent?'2026-03-01T00:00:00Z':'2020-01-01T00:00:00Z',reconsent_existing:options.reconsent===true,title:'最新條款',summary:'概要',body:'完整會員條款。'.repeat(1000)};
- let consent=false,endpoint;const calls=[],termsReads=[];
+ let consent=false,endpoint;const calls=[],termsReads=[],memberWrites=[];
  const db={
   async rpc(name,args){
    if(name==='consume_api_rate_limit')return{data:options.rateLimit!==false,error:null};
@@ -18,7 +18,7 @@ async function harness(slug,options={}){
    assert.ok(['accept_membership_terms','accept_membership_terms_api'].includes(name),name);
    const payload=args.p_payload||{lineUserId:args.p_line_user_id,birthday:args.p_birthday,phone:args.p_phone,surname:args.p_surname,salutation:args.p_salutation};
    assert.equal(payload.lineUserId,lineUser,'activation must use the server identity');
-   consent=true;Object.assign(member,{membership_status:'active',birthday:payload.birthday,phone:payload.phone,surname:payload.surname,salutation:payload.salutation});
+   consent=true;Object.assign(member,{membership_status:'active',joined_at:'2026-12-25T02:00:00.000Z',birthday:payload.birthday,phone:payload.phone,surname:payload.surname,salutation:payload.salutation});
    return{data:true,error:null};
   },
   from(table){
@@ -37,7 +37,7 @@ async function harness(slug,options={}){
      if(options.termsErrorAt===termsReads.length)return Promise.resolve({data:null,error:{message:'synthetic read failure'}});
      return Promise.resolve({data:projected,error:null});
     },single(){return Promise.resolve({data:row,error:null});},
-    update(patch){Object.assign(member,patch);row=member;return q;},insert(){return q;},then(resolve,reject){return Promise.resolve({data:row,error:null}).then(resolve,reject);}};
+    update(patch){if(table==='members')memberWrites.push(patch);Object.assign(member,patch);row=member;return q;},insert(){return q;},then(resolve,reject){return Promise.resolve({data:row,error:null}).then(resolve,reject);}};
    return q;
   },
  };
@@ -66,7 +66,7 @@ async function harness(slug,options={}){
  if(slug==='api')source=source.replace('export default { fetch:','globalThis.apiExport = { fetch:');
  vm.runInContext(stripTypeScriptTypes(source),context);
  if(slug==='api')endpoint=context.apiExport.fetch;
- return{member,calls,termsReads,hasConsent:()=>consent,async call(patch={}){
+ return{member,calls,termsReads,memberWrites,hasConsent:()=>consent,async call(patch={}){
   const response=await endpoint(new Request('https://example.invalid',{method:'POST',headers:{'content-type':'application/json',origin:'https://integrated-marketing-platform--memberwebsocket-dev-netlify.netlify.app'},body:JSON.stringify({action:'user.member.profile.save',clientType:'member',idToken:'synthetic-verified-id',lineAccessToken:'synthetic-access-token',birthday:'1990-01-01',phone:'+886912345678',surname:'林',salutation:'mr',termsId:terms.id,termsVersion:terms.version,accepted:true,...patch})}));
   return{status:response.status,body:await response.json()};
  }};
@@ -182,4 +182,12 @@ test('AC-455-MEMBER-002: required consent retains current full contents and a fa
  assert.equal(join.status,200);assert.equal(join.body.data.terms.body.length,7000);
  assert.equal(initial.termsReads.length,1,'pending registration still loads full terms directly');
  assert.ok(initial.termsReads[0].columns.split(',').includes('body'));
+});
+
+test('AC444-009 legacy membership admission preserves the canonical joined timestamp, not a second client-side join write',async()=>{
+ const h=await harness('api');
+ const result=await h.call();
+ assert.equal(result.status,200,JSON.stringify(result.body));
+ assert.equal(h.member.joined_at,'2026-12-25T02:00:00.000Z');
+ assert.equal(h.memberWrites.filter(patch=>Object.hasOwn(patch,'joined_at')).length,0,'legacy path must read the committed first join instead of rewriting it');
 });

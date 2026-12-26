@@ -279,3 +279,219 @@ test('AC-OP-AUTO-002: refresh result stays scoped; active operator can enter, su
   } finally {dom.window.close();}
  }
 });
+
+test('AC444-003: committed first joins queue only pre-existing, eligible same-shop verified admin recipients, once',async()=>{
+ const x=await setup();
+ const fs=require('node:fs'),path=require('node:path');
+ const db=x.h.db,s=x.t.runtime_schema,tenant=x.t.id;
+ const one=async(sql,args=[]) => (await db.query(sql,args)).rows[0];
+ const apply=file=>db.exec(fs.readFileSync(path.join(__dirname,'../../supabase/migrations',file),'utf8'));
+ const early=manager,late='U'+'6'.repeat(32);
+ try{
+  const terms=(await one(`insert into ${s}.membership_terms(version,title,body,status,required,effective_at,activated_at,created_by,updated_by) values('join-qa','QA','QA','active',true,now()-interval '1 day',now(),$1,$1) returning id`,[owner])).id;
+  async function join(n,testAccount=false){
+   const line='U'+n.toString(16).padStart(32,'0');
+   const id=(await one(`insert into ${s}.members(line_user_id,member_code,status,membership_status,is_test_account) values($1,$2,'active','pending',$3) returning id`,[line,'JOIN-QA-'+n,testAccount])).id;
+   const payload={lineUserId:line,termsId:terms,termsVersion:'join-qa',accepted:true,birthday:'1990-01-01',phone:'+886912345678',surname:'QA',salutation:'mr'};
+   assert.equal((await one(`select ${s}.accept_membership_terms_api($1::jsonb) joined`,[JSON.stringify(payload)])).joined,true);
+   return{id,line,payload};
+  }
+  await db.query("insert into platform_private.merchant_notification_recipients(tenant_id,login_line_user_id,messaging_channel_id,notification_line_user_id,verified_at) values($1,$2,'2010123456',$3,clock_timestamp()-interval '1 hour')",[tenant,owner,recipient]);
+  await db.query("insert into platform_private.merchant_admin_grants(tenant_id,login_line_user_id,display_name,role,state,approved_at) values($1,$2,'通知專用','notification_admin','active',clock_timestamp()-interval '1 hour')",[tenant,early]);
+  await db.query("insert into platform_private.merchant_notification_recipients(tenant_id,login_line_user_id,messaging_channel_id,notification_line_user_id,verified_at) values($1,$2,'2010123456',$3,clock_timestamp()-interval '1 hour')",[tenant,early,'U'+'8'.repeat(32)]);
+  const historical=await join(10);
+  await apply('20261225010000_member_join_admin_notice_queue.sql');
+  const active=await join(11),testOnly=await join(12,true);
+  // Reconsent is not a first-join event.
+  assert.equal((await one(`select ${s}.accept_membership_terms_api($1::jsonb) joined`,[JSON.stringify(active.payload)])).joined,false);
+  // Simulate an administrator granted and bound only after this member joined.
+  await db.query("insert into platform_private.merchant_admin_grants(tenant_id,login_line_user_id,display_name,role,state,approved_at) values($1,$2,'新核准','notification_admin','active',clock_timestamp())",[tenant,late]);
+  await db.query("insert into platform_private.merchant_notification_recipients(tenant_id,login_line_user_id,messaging_channel_id,notification_line_user_id,verified_at) values($1,$2,'2010123456',$3,clock_timestamp())",[tenant,late,'U'+'7'.repeat(32)]);
+  const service=async (sql,args=[])=>db.transaction(async tx=>{
+   await tx.exec('set local role service_role');return (await tx.query(sql,args)).rows[0];
+  });
+  const queue=async id=>(await service('select public.platform_queue_member_join_admin_notices($1,20) n',[id])).n;
+  assert.equal(await queue(tenant),2);
+  assert.equal(await queue(tenant),0);
+  const jobs=(await db.query("select tenant_id,member_id,login_line_user_id,status from platform_private.member_join_admin_notices order by login_line_user_id")).rows;
+  assert.deepEqual(jobs.map(j=>[j.tenant_id,j.member_id,j.login_line_user_id,j.status]),[[tenant,active.id,owner,'pending'],[tenant,active.id,early,'pending']]);
+  assert.equal(jobs.some(j=>[historical.id,testOnly.id].includes(j.member_id)),false);
+  const other=await x.h.approve('U'+'5'.repeat(32),'other-join-notice-shop',features);
+  assert.equal(await queue(other.id),0);
+  const acl=await one("select has_function_privilege('authenticated','public.platform_queue_member_join_admin_notices(uuid,integer)','EXECUTE') f,has_table_privilege('authenticated','platform_private.member_join_admin_notices','SELECT') t");
+  assert.deepEqual(acl,{f:false,t:false});
+  // Subsequent joins after revocation cannot produce that administrator's job.
+  await db.query("update platform_private.merchant_notification_recipients set status='revoked',revoked_at=clock_timestamp() where tenant_id=$1 and login_line_user_id=$2",[tenant,early]);
+  const next=await join(13);
+  assert.equal(await queue(tenant),2); // owner + now valid late binding, not revoked manager
+  const nextJobs=(await db.query('select login_line_user_id from platform_private.member_join_admin_notices where member_id=$1 order by login_line_user_id',[next.id])).rows;
+  assert.deepEqual(nextJobs.map(j=>j.login_line_user_id),[owner,late]);
+  // An expired in-flight lease becomes uncertain, never a new send.
+  // A live grant/binding change between claim and delivery cancels.
+  const claim=async (id=tenant)=>(await service('select public.platform_claim_member_join_admin_notices($1,20) jobs',[id])).jobs;
+  const read=async (id,attempt=1,tid=tenant)=>(await service('select public.platform_read_member_join_admin_notice($1,$2,$3) job',[tid,id,attempt])).job;
+  const finish=async (id,attempt,result,tid=tenant)=>(await service('select public.platform_finish_member_join_admin_notice($1,$2,$3,$4) ok',[tid,id,attempt,result])).ok;
+  await apply('20261225010100_member_join_admin_notice_dispatch.sql');
+  const claimed=await claim();
+  assert.equal(claimed.length,4);
+  assert.equal(claimed.every(j=>Object.keys(j).sort().join(',')==='attempt,id'&&j.attempt===1),true);
+  assert.deepEqual(await claim(),[]);
+  assert.deepEqual(await claim(other.id),[]);
+  const current=(await db.query("select id,member_id,login_line_user_id from platform_private.member_join_admin_notices order by login_line_user_id")).rows;
+  const a=current.find(j=>j.member_id===active.id&&j.login_line_user_id===owner);
+  const oldGrant=current.find(j=>j.member_id===active.id&&j.login_line_user_id===early);
+  const another=current.find(j=>j.member_id===next.id&&j.login_line_user_id===owner);
+  const rebind=current.find(j=>j.member_id===next.id&&j.login_line_user_id===late);
+  assert.equal(await read(oldGrant.id),null,'revoked manager must not receive');
+  assert.equal(await finish(oldGrant.id,1,'cancelled'),true);
+  assert.equal(await read(a.id,1,other.id),null);
+  assert.equal(await read(a.id,2),null);
+  assert.equal(await finish(a.id,1,'sent',other.id),false);
+  const recipientProof=await read(a.id);
+  assert.deepEqual(Object.keys(recipientProof).sort(),['channelId','leaseUntil','recipientId']);
+  assert.equal(recipientProof.recipientId,recipient);
+  assert.equal(recipientProof.channelId,'2010123456');
+  assert.equal(await finish(a.id,1,'sent'),true);
+  assert.equal(await finish(a.id,1,'sent'),false);
+  assert.equal(await read(a.id),null);
+  // Simulate a fresh binding to a different LINE recipient after claim.
+  await db.query("update platform_private.merchant_notification_recipients set notification_line_user_id=$1,verified_at=clock_timestamp() where tenant_id=$2 and login_line_user_id=$3",['U'+'a'.repeat(32),tenant,late]);
+  assert.equal(await read(rebind.id),null);
+  assert.equal(await finish(rebind.id,1,'cancelled'),true);
+  await db.query("update platform_private.member_join_admin_notices set lease_until=clock_timestamp()-interval '1 second' where id=$1",[another.id]);
+  assert.equal(await finish(another.id,1,'sent'),false);
+  assert.deepEqual(await claim(),[]);
+  assert.equal((await one('select status from platform_private.member_join_admin_notices where id=$1',[another.id])).status,'uncertain');
+  assert.deepEqual(await claim(),[]);
+  const fresh=await join(14);
+  assert.equal(await queue(tenant),2);
+  const retryJobs=await claim();
+  assert.equal(retryJobs.length,2);
+  const retry=retryJobs[0];
+  assert.equal(await finish(retry.id,1,'retry'),true);
+  assert.deepEqual(await claim(),[]);
+  await db.query("update platform_private.member_join_admin_notices set next_attempt_at=clock_timestamp()-interval '1 second' where id=$1",[retry.id]);
+  assert.deepEqual(await claim(),[{id:retry.id,attempt:2}]);
+  assert.equal(await finish(retry.id,1,'sent'),false);
+  assert.equal(await finish(retry.id,2,'uncertain'),true);
+  assert.deepEqual(await claim(),[]);
+  assert.equal((await one("select count(*)::int n from platform_private.member_join_admin_notices where member_id=$1",[fresh.id])).n,2);
+  // Two login identities bound to the same actual receiver get only one
+  // notification, with a stable choice of the owner binding when available.
+  const duplicate='U'+'b'.repeat(32);
+  await db.query("insert into platform_private.merchant_admin_grants(tenant_id,login_line_user_id,display_name,role,state,approved_at) values($1,$2,'同一收件者','notification_admin','active',clock_timestamp())",[tenant,duplicate]);
+  await db.query("insert into platform_private.merchant_notification_recipients(tenant_id,login_line_user_id,messaging_channel_id,notification_line_user_id,verified_at) values($1,$2,'2010123456',$3,clock_timestamp())",[tenant,duplicate,recipient]);
+  const shared=await join(15);
+  assert.equal(await queue(tenant),2);
+  assert.deepEqual((await db.query('select login_line_user_id from platform_private.member_join_admin_notices where member_id=$1 order by login_line_user_id',[shared.id])).rows.map(r=>r.login_line_user_id),[owner,late]);
+  // An old member who reactivates has the old joined_at and must not be
+  // treated as a new signup, even if the legacy audit calls it a join.
+  await db.query(`update ${s}.members set membership_status='pending' where id=$1`,[historical.id]);
+  assert.equal((await one(`select ${s}.accept_membership_terms_api($1::jsonb) joined`,[JSON.stringify(historical.payload)])).joined,true);
+  assert.equal(await queue(tenant),0);
+
+  // AC444-010: the actual platform timer must wake the authenticated
+  // existing worker even when its unrelated member-grant queue is empty.
+  // The synthetic net function only captures a request in the local fixture.
+  await db.exec(`create schema net;create table net.join_calls(url text,body jsonb);
+    create function net.http_post(url text,headers jsonb,body jsonb,timeout_milliseconds integer) returns bigint language plpgsql as $$begin
+     insert into net.join_calls values(url,body);return 1;end$$;
+    insert into vault.decrypted_secrets(name,decrypted_secret,updated_at) values
+     ('project_url','https://fixture.supabase.co',now()),('GRANT_MESSAGE_DISPATCH_SECRET','synthetic-fixture-only',now());`);
+  await db.query("update platform_private.member_join_admin_notices set status='cancelled' where status='pending'");
+  const timerMember=await join(16);
+  assert.equal((await one(`select count(*)::int n from ${s}.scheduled_grant_messages`)).n,0);
+  await db.query('select public.platform_tick_businesses()');
+  assert.deepEqual((await db.query('select url,body from net.join_calls')).rows,[],'baseline does not dispatch join-only work');
+  await apply('20261225010200_member_join_admin_notice_scheduler.sql');
+  await db.query('select public.platform_tick_businesses()');
+  assert.deepEqual((await db.query("select url,body from net.join_calls where url like '%/scheduled-grant-messages'")).rows,
+   [{url:'https://fixture.supabase.co/functions/v1/scheduled-grant-messages',body:{business:x.t.slug}}]);
+  assert.equal((await one('select count(*)::int n from platform_private.member_join_admin_notices where member_id=$1',[timerMember.id])).n,2);
+  // Disable the booking admin route feature before the next timer: no
+  // delayed delivery if it is later re-enabled.
+  await db.query("update platform_private.tenants set features=jsonb_set(features,'{booking}','false'::jsonb) where id=$1",[tenant]);
+  await db.query('truncate net.join_calls');
+  await db.query('select public.platform_tick_businesses()');
+  assert.equal((await one("select count(*)::int n from platform_private.member_join_admin_notices where member_id=$1 and status='cancelled'",[timerMember.id])).n,2);
+  assert.deepEqual((await db.query('select url,body from net.join_calls')).rows,[]);
+  // Existing due grant alone keeps the original wake, and when both queues
+  // are due the scheduler still calls the worker only once per merchant.
+  await db.query("update platform_private.tenants set credentials_configured=true where id=$1",[tenant]);
+  await db.query(`insert into ${s}.scheduled_grant_messages(schedule_id,request_id,member_id,line_user_id,scheduled_for,message_text,created_by)
+     values('JOIN-TIMER-QA','JOIN-TIMER-REQ',$1,$2,now()-interval '1 minute','Synthetic','system')`,[timerMember.id,timerMember.line]);
+  await db.query('select public.platform_tick_businesses()');
+  assert.equal((await one("select count(*)::int n from net.join_calls where url like '%/scheduled-grant-messages'")).n,1);
+  await db.query("update platform_private.tenants set features=jsonb_set(features,'{booking}','true'::jsonb) where id=$1",[tenant]);
+  await db.query('truncate net.join_calls');
+  const both=await join(17);
+  await db.query('select public.platform_tick_businesses()');
+  assert.equal((await one("select count(*)::int n from net.join_calls where url like '%/scheduled-grant-messages'")).n,1);
+  assert.equal((await one("select count(*)::int n from platform_private.member_join_admin_notices where member_id=$1 and status='pending'",[both.id])).n,2);
+
+ }finally{await db.close();}
+});
+
+test('AC961-444 native signup practice never commits a membership audit or notice; exit then real join queues exactly one bound admin',async()=>{
+ const x=await setup(),db=x.h.db,s=x.t.runtime_schema,tenant=x.t.id;
+ const fs=require('node:fs'),path=require('node:path'),{JSDOM}=require('jsdom');
+ const {webcrypto}=require('node:crypto');const root=path.join(__dirname,'../..');
+ const one=async(sql,args=[]) => (await db.query(sql,args)).rows[0];
+ const service=async(sql,args=[])=>db.transaction(async tx=>{await tx.exec('set local role service_role');return (await tx.query(sql,args)).rows[0];});
+ let dom;
+ try{
+  const terms={version:'native-join-fixture',title:'合成條款',summary:'練習',body:'合成條款',required:true};
+  terms.id=(await one(`insert into ${s}.membership_terms(version,title,body,status,required,effective_at,activated_at,created_by,updated_by) values($1,$2,$3,'active',true,now()-interval '1 day',now(),$4,$4) returning id`,[terms.version,terms.title,terms.body,owner])).id;
+  const line='U'+'c'.repeat(32);
+  const memberId=(await one(`insert into ${s}.members(line_user_id,member_code,status,membership_status,is_test_account) values($1,'NATIVE-JOIN-QA','active','pending',false) returning id`,[line])).id;
+  await db.query("insert into platform_private.merchant_notification_recipients(tenant_id,login_line_user_id,messaging_channel_id,notification_line_user_id,verified_at) values($1,$2,'2010123456',$3,clock_timestamp()-interval '1 hour')",[tenant,owner,recipient]);
+  const migrations=path.join(root,'supabase/migrations');
+  // #444's unpublished migrations may be renumbered by its protected release;
+  // require exactly one of each named file and their original dependency order.
+  const filenames=['member_join_admin_notice_queue.sql','member_join_admin_notice_dispatch.sql','member_join_admin_notice_scheduler.sql'].map(suffix=>{const names=fs.readdirSync(migrations).filter(n=>n.endsWith('_'+suffix));assert.equal(names.length,1);return names[0];});
+  assert.deepEqual([...filenames].sort(),filenames);
+  await db.exec(`create schema net;create table net.join_calls(url text,body jsonb);
+    create function net.http_post(url text,headers jsonb,body jsonb,timeout_milliseconds integer) returns bigint language plpgsql as $$begin insert into net.join_calls values(url,body);return 1;end$$;
+    insert into vault.decrypted_secrets(name,decrypted_secret,updated_at) values('project_url','https://fixture.supabase.co',now()),('GRANT_MESSAGE_DISPATCH_SECRET','synthetic-fixture-only',now());`);
+  for(const f of filenames)await db.exec(fs.readFileSync(path.join(migrations,f),'utf8'));
+  const snapshot=()=>one(`select * from ${s}.members where id=$1`,[memberId]);
+  const counts=async()=>({audit:(await one(`select count(*)::int n from ${s}.audit_logs where action='MEMBERSHIP_JOIN_CONSENT' and target_id=$1`,[memberId])).n,events:(await one('select count(*)::int n from platform_private.member_join_notice_events where tenant_id=$1 and member_id=$2',[tenant,memberId])).n,notices:(await one('select count(*)::int n from platform_private.member_join_admin_notices where tenant_id=$1 and member_id=$2',[tenant,memberId])).n});
+  const before=await snapshot();assert.deepEqual(await counts(),{audit:0,events:0,notices:0});
+  dom=new JSDOM(fs.readFileSync(path.join(root,'member/index.html'),'utf8'),{runScripts:'outside-only',url:'https://example.test/member/'});
+  const w=dom.window;await new Promise(resolve=>w.addEventListener('load',resolve,{once:true}));
+  const calls=[],payloads=[];const get=id=>w.document.getElementById(id);
+  const profile=async()=>({lineUserId:line,memberId,status:'active',profileComplete:(await snapshot()).membership_status==='active',membershipRequired:(await snapshot()).membership_status!=='active'});
+  w.MemberSystem={bindDialogKeyboard(){},loadConfig:async()=>({brandName:'QA'}),signIn:async()=>'synthetic',initials:()=> '會',formatDate:v=>v||'',subscribeRealtime(){return()=>{};},request:async(_c,_s,_t,action,payload)=>{
+   calls.push(action);
+   if(action==='user.member.bootstrap')return {profile:await profile(),terms,phoneVerificationRequired:false};
+   if(action==='user.member.profile.save'){payloads.push({...payload,lineUserId:line});await one(`select ${s}.accept_membership_terms_api($1::jsonb) joined`,[JSON.stringify({...payload,lineUserId:line})]);return {profile:await profile()};}
+   if(action==='user.member.card.open')return {};
+   throw Error('Forbidden non-fixture operation: '+action);
+  }};
+  w.MembershipProgress={render(){}};Object.defineProperty(w.crypto,'subtle',{value:webcrypto.subtle});w.TextEncoder=TextEncoder;
+  w.MemberNativeSignupTutorialEnabled=true;
+  for(const f of ['member/member-phone.js','user-practice.js','user-tour.js'])w.eval(fs.readFileSync(path.join(root,f),'utf8'));
+  w.document.dispatchEvent(new w.Event('DOMContentLoaded'));w.eval(fs.readFileSync(path.join(root,'member/app.js'),'utf8'));w.dispatchEvent(new w.Event('DOMContentLoaded'));
+  const wait=async(fn)=>{const deadline=Date.now()+5000;while(!await fn()){if(Date.now()>deadline)throw Error('Native join fixture did not reach expected state');await new Promise(r=>setTimeout(r,15));}};
+  const change=(id,value,type='input')=>{get(id).value=value;get(id).dispatchEvent(new w.Event(type,{bubbles:true}));};
+  const fill=()=>{change('profileSurname','QA');change('profileSalutation','mr','change');get('profileBirthdayPickerButton').click();for(const [id,val] of [['profileBirthdayYear','1991'],['profileBirthdayMonth','02'],['profileBirthdayDay','03']])change(id,val,'change');get('confirmProfileBirthdayPicker').click();change('profileCountryCode','+886','change');change('profilePhone','0912000000');get('joinTermsAccepted').checked=true;get('joinTermsAccepted').dispatchEvent(new w.Event('change',{bubbles:true}));};
+  const submit=()=>get('profileForm').requestSubmit();
+  await wait(()=>get('memberTourDialog').dataset.storageKey?.startsWith('member-setup-tour:')&&!get('profileSetupView').classList.contains('hidden'));
+  change('profileSurname','原草稿');get('profileSetupView').querySelector('[data-user-tour-open]').click();assert.equal(get('memberTourDialog').getAttribute('role'),'region');assert.equal(Boolean(get('app').inert),false);assert.equal(get('memberPractice').hidden,true);
+  fill();submit();await wait(()=>get('memberTourTitle').textContent==='模擬加入完成');submit();
+  assert.equal(payloads.length,0);assert.equal(calls.includes('user.member.phone.send'),false);assert.deepEqual(await snapshot(),before);assert.deepEqual(await counts(),{audit:0,events:0,notices:0});
+  await db.query('select public.platform_tick_businesses()');assert.deepEqual(await counts(),{audit:0,events:0,notices:0});assert.deepEqual((await db.query('select url,body from net.join_calls')).rows,[]);
+  get('memberTourDismiss').click();assert.equal(get('profileSurname').value,'原草稿');assert.equal(get('profileSetupView').classList.contains('hidden'),false);
+  fill();submit();await wait(async()=>payloads.length===1&&(await snapshot()).membership_status==='active'&&!get('memberView').classList.contains('hidden'));
+  assert.equal((await counts()).audit,1);
+  await db.query('select public.platform_tick_businesses()');assert.deepEqual(await counts(),{audit:1,events:1,notices:1});
+  assert.deepEqual((await db.query('select url,body from net.join_calls')).rows,[{url:'https://fixture.supabase.co/functions/v1/scheduled-grant-messages',body:{business:x.t.slug}}]);
+  const claimed=(await service('select public.platform_claim_member_join_admin_notices($1,20) jobs',[tenant])).jobs;assert.equal(claimed.length,1);
+  const job=claimed[0],recipientProof=(await service('select public.platform_read_member_join_admin_notice($1,$2,$3) job',[tenant,job.id,job.attempt])).job;assert.equal(recipientProof.recipientId,recipient);
+  assert.equal((await service('select public.platform_finish_member_join_admin_notice($1,$2,$3,$4) ok',[tenant,job.id,job.attempt,'sent'])).ok,true);
+  // Retry actual canonical join payload and a later scheduler wake; no second
+  // audit or bound-admin job can be produced by duplicate consent or teaching.
+  assert.equal((await one(`select ${s}.accept_membership_terms_api($1::jsonb) joined`,[JSON.stringify(payloads[0])])).joined,false);
+  await db.query('truncate net.join_calls');await db.query('select public.platform_tick_businesses()');assert.deepEqual(await counts(),{audit:1,events:1,notices:1});assert.deepEqual((await db.query('select url,body from net.join_calls')).rows,[]);assert.equal(x.urls.some(u=>u.endsWith('/message/push')),false);
+ }finally{dom?.window.close();await db.close();}
+});
