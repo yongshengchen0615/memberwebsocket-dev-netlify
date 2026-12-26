@@ -65,7 +65,9 @@ jobs:
   integration:
     name: DOM integration tests (${{ matrix.suite }})
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    # Two unchanged extended runs reached the 8-minute job wall clock without
+    # assertion failures; preserve every test and keep other suite limits.
+    timeout-minutes: ${{ matrix.suite == 'extended' && 12 || 8 }}
     strategy:
       fail-fast: false
       matrix:
