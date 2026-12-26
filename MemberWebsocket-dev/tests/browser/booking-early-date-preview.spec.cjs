@@ -5,7 +5,7 @@ const line={memberLiffId:'2010787602-member',bookingLiffId:'2010787602-booking',
 const config={supabaseUrl:api,supabaseFunctionUrl:api+'/functions/v1/api',supabasePublishableKey:'fixture',...line};
 const profile={lineUserId:'U'+'1'.repeat(32),profileComplete:true,displayName:'合成會員',status:'active',surname:'陳',salutation:'mr',phone:'0912345678'};
 function gate(){let release;const wait=new Promise(r=>{release=r;});return{wait,release};}
-async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHistory=false,firstDayFailure=false,fixtureSite=site,querySuffix='',holdBookingSdk=false,holdSnapshotHistory=false,snapshotGrant=false,benefitGrant=false,slotStreaming=false,holdBenefits=false,technicianFilter=false,collectiveLeave=false,dayRanges,optionalPrimary=false,requiredPrimaryDated=false,requiredEmptyWorking=false,requiredEmptyWorkingScoped=false,requiredEmptyWorkingClosed=false,restrictedOnsiteDisabled=false,restrictedFemaleService=false,pendingLimitFixture=false,pendingLimitRace=false,holdBusinessContext=false,dateStaffFilter=false,primaryDateStaffFilter=false,manyDateStaff=false,limitedDateStaff=false,dateHorizon=false,invalidMonthHorizon=false,nativePractice=false,nativeHistory=false,nativeSnapshot=null}={}){
+async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHistory=false,firstDayFailure=false,fixtureSite=site,querySuffix='',holdBookingSdk=false,holdSnapshotHistory=false,snapshotGrant=false,benefitGrant=false,slotStreaming=false,holdBenefits=false,technicianFilter=false,collectiveLeave=false,dayRanges,optionalPrimary=false,requiredPrimaryDated=false,requiredEmptyWorking=false,requiredEmptyWorkingScoped=false,requiredEmptyWorkingClosed=false,restrictedOnsiteDisabled=false,restrictedFemaleService=false,pendingLimitFixture=false,pendingLimitRace=false,holdBusinessContext=false,dateStaffFilter=false,primaryDateStaffFilter=false,manyDateStaff=false,limitedDateStaff=false,dateHorizon=false,invalidMonthHorizon=false,nativePractice=false,nativeHistory=false,nativeSnapshot=null,nativeTierView=false}={}){
  if(nativePractice)await page.addInitScript(()=>{window.NativeBookingTutorialEnabled=true;});
  if(nativeSnapshot!==null)await page.addInitScript(()=>{window.qaPracticeDeviceCalls={gps:0,camera:0};Object.defineProperty(navigator.geolocation,'getCurrentPosition',{configurable:true,value:()=>{qaPracticeDeviceCalls.gps++;throw Error('教學不應讀取定位');}});if(navigator.mediaDevices)Object.defineProperty(navigator.mediaDevices,'getUserMedia',{configurable:true,value:async()=>{qaPracticeDeviceCalls.camera++;throw Error('教學不應開啟相機');}});});
  const hold=gate(),historyHold=gate(),sdkHold=gate(),snapshotHold=gate(),benefitsHold=gate(),calls=[],requests=[],sdkRequests=[];
@@ -103,6 +103,7 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
    if(input.view==='day-history'&&input.bookingDate===open)data.bookings=[{bookingId:'old-day',bookingDate:open,status:'confirmed',updatedAt:today+'T01:00:00Z',startTime:'13:00',endTime:'13:40',startAt:open+'T13:00:00+08:00',endAt:open+'T13:40:00+08:00',totalDurationMinutes:40,totalAmount:600,items:[{serviceId:'80000000-0000-4000-8000-000000000001',serviceTitle:'腳底服務',quantity:1,unitDurationMinutes:30,unitPriceAmount:600}]}];
   }
   if(input.action==='user.member.bootstrap')data={profile};
+  if(nativeTierView&&input.action==='user.member.monthly-tier-benefits')data={month:'2026-12',tiers:[{key:'general',label:'一般會員',styleKey:'forest',offers:[]},{key:'silver',label:'銀級會員',styleKey:'lavender',offers:[]}]};
   if(pendingLimitFixture&&input.action==='user.booking.sync.status')data={revision:String(syncRevision)};
   if(input.action==='user.booking.benefits'&&holdBenefits) await benefitsHold.wait;
   if(slotStreaming&&input.action==='user.booking.group.bootstrap'&&input.view!=='day-history') data={settings:{maxPartySize:1,requirePrimaryTechnician:false},technicians:[]};
@@ -1347,6 +1348,7 @@ test('R3 confirmed booking linked receipt uses the original history camera contr
 });
 
 test('R3 booking genuine 使用教學入口 uses original controls, blocks direct write and restores real mode',async({page})=>{
+ await page.setViewportSize({width:1280,height:844});
  const h=await fixture(page,{optionalPrimary:true,slotStreaming:true});
  try{
   h.hold.release();await expect(page.locator('#bookingDatePreviewStatus')).toBeHidden();
@@ -1355,13 +1357,15 @@ test('R3 booking genuine 使用教學入口 uses original controls, blocks direc
   await expect(page.locator('#nativeBookingPracticeNotice')).toBeVisible();
   await expect(page.locator('#memberPractice')).toBeHidden();
   const shell=page.locator('.app-shell');await expect(shell).toBeVisible();await expect(shell).toHaveJSProperty('inert',false);
+  // Same authenticated synthetic session, genuine gateway: the practice fence must stop the request before it reaches the fixture.
+  expect(await page.evaluate(async()=>{const session=BookingSystem.getSession();if(!session)throw Error('Missing synthetic member session');try{await BookingSystem.request(session.config,'booking',session.idToken,'user.booking.group.create',{});return 'unexpected request';}catch(error){return error?.code;}})).toBe('PRACTICE_ONLY');
   await page.locator('#calendarGrid [data-date="'+h.open+'"]').click();
   await page.locator('#startDayBookingButton').click();
   const first=page.locator('.participant-card[data-participant-index="0"]');
-  await first.locator('#servicePicker .service-category-trigger').first().click();
-  await first.getByRole('button',{name:'增加 腳底服務'}).click();
-  await expect.poll(()=>page.evaluate(()=>fixtureSlotStreams.some(f=>!f.aborted()))).toBe(true);
-  await page.evaluate(date=>{const stream=fixtureSlotStreams.filter(f=>!f.aborted()).at(-1);stream.push({type:'batch',slots:[{startTime:'10:00',endTime:'10:40',startAt:date+'T10:00',endAt:date+'T10:40',available:true}]});stream.finish({totalDurationMinutes:40});},h.open);
+  await expect(first.locator('#servicePicker .service-category-trigger').first()).toBeHidden();
+  const service=first.getByRole('button',{name:'增加 腳底服務',exact:true});await expect(service).toBeVisible();await service.click();
+  await expect.poll(()=>page.evaluate(()=>fixtureSlotStreams.some(f=>f.input.participants?.length===1&&!f.aborted()))).toBe(true);
+  await page.evaluate(date=>{const stream=fixtureSlotStreams.filter(f=>f.input.participants?.length===1&&!f.aborted()).at(-1);stream.push({type:'batch',slots:[{startTime:'10:00',endTime:'10:40',startAt:date+'T10:00',endAt:date+'T10:40',available:true}]});stream.finish({totalDurationMinutes:40});},h.open);
   await page.locator('#slotGrid').getByRole('button',{name:'10:00–10:40'}).click();
   await page.locator('#submitBookingButton').click();await page.locator('#confirmBookingButton').click();
   await expect(page.locator('#bookingConfirmMessage')).toContainText('模擬預約送出完成');
@@ -1369,5 +1373,20 @@ test('R3 booking genuine 使用教學入口 uses original controls, blocks direc
   await page.keyboard.press('Escape');await expect(page.locator('#nativeBookingPracticeNotice')).toHaveCount(0);
   await expect(page.locator('#appointmentPanel')).toBeHidden();
   await expect(launcher).toBeFocused();
+ }finally{h.hold.release();}
+});
+
+test('R3 genuine booking practice restores original opened monthly tier choice without submitting',async({page})=>{
+ const h=await fixture(page,{nativeTierView:true,benefitGrant:true,optionalPrimary:true});
+ try{
+  h.hold.release();await expect(page.locator('#bookingDatePreviewStatus')).toBeHidden();
+  const widget=page.locator('[data-member-monthly-tier-widget]'),launch=page.locator('#openMemberTour');
+  await widget.locator('summary').click();const general=widget.locator('button[data-tier-key="general"]'),silver=widget.locator('button[data-tier-key="silver"]');
+  await expect(general).toHaveAttribute('aria-pressed','true');await silver.click();await expect(silver).toHaveAttribute('aria-pressed','true');
+  await launch.click();await expect(page.locator('#nativeBookingPracticeNotice')).toBeVisible();
+  await general.click();await expect(general).toHaveAttribute('aria-pressed','true');await widget.locator('summary').click();await expect(widget).toHaveJSProperty('open',false);
+  await page.locator('#nativeBookingPracticeNotice').getByRole('button',{name:'結束教學'}).click();
+  await expect(widget).toHaveJSProperty('open',true);await expect(silver).toHaveAttribute('aria-pressed','true');await expect(launch).toBeFocused();
+  expect(h.requests.filter(x=>/user\.booking\.(?:group\.)?(?:create|update|cancel)|user\.booking\.receipt\.(?:prepare|finalize|cancel)/.test(x.action))).toEqual([]);
  }finally{h.hold.release();}
 });

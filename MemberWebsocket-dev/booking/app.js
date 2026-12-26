@@ -68,7 +68,7 @@
       const container=modal.querySelector('.booking-selection-modal-heading,.booking-modal-heading,.booking-modal-header,.booking-benefit-modal-header,.booking-receipt-heading')||modal.firstElementChild;
       container?.append(button);exits.push(button);
     }
-    state.nativePractice={serial:++nativePracticeSerial,scope:practiceScope(),scopeValid,group,calendar,cancelled:new Set(),categoryView:window.BookingServiceCategoryPicker?.capturePracticeView?.()||[],notice,exits,opener:document.activeElement,completed:false,ending:false,formMessage:{text:els.formMessage.textContent,className:els.formMessage.className},managementStatus:els.bookingManagementStatus?{text:els.bookingManagementStatus.textContent,className:els.bookingManagementStatus.className,hidden:els.bookingManagementStatus.hidden}:null};
+    state.nativePractice={serial:++nativePracticeSerial,scope:practiceScope(),scopeValid,group,calendar,cancelled:new Set(),categoryView:window.BookingServiceCategoryPicker?.capturePracticeView?.()||[],tierView:window.NativePagePractice?.captureTierView?.(els.bookingView)||[],notice,exits,opener:document.activeElement,completed:false,ending:false,formMessage:{text:els.formMessage.textContent,className:els.formMessage.className},managementStatus:els.bookingManagementStatus?{text:els.bookingManagementStatus.textContent,className:els.bookingManagementStatus.className,hidden:els.bookingManagementStatus.hidden}:null};
     document.body.setAttribute('data-native-booking-practice','true');
     return true;
   }
@@ -85,7 +85,7 @@
     window.BookingGroupUI?.restorePracticeDraft?.(p.group,sameScope);
     if(sameScope){els.confirmBookingButton.disabled=false;updateBenefitSubmitButtons();updateEditingLabel();renderServices();applySelectionConstraints(false);els.formMessage.textContent=p.formMessage.text;els.formMessage.className=p.formMessage.className;if(els.bookingManagementStatus&&p.managementStatus){els.bookingManagementStatus.textContent=p.managementStatus.text;els.bookingManagementStatus.className=p.managementStatus.className;els.bookingManagementStatus.hidden=p.managementStatus.hidden;}}
     for(const button of p.exits)button.remove();p.notice.remove();document.body.removeAttribute('data-native-booking-practice');state.nativePractice=null;
-    if(sameScope&&p.opener?.isConnected)p.opener.focus({preventScroll:true});
+    if(sameScope){window.NativePagePractice?.restoreTierView?.(p.tierView);if(p.opener?.isConnected)p.opener.focus({preventScroll:true});}
   }
   function finishNativePractice(items){
     if(!practiceValid()||state.nativePractice.completed)return;
@@ -151,7 +151,7 @@
       window.addEventListener('booking:pending-limit-blocked',()=>stopNativePractice());
       window.addEventListener('booking:restriction-changed',event=>{if(event.detail?.restricted)stopNativePractice();});
       window.addEventListener('keydown',event=>{if(state.nativePractice&&event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();stopNativePractice();}},true);
-      document.addEventListener('click',event=>{if(!state.nativePractice)return;if(!practiceValid()){event.preventDefault();event.stopImmediatePropagation();stopNativePractice(false);return;}if(event.target.closest?.('a[href]')){event.preventDefault();event.stopImmediatePropagation();}},true);
+      document.addEventListener('click',event=>{if(!state.nativePractice)return;if(!practiceValid()){event.preventDefault();event.stopImmediatePropagation();stopNativePractice(false);return;}if(event.target.closest?.('a[href]')){event.preventDefault();event.stopImmediatePropagation();return;}window.NativePagePractice?.trackTierView?.(state.nativePractice.tierView,event.target);},true);
     }
     window.addEventListener('pagehide', invalidateSlotRead);
     els.bookingForm.addEventListener('submit', openConfirmation);

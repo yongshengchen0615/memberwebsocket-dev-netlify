@@ -14,6 +14,7 @@ const files = {
   '/user-tour.js':'user-tour.js',
   '/user-practice.js':'user-practice.js',
   '/user-tour.css':'user-tour.css',
+  '/monthly-tier-benefits.js':'member/monthly-tier-benefits.js',
   '/ticket-booking-selections.js': 'ticket-booking-selections.js',
   '/booking-benefits.js': 'booking/booking-benefits.js',
 };
@@ -40,7 +41,7 @@ const eventStub = String.raw`
   window.MemberSystem = {
     bindDialogKeyboard(){},loadConfig:async()=>({}),signIn:async()=> 'test-token',subscribeRealtime(_config,_surface,refresh){if(nativeMode)window.qaNativeRefresh=refresh;},
     request:async(_config,_kind,_token,action,payload)=>{
-      if(nativeMode){if(action==='user.event.bootstrap')return {profile:{displayName:'QA會員',memberCode:'QA-SELF',lineUserId:'QA-EVENT-IDENTITY',profileComplete:true},usedTickets:[],bookingSelections:[],usedTicketCount:0,offers:structuredClone(qaNativeOffers)};window.__nativeCalls.push({action,payload});if(action==='member.friend.list')return {friends:[{memberCode:'QA-NORMAL-FRIEND',displayName:'QA正常好友',status:'accepted'}]};throw Error('隔離正常動作確認');}
+      if(nativeMode){if(action==='user.member.monthly-tier-benefits')return {month:'2026-12',tiers:[{key:'general',label:'一般會員',styleKey:'forest',offers:[]},{key:'silver',label:'銀級會員',styleKey:'lavender',offers:[]}]};if(action==='user.event.bootstrap')return {profile:{displayName:'QA會員',memberCode:'QA-SELF',lineUserId:'QA-EVENT-IDENTITY',profileComplete:true,tierKey:'general',status:'active'},usedTickets:[],bookingSelections:[],usedTicketCount:0,offers:structuredClone(qaNativeOffers)};window.__nativeCalls.push({action,payload});if(action==='member.friend.list')return {friends:[{memberCode:'QA-NORMAL-FRIEND',displayName:'QA正常好友',status:'accepted'}]};throw Error('隔離正常動作確認');}
       if(action==='user.event.booking-selections.detail')return {booking:{bookingId:eligibleId,status:'confirmed',editable:true,updatedAt:'2026-11-23T00:00:00Z',selections:[{kind:'points',id:'PT-OTHER',status:'pending'}]},options:{items:[{kind:'event',selectionId:'EC-GUIDED',selectable:true}]}};
       if(action==='user.event.booking-selections.update'){window.__bindCalls.push(payload);return {ok:true};}
       if(action==='user.event.bootstrap')return {profile:{displayName:'QA會員'},usedTickets:[],bookingSelections:[],offers:[{
@@ -90,7 +91,7 @@ test.beforeAll(async () => {
         '<script defer src="/ticket-booking-choice.js"></script><script defer src="/ticket-live-location.js"></script>'+
         '<script defer src="/event-ticket-ui.js"></script>'+ 
         '<script defer src="/ticket-booking-selections.js"></script>'+
-        '<script defer src="/event-app.js"></script>'+(url.searchParams.has('nativeEntry')?'<link rel="stylesheet" href="/user-tour.css"><script defer src="/user-practice.js"></script><script defer src="/user-tour.js"></script>':'')+'</head>');
+        '<script defer src="/event-app.js"></script>'+(url.searchParams.has('nativeEntry')?'<link rel="stylesheet" href="/user-tour.css"><script defer src="/monthly-tier-benefits.js"></script><script defer src="/user-practice.js"></script><script defer src="/user-tour.js"></script>':'')+'</head>');
       res.end(html);
       return;
     }
@@ -240,4 +241,16 @@ test('R3 genuine event tutorial access revocation clears open practice and stale
  await page.evaluate(()=>{window.dispatchEvent(new CustomEvent('member:access-ended',{detail:{code:'MEMBER_IDLE_EXPIRED'}}));window.qaStalePracticeEventButton.click();document.getElementById('ticketTransferButton').click();});
  await expect(page.locator('#ticketModal')).toBeHidden();await expect(page.locator('#nativePagePracticeNotice')).toHaveCount(0);
  expect(await page.evaluate(()=>[window.__nativeCalls,window.__gpsCalls])).toEqual([[],0]);
+});
+
+test('R3 genuine event practice restores original monthly tier disclosure and selection from lazy view',async({page})=>{
+ await page.goto(base+'/event/?nativePractice=1&nativeEntry');await expect(page.locator('#eventView')).toBeVisible();
+ const widget=page.locator('[data-member-monthly-tier-widget]'),launch=page.locator('#openMemberTour');
+ await expect(widget).not.toHaveJSProperty('open',true);await launch.click();
+ await widget.locator('summary').click();
+ const general=widget.locator('button[data-tier-key="general"]'),silver=widget.locator('button[data-tier-key="silver"]');
+ await expect(general).toHaveAttribute('aria-pressed','true');await silver.click();await expect(silver).toHaveAttribute('aria-pressed','true');
+ await page.locator('#nativePagePracticeNotice').getByRole('button',{name:'結束教學'}).click();
+ await expect(widget).toHaveJSProperty('open',false);await expect(general).toHaveAttribute('aria-pressed','true');
+ await expect(launch).toBeFocused();expect(await page.evaluate(()=>[window.__nativeCalls,window.__gpsCalls])).toEqual([[],0]);
 });

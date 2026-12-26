@@ -8,7 +8,7 @@ test('R3 release pages declare native tutorial entry and preserve the original m
  for(const surface of ['member','points','event','calendar','booking']){
   const html=read(surface+'/index.html');
   assert.match(html,/data-user-tour="[^"]+" data-native-tutorial/);
-  assert.match(html,/user-tour\.js[^"]+native-entry=20261226-2/);
+  assert.match(html,/user-tour\.js[^"]+native-entry=20261226-3/);
   assert.match(html,/user-tour\.css[^"]+native-entry-layout=20261226-1/);
  }
  const tour=read('user-tour.js');
@@ -35,4 +35,14 @@ test('R3 shared mutation gateways deny real writes but preserve reads during ori
  assert.match(booking,/if \(options.write && body.clientType !== 'admin' && window.NativeBookingPractice\?\.active\?\.\(\)\) return Promise.reject\(clientError\('PRACTICE_ONLY'/);
  assert.match(point,/if\(\(practice\|\|window.NativePagePractice\?\.active\?\.\(\)\)&&operation!=='member.settings.get'\)throw/);
  for(const source of [point,event])assert.match(source,/async function refreshLiveLocation\(\) \{\n\s*if\(window.NativePagePractice\?\.active\?\.\(\)&&!practice\)return/);
+});
+
+test('R3 original monthly tier selection is captured before lazy or already-open practice and restored only on matching exit',()=>{
+ const tour=read('user-tour.js'),booking=read('booking/app.js');
+ assert.match(tour,/tierView:captureNativeTierView\(ui.view\)/);
+ assert.match(tour,/if\(entry&&!entry.key\)entry.key=entry.node.querySelector/);
+ assert.match(tour,/if\(tab&&tab.getAttribute\('aria-pressed'\)!=='true'\)tab.click\(\)/);
+ assert.match(tour,/restoreNativeTierView\(session.tierView\)/);
+ assert.match(booking,/tierView:window.NativePagePractice\?\.captureTierView\?\.\(els.bookingView\)/);
+ assert.match(booking,/if\(sameScope\)\{window.NativePagePractice\?\.restoreTierView\?\.\(p.tierView\)/);
 });

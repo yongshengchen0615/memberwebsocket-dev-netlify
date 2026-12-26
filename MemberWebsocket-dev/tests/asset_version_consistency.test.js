@@ -52,7 +52,7 @@ test('shared membership assets use one cache version across every client entry',
     assert.match(html,/user-tour\.js[^"]+tour-p2=20261225-1/,relativePath+' review cache');
     assert.match(html,/user-tour\.js[^"]+tour-points-refresh=20261225-1/,relativePath+' point capability refresh cache');
     assert.match(html,/user-tour\.js[^"]+tour-native-calendar=20261226-1/,relativePath+' native tutorial cache');
-    assert.match(html,/user-tour\.js[^"]+native-entry=20261226-2/,relativePath+' actual native tutorial entry cache');
+    assert.match(html,/user-tour\.js[^"]+native-entry=20261226-3/,relativePath+' actual native tutorial entry cache');
     assert.match(html,/user-tour\.css[^"]+native-entry-layout=20261226-1/,relativePath+' native inline notice layout cache');
     assert.match(html,/data-user-tour="[^"]+" data-native-tutorial/,relativePath+' production page cannot use imitation fallback');
     assert.match(html,/user-practice\.js[^"]+p2=20261225-1/,relativePath+' practice review cache');

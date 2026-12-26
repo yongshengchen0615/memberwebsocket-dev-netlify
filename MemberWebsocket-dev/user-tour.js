@@ -77,6 +77,27 @@
   let positionFrame = null;
 
 
+
+  function captureNativeTierView(root) {
+    return [...root.querySelectorAll('[data-member-monthly-tier-widget]')].map(node=>({
+      node,open:node.open,key:node.querySelector('[data-member-monthly-tier-tabs] button[aria-pressed="true"]')?.dataset.tierKey||'',
+    }));
+  }
+  function trackNativeTierView(entries,target) {
+    const tab=target?.closest?.('[data-member-monthly-tier-tabs] button');
+    if(!tab)return;
+    const entry=entries?.find(item=>item.node.contains(tab));
+    if(entry&&!entry.key)entry.key=entry.node.querySelector('[data-member-monthly-tier-tabs] button[aria-pressed="true"]')?.dataset.tierKey||'';
+  }
+  function restoreNativeTierView(entries) {
+    for(const entry of entries||[]){
+      if(!entry.node.isConnected||entry.node.hidden)continue;
+      const tab=[...entry.node.querySelectorAll('[data-member-monthly-tier-tabs] button')].find(button=>button.dataset.tierKey===entry.key);
+      if(tab&&tab.getAttribute('aria-pressed')!=='true')tab.click();
+      entry.node.open=entry.open;
+    }
+  }
+
   let nativePage = null;
   // One page-scoped practice lifetime. Closing an original sub-dialog does not
   // silently return that page to live operations. Existing upload/SMS/booking
@@ -95,6 +116,7 @@
     if(same){
       if(session.originalCard){const tab=[...ui.view.querySelectorAll('#cardTabs button')].find(b=>b.dataset.cardId===session.originalCard);if(tab?.getAttribute('aria-selected')!=='true')tab?.click();}
       for(const [node,open] of session.disclosures)if(node.isConnected)node.open=open;
+      restoreNativeTierView(session.tierView);
       if(session.trigger?.isConnected)session.trigger.focus({preventScroll:true});
     }
   }
@@ -131,7 +153,7 @@
     };
     const list=document.createElement('ol');for(const step of steps[surface]){const item=document.createElement('li');item.textContent=step;list.append(item);}
     const exit=document.createElement('button');exit.type='button';exit.className='button button-light';exit.textContent='結束教學';exit.addEventListener('click',()=>stopNativePage());hint.append(title,copy,list,exit);
-    const session={surface,grant,identity:verifiedIdentity,scope:verifiedScope,trigger,hint,adapters,refreshing:false,ending:false,originalCard:ui.view.querySelector('#cardTabs button[aria-selected="true"]')?.dataset.cardId,disclosures:[...ui.view.querySelectorAll('details')].map(node=>[node,node.open])};nativePage=session;
+    const session={surface,grant,identity:verifiedIdentity,scope:verifiedScope,trigger,hint,adapters,refreshing:false,ending:false,tierView:captureNativeTierView(ui.view),originalCard:ui.view.querySelector('#cardTabs button[aria-selected="true"]')?.dataset.cardId,disclosures:[...ui.view.querySelectorAll('details')].map(node=>[node,node.open])};nativePage=session;
     ui.view.prepend(hint);
     for(const adapter of adapters)adapter.api.start(()=>nativePageValid(session));
     const guard=()=>{
@@ -152,9 +174,11 @@
     // If eligibility changes between sub-dialogs, do not invoke its real handler.
     if(session.adapters.some(adapter=>target.closest(adapter.selector)&&!adapter.api.active()))return block();
     if(event.type==='submit'&&!target.closest('#allProfileEditModal,#memberFriendsModal,#pointTransferForm'))return block();
+    if(event.type==='click')trackNativeTierView(session.tierView,target);
   }
   window.NativePagePractice=Object.freeze({
     active:()=>Boolean(nativePage),refresh:refreshNativePage,
+    captureTierView:captureNativeTierView,trackTierView:trackNativeTierView,restoreTierView:restoreNativeTierView,
   });
 
   document.addEventListener('DOMContentLoaded', () => {
