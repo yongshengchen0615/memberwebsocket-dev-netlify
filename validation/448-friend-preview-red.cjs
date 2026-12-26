@@ -226,9 +226,9 @@ test('AC505-068 actual root settlement attributes normal reward to the owner sel
    for(const role of ['anon','authenticated','service_role'])assert.equal(
       (await one("select has_function_privilege($1,$2,'execute') ok",[role,s+'.booking_owner_friend_reward_preview(uuid,uuid,integer,uuid)'])).ok,role==='service_role');
    assert.equal((await one("select count(*)::int n from S.service_time_entries where request_id like 'friend-service:%' and member_id in ($1,$2)",[m,general])).n,0,'preview must not write credit');
-   const fresh=await h.approve(owner,'friend-preview-'+crypto.randomUUID().slice(0,8));
-   assert.deepEqual(await preview(b,tech,30,null,fresh.runtime_schema),[]);
-   assert.equal((await one("select has_function_privilege('anon',$1,'execute') ok",[fresh.runtime_schema+'.booking_owner_friend_reward_preview(uuid,uuid,integer,uuid)'])).ok,false);
+   // Future provisioning is intentionally exercised in
+   // event-activity-booking-conditions.cjs, whose complete fixture supports
+   // the older disabled-settlement installer without replacing its guard.
   });
  }finally{await db.close();}
 });
