@@ -2,7 +2,7 @@
 
 本機初驗。基於 TEST `90a72b078a63adabbcba6f83f83784c94539acd6`，獨立分支
 `codex/952-reply-evidence-isolated`。參照 [復工卡](https://trello.com/c/VvUBp4jq)
-21:06、21:07、21:13 和未測草稿 `172eec622acdf69e2c0fccc62751b190a3095fae`。
+21:06、21:07、21:13、22:02 和未測草稿 `172eec622acdf69e2c0fccc62751b190a3095fae`。
 保留原交接分支、撤回版 PR #995 及歷史封存。只引入純函式與離線測試，無產品匯入、裝置操作、外部模型或通知。
 
 ## 證據與信任邊界
@@ -14,7 +14,7 @@
 2. `first.sha256` 和 `second.sha256` 均代表**遮蔽後**待私存的圖像摘要。合成案例用固定值模擬。
    每張獨立回執須帶 `id, frameId, operationId, sha256, private, redacted, stored`，末三項皆真。
    `canReleaseDevice` 僅在已受管、有效且同一租約、重查正常轉傳與其他工作皆清空、
-   所有待保存組均有雙回執時回傳真。這個條件不等候辨識，也不執行關機。
+   所有組別均有雙保存回執或已取得重試耗盡後的獨立不完整紀錄回執時回傳真。這個條件不等候辨識，也不執行關機。
    缺回執不能視為已保存。失敗後的隔離、清理和租約收尾留待整合。
 3. `evaluateBatch` 僅使用合成模型結果中的畫面綁定、原文識別碼行與成功語意證據。
    額外的保守語句檢查會留下未涵蓋的同義說法待確認。每房最多 20 組。
@@ -37,7 +37,7 @@
 同版驗證使用 Node 24，從 repository 根目錄執行以下命令。
 
 ```bash
-node --test MemberWebsocket-dev/tests/mobilerun_{dual_shot_evidence,booking_relay,booking_reply,relay_webhook,reply_withdrawal}.test.js \
+node --test MemberWebsocket-dev/tests/mobilerun_{dual_shot_evidence,private_frames,booking_relay,booking_reply,relay_webhook,reply_withdrawal}.test.js \
   MemberWebsocket-dev/tests/native_root_relay_sent_rooms.test.js \
   MemberWebsocket-dev/tests/line_reply_member_notice_records.test.js scripts/ci-test-inventory.test.mjs
 node scripts/runtime-quality.mjs --base 90a72b07
@@ -75,3 +75,31 @@ git diff --check 90a72b07 HEAD
 在 `MemberWebsocket-dev/tests/browser` 以 Playwright 執行 `mobilerun-private-pair.spec.cjs`。320、768、1280 三種視窗均通過，含兩張遮蔽圖順序、臺北時間、缺圖、跨店、舊版授權、過期清除、延遲回應、非總管零讀取和全程零網路請求。相關 Node 123 項均通過。這些測試只用合成畫素，尚未接正式後台。回退時先撤檢視與中繼資料，再撤保存與驗證。
 
 [MobileRun SDK 截圖說明](https://docs.mobilerun.ai/sdk/helpers#screenshots)與[裝置物件說明](https://docs.mobilerun.ai/guides/sdk-objects)列出截圖與點按介面。單靠這些回傳值無法驗證 LINE 已從指定的引用跳到同一筆原訊息。仍須另驗原生跳轉證據來源、可信時間和回覆識別碼，缺證持續待確認。沒有執行真機、影像辨識、通知或付費呼叫。
+
+## 22:02 補驗　重試終止與語意對照
+
+基準 `f00a0595b570372d6a3901df31a086abc51371ef`。沿用純函式，無排程、計時器、網路請求或產品接線。
+`captureProgress(pair)` 只重播可信伺服器提供的完整歷史。合成試驗採每組一次初試及最多兩次重試，
+上限由此模組固定，切換張次或階段不重置。實際重試政策、失敗紀錄寫入、孤立影像清理及實機關機仍待驗。
+
+| 情境 | 合成結果 | 工作清空後可釋放 |
+| --- | --- | --- |
+| 原生證據完整、雙回執保存成功，含重試期限內恢復 | `stored` | 可以，不等辨識 |
+| 缺圖或缺回執，無紀錄或重試尚未用完 | `pending` 或 `retry` | 不可 |
+| 連續三次失敗，產生最小不完整紀錄，尚未收到記錄回執 | `awaiting_record` | 不可 |
+| 已達上限且已收到獨立的終止紀錄回執 | `incomplete` | 可以，該組永不入選 |
+| 授權、順序、回執或其他輸入有矛盾 | `blocked` | 不可 |
+
+每次失敗須有不同事件 ID、連續序號、遞增時間及匹配的操作、裝置、租約、商家、房間和授權版號。
+終止回執須由可信紀錄端另行提供，綁定最後一次失敗及其張次、階段、次數，已完成記錄且無待重試。
+不能只憑失敗次數、一般保存回執或模型聲明終止。重試耗盡後即使補來影像回執也不重開入選。
+原生證據仍可辨明的同房重複引用，即使其中一組保存失敗，仍須擋下該原文的其他候選。
+
+AC952-R01-16–18、20 覆蓋兩張各自擷取或保存失敗、提前結案、冒用回執、同週期兩房、
+工作未清空、晚到回執及同房衝突。AC952-R01-19 用六組自然成功句各配否定、改期或改派、模糊說法。
+結論須同時通過完整語句規則、合成語意成功、無條件、無改動和無矛盾。單字和信心分數都不能通過。
+此規則只能覆蓋有限說法，不代表實際智能辨識能力。
+
+本機舊版相鄰基線 123/123。先加入 16–19 四項均紅，重現永久缺圖無法釋放、終止後補回執仍入選、
+自然成功句誤拒。補驗 20 時另重現同組回執可重用。修正後以上方 Node 命令驗證共 128 項。
+本輪只需回退這次三檔提交即可恢復初驗行為。無完整 CI、真通知、實際耗時或費用節省證據。

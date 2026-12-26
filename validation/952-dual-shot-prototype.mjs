@@ -13,13 +13,18 @@ const ignore = reason => ({decision:'ignore', reason});
 // A synthetic model's semantic verdict is necessary, never sufficient. Keep
 // this small offline grammar conservative even for high-confidence output.
 // Unrecognized phrasing, added qualifiers or instructions stay pending.
-const completed = /^(?:幫(?:您|你|客人))?(?:預約成功|登記好了|安排好了)(?:囉)?[！!。~～]*$/u;
-const explicitPast = /^(?:預約|時段)?已經?(?:幫(?:您|你|客人))?(?:登記|完成登記|安排|確認時段|確認|保留|預約成功)(?:完成|好了|了|囉)?[！!。~～]*$/u;
+const subject = '(?:這一?筆(?:預約)?|(?:您的)?預約|(?:原|您要的)?(?:時段|時間)|我們)';
+const beneficiary = '(?:(?:幫|替|為)(?:您|你|客人))';
+const completed = new RegExp('^(?:' + [
+  subject + '?' + beneficiary + '?(?:預約成功|登記好了|安排好了)',
+  subject + beneficiary + '?(?:辦妥了|留好了|排好了)',
+  subject + '?已經?' + beneficiary + '?(?:登記|完成登記|安排|確認時段|確認|保留|預約成功|完成預約|排進行程|排定)(?:完成|好了|了)?'
+].join('|') + ')(?:囉)?(?:[，,](?:當天見|請準時到店))?[！!。~～]*$', 'u');
 function positiveWording(reply) {
   const text = reply?.text;
   return reply?.classification === 'success' && reply.unconditional === true &&
     reply.modifiedBooking === false && reply.conflicting === false && typeof text === 'string' &&
-    text.length <= 300 && !/[\u0000-\u001f\u007f]/.test(text) && (completed.test(text) || explicitPast.test(text));
+    text.length <= 300 && !/[\u0000-\u001f\u007f]/.test(text) && completed.test(text);
 }
 
 // The created dispatch event has its own immutable UUID. Never derive the
@@ -49,11 +54,14 @@ function stored(frame) {
   return key(ack?.id) && ack.frameId === frame.id && ack.operationId === frame.operationId &&
     ack.sha256 === frame.sha256 && ack.private === true && ack.redacted === true && ack.stored === true;
 }
+function trustedOperation(op) {
+  return op && [op.id, op.tenantId, op.deviceId, op.leaseId, op.roomKey, op.authorizationVersion].every(key) &&
+    op.roomVerified === true && op.authorizedAtCapture === true && op.leaseValidAtCapture === true &&
+    op.captureSource === 'trusted-native-collector';
+}
 function nativeCaptureFailure(pair) {
   const op = pair?.operation;
-  if (!op || ![op.id, op.tenantId, op.deviceId, op.leaseId, op.roomKey, op.authorizationVersion].every(key) ||
-      op.roomVerified !== true || op.authorizedAtCapture !== true || op.leaseValidAtCapture !== true ||
-      op.captureSource !== 'trusted-native-collector') return reject('capture_scope_unverified');
+  if (!trustedOperation(op)) return reject('capture_scope_unverified');
   const {first, second, nativeJump:hop} = pair;
   if (first?.incoming === false || first?.nativeQuote === false) return ignore('not_incoming_native_quote');
   if (!first || !second) return reject('missing_frame');
@@ -76,12 +84,41 @@ function nativeCaptureFailure(pair) {
   return null;
 }
 
-// Pre-storage check for a synthetic redacted capture. No callback to a real
-// device. The digests always refer to the redacted, privately stored bytes.
+// Offline policy only: one initial attempt and two retries for the entire
+// operation. Switching frame or stage cannot reset the budget.
+const attemptLimit = 3;
+function failureHistory(pair) {
+  const op = pair?.operation;
+  if (pair?.failures === undefined) return [];
+  const rows = pair.failures;
+  if (!trustedOperation(op) || !Array.isArray(rows) || rows.length > attemptLimit) return null;
+  const seen = new Set();
+  for (const [i, row] of rows.entries()) {
+    if (!boundToOperation(row, op) || row.authorizationVersion !== op.authorizationVersion ||
+        !key(row.id) || seen.has(row.id) || row.number !== i + 1 || !epoch(row.at) ||
+        (i > 0 && row.at <= rows[i-1].at) || row.outcome !== 'failed' || row.verified !== true ||
+        !['first','second'].includes(row.slot) || !['capture','storage'].includes(row.stage)) return null;
+    if (row.stage === 'storage') {
+      const frame = pair[row.slot];
+      if (!key(row.frameId) || row.frameId !== frame?.id || !digest(row.sha256) ||
+          row.sha256 !== frame.sha256 || row.at < frame.capturedAt) return null;
+    }
+    seen.add(row.id);
+  }
+  return rows;
+}
+function stillOpen(pair) {
+  const failures = failureHistory(pair);
+  return failures !== null && failures.length < attemptLimit && pair?.incompleteReceipt === undefined;
+}
+
+// Pre-storage check for a synthetic redacted capture. The digests always refer
+// to the redacted bytes. A late callback may never reopen a closed operation.
 export function captureVerified(pair) {
-  return nativeCaptureFailure(pair) === null;
+  return stillOpen(pair) && nativeCaptureFailure(pair) === null;
 }
 function captureFailure(pair) {
+  if (!stillOpen(pair)) return reject('capture_incomplete');
   const failure = nativeCaptureFailure(pair);
   if (failure) return failure;
   const {first, second} = pair;
@@ -90,15 +127,55 @@ function captureFailure(pair) {
   return null;
 }
 
-// Terminal storage and managed idle-work snapshot only. There is no dependency
-// on an image model, current booking state or notification delivery here.
+function consistentFailure(pair, last) {
+  if (last.stage === 'storage') {
+    return !nativeCaptureFailure(pair) && last.at >= pair.second.capturedAt &&
+      pair[last.slot].receipt?.stored !== true;
+  }
+  if (pair.second != null) return false;
+  if (last.slot === 'first') return pair.first == null;
+  return validFrame(pair.first, pair.operation, 'incoming_quote', 1) && pair.first.incoming === true &&
+    pair.first.nativeQuote === true && last.at >= pair.first.capturedAt;
+}
+
+// Pure replay of the trusted attempt journal. An exhausted group emits a
+// minimal record to persist, then waits for a distinct durable acknowledgement.
+// Neither a counter nor a failed upload alone is a terminal acknowledgement.
+export function captureProgress(pair) {
+  const failures = failureHistory(pair);
+  if (!failures || !trustedOperation(pair?.operation)) return {state:'blocked'};
+  const {operation:op, incompleteReceipt:ack} = pair;
+  if (failures.length < attemptLimit) {
+    if (ack !== undefined) return {state:'blocked'};
+    if (!captureFailure(pair)) return {state:'stored'};
+    if (!failures.length) return {state:'pending'};
+    return consistentFailure(pair, failures.at(-1)) ?
+      {state:'retry', nextAttempt:failures.length + 1} : {state:'blocked'};
+  }
+  const last = failures.at(-1);
+  if (!consistentFailure(pair, last)) return {state:'blocked'};
+  const record = {operationId:op.id, state:'incomplete', stage:last.stage, slot:last.slot,
+    attempts:failures.length, lastFailureId:last.id};
+  if (ack === undefined) return {state:'awaiting_record', record};
+  if (!boundToOperation(ack, op) || ack.authorizationVersion !== op.authorizationVersion ||
+      !key(ack.id) || failures.some(row => row.id === ack.id) ||
+      ack.id === pair.first?.receipt?.id || ack.id === pair.second?.receipt?.id ||
+      ack.source !== 'trusted-server-journal' || ack.recorded !== true ||
+      ack.retryPending !== false || !epoch(ack.recordedAt) || ack.recordedAt < last.at ||
+      Object.entries(record).some(([name,value]) => ack[name] !== value)) return {state:'blocked'};
+  return {state:'incomplete', record};
+}
+
+// Both terminal paths still require the existing managed, idle lease. No
+// model result, booking confirmation or notification is needed for release.
 export function canReleaseDevice(cycle) {
   if (!key(cycle?.deviceId) || !key(cycle.leaseId) || cycle.managed !== true || cycle.leaseValid !== true ||
       cycle.workRechecked !== true || cycle.relayPending !== 0 || cycle.otherPending !== 0 ||
       !Array.isArray(cycle.pairs) || cycle.pairs.includes(undefined)) return false;
   const duplicates = duplicatePairs(cycle.pairs);
-  return cycle.pairs.every(pair => !captureFailure(pair) && !duplicates.has(pair) &&
-    pair.operation.deviceId === cycle.deviceId && pair.operation.leaseId === cycle.leaseId);
+  return cycle.pairs.every(pair => !duplicates.has(pair) &&
+    pair?.operation?.deviceId === cycle.deviceId && pair.operation.leaseId === cycle.leaseId &&
+    ['stored','incomplete'].includes(captureProgress(pair).state));
 }
 
 function validRecord(row) {
@@ -192,7 +269,9 @@ function duplicatePairs(pairs) {
     const {operation, first, second, nativeJump} = pair || {};
     const proof = {
       operation:[operation?.id], jump:[nativeJump?.eventId], frame:[first?.id, second?.id],
-      receipt:[first?.receipt?.id, second?.receipt?.id], digest:[first?.sha256, second?.sha256]
+      receipt:[first?.receipt?.id, second?.receipt?.id, pair?.incompleteReceipt?.id],
+      failure:Array.isArray(pair?.failures) ? pair.failures.slice(0, attemptLimit).map(row => row?.id) : [],
+      digest:[first?.sha256, second?.sha256]
     };
     // Repeated pixels within the same pair are not proof of a second use.
     for (const [type, values] of Object.entries(proof)) {
@@ -212,10 +291,10 @@ export function evaluateBatch(input) {
   const {entries, ledger, latest} = input ?? {};
   if (!Array.isArray(entries) || entries.includes(undefined)) return {candidates:[], reviews:[], ignored:[], reason:'batch_unverified'};
   const rooms = new Map(), observations = new Map(), messages = new Map();
-  // A verified second quote may still be awaiting its model result. Its
-  // existence must veto selection on the same original. Native message keys
-  // are scoped to a room, including when multiple shops use that room.
-  const messageKeys = pair => captureVerified(pair) ?
+  // A native quote that failed storage or lacks a model result must still
+  // veto selection on the same original, even after its retries ended.
+  // Native keys are scoped to a room, including rooms shared by shops.
+  const messageKeys = pair => nativeCaptureFailure(pair) === null ?
     [pair.first.nativeQuoteKey, pair.second.nativeOriginalKey].map(id => JSON.stringify([pair.operation.roomKey, id])) : [];
   const pairs = entries.map(entry => entry?.pair);
   const messageIds = pairs.map(messageKeys);

@@ -309,3 +309,151 @@ test('AC952-R01-15 another incoming quote for the same original cannot be skippe
   second.vision = null;
   expectBatch(evaluateBatch, input, []);
 });
+
+// Trusted server history, with a separate durable acknowledgement of the
+// incomplete group. It is never derived from the model or a failed upload.
+function failedGroup(stage, slot, attempts = 3, record = true, roomKeyForB = 'room-b') {
+  const input = fixture(2, {2:{roomKey:roomKeyForB}});
+  const pair = input.entries[1].pair;
+  const {id:operationId, tenantId, roomKey, deviceId, leaseId, authorizationVersion} = pair.operation;
+  const scope = {operationId, tenantId, roomKey, deviceId, leaseId, authorizationVersion};
+  const target = stage === 'storage' ? {frameId:pair[slot].id, sha256:pair[slot].sha256} : {};
+  if (stage === 'storage') delete pair[slot].receipt;
+  else {
+    delete pair.second;
+    delete pair.nativeJump;
+    if (slot === 'first') delete pair.first;
+    else delete pair.first.receipt;
+  }
+  pair.failures = Array.from({length:attempts}, (_, i) => ({
+    ...scope, ...target, id:'failure-' + i, number:i + 1, at:30 + i,
+    stage, slot, outcome:'failed', verified:true
+  }));
+  if (record) pair.incompleteReceipt = {
+    ...scope, id:'closed-2', state:'incomplete', stage, slot, attempts, lastFailureId:'failure-' + (attempts - 1),
+    recordedAt:33, recorded:true, source:'trusted-server-journal', retryPending:false
+  };
+  const cycle = {pairs:input.entries.map(e => e.pair), deviceId, leaseId, managed:true, leaseValid:true,
+    workRechecked:true, relayPending:0, otherPending:0};
+  return {input, pair, cycle};
+}
+
+test('AC952-R01-16 both capture and storage failures stop after two retries, with a separate incomplete record', async () => {
+  const {captureProgress, canReleaseDevice, evaluateBatch, captureVerified} = await prototype;
+  for (const stage of ['capture','storage']) for (const slot of ['first','second']) {
+    for (const attempts of [1,2]) {
+      const {input, pair, cycle} = failedGroup(stage, slot, attempts, false);
+      assert.equal(canReleaseDevice(cycle), false);
+      assert.deepEqual(captureProgress(pair), {state:'retry', nextAttempt:attempts + 1});
+      expectBatch(evaluateBatch, input, [1]);
+    }
+    const {input, pair, cycle} = failedGroup(stage, slot);
+    const ack = pair.incompleteReceipt;
+    delete pair.incompleteReceipt;
+    const record = {operationId:'op-2', state:'incomplete', stage, slot, attempts:3, lastFailureId:'failure-2'};
+    assert.equal(canReleaseDevice(cycle), false);
+    assert.deepEqual(captureProgress(pair), {state:'awaiting_record', record});
+    assert.equal(captureVerified(pair), false);
+    pair.incompleteReceipt = ack;
+    assert.equal(canReleaseDevice(cycle), true);
+    assert.deepEqual(captureProgress(pair), {state:'incomplete', record});
+    assert.deepEqual(captureProgress(cycle.pairs[0]), {state:'stored'});
+    assert.deepEqual(expectBatch(evaluateBatch, input, [1]).reviews, [{reason:'capture_incomplete'}]);
+    for (const change of [{managed:false}, {leaseValid:false}, {workRechecked:false}, {relayPending:1},
+      {otherPending:1}, {leaseId:'different'}, {deviceId:'different'}]) {
+      assert.equal(canReleaseDevice({...cycle, ...change}), false);
+    }
+  }
+});
+
+test('AC952-R01-17 no early, forged, duplicate, misbound or unfinished close can release a device', async () => {
+  const {canReleaseDevice, evaluateBatch} = await prototype;
+  for (const attempts of [0,1,2,4]) assert.equal(canReleaseDevice(failedGroup('capture','first',attempts).cycle), false);
+  const {input, pair, cycle} = failedGroup('storage', 'second');
+  const changes = [
+    [pair.operation, {authorizedAtCapture:false, leaseValidAtCapture:false, roomVerified:false}],
+    [pair, {failures:null, incompleteReceipt:null}],
+    [pair.failures[0], {verified:false, number:2, outcome:'succeeded', id:'failure-1', at:32, operationId:'other',
+      tenantId:'other', roomKey:'other', leaseId:'other', deviceId:'other', authorizationVersion:'new'}],
+    [pair.failures[2], {slot:'first', stage:'capture', frameId:'foreign', sha256:pair.first.sha256}],
+    [pair.incompleteReceipt, {id:'', source:'vision', state:'stored', recorded:false, retryPending:true, recordedAt:31,
+      attempts:2, lastFailureId:'failure-0', stage:'capture', slot:'first', operationId:'other',
+      tenantId:'other', roomKey:'other', leaseId:'other', deviceId:'other', authorizationVersion:'new'}]
+  ];
+  for (const [target, fields] of changes) {
+    for (const [field, value] of Object.entries(fields)) {
+      const original = target[field];
+      target[field] = value;
+      assert.equal(canReleaseDevice(cycle), false, field);
+      expectBatch(evaluateBatch, input, [1]);
+      target[field] = original;
+    }
+  }
+  assert.equal(canReleaseDevice(cycle), true);
+  const missing = failedGroup('capture','second');
+  missing.pair.first.roomKey = 'foreign';
+  assert.equal(canReleaseDevice(missing.cycle), false);
+});
+
+test('AC952-R01-18 storage may recover before the limit, late receipts cannot reopen an exhausted group', async () => {
+  const {canReleaseDevice, captureProgress, captureVerified, evaluateBatch} = await prototype;
+  for (const [attempts, record] of [[3,true], [3,false], [2,false]]) {
+    const {input, pair, cycle} = failedGroup('storage','first',attempts,record);
+    pair.first.receipt = fixture(2, {2:{roomKey:'room-b'}}).entries[1].pair.first.receipt;
+    if (attempts < 3) {
+      assert.deepEqual(captureProgress(pair), {state:'stored'});
+      assert.equal(canReleaseDevice(cycle), true);
+      expectBatch(evaluateBatch, input, [1,2]);
+    } else {
+      expectBatch(evaluateBatch, input, [1]);
+      assert.equal(captureVerified(pair), false);
+      assert.notEqual(captureProgress(pair).state, 'stored');
+    }
+  }
+});
+
+test('AC952-R01-19 paired natural completions, negatives, reschedules and ambiguity even at maximum confidence', async () => {
+  const {evaluatePair} = await prototype;
+  const input = fixture();
+  const {pair, vision} = input.entries[0];
+  const decide = (text, change = {}) => evaluatePair({...input, pair,
+    vision:{...vision, reply:{...vision.reply, text, confidence:1, ...change}}});
+  const phrases = [
+    ['您的預約辦妥了，當天見！', '您的預約還沒辦妥', '您的預約改明天辦妥了', '您的預約應該辦妥了'],
+    ['原時段幫您留好了。', '原時段沒辦法幫您留', '換個時段幫您留好了', '原時段幫您留好了嗎'],
+    ['這一筆已經排進行程了', '這一筆尚未排進行程', '這一筆改期後已經排進行程了', '這一筆晚點排進行程'],
+    ['我們已替您完成預約，請準時到店。', '我們未能替您完成預約', '我們已替您完成預約，但要換技師', '我們會替您完成預約'],
+    ['您要的時間已為您排定囉', '您要的時間無法排定', '別的時間已為您排定囉', '您要的時間可能已為您排定囉'],
+    ['這筆預約已經幫您安排好了！', '這筆預約沒有安排好', '這筆預約已經幫您安排好了，改成三點', '他說這筆預約已經幫您安排好了']
+  ];
+  for (const [success, ...others] of phrases) {
+    assert.equal(decide(success, {confidence:0.5}).decision, 'candidate', success);
+    for (const text of others) assert.equal(decide(text).decision, 'review', text);
+    for (const change of [{classification:'uncertain'}, {modifiedBooking:true}, {unconditional:false}, {conflicting:true}])
+      assert.equal(decide(success, change).decision, 'review', success);
+  }
+  for (const text of ['成功','安排','登記','保留','確認','排定','辦妥','都處理好了','當天見！']) {
+    assert.equal(decide(text).decision, 'review', text);
+  }
+});
+
+test('AC952-R01-20 incomplete record cannot reuse a storage receipt or hide a competing observation', async () => {
+  const {canReleaseDevice, evaluateBatch} = await prototype;
+  const {input, pair, cycle} = failedGroup('storage', 'second');
+  const id = pair.incompleteReceipt.id;
+  for (const reused of [pair.first.receipt.id, pair.failures[0].id, cycle.pairs[0].first.receipt.id]) {
+    pair.incompleteReceipt.id = reused;
+    assert.equal(canReleaseDevice(cycle), false, reused);
+  }
+  pair.incompleteReceipt.id = id;
+  pair.second.nativeOriginalKey = pair.nativeJump.targetMessageKey = 'original-1';
+  input.entries[1].vision = null;
+  assert.equal(canReleaseDevice(cycle), true);
+  expectBatch(evaluateBatch, input, [1]); // Same native key in a different room is independent.
+
+  const same = failedGroup('storage', 'second', 3, true, 'room-a');
+  same.pair.second.nativeOriginalKey = same.pair.nativeJump.targetMessageKey = 'original-1';
+  same.input.entries[1].vision = null;
+  assert.equal(canReleaseDevice(same.cycle), true);
+  expectBatch(evaluateBatch, same.input, []);
+});
