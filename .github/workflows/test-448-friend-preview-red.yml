@@ -1,8 +1,8 @@
-name: Validate 448 actual friend reward projection RED
+name: Validate 448 actual friend reward projection
 on:
   push:
     branches: ['codex/448-friend-reward-preview-red-20261226']
-    paths: ['.github/workflows/test-448-friend-preview-red.yml','validation/448-friend-preview-red.cjs']
+    paths: ['.github/workflows/test-448-friend-preview-red.yml','validation/448-friend-preview-red.cjs','validation/448-friend-preview-42100.sql']
 permissions:
   contents: read
 jobs:
@@ -36,4 +36,5 @@ jobs:
           POSTGRES_TEST_CONTAINER: ${{ job.services.postgres.id }}
         run: |
           cp validation/448-friend-preview-red.cjs MemberWebsocket-dev/tests/integration/postgres/booking-activity-exclusive-normal-recipient.cjs
+          cp validation/448-friend-preview-42100.sql MemberWebsocket-dev/supabase/migrations/20261226042100_booking_owner_friend_reward_preview.sql
           node --test --test-concurrency=1 MemberWebsocket-dev/tests/integration/postgres/booking-activity-exclusive-normal-recipient.cjs

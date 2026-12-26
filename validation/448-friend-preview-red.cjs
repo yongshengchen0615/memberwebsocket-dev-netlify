@@ -183,11 +183,12 @@ test('AC505-068 actual root settlement attributes normal reward to the owner sel
      return id;
    };
    const general=await addFriend('U'+'5'.repeat(32),'QA general inviter','+886912345680');
+   const general2=await addFriend('U'+'a'.repeat(32),'QA general second','+886912345685');
    const waiting=await addFriend('U'+'6'.repeat(32),'QA pending inviter','+886912345681');
    const testOther=await addFriend('U'+'7'.repeat(32),'QA different test inviter','+886912345682');
    const noConsent=await addFriend('U'+'8'.repeat(32),'QA missing consent','+886912345683',false);
    const passive=await addFriend('U'+'9'.repeat(32),'QA passive friend','+886912345684');
-   for(const [id,status,requested] of [[general,'accepted',general],[waiting,'pending',waiting],[testOther,'accepted',testOther],[noConsent,'accepted',noConsent],[passive,'accepted',b]]){
+   for(const [id,status,requested] of [[general,'accepted',general],[general2,'accepted',general2],[waiting,'pending',waiting],[testOther,'accepted',testOther],[noConsent,'accepted',noConsent],[passive,'accepted',b]]){
      await q("insert into S.member_friendships(member_a,member_b,requested_by,status) values(least($1::uuid,$2::uuid),greatest($1::uuid,$2::uuid),$3,$4)",[b,id,requested,status]);
    }
    await q("update S.members set is_test_account=true where id=$1",[testOther]);
@@ -197,7 +198,7 @@ test('AC505-068 actual root settlement attributes normal reward to the owner sel
    try{await db.exec(migration('20261226042100_booking_owner_friend_reward_preview.sql'));}catch(e){if(e.code!=='ENOENT')throw e;}
    const preview=async(owner=b,technician=tech,minutes=30,booking=null,schema=s)=>(
     await db.query('select '+schema+'.booking_owner_friend_reward_preview($1,$2,$3,$4) result',[owner,technician,minutes,booking])).rows[0].result;
-   assert.deepEqual(await preview(),[{minutes:3,names:['QA general inviter']},{minutes:6,names:['QA owner']}]);
+   assert.deepEqual(await preview(),[{minutes:3,names:['QA general inviter','QA general second']},{minutes:6,names:['QA owner']}]);
    assert.deepEqual(await preview(b,tech,30,editing),[{minutes:6,names:['QA owner']}],'friend accepted after existing booking creation must not qualify');
    for(const args of [[b,ordinary,30],[b,null,30],[b,tech,0],[b,tech,30,aOwn],[b,tech,30,null,other.runtime_schema],[general,tech,30]])assert.deepEqual(await preview(...args),[]);
    await q("update S.booking_settings set primary_technician_ids='{}' where id=1");
@@ -206,6 +207,9 @@ test('AC505-068 actual root settlement attributes normal reward to the owner sel
    await q("update S.booking_technicians set is_active=false where id=$1",[tech]);
    assert.deepEqual(await preview(),[]);
    await q("update S.booking_technicians set is_active=true where id=$1",[tech]);
+   await q("update S.members set status='disabled' where id=$1",[b]);
+   assert.deepEqual(await preview(),[]);
+   await q("update S.members set status='active' where id=$1",[b]);
    await q("update platform_private.tenants set features=jsonb_set(features,'{membership}','false') where id=$1",[t.id]);
    assert.deepEqual(await preview(),[]);
    await q("update platform_private.tenants set features=jsonb_set(features,'{membership}','true') where id=$1",[t.id]);
@@ -213,10 +217,13 @@ test('AC505-068 actual root settlement attributes normal reward to the owner sel
    await q("update platform_private.tenants set expires_at=now()-interval '1 day' where id=$1",[t.id]);
    assert.deepEqual(await preview(),[]);
    await q("update platform_private.tenants set expires_at=$2 where id=$1",[t.id,oldExpiry]);
-   assert.deepEqual(await preview(),[{minutes:3,names:['QA general inviter']},{minutes:6,names:['QA owner']}]);
+   assert.deepEqual(await preview(),[{minutes:3,names:['QA general inviter','QA general second']},{minutes:6,names:['QA owner']}]);
    for(const role of ['anon','authenticated','service_role'])assert.equal(
       (await one("select has_function_privilege($1,$2,'execute') ok",[role,s+'.booking_owner_friend_reward_preview(uuid,uuid,integer,uuid)'])).ok,role==='service_role');
    assert.equal((await one("select count(*)::int n from S.service_time_entries where request_id like 'friend-service:%' and member_id in ($1,$2)",[m,general])).n,0,'preview must not write credit');
+   const fresh=await h.approve(owner,'friend-preview-'+crypto.randomUUID().slice(0,8));
+   assert.deepEqual(await preview(b,tech,30,null,fresh.runtime_schema),[]);
+   assert.equal((await one("select has_function_privilege('anon',$1,'execute') ok",[fresh.runtime_schema+'.booking_owner_friend_reward_preview(uuid,uuid,integer,uuid)'])).ok,false);
   });
  }finally{await db.close();}
 });
