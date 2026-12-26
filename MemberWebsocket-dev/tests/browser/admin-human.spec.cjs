@@ -2563,7 +2563,7 @@ for(const width of [390,1280])test('AC-439-CANCEL-TIME_'+width+' — cancelled c
  ];
  await booking(p,'bookingAdminQueueSubtab');await click(p,'bookingCancelledFilter');
  const list=p.locator('#bookingCancellationReviewList'),cards=list.locator('details[data-booking-id]');
- const order=()=>p.evaluate(()=>Array.from(document.querySelectorAll('#bookingCancellationReviewList details[data-booking-id]'),row=>row.dataset.bookingId));
+ const order=async()=>Array.from(await p.evaluate(()=>Array.from(document.querySelectorAll('#bookingCancellationReviewList details[data-booking-id]'),row=>row.dataset.bookingId)));
  await expect(cards).toHaveCount(5);
  await expect.poll(order).toEqual(['cancel-c','cancel-b','cancel-a','cancel-unknown','cancel-invalid']);
  for(const [id,stamp] of [['cancel-c','2026/12/24 20:00'],['cancel-b','2026/12/24 20:00'],['cancel-a','2026/12/24 19:00']]){
