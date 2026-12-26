@@ -28,13 +28,15 @@ function fixture() {
     MemberAdminBookingTechnicianLeave: { load: input => new Promise(resolve => pending.push({ input, resolve })) },
   };
   let renders = 0;
-  const rows = runInNewContext(
+  const { rows, update } = runInNewContext(
     'let primaryLeaveCalendarRequest = null;\n' +
+      app.slice(app.indexOf('  async function handleAdminRealtimeUpdate('), app.indexOf('  function startMemberPresencePolling(')) +
       app.slice(app.indexOf('  function primaryLeaveCalendarRows('), app.indexOf('  function renderBookingOverviewCalendar(')) +
-      '\nprimaryLeaveCalendarRows',
+      '\n({rows: primaryLeaveCalendarRows, update: handleAdminRealtimeUpdate})',
     { window, state, document: { getElementById: () => panel },
-      calendarMonthDates: () => ['2026-12-01', '2026-12-31'], renderBookingOverviewCalendar: () => renders++ });
-  return { window, state, panel, pending, rows: (reload = false) => structuredClone(rows('2026-12', reload)), renders: () => renders };
+      isBackgroundE2ERunner: () => false, refreshOpenMemberRecords: async () => {}, refreshMemberPresence: async () => {},
+      calendarMonthDates: () => ['2026-12-01', '2026-12-31'], renderBookingOverviewCalendar: () => { renders++; rows('2026-12'); } });
+  return { window, state, panel, pending, update, rows: (reload = false) => structuredClone(rows('2026-12', reload)), renders: () => renders };
 }
 
 test('AC505-CAL-UI-01 booking requests the ordered exclusive scope, never the unrestricted roster', async () => {
@@ -98,6 +100,22 @@ test('AC505-CAL-UI-03 changing store, generation, session, visibility or technic
   f.pending[0].resolve(exclusive);
   await flush();
   assert.deepEqual(f.rows().map(row => row.displayName), ['B']);
+});
+
+test('AC505-CAL-UI-05 same-store roster changes supersede an in-flight calendar, unrelated booking writes do not', async () => {
+  for (const event of ['booking.technician.availability.changed', 'booking.db.booking_settings.update', 'booking.db.booking_technicians.update']) {
+    const f = fixture();
+    f.rows();
+    await f.update({ reasons: ['realtime'], eventTypes: ['booking.db.bookings.insert'] });
+    assert.equal(f.pending.length, 1);
+    await f.update({ reasons: ['realtime'], eventTypes: [event, event] });
+    assert.equal(f.pending.length, 2);
+    f.pending[1].resolve({...exclusive, technicianIds:[other], technicianLeaves:[leave(other,'37')]});
+    await flush();
+    f.pending[0].resolve(exclusive);
+    await flush();
+    assert.deepEqual(f.rows().map(row => row.displayName), ['37']);
+  }
 });
 
 test('AC505-CAL-UI-04 the admin bridge pins the session and never silently broadens a named scope', async () => {

@@ -315,9 +315,11 @@ for (const width of [320, 1280]) test('AC505 booking month and day show only thi
   });
   const a=[leave('10'),leave('37')], other=leave('56'), b=leave('88');
   const reads=[];
+  let active=a;
   await page.route(host.base+'/fixture.js',async route=>{
     const response=await route.fetch();
-    await route.fulfill({response,body:(await response.text()).replace("const config={supabaseUrl:", "const config={business:'shop-a',supabaseUrl:")});
+    await route.fulfill({response,body:(await response.text()).replace("const config={supabaseUrl:", "const config={business:'shop-a',supabaseUrl:")
+      .replace('subscribeRealtime:()=>()=>{}','subscribeRealtime:(c,r,fn)=>{if(r===\'admin\'&&fn.name===\'handleAdminRealtimeUpdate\')window.calendarChanged=fn;return ()=>{};}')});
   });
   await page.route(host.base+'/functions/v1/booking-admin-api',async route=>{
     const body=route.request().postDataJSON();
@@ -328,7 +330,7 @@ for (const width of [320, 1280]) test('AC505 booking month and day show only thi
     expect(body.idToken).toBe('local-fixture');
     reads.push([body.business,body.scope]);
     if(body.scope!=='activity-exclusive')return ok({scope:'primary',technicianLeaves:[a[0]]});
-    const rows=body.business==='shop-b'?[b]:a;
+    const rows=body.business==='shop-b'?[b]:active;
     return ok({scope:body.scope,technicianIds:rows.map(row=>row.technicianId),technicianLeaves:[...rows].reverse()});
   });
   await openScopedTechnician(page,info);
@@ -352,6 +354,12 @@ for (const width of [320, 1280]) test('AC505 booking month and day show only thi
   }
   expect(reads.length).toBeGreaterThan(0);
   expect(reads.every(([business,scope])=>business==='shop-a'&&scope==='activity-exclusive')).toBe(true);
+  // A confirmed suspension updates the same month without requiring tab navigation.
+  active=[a[1]];
+  const before=reads.length;
+  await page.evaluate(()=>window.calendarChanged({reasons:['realtime'],eventTypes:['booking.technician.availability.changed']}));
+  await expect(markers).toHaveText(['活動專屬技師休假 · 37號技師']);
+  expect(reads).toHaveLength(before+1);
   // Reuse the same month and DOM so a cache keyed only by date cannot pass.
   const previousNames=await page.evaluate(()=>{
     const {config,idToken}=window.MemberSystem.getSession();

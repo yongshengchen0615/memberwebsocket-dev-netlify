@@ -2647,12 +2647,15 @@ test('AC505 native root booking calendar requests activity-exclusive leave for i
   technicianId:'10000000-0000-4000-8000-0000000000'+number,
   displayName:number+'號技師',startDate:date,endDate:date,
  }));
+ let revision='initial';
  const {calls}=await openRootPending(page,{
+  syncRevision:()=>revision,
   shop:'shop-a',featureOverrides:{technician:true},
   onLeaveCalendar:({r,ok,body})=>{
    expect(new URL(r.request().url()).pathname).toBe('/functions/v1/platform-api');
    if(body.scope!=='activity-exclusive')return ok({technicianLeaves:[{...rows[0],displayName:'未標範圍的名冊'}]});
-   return ok({scope:body.scope,technicianIds:rows.map(row=>row.technicianId),technicianLeaves:rows});
+   const current=revision==='initial'?rows:rows.slice(1);
+   return ok({scope:body.scope,technicianIds:current.map(row=>row.technicianId),technicianLeaves:current});
   },
   onEditList:({ok})=>ok({bookings:[],groups:{}}),
  });
@@ -2680,6 +2683,12 @@ test('AC505 native root booking calendar requests activity-exclusive leave for i
   expect(read).toMatchObject({business:'shop-a',surface:'admin',scope:'activity-exclusive'});
   expect(read).not.toHaveProperty('technicianIds');
  }
+ revision='technician-removed';
+ await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+ await expect(cell.locator('[data-calendar-technician-leave] span')).toHaveText(['活動專屬技師休假 · 37號技師']);
+ await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+ await expect.poll(()=>calls.filter(c=>c.action==='admin.bootstrap').length).toBeGreaterThanOrEqual(3);
+ expect(calls.filter(c=>c.action==='admin.booking.technician-leave.calendar')).toHaveLength(2);
  expect(await page.evaluate(()=>Boolean(window.testMerchantLiffUsed))).toBe(false);
 });
 
