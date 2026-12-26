@@ -19,15 +19,24 @@ async function expectedReject(action,regex){
  throw Error('EXPECTED_PERMISSION_OR_CONFLICT_REJECTION_NOT_OBSERVED');
 }
 async function stageWave(h,sessions,stage,phase,tasks,offered){
- const started=performance.now(),samples=[],durations=[],wall=[],errors=[];
+ const started=performance.now(),samples=[],durations=[],wall=[],errors=[],waitCategoryObservations={};
  let active=0,maxInFlight=0,completed=0,expectedRejected=0,attempts=0,cursor=0,stop=false,monitorDone=false;
  const physicalCount=Math.min(tasks.length,sessions.length,offered);
  const controls=sessions.slice(0,physicalCount);
  const enqueued=performance.now();
  const monitor=async()=>{
   while(!monitorDone){
-   const row=await one(h.db,"select count(*)::int n from pg_stat_activity where datname=current_database() and application_name='pressure-pg17-synthetic' and state='active'");
-   samples.push(row.n);await wait(10);
+   if(phase==='booking-create'){
+    // Aggregate only wait categories for the disposable pressure sessions.
+    // A null wait event means on-CPU or runnable, not measured CPU utilization.
+    const rows=(await h.db.query("select coalesce(wait_event_type,'on-CPU-or-runnable') category,count(*)::int n from pg_stat_activity where datname=current_database() and application_name='pressure-pg17-synthetic' and state='active' group by 1")).rows;
+    samples.push(rows.reduce((n,r)=>n+r.n,0));
+    for(const {category,n} of rows)waitCategoryObservations[category]=(waitCategoryObservations[category]||0)+n;
+   }else{
+    const row=await one(h.db,"select count(*)::int n from pg_stat_activity where datname=current_database() and application_name='pressure-pg17-synthetic' and state='active'");
+    samples.push(row.n);
+   }
+   await wait(10);
   }
  };
  const polling=monitor().catch(e=>{stop=true;errors.push('monitor:'+String(e.message).slice(0,200));});
@@ -42,11 +51,12 @@ async function stageWave(h,sessions,stage,phase,tasks,offered){
   finally{active--;durations.push(performance.now()-begin);wall.push(performance.now()-enqueued);}
  }});
  release();await Promise.allSettled(workers);monitorDone=true;await polling;
- const result={phase,offered_identity_limit:offered,distinct_task_identities:new Set(tasks.map(t=>t.who)).size,offered_tasks:tasks.length,attempted:attempts,completed,expectedRejected,unexpected:errors.length,physical_clients:physicalCount,distinct_backend_pids:new Set(controls.map(c=>c.pressurePid)).size,issued_in_flight_peak:maxInFlight,sampled_pg_active_peak:Math.max(0,...samples),active_samples:samples.length,request_latency:stats(durations),completion_from_enqueue_latency:stats(wall),elapsed_ms:Number((performance.now()-started).toFixed(2)),errors};
+ const result={phase,offered_identity_limit:offered,distinct_task_identities:new Set(tasks.map(t=>t.who)).size,offered_tasks:tasks.length,attempted:attempts,completed,expectedRejected,unexpected:errors.length,physical_clients:physicalCount,distinct_backend_pids:new Set(controls.map(c=>c.pressurePid)).size,issued_in_flight_peak:maxInFlight,sampled_pg_active_peak:Math.max(0,...samples),active_samples:samples.length,waitCategoryObservations,request_latency:stats(durations),completion_from_enqueue_latency:stats(wall),elapsed_ms:Number((performance.now()-started).toFixed(2)),errors};
  const bucket=stage.phaseSamples[phase]??={requestMs:[],completionMs:[]};
  bucket.requestMs.push(...durations);bucket.completionMs.push(...wall);
  const phaseWaves=stage.waves.filter(w=>w.phase===phase).concat(result);
- stage.phaseSummary[phase]={waves:phaseWaves.length,attempted:phaseWaves.reduce((n,w)=>n+w.attempted,0),completed:phaseWaves.reduce((n,w)=>n+w.completed,0),expectedRejected:phaseWaves.reduce((n,w)=>n+w.expectedRejected,0),unexpected:phaseWaves.reduce((n,w)=>n+w.unexpected,0),physicalClientsPeak:Math.max(...phaseWaves.map(w=>w.physical_clients)),issuedInFlightPeak:Math.max(...phaseWaves.map(w=>w.issued_in_flight_peak)),sampledPgActivePeak:Math.max(...phaseWaves.map(w=>w.sampled_pg_active_peak)),latency:stats(bucket.requestMs),completionLatency:stats(bucket.completionMs)};
+ const waits={};for(const wave of phaseWaves)for(const [k,v] of Object.entries(wave.waitCategoryObservations||{}))waits[k]=(waits[k]||0)+v;
+ stage.phaseSummary[phase]={waitCategoryObservations:waits,waves:phaseWaves.length,attempted:phaseWaves.reduce((n,w)=>n+w.attempted,0),completed:phaseWaves.reduce((n,w)=>n+w.completed,0),expectedRejected:phaseWaves.reduce((n,w)=>n+w.expectedRejected,0),unexpected:phaseWaves.reduce((n,w)=>n+w.unexpected,0),physicalClientsPeak:Math.max(...phaseWaves.map(w=>w.physical_clients)),issuedInFlightPeak:Math.max(...phaseWaves.map(w=>w.issued_in_flight_peak)),sampledPgActivePeak:Math.max(...phaseWaves.map(w=>w.sampled_pg_active_peak)),latency:stats(bucket.requestMs),completionLatency:stats(bucket.completionMs)};
  stage.waves.push(result);checkpoint();console.log('PRESSURE_WAVE '+JSON.stringify(result));
  if(errors.length)throw Error('PRESSURE_STOP '+errors[0]);
  assert.equal(completed,tasks.length);return result;
