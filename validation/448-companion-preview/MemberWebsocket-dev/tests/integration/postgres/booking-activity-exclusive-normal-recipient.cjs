@@ -73,7 +73,7 @@ test('AC505-068 actual root settlement attributes normal reward to the owner sel
   try{await db.exec(migration('20261226040500_booking_activity_exclusive_companion_bonus.sql'));}catch(e){if(e.code!=='ENOENT')throw e;}
   await db.query('select platform_private.persist_booking_companions($1,$2,$3,$4::jsonb,false)',[s,companion,m,JSON.stringify([firstItem,{...ordinaryItem,friendMemberId:b}])]);
   await db.query('select platform_private.persist_booking_companions($1,$2,$3,$4::jsonb,false)',[s,activityCompanion,m,JSON.stringify([firstItem,{...ordinaryItem,friendMemberId:b}])]);
-  const token='a'.repeat(64);
+  let token='a'.repeat(64);
   await db.query(`insert into platform_private.root_native_workbench_sessions(session_hash,actor,issued_at,tenant_id,surface,expires_at)
     values($1,$2,clock_timestamp(),$3,'admin',clock_timestamp()+interval '5 minutes')`,[token,root,t.id]);
   const confirm=async id=>(await one("update S.bookings set status='confirmed' where id=$1 returning updated_at::text",[id])).updated_at;
@@ -256,7 +256,15 @@ test('AC505-068 actual root settlement attributes normal reward to the owner sel
    const predicted=Math.floor(actualService.duration_minutes*(await ownerPreview(m,tech,2,actual)).companionRate/100);
    assert.equal(predicted,9);
    assert.equal((await one("select count(*)::int n from S.companion_booking_service_credits where booking_id=$1",[actual])).n,0);
-   const version=await confirm(actual);await complete(actual,version);
+   const version=await confirm(actual);
+   // The earlier valid expiry test revoked the root's original workbench.
+   // Keep the old session denial, then obtain a fresh synthetic workbench.
+   assert.equal((await one('select r.issued_at<=t.access_revoked_before invalid from platform_private.root_native_workbench_sessions r join platform_private.tenants t on t.id=r.tenant_id where r.session_hash=$1',[token])).invalid,true);
+   await assert.rejects(complete(actual,version),/BUSINESS_FORBIDDEN/);
+   token='b'.repeat(64);
+   await db.query(`insert into platform_private.root_native_workbench_sessions(session_hash,actor,issued_at,tenant_id,surface,expires_at)
+    values($1,$2,clock_timestamp(),$3,'admin',clock_timestamp()+interval '5 minutes')`,[token,root,t.id]);
+   await complete(actual,version);
    assert.deepEqual(await q("select member_id,minutes from S.service_time_entries where request_id=$1",['companion-service:'+actual]),[{member_id:m,minutes:predicted}]);
    await assert.rejects(complete(actual,version),/BOOKING_CONFLICT/);
    assert.deepEqual(await q("select member_id,minutes from S.service_time_entries where request_id=$1",['companion-service:'+actual]),[{member_id:m,minutes:predicted}]);
