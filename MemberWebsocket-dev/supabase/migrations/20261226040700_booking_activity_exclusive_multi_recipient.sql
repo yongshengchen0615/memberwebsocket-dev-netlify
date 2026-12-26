@@ -185,8 +185,10 @@ BEGIN
  END IF;
  d:=pg_get_functiondef(format('%I.complete_booking_with_rewards_request(uuid,timestamptz,text,text)',p_schema)::regprocedure);
  IF strpos(d,'booking_activity_exclusive_additional_awards')=0 THEN
-  d:=platform_private.friend_booking_bonus_replace_once(d,' return result;',
-   format(' result:=platform_private.booking_activity_exclusive_additional_awards(%L,p_booking_id,p_actor,result);%s return result;',p_schema,E'\n'));
+  anchor:=$tail$calendar_bonus_details=applied_bonuses
+    WHERE booking_id=p_booking_id;$tail$;
+  d:=platform_private.friend_booking_bonus_replace_once(d,anchor,
+   anchor||format(E'\n    result:=platform_private.booking_activity_exclusive_additional_awards(%L,p_booking_id,p_actor,result);',p_schema));
   EXECUTE d;
  END IF;
  FOREACH name IN ARRAY ARRAY['correct_completed_booking_request','root_correct_completed_booking_request'] LOOP
