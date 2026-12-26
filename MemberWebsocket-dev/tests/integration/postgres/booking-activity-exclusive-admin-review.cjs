@@ -64,6 +64,7 @@ test('AC505-073 PG17 explicit alternate designation in ordinary and root snapsho
   await db.exec(migration('20261226031000_booking_activity_exclusive_settings.sql'));
   await q("update S.booking_settings set max_party_size=2,primary_technician_ids=$1 where id=1",['{'+[tech,second].join(',')+'}']);
   await db.exec(migration('20261226040400_booking_activity_exclusive_normal_recipient.sql'));
+  await db.exec(migration('20261226113500_booking_exclusive_guest_settlement.sql'));
   await db.exec(migration('20261226040500_booking_activity_exclusive_companion_bonus.sql'));
   await db.exec(migration('20261204204600_booking_roster_internal_base_writers.sql').split('create function platform_private.install_booking_roster_internal_base_writers')[0]);
   await db.exec(migration('20261226040800_booking_activity_exclusive_admin_phone.sql').split('DO $admin_phone$')[0]);
@@ -106,6 +107,15 @@ test('AC505-073 PG17 explicit alternate designation in ordinary and root snapsho
    assert.deepEqual(await peopleRead(result.bookingId),[{position:1,technician_id:ordinary},{position:2,technician_id:second}]);
    assert.equal(result.settlement.serviceMinutes,0);
    assert.deepEqual(await q('select member_id,minutes from S.service_time_entries where request_id=$1',['booking-complete:'+result.bookingId]),[]);
+  });
+  await tests.test('AC448-G6 scalar designation held by unnamed guest never rewards the receipt owner, including replay',async()=>{
+   const r=await seed('d',b),people=[person(ordinary),person(tech)];
+   const result=await asAdmin(r,people,'16:00');
+   assert.deepEqual(await peopleRead(result.bookingId),[{position:1,technician_id:ordinary},{position:2,technician_id:tech}]);
+   assert.equal(result.settlement.serviceMinutes,0);
+   assert.equal((await asAdmin(r,people,'16:00')).alreadyApplied,true);
+   assert.deepEqual(await q('select member_id,minutes from S.service_time_entries where request_id=$1',['booking-complete:'+result.bookingId]),[]);
+   assert.deepEqual(await q('select member_id,amount from S.point_entries where request_id=$1',['booking-complete:'+result.bookingId]),[]);
   });
   await tests.test('required multi legacy flat payload must identify actual designation; single legacy still works',async()=>{
    const r=await seed('c',third);await assert.rejects(asRoot(r,[item],'14:00'),/BOOKING_PRIMARY_TECHNICIAN_REQUIRED/);

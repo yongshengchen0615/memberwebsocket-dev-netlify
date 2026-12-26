@@ -67,6 +67,7 @@ test('AC505-070 actual root settlement separately grants A and B own qualified s
   await q("update S.booking_settings set primary_technician_ids=$1 where id=1",['{'+[tech,second].join(',')+'}']);
   await q('update S.members set booking_require_primary_technician=false where id=$1',[m]);
   await db.exec(migration('20261226040400_booking_activity_exclusive_normal_recipient.sql'));
+  await db.exec(migration('20261226113500_booking_exclusive_guest_settlement.sql'));
   await db.exec(migration('20261226040500_booking_activity_exclusive_companion_bonus.sql'));
   try{await db.exec(migration('20261226040700_booking_activity_exclusive_multi_recipient.sql'));}catch(e){if(e.code!=='ENOENT')throw e;}
   await db.query('select platform_private.persist_booking_companions($1,$2,$3,$4::jsonb,false)',[s,booking,m,JSON.stringify([firstItem,{...bSecond,friendMemberId:b}])]);
