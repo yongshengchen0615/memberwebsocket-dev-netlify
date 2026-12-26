@@ -21,6 +21,50 @@ test('cancelled history is newest first', () => {
   assert.match(cancellation, /cancelledRows\.slice\(\)\.sort\(compareCancelledNewestFirst\)/);
 });
 
+test('AC-439-CANCEL-SORT: only actual cancellation timestamps determine newest first; missing last and stable ties',()=>{
+  const vm=require('node:vm');
+  const start=cancellation.indexOf('  function timestampValue(');
+  const end=cancellation.indexOf('  function renderActiveMode(',start);
+  assert.ok(start>=0&&end>start);
+  const context={};
+  vm.runInNewContext(cancellation.slice(start,end)+'\nthis.compare=compareCancelledNewestFirst;',context);
+  const row=(bookingId,bookingDate,cancelledAt,updatedAt='2026-12-26T23:59:00Z')=>({bookingId,bookingDate,cancelledAt,updatedAt,createdAt:updatedAt});
+  const rows=[
+    row('a','2026-12-30','2026-12-24T11:00:00Z'),
+    row('b','2026-12-27','2026-12-24T12:00:00Z'),
+    row('c','2026-12-27','2026-12-24T20:00:00+08:00'),
+    row('unknown','2026-12-31',null),
+    row('invalid','2026-12-29','not-a-time'),
+  ];
+  assert.deepEqual(rows.sort(context.compare).map(x=>x.bookingId),['c','b','a','unknown','invalid']);
+});
+
+test('AC-439-CANCEL-BOUND: ordinary history selects and orders cancellation rows before the bounded read',async()=>{
+  const vm=require('node:vm');
+  const api=fs.readFileSync(path.join(root,'supabase/functions/booking-api/index.ts'),'utf8');
+  const start=api.indexOf('async function adminCancelledBookings(');
+  const end=api.indexOf('\nasync function ',start+1);
+  assert.ok(start>=0&&end>start,'a scoped cancellation history reader is required');
+  const source=api.slice(start,end).replace('supabase: SupabaseClient','supabase').replace(': Promise<Json[]>','');
+  const calls=[];
+  const data=[{id:'most-recent-cancel'}];
+  const query={
+    select(fields){calls.push(['select',fields]);return this;},
+    eq(key,value){calls.push(['eq',key,value]);return this;},
+    gte(key,value){calls.push(['gte',key,value]);return this;},
+    order(key,options){calls.push(['order',key,options.ascending,options.nullsFirst??null]);return this;},
+    limit(value){calls.push(['limit',value]);return this;},
+    then(resolve){resolve({data,error:null});},
+  };
+  const context={taipeiDate:()=> '2026-12-26',addDays:(_d,n)=>{assert.equal(n,-7);return '2026-12-19';},mapDatabaseError:e=>e,managementBookingRows:async(_db,rows)=>rows};
+  vm.runInNewContext(source+'\nthis.read=adminCancelledBookings;',context);
+  const result=await context.read({from(table){assert.equal(table,'bookings');return query;}});
+  assert.deepEqual(result,data);
+  assert.deepEqual(calls.slice(1),[['eq','status','cancelled'],['gte','booking_date','2026-12-19'],
+    ['order','cancelled_at',false,false],['order','booking_date',false,null],['order','id',false,null],['limit',400]]);
+  assert.match(api,/if\s*\(body\.historyView\s*===\s*["']cancelled["']\)\s*return\s+\{\s*bookings:\s*await adminCancelledBookings\(supabase\)\s*\}/);
+});
+
 test('admin loader versions force clients to receive the latest sorting code', () => {
   assert.match(loader, /layout-stability-20261001-1/);
   assert.match(adminHtml, /booking-panel\.js\?v=[^"']+/);

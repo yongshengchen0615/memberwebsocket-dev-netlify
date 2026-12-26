@@ -2923,6 +2923,39 @@ test('native cancellation history refreshes once from scoped workbench revision 
  expect(calls.filter(c=>c.action==='admin.booking.cancellation.review')).toHaveLength(0);
 });
 
+for(const width of [390,1280])test('AC-439-CANCEL-TIME native root '+width+' — same collapsed time and sync order',async({page})=>{
+ await page.setViewportSize({width,height:844});
+ let revision='initial';
+ const row=(id,bookingDate,cancelledAt,updatedAt='2026-12-25T00:00:00Z')=>({bookingId:id,bookingDate,cancelledAt,updatedAt,status:'cancelled',memberDisplayName:'合成會員',startTime:'09:00',endTime:'10:00',items:[{serviceTitle:'合成服務',quantity:1}]});
+ let records=[
+  row('cancel-a','2026-12-30','2026-12-24T11:00:00Z'),
+  row('cancel-b','2026-12-27','2026-12-24T12:00:00Z'),
+  row('cancel-c','2026-12-27','2026-12-24T12:00:00Z'),
+  row('cancel-unknown','2026-12-31',null,'2026-12-26T23:59:00Z'),
+  row('cancel-invalid','2026-12-29','not-a-time','2026-12-26T23:58:00Z'),
+ ];
+ const {queueTab,calls}=await openRootPending(page,{syncRevision:()=>revision,onCancellation:({ok,body,shop})=>{
+  expect(body).toMatchObject({business:shop,surface:'admin',view:'history'});
+  return ok({cancellationMode:'direct',records});
+ }});
+ await queueTab.click();await page.locator('#bookingCancelledFilter').click();
+ const list=page.locator('#bookingCancellationReviewList'),cards=list.locator('details[data-booking-id]');
+ const order=()=>cards.evaluateAll(rows=>rows.map(row=>row.dataset.bookingId));
+ await expect(cards).toHaveCount(5);
+ await expect.poll(order).toEqual(['cancel-c','cancel-b','cancel-a','cancel-unknown','cancel-invalid']);
+ for(const [id,stamp] of [['cancel-c','2026/12/24 20:00'],['cancel-b','2026/12/24 20:00'],['cancel-a','2026/12/24 19:00']]){
+  const card=list.locator('[data-booking-id="'+id+'"]');
+  await expect(card).not.toHaveAttribute('open','');
+  await expect(card.locator('summary')).toContainText('取消時間：'+stamp);
+ }
+ for(const id of ['cancel-unknown','cancel-invalid'])await expect(list.locator('[data-booking-id="'+id+'"] summary')).not.toContainText('取消時間：');
+ records=[...records,row('cancel-new','2026-12-26','2026-12-24T13:00:00Z')];revision='booking-changed';
+ await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+ await expect.poll(order).toEqual(['cancel-new','cancel-c','cancel-b','cancel-a','cancel-unknown','cancel-invalid']);
+ await expect(list.locator('[data-booking-id="cancel-new"] summary')).toContainText('取消時間：2026/12/24 21:00');
+ expect(calls.filter(c=>c.action==='admin.booking.cancellation.review')).toHaveLength(0);
+});
+
 test('native cancellation history coalesces revisions during a read and discards superseded and closed-view results',async({page})=>{
  let reads=0;
  const held=Promise.withResolvers(),late=Promise.withResolvers();
