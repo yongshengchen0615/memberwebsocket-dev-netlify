@@ -169,7 +169,8 @@
       if(sequence===state.rewardQuoteSequence&&state.rewardPreviewValid&&quoteKey===ownerRewardQuoteKey()){
         const preview=result?.ownerRewardPreview;
         if(preview&&typeof preview==='object')state.ownerRewardPreview={quoteKey,friendRewards:Array.isArray(preview.friendRewards)?preview.friendRewards:[],
-          activityMinutes:preview.activityMinutes,activityPoints:Array.isArray(preview.activityPoints)?preview.activityPoints:[]};
+          activityMinutes:preview.activityMinutes,activityPoints:Array.isArray(preview.activityPoints)?preview.activityPoints:[],
+          companionRate:preview.companionRate,companionMinutesByPosition:preview.companionMinutesByPosition};
       }
       updateSelectionSummary();
       return result;
@@ -763,6 +764,8 @@
     select.value = state.participantFriends[index] || '';
     select.addEventListener('change', () => {
       state.participantFriends[index] = select.value;
+      state.ownerRewardPreview=null;
+      state.rewardQuoteSequence++;
       const friend = friendFor(index);
       state.participantGenders[index] = friend?.gender || '';
       reconcileParticipantTechnicians();
@@ -1984,6 +1987,22 @@
       .map(row=>({minutes:row.minutes,names:[...row.names]}));
   }
 
+  function eligibleCompanionRewardMinutes(){
+    const preview=eligibleOwnerRewardPreview(),rate=preview?.companionRate,quoted=preview?.companionMinutesByPosition;
+    if(!Number.isSafeInteger(rate)||rate<=0||rate>100||!Array.isArray(quoted)||quoted.length!==state.partySize-1)return 0;
+    let total=0;const used=new Set();
+    for(let index=1;index<state.partySize;index++){
+      const id=state.participantFriends[index],friend=friendFor(index);
+      if(!id)continue;
+      if(!friend||used.has(id))return 0;
+      used.add(id);
+      const minutes=quoted[index-1];
+      if(!Number.isSafeInteger(minutes)||minutes<0)return 0;
+      total+=minutes;
+    }
+    return Math.floor(total*rate/100);
+  }
+
   function renderBookingRewardSummary() {
     const summary = document.getElementById('bookingRewardSummary');
     if (!summary) return;
@@ -2000,12 +2019,13 @@
       rows.push({name,points});
     }
     const friendGroups=eligibleOwnerFriendRewardGroups();
+    const companionMinutes=eligibleCompanionRewardMinutes();
     const ownerPreview=window.BusinessContext?.allows?.('calendar')===true?eligibleOwnerRewardPreview():null;
     const activityMinutes=Number.isSafeInteger(ownerPreview?.activityMinutes)&&ownerPreview.activityMinutes>0?ownerPreview.activityMinutes:0;
     const activityPoints=window.BusinessContext?.allows?.('points')===true?(ownerPreview?.activityPoints||[]).filter(row=>
       Number.isSafeInteger(row?.points)&&row.points>0&&typeof row.pointCardTitle==='string'&&row.pointCardTitle.trim()):[];
     summary.replaceChildren();
-    const hasRewards=rows.length||friendGroups.length||activityMinutes||activityPoints.length;
+    const hasRewards=rows.length||friendGroups.length||activityMinutes||activityPoints.length||companionMinutes;
     summary.classList.toggle('hidden',!hasRewards);
     if(!hasRewards)return;
     const title=document.createElement('strong');
@@ -2059,6 +2079,13 @@
         box.append(line,names);
       }
       summary.append(box);
+    }
+    if(companionMinutes>0){
+      const box=document.createElement('div');
+      box.className='booking-reward-friends';
+      const line=document.createElement('strong');
+      line.textContent=`好友同行加贈時數 +${companionMinutes} 分鐘（本人）`;
+      box.append(line);summary.append(box);
     }
     summary.append(note);
   }

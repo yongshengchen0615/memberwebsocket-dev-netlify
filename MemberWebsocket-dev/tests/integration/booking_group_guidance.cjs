@@ -888,3 +888,49 @@ test('AC448-FRIEND-UI-01 actual owner quote names are grouped without companion 
   assert.ok(summary.classList.contains('hidden'));assert.doesNotMatch(summary.textContent,/撤權後舊回覆/);
  }finally{f.dom.window.close();}
 });
+
+test('AC448-COMPANION-UI-01 only selected accepted companions contribute once to owner aggregate; stale and unknown values disappear',async()=>{
+ const svc='20000000-0000-4000-8000-000000000001';
+ const b='20000000-0000-4000-8000-000000000006',c='20000000-0000-4000-8000-000000000007';
+ const features={enabled:true,features:['membership','booking','points','calendar']};
+ let companionMinutesByPosition=[5,5];
+ const f=await setup(3,3,[{id:b,name:'合成甲',gender:'male'},{id:c,name:'合成乙',gender:'male'}],{
+  rewardPreview:features,slotResponse:()=>({slots:[],settings:{},ownerRewardPreview:{companionRate:11,companionMinutesByPosition}}),
+  settings:{primaryTechnicianIds:['tech-1'],requirePrimaryTechnician:false},
+  technicians:['tech-1','tech-2','tech-3'].map(technicianId=>({technicianId,name:technicianId,isActive:true,gender:'male'})),
+  services:[{serviceId:svc,title:'服務',serviceType:'腳底',durationMinutes:5,isActive:true,priceAmount:800,countsTowardMembership:true}]
+ });
+ try{
+  const w=f.w,date='2099-12-01',summary=w.document.getElementById('bookingRewardSummary');
+  w.document.getElementById('bookingDate').value=date;
+  w.dispatchEvent(new w.CustomEvent('booking:date-technicians-updated',{detail:{date,technicianIds:['tech-1','tech-2','tech-3'],selectedTechnicianIds:['tech-1','tech-2','tech-3']}}));
+  const change=(index,selector,value)=>{const select=f.card(index).querySelector(selector);assert.ok(select,selector);select.value=value;select.dispatchEvent(new w.Event('change',{bubbles:true}));};
+  change(0,'.participant-gender-field select','male');
+  change(0,'.participant-technician-field select','tech-1');
+  w.dispatchEvent(new w.CustomEvent('booking:selection-changed',{detail:{items:[{serviceId:svc,quantity:1}]}}));
+  for(const [index,id,tech] of [[1,b,'tech-2'],[2,c,'tech-3']]){
+    change(index,'.participant-friend-field select',id);
+    change(index,'.participant-technician-field select',tech);
+    f.card(index).querySelector('.service-add-button').click();
+  }
+  const quote=()=>w.BookingSystem.request({supabaseUrl:'https://fixture.supabase.co',supabasePublishableKey:'fixture-key'},'member','fixture-token','user.booking.slots',{bookingDate:date,items:[{serviceId:svc,quantity:1}]});
+  await quote();
+  assert.match(summary.textContent,/好友同行加贈時數 \+1 分鐘（本人）/,'aggregate floor, not per friend floor');
+  const scoped=f.calls.filter(call=>call.action==='user.booking.group.slots').at(-1);
+  assert.ok(scoped.payload.participants.every(part=>!('friendMemberId'in part)));
+  change(2,'.participant-friend-field select','');
+  assert.doesNotMatch(summary.textContent,/好友同行加贈時數/);
+  change(2,'.participant-gender-field select','male');
+  change(2,'.participant-technician-field select','tech-3');
+  await quote();
+  assert.doesNotMatch(summary.textContent,/好友同行加贈時數/,'guest does not earn owner bonus');
+  change(2,'.participant-friend-field select',c);
+  change(2,'.participant-technician-field select','tech-3');
+  companionMinutesByPosition=[5,null];await quote();
+  assert.doesNotMatch(summary.textContent,/好友同行加贈時數/,'unknown selected friend total cannot be promised');
+  companionMinutesByPosition=[5,5];await quote();
+  assert.match(summary.textContent,/好友同行加贈時數 \+1 分鐘（本人）/);
+  features.enabled=false;w.dispatchEvent(new w.Event('business:features-changed'));
+  assert.ok(summary.classList.contains('hidden'));
+ }finally{f.dom.window.close();}
+});

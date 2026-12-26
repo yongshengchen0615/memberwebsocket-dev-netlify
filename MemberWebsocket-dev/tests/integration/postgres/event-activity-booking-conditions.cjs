@@ -520,6 +520,7 @@ test('PG17 AC-PARTY-001..008: real booking eligibility, tenant isolation, defaul
       const stored=(await get('select tier_bonus_details from '+s+'.booking_completion_settlements where booking_id=$1',[booking])).tier_bonus_details;
       assert.deepEqual(stored,original,'preview and later configuration never rewrite actual history');
       assert.equal((await get("select has_function_privilege('anon',$1,'execute') ok",[s+'.booking_owner_activity_reward_preview(uuid,uuid,date,integer,jsonb)'])).ok,false);
+      try{await h.db.exec(sql('20261226042300_booking_owner_companion_reward_preview.sql'));}catch(e){if(e.code!=='ENOENT')throw e;}
       const created=await h.approve('U'+'c'.repeat(32),'activity-preview-'+uuid().slice(0,8));
       for(const fn of ['booking_owner_activity_reward_preview(uuid,uuid,date,integer,jsonb)','booking_owner_rewards_preview(uuid,uuid,date,integer,jsonb,integer,uuid)']){
         const name=created.runtime_schema+'.'+fn;

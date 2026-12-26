@@ -33,9 +33,9 @@ const group=()=>({
 });
 test('AC448-FRIEND-READ-01 existing quote uses authenticated owner and actual counted items, never companion identity or unverified percentages',async()=>{
  const h=await setup(),calls=[];
- const client={rpc:async(name,args)=>{calls.push([name,plain(args)]);return {data:{friendRewards:[{minutes:6,names:['QA inviter'],tierKey:'private',id:'private'},{minutes:0,names:['bad']},{minutes:5,names:[]}],activityMinutes:12,activityPoints:[{pointCardTitle:'QA card',points:2,id:'private'},{pointCardTitle:'bad',points:0}]},error:null};}};
+ const client={rpc:async(name,args)=>{calls.push([name,plain(args)]);return {data:{friendRewards:[{minutes:6,names:['QA inviter'],tierKey:'private',id:'private'},{minutes:0,names:['bad']},{minutes:5,names:[]}],activityMinutes:12,activityPoints:[{pointCardTitle:'QA card',points:2,id:'private'},{pointCardTitle:'bad',points:0}],companionRate:11},error:null};}};
  const selected=group();selected.memberId='untrusted-owner';selected.staffParticipants[0].memberId='untrusted-owner';
- assert.deepEqual(plain(await h.context.readOwnerRewardPreview(client,{id:owner},selected,'2026-12-28','',true)),{friendRewards:[{minutes:6,names:['QA inviter']}],activityMinutes:12,activityPoints:[{pointCardTitle:'QA card',points:2}]});
+ assert.deepEqual(plain(await h.context.readOwnerRewardPreview(client,{id:owner},selected,'2026-12-28','',true)),{friendRewards:[{minutes:6,names:['QA inviter']}],activityMinutes:12,activityPoints:[{pointCardTitle:'QA card',points:2}],companionRate:11,companionMinutesByPosition:[90]});
  assert.deepEqual(calls,[['booking_owner_rewards_preview',{p_owner:owner,p_technician:A,p_date:'2026-12-28',p_party:2,p_items:[{service_id:'s1',quantity:2,unit_price:100,duration_minutes:30,service_type:'QA',counts_toward_membership:true},{service_id:'s2',quantity:1,unit_price:150,duration_minutes:50,service_type:'Other',counts_toward_membership:false}],p_service_minutes:60,p_booking:null}]]);
  selected.staffParticipants[0].technicianId=B;
  assert.equal(await h.context.readOwnerRewardPreview(client,{id:owner},selected,'2026-12-28','',true),undefined);

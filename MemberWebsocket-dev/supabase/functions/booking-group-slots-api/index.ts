@@ -289,6 +289,24 @@ async function readOwnerRewardPreview(supabase:ReturnType<typeof db>,member:any,
       Number.isSafeInteger(row?.points)&&row.points>0&&typeof row.pointCardTitle==="string"&&row.pointCardTitle.trim()!=="")
       .map((row:any)=>({pointCardTitle:row.pointCardTitle,points:row.points}));
     if(activityPoints.length)preview.activityPoints=activityPoints;
+    if(Number.isSafeInteger(result.data.companionRate)&&result.data.companionRate>0&&result.data.companionRate<=100&&group.staffParticipants.length===group.participants.length){
+      const companionMinutesByPosition=group.staffParticipants.slice(1).map((participant:any)=>{
+        if(!Array.isArray(participant.items)||!Array.isArray(participant.services))return null;
+        const known=new Map(participant.services.map((service:any)=>[String(service.id),service]));
+        let qualified=0;
+        for(const item of participant.items){
+          const service:any=known.get(String(item.serviceId)),quantity=Number(item.quantity),duration=Number(service?.duration_minutes);
+          if(service?.is_active!==true||typeof service.counts_toward_membership!=="boolean"||
+             !Number.isSafeInteger(quantity)||quantity<1||quantity>2||!Number.isSafeInteger(duration)||duration<1)return null;
+          if(service.counts_toward_membership)qualified+=duration*quantity;
+        }
+        return Number.isSafeInteger(qualified)&&qualified>=0&&qualified<=1440?qualified:null;
+      });
+      if(companionMinutesByPosition.length){
+        preview.companionRate=result.data.companionRate;
+        preview.companionMinutesByPosition=companionMinutesByPosition;
+      }
+    }
     return Object.keys(preview).length?preview:undefined;
   }catch(_){return undefined;}finally{if(timer!==undefined)clearTimeout(timer);}
 }
