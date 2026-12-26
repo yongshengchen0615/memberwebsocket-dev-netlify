@@ -29,6 +29,7 @@ test('booking calendar starts all independent scoped reads before waiting for se
   assert.deepEqual([...read].sort(),['booking_settings','bookings','calendar_items','member_booking_tier_privileges','platform_member_booking_technician_closed_dates'].sort());
  }finally{letSettingsComplete();}
  const data=await pending;
+ assert.ok(read.includes('platform_member_booking_technician_closed_dates'));
  assert.equal(data.earliestBookingDate,'2026-12-04');
  assert.equal(data.latestBookingDate,'2026-12-13');
  assert.deepEqual(Array.from(data.allTechnicianLeaveDates),['2026-12-10']);
@@ -81,11 +82,11 @@ test('staff leave calendar remains a separately authorized minimal projection fo
  assert.equal(result.status,200);
  assert.deepEqual(await result.json(),{ok:true,data:{month:'2026-12',technicianLeave:[],bookableTechniciansByDate:{'2026-12-02':['林技師']}}});
  assert.deepEqual(reads,[['platform_member_booking_date_technicians',{
-  p_start_date:'2026-12-01',p_end_date:'2026-12-31',
+  p_start_date:'2026-12-01',p_end_date:'2026-12-31',p_member_id:'member',
  }]],'ignore caller-supplied tenant and range');
  const overnight=await call('2026-11');
  assert.equal(overnight.status,200);
- assert.deepEqual(reads.at(-1)[1],{p_start_date:'2026-11-30',p_end_date:'2026-11-30'},
+ assert.deepEqual(reads.at(-1)[1],{p_start_date:'2026-11-30',p_end_date:'2026-11-30',p_member_id:'member'},
   'an overnight business day may still be in the previous calendar month');
  assert.deepEqual((await (await call('2026-10')).json()).data,{month:'2026-10',technicianLeave:[]});
  assert.equal(reads.length,2,'historical months do not read private staff data');
@@ -125,8 +126,8 @@ test('primary and collective leave block only scoped days and never reveal staff
  assert.doesNotMatch(JSON.stringify(optional),/private/);
  required=true;
  const mandatory=await context.loadCalendar(db,'2026-12','joined-member');
- assert.deepEqual(calls,[['platform_member_booking_technician_closed_dates',{p_start_date:'2026-12-01',p_end_date:'2026-12-31'}],
-  ['platform_member_booking_technician_closed_dates',{p_start_date:'2026-12-01',p_end_date:'2026-12-31'}]]);
+ assert.deepEqual(calls,[['platform_member_booking_technician_closed_dates',{p_start_date:'2026-12-01',p_end_date:'2026-12-31',p_member_id:'joined-member'}],
+  ['platform_member_booking_technician_closed_dates',{p_start_date:'2026-12-01',p_end_date:'2026-12-31',p_member_id:'joined-member'}]]);
  assert.deepEqual(Array.from(mandatory.primaryTechnicianLeaveDates),['2026-12-01','2026-12-02','2026-12-03','2026-12-05']);
  assert.doesNotMatch(JSON.stringify(mandatory),/technicianId|displayName|private/);
  unavailable=true;
@@ -215,4 +216,18 @@ test('restricted calendar hides days without assigned on-duty staff and never re
  const unrestrictedOptOut=await ctx.loadCalendar(db,'2026-12','verified',null,true);
  assert.ok(!unrestrictedOptOut.allTechnicianLeaveDates.includes('2026-12-03'),'legacy unrestricted unknown roster is not affirmative closure');
 
+});
+
+test('AC505-055 scoped calendar routing keeps verified member ID and ignores caller tenant',()=>{
+ const runtime=fs.readFileSync(path.resolve(__dirname,'../supabase/functions/_shared/business-runtime.ts'),'utf8');
+ const start=runtime.indexOf("if(name==='platform_member_optional_booking_closed_dates'");
+ const end=runtime.indexOf("if(name==='platform_booking_legacy_closures'",start);
+ assert.ok(start>=0&&end>start);
+ const routed=new Function('name','params','current','control',runtime.slice(start,end));
+ const invoke=(name,params)=>routed(name,params,{id:'verified-shop'},()=>({rpc:(rpc,args)=>({rpc,args})}));
+ for(const name of ['platform_member_booking_technician_closed_dates','platform_member_booking_date_technicians']){
+  const params={p_tenant_id:'forged-shop',p_member_id:'verified-member',p_start_date:'2026-12-01',p_end_date:'2026-12-31'};
+  assert.deepEqual(invoke(name,params),{rpc:name,args:{p_tenant_id:'verified-shop',p_member_id:'verified-member',p_start_date:params.p_start_date,p_end_date:params.p_end_date}});
+  assert.equal(Object.hasOwn(invoke(name,{p_start_date:params.p_start_date,p_end_date:params.p_end_date}).args,'p_member_id'),false,'cached caller keeps legacy argument shape');
+ }
 });

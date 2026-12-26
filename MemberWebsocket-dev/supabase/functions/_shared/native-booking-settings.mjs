@@ -36,6 +36,9 @@ export function nativeBookingInput(body,{record,nativeDate,uuid}) {
     const span=day(endDate)-day(startDate);
     if(!integer(span,0,365*86400000))
       throw new PlatformError(400,'INVALID_TECHNICIAN_LEAVE_RANGE','無法確認要顯示的技師休假日期。');
+    if(scope==='activity-exclusive')return {startDate,endDate,primaryOnly:false,scope};
+    if(scope!==undefined&&scope!=='primary')
+      throw new PlatformError(400,'INVALID_TECHNICIAN_LEAVE_SCOPE','無法確認要顯示的技師休假範圍。');
     return {startDate,endDate,primaryOnly:scope==='primary'};
   }
   if(nativeBookingReads.has(action))return {};

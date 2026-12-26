@@ -410,6 +410,20 @@ jobs:
           MemberWebsocket-dev/tests/integration/postgres/platform-default-admin-login.cjs
           MemberWebsocket-dev/tests/integration/postgres/merchant-notification-recipients.cjs
           MemberWebsocket-dev/tests/integration/postgres/booking-risk.cjs
+          MemberWebsocket-dev/tests/integration/postgres/booking-activity-exclusive-settings.cjs
+          MemberWebsocket-dev/tests/integration/postgres/booking-activity-exclusive-dates.cjs
+          MemberWebsocket-dev/tests/integration/postgres/booking-activity-exclusive-member-guard.cjs
+          MemberWebsocket-dev/tests/integration/postgres/booking-activity-exclusive-slot-plan.cjs
+          MemberWebsocket-dev/tests/integration/postgres/booking-activity-exclusive-writers.cjs
+          MemberWebsocket-dev/tests/integration/postgres/booking-activity-exclusive-member-management.cjs
+          MemberWebsocket-dev/tests/integration/postgres/booking-activity-exclusive-root-resources.cjs
+          MemberWebsocket-dev/tests/integration/postgres/booking-activity-exclusive-normal-recipient.cjs
+          MemberWebsocket-dev/tests/integration/postgres/booking-activity-exclusive-multi-recipient.cjs
+          MemberWebsocket-dev/tests/integration/postgres/booking-activity-exclusive-admin-phone.cjs
+          MemberWebsocket-dev/tests/integration/postgres/booking-activity-exclusive-admin-review.cjs
+          MemberWebsocket-dev/tests/integration/postgres/booking-activity-exclusive-admin-edits.cjs
+          MemberWebsocket-dev/tests/integration/frontdesk_booking_edit_sql.cjs
+          MemberWebsocket-dev/tests/integration/root_native_booking_completion.cjs
           MemberWebsocket-dev/tests/integration/postgres/feature-dependencies.cjs
           MemberWebsocket-dev/tests/integration/postgres/booking-phone.cjs
           MemberWebsocket-dev/tests/integration/postgres/booking-roster-contention.cjs

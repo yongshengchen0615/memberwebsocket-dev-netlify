@@ -148,6 +148,17 @@ html[data-theme] #calendarItemVisibilityPolicy {
   line-height: 1.35;
   overflow-wrap: anywhere;
 }
+.calendar-exclusive-leave-caption { font-weight: inherit; }
+@media (max-width: 680px) {
+  #bookingOverviewCalendarGrid .calendar-technician-leave-markers span {
+    padding-inline: 1px;
+    border-inline-start-width: 2px;
+    text-align: center;
+    text-wrap: balance;
+  }
+  .calendar-exclusive-leave-caption { display: block; font-weight: 600; }
+  .calendar-exclusive-leave-caption bdi { display: none; }
+}
 .calendar-technician-leave-names {
   margin: 0;
   padding-inline-start: 1.2rem;

@@ -598,7 +598,7 @@ test('optional designated primary does not filter or lock other authorized worki
  const f=optionalPrimaryFixture();try{
   f.update({settings:{...settings,requirePrimaryTechnician:false},technicians:[primary,other]});
   assert.ok(f.input('a')&&!f.input('a').checked&&!f.input('a').disabled);
-  assert.match(f.input('a').closest('label').textContent,/主要技師/);
+  assert.match(f.input('a').closest('label').textContent,/活動專屬技師/);
   assert.ok(f.input('b')&&!f.input('b').disabled);
   f.state.technicianLeaveMonth='2026-12';f.state.workingTechnicianIdsByDate={'2026-12-24':['b'],'2026-12-25':['a','b']};
   f.input('b').click();assert.deepEqual(Array.from(f.selectedFilterIds()),['b']);assert.equal(f.dateMatchesTechnicians('2026-12-24'),true);
@@ -612,7 +612,7 @@ test('unassigned optional designation is marked but never selectable or included
  const f=optionalPrimaryFixture();try{
   f.update({settings:{...settings,requirePrimaryTechnician:false},technicians:[other]});
   assert.ok(f.input('a')&&f.input('a').disabled&&!f.input('a').checked);
-  assert.match(f.input('a').closest('label').textContent,/10（主要技師）/);
+  assert.match(f.input('a').closest('label').textContent,/10（活動專屬技師）/);
   assert.ok(f.input('b')&&!f.input('b').disabled);
   assert.equal(f.selectedFilterIds().length,0);
   f.input('a').click();assert.equal(f.selectedFilterIds().length,0);

@@ -23,7 +23,7 @@ export async function groupDetails(
   supabase: SupabaseClient,
   body: Record<string, any>,
   createError: (status:number,code:string,message:string)=>Error,
-): Promise<{bookingGroups:Record<string,any>; primaryTechnicianId?:string; storeServiceMinutes?:number}> {
+): Promise<{bookingGroups:Record<string,any>; primaryTechnicianId?:string; primaryTechnicianIds?:string[]; storeServiceMinutes?:number}> {
   const rawIds = Array.isArray(body.bookingIds) ? body.bookingIds : [];
   const bookingIds = [...new Set(rawIds.map((id) => asText(id, 60)).filter(Boolean))];
   if (!bookingIds.length) return { bookingGroups: {} };
@@ -32,7 +32,7 @@ export async function groupDetails(
   }
 
   const [settingsResult, storeResult, participantsResult,recipientResult] = await Promise.all([
-    supabase.from("booking_settings").select("primary_technician_id").eq("id", 1).single(),
+    supabase.from("booking_settings").select("primary_technician_id,primary_technician_ids").eq("id", 1).single(),
     supabase.from("booking_services").select("duration_minutes").eq("id", STORE_SERVICE_ID).maybeSingle(),
     supabase.from("booking_participants")
       .select("id,booking_id,position,technician_id,gender,member_note,companion_selected,friend:members!booking_participants_friend_member_id_fkey(display_name),booking_technicians(name)")
@@ -44,6 +44,10 @@ export async function groupDetails(
   if (storeResult.error) throw createError(500, "DATABASE_ERROR", "無法讀取店內服務時間。");
 
   const primaryTechnicianId = String(settingsResult.data?.primary_technician_id || "");
+  const primaryTechnicianIds = Array.isArray(settingsResult.data?.primary_technician_ids)
+    ? [...new Set<string>(settingsResult.data.primary_technician_ids.filter((id:unknown)=>typeof id==="string"&&isUuid(id)))]
+    : primaryTechnicianId ? [primaryTechnicianId] : [];
+  const activityExclusiveIds = new Set(primaryTechnicianIds);
   const storeServiceMinutes = Math.max(0, Number(storeResult.data?.duration_minutes || 0));
   const participants = participantsResult.data || [];
   const companionPreview = bookingIds.length===1 && participants.some((p:any)=>p.companion_selected===true)
@@ -83,7 +87,7 @@ export async function groupDetails(
       friendName: String((row.friend as any)?.display_name || ''),
       companionSelected: row.companion_selected===true,
       technicianName: technicianId ? String((row.booking_technicians as any)?.name || "未命名技師") : "現場安排",
-      isPrimaryTechnician: Boolean(technicianId && technicianId === primaryTechnicianId),
+      isPrimaryTechnician: Boolean(technicianId && activityExclusiveIds.has(technicianId)),
       items,
       serviceMinutes,
       storeServiceMinutes,
@@ -101,11 +105,12 @@ export async function groupDetails(
       serviceRecipientMemberCode:(recipients.get(bookingId) as any)?.member_code||"",
       serviceRecipientName:(recipients.get(bookingId) as any)?.display_name||"",
       normalRewardFriend:companionPreview.data?.[bookingId]||null,
+      primaryTechnicianIds,
       partySize: rows.length,
       participants: rows,
       totalDurationMinutes: rows.reduce((max, row) => Math.max(max, Number(row.totalMinutes || 0)), 0),
       totalAmount: rows.reduce((sum, row) => sum + Number(row.amount || 0), 0),
     };
   }
-  return { bookingGroups, primaryTechnicianId, storeServiceMinutes };
+  return { bookingGroups, primaryTechnicianId, primaryTechnicianIds, storeServiceMinutes };
 }

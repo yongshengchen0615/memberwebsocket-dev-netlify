@@ -6,9 +6,11 @@ const path = require('node:path');
 const ROOT = path.resolve(__dirname, '..', '..');
 const workflow = fs.readFileSync(path.join(ROOT, '.github/workflows/test-memberwebsocket-dev.yml'), 'utf8');
 
-test('DOM integration partitions preserve every established command within the existing time limit', () => {
+test('DOM integration partitions preserve every established command; only extended receives twelve minutes', () => {
   const integration = workflow.split('\n  integration:')[1].split('\n  browser-e2e:')[0];
-  assert.match(integration, /timeout-minutes: 8\n/);
+  assert.deepEqual([...integration.matchAll(/^\s*timeout-minutes: (.+)$/gm)].map(match => match[1]), [
+    "${{ matrix.suite == 'extended' && 12 || 8 }}",
+  ], 'Only extended receives twelve minutes; every other DOM partition remains at eight');
   assert.match(integration, /fail-fast: false\n/);
   assert.match(integration, /suite: \[core, frontdesk-access, frontdesk-api, frontdesk-ui, frontdesk-login, technician-portal, extended\]/);
   for (const suite of ['core','frontdesk-access','frontdesk-api','frontdesk-ui','frontdesk-login','technician-portal','extended']) {

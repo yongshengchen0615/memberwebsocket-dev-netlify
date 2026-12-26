@@ -1114,18 +1114,18 @@ test('root catalog, snapshot policy and technician scheduling remain merchant sc
   expect((await h.call({...rosterCreate,business:second.slug})).status).toBe(409);
   expect((await h.call({...rosterCreate,business:second.slug,requestId:crypto.randomUUID()})).status).toBe(409);
   expect((await h.call({...rosterCreate,profile:{...rosterCreate.profile,applicantId:'fake'}})).status).toBe(400);
-  await page.getByRole('button',{name:'載入預約人數與主要技師'}).click();
-  await expect(status).toHaveText('已載入預約人數與主要技師。');
+  await page.getByRole('button',{name:'載入預約人數與活動專屬技師'}).click();
+  await expect(status).toHaveText('已載入預約人數與活動專屬技師。');
   const resourceForm=page.locator('#rootMerchantBookingResourcesForm');
   await resourceForm.getByLabel('每筆預約最多人數').fill('3');
-  await expect(resourceForm.getByRole('checkbox',{name:'必須預約主要技師才能成立預約'})).toHaveCount(0);
-  await resourceForm.getByRole('combobox',{name:'主要技師',exact:true}).selectOption('');
-  await resourceForm.getByRole('button',{name:'儲存預約人數與主要技師'}).click();
+  await expect(resourceForm.getByRole('checkbox',{name:'必須預約活動專屬技師才能成立預約'})).toHaveCount(0);
+  await resourceForm.getByRole('combobox',{name:'活動專屬技師',exact:true}).selectOption('');
+  await resourceForm.getByRole('button',{name:'儲存預約人數與活動專屬技師'}).click();
   await expect(status).toHaveText('已儲存此商家的設定。');
   const resourceRead=()=>h.call({action:'platform.root.merchant-entry.booking-resources.get',business:first.slug});
   expect((await resourceRead()).body.data).toMatchObject({maxPartySize:3,primaryTechnicianId:null,requirePrimaryTechnician:false});
-  await resourceForm.getByRole('combobox',{name:'主要技師',exact:true}).selectOption(tech);
-  await resourceForm.getByRole('button',{name:'儲存預約人數與主要技師'}).click();
+  await resourceForm.getByRole('combobox',{name:'活動專屬技師',exact:true}).selectOption(tech);
+  await resourceForm.getByRole('button',{name:'儲存預約人數與活動專屬技師'}).click();
   await expect(status).toHaveText('已儲存此商家的設定。');
   const resources=(await resourceRead()).body.data;
   expect(resources).toMatchObject({maxPartySize:3,primaryTechnicianId:tech,requirePrimaryTechnician:true});
@@ -1136,7 +1136,7 @@ test('root catalog, snapshot policy and technician scheduling remain merchant sc
   expect((await h.call({...resourceSave,business:second.slug})).status).toBe(409);
   await rosterForm.getByLabel('啟用技師').uncheck();
   await rosterForm.getByRole('button',{name:'儲存技師資料'}).click();
-  await expect(status).toHaveText('請先將這位技師解除主要技師，再停用。');
+  await expect(status).toHaveText('請先將這位技師解除活動專屬技師，再停用。');
   await rosterForm.getByLabel('啟用技師').check();
   await rosterForm.getByLabel('技師排序').fill('8');
   await rosterForm.getByRole('button',{name:'儲存技師資料'}).click();
@@ -1289,6 +1289,53 @@ test('root catalog, snapshot policy and technician scheduling remain merchant sc
   await h.db.query(`insert into ${schema(first)}.booking_service_price_publications(service_id,price_amount,publish_at,publish_mode,request_id,actor_line_user_id)
       values($1,810,'2030-12-06T05:00:00Z','scheduled','merchant-price',$2)`,[id,other]);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+
+  // AC505-095: only after all historical root catalog/roster/price journeys,
+  // install the exact current ordered configuration contract in this
+  // disposable fixture. Read/save via the real existing root UI and handler.
+  await h.db.exec('truncate public.api_rate_limits');
+  for(const target of ['public',schema(first),schema(second)])
+    await h.db.exec(`alter table ${target}.booking_settings add column if not exists allow_member_onsite_female boolean not null default false,
+       add column if not exists allow_member_onsite_general boolean not null default false;
+      alter table ${target}.booking_technicians add column if not exists removed_at timestamptz,add column if not exists gender text,
+       add column if not exists allowed_service_ids uuid[]`);
+  for(const name of ['20261205164550_booking_primary_selection_policy.sql','20261226031000_booking_activity_exclusive_settings.sql'])
+   await h.db.exec(migration(name));
+  await h.db.exec(migration('20261204204600_booking_roster_internal_base_writers.sql').match(/create function platform_private\.booking_roster_replace_once\([\s\S]+?\$fn\$;/)[0]);
+  for(const name of ['20261205164533_root_native_member_onsite_settings.sql','20261205164538_root_native_member_onsite_general_settings.sql','20261226040100_booking_activity_exclusive_root_resources.sql','20261226041400_booking_activity_exclusive_root_direct_resources.sql'])
+   await h.db.exec(migration(name));
+  const alternate=(await h.db.query(`insert into ${schema(first)}.booking_technicians(name,is_active,sort_order,gender,allowed_service_ids,created_by)
+   values('總管專屬B',true,90000,'female',array[$1]::uuid[],$2) returning id`,[id,h.root])).rows[0].id;
+  await h.db.query(`update ${schema(first)}.booking_settings set primary_technician_ids=array[$1,$2]::uuid[] where id=1`,[tech,alternate]);
+  await page.locator('#rootMerchantLoadBookingResources').click();
+  const modern=page.locator('#rootMerchantBookingResourcesForm');
+  const aCheck=modern.locator('input[data-root-exclusive-technician][value="'+tech+'"]');
+  const bCheck=modern.locator('input[data-root-exclusive-technician][value="'+alternate+'"]');
+  await expect(aCheck).toBeChecked();
+  await expect(bCheck).toBeChecked();
+  await expect(modern.getByLabel('每筆預約最多人數')).toHaveValue('3');
+  await expect(modern.locator('#rootMerchantActivityExclusiveSummary')).toContainText('已選 2 位');
+  await expect(aCheck.locator('..').locator('[data-root-exclusive-order]')).toHaveText('排序 1');
+  await expect(bCheck.locator('..').locator('[data-root-exclusive-order]')).toHaveText('排序 2');
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  await modern.getByLabel('每筆預約最多人數').fill('4');
+  await aCheck.uncheck();await aCheck.check();
+  await expect(bCheck.locator('..').locator('[data-root-exclusive-order]')).toHaveText('排序 1');
+  await expect(aCheck.locator('..').locator('[data-root-exclusive-order]')).toHaveText('排序 2');
+  await modern.locator('button[type="submit"]').click();
+  await expect(status).toHaveText('已儲存此商家的設定。');
+  let multi=(await resourceRead()).body.data;
+  expect(multi).toMatchObject({maxPartySize:4,primaryTechnicianId:alternate,primaryTechnicianIds:[alternate,tech],requirePrimaryTechnician:true});
+  const multiSave=requests.filter(r=>r.action.endsWith('booking-resources.save')).at(-1);
+  expect(multiSave.primaryTechnicianIds).toEqual([alternate,tech]);
+  await page.locator('#rootMerchantLoadBookingResources').click();
+  await expect(aCheck).toBeChecked();await expect(bCheck).toBeChecked();
+  await aCheck.uncheck();await bCheck.uncheck();
+  await modern.locator('button[type="submit"]').click();
+  await expect(status).toHaveText('已儲存此商家的設定。');
+  multi=(await resourceRead()).body.data;
+  expect(multi).toMatchObject({maxPartySize:4,primaryTechnicianId:null,primaryTechnicianIds:[],requirePrimaryTechnician:false});
+  expect((await h.db.query(`select primary_technician_ids from ${schema(second)}.booking_settings`)).rows[0].primary_technician_ids).toEqual([]);
   await h.db.query('update platform_private.super_admins set enabled=false where line_user_id=$1',[h.root]);
   const prices=(await h.db.query(`select price_amount,cancellation_reason from ${schema(first)}.booking_service_price_publications
     where price_amount in (600,800,810) order by price_amount`)).rows;
@@ -2401,7 +2448,7 @@ test('native root confirms a fresh same-merchant pending booking without a merch
  }finally{await h.db.close();}
 });
 
-async function openRootPending(page, {onRead, onConfirm, onDayCopy, onCancellation, onStatusRecords, onRecordDetail, onFrontdeskPublic, onTechnicians, onServiceItems, onEditList, onRegistration, onCompletion, onNoShow, onNoShowRestore, onDirectCancel, onBenefitsList, onBenefitsUpdate, onCorrection, onRisk, onSnapshot, catalog, resources, pricePublishing = false, featureOverrides = {}, failRisk = false, rejectTest = false, bookingSummary = null, syncRevision = null, relayRevision = null, onRelayRooms = null, shop = 'native-booking-confirm-ui'} = {}) {
+async function openRootPending(page, {onRead, onConfirm, onDayCopy, onLeaveCalendar, onCancellation, onStatusRecords, onRecordDetail, onFrontdeskPublic, onTechnicians, onServiceItems, onEditList, onRegistration, onCompletion, onNoShow, onNoShowRestore, onDirectCancel, onBenefitsList, onBenefitsUpdate, onCorrection, onRisk, onSnapshot, catalog, resources, pricePublishing = false, featureOverrides = {}, failRisk = false, rejectTest = false, bookingSummary = null, syncRevision = null, relayRevision = null, onRelayRooms = null, shop = 'native-booking-confirm-ui'} = {}) {
  const reason={id:'custom_11111111-1111-4111-8111-111111111111',label:'暫時無法安排'};
  const calls=[], id='70000000-0000-4000-8000-000000000021', updatedAt='2099-01-01T00:00:00.000Z';
  const modifiedId='70000000-0000-4000-8000-000000000022';
@@ -2435,6 +2482,7 @@ async function openRootPending(page, {onRead, onConfirm, onDayCopy, onCancellati
   expect(b).not.toHaveProperty('idToken');
   if(b.action==='admin.bootstrap')return ok({authorization:'platform-root',business:{slug:shop,name:'測試商家'},
    role:'總管理員',features,...(syncRevision?{syncRevision:syncRevision()}:{}),...(relayRevision?{relayDeliveryRevision:relayRevision()}:{}),...(bookingSummary?{bookingSummary:bookingSummary({confirmed})}:{}),memberPage:{page:1,pageSize:100,total:0,totalPages:1},stats:{},members:[],tierSettings:[],cards:[],tickets:[],eventTickets:[],calendarItems:[],messagePresets:[]});
+  if(b.action==='admin.booking.technician-leave.calendar'&&onLeaveCalendar)return onLeaveCalendar({r,ok,body:b,shop});
   if(b.action==='admin.booking.relay.sent-rooms'&&onRelayRooms)return onRelayRooms({r,ok,body:b});
   if(b.action==='admin.sync.status'&&relayRevision)return ok({revision:syncRevision?.()||'native',relayDeliveryRevision:relayRevision()});
   if(b.action==='platform.native-line.get')return ok({authorization:'platform-root',permissions:{memberLineSettings:true},
@@ -2648,6 +2696,59 @@ async function openRootCalendarDate(page,date,{tap=false}={}) {
  else await day.click();
  await expect(calendar.locator('[data-calendar-day-view]')).toBeVisible();
 }
+test('AC505 native root booking calendar requests activity-exclusive leave for its own workbench',async({page})=>{
+ const date='2026-12-06';
+ await page.clock.setFixedTime(new Date('2026-12-04T12:00:00+08:00'));
+ const rows=['10','37'].map(number=>({
+  technicianId:'10000000-0000-4000-8000-0000000000'+number,
+  displayName:number+'號技師',startDate:date,endDate:date,
+ }));
+ // A transient missing initial revision must not swallow the first real change.
+ let revision;
+ const {calls}=await openRootPending(page,{
+  syncRevision:()=>revision,
+  shop:'shop-a',featureOverrides:{technician:true},
+  onLeaveCalendar:({r,ok,body})=>{
+   expect(new URL(r.request().url()).pathname).toBe('/functions/v1/platform-api');
+   if(body.scope!=='activity-exclusive')return ok({technicianLeaves:[{...rows[0],displayName:'未標範圍的名冊'}]});
+   const current=revision===undefined?rows:rows.slice(1);
+   return ok({scope:body.scope,technicianIds:current.map(row=>row.technicianId),technicianLeaves:current});
+  },
+  onEditList:({ok})=>ok({bookings:[],groups:{}}),
+ });
+ const calendar=page.locator('#bookingOverviewCalendarWorkspace');
+ const cell=calendar.locator('article[data-booking-calendar-date="'+date+'"]');
+ for(const width of [320,1280]){
+  await page.setViewportSize({width,height:900});
+  for(const theme of ['light','dark']){
+   await page.evaluate(value=>window.LumenTheme.set(value),theme);
+   await expect(page.locator('html')).toHaveAttribute('data-theme',theme);
+   const markers=cell.locator('[data-calendar-technician-leave] span');
+   await expect(markers).toHaveText(rows.map(row=>'活動專屬技師休假 · '+row.displayName));
+   await expect(markers.last()).toBeVisible();
+   await expect(calendar).not.toContainText('未標範圍的名冊');
+   await cell.locator('button[data-booking-calendar-date]').click();
+   await expect(calendar.locator('.calendar-technician-leave-day .calendar-time-label')).toHaveText('活動專屬技師休假');
+   await expect(calendar.locator('.calendar-technician-leave-names li')).toHaveText(rows.map(row=>row.displayName));
+   await expect(calendar.locator('[data-calendar-add],[data-calendar-create]')).toHaveCount(0);
+   await calendar.locator('[data-calendar-month-view]').click();
+  }
+ }
+ const reads=calls.filter(c=>c.action==='admin.booking.technician-leave.calendar');
+ expect(reads).toHaveLength(1);
+ for(const read of reads){
+  expect(read).toMatchObject({business:'shop-a',surface:'admin',scope:'activity-exclusive'});
+  expect(read).not.toHaveProperty('technicianIds');
+ }
+ revision='technician-removed';
+ await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+ await expect(cell.locator('[data-calendar-technician-leave] span')).toHaveText(['活動專屬技師休假 · 37號技師']);
+ await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+ await expect.poll(()=>calls.filter(c=>c.action==='admin.bootstrap').length).toBeGreaterThanOrEqual(3);
+ expect(calls.filter(c=>c.action==='admin.booking.technician-leave.calendar')).toHaveLength(2);
+ expect(await page.evaluate(()=>Boolean(window.testMerchantLiffUsed))).toBe(false);
+});
+
 test('AC-ROOT-CALENDAR-PARITY: shared calendar replaces duplicate root controls',async({page})=>{
  const {card,calls,queueReads}=await openRootPending(page,{
   onEditList:({ok,id,updatedAt,body})=>ok({bookings:[{bookingId:id,updatedAt,status:'pending',

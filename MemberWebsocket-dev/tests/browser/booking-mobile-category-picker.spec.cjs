@@ -199,7 +199,7 @@ test('points rule is readable at 320px and opens with the existing keyboard cont
   await trigger.press('Enter');
   await expect(rule).toBeVisible();
   await expect(rule.locator('.service-reward-primary .service-reward-ratio')).toHaveText('60 分鐘 → 1 點');
-  await expect(rule.locator('.service-reward-details .service-reward-condition')).toHaveText('只計主要技師的服務');
+  await expect(rule.locator('.service-reward-details .service-reward-condition')).toHaveText('只計本人完成的活動專屬技師服務');
   expect(await rule.evaluate(el => {
     const ratio = el.querySelector('.service-reward-ratio');
     const card = el.querySelector('.service-reward-card');

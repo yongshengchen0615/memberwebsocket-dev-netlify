@@ -371,3 +371,11 @@ html[data-workspace="merchant"] input::placeholder,html[data-workspace="merchant
 .root-mobilerun-settings .mobilerun-quota-adjust input{width:100%;min-width:0;box-sizing:border-box}
 .root-mobilerun-settings .mobilerun-quota-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .root-mobilerun-settings .mobilerun-quota-actions button{min-width:0;min-height:44px;white-space:normal}
+
+/* Existing root resource form: ordered, touchable activity-exclusive choices. */
+#rootMerchantActivityExclusiveChoices{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));gap:8px;min-width:0}
+#rootMerchantSettings #rootMerchantActivityExclusiveChoices label{display:flex;flex-direction:row;align-items:center;gap:10px;min-width:0;min-height:44px;padding:10px;border:1px solid var(--platform-border-strong,#dbe2d8);border-radius:8px}
+#rootMerchantActivityExclusiveChoices label.is-selected{border-color:var(--platform-primary,#1e5941);background:var(--platform-surface-muted,#e9eee7)}
+#rootMerchantActivityExclusiveChoices input{width:18px;height:18px;min-height:18px;margin:0;flex:none;accent-color:var(--platform-primary,#1e5941)}
+#rootMerchantActivityExclusiveChoices label span{min-width:0;overflow-wrap:anywhere;flex:1}
+#rootMerchantActivityExclusiveChoices small{flex:none;font-size:12px}
