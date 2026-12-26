@@ -196,7 +196,10 @@ for(const group of [false,true])test('review: open '+(group?'group':'single')+' 
   for(const id of ['bookingDate','bookingConfirmModal','bookingConfirmSummary','memberNote','bookingReminderLeadHours'])t.els[id]=h.d.getElementById(id);
   if(group){
    const script=fs.readFileSync(path.join(root,'booking/group-booking.js'),'utf8').replace('  window.BookingGroupUI =','  window.__groupState=state;\n  window.BookingGroupUI =');w.eval(script);
-   Object.assign(w.__groupState,{config:h.config,services:[service],primaryItems:[{serviceId:'S',quantity:1}],partySize:1});
+   // Keep both drafts eligible before revoking only the points module.
+   Object.assign(w.__groupState,{config:h.config,services:[service],primaryItems:[{serviceId:'S',quantity:1}],partySize:1,
+    primaryTechnicianId:'A',primaryTechnicianIds:['A'],participantTechnicians:['A'],
+    technicians:[{technicianId:'A',name:'A',isActive:true,allowedServiceIds:['S']}]});
   }
   w.BookingBenefits.setSelection([{kind:'points',id:'P',title:'point draft'},{kind:'event',id:'E',title:'event draft'}]);
   t.els.bookingConfirmModal.classList.remove('hidden');t.renderConfirmation([{service,quantity:1}]);
@@ -206,6 +209,11 @@ for(const group of [false,true])test('review: open '+(group?'group':'single')+' 
   assert.deepEqual(JSON.parse(JSON.stringify(w.BookingBenefits.selectionPayload())),[{kind:'event',id:'E'}],'revoking point access must remove its pending intent');
   assert.doesNotMatch(t.els.bookingConfirmSummary.textContent,/point draft|event draft|本次使用票券/);
   assert.equal(w.BookingBenefits.selectionSummary()[0].title,'event draft','the allowed event remains selected for the next dialog');
+  if(group){
+   w.__groupState.participantTechnicians[0]='';
+   assert.equal(w.BookingBenefits.selectionPayload().length,0,'enabled events still require an eligible owner');
+   assert.equal(w.BookingBenefits.selectionSummary().length,0);
+  }
  }finally{h.close();}
 });
 test('retired friend booking UI is not mounted even when ticket and point rewards are granted',()=>{

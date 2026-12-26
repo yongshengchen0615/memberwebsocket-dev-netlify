@@ -347,7 +347,7 @@ test('capped record cards survive unavailable sync and recover once the unchange
 test('first available batch can be selected before the latter batch and completion',async({page})=>{
  await page.setViewportSize({width:390,height:844});
  await page.setViewportSize({width:320,height:720});
- const h=await fixture(page,{slotStreaming:true,holdBenefits:true,benefitGrant:true});
+ const h=await fixture(page,{slotStreaming:true,holdBenefits:true,benefitGrant:true,optionalPrimary:true});
  const available=(hour)=>({startTime:hour+':00',endTime:hour+':40',startAt:h.open+'T'+hour+':00:00+08:00',
   endAt:h.open+'T'+hour+':40:00+08:00',available:true});
  try{
@@ -362,6 +362,8 @@ test('first available batch can be selected before the latter batch and completi
   }
   await dateCard.click();
   await page.locator('#startDayBookingButton').click();
+  // Keep the offer-loading path reachable under the #448 owner rule.
+  await page.locator('.participant-card[data-participant-index="0"] .participant-technician-field select').selectOption('tech-foot');
   await page.locator('#servicePicker .service-category-trigger').first().click();
   await page.locator('#servicePicker .service-add-button:visible').first().click();
   await expect.poll(()=>page.evaluate(()=>fixtureSlotStreams.length)).toBe(1);
@@ -384,6 +386,7 @@ test('first available batch can be selected before the latter batch and completi
   await expect(page.locator('#slotGrid')).toHaveAttribute('data-loading','true');
   await expect(page.locator('#submitBookingButton')).toBeEnabled();
   await page.locator('#submitBookingButton').click();
+  await expect(page.locator('#confirmBookingButton')).toHaveText('下一步：選擇優惠');
   await page.locator('#confirmBookingButton').click();
   await expect(page.locator('#skipBookingBenefitsButton')).toBeEnabled();
   await expect.poll(()=>h.calls.includes('user.booking.benefits')).toBe(true);
@@ -395,6 +398,33 @@ test('first available batch can be selected before the latter batch and completi
   await page.evaluate(()=>fixtureSlotStreams[0].finish({totalDurationMinutes:40}));
   await expect(page.locator('#slotHint')).toContainText('共有 2 個');
  }finally{h.hold.release();h.benefitsHold.release();}
+});
+
+
+test('AC448-001: streaming without a configured technician keeps the booking available with no offers',async({page})=>{
+ await page.setViewportSize({width:320,height:720});
+ const h=await fixture(page,{slotStreaming:true,benefitGrant:true});
+ try{
+  h.hold.release();
+  await page.locator('#calendarGrid [data-date="'+h.open+'"]').click();
+  await page.locator('#startDayBookingButton').click();
+  await page.locator('#servicePicker .service-category-trigger').first().click();
+  await page.getByRole('button',{name:'增加 腳底服務'}).click();
+  await expect.poll(()=>page.evaluate(()=>fixtureSlotStreams.length)).toBe(1);
+  await page.evaluate(date=>{
+   const stream=fixtureSlotStreams[0];
+   stream.push({type:'batch',slots:[{startTime:'10:00',endTime:'10:40',startAt:date+'T10:00:00+08:00',endAt:date+'T10:40:00+08:00',available:true}]});
+   stream.finish({totalDurationMinutes:40});
+  },h.open);
+  await page.locator('#slotGrid').getByRole('button',{name:'10:00–10:40'}).click();
+  await page.locator('#submitBookingButton').click();
+  await expect(page.locator('#confirmBookingButton')).toHaveText('確認預約送出');
+  await page.locator('#confirmBookingButton').click();
+  await expect.poll(()=>h.requests.filter(x=>x.action==='user.booking.group.create').length).toBe(1);
+  expect(h.requests.find(x=>x.action==='user.booking.group.create').benefits).toEqual([]);
+  await expect(page.locator('#bookingBenefitModal')).toBeHidden();
+  expect(h.calls).not.toContain('user.booking.benefits');
+ }finally{h.hold.release();}
 });
 
 test('changing service while slots stream invalidates old batches and leaves later batches scoped',async({page})=>{
