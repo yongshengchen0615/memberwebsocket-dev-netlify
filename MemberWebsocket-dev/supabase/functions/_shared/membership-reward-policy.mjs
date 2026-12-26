@@ -50,3 +50,29 @@ export function membershipRewardUpdate(input, scope) {
   }
   return { source, enabled, reward: { points: [{ cardId, amount }] } };
 }
+
+// Only server-owned rows from the locked merchant transition belong here.
+// The ledger must claim (tenantId, eventKey) atomically with the grant and
+// outbox. A mutable relationship id, request id, reward amount or campaign
+// revision cannot distinguish a new pair from a retry or reversed re-add.
+const activeMember = row => record(row) && row.status === 'active' && row.membership_status === 'active' &&
+  typeof row.is_test_account === 'boolean' && typeof row.id === 'string' &&
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(row.id);
+
+export function membershipRewardOccurrence(event) {
+  if (!record(event)) return null;
+  const { tenant, verifiedTenantId, source, member, requester, friendship } = event;
+  if (typeof tenant?.id !== 'string' || !tenant.id.trim() || verifiedTenantId !== tenant.id ||
+      tenant.status !== 'active' || tenantExpired(tenant) || tenant.features?.membership !== true ||
+      !activeMember(member)) return null;
+  if (source === 'membership_join') {
+    if (event.previouslyActive !== false || ![null, 'pending'].includes(event.previousStatus)) return null;
+    return { tenantId:tenant.id, eventKey:'membership_join:' + member.id, recipientId:member.id };
+  }
+  if (source !== 'referral' || event.previouslyAccepted !== false || event.previousStatus !== 'pending' ||
+      !activeMember(requester) || requester.id === member.id || requester.is_test_account !== member.is_test_account ||
+      friendship?.status !== 'accepted' || friendship.requested_by !== requester.id) return null;
+  const [a, b] = [member.id, requester.id].sort();
+  if (friendship.member_a !== a || friendship.member_b !== b) return null;
+  return { tenantId:tenant.id, eventKey:'referral:' + a + ':' + b, recipientId:requester.id };
+}
