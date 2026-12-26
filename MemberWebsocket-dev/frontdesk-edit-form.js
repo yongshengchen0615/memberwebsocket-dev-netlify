@@ -70,7 +70,7 @@
   function missingField(p,index){
    if(!p.existing&&!p.gender)return ['gender','性別'];
    if(index===0&&options.primaryRequired&&!primarySelected())
-    return ['technician','技師',multiplePrimary?'這筆預約至少需要一位安排活動專屬技師。':'這筆預約至少需要一位安排主要技師。'];
+    return ['technician','技師',multiplePrimary?'這筆預約至少需要一位安排活動專屬技師。':'這筆預約至少需要一位安排活動專屬技師。'];
    if(!p.items.size)return ['service','服務項目'];
    const issue=serviceIssue(selectedServices(p));
    return issue?['service','服務項目',issue]:null;
@@ -176,8 +176,8 @@
      }
      if(first.items.size<before&&!selectedServices(first).some(item=>!isAddon(item)))first.items.clear();
     }
-    reassignmentNotice=tech?'第一位已改為主要技師。'+(first.items.size<before?'已移除不符合的服務，請重新選擇。':'請重新選擇預約時段。')
-     :'主要技師目前不可預約，無法查詢時段。';
+    reassignmentNotice=tech?'第一位已改為活動專屬技師。'+(first.items.size<before?'已移除不符合的服務，請重新選擇。':'請重新選擇預約時段。')
+     :'活動專屬技師目前不可預約，無法查詢時段。';
     expanded.clear();expanded.add(0);
     renderPeople();invalidate();
     const notice=peopleFields.querySelector('[data-primary-reassignment-notice]');
@@ -267,7 +267,7 @@
       multiplePrimary&&primaryIds.has(tech.id)?tech.name+'（活動專屬技師）':tech.name]);
     const choiceRows=requiringPrimary?[['',multiplePrimary?
       (techChoices.length?'請選擇活動專屬技師':'活動專屬技師目前無法預約'):
-      (techChoices.length?'請選擇主要技師':'主要技師目前無法預約')],...techChoices]:
+      (techChoices.length?'請選擇活動專屬技師':'活動專屬技師目前無法預約')],...techChoices]:
      [['','現場安排'],...techChoices];
     // Keep the original assignment visible even when it no longer appears among eligible choices.
     // It must not become a selectable alternative or silently reset to onsite.

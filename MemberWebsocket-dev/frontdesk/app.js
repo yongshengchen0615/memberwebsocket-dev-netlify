@@ -707,7 +707,7 @@
   reasonField.append(reason);
   const vacationPanel=node('fieldset');vacationPanel.className='frontdesk-vacation-technicians';vacationPanel.hidden=true;
   vacationPanel.append(node('legend','選擇休假的技師（可多選）'));
-  const vacationHint=node('p','僅列出這筆預約實際指派的技師，主要技師不列入；至少勾選一位。');
+  const vacationHint=node('p','僅列出這筆預約實際指派的技師，活動專屬技師不列入；至少勾選一位。');
   const vacationList=node('div');vacationList.className='frontdesk-vacation-options';
   vacationPanel.append(vacationHint,vacationList);
   const bookedVacationTechnicians=Array.isArray(booking.vacationTechnicians)?booking.vacationTechnicians.filter(item=>item&&typeof item.id==='string'&&typeof item.name==='string'):[];
@@ -849,7 +849,7 @@
     for(const id of frozen?.vacationTechnicianIds||[]){
      if(!known.some(item=>item.id===id))known.push({id,name:'原選擇技師（名單已更新）'});
     }
-    if(!known.length)vacationList.append(node('p','本筆預約沒有可選擇的非主要技師。請確認預約中的技師分配。'));
+    if(!known.length)vacationList.append(node('p','本筆預約沒有可選擇的非活動專屬技師。請確認預約中的技師分配。'));
     for(const technician of known){
      const option=node('label');option.className='frontdesk-vacation-option';
      const input=node('input');input.type='checkbox';input.value=technician.id;input.name='vacationTechnicianIds';

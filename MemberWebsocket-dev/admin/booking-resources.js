@@ -185,7 +185,7 @@
         <form id="${ids.settingsForm}" class="booking-admin-resource-box booking-admin-policy-form hidden" hidden novalidate>
           <div class="booking-admin-policy-heading">
             <strong>預約成立條件</strong>
-            <small id="bookingAdminPrimaryPolicyIntro">主要技師是否必選，由下方選單決定。</small>
+            <small id="bookingAdminPrimaryPolicyIntro">活動專屬技師是否必選，由下方選單決定。</small>
           </div>
           <label class="booking-admin-resource-toggle booking-admin-policy-toggle">
             <input id="${ids.allowMemberOnsiteGeneral}" type="checkbox" aria-describedby="bookingAdminMemberOnsiteGeneralHint" disabled>
@@ -196,9 +196,9 @@
             <span><strong>允許現場安排女技師</strong><small id="bookingAdminMemberOnsiteHint">僅限女性顧客預約指定由女性技師服務的項目。關閉後，用戶只能選擇有空且可服務的技師。</small></span>
           </label>
           <div class="booking-admin-policy-fields">
-            <label id="bookingAdminLegacyPrimaryField">主要技師
-              <select id="${ids.primaryTechnician}" aria-label="主要技師" aria-describedby="bookingAdminPrimaryRequirementHint bookingAdminPrimaryRewardHint"></select>
-              <small id="bookingAdminPrimaryRequirementHint">選擇主要技師後，新預約至少一位須選該技師。</small>
+            <label id="bookingAdminLegacyPrimaryField">活動專屬技師
+              <select id="${ids.primaryTechnician}" aria-label="活動專屬技師" aria-describedby="bookingAdminPrimaryRequirementHint bookingAdminPrimaryRewardHint"></select>
+              <small id="bookingAdminPrimaryRequirementHint">選擇活動專屬技師後，新預約至少一位須選該技師。</small>
             </label>
             <fieldset id="bookingAdminActivityExclusiveTechnicians" class="booking-admin-exclusive-list" aria-describedby="bookingAdminActivityExclusiveHint" hidden>
               <legend>活動專屬技師</legend>
@@ -213,7 +213,7 @@
               <small id="bookingAdminPartySizeHint">可設定 1–10 人。</small>
             </label>
           </div>
-          <p id="bookingAdminPrimaryRewardHint" class="booking-admin-policy-note"><strong>回饋計算</strong>只有主要技師的服務列入集點與會員服務時間；其他技師或現場安排不列入。</p>
+          <p id="bookingAdminPrimaryRewardHint" class="booking-admin-policy-note"><strong>回饋計算</strong>只有活動專屬技師的服務列入集點與會員服務時間；其他技師或現場安排不列入。</p>
           <div class="booking-admin-policy-actions">
             <p data-resource-policy-note>儲存後套用於新建及修改預約。<br>既有預約不會自動改寫。</p>
             <button id="${ids.settingsSave}" class="button button-dark" type="submit">儲存預約設定</button>
@@ -381,7 +381,7 @@
             <section class="booking-admin-technician-section booking-admin-technician-publication" aria-label="公開狀態">
               <label class="booking-admin-toggle">
                 <input id="${ids.technicianActive}" type="checkbox" checked>
-                <span><strong>公開給會員預約</strong><small>關閉後會移到「已停用」；主要技師不可直接停用，請先變更主要技師。</small></span>
+                <span><strong>公開給會員預約</strong><small>關閉後會移到「已停用」；活動專屬技師不可直接停用，請先解除指定。</small></span>
               </label>
             </section>
           </form>
@@ -766,7 +766,7 @@
       renderResourceFields(state.data.settings);
       renderPrimaryOptions();
       renderTechnicians();
-      if (showFeedback) showMessage('預約人數、主要技師與技師清單已更新。', 'success');
+      if (showFeedback) showMessage('預約人數、活動專屬技師與技師清單已更新。', 'success');
     } catch (error) {
       showMessage(error?.message || '無法更新預約人數與技師設定。', 'error');
     } finally {
@@ -806,7 +806,7 @@
     if(legacyField)legacyField.hidden=modern;
     if(group)group.hidden=!modern;
     const intro=document.getElementById('bookingAdminPrimaryPolicyIntro');
-    if(intro)intro.textContent=modern?'勾選活動專屬技師，可選一位或多位。':'主要技師是否必選，由下方選單決定。';
+    if(intro)intro.textContent=modern?'勾選活動專屬技師，可選一位或多位。':'活動專屬技師是否必選，由下方選單決定。';
     if(modern){
       state.primarySelection=configuredExclusiveIds(data.settings);
       const choices=group.querySelector('[data-activity-exclusive-choices]');
@@ -834,7 +834,7 @@
     select.replaceChildren();
     const empty = document.createElement('option');
     empty.value = '';
-    empty.textContent = '不指定主要技師';
+    empty.textContent = '不指定活動專屬技師';
     select.appendChild(empty);
     active.forEach((technician) => {
       const option = document.createElement('option');
@@ -846,7 +846,7 @@
       // Preserve an existing primary even when its overlaid draft is not a
       // live choice. Never offer a different draft-only technician as primary.
       const row=technicians.find(item=>item.technicianId===current);
-      select.appendChild(new Option((row?.name||'原主要技師')+'（原設定）',current));
+      select.appendChild(new Option((row?.name||'原活動專屬技師')+'（原設定）',current));
     }
     select.value = ((parked&&current)||active.some(item=>item.technicianId===current))?current:'';
     select.disabled = select.options.length<=1;
@@ -859,8 +859,8 @@
     const hint = document.getElementById(modern?'bookingAdminActivityExclusiveHint':'bookingAdminPrimaryRequirementHint');
     if(modern){if(hint)hint.textContent=required?'已選 '+state.primarySelection.length+' 位；第一位預約人須選其中一位，會員360可個別免強制。':'未指定活動專屬技師，會員可依預約規則選擇技師。';return;}
     if (hint) hint.textContent = required
-      ? '每筆新預約至少一位須選主要技師，其他人才能依店家設定選現場安排。'
-      : '不必預約主要技師，可選其他開放技師或現場安排。';
+      ? '每筆新預約至少一位須選活動專屬技師，其他人才能依店家設定選現場安排。'
+      : '不必預約活動專屬技師，可選其他開放技師或現場安排。';
   }
 
   async function saveSettings(event) {
@@ -873,7 +873,7 @@
     const primaryTechnicianId = modern?(selection[0]||''):String(document.getElementById(ids.primaryTechnician)?.value || '');
     const requirePrimaryTechnician = Boolean(primaryTechnicianId);
     if(draft&&(selection||[primaryTechnicianId]).some(id=>id&&!configuredExclusiveIds(draft.settings).includes(id)&&!draft.rows.some(row=>row.technicianId===id&&row.isActive&&row.pendingActivation!==true)))
-      return showMessage(modern?'尚未開通的預存技師不能成為活動專屬技師。':'尚未開通的預存技師不能成為目前主要技師。','error');
+      return showMessage(modern?'尚未開通的預存技師不能成為活動專屬技師。':'尚未開通的預存技師不能成為目前活動專屬技師。','error');
     const draftAccess=draft?.revision();
     const currentDraft=()=>!draft||(draft.allowed()&&draft.revision()===draftAccess);
     const onsite=document.getElementById(ids.allowMemberOnsiteFemale);
@@ -908,7 +908,7 @@
       renderPrimaryOptions();
       renderTechnicians();
       const primary = (state.data.technicians || []).find((item) => item.technicianId === state.data.settings.primaryTechnicianId);
-      showMessage(modern?(selection.length?`預約設定已儲存，已指定 ${selection.length} 位活動專屬技師。`:'預約設定已儲存，未指定活動專屬技師。'):(primary ? `預約設定已儲存；主要技師為 ${primary.name}，每筆新預約至少一位須選主要技師。` : '預約設定已儲存；不必預約主要技師也能成立預約，請選擇可服務的技師。'), 'success');
+      showMessage(modern?(selection.length?`預約設定已儲存，已指定 ${selection.length} 位活動專屬技師。`:'預約設定已儲存，未指定活動專屬技師。'):(primary ? `預約設定已儲存；活動專屬技師為 ${primary.name}，每筆新預約至少一位須選活動專屬技師。` : '預約設定已儲存；不必預約活動專屬技師也能成立預約，請選擇可服務的技師。'), 'success');
     } catch (error) {
       if(!currentDraft())return;
       showMessage(error?.code === 'CONFLICT' ? '預約設定已被其他管理者更新，已重新載入最新資料。' : error?.message || '預約設定儲存失敗。', 'error');
@@ -1371,7 +1371,7 @@
     const rows = state.technicianTab === 'disabled' ? disabledRows : activeRows;
     const designationSettings=draft?draft.settings:state.data?.settings;
     const primaryIds=configuredExclusiveIds(designationSettings);
-    const designationName=Array.isArray(designationSettings?.primaryTechnicianIds)?'活動專屬技師':'主要技師';
+    const designationName=Array.isArray(designationSettings?.primaryTechnicianIds)?'活動專屬技師':'活動專屬技師';
     const manager = lifecycleManager();
     const bindings = manager?.business === state.applicantsScope
       ? new Map(state.applicants.filter(a => a.technicianId).map(a => [a.technicianId, a]))
@@ -1461,8 +1461,8 @@
         statusAction.textContent = state.disablingTechnicianId === technician.technicianId ? '停用中…' : '停用';
         statusAction.disabled = statusBusy || isPrimary;
         if (isPrimary) {
-          statusAction.title = '主要技師需先改指定其他技師後才能停用';
-          statusAction.setAttribute('aria-label', `主要技師 ${technician.name || ''} 需先更換主要技師才能停用`);
+          statusAction.title = '活動專屬技師需先解除指定後才能停用';
+          statusAction.setAttribute('aria-label', `活動專屬技師 ${technician.name || ''} 需先解除活動專屬技師指定才能停用`);
         } else {
           statusAction.addEventListener('click', () => disableTechnician(technician, statusAction));
         }
@@ -1482,7 +1482,7 @@
         hint.className = 'booking-admin-technician-removal-hint';
         row.classList.add('booking-admin-technician-manual-removal-row');
         hint.textContent = primaryIds.includes(technician.technicianId)
-          ? '要移除這位技師，請先變更主要技師設定。'
+          ? '要移除這位技師，請先解除活動專屬技師指定。'
           : '要移除這位技師，請先停用，再到「停用」清單。';
         row.append(hint);
       }
@@ -1633,7 +1633,7 @@
     const primaryIds=configuredExclusiveIds(state.data?.settings);
     if (!technicianId || !expectedUpdatedAt || state.disablingTechnicianId || state.restoringTechnicianId) return;
     if (primaryIds.includes(technicianId)) {
-      showMessage('主要技師不可直接停用，請先指定其他主要技師。', 'error');
+      showMessage('活動專屬技師不可直接停用，請先解除指定。', 'error');
       return;
     }
 
@@ -1781,7 +1781,7 @@
       editor.serviceIds=technicianServiceIds();
       syncDetailServiceAccess(editor);
     }
-    document.getElementById(ids.technicianTitle).textContent = configuredExclusiveIds(state.data?.settings).includes(technician.technicianId) ? (Array.isArray(state.data?.settings?.primaryTechnicianIds)?'修改活動專屬技師':'修改主要技師') : '修改技師';
+    document.getElementById(ids.technicianTitle).textContent = configuredExclusiveIds(state.data?.settings).includes(technician.technicianId) ? (Array.isArray(state.data?.settings?.primaryTechnicianIds)?'修改活動專屬技師':'修改活動專屬技師') : '修改技師';
     document.getElementById(ids.technicianSave).textContent = draftRoster?'預存技師設定'
       : rosterOnly && editor.roster && (editor.profile || editor.services) ? '儲存班表與 LINE' : '儲存修改';
     showTechnicianModal(opener);

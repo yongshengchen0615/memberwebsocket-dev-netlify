@@ -425,7 +425,7 @@
   function snapshotDesignationIds(options) {
     return [...new Set((Array.isArray(options.primaryTechnicianIds) ? options.primaryTechnicianIds : [options.primaryTechnicianId]).map(value=>String(value||'')).filter(Boolean))];
   }
-  function snapshotDesignationLabel(options) { return Array.isArray(options.primaryTechnicianIds) ? '活動專屬技師' : '主要技師'; }
+  function snapshotDesignationLabel(options) { return Array.isArray(options.primaryTechnicianIds) ? '活動專屬技師' : '活動專屬技師'; }
 
   const snapshotParticipantLabels = ['第一','第二','第三','第四','第五','第六','第七','第八','第九','第十'];
   function collectSnapshotParticipants() {
