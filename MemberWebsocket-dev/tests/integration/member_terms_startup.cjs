@@ -53,6 +53,7 @@ async function start(consentRequired, options = {}) {
   let realtimeUpdate;
   w.MemberSystem = {
     bindDialogKeyboard() {},
+    getSession:()=>({config:{business:'fixture-shop',...options.config},idToken:'fixture-token'}),
     loadConfig: async () => ({ brandName: 'Lumen Club', ...options.config }),
     signIn: options.signIn || (async () => 'fixture-token'),
     initials: () => '會',
@@ -86,6 +87,10 @@ async function start(consentRequired, options = {}) {
   if(options.loadTour){
     Object.defineProperty(w.crypto,'subtle',{value:require('node:crypto').webcrypto.subtle});
     w.TextEncoder=TextEncoder;
+    if(options.loadNativeMember){
+      w.eval(fs.readFileSync(path.join(root,'member/profile-unified-edit.js'),'utf8'));
+      w.eval(fs.readFileSync(path.join(root,'member/member-friends.js'),'utf8'));
+    }
     w.eval(fs.readFileSync(path.join(root,'user-practice.js'),'utf8'));
     w.eval(fs.readFileSync(path.join(root,'user-tour.js'),'utf8'));
     w.document.dispatchEvent(new w.Event('DOMContentLoaded'));
@@ -328,23 +333,42 @@ test('member page initializes without showing the reconsent view when consent is
 test('realtime member view transitions keep the actual manual tutorial reachable without reload',async()=>{
  const current={...profile,lineUserId:'tour-member'};
  let next={profile:current,terms,consentRequired:false};
- const {dom,w,calls,update}=await start(false,{profile:current,bootstrapResult:()=>next,loadTour:true});
+ const {dom,w,calls,update}=await start(false,{profile:current,bootstrapResult:()=>next,loadTour:true,loadNativeMember:true});
  const doc=w.document;const get=id=>doc.getElementById(id);
- const open=(view,title)=>{
+ const open=(view)=>{
   const launcher=get(view).querySelector('[data-user-tour-open]')||get('openMemberTour');
   launcher.click();
-  assert.equal(get('memberTourDialog').classList.contains('hidden'),false,view);
-  assert.equal(get('memberPractice').dataset.step,title);assert.equal(doc.querySelector('#memberTourTopics'),null);
-  get('memberTourDismiss').click();
+  assert.equal(Boolean(get('app').inert),false,view+' original page remains usable');
+  assert.equal(get('memberPractice').hidden,true,view+' no replacement form');
+  assert.equal(doc.querySelector('#memberTourTopics'),null);
+  if(view==='memberView'){
+   const notice=get('nativePagePracticeNotice');assert.ok(notice,view+' native entry');
+   assert.equal(get('memberTourDialog').classList.contains('hidden'),true);
+   assert.ok(!get('editAllProfileButton').disabled);
+   get('editAllProfileButton').click();
+   assert.equal(get('allProfileEditModal').classList.contains('hidden'),false);
+   assert.match(get('allProfileEditMessage').textContent,/教學模式/);
+   get('closeAllProfileEditButton').click();
+   notice.querySelector('button').click();
+   assert.equal(get('nativePagePracticeNotice'),null);
+  }else{
+   assert.equal(get('memberTourDialog').classList.contains('hidden'),false,view);
+   assert.equal(get('memberTourDialog').getAttribute('role'),'region');
+   const accepted=view==='termsRenewView'?get('renewTermsAccepted'):get('joinTermsAccepted');
+   assert.ok(accepted,view+' original confirmation control');
+   assert.equal(accepted.checked,false);
+   get('memberTourDismiss').click();
+   assert.equal(get('memberTourDialog').classList.contains('hidden'),true);
+  }
  };
  try{
-  open('memberView','member-pass');
+  open('memberView');
   next={profile:current,terms,consentRequired:true};await update();
-  open('termsRenewView','terms-read');
+  open('termsRenewView');
   next={profile:current,terms,consentRequired:false};await update();
-  open('memberView','member-pass');
+  open('memberView');
   next={profile:{...current,profileComplete:false,membershipRequired:true},terms,consentRequired:false};await update();
-  open('profileSetupView','setup-profile');
+  open('profileSetupView');
   assert.equal(calls.filter(c=>c.action==='user.member.terms.accept'||c.action==='user.member.profile.save').length,0);
  }finally{dom.window.close()}
 });

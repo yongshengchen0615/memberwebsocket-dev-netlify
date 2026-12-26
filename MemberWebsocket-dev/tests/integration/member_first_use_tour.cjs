@@ -807,3 +807,18 @@ test('R3 release native anchor never opens retired imitation if the real adapter
  assert.match(messages[0],/尚未載入完成/);
  }finally{current.dom.window.close();}
 });
+
+test('R3 page-wide native lifetime re-arms closed child only in same verified scope and never after access ends',async()=>{
+ const current=await page({surface:'points',query:'',nativeRelease:true});
+ try{
+  await current.ready();const {w}=current,d=w.document;let active=[false,false],starts=[0,0],stops=[0,0];
+  function adapter(index){return {canEnter:()=>true,active:()=>active[index],start(valid){assert.equal(valid(),true);active[index]=true;starts[index]++;return true;},stop(){active[index]=false;stops[index]++;w.NativePagePractice.refresh();}};}
+  w.NativePointTransferPractice=adapter(0);w.NativePointRedeemPractice=adapter(1);
+  d.getElementById('openMemberTour').click();
+  assert.equal(w.NativePagePractice.active(),true);assert.deepEqual(active,[true,true]);assert.equal(d.getElementById('memberPractice').children.length,0);
+  w.NativePointTransferPractice.stop();await tick();assert.deepEqual(active,[true,true]);assert.deepEqual(starts,[2,1]);
+  w.dispatchEvent(new w.CustomEvent('member:access-ended',{detail:{code:'MEMBER_IDLE_EXPIRED'}}));await tick();
+  assert.equal(w.NativePagePractice.active(),false);assert.deepEqual(active,[false,false]);assert.deepEqual(starts,[2,1]);assert.equal(d.getElementById('nativePagePracticeNotice'),null);
+  d.getElementById('openMemberTour').click();await tick();assert.deepEqual(starts,[2,1]);
+ }finally{current.dom.window.close();}
+});

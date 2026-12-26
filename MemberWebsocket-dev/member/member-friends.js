@@ -32,6 +32,7 @@
   let pending = '';
   let busy = false;
   let practice = null;
+  let suppressPracticeCloseFocus = false;
   const practiceValid = () => Boolean(practice&&active&&practice.scope===active.scope&&practice.scope===scope(session())&&practice.scopeValid()&&!document.body.hasAttribute('data-member-idle-locked'));
   function startPractice(scopeValid){
     if(practice||dialog.open||busy||trigger.hidden||!validSession()||typeof scopeValid!=='function'||!scopeValid()||document.body.hasAttribute('data-member-idle-locked'))return false;
@@ -40,7 +41,11 @@
       {memberCode:'PRACTICE-EXISTING',displayName:'練習好友（已加入）',status:'accepted'}
     ]};return true;
   }
-  function stopPractice(){if(!practice)return;practice=null;hide();window.NativePagePractice?.refresh?.();}
+  function stopPractice(){if(!practice)return;
+    // The native dialog emits close asynchronously. A whole-page tutorial
+    // exit restores the tutorial opener, not the child dialog's opener.
+    if(dialog.open&&window.NativePagePractice?.active?.())suppressPracticeCloseFocus=true;
+    practice=null;hide();window.NativePagePractice?.refresh?.();}
   function practiceRequest(operation,code){
     if(!practiceValid()){stopPractice();throw Error('教學已結束。');}
     if(operation==='list')return {friends:practice.rows.map(row=>({...row}))};
@@ -220,9 +225,10 @@
     void perform(refresh);
   });
   dialog.addEventListener('close',()=>{
+    const suppressFocus=suppressPracticeCloseFocus;suppressPracticeCloseFocus=false;
     if (dialog.open) return;
     practice=null;clear();window.NativePagePractice?.refresh?.();
-    if (!trigger.hidden && validSession()) trigger.focus();
+    if (!suppressFocus&&!trigger.hidden && validSession()) trigger.focus();
   });
   window.addEventListener('member-profile-ready',event=>{
     const profile = event.detail?.profile;

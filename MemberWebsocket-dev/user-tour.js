@@ -123,13 +123,14 @@
     if(adapters.some(({api})=>api.canEnter?.()===false)){window.alert?.('請先完成或關閉目前操作，再開啟使用教學；原資料及草稿不會變更。');return false;}
     const hint=document.createElement('aside');hint.id='nativePagePracticeNotice';hint.className='member-native-inline member-tour-dialog';hint.setAttribute('role','region');hint.setAttribute('aria-label','使用教學');
     const title=document.createElement('h2');title.textContent='使用教學・練習模式';
-    const copy=document.createElement('p');copy.setAttribute('aria-live','polite');
-    copy.textContent={
-      member:'先查看會員卡、階級進度與優惠。可修改會員資料時，點選原本的「一次修改會員資料」，依畫面完成所有必要資料及驗證；再開啟好友中心練習查找、邀請與處理好友。所有結果皆為模擬，不變更真實資料。',
-      points:'先切換集點卡、查看點數及使用紀錄。符合資格時，使用原本的點數轉贈、票券勾選、預約選擇及確認流程；也可練習取消已選用的預約票券。不扣除真實點數或票券。',
-      event:'先查看本月優惠與活動詳情。符合資格時，透過原有按鈕練習使用、轉贈或取消已選用的票券；依畫面完成預約選擇、必要定位及確認。不使用真實票券或定位。',
-    }[surface];
-    const exit=document.createElement('button');exit.type='button';exit.className='button button-light';exit.textContent='結束教學';exit.addEventListener('click',()=>stopNativePage());hint.append(title,copy,exit);
+    const copy=document.createElement('p');copy.textContent='依序在原頁面練習。符合資格的操作才會開放，所有結果皆為模擬，不會送出真實資料。';
+    const steps={
+      member:['查看會員卡、升等進度；展開本月優惠及過往受預約紀錄。','點選「一次修改會員資料」，完成必要資料及驗證，再確認修改。','開啟好友中心，查找練習好友，操作邀請及好友管理。'],
+      points:['切換集點卡，查看點數、優惠及使用紀錄。','點選點數轉贈，選擇練習收件人、輸入點數、核對後送出。','勾選可用票券，依原畫面選擇預約、完成必要定位及確認使用。','有已選用的預約票券時，展開紀錄並練習取消。'],
+      event:['展開本月優惠，查看活動詳情及使用紀錄。','開啟適用票券，選擇練習好友並確認轉贈。','選擇符合條件的預約，依原畫面完成綁定或必要定位並確認使用。','有已選用的預約票券時，展開紀錄並練習取消。'],
+    };
+    const list=document.createElement('ol');for(const step of steps[surface]){const item=document.createElement('li');item.textContent=step;list.append(item);}
+    const exit=document.createElement('button');exit.type='button';exit.className='button button-light';exit.textContent='結束教學';exit.addEventListener('click',()=>stopNativePage());hint.append(title,copy,list,exit);
     const session={surface,grant,identity:verifiedIdentity,scope:verifiedScope,trigger,hint,adapters,refreshing:false,ending:false,originalCard:ui.view.querySelector('#cardTabs button[aria-selected="true"]')?.dataset.cardId,disclosures:[...ui.view.querySelectorAll('details')].map(node=>[node,node.open])};nativePage=session;
     ui.view.prepend(hint);
     for(const adapter of adapters)adapter.api.start(()=>nativePageValid(session));

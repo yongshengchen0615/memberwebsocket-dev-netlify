@@ -1354,7 +1354,7 @@ test('R3 booking genuine 使用教學入口 uses original controls, blocks direc
   await launcher.click();
   await expect(page.locator('#nativeBookingPracticeNotice')).toBeVisible();
   await expect(page.locator('#memberPractice')).toBeHidden();
-  await expect(page.locator('#app')).not.toHaveJSProperty('inert',true);
+  const shell=page.locator('.app-shell');await expect(shell).toBeVisible();await expect(shell).toHaveJSProperty('inert',false);
   await page.locator('#calendarGrid [data-date="'+h.open+'"]').click();
   await page.locator('#startDayBookingButton').click();
   const first=page.locator('.participant-card[data-participant-index="0"]');

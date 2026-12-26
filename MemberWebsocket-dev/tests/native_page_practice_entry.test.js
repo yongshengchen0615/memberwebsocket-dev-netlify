@@ -8,9 +8,11 @@ test('R3 release pages declare native tutorial entry and preserve the original m
  for(const surface of ['member','points','event','calendar','booking']){
   const html=read(surface+'/index.html');
   assert.match(html,/data-user-tour="[^"]+" data-native-tutorial/);
-  assert.match(html,/user-tour\.js[^"]+native-entry=20261226-1/);
+  assert.match(html,/user-tour\.js[^"]+native-entry=20261226-2/);
+  assert.match(html,/user-tour\.css[^"]+native-entry-layout=20261226-1/);
  }
  const tour=read('user-tour.js');
+ assert.match(read('user-tour.css'),/#nativePagePracticeNotice\.member-tour-dialog\.member-native-inline\s*\{\s*z-index: auto;/);
  assert.ok(tour.indexOf("if(trigger&&ui.surfaceView?.hasAttribute('data-native-tutorial'))")<tour.indexOf("const first=findStep(0,1),journey"));
  assert.match(tour,/window.NativeBookingPractice.start\(valid\)/);
  assert.match(tour,/return beginNativePage\(trigger,grant\)/);

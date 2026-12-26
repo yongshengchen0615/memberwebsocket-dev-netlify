@@ -229,3 +229,15 @@ test('R3 genuine event 使用教學 entry keeps original transfer and GPS redemp
  await expect(page.locator('#ticketModalMessage')).toContainText('隔離正常動作確認');
  expect(await page.evaluate(()=>window.__nativeCalls.map(c=>c.action))).toEqual(['member.friend.list','user.event.ticket.transfer']);
 });
+
+test('R3 genuine event tutorial access revocation clears open practice and stale control cannot send',async({page})=>{
+ await page.goto(base+'/event/?nativePractice=1&nativeEntry');await expect(page.locator('#eventView')).toBeVisible();
+ await page.locator('#openMemberTour').click();
+ const card=page.locator('#eventList .event-ticket').filter({hasText:'教學轉贈券'});
+ await card.locator('[data-ticket-action="transfer"]').evaluate(button=>window.qaStalePracticeEventButton=button);
+ await card.locator('[data-ticket-action="transfer"]').click();
+ await page.locator('#ticketTransferFriendSelect').selectOption('PRACTICE-EVENT-FRIEND');
+ await page.evaluate(()=>{window.dispatchEvent(new CustomEvent('member:access-ended',{detail:{code:'MEMBER_IDLE_EXPIRED'}}));window.qaStalePracticeEventButton.click();document.getElementById('ticketTransferButton').click();});
+ await expect(page.locator('#ticketModal')).toBeHidden();await expect(page.locator('#nativePagePracticeNotice')).toHaveCount(0);
+ expect(await page.evaluate(()=>[window.__nativeCalls,window.__gpsCalls])).toEqual([[],0]);
+});
