@@ -1,7 +1,7 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const database=require('./database.cjs');
 const migration=name=>fs.readFileSync(path.resolve(__dirname,'../../../supabase/migrations',name),'utf8');
-const target='20261226037000_booking_activity_exclusive_root_resources.sql';
+const target='20261226040100_booking_activity_exclusive_root_resources.sql';
 test('AC505-063 actual PG17 root workbench saves ordered settings with existing authority and versions',async t=>{
  const h=await require('../business-platform-fixture.cjs')({...await database()});
  try{
