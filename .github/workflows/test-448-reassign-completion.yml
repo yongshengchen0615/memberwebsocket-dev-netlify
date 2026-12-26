@@ -1,0 +1,46 @@
+name: Validate 448 actual reassignment and completion readback
+on:
+  push:
+    branches:
+      - 'codex/448-reassign-completion-validation-20261226'
+    paths:
+      - 'validation/448-owner-merge/**'
+      - '.github/workflows/test-448-reassign-completion.yml'
+permissions:
+  contents: read
+jobs:
+  pg17-scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: synthetic-ci-only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: MemberWebsocket-dev/tests/integration/package-lock.json
+      - name: Install pinned existing client
+        run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: MemberWebsocket-dev/tests/integration
+      - name: Apply validation-only candidate copy and run original and new actual PG cases
+        env:
+          POSTGRES_TEST_PORT: ${{ job.services.postgres.ports[5432] }}
+          POSTGRES_TEST_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          cp -a validation/448-owner-merge/MemberWebsocket-dev/. MemberWebsocket-dev/
+          git rev-parse HEAD
+          sha256sum MemberWebsocket-dev/supabase/migrations/20261226042000_booking_exclusive_required_offer_scope.sql
+          test ! -f MemberWebsocket-dev/supabase/migrations/20261226101200_booking_owner_exclusive_offer_scope.sql
+          node --test --test-concurrency=1 MemberWebsocket-dev/tests/integration/postgres/event-activity-booking-conditions.cjs
