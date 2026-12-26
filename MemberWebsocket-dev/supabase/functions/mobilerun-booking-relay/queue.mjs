@@ -26,6 +26,21 @@ export function formatRelayBooking(booking,{allowContact=false,allowNotes=false,
   return heading+(frontdeskFormat?frontdeskText:text);
 }
 
+// Freeze the exact provider input before the asynchronous send. No contact text
+// or provider/model result is copied into this metadata. This is not a receipt.
+async function submissionFingerprint(entry,body) {
+  const {booking,bookingId,destination,eventKind}=entry;
+  if(!entry.frontdeskFormat||!booking.replyReference||!bookingId||booking.eventKind!==eventKind)return null;
+  const {replyReference,bookingDate,startTime}=booking;
+  const heading=relayHeading(booking);
+  if(!heading||!body.startsWith(heading+'預約日期：'+bookingDate+'\n預約時間：'+startTime+'\n'))return null;
+  const displayCode=heading.match(/^預約識別碼：([0-9a-f-]+)$/m)?.[1];
+  if(!displayCode)return null;
+  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(body));
+  const messageSha256=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
+  return {bookingId,destination,eventKind,replyReference,displayCode,bookingDate,startTime,messageSha256};
+}
+
 export function classifyRelayTask(job,task) {
   if(task?.terminal!==true)return 'wait';
   const o=task.output;
@@ -103,9 +118,10 @@ export async function relayTick({queue,phone,onReceiptDiagnostic,onQueueWait,onW
     try{body=formatRelayBooking(entry.booking,{allowContact:entry.allowContact===true,allowNotes:entry.allowNotes===true,ordinaryFormat:entry.ordinaryFormat===true,frontdeskFormat:entry.frontdeskFormat===true});}
     catch{await queue.finish(lease,entry.id,'review');return 'review';}
     try{
+      const submission=await submissionFingerprint(entry,body).catch(()=>null);
       const taskId=await phone.submit(entry,body);
       if(!taskId)throw Error('RELAY_UNKNOWN_SUBMISSION');
-      if(!await queue.recordTask(lease,entry.id,taskId))throw Error('RELAY_TASK_NOT_RECORDED');
+      if(!await queue.recordTask(lease,entry.id,taskId,submission))throw Error('RELAY_TASK_NOT_RECORDED');
     }catch(error){
       if(error?.message==='RELAY_DESTINATION_UNAUTHORIZED'){
         await queue.finish(lease,entry.id,'cancelled','route_revoked');

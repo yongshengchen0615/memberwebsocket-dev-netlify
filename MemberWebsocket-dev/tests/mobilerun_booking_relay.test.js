@@ -806,3 +806,44 @@ test('AC-895-R4-16 the Edge worker binds quarantine to its own lease and never r
   ['mobilerun_relay_worker',{p_tenant:tenant,p_action:'release',p_lease:lease,p_job:null,p_value:null}],
  ]);
 });
+
+test('AC-895-SUBMISSION-01 fingerprint exactly the authorized provider input, never model output or later booking data',async()=>{
+ const {formatRelayBooking,relayTick}=await load();
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const {createHash}=require('node:crypto');
+ const ref='c7b8801d-5970-4fbe-a53d-77a82d019e61';
+ for(const scenario of ['created','cancelled','legacy','lost-write','denied']){
+  const eventKind=scenario==='cancelled'?'cancelled':'created';
+  const booking={...seed,eventKind,replyReference:scenario==='legacy'?null:ref};
+  const entry={booking,id:crypto.randomUUID(),bookingId:crypto.randomUUID(),eventKind,reference:seed.reference,
+   allowContact:true,ordinaryFormat:true,frontdeskFormat:true,destination:'合成房'};
+  const expected=formatRelayBooking(booking,entry),calls=[],records=[],finishes=[];
+  const phone=mobilerunPhone({key:'synthetic',deviceId:crypto.randomUUID(),authorizeDestination:()=>scenario!=='denied',
+   fetchImpl:async(url,options)=>{
+    assert.ok(url.endsWith('/tasks'));assert.equal(options.method,'POST');
+    calls.push(JSON.parse(options.body).task);
+    booking.startTime='19:00';booking.name='later';
+    return Response.json({id:'synthetic-task',output:{outcome:'sent_observed',reference:'untrusted'}});
+   }});
+  const queue={
+   acquire:async()=>'lease',snapshot:async()=>({phase:'owned',enabled:true,queued:1}),
+   claim:async()=>entry,release:async()=>true,
+   recordTask:async(...args)=>{records.push(args);if(scenario==='lost-write')throw Error('lost');return true;},
+   finish:async(...args)=>{finishes.push(args);return true;},
+  };
+  const result=await relayTick({queue,phone:{status:async()=>({busy:false,state:'ready'}),submit:phone.submit}});
+  if(scenario==='denied'){
+   assert.equal(result,'cancelled');assert.equal(calls.length,0);assert.equal(records.length,0);continue;
+  }
+  assert.equal(result,scenario==='lost-write'?'review':'claim');
+  assert.equal(calls.length,1);assert.ok(calls[0].includes(JSON.stringify(expected)));
+  assert.equal(records.length,1);assert.deepEqual(records[0].slice(0,3),['lease',entry.id,'synthetic-task']);
+  assert.equal(finishes.length,scenario==='lost-write'?1:0,'no fallback send after an ambiguous write');
+  if(scenario==='legacy'){assert.equal(records[0][3]??null,null);continue;}
+  const frozen=records[0][3];
+  assert.deepEqual(frozen,{bookingId:entry.bookingId,eventKind,destination:entry.destination,replyReference:ref,
+   displayCode:'c7b8801d59',bookingDate:'2026-12-24',startTime:'08:30',
+   messageSha256:createHash('sha256').update(expected,'utf8').digest('hex')});
+  assert.doesNotMatch(JSON.stringify(frozen),/合成王小姐|0900000000|腳底|sent_observed|untrusted/);
+ }
+});

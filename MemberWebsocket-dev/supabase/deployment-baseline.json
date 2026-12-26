@@ -410,7 +410,8 @@
     "20261226150500_mobilerun_force_room_settings.sql",
     "20261226153500_mobilerun_forced_room_pairs.sql",
     "20261226154000_mobilerun_stop_after_room_pairs.sql",
-    "20261226161000_mobilerun_terminal_review_quarantine.sql"],
+    "20261226161000_mobilerun_terminal_review_quarantine.sql",
+    "20261226170000_mobilerun_submission_fingerprint.sql"],
   "testingOnlyFunctions": ["mobilerun-booking-relay"],
   "functions": [
     "api",

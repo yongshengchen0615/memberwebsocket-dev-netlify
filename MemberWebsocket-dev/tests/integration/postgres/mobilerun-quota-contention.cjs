@@ -828,3 +828,36 @@ test('PostgreSQL 17 AC-895-R4-15 an unverified timeout still blocks stop after l
  assert.equal(await worker(b,'reserve_stop',next),false);
  assert.equal(await worker(b,'claim',next),null);
 });
+
+test('PostgreSQL 17 AC-895-SUBMISSION-03 concurrent task records bind a single digest and preserve the quota and retired worker',async t=>{
+ const {db,a,b,q,worker,quota}=await sharedRelayFixture(t);
+ for(const file of ['20261226154000_mobilerun_stop_after_room_pairs.sql',
+  '20261226161000_mobilerun_terminal_review_quarantine.sql','20261226170000_mobilerun_submission_fingerprint.sql'])await db.exec(migrate(file));
+ const facts={bookingDate:'2099-01-01',startTime:'09:30'},bookingId=crypto.randomUUID();
+ const limit=await quota(a,'unlimited-off',0);
+ await quota(a,'increase',1,limit.revision);
+ await b.query(`insert into ${schema}.bookings values($1,'pending')`,[bookingId]);
+ assert.equal(await q(a,"select platform_private.mobilerun_relay_enqueue_snapshot($1,$2,now(),'created',$3,false) v",[tenant,bookingId,facts]),true);
+ const lease=await worker(a,'acquire');
+ assert.equal(await worker(a,'resume',lease),true);
+ assert.equal(await worker(a,'reconcile_start',lease,null,'ready'),'owned');
+ const job=await worker(a,'claim',lease);
+ const replyReference=await q(a,"select reply_reference v from platform_private.mobilerun_dispatch_events where tenant_id=$1 and booking_id=$2 and event_kind='created'",[tenant,bookingId]);
+ const input={bookingId,eventKind:'created',destination:job.destination,replyReference,
+  displayCode:replyReference.replaceAll('-','').slice(0,10),...facts};
+ const record=(client,token)=>q(client,'select public.mobilerun_relay_record_submission($1,$2,$3,$4,$5) v',
+  [tenant,lease,job.id,'task-'+token,{...input,messageSha256:token.repeat(64)}]);
+ await a.query('set role service_role');await b.query('set role service_role');
+ const results=await Promise.all([record(a,'a'),record(b,'b')]);
+ assert.deepEqual(results.slice().sort(),[false,true]);
+ await a.query('reset role');await b.query('reset role');
+ const winner=results[0]?'a':'b';
+ assert.equal(await q(a,"select public.mobilerun_relay_record_outcome($1,$2,$3,'sent',null) v",[tenant,lease,job.id]),true);
+ const actual=(await b.query('select provider_task_id,submission_reference,submission_code,submission_sha256,quota_state,event_payload from platform_private.mobilerun_booking_relay_jobs where id=$1',[job.id])).rows[0];
+ assert.deepEqual(actual,{provider_task_id:'task-'+winner,submission_reference:replyReference,
+  submission_code:input.displayCode,submission_sha256:winner.repeat(64),quota_state:'charged',event_payload:null});
+ const current=await quota(a);
+ assert.deepEqual([current.remaining,current.available,current.reserved],[0,0,0]);
+ assert.equal(await worker(b,'claim',lease),null);
+ assert.equal(await q(b,`select status v from ${schema}.bookings where id=$1`,[bookingId]),'pending');
+});

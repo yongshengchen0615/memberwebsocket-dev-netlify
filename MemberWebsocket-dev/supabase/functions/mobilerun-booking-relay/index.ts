@@ -74,7 +74,9 @@ Deno.serve(async request => {
       reserveResume: (l: string) => deviceHint?Promise.resolve(false):call('resume',l),
       claim: (l: string)=>claimEntry(l),
       claimWarm: (l: string,finished:string)=>claimEntry(l,finished),
-      recordTask: (l: string,j: string,task: string) => call('record_task',l,j,task),
+      recordTask: (l: string,j: string,task: string,submission: Record<string,string>|null=null) =>
+        submission ? rpc('mobilerun_relay_record_submission',{p_tenant:id,p_lease:l,p_job:j,p_task:task,p_submission:submission})
+          : call('record_task',l,j,task),
       finish: (l: string,j: string,status: string,reason: string|null=null) =>
         rpc('mobilerun_relay_record_outcome',{p_tenant:id,p_lease:l,p_job:j,p_status:status,
           p_reason:reason??(status==='review'?'uncertain':null)}),

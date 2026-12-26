@@ -1332,10 +1332,7 @@ test('AC-RELAY-SWITCH-001 retains ordered rooms while disabled, fences queued an
  }finally{await db.close();}
 });
 
-test('AC-RELAY-QUOTA-001 finite merchant quota reserves ordered destinations and charges only confirmed sends',async()=>{
- const db=new PGlite(),root='U'+'a'.repeat(32),staff='U'+'b'.repeat(32),schema='business_'+B.replaceAll('-','');
- const next='20000000-0000-4000-8000-000000000004',later='20000000-0000-4000-8000-000000000005';
- try{
+async function quotaFixture(db,root,staff,schema){
   await db.exec(`create role anon; create role authenticated; create role service_role; create schema platform_private;
    create table platform_private.tenants(id uuid primary key,runtime_schema text,slug text,status text,name text,expires_at timestamptz);
    create table public.admins(id uuid primary key,line_user_id text,role text,status text);
@@ -1360,6 +1357,14 @@ test('AC-RELAY-QUOTA-001 finite merchant quota reserves ordered destinations and
   await db.query("insert into public.admins values($1,$3,'admin','active'),($2,$4,'admin','active')",[A,B,root,staff]);
   await db.query('insert into platform_private.super_admins values($1,$2,true,true)',[A,root]);
   await db.query('insert into platform_private.mobilerun_booking_relay_lanes(tenant_id,enabled) values($1,true)',[A]);
+  return get;
+}
+
+test('AC-RELAY-QUOTA-001 finite merchant quota reserves ordered destinations and charges only confirmed sends',async()=>{
+ const db=new PGlite(),root='U'+'a'.repeat(32),staff='U'+'b'.repeat(32),schema='business_'+B.replaceAll('-','');
+ const next='20000000-0000-4000-8000-000000000004',later='20000000-0000-4000-8000-000000000005';
+ try{
+  const get=await quotaFixture(db,root,staff,schema);
   const rooms=['Z先設定','A後設定'];
   await get('select public.platform_mobilerun_save_enabled_route($1,$2,null,null,$3) v',[root,B,rooms]);
   await get('select public.platform_mobilerun_save_enabled_route($1,$2,null,null,$3) v',[root,A,rooms]);
@@ -2988,4 +2993,91 @@ test('AC-REPLY-SHARED-UNKNOWN-ROUTE and RECEIPT: uncertain route cannot be chang
    assert.ok(calls.every(c=>c.body.tenantId==='shop'&&!c.action.includes('.reply.')));
   }finally{w.close();}
  }
+});
+
+test('AC-895-SUBMISSION-02 a scoped submission survives payload cleanup and cannot be attached or replaced later',async()=>{
+ const db=new PGlite(),root='U'+'a'.repeat(32),staff='U'+'b'.repeat(32),schema='business_'+B.replaceAll('-','');
+ try{
+  const get=await quotaFixture(db,root,staff,schema);
+  const migrate=name=>db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations',name),'utf8'));
+  await migrate('20261224090100_mobilerun_booking_reply_reference.sql');
+  await migrate('20261226150500_mobilerun_force_room_settings.sql');
+  await migrate('20261226153500_mobilerun_forced_room_pairs.sql');
+  const destination='合成房',facts={bookingDate:'2099-01-01',startTime:'09:30'};
+  await get('select public.platform_mobilerun_save_enabled_route($1,$2,null,null,$3) v',[root,B,[destination]]);
+  const enqueue=async(id,kind='created')=>{
+   if(kind==='created')await db.query(`insert into ${schema}.bookings(id,status) values($1,'pending')`,[id]);
+   else await db.query(`update ${schema}.bookings set status='cancelled' where id=$1`,[id]);
+   assert.equal(await get('select platform_private.mobilerun_relay_enqueue_snapshot($1,$2,now(),$3,$4,false) v',[B,id,kind,facts]),true);
+  };
+  await enqueue(first);
+  const lease=await get("select public.mobilerun_relay_worker($1,'acquire') v",[B]);
+  const worker=(action,job=null,value=null)=>get('select public.mobilerun_relay_worker($1,$2,$3,$4,$5) v',[B,action,lease,job,value]);
+  const sent=id=>get("select public.mobilerun_relay_record_outcome($1,$2,$3,'sent',null) v",[B,lease,id]);
+  assert.equal(await worker('resume'),true);
+  assert.equal(await worker('reconcile_start',null,'ready'),'owned');
+  const previous=await worker('claim');
+  assert.equal(await worker('record_task',previous.id,'old-task'),true);
+  assert.equal(await sent(previous.id),true);
+  await migrate('20261226170000_mobilerun_submission_fingerprint.sql');
+  for(const role of ['anon','authenticated','service_role']){
+   assert.equal(await get("select has_function_privilege($1,'public.mobilerun_relay_record_submission(uuid,uuid,uuid,text,jsonb)','execute') v",[role]),role==='service_role');
+  }
+  const read=async(id)=>(await db.query(`select status,provider_task_id,quota_state,submission_reference,
+   submission_code,submission_date,submission_time,submission_sha256,event_payload is null as cleared
+   from platform_private.mobilerun_booking_relay_jobs where id=$1`,[id])).rows[0];
+  assert.equal((await read(previous.id)).submission_reference,null,'no retroactive match even on numbered sent jobs');
+  await get("select public.platform_mobilerun_quota_settings($1,$2,'set',2,null) v",[root,B]);
+  await enqueue(second);
+  const job=await worker('claim');
+  const ref=await get("select reply_reference v from platform_private.mobilerun_dispatch_events where tenant_id=$1 and booking_id=$2 and event_kind='created'",[B,second]);
+  const code=ref.replaceAll('-','').slice(0,10);
+  const input={bookingId:second,eventKind:'created',destination,replyReference:ref,displayCode:code,...facts,messageSha256:'e'.repeat(64)};
+  const record=(data=input,id=job.id,task='new-task',token=lease,t=B)=>
+   get('select public.mobilerun_relay_record_submission($1,$2,$3,$4,$5) v',[t,token,id,task,data]);
+  assert.equal(await record(input,job.id,'new-task',first),false,'stale lease');
+  assert.equal(await record(input,job.id,'new-task',lease,A),false,'other shop');
+  assert.equal(await record(input,previous.id),false,'historical job');
+  await db.exec('begin');
+  try{
+   assert.equal(await worker('record_task',job.id,'legacy-task'),true,'old dispatcher after migration');
+   assert.equal(await record(),false,'cannot retrofit a running operation');
+   assert.equal(await sent(job.id),true);
+   const legacy=await read(job.id);
+   assert.deepEqual([legacy.provider_task_id,legacy.submission_reference,legacy.quota_state],['legacy-task',null,'charged']);
+   assert.equal(await worker('claim'),null);
+  }finally{await db.exec('rollback');}
+  const collision=ref.slice(0,-1)+(ref.endsWith('0')?'1':'0');
+  for(const invalid of [{replyReference:collision},{bookingId:first},{eventKind:'cancelled'},{destination:'其他房'},
+   {displayCode:'wrong'},{bookingDate:'2099-01-02'},{startTime:'09:31'},{messageSha256:'sent_observed'},{outcome:'sent_observed'},null]){
+   await db.exec('begin');
+   try{
+    if(!invalid)await db.query('delete from platform_private.mobilerun_contact_grants where tenant_id=$1',[B]);
+    assert.equal(await record({...input,...invalid}),true,'provider task remains tracked');
+    const row=await read(job.id);
+    assert.deepEqual([row.status,row.provider_task_id,row.submission_reference,row.quota_state],['running','new-task',null,'reserved']);
+    assert.equal(await record(),false,'no second write or resend');
+   }finally{await db.exec('rollback');}
+  }
+  await db.exec('set role service_role');
+  assert.equal(await record(),true);
+  await db.exec('reset role');
+  assert.equal((await read(job.id)).status,'running','a submitted task is not a receipt');
+  assert.equal(await record({...input,messageSha256:'d'.repeat(64)}),false);
+  assert.equal(await sent(job.id),true);
+  assert.equal(await sent(job.id),false);
+  const expected={status:'sent',provider_task_id:'new-task',quota_state:'charged',submission_reference:ref,
+   submission_code:code,submission_date:facts.bookingDate,submission_time:facts.startTime,submission_sha256:input.messageSha256,cleared:true};
+  assert.deepEqual(await read(job.id),expected);
+  await enqueue(second,'cancelled');
+  const cancel=await worker('claim');
+  assert.equal(cancel.eventKind,'cancelled');
+  const cancelInput={...input,eventKind:'cancelled',messageSha256:'f'.repeat(64)};
+  assert.equal(await record(cancelInput,cancel.id,'cancel-task'),true);
+  assert.equal(await sent(cancel.id),true);
+  assert.deepEqual(await read(cancel.id),{...expected,provider_task_id:'cancel-task',submission_sha256:cancelInput.messageSha256});
+  assert.deepEqual(await read(job.id),expected);
+  assert.equal(await worker('claim'),null);
+  assert.equal((await get("select public.platform_mobilerun_quota_settings($1,$2,'read',null,null) v",[root,B])).remaining,0);
+ }finally{await db.close();}
 });
