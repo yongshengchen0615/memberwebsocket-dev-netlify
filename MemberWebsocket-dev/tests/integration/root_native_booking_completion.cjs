@@ -4,8 +4,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const migration = name => fs.readFileSync(path.resolve(__dirname, '../../supabase/migrations', name), 'utf8');
 
-test('selected root can settle a confirmed member booking exactly once through canonical settlement', async () => {
-  const h = await require('./fixtures/booking-event-setup.cjs')({ fullPlatform: true });
+test('selected root can settle a confirmed member booking exactly once through canonical settlement', async (tests) => {
+  const h = await require('./fixtures/booking-event-setup.cjs')({ fullPlatform: true, ...(process.env.POSTGRES_TEST_PORT?await require('./postgres/database.cjs')():{}) });
   const { db, t, s, root, owner, q, make, tech, m, memberLine } = h;
   try {
     const other = await h.approve(owner, 'settlement-other');
@@ -107,6 +107,28 @@ test('selected root can settle a confirmed member booking exactly once through c
     }),new RegExp(abort));
 
 
+
+    await tests.test('AC505-090 actual selected root completion preview marks alternate B, not ordinary C',async()=>{
+      const rollback='QA_EXCLUSIVE_PREVIEW_ROLLBACK';
+      try{
+        await db.transaction(async tx=>{
+          // Use the exact ordered-config migration only in the disposable
+          // transaction; leave earlier original root settlement tests intact.
+          await tx.exec(migration('20261226031000_booking_activity_exclusive_settings.sql'));
+          const [b,c]=(await tx.query(`insert into ${s}.booking_technicians(name,created_by) values('QA exclusive B',$1),('QA ordinary C',$1) returning id`,[owner])).rows.map(row=>row.id);
+          await tx.query(`update ${s}.booking_settings set primary_technician_ids=array[$1,$2]::uuid[] where id=1`,[tech,b]);
+          await tx.query(`update ${s}.booking_participants set technician_id=$2 where booking_id=$1 and position=1`,[id,c]);
+          await tx.query(`insert into ${s}.booking_participants(booking_id,position,technician_id) values($1,2,$2)`,[id,b]);
+          const stamp=(await tx.query(`update ${s}.bookings set party_size=2 where id=$1 returning updated_at::text`,[id])).rows[0].updated_at;
+          await tx.exec('set local role service_role');
+          const data=(await tx.query('select public.platform_root_native_booking_completion_preview($1,$2,$3,$4) result',[t.slug,hash,id,stamp])).rows[0].result;
+          assert.deepEqual(data.group.participants.map(p=>[p.technicianId,p.isPrimaryTechnician]),[[c,false],[b,true]]);
+          assert.equal(data.group.normalRewardFriend,null);
+          assert.equal(Object.hasOwn(data.booking,'memberId'),false);
+          throw Error(rollback);
+        });
+      }catch(error){if(error.message!==rollback)throw error;}
+    });
     assert.equal(read.booking.bookingId,id);
     assert.equal(read.booking.status,'confirmed');
     assert.equal(read.group.participants.length,1);

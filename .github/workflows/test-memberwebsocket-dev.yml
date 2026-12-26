@@ -425,6 +425,7 @@ jobs:
           MemberWebsocket-dev/tests/integration/postgres/booking-activity-exclusive-admin-review.cjs
           MemberWebsocket-dev/tests/integration/postgres/booking-activity-exclusive-admin-edits.cjs
           MemberWebsocket-dev/tests/integration/frontdesk_booking_edit_sql.cjs
+          MemberWebsocket-dev/tests/integration/root_native_booking_completion.cjs
           MemberWebsocket-dev/tests/integration/postgres/feature-dependencies.cjs
           MemberWebsocket-dev/tests/integration/postgres/booking-phone.cjs
           MemberWebsocket-dev/tests/integration/postgres/booking-roster-contention.cjs

@@ -833,5 +833,18 @@ test('frontdesk edit changes service plus technician atomically, sends only scop
    assert.equal((await call('slots',missing)).slots.some(x=>x.available),false,'removing the last actual designation cannot make ordinary C eligible');
   });
 
+  await tests.test('AC505-091 original booked-only vacation candidate boundary excludes every configured exclusive technician',async()=>{
+   // Use the exact existing candidate+name functions. Ordinary administrator
+   // and both desk rejection routes use this same server-side boundary.
+   // The selected booking is a synthetic real persisted C+B group above.
+   await h.db.exec(source('20261124162000_frontdesk_booking_only_vacation_candidates.sql').split('-- The previously exposed full merchant roster')[0]);
+   const [{candidates}]=await sql('select platform_private.frontdesk_booked_vacation_candidates($1,$2) candidates',[s,exclusiveBooking]);
+   assert.deepEqual(candidates,[{id:c,name:'Tech C'}]);
+   assert.deepEqual((await sql('select platform_private.frontdesk_booked_vacation_names($1,$2,$3) names',[s,exclusiveBooking,JSON.stringify([b])]))[0].names,[]);
+   assert.deepEqual((await sql('select platform_private.frontdesk_booked_vacation_names($1,$2,$3) names',[s,exclusiveBooking,JSON.stringify([c])]))[0].names,['Tech C']);
+   assert.deepEqual((await sql('select platform_private.frontdesk_booked_vacation_candidates($1,$2) candidates',[foreign.runtime_schema,exclusiveBooking]))[0].candidates,[]);
+  });
+
+
  }finally{await h.db.close();}
 });
