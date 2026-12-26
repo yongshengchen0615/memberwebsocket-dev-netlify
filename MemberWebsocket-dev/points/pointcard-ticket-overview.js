@@ -13,6 +13,8 @@
     busy: false,
     initialized: false,
     refreshData: null,
+    settingsVersion: 0,
+    pointTicketRemaining: null,
     maxTicketsPerRedemption: 1
   };
 
@@ -50,8 +52,15 @@
     return state.maxTicketsPerRedemption > 0;
   }
 
+  function dailyAllowance() {
+    if (!hasRedemptionLimit()) return Infinity;
+    return Math.min(state.maxTicketsPerRedemption, state.pointTicketRemaining ?? state.maxTicketsPerRedemption);
+  }
+
   function redemptionLimitLabel() {
-    return hasRedemptionLimit() ? `${state.maxTicketsPerRedemption} 張` : '不限張數';
+    return hasRedemptionLimit()
+      ? `每日上限 ${state.maxTicketsPerRedemption} 張・今日剩餘 ${dailyAllowance()} 張`
+      : '每日不限張數';
   }
 
   function newRequestId() {
@@ -392,9 +401,9 @@
     if (input.checked) nextSelected.add(ticketId);
     else nextSelected.delete(ticketId);
 
-    if (hasRedemptionLimit() && nextSelected.size > state.maxTicketsPerRedemption) {
+    if (nextSelected.size > dailyAllowance()) {
       input.checked = false;
-      overviewError(`單次最多可使用 ${state.maxTicketsPerRedemption} 張票券，請先取消其他票券再選擇。`);
+      overviewError(`今日剩餘 ${dailyAllowance()} 張集點卡票券，請先取消其他票券再選擇。`);
       return;
     }
 
@@ -416,7 +425,7 @@
     const ticketSummary = document.getElementById('ticketSummary');
     if (!ticketSummary) return;
     ticketSummary.textContent = totalNodes
-      ? `共 ${totalNodes} 個票券節點・目前 ${currentlyUsable} 個可使用・單次使用 ${redemptionLimitLabel()}`
+      ? `共 ${totalNodes} 個票券節點・目前 ${currentlyUsable} 個可使用・${redemptionLimitLabel()}`
       : '此集點卡尚未設定票券節點。';
   }
 
@@ -466,9 +475,13 @@
       grouped.flatMap((entry) => entry.offers.filter((offer) => offer.baseCanUse).map((offer) => offer.ticketId))
     );
     const retainedSelected = [...state.selected].filter((id) => selectableIds.has(id));
-    state.selected = new Set(hasRedemptionLimit()
-      ? retainedSelected.slice(0, state.maxTicketsPerRedemption)
-      : retainedSelected);
+    state.selected = new Set(retainedSelected);
+    if (state.selected.size > dailyAllowance() && !state.busy) {
+      state.selected.clear();
+      stopLiveLocation();
+      document.getElementById('ticketBatchModal')?.classList.add('hidden');
+      overviewError('今日剩餘張數已變更，請重新選擇票券。');
+    }
 
     for (const item of spendByCard(selectedTickets())) {
       if (item.currentStamps !== null && item.points > item.currentStamps) {
@@ -481,7 +494,7 @@
     groups.replaceChildren();
     const all = grouped.flatMap((entry) => entry.offers);
     const totalNodes = all.length;
-    const currentlyUsable = all.filter((offer) => offer.baseCanUse).length;
+    const currentlyUsable = dailyAllowance() > 0 ? all.filter((offer) => offer.baseCanUse).length : 0;
     updateSummary(totalNodes, currentlyUsable);
 
     if (!totalNodes) {
@@ -517,7 +530,7 @@
         const isSelected = Boolean(offer.ticketId && state.selected.has(offer.ticketId));
         const spentOnCard = selectedSpend.get(offer.cardId) || 0;
         const remainingForNewSelection = Math.max(0, offer.cardStamps - spentOnCard);
-        const hitGlobalLimit = hasRedemptionLimit() && !isSelected && state.selected.size >= state.maxTicketsPerRedemption;
+        const hitGlobalLimit = !isSelected && state.selected.size >= dailyAllowance();
         const insufficientAfterSelection = !isSelected
           && offer.baseCanUse
           && points(offer.thresholdStamps) > remainingForNewSelection;
@@ -527,7 +540,7 @@
         if (offer.baseCanUse && insufficientAfterSelection) {
           statusText = `剩餘可用 ${remainingForNewSelection} 點，無法再勾選此票券`;
         } else if (offer.baseCanUse && hitGlobalLimit) {
-          statusText = `已達單次最多 ${state.maxTicketsPerRedemption} 張`;
+          statusText = dailyAllowance() ? `已選滿今日剩餘的 ${dailyAllowance()} 張` : '今日已達使用上限';
         } else if (isSelected) {
           statusText = '已選擇';
         }
@@ -647,8 +660,8 @@
     const count = tickets.length;
     if (selectionText) {
       selectionText.textContent = count
-        ? (hasRedemptionLimit() ? `已選 ${count} / ${state.maxTicketsPerRedemption} 張票券` : `已選 ${count} 張票券・單次不限張數`)
-        : `尚未選擇票券・單次使用 ${redemptionLimitLabel()}`;
+        ? `已選 ${count} 張票券・${hasRedemptionLimit() ? '今日還可選 ' + Math.max(0, dailyAllowance() - count) + ' 張' : redemptionLimitLabel()}`
+        : `尚未選擇票券・${redemptionLimitLabel()}`;
     }
     if (selectionHint) {
       selectionHint.textContent = count
@@ -698,8 +711,8 @@
   function openConfirmModal() {
     const tickets = selectedTickets();
     if (!tickets.length) return;
-    if (hasRedemptionLimit() && tickets.length > state.maxTicketsPerRedemption) {
-      overviewError(`單次最多可使用 ${state.maxTicketsPerRedemption} 張票券。`);
+    if (tickets.length > dailyAllowance()) {
+      overviewError(`今日剩餘 ${dailyAllowance()} 張集點卡票券。`);
       return;
     }
 
@@ -794,7 +807,7 @@
   async function redeemSelected() {
     if (state.busy) return;
     const tickets = selectedTickets();
-    if (!tickets.length || (hasRedemptionLimit() && tickets.length > state.maxTicketsPerRedemption)) return;
+    if (!tickets.length || tickets.length > dailyAllowance()) return;
 
     const insufficient = spendByCard(tickets).find(
       (item) => item.currentStamps !== null && item.points > item.currentStamps
@@ -938,8 +951,12 @@
       error.code = 'AUTH_NOT_READY';
       throw error;
     }
+    const version = ++state.settingsVersion;
     const setting = await extensionRequest('member.settings.get');
+    if (version !== state.settingsVersion) return state.maxTicketsPerRedemption;
     state.maxTicketsPerRedemption = normalizeLimit(setting.maxTicketsPerRedemption);
+    const remaining = setting.pointTicketRemaining;
+    state.pointTicketRemaining = Number.isInteger(remaining) && remaining >= 0 ? remaining : null;
     if (state.initialized) render();
     return state.maxTicketsPerRedemption;
   }

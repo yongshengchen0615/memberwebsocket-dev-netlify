@@ -107,3 +107,28 @@ test('AC-004: active card without rewards stays empty instead of showing another
   await expect(page.locator('#ticketSummary')).toContainText('尚未設定票券節點');
   await expect(page.locator('#ticketList')).not.toContainText('足部集點卡');
 });
+
+for (const width of [320,1280]) test('AC447-005: shared daily point ticket allowance and release at '+width+'px', async ({page}) => {
+  await page.setViewportSize({width,height:800});
+  let remaining=1;
+  const requests=[];
+  await page.route('**/functions/v1/pointcard-extension-api', route=>{
+    requests.push(route.request().postDataJSON().operation);
+    return route.fulfill({json:{ok:true,data:{maxTicketsPerRedemption:2,pointTicketRemaining:remaining}}});
+  });
+  await setup(page);
+  await expect(page.locator('#ticketSummary')).toContainText('每日上限 2 張・今日剩餘 1 張');
+  await page.locator('[data-ticket-select="ticket-a"]').check();
+  await expect(page.locator('[data-ticket-selection]')).toContainText('今日還可選 0 張');
+  remaining=0;
+  await page.evaluate(()=>window.PointCardTicketOverview.refreshSettings());
+  await expect(page.locator('[data-ticket-select="ticket-a"]')).not.toBeChecked();
+  await expect(page.locator('[data-ticket-select="ticket-a"]')).toBeDisabled();
+  await page.evaluate(()=>window.dispatchEvent(new CustomEvent('pointcard:active-changed',{detail:{cardId:'card-b'}})));
+  await expect(page.locator('[data-ticket-select="ticket-b"]')).toBeDisabled();
+  await expect(page.locator('#ticketSummary')).toContainText('今日剩餘 0 張');
+  remaining=1;
+  await page.evaluate(()=>window.PointCardTicketOverview.refreshSettings());
+  await expect(page.locator('[data-ticket-select="ticket-b"]')).toBeEnabled();
+  expect(requests).toEqual(Array(3).fill('member.settings.get'));
+});

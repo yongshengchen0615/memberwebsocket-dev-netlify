@@ -215,6 +215,95 @@ test('typed ticket settings save independently across native root, merchant tier
   } finally { await h.db.close(); }
 });
 
+async function installTierSettings(db) {
+  for(const name of ['20261129102000_tier_privileges.sql','20261129130000_monthly_tier_privilege_visibility.sql','20261130062000_tier_min_online_booking_days.sql'])await db.exec(migration(name));
+  await db.exec("alter table platform_private.tenants add column if not exists entitlements jsonb not null default '{}'::jsonb");
+  const authority=migration('20261205164000_root_merchant_settings_authority.sql');
+  await db.exec(authority.slice(0,authority.indexOf("-- Use the established narrow root summary")));
+  await db.exec(migration('20261205164050_root_merchant_membership_tiers.sql'));
+  const drafts=migration('20261205164529_root_preconfigure_membership_tiers.sql');
+  await db.exec(drafts.slice(0,drafts.indexOf('DO $patch$')));
+  await db.exec(migration('20261205164552_tier_ticket_category_limits.sql'));
+  await db.exec(migration('20261205164555_friend_booking_service_time_bonus.sql'));
+  await db.exec(migration('20261224006900_companion_booking_bonus_settings.sql'));
+}
+
+test('AC447-001: ticket settings retain zero, null and stricter caps across native, root, draft and new tenant writes',async()=>{
+  const usePostgres=process.env.CI==='true' && Boolean(process.env.POSTGRES_TEST_PORT);
+  const h=await fixture(usePostgres ? await require('./postgres/database.cjs')() : {});
+  const db=h.db, one=(sql,args=[])=>db.query(sql,args).then(r=>r.rows[0]);
+  const actor='U'+'2'.repeat(32), issuedAt=new Date().toISOString();
+  const root=async(tenant,settings=null)=>(await one('select public.platform_root_merchant_membership_tiers($1,$2,$3,$4) r',
+    [h.root,tenant.slug,issuedAt,settings&&JSON.stringify(settings)])).r.tiers;
+  const fields=rows=>rows.map(r=>[r.pointTicketsPerUse,r.eventTicketsPerDay]);
+  const values=[[0,null],[null,0],[2,1],[50,50]];
+  const zeroInput=rows=>input(rows).map((row,i)=>({...row,pointTicketsPerUse:values[i][0],eventTicketsPerDay:values[i][1]}));
+  const oldInput=rows=>input(rows).map(({pointTicketsPerUse,eventTicketsPerDay,...legacy})=>legacy);
+  try{
+    const active=await h.approve(actor,'daily-caps-active'), s=active.runtime_schema;
+    const closed=await h.approve('U'+'3'.repeat(32),'daily-caps-draft',{membership:false,booking:true,points:true,events:true,calendar:false,integrations:false,testing:false,usage:false});
+    await installTierSettings(db);
+    const before=await root(active,input(await root(active)));
+    // Apply the candidate after a merchant already has positive limits.
+    await db.exec(migration('20261226120000_tier_daily_ticket_settings.sql'));
+    assert.deepEqual(await root(active),before);
+    const request=zeroInput(await root(active));
+    assert.deepEqual(fields(await root(active,request)),values);
+    await assert.rejects(root(active,request),/PLATFORM_CONFLICT/);
+    const native=rows=>one('select '+s+'.save_tier_settings_with_privileges($1,$2)',[actor,JSON.stringify(rows)]);
+    await native(oldInput(await root(active)));
+    assert.deepEqual(fields(await root(active)),values);
+    for(const field of ['pointTicketsPerUse','eventTicketsPerDay']){
+      for(const bad of [-1,51,1.5,'0']){
+        const invalid=zeroInput(await root(active));
+        invalid[2][field]=bad;
+        await assert.rejects(native(invalid),/INVALID_TIER_PRIVILEGES/);
+      }
+    }
+    const update=zeroInput(await root(active));
+    update[0].eventTicketsPerDay=0;
+    await native(update);
+    await assert.rejects(native(update),/CONFLICT/);
+    assert.deepEqual(fields(await root(active))[0],[0,0]);
+    const member=(await one(`insert into ${s}.members(line_user_id,member_code,status,membership_status,is_test_account)
+      values($1,'QA-447','active','active',true) returning id`,['U'+'5'.repeat(32)])).id;
+    const caps=async()=>(await one('select '+s+'.member_ticket_category_caps($1) r',[member])).r;
+    await db.exec(`insert into ${s}.point_card_settings(id,max_tickets_per_redemption,updated_by)
+      values(1,5,'test') on conflict(id) do update set max_tickets_per_redemption=5;
+      insert into ${s}.event_ticket_settings(id,max_tickets_per_day,updated_by)
+      values(1,3,'test') on conflict(id) do update set max_tickets_per_day=3;`);
+    assert.deepEqual(await caps(),{pointTicketsPerUse:5,eventTicketsPerDay:3});
+    const clear=zeroInput(await root(active));
+    clear[0].pointTicketsPerUse=null;
+    await native(clear);
+    assert.deepEqual(fields(await root(active))[0],[null,null]);
+    assert.deepEqual(await caps(),{pointTicketsPerUse:5,eventTicketsPerDay:3});
+    await db.exec(`update ${s}.point_card_settings set max_tickets_per_redemption=0;
+      update ${s}.event_ticket_settings set max_tickets_per_day=0;`);
+    assert.deepEqual(await caps(),{pointTicketsPerUse:0,eventTicketsPerDay:0});
+    await native(input(await root(active)));
+    assert.deepEqual(await caps(),{pointTicketsPerUse:2,eventTicketsPerDay:3});
+    const draft=async(settings=null)=>(await one(`select platform_private.root_closed_member_tiers(t,$2::jsonb,$3::jsonb) r
+      from platform_private.tenants t where id=$1`,[closed.id,JSON.stringify({actor:h.root,issuedAt,
+        sessionExpiresAt:'2099-01-01T00:00:00Z'}),settings&&JSON.stringify({draftOnly:true,tierSettings:settings})])).r.tierSettings;
+    const staged=zeroInput(await draft());
+    assert.deepEqual(fields(await draft(staged)),values);
+    await assert.rejects(draft(staged),/PLATFORM_CONFLICT/);
+    assert.deepEqual(fields(await draft(oldInput(await draft()))),values);
+    assert.equal((await one(`select count(*)::int n from ${closed.runtime_schema}.membership_tier_settings
+      where point_tickets_per_use is not null or event_tickets_per_day is not null`)).n,0);
+    await one("update platform_private.tenants set features=jsonb_set(features,'{membership}','true') where id=$1",[closed.id]);
+    assert.deepEqual(fields(await root(closed)),values);
+    const future=await h.approve('U'+'4'.repeat(32),'daily-caps-new');
+    assert.deepEqual(fields(await root(future,zeroInput(await root(future)))),values);
+    assert.deepEqual(fields(await root(active)),fields(before));
+    for(const role of ['anon','authenticated']){
+      assert.equal((await one("select has_function_privilege($1,$2,'EXECUTE') ok",
+        [role,future.runtime_schema+'.save_tier_settings_with_privileges(text,jsonb)'])).ok,false);
+    }
+  }finally{await db.close();}
+});
+
 test('AC-004: the friend booking service bonus rate is separate, validated and preserved across legacy writes',async()=>{
   const usePostgres = process.env.CI==='true' && Boolean(process.env.POSTGRES_TEST_PORT);
   const h=await fixture(usePostgres ? await require('./postgres/database.cjs')() : {});
@@ -222,16 +311,7 @@ test('AC-004: the friend booking service bonus rate is separate, validated and p
   try{
     const active=await h.approve('U'+'2'.repeat(32),'friend-tier-active');
     const closed=await h.approve('U'+'3'.repeat(32),'friend-tier-closed',{membership:false,booking:true,points:true,events:true,calendar:false,integrations:false,testing:false,usage:false});
-    for(const name of ['20261129102000_tier_privileges.sql','20261129130000_monthly_tier_privilege_visibility.sql','20261130062000_tier_min_online_booking_days.sql'])await h.db.exec(migration(name));
-    await h.db.exec("alter table platform_private.tenants add column if not exists entitlements jsonb not null default '{}'::jsonb");
-    const authority=migration('20261205164000_root_merchant_settings_authority.sql');
-    await h.db.exec(authority.slice(0,authority.indexOf("-- Use the established narrow root summary")));
-    await h.db.exec(migration('20261205164050_root_merchant_membership_tiers.sql'));
-    const drafts=migration('20261205164529_root_preconfigure_membership_tiers.sql');
-    await h.db.exec(drafts.slice(0,drafts.indexOf('DO $patch$')));
-    await h.db.exec(migration('20261205164552_tier_ticket_category_limits.sql'));
-    await h.db.exec(migration('20261205164555_friend_booking_service_time_bonus.sql'));
-    await h.db.exec(migration('20261224006900_companion_booking_bonus_settings.sql'));
+    await installTierSettings(h.db);
     const issuedAt=new Date().toISOString();
     const root=async(tenant,settings=null)=>(await one('select public.platform_root_merchant_membership_tiers($1,$2,$3,$4) r',
       [h.root,tenant.slug,issuedAt,settings&&JSON.stringify(settings)])).r.tiers;

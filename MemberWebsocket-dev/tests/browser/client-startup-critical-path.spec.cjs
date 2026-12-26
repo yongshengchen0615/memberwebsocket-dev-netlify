@@ -70,6 +70,7 @@ test('points: ticket policy and cards load concurrently, but neither unlocks the
   await expect(page.locator('#pointsView')).toBeHidden();
   h.settings.open();
   await expect(page.locator('#pointsView')).toBeVisible();
+  await expect(page.locator('script[src*="pointcard-ticket-overview.js"]')).toHaveCount(1);
  }finally{h.presence.open();h.settings.open();}
 });
 test('booking: a denied LINE session shows an error and sends no presence or bootstrap',async({page})=>{

@@ -5,6 +5,9 @@ import { createClient } from '../_shared/business-runtime.ts';
 import { verifyLineIdTokenContract, requireActiveAdminContract } from "../_shared/auth-contract.ts";
 import { resolveUserTestIdentity, TestModeAuthError } from "../_shared/test-mode-auth.ts";
 
+import { taipeiSettingsDate } from "../_shared/admin-point-settings.mjs";
+import { remainingTicketCount } from "../_shared/tier-ticket-category-limits.mjs";
+
 type Json = Record<string, unknown>;
 
 class ApiError extends Error {
@@ -95,7 +98,8 @@ function mapRpcError(error: unknown): ApiError {
   if (message.includes("MEMBERSHIP_REQUIRED")) return new ApiError(403, "MEMBERSHIP_REQUIRED", "請先完成會員加入後再使用此功能。");
   if (message.includes("TICKET_NOT_FOUND")) return new ApiError(404, "TICKET_NOT_FOUND", "找不到其中一張票券。");
   if (message.includes("TICKET_NOT_AVAILABLE")) return new ApiError(409, "TICKET_NOT_AVAILABLE", "其中一張票券目前已無法使用，請更新後再試。");
-  if (message.includes("TICKET_BATCH_LIMIT_EXCEEDED")) return new ApiError(409, "TICKET_BATCH_LIMIT_EXCEEDED", "選取票券數超過集點卡設定的單次總票券使用上限。");
+  if (message.includes("POINT_TICKET_DAILY_LIMIT_REACHED")) return new ApiError(409, "POINT_TICKET_DAILY_LIMIT_REACHED", "今日集點卡票券已達使用上限，請更新後再試。");
+  if (message.includes("TICKET_BATCH_LIMIT_EXCEEDED")) return new ApiError(409, "TICKET_BATCH_LIMIT_EXCEEDED", "選取票券數超過集點卡設定的每日票券使用上限。");
   if (message.includes("INSUFFICIENT_POINTS")) return new ApiError(409, "INSUFFICIENT_POINTS", "選取票券所需點數超過對應集點卡目前可用點數。");
   if (message.includes("POINT_CARD_EXPIRED")) return new ApiError(409, "POINT_CARD_EXPIRED", "其中一張集點卡已超過使用期限。");
   if (message.includes("POINT_CARD_NOT_AVAILABLE")) return new ApiError(409, "POINT_CARD_NOT_AVAILABLE", "其中一張集點卡目前無法使用。");
@@ -117,13 +121,24 @@ async function memberSetting(origin: string | null, body: Json) {
       .eq("status", "active").eq("membership_status", "active").maybeSingle(),
   ]);
   if (member.error) throw new ApiError(500,"DATABASE_ERROR","無法讀取集點卡使用上限。");
+  let pointTicketRemaining: number | null = null;
   if (member.data) {
     const caps = await supabase.rpc("member_ticket_category_caps", { p_member_id: member.data.id });
     if (caps.error) throw new ApiError(500,"DATABASE_ERROR","無法讀取集點卡使用上限。");
-    const limit = Number((caps.data as Json)?.pointTicketsPerUse);
-    if (Number.isInteger(limit) && limit >= 0 && limit <= 50) setting.maxTicketsPerRedemption = limit;
+    const limit = (caps.data as Json)?.pointTicketsPerUse;
+    if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 0 || limit > 50)
+      throw new ApiError(500,"DATABASE_ERROR","無法讀取集點卡使用上限。");
+    setting.maxTicketsPerRedemption = limit;
+    if (limit > 0) {
+      const usage = await supabase.rpc("booking_point_ticket_daily_usage", {
+        p_member_id: member.data.id, p_booking_date: taipeiSettingsDate(), p_exclude_booking_id: null,
+      });
+      if (usage.error || !Number.isInteger(usage.data) || usage.data < 0)
+        throw new ApiError(500,"DATABASE_ERROR","無法讀取今日集點卡票券剩餘張數。");
+      pointTicketRemaining = remainingTicketCount(limit, usage.data);
+    }
   }
-  return json(origin, { ok: true, status: 200, data: setting });
+  return json(origin, { ok: true, status: 200, data: { ...setting, pointTicketRemaining } });
 }
 
 async function redeemTickets(origin: string | null, body: Json) {
@@ -138,7 +153,7 @@ async function redeemTickets(origin: string | null, body: Json) {
   const identity = await memberIdentity(supabase, body);
   const setting = await globalSetting(supabase);
   if (setting.maxTicketsPerRedemption > 0 && ticketIds.length > setting.maxTicketsPerRedemption) {
-    throw new ApiError(409, "TICKET_BATCH_LIMIT_EXCEEDED", `單次最多可使用 ${setting.maxTicketsPerRedemption} 張票券。`);
+    throw new ApiError(409, "TICKET_BATCH_LIMIT_EXCEEDED", `每日最多可使用 ${setting.maxTicketsPerRedemption} 張票券。`);
   }
   await consumeRateLimit(supabase, identity.lineUserId, true, ticketIds.length);
   const memberRow = await supabase.from("members").select("id,status,membership_status").eq("line_user_id", identity.lineUserId).single();

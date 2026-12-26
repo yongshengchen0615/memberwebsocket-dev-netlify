@@ -202,6 +202,7 @@ function mapDatabaseError(error: unknown): ApiError {
     ["TICKET_TEMPLATE_DELETE_NOT_FOUND",404,"TICKET_TEMPLATE_DELETE_NOT_FOUND","找不到指定的集點卡票券。"],
     ["INVALID_TICKET_TEMPLATE_VERSION",400,"INVALID_TICKET_TEMPLATE_VERSION","票券資料版本無效，請重新整理。"],
     ["TICKET_TEMPLATE_NOT_FOUND",400,"TICKET_TEMPLATE_NOT_FOUND","選取的票券不存在。"],
+    ["POINT_TICKET_DAILY_LIMIT_REACHED",409,"POINT_TICKET_DAILY_LIMIT_REACHED","當日集點卡票券已達使用上限，請更新後再試。"],
     ["EVENT_TICKET_DAILY_LIMIT_REACHED",409,"EVENT_TICKET_DAILY_LIMIT_REACHED","今日活動票券使用張數已達上限，請於明日再使用。"],
     ["EVENT_TICKET_NOT_AVAILABLE",409,"EVENT_TICKET_NOT_AVAILABLE","這張活動票券目前無法使用。"],
     ["EVENT_NOT_STARTED",409,"EVENT_NOT_STARTED","活動尚未開始。"],
@@ -584,8 +585,8 @@ function tierSettingsClient(rows: any[]): any[] {
     label: row.tier_label,
     requiredServiceMinutes: Number(row.required_service_minutes || 0),
     styleKey: row.style_key || "forest",
-    pointTicketsPerUse: Number(row.point_tickets_per_use || 0),
-    eventTicketsPerDay: Number(row.event_tickets_per_day || 0),
+    pointTicketsPerUse: row.point_tickets_per_use == null ? null : Number(row.point_tickets_per_use),
+    eventTicketsPerDay: row.event_tickets_per_day == null ? null : Number(row.event_tickets_per_day),
     maxOnlineBookingDays: Number(row.max_online_booking_days || 0),
     minOnlineBookingDays: row.min_online_booking_days == null ? null : Number(row.min_online_booking_days),
     activityBonusPercent: Number(row.activity_bonus_percent || 0),
@@ -2407,7 +2408,7 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
     const booking = bookings.find(b => b.bookingId === bookingId);
     if (!booking) throw new ApiError(409,"BOOKING_NOT_EDITABLE","預約已取消或結算，請更新票券資料。");
     const profile = await profileFor(supabase,member);
-    return { booking, change, options:booking.editable ? await loadBookingBenefits(supabase,member,String(profile.tierKey),taipeiDate(),bookingId) : { items:[] } };
+    return { booking, change, options:booking.editable ? await loadBookingBenefits(supabase,member,String(profile.tierKey),taipeiDate(),bookingId,booking.bookingDate) : { items:[] } };
   }
   // Revalidate a verified member token after login-takeover broadcasts.
   // The shared auth contract checks current token grants before this handler.
