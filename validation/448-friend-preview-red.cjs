@@ -205,9 +205,13 @@ test('AC505-068 actual root settlement attributes normal reward to the owner sel
    await q("update S.booking_settings set primary_technician_ids='{}' where id=1");
    assert.deepEqual(await preview(),[]);
    await q("update S.booking_settings set primary_technician_ids=$1 where id=1",['{'+[tech,second].join(',')+'}']);
+   await assert.rejects(q("update S.booking_technicians set is_active=false where id=$1",[tech]),/BOOKING_PRIMARY_TECHNICIAN_DISABLED/);
+   assert.deepEqual(await preview(),[{minutes:3,names:['QA general inviter','QA general second']},{minutes:6,names:['QA owner']}]);
+   await q("update S.booking_settings set primary_technician_ids=$1 where id=1",['{'+second+'}']);
    await q("update S.booking_technicians set is_active=false where id=$1",[tech]);
    assert.deepEqual(await preview(),[]);
    await q("update S.booking_technicians set is_active=true where id=$1",[tech]);
+   await q("update S.booking_settings set primary_technician_ids=$1 where id=1",['{'+[tech,second].join(',')+'}']);
    await q("update S.members set status='disabled' where id=$1",[b]);
    assert.deepEqual(await preview(),[]);
    await q("update S.members set status='active' where id=$1",[b]);
