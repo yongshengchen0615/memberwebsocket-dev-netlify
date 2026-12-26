@@ -1,4 +1,4 @@
-import { memberTechnicianIds, memberTechnicianAllowed, restrictTechnicianDateProjection } from '../_shared/member-booking-technician-policy.mjs';
+import { memberTechnicianIds, memberTechnicianAllowed, restrictTechnicianDateProjection, activityExclusiveTechnicianIds } from '../_shared/member-booking-technician-policy.mjs';
 import { latestBookingDate as bookingHorizonEnd } from "../_shared/booking-date-horizon.mjs";
 import { activeMemberBookingQuery } from "../_shared/member-active-bookings.mjs";
 import { businessEnv, serveBusiness } from '../_shared/business-runtime.ts';
@@ -236,7 +236,7 @@ async function loadCalendar(supabase: SupabaseClient, month: string, memberId: s
   const endDate = nextMonthStart(month);
   const [settingsResult, tierResult, holidaysResult, rows, leave, restrictedRoster] = await Promise.all([
     supabase.from("booking_settings")
-      .select("min_advance_days,max_advance_days,max_advance_months,booking_notice,work_start_time,work_end_time,phone_booking_number,require_primary_technician,primary_technician_id,technician_hours_enabled,pending_booking_limit")
+      .select("min_advance_days,max_advance_days,max_advance_months,booking_notice,work_start_time,work_end_time,phone_booking_number,require_primary_technician,primary_technician_id,primary_technician_ids,technician_hours_enabled,pending_booking_limit")
       .eq("id", 1)
       .maybeSingle().then(async result => ({
         ...result,
@@ -306,18 +306,21 @@ async function loadCalendar(supabase: SupabaseClient, month: string, memberId: s
   const today = settingsResult.data.technician_hours_enabled === true ? taipeiDate()
     : currentBusinessDate(taipeiDate(), hours * 60 + minutes, settingsResult.data.work_start_time, settingsResult.data.work_end_time);
   const latestBookingDate = bookingHorizonEnd(today, maxAdvanceDays, settingsResult.data.max_advance_months) || null;
+  const explicitDesignation=settingsResult.data.primary_technician_ids!=null;
+  const designationIds=explicitDesignation?activityExclusiveTechnicianIds(settingsResult.data):null;
+  const required = !optionalPrimary && (designationIds!==null ? designationIds.length>0 : settingsResult.data.require_primary_technician !== false);
   const primaryTechnicianLeaveDates = leave.primaryDates.filter(date => date >= today);
   const allTechnicianLeaveDates = leave.allDates.filter(date => date >= today);
   // Apply the authenticated member restriction before showing the first date
   // cards. The normal unconfigured path keeps its existing parallel reads.
   if (restrictedRoster !== null && allowed !== null) {
-    const required = !optionalPrimary && settingsResult.data.require_primary_technician !== false;
     const primary = settingsResult.data.primary_technician_id;
+    const requiredIds=designationIds??[primary];
     const closed = new Set(allTechnicianLeaveDates);
     for(let date=startDate;date<endDate;date=addDays(date,1)){
       if(date<today)continue;
       const candidates = restrictedRoster.selectableTechnicianIdsByDate?.[date] || [];
-      if (!candidates.length || required && (!memberTechnicianAllowed(allowed,primary) || !candidates.includes(primary))) closed.add(date);
+      if (!candidates.length || required && !requiredIds.some(id=>memberTechnicianAllowed(allowed,id) && candidates.includes(id))) closed.add(date);
     }
     allTechnicianLeaveDates.splice(0,allTechnicianLeaveDates.length,...[...closed].sort());
   }
@@ -333,6 +336,7 @@ async function loadCalendar(supabase: SupabaseClient, month: string, memberId: s
     ...(restrictedRoster === null ? {} : {memberTechnicianRoster:restrictedRoster}),
     settings: { minAdvanceDays, maxAdvanceDays, bookingNotice, phoneBookingNumber: String(settingsResult.data.phone_booking_number || ""),
       maxAdvanceMonths: settingsResult.data.max_advance_months ?? null, latestBookingDate, memberTechnicianRestricted: allowed !== null,
+      ...(designationIds!==null?{primaryTechnicianIds:designationIds,requirePrimaryTechnician:required}:{}),
       ...(settingsResult.data.technician_hours_enabled === true ? {rosterHours:leave.rosterHours} : {
         legacyHours: {
           startTime: String(settingsResult.data.work_start_time || "").slice(0,5),
