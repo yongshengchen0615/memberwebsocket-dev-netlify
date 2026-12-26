@@ -835,7 +835,7 @@ test('AC448-POINT-05 qualified owner and selected friend get separately named su
 
 test('AC448-FRIEND-UI-01 actual owner quote names are grouped without companion identity and stale/date/revoked responses do not display',async()=>{
  const svc='20000000-0000-4000-8000-000000000001';
- const features={enabled:true,features:['points','membership','booking']};
+ const features={enabled:true,features:['points','membership','booking','calendar']};
  const queued=[];
  const f=await setup(1,3,[],{rewardPreview:features,slotResponse:payload=>new Promise((resolve,reject)=>queued.push({payload,resolve,reject})),
   settings:{primaryTechnicianIds:['tech-1'],requirePrimaryTechnician:false},
@@ -859,17 +859,20 @@ test('AC448-FRIEND-UI-01 actual owner quote names are grouped without companion 
   assert.notEqual(queued.at(-1),old,'new actual quote must have a distinct pending reply');
   queued.at(-1).reject(Error('synthetic offline'));
   await assert.rejects(fresh,/offline/);
-  old.resolve({slots:[],settings:{},ownerRewardPreview:{friendRewards:[{minutes:6,names:['舊回覆']}]}});await first;
+  old.resolve({slots:[],settings:{},ownerRewardPreview:{friendRewards:[{minutes:6,names:['舊回覆']}],activityMinutes:99}});await first;
   assert.ok(summary.classList.contains('hidden'));assert.doesNotMatch(summary.textContent,/舊回覆/);
   choose('.participant-technician-field select','tech-1');
   const current=quote();await new Promise(resolve=>setTimeout(resolve,0));
   const last=queued.at(-1);
   assert.notEqual(last,old);
   assert.ok(last.payload.participants.every(part=>!('friendMemberId'in part)),'availability never receives companion identities');
-  last.resolve({slots:[],settings:{},ownerRewardPreview:{friendRewards:[{minutes:3,names:['好友甲','好友乙']},{minutes:6,names:['<img src=x>']},{minutes:0,names:['無獎勵']}]}});await current;
+  last.resolve({slots:[],settings:{},ownerRewardPreview:{friendRewards:[{minutes:3,names:['好友甲','好友乙']},{minutes:6,names:['<img src=x>']},{minutes:0,names:['無獎勵']}],activityMinutes:12,activityPoints:[{pointCardTitle:'腳底卡',points:2},{pointCardTitle:'不顯示',points:0}]}});await current;
   assert.ok(!summary.classList.contains('hidden'));
   assert.match(summary.textContent,/回饋好友時數每人 \+3 分鐘（好友甲、好友乙）每人 \+6 分鐘（<img src=x>）/);
   assert.equal(summary.querySelector('img'),null);
+  assert.match(summary.textContent,/會員活動服務時數 \+12 分鐘/);
+  assert.match(summary.textContent,/會員活動額外獎勵：腳底卡 \+2 點/);
+  assert.doesNotMatch(summary.textContent,/不顯示|99 分鐘/);
   assert.doesNotMatch(summary.textContent,/無獎勵/);
   features.enabled=false;w.dispatchEvent(new w.Event('business:features-changed'));
   assert.ok(summary.classList.contains('hidden'));

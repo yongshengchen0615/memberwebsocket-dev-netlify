@@ -248,31 +248,48 @@ async function normalizeGroup(supabase: ReturnType<typeof db>, body: Json, salut
 
 // A best-effort read attached to the existing verified owner's quote.
 // It never carries another participant identity and never authorizes awards.
-async function readOwnerFriendRewardPreview(supabase:ReturnType<typeof db>,member:any,group:any,editingBookingId:string,useMemberRoster:boolean):Promise<Json|undefined> {
+async function readOwnerRewardPreview(supabase:ReturnType<typeof db>,member:any,group:any,bookingDate:string,editingBookingId:string,useMemberRoster:boolean):Promise<Json|undefined> {
   let timer:ReturnType<typeof setTimeout>|undefined;
   try{
     if(!useMemberRoster || !member?.id || businessContext()?.features?.membership!==true || businessContext()?.features?.booking!==true ||
        businessContext()?.entitlements?.membershipTierEnabled===false) return undefined;
     const self=group.staffParticipants?.[0],technicianId=String(self?.technicianId||"");
     if(!technicianId || !activityExclusiveTechnicianIds(group.settings).includes(technicianId))return undefined;
-    if(!Array.isArray(self.items)||!Array.isArray(self.services))return undefined;
+    if(!Array.isArray(self.items)||!Array.isArray(self.services)||!Array.isArray(group.participants))return undefined;
     const services=new Map(self.services.map((service:any)=>[String(service.id),service]));
-    const minutes=self.items.reduce((total:number,item:any)=>{
+    const draftItems=[];
+    let minutes=0;
+    for(const item of self.items){
       const service:any=services.get(String(item.serviceId));
-      return service?.counts_toward_membership===true && service.is_active===true ? total+Number(service.duration_minutes)*Number(item.quantity):total;
-    },0);
-    if(!Number.isSafeInteger(minutes)||minutes<1||minutes>1440)return undefined;
+      const quantity=Number(item.quantity),price=Number(service?.price_amount),duration=Number(service?.duration_minutes);
+      if(service?.is_active!==true||typeof service.counts_toward_membership!=="boolean"||
+         typeof service.service_type!=="string"||service.price_amount==null||service.duration_minutes==null||
+         !Number.isSafeInteger(quantity)||quantity<1||quantity>2||!Number.isSafeInteger(price)||price<0||
+         !Number.isSafeInteger(duration)||duration<1)return undefined;
+      draftItems.push({service_id:String(service.id),quantity,unit_price:price,duration_minutes:duration,
+        service_type:service.service_type,counts_toward_membership:service.counts_toward_membership});
+      if(service.counts_toward_membership)minutes+=duration*quantity;
+    }
+    if(!draftItems.length||!Number.isSafeInteger(minutes)||minutes<0||minutes>1440)return undefined;
     // Start with the existing slot reads; a slow optional preview is omitted.
     // It must not extend the first-batch path or block normal booking.
     const result=await Promise.race([
-      supabase.rpc("booking_owner_friend_reward_preview",{p_owner:member.id,p_technician:technicianId,p_service_minutes:minutes,p_booking:editingBookingId||null}),
+      supabase.rpc("booking_owner_rewards_preview",{p_owner:member.id,p_technician:technicianId,p_date:bookingDate,
+        p_party:group.participants.length,p_items:draftItems,p_service_minutes:minutes,p_booking:editingBookingId||null}),
       new Promise<any>(resolve=>{timer=setTimeout(()=>resolve(null),700);}),
     ]);
-    if(!result || result.error || !Array.isArray(result.data))return undefined;
-    const friendRewards=result.data.filter((row:any)=>Number.isSafeInteger(row?.minutes)&&row.minutes>0&&
+    if(!result || result.error || !result.data || typeof result.data!=="object")return undefined;
+    const preview:Json={};
+    const friendRewards=(Array.isArray(result.data.friendRewards)?result.data.friendRewards:[]).filter((row:any)=>Number.isSafeInteger(row?.minutes)&&row.minutes>0&&
       Array.isArray(row.names)&&row.names.length&&row.names.every((name:any)=>typeof name==="string"&&name.trim()!==""))
       .map((row:any)=>({minutes:row.minutes,names:row.names}));
-    return friendRewards.length?{friendRewards}:undefined;
+    if(friendRewards.length)preview.friendRewards=friendRewards;
+    if(Number.isSafeInteger(result.data.activityMinutes)&&result.data.activityMinutes>0)preview.activityMinutes=result.data.activityMinutes;
+    const activityPoints=(Array.isArray(result.data.activityPoints)?result.data.activityPoints:[]).filter((row:any)=>
+      Number.isSafeInteger(row?.points)&&row.points>0&&typeof row.pointCardTitle==="string"&&row.pointCardTitle.trim()!=="")
+      .map((row:any)=>({pointCardTitle:row.pointCardTitle,points:row.points}));
+    if(activityPoints.length)preview.activityPoints=activityPoints;
+    return Object.keys(preview).length?preview:undefined;
   }catch(_){return undefined;}finally{if(timer!==undefined)clearTimeout(timer);}
 }
 
@@ -324,7 +341,7 @@ async function slots(supabase: ReturnType<typeof db>, member: any, body: Json, o
     if (!bookingResult.data || !["pending", "confirmed"].includes(bookingResult.data.status)) throw new ApiError(409, "BOOKING_NOT_EDITABLE", "找不到可修改的預約。");
   }
 
-  const ownerRewardPreview=readOwnerFriendRewardPreview(supabase,member,group,excludedBookingId,useMemberRoster);
+  const ownerRewardPreview=readOwnerRewardPreview(supabase,member,group,bookingDate,excludedBookingId,useMemberRoster);
   const slotBufferMinutes = Number(group.settings.slot_buffer_minutes ?? 0);
   const summary = {
     settings: { maxPartySize: Number(group.settings.max_party_size || 1), requirePrimaryTechnician: group.settings.require_primary_technician !== false, primaryTechnicianId: group.primaryId, maxAdvanceDays, slotBufferMinutes },

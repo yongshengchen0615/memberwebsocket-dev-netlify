@@ -226,6 +226,15 @@ test('AC505-068 actual root settlement attributes normal reward to the owner sel
    for(const role of ['anon','authenticated','service_role'])assert.equal(
       (await one("select has_function_privilege($1,$2,'execute') ok",[role,s+'.booking_owner_friend_reward_preview(uuid,uuid,integer,uuid)'])).ok,role==='service_role');
    assert.equal((await one("select count(*)::int n from S.service_time_entries where request_id like 'friend-service:%' and member_id in ($1,$2)",[m,general])).n,0,'preview must not write credit');
+   try{await db.exec(migration('20261226042200_booking_owner_activity_reward_preview.sql'));}catch(e){if(e.code!=='ENOENT')throw e;}
+   const actualService=await one("select id service_id, price_amount unit_price,duration_minutes,coalesce(service_type,'') service_type,counts_toward_membership from S.booking_services where id=$1",[svc]);
+   const actualDraft=JSON.stringify([{...actualService,quantity:1}]);
+   const aggregate=async(booking=null)=>(await one("select S.booking_owner_rewards_preview($1,$2,current_date+4,1,$3,30,$4) result",[b,tech,actualDraft,booking])).result;
+   assert.deepEqual((await aggregate()).friendRewards,[{minutes:3,names:['QA general inviter','QA general second']},{minutes:6,names:['QA owner']}]);
+   assert.deepEqual(await aggregate(aOwn),{});
+   assert.deepEqual((await aggregate(editing)).friendRewards,[{minutes:6,names:['QA owner']}]);
+   for(const role of ['anon','authenticated','service_role'])assert.equal(
+     (await one("select has_function_privilege($1,$2,'execute') ok",[role,s+'.booking_owner_rewards_preview(uuid,uuid,date,integer,jsonb,integer,uuid)'])).ok,role==='service_role');
    // Future provisioning is intentionally exercised in
    // event-activity-booking-conditions.cjs, whose complete fixture supports
    // the older disabled-settlement installer without replacing its guard.

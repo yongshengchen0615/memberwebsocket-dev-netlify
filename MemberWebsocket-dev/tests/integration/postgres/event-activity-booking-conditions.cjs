@@ -482,6 +482,53 @@ test('PG17 AC-PARTY-001..008: real booking eligibility, tenant isolation, defaul
       assert.deepEqual(await get("select has_function_privilege('anon',$1,'execute') outsider,has_function_privilege('authenticated',$1,'execute') member_role,has_function_privilege('service_role',$1,'execute') service",[name]),{outsider:false,member_role:false,service:true});
       assert.deepEqual((await get('select '+created.runtime_schema+'.booking_owner_friend_reward_preview($1,$2,$3,$4) result',[member,tech,30,null])).result,[]);
     });
+    await scopeTest.test('AC448-ACTIVITY-PREVIEW draft owner projection matches settled activity rule and exact eligibility boundaries',async()=>{
+      try{await h.db.exec(sql('20261226042200_booking_owner_activity_reward_preview.sql'));}catch(e){if(e.code!=='ENOENT')throw e;}
+      const draft=(id,quantity,price,counts=true)=>({service_id:id,quantity,unit_price:price,duration_minutes:30,service_type:'Activity rule QA',counts_toward_membership:counts});
+      const actualDraft=[draft(ids[0],1,150),draft(ids[1],2,200)];
+      const preview=async(day,staff,party,items,uid=member)=>(await get('select '+s+'.booking_owner_activity_reward_preview($1,$2,$3,$4,$5) result',[uid,staff,day,party,JSON.stringify(items)])).result;
+      const original=(await get('select tier_bonus_details from '+s+'.booking_completion_settlements where booking_id=$1',[booking])).tier_bonus_details;
+      const priorParty=(await get('select party_size from '+s+'.bookings where id=$1',[booking])).party_size;
+      const settledPreview=await preview(date,tech,priorParty,actualDraft);
+      assert.equal(settledPreview.activityMinutes,original.bonusMinutes);
+      assert.deepEqual(settledPreview.activityPoints,[{pointCardTitle:'Tier activity QA',points:2}]);
+      assert.equal(original.bonusPoints,2);
+      assert.deepEqual(await preview(next,ordinary,2,[draft(ids[0],1,150)]),{});
+      assert.deepEqual(await preview(next,null,2,[draft(ids[0],1,150)]),{});
+      assert.deepEqual(await preview(next,second,2,[{...draft(ids[0],1,150),counts_toward_membership:null}]),{});
+      assert.deepEqual(await preview(next,second,2,[draft(ids[0],1,150)],uuid()),{});
+      const offDate=(await get("select ($1::date+10)::text d",[next])).d;
+      assert.deepEqual(await preview(offDate,second,2,[draft(ids[0],1,150)]),{});
+      // Require both actual owner items; a qualifying guest item must not satisfy it.
+      await h.db.query('update '+s+".calendar_items set required_service_groups=$1 where title='QA owner eligibility' and starts_on=$2",[JSON.stringify([[ids[0],ids[1]]]),next]);
+      assert.equal(await eligible(ownSecond,{groups:JSON.stringify([[ids[0],ids[1]]])}),false);
+      assert.deepEqual(await preview(next,second,2,[draft(ids[0],1,150)]),{});
+      assert.equal((await preview(next,second,2,[draft(ids[0],1,150),draft(ids[1],1,200)])).activityMinutes,15);
+      await h.db.query('update '+s+".calendar_items set required_service_groups='[]',min_booking_amount_mode='selected_services',min_booking_amount=151,min_booking_service_ids=$1,min_booking_party_size=2,max_booking_party_size=2 where title='QA owner eligibility' and starts_on=$2",['{'+ids[0]+'}',next]);
+      assert.deepEqual(await preview(next,second,2,[draft(ids[0],1,150)]),{});
+      assert.deepEqual(await preview(next,second,1,[draft(ids[0],2,150)]),{});
+      assert.equal((await preview(next,second,2,[draft(ids[0],2,150)])).activityMinutes,15);
+      await h.db.query('update '+s+".calendar_items set allowed_tier_keys='{platinum}' where title='QA owner eligibility' and starts_on=$1",[next]);
+      assert.deepEqual(await preview(next,second,2,[draft(ids[0],2,150)]),{});
+      await h.db.query('update '+s+".calendar_items set allowed_tier_keys='{general}' where title='QA owner eligibility' and starts_on=$1",[next]);
+      await h.db.query('update '+s+".point_cards set expiry_mode='date',expires_on=$1 where title='Tier activity QA'",[date]);
+      const noCard=await preview(next,second,2,[draft(ids[0],2,150)]);
+      assert.equal(noCard.activityMinutes,15);
+      assert.ok(!noCard.activityPoints?.length,'expired card must not be promised');
+      await h.db.query('update '+s+".membership_tier_settings set activity_bonus_percent=0,activity_bonus_points=0 where tier_key='general'");
+      assert.deepEqual(await preview(next,second,2,[draft(ids[0],2,150)]),{});
+      const stored=(await get('select tier_bonus_details from '+s+'.booking_completion_settlements where booking_id=$1',[booking])).tier_bonus_details;
+      assert.deepEqual(stored,original,'preview and later configuration never rewrite actual history');
+      assert.equal((await get("select has_function_privilege('anon',$1,'execute') ok",[s+'.booking_owner_activity_reward_preview(uuid,uuid,date,integer,jsonb)'])).ok,false);
+      const created=await h.approve('U'+'c'.repeat(32),'activity-preview-'+uuid().slice(0,8));
+      for(const fn of ['booking_owner_activity_reward_preview(uuid,uuid,date,integer,jsonb)','booking_owner_rewards_preview(uuid,uuid,date,integer,jsonb,integer,uuid)']){
+        const name=created.runtime_schema+'.'+fn;
+        assert.ok((await get('select to_regprocedure($1) installed',[name])).installed);
+        assert.deepEqual(await get("select has_function_privilege('anon',$1,'execute') outsider,has_function_privilege('authenticated',$1,'execute') member_role,has_function_privilege('service_role',$1,'execute') service",[name]),{outsider:false,member_role:false,service:true});
+      }
+      assert.deepEqual((await get('select '+created.runtime_schema+'.booking_owner_rewards_preview($1,$2,$3,1,$4,30,null) result',[member,tech,next,JSON.stringify([draft(ids[0],1,150)])])).result,{});
+
+    });
   });
  }finally {await h.db.close();}
 });

@@ -167,8 +167,9 @@
         participants,
       }, options);
       if(sequence===state.rewardQuoteSequence&&state.rewardPreviewValid&&quoteKey===ownerRewardQuoteKey()){
-        const groups=result?.ownerRewardPreview?.friendRewards;
-        if(Array.isArray(groups))state.ownerRewardPreview={quoteKey,friendRewards:groups};
+        const preview=result?.ownerRewardPreview;
+        if(preview&&typeof preview==='object')state.ownerRewardPreview={quoteKey,friendRewards:Array.isArray(preview.friendRewards)?preview.friendRewards:[],
+          activityMinutes:preview.activityMinutes,activityPoints:Array.isArray(preview.activityPoints)?preview.activityPoints:[]};
       }
       updateSelectionSummary();
       return result;
@@ -1883,10 +1884,8 @@
   window.addEventListener('business:features-changed', () => {
     // Only the legacy text includes feature-dependent exclusions.
     if (state.primaryTechnicianIds === null) renderPrimaryRule();
-    if(window.BusinessContext?.allows?.('membership')!==true || window.BusinessContext?.allows?.('booking')!==true){
-      state.ownerRewardPreview=null;
-      state.rewardQuoteSequence++;
-    }
+    state.ownerRewardPreview=null;
+    state.rewardQuoteSequence++;
     if(state.catalogReady) renderParticipantCards();
   });
 
@@ -1972,11 +1971,14 @@
       ])]);
   }
 
-  function eligibleOwnerFriendRewardGroups(){
+  function eligibleOwnerRewardPreview(){
     if(!state.rewardPreviewValid || !state.ownerRewardPreview || state.ownerRewardPreview.quoteKey!==ownerRewardQuoteKey() ||
        window.BusinessContext?.allows?.('membership')!==true || window.BusinessContext?.allows?.('booking')!==true ||
-       !state.primaryItems.some(item=>bookingItemRewardEligible(0,item.serviceId)))return [];
-    return state.ownerRewardPreview.friendRewards
+       !state.primaryItems.some(item=>bookingItemRewardEligible(0,item.serviceId)))return null;
+    return state.ownerRewardPreview;
+  }
+  function eligibleOwnerFriendRewardGroups(){
+    return (eligibleOwnerRewardPreview()?.friendRewards||[])
       .filter(row=>Number.isSafeInteger(row?.minutes)&&row.minutes>0&&Array.isArray(row.names)&&row.names.length&&
         row.names.every(name=>typeof name==='string'&&name.trim()!==''))
       .map(row=>({minutes:row.minutes,names:[...row.names]}));
@@ -1998,9 +2000,14 @@
       rows.push({name,points});
     }
     const friendGroups=eligibleOwnerFriendRewardGroups();
+    const ownerPreview=window.BusinessContext?.allows?.('calendar')===true?eligibleOwnerRewardPreview():null;
+    const activityMinutes=Number.isSafeInteger(ownerPreview?.activityMinutes)&&ownerPreview.activityMinutes>0?ownerPreview.activityMinutes:0;
+    const activityPoints=window.BusinessContext?.allows?.('points')===true?(ownerPreview?.activityPoints||[]).filter(row=>
+      Number.isSafeInteger(row?.points)&&row.points>0&&typeof row.pointCardTitle==='string'&&row.pointCardTitle.trim()):[];
     summary.replaceChildren();
-    summary.classList.toggle('hidden',!rows.length&&!friendGroups.length);
-    if(!rows.length&&!friendGroups.length)return;
+    const hasRewards=rows.length||friendGroups.length||activityMinutes||activityPoints.length;
+    summary.classList.toggle('hidden',!hasRewards);
+    if(!hasRewards)return;
     const title=document.createElement('strong');
     title.textContent='本次預約可獲得獎勵';
     const content=document.createElement('div');
@@ -2023,6 +2030,21 @@
     note.textContent=rows.length?'同類服務合併計點。預計獲得，依完成服務當時資格發放。':'預計獲得，依完成服務當時資格發放。';
     summary.append(title);
     if(rows.length)summary.append(content);
+    if(activityMinutes||activityPoints.length){
+      const box=document.createElement('div');
+      box.className='booking-reward-friends booking-reward-activity';
+      if(activityMinutes){
+        const line=document.createElement('strong');
+        line.textContent=`會員活動服務時數 +${activityMinutes} 分鐘`;
+        box.append(line);
+      }
+      for(const reward of activityPoints){
+        const line=document.createElement('strong');
+        line.textContent=`會員活動額外獎勵：${reward.pointCardTitle} +${reward.points} 點`;
+        box.append(line);
+      }
+      summary.append(box);
+    }
     if(friendGroups.length){
       const box=document.createElement('div');
       box.className='booking-reward-friends';

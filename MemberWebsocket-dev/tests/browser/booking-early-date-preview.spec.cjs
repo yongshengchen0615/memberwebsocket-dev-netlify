@@ -5,7 +5,7 @@ const line={memberLiffId:'2010787602-member',bookingLiffId:'2010787602-booking',
 const config={supabaseUrl:api,supabaseFunctionUrl:api+'/functions/v1/api',supabasePublishableKey:'fixture',...line};
 const profile={lineUserId:'U'+'1'.repeat(32),profileComplete:true,displayName:'合成會員',status:'active',surname:'陳',salutation:'mr',phone:'0912345678'};
 function gate(){let release;const wait=new Promise(r=>{release=r;});return{wait,release};}
-async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHistory=false,firstDayFailure=false,fixtureSite=site,querySuffix='',holdBookingSdk=false,holdSnapshotHistory=false,snapshotGrant=false,benefitGrant=false,pointsPreview=false,slotStreaming=false,holdBenefits=false,technicianFilter=false,collectiveLeave=false,dayRanges,optionalPrimary=false,noDesignation=false,requiredPrimaryDated=false,requiredEmptyWorking=false,requiredEmptyWorkingScoped=false,requiredEmptyWorkingClosed=false,restrictedOnsiteDisabled=false,restrictedFemaleService=false,pendingLimitFixture=false,pendingLimitRace=false,holdBusinessContext=false,dateStaffFilter=false,primaryDateStaffFilter=false,multiPrimaryDateStaff=false,manyDateStaff=false,limitedDateStaff=false,dateHorizon=false,invalidMonthHorizon=false}={}){
+async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHistory=false,firstDayFailure=false,fixtureSite=site,querySuffix='',holdBookingSdk=false,holdSnapshotHistory=false,snapshotGrant=false,benefitGrant=false,pointsPreview=false,activityPreview=false,slotStreaming=false,holdBenefits=false,technicianFilter=false,collectiveLeave=false,dayRanges,optionalPrimary=false,noDesignation=false,requiredPrimaryDated=false,requiredEmptyWorking=false,requiredEmptyWorkingScoped=false,requiredEmptyWorkingClosed=false,restrictedOnsiteDisabled=false,restrictedFemaleService=false,pendingLimitFixture=false,pendingLimitRace=false,holdBusinessContext=false,dateStaffFilter=false,primaryDateStaffFilter=false,multiPrimaryDateStaff=false,manyDateStaff=false,limitedDateStaff=false,dateHorizon=false,invalidMonthHorizon=false}={}){
  const hold=gate(),historyHold=gate(),sdkHold=gate(),snapshotHold=gate(),benefitsHold=gate(),calls=[],requests=[],sdkRequests=[];
  const contextRequested=gate(),contextHold=gate();
  const currentMonth=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit'}).format(new Date());
@@ -69,7 +69,7 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
   if(r.request().method()!=='POST')return r.fulfill({status:204});
   const input=r.request().postDataJSON();calls.push(input.action);requests.push(input);
   let data={};
-  if(input.action==='platform.business.public')data={business:'fixture-shop',name:'測試店',features:{booking:true,membership:true,...((snapshotGrant||pointsPreview)?{points:true}:{}),...(benefitGrant?{events:true}:{})},line};
+  if(input.action==='platform.business.public')data={business:'fixture-shop',name:'測試店',features:{booking:true,membership:true,...((snapshotGrant||pointsPreview||activityPreview)?{points:true}:{}),...(benefitGrant?{events:true}:{}),...(activityPreview?{calendar:true}:{})},line};
   if((input.action==='user.booking.bootstrap'&&input.view!=='day-history')||input.action==='user.member.bootstrap')await hold.wait;
   if(input.action==='user.booking.bootstrap'){
     if(input.view==='day-history'){
@@ -1223,7 +1223,7 @@ test('AC448-POINT-06 real mobile item badges and separately positioned preview f
 
 test('AC448-FRIEND-UI-02 real mobile stream keeps first slots usable, shows grouped owner reply only in final scoped metadata',async({page})=>{
  await page.setViewportSize({width:320,height:740});
- const h=await fixture(page,{slotStreaming:true,optionalPrimary:true});
+ const h=await fixture(page,{slotStreaming:true,optionalPrimary:true,activityPreview:true});
  try{
   h.hold.release();await expect(page.locator('#bookingView')).toBeVisible();
   await page.locator(`#calendarGrid [data-date="${h.open}"]`).click();
@@ -1238,10 +1238,12 @@ test('AC448-FRIEND-UI-02 real mobile stream keeps first slots usable, shows grou
   await expect(first).toBeVisible();
   await expect(page.locator('#bookingRewardSummary')).toBeHidden();
   await first.click();await expect(first).toHaveAttribute('aria-pressed','true');
-  await page.evaluate(()=>fixtureSlotStreams.at(-1).finish({totalDurationMinutes:40,ownerRewardPreview:{friendRewards:[{minutes:3,names:['合成甲','合成乙']},{minutes:6,names:['合成丙']}]}}));
+  await page.evaluate(()=>fixtureSlotStreams.at(-1).finish({totalDurationMinutes:40,ownerRewardPreview:{friendRewards:[{minutes:3,names:['合成甲','合成乙']},{minutes:6,names:['合成丙']}],activityMinutes:12,activityPoints:[{pointCardTitle:'腳底卡',points:2}]}}));
   const summary=page.locator('#bookingRewardSummary');
   await expect(summary).toBeVisible();
   await expect(summary).toContainText('回饋好友時數');
+  await expect(summary).toContainText('會員活動服務時數 +12 分鐘');
+  await expect(summary).toContainText('會員活動額外獎勵：腳底卡 +2 點');
   await expect(summary).toContainText('每人 +3 分鐘');
   await expect(summary).toContainText('（合成甲、合成乙）');
   await expect(summary).toContainText('每人 +6 分鐘');

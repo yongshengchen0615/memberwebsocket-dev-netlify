@@ -15,7 +15,7 @@ async function setup(){
  const context={activityExclusiveTechnicianIds,businessContext:()=>contextValue,
   TextEncoder,ReadableStream,Response,cors:()=>({}),setTimeout,clearTimeout};
  vm.createContext(context);
- vm.runInContext(stripTypeScriptTypes(readFn('async function readOwnerFriendRewardPreview(','async function slots(')+'\n'+
+ vm.runInContext(stripTypeScriptTypes(readFn('async function readOwnerRewardPreview(','async function slots(')+'\n'+
     readFn('async function bookingSlotWithOwnerPreview(','serveBusiness('),{mode:'strip'}),context);
  return {context,setContext:value=>{contextValue=value;}};
 }
@@ -24,36 +24,37 @@ const A='20000000-0000-4000-8000-000000000001',B='20000000-0000-4000-8000-000000
 const owner='30000000-0000-4000-8000-000000000001';
 const group=()=>({
  settings:{primary_technician_id:A,primary_technician_ids:[A]},
+ participants:[{},{}],
  staffParticipants:[
   {technicianId:A,items:[{serviceId:'s1',quantity:2},{serviceId:'s2',quantity:1}],
-   services:[{id:'s1',counts_toward_membership:true,is_active:true,duration_minutes:30},{id:'s2',counts_toward_membership:false,is_active:true,duration_minutes:50}]},
+   services:[{id:'s1',counts_toward_membership:true,is_active:true,duration_minutes:30,price_amount:100,service_type:'QA'},{id:'s2',counts_toward_membership:false,is_active:true,duration_minutes:50,price_amount:150,service_type:'Other'}]},
   {technicianId:B,friendMemberId:'private-companion',items:[{serviceId:'s3',quantity:1}],services:[{id:'s3',counts_toward_membership:true,is_active:true,duration_minutes:90}]}
  ]
 });
 test('AC448-FRIEND-READ-01 existing quote uses authenticated owner and actual counted items, never companion identity or unverified percentages',async()=>{
  const h=await setup(),calls=[];
- const client={rpc:async(name,args)=>{calls.push([name,plain(args)]);return {data:[{minutes:6,names:['QA inviter'],tierKey:'private',id:'private'},{minutes:0,names:['bad']},{minutes:5,names:[]}],error:null};}};
+ const client={rpc:async(name,args)=>{calls.push([name,plain(args)]);return {data:{friendRewards:[{minutes:6,names:['QA inviter'],tierKey:'private',id:'private'},{minutes:0,names:['bad']},{minutes:5,names:[]}],activityMinutes:12,activityPoints:[{pointCardTitle:'QA card',points:2,id:'private'},{pointCardTitle:'bad',points:0}]},error:null};}};
  const selected=group();selected.memberId='untrusted-owner';selected.staffParticipants[0].memberId='untrusted-owner';
- assert.deepEqual(plain(await h.context.readOwnerFriendRewardPreview(client,{id:owner},selected,'',true)),{friendRewards:[{minutes:6,names:['QA inviter']}]});
- assert.deepEqual(calls,[['booking_owner_friend_reward_preview',{p_owner:owner,p_technician:A,p_service_minutes:60,p_booking:null}]]);
+ assert.deepEqual(plain(await h.context.readOwnerRewardPreview(client,{id:owner},selected,'2026-12-28','',true)),{friendRewards:[{minutes:6,names:['QA inviter']}],activityMinutes:12,activityPoints:[{pointCardTitle:'QA card',points:2}]});
+ assert.deepEqual(calls,[['booking_owner_rewards_preview',{p_owner:owner,p_technician:A,p_date:'2026-12-28',p_party:2,p_items:[{service_id:'s1',quantity:2,unit_price:100,duration_minutes:30,service_type:'QA',counts_toward_membership:true},{service_id:'s2',quantity:1,unit_price:150,duration_minutes:50,service_type:'Other',counts_toward_membership:false}],p_service_minutes:60,p_booking:null}]]);
  selected.staffParticipants[0].technicianId=B;
- assert.equal(await h.context.readOwnerFriendRewardPreview(client,{id:owner},selected,'',true),undefined);
+ assert.equal(await h.context.readOwnerRewardPreview(client,{id:owner},selected,'2026-12-28','',true),undefined);
  selected.staffParticipants[0].technicianId=A;
  h.setContext({features:{membership:false,booking:true},entitlements:{}});
- assert.equal(await h.context.readOwnerFriendRewardPreview(client,{id:owner},selected,'',true),undefined);
+ assert.equal(await h.context.readOwnerRewardPreview(client,{id:owner},selected,'2026-12-28','',true),undefined);
  h.setContext({features:{membership:true,booking:true},entitlements:{membershipTierEnabled:false}});
- assert.equal(await h.context.readOwnerFriendRewardPreview(client,{id:owner},selected,'',true),undefined);
+ assert.equal(await h.context.readOwnerRewardPreview(client,{id:owner},selected,'2026-12-28','',true),undefined);
  assert.equal(calls.length,1);
 });
 test('AC448-FRIEND-READ-02 optional failure or expired deadline returns no reward and never blocks the ordinary quote',async()=>{
  const h=await setup(),selected=group();
- const preview=await h.context.readOwnerFriendRewardPreview({rpc:async()=>{throw Error('synthetic');}},{id:owner},selected,'',true);
+ const preview=await h.context.readOwnerRewardPreview({rpc:async()=>{throw Error('synthetic');}},{id:owner},selected,'2026-12-28','',true);
  assert.equal(preview,undefined);
  const result=await h.context.bookingSlotWithOwnerPreview({},undefined,{totalAmount:100},[{available:true}].values(),Promise.reject(Error('optional')));
  assert.deepEqual(plain(result),{totalAmount:100,slots:[{available:true}]});
  h.context.setTimeout=fn=>{fn();return 1;};
  h.context.clearTimeout=()=>{};
- const timed=await h.context.readOwnerFriendRewardPreview({rpc:()=>new Promise(()=>{})},{id:owner},selected,'',true);
+ const timed=await h.context.readOwnerRewardPreview({rpc:()=>new Promise(()=>{})},{id:owner},selected,'2026-12-28','',true);
  assert.equal(timed,undefined);
 });
 test('AC448-FRIEND-READ-03 actual slot stream publishes early batches before unresolved preview and final metadata only after it',async()=>{
