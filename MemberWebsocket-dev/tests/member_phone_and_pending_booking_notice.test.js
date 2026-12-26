@@ -89,14 +89,14 @@ test('AC898-004: region indicator and validation reflect server policy without a
   assert.equal(options.find(o=>o.value==='+81').textContent,'日本 +81');
   const examples=[['+886','0912-345-678','+886912345678'],['+86','13812345678','+8613812345678'],
     ['+852','6123 4567','+85261234567'],['+853','6123 4567','+85361234567'],
-    ['+65','8123 4567','+6581234567'],['+60','012-3456789','+60123456789'],['+60','011-12345678','+601112345678']];
+    ['+65','8123 4567','+6581234567'],['+60','012-3456789','+60123456789'],['+60','011-12345678','+601112345678'],['+60','0159-1234567','+601591234567']];
   for(const [code,local,canonical] of examples){
     assert.equal(phone.compose(code,local),canonical);
     assert.equal(phone.smsValidationMessage(canonical,allowed),'');
     const roundtrip=phone.split(canonical);
     assert.equal(phone.compose(roundtrip.countryCode,roundtrip.localNumber),canonical);
   }
-  for(const invalid of ['+886223456789','+861012345678','+85221234567','+85328123456','+6561234567','+60312345678','+60111234567'])
+  for(const invalid of ['+886223456789','+861012345678','+85221234567','+85328123456','+6561234567','+60312345678','+60111234567','+60159123456','+601546012345'])
     assert.match(phone.smsValidationMessage(invalid,allowed),/手機號碼/);
   assert.match(phone.smsValidationMessage('+819012345678',allowed),/尚未開放/);
   assert.equal(phone.smsValidationMessage('+819012345678',undefined),'','older response stays server-validated');

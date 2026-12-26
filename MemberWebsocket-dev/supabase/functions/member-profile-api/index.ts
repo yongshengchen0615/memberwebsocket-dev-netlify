@@ -248,7 +248,7 @@ const SMS_MOBILE_FORMATS: Record<string, RegExp> = {
   "+852": /^\+852[4-9]\d{7}$/,
   "+853": /^\+8536\d{7}$/,
   "+65": /^\+65[89]\d{7}$/,
-  "+60": /^\+60(?:11\d{8}|1[02346789]\d{7})$/,
+  "+60": /^\+60(?:11\d{8}|159\d{7}|1[02346789]\d{7})$/,
 };
 function phoneVerificationCountryCodes(): string[] {
   const explicit = env("PHONE_VERIFY_ALLOWED_COUNTRY_CODES") || env("TWILIO_VERIFY_ALLOWED_COUNTRY_CODES");
@@ -313,7 +313,7 @@ async function phoneVerification(endpoint: "Verifications" | "VerificationCheck"
     remote = await fetch(`https://${region}.platform.bird.com/v1/verify/verifications${checking ? "/check" : ""}`, {
       method: "POST",
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ to: { phone_number: values.To }, ...(checking ? { code: values.Code } : {}) }),
+      body: JSON.stringify({ to: { phone_number: values.To }, ...(checking ? { code: values.Code } : { options: { channels: ["sms"], code_length: 6 } }) }),
       signal: AbortSignal.timeout(12_000),
     });
   } catch {
@@ -333,9 +333,9 @@ async function phoneVerification(endpoint: "Verifications" | "VerificationCheck"
     }
     return { status: "approved" };
   }
-  // Bird chooses the channel from the destination configuration, not from
-  // the phone recipient or a caller's "sms" label. A pending result alone
-  // is not evidence that SMS was even attempted. Never resend on ambiguity.
+  // The create-only SMS channel option narrows the enabled destinations; it
+  // cannot activate a disabled channel. Still require the actual returned
+  // last_channel to be SMS and never resend on ambiguity.
   if (data.last_channel !== "sms") {
     throw new ApiError(503, "PHONE_VERIFY_UNAVAILABLE", "暫時無法確認簡訊已發送，請稍後再試或聯繫管理員。");
   }

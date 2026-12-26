@@ -4,7 +4,7 @@
 
 ## 開通與限制
 
-2026-12-22 總管理員確認 Bird Verify 的 SMS 開通台灣 +886、中國大陸 +86、香港 +852、澳門 +853、新加坡 +65、馬來西亞 +60（Trello #898 14:18 記錄）。開通不表示實際收碼、費率或當地發送要求已驗證。依 [Bird Verify 發送規格](https://bird.com/docs/api/reference/create-verification)，電話驗證會按目的地設定順序使用通道，可能先走其他通道。驗收前須核對 SMS 路徑及順序（只需 SMS 則不啟用其他通道），不能只看 SMS 已開啟。程式僅在回傳本次最近通道為 SMS 時呈現發送成功；未確認或其他通道不可假稱簡訊已發送，也不自動重送。
+2026-12-22 總管理員確認 Bird Verify 的 SMS 開通台灣 +886、中國大陸 +86、香港 +852、澳門 +853、新加坡 +65、馬來西亞 +60（Trello #898 14:18 記錄）。開通不表示實際收碼、費率或當地發送要求已驗證。依 [Bird Verify 發送規格](https://bird.com/docs/api/reference/create-verification)，電話驗證會按目的地設定順序使用通道，可能先走其他通道。驗收前仍須核對地區 SMS 路徑與實際收碼，不能只看 SMS 已開啟；不需要為本功能修改其他驗證通道。依 [Bird Verify 發送指南](https://bird.com/docs/guides/verify/sending-verifications)，建立驗證只要求 SMS 通道及 6 位數，無法藉此開啟未啟用的通道；若沒有可用 SMS，供應商會拒絕。程式仍僅在回傳本次最近通道為 SMS 時呈現發送成功；未確認或其他通道不可假稱簡訊已發送，也不自動重送。
 
 - Bird 的程式預設支援上述六區；舊 Twilio 預設維持台灣。既有伺服器明確設定優先，支援逐區關閉。請核對 TEST 實際生效的 PHONE_VERIFY_PROVIDER、PHONE_VERIFY_REQUIRED 和 PHONE_VERIFY_ALLOWED_COUNTRY_CODES。不得把金鑰、原始環境變數內容或真實電話放在紀錄中。
 - 若明確設定 +886，畫面與服務仍只支援台灣；要啟用六區，必須核對設定為 +886,+86,+852,+853,+65,+60。爭議或退回時只縮小國碼設定，不停用必要的驗證流程、不清除歷史驗證結果。
@@ -24,4 +24,5 @@
 - [香港 OFCA 手機號碼段](https://www.ofca.gov.hk/en/news_info/press_releases/index_id_1615.html?print=1)
 - [澳門號碼計畫公告（ITU）](https://www.itu.int/dms_pub/itu-t/opb/sp/T-SP-OB.867-2006-OAS-R1-PDF-E.pdf)
 - [新加坡 IMDA 國家編號計畫](https://www.imda.gov.sg/-/media/imda/files/regulation-licensing-and-consultations/frameworks-and-policies/numbering/national-numbering-plan-and-allocation-process/imda-national-numbering-plan.pdf)
-- [馬來西亞 MCMC 011 與既有手機編號長度](https://mcmc.gov.my/skmmgovmy/media/General/pdf/SKMM_11eng.pdf)
+- [馬來西亞 MCMC 011、既有手機編號與 0159 寬頻號段](https://mcmc.gov.my/skmmgovmy/media/General/pdf/SKMM_11eng.pdf)
+- [libphonenumber Malaysia 編號資料](https://github.com/google/libphonenumber/blob/master/resources/PhoneNumberMetadata.xml#L22148-L22208)：0159 寬頻號段也可能收發簡訊，納入格式預檢；不同設備與供應商實際送達仍需另行驗證。未全面放寬其他 015 號段。

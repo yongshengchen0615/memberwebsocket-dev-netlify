@@ -399,7 +399,7 @@ for (const region of ['us1', 'eu1']) {
     assert.equal(result.body.data.sent, true);
     assert.equal(h.requests.length, 1);
     assert.equal(h.requests[0].address, `https://${region}.platform.bird.com/v1/verify/verifications`);
-    assert.deepEqual(h.requests[0].payload, { to: { phone_number: join.phone } });
+    assert.deepEqual(h.requests[0].payload, { to: { phone_number: join.phone }, options: { channels: ['sms'], code_length: 6 } });
     assert.equal(h.requests[0].method, 'POST');
     assert.equal(h.requests[0].authorization, `Bearer bk_${region}_fixture-not-a-real-key`);
     assert.ok(h.requests[0].timeout);
@@ -633,6 +633,7 @@ test('AC898-002: six-region mobile format, binding and invalid local numbers use
     ['+6581234567', '+6561234567'],
     ['+60123456789', '+60312345678'],
     ['+601112345678', '+60111234567'],
+    ['+601591234567', '+60159123456'],
   ]) {
     const h = harness({provider:'bird'});
     const wrong = await h.call('user.member.phone.send', {phone:invalid});
@@ -646,6 +647,7 @@ test('AC898-002: six-region mobile format, binding and invalid local numbers use
     assert.equal(finish.status, 200, number);
     assert.equal(h.member.phone_verified_e164, number);
     assert.ok(h.requests.every(r => r.payload.to.phone_number === number));
+    assert.ok(h.requests.filter(r=>!r.address.endsWith('/check')).every(r=>r.payload.options.channels.length===1&&r.payload.options.channels[0]==='sms'&&r.payload.options.code_length===6));
   }
 });
 test('AC898-003: malformed short configuration prefixes may not silently authorize unrelated regions', async () => {
@@ -678,4 +680,23 @@ test('AC898-009: Bird pending response from a non-SMS channel must not claim SMS
     assert.equal(h.requests.length,1,'no automatic second paid send');
     assert.equal(h.cooldownReservations.length,1,'reservation retained on unknown delivery');
   }
+});
+
+
+test('AC898-010: destination with no usable SMS fails closed; create requests SMS only and never retries',async()=>{
+  const h=harness({provider:'bird',remoteStatus:422});
+  const result=await h.call('user.member.phone.send',{phone:'+60123456789'});
+  assert.equal(result.status,503);
+  assert.equal(result.body.error.code,'PHONE_VERIFY_UNAVAILABLE');
+  assert.doesNotMatch(JSON.stringify(result.body),/fixture-upstream-secret/);
+  assert.equal(h.requests.length,1,'no alternate-channel or automatic send retry');
+  assert.deepEqual(h.requests[0].payload,{to:{phone_number:'+60123456789'},options:{channels:['sms'],code_length:6}});
+  assert.equal(h.cooldownReservations.length,1,'preserve destination/member cooldown on uncertain provider result');
+  assert.equal(h.member.phone_verified_e164,null);
+});
+
+test('AC898-011: adjacent Malaysia data/VoIP prefix is not broadened by the 0159 SMS format',async()=>{
+  const h=harness({provider:'bird'});
+  assert.equal((await h.call('user.member.phone.send',{phone:'+601546012345'})).body.error.code,'PHONE_MOBILE_REQUIRED');
+  assert.equal(h.requests.length,0);
 });
