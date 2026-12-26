@@ -182,3 +182,27 @@ test('R3 native point cancel practice ignores stale detached controls after elig
   assert.equal(realCalls,0);assert.equal(calls.filter(c=>c.operation==='member.redeem').length,0);assert.equal(held.bookingSelections.length,1);
  }finally{dom.window.close();}
 });
+
+test('R3 native event transfer uses original modal and stale practice launcher cannot reopen real modal',async()=>{
+ const html=fs.readFileSync(path.join(__dirname,'../../event/index.html'),'utf8').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'');
+ const dom=new JSDOM(html,{runScripts:'outside-only',url:'https://qa.local/event/'}),w=dom.window,calls=[];
+ try{
+  await new Promise(r=>setTimeout(r,0));w.NativeEventTicketTutorialEnabled=true;w.confirm=()=>true;w.MembershipProgress={render(){}};
+  const offer={ticket:{eventTicketId:'EVENT-NATIVE',title:'QA活動券',ticketType:'coupon',description:'QA'},claim:{claimId:'CLAIM-NATIVE',status:'available'},eligibleBookings:[booking('no-booking')],canUse:true,tierEligible:true,availability:'active'};
+  w.MemberSystem={bindDialogKeyboard(){},loadConfig:async()=>({}),signIn:async()=> 'fixture',subscribeRealtime(){},request:async(_c,_surface,_token,action,payload)=>{
+    if(action==='user.event.bootstrap')return {profile:{displayName:'QA',memberCode:'QA-SELF'},usedTickets:[],offers:[offer],bookingSelections:[]};
+    calls.push({action,payload});throw Error('Must stay local');}};
+  for(const f of ['ticket-booking-choice.js','ticket-booking-selections.js','event-ticket-ui.js','event/app.js'])w.eval(fs.readFileSync(path.join(__dirname,'../../'+f),'utf8'));
+  w.dispatchEvent(new w.Event('DOMContentLoaded'));
+  const doc=w.document,wait=async cond=>{for(let i=0;i<100;i++){if(cond())return;await new Promise(r=>setTimeout(r,2));}throw Error('Native event fixture did not settle');};
+  await wait(()=>!doc.getElementById('eventView').classList.contains('hidden'));
+  assert.equal(w.NativeEventTicketPractice.start(()=>true),true);
+  const stale=doc.querySelector('[data-ticket-action="transfer"]');assert.ok(stale);stale.click();
+  await wait(()=>doc.getElementById('ticketTransferFriendSelect').options.length===2);
+  const select=doc.getElementById('ticketTransferFriendSelect');select.value='PRACTICE-EVENT-FRIEND';select.dispatchEvent(new w.Event('change'));
+  doc.getElementById('ticketTransferButton').click();assert.match(doc.getElementById('ticketModalResult').textContent,/模擬轉贈完成/);
+  w.NativeEventTicketPractice.stop();assert.equal(doc.getElementById('ticketModal').classList.contains('hidden'),true);
+  stale.click();assert.equal(doc.getElementById('ticketModal').classList.contains('hidden'),true);assert.deepEqual(calls,[]);
+  assert.equal(offer.claim.status,'available');
+ }finally{dom.window.close();}
+});

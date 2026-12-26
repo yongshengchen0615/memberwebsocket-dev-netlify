@@ -12,6 +12,45 @@
   const expandedReservationTickets = new Set();
   let transferFriendLoadVersion = 0, offerReadVersion = 0, appliedOfferVersion = 0;
 
+  let practice=null;
+  const eventPracticeScope=()=>JSON.stringify([state.idToken,window.MemberSystem?.getSession?.('event')?.idToken||'',state.config?.business||'',window.BusinessContext?.slug||'',window.BusinessContext?.generation||0,state.profile?.lineUserId||'',state.profile?.memberCode||'']);
+  const eventPracticePolicy=()=>JSON.stringify([state.offers.map(o=>[offerKey(o),o.claim?.status,o.canUse,o.canClaim,o.availability,o.tierEligible,o.soldOut,o.reservedForBooking,o.pendingSnapshot,o.receivedAsGift,o.transferredOut,ticketForOffer(o),o.eligibleBookings,o.bookingSelections,o.pendingSnapshots]),state.usedTickets.map(offerKey)]);
+  const eventPracticeAllows=()=>window.BusinessContext?.allows?.('events')!==false;
+  const eventPracticeValid=()=>Boolean(eventPracticeAllows()&&practice&&practice.scope===eventPracticeScope()&&practice.policy===eventPracticePolicy()&&practice.scopeValid()&&state.idToken&&!document.body.hasAttribute('data-member-idle-locked')&&!els.eventView.classList.contains('hidden'));
+  function startEventPractice(scopeValid){
+    if(practice||!eventPracticeAllows()||!state.idToken||els.eventView.classList.contains('hidden')||!els.ticketModal.classList.contains('hidden')||state.processing||ticketReservationBusy||state.uncertainEventTicketId||state.usageAttempt||typeof scopeValid!=='function'||!scopeValid()||document.body.hasAttribute('data-member-idle-locked'))return false;
+    if(!state.offers.length&&!state.usedTickets.length)return false;
+    const notice=document.getElementById('syncNotice');
+    practice={scope:eventPracticeScope(),policy:eventPracticePolicy(),scopeValid,expanded:[...expandedReservationTickets],notice:notice?{text:notice.textContent,className:notice.className}:null,fix:null,completed:false,cancelled:new Set()};
+    stopLiveLocation();renderOffers();setInlineStatus('教學模式・可練習活動票卷操作，不會領取、轉贈、取消或核銷真實票券。');return true;
+  }
+  function stopEventPractice(restore=true){
+    if(!practice)return;
+    const previous=practice;practice=null;closeTicketModal();expandedReservationTickets.clear();
+    if(restore&&previous.scope===eventPracticeScope()){
+      for(const key of previous.expanded)expandedReservationTickets.add(key);
+      renderOffers();const notice=document.getElementById('syncNotice');if(notice&&previous.notice){notice.textContent=previous.notice.text;notice.className=previous.notice.className;}
+    }
+  }
+  const invalidEventPractice=()=>{if(practice&&!eventPracticeValid()){stopEventPractice(practice.scope===eventPracticeScope()&&eventPracticeAllows());return true;}return false;};
+  function finishEventPractice(title,description){
+    if(invalidEventPractice()||!practice||practice.completed)return;
+    practice.completed=true;stopLiveLocation();els.ticketModalStatus.textContent=title;
+    els.ticketModalResult.classList.remove('hidden');const result=document.createElement('div');result.className='ticket-success';result.textContent=title+'。'+description;els.ticketModalResult.replaceChildren(result);
+    els.ticketModalAction.disabled=true;els.ticketModalAction.classList.add('hidden');els.ticketTransferButton.disabled=true;els.ticketTransferFriendSelect.disabled=true;showMessage(description,true);
+  }
+  const eventReservationKey=(kind,row,ref)=>JSON.stringify([kind,String(kind==='booking'?row?.bookingId:row?.receiptId||''),ref]);
+  function simulateEventPracticeCancellation(kind,row,offer){
+    if(invalidEventPractice()||!practice||ticketReservationBusy||state.processing)return;
+    const ref=String(offer?.claim?.claimId||''),key=eventReservationKey(kind,row,ref);
+    const current=state.offers.find(item=>offerKey(item)===offerKey(offer));
+    const eligible=Boolean(ref&&ref.length<=120&&current&&(kind==='booking'?current.bookingSelections:current.pendingSnapshots)?.some(item=>eventReservationKey(kind,item,ref)===key&&(kind==='booking'?item.status==='pending'&&item.editable===true&&/^[0-9a-f]{8}-[0-9a-f-]{27,}$/.test(String(item.bookingId||'')):Boolean(item.receiptId&&item.updatedAt))));
+    if(!eligible||practice.cancelled.has(key))return setInlineStatus('此筆票券目前不能取消，請重新確認。',true);
+    const message=kind==='booking'?'確定取消這張活動票卷的預約使用？\\n預約本身與其他票券均不受影響。':`確定取消「${ticketForOffer(offer).title||'票卷'}」在這筆快照中的使用意願？其他預約與票券將保留。`;
+    if(!window.confirm('教學模式・'+message+'（不取消真實票券）'))return;
+    if(invalidEventPractice()||!practice)return;
+    practice.cancelled.add(key);renderOffers();setInlineStatus(kind==='booking'?'模擬取消一般預約票券完成，真實預約不變。':'模擬取消快照票券完成，原收據及其他票券不變。');
+  }
   window.addEventListener('DOMContentLoaded', () => {
     window.MemberSystem.bindDialogKeyboard();
     [
@@ -19,8 +58,8 @@
       'ticketModal', 'closeTicketModal', 'ticketModalType', 'ticketModalTitle', 'ticketModalDate', 'ticketModalDescription', 'ticketModalUsageMethod', 'ticketModalUsageInstructions', 'ticketModalServiceRequirement', 'ticketModalAmountRequirement', 'ticketModalPrizes', 'ticketModalStatus', 'ticketModalProcessing', 'ticketModalProcessingText', 'ticketModalResult', 'ticketModalAction', 'refreshTicketButton', 'ticketModalMessage', 'ticketModalLocationStatus', 'ticketModalLocationButton',
       'ticketTransferPanel', 'ticketTransferFriendSelect', 'ticketTransferStatus', 'ticketTransferButton'
     ].forEach((id) => { els[id] = document.getElementById(id); });
-    els.retryButton.addEventListener('click', () => window.location.reload());
-    els.joinMemberButton.addEventListener('click', () => window.MemberSystem.openMemberJoin(state.config));
+    els.retryButton.addEventListener('click', () => {if(!practice)window.location.reload();});
+    els.joinMemberButton.addEventListener('click', () => {if(!practice)window.MemberSystem.openMemberJoin(state.config);});
     els.closeTicketModal.addEventListener('click', closeTicketModal);
     els.ticketModal.addEventListener('click', (event) => { if (event.target === els.ticketModal && !state.processing) closeTicketModal(); });
     els.ticketModalAction.addEventListener('click', handleTicketAction);
@@ -31,8 +70,14 @@
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') stopLiveLocation();
     });
-    els.refreshTicketButton.addEventListener('click', () => window.location.reload());
+    els.refreshTicketButton.addEventListener('click', () => {if(!practice)window.location.reload();});
     document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !state.processing) closeTicketModal(); });
+    if(window.NativeEventTicketTutorialEnabled===true){
+      window.NativeEventTicketPractice=Object.freeze({start:startEventPractice,stop:stopEventPractice});
+      for(const name of ['member:access-ended','pagehide'])window.addEventListener(name,()=>stopEventPractice(false));
+      window.addEventListener('business:features-changed',()=>stopEventPractice(practice?.scope===eventPracticeScope()&&eventPracticeAllows()));
+      window.addEventListener('keydown',event=>{if(practice&&event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();stopEventPractice();}},true);
+    }
     window.addEventListener('event-ticket:selection-claimed', () => {
       void loadOffers(false).catch(() => {});
     });
@@ -75,21 +120,21 @@
       if(readVersion<appliedOfferVersion)return;
       applyOfferSnapshot(result);
       assertCompleteEventBootstrap();
-      renderOffers();
+      invalidEventPractice();renderOffers();
       window.TicketBookingSelections?.render(result.bookingSelections, {surface:'event',config:state.config,idToken:state.idToken,refresh:()=>loadOffers(false)});
       // A management-side change must also refresh an already-open redemption dialog.
-      if (!state.processing && !els.ticketModal.classList.contains('hidden') && state.pendingEventTicketId) {
+      if (!state.processing && !els.ticketModal.classList.contains('hidden') && state.pendingEventTicketId && !practice?.completed) {
         const active = findOffer(state.pendingEventTicketId);
         if (active) {
           renderTicketModal(active);
-          if (active.ticket.requiresLocation) void refreshLiveLocation();
+          if (active.ticket.requiresLocation) {if(practice)syncLiveLocationState(active);else void refreshLiveLocation();}
           else stopLiveLocation();
         } else closeTicketModal();
       }
       appliedOfferVersion=readVersion;
       window.dispatchEvent(new CustomEvent('user-tour:capabilities',{detail:{surface:'event',practiceCapabilities:eventPracticeCapabilities()}}));
       if (showBusy) setInlineStatus('票卷已更新。');
-    } catch (error) { if (!showBusy) throw error; if (/^(AUTH_|MEMBERSHIP_REQUIRED|MEMBER_)/.test(String(error && error.code || ''))) showError(error); else setInlineStatus('更新失敗，畫面保留上次資料。請重新整理頁面後重試；使用時會重新驗證資格。', true); } finally { finishFeedback?.(); }
+    } catch (error) { if(practice)stopEventPractice(false); if (!showBusy) throw error; if (/^(AUTH_|MEMBERSHIP_REQUIRED|MEMBER_)/.test(String(error && error.code || ''))) showError(error); else setInlineStatus('更新失敗，畫面保留上次資料。請重新整理頁面後重試；使用時會重新驗證資格。', true); } finally { finishFeedback?.(); }
   }
 
   function setInlineStatus(message, error = false) {
@@ -207,6 +252,7 @@
     return url.href;
   }
   function createOfferCard(offer) {
+    const renderingPractice=practice;
     const ticket = ticketForOffer(offer); const history = Boolean(offer.history); const fixed = isFixedOffer(offer); const used = history || String(offer?.claim?.status || '') === 'used'; const reserved = !used && Boolean(offer.reservedForBooking); const snapshotPending = !used && Boolean(offer.pendingSnapshot);
     const eligible = !history && !eventTicketOfferLocked(offer);
     const stateLabel = used ? '已使用' : offer.availability === 'expired' ? '已到期' : reserved ? '已預約使用' : snapshotPending ? '快照待審核' : !eligible ? '未解鎖' : offer.claim ? '已發放' : '尚未發放';
@@ -229,7 +275,7 @@
     button.textContent = history ? '查看紀錄' : reserved ? '已預約使用' : snapshotPending ? '快照待審核' : !eligible ? '查看解鎖條件' : offer.claim ? bindable ? '綁定已有預約使用' : offer.canUse ? '使用票券' : '查看預約綁定' : '查看預約綁定';
     button.disabled = !eventTicketId;
     if (offer.transferredOut) { button.textContent = '已轉贈好友'; }
-    button.addEventListener('click', () => openTicketModal(physicalTicketKey));
+    button.addEventListener('click', () => {if(renderingPractice===practice)openTicketModal(physicalTicketKey);});
     if (offer.transferredOut) hint.textContent = '這張票券已轉贈好友，你無法再使用這張實體券';
     if (!used || history) buttons.append(button);
     if (canGuideToBooking(offer)) {
@@ -241,7 +287,7 @@
       transferButton.className = 'ticket-button ticket-button-secondary';
       transferButton.dataset.ticketAction = 'transfer';
       transferButton.textContent = '轉贈好友';
-      transferButton.addEventListener('click', () => openTicketModal(physicalTicketKey, { focusTransfer: true }));
+      transferButton.addEventListener('click', () => {if(renderingPractice===practice)openTicketModal(physicalTicketKey, { focusTransfer: true });});
       buttons.append(transferButton);
     }
     if (!used && offer.claim?.expiresAt) {
@@ -261,12 +307,15 @@
       title: String(ticket.title || '票卷'),
       bookingSelections: offer.bookingSelections,
       pendingSnapshots: offer.pendingSnapshots,
+      ...(renderingPractice ? {bookingSelections:(offer.bookingSelections||[]).filter(row=>!renderingPractice.cancelled.has(eventReservationKey('booking',row,ref))),pendingSnapshots:(offer.pendingSnapshots||[]).filter(row=>!renderingPractice.cancelled.has(eventReservationKey('snapshot',row,ref)))}:{}),
       expanded: expandedReservationTickets.has(ref),
       onToggle: (open) => {
+        if(renderingPractice!==practice)return;
         if (open) expandedReservationTickets.add(ref);
         else expandedReservationTickets.delete(ref);
       },
       onCancelBooking: async (context) => {
+        if(renderingPractice||practice){if(renderingPractice===practice&&practice)simulateEventPracticeCancellation('booking',context,offer);return;}
         if (ticketReservationBusy || !ref) return;
         ticketReservationBusy = true;
         const finishFeedback=window.AsyncActionFeedback?.begin('正在取消票卷預約使用…');
@@ -281,6 +330,7 @@
         }
       },
       onCancelSnapshot: async (snapshot) => {
+        if(renderingPractice||practice){if(renderingPractice===practice&&practice)simulateEventPracticeCancellation('snapshot',snapshot,offer);return;}
         if (ticketReservationBusy || !ref) return;
         if (!window.confirm(`確定取消「${ticket.title || '票卷'}」在這筆快照中的使用意願？其他預約與票券將保留。`)) return;
         ticketReservationBusy = true;
@@ -307,7 +357,9 @@
   function createHistoryItem(offer) {
     const ticket = ticketForOffer(offer);
     const item = document.createElement('li'); item.className = 'event-history-item';
-    const button = document.createElement('button'); button.type = 'button'; button.className = 'event-history-button'; button.dataset.eventTicketId = eventTicketIdForOffer(offer); button.addEventListener('click', () => openTicketModal(offerKey(offer), { preferHistory: true }));
+    const renderingPractice=practice;
+    const button = document.createElement('button'); button.type = 'button'; button.className = 'event-history-button'; button.dataset.eventTicketId = eventTicketIdForOffer(offer); if(renderingPractice)button.addEventListener('click', () => {if(renderingPractice===practice)openTicketModal(offerKey(offer), { preferHistory: true });});
+    else button.addEventListener('click', () => openTicketModal(offerKey(offer), { preferHistory: true }));
     const title = document.createElement('strong'); title.textContent = String(ticket.title || '票卷');
     const meta = document.createElement('span');
     if (offer.transferredOut) {
@@ -329,6 +381,8 @@
   }
 
   async function openTicketModal(eventTicketId, options = {}) {
+    if(invalidEventPractice())return;
+    if(practice){practice.fix=null;practice.completed=false;}
     const targetId = String(eventTicketId || '').trim();
     const offer = findOffer(targetId, options);
     if (!offer) return;
@@ -342,11 +396,11 @@
     els.ticketModalResult.replaceChildren();
     renderTicketModal(offer);
     if (state.actionLocked) showMessage('無法確認這次操作是否完成。請先重新整理確認；在確認前請勿再次送出。');
-    else hideMessage();
+    else if(practice)showMessage('教學模式・操作只會模擬，不處理真實票券。');else hideMessage();
     setProcessing(false);
     els.ticketModal.classList.remove('hidden');
     if (state.ticketModalMode === 'transfer') void loadTransferFriends(offer, true);
-    else if (offer.claim && offer.ticket.requiresLocation && !offer.history && !offer.reservedForBooking) void refreshLiveLocation();
+    else if (offer.claim && offer.ticket.requiresLocation && !offer.history && !offer.reservedForBooking && !practice) void refreshLiveLocation();
     const focusTarget = offer.history || state.ticketModalMode === 'transfer'
       ? els.closeTicketModal
       : state.actionLocked ? els.refreshTicketButton
@@ -431,6 +485,7 @@
       modalGuide = document.createElement('a');
       modalGuide.dataset.ticketBookingGuide = '';
       modalGuide.className = 'modal-action ticket-booking-guide';
+      modalGuide.addEventListener('click',event=>{if(practice||els.ticketModal.classList.contains('hidden')){event.preventDefault();if(practice&&!invalidEventPractice())showMessage('教學模式・正常操作會前往預約頁勾選票券，本頁練習不會跳轉。',true);}});
       els.ticketModalAction.before(modalGuide);
     }
     modalGuide.hidden = transferMode || !canGuideToBooking(offer);
@@ -457,7 +512,7 @@
     const heading = document.createElement('strong'); heading.textContent = '有機會獲得'; const list = document.createElement('ul'); prizes.filter((prize) => String(prize && prize.prizeTitle || '').trim()).forEach((prize) => { const item = document.createElement('li'); item.textContent = String(prize.prizeTitle || '').trim(); list.append(item); }); els.ticketModalPrizes.replaceChildren(heading, list); els.ticketModalPrizes.classList.toggle('hidden', !list.children.length);
   }
 
-  function closeTicketModal() { if (state.processing) return; ++transferFriendLoadVersion; stopLiveLocation(); state.pendingEventTicketId = ''; state.ticketModalMode = 'use'; els.ticketModal.classList.add('hidden'); setProcessing(false); hideMessage(); els.ticketModalResult.classList.add('hidden'); els.ticketModalResult.replaceChildren(); const opener = state.ticketModalOpener; state.ticketModalOpener = null; if (opener instanceof HTMLElement && document.contains(opener)) opener.focus(); }
+  function closeTicketModal() { if (state.processing) return; if(practice){practice.fix=null;practice.completed=false;} ++transferFriendLoadVersion; stopLiveLocation(); state.pendingEventTicketId = ''; state.ticketModalMode = 'use'; els.ticketModal.classList.add('hidden'); setProcessing(false); hideMessage(); els.ticketModalResult.classList.add('hidden'); els.ticketModalResult.replaceChildren(); const opener = state.ticketModalOpener; state.ticketModalOpener = null; if (opener instanceof HTMLElement && document.contains(opener)) opener.focus(); }
 
   function canTransferTicket(offer) {
     const ticket = ticketForOffer(offer || {});
@@ -471,6 +526,7 @@
   }
 
   async function loadTransferFriends(offer, focusTransfer = false) {
+    if(invalidEventPractice()||practice?.completed)return;
     const generation = ++transferFriendLoadVersion;
     const select = els.ticketTransferFriendSelect;
     select.replaceChildren(new Option('正在載入好友…', ''));
@@ -479,7 +535,7 @@
     els.ticketTransferStatus.textContent = '正在確認已加入的好友…';
     const finishFeedback=window.AsyncActionFeedback?.begin('正在取得可轉贈的好友名單…');
     try {
-      const result = await window.MemberSystem.request(state.config, 'event', state.idToken, 'member.friend.list');
+      const result = practice ? {friends:[{memberCode:'PRACTICE-EVENT-FRIEND',displayName:'練習好友',status:'accepted'}]} : await window.MemberSystem.request(state.config, 'event', state.idToken, 'member.friend.list');
       if (generation !== transferFriendLoadVersion || state.ticketModalMode !== 'transfer' || state.pendingEventTicketId !== offerKey(offer) || !canTransferTicket(offer)) return;
       const ownCode = String(state.profile?.memberCode || '').toUpperCase();
       const friends = (Array.isArray(result?.friends) ? result.friends : []).filter(friend => (
@@ -505,11 +561,17 @@
   }
 
   async function transferTicketToFriend() {
+    if(invalidEventPractice()||practice?.completed||els.ticketModal.classList.contains('hidden'))return;
     const offer = findOffer(state.pendingEventTicketId);
     const receiverMemberCode = String(els.ticketTransferFriendSelect.value || '');
     if (state.ticketModalMode !== 'transfer' || !canTransferTicket(offer) || state.processing || state.actionLocked
       || !/^[A-Za-z0-9_-]{4,40}$/.test(receiverMemberCode)) return;
     const recipient = els.ticketTransferFriendSelect.selectedOptions[0]?.textContent || '此好友';
+    if(practice){
+      if(receiverMemberCode!=='PRACTICE-EVENT-FRIEND')return showMessage('請選擇練習好友。');
+      if(!window.confirm(`教學模式・確定將「${ticketForOffer(offer).title||'票卷'}」轉贈給 ${recipient}？每張限一次，確認後不可撤銷或再次轉贈，自己也不能使用。這次不會真的轉贈。`))return;
+      finishEventPractice('模擬轉贈完成','未轉贈真實票券，原使用權益不變。');return;
+    }
     if (!window.confirm(`確定將「${ticketForOffer(offer).title || '票卷'}」轉贈給 ${recipient}？\n每張票券限轉贈一次，好友收到後無會員階級使用限制，但仍須符合有效期與其他使用條件。\n確認後不可撤銷、不可再次轉贈，你也無法再使用。`)) return;
     state.processing = true;
     const finishFeedback=window.AsyncActionFeedback?.begin('正在轉贈票卷並同步資料…');
@@ -554,6 +616,7 @@
   }
 
   async function handleTicketAction() {
+    if(invalidEventPractice()||practice?.completed||els.ticketModal.classList.contains('hidden'))return;
     const offer = findOffer(state.pendingEventTicketId); if (!offer || state.ticketModalMode === 'transfer' || state.processing || state.actionLocked) return;
     if (offer.history || offer.reservedForBooking) return;
     if (!eventTicketTierEligible(offer)) return;
@@ -568,6 +631,10 @@
     if (!allowed || !canBindExistingBooking(offer)) {
       showMessage('請選擇符合條件的本人已確認預約。');
       return;
+    }
+    if(practice){
+      if(!window.confirm('教學模式・確定綁定這張票券至選取的預約？服務完成時依規則核銷。這次不會真的綁定。'))return;
+      finishEventPractice('模擬綁定完成','未更改真實預約或票券。');return;
     }
     if (!window.confirm('確定將「' + String(ticketForOffer(offer).title || '票卷') + '」綁定至選取的預約？票券將於該次服務完成時依規則核銷。')) return;
     state.processing = true;
@@ -594,6 +661,14 @@
     const bookingChoice = els.ticketModal.querySelector('[data-ticket-booking-choice]');
     const bookingId = window.TicketBookingChoice?.selected(bookingChoice);
     if (!offer.canUse || !bookingId) { showMessage('請選擇符合條件的已確認預約。', true); return; }
+    if(practice){
+      if(invalidEventPractice()||!practice)return;
+      const allowed=window.TicketBookingChoice?.eventOptions(ticketForOffer(offer),offer.eligibleBookings)?.bookings?.some(b=>b.bookingId===bookingId);
+      if(!allowed)return showMessage('請選擇符合條件的已確認預約。');
+      if(offer.ticket.requiresLocation&&(!practice.fix||!checkLocation(offer,practice.fix).allowed))return showMessage('教學模式・請按原定位按鈕完成模擬檢查。');
+      if(!window.confirm(`教學模式・確定現在使用「${String(offer.ticket.title||'票卷')}」？確認後不可復原。這次不會真的核銷。`))return;
+      finishEventPractice('模擬使用完成',offer.ticket.ticketType==='lottery'?'這是練習抽獎結果位置，沒有抽出或發放真實獎品。':'未核銷真實票券，使用紀錄不變。');return;
+    }
     window.TicketBookingChoice.lock(bookingChoice, true);
     state.processing = true; els.ticketModalAction.disabled = true; els.ticketModalAction.textContent = '確認中…'; els.ticketModalProcessingText.textContent = '正在確認核銷條件…'; setProcessing(true); hideMessage();
     let redeemed = false;
@@ -658,13 +733,13 @@
   function syncLiveLocationState(offer = findOffer(state.pendingEventTicketId)) {
     if (!offer || !offer.ticket.requiresLocation || !offer.claim || offer.history || offer.reservedForBooking) return;
     if (!window.TicketLiveLocation) return;
-    const fix = locationTracker?.latest();
+    const fix = practice ? practice.fix : locationTracker?.latest();
     const check = checkLocation(offer, fix);
     const allowed = window.TicketLiveLocation.allowedLocationLabel(offer.ticket.redemptionLocations);
     const status = check.allowed
       ? `目前 GPS 符合「${check.matched.name}」的可使用範圍（精度 ±${Math.round(fix.accuracy)} 公尺）。`
       : locationFailureMessage(offer, check);
-    els.ticketModalLocationStatus.textContent = `可使用地點：${allowed}。 ${status}`;
+    els.ticketModalLocationStatus.textContent = `${practice?'教學模擬定位（不取得實際GPS）・':''}可使用地點：${allowed}。 ${status}`;
     const bookingChoice = els.ticketModal.querySelector('[data-ticket-booking-choice]');
     els.ticketModalAction.disabled = state.processing || state.actionLocked || !offer.canUse ||
       !window.TicketBookingChoice?.selected(bookingChoice) || !check.allowed;
@@ -689,9 +764,17 @@
   }
 
   async function refreshLiveLocation() {
-    if (els.ticketModal.classList.contains('hidden')) return;
+    if (els.ticketModal.classList.contains('hidden')||invalidEventPractice()||practice?.completed) return;
     const offer = findOffer(state.pendingEventTicketId);
     if (!offer?.ticket?.requiresLocation || !offer.claim || offer.history || offer.reservedForBooking) return;
+    if(practice){
+      practice.fix=null;
+      for(const center of offer.ticket.redemptionLocations||[]){
+        const fix={latitude:Number(center.latitude),longitude:Number(center.longitude),accuracy:1,observedAt:new Date().toISOString()};
+        if(checkLocation(offer,fix).allowed){practice.fix=fix;break;}
+      }
+      syncLiveLocationState(offer);return;
+    }
     syncLiveLocationState(offer);
     try {
       await liveLocation().read();
