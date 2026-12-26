@@ -487,3 +487,27 @@ test('AC952-EVIDENCE-02 ambiguous, contradictory, duplicated or untrusted eviden
     }
   }
 });
+
+test('AC952-LATE-05 a validated later frame pair cannot produce a second pending candidate',async()=>{
+ const {verifiedFollowupFrames,evaluateBatch}=await prototype;
+ const input=sameBookingReplies(),entry=input.entries[1];
+ const sent=input.ledger.records[0].sentCode;
+ input.latest.bookings[0].bookingStatus='confirmed';
+ assert.equal(verifiedFollowupFrames(entry,sent),false,'missing withdrawal state');
+ entry.pair.first.withdrawn=false;
+ assert.equal(verifiedFollowupFrames(entry,sent),true);
+ assert.equal(evaluateBatch(input).candidates.length,0);
+ assert.equal(verifiedFollowupFrames(entry,'deadbeef00'),false);
+ for(const mutate of [
+   e=>e.pair.first.withdrawn=true,
+   e=>e.pair.nativeJump.usedSearch=true,
+   e=>e.vision.reply.conflicting=true,
+   e=>e.vision.reply.text='取消了',
+   e=>e.pair.second.receipt=null,
+   e=>e.vision.first.sha256='a'.repeat(64),
+ ]){
+   const changed=structuredClone(entry);
+   mutate(changed);
+   assert.equal(verifiedFollowupFrames(changed,sent),false);
+ }
+});

@@ -233,7 +233,7 @@ function currentEligible(latest, pair, row) {
 function frameMatches(result, frame) {
   return result?.frameId === frame.id && result.sha256 === frame.sha256;
 }
-function evaluate(pair, vision, ledger, latest) {
+function inspectFrames(pair, vision) {
   const failure = captureFailure(pair);
   if (failure) return failure;
   const {operation:op, first, second} = pair;
@@ -247,7 +247,22 @@ function evaluate(pair, vision, ledger, latest) {
     return reject('original_unverified');
   const code = codeOnLine(vision.second.referenceLine);
   if (!code) return reject('identifier_incomplete');
-  const mapped = trustedMap(ledger, pair, code);
+  return {code};
+}
+
+// Evidence-only validation does not construct a booking candidate or
+// substitute a made-up pending state for a previously confirmed booking.
+export function verifiedFollowupFrames(entry, expectedCode) {
+  const {pair,vision}=entry??{};
+  return pair?.first?.withdrawn===false && !!expectedCode &&
+    inspectFrames(pair,vision).code===expectedCode && positiveWording(vision.reply);
+}
+
+function evaluate(pair, vision, ledger, latest) {
+  const proof=inspectFrames(pair,vision);
+  if(!proof.code)return proof;
+  const {operation:op, first, second} = pair;
+  const mapped = trustedMap(ledger, pair, proof.code);
   if (!mapped.row) return mapped;
   const current = currentEligible(latest, pair, mapped.row);
   if (!current.row) return current;

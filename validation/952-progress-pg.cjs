@@ -269,5 +269,57 @@ test('AC952-PROGRESS-01 PG17 private one-time operation per tenant booking survi
     }
    }
   });
+  await sub.test('AC952-LATE-01 PG17 unlinked history cannot admit a late reply or expose the earlier frames',async()=>{
+   await b.query("update platform_private.mobilerun_booking_relay_lanes set phase='off' where tenant_id=$1",[foreign.tenant]);
+   const tenant=uuid(),send=await activate(a,tenant,[rooms[0]]),shop=schema(tenant);
+   // The ordinary progress path has no transaction-bound link to a
+   // confirmation. Even a matching timestamp must not stand in for one.
+   const cases=[
+    ["confirmed, unchanged timestamp","status='confirmed'"],
+    ["confirmed, new version","status='confirmed',updated_at=updated_at+interval '1 microsecond'"],
+    ["cancelled","status='cancelled'"],
+    ["cancellation pending","cancellation_requested_at=clock_timestamp()"],
+    ["edited","updated_at=updated_at+interval '1 microsecond'"],
+    ["grant revoked",null],
+   ];
+   const events=[];
+   for(const [label,change] of cases){
+    const [job]=await send(uuid(),true);
+    const first={...job,roomId:'late-room',nativeMessageId:uuid(),nativeReplyId:uuid()};
+    const frames=[uuid(),uuid()];
+    assert.equal(await claim(a,first),true,label);
+    assert.equal(await finish(a,first,'captured',...frames),'captured',label);
+    assert.deepEqual(await lookup(c,first),{...state(first,'captured'),replyFrameId:frames[0],originalFrameId:frames[1]});
+    events.push({first,label,change});
+   }
+   const previous=events[0].first.lease;
+   assert.equal(await worker(a,tenant,'release',previous),true);
+   const lease=await worker(b,tenant,'acquire');
+   assert.ok(lease&&lease!==previous);
+   for(const {first,label,change} of events){
+    const late={...first,lease,operation:uuid(),nativeReplyId:uuid()};
+    const snapshot=async()=> (await c.query(`select p.xmin::text as checkpoint, to_jsonb(p) as evidence,
+      j.xmin::text as delivery, b.xmin::text as booking
+     from platform_private.mobilerun_reply_progress p
+     join platform_private.mobilerun_booking_relay_jobs j on j.id=p.job_id
+     join ${shop}.bookings b on b.id=p.booking_id
+     where p.tenant_id=$1 and p.booking_id=$2`,[tenant,first.booking])).rows;
+    // An expired owner cannot take the second event even before the edit.
+    assert.equal(await claim(a,{...late,lease:previous}),false,label);
+    if(change)await a.query(`update ${shop}.bookings set ${change} where id=$1`,[first.booking]);
+    else assert.equal((await a.query('delete from platform_private.mobilerun_contact_grants where tenant_id=$1',[tenant])).rowCount,1);
+    const before=await snapshot();
+    assert.equal(before.length,1,label);
+    assert.equal(before[0].evidence.status,'captured',label);
+    assert.equal(await lookup(c,late),null,label);
+    assert.equal(await claim(b,late),false,label);
+    assert.equal(await finish(b,late,'captured',uuid(),uuid()),null,label);
+    assert.equal(await finish(b,{...late,operation:first.operation},'captured',uuid(),uuid()),null,label);
+    assert.deepEqual(await lookup(c,{...first,lease}),state(first,'review'),label);
+    assert.equal(await lookup(c,late),null,label);
+    assert.deepEqual(await snapshot(),before,label);
+   }
+   assert.equal(await worker(b,tenant,'release',lease),true);
+  });
  });
 });

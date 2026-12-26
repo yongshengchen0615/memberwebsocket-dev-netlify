@@ -10,6 +10,10 @@ test.beforeEach(async({page},info)=>{
   const handleFixtureRoute=async route=>{
     if(route.request().url().includes('/storage/'))return route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><text y="40">QA receipt</text></svg>'});
     const {action,operation,...payload}=route.request().postDataJSON();
+    if(info.failNextBookingRead && action==='admin.booking.bootstrap'){
+      info.failNextBookingRead=false;
+      return route.fulfill({status:503,json:{ok:false,error:{code:'TEST_READ_FAILED',message:'測試讀取失敗'}}});
+    }
     if(info.disabledMemberSettlement && action==='admin.booking.status.complete'){
       (info.disabledMemberAttempts??=[]).push(payload.confirmDisabledMember);
       if(payload.confirmDisabledMember!==true)return route.fulfill({status:409,json:{ok:false,error:{
@@ -30,6 +34,7 @@ test.beforeEach(async({page},info)=>{
   // state is tested, including save-button blocking before acknowledgement.
   await page.route(host.base+'/functions/v1/api',handleFixtureRoute);
   await page.route(host.base+'/functions/v1/booking-admin-operations',handleFixtureRoute);
+  if(info.title.startsWith('BOOKING_LINE_REPLY_SCOPE ')) await page.route(host.base+'/functions/v1/booking-api',handleFixtureRoute);
   if (info.title.startsWith('AC-ADMIN-REGISTER-007')) await page.route(host.base+'/functions/v1/booking-group-api',handleFixtureRoute);
   // Keep the obsolete extension stub isolated for retired-path regressions.
   await page.route(host.base+'/functions/v1/grant-automation',handleFixtureRoute);
@@ -2870,7 +2875,10 @@ test('BOOKING_LINE_REPLY_TIMES — AC952-TIME-UI-01 only verified confirmation a
  await p.locator('[data-booking-filter="confirmed"]').click();
  const queue=p.locator('#bookingAdminQueue'),row=queue.locator('[data-booking-id="booking-1"]');
  const times=row.locator('summary > .booking-line-reply-times:last-child');
- await expect(times.locator('time')).toHaveText(['2026-12-25 23:59:57','2026-12-26 00:00:04']);
+ const stamps=times.locator('time');
+ await expect(stamps).toHaveCount(2);
+ await expect(stamps.nth(0)).toHaveText('2026-12-25 23:59:57');
+ await expect(stamps.nth(1)).toHaveText('2026-12-26 00:00:04');
  await expect(times).toContainText('LINE 回覆確認');
  await expect(times).toContainText('會員通知已送出');
  await expect(queue.locator('.booking-line-reply-times')).toHaveCount(5);
@@ -2889,8 +2897,12 @@ test('BOOKING_LINE_REPLY_TIMES — AC952-TIME-UI-01 only verified confirmation a
    expect(await row.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
   }
  }
- await row.locator('summary').click();await expect(times).toBeHidden();
+ await row.locator('summary').click();
+ // The DOM runner models inline visibility only. Verify the actual stylesheet in both runners.
+ expect(await times.evaluate(el=>getComputedStyle(el).display)).toBe('none');
+ if(typeof p.setViewportSize==='function')await expect(times).toBeHidden();
  await row.locator('summary').click();await expect(times).toBeVisible();
+ expect(await times.evaluate(el=>getComputedStyle(el).display)).not.toBe('none');
  delete original.lineReplyTimes;
  await p.evaluate(()=>window.dispatchEvent(new Event('member-admin:frontdesk-rejection-settings-updated')));
  await expect(times).toHaveCount(0);
@@ -2906,15 +2918,18 @@ test('BOOKING_LINE_REPLY_SCOPE — AC952-TIME-UI-03 same-millisecond receipt cle
  await booking(p,'bookingAdminQueueSubtab');
  await p.locator('[data-booking-filter="confirmed"]').click();
  const times=p.locator('#bookingAdminQueue .booking-line-reply-times');
- await expect(times.locator('time')).toHaveText(['2026-12-25 23:59:57','2026-12-25 23:59:57']);
- await expect(times.locator('time').last()).toHaveAttribute('datetime','2026-12-25T15:59:57.123457Z');
+ const stamps=times.locator('time');
+ await expect(stamps).toHaveCount(2);
+ await expect(stamps.nth(0)).toHaveText('2026-12-25 23:59:57');
+ await expect(stamps.nth(1)).toHaveText('2026-12-25 23:59:57');
+ await expect(stamps.nth(0)).toHaveAttribute('datetime','2026-12-25T15:59:57.123456Z');
+ await expect(stamps.nth(1)).toHaveAttribute('datetime','2026-12-25T15:59:57.123457Z');
  const sync=()=>p.evaluate(()=>window.dispatchEvent(new Event('member-admin:frontdesk-rejection-settings-updated')));
- await p.route('**/functions/v1/booking-api',async route=>{
-  expect(route.request().postDataJSON().action).toBe('admin.booking.bootstrap');
-  return route.fulfill({status:503,json:{ok:false,error:{code:'TEST_READ_FAILED',message:'測試讀取失敗'}}});
- },{times:1});
+ info.failNextBookingRead=true;
  await sync();
  await expect(times).toHaveCount(0);
+ expect(info.failNextBookingRead).toBe(false);
+ await expect(p.locator('#bookingAdminQueueMessage')).toContainText('測試讀取失敗');
  await sync();
  await expect(times).toBeVisible();
  await p.evaluate(()=>{

@@ -310,6 +310,13 @@ async function runBatch(count,mode='',walk=null){
    services.authorize=async s=>{
      assert.equal(active,s.tenantId);
      const snapshot=await auth(s);
+     if(walk.wake==='next'){
+       if(mode==='confirmed')snapshot.status=snapshot.currentBooking.status='confirmed';
+       if(mode==='stale-pending')snapshot.currentBooking.status='confirmed';
+       if(mode==='cancelled')snapshot.cancelled=true;
+       if(mode==='changed')snapshot.currentBooking.version='2027-01-02T00:01:02.123457+00:00';
+       if(mode==='lost-authority')snapshot.authorized=false;
+     }
      if(walk.dual)Object.assign(snapshot.nativeReceipt,{
        nativeMessageId:mode==='other-origin'?'other':s.nativeMessageId,
        nativeReplyId:mode==='other-reply'?'other':s.nativeReplyId,
@@ -339,7 +346,8 @@ async function runBatch(count,mode='',walk=null){
        return status;
      }
    };
-   const result=await phone.collectReplyWork(scopes,services);
+   const requested=walk.wake==='first'?[scopes[0]]:walk.wake==='next'?[scopes[1]]:scopes;
+   const result=await phone.collectReplyWork(requested,services);
    assert.equal(active,null);
    return {result,actions,sessions,frames,calls:Object.fromEntries(calls)};
  }
@@ -489,4 +497,20 @@ test('AC952-LEASE-05 stalled screenshot body is cancelled, fresh lease never rep
    assert.deepEqual(resumed.result.items.map(x=>x.status),['review','captured']);
    assert.deepEqual(resumed.actions,[1,'return']);assert.equal(resumed.frames,2);
  }finally{clearTimeout(alarm)}
+});
+
+
+test('AC952-LATE-04 ordinary collector never substitutes a previous checkpoint for pending authority on a later wake',async()=>{
+ const saved=new Map();
+ const first=await runBatch(2,'',{saved,dual:true,wake:'first'});
+ assert.deepEqual(first.result.items.map(r=>r.status),['captured']);
+ assert.equal(first.frames,2);assert.equal(saved.size,1);
+ const initial=structuredClone(saved);
+ for(const mode of ['confirmed','stale-pending','cancelled','changed','lost-authority']){
+   const next=await runBatch(2,mode,{saved,dual:true,wake:'next'});
+   assert.equal(next.result.reason,'authority_or_position',mode);
+   assert.equal(next.result.nextIndex,0,mode);
+   assert.deepEqual(next.calls,{},mode);
+   assert.deepEqual(saved,initial,mode);
+ }
 });

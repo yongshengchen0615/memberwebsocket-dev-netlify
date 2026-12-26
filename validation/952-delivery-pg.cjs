@@ -81,22 +81,30 @@ test('AC952-R02-01: real relay receipt joins the private native proof, rechecks 
   assert.equal(await worker('record_task',lease,job.id,task),true);
   assert.equal(await one("select public.mobilerun_relay_record_outcome($1,$2,$3,'sent',null) v",[tenant,lease,job.id]),true);
   assert.equal(await one('select count(*)::int v from net.calls'),0);
-  const {resolveSyntheticDelivery}=await import('./952-delivery-check.mjs');
+  const {resolveSyntheticDelivery,recordSyntheticLateEvidence}=await import('./952-delivery-check.mjs');
   const {displayCode}=await import('./952-dual-shot-prototype.mjs');
   // Only the synthetic sender decides what it printed. Historical rows do
   // not have these fields and the resolver is forbidden to infer them.
   const code=displayCode(payload.replyReference);
   const {entries}=fixture(1,{1:{tenantId:tenant,roomKey:'synthetic-native-room',sentCode:code}});
   const {pair}=entries[0],op=pair.operation;
-  const captureTime=await one('select floor(extract(epoch from clock_timestamp())*1000)::bigint::text v');
-  pair.first.capturedAt=Number(captureTime);
-  pair.nativeJump.performedAt=pair.first.capturedAt+1;
-  pair.second.capturedAt=pair.first.capturedAt+2;
+  let storageClock=0;
+  async function bindCapture(pair,leaseId){
+    for(const item of [pair.operation,pair.first,pair.nativeJump,pair.second])item.leaseId=leaseId;
+    pair.first.withdrawn=false;
+    pair.first.capturedAt=Number(await one('select ceil(extract(epoch from clock_timestamp())*1000)::bigint::text v'));
+    pair.nativeJump.performedAt=pair.first.capturedAt+1;
+    pair.second.capturedAt=pair.first.capturedAt+2;
+    // Advance the synthetic store clock to the last observed frame.
+    storageClock=pair.second.capturedAt;
+  }
+  await bindCapture(pair,lease);
+  entries[0].vision.reply.text='已幫您登記';
   // Pair the operation with the same PG private crops used by the review UI.
   // The masked hashes are produced by storage, not supplied by the model.
   const {privateReviewStore}=await import('./952-private-store.mjs');
   const {saveSyntheticPair}=await import('./952-redacted-sample.mjs');
-  const store=await privateReviewStore({db,now:Date.now,retentionMs:300_000,
+  const store=await privateReviewStore({db,now:()=>Math.max(Date.now(),storageClock),retentionMs:300_000,
     access:async()=>({...op,role:'collector',active:true,enabled:true})});
   await saveSyntheticPair(store,entries[0]);
   assert.equal(await store.read({actor:'collector',tenantId:tenant,operationId:op.id}),null);
@@ -117,14 +125,24 @@ test('AC952-R02-01: real relay receipt joins the private native proof, rechecks 
       captured_at timestamptz not null default clock_timestamp(), expires_at timestamptz not null);
     create table synthetic_952.consumed(
       operation_id text primary key, tenant_id uuid not null, booking_id uuid not null,
-      digests text[] not null, unique(tenant_id,booking_id));
+      digests text[] not null, delivery_id uuid not null, original_version timestamptz not null,
+      confirmed_version timestamptz not null default now(), binding text not null, reply_digest text not null,
+      unique(tenant_id,booking_id));
+    create table synthetic_952.late_evidence(
+      operation_id text primary key, first_operation_id text not null references synthetic_952.consumed(operation_id),
+      reply_digest text not null unique, digests text[] not null);
     revoke all on all tables in schema synthetic_952 from public,anon,authenticated,service_role;`);
   const inspect=(candidate=null)=>resolveSyntheticDelivery(db,op.id,candidate);
-  await db.query(`insert into synthetic_952.captures(operation_id,observations,tenant_id,destination_id,route_epoch,
-    native_room,original_key,device_id,lease_id,granted_at,grant_expires_at,authorization_version,verified,expires_at)
-    select $1,$2::jsonb,g.tenant_id,g.destination_id,g.route_epoch,$3,$4,$5,$6,g.granted_at,g.expires_at,$7,true,clock_timestamp()+interval '5 minutes'
-    from platform_private.mobilerun_contact_grants g where tenant_id=$8`,
-    [op.id,entries,op.roomKey,pair.second.nativeOriginalKey,op.deviceId,op.leaseId,op.authorizationVersion,tenant]);
+  async function insertCapture(observations){
+    const {operation:scope,second}=observations[0].pair;
+    const result=await db.query(`insert into synthetic_952.captures(operation_id,observations,tenant_id,destination_id,route_epoch,
+      native_room,original_key,device_id,lease_id,granted_at,grant_expires_at,authorization_version,verified,expires_at)
+      select $1,$2::jsonb,g.tenant_id,g.destination_id,g.route_epoch,$3,$4,$5,$6,g.granted_at,g.expires_at,$7,true,clock_timestamp()+interval '5 minutes'
+      from platform_private.mobilerun_contact_grants g where tenant_id=$8`,
+      [scope.id,observations,scope.roomKey,second.nativeOriginalKey,scope.deviceId,scope.leaseId,scope.authorizationVersion,tenant]);
+    assert.equal(result.rowCount,1);
+  }
+  await insertCapture(entries);
   assert.equal(await inspect(),null,'sent alone cannot establish the native key or displayed format');
   await db.query(`insert into synthetic_952.dispatch_receipts
     select id,tenant_id,booking_id,booking_version,destination_id,route_epoch,$1,$2,$3,$4,$5,$6,true
@@ -247,7 +265,10 @@ test('AC952-R02-01: real relay receipt joins the private native proof, rechecks 
   });
   await t.test('another operation cannot reuse an already consumed image digest',async()=>{
     for(const field of ['first','second'])await scenario(async(tx,verify)=>{
-      await tx.query("insert into synthetic_952.consumed values('earlier',gen_random_uuid(),gen_random_uuid(),array[$1::text])",[pair[field].sha256]);
+      await tx.query(`insert into synthetic_952.consumed(operation_id,tenant_id,booking_id,digests,delivery_id,
+        original_version,confirmed_version,binding,reply_digest)
+        values('earlier',gen_random_uuid(),gen_random_uuid(),array[$1::text],gen_random_uuid(),now(),now(),'other','earlier')`,
+        [pair[field].sha256]);
       assert.equal(await verify(),null);
     });
   });
@@ -300,6 +321,103 @@ test('AC952-R02-01: real relay receipt joins the private native proof, rechecks 
   assert.deepEqual(await audit(),[{actor_role:'system',source:'line-quoted-reply'}]);
   assert.deepEqual(await notice(),[{status:'pending',recipient:h.memberLine}]);
   assert.equal(await one('select count(*)::int v from net.calls'),0);
+
+  // Simulate ONLY the acceptance receipt in the disposable DB. No notification
+  // worker or provider runs. A later observation cannot send or confirm again.
+  const accepted=await q(`update S.notice_outbox set status='accepted',accepted_at=clock_timestamp()
+    where booking_id=$1 and channel='member' and status='pending'
+    returning extract(epoch from accepted_at)*1000 as ms`,[booking]);
+  assert.equal(accepted.length,1);
+  assert.equal(await worker('release',lease),true);
+  const nextLease=await worker('acquire');
+  assert.ok(nextLease&&nextLease!==lease);
+  assert.equal((await worker('snapshot',nextLease)).phase,'owned');
+  async function laterEntry(index,reuse=false){
+    const entry=fixture(index,{[index]:{tenantId:tenant,roomKey:op.roomKey,sentCode:code}}).entries.at(-1);
+    const {pair:proof,vision}=entry;
+    proof.nativeJump.targetMessageKey=proof.second.nativeOriginalKey=vision.second.nativeOriginalKey=pair.second.nativeOriginalKey;
+    if(reuse)proof.first.nativeQuoteKey=proof.nativeJump.sourceQuoteKey=vision.first.quoteKey=pair.first.nativeQuoteKey;
+    vision.reply.text='預約成功';
+    await bindCapture(proof,nextLease);
+    assert.ok(proof.first.capturedAt>=Number(accepted[0].ms));
+    await saveSyntheticPair(store,entry,index);
+    await insertCapture([entry]);
+    return proof;
+  }
+  const late=await laterEntry(2),lateId=late.operation.id;
+  assert.notEqual(late.first.nativeQuoteKey,pair.first.nativeQuoteKey);
+  assert.equal(new Set([pair.first,pair.second,late.first,late.second].map(f=>f.sha256)).size,4);
+  const protectedRows=()=>one(`select jsonb_build_object(
+    'booking',(select to_jsonb(b) from ${s}.bookings b where b.id=$1),
+    'audit',(select jsonb_agg(a order by a.id) from ${s}.booking_audit_events a where a.target_id=$1::uuid::text),
+    'outbox',(select jsonb_agg(o order by o.id) from ${s}.notice_outbox o where o.booking_id=$1),
+    'first',(select to_jsonb(r) from isolated_952.review r where r.operation=$2),
+    'capture',(select to_jsonb(c) from synthetic_952.captures c where c.operation_id=$2),
+    'claim',(select to_jsonb(k) from synthetic_952.consumed k where k.operation_id=$2)) v`,[booking,op.id]);
+  const before=await protectedRows();
+  assert.equal(before.claim.delivery_id,job.id);
+  assert.equal(before.claim.confirmed_version,before.booking.updated_at);
+  assert.equal(before.outbox.filter(o=>o.channel==='member'&&o.status==='accepted').length,1);
+  assert.equal(await resolveSyntheticDelivery(db,lateId),null);
+  const add=()=>recordSyntheticLateEvidence(db,lateId);
+  const lateCount=()=>one('select count(*)::int v from synthetic_952.late_evidence');
+  await t.test('AC952-LATE-02 rejected replays, missing evidence, changed grants and booking conflicts keep the original intact',async()=>{
+    // This duplicate has a new operation, independent stored crops and an
+    // intact identity. Only its previously consumed native quote key collides.
+    const reused=await laterEntry(3,true);
+    assert.equal(await recordSyntheticLateEvidence(db,reused.operation.id),'review');
+    for(const mutation of [
+      'delete from synthetic_952.consumed',
+      "update synthetic_952.consumed set original_version=original_version+interval '1 microsecond'",
+      "update synthetic_952.consumed set confirmed_version=confirmed_version+interval '1 microsecond'",
+      "update synthetic_952.consumed set delivery_id=gen_random_uuid()",
+      "update synthetic_952.consumed set binding='unrelated'",
+      "update synthetic_952.captures set observations=jsonb_set(observations,'{0,vision,reply,conflicting}','true') where operation_id='op-2'",
+      `update ${s}.booking_audit_events set metadata=metadata||'{"source":"management-confirmation"}'::jsonb
+        where action='BOOKING_CONFIRMED'`,
+      `update ${s}.notice_outbox set status='pending',accepted_at=null where channel='member'`,
+      "delete from isolated_952.review where operation='op-1'",
+      "update synthetic_952.captures set native_room='wrong-room' where operation_id='op-2'",
+      "update synthetic_952.captures set observations=jsonb_set(observations,'{0,pair,first,withdrawn}','true') where operation_id='op-2'",
+      "update synthetic_952.captures set observations=jsonb_set(observations,'{0,pair,first,withdrawn}','true') where operation_id='op-1'",
+      "update synthetic_952.captures set expires_at=now()-interval '1 second' where operation_id='op-2'",
+      "update isolated_952.review set first_image=second_image where operation='op-2'",
+      'delete from platform_private.mobilerun_contact_grants',
+      'update platform_private.mobilerun_booking_relay_lanes set lease_until=now()',
+      `update ${s}.bookings set updated_at=clock_timestamp()`,
+      `update ${s}.bookings set status='cancelled',cancelled_by='U'||repeat('2',32)`,
+      `update ${s}.bookings set cancellation_requested_at=now(),cancellation_source_status=status,cancellation_requested_by='U'||repeat('3',32)`,
+      `update ${s}.notice_outbox set accepted_at=clock_timestamp() where channel='member'`
+    ])await scenario(async tx=>{
+      assert.ok((await tx.query(mutation)).rowCount>0);
+      const scoped={name:db.name,transaction:cb=>cb(tx)};
+      assert.equal(await recordSyntheticLateEvidence(scoped,lateId),'review',mutation);
+      assert.equal((await tx.query('select 1 from synthetic_952.late_evidence')).rowCount,0);
+    });
+    await scenario(async tx=>{
+      await tx.query('select pg_advisory_xact_lock(1936588913,1)');
+      assert.equal(await add(),'review');
+    });
+    assert.equal(await lateCount(),0);
+    assert.deepEqual(await protectedRows(),before);
+  });
+  await t.test('AC952-LATE-03 concurrent late evidence records once without touching the original confirmation or accepted notice',async()=>{
+    const attempts=await Promise.all([add(),add(),add()]);
+    assert.equal(attempts.filter(x=>x==='recorded').length,1);
+    assert.ok(attempts.every(x=>['recorded','review','saved'].includes(x)));
+    assert.equal(await add(),'saved');
+    assert.equal(await lateCount(),1);
+    const row=(await db.query('select * from synthetic_952.late_evidence')).rows[0];
+    assert.equal(row.operation_id,lateId);
+    assert.equal(row.first_operation_id,op.id);
+    assert.notEqual(row.reply_digest,before.claim.reply_digest);
+    assert.deepEqual(row.digests,[late.first.sha256,late.second.sha256]);
+    assert.equal(await inspect(expected),null);
+    assert.equal(await resolveSyntheticDelivery(db,lateId),null);
+    assert.equal(await one('select count(*)::int v from synthetic_952.consumed'),1);
+    assert.deepEqual(await protectedRows(),before);
+    assert.equal(await one('select count(*)::int v from net.calls'),0);
+  });
 });
 
 test('AC952-R02-04: PG17 global UUID lookup matches the text oracle with bounded reads',async t=>{
