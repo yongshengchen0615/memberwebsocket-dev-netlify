@@ -256,7 +256,7 @@
     "admin/calendar-navigation.js": "f20139b4a083fb7578f101fe0933212fe576f29e20859a54c5190929cba0ebe2",
     "admin/calendar-navigation.css": "59e3ec124ff3cd337dec365bf766b3d807bc38617c1bc5e6bbdefb5d32581b39",
     "calendar/styles.css": "de9cc17dd8356ddf41855aef3c74d11113bd86392b2d3ab646c5972f0535ac9e",
-    "supabase/functions/api/index.ts": "c794ada2c6fe49974d7f675b98193f15388b33088afab7ca2e0052319f5b079f",
+    "supabase/functions/api/index.ts": "fff81ad245e70319de00805b673321422d6a351559a9b416e7691e5e6f832b84",
     "supabase/functions/_shared/offer-accent.mjs": "803e42777a3076492f265f602cf91655dfb2410cafc53740c7570b9a6bb233ee",
     "admin/booking-panel.css": "dbfa716b679870f02fd23e89722b2cf08598b33984cda2f9b22cf7fa1e2b8f47",
     "admin/booking-line-reply-notice.js": "ebbebc2c7f6eced0d5ccb59fdbbe05dc3e3806090021b5bedeb8b886a6363bff",
@@ -1217,6 +1217,7 @@
   "snapshotReviewRound5Review": "2026-12-25：新增快照→同筆已完成預約之原更正入口，回讀必要booking version/人數、拒無關聯及不完整、正常更正預覽與取消；新窄版關閉幾何驗證已新增，真Chromium與總管路徑仍待驗，不宣稱全端完成。",
   "mobilerunReplyRetirementReview": "2026-12-26 #952：保留退回前完整分支、原63項管理旅程；撤下辨識設定、定時掃描及預約顯示（含新版展開尾端），原手動確認、一般通知與逐房轉傳保留，隔離及受保護TEST同版實測待驗。原辨識測試與歷史資料保留，由最新撤回遷移的拒絕測試確認不再執行。",
   "cancelledHistoryTime439Review": "2026-12-26 #439：只使用實際取消時間，無值最後、同時以服務日期及編號穩定排序；一般管理員既有授權查詢先取取消再限制400，聯絡及同行資料以100分批，切換商家不套用舊回應；兩角色收合尾端顯示台北時間，原人工、複製、狀態及轉傳保持；新增相同兩尺寸驗收案例與原63旅程。",
+  "dailyQuota447Review": "2026-12-26 #447 階級設定保留空白或明設 0，平台與管理端沿用原設定欄位。會員預約編輯使用該筆預約日期，收據與管理端分開處理兩類日餘額。驗證 admin-human、booking-benefit-review、receipt-location 和 tier_ticket_category_settings。",
   "bookingPoints448Review": "2026-12-26 #448 已覆核 booking/common.js 與兩個會員預約入口。逐項集點和按人合計僅讀現有服務設定，未增刪管理端操作。以 booking-early-date-preview.spec.cjs 驗證手機顯示、改選技師與撤權，以 booking-service-reward-visual.test.js 驗證點數及效期。",
   "activityExclusive505DesignReview": "2026-12-26 #505：一般／總管理員共用設定多位活動專屬技師，會員360原個別限制仍保留，手機320及儲存重讀兩條新旅程；原單一選擇流程和測試維持，待同版驗證。 CodePen 的可點選標籤、多選視覺回饋作為靈感；使用原主題、原生核取方塊及現有設定，不引入套件、不複製範例。"
 }
