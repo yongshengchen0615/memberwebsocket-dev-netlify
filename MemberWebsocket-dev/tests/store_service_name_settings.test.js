@@ -46,3 +46,20 @@ test('optional reservation copy URL setting accepts only a boolean and preserves
  for (const appendFrontdeskCopyLink of [null,0,1,'true','false',{},[]])
   await assert.rejects(read({appendFrontdeskCopyLink}),error=>error?.code==='PLATFORM_INVALID_INPUT');
 });
+
+test('AC505-R01: root resource writes retain explicit ordered choices, distinguish omitted and clear, and reject bad lists', async () => {
+ const first='af46b826-37da-44b0-9687-723a602d5295',second='9a15141c-b7df-4082-be23-12ec8f149e46';
+ const save=extra=>read({action:'admin.booking.resources.settings.save',maxPartySize:2,primaryTechnicianId:first,...extra});
+ const selected=await save({primaryTechnicianIds:[first,second],requirePrimaryTechnician:false,allowMemberOnsiteFemale:true});
+ assert.deepEqual(selected.primaryTechnicianIds,[first,second]);
+ assert.equal(selected.requirePrimaryTechnician,true);
+ assert.equal(selected.allowMemberOnsiteFemale,true);
+ assert.equal(Object.hasOwn(await save({}),'primaryTechnicianIds'),false);
+ const cleared=await save({primaryTechnicianIds:[],primaryTechnicianId:'',requirePrimaryTechnician:true});
+ assert.deepEqual(cleared.primaryTechnicianIds,[]);
+ assert.equal(cleared.requirePrimaryTechnician,false);
+ for(const primaryTechnicianIds of [null,{},first,[],[second,first],[first,first.toUpperCase()],[first,''],[first,[second]],[first,null],
+  [first,...Array.from({length:500},()=>crypto.randomUUID())]]) {
+  await assert.rejects(save({primaryTechnicianIds}),error=>error?.code==='PLATFORM_INVALID_INPUT');
+ }
+});

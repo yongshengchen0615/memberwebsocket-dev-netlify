@@ -19,6 +19,18 @@ const phone=value=>value===''||(/^[+]?[0-9][0-9 ()-]{4,24}$/.test(value)&&intege
 const validPoint=point=>point&&typeof point==='object'&&!Array.isArray(point)&&text(point.name)&&point.name.trim().length>0&&
   point.name.trim().length<=100&&numberIn(point.latitude,-90,90)&&numberIn(point.longitude,-180,180)&&integer(point.radiusMeters,50,2000);
 
+// The compatibility scalar is the first selected ID. Absence of the list
+// means an old client and must not turn an unrelated save into a clear.
+export function rootBookingDesignations(body,uuid) {
+  if(!Object.hasOwn(body,'primaryTechnicianIds'))return {};
+  const ids=body.primaryTechnicianIds;
+  if(!Array.isArray(ids)||ids.length>500||ids.some(id=>!text(id)||!uuid.test(id))||
+    new Set(ids.map(id=>id.toLowerCase())).size!==ids.length||
+    (ids[0]??'')!==(body.primaryTechnicianId??''))
+    throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請確認活動專屬技師名單。');
+  return {primaryTechnicianIds:ids};
+}
+
 export function nativeBookingInput(body,{record,nativeDate,uuid}) {
   const action=body.action;
   if(action==='admin.booking.member-technicians.get'||action==='admin.booking.member-technicians.save'){
@@ -79,11 +91,11 @@ export function nativeBookingInput(body,{record,nativeDate,uuid}) {
   if(action==='admin.booking.resources.settings.save'){
     if(!integer(body.maxPartySize,1,10)||(body.requirePrimaryTechnician!==undefined&&typeof body.requirePrimaryTechnician!=='boolean')||
      !text(body.primaryTechnicianId)||body.primaryTechnicianId!==''&&!uuid.test(body.primaryTechnicianId))
-      throw invalid('請確認預約人數與主要技師。');
+      throw invalid('請確認預約人數與活動專屬技師。');
     if([body.allowMemberOnsiteFemale,body.allowMemberOnsiteGeneral].some(flag=>flag!==undefined&&typeof flag!=='boolean'))
       throw invalid('請確認現場安排設定。');
     return {...fields(body,['expectedUpdatedAt','maxPartySize','primaryTechnicianId','allowMemberOnsiteFemale','allowMemberOnsiteGeneral']),
-      requirePrimaryTechnician:Boolean(body.primaryTechnicianId)};
+      ...rootBookingDesignations(body,uuid),requirePrimaryTechnician:Boolean(body.primaryTechnicianId)};
   }
   if(!integer(body.slotIntervalMinutes,5,120)||body.slotIntervalMinutes%5!==0||
      !integer(body.minAdvanceDays,0,365)||!integer(body.maxAdvanceDays,0,365)||

@@ -1105,18 +1105,18 @@ test('root catalog, snapshot policy and technician scheduling remain merchant sc
   expect((await h.call({...rosterCreate,business:second.slug})).status).toBe(409);
   expect((await h.call({...rosterCreate,business:second.slug,requestId:crypto.randomUUID()})).status).toBe(409);
   expect((await h.call({...rosterCreate,profile:{...rosterCreate.profile,applicantId:'fake'}})).status).toBe(400);
-  await page.getByRole('button',{name:'載入預約人數與主要技師'}).click();
-  await expect(status).toHaveText('已載入預約人數與主要技師。');
+  await page.getByRole('button',{name:'載入預約人數與活動專屬技師'}).click();
+  await expect(status).toHaveText('已載入預約人數與活動專屬技師。');
   const resourceForm=page.locator('#rootMerchantBookingResourcesForm');
   await resourceForm.getByLabel('每筆預約最多人數').fill('3');
   await expect(resourceForm.getByRole('checkbox',{name:'必須預約主要技師才能成立預約'})).toHaveCount(0);
-  await resourceForm.getByRole('combobox',{name:'主要技師',exact:true}).selectOption('');
-  await resourceForm.getByRole('button',{name:'儲存預約人數與主要技師'}).click();
+  await resourceForm.getByRole('combobox',{name:'活動專屬技師',exact:true}).selectOption('');
+  await resourceForm.getByRole('button',{name:'儲存預約人數與活動專屬技師'}).click();
   await expect(status).toHaveText('已儲存此商家的設定。');
   const resourceRead=()=>h.call({action:'platform.root.merchant-entry.booking-resources.get',business:first.slug});
   expect((await resourceRead()).body.data).toMatchObject({maxPartySize:3,primaryTechnicianId:null,requirePrimaryTechnician:false});
-  await resourceForm.getByRole('combobox',{name:'主要技師',exact:true}).selectOption(tech);
-  await resourceForm.getByRole('button',{name:'儲存預約人數與主要技師'}).click();
+  await resourceForm.getByRole('combobox',{name:'活動專屬技師',exact:true}).selectOption(tech);
+  await resourceForm.getByRole('button',{name:'儲存預約人數與活動專屬技師'}).click();
   await expect(status).toHaveText('已儲存此商家的設定。');
   const resources=(await resourceRead()).body.data;
   expect(resources).toMatchObject({maxPartySize:3,primaryTechnicianId:tech,requirePrimaryTechnician:true});
@@ -1127,7 +1127,7 @@ test('root catalog, snapshot policy and technician scheduling remain merchant sc
   expect((await h.call({...resourceSave,business:second.slug})).status).toBe(409);
   await rosterForm.getByLabel('啟用技師').uncheck();
   await rosterForm.getByRole('button',{name:'儲存技師資料'}).click();
-  await expect(status).toHaveText('請先將這位技師解除主要技師，再停用。');
+  await expect(status).toHaveText('請先將這位技師從活動專屬技師名單移除，再停用。');
   await rosterForm.getByLabel('啟用技師').check();
   await rosterForm.getByLabel('技師排序').fill('8');
   await rosterForm.getByRole('button',{name:'儲存技師資料'}).click();
@@ -1137,6 +1137,39 @@ test('root catalog, snapshot policy and technician scheduling remain merchant sc
   expect(roster.technicians[0]).not.toHaveProperty('applicantId');
   expect(roster.technicians[0]).not.toHaveProperty('lineUserId');
   expect((await h.call({action:'platform.root.merchant-entry.technician-roster.get',business:second.slug})).body.data.technicians).toEqual([]);
+  // AC505-R03. Start with a single selection saved by an older client.
+  // Upgrade the same isolated merchant, then check the real form, Edge handler and database.
+  await h.db.exec(migration('20261204204600_booking_roster_internal_base_writers.sql')
+    .match(/create function platform_private\.booking_roster_replace_once\([\s\S]+?\$fn\$;/)[0]);
+  for(const name of ['20261205164533_root_native_member_onsite_settings.sql','20261205164538_root_native_member_onsite_general_settings.sql',
+    '20261226031000_booking_activity_exclusive_settings.sql','20261226040100_booking_activity_exclusive_root_resources.sql',
+    '20261226041755_booking_activity_exclusive_root_editor.sql'])
+   await h.db.exec(migration(name));
+  const extraTech=(await h.db.query(`insert into ${schema(first)}.booking_technicians(name,sort_order) values('另一位技師',1) returning id`)).rows[0].id;
+  const loadResources=async()=>{
+    await page.locator('#rootMerchantLoadBookingResources').click();
+    await expect(status).toHaveText('已載入預約人數與活動專屬技師。');
+  };
+  const saveResources=async()=>{
+    await resourceForm.getByRole('button',{name:'儲存預約人數與活動專屬技師'}).click();
+    await expect(status).toHaveText('已儲存此商家的設定。');
+  };
+  await loadResources();
+  const original=resourceForm.getByRole('checkbox',{name:'總管理測試技師'}),extra=resourceForm.getByRole('checkbox',{name:'另一位技師'});
+  await expect(original).toBeChecked();
+  await extra.check();
+  await saveResources();
+  expect((await resourceRead()).body.data.primaryTechnicianIds).toEqual([tech,extraTech]);
+  await loadResources();
+  await expect(original).toBeChecked();
+  await expect(extra).toBeChecked();
+  await original.uncheck();
+  await saveResources();
+  expect((await resourceRead()).body.data).toMatchObject({primaryTechnicianId:extraTech,primaryTechnicianIds:[extraTech]});
+  await extra.uncheck();
+  await original.check();
+  await saveResources();
+  expect((await resourceRead()).body.data.primaryTechnicianIds).toEqual([tech]);
   await h.db.exec('truncate public.api_rate_limits');
   const day=(await h.db.query("select (timezone('Asia/Taipei',now())::date+3)::text AS iso_day")).rows[0].iso_day;
   const bookingDate=(await h.db.query("select (timezone('Asia/Taipei',now())::date+4)::text AS iso_day")).rows[0].iso_day;

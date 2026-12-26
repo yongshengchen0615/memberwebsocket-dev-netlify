@@ -49,6 +49,60 @@ test('AC505-063 actual PG17 root workbench saves ordered settings with existing 
   assert.deepEqual((await one(`select primary_technician_ids from ${B}.booking_settings`)).primary_technician_ids,[foreign]);
  });
 
+ await t.test('AC505-R02 root merchant editor and native workbench share ordered IDs, authorization and update conflicts',async()=>{
+  await h.db.exec(migration('20261226041755_booking_activity_exclusive_root_editor.sql'));
+  for(const role of ['anon','authenticated']){
+   assert.equal((await one("select has_function_privilege($1,'public.platform_root_merchant_booking_designations_save(text,text,timestamptz,timestamptz,integer,jsonb)','execute') as allowed",[role])).allowed,false);
+  }
+  const action='platform.root.merchant-entry.booking-resources.save';
+  const read=async()=> (await h.call({action:'platform.root.merchant-entry.booking-resources.get',business:a.slug})).body.data;
+  const current=await read();
+  assert.deepEqual(current.primaryTechnicianIds,[]);
+  const command={action,business:a.slug,expectedUpdatedAt:current.updatedAt,maxPartySize:3,primaryTechnicianId:second,
+    primaryTechnicianIds:[second,first],requirePrimaryTechnician:true};
+  const commit=async(payload={})=>h.call({...command,...payload});
+  assert.equal((await commit()).status,200);
+  assert.deepEqual((await boot()).primaryTechnicianIds,[second,first]);
+  assert.deepEqual((await read()).primaryTechnicianIds,[second,first]);
+  assert.equal((await commit()).status,409);
+  const expectedUpdatedAt=(await read()).updatedAt;
+  for(const ids of [null,[first,second],[second,second],['bad']])
+   assert.equal((await commit({expectedUpdatedAt,primaryTechnicianIds:ids})).status,400);
+  assert.equal((await commit({expectedUpdatedAt,primaryTechnicianIds:[second,foreign]})).status,409);
+  assert.equal((await h.call({...command,expectedUpdatedAt},'manager')).status,403);
+  assert.deepEqual((await read()).primaryTechnicianIds,[second,first]);
+  const legacy={...command,expectedUpdatedAt,maxPartySize:5};delete legacy.primaryTechnicianIds;
+  assert.equal((await h.call(legacy)).status,200);
+  assert.deepEqual((await read()).primaryTechnicianIds,[second,first]);
+  assert.equal((await commit({expectedUpdatedAt:(await read()).updatedAt,primaryTechnicianId:null,primaryTechnicianIds:[]})).status,200);
+  assert.deepEqual((await boot()).primaryTechnicianIds,[]);
+  assert.deepEqual((await one(`select primary_technician_ids from ${B}.booking_settings`)).primary_technician_ids,[foreign]);
+ });
+
+ await t.test('AC505-R04 verified native editor preserves alternate selection, rejects stale or foreign entries and can clear',async()=>{
+  const {payloadHash}=await import('../../../supabase/functions/_shared/platform-crypto.mjs');
+  const workbenchSession='8'.repeat(64);
+  const digest=await payloadHash(['workbench-session','https://allowed.test',workbenchSession]);
+  await query(`insert into platform_private.root_native_workbench_sessions(session_hash,actor,issued_at,tenant_id,surface,expires_at)
+    values($1,$2,clock_timestamp(),$3,'admin',clock_timestamp()+interval '5 minutes')`,[digest,h.root,a.id]);
+  const persist=(expectedUpdatedAt,ids,extra={})=>h.call({action:'admin.booking.resources.settings.save',surface:'admin',
+    business:a.slug,workbenchSession,expectedUpdatedAt,maxPartySize:4,primaryTechnicianId:ids[0]||'',primaryTechnicianIds:ids,...extra});
+  const before=await boot();
+  const changed=await persist(before.updatedAt,[first,second],{allowMemberOnsiteGeneral:true});
+  assert.equal(changed.status,200);
+  assert.deepEqual(changed.body.data.settings.primaryTechnicianIds,[first,second]);
+  assert.equal(changed.body.data.settings.allowMemberOnsiteGeneral,true);
+  assert.equal((await persist(before.updatedAt,[second])).status,409);
+  const current=await boot();
+  assert.equal((await persist(current.updatedAt,[first,foreign])).status,409);
+  assert.equal((await persist(current.updatedAt,[first],{business:b.slug})).status,401);
+  const legacy=await persist(current.updatedAt,[first],{primaryTechnicianIds:undefined});
+  assert.deepEqual(legacy.body.data.settings.primaryTechnicianIds,[first,second]);
+  const cleared=await persist(legacy.body.data.settings.updatedAt,[]);
+  assert.deepEqual(cleared.body.data.settings.primaryTechnicianIds,[]);
+  assert.equal((await boot()).requirePrimaryTechnician,false);
+ });
+
  await t.test('AC505-066 closed-feature verified root draft refuses configured second while allowing ordinary draft and atomic activation',async()=>{
   const current=await boot();await save(current.updatedAt,{primaryTechnicianIds:[first,second]});
   await query("update platform_private.tenants set features=jsonb_set(features,'{technician}','false'::jsonb,true) where id=$1",[a.id]);
