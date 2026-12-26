@@ -132,16 +132,20 @@ const first={id:'10000000-0000-4000-8000-000000000001',status:'active',membershi
 const second={...first,id:'20000000-0000-4000-8000-000000000002'};
 const pair={member_a:first.id,member_b:second.id,requested_by:first.id,status:'accepted'};
 const occurrence=async input=>(await import('../supabase/functions/_shared/membership-reward-policy.mjs')).membershipRewardOccurrence(input);
+const joinProof={tenantId:tenant.id,recipientId:first.id,eventKey:'membership_join:'+first.id,
+  action:'MEMBERSHIP_JOIN_CONSENT',auditId:'audit-1'};
+const friendProof={tenantId:tenant.id,recipientId:first.id,eventKey:'referral:'+first.id+':'+second.id,
+  action:'FRIEND_ACCEPT',auditId:'audit-2'};
 const event={tenant,source:'referral',verifiedTenantId:tenant.id,member:second,requester:first,friendship:pair,
-  previousStatus:'pending',previouslyAccepted:false};
+  previousStatus:'pending',firstProof:friendProof};
 
 test('AC449-08: only actual first activation or friendship acceptance has a stable merchant-local identity',async()=>{
-  const joinEvent={tenant,source:'membership_join',verifiedTenantId:tenant.id,member:first,previousStatus:'pending',previouslyActive:false};
+  const joinEvent={tenant,source:'membership_join',verifiedTenantId:tenant.id,member:first,previousStatus:'pending',firstProof:joinProof};
   const joined=await occurrence(joinEvent);
   assert.equal(joined.recipientId,first.id);
   assert.equal(joined.tenantId,tenant.id);
   assert.deepEqual(await occurrence(structuredClone(joinEvent)),joined);
-  for(const patch of [{previouslyActive:true},{previouslyActive:undefined},{previousStatus:'active'},
+  for(const patch of [{previouslyActive:true},{firstProof:undefined,previouslyActive:false},{previousStatus:'active'},
     {member:{...first,membership_status:'pending'}},{verifiedTenantId:'shop-b'}])
     assert.equal(await occurrence({...joinEvent,...patch}),null);
   const friendship=await occurrence(event);
@@ -149,18 +153,38 @@ test('AC449-08: only actual first activation or friendship acceptance has a stab
   assert.notEqual(friendship.eventKey,joined.eventKey);
   assert.deepEqual(await occurrence(structuredClone(event)),friendship);
   // Reversing who initiated a second request cannot create a new pair identity.
-  const reverse={...event,requester:second,member:first,friendship:{...pair,requested_by:second.id}};
+  assert.equal(await occurrence({...event,member:first,requester:second,friendship:{...pair,requested_by:second.id}}),null);
+  const reverse={...event,firstProof:{...friendProof,recipientId:second.id,auditId:'audit-3'},requester:second,member:first,friendship:{...pair,requested_by:second.id}};
   assert.equal((await occurrence(reverse)).eventKey,friendship.eventKey);
   assert.equal(await occurrence({...reverse,previouslyAccepted:true}),null);
   assert.equal(await occurrence({...event,previousStatus:'accepted'}),null);
 });
 
 test('AC449-09: unknown history, invalid pair, pending request, mixed test identity or stale access never earns a reward',async()=>{
-  for(const patch of [{previouslyAccepted:undefined},{previouslyAccepted:true},{previousStatus:'removed'},
+  for(const patch of [{firstProof:undefined,previouslyAccepted:false},{previouslyAccepted:true},{previousStatus:'removed'},
     {tenant:{...tenant,status:'suspended'}},{tenant:{...tenant,features:{membership:false}}},
     {tenant:{...tenant,expires_at:'2000-01-01T00:00:00Z'}},{verifiedTenantId:'other'},
     {requester:{...first,is_test_account:true}},{member:{...second,status:'suspended'}},{member:first},
     {friendship:{...pair,status:'pending'}},{friendship:{...pair,requested_by:second.id}},
     {friendship:{...pair,member_a:second.id}},{friendship:null},{source:'booking'}])
     assert.equal(await occurrence({...event,...patch}),null);
+});
+
+test('AC449-25: activation and referral need a matching server event, never an absence inferred from current bindings',async()=>{
+  const join={tenant,verifiedTenantId:tenant.id,source:'membership_join',member:first,previousStatus:'pending',firstProof:joinProof};
+  for(const input of [join,event]){
+    const expected=await occurrence(input);
+    assert.ok(expected);
+    const proof=input.firstProof;
+    assert.deepEqual(await occurrence({...input,member:{...input.member,line_user_id:'rebound'}}),expected);
+    for(const firstProof of [null,undefined,false,[],{},Object.create(proof),
+      {...proof,action:'UNRELATED'},{...proof,tenantId:'shop-b'},{...proof,recipientId:second.id},
+      {...proof,eventKey:proof.eventKey+':other'},{...proof,auditId:'  '},{...proof,auditId:12},
+      input===join?friendProof:joinProof]){
+      assert.equal(await occurrence({...input,firstProof,previouslyActive:false,previouslyAccepted:false}),null);
+    }
+    const other={...input,tenant:{...tenant,id:'shop-b'},verifiedTenantId:'shop-b'};
+    assert.equal(await occurrence(other),null);
+    assert.deepEqual(await occurrence({...other,firstProof:{...proof,tenantId:'shop-b'}}),{...expected,tenantId:'shop-b'});
+  }
 });

@@ -12,7 +12,7 @@
 
 在根目錄執行 `node --test MemberWebsocket-dev/tests/membership_reward_policy.test.js`。另在既有一次性 PostgreSQL 17 測試服務與整合測試依賴就緒時執行 `node --test validation/449-member-reward-pg.cjs`。後者使用專案商家建置、好友請求、接受、刪除、反向重加的原有 RPC 與點數和時數帳本。兩種獎勵各以三條獨立連線競爭寫入並驗證失敗回滾。合成設定為首次入會 2 點、好友邀請 30 分鐘，僅供測試。測後刪除此獨立測試庫。
 
-判斷所需的首入會、歷史好友狀態由測試注入。測試中的領取表與寫入器只存在於拋棄式資料庫。尚未接上正式事件、商家設定端點或上線開關。實際接線仍須核對舊會員／已刪好友的歷史來源、逐商家權限、帳本整數範圍、當下卡片與到期日及門檻發券。
+初版判斷所需的首入會、歷史好友狀態由測試注入，現已改用下方的同交易驗證。測試中的領取表與寫入器只存在於拋棄式資料庫。尚未接上正式事件、商家設定端點或上線開關。實際接線仍須核對舊會員／已刪好友的歷史來源、逐商家權限、帳本整數範圍、當下卡片與到期日及門檻發券。
 
 ## 03–04 入帳後的 LINE Flex 與待發紀錄
 
@@ -49,3 +49,18 @@ node --test validation/449-member-reward-pg.cjs
 node --test MemberWebsocket-dev/tests/*.test.js
 deno check MemberWebsocket-dev/supabase/functions/scheduled-grant-messages/{index,membership-reward}.ts
 ```
+
+## 03–04 同店首次成功證明
+
+接續 `81c6fb7268d0175910e406bbc1c18fcf6a9850ee`，沿已確認 TEST 基準 `6c93921590221ef1a6ea30a3ab5fd82acebd6d69`。僅限本機一次性 PG17 驗證。沒有產品遷移、外送、加入排程或改寫過往獎勵。
+
+1. 舊好友接受、移除、反向再加可產生兩筆成功稽核。換綁後只依現有 LINE 身分回查會漏掉一筆。新增規則拒絕單憑「先前未接受」及「先前未入會」旗標推定新資格。兩種事件均檢查商家、固定會員或排序後會員配對、收件會員、動作與原成功稽核。僅由後端建立 firstProof。物件本身不能授權寫入。
+2. `449-first-events.sql` 在鎖內先記錄觀察前既有會員及關係，保留原紀錄。觀察後由待處理轉為成功才留本交易記號，`449-history.cjs` 透過原 service_role RPC 後同交易連同成功稽核核對，入會另核會員同意與版本。好友首次需至少一方有自建立起可證的首次入會。兩個舊會員的歷史無法證實時保守不發。停用、缺證、舊交易與舊配對不補發。這個判斷不涵蓋刪帳後以全新 UUID 重建的情形。
+3. PG17 以同商家、事件鍵、領取對象、稽核及交易編號核准一次寫入。入帳、私有待發與領取一起回滾。AC449-20 至 24 覆蓋兩店相同 UUID、合法不同配對、換綁後反向重加、舊 pending、停用重開、未領、偽造或缺稽核。沿用前段的原獎勵及認領相容測試。此 PG17 測試須另跑，不能只看 GitHub 綠燈。
+
+```sh
+node --test --test-concurrency=1 validation/449-member-reward-pg.cjs
+node --test MemberWebsocket-dev/tests/membership_reward_policy.test.js
+```
+
+整合前仍需核對事件接線、舊商家升級策略、功能及日期設定、跨功能資格與人工驗收。回退可不採本段或撤回新增政策檢查與驗證檔，線上無此測試表。不得以缺少歷史推算新事件或排入補發。

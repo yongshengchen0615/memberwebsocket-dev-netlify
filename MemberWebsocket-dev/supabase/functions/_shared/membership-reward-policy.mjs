@@ -59,6 +59,16 @@ const activeMember = row => record(row) && row.status === 'active' && row.member
   typeof row.is_test_account === 'boolean' && typeof row.id === 'string' &&
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(row.id);
 
+// firstProof comes exclusively from the database in the same transaction.
+// This verifies the identity projection, not freshness. The grant must still
+// match the locked event, its audit id and the current transaction on insert.
+function provenOccurrence(proof, tenantId, eventKey, recipientId, action) {
+  if (!record(proof) || proof.tenantId !== tenantId || proof.eventKey !== eventKey ||
+      proof.recipientId !== recipientId || proof.action !== action ||
+      typeof proof.auditId !== 'string' || !proof.auditId.trim()) return null;
+  return { tenantId, eventKey, recipientId };
+}
+
 export function membershipRewardOccurrence(event) {
   if (!record(event)) return null;
   const { tenant, verifiedTenantId, source, member, requester, friendship } = event;
@@ -66,13 +76,13 @@ export function membershipRewardOccurrence(event) {
       tenant.status !== 'active' || tenantExpired(tenant) || tenant.features?.membership !== true ||
       !activeMember(member)) return null;
   if (source === 'membership_join') {
-    if (event.previouslyActive !== false || ![null, 'pending'].includes(event.previousStatus)) return null;
-    return { tenantId:tenant.id, eventKey:'membership_join:' + member.id, recipientId:member.id };
+    if (event.previouslyActive === true || ![null, 'pending'].includes(event.previousStatus)) return null;
+    return provenOccurrence(event.firstProof, tenant.id, 'membership_join:' + member.id, member.id, 'MEMBERSHIP_JOIN_CONSENT');
   }
-  if (source !== 'referral' || event.previouslyAccepted !== false || event.previousStatus !== 'pending' ||
+  if (source !== 'referral' || event.previouslyAccepted === true || event.previousStatus !== 'pending' ||
       !activeMember(requester) || requester.id === member.id || requester.is_test_account !== member.is_test_account ||
       friendship?.status !== 'accepted' || friendship.requested_by !== requester.id) return null;
   const [a, b] = [member.id, requester.id].sort();
   if (friendship.member_a !== a || friendship.member_b !== b) return null;
-  return { tenantId:tenant.id, eventKey:'referral:' + a + ':' + b, recipientId:requester.id };
+  return provenOccurrence(event.firstProof, tenant.id, 'referral:' + a + ':' + b, requester.id, 'FRIEND_ACCEPT');
 }
