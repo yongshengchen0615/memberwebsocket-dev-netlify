@@ -16,7 +16,7 @@ async function setup(){
   TextEncoder,ReadableStream,Response,cors:()=>({}),setTimeout,clearTimeout};
  vm.createContext(context);
  vm.runInContext(stripTypeScriptTypes(readFn('async function readOwnerFriendRewardPreview(','async function slots(')+'\n'+
-    readFn('async function bookingSlotWithOwnerPreview(','serveBusiness(')),{mode:'strip'}),context);
+    readFn('async function bookingSlotWithOwnerPreview(','serveBusiness('),{mode:'strip'}),context);
  return {context,setContext:value=>{contextValue=value;}};
 }
 const plain=value=>JSON.parse(JSON.stringify(value));

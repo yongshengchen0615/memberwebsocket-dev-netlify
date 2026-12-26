@@ -475,7 +475,7 @@ test('PG17 AC-PARTY-001..008: real booking eligibility, tenant isolation, defaul
       const hasEntitlements=await get("select exists(select 1 from information_schema.columns where table_schema='platform_private' and table_name='tenants' and column_name='entitlements') present");
       if(!hasEntitlements.present)await h.db.exec(sql('20261201224000_platform_tenant_feature_entitlements.sql').split('COMMENT ON COLUMN platform_private.tenants.entitlements')[0]);
       await h.db.exec(sql('20261226042100_booking_owner_friend_reward_preview.sql'));
-      const created=await h.approve('U'+'3'.repeat(32),'friend-preview-'+uuid().slice(0,8));
+      const created=await h.approve('U'+'9'.repeat(32),'friend-preview-'+uuid().slice(0,8));
       const name=created.runtime_schema+'.booking_owner_friend_reward_preview(uuid,uuid,integer,uuid)';
       const fn=await get('select to_regprocedure($1) installed',[name]);
       assert.ok(fn.installed);
