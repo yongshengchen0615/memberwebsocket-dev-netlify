@@ -117,6 +117,7 @@ test('AC505-063 actual PG17 root workbench saves ordered settings with existing 
  });
 
  await t.test('AC505-094 actual legacy root direct settings route saves an ordered multi list under prior root authority',async()=>{
+  await h.db.exec(migration('20261226041400_booking_activity_exclusive_root_direct_resources.sql'));
   const get=()=>h.call({action:'platform.root.merchant-entry.booking-resources.get',business:a.slug});
   const before=(await get()).body.data;
   assert.deepEqual(before.primaryTechnicianIds,[first,second]);
@@ -131,11 +132,20 @@ test('AC505-063 actual PG17 root workbench saves ordered settings with existing 
   assert.equal((await h.call({...request,expectedUpdatedAt:after.updatedAt,primaryTechnicianIds:[foreign]})).status,400);
   assert.equal((await h.call({...request,expectedUpdatedAt:after.updatedAt,primaryTechnicianIds:[second,second]})).status,400);
   assert.equal((await h.call({...request,expectedUpdatedAt:after.updatedAt},'manager')).status,403);
+  assert.equal((await h.call({...request,business:b.slug})).status,409);
+  for(const role of ['anon','authenticated','service_role']){
+   const allowed=(await one("select has_function_privilege($1,'public.platform_root_merchant_booking_activity_exclusive_resources(text,text,timestamptz,timestamptz,integer,jsonb)','execute') allowed",[role])).allowed;
+   assert.equal(allowed,role==='service_role');
+  }
   assert.deepEqual((await get()).body.data.primaryTechnicianIds,[second,first]);
   const legacy={action:request.action,business:a.slug,expectedUpdatedAt:after.updatedAt,maxPartySize:5,primaryTechnicianId:second};
   assert.equal((await h.call(legacy)).status,200);
   const same=(await get()).body.data;
   assert.equal(same.maxPartySize,5);assert.deepEqual(same.primaryTechnicianIds,[second,first]);
+
+  await query("update platform_private.tenants set features=jsonb_set(features,'{booking}','false'::jsonb,true) where id=$1",[a.id]);
+  assert.equal((await h.call({...request,expectedUpdatedAt:same.updatedAt,primaryTechnicianIds:[]})).status,403,'old direct settings must not inherit dormant native authority');
+  await query("update platform_private.tenants set features=jsonb_set(features,'{booking}','true'::jsonb,true) where id=$1",[a.id]);
   assert.equal((await h.call({...request,expectedUpdatedAt:same.updatedAt,primaryTechnicianIds:[]})).status,200);
   const clear=(await get()).body.data;
   assert.deepEqual(clear.primaryTechnicianIds,[]);assert.equal(clear.requirePrimaryTechnician,false);

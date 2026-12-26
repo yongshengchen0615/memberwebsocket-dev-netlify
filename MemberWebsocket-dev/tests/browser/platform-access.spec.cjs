@@ -1105,18 +1105,18 @@ test('root catalog, snapshot policy and technician scheduling remain merchant sc
   expect((await h.call({...rosterCreate,business:second.slug})).status).toBe(409);
   expect((await h.call({...rosterCreate,business:second.slug,requestId:crypto.randomUUID()})).status).toBe(409);
   expect((await h.call({...rosterCreate,profile:{...rosterCreate.profile,applicantId:'fake'}})).status).toBe(400);
-  await page.getByRole('button',{name:'載入預約人數與主要技師'}).click();
-  await expect(status).toHaveText('已載入預約人數與主要技師。');
+  await page.getByRole('button',{name:'載入預約人數與活動專屬技師'}).click();
+  await expect(status).toHaveText('已載入預約人數與活動專屬技師。');
   const resourceForm=page.locator('#rootMerchantBookingResourcesForm');
   await resourceForm.getByLabel('每筆預約最多人數').fill('3');
-  await expect(resourceForm.getByRole('checkbox',{name:'必須預約主要技師才能成立預約'})).toHaveCount(0);
-  await resourceForm.getByRole('combobox',{name:'主要技師',exact:true}).selectOption('');
-  await resourceForm.getByRole('button',{name:'儲存預約人數與主要技師'}).click();
+  await expect(resourceForm.getByRole('checkbox',{name:'必須預約活動專屬技師才能成立預約'})).toHaveCount(0);
+  await resourceForm.getByRole('combobox',{name:'活動專屬技師',exact:true}).selectOption('');
+  await resourceForm.getByRole('button',{name:'儲存預約人數與活動專屬技師'}).click();
   await expect(status).toHaveText('已儲存此商家的設定。');
   const resourceRead=()=>h.call({action:'platform.root.merchant-entry.booking-resources.get',business:first.slug});
   expect((await resourceRead()).body.data).toMatchObject({maxPartySize:3,primaryTechnicianId:null,requirePrimaryTechnician:false});
-  await resourceForm.getByRole('combobox',{name:'主要技師',exact:true}).selectOption(tech);
-  await resourceForm.getByRole('button',{name:'儲存預約人數與主要技師'}).click();
+  await resourceForm.getByRole('combobox',{name:'活動專屬技師',exact:true}).selectOption(tech);
+  await resourceForm.getByRole('button',{name:'儲存預約人數與活動專屬技師'}).click();
   await expect(status).toHaveText('已儲存此商家的設定。');
   const resources=(await resourceRead()).body.data;
   expect(resources).toMatchObject({maxPartySize:3,primaryTechnicianId:tech,requirePrimaryTechnician:true});
@@ -1127,7 +1127,7 @@ test('root catalog, snapshot policy and technician scheduling remain merchant sc
   expect((await h.call({...resourceSave,business:second.slug})).status).toBe(409);
   await rosterForm.getByLabel('啟用技師').uncheck();
   await rosterForm.getByRole('button',{name:'儲存技師資料'}).click();
-  await expect(status).toHaveText('請先將這位技師解除主要技師，再停用。');
+  await expect(status).toHaveText('請先將這位技師解除活動專屬技師，再停用。');
   await rosterForm.getByLabel('啟用技師').check();
   await rosterForm.getByLabel('技師排序').fill('8');
   await rosterForm.getByRole('button',{name:'儲存技師資料'}).click();
@@ -1293,7 +1293,7 @@ test('root catalog, snapshot policy and technician scheduling remain merchant sc
   for(const name of ['20261205164550_booking_primary_selection_policy.sql','20261226031000_booking_activity_exclusive_settings.sql'])
    await h.db.exec(migration(name));
   await h.db.exec(migration('20261204204600_booking_roster_internal_base_writers.sql').match(/create function platform_private\.booking_roster_replace_once\([\s\S]+?\$fn\$;/)[0]);
-  for(const name of ['20261205164533_root_native_member_onsite_settings.sql','20261205164538_root_native_member_onsite_general_settings.sql','20261226040100_booking_activity_exclusive_root_resources.sql'])
+  for(const name of ['20261205164533_root_native_member_onsite_settings.sql','20261205164538_root_native_member_onsite_general_settings.sql','20261226040100_booking_activity_exclusive_root_resources.sql','20261226041400_booking_activity_exclusive_root_direct_resources.sql'])
    await h.db.exec(migration(name));
   const alternate=(await h.db.query(`insert into ${schema(first)}.booking_technicians(name,is_active,sort_order,gender,allowed_service_ids,created_by)
    values('總管專屬B',true,90000,'female',array[$1]::uuid[],$2) returning id`,[id,h.root])).rows[0].id;
@@ -1305,8 +1305,14 @@ test('root catalog, snapshot policy and technician scheduling remain merchant sc
   await expect(aCheck).toBeChecked();
   await expect(bCheck).toBeChecked();
   await expect(modern.getByLabel('每筆預約最多人數')).toHaveValue('3');
+  await expect(modern.locator('#rootMerchantActivityExclusiveSummary')).toContainText('已選 2 位');
+  await expect(aCheck.locator('..').locator('[data-root-exclusive-order]')).toHaveText('排序 1');
+  await expect(bCheck.locator('..').locator('[data-root-exclusive-order]')).toHaveText('排序 2');
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   await modern.getByLabel('每筆預約最多人數').fill('4');
   await aCheck.uncheck();await aCheck.check();
+  await expect(bCheck.locator('..').locator('[data-root-exclusive-order]')).toHaveText('排序 1');
+  await expect(aCheck.locator('..').locator('[data-root-exclusive-order]')).toHaveText('排序 2');
   await modern.locator('button[type="submit"]').click();
   await expect(status).toHaveText('已儲存此商家的設定。');
   let multi=(await resourceRead()).body.data;

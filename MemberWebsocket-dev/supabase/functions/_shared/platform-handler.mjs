@@ -120,7 +120,8 @@ const SQL_ERRORS = {
   BOOKING_BENEFIT_SERVICE_REQUIRED:[409,'調整後的服務不符合這筆預約已選用的優惠。'],
   BOOKING_NOT_EDITABLE:[409,'目前狀態無法改派技師。'],
   BOOKING_SLOT_TAKEN:[409,'所選技師在這個時段已有預約。'],
-  BOOKING_PRIMARY_TECHNICIAN_REQUIRED:[409,'至少一位預約人必須指定主要技師。'],
+  BOOKING_PRIMARY_TECHNICIAN_REQUIRED:[409,'至少一位預約人必須指定活動專屬技師。'],
+  BOOKING_ACTIVITY_EXCLUSIVE_INVALID:[400,'活動專屬技師必須是此商家已啟用的技師。'],
   INVALID_BOOKING_PARTICIPANTS:[400,'請重新確認每位預約人的技師。'],
   INVALID_BOOKING_TECHNICIAN:[400,'所選技師目前不適用。'],
   BOOKING_TECHNICIAN_NOT_FOUND:[404,'找不到指定技師，請重新選擇。'],
@@ -2783,18 +2784,29 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         }
         if(['platform.root.merchant-entry.booking-resources.get','platform.root.merchant-entry.booking-resources.save'].includes(body.action)){
           const params={...base};
+          let modernWrite=false;
           if(body.action.endsWith('.save')){
             const max=body.maxPartySize,primary=body.primaryTechnicianId;
-            if(!Number.isInteger(max)||max<1||max>10||!Object.hasOwn(body,'primaryTechnicianId')
+            const modern=Object.hasOwn(body,'primaryTechnicianIds'),ids=body.primaryTechnicianIds;
+            const validList=!modern||(Array.isArray(ids)&&ids.length<=500&&
+              ids.every(id=>typeof id==='string'&&uuid.test(id))&&new Set(ids.map(id=>id.toLowerCase())).size===ids.length&&
+              (!Object.hasOwn(body,'primaryTechnicianId')||(primary??null)===(ids[0]??null)));
+            if(!Number.isInteger(max)||max<1||max>10||(!modern&&!Object.hasOwn(body,'primaryTechnicianId'))||!validList
               ||(body.requirePrimaryTechnician!==undefined&&typeof body.requirePrimaryTechnician!=='boolean')
-              ||(primary!=null&&!uuid.test(primary))
+              ||(primary!=null&&(typeof primary!=='string'||!uuid.test(primary)))
               ||typeof body.expectedUpdatedAt!=='string'||body.expectedUpdatedAt.length>40
               ||!/^\d{4}-\d{2}-\d{2}T/.test(body.expectedUpdatedAt)||!Number.isFinite(Date.parse(body.expectedUpdatedAt)))
-              throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請確認每筆預約的人數上限及主要技師。');
-            Object.assign(params,{p_expected_updated_at:body.expectedUpdatedAt,p_max_party:max,
-              p_primary:primary??null,p_require_primary:Boolean(primary)});
+              throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請確認每筆預約的人數上限及活動專屬技師。');
+            Object.assign(params,{p_expected_updated_at:body.expectedUpdatedAt,p_max_party:max});
+            if(modern){
+              modernWrite=true;
+              Object.assign(params,{p_input:{primaryTechnicianIds:ids}});
+            }else{
+              Object.assign(params,{p_primary:primary??null,p_require_primary:Boolean(primary)});
+            }
           }
-          const result=await db.rpc('platform_root_merchant_booking_resources',params);
+          const result=modernWrite ? await db.rpc('platform_root_merchant_booking_activity_exclusive_resources',params)
+            : await db.rpc('platform_root_merchant_booking_resources',params);
           if(result.error)throw databaseError(result.error);
           return json({ok:true,data:result.data});
         }
@@ -2837,7 +2849,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
             for(const [code,status,message] of [
               ['TECHNICIAN_SERVICE_REQUIRED',400,'啟用技師前請選擇至少一個服務項目。'],
               ['INVALID_TECHNICIAN_SERVICES',409,'有服務項目已停用或不存在，請重新載入。'],
-              ['BOOKING_PRIMARY_TECHNICIAN_DISABLED',409,'請先將這位技師解除主要技師，再停用。'],
+              ['BOOKING_PRIMARY_TECHNICIAN_DISABLED',409,'請先將這位技師解除活動專屬技師，再停用。'],
               ['DUPLICATE_TECHNICIAN',409,'已經有同名技師。'],
             ])if(result.error.message?.includes(code))throw new PlatformError(status,code,message);
             throw databaseError(result.error);
