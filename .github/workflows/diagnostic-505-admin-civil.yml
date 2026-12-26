@@ -4,6 +4,7 @@ on:
     branches: ['codex/diagnostic-505-admin-civil']
     paths:
       - '.github/diagnostics/505-admin-civil.cjs'
+      - '.github/diagnostics/505-admin-civil-41000.sql'
       - '.github/workflows/diagnostic-505-admin-civil.yml'
 permissions:
   contents: read
@@ -40,4 +41,5 @@ jobs:
           POSTGRES_TEST_CONTAINER: ${{ job.services.postgres.id }}
         run: |
           cp .github/diagnostics/505-admin-civil.cjs MemberWebsocket-dev/tests/integration/postgres/booking-activity-exclusive-admin-edits.cjs
+          cp .github/diagnostics/505-admin-civil-41000.sql MemberWebsocket-dev/supabase/migrations/20261226041000_booking_activity_exclusive_admin_edits.sql
           node --test --test-concurrency=1 --test-reporter=spec MemberWebsocket-dev/tests/integration/postgres/booking-activity-exclusive-admin-edits.cjs
