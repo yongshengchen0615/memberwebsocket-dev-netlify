@@ -175,3 +175,77 @@ test('quota uncertain result requires reread and revoked merchant clears late re
  await page.evaluate(()=>{window.RootMobilerunSettings.sync([],false);window.resolveQuota({unlimited:false,remaining:9,available:9,reserved:0,revision:'q3'});});
  await expect(page.locator('#relay')).toBeHidden();await expect(page.locator('#relay')).toBeEmpty();
 });
+
+async function forceEditor(page){
+ await page.setContent('<dialog id="relay" class="root-mobilerun-settings"></dialog>');
+ await page.addStyleTag({content:fs.readFileSync(path.join(root,'platform/platform.css'),'utf8')});
+ await page.addScriptTag({content:fs.readFileSync(path.join(root,'platform/mobilerun-settings.js'),'utf8')});
+ await page.evaluate(()=>{
+  window.writes=[];
+  const shops={A:{enabled:false,eligibleRooms:2,revision:null},B:{enabled:true,eligibleRooms:1,revision:'r-b'}};
+  window.openShop=tenantId=>window.RootMobilerunSettings.open(document.querySelector('#relay'),async(action,body)=>{
+   const value=shops[body.tenantId];
+   if(action==='platform.root.mobilerun.settings.read'){
+    return {mode:'dedicated',configured:true,epoch:'epoch',revision:'route',names:['預約甲','預約乙'],
+     testDispatchAvailable:true,activation:{state:'active',enabled:true},quota:{unlimited:false,available:3,reserved:0,revision:'q'},
+     forceAllRooms:{...value}};
+   }
+   window.writes.push({action,body});
+   if(action!=='platform.root.mobilerun.settings.forceAllRooms')throw Error('不應儲存其他設定');
+   if(window.late)return new Promise(resolve=>{window.finishForce=resolve;});
+   if(window.uncertain)return {enabled:body.enabled,revision:body.revision,eligibleRooms:2};
+   return {...(shops[tenantId]={...value,enabled:body.enabled,revision:'rev-'+window.writes.length})};
+  },{id:tenantId,name:'合成店'+tenantId});
+  window.openShop('A');
+ });
+ return page.getByRole('checkbox',{name:'強制傳送所有聊天室',exact:true});
+}
+
+test('AC-895-R4-08 force preference persists independently, keeps room and quota drafts, and survives a single eligible target',async({page})=>{
+ const force=await forceEditor(page);
+ await expect(force).toBeEnabled();await expect(force).not.toBeChecked();
+ const room=page.getByRole('listitem').first();
+ await room.getByRole('button',{name:'修改',exact:true}).click();
+ await room.getByRole('textbox').fill('未儲存房名');
+ await page.getByRole('spinbutton').fill('5');
+ await force.check();
+ await expect(page.getByText('已開啟強制傳送設定。',{exact:true})).toBeVisible();
+ expect(await page.evaluate(()=>window.writes)).toEqual([{action:'platform.root.mobilerun.settings.forceAllRooms',body:{tenantId:'A',enabled:true,revision:null}}]);
+ await expect(room.getByRole('textbox')).toHaveValue('未儲存房名');
+ await expect(page.getByRole('spinbutton')).toHaveValue('5');
+ await expect(page.getByRole('checkbox',{name:'啟用 LINE 預約轉傳'})).toBeChecked();
+ await expect(page.getByRole('checkbox',{name:'不限轉傳'})).not.toBeChecked();
+ await page.getByRole('button',{name:'重新讀取'}).click();await expect(force).toBeChecked();
+ await page.evaluate(()=>window.openShop('B'));
+ await expect(force).toBeChecked();
+ await expect(page.getByText(/設定兩個以上聊天室才適用/)).toBeVisible();
+ for(const width of [320,390,768,1280]){
+  await page.setViewportSize({width,height:740});
+  await expect(force).toBeVisible();
+  expect(await page.locator('#relay').evaluate(d=>d.scrollWidth<=d.clientWidth+1)).toBe(true);
+ }
+ expect(await page.evaluate(()=>window.writes.length)).toBe(1);
+ await force.uncheck();
+ await expect(page.getByText('已關閉強制傳送設定。',{exact:true})).toBeVisible();
+ expect(await page.evaluate(()=>window.writes.at(-1).body)).toEqual({tenantId:'B',enabled:false,revision:'r-b'});
+ await page.evaluate(()=>window.openShop('A'));await expect(force).toBeChecked();
+ await expect(page.getByText(/設定兩個以上聊天室才適用/)).toHaveCount(0);
+});
+
+test('AC-895-R4-09 reject uncertain acknowledgement, retain draft on reload and ignore late response after revocation',async({page})=>{
+ const force=await forceEditor(page);
+ await page.evaluate(()=>{window.uncertain=true;});
+ const room=page.getByRole('listitem').first();
+ await room.getByRole('button',{name:'修改',exact:true}).click();
+ await room.getByRole('textbox').fill('再確認名稱');
+ await force.click();
+ await expect(force).toBeDisabled();await expect(force).toHaveJSProperty('indeterminate',true);
+ await expect(page.getByText(/無法確認強制傳送設定/).first()).toBeVisible();
+ await page.getByRole('button',{name:'重新讀取'}).click();
+ await expect(room.getByRole('textbox')).toHaveValue('再確認名稱');
+ await expect(force).toBeEnabled();await expect(force).not.toBeChecked();
+ await page.evaluate(()=>{window.late=true;});await force.click();await expect(force).toBeDisabled();
+ await page.evaluate(()=>{window.RootMobilerunSettings.sync([],false);window.finishForce({enabled:true,revision:'late',eligibleRooms:2});});
+ await expect(page.locator('#relay')).toBeHidden();await expect(page.locator('#relay')).toBeEmpty();
+ expect(await page.evaluate(()=>window.writes.length)).toBe(2);
+});

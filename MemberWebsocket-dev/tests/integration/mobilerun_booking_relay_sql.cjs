@@ -909,6 +909,15 @@ for(const agedQueue of [false,true])test('AC-RELAY-MULTI-009 new-shop audits, ro
    assert.match(payload.replyReference,/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
    if(references.has(tenant))assert.equal(payload.replyReference,references.get(tenant),'same booking in same shop, all rooms and cancellation share the reference');
    else references.set(tenant,payload.replyReference);
+   // AC895: the claimed delivery stays bound to the full created-event UUID,
+   // including cancellation and handoff to another room of this shop.
+   const {formatRelayBooking}=await import('../../supabase/functions/mobilerun-booking-relay/queue.mjs');
+   const display=formatRelayBooking({...payload,...payload.contact,reference:'TEST-00000000',eventKind:job.eventKind},
+     {allowContact:true,ordinaryFormat:true,frontdeskFormat:true});
+   const expectedCode=references.get(tenant).replaceAll('-','').slice(0,10);
+   const heading=job.eventKind==='cancelled'?'-----取消預約-----\n':'';
+   assert.ok(display.startsWith(heading+'預約識別碼：'+expectedCode+'\n\n預約日期：'));
+   assert.ok(!display.includes(payload.replyReference));
    assert.equal(await get('select public.mobilerun_relay_claimed_payload($1,$2,$3) v',[tenant===A?B:A,key,job.id]),null,'reference cannot bypass existing lease and tenant authorization');
    assert.equal(await get('select public.mobilerun_relay_claimed_payload($1,$2,$3) v',[tenant,crypto.randomUUID(),job.id]),null);
    assert.equal(payload.participants[0].items[0].serviceTitle,'腳底60分');

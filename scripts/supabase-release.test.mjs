@@ -337,6 +337,9 @@ test('Mobilerun relay is not in the protected production release plan', () => {
   assert.equal(hasScopedContact(testPlan),true);
   const relayMigrations=testPlan.migrations.filter(m=>/_mobilerun_.*[.]sql$/.test(m.filename));
   assert.ok(relayMigrations.some(m=>m.filename==='20261219004500_mobilerun_self_serve_activation.sql'),'self-service activation must remain publishable to TEST');
+  const ordered='20261226203500_mobilerun_ordered_forwarding.sql';
+  assert.equal(relayMigrations.filter(m=>m.filename===ordered).length,1,'AC-895-R4-11: ordered forwarding once in TEST');
+  assert.ok(!prod.migrations.some(m=>m.filename===ordered),'AC-895-R4-11: ordered forwarding remains TEST-only');
   const prodNames=new Set(prod.migrations.map(m=>m.filename));
   assert.deepEqual(relayMigrations.filter(m=>prodNames.has(m.filename)).map(m=>m.filename),[],
     'every Mobilerun migration must be absent from the production release plan');

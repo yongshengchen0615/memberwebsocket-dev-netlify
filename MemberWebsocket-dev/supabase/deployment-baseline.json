@@ -406,7 +406,8 @@
     "20261225002350_mobilerun_reply_single_reference_round.sql",
     "20261225002400_mobilerun_reply_capture_budget.sql",
     "20261226000100_mobilerun_reply_bind_claim_cycle.sql",
-    "20261226010300_mobilerun_reply_retired.sql"],
+    "20261226010300_mobilerun_reply_retired.sql",
+    "20261226203500_mobilerun_ordered_forwarding.sql"],
   "testingOnlyFunctions": ["mobilerun-booking-relay"],
   "functions": [
     "api",
