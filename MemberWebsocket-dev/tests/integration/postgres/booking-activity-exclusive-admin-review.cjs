@@ -107,6 +107,15 @@ test('AC505-073 PG17 explicit alternate designation in ordinary and root snapsho
    assert.equal(result.settlement.serviceMinutes,0);
    assert.deepEqual(await q('select member_id,minutes from S.service_time_entries where request_id=$1',['booking-complete:'+result.bookingId]),[]);
   });
+  await tests.test('AC448-G6 scalar designation held by unnamed guest never rewards the receipt owner, including replay',async()=>{
+   const r=await seed('d',b),people=[person(ordinary),person(tech)];
+   const result=await asAdmin(r,people,'16:00');
+   assert.deepEqual(await peopleRead(result.bookingId),[{position:1,technician_id:ordinary},{position:2,technician_id:tech}]);
+   assert.equal(result.settlement.serviceMinutes,0);
+   assert.equal((await asAdmin(r,people,'16:00')).alreadyApplied,true);
+   assert.deepEqual(await q('select member_id,minutes from S.service_time_entries where request_id=$1',['booking-complete:'+result.bookingId]),[]);
+   assert.deepEqual(await q('select member_id,amount from S.point_entries where request_id=$1',['booking-complete:'+result.bookingId]),[]);
+  });
   await tests.test('required multi legacy flat payload must identify actual designation; single legacy still works',async()=>{
    const r=await seed('c',third);await assert.rejects(asRoot(r,[item],'14:00'),/BOOKING_PRIMARY_TECHNICIAN_REQUIRED/);
    assert.deepEqual(await one('select status,booking_id from S.booking_receipts where receipt_id=$1',[r.id]),{status:'awaiting_review',booking_id:null});

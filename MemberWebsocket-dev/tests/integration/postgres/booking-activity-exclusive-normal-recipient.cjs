@@ -172,5 +172,92 @@ test('AC505-068 actual root settlement attributes normal reward to the owner sel
    await correct(true,beforeCorrection);assert.equal(await sum(m),626);
    assert.equal((await correct(true,beforeCorrection)).adjustment.alreadyApplied,true);assert.equal(await sum(m),626);
   });
+
+  // #448. The original inviter is m. In these bookings b is the first
+  // participant. A second person's service must never become b's or m's.
+  await db.exec(migration('20261226040700_booking_activity_exclusive_multi_recipient.sql'));
+  await db.exec(migration('20261226042000_booking_exclusive_required_offer_scope.sql'));
+  await q("update S.membership_tier_settings set activity_bonus_percent=0,activity_bonus_points=0,friend_booking_bonus_percent=10");
+  await q('update S.members set booking_require_primary_technician=false where id=$1',[b]);
+  const roster=async ids=>q('update S.booking_settings set primary_technician_ids=$1 where id=1',['{'+ids.join(',')+'}']);
+  const legacyGuest={gender:'male',technicianId:tech,items:[{serviceId:svc,quantity:2}]};
+  const invitedBooking=async(time,people)=>{
+   const id=(await one("select (S.create_group_booking_request_v2($1,$2,current_date+4,$3,$4,'')).id id",
+    ['BOOK-'+crypto.randomUUID(),b,time,JSON.stringify(people)])).id;
+   await db.query('select platform_private.persist_booking_companions($1,$2,$3,$4::jsonb,false)',[s,id,b,JSON.stringify(people)]);
+   return id;
+  };
+  await tests.test('AC448-G1 ordinary owner cannot receive an unnamed guest’s exclusive reward or generate referral minutes',async()=>{
+   const id=await invitedBooking('10:00',[ordinaryItem,legacyGuest]);
+   const version=await confirm(id);
+   assert.equal((await one('select S.booking_benefit_in_scope($1) ok',[id])).ok,false);
+   await complete(id,version);
+   assert.deepEqual(await ledger(id),{minutes:[],points:[],friend:[]});
+   await roster([second,tech]);
+   await assert.rejects(complete(id,version),/BOOKING_CONFLICT/);
+   assert.deepEqual(await ledger(id),{minutes:[],points:[],friend:[]});
+  });
+  await tests.test('AC448-G2 linked friend on the same technician gets only own services, no owner incentive',async()=>{
+   await roster([tech,second]);
+   const id=await invitedBooking('12:00',[ordinaryItem,{...legacyGuest,friendMemberId:m}]);
+   const version=await confirm(id);
+   await complete(id,version);
+   assert.deepEqual(await ledger(id),{minutes:[{member_id:m,minutes:60}],points:[{member_id:m,amount:2}],friend:[]});
+  });
+  await tests.test('AC448-G3 invited owner earns only first-person minutes, inviter receives 10% once, independent of roster order',async()=>{
+   await roster([tech,second]);
+   const id=await invitedBooking('14:00',[firstItem,legacyGuest]);
+   const version=await confirm(id);
+   await complete(id,version);
+   const expected={minutes:[{member_id:b,minutes:30}],points:[{member_id:b,amount:1}],friend:[{member_id:m,minutes:3}]};
+   assert.deepEqual(await ledger(id),expected);
+   await roster([]);
+   await assert.rejects(complete(id,version),/BOOKING_CONFLICT/);
+   assert.deepEqual(await ledger(id),expected);
+   // Correct only the owner after the merchant changes both roster and rate.
+   // The unlinked guest's 60 minutes are not a substitute for the owner.
+   await q("update S.membership_tier_settings set friend_booking_bonus_percent=99");
+   const parts=[{position:1,items:[]},{position:2,items:[{serviceId:svc,quantity:2,minutes:30}]}];
+   const revision=(await one('select updated_at::text from S.bookings where id=$1',[id])).updated_at;
+   const correct=async(apply=false,quoted=null)=>(await one(
+    "select S.correct_completed_booking_request($1,$2,$3,'QA-OWNER-REMOVED','Owner cancelled service',$4,$5,$6) r",
+    [id,revision,owner,JSON.stringify(parts),apply,quoted])).r;
+   const quote=await correct();
+   assert.equal(quote.serviceMinutesDelta,-30);
+   assert.equal(quote.friendBookingBonusMinutesDelta,-3);
+   assert.deepEqual(quote.pointDeltas.map(x=>[x.memberId,x.delta]),[[b,-1]]);
+   assert.deepEqual(await ledger(id),expected);
+   await correct(true,quote);
+   assert.equal((await correct(true,quote)).alreadyApplied,true);
+   assert.deepEqual(await q('select recommender_id,bonus_percent,credited_minutes from S.friend_booking_service_credits where booking_id=$1',[id]),
+     [{recommender_id:m,bonus_percent:10,credited_minutes:0}]);
+   assert.deepEqual(await ledger(id),expected,'original historical entries are immutable');
+   await q("update S.membership_tier_settings set friend_booking_bonus_percent=10");
+  });
+  await tests.test('AC448-G4 removal before completion stops points and both friend rewards, restoration cannot replay them',async()=>{
+   await roster([tech,second]);
+   const id=await invitedBooking('16:00',[firstItem,{...legacyGuest,friendMemberId:m}]);
+   const version=await confirm(id);
+   await roster([]);
+   await complete(id,version);
+   const posted=await ledger(id);
+   assert.deepEqual(posted.points,[]);
+   assert.deepEqual(posted.friend,[]);
+   await roster([tech,second]);
+   await assert.rejects(complete(id,version),/BOOKING_CONFLICT/);
+   assert.deepEqual(await ledger(id),posted);
+  });
+  await tests.test('AC448-G5 eligible booking under cancellation review and after approval cannot settle',async()=>{
+   await roster([tech,second]);
+   const id=await invitedBooking('18:00',[firstItem,{...legacyGuest,friendMemberId:m}]);
+   const version=await confirm(id);
+   const pending=(await one("select S.request_booking_cancellation($1,$2,$3,$4) r",[id,b,friendLine,version])).r;
+   await assert.rejects(complete(id,pending.updatedAt),/BOOKING_CANCELLATION_PENDING/);
+   const cancelled=(await one("select S.review_booking_cancellation($1,$2,$3,'approved') r",[id,pending.updatedAt,owner])).r;
+   assert.equal(cancelled.status,'cancelled');
+   await assert.rejects(complete(id,cancelled.updatedAt),/BOOKING_CONFLICT/);
+   assert.deepEqual(await ledger(id),{minutes:[],points:[],friend:[]});
+   assert.deepEqual(await q('select member_id from S.booking_completion_settlements where booking_id=$1',[id]),[]);
+  });
  }finally{await db.close();}
 });
