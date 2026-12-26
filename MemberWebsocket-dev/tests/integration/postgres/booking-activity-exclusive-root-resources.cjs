@@ -65,6 +65,14 @@ test('AC505-063 actual PG17 root workbench saves ordered settings with existing 
     return (await tx.query('select public.platform_root_native_roster_profile($1,$2,$3) result',[slug,hash,JSON.stringify(input)])).rows[0].result;
    });
   };
+  for(const role of ['anon','authenticated']){
+   assert.equal((await one("select has_function_privilege($1,'public.platform_root_native_roster_profile(text,text,jsonb)','execute') as allowed",[role])).allowed,false);
+  }
+  const live=await physical(second);
+  await assert.rejects(h.db.transaction(async tx=>{
+   await tx.exec('set local role service_role');
+   await tx.query('select public.platform_root_native_roster_profile($1,$2,$3)',[a.slug,closedToken,JSON.stringify({technicianId:second,expectedUpdatedAt:live.updated_at,isActive:false,lifecycleOnly:true})]);
+  }),/TECHNICIAN_UNAVAILABLE/);
   await assert.rejects(profile(second,b.slug),/WORKBENCH_SESSION_INVALID/);
   await assert.rejects(profile(second,a.slug,'e'.repeat(64)),/WORKBENCH_SESSION_INVALID/);
   await assert.rejects(profile(second),/BOOKING_PRIMARY_TECHNICIAN_DISABLED/);
