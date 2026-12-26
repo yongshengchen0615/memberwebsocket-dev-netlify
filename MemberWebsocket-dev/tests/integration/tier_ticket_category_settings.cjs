@@ -245,7 +245,7 @@ test('AC447-001: ticket settings retain zero, null and stricter caps across nati
     await installTierSettings(db);
     const before=await root(active,input(await root(active)));
     // Apply the candidate after a merchant already has positive limits.
-    await db.exec(migration('20261226120000_tier_daily_ticket_settings.sql'));
+    await db.exec(migration('20261226010700_tier_daily_ticket_settings.sql'));
     assert.deepEqual(await root(active),before);
     const request=zeroInput(await root(active));
     assert.deepEqual(fields(await root(active,request)),values);

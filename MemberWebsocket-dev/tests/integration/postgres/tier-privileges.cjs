@@ -196,8 +196,8 @@ test('AC447 PG17 daily point-ticket quota shares a Taipei date across bookings a
   await db.exec(read('20261205164552_tier_ticket_category_limits.sql'));
   await db.exec(read('20261205164555_friend_booking_service_time_bonus.sql'));
   await db.exec(read('20261224006900_companion_booking_bonus_settings.sql'));
-  await db.exec(read('20261226120000_tier_daily_ticket_settings.sql'));
-  await db.exec(read('20261226120100_point_ticket_daily_usage.sql'));
+  await db.exec(read('20261226010700_tier_daily_ticket_settings.sql'));
+  await db.exec(read('20261226010800_point_ticket_daily_usage.sql'));
   const line='U'+'5'.repeat(32);
   const member=(await one(`insert into ${s}.members(line_user_id,member_code,status,membership_status,is_test_account)
     values($1,'POINT-DAILY','active','active',true) returning id`,[line])).id;
@@ -377,6 +377,42 @@ test('AC447 PG17 daily point-ticket quota shares a Taipei date across bookings a
    assert.equal(await usage(day(3)),1);
    assert.equal((await one(`select status from ${s}.point_tickets where ticket_id='PT-14'`)).status,'available');
    assert.equal((await one(`select count(*)::int n from ${s}.booking_benefit_selections where booking_id=$1`,[newBooking])).n,0);
+  });
+  await t.test('AC447-10 concurrent direct point-ticket uses with one place left',async()=>{
+    assert.equal(await usage(today),5);
+    await cap(6);
+    const before=await balance();
+    const clients=await Promise.all([db.connect(),db.connect()]);
+    await Promise.all(clients.map(c=>c.query('begin')));
+    const results=await Promise.allSettled(clients.map(async (c,i)=>{
+      try{
+        await c.query(`select ${s}.redeem_point_tickets($1,$2::text[],$3)`,[line,['PT-'+(15+i)],'DAILY-POINT-RACE-'+i]);
+        await c.query('commit');
+      }catch(e){await c.query('rollback');throw e;}
+    }));
+    assert.equal(results.filter(x=>x.status==='fulfilled').length,1, results.map(x=>String(x.reason)).join(' '));
+    assert.match(String(results.find(x=>x.status==='rejected').reason),limit);
+    assert.equal(await usage(today),6);
+    assert.equal(await balance(),before-2);
+    assert.equal((await one(`select count(*)::int n from ${s}.point_tickets where ticket_id in ('PT-15','PT-16') and status='available'`)).n,1);
+    const winner=results.findIndex(x=>x.status==='fulfilled');
+    assert.equal((await redeem([15+winner],'DAILY-POINT-RACE-'+winner)).alreadyApplied,true);
+    assert.equal(await balance(),before-2);
+  });
+  await t.test('AC447-11 concurrent direct event-ticket uses with one place left',async()=>{
+    const clients=await Promise.all([db.connect(),db.connect()]);
+    await Promise.all(clients.map(c=>c.query('begin')));
+    const results=await Promise.allSettled(clients.map(async(c,i)=>{
+      try{
+        await c.query(`select ${s}.redeem_event_ticket($1,$2,null::jsonb)`,[line,'E-'+(1+i)]);
+        await c.query('commit');
+      }catch(e){await c.query('rollback');throw e;}
+    }));
+    assert.equal(results.filter(x=>x.status==='fulfilled').length,1,results.map(x=>String(x.reason)).join(' '));
+    assert.match(String(results.find(x=>x.status==='rejected').reason),/EVENT_TICKET_DAILY_LIMIT_REACHED/);
+    assert.equal((await one(`select ${s}.booking_event_ticket_daily_usage($1,$2,null) n`,[member,today])).n,1);
+    assert.equal((await one(`select count(*)::int n from ${s}.event_ticket_claims where claim_id in ('E-1','E-2') and status='claimed'`)).n,1);
+    assert.equal(await usage(today),6);
   });
  }finally{await db.close();}
 });

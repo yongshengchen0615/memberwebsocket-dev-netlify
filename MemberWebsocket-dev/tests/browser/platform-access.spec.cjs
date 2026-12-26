@@ -416,7 +416,7 @@ test('root merchant settings use dedicated LINE at both requested routes without
   await h.db.exec(readTierMigration('20261205164552_tier_ticket_category_limits.sql'));
   await h.db.exec(readTierMigration('20261205164555_friend_booking_service_time_bonus.sql'));
   await h.db.exec(readTierMigration('20261224006900_companion_booking_bonus_settings.sql'));
-  await h.db.exec(readTierMigration('20261226120000_tier_daily_ticket_settings.sql'));
+  await h.db.exec(readTierMigration('20261226010700_tier_daily_ticket_settings.sql'));
 
   const schema='business_'+tenant.id.replaceAll('-','');
   expect(schema).toMatch(/^business_[0-9a-f]{32}$/);
