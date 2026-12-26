@@ -1,4 +1,4 @@
-import {relayHeading} from './display-reference.mjs';
+import {relayHeading,relayTextSha256} from './display-reference.mjs';
 import '../../../booking-copy-text.js';
 import {replyWorkerTick} from './reply.mjs';
 
@@ -36,8 +36,7 @@ async function submissionFingerprint(entry,body) {
   if(!heading||!body.startsWith(heading+'預約日期：'+bookingDate+'\n預約時間：'+startTime+'\n'))return null;
   const displayCode=heading.match(/^預約識別碼：([0-9a-f-]+)$/m)?.[1];
   if(!displayCode)return null;
-  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(body));
-  const messageSha256=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
+  const messageSha256=await relayTextSha256(body);
   return {bookingId,destination,eventKind,replyReference,displayCode,bookingDate,startTime,messageSha256};
 }
 

@@ -19,6 +19,15 @@ const quote=(text,reply='確認預約')=>node('chat_ui_row_text_message','',[22,
  node('chat_ui_message_text',reply,[40,442,388,510])]);
 const original=text=>node('chat_ui_row_text_message','',[330,660,705,1050],[node('chat_ui_message_text',text,[350,680,695,1040])]);
 
+// Synthetic geometry only. No claim that LINE always exposes per-line
+// accessibility bounds. The ordinary original() has no such evidence.
+function separatedOriginal(text,height=62){
+ const row=original(text),body=row.children[0];
+ const [heading,...rest]=text.split('\n\n');
+ body.children=[node('',heading,[350,680,695,680+height]),node('',rest.join('\n\n'),[350,690+height,695,1040])];
+ return row;
+}
+
 // Valid local PNGs larger than the inline tool limit. No screenshots of people or conversations.
 function png(seed,paint){
  const uint=v=>{const buf=Buffer.alloc(4);buf.writeUInt32BE(v);return buf};
@@ -89,7 +98,7 @@ async function reviewService(o={}){
    if(path==='')return Response.json({id:options.deviceId,platform:'android',state:'ready',activeTaskId:o.busy?'active':null});
    if(path==='/ui-state'){
     const incoming=o.before??state([quote(body,o.reply)]);
-    return Response.json(tapped?(o.after??state([original(body)])):frame&&o.changed?state([]):incoming);
+    return Response.json(tapped?(frame===2&&o.afterFrame?o.afterFrame:o.after??state([separatedOriginal(body)])):frame&&o.changed?state([]):incoming);
    }
    if(path==='/tap'){
     if(tapped)errors.push('double tap');
@@ -114,4 +123,4 @@ async function reviewService(o={}){
 }
 
 
-module.exports={chat,ref,code,deviceId,digest,message,node,state,quote,original,pictures,png,reviewService,band};
+module.exports={chat,ref,code,deviceId,digest,message,node,state,quote,original,separatedOriginal,pictures,png,reviewService,band};

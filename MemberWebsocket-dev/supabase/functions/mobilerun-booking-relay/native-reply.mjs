@@ -1,3 +1,4 @@
+import {relayTextSha256} from './display-reference.mjs';
 // Native authenticated AndroidState, not generated task output. No screen
 // contents or member data leave these helpers.
 const LINE='jp.naver.line.android';
@@ -340,11 +341,21 @@ export function collectionList(state,scope){
 
 // Observations for a human reviewer only. The location comes from a
 // validated LINE node, never from supplied coordinates or a display name.
-function unobscured(view,node,box){
+function unobscured(view,node,box,body=null){
+  // An image or an empty floating view can cover the text too. Exclude only
+  // the exact leaf and its structural ancestors, never arbitrary LINE nodes.
+  if(node.children?.length||node.isPassword===true||
+    (node.contentDescription&&node.contentDescription!==node.text))return false;
+  const path=new Set([node]);
+  for(let i=view.nodes.length-1;i>=0;i--){
+    const ancestor=view.nodes[i];
+    if(!ancestor.children?.some(child=>path.has(child)))continue;
+    if(ancestor!==body&&(ancestor.text||ancestor.contentDescription))return false;
+    if(ancestor.packageName&&ancestor.packageName!==LINE)return false;
+    path.add(ancestor);
+  }
   return !view.nodes.some(other=>{
-    if(other===node||other.isVisibleToUser===false)return false;
-    const text=other.text||other.contentDescription;
-    if(!text&&(!other.packageName||other.packageName===LINE))return false;
+    if(path.has(other)||other.isVisibleToUser===false)return false;
     const b=other.boundsInScreen;
     return !b||![b.left,b.right,b.top,b.bottom].every(Number.isSafeInteger)||!validArea(b)||intersects(b,box);
   });
@@ -374,17 +385,30 @@ export function manualQuoteChoices(state,scope){
   return choices;
 }
 
-export function manualOriginalBand(state,scope,target){
+export async function manualOriginalBand(state,scope,target){
   if(!collectionOriginal(state,scope,target))return null;
   const view=readScreen(state,scope.chat);
   const body=originals(view,scope.displayCode)[0].texts[0];
-  // Only the leading reference can be shown. Never carry a whole multiline
-  // text view into the crop. Require the exact blank separator and fixed
-  // non-contact fields before any service, member or contact information.
+  // Rehash the complete post-tap outgoing text on BOTH native reads. The
+  // quote's digest and a matching header/date do not authenticate this node.
+  if(await relayTextSha256(body.text)!==scope.messageSha256)return null;
   const lines=body.text.split('\n');
   if(lines.length<5||lines[0]!=='預約識別碼：'+scope.displayCode||lines[1]!==''||
     lines[2]!=='預約日期：'+scope.bookingDate||lines[3]!=='預約時間：'+scope.startTime)return null;
-  const box=body.boundsInScreen;
-  const band={...box,bottom:box.top+Math.floor((box.bottom-box.top)/lines.length)};
-  return band.bottom-band.top>=12&&unobscured(view,body,band)?band:null;
+
+  // A multiline Android text rectangle says nothing about the height of its
+  // first line. Wrapping, scaling and clipping invalidate any proportional
+  // crop. Require a separately bounded reference leaf and a disjoint native
+  // remainder accounting for every other line. Never synthesize either.
+  if(body.children?.length!==2||body.isPassword===true)return null;
+  const [heading,rest]=body.children;
+  const box=body.boundsInScreen,band=bounded(heading,view.screen),tail=bounded(rest,view.screen);
+  if(heading.packageName!==LINE||rest.packageName!==LINE||heading.text!==lines[0]||
+    rest.text!==lines.slice(2).join('\n')||!rest.text||rest.children?.length||
+    !band||!tail||!contained(band,box)||!contained(tail,box)||
+    band.bottom-band.top<12||band.bottom>=tail.top||
+    !withinViewport(view,heading,band)||!withinViewport(view,rest,tail)||
+    !unobscured(view,heading,band,body))return null;
+  const {left,top,right,bottom}=band;
+  return {left,top,right,bottom};
 }

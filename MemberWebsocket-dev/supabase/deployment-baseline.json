@@ -413,7 +413,8 @@
     "20261226161000_mobilerun_terminal_review_quarantine.sql",
     "20261226170000_mobilerun_submission_fingerprint.sql",
     "20261226173500_mobilerun_reply_progress.sql",
-    "20261226194000_mobilerun_private_reply_evidence.sql"],
+    "20261226194000_mobilerun_private_reply_evidence.sql",
+    "20261226200500_mobilerun_manual_reply_retention.sql"],
   "testingOnlyFunctions": ["mobilerun-booking-relay"],
   "functions": [
     "api",

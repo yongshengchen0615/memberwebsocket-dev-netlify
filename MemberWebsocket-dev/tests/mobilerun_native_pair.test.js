@@ -547,3 +547,82 @@ test('AC952-SERVICE-04 existing signed idle tick only purges expired pixels when
   assert.deepEqual(r.device,[]);
  }
 });
+
+test('AC952-ORIGIN-01 outgoing bytes must match the independent submitted digest even when the two native texts agree',async()=>{
+ const {manualOriginalBand,manualQuoteChoices}=await import('../supabase/functions/mobilerun-booking-relay/native-reply.mjs');
+ const {separatedOriginal}=require('./fixtures/relay-review.cjs');
+ const sent=message(code),scope={chat,displayCode:code,messageSha256:digest(sent),bookingDate:'2027-01-02',startTime:'09:00'};
+ for(const text of [sent+' ',sent+'\n合成欄位',sent.replace('合成服務','另一服務'),sent]){
+  const [target]=manualQuoteChoices(state([quote(text)]),scope);
+  assert.ok(target);
+  assert.equal(await manualOriginalBand(state([original(text)]),scope,target),null,'never infer first line from a multiline box');
+  const box=await manualOriginalBand(state([separatedOriginal(text,43)]),scope,target);
+  if(text!==sent)assert.equal(box,null,'two identical views cannot replace the server digest');
+  else assert.deepEqual(box,{left:350,right:695,top:680,bottom:723});
+ }
+});
+
+test('AC952-ORIGIN-02 no percentage crop from a multiline booking, no nameless, image-only or transient overlays',async()=>{
+ const {formatRelayBooking}=await import('../supabase/functions/mobilerun-booking-relay/queue.mjs');
+ const {separatedOriginal,band}=require('./fixtures/relay-review.cjs');
+ const body=formatRelayBooking({bookingDate:'2027-01-02',startTime:'09:00',reference:'TEST-11223344',
+  replyReference:ref,eventKind:'created',name:'合成顧客',phone:'0900000000',partySize:1,
+  participants:[{position:1,items:[{serviceTitle:'合成多行項目'.repeat(22),quantity:1}]}]},
+  {allowContact:true,ordinaryFormat:true,frontdeskFormat:true});
+ assert.match(body,/合成顧客\n電話：0900000000/);
+ const exposed=original(body);
+ const preview=node('image_preview','',[50,445,85,457]);
+ const nameless=node('','',[360,683,395,695]);
+ const split=()=>separatedOriginal(body,24);
+ const overlap=split();overlap.children[0].children[1].boundsInScreen.top=699;
+ const excess=split();excess.children[0].children[0].text+='\n合成顧客';
+ const fake=split();fake.children[0].children[0].packageName='other.app';
+ const shifted=split();shifted.children[0].children[0].boundsInScreen.bottom++;
+ const samples=[band(40,442,348,68),band(350,680,345,Math.floor(360/body.split('\n').length))];
+ for(const [label,options,frames] of [
+   ['whole text with no line bounds',{after:state([exposed])},1],
+   ['blank image overlay',{before:state([quote(body),preview])},0],
+   ['unidentified overlay',{after:state([split(),nameless])},1],
+   ['overlap',{after:state([overlap])},1],['disclose',{after:state([excess])},1],['foreign',{after:state([fake])},1],
+   ['late overlay',{afterFrame:state([split(),nameless])},2],
+   ['moving reference',{afterFrame:state([shifted])},2],
+   ['text drift',{afterFrame:state([separatedOriginal(body.replace('合成顧客','合成新名'),24)])},2],
+ ]){
+  const r=await reviewService({before:state([quote(body)]),after:state([split()]),frames:samples,
+   scope:{messageSha256:digest(body)},...options});
+  assert.equal(r.status,409,label);
+  assert.equal(r.frame,frames,label);
+  assert.equal(r.stored,null,label);
+  assert.equal(r.calls.at(-1),'release');
+ }
+});
+
+test('AC952-ORIGIN-03 a title, OA profile text or syntactically valid reference cannot authorize a clipped native quote',async()=>{
+ const profile=node('header_subtitle','@synthetic',[50,102,630,140]);
+ const body=message(code);
+ for(const visible of [body.slice(0,-1)+'…',body.slice(0,-1),body.split('\n')[0],body.slice(0,10)+'...',body.replace(code,code.slice(0,8))]){
+  const r=await reviewService({before:state([profile,quote(visible)])});
+  assert.equal(r.status,409);
+  assert.equal(r.claims.length,0);assert.equal(r.frame,0);assert.equal(r.tapped,false);
+  assert.equal(r.stored,null);assert.equal(r.calls.at(-1),'release');
+ }
+});
+
+test('AC952-ORIGIN-04 the measured native heading excludes contact pixels even when the rest of the text wraps',async()=>{
+ const {separatedOriginal,band}=require('./fixtures/relay-review.cjs');
+ const b=message(code)+'\n預約人：合成測試\n電話：0900000000\n'+'換行'.repeat(200);
+ const h=26,row=separatedOriginal(b,h);
+ const bytes=png(5,(raw,stride)=>{
+  for(let y=680;y<1040;y++){
+   const offset=stride*y+1+350*3;
+   raw.fill(y>=680+h?177:240,offset,offset+345*3);
+   if(y>=684&&y<700)raw.fill(32,offset+12,offset+341*3);
+  }
+ });
+ const r=await reviewService({before:state([quote(b)]),after:state([row]),
+  scope:{messageSha256:digest(b)},frames:[band(40,442,348,68),bytes]});
+ assert.equal(r.status,204);assert.equal(r.stored.second.height,h);
+ const pixels=Buffer.from(r.stored.second.rgb,'base64');
+ assert.deepEqual([...new Set(pixels)].sort(),[240,32]);
+ assert.equal(pixels.includes(177),false);
+});

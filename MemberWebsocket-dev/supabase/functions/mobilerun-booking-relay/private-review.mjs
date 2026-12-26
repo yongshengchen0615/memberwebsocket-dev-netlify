@@ -1,3 +1,4 @@
+import {relayTextSha256} from './display-reference.mjs';
 import {validRelayDestination} from '../_shared/mobilerun-route-input.mjs';
 import {manualQuoteChoices,manualOriginalBand} from './native-reply.mjs';
 import {readPng} from './native-pair.mjs';
@@ -5,7 +6,6 @@ import {privateCrop} from './private-crop.mjs';
 
 const uuid=value=>typeof value==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value);
 const hash=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
-const digest=text=>hash(new TextEncoder().encode(text));
 const sameBox=(a,b)=>a&&b&&['left','right','top','bottom'].every(k=>a[k]===b[k]);
 
 function validScope(s,permit){
@@ -80,10 +80,10 @@ export async function collectPrivateReview({permitText,operationId,execute,relea
     const screen=before?.device_context?.screen_bounds;
     let target,pair;
     for(const choice of manualQuoteChoices(before,scope)){
-      if(await digest(choice.quoteText)!==scope.messageSha256)return false;
+      if(await relayTextSha256(choice.quoteText)!==scope.messageSha256)return false;
       // An exact re-read is indistinguishable from a second identical reply.
       // Never add coordinates, a clock, a guessed native ID or a frame hash.
-      const observationSha256=await digest(JSON.stringify(['manual-v1',tenantId,jobId,scope.destinationId,
+      const observationSha256=await relayTextSha256(JSON.stringify(['manual-v1',tenantId,jobId,scope.destinationId,
         scope.routeEpoch,scope.bookingVersion,scope.messageSha256,choice.reply]));
       const claim=await call('claim',{scope,observationSha256});
       if(claim==='duplicate')continue;
@@ -103,7 +103,7 @@ export async function collectPrivateReview({permitText,operationId,execute,relea
       const bytes=await readPng(await device.screenshot({signal}),screen,signal);
       try{
         const current=await hash(bytes);
-        if(current===source||!verify(await read()))return null;
+        if(current===source||!await verify(await read()))return null;
         source=current;
         const image=await privateCrop(bytes,screen,box,signal);
         return isolatedBand(image)?image:null;
@@ -115,9 +115,10 @@ export async function collectPrivateReview({permitText,operationId,execute,relea
     await authorize();
     await device.tap(target.point,{signal});
     const after=await read();
-    const band=sameScreen(after)&&manualOriginalBand(after,scope,target);
+    const band=sameScreen(after)&&await manualOriginalBand(after,scope,target);
     if(!band)return false;
-    const second=await capture(band,state=>sameScreen(state)&&sameBox(manualOriginalBand(state,scope,target),band));
+    const second=await capture(band,async state=>sameScreen(state)&&
+      sameBox(await manualOriginalBand(state,scope,target),band));
     if(!second||first.rgb===second.rgb)return false;
     await authorize();
     return await call('store',{...pair,first,second})===true;

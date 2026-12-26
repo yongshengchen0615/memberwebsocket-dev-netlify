@@ -862,7 +862,7 @@ test('PostgreSQL 17 AC-895-SUBMISSION-03 concurrent task records bind a single d
  assert.equal(await q(b,`select status v from ${schema}.bookings where id=$1`,[bookingId]),'pending');
 });
 
-async function manualReplyFixture(t){
+async function manualReplyFixture(t,ready=true){
  const fixture=await sharedRelayFixture(t);
  const {db,a,q}=fixture;
  assert.equal(await q(a,"select current_setting('server_version_num')::int/10000 v"),17);
@@ -872,7 +872,62 @@ async function manualReplyFixture(t){
  await db.exec(`alter table ${schema}.bookings add column updated_at timestamptz default now(),add column contact_source text default 'member',
   add column member_id uuid default gen_random_uuid(),add column receipt_submission_id uuid,add column request_id text default 'BOOK-synthetic',
   add column start_at timestamp default '2099-01-01 09:30',add column cancellation_requested_at timestamptz,add column cancellation_reviewed_at timestamptz`);
- return fixture;
+ const retention=migrate('20261226200500_mobilerun_manual_reply_retention.sql');
+ if(!ready){
+  const old=await q(a,`insert into platform_private.mobilerun_manual_reply_evidence
+   (operation_id,tenant_id,job_id,lease_id,binding_sha256,observation_sha256,expires_ms,frames)
+   values(gen_random_uuid(),$1,gen_random_uuid(),gen_random_uuid(),sha256('a'),sha256('b'),
+   floor(extract(epoch from clock_timestamp())*1000)::bigint+300000,
+   '{"first":{"width":1,"height":1,"rgb":"AAAA"},"second":{"width":1,"height":1,"rgb":"AQID"}}')
+   returning operation_id v`,[tenant]);
+  await a.query('begin');
+  try{
+   await a.query(retention);
+   assert.equal(await q(a,'select job_id v from platform_private.mobilerun_manual_reply_retention'),null);
+   assert.equal(await q(a,'select platform_private.mobilerun_manual_reply_ready(true) v'),false);
+   assert.equal(await q(a,'select frames v from platform_private.mobilerun_manual_reply_evidence where operation_id=$1',[old]),null);
+  }finally{await a.query('rollback');}
+ }
+ // No extension or live scheduler. Record the exact deployment command and
+ // explicitly simulate its run metadata in this disposable PostgreSQL DB.
+ await db.exec(`create schema cron;
+  create table cron.job(jobid bigint generated always as identity primary key,jobname text unique,schedule text,command text,
+   active boolean default true,database text default current_database(),username text default current_user);
+  create table cron.job_run_details(jobid bigint,runid bigint generated always as identity primary key,
+   status text,job_pid integer,start_time timestamptz,end_time timestamptz,command text);
+  create function cron.schedule(text,text,text) returns bigint language sql as $$
+   insert into cron.job(jobname,schedule,command) values($1,$2,$3) returning jobid
+  $$;`);
+ if(!ready){
+  await a.query('begin');
+  try{
+   await a.query(retention);
+   assert.equal(await q(a,'select count(*)::int v from cron.job'),0,'no scheduling without atomic disable support');
+  }finally{await a.query('rollback');}
+ }
+ await db.exec(`create function cron.alter_job(job_id bigint,schedule text default null,command text default null,
+  database text default null,username text default null,active boolean default null) returns void language sql as $$
+  update cron.job set active=$6 where jobid=$1
+ $$;`);
+ await db.exec(retention);
+ assert.deepEqual((await a.query('select jobname,active from cron.job')).rows,
+  [{jobname:'mobilerun-manual-reply-retention',active:false}]);
+ const enable=()=>a.query('select cron.alter_job(jobid,active=>true) from cron.job');
+ const sweep=async(client,status='succeeded')=>{
+  const command=await q(client,`select command v from cron.job where active and schedule='30 seconds'
+    and jobname='mobilerun-manual-reply-retention'`);
+  assert.equal(command,'select platform_private.mobilerun_manual_reply_sweep();');
+  const run=await q(client,`insert into cron.job_run_details(jobid,status,job_pid,start_time,command)
+   select jobid,'running',pg_backend_pid(),clock_timestamp(),command from cron.job where command=$1 returning runid v`,[command]);
+  const removed=(await client.query(command)).rows[0].mobilerun_manual_reply_sweep;
+  await client.query('update cron.job_run_details set end_time=clock_timestamp(),status=$1 where runid=$2',[status,run]);
+  return removed;
+ };
+ if(ready){
+  await enable();
+  assert.equal(await sweep(a),0);
+ }
+ return {...fixture,sweep,enable};
 }
 
 test('PostgreSQL 17 AC952-SERVICE-PG-01 manual pairs consume one private operation and revalidate on every use',async t=>{
@@ -1079,7 +1134,7 @@ test('PostgreSQL 17 AC952-SERVICE-PG-01 manual pairs consume one private operati
 
 test('PostgreSQL 17 AC952-SERVICE-PG-02 submitted text → private worker → two unique observations → current root only',async t=>{
  const {db,a,q,worker,quota}=await manualReplyFixture(t);
- const {digest,quote,state,original,reviewService,band}=require('../../fixtures/relay-review.cjs');
+ const {digest,quote,state,separatedOriginal,reviewService,band}=require('../../fixtures/relay-review.cjs');
  const {formatRelayBooking}=await import('../../../supabase/functions/mobilerun-booking-relay/queue.mjs');
  const {relayEvidenceResponse}=await import('../../../supabase/functions/_shared/relay-evidence-response.mjs');
  const {createPrivateRelayEvidenceReader}=await import('../../../supabase/functions/_shared/relay-evidence-reader.mjs');
@@ -1119,12 +1174,12 @@ test('PostgreSQL 17 AC952-SERVICE-PG-02 submitted text → private worker → tw
  const reader=createPrivateRelayEvidenceReader({projectUrl,publicSupabaseUrl:projectUrl,enabled:true,
   db:{rpc:async(...args)=>({data:await rpc(...args)})}});
  const read=async(operationId=null,actor=root)=>relayEvidenceResponse(await reader({tenantId:tenant,actor,operationId}),tenant,operationId);
- const second=band(350,680,345,Math.floor(360/body.split('\n').length));
+ const second=band(350,680,345,24);
  const shifted=quote(body,'預約成功');
  const shift=n=>{n.boundsInScreen.top+=400;n.boundsInScreen.bottom+=400;n.children.forEach(shift)};
  shift(shifted);
  const run=async(rows,y)=>reviewService({rpc,permit:{jobId:job.id,tenantId:tenant},before:state(rows,job.destination),
-  after:state([original(body)],job.destination),frames:[band(40,y,348,68),second]});
+  after:state([separatedOriginal(body,24)],job.destination),frames:[band(40,y,348,68),second]});
  const first=await run([quote(body,'已幫您登記')],442);
  assert.deepEqual(errors,[]);
  assert.equal(first.status,204);
@@ -1147,4 +1202,151 @@ test('PostgreSQL 17 AC952-SERVICE-PG-02 submitted text → private worker → tw
  assert.equal(await q(a,"select count(distinct observation_sha256)::int v from platform_private.mobilerun_manual_reply_evidence where frames is not null"),2);
  assert.deepEqual(await baseline(),before);
  assert.deepEqual(errors,[]);
+});
+
+test('PostgreSQL 17 AC952-SERVICE-PG-03 autonomous TEST retention requires a current successful database sweep',async t=>{
+ const {db,a,b,q,worker,quota,other,sweep,enable}=await manualReplyFixture(t,false);
+ const evidence='platform_private.mobilerun_manual_reply_evidence',receipt='platform_private.mobilerun_manual_reply_retention';
+ const id=()=>crypto.randomUUID(),booking=id(),op=id();
+ const facts={bookingDate:'2099-01-01',startTime:'09:30'};
+ const version=await q(a,`insert into ${schema}.bookings(id,status) values($1,'pending') returning updated_at::text v`,[booking]);
+ assert.equal(await q(a,"select platform_private.mobilerun_relay_enqueue_snapshot($1,$2,$3,'created',$4,false) v",[tenant,booking,version,facts]),true);
+ const owner=await worker(a,'acquire');
+ assert.equal(await worker(a,'resume',owner),true);
+ assert.equal(await worker(a,'reconcile_start',owner,null,'ready'),'owned');
+ const job=await worker(a,'claim',owner);
+ const ref=await q(a,"select reply_reference v from platform_private.mobilerun_dispatch_events where tenant_id=$1 and booking_id=$2 and event_kind='created'",[tenant,booking]);
+ const input={...facts,bookingId:booking,eventKind:'created',destination:job.destination,replyReference:ref,
+  displayCode:ref.replaceAll('-','').slice(0,10),messageSha256:'f'.repeat(64)};
+ assert.equal(await q(a,'select public.mobilerun_relay_record_submission($1,$2,$3,$4,$5) v',[tenant,owner,job.id,'manual-expiry-task',input]),true);
+ assert.equal(await q(a,"select public.mobilerun_relay_record_outcome($1,$2,$3,'sent',null) v",[tenant,owner,job.id]),true);
+ assert.equal(await worker(a,'release',owner),true);
+ const c=await db.connect();
+ await c.query('set role service_role');
+ const gateway=(action,lease=null,pair=null,key=op)=>q(c,`select public.mobilerun_private_reply_evidence($1,$2,null,$3,$4,$5,$6) v`,
+  [action,tenant,job.id,lease,action==='inspect'?null:key,pair]);
+ const purge=()=>q(c,"select public.mobilerun_private_reply_evidence('purge',null) v");
+ assert.equal(await gateway('begin'),null,'no device lease before a verified maintenance run');
+ const report=()=>q(a,`select to_jsonb(r) v from ${receipt} r`);
+ const live=()=>q(a,'select lease_id v from platform_private.mobilerun_booking_relay_lanes where tenant_id=$1',[tenant]);
+ const snapshot=async()=>[await quota(a),await q(a,`select to_jsonb(b) v from ${schema}.bookings b where id=$1`,[booking]),
+  await q(a,'select to_jsonb(j) v from platform_private.mobilerun_booking_relay_jobs j where id=$1',[job.id]),
+  await q(a,'select count(*)::int v from net.calls')];
+ const before=await snapshot();
+ assert.equal(await q(a,"select relrowsecurity v from pg_class where oid=$1::regclass",[receipt]),true);
+ for(const role of ['anon','authenticated','service_role']){
+  assert.equal(await q(a,"select has_table_privilege($1,$2,'SELECT,INSERT,UPDATE,DELETE') v",[role,receipt]),false);
+  assert.equal(await q(a,`select count(*)::int v from pg_proc where pronamespace='platform_private'::regnamespace
+   and proname like 'mobilerun_manual_reply_%' and has_function_privilege($1,oid,'EXECUTE')`,[role]),0);
+ }
+ assert.equal(await purge(),0);
+ assert.equal((await report()).sweeps,0);
+ assert.equal((await report()).initial_removed,1);
+ assert.equal((await report()).total_removed,1);
+ assert.equal(await q(a,`select count(*)::int v from ${evidence} where frames is null and observation_sha256 is not null`),1);
+ await enable();
+ assert.equal(await gateway('begin'),null,'an enabled job alone does not establish successful cleanup');
+ await a.query('select platform_private.mobilerun_manual_reply_sweep()');
+ assert.equal(await gateway('begin'),null,'a manually invoked sweep is not a scheduler run');
+ assert.equal(await sweep(a,'failed'),0);
+ assert.equal(await gateway('begin'),null,'an unsuccessful run cannot open collection');
+ assert.equal(await sweep(a),0);
+ await b.query('select platform_private.mobilerun_manual_reply_sweep()');
+ assert.equal(await gateway('begin'),null,'a different backend cannot borrow a previous successful run');
+ await sweep(a);
+ const ready=()=>q(a,'select platform_private.mobilerun_manual_reply_ready(true) v');
+ assert.equal(await ready(),true);
+ for(const mutation of [
+  "update cron.job set active=false",
+  "update cron.job set schedule='59 seconds'",
+  "update cron.job set command='select 1'",
+  "update cron.job set database='other'",
+  "update cron.job set username='other'",
+  "update cron.job_run_details set job_pid=0",
+  "update cron.job_run_details set command='select 1'",
+  "update cron.job_run_details set start_time=clock_timestamp()+interval '1 minute'",
+  "alter schema cron rename to unavailable",
+  `update ${receipt} set sweep_at=clock_timestamp()-interval '46 seconds'`,
+ ]){
+  await a.query('begin');
+  try{await a.query(mutation);assert.equal(await ready(),false,mutation);}
+  finally{await a.query('rollback');}
+ }
+ assert.equal(await live(),null);
+ const lease=await gateway('begin');
+ assert.ok(lease);
+ const scope=await gateway('inspect',lease);
+ const claim={scope,observationSha256:'b'.repeat(64)};
+ const complete={...claim,first:{width:1,height:1,rgb:'AAAA'},second:{width:1,height:1,rgb:'AQID'}};
+ await a.query('update cron.job set active=false');
+ assert.equal(await gateway('inspect',lease),null);
+ assert.equal(await gateway('claim',lease,claim),false);
+ await a.query('update cron.job set active=true');
+ assert.equal(await gateway('claim',lease,claim),true);
+ await sweep(a,'failed');
+ assert.equal(await gateway('store',lease,complete),false,'recheck after claim and before persisting pixels');
+ assert.equal(await q(a,`select frames v from ${evidence} where operation_id=$1`,[op]),null);
+ await sweep(a);
+ assert.equal(await gateway('store',lease,complete),true);
+ assert.equal(await worker(a,'release',lease),true);
+ const saved=()=>q(a,`select to_jsonb(e) v from ${evidence} e where operation_id=$1`,[op]);
+ const pair=await saved();
+ assert.deepEqual(pair.frames,{first:complete.first,second:complete.second});
+ assert.equal(await sweep(a),0,'do not erase a fresh pair');
+ assert.deepEqual(await saved(),pair,'no clock extension on a sweep');
+ // Stop the worker and review paths. Advance only synthetic expiry values.
+ // Each sweep executes the exact SQL held by our inert scheduler.
+ await a.query("update platform_private.mobilerun_booking_relay_lanes set enabled=false,phase='off' where tenant_id=$1",[tenant]);
+ const due=`floor(extract(epoch from clock_timestamp())*1000)::bigint`;
+ await a.query(`update ${evidence} set expires_ms=${due}+90000 where operation_id=$1`,[op]);
+ assert.equal(await sweep(a),0);
+ await a.query(`update ${evidence} set expires_ms=${due}+59000 where operation_id=$1`,[op]);
+ await b.query('begin');
+ try{
+  await b.query(`select operation_id from ${evidence} where operation_id=$1 for update`,[op]);
+  assert.equal(await sweep(a),0,'skip a concurrently locked row');
+  assert.equal((await report()).pending,true);
+  assert.equal(await ready(),false,'locked backlog closes admission');
+ }finally{await b.query('rollback');}
+ const pending=await saved();
+ assert.ok(pending.frames);
+ assert.equal(await sweep(a),1,'clean before the five-minute deadline without a worker tick');
+ assert.deepEqual(await saved(),{...pending,frames:null},'only the pixel pair disappears');
+ const success=await report();
+ assert.equal(success.sweep_removed,1);
+ assert.equal(success.total_removed,2);
+ assert.equal(success.pending,false);
+ assert.ok(success.last_removed_at);
+ assert.doesNotMatch(JSON.stringify(success),/operation|tenant|frames|booking|AAAA|AQID/);
+ assert.equal(await sweep(a),0);
+ assert.equal((await report()).total_removed,2,'idempotent after cleanup');
+ // Advance the retained tombstone past the original deadline, then
+ // simulate global capacity independently of the per-shop cap.
+ await a.query(`update ${evidence} set expires_ms=1 where frames is null`);
+ const seed=(n,remaining)=>a.query(`insert into ${evidence}
+  (operation_id,tenant_id,job_id,lease_id,binding_sha256,observation_sha256,expires_ms,frames)
+  select gen_random_uuid(),$1,gen_random_uuid(),gen_random_uuid(),binding_sha256,observation_sha256,${due}+$2::integer,$3::jsonb
+  from ${evidence},generate_series(1,$4) where operation_id=$5`,[other,remaining,pair.frames,n,op]);
+ await seed(100,240000);
+ assert.equal(await ready(),false,'a full sweep worth of live operations blocks reservations');
+ assert.equal(await q(a,'select platform_private.mobilerun_manual_reply_ready(false) v'),true);
+ await seed(1,240000);
+ assert.equal(await q(a,'select platform_private.mobilerun_manual_reply_ready(false) v'),false);
+ await a.query(`update ${evidence} set expires_ms=1 where frames is not null`);
+ const count=()=>q(a,`select count(*)::int v from ${evidence} where frames is not null`);
+ assert.equal(await sweep(a),100);
+ assert.equal(await count(),1);
+ assert.equal((await report()).pending,true);
+ assert.equal(await ready(),false);
+ assert.equal(await sweep(a),1);
+ assert.equal(await count(),0);
+ assert.equal((await report()).total_removed,103);
+ assert.equal(await ready(),true);
+ await seed(3,-1);
+ const removed=await Promise.all([sweep(b),purge()]);
+ assert.equal(removed[0]+removed[1],3,'concurrent sweep and fallback do not count twice');
+ assert.equal(await count(),0);
+ assert.equal((await report()).total_removed,106);
+ assert.equal(await live(),null);
+ assert.deepEqual(await snapshot(),before,'no booking, forwarding, quota or network changes');
 });

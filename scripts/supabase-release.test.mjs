@@ -384,3 +384,15 @@ test('AC952 service stores manual pairs only on TEST and never starts a worker o
   assert.equal(testing.length,1);
   assert.doesNotMatch(testing[0].sql,/cron\.schedule|net\.http_post|confirm_authorized_merchant_booking|insert\s+into\s+\S*notice_outbox/i);
 });
+
+test('AC952 retention is a TEST-only local cleanup, separate from forwarding and notification schedules',()=>{
+  const root=path.resolve(import.meta.dirname,'..');
+  const entries=env=>loadReleasePlan(root,env).migrations.filter(m=>m.filename==='20261226200500_mobilerun_manual_reply_retention.sql');
+  assert.equal(entries('production').length,0);
+  const [cleanup,...extra]=entries('testing');
+  assert.ok(cleanup);
+  assert.equal(extra.length,0);
+  assert.equal(cleanup.sql.match(/cron\.schedule\s*\(\s*'mobilerun-manual-reply-retention',\s*'30 seconds',\s*'select platform_private\.mobilerun_manual_reply_sweep\(\);'/gi)?.length,1);
+  assert.match(cleanup.sql,/perform cron\.alter_job\(job_id=>task,active=>false\)/);
+  assert.doesNotMatch(cleanup.sql,/net\.http|cron\.unschedule|active\s*(?:=>|:=|=)\s*true|mobilerun_relay_worker|notice_outbox|confirm_authorized_merchant_booking|grant\s+execute/i);
+});
