@@ -1354,6 +1354,19 @@ async function adminCreatePhoneBooking(supabase: SupabaseClient, identity: Ident
 }
 
 type AdminBookingRecordView = "confirmed" | "completed" | "no_show" | "all";
+async function adminCancelledBookings(supabase: SupabaseClient): Promise<Json[]> {
+  const result = await supabase.from("bookings")
+    .select("*, members!bookings_member_id_fkey(display_name, member_code)")
+    .eq("status", "cancelled")
+    .gte("booking_date", addDays(taipeiDate(), -7))
+    .order("cancelled_at", { ascending: false, nullsFirst: false })
+    .order("booking_date", { ascending: false })
+    .order("id", { ascending: false })
+    .limit(400);
+  if (result.error) throw mapDatabaseError(result.error);
+  return await hydrateBookings(supabase, result.data || []);
+}
+
 async function adminBookings(supabase: SupabaseClient, view?: AdminBookingRecordView): Promise<Json[]> {
   const today = taipeiDate();
   const pending = !view || view === "all" ? await supabase.from("bookings")
@@ -1713,6 +1726,7 @@ async function route(supabase: SupabaseClient, identity: Identity, clientType: C
   if (action === "admin.booking.notifications.read") return await adminMarkBookingNotificationsRead(supabase, identity, body);
   if (["admin.booking.risk.get","admin.booking.risk.save","admin.booking.risk.revoke","admin.booking.risk.release"].includes(action)) return await bookingRisk(supabase,identity,action,body);
   if (action === "admin.booking.bootstrap") {
+    if (body.historyView === "cancelled") return { bookings: await adminCancelledBookings(supabase) };
     const data=await adminBootstrap(supabase,body);
     if(businessContext()) data.noShowRisk=await bookingRisk(supabase,identity,"admin.booking.risk.get",{});
     data.rejectionSettings = adminRejectionSettings();

@@ -2549,6 +2549,38 @@ for(const width of [390,1280])test('BOOKING_CANCELLATION_COPY_'+width+' — actu
  if(typeof p.screenshot==='function')await info.attach('cancel-copy-layout',{body:await p.screenshot({fullPage:true}),contentType:'image/png'});
 });
 
+for(const width of [390,1280])test('AC-439-CANCEL-TIME_'+width+' — cancelled cards show verified Taipei time, newest first with missing last',async({page:p},info)=>{
+ await p.setViewportSize?.({width,height:844});
+ seedBooking(info.fixture,'cancelled');const original=info.fixture.bookings[0];
+ const row=(id,bookingDate,cancelledAt,updatedAt='2026-12-25T00:00:00Z')=>({...original,bookingId:id,bookingDate,cancelledAt,updatedAt});
+ info.fixture.bookings=[
+  row('cancel-a','2026-12-30','2026-12-24T11:00:00Z'),
+  row('cancel-b','2026-12-27','2026-12-24T12:00:00Z'),
+  row('cancel-c','2026-12-27','2026-12-24T12:00:00Z'),
+  row('cancel-unknown','2026-12-31',null,'2026-12-26T23:59:00Z'),
+  row('cancel-invalid','2026-12-29','not-a-time','2026-12-26T23:58:00Z'),
+  {...original,bookingId:'confirmed-other',status:'confirmed'},
+ ];
+ await booking(p,'bookingAdminQueueSubtab');await click(p,'bookingCancelledFilter');
+ const list=p.locator('#bookingCancellationReviewList'),cards=list.locator('details[data-booking-id]');
+ const order=async()=>Array.from(await p.evaluate(()=>Array.from(document.querySelectorAll('#bookingCancellationReviewList details[data-booking-id]'),row=>row.dataset.bookingId)));
+ await expect(cards).toHaveCount(5);
+ await expect.poll(order).toEqual(['cancel-c','cancel-b','cancel-a','cancel-unknown','cancel-invalid']);
+ for(const [id,stamp] of [['cancel-c','2026/12/24 20:00'],['cancel-b','2026/12/24 20:00'],['cancel-a','2026/12/24 19:00']]){
+  const card=list.locator('[data-booking-id="'+id+'"]');
+  await expect(card).not.toHaveAttribute('open','');
+  await expect(card.locator('summary')).toContainText('取消時間：'+stamp);
+ }
+ for(const id of ['cancel-unknown','cancel-invalid'])await expect(list.locator('[data-booking-id="'+id+'"] summary')).not.toContainText('取消時間：');
+ await expect(list.locator('[data-booking-id="confirmed-other"]')).toHaveCount(0);
+ await expect.poll(()=>calls(info.fixture,'admin.booking.bootstrap').some(c=>c.payload.historyView==='cancelled')).toBe(true);
+ info.fixture.bookings.push(row('cancel-new','2026-12-26','2026-12-24T13:00:00Z'));
+ await p.evaluate(()=>window.dispatchEvent(new CustomEvent('member-system:realtime-invalidation',{detail:{clientType:'admin',scope:'admin',eventType:'booking.cancelled'}})));
+ await expect.poll(order).toEqual(['cancel-new','cancel-c','cancel-b','cancel-a','cancel-unknown','cancel-invalid']);
+ await expect(list.locator('[data-booking-id="cancel-new"] summary')).toContainText('取消時間：2026/12/24 21:00');
+ expect(calls(info.fixture,'admin.booking.status.update')).toHaveLength(0);
+});
+
 test('AUDIT_QUERY_REMOVED — standalone audit tab is absent; member history stays usable',async({page:p},info)=>{
  await expect(p.locator('#operationAuditTab')).toHaveCount(0);
  await expect(p.locator('#operationAuditPanel')).toHaveCount(0);
