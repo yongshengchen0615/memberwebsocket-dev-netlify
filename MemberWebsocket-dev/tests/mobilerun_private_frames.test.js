@@ -87,7 +87,13 @@ test('AC952 privacy: replay cannot extend retention from acquisition, explicit c
   const ack=store.save(pair);
   server.time=201;
   assert.deepEqual(store.save(pair),ack);
-  assert.ok(store.read('op'));
+  const saved=store.read('op');
+  assert.equal(saved.expiresAt,202);
+  assert.equal(saved.capturedAt,pair.first.capturedAt);
+  assert.equal(saved.operationId,'op');
+  assert.equal(saved.roomKey,pair.operation.roomKey);
+  assert.equal(saved.authorizationVersion,pair.operation.authorizationVersion);
+  assert.equal(saved.tenantId,pair.operation.tenantId);
   server.time=202;
   assert.equal(store.purge(),1);
   assert.equal(store.purge(),0);

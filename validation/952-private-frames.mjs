@@ -85,7 +85,7 @@ export function createPrivateFrameFixture({retentionMs, now, currentAccess}) {
     const receipt = frame => ({id:randomUUID(),frameId:frame.id,operationId:id,sha256:frame.sha256,
       private:true,redacted:true,stored:true});
     const receipts = {first:receipt(first),second:receipt(second)};
-    entries.set(id,{identity,tenantId,roomKey,authorizationVersion,storedAt,expiresAt,receipts,
+    entries.set(id,{identity,tenantId,roomKey,authorizationVersion,capturedAt:first.capturedAt,storedAt,expiresAt,receipts,
       images:{first:a.image,second:b.image}});
     return structuredClone(receipts);
   }
@@ -94,7 +94,8 @@ export function createPrivateFrameFixture({retentionMs, now, currentAccess}) {
     const access = currentAccess();
     const row = entries.get(operationId);
     if (access?.role !== 'root' || access.active !== true || !matchesRoute(row,access)) return null;
-    return structuredClone(row.images);
+    const {tenantId,roomKey,authorizationVersion,capturedAt,expiresAt}=row;
+    return {operationId,tenantId,roomKey,authorizationVersion,capturedAt,expiresAt,...structuredClone(row.images)};
   }
   return {save,read,purge};
 }
