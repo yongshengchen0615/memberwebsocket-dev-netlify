@@ -70,8 +70,9 @@ test('AC505-CAL PG17 booking calendar projects only current same-merchant design
    /create function platform_private\.booking_roster_replace_once\([\s\S]+?\$fn\$;/)[0]);
   for(const name of [
    '20261204161000_technician_line_portal.sql','20261204200000_technician_roster_lifecycle.sql',
-   '20261204202000_technician_calendar_grant.sql',
+   '20261204201000_merchant_technician_feature_grant.sql','20261204202000_technician_calendar_grant.sql',
    '20261204203500_booking_primary_technician_calendar.sql','20261205091000_admin_technician_availability.sql',
+   '20261205104000_admin_technician_leave_calendar.sql','20261205145000_technician_admin_leave_lock.sql',
    '20261205163260_root_merchant_entry_read_only.sql','20261205164120_root_merchant_booking_resources.sql',
    '20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql',
    '20261205164280_root_native_booking_settings.sql','20261205164400_member_suspended_technician_roster.sql',
@@ -86,9 +87,9 @@ test('AC505-CAL PG17 booking calendar projects only current same-merchant design
   const ten=await tech(A,'10'),thirtySeven=await tech(A,'37'),normal=await tech(A,'Other'),foreign=await tech(B,'Foreign');
   const configure=(s,ids)=>db.query(`update ${s}.booking_settings set primary_technician_ids=$1::uuid[] where id=1`,['{'+ids.join(',')+'}']);
   await configure(A,[thirtySeven,ten]);await configure(B,[foreign]);
-  const leave=(tenant,id,start,end=start,archived=false)=>db.query(`insert into platform_private.technician_vacations
-    (tenant_id,technician_id,start_date,end_date,reason,archived_at)
-    values($1,$2,$3,$4,'private reason',case when $5 then now() end)`,[tenant,id,start,end,archived]);
+  const leave=(tenant,id,start,end=start,archived=false,source='admin')=>db.query(`insert into platform_private.technician_vacations
+    (tenant_id,technician_id,start_date,end_date,reason,archived_at,source)
+    values($1,$2,$3,$4,'private reason',case when $5 then now() end,$6)`,[tenant,id,start,end,archived,source]);
   const startDate='2099-01-01',endDate='2099-01-31',scope='activity-exclusive';
   await leave(a.id,ten,'2098-12-31',startDate);
   await leave(a.id,thirtySeven,endDate,'2099-02-01');
@@ -131,7 +132,18 @@ test('AC505-CAL PG17 booking calendar projects only current same-merchant design
   await db.exec(sql('20261211191734_booking_month_technician_leave_ready.sql').split('do $patch$')[0]);
   await release(db,'20261224006100_member_optional_date_projection.sql');
   await release(db,'20261226033000_booking_activity_exclusive_dates.sql');
-  await db.exec(fs.readFileSync(path.join(__dirname,'fixtures/booking-activity-exclusive-leave-calendar.sql'),'utf8'));
+  // Run the actual release wrapper twice against this isolated database.
+  // A retry must skip the registered migration, including the native patch.
+  const {loadReleasePlan,migrationSQL}=await import('../../../../scripts/supabase-release.mjs');
+  const plan=loadReleasePlan(path.resolve(__dirname,'../../../..'),'testing');
+  const calendar=plan.migrations.filter(m=>m.version==='20261226041500');
+  assert.deepEqual(calendar.map(m=>m.filename),['20261226041500_booking_activity_exclusive_leave_calendar.sql']);
+  const apply=migrationSQL({migrations:calendar},'a'.repeat(40));
+  await db.exec(apply);
+  await db.exec(apply);
+  const {version,filename,checksum}=calendar[0];
+  assert.deepEqual((await db.query('select version,filename,checksum from deployment_private.schema_releases')).rows,
+   [{version,filename,checksum}]);
   await t.test('native calendar uses verified merchant and exact new scope without widening legacy reads',async()=>{
    assert.deepEqual(await root(),expected);
    assert.deepEqual(await root({startDate,endDate,primaryOnly:true}),{scope:'primary',technicianLeaves:[{...second,endDate:'2099-02-01'}]});
@@ -162,6 +174,12 @@ test('AC505-CAL PG17 booking calendar projects only current same-merchant design
    for(const role of ['anon','authenticated','service_role']){
     assert.equal((await one('select has_function_privilege($1,$2,\'execute\') ok',[role,rpc+'(uuid,date,date)'])).ok,role==='service_role');
    }
+   for(const role of ['anon','authenticated']){
+    await assert.rejects(db.transaction(async tx=>{
+     await tx.exec('set local role '+role);
+     await tx.query(`select ${rpc}($1,$2,$3)`,[a.id,startDate,endDate]);
+    }),{code:'42501'});
+   }
    for(const [from,to] of [[null,endDate],[startDate,null],[endDate,startDate],[startDate,'infinity'],[startDate,'2100-01-02']]){
     await assert.rejects(read(a.id,from,to),/PLATFORM_INVALID_INPUT/);
     await assert.rejects(root({...request,startDate:from,endDate:to}),/PLATFORM_INVALID_INPUT/);
@@ -177,6 +195,69 @@ test('AC505-CAL PG17 booking calendar projects only current same-merchant design
    assert.deepEqual(dates.selectable[startDate],[thirtySeven]);
    assert.deepEqual(dates.selectable[endDate],[ten]);
    assert.deepEqual((await read()).technicianLeaves,[first,second]);
+  });
+  await t.test('AC505-CAL-07 owner-created schedule and leave remain visible without a LINE pairing',async()=>{
+   const {day}=await one("select ((clock_timestamp() at time zone 'Asia/Taipei')::date+12)::text as day");
+   const manual=await tech(A,'Manual');
+   const action=(op,input={},id=manual)=>service(
+    "select public.platform_admin_technician_availability($1,$2,clock_timestamp(),$3,$4,$5) result",
+    ['U'+'2'.repeat(32),a.id,id,op,JSON.stringify(input)]);
+   const original=await action('get');
+   const saved=await action('schedule.save',{expectedVersion:original.version,workStartTime:'10:00',workEndTime:'15:00'});
+   const onLeave=await action('vacation.add',{expectedVersion:saved.version,startDate:day,endDate:day});
+   assert.equal(onLeave.vacations[0].source,'admin');
+   assert.equal((await one('select count(*)::int n from platform_private.technician_applications where tenant_id=$1 and technician_id=$2',[a.id,manual])).n,0);
+   await assert.rejects(action('get',{},foreign),/TECHNICIAN_NOT_FOUND/);
+   await configure(A,[manual,ten]);
+   const manualLeave={technicianId:manual,displayName:'Manual',startDate:day,endDate:day};
+   const list={scope,technicianIds:[manual,ten],technicianLeaves:[manualLeave]};
+   assert.deepEqual(await read(a.id,day,day),list);
+   assert.deepEqual(await root({...request,startDate:day,endDate:day}),list);
+   assert.deepEqual(await root({startDate:day,endDate:day,primaryOnly:true}),{scope:'primary',technicianLeaves:[manualLeave]});
+  });
+  await t.test('AC505-CAL-08 only the current same-shop approval authorizes technician and historical leave',async()=>{
+   const worker=await tech(A,'Paired'),unpaired=await tech(A,'Unpaired');
+   const link=(shop,person,status,uid)=>one(`insert into platform_private.technician_applications
+    (tenant_id,technician_id,status,login_channel_id,line_user_id,display_name,proof_channel_id,proof_revision)
+    values($1,$2,$3,'100001',$4,'Private application','100002',1) returning id`,[shop,person,status,'U'+uid.repeat(32)]);
+   await configure(A,[worker,ten,unpaired]);
+   for (const id of [worker,unpaired]) {
+    await leave(a.id,id,'2099-01-12','2099-01-12',false,'technician');
+    await leave(a.id,id,'2099-01-13','2099-01-13',false,'legacy');
+   }
+   await link(b.id,worker,'approved','a');
+   const old=await link(a.id,worker,'suspended','b');
+   // History remains after the pairing is released. It must not block a later approval.
+   await db.query('update platform_private.technician_applications set technician_id=null where id=$1',[old.id]);
+   const beforePair={scope,technicianIds:[worker,ten,unpaired],technicianLeaves:[first]};
+   assert.deepEqual(await read(),beforePair);
+   const {id}=await link(a.id,worker,'pending','c');
+   const change=status=>db.query('update platform_private.technician_applications set status=$2 where id=$1',[id,status]);
+   const pending={...beforePair,technicianIds:[ten,unpaired]};
+   assert.deepEqual(await read(),pending);
+   assert.deepEqual(await root(),pending);
+   await change('approved');
+   const dates=['2099-01-12','2099-01-13'].map(day=>({technicianId:worker,displayName:'Paired',startDate:day,endDate:day}));
+   const approved={...beforePair,technicianLeaves:[first,...dates]};
+   assert.deepEqual(await read(),approved);
+   assert.deepEqual(await root(),approved);
+   await change('suspended');
+   assert.deepEqual(await read(),pending);
+   assert.deepEqual(await root(),pending);
+   await change('approved');
+   assert.deepEqual(await read(),approved);
+   // A LINE route replacement pauses the login, not this roster position.
+   // Only the administrator's own entry survives the loss of approval.
+   await leave(a.id,worker,'2099-01-14');
+   await db.query("update platform_private.technician_applications set status='suspended',reapply_allowed=true where id=$1",[id]);
+   const adminOnly={...beforePair,technicianLeaves:[first,
+    {technicianId:worker,displayName:'Paired',startDate:'2099-01-14',endDate:'2099-01-14'}]};
+   assert.deepEqual(await read(),adminOnly);
+   assert.deepEqual(await root(),adminOnly);
+   await db.query("update platform_private.technician_applications set status='pending',reapply_allowed=false where id=$1",[id]);
+   await change('rejected');
+   assert.deepEqual(await read(),pending);
+   assert.deepEqual(await root(),pending);
   });
   await t.test('preexisting inactive, removed and individually suspended names are excluded, without disclosing reasons',async()=>{
    const retired=await tech(A,'Retired'),paused=await tech(A,'Paused');
