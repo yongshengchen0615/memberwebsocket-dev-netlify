@@ -33,7 +33,10 @@ test('AC505-082 actual civil roster admin and root reassignment persist the sele
   for(const name of ['20261205163260_root_merchant_entry_read_only.sql','20261205164000_root_merchant_settings_authority.sql',
    '20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql'])
    await db.exec(migration(name).split('-- Use the established narrow root summary')[0]);
-  await db.exec(migration('20261212031855_admin_booking_edit_technician_notices.sql'));
+  // The pending edit transactions invoke the original notification hooks;
+  // this historical fixture has no external delivery worker, so install the
+  // exact hook/provisioning section before that independent worker migration.
+  await db.exec(migration('20261212031855_admin_booking_edit_technician_notices.sql').split('-- An old worker may still run')[0]);
   await db.exec(migration('20261215071500_root_native_booking_technician_edit.sql'));
   await db.exec(migration('20261215220000_root_native_booking_edit_list.sql'));
   await db.exec(migration('20261204204800_booking_roster_atomic_writers.sql'));
