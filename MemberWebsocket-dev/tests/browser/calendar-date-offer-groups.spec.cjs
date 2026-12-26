@@ -75,7 +75,7 @@ const actualHtml = file('index.html').toString('utf8');
 // Only the real page's local published styles and the two real controller files
 // are served by the full-page visual fixture; other flows remain synthetic.
 const actualAssets = new Set([...actualHtml.matchAll(/<link[^>]*href="([^"]+\.css)(?:\?[^"]*)?"/g)].map(([,href])=>new URL(href,'https://calendar-test.example/calendar/').pathname));
-actualAssets.add('/theme.js');actualAssets.add('/calendar/app.js');
+actualAssets.add('/theme.js');actualAssets.add('/calendar/app.js');actualAssets.add('/user-practice.js');actualAssets.add('/user-tour.js');
 let server, base;
 
 test.beforeAll(async () => {
@@ -85,7 +85,7 @@ test.beforeAll(async () => {
       const selected=cases[url.searchParams.get('case')]||cases.mixed;
       const rows=selected.map(item=>({...item,description:'活動說明：長文字測試，限符合會員資格與指定預約條件後使用。'.repeat(2),usageConditionLabels:['需於活動期限內完成預約','僅符合本次服務項目時使用']}));
       res.setHeader('Content-Type','text/javascript');
-      res.end('window.__fixtureItems='+JSON.stringify(rows)+';window.MemberSystem={bindDialogKeyboard(){},loadConfig:async()=>({}),signIn:async()=>"fixture",request:async()=>({profile:{displayName:"測試會員",tierKey:"general"},items:window.__fixtureItems,ongoingTickets:[]}),subscribeRealtime(){return ()=>{}}};window.MembershipProgress={render(){}};window.MemberMonthlyTierBenefits={bind(){}};window.BusinessContext={slug:"merchant-a"};');return;
+      res.end('window.__fixtureItems='+JSON.stringify(rows)+';window.MemberSystem={bindDialogKeyboard(){},loadConfig:async()=>({}),signIn:async()=>"fixture",request:async()=>({profile:{displayName:"測試會員",lineUserId:"DEMO-CALENDAR",tierKey:"general"},items:window.__fixtureItems,ongoingTickets:[]}),subscribeRealtime(){return ()=>{}}};window.MembershipProgress={render(){}};window.MemberMonthlyTierBenefits={bind(){}};window.BusinessContext={slug:"merchant-a"};');return;
     }
     if (actualAssets.has(url.pathname)&&url.pathname!=='/calendar/app.js') {
       const local=path.resolve(root,'.'+url.pathname);
@@ -93,7 +93,7 @@ test.beforeAll(async () => {
     }
     if (url.pathname==='/calendar/'&&url.searchParams.get('full')==='1') {
       const which=Object.hasOwn(cases,url.searchParams.get('case'))?url.searchParams.get('case'):'mixed';
-      const html=actualHtml.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'').replace('</body>','<script src="/theme.js"></script><script src="/calendar-theme-fixture.js?case='+which+'"></script><script src="/calendar/app.js"></script></body>');
+      const html=actualHtml.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'').replace('</body>','<script src="/theme.js"></script><script src="/calendar-theme-fixture.js?case='+which+'"></script><script src="/calendar/app.js"></script><script src="/user-practice.js"></script><script src="/user-tour.js"></script></body>');
       res.setHeader('Content-Type','text/html; charset=utf-8');res.end(html);return;
     }
     if (url.pathname === '/calendar/app.js' || url.pathname === '/calendar/styles.css'
@@ -114,7 +114,7 @@ test.beforeAll(async () => {
       + '<button id="closeCalendarDetailButton">×</button><h2 id="calendarDetailTitle"></h2>'
       + '<p id="calendarDetailDate"></p><div id="calendarDetailItems"></div></div></div>'
       + '</div><script>window.__fixtureItems=' + fixture + ';'
-      + 'window.MemberSystem={bindDialogKeyboard(){},loadConfig:async()=>({}),signIn:async()=>"fixture",request:async()=>({profile:{displayName:"測試會員",tierKey:"general"},items:window.__fixtureItems,ongoingTickets:[]}),subscribeRealtime(){return ()=>{}}};'
+      + 'window.MemberSystem={bindDialogKeyboard(){},loadConfig:async()=>({}),signIn:async()=>"fixture",request:async()=>({profile:{displayName:"測試會員",lineUserId:"DEMO-CALENDAR",tierKey:"general"},items:window.__fixtureItems,ongoingTickets:[]}),subscribeRealtime(){return ()=>{}}};'
       + 'window.MembershipProgress={render(){}};window.MemberMonthlyTierBenefits={bind(){}};window.BusinessContext={slug:"merchant-a"};'
       + 'document.getElementById("calendarView").classList.add("hidden");document.getElementById("calendarDetailModal").classList.add("hidden");'
       + '</script><script src="/calendar/app.js"></script></body></html>');
@@ -298,4 +298,38 @@ for(const {width,height,theme} of [
   const close=modal.locator('#closeCalendarDetailButton');await close.focus();await expect(close).toBeInViewport();
   await info.attach(`calendar-full-${width}-${theme}`,{body:await page.screenshot(),contentType:'image/png'});
   await close.click();await expect(modal).toBeHidden();expect(errors).toEqual([]);
+});
+
+
+test('R3 calendar teaching operates original month controls and original date modal, restores month and never navigates', async ({ page }) => {
+  await page.setViewportSize({width:390,height:844});
+  await open(page,'mixed',true);
+  await page.locator('#closeCalendarDetailButton').click();
+  const month=page.locator('#monthTitle'), start=await month.textContent();
+  await page.locator('#previousMonthButton').click();
+  const draft=await month.textContent();
+  expect(draft).not.toBe(start);
+  await expect(page.locator('#memberTourDialog')).toHaveAttribute('data-storage-key', /user-tour:calendar:/);
+  await page.locator('#openMemberTour').click();
+  await expect(page.locator('#memberTourDialog')).toBeVisible();
+  expect(await page.locator('#app').evaluate(el=>el.inert)).toBe(false);
+  await expect(page.locator('#memberPractice')).toBeHidden();
+  await page.locator('#nextMonthButton').click();
+  await expect(month).toHaveText(start);
+  await page.locator('#previousMonthButton').click();
+  await expect(month).toHaveText(draft);
+  await page.locator('#todayButton').click();
+  await expect(month).toHaveText(start);
+  await page.locator('[data-calendar-date="2026-12-12"]').click();
+  await expect(page.locator('#calendarDetailModal')).toBeVisible();
+  const originalUrl=page.url();
+  await page.evaluate(()=>{window.liff={openWindow:()=>{throw Error('real navigation forbidden')}};});
+  await page.locator('#calendarDetailItems a').first().click();
+  expect(page.url()).toBe(originalUrl);
+  await page.locator('#closeCalendarDetailButton').click();
+  await page.locator('#memberTourNext').click();
+  await expect(page.locator('#memberTourDialog')).toBeHidden();
+  await expect(month).toHaveText(draft);
+  await page.locator('#nextMonthButton').click();
+  await expect(month).toHaveText(start);
 });
