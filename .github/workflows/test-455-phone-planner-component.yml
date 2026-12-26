@@ -1,0 +1,39 @@
+name: Validate 455 isolated original phone planner query plans
+on:
+  push:
+    branches: ['codex/455-phone-planner-component-diagnostic-20261226']
+    paths: ['.github/workflows/test-455-phone-planner-component.yml','validation/455-phone-planner-component.cjs']
+permissions:
+  contents: read
+jobs:
+  pg17:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: synthetic-ci-only
+        ports: ['5432/tcp']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: MemberWebsocket-dev/tests/integration/package-lock.json
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: MemberWebsocket-dev/tests/integration
+      - name: Original complete planner component assertions and query plans
+        env:
+          POSTGRES_TEST_PORT: ${{ job.services.postgres.ports[5432] }}
+          POSTGRES_TEST_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          cp validation/455-phone-planner-component.cjs MemberWebsocket-dev/tests/integration/booking_roster_matching_sql.cjs
+          git rev-parse HEAD
+          node --test --test-concurrency=1 MemberWebsocket-dev/tests/integration/booking_roster_matching_sql.cjs
