@@ -48,8 +48,11 @@ test('actual final planner duplicate legacy-phone scan: bounded plan evidence an
   await db.query("update "+s+".booking_settings set technician_hours_enabled=false,require_primary_technician=false,primary_technician_id=null,work_start_time='18:00',work_end_time='02:00'");
   await db.query("update "+s+".booking_services set duration_minutes=60 where id=$1",[svc]);
   await db.query("update platform_private.technician_schedules set work_start_time='18:00',work_end_time='02:00' where tenant_id=$1",[h.t.id]);
-  const legacy=(await one(db,"select ("+s+".admin_create_phone_booking_request($1,$2,$3,$4,$5,$6,$7,$8,$9)).id id",
-    [h.nonce(),owner,day,'23:30','Synthetic','mr','0000000000',JSON.stringify([{serviceId:svc,quantity:1}]),''])).id;
+  // Existing fixture adds tenant-only roster columns after the legacy writer
+  // was provisioned (its composite return has 40 vs 42 columns). Seed only
+  // a synthetic legacy header, with the real existing occupancy trigger on.
+  const legacyMinutes=(await one(db,"select sum(duration_minutes)::int n from "+s+".booking_services where id in ($1,'00000000-0000-4000-8000-000000000010')",[svc])).n;
+  const legacy=(await one(db,"insert into "+s+".bookings(request_id,service_id,booking_date,start_time,end_time,total_duration_minutes,status,member_note,admin_note,contact_source,contact_surname,contact_salutation,contact_phone,confirmed_by,confirmed_at,party_size,roster_civil_date) values($1,$2,$3,'23:30',('23:30'::time+make_interval(mins=>$4))::time,$4,'confirmed','','','custom','Synthetic','mr','0000000000',$5,clock_timestamp(),1,false) returning id",[h.nonce(),svc,day,legacyMinutes,owner])).id;
   const occupied=await one(db,"select start_at::text starts,end_at::text ends,roster_civil_date roster from "+s+".bookings where id=$1",[legacy]);
   assert.equal(occupied.roster,false);
   await db.query("update "+s+".booking_settings set technician_hours_enabled=true,slot_buffer_minutes=0");
