@@ -325,6 +325,10 @@ test('PG17 AC-PARTY-001..008: real booking eligibility, tenant isolation, defaul
     await h.db.query('update '+s+".booking_settings set primary_technician_ids='{}' where id=1");
     assert.equal(await effective(ownSecond),null);
     assert.equal(await eligible(ownSecond,{groups:JSON.stringify([[ids[0],ids[1]]]),mode:'total',amount:350}),true);
+    const future=await h.approve('U'+'6'.repeat(32),'offer-scope-'+uuid().slice(0,8));
+    const futureHelper=await get('select pg_get_functiondef($1::regprocedure) as definition',[future.runtime_schema+'.booking_benefit_primary(uuid)']);
+    assert.match(futureHelper.definition,/primary_technician_ids/);
+    assert.deepEqual((await get('select primary_technician_ids from '+future.runtime_schema+'.booking_settings where id=1')).primary_technician_ids,[]);
   });
  }finally {await h.db.close();}
 });
