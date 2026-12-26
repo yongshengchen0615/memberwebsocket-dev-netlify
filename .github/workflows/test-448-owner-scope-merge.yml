@@ -1,0 +1,72 @@
+name: Validate 448 unique owner scope and current UI fixtures
+on:
+  push:
+    branches:
+      - 'codex/448-owner-scope-merged-validation-20261226'
+    paths:
+      - 'validation/448-owner-merge/**'
+      - '.github/workflows/test-448-owner-scope-merge.yml'
+permissions:
+  contents: read
+jobs:
+  pg17-scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: synthetic-ci-only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: MemberWebsocket-dev/tests/integration/package-lock.json
+      - name: Install pinned existing client
+        run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: MemberWebsocket-dev/tests/integration
+      - name: Apply validation-only candidate copy and run original and new actual PG cases
+        env:
+          POSTGRES_TEST_PORT: ${{ job.services.postgres.ports[5432] }}
+          POSTGRES_TEST_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          cp -a validation/448-owner-merge/MemberWebsocket-dev/. MemberWebsocket-dev/
+          git rev-parse HEAD
+          sha256sum MemberWebsocket-dev/supabase/migrations/20261226042000_booking_exclusive_required_offer_scope.sql
+          test ! -f MemberWebsocket-dev/supabase/migrations/20261226101200_booking_owner_exclusive_offer_scope.sql
+          node --test --test-concurrency=1 MemberWebsocket-dev/tests/integration/postgres/event-activity-booking-conditions.cjs
+  dom-and-chromium:
+    runs-on: ubuntu-latest
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble@sha256:42f02d323c310069b4d54c94bd91a608966a486c3492c48ae0b1cea747ec5ca2
+      options: --user 1001 --shm-size=1g
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: MemberWebsocket-dev/tests/browser/package-lock.json
+      - name: Install existing pinned browser and integration clients
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund --prefix MemberWebsocket-dev/tests/browser
+          npm ci --ignore-scripts --no-audit --no-fund --prefix MemberWebsocket-dev/tests/integration
+      - name: Original DOM, owner scope integration and regressions
+        run: |
+          cp -a validation/448-owner-merge/MemberWebsocket-dev/. MemberWebsocket-dev/
+          sha256sum MemberWebsocket-dev/booking/booking-benefits.js MemberWebsocket-dev/booking/group-booking.js
+          node --test --test-concurrency=1 MemberWebsocket-dev/tests/booking_group_amount_context.test.js MemberWebsocket-dev/tests/integration/booking_benefits.cjs MemberWebsocket-dev/tests/integration/booking_group_guidance.cjs MemberWebsocket-dev/tests/integration/feature_dependencies.cjs
+      - name: Original early slot streaming and both ordinary and eligible booking actions
+        if: always()
+        run: npm test -- booking-early-date-preview.spec.cjs --grep 'first available batch|optional primary benefit review'
+        working-directory: MemberWebsocket-dev/tests/browser
