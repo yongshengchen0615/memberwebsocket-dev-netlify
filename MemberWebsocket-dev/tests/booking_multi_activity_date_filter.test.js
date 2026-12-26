@@ -166,3 +166,113 @@ test('AC505-033: activity and other technician names are rendered in separate la
   assert.deepEqual(Array.from(groups[0].querySelectorAll('input'),x=>[x.value,x.checked,x.disabled]),[['a',false,false],['b',false,false]]);
   assert.deepEqual(Array.from(groups[1].querySelectorAll('input'),x=>[x.value,x.checked,x.disabled]),[['c',false,false]]);
 });
+
+const normalService='20000000-0000-4000-8000-000000000011';
+const femaleService='20000000-0000-4000-8000-000000000012';
+async function groupChoiceHarness({required=true,ids=['a','b'],roster=['a','b','c'],checked=[],dated=['a','b','c']}={}) {
+  const techs=[{technicianId:'a',name:'10號',gender:'male',isActive:true,allowedServiceIds:null},
+    {technicianId:'b',name:'37號',gender:'female',isActive:true,allowedServiceIds:null},
+    {technicianId:'c',name:'50號',gender:'female',isActive:true,allowedServiceIds:null}].filter(t=>roster.includes(t.technicianId));
+  const services=[{serviceId:normalService,title:'一般服務',isActive:true,durationMinutes:40,priceAmount:100},
+    {serviceId:femaleService,title:'限定女技師',isActive:true,durationMinutes:30,priceAmount:100,femaleRequiresFemaleTechnician:true}];
+  const date='2099-12-10',listeners=new Map(),notices=[];
+  const orig=async(_cfg,_type,_id,action)=>action==='user.booking.group.bootstrap'
+    ? {settings:{maxPartySize:3,primaryTechnicianId:'a',...(ids===null?{}:{primaryTechnicianIds:ids}),
+        requirePrimaryTechnician:required,memberPrimaryOptional:!required,memberTechnicianRestricted:true,
+        allowMemberOnsiteGeneral:true,allowMemberOnsiteFemale:true},technicians:techs,bookingGroups:{}}
+    : {settings:{},services,bookings:[]};
+  const window={BookingSystem:{request:orig,showNotice:msg=>notices.push(msg)},
+    addEventListener:(type,fn)=>listeners.set(type,fn),dispatchEvent(){}};
+  const document={getElementById:id=>id==='bookingDate'?{value:date,dispatchEvent(){}}:null,querySelectorAll:()=>[]};
+  const instrumented=groupSource.replace(/\}\)\(\);\s*$/,()=>`window.__choice={state,technicianEligibleForParticipant,hasChosenPrimary,primaryTechnicianOffers,renderParticipantCards,buildParticipants,onsiteOptionAllowed,ensureParticipantCount,reconcileParticipantTechnicians,initialTechnicianId};\n})();`);
+  assert.notEqual(instrumented,groupSource);
+  class FixtureEvent{constructor(type,options={}){this.type=type;this.detail=options.detail;}}
+  vm.runInNewContext(instrumented,{window,document,Event:FixtureEvent,CustomEvent:FixtureEvent});
+  await window.BookingSystem.request({},'member','fixture','user.booking.bootstrap',{view:'date-first'});
+  const api=window.__choice;
+  api.state.partySize=2;
+  api.ensureParticipantCount(false);
+  api.state.participantGenders=['female','female'];
+  api.state.participantTechnicians=['',''];
+  api.state.participantOnsite=[false,false];
+  api.state.primaryItems=[{serviceId:normalService,quantity:1}];
+  api.state.extras=[[{serviceId:normalService,selectionId:'guest'}]];
+  listeners.get('booking:date-technicians-updated')({detail:{date,technicianIds:dated,selectedTechnicianIds:checked,
+    primaryOnlyDefault:ids===null&&checked.length===1&&checked[0]==='a'}});
+  const allowed=index=>techs.filter(t=>api.technicianEligibleForParticipant(index,t)).map(t=>t.technicianId);
+  return {api,allowed,notices,window,listeners};
+}
+
+test('AC505-034: a required multi-designation never silently locks the legacy first ID, and the only implicit named choice is for self',async()=>{
+  const h=await groupChoiceHarness({dated:['b','c']});
+  assert.equal(h.api.state.participantTechnicians[0],'');
+  assert.deepEqual(h.allowed(0),['b']);
+  assert.deepEqual(h.allowed(1),[],'implicit alternatives do not expose unchecked named staff for guests');
+  h.api.state.participantTechnicians[0]='b';
+  h.api.renderParticipantCards();
+  assert.equal(h.api.state.participantTechnicians[0],'b');
+  assert.equal(h.api.hasChosenPrimary(),true);
+  assert.equal(h.api.onsiteOptionAllowed(1),true);
+});
+
+test('AC505-035: explicitly checked coworker keeps implicit activity choice for self, and actual booking payload keeps the selected second designation',async()=>{
+  const h=await groupChoiceHarness({checked:['c'],dated:['a','b','c']});
+  assert.deepEqual(h.allowed(0),['a','b']);
+  h.api.state.primaryItems=[{serviceId:femaleService,quantity:1}];
+  assert.deepEqual(h.allowed(0),['b'],'female-only service filters out the male activity technician');
+  h.api.state.participantTechnicians=['b','c'];
+  h.api.renderParticipantCards();
+  assert.deepEqual(h.allowed(1),['c']);
+  const participants=h.api.buildParticipants([{serviceId:femaleService,quantity:1}],true);
+  assert.deepEqual(Array.from(participants,row=>row.technicianId),['b','c']);
+});
+
+test('AC505-036: explicit checked activity choices constrain self, and a wrong self or duplicate assignment is blocked',async()=>{
+  const h=await groupChoiceHarness({checked:['a','c'],dated:['a','b','c']});
+  assert.deepEqual(h.allowed(0),['a']);
+  h.api.state.participantTechnicians=['b','c'];
+  assert.throws(()=>h.api.buildParticipants([{serviceId:normalService,quantity:1}],true),{code:'BOOKING_PRIMARY_TECHNICIAN_REQUIRED'});
+  h.api.state.participantTechnicians=['a','c'];
+  assert.throws(()=>h.api.buildParticipants([{serviceId:femaleService,quantity:1}],true));
+  h.api.state.participantTechnicians=['a','a'];
+  assert.throws(()=>h.api.buildParticipants([{serviceId:normalService,quantity:1}],true),{code:'DUPLICATE_PARTICIPANT_TECHNICIAN'});
+});
+
+test('AC505-037: individual exception still allows ordinary technician; explicit empty designation does not force stale legacy ID',async()=>{
+  const h=await groupChoiceHarness({required:false,checked:['c'],dated:['a','b','c']});
+  assert.deepEqual(h.allowed(0),['c']);
+  const empty=await groupChoiceHarness({required:true,ids:[],checked:['c'],dated:['c']});
+  assert.deepEqual(empty.allowed(0),['c']);
+  assert.equal(empty.api.state.requirePrimaryTechnician,false);
+});
+
+test('AC505-038: legacy singleton remains fixed and female-only choices are hidden for fixed male technician',async()=>{
+  const h=await groupChoiceHarness({ids:null,checked:['a'],dated:['a','b','c']});
+  assert.equal(h.api.state.participantTechnicians[0],'a');
+  assert.equal(h.api.primaryTechnicianOffers(femaleService),false);
+  assert.deepEqual(h.allowed(0),['a']);
+});
+
+test('AC505-039: unselected companion and revoked designation cannot be submitted even if stale draft state retained the IDs',async()=>{
+  const h=await groupChoiceHarness({dated:['b','c']});
+  h.api.state.participantTechnicians=['b','c'];
+  assert.throws(()=>h.api.buildParticipants([{serviceId:normalService,quantity:1}],true),{code:'BOOKING_TECHNICIAN_UNAVAILABLE'});
+  h.api.state.participantTechnicians=['b',''];
+  h.api.state.participantOnsite[1]='general';
+  assert.deepEqual(Array.from(h.api.buildParticipants([{serviceId:normalService,quantity:1}],true),p=>p.technicianId),['b',null]);
+  const revoked=await groupChoiceHarness({roster:['a','c'],dated:['a','b','c'],checked:['c']});
+  revoked.api.state.participantTechnicians=['b','c'];
+  assert.throws(()=>revoked.api.buildParticipants([{serviceId:normalService,quantity:1}],true),{code:'BOOKING_PRIMARY_TECHNICIAN_REQUIRED'});
+  revoked.api.reconcileParticipantTechnicians();
+  assert.equal(revoked.api.state.participantTechnicians[0],'');
+});
+
+test('AC505-042: ending access clears explicitly selected multi-activity and guest roster assignments',async()=>{
+  const h=await groupChoiceHarness({checked:['c'],dated:['b','c']});
+  h.api.state.participantTechnicians=['b','c'];
+  h.listeners.get('member:access-ended')();
+  assert.deepEqual(Array.from(h.api.state.participantTechnicians),['','']);
+  assert.equal(h.api.hasChosenPrimary(),false);
+  assert.deepEqual(h.allowed(0),[]);
+  assert.deepEqual(h.allowed(1),[]);
+});

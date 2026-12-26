@@ -589,3 +589,42 @@ for(const allow of [true,false])test('AC894-608: explicitly checked male guest s
 
  }finally{f.dom.window.close();}
 });
+
+test('AC505-041: actual group form keeps the second activity designation and limits named guest choices to the checked roster',async()=>{
+ const normal='20000000-0000-4000-8000-000000000071',restricted='20000000-0000-4000-8000-000000000072';
+ const f=await setup(2,3,[],{
+  settings:{primaryTechnicianId:'tech-1',primaryTechnicianIds:['tech-1','tech-2'],requirePrimaryTechnician:true,
+   memberTechnicianRestricted:true,allowMemberOnsiteGeneral:true,allowMemberOnsiteFemale:true},
+  technicians:[
+    {technicianId:'tech-1',name:'10號',gender:'male',isActive:true},
+    {technicianId:'tech-2',name:'37號',gender:'female',isActive:true},
+    {technicianId:'tech-3',name:'50號',gender:'female',isActive:true}
+  ],
+  services:[
+    {serviceId:normal,title:'一般服務',durationMinutes:40,priceAmount:800,isActive:true},
+    {serviceId:restricted,title:'限定服務',durationMinutes:60,priceAmount:900,isActive:true,femaleRequiresFemaleTechnician:true}
+  ]
+ });
+ try{
+  const w=f.w,date='2099-12-01';
+  w.document.getElementById('bookingDate').value=date;
+  w.dispatchEvent(new w.CustomEvent('booking:date-technicians-updated',{detail:{date,technicianIds:['tech-1','tech-2','tech-3'],selectedTechnicianIds:['tech-3']}}));
+  const change=(i,selector,value)=>{const e=f.card(i).querySelector(selector);e.value=value;e.dispatchEvent(new w.Event('change',{bubbles:true}));};
+  const staff=i=>f.card(i).querySelector('.participant-technician-field select');
+  change(0,'.participant-gender-field select','female');
+  assert.equal(staff(0).disabled,false);assert.equal(staff(0).value,'');
+  assert.deepEqual([...staff(0).options].map(o=>o.value).filter(Boolean),['tech-1','tech-2']);
+  w.dispatchEvent(new w.CustomEvent('booking:selection-changed',{detail:{items:[{serviceId:restricted,quantity:1}]}}));
+  assert.deepEqual([...staff(0).options].map(o=>o.value).filter(Boolean),['tech-2']);
+  change(0,'.participant-technician-field select','tech-2');
+  change(1,'.participant-gender-field select','female');
+  assert.deepEqual([...staff(1).options].map(o=>o.value).filter(Boolean),['tech-3']);
+  change(1,'.participant-technician-field select','tech-3');
+  [...f.card(1).querySelectorAll('.service-add-button')].find(b=>b.getAttribute('aria-label').includes('一般服務')).click();
+  assert.equal(staff(0).value,'tech-2');
+  await w.BookingSystem.request({},'member','fixture','user.booking.slots',{items:[{serviceId:restricted,quantity:1}],bookingDate:date});
+  const query=f.calls.filter(c=>c.action==='user.booking.group.slots').at(-1);
+  assert.ok(query);
+  assert.deepEqual(Array.from(query.payload.participants,p=>p.technicianId),['tech-2','tech-3']);
+ }finally{f.dom.window.close();}
+});
