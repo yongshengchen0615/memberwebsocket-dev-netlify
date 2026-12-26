@@ -22,7 +22,7 @@ test('AC505-054 PG17 persisted booking guard checks selected exclusive first mem
   `);
   await db.exec(fs.readFileSync(path.join(migrations,'20261226000200_member_primary_first_participant.sql'),'utf8'));
   const migration='20261226033100_booking_activity_exclusive_member_guard.sql';
-  if(fs.existsSync(path.join(migrations,migration)))await db.exec(fs.readFileSync(path.join(migrations,migration),'utf8'));
+  await db.exec(fs.readFileSync(path.join(migrations,migration),'utf8'));
   const write=async(member,firstId,guestId=undefined)=>db.transaction(async tx=>{
    await tx.query('insert into bookings values($1,$2,$3,$4)',[booking,member,firstId,guestId===undefined?1:2]);
    if(guestId!==undefined){

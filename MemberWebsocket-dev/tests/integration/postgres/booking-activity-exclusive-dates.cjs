@@ -57,7 +57,7 @@ test('AC505-053 PG17 multi-designation dates use verified member and merchant, n
    await db.exec(tail.slice(0,closing.index+closing[0].length));
   }
   await db.exec(read('20261224006100_member_optional_date_projection.sql'));
-  if(fs.existsSync(path.join(migrations,migration)))await db.exec(read(migration));
+  await db.exec(read(migration));
   const get=async(member=m,shop=tenant)=>(await db.query(
     'select public.platform_member_exclusive_booking_dates($1,$2,$3,$4) v',[shop,member,'2099-04-01','2099-04-02'])).rows[0].v;
   await t.test('second exclusive worker on duty keeps first date open, including overnight carryover',async()=>{
@@ -70,6 +70,12 @@ test('AC505-053 PG17 multi-designation dates use verified member and merchant, n
    assert.equal(v.available['2099-04-01'].includes('Foreign'),false);
    assert.equal(v.rosterHours.source,'roster');
    assert.ok(v.hoursByDate['2099-04-01']);
+   const args=[tenant,m,'2099-04-01','2099-04-02'];
+   const dates=(await db.query('select public.platform_member_booking_date_technicians($1,$2,$3,$4) v',args)).rows[0].v;
+   const closed=(await db.query('select public.platform_member_booking_technician_closed_dates($1,$2,$3,$4) v',args)).rows[0].v;
+   assert.deepEqual(dates.selectable,v.selectable);
+   assert.deepEqual(closed.primaryDates,v.primaryDates);
+   assert.equal(Object.hasOwn(closed,'workingIds'),false,'closure only returns dates and hours');
   });
   await t.test('suspension and member roster restriction cannot reopen with ordinary coworker only',async()=>{
    await db.exec(`insert into platform_private.technician_applications values('${tenant}','${b}','suspended',false)`);
