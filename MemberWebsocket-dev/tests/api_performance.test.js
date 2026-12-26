@@ -477,3 +477,57 @@ test('AC447-003: point ticket allowance uses authenticated member and Taipei day
   assert.equal(rejection.status,409);
   assert.equal(rejection.code,'POINT_TICKET_DAILY_LIMIT_REACHED');
 });
+
+test('AC447-05-edge: point ticket retries reach the idempotent RPC after a lower cap, new batches still obey SQL limits', async () => {
+  const setting = {id:1, max_tickets_per_redemption:2};
+  const ticketIds = ['PT-9','PT-10'];
+  const client = database({rows:{
+    point_card_settings:[setting],
+    point_tickets:ticketIds.map(ticket_id=>({ticket_id,member_id:member.id,status:'used'})),
+  }});
+  const calls = [];
+  let rpcResult = {data:{alreadyApplied:false,globalMaxTicketsPerRedemption:2}};
+  client.rpc = async (name,args) => {
+    if (name==='consume_api_rate_limit') return {data:true};
+    calls.push([name,args]);
+    return rpcResult;
+  };
+  let handle;
+  const ctx = vm.createContext({
+    Deno:{serve:fn=>{handle=fn;},env:{get:()=>''}}, Response, TextEncoder, crypto:require('node:crypto').webcrypto,
+    hasCurrentTermsConsent:async()=>true,
+  });
+  const usage = fs.readFileSync(path.join(__dirname,'../supabase/functions/_shared/booking-ticket-usage.ts'),'utf8');
+  const edge = fs.readFileSync(path.join(__dirname,'../supabase/functions/pointcard-extension-api/index.ts'),'utf8');
+  vm.runInContext(stripTypeScriptTypes(usage.replace(/^export /gm,'')),ctx);
+  vm.runInContext(stripTypeScriptTypes(edge.replace(/^import .*\n/gm,''),{mode:'transform'}),ctx);
+  ctx.db = () => client;
+  ctx.memberIdentity = async () => identity;
+  const redeem = async (requestId='POINT-DAY-DIRECT',ids=ticketIds) => {
+    const body = JSON.stringify({operation:'member.redeem',bookingId:'no-booking',requestId,ticketIds:ids});
+    const response = await handle(new Request('https://test.invalid/',{method:'POST',body}));
+    const result = await response.json();
+    assert.equal(response.status,result.status);
+    return result;
+  };
+  assert.equal((await redeem()).data.alreadyApplied,false);
+  setting.max_tickets_per_redemption = 1;
+  rpcResult = {data:{alreadyApplied:true,globalMaxTicketsPerRedemption:2}};
+  const replay = await redeem();
+  assert.equal(replay.status,200);
+  assert.equal(replay.data.alreadyApplied,true);
+  assert.equal(replay.data.maxTicketsPerRedemption,2);
+  assert.deepEqual(replay.data.tickets.map(t=>t.ticketId),ticketIds);
+  const expected = ['redeem_member_tickets_for_booking_request',{
+    p_line_user_id:identity.lineUserId,p_booking_id:null,p_kind:'points',p_refs:ticketIds,p_request_id:'POINT-DAY-DIRECT',p_location:null,
+  }];
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)),[expected,expected]);
+  for (const [code,ids] of [['TICKET_BATCH_LIMIT_EXCEEDED',['PT-11','PT-12']],['POINT_TICKET_DAILY_LIMIT_REACHED',['PT-11']]]) {
+    rpcResult = {error:{message:code}};
+    const fresh = await redeem('FRESH-'+code,ids);
+    assert.equal(fresh.status,409);
+    assert.equal(fresh.error.code,code);
+    assert.equal(calls.at(-1)[1].p_request_id,'FRESH-'+code);
+  }
+  assert.equal(calls.length,4);
+});

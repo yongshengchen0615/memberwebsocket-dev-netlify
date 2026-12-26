@@ -129,7 +129,7 @@ async function memberSetting(origin: string | null, body: Json) {
     if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 0 || limit > 50)
       throw new ApiError(500,"DATABASE_ERROR","無法讀取集點卡使用上限。");
     setting.maxTicketsPerRedemption = limit;
-    if (limit > 0) {
+    if (setting.maxTicketsPerRedemption > 0) {
       const usage = await supabase.rpc("booking_point_ticket_daily_usage", {
         p_member_id: member.data.id, p_booking_date: taipeiSettingsDate(), p_exclude_booking_id: null,
       });
@@ -152,9 +152,7 @@ async function redeemTickets(origin: string | null, body: Json) {
   const supabase = db();
   const identity = await memberIdentity(supabase, body);
   const setting = await globalSetting(supabase);
-  if (setting.maxTicketsPerRedemption > 0 && ticketIds.length > setting.maxTicketsPerRedemption) {
-    throw new ApiError(409, "TICKET_BATCH_LIMIT_EXCEEDED", `每日最多可使用 ${setting.maxTicketsPerRedemption} 張票券。`);
-  }
+  // The RPC matches a previous request before checking the current cap for fresh redemptions.
   await consumeRateLimit(supabase, identity.lineUserId, true, ticketIds.length);
   const memberRow = await supabase.from("members").select("id,status,membership_status").eq("line_user_id", identity.lineUserId).single();
   if (memberRow.error || memberRow.data?.status !== "active" || memberRow.data?.membership_status !== "active") throw new ApiError(403, "MEMBERSHIP_REQUIRED", "請先完成會員加入。");
