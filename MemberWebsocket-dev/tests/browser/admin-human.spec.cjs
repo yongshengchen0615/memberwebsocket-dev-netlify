@@ -2780,7 +2780,7 @@ test('BOOKING_NO_SHOW_GRACE_LIVE — elapsed appointment prompts manual review w
  expect(b.status).toBe('confirmed');
 });
 
-test('BOOKING_LINE_REPLY_MEMBER_NOTICE — ordinary admin sees only LINE reply member confirmation at expanded tail',async({page:p},info)=>{
+test('BOOKING_LINE_REPLY_MEMBER_NOTICE — retired LINE reply notice is not shown even with stale historical fields',async({page:p},info)=>{
  if(typeof p.setViewportSize==='function')await p.setViewportSize({width:390,height:900});
  seedBooking(info.fixture,'confirmed');
  const original=info.fixture.bookings[0];
@@ -2791,16 +2791,13 @@ test('BOOKING_LINE_REPLY_MEMBER_NOTICE — ordinary admin sees only LINE reply m
  await p.locator('[data-booking-filter="confirmed"]').click();
  const row=p.locator('#bookingAdminQueue [data-booking-id="booking-1"]');
  const notice=row.locator(':scope > .booking-line-reply-member-notice');
- await expect(notice).toHaveCount(1);
- await expect(notice).toBeHidden();
+ await expect(notice).toHaveCount(0);
  await expect(p.locator('#bookingAdminQueue [data-booking-id="booking-manual"] .booking-line-reply-member-notice')).toHaveCount(0);
  await row.locator('summary').click();
- await expect(notice).toBeVisible();
- await expect(notice).toContainText('2026/12/25 17:00｜已送出');
- expect(await notice.evaluate(el=>el.parentElement.lastElementChild===el)).toBe(true);
+ await expect(notice).toHaveCount(0);
  expect(await row.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
  await row.locator('summary').click();
- await expect(notice).toBeHidden();
+ await expect(notice).toHaveCount(0);
  expect(calls(info.fixture,'admin.booking.status.update')).toHaveLength(0);
 });
 

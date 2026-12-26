@@ -619,8 +619,6 @@
     if (row.memberNote) appendNote(article, `會員備註：${row.memberNote}`, false);
     if (row.adminNote) appendNote(article, `管理端說明：${row.adminNote}`, true);
 
-
-    window.BookingLineReplyNotice?.append(article,row);
     return article;
   }
 

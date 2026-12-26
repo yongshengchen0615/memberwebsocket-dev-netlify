@@ -1,4 +1,3 @@
-import { readLineReplyMemberNotices } from './line-reply-member-notice-records.mjs';
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.57.0';
 import { verifiedFrontdeskReplacements } from './admin-booking-day-copy.ts';
 import { localTimestamp } from './booking-hours.ts';
@@ -55,8 +54,6 @@ export async function adminCancellationRecords(
   const rows = result.data || [];
   const replacements=view==='history'?await verifiedFrontdeskReplacements(supabase,rows,
     ()=>createError(500,"DATABASE_ERROR","無法確認已取消預約的櫃檯來源。")):new Set<string>();
-  const notices = view==='history' ? await readLineReplyMemberNotices(supabase, rows
-    .filter((row:any)=>row.confirmed_by==='system:line-quoted-reply'&&row.confirmed_at).map((row:any)=>String(row.id))) : new Map();
   const bookingIds = rows.map((row: any) => row.id);
   async function related(table:string,columns:string,key:string,ids:string[],order:string,message:string){
     if (!ids.length) return [];
@@ -158,7 +155,6 @@ export async function adminCancellationRecords(
 
     return {
       ...cancellationClient(row),
-      ...(notices.get(String(row.id))?.length?{lineReplyMemberNotices:notices.get(String(row.id))}:{}),
       ...(view==='history'?{
         startAt:localTimestamp(row.start_at),endAt:localTimestamp(row.end_at),
         frontdeskReplacement:replacement,

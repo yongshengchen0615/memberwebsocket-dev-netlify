@@ -250,7 +250,7 @@ const normalizeGrantInput = value => {
   if(Object.hasOwn(value,'technician'))grants.technician=value.technician;
   return grants;
 };
-export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdentity = verifyIdentity, trustedAdminChannelId = async () => null, trustedPlatformChannelId = async () => null, encryptionKey, allowedOrigins, fetchImpl = fetch, publicSupabaseUrl, verifiedMemberOaBindingsJson = '', allowedActions = null, registerNativeSnapshot = /** @type {((tenant: {tenantId:string, features:Record<string,boolean>, entitlements:Record<string,unknown>}, args:Record<string,unknown>, review:Record<string,unknown>)=>Promise<Record<string,unknown>>) | null} */ (null), readNativeReceiptOptions = /** @type {((tenant: {tenantId:string, features:Record<string,boolean>, entitlements:Record<string,unknown>}, receiptId:string)=>Promise<Record<string,unknown>>) | null} */ (null), readNativeReceiptUrl = /** @type {((tenant: {tenantId:string}, input:Record<string,string>)=>Promise<Record<string,unknown>>) | null} */ (null), readNativeReceiptList = /** @type {((tenant: {tenantId:string})=>Promise<Record<string,unknown>>) | null} */ (null), readNativeBookingBenefitCatalog = /** @type {((tenant:{tenantId:string,features:Record<string,boolean>,entitlements:Record<string,unknown>},input:{bookingId:string,expectedUpdatedAt:string,benefits?:Array<{kind:'points'|'event',id:string}>})=>Promise<{booking:Record<string,unknown>,catalog:Record<string,unknown>}>) | null} */ (null), readNativeBookingRecordDetail = /** @type {((tenant:{tenantId:string},input:{bookingId:string,expectedUpdatedAt:string})=>Promise<Record<string,unknown>>) | null} */ (null), readNativeBookingStatusRecords = /** @type {((tenant:{tenantId:string},view:'confirmed'|'completed'|'no_show'|'all')=>Promise<unknown[]>) | null} */ (null), readNativeCancellationRecords = /** @type {((tenant:{tenantId:string},view:'requests'|'history')=>Promise<unknown[]>) | null} */ (null), readNativeLineReplyMemberNotices = /** @type {((tenant:{tenantId:string},ids:string[])=>Promise<Map<string,Array<{status:string,time:string}>>>) | null} */ (null), readNativeBookingDay = /** @type {((tenant: {tenantId:string}, date: string)=>Promise<Record<string,unknown>>) | null} */ (null), readNativePhoneSlots = /** @type {((tenant: {tenantId:string}, input: Record<string,unknown>)=>Promise<Record<string,unknown>>) | null} */ (null), registerNativePhoneBooking = /** @type {((args:Record<string,unknown>, quote:Record<string,unknown>)=>Promise<Record<string,unknown>>) | null} */ (null), readNativeGrantNoticePresets = /** @type {((tenant:{tenantId:string})=>Promise<Record<string,unknown>>) | null} */ (null), sendNativeGrantNotice = /** @type {typeof import('../api/index.ts').default.sendNativeGrantNotice | null} */ (null), readNativeMemberWorkspace = /** @type {((tenant: {tenantId:string, features:Record<string,boolean>},action: string, input: Record<string,unknown>)=>Promise<any>) | null} */ (null), readNativeBookingSummary = /** @type {((tenant:{tenantId:string}, includeSnapshots:boolean)=>Promise<{pendingCount:number,accessibleReceiptPendingCount:number,confirmedCount:number}>) | null} */ (null), readNativeSyncRevision = /** @type {((tenant:{tenantId:string, features:Record<string,boolean>, entitlements?:Record<string,unknown>, settingsOnly?:boolean})=>Promise<string>) | null} */ (null), readNativeTodayPoints = /** @type {((tenant:{tenantId:string})=>Promise<number>) | null} */ (null), renderTechnicianReviewNotice = /** @type {typeof import("./technician-review-notice.ts").renderTechnicianReviewNotice | null} */ (null) }) {
+export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdentity = verifyIdentity, trustedAdminChannelId = async () => null, trustedPlatformChannelId = async () => null, encryptionKey, allowedOrigins, fetchImpl = fetch, publicSupabaseUrl, verifiedMemberOaBindingsJson = '', allowedActions = null, registerNativeSnapshot = /** @type {((tenant: {tenantId:string, features:Record<string,boolean>, entitlements:Record<string,unknown>}, args:Record<string,unknown>, review:Record<string,unknown>)=>Promise<Record<string,unknown>>) | null} */ (null), readNativeReceiptOptions = /** @type {((tenant: {tenantId:string, features:Record<string,boolean>, entitlements:Record<string,unknown>}, receiptId:string)=>Promise<Record<string,unknown>>) | null} */ (null), readNativeReceiptUrl = /** @type {((tenant: {tenantId:string}, input:Record<string,string>)=>Promise<Record<string,unknown>>) | null} */ (null), readNativeReceiptList = /** @type {((tenant: {tenantId:string})=>Promise<Record<string,unknown>>) | null} */ (null), readNativeBookingBenefitCatalog = /** @type {((tenant:{tenantId:string,features:Record<string,boolean>,entitlements:Record<string,unknown>},input:{bookingId:string,expectedUpdatedAt:string,benefits?:Array<{kind:'points'|'event',id:string}>})=>Promise<{booking:Record<string,unknown>,catalog:Record<string,unknown>}>) | null} */ (null), readNativeBookingRecordDetail = /** @type {((tenant:{tenantId:string},input:{bookingId:string,expectedUpdatedAt:string})=>Promise<Record<string,unknown>>) | null} */ (null), readNativeBookingStatusRecords = /** @type {((tenant:{tenantId:string},view:'confirmed'|'completed'|'no_show'|'all')=>Promise<unknown[]>) | null} */ (null), readNativeCancellationRecords = /** @type {((tenant:{tenantId:string},view:'requests'|'history')=>Promise<unknown[]>) | null} */ (null), readNativeBookingDay = /** @type {((tenant: {tenantId:string}, date: string)=>Promise<Record<string,unknown>>) | null} */ (null), readNativePhoneSlots = /** @type {((tenant: {tenantId:string}, input: Record<string,unknown>)=>Promise<Record<string,unknown>>) | null} */ (null), registerNativePhoneBooking = /** @type {((args:Record<string,unknown>, quote:Record<string,unknown>)=>Promise<Record<string,unknown>>) | null} */ (null), readNativeGrantNoticePresets = /** @type {((tenant:{tenantId:string})=>Promise<Record<string,unknown>>) | null} */ (null), sendNativeGrantNotice = /** @type {typeof import('../api/index.ts').default.sendNativeGrantNotice | null} */ (null), readNativeMemberWorkspace = /** @type {((tenant: {tenantId:string, features:Record<string,boolean>},action: string, input: Record<string,unknown>)=>Promise<any>) | null} */ (null), readNativeBookingSummary = /** @type {((tenant:{tenantId:string}, includeSnapshots:boolean)=>Promise<{pendingCount:number,accessibleReceiptPendingCount:number,confirmedCount:number}>) | null} */ (null), readNativeSyncRevision = /** @type {((tenant:{tenantId:string, features:Record<string,boolean>, entitlements?:Record<string,unknown>, settingsOnly?:boolean})=>Promise<string>) | null} */ (null), readNativeTodayPoints = /** @type {((tenant:{tenantId:string})=>Promise<number>) | null} */ (null), renderTechnicianReviewNotice = /** @type {typeof import("./technician-review-notice.ts").renderTechnicianReviewNotice | null} */ (null) }) {
   const moduleCredentials = async (current, feature) => {
     const stored=await db.rpc('platform_module_credentials',{p_tenant_id:current.id,p_feature:feature});
     if(stored.error)throw databaseError(stored.error);
@@ -740,30 +740,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
               p_slug:tenant.business,p_session_hash:digest,p_date:body.date,
             });
             if(result.error)throw databaseError(result.error);
-            // Only IDs in the already authorized same-shop date result. No
-            // browser-supplied IDs or additional permissions; recheck the session
-            // after the supplementary notification history read.
             const data=result.data;
-            if(readNativeLineReplyMemberNotices&&Array.isArray(data?.bookings)&&uuid.test(tenant.tenantId)){
-              const ids=data.bookings.filter(row=>row?.status==='confirmed'&&typeof row.bookingId==='string'&&uuid.test(row.bookingId))
-                .map(row=>row.bookingId);
-              if(ids.length){
-                const notices=await readNativeLineReplyMemberNotices({tenantId:tenant.tenantId},ids);
-                const session=await db.rpc('platform_root_merchant_workbench_session',{
-                  p_slug:tenant.business,p_surface:'admin',p_session_hash:digest,
-                });
-                if(session.error)throw databaseError(session.error);
-                const live=session.data;
-                if(live?.tenantId!==tenant.tenantId||live.actor!==tenant.actor||live.business!==tenant.business)
-                  throw new PlatformError(401,'WORKBENCH_SESSION_INVALID','工作台登入已失效，請重新開啟。');
-                if(live.settingsOnly===true||live.features?.booking!==true)
-                  throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通預約功能。');
-                return json({ok:true,data:{...data,bookings:data.bookings.map(row=>{
-                  const records=ids.includes(row.bookingId)?notices.get(row.bookingId):undefined;
-                  return records?.length?{...row,lineReplyMemberNotices:records}:row;
-                })}});
-              }
-            }
             return json({ok:true,data});
           }
           if(bookingServiceRead||bookingServiceEdit){
@@ -2319,42 +2296,10 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         }
         return json({ok:true,data:{profile:{displayName:identity.displayName},features:FEATURES,...workspace}});
       }
-      if(body.action==='platform.root.mobilerun.reply.label'){
-        if(publicSupabaseUrl!=='https://bmwhojszsnxliekkhrka.supabase.co')
-          throw new PlatformError(404,'ACTION_NOT_FOUND','LINE 預約回覆辨識僅在測試環境開放。');
-        if(Object.keys(body).some(key=>!['action','idToken','tenantId','recordId','revision','confirmed'].includes(key))||
-          !validId(body.tenantId)||!validId(body.recordId)||!validId(body.revision)||typeof body.confirmed!=='boolean')
-          throw new PlatformError(400,'RELAY_REPLY_INVALID','請確認回覆標記。');
-        const auth=await db.rpc('platform_is_super_admin',{p_actor:actor});
-        if(auth.error)throw databaseError(auth.error);
-        if(auth.data!==true)throw new PlatformError(403,'PLATFORM_ADMIN_REQUIRED','僅總管理員可校正回覆。');
-        const result=await db.rpc('platform_mobilerun_reply_review_label',{p_actor:actor,p_tenant:body.tenantId,p_record:body.recordId,p_revision:body.revision,p_confirmed:body.confirmed});
-        if(result.error)throw databaseError(result.error);
-        return json({ok:true,data:result.data});
-      }
-      if(['platform.mobilerun.reply.read','platform.mobilerun.reply.save','platform.root.mobilerun.reply.read','platform.root.mobilerun.reply.save'].includes(body.action)){
-        if(publicSupabaseUrl!=='https://bmwhojszsnxliekkhrka.supabase.co')
-          throw new PlatformError(404,'ACTION_NOT_FOUND','LINE 預約回覆辨識僅在測試環境開放。');
-        const root=body.action.startsWith('platform.root.'),save=body.action.endsWith('.save');
-        if(root){
-          const auth=await db.rpc('platform_is_super_admin',{p_actor:actor});
-          if(auth.error)throw databaseError(auth.error);
-          if(auth.data!==true)throw new PlatformError(403,'PLATFORM_ADMIN_REQUIRED','僅總管理員可管理商家。');
-        }
-        const tenantId=root?body.tenantId:scopedMerchantId;
-        const allowed=new Set(['action','idToken',root?'tenantId':'business',...(save?['enabled','intervalMinutes','destinations','revision']:[])]);
-        if(!validId(tenantId)||Object.keys(body).some(key=>!allowed.has(key))||
-          (save&&(typeof body.enabled!=='boolean'||!Number.isInteger(body.intervalMinutes)||body.intervalMinutes<1||body.intervalMinutes>1440||
-            (body.destinations!==undefined&&(!Array.isArray(body.destinations)||body.destinations.length>20||body.destinations.some(id=>!validId(id))||
-            new Set(body.destinations).size!==body.destinations.length))||(body.revision!==null&&!validId(body.revision)))))
-          throw new PlatformError(400,'RELAY_REPLY_INVALID','請確認聊天室與檢查分鐘數。');
-        const result=await db.rpc('platform_mobilerun_reply_settings',{
-          p_actor:actor,p_tenant:tenantId,p_issued_at:new Date(identity.issuedAtMs).toISOString(),
-          p_root:root,p_action:save?'save':'read',p_enabled:save?body.enabled:null,p_interval:save?body.intervalMinutes:null,
-          p_destinations:save?(body.destinations??null):null,p_revision:save?body.revision:null
-        });
-        if(result.error)throw databaseError(result.error);
-        return json({ok:true,data:result.data});
+      // A cached client must not reactivate or read a withdrawn feature.
+      if(['platform.mobilerun.reply.read','platform.mobilerun.reply.save','platform.root.mobilerun.reply.read',
+          'platform.root.mobilerun.reply.save','platform.root.mobilerun.reply.label'].includes(body.action)){
+        throw new PlatformError(410,'RELAY_REPLY_RETIRED','此功能目前暫不開放。');
       }
       if (body.action === 'platform.settings.access') {
         const settings=await scopedSettings();

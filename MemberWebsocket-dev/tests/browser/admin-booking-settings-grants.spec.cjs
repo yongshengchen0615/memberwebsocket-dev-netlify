@@ -105,40 +105,20 @@ test('booking load timeout gives a usable error and the next refresh recovers',a
 });
 
 
-test('merchant reply settings use one verified shop and clear stale response after a grant revoke',async({page},info)=>{
- const data=fixture();
- data.features={membership:true,booking:true};
+test('merchant booking settings no longer expose recognition, including cached preview capability and grant changes',async({page},info)=>{
+ const data=fixture();data.features={membership:true,booking:true};
  data.operatorCapabilities={bookingSettings:{shared:true,messages:false,risk:false}};
- const id='20000000-0000-4000-8000-000000000001';
- data.replySettings={enabled:false,intervalMinutes:60,revision:null,rooms:[{id,name:'合成櫃檯群',selected:false}],reviews:[{checkedAt:'2026-12-23T10:00:00Z',reason:'source_unverified',count:1}]};
+ data.replySettings={enabled:true,intervalMinutes:60,revision:'old',rooms:[{id:'old',name:'合成櫃檯群'}]};
  host.sessions.set(info.testId,data);
  await page.setViewportSize({width:320,height:780});
  await page.route('https://**',route=>route.abort());
  await page.goto(host.base+'/admin/?replySettingsScope=1&run='+encodeURIComponent(info.testId));
  await page.locator('#bookingTab').click();
  await page.locator('#bookingAdminSettingsSubtab').click();
- const section=page.locator('#bookingReplySettings');
- await expect(section).toBeVisible();
- expect(data.calls.some(c=>c.action==='platform.mobilerun.reply.read')).toBe(false);
- await section.locator('summary').click();
- const enabled=section.getByRole('checkbox',{name:'啟用 LINE 預約回覆辨識'});
- await expect(enabled).toBeEnabled();await expect(enabled).not.toBeChecked();
- await expect(section).toContainText('回覆來源待人工確認');
- await expect(section).toContainText('目前儲存設定不會啟動手機或通知會員');
- await enabled.check();await section.getByRole('spinbutton',{name:'檢查間隔（分鐘）'}).fill('25');
- await expect(section.getByRole('checkbox',{name:'合成櫃檯群'})).toHaveCount(0);
- await expect(section).toContainText('自動沿用此商家已設定的所有預約轉傳聊天室（1 個）');
- await section.getByRole('button',{name:'儲存',exact:true}).click();
- await expect(section).toContainText('已儲存辨識設定');
- const saved=data.calls.find(c=>c.action==='platform.mobilerun.reply.save');
- expect(saved.payload).toEqual({business:'fixture-merchant',idToken:'local-fixture',enabled:true,intervalMinutes:25,revision:null});
- expect(await section.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
- let release;data.hold={action:'platform.mobilerun.reply.read',wait:new Promise(r=>release=r)};
- await section.getByRole('button',{name:'重新讀取',exact:true}).click();
- await expect.poll(()=>data.calls.filter(x=>x.action==='platform.mobilerun.reply.read').length).toBe(2);
+ await expect(page.locator('#bookingReplySettings')).toHaveCount(0);
+ await expect(page.getByText('LINE 預約回覆辨識',{exact:true})).toHaveCount(0);
  data.operatorCapabilities.bookingSettings.shared=false;
  await page.evaluate(d=>window.BusinessWorkspace.apply(d),{features:data.features,business:{slug:'fixture-merchant',name:'測試商家'},operatorCapabilities:data.operatorCapabilities});
- await expect(section).toBeHidden();release();
- await expect(section).toBeHidden();
- expect(data.calls.filter(x=>x.action==='platform.mobilerun.reply.save')).toHaveLength(1);
+ await expect(page.locator('#bookingReplySettings')).toHaveCount(0);
+ expect(data.calls.filter(x=>x.action.includes('platform.mobilerun.reply.'))).toHaveLength(0);
 });

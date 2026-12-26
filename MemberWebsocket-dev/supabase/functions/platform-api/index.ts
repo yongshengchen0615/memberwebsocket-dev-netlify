@@ -1,4 +1,3 @@
-import { readLineReplyMemberNotices } from '../_shared/line-reply-member-notice-records.mjs';
 import { readScopedSyncRevision } from '../_shared/sync-revision.mjs';
 import { loadAdminBookingBadgeCounts, loadTodayPointGrants } from '../_shared/admin-overview-stats.mjs';
 import { editableBenefitContext, validateAdminBenefitChoices } from '../_shared/admin-booking-benefits.ts';
@@ -65,8 +64,6 @@ export const handler = createPlatformHandler({
   },
   readNativePhoneSlots: bookingApi.readNativePhoneSlots,
   registerNativePhoneBooking: bookingApi.registerNativePhoneBooking,
-  readNativeLineReplyMemberNotices: (tenant,ids) => readLineReplyMemberNotices(
-    db.schema('business_'+tenant.tenantId.replaceAll('-','')),ids),
   readNativeBookingDay: (tenant,date) => adminDayBookingCopy(
     db.schema('business_'+tenant.tenantId.replaceAll('-','')) as unknown as Parameters<typeof adminDayBookingCopy>[0],
     date,databaseError,(status,code,message)=>new PlatformError(status,code,message),
