@@ -656,8 +656,12 @@
         const renderingPractice=practice;
         const reservationDetails = window.TicketBookingSelections?.createTicketReservationDisclosure({
           title: offer.ticketTitle,
-          bookingSelections: renderingPractice ? offer.bookingSelections.filter(row=>!renderingPractice.cancelled.has(reservationKey('booking',row,offer))) : offer.bookingSelections,
-          pendingSnapshots: renderingPractice ? offer.pendingSnapshots.filter(row=>!renderingPractice.cancelled.has(reservationKey('snapshot',row,offer))) : offer.pendingSnapshots,
+          bookingSelections: offer.bookingSelections,
+          pendingSnapshots: offer.pendingSnapshots,
+          ...(renderingPractice ? {
+            bookingSelections: offer.bookingSelections.filter(row=>!renderingPractice.cancelled.has(reservationKey('booking',row,offer))),
+            pendingSnapshots: offer.pendingSnapshots.filter(row=>!renderingPractice.cancelled.has(reservationKey('snapshot',row,offer)))
+          } : {}),
           expanded: expandedReservationTickets.has(`${offer.cardId}:${offer.rewardDbId || offer.rewardId || offer.thresholdStamps}`),
           onToggle: (open) => {
             if(renderingPractice!==practice)return;
