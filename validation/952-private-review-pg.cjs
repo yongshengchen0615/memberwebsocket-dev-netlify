@@ -20,13 +20,16 @@ test('AC952-R02 private redacted pairs in the existing merchant dialog',async t=
  const {captureProgress}=await import('./952-dual-shot-prototype.mjs');
  const {createPlatformHandler}=await import('../MemberWebsocket-dev/supabase/functions/_shared/platform-handler.mjs');
  const scope={tenantId,roomKey:'private-room',authorizationVersion:'v1',enabled:true,active:true};
+ const secondRoom={...scope,roomKey:'other-approved-room',authorizationVersion:'other-grant'};
  let time=Date.now(),rootAllowed=true;
  const store=await privateReviewStore({db,now:()=>time,retentionMs:300_000,
-  access:async({actor})=>({...scope,role:actor===undefined?'collector':actor===root&&rootAllowed?'root':'denied'})});
- const plans=Object.fromEntries(Array.from({length:10},(_,i)=>[i+1,scope]));
+  access:async({actor,roomKey})=>actor===undefined?
+   {...(roomKey===secondRoom.roomKey?secondRoom:scope),role:'collector'}:
+   {...scope,rooms:[scope,secondRoom],role:actor===root&&rootAllowed?'root':'denied'}});
+ const plans=Object.fromEntries(Array.from({length:10},(_,i)=>[i+1,i===8?secondRoom:scope]));
  const {entries}=fixture(10,plans);
  entries.forEach(({pair},index)=>{
-  pair.operation.authorizationVersion=scope.authorizationVersion;
+  pair.operation.authorizationVersion=plans[index+1].authorizationVersion;
   pair.first.capturedAt=time-60_000+index*1000;
   pair.nativeJump.performedAt=pair.first.capturedAt+1;
   pair.second.capturedAt=pair.first.capturedAt+2;
@@ -125,6 +128,8 @@ test('AC952-R02 private redacted pairs in the existing merchant dialog',async t=
   await button.click();await page.getByText('缺少原預約截圖，待確認',{exact:true}).waitFor();
   assert.equal(await page.locator('canvas').count(),0);
   assert.equal(await picker.locator('option').count(),10);assert.equal(reads-previous,2);
+  assert.match(await picker.locator('option').nth(0).textContent(),/聊天室 1/);
+  assert.match(await picker.locator('option').nth(1).textContent(),/聊天室 2/);
   await picker.selectOption('1');
   const frames=page.locator('canvas');await frames.nth(1).waitFor();
   assert.deepEqual(await page.locator('figcaption').allTextContents(),['引用預約回覆','原預約資料']);
@@ -160,4 +165,106 @@ test('AC952-R02 private redacted pairs in the existing merchant dialog',async t=
   assert.equal((await call({operationId:'op-1'})).status,404);
   assert.equal((await call({})).data.items.length,0);
  });
+});
+
+test('AC952-R03 scoped multi-room review, revocation, expiration and realistic list cardinality',async t=>{
+ const {db}=await disposable();t.after(()=>db.close());
+ const {privateReviewStore}=await import('./952-private-store.mjs');
+ const {saveSyntheticPair,syntheticFrames}=await import('./952-redacted-sample.mjs');
+ const {relayEvidenceResponse}=await import('../MemberWebsocket-dev/supabase/functions/_shared/relay-evidence-response.mjs');
+ const grants=Array.from({length:20},(_,i)=>({tenantId,active:true,enabled:true,roomKey:'room-'+i,authorizationVersion:'auth-'+i}));
+ const time=Date.now();let now=time,rows=grants,flip=false,reads=0;
+ const access=async({actor,roomKey})=>{
+  if(actor===undefined)return {...grants.find(g=>g.roomKey===roomKey),role:'collector',active:!flip||++reads%2!==0};
+  reads++;
+  return {tenantId,active:true,enabled:true,role:actor===root?'root':'denied',
+    rooms:flip&&reads%2===0?rows.slice(1):rows};
+ };
+ const clients=await Promise.all(Array.from({length:12},()=>db.connect()));
+ assert.equal(new Set(await Promise.all(clients.map(async c=>(await c.query('select pg_backend_pid() pid')).rows[0].pid))).size,12);
+ const queries=[];
+ const audited={...db,query:async(sql,args)=>{
+  if(sql.includes('isolated_952.review'))queries.push({sql,args});
+  return queries.length?clients[(queries.length-1)%clients.length].query(sql,args):db.query(sql,args);
+ }};
+ let retired=null;
+ const store=await privateReviewStore({db:audited,now:()=>now,retentionMs:300_000,access,retiredGrant:async()=>retired});
+ const {entries}=fixture(20,Object.fromEntries(grants.map((g,i)=>[i+1,g])));
+ for(const [i,entry] of entries.entries()){
+  const {pair}=entry;
+  pair.operation.authorizationVersion=grants[i].authorizationVersion;
+  pair.first.capturedAt=time-1000+i;
+  pair.nativeJump.performedAt=pair.first.capturedAt+1;
+  pair.second.capturedAt=pair.first.capturedAt+2;
+  if(i===0){
+   flip=true;reads=0;
+   assert.equal(await store.save(syntheticFrames(structuredClone(entry),1).pair),null);
+   assert.equal((await db.query('select count(*)::int n from isolated_952.review')).rows[0].n,0,'revoke during save rolls back both crops');
+   flip=false;
+  }
+  await saveSyntheticPair(store,entry,i+1);
+ }
+ const get=async(operationId=null,actor=root)=>relayEvidenceResponse(await store.read({tenantId,operationId,actor}),tenantId,operationId,now);
+ queries.length=0;
+ assert.equal(await get(null,staff),null);
+ assert.equal(queries.length,0,'an unauthorized viewer cannot even run cleanup');
+ const first=await get();
+ assert.equal(first?.items.length,20);
+ assert.deepEqual(first.items.map(i=>i.roomNumber),Array.from({length:20},(_,i)=>20-i));
+ assert.doesNotMatch(JSON.stringify(first),/room-|auth-|rgb|deviceId|native|sender|https?:|receipts/);
+ const detail=await get('op-20');
+ assert.equal(detail.roomNumber,20);assert.equal(detail.roomKey,first.roomKey);
+ assert.equal(detail.authorizationVersion,first.authorizationVersion);
+ assert.ok(detail.first&&detail.second);
+ assert.equal((await get('op-1')).roomNumber,1);
+ rows=grants.slice(1);
+ assert.equal(await get('op-1'),null);
+ assert.notEqual((await get('op-20')).authorizationVersion,first.authorizationVersion);
+ rows=[{...grants[0],authorizationVersion:'renewed'},...grants.slice(1)];
+ assert.equal(await get('op-1'),null);
+ for(const invalid of [[],[...grants,grants[0]],[grants[0],grants[0]],[{...grants[0],tenantId:other}],
+    [{...grants[0],enabled:false}],[{...grants[0],active:false}]]){
+  rows=invalid;assert.equal(await get(),null);
+ }
+ rows=grants;flip=true;reads=0;
+ assert.equal(await get('op-1'),null,'authorization changes between read and response');
+ assert.equal(await get(),null);flip=false;
+ // Historical rows are masked, metadata-only records. No real screenshots or traffic.
+ await db.query(`insert into isolated_952.review
+  (operation,tenant,room,auth_version,captured,expires,identity,receipts,missing)
+  select 'history-'||n,$1, 'room-'||(n%20), 'auth-'||(n%20),
+   $2::bigint-2000-n,$2::bigint-2000-n+300000,'fixture','{}','first'
+   from generate_series(1,40000) as series(n)`,[tenantId,time]);
+ await db.exec('analyze isolated_952.review');
+ queries.length=0;
+ const started=performance.now();
+ const batch=await Promise.all(Array.from({length:12},()=>get()));
+ const elapsed=performance.now()-started;
+ for(const list of batch)assert.deepEqual(list,first);
+ assert.equal(queries.length,12,'one bounded list query per read across all rooms');
+ assert.doesNotMatch(queries[0].sql,/first_image|second_image|receipts|delete/i);
+ const {sql,args}=queries[0];
+ const plan=(await db.query('explain (analyze,buffers,format json) '+sql,args)).rows[0]['QUERY PLAN'][0];
+ assert.match(JSON.stringify(plan),/review_scope/);
+ assert.doesNotMatch(JSON.stringify(plan),/Seq Scan/);
+ assert.equal(plan.Plan['Actual Rows'],20);
+ const imageQueries=queries.length;
+ assert.equal((await get('op-20')).roomNumber,20);
+ assert.equal(queries.length,imageQueries+1);
+ t.diagnostic('PG17 20 rooms / 40020 records / 12 concurrent connections '+elapsed.toFixed(1)+' ms, one list '+plan['Execution Time']+' ms, '+Buffer.byteLength(JSON.stringify(first))+' bytes, root shared hits '+plan.Plan['Shared Hit Blocks']);
+ const original={...grants[0]};
+ assert.equal(await store.purgeRetired(original),0);
+ grants[0].authorizationVersion='replacement';
+ retired={...original,revoked:true};
+ assert.equal(await store.purgeRetired(grants[0]),0);
+ assert.equal(await store.purgeRetired(grants[1]),0);
+ assert.equal(await store.purgeRetired({...original,tenantId:other}),0);
+ assert.equal(await store.purgeRetired(original),100);
+ assert.equal(await get('op-1'),null);
+ assert.equal((await get('op-2')).roomNumber,2);
+ now=time+300_000;
+ assert.equal(await get('op-20'),null);
+ assert.deepEqual((await get()).items,[]);
+ assert.equal(await store.purge(),100,'expiry cleanup is bounded even after a backlog');
+ assert.equal((await db.query('select count(*)::int n from isolated_952.review')).rows[0].n,39820);
 });

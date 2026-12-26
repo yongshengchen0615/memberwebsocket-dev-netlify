@@ -165,7 +165,7 @@ export function withPrivateEvidence(settings){
         article.style.cssText='min-width:0;margin:12px 0;padding:8px';
         content.append(picker,article);
         const display=new Intl.DateTimeFormat('zh-TW',{timeZone:'Asia/Taipei',dateStyle:'short',timeStyle:'medium',hour12:false});
-        list.items.forEach((item,i)=>picker.add(new Option((i+1)+'　'+display.format(item.capturedAt)+(item.missing?'　缺圖':''),String(i))));
+        list.items.forEach((item,i)=>picker.add(new Option((i+1)+'　'+(item.roomNumber?'聊天室 '+item.roomNumber+'　':'')+display.format(item.capturedAt)+(item.missing?'　缺圖':''),String(i))));
         viewer=mountPrivatePair(article,()=>scope,unavailable);
         let selection=0;
         async function choose(){
@@ -175,7 +175,7 @@ export function withPrivateEvidence(settings){
           await viewer.show(entry.operationId,async operationId=>{
             const row=await request('platform.root.mobilerun.evidence',{tenantId,operationId},current);
             if(!current()||selected!==selection||row?.capturedAt!==entry.capturedAt||row?.expiresAt!==entry.expiresAt||
-              row?.missing!==entry.missing||!matches(scope,row))return null;
+              row?.missing!==entry.missing||row?.roomNumber!==entry.roomNumber||!matches(scope,row))return null;
             return {...row,first:unpack(row.first),second:unpack(row.second)};
           });
           if(current()&&selected===selection&&!article.hasChildNodes())unavailable();

@@ -126,6 +126,11 @@ test('AC952-R02-02 root evidence responses project the selected crop only, never
   const read=(row,selected='op-a',time=20)=>relayEvidenceResponse(row,scope.tenantId,selected,time);
   assert.deepEqual(read(sample),{...scope,...header,first:crop,second:crop});
   assert.deepEqual(read({...scope,items:[sample]},null),{...scope,items:[header]});
+  assert.deepEqual(read({...sample,roomNumber:20}),{...scope,...header,roomNumber:20,first:crop,second:crop});
+  for(const roomNumber of [0,-1,21,'1',false,null,1.3]){
+    assert.equal(read({...sample,roomNumber}),null);
+    assert.equal(read({...scope,items:[{...sample,roomNumber}]},null),null);
+  }
   assert.deepEqual(read({...sample,missing:'second'}),{...scope,...header,missing:'second',first:null,second:null});
   assert.equal(read(sample,'op-b'),null);
   assert.equal(read(sample,'op-a',50),null);

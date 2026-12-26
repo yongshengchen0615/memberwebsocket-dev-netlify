@@ -257,3 +257,58 @@ test('AC952-R02-01: real relay receipt joins the private native proof, rechecks 
   assert.deepEqual(await notice(),[{status:'pending',recipient:h.memberLine}]);
   assert.equal(await one('select count(*)::int v from net.calls'),0);
 });
+
+test('AC952-R02-04: PG17 global UUID lookup matches the text oracle with bounded reads',async t=>{
+  const options=await disposable();
+  t.after(()=>options.db.close());
+  const {db,t:{id:tenant}}=await setup({...options,fullPlatform:true});
+  await install(db);
+  assert.match((await db.query('show server_version')).rows[0].server_version,/^17\./);
+  await db.query('insert into platform_private.mobilerun_booking_relay_lanes(tenant_id) values($1)',[tenant]);
+  // Deterministic fixture. The insert trigger assigns random references, so
+  // replace them with boundary cases only inside this disposable database.
+  const exact='e12899ab-cdef-4abc-8def-123456789012', digits=exact.replaceAll('-','');
+  const lower='00000000-0000-0000-0000-000000000000',upper='ffffffff-ffff-ffff-ffff-ffffffffffff';
+  const crowded='deadbeef-0000-4000-8000-000000000001';
+  await db.query(`insert into platform_private.mobilerun_dispatch_events(tenant_id,booking_id,event_kind)
+    select $1::uuid,(lpad(to_hex(i*257),6,'0')||'cdef0140008000000000000001')::uuid,'created' from generate_series(1,50000) i
+    union all select $1::uuid,('deadbeef-0000-4000-8000-'||lpad(to_hex(i),12,'0'))::uuid,'created' from generate_series(1,64) i
+    union all select $1::uuid,r,'created' from unnest(array[$2::uuid,$3::uuid,$4::uuid]) r`,[tenant,exact,lower,upper]);
+  await db.exec('update platform_private.mobilerun_dispatch_events set reply_reference=booking_id');
+  await db.query("insert into platform_private.mobilerun_dispatch_events(tenant_id,booking_id,event_kind) values($1,$2,'cancelled')",[tenant,crowded]);
+  await db.exec('analyze platform_private.mobilerun_dispatch_events');
+
+  const oracle=`select count(*)=1 and bool_and(reply_reference=$2::uuid) as unique_target
+    from platform_private.mobilerun_dispatch_events where event_kind='created' and reply_reference is not null
+    and (reply_reference::text=$1 or ($1 ~ '^[0-9a-f]{6,10}$'
+      and left(replace(reply_reference::text,'-',''),length($1))=$1))`;
+  const explain=async(text,args)=>(await db.query('explain (analyze,buffers,timing off,format json) '+text,args)).rows[0]['QUERY PLAN'][0];
+  const nodes=plan=>[plan,...(plan.Plans??[]).flatMap(nodes)];
+  const blocks=p=>p.Plan['Shared Hit Blocks']+p.Plan['Shared Read Blocks'];
+  const oldPlan=await explain(oracle,[digits.slice(0,10),exact]);
+  t.diagnostic(`Text projection: ${blocks(oldPlan)} blocks, ${oldPlan['Execution Time']}ms`);
+  const {syntheticReferenceQuery}=await import('./952-delivery-check.mjs');
+  const probes=[...[6,7,8,9,10].map(n=>[digits.slice(0,n),exact,true]),[exact,exact,true],
+    ['0000000000',lower,true],['ffffffffff',upper,true],['deadbeef00',crowded,false],
+    [crowded,crowded,true],['edcba9',exact,false],[digits.slice(0,8),upper,false]];
+  for(const [code,expected,answer] of probes){
+    const {text,args}=syntheticReferenceQuery(code,expected);
+    const actual=(await db.query(text,args)).rows[0].unique_target;
+    assert.equal(actual,answer);
+    assert.equal(actual,(await db.query(oracle,[code,expected])).rows[0].unique_target);
+  }
+  for(const code of [null,123456,'',digits.slice(0,5),digits.slice(0,11),digits,exact.toUpperCase(),'e1289g','e12899\n']){
+    assert.equal(syntheticReferenceQuery(code,exact),null);
+  }
+  for(const i of [0,4,5,8]){
+    const [code,expected]=probes[i],{text,args}=syntheticReferenceQuery(code,expected);
+    const plan=await explain(text,args),tree=nodes(plan.Plan);
+    const index=tree.find(n=>n['Index Name']==='mobilerun_reply_reference_unique');
+    assert.ok(index?.['Index Cond']?.includes('reply_reference'));
+    assert.equal(tree.some(n=>n['Node Type']==='Seq Scan'),false);
+    assert.ok(tree.some(n=>n['Node Type']==='Limit' && n['Actual Rows']<=2));
+    assert.equal(index['Actual Rows'],i===8?2:1);
+    assert.ok(blocks(plan)<blocks(oldPlan));
+    t.diagnostic(`UUID ${code.length} characters, ${index['Actual Rows']} hits: ${blocks(plan)} blocks, ${plan['Execution Time']}ms`);
+  }
+});

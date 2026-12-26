@@ -5,6 +5,27 @@ import {isDeepStrictEqual} from 'node:util';
 import {evaluateBatch} from './952-dual-shot-prototype.mjs';
 import {privatePairIdentity,intactCrop} from './952-private-store.mjs';
 
+const canonicalReference=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+export function syntheticReferenceQuery(code,reference) {
+  if(typeof code!=='string'||typeof reference!=='string'||!canonicalReference.test(reference))return null;
+  const full=canonicalReference.test(code);
+  if(!full&&!/^[0-9a-f]{6,10}$/.test(code))return null;
+  // PostgreSQL orders UUIDs bytewise and accepts the 32 hex digits without
+  // separators. Inclusive bounds also cover an all-f prefix, with no carry.
+  // The complete canonical form has identical endpoints. A second hit proves
+  // ambiguity, irrespective of merchant, room, current grants or booking state.
+  const lower=full?code:code.padEnd(32,'0');
+  const upper=full?code:code.padEnd(32,'f');
+  return {text:`
+    select count(*)=1 and bool_and(reply_reference=$3::uuid) as unique_target
+    from (
+      select reply_reference from platform_private.mobilerun_dispatch_events
+      where event_kind='created' and reply_reference is not null
+        and reply_reference between $1::uuid and $2::uuid
+      order by reply_reference limit 2
+    ) matches`,args:[lower,upper,reference]};
+}
+
 async function lockOperation(tx, operationId) {
   // Existing #895 enqueue, outcome and configuration writers take this mutex.
   // Use NOWAIT for merchant and booking rows so a cancellation writer wins.
@@ -70,15 +91,12 @@ async function lockOperation(tx, operationId) {
     pair.second?.nativeOriginalKey!==row.original_key||pair.operation.tenantId!==tenantId||
     pair.operation.roomKey!==roomKey||pair.operation.authorizationVersion!==authorizationVersion)return null;
 
-  // Exhaustively resolve this one code across the original event table *before*
+  // Resolve this code globally in the original event table *before*
   // applying eligibility. A cancelled, inactive or other-merchant collision
   // still blocks the match. No other tenant's identifiers leave PostgreSQL.
-  const mapping=await tx.query(`
-    select count(*)=1 and bool_and(reply_reference=$2::uuid) as unique_target
-    from platform_private.mobilerun_dispatch_events where event_kind='created' and reply_reference is not null
-      and (reply_reference::text=$1 or
-        ($1 ~ '^[0-9a-f]{6,10}$' and left(replace(reply_reference::text,'-',''),length($1))=$1))`,
-    [code,row.reply_reference]);
+  const query=syntheticReferenceQuery(code,row.reply_reference);
+  if (!query) return null;
+  const mapping=await tx.query(query.text,query.args);
   if (!mapping.rows[0].unique_target) return null;
   const booking=await tx.query(`
     select admin_note from ${schema}.bookings where id=$1 and updated_at=$2::timestamptz

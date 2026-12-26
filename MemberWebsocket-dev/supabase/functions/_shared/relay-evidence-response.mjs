@@ -6,7 +6,9 @@ const info=(item,now)=>{
     item.capturedAt>now||!Number.isSafeInteger(item.expiresAt)||item.expiresAt<=now||
     ![null,'first','second'].includes(item.missing))return null;
   const {operationId,capturedAt,expiresAt,missing}=item;
-  return {operationId,capturedAt,expiresAt,missing};
+  if(item.roomNumber===undefined)return {operationId,capturedAt,expiresAt,missing};
+  if(!Number.isInteger(item.roomNumber)||item.roomNumber<1||item.roomNumber>20)return null;
+  return {operationId,capturedAt,expiresAt,missing,roomNumber:item.roomNumber};
 };
 const crop=image=>{
   if(!image||![image.width,image.height].every(n=>Number.isInteger(n)&&n>0&&n<=8192)||

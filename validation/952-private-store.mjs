@@ -34,7 +34,7 @@ export function privatePairIdentity(pair){
       first?.id,first?.capturedAt??pair.failures?.[0]?.at,first?.sha256,second?.id,second?.capturedAt,second?.sha256,progress.record]);
 }
 
-export async function privateReviewStore({db,now,retentionMs,access}){
+export async function privateReviewStore({db,now,retentionMs,access,retiredGrant=null}){
   if(!Number.isSafeInteger(retentionMs)||retentionMs<=0||!/^ci_booking_[a-f0-9]{32}$/.test(db.name)||
       (await db.query('select current_database() as name')).rows[0].name!==db.name)throw Error('DISPOSABLE_DB_REQUIRED');
   await db.exec(`create schema isolated_952;
@@ -47,7 +47,7 @@ export async function privateReviewStore({db,now,retentionMs,access}){
       check((missing is null and first_image is not null and second_image is not null)
         or (missing is not null and first_image is null and second_image is null))
     );
-    create index review_scope on isolated_952.review(tenant,room,auth_version,captured desc);
+    create index review_scope on isolated_952.review(tenant,room,auth_version,captured desc,operation) include(expires,missing);
     create index review_expiry on isolated_952.review(expires);
     alter table isolated_952.review enable row level security;
     revoke all on isolated_952.review from public,anon,authenticated,service_role;`);
@@ -56,7 +56,11 @@ export async function privateReviewStore({db,now,retentionMs,access}){
     if(!Number.isSafeInteger(value)||value<0)throw Error('CLOCK_UNAVAILABLE');
     return value;
   }
-  const purge=async()=> (await db.query('delete from isolated_952.review where expires<=$1',[time()])).rowCount;
+  // Only an independent maintenance caller can delete. Reads synchronously
+  // exclude expired rows even while the cleanup queue has a backlog.
+  const purge=async()=> (await db.query(`delete from isolated_952.review where operation in
+    (select operation from isolated_952.review where expires<=$1 order by expires,operation
+      limit 100 for update skip locked)`,[time()])).rowCount;
   const inScope=(s,row)=>s?.enabled===true && s.tenantId===row.tenantId && s.roomKey===row.roomKey &&
     s.authorizationVersion===row.authorizationVersion;
   async function save(pair){
@@ -80,6 +84,7 @@ export async function privateReviewStore({db,now,retentionMs,access}){
     // Only permit the independently scoped collector to persist cropped pixels.
     const principal=await access({tenantId:op.tenantId,roomKey:op.roomKey});
     if(!inScope(principal,op)||principal.role!=='collector'||principal.active!==true||time()>=expires)return null;
+    const revoked=new Error('COLLECTOR_SCOPE_CHANGED');
     return db.transaction(async tx=>{
       await tx.query(`insert into isolated_952.review
         (operation,tenant,room,auth_version,captured,expires,identity,receipts,missing,first_image,second_image)
@@ -88,31 +93,75 @@ export async function privateReviewStore({db,now,retentionMs,access}){
          incomplete?progress.record.slot:null,a?pack(a):null,b?pack(b):null]);
       const row=(await tx.query('select receipts from isolated_952.review where operation=$1 and identity=$2 and expires>$3',
         [op.id,identity,time()])).rows[0];
+      const latest=await access({tenantId:op.tenantId,roomKey:op.roomKey});
+      if(!inScope(latest,op)||latest.role!=='collector'||latest.active!==true||time()>=expires)throw revoked;
       return row?.receipts??null;
+    }).catch(error=>{
+      if(error===revoked)return null;
+      throw error;
     });
+  }
+  // The adapter receives a trusted server-side snapshot. The browser can
+  // choose one operation, never the room list or a grant revision.
+  async function readableRooms(actor,tenantId){
+    const principal=await access({actor,tenantId});
+    if(principal?.role!=='root'||principal.active!==true||principal.enabled!==true||
+      principal.tenantId!==tenantId)return null;
+    const rooms=principal.rooms===undefined?[principal]:principal.rooms;
+    if(!Array.isArray(rooms)||!rooms.length||rooms.length>20||
+      !rooms.every(g=>g?.enabled===true&&g.active===true&&g.tenantId===tenantId&&
+        opaque(g.roomKey)&&opaque(g.authorizationVersion))||
+      new Set(rooms.map(g=>g.roomKey)).size!==rooms.length)return null;
+    return rooms.map((g,i)=>({room:g.roomKey,version:g.authorizationVersion,ordinal:i+1}));
   }
   async function read({actor,tenantId,operationId=null}){
     if(!actor||(operationId!==null&&!opaque(operationId)))return null;
-    await purge();
-    const principal=await access({actor,tenantId});
-    if(principal?.role!=='root'||principal.active!==true||principal.enabled!==true||principal.tenantId!==tenantId||
-      ![principal.roomKey,principal.authorizationVersion].every(opaque))return null;
-    const args=[tenantId,principal.roomKey,principal.authorizationVersion,time()];
+    const rooms=await readableRooms(actor,tenantId);
+    if(!rooms)return null;
+    // No native keys or actual grant versions in browser responses. Bind
+    // both calls to the same ordered set. Any grant change invalidates it.
+    const scope={tenantId,roomKey:digest([tenantId,rooms.map(g=>g.room)]),
+      authorizationVersion:digest([tenantId,rooms])};
+    const readAt=time();
+    const args=[tenantId,JSON.stringify(rooms),readAt,readAt-retentionMs];
     if(operationId!==null)args.push(operationId);
-    const rows=(await db.query(`select operation,captured,expires,missing
-      ${operationId!==null?',first_image,second_image,receipts':''} from isolated_952.review
-      where tenant=$1 and room=$2 and auth_version=$3 and expires>$4 and captured<=$4
-      ${operationId!==null?'and operation=$5':''} order by captured desc,operation limit 20`,args)).rows;
-    const fresh=await access({actor,tenantId});
-    if(fresh?.role!=='root'||fresh.active!==true||!inScope(fresh,principal))return null;
-    const scope={tenantId,roomKey:principal.roomKey,authorizationVersion:principal.authorizationVersion};
+    const grants='jsonb_to_recordset($2::jsonb) as g(room text,version text,ordinal integer)';
+    const eligible='r.tenant=$1 and r.room=g.room and r.auth_version=g.version and r.expires>$3 and r.captured<=$3 and r.captured>$4';
+    // Per-room top 20 is sufficient for the global top 20. Read at most
+    // 20 x 20 matching metadata rows, never a fan-out of image requests.
+    const sql=operationId===null?
+      `select g.ordinal,x.operation,x.captured,x.expires,x.missing from ${grants}
+        cross join lateral (select r.operation,r.captured,r.expires,r.missing
+          from isolated_952.review r where ${eligible}
+          order by r.captured desc,r.operation limit 20) x
+        order by x.captured desc,x.operation limit 20`:
+      `select g.ordinal,r.operation,r.captured,r.expires,r.missing,r.first_image,r.second_image,r.receipts
+        from ${grants} join isolated_952.review r on ${eligible} where r.operation=$5`;
+    const {rows}=await db.query(sql,args);
+    const fresh=await readableRooms(actor,tenantId);
+    if(!fresh||digest([tenantId,fresh])!==scope.authorizationVersion)return null;
     const live=rows.filter(row=>Number(row.expires)>time()&&Number(row.captured)<=time());
-    const info=row=>({operationId:row.operation,capturedAt:Number(row.captured),expiresAt:Number(row.expires),missing:row.missing});
+    const info=row=>({operationId:row.operation,roomNumber:row.ordinal,capturedAt:Number(row.captured),
+      expiresAt:Number(row.expires),missing:row.missing});
     if(operationId===null)return {...scope,items:live.map(info)};
     if(live.length!==1)return null;
     if(!live[0].missing&&(!intactCrop(live[0].first_image,live[0].receipts.first)||
       !intactCrop(live[0].second_image,live[0].receipts.second)))return null;
     return {...scope,...info(live[0]),first:live[0].first_image,second:live[0].second_image};
   }
-  return {save,read,purge};
+  // A retired grant can be erased without waiting for normal expiration.
+  // Only the trusted maintenance boundary holds this callback. Keep its
+  // tenant, room and *old* revision pinned when a replacement grant exists.
+  async function purgeRetired({tenantId,roomKey,authorizationVersion}){
+    if(![tenantId,roomKey,authorizationVersion].every(opaque))return 0;
+    if(!retiredGrant)return 0;
+    const retired=await retiredGrant({tenantId,roomKey,authorizationVersion});
+    if(retired?.revoked!==true||retired.tenantId!==tenantId||retired.roomKey!==roomKey||
+      retired.authorizationVersion!==authorizationVersion)return 0;
+    return (await db.query(`delete from isolated_952.review where operation in
+      (select operation from isolated_952.review where tenant=$1 and room=$2 and auth_version=$3
+        order by captured desc,operation limit 100 for update skip locked)`,
+      [tenantId,roomKey,authorizationVersion])).rowCount;
+  }
+  return {save,read,purge,purgeRetired};
 }
