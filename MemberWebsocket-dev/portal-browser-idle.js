@@ -20,14 +20,29 @@
    // timer-policy: deadline; reason=expire this verified portal session at its configured inactivity deadline; cleanup=stop/expire clear deadline and listeners; test=tests/portal_browser_idle.test.js
    alarm=host.setTimeout(()=>{alarm=null;if(active())arm();},Math.min(2147483647,remaining()));
   }
-  function resume(isReturn=false){if(!expired||returned)return;if(isReturn)returnPending=true;if(!returnPending||host.document.hidden||host.navigator.onLine===false)return;returned=true;returnPending=false;onReturn?.();}
+  function resume(isReturn=false){
+   if(!expired||returned||!watching)return;
+   if(isReturn){returnPending=true;if(!host.document.hidden)blurred=false;}
+   if(!returnPending||blurred||host.document.hidden||host.navigator.onLine===false)return;
+   returned=true;returnPending=false;onReturn?.();
+  }
   function visibility(){if(host.document.hidden){hiddenSeen=true;return;}const returning=hiddenSeen;hiddenSeen=false;active();if(returning)resume(true);}
   function blur(){blurred=true;}
   function focus(){const returning=blurred;blurred=false;active();if(returning)resume(true);}
   function pageshow(event){active();if(event.persisted)resume(true);}
   function online(){resume();}
   function record(event){
-   if(!event.isTrusted||host.document.hidden||host.navigator.onLine===false||!active()||pendingBegin||touchPending)return;
+   if(!event.isTrusted||host.document.hidden)return;
+   // A frozen webview can miss both the deadline and foreground events.
+   // Recheck first, even offline. Never send a touch for an expired key.
+   if(!active()){
+    // A fast rejection can put a new watcher in place before the same
+    // tap's click. Standalone keyboard/assistive clicks have detail zero.
+    const click=event.type==='click'&&(!host.PointerEvent||!event.detail);
+    if(event.type==='pointerdown'||click||(event.type==='keydown'&&!event.repeat))resume(true);
+    return;
+   }
+   if(host.navigator.onLine===false||pendingBegin||touchPending)return;
    const started=Date.now();if(started-lastTouch<Math.min(15000,limit/4))return;
    lastTouch=started;touchPending=true;const marker=epoch,key=current.key;
    Promise.resolve(onActivity?.({key,operation:'touch'})).then(ok=>{

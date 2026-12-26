@@ -39,3 +39,67 @@ test('AC-IDLE-FLP-BROWSER-ROTATE: only current live restored key can rotate; sta
  const expired=f.create();assert.equal(expired.restore(),'ready');f.advance(60000);
  assert.equal(expired.rotate(fresh),false,'expired old key cannot rotate');assert.equal(expired.payload(),null);
 });
+
+for (const type of ['pointerdown','click','keydown']) {
+ test('AC442-PORTAL-01: first trusted '+type+' after a suspended deadline asks for fresh login once',()=>{
+  const f=fixture(),s=f.create('shop-a:technician',15);
+  s.begin();s.acknowledge('begin');s.watch();
+  f.advance(15*60_000); // No blur, visibility change or timer while a webview is frozen.
+  f.emit(type,{type,isTrusted:true});
+  assert.deepEqual(f.stats(),{expires:1,returns:1,touches:0});
+  assert.equal(s.payload(),null);
+  assert.equal(f.timers.size,0);
+  assert.deepEqual(JSON.parse([...f.storage.values()][0]),{expired:true});
+  f.emit('click',{type:'click',isTrusted:true});f.emit('pageshow',{persisted:true});f.emit('online');
+  assert.deepEqual(f.stats(),{expires:1,returns:1,touches:0});s.stop();
+ });
+}
+
+test('AC442-PORTAL-02: only an explicit visible interaction can queue an offline return',()=>{
+ const f=fixture(),s=f.create();s.begin();s.acknowledge('begin');s.watch();
+ f.advance(60_000);f.run();
+ f.host.document.hidden=true;f.emit('pointerdown',{type:'pointerdown',isTrusted:true});
+ f.host.document.hidden=false;f.emit('online');
+ for(const type of ['pointerdown','click','keydown'])f.emit(type,{type,isTrusted:false});
+ for(const type of ['wheel','touchmove','input'])f.emit(type,{type,isTrusted:true});
+ f.emit('keydown',{type:'keydown',isTrusted:true,repeat:true});
+ assert.deepEqual(f.stats(),{expires:1,returns:0,touches:0});
+ f.host.navigator.onLine=false;f.emit('click',{type:'click',isTrusted:true});
+ assert.equal(f.stats().returns,0);
+ f.host.document.hidden=true;f.host.navigator.onLine=true;f.emit('online');
+ assert.equal(f.stats().returns,0);
+ f.host.document.hidden=false;f.emit('online');f.emit('online');
+ assert.deepEqual(f.stats(),{expires:1,returns:1,touches:0});
+ assert.equal(s.payload(),null);s.stop();
+});
+
+test('AC442-PORTAL-03: no return after stop or without a session',()=>{
+ const f=fixture(),s=f.create();s.watch();f.emit('pointerdown',{type:'pointerdown',isTrusted:true});
+ assert.equal(f.stats().returns,0);
+ s.stop();s.begin();s.acknowledge('begin');s.watch();
+ f.advance(60_000);f.run();s.stop();
+ for(const type of ['pointerdown','click','keydown'])f.emit(type,{type,isTrusted:true});
+ assert.deepEqual(f.stats(),{expires:1,returns:0,touches:0});
+});
+
+test('AC442-PORTAL-04: reconnect after an offline gesture and blur waits for foreground focus',()=>{
+ const f=fixture(),s=f.create();s.begin();s.acknowledge('begin');s.watch();
+ f.host.navigator.onLine=false;f.advance(60_000);
+ f.emit('keydown',{type:'keydown',isTrusted:true});
+ assert.deepEqual(f.stats(),{expires:1,returns:0,touches:0});
+ f.emit('blur');f.host.navigator.onLine=true;f.emit('online');
+ assert.deepEqual(f.stats(),{expires:1,returns:0,touches:0});
+ f.emit('focus');f.emit('click',{type:'click',isTrusted:true});f.emit('online');
+ assert.deepEqual(f.stats(),{expires:1,returns:1,touches:0});s.stop();
+});
+
+test('AC442-PORTAL-05: a fast second expiry ignores the click paired with the previous pointerdown',()=>{
+ const f=fixture();f.host.PointerEvent=class {};
+ const first=f.create();first.begin();first.acknowledge('begin');first.watch();
+ first.expire();f.emit('pointerdown',{type:'pointerdown',isTrusted:true});first.stop();
+ const second=f.create();second.begin();second.watch();second.expire();
+ f.emit('click',{type:'click',isTrusted:true,detail:1});
+ assert.deepEqual(f.stats(),{expires:2,returns:1,touches:0});
+ f.emit('click',{type:'click',isTrusted:true,detail:0});
+ assert.deepEqual(f.stats(),{expires:2,returns:2,touches:0});second.stop();
+});

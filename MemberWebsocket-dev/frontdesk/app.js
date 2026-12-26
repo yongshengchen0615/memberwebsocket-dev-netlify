@@ -1211,7 +1211,16 @@
   idleAlarm=window.setTimeout(()=>{idleAlarm=null;if(idleSession?.remainingMs())armFrontdeskIdle();else failure(authError('FRONTDESK_IDLE_EXPIRED',idleMessage));},Math.min(2147483647,idleSession.remainingMs()));
  }
  function touchFrontdeskIdle(event){
-  if(!event.isTrusted||document.hidden||navigator.onLine===false||!idToken||idleTouch||idleSession?.payload({interactive:true})?.operation!=='touch')return;
+  if(!event.isTrusted||document.hidden)return;
+  // The WebView may resume without visibility events or a timer tick.
+  // Request fresh authorization before attempting any activity update.
+  // A tap can deliver click after its pointerdown login was already denied.
+  const standaloneClick=event.type==='click'&&(!window.PointerEvent||!(event.detail>0));
+  const gesture=event.type==='pointerdown'||standaloneClick||(event.type==='keydown'&&!event.repeat);
+  if(frontdeskPolicy.idlePolicyVersion>=2&&gesture&&(idleExpired||(idToken&&idleSession&&!idleSession.remainingMs()))){
+    resumeIdleAfterReturn(true);return;
+  }
+  if(navigator.onLine===false||!idToken||idleTouch||idleSession?.payload({interactive:true})?.operation!=='touch')return;
   if(frontdeskPolicy.idlePolicyVersion>=2&&event.target&&(merchantNav?.contains(event.target)||techNav?.contains(event.target)))return;
   if(frontdeskPolicy.idlePolicyVersion===3&&targetBusiness&&!routedSelected)return;
   if(frontdeskPolicy.idlePolicyVersion>=2&&Date.now()-lastIdleTouchAt<Math.min(15000,(frontdeskPolicy.portalIdleMinutes??30)*15000))return;
@@ -1253,13 +1262,13 @@
  function resumeIdleAfterReturn(returning=false){
   if(idToken&&idleSession&&!idleSession.remainingMs())failure(authError('FRONTDESK_IDLE_EXPIRED',idleMessage));
   if(!idleExpired){resumeSync();return;}
-  if(returning)idleReturnPending=true;
+  if(returning&&!document.hidden)idleReturnPending=true;
   if(idleReturnPending&&!document.hidden&&navigator.onLine!==false){idleReturnPending=false;void start();}
  }
- document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden'){idleWasHidden=true;suspendSync();}else{const returning=idleWasHidden;idleWasHidden=false;resumeIdleAfterReturn(returning);}});
+ document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden'){idleWasHidden=true;idleReturnPending=false;suspendSync();}else{const returning=idleWasHidden;idleWasHidden=false;resumeIdleAfterReturn(returning);}});
  window.addEventListener('offline',suspendSync);
  window.addEventListener('online',()=>resumeIdleAfterReturn());
- window.addEventListener('blur',()=>{idleWasBlurred=true;});
+ window.addEventListener('blur',()=>{idleWasBlurred=true;idleReturnPending=false;});
  window.addEventListener('focus',()=>{const returning=idleWasBlurred;idleWasBlurred=false;resumeIdleAfterReturn(returning);});
  window.addEventListener('pageshow',event=>{if(event.persisted)void start();});
  window.addEventListener('pagehide',()=>{stopIdleAlarm();stopSync();epoch++;closeBookingEditor(true);closeRejectionDialog?.(true,false);idToken=null;list.replaceChildren();clearWorkspaceTabs();showBookingToolbar(false);pageCursors=[null];nextCursor=null;clearPrivateHistory();});

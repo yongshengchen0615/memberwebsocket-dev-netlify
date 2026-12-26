@@ -365,3 +365,88 @@ for(const scenario of ['direct-revoked','reconcile-expired'])test('AC-IDLE-FLP-D
   assert.equal(writes.length,scenario==='direct-revoked'?1:0,'return cannot replay prior write');
  }finally{h.close();}
 });
+
+// WebViews can suspend both timers and visibility events. Drive the actual
+// capture listeners with synthetic inputs; JSDOM dispatchEvent is untrusted.
+for(const surface of ['frontdesk','frontdesk-shared']){
+ for(const scenario of ['suspended','offline','away-again','revoked','immediate-denial']){
+  test('AC442-DESK: '+surface+' expired foreground return '+scenario,async()=>{
+   const shared=surface==='frontdesk-shared',prefix=shared?'shared-frontdesk':'frontdesk';
+   const clock={now:1700000000000},policy={minutes:5,remainingMs:300000};
+   let revoked=false,rejected=false;
+   const h=portal(surface,b=>{
+    if(b.action===prefix+'.public'){
+     const info={enabled:true,liffId:'2010999999-fixture',idlePolicyVersion:2,portalIdleMinutes:5};
+     return success(shared?info:{name:'合成商家',frontdesk:info});
+    }
+    if(b.action===prefix+'.bootstrap'&&rejected)return denied('PORTAL_IDLE_REQUIRED');
+    if(b.action===prefix+'.bootstrap')return revoked?denied('FRONTDESK_SUSPENDED'):success({
+     staff:{id:'fixture-desk',displayName:'合成櫃檯',status:'approved',permissionMode:'review'},
+     stores:[{business:'shop-a',name:'甲店',canConfirm:true}],portalIdleState:policy});
+    if(b.action===prefix+'.idle')return success({active:true,portalIdleState:policy});
+    if(b.action===prefix+'.bookings')return success({bookings:[{id:'10000000-0000-4000-8000-000000000001',status:'pending',name:'合成私有預約',updatedAt:'v1',services:[]}]});
+    if(b.action===prefix+'.sync.status')return success({revision:'1'});
+    throw Error(b.action);
+   },clock);
+   try{
+    const d=h.w.document,registered=new Map(),listen=d.addEventListener.bind(d);
+    d.addEventListener=(type,fn,options)=>{
+     if(options===true||options?.capture){
+      if(!registered.has(type))registered.set(type,[]);
+      registered.get(type).push(fn);
+     }
+     listen(type,fn,options);
+    };
+    const input=(type,extra={})=>{
+     const listeners=registered.get(type);assert.ok(listeners?.length);
+     for(const fn of listeners)fn({type,isTrusted:true,target:d.body,...extra});
+    };
+    const boots=()=>h.reads.filter(b=>b.action===prefix+'.bootstrap');
+    h.start();await flush();assert.match(d.body.textContent,/合成私有預約/);
+    const original=boots()[0].portalIdle.key;
+    if(scenario==='suspended')clock.now+=300000;
+    else h.advance(300000);
+    input('click',{isTrusted:false});input('keydown',{repeat:true});input('wheel');
+    await flush();assert.equal(boots().length,1);
+    if(scenario==='immediate-denial'){
+     h.w.PointerEvent=class PointerEvent {};
+     rejected=true;
+     input('pointerdown');await flush();
+     assert.equal(boots().length,2);
+     input('click',{detail:1});await flush();
+     assert.equal(boots().length,2,'the same tap cannot retry a failed login');
+     assert.doesNotMatch(d.body.textContent,/合成私有預約/);
+     rejected=false;
+     input('pointerdown');await flush();
+     assert.equal(boots().length,3,'a separate gesture can retry');
+     assert.match(d.body.textContent,/合成私有預約/);
+     return;
+    }
+    revoked=scenario==='revoked';
+    const offline=scenario==='offline'||scenario==='away-again';
+    if(offline)h.network(false);
+    if(revoked)h.w.PointerEvent=undefined;
+    input(scenario==='suspended'?'pointerdown':revoked?'click':'keydown',revoked?{detail:1}:{});
+    assert.doesNotMatch(d.body.textContent,/合成私有預約/);
+    if(offline){
+     await flush();assert.equal(boots().length,1);
+     if(scenario==='away-again')h.w.dispatchEvent(new h.w.Event('blur'));
+     h.network(true);
+     if(scenario==='away-again'){
+      await flush();assert.equal(boots().length,1,'reconnect after leaving must wait for return');
+      h.w.dispatchEvent(new h.w.Event('focus'));
+     }
+    }
+    input('click');await flush();
+    assert.equal(boots().length,2);
+    assert.equal(boots()[1].portalIdle.operation,'begin');
+    assert.notEqual(boots()[1].portalIdle.key,original);
+    assert.equal(h.reads.filter(b=>b.portalIdle?.operation==='touch').length,0);
+    const bookings=h.reads.filter(b=>b.action===prefix+'.bookings');
+    assert.equal(bookings.length,revoked?1:2);
+    if(revoked)assert.doesNotMatch(d.body.textContent,/合成私有預約/);
+    else {assert.match(d.body.textContent,/合成私有預約/);assert.equal(bookings[1].business,'shop-a');}
+   }finally{h.close();}
+  });
+ }
+}

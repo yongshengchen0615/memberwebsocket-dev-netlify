@@ -614,7 +614,16 @@
     }, Math.min(2147483647,idleSession.remainingMs()));
   }
   function touchFrontdeskIdle(event) {
-    if (!event.isTrusted || document.hidden || navigator.onLine===false || !idToken || idleTouch || idleSession?.payload({interactive:true})?.operation !== 'touch') return;
+    if(!event.isTrusted||document.hidden)return;
+    // The WebView may resume without visibility events or a timer tick.
+    // Request fresh authorization before attempting any activity update.
+    // A tap can deliver click after its pointerdown login was already denied.
+    const standaloneClick=event.type==='click'&&(!window.PointerEvent||!(event.detail>0));
+    const gesture=event.type==='pointerdown'||standaloneClick||(event.type==='keydown'&&!event.repeat);
+    if(idleVersion===2&&gesture&&(idleExpired||(idToken&&idleSession&&!idleSession.remainingMs()))){
+      resumeIdle(true);return;
+    }
+    if(navigator.onLine===false||!idToken||idleTouch||idleSession?.payload({interactive:true})?.operation!=='touch')return;
     if(idleVersion===2&&(routedSelecting||event.target===storePicker||merchantNav?.contains(event.target)||techNav?.contains(event.target)||Date.now()-lastIdleTouchAt<15000))return;
     lastIdleTouchAt=Date.now();
     idleTouch = request('shared-frontdesk.idle',{interactive:true,details:idleVersion===2&&routedBusiness?{business:routedBusiness}:{}}).catch(error => {
@@ -1220,15 +1229,15 @@
   function resumeIdle(returning=false){
     if(idToken&&idleSession&&!idleSession.remainingMs())handlePortalError(asError(idleMessage,{status:401,code:'FRONTDESK_IDLE_EXPIRED'}));
     if(idleVersion!==2||!idleExpired)return false;
-    if(returning)idleReturnPending=true;
+    if(returning&&!document.hidden)idleReturnPending=true;
     if(idleReturnPending&&!document.hidden&&navigator.onLine!==false&&!portalBusy){idleReturnPending=false;void start();}
     return true;
   }
   document.addEventListener('visibilitychange',()=>{
-    if(document.visibilityState==='hidden'){reentryGeneration++;idleWasHidden=true;}
+    if(document.visibilityState==='hidden'){reentryGeneration++;idleWasHidden=true;idleReturnPending=false;}
     else {const returned=idleWasHidden;idleWasHidden=false;if(!resumeIdle(returned))reconcileForeground();}
   });
-  window.addEventListener('blur',()=>{idleWasBlurred=true;});
+  window.addEventListener('blur',()=>{idleWasBlurred=true;idleReturnPending=false;});
   window.addEventListener('focus',()=>{const returned=idleWasBlurred;idleWasBlurred=false;if(idleVersion===2)resumeIdle(returned);});
   window.addEventListener('offline',()=>{reentryGeneration++;});
   window.addEventListener('online',()=>{if(!resumeIdle(false))reconcileForeground();});

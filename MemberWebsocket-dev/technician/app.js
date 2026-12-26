@@ -886,16 +886,29 @@
     return Number.isInteger(value) && value >= 0 && value <= max ? String(value) : '';
   }
 
+  // A policy can become required after entry, before there is a local
+  // idle watcher. Listen only while waiting for that fresh sign-in.
+  const idleReturnEvents=['pointerdown','click','keydown'];
+  function idleReturnGesture(event){
+    if(event.type==='click'&&window.PointerEvent&&event.detail)return;
+    if(event.isTrusted&&!document.hidden&&!event.repeat)resumeIdleWithoutSession(true);
+  }
+  function stopIdleReturn(){
+    for(const type of idleReturnEvents)window.removeEventListener(type,idleReturnGesture,true);
+    idleNeedsReturn=false;idleReturnPending=false;
+  }
   function expireTechnicianIdle(){
     epoch++;lifecycle.abort();idToken='';unknownWrite=null;resetPrivate();setBusy(false);refresh.hidden=true;
     idleNeedsReturn=!idleSession;idleWasHidden=document.hidden;
+    if(idleNeedsReturn)for(const type of idleReturnEvents)window.addEventListener(type,idleReturnGesture,true);
     setStatus('已閒置下線，返回此頁時將自動重新登入。');
     // LIFF in-client sign-in is reinitialized only; never logout LINE itself.
     try{const sdk=window.liff;if(sdk&&!sdk.isInClient()&&sdk.isLoggedIn())sdk.logout();}catch{}
   }
   function resumeIdleWithoutSession(returning=false){
-    if(!idleNeedsReturn)return;if(returning)idleReturnPending=true;
-    if(idleReturnPending&&!document.hidden&&navigator.onLine!==false){idleNeedsReturn=false;idleReturnPending=false;void start();}
+    if(!idleNeedsReturn)return;
+    if(returning){idleReturnPending=true;if(!document.hidden)idleWasBlurred=false;}
+    if(idleReturnPending&&!idleWasBlurred&&!document.hidden&&navigator.onLine!==false)void start();
   }
   function fail(error) {
     if (error.denied) {
@@ -1072,7 +1085,7 @@
   }
 
   async function start() {
-    idleSession?.stop();idleSession=null;idleNeedsReturn=false;idleReturnPending=false;idleWasHidden=false;idleWasBlurred=false;
+    idleSession?.stop();idleSession=null;stopIdleReturn();idleWasHidden=false;idleWasBlurred=false;
     const marker = ++epoch;
     lifecycle.abort();
     lifecycle = new AbortController();
@@ -1235,7 +1248,7 @@
   window.addEventListener('blur',()=>{idleWasBlurred=true;});
   window.addEventListener('focus',()=>{resumeIdleWithoutSession(idleWasBlurred);idleWasBlurred=false;});
   window.addEventListener('pagehide', () => {
-    idleSession?.stop();
+    idleSession?.stop();stopIdleReturn();
     epoch++;
     lifecycle.abort();
     idToken = '';

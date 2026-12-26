@@ -54,3 +54,48 @@ for(const actor of ['same','changed','terminal'])test('AC-IDLE-FLP-TECH-IDENTITY
   assert.equal(reads.find(b=>b.action==='technician.booking.month').portalIdle.operation,'check');
  }finally{w.close();}
 });
+
+test('AC442-TECH-01: policy enabled after entry requires one fresh foreground verification, never a background retry',async()=>{
+ const dom=new JSDOM(fs.readFileSync(path.join(base,'technician/index.html'),'utf8'),{url:'https://fixture.test/technician/?business=shop-a',runScripts:'outside-only',pretendToBeVisual:true});
+ const w=dom.window,boots=[],listeners=new Map();let signins=0,online=true;
+ Object.defineProperty(w.navigator,'onLine',{get:()=>online});
+ w.AbortSignal.timeout=AbortSignal.timeout;
+ // JSDOM events are never trusted. Exercise the same capture callbacks with
+ // simulated user input, and dispatch an actual synthetic click separately.
+ const add=w.addEventListener.bind(w),remove=w.removeEventListener.bind(w);
+ w.addEventListener=(name,fn,options)=>{
+  if(!listeners.has(name))listeners.set(name,new Set());
+  listeners.get(name).add(fn);add(name,fn,options);
+ };
+ w.removeEventListener=(name,fn,options)=>{listeners.get(name)?.delete(fn);remove(name,fn,options);};
+ const press=()=>{for(const fn of [...(listeners.get('pointerdown')||[])])fn({type:'pointerdown',isTrusted:true});};
+ w.liff={init:async()=>{signins++;},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=> 'synthetic-'+signins,getContext:()=>({type:'utou'})};
+ const ok=data=>({ok:true,status:200,json:async()=>({ok:true,data})});
+ w.fetch=async(_url,init)=>{
+  if(!init?.body)return{ok:true,json:async()=>({supabaseUrl:'https://fixturetest.supabase.co',supabaseFunctionUrl:'https://fixturetest.supabase.co/functions/v1/api',supabasePublishableKey:'fixture'})};
+  const body=JSON.parse(init.body);
+  if(body.action==='technician.public')return ok({business:'shop-a',name:'合成商家',enabled:true,liffId:'2010888888-fixture',portalIdleMinutes:boots.length?15:null});
+  if(body.action==='technician.bootstrap'){
+   boots.push(body);
+   const code=boots.length===1?'PORTAL_IDLE_REQUIRED':'ACCESS_DENIED';
+   return {ok:false,status:boots.length===1?401:403,json:async()=>({ok:false,error:{code,message:'synthetic'}})};
+  }
+  throw Error(body.action);
+ };
+ try{
+  w.eval(fs.readFileSync(path.join(base,'portal-browser-idle.js'),'utf8'));
+  w.eval(fs.readFileSync(path.join(base,'technician/app.js'),'utf8'));await flush();
+  assert.equal(boots.length,1);assert.equal(boots[0].portalIdle,undefined);
+  w.dispatchEvent(new w.Event('click'));await flush();assert.equal(signins,1);
+  online=false;press();w.dispatchEvent(new w.Event('blur'));online=true;w.dispatchEvent(new w.Event('online'));await flush();
+  assert.equal(signins,1);
+  // A WebView may never deliver the matching focus event.
+  press();press();await flush();
+  assert.equal(signins,2);assert.equal(boots.length,2);
+  assert.equal(boots[1].business,'shop-a');assert.equal(boots[1].idToken,'synthetic-2');
+  assert.equal(boots[1].portalIdle.operation,'begin');
+  assert.equal(w.document.getElementById('workHoursPanel').hidden,true);
+  press();w.dispatchEvent(new w.Event('focus'));w.dispatchEvent(new w.Event('online'));await flush();
+  assert.equal(signins,2,'denied authorization must not restart login');
+ }finally{w.close();}
+});

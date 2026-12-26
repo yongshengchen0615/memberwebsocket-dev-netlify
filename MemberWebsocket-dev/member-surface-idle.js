@@ -3,6 +3,12 @@
 
   const ACTIVITY = ['pointerdown', 'click', 'keydown', 'input', 'wheel', 'touchmove'];
   const RESUME = ['visibilitychange', 'pageshow', 'focus', 'storage'];
+  const RETURN_INPUT = ['pointerdown','click','keydown'];
+  const RETURN_EVENTS = ['visibilitychange','blur','focus','pageshow','online',...RETURN_INPUT];
+  // Ignore the compatibility click following a pointerdown. Keyboard and
+  // assistive activation can still deliver a standalone click.
+  const deliberate = event => event?.isTrusted === true && RETURN_INPUT.includes(event.type) &&
+    !event.repeat && (event.type !== 'click' || !host.PointerEvent || !event.detail);
   const CAPTURE = { capture: true, passive: true };
 
   function create({ scope, onExpire, onActivity, minutes = 15 }) {
@@ -74,7 +80,9 @@
     function record(event) {
       if (!event.isTrusted || host.document.hidden) return;
       const state = read(), now = Date.now();
-      if (!check(state, now)) return;
+      // A suspended timer can discover expiry on the first tap itself.
+      // Forward that intent to the locked page, never to the expired session.
+      if (!check(state, now, event)) return;
       if (state.lastActive !== now) write({ generation, lastActive: now });
       arm(now + limit, now);
       onActivity?.();
@@ -143,13 +151,16 @@
     function startTracking(){if(!modern||tracking)return;tracking=true;for(const e of ['visibilitychange','blur','focus','pageshow'])host.addEventListener(e,trackAway,CAPTURE);}
     function stopTracking(){if(!tracking)return;tracking=false;for(const e of ['visibilitychange','blur','focus','pageshow'])host.removeEventListener(e,trackAway,CAPTURE);}
     startTracking();
-    function clearReturn(){for(const e of ['visibilitychange','blur','focus','pageshow','online'])host.removeEventListener(e,receiveReturn,CAPTURE);waiting=false;}
+    function clearReturn(){for(const e of RETURN_EVENTS)host.removeEventListener(e,receiveReturn,CAPTURE);waiting=false;}
     function receiveReturn(event){
       const type=event.type;
-      if(type==='blur'||(type==='visibilitychange'&&doc.hidden)){away=true;hidden=doc.hidden;return;}
-      if(doc.hidden)return;
-      if((type==='visibilitychange'&&hidden)||(type==='focus'&&away)||(type==='pageshow'&&event.persisted))returned=true;
-      hidden=false;
+      if(type==='blur'||doc.hidden){away=true;hidden=doc.hidden;returned=false;return;}
+      // A retained WebView may miss both halves of a visibility transition.
+      // Network recovery alone is insufficient, and blur cancels queued intent.
+      if(deliberate(event)||(type==='visibilitychange'&&(hidden||event.isTrusted))||
+        (type==='focus'&&away)||(type==='pageshow'&&event.persisted)){
+        returned=true;away=false;hidden=false;
+      }
       if(!waiting||!returned||reloading||host.navigator?.onLine===false)return;
       reloading=true;clearReturn();setIntent();host.location.reload();
     }
@@ -212,10 +223,10 @@
       if(modern&&!waiting&&!reloading){
         stopTracking();
         waiting=true;hidden=doc.hidden;away=Boolean(away||doc.hidden||(typeof doc.hasFocus==='function'&&!doc.hasFocus()));returned=false;
-        for(const event of ['visibilitychange','blur','focus','pageshow','online'])host.addEventListener(event,receiveReturn,CAPTURE);
+        for(const event of RETURN_EVENTS)host.addEventListener(event,receiveReturn,CAPTURE);
         // A web LIFF can discard its own credentials, never the LINE App.
         if(host.liff?.isInClient?.()===false&&host.liff?.isLoggedIn?.())try{host.liff.logout();}catch(_){}
-        if(!doc.hidden&&(event?.type==='visibilitychange'||event?.type==='focus'||(event?.type==='pageshow'&&event.persisted))){returned=true;receiveReturn(event);}
+        if(!doc.hidden&&(deliberate(event)||event?.type==='visibilitychange'||event?.type==='focus'||(event?.type==='pageshow'&&event.persisted))){returned=true;receiveReturn(event);}
       }
     }
 

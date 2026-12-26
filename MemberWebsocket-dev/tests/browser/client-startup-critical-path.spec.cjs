@@ -10,7 +10,7 @@ const online={member:'user.member.presence.online',points:'user.pointcard.presen
 function gate(){
  let done;const wait=new Promise(resolve=>{done=resolve;});return {wait,open:done};
 }
-async function open(page,surface,{pauseSettings=false,pausePresence=true,denyClaim=false,denySettings=false,holdSdk=false,holdMerchantContext=false}={}){
+async function open(page,surface,{pauseSettings=false,pausePresence=true,denyClaim=false,denySettings=false,holdSdk=false,holdMerchantContext=false,modernIdle=false}={}){
  const calls=[],requestScopes=[],settings=gate(),presence=gate(),sdk=gate(),sdkRequests=[],merchantContext=gate(),merchantContextRequests=[];
  await page.route(base+'/**',async route=>{
   const req=new URL(route.request().url());
@@ -39,7 +39,7 @@ async function open(page,surface,{pauseSettings=false,pausePresence=true,denyCla
   if(action==='member.settings.get'&&pauseSettings)await settings.wait;
   if(action==='member.settings.get'&&denySettings)return route.fulfill({status:403,json:{ok:false,error:{code:'CONFIG_ERROR',message:'測試票券設定無法讀取'}}});
   let data={};
-  if(action==='platform.business.public')data={business:'synthetic-shop',name:'Fixture',features:{membership:true,points:true,events:true,calendar:true,booking:true},line:lif};
+  if(action==='platform.business.public')data={business:'synthetic-shop',...(modernIdle?{portalIdlePolicy:{member:15}}:{}),name:'Fixture',features:{membership:true,points:true,events:true,calendar:true,booking:true},line:lif};
   if(action==='user.member.bootstrap')data={profile};
   if(action==='member.settings.get')data={maxTicketsPerRedemption:2};
   if(action===goal[surface]){
@@ -246,4 +246,67 @@ for (const actor of ['root','manager']) test('AC-455-PLATFORM-SHELL: '+actor+' s
    expect(calls.some(action=>action.startsWith('platform.root.'))).toBe(false);
   }
  }finally{context.open();await page.close();await fixture.db.close();}
+});
+
+
+for(const surface of ['member','booking','points','event','calendar']){
+  test('AC442 '+surface+': foreground tap resumes an expired page exactly once without a visibility transition',async({page})=>{
+    await page.setViewportSize({width:390,height:844});
+    await page.clock.install({time:new Date('2026-12-12T03:00:00Z')});
+    const h=await open(page,surface,{pausePresence:false,modernIdle:true});
+    const view=page.locator('#'+surface+'View'), lock=page.locator('#memberIdleView');
+    const claims=()=>h.requestScopes.filter(([action])=>action?.endsWith('.session.claim'));
+    await expect(view).toBeVisible();
+    await expect.poll(()=>h.calls.includes(online[surface])).toBe(true);
+    await page.clock.fastForward(15*60*1000);
+    await expect(lock.getByRole('heading')).toContainText('自動重新登入');
+    await expect(view).toBeHidden();
+    await expect(lock.getByRole('button')).toHaveCount(0);
+    await lock.dispatchEvent('click');
+    await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+    expect(claims()).toHaveLength(1);
+    expect(await page.evaluate(s=>s==='booking'?window.BookingSystem.getSession():window.MemberSystem.getSession(s),surface)).toBeNull();
+    await lock.getByRole('heading').click();
+    await expect(view).toBeVisible();
+    await expect(lock).toHaveCount(0);
+    expect(claims()).toHaveLength(2);
+    expect(claims()[1]).toEqual(claims()[0]);
+    expect(new URL(page.url()).searchParams.get('business')).toBe('synthetic-shop');
+    expect(await page.evaluate(()=>window.fixtureLineLogout||0)).toBe(0);
+  });
+}
+
+for(const revoked of [true,false])test('AC442 member: '+(revoked?'revocation closes the page':'a transient failure waits for another deliberate gesture'),async({page})=>{
+  await page.clock.install({time:new Date('2026-12-12T03:00:00Z')});
+  const h=await open(page,'member',{pausePresence:false,modernIdle:true});
+  const view=page.locator('#memberView'),lock=page.locator('#memberIdleView');
+  await expect(view).toBeVisible();
+  await expect.poll(()=>h.calls.includes(online.member)).toBe(true);
+  await page.clock.fastForward(15*60*1000);
+  await expect(lock).toBeVisible();
+  let attempts=0;
+  await page.route(api+'/**',async route=>{
+    if(route.request().method()==='POST'&&route.request().postDataJSON()?.action?.endsWith('.session.claim')){
+      attempts++;
+      if(attempts===1)return route.fulfill({status:revoked?403:503,json:{ok:false,error:revoked
+        ?{code:'SESSION_REVOKED',message:'已撤銷'}:{code:'UNAVAILABLE',message:'暫時無法登入'}}});
+    }
+    return route.fallback();
+  });
+  await page.keyboard.press('Tab');
+  await expect.poll(()=>attempts).toBe(1);
+  if(revoked){
+    await expect(page).toHaveURL('about:blank');
+    await expect(view).toHaveCount(0);
+    expect(attempts).toBe(1);
+    return;
+  }
+  await expect(lock).toBeVisible();
+  await expect(view).toBeHidden();
+  expect(await page.evaluate(()=>window.MemberSystem.getSession('member'))).toBeNull();
+  await page.clock.fastForward(30_000);
+  expect(attempts).toBe(1);
+  await lock.getByRole('heading').click();
+  await expect(view).toBeVisible();
+  expect(attempts).toBe(2);
 });

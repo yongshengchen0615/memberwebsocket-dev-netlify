@@ -116,3 +116,60 @@ test('AC-IDLE-FLP-IDENTITY-006: platform and dedicated admin scope reuse verifie
  const a=await start('A');a.stop();const same=await start('A');same.stop();assert.equal(rows[0],rows[1]);
  const b=await start('B');assert.equal(rows.length,4);assert.equal(rows[2],rows[0]);assert.notEqual(rows[3],rows[0]);assert.equal(b.marker().key,rows[3]);b.stop();
 });
+
+async function lockedSurface(role,{suspended=false}={}) {
+  const f=fixtures(), t=f.open();
+  const log={reloads:0,expirations:0,touches:0};
+  let view;
+  const doc=t.host.document;
+  Object.assign(doc,{
+    body:{append(node){view=node;},setAttribute(){},removeAttribute(){}},
+    getElementById:()=>view,querySelectorAll:()=>[],createElement:()=>({append(){},setAttribute(){}})
+  });
+  Object.assign(t.host,{
+    navigator:{onLine:true},location:{pathname:'/'+role+'/',reload(){log.reloads++;}},
+    liff:{isInClient:()=>true,logout:()=>assert.fail('must not sign out of LINE')}
+  });
+  const page=t.host.MemberSurfaceIdle.createPage({
+    business:'qa',portalIdlePolicyVersion:2,portalIdleRole:role,portalIdleMinutes:15
+  },()=>{log.expirations++;page.stop();},()=>{log.touches++;});
+  assert.ok(page.start(await page.prepare()));
+  f.advance(15*minute);
+  if(!suspended)t.run();
+  return {t,doc,page,log};
+}
+
+for(const role of ['member','admin']){
+  test('AC442 '+role+': first deliberate use after a suspended timer starts one fresh login without touching the old session',async()=>{
+    const {t,page,log}=await lockedSurface(role,{suspended:true});
+    t.emit('pointerdown',{isTrusted:true});
+    assert.deepEqual(log,{reloads:1,expirations:1,touches:0});
+    assert.equal(page.marker(),undefined);
+    t.emit('click',{isTrusted:true});t.emit('pageshow',{persisted:true});t.emit('online');
+    assert.equal(log.reloads,1);
+    assert.equal(t.schedule.size,0);
+  });
+  test('AC442 '+role+': missing lifecycle events require visible trusted use, not background work',async()=>{
+    const {t,doc,page,log}=await lockedSurface(role);
+    doc.hidden=true;t.emit('pointerdown',{isTrusted:true});
+    doc.hidden=false;t.emit('click',{isTrusted:false});t.emit('keydown',{isTrusted:true,repeat:true});
+    t.emit('wheel',{isTrusted:true});t.emit('online');t.emit('pageshow',{persisted:false});
+    assert.equal(log.reloads,0);
+    t.host.PointerEvent=class {};
+    t.emit('click',{isTrusted:true,detail:1});
+    assert.equal(log.reloads,0,'ignore a trailing compatibility click');
+    t.host.navigator.onLine=false;t.emit('click',{isTrusted:true,detail:0});
+    assert.equal(log.reloads,0);
+    t.host.navigator.onLine=true;t.emit('online');t.emit('keydown',{isTrusted:true});
+    assert.deepEqual(log,{reloads:1,expirations:1,touches:0});
+    assert.equal(page.marker(),undefined);
+  });
+  test('AC442 '+role+': offline return followed by blur, reconnect and teardown does not relaunch in background',async()=>{
+    const {t,page,log}=await lockedSurface(role);
+    t.emit('blur');t.host.navigator.onLine=false;t.emit('focus');t.emit('blur');
+    t.host.navigator.onLine=true;t.emit('online');
+    assert.equal(log.reloads,0);
+    page.stop();t.emit('focus');t.emit('click',{isTrusted:true});
+    assert.equal(log.reloads,0);
+  });
+}
