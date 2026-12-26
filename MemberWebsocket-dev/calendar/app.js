@@ -405,7 +405,7 @@
     const dialog = byId('memberTourDialog');
     const next = byId('memberTourNext'), back = byId('memberTourBack'), skip = byId('memberTourSkip'), dismiss = byId('memberTourDismiss');
     if (![dialog,next,back,skip,dismiss,byId('memberTourTitle'),byId('memberTourDescription'),byId('memberTourProgress')].every(Boolean) || !dialog.classList.contains('hidden') || !els.calendarDetailModal.classList.contains('hidden')) return false;
-    const practice = {step:0, scope:practiceScope(), month:state.visibleMonth, opener, dialog, next, back, skip, dismiss, cleanup:[]};
+    const practice = {step:0, scope:practiceScope(), month:state.visibleMonth, opener, dialog, dialogParent:dialog.parentNode, dialogNext:dialog.nextSibling, next, back, skip, dismiss, cleanup:[]};
     calendarPractice = practice;
     const listen = (target,type,handler,options) => {target.addEventListener(type,handler,options);practice.cleanup.push(()=>target.removeEventListener(type,handler,options));};
     const end = () => closeCalendarPractice(false);
@@ -448,7 +448,19 @@
     document.getElementById('memberTourProgress').textContent='使用教學 '+(practice.step+1)+' / '+steps.length;
     practice.next.hidden=practice.step!==5;practice.next.textContent='完成';
     practice.dialog.style.setProperty('--member-tour-progress',Math.round((practice.step+1)/steps.length*100)+'%');
-    practice.dialog.classList.toggle('member-tour-dialog-top',practice.step===4);
+    // The actual modal may occupy most of a narrow viewport. Put the same
+    // guidance element in its normal content flow instead of covering its
+    // native close control with a fixed panel.
+    if (practice.step===4) {
+      els.calendarDetailDate.after(practice.dialog);
+      practice.dialog.classList.add('calendar-native-inline');
+    } else restoreCalendarPracticeHint(practice);
+  }
+
+  function restoreCalendarPracticeHint(practice) {
+    const {dialog,dialogParent,dialogNext}=practice;
+    if(dialog.parentNode!==dialogParent)dialogParent.insertBefore(dialog,dialogNext?.parentNode===dialogParent?dialogNext:null);
+    dialog.classList.remove('calendar-native-inline');
   }
 
   function advanceCalendarPractice(action) {
@@ -465,6 +477,7 @@
   function closeCalendarPractice(restore) {
     const practice=calendarPractice;if(!practice)return;
     calendarPractice=null;practice.cleanup.forEach(fn=>fn());
+    restoreCalendarPracticeHint(practice);
     practice.dialog.classList.add('hidden');practice.dialog.classList.remove('member-tour-dialog-top');
     practice.dialog.setAttribute('role','dialog');practice.dialog.setAttribute('aria-modal','true');
     practice.dialog.style.removeProperty('--member-tour-progress');practice.back.hidden=false;practice.skip.hidden=false;practice.next.hidden=false;

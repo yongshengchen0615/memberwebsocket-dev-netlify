@@ -301,8 +301,8 @@ for(const {width,height,theme} of [
 });
 
 
-test('R3 calendar teaching operates original month controls and original date modal, restores month and never navigates', async ({ page }) => {
-  await page.setViewportSize({width:390,height:844});
+for (const width of [320,390,1280]) test('R3 calendar teaching operates original month controls and original date modal, restores month and never navigates at '+width+'px', async ({ page }) => {
+  await page.setViewportSize({width,height:844});
   await open(page,'mixed',true);
   await page.locator('#closeCalendarDetailButton').click();
   const month=page.locator('#monthTitle'), start=await month.textContent();
@@ -322,11 +322,14 @@ test('R3 calendar teaching operates original month controls and original date mo
   await expect(month).toHaveText(start);
   await page.locator('[data-calendar-date="2026-12-12"]').click();
   await expect(page.locator('#calendarDetailModal')).toBeVisible();
+  await expect(page.locator('#calendarDetailModal #memberTourDialog')).toBeVisible();
   const originalUrl=page.url();
   await page.evaluate(()=>{window.liff={openWindow:()=>{throw Error('real navigation forbidden')}};});
   await page.locator('#calendarDetailItems a').first().click();
   expect(page.url()).toBe(originalUrl);
   await page.locator('#closeCalendarDetailButton').click();
+  await expect(page.locator('#calendarDetailModal #memberTourDialog')).toHaveCount(0);
+  await expect(page.locator('#memberTourDialog')).toBeVisible();
   await page.locator('#memberTourNext').click();
   await expect(page.locator('#memberTourDialog')).toBeHidden();
   await expect(month).toHaveText(draft);
