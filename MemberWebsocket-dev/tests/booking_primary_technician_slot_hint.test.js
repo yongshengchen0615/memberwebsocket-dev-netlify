@@ -41,9 +41,9 @@ function groupHintFixture() {
 
 test('AC-001: required primary technician missing shows an actionable hint, not unavailable slots', () => {
   const { state, hint } = groupHintFixture();
-  assert.equal(hint(), '請先選擇主要技師，再查看可預約時間。');
+  assert.equal(hint(), '請先選擇活動專屬技師，再查看可預約時間。');
   state.participantTechnicians = [OTHER];
-  assert.equal(hint(), '請先選擇主要技師，再查看可預約時間。');
+  assert.equal(hint(), '請先選擇活動專屬技師，再查看可預約時間。');
 });
 
 test('AC-002: choosing the primary technician clears the missing-selection hint', () => {
@@ -54,7 +54,7 @@ test('AC-002: choosing the primary technician clears the missing-selection hint'
   state.extras = [[{ serviceId: SERVICE, selectionId: 'extra' }]];
   state.participantTechnicians = [OTHER, PRIMARY];
   state.participantGenders = ['male','female'];
-  assert.equal(hint(), '請先選擇主要技師，再查看可預約時間。', 'a companion alone does not satisfy the required member assignment');
+  assert.equal(hint(), '請先選擇活動專屬技師，再查看可預約時間。', 'a companion alone does not satisfy the required member assignment');
   state.participantTechnicians = [PRIMARY, OTHER];
   assert.equal(hint(), '', 'the first participant satisfies the requirement');
 });
@@ -83,10 +83,10 @@ test('AC-004: missing service items take priority over technician selection', ()
 test('AC-005: required primary technician unavailable in settings does not ask for an impossible selection', () => {
   const { state, hint } = groupHintFixture();
   state.primaryTechnicianId = '';
-  assert.match(hint(), /管理端.*主要技師/);
+  assert.match(hint(), /管理端.*活動專屬技師/);
   state.primaryTechnicianId = PRIMARY;
   state.technicians = [];
-  assert.match(hint(), /主要技師.*聯繫店家/);
+  assert.match(hint(), /活動專屬技師.*聯繫店家/);
 });
 
 test('AC-006: existing slot loader short-circuits missing hints before API and keeps real empty-slot message', () => {

@@ -102,9 +102,9 @@ function mapDbError(error: any): ApiError {
     ["BOOKING_PARTICIPANT_GENDER_REQUIRED",400,"BOOKING_PARTICIPANT_GENDER_REQUIRED","此項目類型有性別限制，請先選擇預約人性別。"],
     ["INVALID_PARTICIPANT_GENDER",400,"INVALID_PARTICIPANT_GENDER","預約人性別格式不正確。"],
     ["BOOKING_ACTIVITY_EXCLUSIVE_INVALID",409,"BOOKING_ACTIVITY_EXCLUSIVE_INVALID","活動專屬技師設定已變更，請重新讀取並選擇已開放的技師。"],
-    ["BOOKING_PRIMARY_TECHNICIAN_MISSING",409,"BOOKING_PRIMARY_TECHNICIAN_MISSING","管理端尚未設定主要技師，暫時無法建立預約。"],
-    ["BOOKING_PRIMARY_TECHNICIAN_DISABLED",409,"BOOKING_PRIMARY_TECHNICIAN_DISABLED","主要技師目前未開放預約，請聯絡店家。"],
-    ["BOOKING_PRIMARY_TECHNICIAN_REQUIRED",400,"BOOKING_PRIMARY_TECHNICIAN_REQUIRED","第一位本人必須預約主要技師。"],
+    ["BOOKING_PRIMARY_TECHNICIAN_MISSING",409,"BOOKING_PRIMARY_TECHNICIAN_MISSING","管理端尚未設定活動專屬技師，暫時無法建立預約。"],
+    ["BOOKING_PRIMARY_TECHNICIAN_DISABLED",409,"BOOKING_PRIMARY_TECHNICIAN_DISABLED","活動專屬技師目前未開放預約，請聯絡店家。"],
+    ["BOOKING_PRIMARY_TECHNICIAN_REQUIRED",400,"BOOKING_PRIMARY_TECHNICIAN_REQUIRED","第一位本人必須預約活動專屬技師。"],
     ["DUPLICATE_PARTICIPANT_TECHNICIAN",400,"DUPLICATE_PARTICIPANT_TECHNICIAN","同一筆多人預約中，同一位技師不能同時安排給兩位預約人。"],
     ["INVALID_PARTY_SIZE",400,"INVALID_PARTY_SIZE","預約人數超出目前允許範圍。"],
     ["INVALID_BOOKING_PARTICIPANTS",400,"INVALID_BOOKING_PARTICIPANTS","預約人員資料格式不正確。"],
@@ -280,12 +280,12 @@ async function normalizeGroup(s: SupabaseClient, m: any, body: Json, recipientSa
   const cfg = await memberBookingConfig(s,m), raw = Array.isArray(body.participants) ? body.participants : [];
   if (raw.length < 1 || raw.length > Number(cfg.max_party_size || 1)) throw new ApiError(400,"INVALID_PARTY_SIZE","預約人數超出目前允許範圍。");
   const modernDesignation=hasActivityExclusiveTechnicianList(cfg);
-  let primaryId = modernDesignation?(activityExclusiveTechnicianIds(cfg)[0]||""):optionalUuid(cfg.primary_technician_id,"主要技師");
+  let primaryId = modernDesignation?(activityExclusiveTechnicianIds(cfg)[0]||""):optionalUuid(cfg.primary_technician_id,"活動專屬技師");
   const primaryIds=modernDesignation?activityExclusiveTechnicianIds(cfg):(primaryId?[primaryId]:[]);
-  if (cfg.require_primary_technician !== false && !primaryIds.length) throw new ApiError(409,"BOOKING_PRIMARY_TECHNICIAN_MISSING","管理端尚未設定主要技師。");
+  if (cfg.require_primary_technician !== false && !primaryIds.length) throw new ApiError(409,"BOOKING_PRIMARY_TECHNICIAN_MISSING","管理端尚未設定活動專屬技師。");
   const allowed = m?.booking_allowed_technician_ids == null ? null : memberTechnicianIds(m);
   const active = allowed === null ? await activeTechs(s, memberRead) : filterMemberTechnicians(await activeTechs(s, true), allowed), techMap = new Map(active.map((x:any)=>[String(x.id),x]));
-  if (cfg.require_primary_technician !== false && !primaryIds.some(id=>techMap.has(id))) throw new ApiError(409,"BOOKING_PRIMARY_TECHNICIAN_DISABLED","主要技師目前未開放預約。");
+  if (cfg.require_primary_technician !== false && !primaryIds.some(id=>techMap.has(id))) throw new ApiError(409,"BOOKING_PRIMARY_TECHNICIAN_DISABLED","活動專屬技師目前未開放預約。");
 
   const selectedFriends = new Set<string>();
   const serviceIds = new Set<string>(), selectedTechs = new Set<string>(), normalized:Json[] = [];
@@ -328,7 +328,7 @@ async function normalizeGroup(s: SupabaseClient, m: any, body: Json, recipientSa
     if (friendMemberId) selectedFriends.add(friendMemberId);
     normalized.push({ technicianId:techId || null, gender:persistedGender || requestedGender, items, ...(hasNote ? {memberNote:p.memberNote.trim()} : {}), ...(hasFriend ? {friendMemberId} : {}) });
   }
-  if (cfg.require_primary_technician !== false && !primaryIds.includes(normalized[0]?.technicianId)) throw new ApiError(400,"BOOKING_PRIMARY_TECHNICIAN_REQUIRED","第一位本人必須預約主要技師。");
+  if (cfg.require_primary_technician !== false && !primaryIds.includes(normalized[0]?.technicianId)) throw new ApiError(400,"BOOKING_PRIMARY_TECHNICIAN_REQUIRED","第一位本人必須預約活動專屬技師。");
   if(cfg.require_primary_technician!==false && modernDesignation && primaryIds.length>1)primaryId=normalized[0].technicianId;
 
   const sr = await s.from("booking_services").select("*").in("id",[...serviceIds,STORE_SERVICE_ID]);
@@ -583,7 +583,7 @@ async function saveSettings(s: SupabaseClient, i: Identity, body: Json) {
   }
   const primary=ids[0]||"",required=ids.length>0;
   if (body.requirePrimaryTechnician !== undefined && typeof body.requirePrimaryTechnician !== "boolean")
-    throw new ApiError(400,"INVALID_INPUT","主要技師必填設定必須是布林值。");
+    throw new ApiError(400,"INVALID_INPUT","活動專屬技師必填設定必須是布林值。");
   const allowOnsite=body.allowMemberOnsiteFemale,allowGeneral=body.allowMemberOnsiteGeneral;
   if ([allowOnsite,allowGeneral].some(flag=>flag!==undefined && typeof flag!=="boolean"))
     throw new ApiError(400,"INVALID_INPUT","現場安排設定必須是布林值。");

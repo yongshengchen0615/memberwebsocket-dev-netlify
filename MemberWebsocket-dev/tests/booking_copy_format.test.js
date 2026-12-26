@@ -303,3 +303,19 @@ test('completed copy consumes its entrance proof; a second action must revalidat
  await new Promise(resolve=>setImmediate(resolve));reads.shift()({ok:true,json:async()=>({ok:true,data:{business:'shop-a',frontdeskCopyRoute:'',appendFrontdeskCopyLink:false}})});
  await second.pending;assert.equal(copy.prepareClipboard(text,config,'shop-a').text,text);
 });
+
+test('AC505-copy: clipboard and cancellation use names without either display badge and keep notes intact', () => {
+  const context = {};
+  vm.runInNewContext(fs.readFileSync(path.join(root,'booking-copy-text.js'),'utf8'),context);
+  const text = context.BookingCopyText;
+  const booking = { participants: [
+    {technicianName:'10號（主要技師）'},
+    {technicianName:'37號（女）（活動專屬技師）',memberNote:'保留（活動專屬技師）備註'},
+  ]};
+  const snapshot = structuredClone(booking);
+  for (const output of [text.format(booking), text.formatClipboard(booking), text.withCancellationHeader(text.formatClipboard(booking))]) {
+    assert.deepEqual(output.split('\n').filter(line=>line.startsWith('預約技師：')),['預約技師：10號','預約技師：37號（女）']);
+    assert.match(output,/個別備註：保留（活動專屬技師）備註/);
+  }
+  assert.deepEqual(booking,snapshot);
+});

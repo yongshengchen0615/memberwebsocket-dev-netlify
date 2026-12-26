@@ -357,7 +357,7 @@
       const memberNote = rows.find((text) => text.startsWith('個別備註：'))?.slice('個別備註：'.length) || '';
       return {
         gender: block.querySelector('.booking-participant-gender')?.dataset.gender,
-        technicianName: technicianName.replace(/（主要技師）/g, '').trim() || '現場安排',
+        technicianName, // BookingCopyText removes both legacy and current designation badges.
         memberNote,
         items: itemText.split('、').map((text) => ({
           serviceTitle: text.replace(/（\d+分鐘）/g, '').replace(/\s*×\s*\d+\s*$/g, '').trim(),

@@ -748,7 +748,7 @@
           renderCalendar();
         });
         const name = document.createElement('span');
-        name.textContent = tech.name+(!grouped&&isDesignated(input.value)?'（主要技師）':'')+(tech.displayOnly?'・目前未開放':'');
+        name.textContent = tech.name+(!grouped&&isDesignated(input.value)?'（活動專屬技師）':'')+(tech.displayOnly?'・目前未開放':'');
         label.append(input, name);
         return label;
       };
@@ -777,7 +777,7 @@
       input.checked = !displayOnly&&(input.value===primary||state.dateFilterSelected.has(input.value));
       input.disabled = displayOnly||input.value===primary||!input.checked && selectedFilterIds().length >= state.dateFilterLimit;
     }
-    els.bookingDateTechnicianLimit.textContent = `已選 ${selectedFilterIds().length} / ${state.dateFilterLimit} 位；${primary?(grouped?'活動專屬技師固定勾選，':'主要技師固定勾選，'):grouped&&state.dateFilterRequiredIds?.length?'首位須選任一活動專屬技師，':''}只篩選同日上班，不代表有空位。`;
+    els.bookingDateTechnicianLimit.textContent = `已選 ${selectedFilterIds().length} / ${state.dateFilterLimit} 位；${primary?'活動專屬技師固定勾選，':grouped&&state.dateFilterRequiredIds?.length?'首位須選任一活動專屬技師，':''}只篩選同日上班，不代表有空位。`;
     els.bookingDateTechnicianClear.disabled = state.dateFilterSelected.size === 0;
   }
 
@@ -926,7 +926,7 @@
     if (state.monthsWaitingForTechnicianLeave.has(date.slice(0, 7))) return '本月技師休假尚未確認，暫未開放線上預約。';
     const holidays = state.holidaysByDate.get(date) || [];
     if (holidays.length) return `休假日，無法預約：${holidays.map(item => item.title || '休假日').join('、')}`;
-    if (state.primaryTechnicianLeaveDates.has(date)) return '主要技師休假，無法線上預約。';
+    if (state.primaryTechnicianLeaveDates.has(date)) return '活動專屬技師休假，無法線上預約。';
     if (state.allTechnicianLeaveDates.has(date)) return isRosterOnlyDate(date)
       ? '當天有技師上班，但沒有可線上預約的時段。' : '當天所有技師休假，無法預約。';
     if (date < state.minimumDate) return `需提前 ${state.minAdvanceDays} 天，最早可預約 ${formatDate(state.minimumDate)}`;
