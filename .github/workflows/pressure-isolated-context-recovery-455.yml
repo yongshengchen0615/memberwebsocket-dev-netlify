@@ -1,0 +1,34 @@
+name: Isolated context recovery diagnostic
+on:
+  push:
+    branches:
+      - codex/context-recovery-455-20261226
+permissions:
+  contents: read
+jobs:
+  context:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Actual browser discovery and platform handler with fake transport
+        run: >-
+          node --test --test-concurrency=1
+          --test-reporter=spec --test-reporter-destination=stdout
+          --test-reporter=junit --test-reporter-destination=context-abort-recovery.xml
+          validation/context-abort-recovery-455.cjs
+          MemberWebsocket-dev/tests/business_context_connection.test.js
+          MemberWebsocket-dev/tests/business_context_global_admin_login.test.js
+      - name: Preserve measurement and original safety tests
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: context-abort-recovery-455-${{ github.run_attempt }}
+          path: |
+            context-abort-recovery.json
+            context-abort-recovery.xml
+          retention-days: 7
+          if-no-files-found: error
