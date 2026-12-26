@@ -138,6 +138,45 @@ BEGIN
  THEN RAISE EXCEPTION 'POINT_DAILY_REDEMPTION_CONTRACT_CHANGED'; END IF;
  EXECUTE platform_private.friend_booking_bonus_replace_once(src,anchor,
    '  v_global_max_tickets := coalesce(v_global_max_tickets, 1);');
+ -- Recheck at snapshot submission and review. A catalog returned before a
+ -- concurrent hold is not proof of capacity. Only check requested categories,
+ -- so a lower cap on previous uses cannot block the other type or an empty receipt.
+ src:=pg_get_functiondef(format('%I.validate_snapshot_ticket_selection(uuid,uuid,jsonb,text)',p_schema)::regprocedure);
+ anchor:=format($old$v_max_points := (%1$I.member_ticket_category_caps(p_member)->>'pointTicketsPerUse')::integer;
+ if v_max_points>0 and
+ (select count(*) from jsonb_array_elements(selections) s where s->>'kind'='points')>v_max_points
+ then raise exception 'TICKET_BATCH_LIMIT_EXCEEDED'; end if;
+ v_max_events := (%1$I.member_ticket_category_caps(p_member)->>'eventTicketsPerDay')::integer;
+ if v_max_events>0 then
+   select count(*)::integer into v_used_today from %1$I.event_ticket_claims c
+   where c.member_id=p_member and c.status='used'
+     and c.used_at>=(((clock_timestamp() at time zone 'Asia/Taipei')::date)::timestamp at time zone 'Asia/Taipei')
+     and c.used_at<(((((clock_timestamp() at time zone 'Asia/Taipei')::date)+1)::timestamp) at time zone 'Asia/Taipei');
+   if v_used_today+
+      (select count(*) from jsonb_array_elements(selections) s where s->>'kind'='event')>v_max_events
+   then raise exception 'EVENT_TICKET_DAILY_LIMIT_REACHED'; end if;
+ end if;$old$,p_schema);
+ EXECUTE platform_private.friend_booking_bonus_replace_once(src,anchor,format($new$
+ declare
+   v_today date := (clock_timestamp() at time zone 'Asia/Taipei')::date;
+   v_caps jsonb := %1$I.member_ticket_category_caps(p_member);
+   v_points integer;
+   v_events integer;
+ begin
+   v_max_points := (v_caps->>'pointTicketsPerUse')::integer;
+   v_max_events := (v_caps->>'eventTicketsPerDay')::integer;
+   select count(*) filter (where s->>'kind'='points'), count(*) filter (where s->>'kind'='event')
+     into v_points, v_events from jsonb_array_elements(selections) s;
+   if v_points>0 and v_max_points>0 then
+     if v_points>v_max_points then raise exception 'TICKET_BATCH_LIMIT_EXCEEDED'; end if;
+     if v_points + %1$I.booking_point_ticket_daily_usage(p_member,v_today,p_booking)>v_max_points
+     then raise exception 'POINT_TICKET_DAILY_LIMIT_REACHED'; end if;
+   end if;
+   if v_events>0 and v_max_events>0 then
+     if v_events + %1$I.booking_event_ticket_daily_usage(p_member,v_today,p_booking)>v_max_events
+     then raise exception 'EVENT_TICKET_DAILY_LIMIT_REACHED'; end if;
+   end if;
+ end;$new$,p_schema));
 END $install$;
 REVOKE ALL ON FUNCTION platform_private.install_point_ticket_daily_usage(text) FROM PUBLIC,anon,authenticated,service_role;
 

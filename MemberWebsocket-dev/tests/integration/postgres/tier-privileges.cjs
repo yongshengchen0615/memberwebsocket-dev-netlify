@@ -228,6 +228,8 @@ test('AC447 PG17 daily point-ticket quota shares a Taipei date across bookings a
   const redeem=async(ids,request)=>(await one(`select ${s}.redeem_point_tickets($1,$2::text[],$3) r`,
     [line,'{'+ids.map(n=>'PT-'+n).join(',')+'}',request])).r;
   const balance=async()=>(await one(`select stamps from ${s}.point_balances where member_id=$1 and point_card_id=$2`,[member,card])).stamps;
+  const snapshot=async picks=>(await one(`select ${s}.validate_snapshot_ticket_selection($1,null,$2::jsonb,null) result`,
+    [member,JSON.stringify(picks)])).result;
   const limit=/POINT_TICKET_DAILY_LIMIT_REACHED/;
   await cap(2);
   const first=await booking(day(1),'10:00'),second=await booking(day(1),'11:00');
@@ -257,7 +259,7 @@ test('AC447 PG17 daily point-ticket quota shares a Taipei date across bookings a
    assert.match(String(results.find(x=>x.status==='rejected').reason),limit);
    assert.equal(await usage(day(3)),1);
   });
-  await t.test('AC447-03 lowering a limit preserves same-day reservations and refuses fresh direct use',async()=>{
+  await t.test('AC447-03 lowering a limit preserves same-day reservations and refuses fresh direct use',async sub=>{
    await cap(2);
    const held=await booking(day(4),'13:00');
    await one(`update ${s}.bookings set status='confirmed' where id=$1`,[held]);
@@ -266,7 +268,28 @@ test('AC447 PG17 daily point-ticket quota shares a Taipei date across bookings a
    await db.exec(`alter table ${s}.bookings disable trigger bookings_zz_enforce_live_clock`);
    try{await one(`update ${s}.bookings set booking_date=$1 where id=$2`,[today,held]);}
    finally{await db.exec(`alter table ${s}.bookings enable trigger bookings_zz_enforce_live_clock`);}
+   const point=[{kind:'points',id:'PT-9'}];
+   assert.equal((await snapshot(point)).length,1);
    await hold(held,7);await hold(held,8);
+   await sub.test('AC447-09 snapshot must reconsider same-day holds at submission, independently per type',async()=>{
+    for(const n of [1,2]){
+      const ticket=await one(`insert into ${s}.event_tickets(event_ticket_id,title,ticket_type,status,created_by,updated_by)
+         values($1,'Event','coupon','active','test','test') returning id`,['QA-EVT-'+n]);
+      await one(`insert into ${s}.event_ticket_claims(claim_id,event_ticket_id,member_id,ticket_type,ticket_title)
+         values($1,$2,$3,'coupon','Event')`,['E-'+n,ticket.id,member]);
+    }
+    const event=[{kind:'event',id:'E-2'}];
+    assert.equal((await snapshot(event)).length,1);
+    await one(`insert into ${s}.booking_benefit_selections(booking_id,member_id,benefit_kind,benefit_ref)
+       values($1,$2,'event','E-1')`,[held,member]);
+    try {
+      await assert.rejects(snapshot(point),limit);
+      await assert.rejects(snapshot(event),/EVENT_TICKET_DAILY_LIMIT_REACHED/);
+      assert.deepEqual(await snapshot([]),[]);
+    } finally {
+      await one(`delete from ${s}.booking_benefit_selections where booking_id=$1 and benefit_kind='event'`,[held]);
+    }
+   });
    await cap(1);
    await db.exec(`update ${s}.point_card_settings set max_tickets_per_redemption=1`);
    await one(`update ${s}.booking_benefit_selections set status='pending' where booking_id=$1`,[held]);

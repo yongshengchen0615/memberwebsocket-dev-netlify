@@ -4082,7 +4082,7 @@
     const limit = Number(data.maxTicketsPerRedemption);
     const ok = Number.isInteger(limit) && limit >= 0 && limit <= 50;
     return ok
-      ? pass('票券單次核銷上限可由測試 Session 正確讀取。', { min: 0, max: 50, zeroMeansUnlimited: true }, { maxTicketsPerRedemption: limit })
+      ? pass('集點卡券每日上限可由測試 Session 正確讀取。', { min: 0, max: 50, zeroMeansUnlimited: true }, { maxTicketsPerRedemption: limit })
       : fail('票券核銷設定不合法。', { min: 0, max: 50, zeroMeansUnlimited: true }, { maxTicketsPerRedemption: data.maxTicketsPerRedemption });
   }
 
