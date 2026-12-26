@@ -115,3 +115,54 @@ test('AC952 privacy: changes after capture block storage, and stale acknowledgem
   pair.first.nativeQuoteKey=pair.nativeJump.sourceQuoteKey='otherQuote';
   assert.equal(store.save(pair),null);
 });
+
+test('AC952-R02-02 root evidence responses project the selected crop only, never raw metadata or images into the index',async()=>{
+  const {relayEvidenceResponse}=await import('../supabase/functions/_shared/relay-evidence-response.mjs');
+  const scope={tenantId:'test-shop',roomKey:'room-1',authorizationVersion:'v1'};
+  const header={operationId:'op-a',capturedAt:10,expiresAt:50,missing:null};
+  const crop={width:1,height:1,rgb:'AQID'};
+  const sample={...scope,...header,first:{...crop,original:'discard'},second:{...crop,url:'discard'},
+    receipt:'discard',fullFrame:'discard'};
+  const read=(row,selected='op-a',time=20)=>relayEvidenceResponse(row,scope.tenantId,selected,time);
+  assert.deepEqual(read(sample),{...scope,...header,first:crop,second:crop});
+  assert.deepEqual(read({...scope,items:[sample]},null),{...scope,items:[header]});
+  assert.deepEqual(read({...sample,missing:'second'}),{...scope,...header,missing:'second',first:null,second:null});
+  assert.equal(read(sample,'op-b'),null);
+  assert.equal(read(sample,'op-a',50),null);
+  assert.equal(read({...scope,items:[sample,sample]},null),null);
+  assert.equal(read({...scope,items:Array.from({length:21},(_,i)=>({...header,operationId:'op-'+i}))},null),null);
+  for(const patch of [{tenantId:'other'},{authorizationVersion:''},{roomKey:'not an opaque key'},
+    {first:null},{second:{...crop,rgb:'bad!'}},{first:{width:2048,height:2048,rgb:'AQID'}},
+    {capturedAt:21},{expiresAt:20},{missing:'other'}]){
+    assert.equal(read({...sample,...patch}),null);
+  }
+});
+
+test('AC952-R02-03 hosted handler cannot enable the isolated reader from request fields',async()=>{
+  const {createPlatformHandler}=await import('../supabase/functions/_shared/platform-handler.mjs');
+  let reads=0;
+  for(const mode of ['staff','unregistered','non-test','root']){
+    const tenantId='10000000-0000-4000-8000-000000000001',actor='U'+'a'.repeat(32);
+    const handler=createPlatformHandler({
+      publicSupabaseUrl:mode==='non-test'?'https://fixture.test':'https://bmwhojszsnxliekkhrka.supabase.co',
+      allowedOrigins:new Set(),verifyIdentity:async()=>({lineUserId:actor,issuedAtMs:Date.now()-1000}),
+      readPrivateRelayEvidence:mode==='unregistered'?null:async args=>{
+        reads++;
+        assert.deepEqual(args,{actor,tenantId,operationId:null});
+        return {tenantId,roomKey:'r',authorizationVersion:'v',items:[],privateInternal:'discard'};
+      },
+      db:{rpc:async name=>{
+        if(name==='consume_api_rate_limit')return {data:true};
+        if(name==='platform_is_super_admin')return {data:mode!=='staff'};
+        throw Error('no provider, routing, booking or delivery actions expected');
+      }}
+    });
+    const r=await handler(new Request('https://fixture.test',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({idToken:'synthetic',action:'platform.root.mobilerun.evidence',tenantId,
+        role:'root',reader:true,actor:'other',roomKey:'other',authorizationVersion:'other'})}));
+    assert.equal(r.headers.get('cache-control'),'no-store');
+    assert.equal(r.status,mode==='staff'?403:mode==='root'?200:404);
+    if(mode==='root')assert.deepEqual((await r.json()).data,{tenantId,roomKey:'r',authorizationVersion:'v',items:[]});
+  }
+  assert.equal(reads,1);
+});

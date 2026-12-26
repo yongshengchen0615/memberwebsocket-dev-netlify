@@ -1,7 +1,7 @@
 const {test,expect}=require('playwright/test');
 const path=require('node:path');
 const {readFileSync}=require('node:fs');
-const ui=path.resolve(__dirname,'../../../validation/952-private-pair-view.mjs');
+const ui=path.resolve(__dirname,'../../platform/relay-evidence-review.mjs');
 
 for(const width of [320,768,1280]) test('AC952 paired review is private, responsive and clears on scope change at '+width,async({page})=>{
   const requests=[];
