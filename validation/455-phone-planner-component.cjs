@@ -373,7 +373,56 @@ test('merchant roster clock migrates from a common primary boundary to per-day o
   // migration is modified. A named candidate already passed the nonnegative
   // buffer fence; onsite-only still executes the original physical overlap.
   const alternative=formatted.replace(finalFence,m=>'and (exists (select 1 from group_rows where requested is not null) OR '+m.slice(4)+')');
-  const raw=async(sql,args)=>{const rows=(await db.query(sql,args)).rows;return rows.length?Object.values(rows[0])[0]:null;};
+  // Exact typed signature of the installed PL/pgSQL dynamic parameters.
+  const params=['uuid','timestamp','jsonb','uuid','integer','uuid[]','boolean','integer'];
+  const typed=sql=>sql.replace(/\$(\d+)\b/g,(_,n)=>'(
+  const cases=[
+   ['a20-blocked',prepared(date+' 10:00',a)],
+   ['b0-free',prepared(date+' 10:00',b)],
+   ['onsite-free',prepared(date+' 10:00',null)],
+   ['onsite-blocked',prepared(date+' 10:30',null)]
+  ];
+  for(const [name,args] of cases){const expected=await physicalPlan(args);assert.deepEqual(await raw(formatted,args),expected,name);assert.deepEqual(await raw(alternative,args),expected,name);}
+  const scans=(node,rows=[])=>{
+    if(node['Relation Name']==='bookings')rows.push({node:node['Node Type'],loops:node['Actual Loops']||0,
+      rows:node['Actual Rows']||0,removed:node['Rows Removed by Filter']||0,hit:node['Shared Hit Blocks']||0,read:node['Shared Read Blocks']||0,timeMs:node['Actual Total Time']||0});
+    for(const child of node.Plans||[])scans(child,rows);return rows;
+  };
+  const explain=async(sql,args)=>{
+    const result=Object.values((await db.query('EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) '+typed(sql),args)).rows[0])[0][0];
+    return {executionMs:result['Execution Time'],planningMs:result['Planning Time'],bookingScans:scans(result.Plan)};
+  };
+  const sample=[];
+  for(const count of [0,500,2000]){
+    await db.exec(`delete from ${s}.bookings where request_id like 'PHONE-far-%'`);
+    if(count)await db.query(`insert into ${s}.bookings(id,technician_id,party_size,status,start_at,end_at,request_id,roster_civil_date)
+      select gen_random_uuid(),null,1,'confirmed',timestamp '2098-04-01 09:00'+n*interval '1 minute',
+      timestamp '2098-04-01 09:30'+n*interval '1 minute','PHONE-far-'||n,false from generate_series(1,$1::int) n`,[count]);
+    await db.exec(`ANALYZE ${s}.bookings`);
+    for(let round=0;round<3;round++){
+      for(const [name,args] of cases){const pair={count,round,name};
+        if(round%2){pair.alternative=await explain(alternative,args);pair.original=await explain(formatted,args);}
+        else{pair.original=await explain(formatted,args);pair.alternative=await explain(alternative,args);}
+        sample.push(pair);
+      }
+    }
+  }
+  await db.exec(`delete from ${s}.bookings;update platform_private.technician_schedules set work_start_time='22:00', work_end_time='02:00',booking_buffer_minutes=0 where tenant_id='${tid}'`);
+  await insertPhone('2099-04-04 00:00','2099-04-04 00:30');
+  for(const staff of [b,null]){
+   const args=prepared('2099-04-03 23:30',staff);
+   assert.equal(await physicalPlan(args),null,'cross-midnight legacy phone holds');
+   assert.equal(await raw(formatted,args),null);assert.equal(await raw(alternative,args),null);
+  }
+  await db.exec(`update ${s}.bookings set roster_civil_date=true`);
+  assert.deepEqual(await physicalPlan(prepared('2099-04-03 23:30',b)),[b],'civil roster phone no longer imposes a full-shop hold');
+  assert.deepEqual(await raw(alternative,prepared('2099-04-03 23:30',b)),[b]);
+  console.log('AC455_SYNTHETIC_PLANNER_QUERY_PLANS',JSON.stringify(sample));
+
+ } finally{await db.close();}
+});
++n+'::'+params[Number(n)-1]+')');
+  const raw=async(sql,args)=>{const rows=(await db.query(typed(sql),args)).rows;return rows.length?Object.values(rows[0])[0]:null;};
   const cases=[
    ['a20-blocked',prepared(date+' 10:00',a)],
    ['b0-free',prepared(date+' 10:00',b)],
