@@ -3,3 +3,151 @@ const database=require('./database.cjs');
 test('PG17 AC-003: new merchant ticket/bonus schema, RPC behavior and grants',async()=>{
  await require('../fixtures/provisioning-contract.cjs')({...await database()});
 });
+
+const assert = require('node:assert/strict');
+const {randomUUID} = require('node:crypto');
+const {readFileSync, readdirSync} = require('node:fs');
+const path = require('node:path');
+const fixture = require('../business-runtime-fixture.cjs');
+const root = path.resolve(__dirname, '../../../..');
+const dir = path.join(root, 'MemberWebsocket-dev/supabase/migrations');
+const sql = file => readFileSync(path.join(dir, file), 'utf8');
+
+async function prepareHistory(db) {
+  // The October fixture supplies the merchant snapshot, roles and empty
+  // cron tables. Use inert local function signatures for managed extensions.
+  await db.exec(`
+    create schema if not exists maintenance;
+    alter table cron.job add column if not exists command text;
+    insert into cron.job(jobid,jobname,active,schedule,command)
+      values (1,'platform-business-runtime',false,'* * * * *','select platform_tick_businesses()');
+    create schema if not exists net;
+    create function net.http_post(url text,body jsonb default '{}',params jsonb default '{}',headers jsonb default '{}',
+      timeout_milliseconds int default 5000) returns bigint language sql as $$select 1::bigint$$;
+    create function cron.schedule(text,text,text) returns bigint language sql as $$select 1::bigint$$;
+    create function cron.unschedule(text) returns boolean language sql as $$select true$$;
+    create function cron.unschedule(bigint) returns boolean language sql as $$select true$$;
+    create function cron.alter_job(job_id bigint,schedule text default null,command text default null,
+      database text default null,username text default null,active boolean default null) returns void language sql as $$select$$;`);
+  const notices = sql('20260914065445_booking_line_notifications.sql');
+  const boundary = notices.indexOf('-- Internal function only');
+  assert.ok(boundary > 0);
+  await db.exec(notices.slice(0, boundary));
+  const enqueue = sql('20261003160000_phone_quality_and_member_sent_booking_chat.sql')
+    .match(/CREATE OR REPLACE FUNCTION booking_notifications\.enqueue\(\)[\s\S]*?\$function\$[\s\S]*?\$function\$\s*;/);
+  assert.ok(enqueue);
+  await db.exec(enqueue[0]);
+  await db.exec(sql('20261013031302_fix_snapshot_line_member_duration.sql'));
+  // Omit the obsolete sandbox reset and the two risk repairs already in the fixture.
+  const skip = ['20261024093000','20261025125207','20261029125700'];
+  const history = readdirSync(dir).sort().filter(file => {
+    const version = file.slice(0, 14);
+    return file.endsWith('.sql') && version >= '20261023121931' && version <= '20261111134000' && !skip.includes(version);
+  });
+  assert.equal(history.length, 38);
+  for (const name of history) await db.exec(sql(name));
+}
+
+// Exercise the entry points and full installer chain, including migrations
+// absent from the smaller booking fixtures. Pin the historical failure so
+// subsequent releases do not redefine what these two states represent.
+test('PG17 AC448-SHOP: real approval rejects stale template, then provisions isolated notices once', async t => {
+  const {loadReleasePlan, migrationSQL} = await import('../../../../scripts/supabase-release.mjs');
+  const {migrations} = loadReleasePlan(root, 'testing');
+  const before = migrations.filter(m => m.version <= '20261226203500');
+  const repair = migrations.find(m => m.version === '20261227061900');
+  assert.equal(before.length, 495);
+  assert.ok(repair);
+  const h = await fixture({...await database(), beforeVisibility:true});
+  const {db} = h;
+  t.after(() => db.close());
+  const actor = 'U'+'2'.repeat(32);
+  const existing = await h.approve(actor, 'prior-shop');
+  await prepareHistory(db);
+  const one = async (text, args) => (await db.query(text, args)).rows[0];
+  const definition = async name => (await one('select pg_get_functiondef($1::regprocedure) d',[name])).d;
+  const scope = 'public.platform_provision_business_base_20261021(uuid)';
+  const template = "select snapshot from platform_private.business_templates where version='business-v1-20261019'";
+  const service = (text, args) => db.transaction(async tx => {
+    await tx.exec('set local role service_role');
+    return (await tx.query(text,args)).rows[0].result;
+  });
+  await db.exec(migrationSQL({migrations:before}, '1'.repeat(40)));
+  const guard = await definition(scope);
+  assert.match(guard,/UNSCOPED_BUSINESS_FUNCTION/);
+  const original = await definition(existing.runtime_schema+'.notice_enqueue()');
+  const flags = Object.fromEntries(['membership','points','events','calendar','integrations','booking','testing','usage']
+    .map(k => [k,['membership','booking','calendar'].includes(k)]));
+  const application = await service('select public.platform_submit_merchant_application($1,$2,$3,$4,null,null) result',
+    [actor,'Synthetic new shop','fresh-shop',randomUUID()]);
+  const request = randomUUID();
+  const approve = (reviewer=h.root, features=flags) => service(
+    "select public.platform_review_merchant_application($1,$2,$3,'approved','',$4,$5) result",
+    [reviewer,application.id,application.version,features,request]);
+  const fresh = "select runtime_schema,status,isolation_verified_at is not null as verified from platform_private.tenants where slug='fresh-shop'";
+  await assert.rejects(approve(), e => e.code==='P0001' && e.message==='UNSCOPED_BUSINESS_FUNCTION: notice_enqueue');
+  assert.equal(await one(fresh), undefined);
+
+  // Exercise both recorded templates. Only the INSERT predicate differs.
+  // Roll back the alternate shape, and require unknown shape to fail closed.
+  const originalTemplate = (await one(template)).snapshot;
+  const admin = 'platform_private.admin_paired_walkin_source(TG_TABLE_SCHEMA,to_jsonb(NEW)) is not null';
+  const phone = 'platform_private.frontdesk_paired_phone_source(TG_TABLE_SCHEMA,to_jsonb(NEW)) is not null';
+  const notice = snapshot => snapshot.functions.find(f => f.name==='notice_enqueue');
+  const alternate = async replacement => {
+    const copy = structuredClone(originalTemplate);
+    notice(copy).definition = notice(copy).definition.replace(admin,replacement);
+    await db.query("update platform_private.business_templates set snapshot=$1 where version='business-v1-20261019'",[copy]);
+    await db.exec(repair.sql);
+  };
+  await db.exec('begin');
+  await assert.rejects(alternate('false'), /NOTICE_BLUEPRINT_CONTRACT_CHANGED/);
+  await db.exec('rollback');
+  await db.exec('begin');
+  await alternate('('+phone+' or '+admin+')');
+  const paired = notice((await one(template)).snapshot).definition;
+  await db.exec('rollback');
+  assert.equal(await definition(scope),guard);
+
+  const apply = migrationSQL({migrations:[...before,repair]},'2'.repeat(40),{verifiedThrough:before.at(-1).version});
+  await db.exec(apply);
+  await db.exec(apply);
+  assert.equal((await one('select count(*)::int n from deployment_private.schema_releases')).n,496);
+  assert.equal(await definition(scope),guard);
+  assert.equal(await definition(existing.runtime_schema+'.notice_enqueue()'),original);
+  const local = notice((await one(template)).snapshot).definition;
+  assert.equal(local, paired);
+  assert.doesNotMatch(local,/platform_private\./);
+  await assert.rejects(approve(actor), /PLATFORM_ADMIN_REQUIRED/);
+  const approved = await approve();
+  assert.equal(approved.status,'approved');
+  assert.deepEqual(await approve(),approved);
+  await assert.rejects(approve(h.root,{...flags,calendar:false}),/PLATFORM_REQUEST_CONFLICT/);
+  const shop = await one(fresh);
+  assert.equal(shop.status,'active');
+  assert.equal(shop.verified,true);
+  const schema = shop.runtime_schema;
+  assert.match(schema,/^business_[0-9a-f]{32}$/);
+  assert.notEqual(schema,existing.runtime_schema);
+  assert.deepEqual(await one(`select relrowsecurity,atthasdef from pg_class c join pg_attribute a on a.attrelid=c.oid
+    where c.oid=$1::regclass and a.attname='line_picture_url'`,[schema+'.members']),{relrowsecurity:true,atthasdef:false});
+  const trigger = await definition(schema+'.notice_enqueue()');
+  for (const expected of [phone,admin,"frontdesk_review_kind(TG_TABLE_SCHEMA,NEW.id,'confirmed')",
+    "frontdesk_review_kind(TG_TABLE_SCHEMA,NEW.id,'rejected')",'booking_store_service_display_name(max(bi.service_title))']) {
+    assert.equal(trigger.split(expected).length,2,expected);
+  }
+  const install = 'select platform_private.install_frontdesk_paired_notice($1)';
+  // Historical stores are left intact by migration. An explicit reinstall
+  // repairs only the missing paired filter and can be repeated unchanged.
+  await db.exec('begin');
+  await db.query(install,[existing.runtime_schema]);
+  await db.query(install,[existing.runtime_schema]);
+  assert.equal(await definition(existing.runtime_schema+'.notice_enqueue()'),
+    original.replace(admin,'('+phone+' or '+admin+')'));
+  await db.exec('rollback');
+  assert.equal(await definition(existing.runtime_schema+'.notice_enqueue()'),original);
+  await db.query(install,[schema]);
+  assert.equal(await definition(schema+'.notice_enqueue()'),trigger);
+  await assert.rejects(db.query(install,['public']),/BUSINESS_SCHEMA_INVALID/);
+  assert.equal((await one(`select count(*)::int n from ${schema}.members`)).n,0);
+});
