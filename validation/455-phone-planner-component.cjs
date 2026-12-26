@@ -356,7 +356,7 @@ test('merchant roster clock migrates from a common primary boundary to per-day o
   const openParts=tech=>[{gender:'male',technicianId:tech,items:[{serviceId:service,quantity:1}]}];
   const prepared=(clock,tech)=>[tid,clock,JSON.stringify(openParts(tech)),null,0,null,false,10];
   const physicalPlan=async(args)=>(await db.query('select platform_private.booking_roster_candidate_plan($1,$2,$3,$4,$5,$6,$7,$8) v',args)).rows[0].v;
-  const insertPhone=async(start,end,roster=false)=>db.query(`insert into ${s}.bookings(id,technician_id,party_size,status,start_at,end_at,request_id,roster_civil_date) values(gen_random_uuid(),null,1,'confirmed',$1,$2,'PHONE-'+gen_random_uuid(),$3)`,[start,end,roster]);
+  const insertPhone=async(start,end,roster=false)=>db.query(`insert into ${s}.bookings(id,technician_id,party_size,status,start_at,end_at,request_id,roster_civil_date) values(gen_random_uuid(),null,1,'confirmed',$1,$2,'PHONE-'||gen_random_uuid()::text,$3)`,[start,end,roster]);
   await insertPhone(date+' 10:50',date+' 11:10');
   assert.equal(await physicalPlan(prepared(date+' 10:00',a)),null,'20-minute personal buffer remains protective');
   assert.deepEqual(await physicalPlan(prepared(date+' 10:00',b)),[b],'zero personal buffer remains bookable');
