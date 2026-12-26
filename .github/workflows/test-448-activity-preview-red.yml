@@ -1,10 +1,11 @@
-name: Validate 448 actual activity preview RED
+name: Validate 448 actual activity preview
 on:
   push:
     branches:
       - 'codex/448-activity-preview-red-20261226'
     paths:
       - 'validation/448-activity-preview-red.cjs'
+      - 'validation/448-activity-preview-42200.sql'
       - '.github/workflows/test-448-activity-preview-red.yml'
 permissions:
   contents: read
@@ -42,6 +43,7 @@ jobs:
           cp -a validation/448-owner-merge/MemberWebsocket-dev/. MemberWebsocket-dev/
           cp -a validation/448-friend-preview/MemberWebsocket-dev/. MemberWebsocket-dev/
           cp validation/448-activity-preview-red.cjs MemberWebsocket-dev/tests/integration/postgres/event-activity-booking-conditions.cjs
+          cp validation/448-activity-preview-42200.sql MemberWebsocket-dev/supabase/migrations/20261226042200_booking_owner_activity_reward_preview.sql
           git rev-parse HEAD
           sha256sum MemberWebsocket-dev/supabase/migrations/20261226042000_booking_exclusive_required_offer_scope.sql
           test ! -f MemberWebsocket-dev/supabase/migrations/20261226101200_booking_owner_exclusive_offer_scope.sql
