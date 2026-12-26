@@ -5,8 +5,9 @@ const line={memberLiffId:'2010787602-member',bookingLiffId:'2010787602-booking',
 const config={supabaseUrl:api,supabaseFunctionUrl:api+'/functions/v1/api',supabasePublishableKey:'fixture',...line};
 const profile={lineUserId:'U'+'1'.repeat(32),profileComplete:true,displayName:'合成會員',status:'active',surname:'陳',salutation:'mr',phone:'0912345678'};
 function gate(){let release;const wait=new Promise(r=>{release=r;});return{wait,release};}
-async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHistory=false,firstDayFailure=false,fixtureSite=site,querySuffix='',holdBookingSdk=false,holdSnapshotHistory=false,snapshotGrant=false,benefitGrant=false,slotStreaming=false,holdBenefits=false,technicianFilter=false,collectiveLeave=false,dayRanges,optionalPrimary=false,requiredPrimaryDated=false,requiredEmptyWorking=false,requiredEmptyWorkingScoped=false,requiredEmptyWorkingClosed=false,restrictedOnsiteDisabled=false,restrictedFemaleService=false,pendingLimitFixture=false,pendingLimitRace=false,holdBusinessContext=false,dateStaffFilter=false,primaryDateStaffFilter=false,manyDateStaff=false,limitedDateStaff=false,dateHorizon=false,invalidMonthHorizon=false,nativePractice=false,nativeHistory=false}={}){
+async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHistory=false,firstDayFailure=false,fixtureSite=site,querySuffix='',holdBookingSdk=false,holdSnapshotHistory=false,snapshotGrant=false,benefitGrant=false,slotStreaming=false,holdBenefits=false,technicianFilter=false,collectiveLeave=false,dayRanges,optionalPrimary=false,requiredPrimaryDated=false,requiredEmptyWorking=false,requiredEmptyWorkingScoped=false,requiredEmptyWorkingClosed=false,restrictedOnsiteDisabled=false,restrictedFemaleService=false,pendingLimitFixture=false,pendingLimitRace=false,holdBusinessContext=false,dateStaffFilter=false,primaryDateStaffFilter=false,manyDateStaff=false,limitedDateStaff=false,dateHorizon=false,invalidMonthHorizon=false,nativePractice=false,nativeHistory=false,nativeSnapshot=null}={}){
  if(nativePractice)await page.addInitScript(()=>{window.NativeBookingTutorialEnabled=true;});
+ if(nativeSnapshot!==null)await page.addInitScript(()=>{window.qaPracticeDeviceCalls={gps:0,camera:0};Object.defineProperty(navigator.geolocation,'getCurrentPosition',{configurable:true,value:()=>{qaPracticeDeviceCalls.gps++;throw Error('教學不應讀取定位');}});if(navigator.mediaDevices)Object.defineProperty(navigator.mediaDevices,'getUserMedia',{configurable:true,value:async()=>{qaPracticeDeviceCalls.camera++;throw Error('教學不應開啟相機');}});});
  const hold=gate(),historyHold=gate(),sdkHold=gate(),snapshotHold=gate(),benefitsHold=gate(),calls=[],requests=[],sdkRequests=[];
  const contextRequested=gate(),contextHold=gate();
  const currentMonth=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit'}).format(new Date());
@@ -138,8 +139,9 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
     ];
     if(input.receiptScope==='snapshots'&&holdSnapshotHistory) await snapshotHold.wait;
     // Deliberately return unrelated history in the fixture to exercise client-side narrowing too.
-    data={snapshotLocationRequired:false,bookings:[],submissions:rows};
+    data={snapshotLocationRequired:nativeSnapshot?.required===true,bookings:nativeSnapshot?.linked?[{bookingId:'old-day',canSubmitReceipt:true,updatedAt:today+'T01:00:00Z',receipt:null}]:[],submissions:rows};
   }
+  if(nativeSnapshot!==null&&input.action==='user.booking.receipt.options')data={items:[{kind:'points',selectionId:'fixture-snapshot-points',title:'合成集點票券',selectable:true,cardId:'fixture-card',cardTitle:'腳底集點卡',pointBalance:5,pointCost:1},{kind:'event',selectionId:'fixture-location-ticket',title:'需要真實定位的合成票券',selectable:false,requiresLocation:true,disabledReason:'需要定位'}],pointTicketMaxPerRedemption:1,eventTicketMaxPerDay:1,usedTodayCount:0};
   if(input.action==='user.booking.calendar'){
    if(calendarUnavailable)return r.fulfill({status:503,json:{ok:false,error:{code:'PENDING_BOOKING_LIMIT_UNAVAILABLE'}}});
    if(input.view==='technician-leave'&&limitedDateStaff)
@@ -1271,5 +1273,75 @@ for(const operation of ['cancel','edit'])test('R3 original booking history '+ope
   await expect(row).toContainText('13:00');
   expect(await page.evaluate(()=>{const old=window.qaOldPracticeHistoryAction;if(!old||old.isConnected)return false;old.click();return true;})).toBe(true);
   await expect(page.locator('#appointmentPanel')).toBeHidden();await expect(row).toBeVisible();expect(writes()).toEqual([]);
+ }finally{h.hold.release();h.historyHold.release();}
+});
+
+for(const required of [false,true])test('R3 native snapshot '+(required?'mandatory location':'optional location')+' practices original controls without real camera, GPS or submission',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ const h=await fixture(page,{nativePractice:true,nativeSnapshot:{required},snapshotGrant:true,benefitGrant:true,optionalPrimary:true});
+ const writes=()=>h.requests.filter(x=>/user\.booking\.receipt\.(?:prepare|finalize|cancel)|user\.booking\.(?:group\.)?(?:create|update|cancel)/.test(x.action));
+ let chooser=0;page.on('filechooser',()=>chooser++);
+ try{
+  h.hold.release();
+  await expect(page.locator('#bookingDatePreviewStatus')).toBeHidden();
+  await expect.poll(()=>page.evaluate(()=>window.NativeBookingPractice?.start(()=>true))).toBe(true);
+  await page.locator('#bookingAccessibleToggle').click();
+  await expect(page.locator('#bookingAccessiblePanel')).toBeVisible();
+  const upload=page.locator('#bookingAccessibleUpload');
+  if(required){
+   await expect(page.locator('#bookingSnapshotLocationStatus')).toContainText('不會讀取實際位置');
+   await expect(upload).toBeDisabled();await page.locator('#bookingSnapshotLocationRetry').click();
+   await expect(page.locator('#bookingSnapshotLocationStatus')).toContainText('模擬定位已完成');
+  }else await expect(page.locator('#bookingSnapshotLocationStatus')).toContainText('未要求快照定位');
+  await expect(upload).toBeEnabled();
+  if(!required){
+   const cancel=page.locator('#bookingAccessibleStatus').getByRole('button',{name:'撤回登記'});
+   await expect(cancel).toBeVisible();page.once('dialog',dialog=>dialog.accept());await cancel.click();
+   await expect(page.locator('#bookingAccessibleStatus')).toContainText('模擬撤回收據登記完成');
+   expect(writes()).toEqual([]);
+  }
+  await upload.click();
+  const modal=page.locator('#bookingReceiptModal'),capture=page.locator('#bookingReceiptCapture'),submit=page.locator('#bookingReceiptSubmit');
+  await expect(modal).toBeVisible();await expect(submit).toBeDisabled();
+  await expect(modal.locator('[data-snapshot-id="fixture-snapshot-points"]')).toBeEnabled();
+  await modal.locator('[data-snapshot-id="fixture-snapshot-points"]').check();
+  await expect(modal.locator('[data-snapshot-id="fixture-location-ticket"]')).toBeDisabled();
+  if(required)await capture.click();else await page.locator('#bookingReceiptFile').evaluate(input=>input.click());
+  await expect(page.locator('#bookingReceiptPreviewWrap')).toBeVisible();
+  await expect(page.locator('#bookingReceiptFileMeta')).toContainText('教學範例收據.png');
+  await expect(submit).toBeEnabled();
+  await page.locator('#bookingReceiptRetake').click();await expect(submit).toBeDisabled();await capture.click();
+  await expect(submit).toBeEnabled();
+  await submit.click();await expect(page.locator('#bookingReceiptMessage')).toContainText('模擬送出審核完成');
+  expect(writes()).toEqual([]);expect(await page.evaluate(()=>qaPracticeDeviceCalls)).toEqual({gps:0,camera:0});expect(chooser).toBe(0);expect(h.sdkRequests).toEqual([]);
+  expect(h.requests.filter(x=>x.action==='user.booking.receipt.options').every(x=>x.location===null||x.location===undefined)).toBe(true);
+  await page.keyboard.press('Escape');await expect(modal).toBeHidden();await expect(page.locator('#bookingAccessiblePanel')).toBeHidden();
+  await expect(page.locator('#bookingReceiptPreview')).not.toHaveAttribute('src',/.+/);
+  // Stale hidden capture can never invoke real camera after practice exit.
+  await capture.evaluate(button=>button.click());expect(await page.evaluate(()=>qaPracticeDeviceCalls)).toEqual({gps:0,camera:0});expect(writes()).toEqual([]);
+ }finally{h.hold.release();h.snapshotHold.release();}
+});
+
+test('R3 confirmed booking linked receipt uses the original history camera control only in simulation',async({page})=>{
+ const h=await fixture(page,{nativePractice:true,nativeSnapshot:{required:false,linked:true},nativeHistory:true,lazyHistory:true,optionalPrimary:true,snapshotGrant:true});
+ const writes=()=>h.requests.filter(x=>/user\.booking\.receipt\.(?:prepare|finalize|cancel)/.test(x.action));
+ try{
+  h.hold.release();h.historyHold.release();
+  await expect(page.locator('#bookingDatePreviewStatus')).toBeHidden();
+  await expect.poll(()=>page.evaluate(()=>window.NativeBookingPractice?.start(()=>true))).toBe(true);
+  await page.locator('#calendarGrid [data-date="'+h.open+'"]').click();
+  const card=page.locator('#bookingDayModal [data-booking-id="old-day"]');
+  const receipt=card.getByRole('button',{name:'拍攝收據送出審核',exact:true});
+  await expect(receipt).toBeVisible();await receipt.evaluate(node=>window.qaOldLinkedReceipt=node);
+  await receipt.click();const modal=page.locator('#bookingReceiptModal');
+  await expect(modal).toBeVisible();await expect(page.locator('#snapshotTicketFields')).toBeHidden();
+  await expect(page.locator('#bookingReceiptSubmit')).toBeDisabled();await page.locator('#bookingReceiptCapture').click();
+  await expect(page.locator('#bookingReceiptFileMeta')).toContainText('教學範例收據.png');
+  await page.locator('#bookingReceiptSubmit').click();await expect(page.locator('#bookingReceiptMessage')).toContainText('模擬送出審核完成');
+  expect(writes()).toEqual([]);expect(await page.evaluate(()=>qaPracticeDeviceCalls)).toEqual({gps:0,camera:0});
+  await page.keyboard.press('Escape');await expect(modal).toBeHidden();
+  await page.locator('#calendarGrid [data-date="'+h.open+'"]').click();await expect(receipt).toBeVisible();
+  expect(await page.evaluate(()=>{const old=window.qaOldLinkedReceipt;if(!old||old.isConnected)return false;old.click();return true;})).toBe(true);
+  await expect(modal).toBeHidden();expect(writes()).toEqual([]);expect(await page.evaluate(()=>qaPracticeDeviceCalls)).toEqual({gps:0,camera:0});
  }finally{h.hold.release();h.historyHold.release();}
 });

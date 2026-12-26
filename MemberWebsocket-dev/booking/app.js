@@ -49,6 +49,7 @@
   const els = {};
   // Native practice owns a clean draft and never enters the write pipeline.
   // Enabled only after the complete original-page practice journey is wired.
+  let nativePracticeSerial=0;
   const practiceScope=()=>JSON.stringify([state.idToken,window.BookingSystem?.getSession?.()?.idToken||'',state.config?.business||'',window.BusinessContext?.slug||'',window.BusinessContext?.generation||0,state.profile?.lineUserId||'']);
   const practiceValid=()=>Boolean(state.nativePractice&&!state.nativePractice.ending&&state.nativePractice.scope===practiceScope()&&state.nativePractice.scopeValid()&&state.idToken&&window.BusinessContext?.allows?.('booking')!==false&&!document.body.hasAttribute('data-member-idle-locked')&&!els.bookingView?.classList.contains('hidden'));
   function startNativePractice(scopeValid){
@@ -61,13 +62,13 @@
     document.querySelector('#bookingView [data-booking-standard]')?.prepend(notice);
     if(!notice.isConnected)els.bookingView.prepend(notice);
     const exits=[];
-    for(const id of ['appointmentPanel','bookingDayModal','bookingConfirmModal','bookingBenefitModal']){
+    for(const id of ['appointmentPanel','bookingDayModal','bookingConfirmModal','bookingBenefitModal','bookingReceiptModal']){
       const modal=document.getElementById(id);if(!modal)continue;
       const button=exit.cloneNode(true);button.addEventListener('click',()=>stopNativePractice());button.setAttribute('data-native-practice-exit','');
-      const container=modal.querySelector('.booking-selection-modal-heading,.booking-modal-heading,.booking-modal-header,.booking-benefit-modal-header')||modal.firstElementChild;
+      const container=modal.querySelector('.booking-selection-modal-heading,.booking-modal-heading,.booking-modal-header,.booking-benefit-modal-header,.booking-receipt-heading')||modal.firstElementChild;
       container?.append(button);exits.push(button);
     }
-    state.nativePractice={scope:practiceScope(),scopeValid,group,calendar,cancelled:new Set(),categoryView:window.BookingServiceCategoryPicker?.capturePracticeView?.()||[],notice,exits,opener:document.activeElement,completed:false,ending:false,formMessage:{text:els.formMessage.textContent,className:els.formMessage.className},managementStatus:els.bookingManagementStatus?{text:els.bookingManagementStatus.textContent,className:els.bookingManagementStatus.className,hidden:els.bookingManagementStatus.hidden}:null};
+    state.nativePractice={serial:++nativePracticeSerial,scope:practiceScope(),scopeValid,group,calendar,cancelled:new Set(),categoryView:window.BookingServiceCategoryPicker?.capturePracticeView?.()||[],notice,exits,opener:document.activeElement,completed:false,ending:false,formMessage:{text:els.formMessage.textContent,className:els.formMessage.className},managementStatus:els.bookingManagementStatus?{text:els.bookingManagementStatus.textContent,className:els.bookingManagementStatus.className,hidden:els.bookingManagementStatus.hidden}:null};
     document.body.setAttribute('data-native-booking-practice','true');
     return true;
   }
@@ -75,6 +76,7 @@
     if(!state.nativePractice||state.nativePractice.ending)return;
     const p=state.nativePractice;p.ending=true;
     const sameScope=restore&&p.scope===practiceScope()&&window.BusinessContext?.allows?.('booking')!==false&&!document.body.hasAttribute('data-member-idle-locked');
+    window.BookingReceipts?.stopNativePractice?.();window.BookingAccessibility?.exitNativePractice?.();
     invalidateSlotRead();els.bookingConfirmModal.classList.add('hidden');els.bookingBenefitModal.classList.add('hidden');clearConfirmMessage();
     state.selections=[];state.selectedSlot=null;state.editing=null;state.slotRestoration=null;state.confirmationPrices=[];state.reminderReviewedPreference=null;els.memberNote.value='';
     window.BookingCalendarPractice?.restore?.(p.calendar,sameScope);
@@ -143,13 +145,13 @@
     els.retryBookingSlotsButton?.addEventListener('click', () => void loadSlots());
     window.addEventListener('member:access-ended', invalidateSlotRead);
     if(window.NativeBookingTutorialEnabled===true){
-      window.NativeBookingPractice=Object.freeze({start:startNativePractice,stop:stopNativePractice,active:()=>Boolean(state.nativePractice),valid:practiceValid});
+      window.NativeBookingPractice=Object.freeze({start:startNativePractice,stop:stopNativePractice,active:()=>Boolean(state.nativePractice),valid:practiceValid,generation:()=>state.nativePractice?.serial||0});
       for(const name of ['member:access-ended','pagehide'])window.addEventListener(name,()=>stopNativePractice(false));
       window.addEventListener('business:features-changed',()=>stopNativePractice());
       window.addEventListener('booking:pending-limit-blocked',()=>stopNativePractice());
       window.addEventListener('booking:restriction-changed',event=>{if(event.detail?.restricted)stopNativePractice();});
       window.addEventListener('keydown',event=>{if(state.nativePractice&&event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();stopNativePractice();}},true);
-      document.addEventListener('click',event=>{if(!state.nativePractice)return;if(!practiceValid()){event.preventDefault();event.stopImmediatePropagation();stopNativePractice(false);return;}if(event.target.closest?.('a[href],#bookingAccessibleToggle,#bookingAccessibleUpload,#bookingAccessibleRefresh,.booking-receipt-button')){event.preventDefault();event.stopImmediatePropagation();}},true);
+      document.addEventListener('click',event=>{if(!state.nativePractice)return;if(!practiceValid()){event.preventDefault();event.stopImmediatePropagation();stopNativePractice(false);return;}if(event.target.closest?.('a[href]')){event.preventDefault();event.stopImmediatePropagation();}},true);
     }
     window.addEventListener('pagehide', invalidateSlotRead);
     els.bookingForm.addEventListener('submit', openConfirmation);
