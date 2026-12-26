@@ -76,7 +76,7 @@ test('AC505-057 PG17 selected second exclusive owns the actual slot grid, holds 
   await db.exec(migration('20261204204500_booking_roster_phone_clock.sql').split('create function platform_private.install_booking_roster_phone_clock')[0]);
   await db.exec(migration('20261224006200_member_optional_booking_plan.sql'));
   const file=path.resolve(__dirname,'../../../supabase/migrations',target);
-  if(fs.existsSync(file))await db.exec(migration(target));
+  await db.exec(migration(target));
   const p=(id,gender='male')=>({gender,technicianId:id,items:[{serviceId:svc,quantity:1}]});
   const one=async(q,args=[])=>(await db.query(q,args)).rows[0].v;
   const legacy=(people,time='2099-04-01T22:00')=>one('select platform_private.booking_roster_candidate_plan($1,$2,$3,null,0) v',[tid,time,people]);
