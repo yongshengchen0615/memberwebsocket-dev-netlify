@@ -41,11 +41,12 @@ test('AC505-068 actual root settlement attributes normal reward to the owner sel
   const accepted=(await one("select id,version from S.membership_terms where status='active' order by activated_at desc limit 1"))||
     await one("insert into S.membership_terms(version,title,body,status,activated_at,created_by,updated_by) values('v1','QA terms','Consent','active',now(),$1,$1) returning id,version",[owner]);
   const friendLine='U'+'4'.repeat(32);
-  const b=(await one("insert into S.members(line_user_id,member_code) values($1,'EXCLUSIVE-FRIEND') returning id",[friendLine])).id;
+  const b=(await one("insert into S.members(line_user_id,member_code,display_name) values($1,'EXCLUSIVE-FRIEND','QA linked friend') returning id",[friendLine])).id;
   for(const [line,phone,name] of [[memberLine,'+886912345678','QA owner'],[friendLine,'+886912345679','QA linked friend']]){
    const v=await one("select S.accept_membership_terms($1,$2,$3,true,'1990-01-01',$4,$5,'mr') joined",[line,accepted.id,accepted.version,phone,name]);
-   assert.equal(v.joined,true);
+   assert.equal(v.joined,line===friendLine,'existing active owner reconsents; new friend joins');
   }
+  for(const member of [m,b])assert.equal((await one('select S.has_current_membership_terms_consent($1) valid',[member])).valid,true);
   await q("insert into S.member_friendships(member_a,member_b,requested_by,status) values(least($1::uuid,$2::uuid),greatest($1::uuid,$2::uuid),$1,'accepted')",[m,b]);
   await q("update S.booking_services set counts_toward_membership=true where id=$1",[svc]);
   const card=(await one("insert into S.point_cards(card_id,title,status,expiry_mode,created_by,updated_by) values('EXCLUSIVE-NORMAL-CARD','QA normal reward','active','unlimited',$1,$1) returning id",[owner])).id;
