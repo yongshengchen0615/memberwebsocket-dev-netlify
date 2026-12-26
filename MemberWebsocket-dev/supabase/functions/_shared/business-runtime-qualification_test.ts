@@ -10,7 +10,7 @@ const now=Math.floor(Date.now()/1000),tenantCutoff=new Date((now-60)*1000).toISO
 const tenant={id:'10000000-0000-4000-8000-000000000001',slug:'merchant-a',name:'A',status:'active',runtime_schema:'business_'+'a'.repeat(32),owner_line_user_id:owner,
  features:{membership:true,points:true,events:true,booking:true},line_config:{},credentials_configured:false,access_revoked_before:tenantCutoff,
  owner_qualification_status:'approved',admin_access_revoked_before:null};
-type Fixture={context:any;issued:number;verifiedSub:string;verifiedAudience?:string;verifyStatus:number;rpcStatus:number;globalLoginStatus:number;current:boolean;operatorScope?:Record<string,unknown>|null;calls:{path:string;body:any;headers:Headers}[]};
+type Fixture={calendar?:{result:unknown;adminStatus:string};context:any;issued:number;verifiedSub:string;verifiedAudience?:string;verifyStatus:number;rpcStatus:number;globalLoginStatus:number;current:boolean;operatorScope?:Record<string,unknown>|null;calls:{path:string;body:any;headers:Headers}[]};
 async function transport(run:(f:Fixture)=>Promise<void>){
  const oldEnv=Deno.env.get,oldFetch=globalThis.fetch;
  const f:Fixture={context:structuredClone(tenant),issued:now-10,verifiedSub:owner,verifyStatus:200,rpcStatus:200,globalLoginStatus:200,current:true,calls:[]};
@@ -34,6 +34,12 @@ async function transport(run:(f:Fixture)=>Promise<void>){
   if(url.pathname.endsWith('/platform_recheck_owner_admin_revision'))return reply(f.current?true:{message:'PLATFORM_QUALIFICATION_REQUIRED'},f.current?200:403);
   if(url.pathname==='/oauth2/v2.1/verify')return reply({sub:f.verifiedSub,aud:f.verifiedAudience||body.client_id,iss:'https://access.line.me',iat:f.issued,exp:now+300},f.verifyStatus);
   if(url.pathname.endsWith('/platform_admin_cancel_booking'))return reply('synthetic-booking');
+  if(f.calendar){
+   if(url.pathname.endsWith('/admins'))return reply([{role:'admin',status:f.calendar.adminStatus}]);
+   if(/\/(member_login_sessions|test_mode_settings|member_removal_jobs)$/.test(url.pathname))return reply([]);
+   if(url.pathname.endsWith('/consume_api_rate_limit'))return reply(true);
+   if(url.pathname.endsWith('_leave_calendar'))return reply(f.calendar.result);
+  }
   if(url.pathname.endsWith('/members')||url.pathname.endsWith('/rpc/admin_example'))return reply([]);
   if(url.pathname.startsWith('/storage/v1/')||url.pathname.startsWith('/v2/bot/message/'))return reply({Key:'synthetic'});
   throw Error('Unexpected transport '+url.pathname);
@@ -318,4 +324,75 @@ Deno.test('admin cancellation RPC uses the verified owner or operator grant revi
   assert(call.body.p_actor===f.verifiedSub&&call.body.p_tenant_id===tenant.id,'command is scoped at server');
   assert(call.body.p_issued_at===new Date(f.issued*1000).toISOString(),'provider proof is not caller-controlled');
  }
+}));
+
+Deno.test('AC505-CAL-EDGE: verified merchant owner and booking operator read only the requested exclusive leave projection',()=>transport(async f=>{
+ // Capture the real Edge handler without opening a listener. Authentication,
+ // merchant resolution, grant checks and both Supabase clients run normally.
+ const original=Deno.serve;
+ let handle!:(request:Request)=>Promise<Response>;
+ try{
+  Deno.serve=((fn:typeof handle)=>{handle=fn;}) as unknown as typeof Deno.serve;
+  await import('../booking-admin-api/index.ts');
+ }finally{Deno.serve=original;}
+ const action='admin.booking.technician-leave.calendar',scope='activity-exclusive';
+ const startDate='2032-02-01',endDate='2032-02-29';
+ const a='10000000-0000-4000-8000-000000000010',b='10000000-0000-4000-8000-000000000037';
+ const leaves=[{technicianId:a,displayName:'10',startDate,endDate:startDate},{technicianId:b,displayName:'37',startDate:endDate,endDate}];
+ const data={scope,technicianIds:[b,a],technicianLeaves:leaves};
+ f.context={...tenant,runtime_schema:'business_'+tenant.id.replaceAll('-','')};
+ f.calendar={result:data,adminStatus:'active'};
+ const calls=()=>f.calls.filter(c=>c.path.endsWith('_leave_calendar'));
+ const send=async(fields:Record<string,unknown>={},status=200)=>{
+  const response=await handle(request({action,scope,startDate,endDate,...fields}));
+  const payload=await response.json();
+  assert(response.status===status,'expected '+status+' got '+response.status+' '+JSON.stringify(payload));
+  if(status!==200)assert(!payload.data,'failed requests cannot include calendar data');
+  return payload.data;
+ };
+ const authorized=await send({technicianIds:['caller'],p_tenant_id:'caller',primaryOnly:true});
+ assert(JSON.stringify(authorized)===JSON.stringify(data),'must preserve both days and configured order');
+ const entry=calls()[0];
+ assert(entry.path.endsWith('/rpc/platform_admin_booking_activity_exclusive_leave_calendar'));
+ assert(entry.headers.get('Content-Profile')==='public','must target the public projection');
+ assert(JSON.stringify(entry.body)===JSON.stringify({p_tenant_id:tenant.id,p_start_date:startDate,p_end_date:endDate}));
+ assert(f.calls.some(c=>c.path.endsWith('/consume_api_rate_limit')&&c.body.p_is_write===false));
+ f.verifiedSub=other;f.operatorScope={booking:true,_actionGrants:[]};
+ await send();
+ assert(calls().length===2);
+ f.operatorScope={membership:true};
+ await send({},403);
+ f.operatorScope=null;
+ await send({},403);
+ f.verifiedSub=owner;
+ f.calendar.adminStatus='pending';
+ await send({},403);
+ f.calendar.adminStatus='active';
+ f.verifyStatus=401;
+ await send({},401);
+ f.verifyStatus=200;
+ f.issued=now-90;await send({},401);f.issued=now-10;
+ const active=f.context;
+ for(const patch of [{slug:'merchant-b'},{runtime_schema:'business_'+'b'.repeat(32)},{status:'suspended'},
+    {owner_qualification_status:'suspended'},{expires_at:'2000-01-01T00:00:00Z'},
+    {features:{booking:false}},{features:{booking:true,technician:false}}]){
+  f.context={...active,...patch};await send({},403);
+ }
+ f.context=active;
+ await send({business:undefined},403);
+ for(const fields of [{scope:'unexpected'},{scope:['activity-exclusive']},{startDate:[startDate]},
+   {endDate:'2032-02-30'},{endDate:'2032-01-01'},{endDate:'2033-02-01'}])await send(fields,400);
+ assert(calls().length===2,'invalid requests reached the calendar');
+ for(const invalid of [leaves,{technicianLeaves:leaves},{...data,scope:'primary'},
+   {...data,technicianIds:[a]},{...data,technicianIds:[a,b,a]},{...data,technicianLeaves:[{...leaves[0],startDate:'2032-01-31'}]}]){
+  f.calendar.result=invalid;await send({},503);
+ }
+ f.calendar.result=[leaves[0]];
+ assert((await send({scope:'primary'})).scope==='primary');
+ assert(calls().at(-1)?.path.endsWith('/rpc/platform_admin_booking_primary_technician_leave_calendar'));
+ f.calendar.result=leaves;
+ await send({scope:'primary'},503);
+ const full=await send({scope:undefined});
+ assert(full.scope===undefined&&full.technicianLeaves.length===2);
+ assert(calls().at(-1)?.path.endsWith('/rpc/platform_admin_booking_technician_leave_calendar'));
 }));

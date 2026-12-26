@@ -1,3 +1,4 @@
+import { validScopedLeaveCalendar } from '../_shared/technician-leave-calendar.mjs';
 import { memberTechnicianPolicyInput } from '../_shared/member-booking-technician-policy.mjs';
 import { bookingPriceOptions, withBookingPrices, bookingPriceError, pricePublishTime } from '../_shared/booking-price-publishing.mjs';
 import { businessContext, businessEnv, serveBusiness } from '../_shared/business-runtime.ts';
@@ -687,8 +688,8 @@ async function legacyBookingClosures(supabase: SupabaseClient, identity: Identit
 }
 
 async function technicianLeaveCalendar(supabase: SupabaseClient, body: Json): Promise<Json> {
-  const startDate = asText(body.startDate, 15);
-  const endDate = asText(body.endDate, 15);
+  const startDate = typeof body.startDate === 'string' ? body.startDate : '';
+  const endDate = typeof body.endDate === 'string' ? body.endDate : '';
   const parseDate = (text: string) => {
     if (!/^[1-9]\d{3}-\d{2}-\d{2}$/.test(text)) return NaN;
     const date = new Date(text + 'T00:00:00Z');
@@ -699,14 +700,27 @@ async function technicianLeaveCalendar(supabase: SupabaseClient, body: Json): Pr
   if (!Number.isFinite(start) || !Number.isFinite(end) || end < start || end - start > 365 * 86_400_000)
     throw new ApiError(400, 'INVALID_TECHNICIAN_LEAVE_RANGE', '無法確認要顯示的技師休假日期。');
   // The business-runtime client binds the verified tenant to the service RPC.
+  const range = { p_start_date: startDate, p_end_date: endDate };
+  if (body.scope === 'activity-exclusive') {
+    const tenant = businessContext();
+    if (!body.business || !tenant?.verifiedAdmin?.actor || tenant.slug !== body.business ||
+        typeof tenant.id !== 'string' || tenant.runtime_schema !== 'business_' + tenant.id.replaceAll('-', ''))
+      throw new ApiError(403, 'BUSINESS_FORBIDDEN', '目前沒有此商家的技師休假日曆權限。');
+    const result = await supabase.rpc('platform_admin_booking_activity_exclusive_leave_calendar', range);
+    if (result.error || !validScopedLeaveCalendar(result.data, body.scope, startDate, endDate))
+      throw new ApiError(503, 'TECHNICIAN_LEAVE_CALENDAR_UNAVAILABLE', '暫時無法載入技師休假標記。');
+    return result.data;
+  }
+  const primaryOnly = body.scope === 'primary';
+  if (body.scope !== undefined && !primaryOnly)
+    throw new ApiError(400, 'INVALID_TECHNICIAN_LEAVE_SCOPE', '無法確認要顯示的技師休假範圍。');
   // The legacy unscoped admin has no merchant technician portal.
   if (!body.business) return { technicianLeaves: [] };
-  const primaryOnly = body.scope === 'primary';
-  const range = { p_start_date: startDate, p_end_date: endDate };
   const result = await supabase.rpc(primaryOnly
     ? 'platform_admin_booking_primary_technician_leave_calendar'
     : 'platform_admin_booking_technician_leave_calendar', range);
-  if (result.error || !Array.isArray(result.data))
+  if (result.error || !Array.isArray(result.data) ||
+      (primaryOnly && !validScopedLeaveCalendar({scope:'primary', technicianLeaves:result.data}, body.scope, startDate, endDate)))
     throw new ApiError(503, 'TECHNICIAN_LEAVE_CALENDAR_UNAVAILABLE', '暫時無法載入技師休假標記。');
   return { ...(primaryOnly ? {scope: 'primary'} : {}), technicianLeaves: result.data.map(row => ({
     technicianId: String(row?.technicianId || ''),

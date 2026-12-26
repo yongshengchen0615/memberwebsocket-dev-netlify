@@ -3,6 +3,7 @@ import { directFrontdeskCancellationEnabled } from './frontdesk-cancellation-mod
 import { validRelayDestination } from './mobilerun-route-input.mjs';
 import { validBookingCopyDate } from "./admin-booking-day-page.mjs";
 import { businessResponse } from './business-policy.mjs';
+import { validScopedLeaveCalendar } from './technician-leave-calendar.mjs';
 import { nativeBookingReads, nativeBookingWrites, nativeBookingInput, nativeCatalogReads, nativeCatalogWrites, nativeCatalogInput } from './native-booking-settings.mjs';
 import { nativeOfferInput, nativeOfferOutput, nativeOfferReads, nativeOfferWrites, nativeFixedInput, nativeFixedOutput, nativeFixedReads, nativeFixedWrites } from './native-offer-settings.mjs';
 import { adminPointSettingsClient } from './admin-point-settings.mjs';
@@ -1569,6 +1570,9 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           }
           if(nativeBookingReads.has(body.action)||nativeBookingWrites.has(body.action)){
             const args=nativeBookingInput(body,{record,nativeDate,uuid});
+            const leaveCalendar=body.action==='admin.booking.technician-leave.calendar';
+            if(leaveCalendar&&(tenant.settingsOnly===true||tenant.features?.booking!==true||tenant.features?.technician===false))
+              throw new PlatformError(403,'BUSINESS_FORBIDDEN','目前沒有此商家的技師休假日曆權限。');
             if(body.action==='admin.booking.manage.bootstrap')
               args.scheduledPrices=publicSupabaseUrl==='https://bmwhojszsnxliekkhrka.supabase.co';
             if(args.requestId)args.payloadHash=await payloadHash(args);
@@ -1580,6 +1584,8 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
                 throw new PlatformError(409,'BOOKING_CONFLICT','爽約政策版本已更新，請重新載入。');
               throw databaseError(result.error);
             }
+            if(leaveCalendar&&body.scope!==undefined&&!validScopedLeaveCalendar(result.data,body.scope,args.startDate,args.endDate))
+              throw new PlatformError(503,'TECHNICIAN_LEAVE_CALENDAR_UNAVAILABLE','暫時無法載入技師休假標記。');
             return json({ok:true,data:result.data});
           }
           if(nativeCatalogReads.has(body.action)||nativeCatalogWrites.has(body.action)){
