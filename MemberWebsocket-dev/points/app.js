@@ -83,7 +83,7 @@
       const ticketSettingsReady = window.PointCardTicketOverview.initialize({
         config: state.config,
         idToken: state.idToken,
-        refreshData: () => loadCards(false)
+        refreshData: () => loadCards(false, window.PointCardTicketOverview.refreshSettings())
       });
 
       startLoginProgress('正在同步集點卡與票券…', 92);
@@ -137,7 +137,7 @@
       window.PointCardTicketOverview.renderSnapshot(result);
       window.TicketBookingSelections?.render(result.bookingSelections, {
         surface:'points',config:state.config,idToken:state.idToken,
-        refresh:()=>loadCards(false),showStandaloneEditor:false
+        refresh:()=>loadCards(false, window.PointCardTicketOverview.refreshSettings()),showStandaloneEditor:false
       });
       renderCards();
 

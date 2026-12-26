@@ -2520,9 +2520,11 @@
         .filter(Boolean);
       return !required.length || required.some((value) => bookingServiceTypes.has(value.toLocaleLowerCase('zh-Hant-TW')));
     };
-    const hasLimit = (value) => Number.isInteger(Number(value)) && Number(value) > 0;
-    const eventLimit = Number(catalog.eventTicketMaxPerDay || 0);
-    const pointLimit = Number(catalog.pointTicketMaxPerRedemption || 0);
+    // A zero remaining allowance is exhausted. Only a zero maximum means unlimited.
+    const dailyAllowance = (max, remaining) => Number.isInteger(remaining)
+      ? Math.max(0, Math.min(remaining, Number(max) || remaining)) : Number(max) || null;
+    const eventLimit = dailyAllowance(catalog.eventTicketMaxPerDay, catalog.eventTicketRemaining);
+    const pointLimit = dailyAllowance(catalog.pointTicketMaxPerRedemption, catalog.pointTicketRemaining);
 
     els.bookingAdminCrudModalBody.innerHTML = '<form class="booking-admin-form"><p class="booking-admin-time">可新增、移除或更換這筆預約要使用的票券。管理端只能選擇會員已持有且目前可用的票券；尚未領取的活動票券不會由管理端代領。</p><div data-booking-benefit-summary class="booking-admin-time"></div><div data-booking-benefit-rows style="display:grid;gap:10px"></div><div data-modal-message class="form-message hidden"></div><div class="booking-admin-modal-actions"><button data-cancel class="button button-outline" type="button">取消</button><button class="button button-dark" type="submit">儲存預約票券</button></div></form>';
     const form = els.bookingAdminCrudModalBody.querySelector('form');
@@ -2594,7 +2596,7 @@
       const checked = [...form.querySelectorAll('[data-booking-benefit-id]:checked')];
       const pointCount = checked.filter((input) => input.dataset.bookingBenefitKind === 'points').length;
       const eventCount = checked.filter((input) => input.dataset.bookingBenefitKind === 'event').length;
-      summary.textContent = `目前選擇：集點卡票券 ${pointCount} 張${hasLimit(pointLimit) ? ` / 上限 ${pointLimit}` : ' / 不限張數'}；活動票券 ${eventCount} 張${hasLimit(eventLimit) ? ` / 上限 ${eventLimit}` : ' / 不限張數'}。`;
+      summary.textContent = `目前選擇：集點卡票券 ${pointCount} 張${pointLimit !== null ? ` / 當日可選 ${pointLimit}` : ' / 不限張數'}；活動票券 ${eventCount} 張${eventLimit !== null ? ` / 當日可選 ${eventLimit}` : ' / 不限張數'}。`;
     };
     form.querySelectorAll('input[type="checkbox"]').forEach((input) => input.addEventListener('change', updateSummary));
     updateSummary();
@@ -2614,11 +2616,11 @@
 
       const pointInputs = selectedInputs.filter((input) => input.dataset.bookingBenefitKind === 'points');
       const eventInputs = selectedInputs.filter((input) => input.dataset.bookingBenefitKind === 'event');
-      if (hasLimit(pointLimit) && pointInputs.length > pointLimit) {
-        return showMessage(form.querySelector('[data-modal-message]'), `集點卡票券每筆預約最多可選 ${pointLimit} 張。`, 'error');
+      if (pointLimit !== null && pointInputs.length > pointLimit) {
+        return showMessage(form.querySelector('[data-modal-message]'), `集點卡票券當日最多可選 ${pointLimit} 張。`, 'error');
       }
-      if (hasLimit(eventLimit) && eventInputs.length > eventLimit) {
-        return showMessage(form.querySelector('[data-modal-message]'), `活動票券每筆預約最多可選 ${eventLimit} 張。`, 'error');
+      if (eventLimit !== null && eventInputs.length > eventLimit) {
+        return showMessage(form.querySelector('[data-modal-message]'), `活動票券當日最多可選 ${eventLimit} 張。`, 'error');
       }
 
       const pointBudget = new Map();

@@ -663,7 +663,7 @@
   }
   const rootTierFields=[
     ['requiredServiceMinutes','升級所需服務分鐘',10000000],
-    ['pointTicketsPerUse','集點卡單次最多使用票券數',50],
+    ['pointTicketsPerUse','每日最多使用集點卡票券數',50],
     ['eventTicketsPerDay','每日最多使用活動票券數',50],
     ['minOnlineBookingDays','至少提前預約天數（留空則沿用）',365],
     ['maxOnlineBookingDays','最多提前預約天數',365],
@@ -690,7 +690,9 @@
       for(const [key,title,max] of rootTierFields){
         const label=document.createElement('label'),input=document.createElement('input');
         label.textContent=title;input.type='number';input.name=key;input.min='0';input.max=String(max);input.step='1';
-        input.required=key!=='minOnlineBookingDays';
+        const dailyCap=key==='pointTicketsPerUse'||key==='eventTicketsPerDay';
+        input.required=key!=='minOnlineBookingDays'&&!dailyCap;
+        if(dailyCap)input.placeholder='沿用商家上限';
         input.value=t[key]??(input.required?0:'');
         if(key==='requiredServiceMinutes'&&t.tierKey==='general')input.readOnly=true;
         label.append(input);row.append(label);
@@ -1931,7 +1933,7 @@
       el('rootMerchantTiers').hidden=data.canEditTiers!==true;
       const rules=el('rootMerchantTicketRule');
       for(const [value,text,allowed] of [
-        ['pointcard-limit','集點卡每次可用票券上限',data.features?.points===true],
+        ['pointcard-limit','集點卡票券每日使用上限',data.features?.points===true],
         ['event-ticket-limit','活動票券每日使用上限',data.features?.events===true],
         ['visibility','票券階級顯示方式',data.features?.points===true&&data.features?.events===true&&data.canEditTiers===true],
       ]){

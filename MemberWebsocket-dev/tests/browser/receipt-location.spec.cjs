@@ -73,7 +73,7 @@ test.beforeAll(async()=>{
           return json(res,{ticket:{claimId:'QA-NEW-CLAIM'},alreadyClaimed:false});
         }
         if(action==='user.booking.receipt.options'&&url.searchParams.get('mode')==='ticket-limits')return json(res,{
-          pointTicketMaxPerRedemption:2,eventTicketMaxPerDay:2,usedTodayCount:1,
+          pointTicketMaxPerRedemption:3,pointTicketRemaining:2,eventTicketMaxPerDay:2,eventTicketRemaining:1,usedTodayCount:1,
           items:[
             {kind:'points',selectionId:'QA-P1',title:'A 卡票券 1',cardId:'card-A',cardTitle:'A 卡',pointCost:5,pointBalance:8,selectable:true},
             {kind:'points',selectionId:'QA-P2',title:'A 卡票券 2',cardId:'card-A',cardTitle:'A 卡',pointCost:5,pointBalance:8,selectable:true},
@@ -462,7 +462,8 @@ test('snapshot blocks cumulative point overspend and configured ticket quantity 
  await expect(point3).toBeEnabled();
  await point3.check();
  await expect(point4).toBeDisabled();
- await expect(point4.locator('..')).toContainText('單次上限 2 張');
+ await expect(point4.locator('..')).toContainText('每日上限 3 張');
+ await expect(page.locator('#snapshotTicketSelectionSummary')).toContainText('集點卡券今日剩餘 0 張');
  await expect(page.locator('#snapshotTicketSelectionSummary')).toContainText('A 卡預計扣 5 點');
  await event1.check();
  await expect(event2).toBeDisabled();

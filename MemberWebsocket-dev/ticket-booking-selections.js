@@ -80,6 +80,9 @@
   function drawEditor() {
     const form = $('bookingSelectionEditor'); form.hidden = false; form.replaceChildren();
     form.append(node('h3', times(editor.booking)));
+    for (const [label, remaining] of [['集點卡券',editor.options.pointTicketRemaining],['活動券',editor.options.eventTicketRemaining]]) {
+      if (Number.isInteger(remaining)) form.append(node('small',label + '該日可選 ' + remaining + ' 張（含本筆預選）'));
+    }
     const selected = draft || editor.booking.selections.filter(s => s.status === 'pending' && ['points', 'event'].includes(s.kind));
     const items = (editor.options.items || []).filter(o => ['points', 'event'].includes(o.kind) && o.selectionId);
     for (const s of selected) if (!items.some(o => o.kind === s.kind && o.selectionId === s.id))
@@ -116,7 +119,10 @@
     for (const kind of ['points', 'event']) {
       const limit = Number(editor.options[kind === 'points' ? 'pointTicketMaxPerRedemption' : 'eventTicketMaxPerDay'] ?? 1);
       const used = editor.booking.selections.filter(s => s.kind === kind && s.status === 'redeemed').length;
-      if (limit > 0 && selections.filter(s => s.kind === kind).length + used > limit) reason = '已超過票券使用張數上限。';
+      const remaining = kind === 'points' ? editor.options.pointTicketRemaining : editor.options.eventTicketRemaining;
+      const count = selections.filter(s => s.kind === kind).length;
+      if ((Number.isInteger(remaining) && count > remaining) || (limit > 0 && count + used > limit))
+        reason = '已超過票券使用張數上限。';
     }
     const budgets = new Map();
     for (const s of selections.filter(s => s.kind === 'points')) {

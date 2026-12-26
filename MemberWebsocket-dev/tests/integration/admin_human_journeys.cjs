@@ -35,6 +35,13 @@ class Locator {
   nodes(){return this.query();}
   one(){const rows=this.nodes();assert.equal(rows.length,1,'Unique locator expected, found '+rows.length);return rows[0];}
   locator(selector){return new Locator(this.page,()=>this.nodes().flatMap(n=>[...n.querySelectorAll(selector)]));}
+  // Resolve native label associations again after each reload, within the active tier.
+  getByLabel(text){
+    const labels=this.locator('label');
+    return new Locator(this.page,()=>labels.nodes()
+      .filter(label=>label.textContent.replace(/\s+/g,' ').trim().includes(text))
+      .map(label=>label.control).filter(Boolean));
+  }
   first(){return this.nth(0);} nth(i){return new Locator(this.page,()=>this.nodes().slice(i,i+1));}
   // Match a descendant of this specific candidate, not a similarly named row elsewhere.
   filter({hasText,has}){return new Locator(this.page,()=>this.nodes().filter(n=>(hasText===undefined||(typeof hasText==='string'?n.textContent.includes(hasText):hasText.test(n.textContent)))&&(!has||has.nodes().some(child=>child!==n&&n.contains(child)))));}

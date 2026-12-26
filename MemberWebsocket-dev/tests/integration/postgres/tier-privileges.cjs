@@ -178,3 +178,205 @@ test('AC-001..008: PG17 migration, merchant blueprint, authorization, CAS and is
   });
  }finally{await h.db.close();}
 });
+
+test('AC447 PG17 daily point-ticket quota shares a Taipei date across bookings and redemptions',async t=>{
+ const h=await fixture(await database());
+ const {db}=h;
+ const read=name=>fs.readFileSync(path.resolve(__dirname,'../../../supabase/migrations',name),'utf8');
+ const one=async (sql,args=[]) => (await db.query(sql,args)).rows[0];
+ try{
+  const s=(await h.approve('U'+'2'.repeat(32),'daily-active')).runtime_schema;
+  await db.exec(sql);
+  await db.exec(read('20261129130000_monthly_tier_privilege_visibility.sql'));
+  await db.exec(read('20261130062000_tier_min_online_booking_days.sql'));
+  await db.exec("alter table platform_private.tenants add column if not exists entitlements jsonb not null default '{}'::jsonb");
+  await db.exec(read('20261205164000_root_merchant_settings_authority.sql').split('-- Use the established narrow root summary')[0]);
+  await db.exec(read('20261205164050_root_merchant_membership_tiers.sql'));
+  await db.exec(read('20261205164529_root_preconfigure_membership_tiers.sql').split('DO $patch$')[0]);
+  await db.exec(read('20261205164552_tier_ticket_category_limits.sql'));
+  await db.exec(read('20261205164555_friend_booking_service_time_bonus.sql'));
+  await db.exec(read('20261224006900_companion_booking_bonus_settings.sql'));
+  await db.exec(read('20261226120000_tier_daily_ticket_settings.sql'));
+  await db.exec(read('20261226120100_point_ticket_daily_usage.sql'));
+  const line='U'+'5'.repeat(32);
+  const member=(await one(`insert into ${s}.members(line_user_id,member_code,status,membership_status,is_test_account)
+    values($1,'POINT-DAILY','active','active',true) returning id`,[line])).id;
+  await db.exec(`insert into ${s}.booking_service_types(name) values('Quota QA');
+   insert into ${s}.point_card_settings(id,max_tickets_per_redemption,updated_by) values(1,4,'test')
+    on conflict(id) do update set max_tickets_per_redemption=excluded.max_tickets_per_redemption;`);
+  const service=(await one(`insert into ${s}.booking_services(title,created_by,service_type)
+    values('Quota fixture','test','Quota QA') returning id`)).id;
+  const card=(await one(`insert into ${s}.point_cards(card_id,title,status,created_by,updated_by)
+    values('DAILY-QA','Daily QA','active','test','test') returning id`)).id;
+  await one(`insert into ${s}.point_balances(member_id,point_card_id,stamps) values($1,$2,80)`,[member,card]);
+  await one(`insert into ${s}.point_tickets(ticket_id,member_id,point_card_id,threshold_stamps,ticket_type,ticket_title)
+    select 'PT-'||i,$1,$2,2,'coupon','Point QA' from generate_series(1,30) i`,[member,card]);
+  const today=(await one("select (clock_timestamp() at time zone 'Asia/Taipei')::date::text d")).d;
+  const day=offset=>new Date(Date.parse(today+'T00:00:00Z')+offset*86400000).toISOString().slice(0,10);
+  const cap=async value=>db.query(`update ${s}.membership_tier_settings set point_tickets_per_use=$1 where tier_key='general'`,[value]);
+  const booking=async(date,time)=>(await one(`with booked as (
+    insert into ${s}.bookings(request_id,service_id,member_id,booking_date,start_time,end_time,technician_id)
+    values($1,$2,$3,$4,$5::time,$5::time+interval '30 min',null) returning id
+   ) insert into ${s}.booking_items(booking_id,service_id,service_title,unit_duration_minutes)
+    select booked.id,service.id,service.title,service.duration_minutes
+    from booked cross join ${s}.booking_services service
+    where service.id in ($2,'00000000-0000-4000-8000-000000000010'::uuid)
+    returning booking_id`,['QA-'+random(),service,member,date,time])).booking_id;
+  const hold=(id,n,client=db)=>client.query(`insert into ${s}.booking_benefit_selections
+   (booking_id,member_id,benefit_kind,benefit_ref) values($1,$2,'points',$3)`,[id,member,'PT-'+n]);
+  const usage=async(date,exclude=null)=>(await one(`select ${s}.booking_point_ticket_daily_usage($1,$2,$3) n`,[member,date,exclude])).n;
+  const redeem=async(ids,request)=>(await one(`select ${s}.redeem_point_tickets($1,$2::text[],$3) r`,
+    [line,'{'+ids.map(n=>'PT-'+n).join(',')+'}',request])).r;
+  const balance=async()=>(await one(`select stamps from ${s}.point_balances where member_id=$1 and point_card_id=$2`,[member,card])).stamps;
+  const snapshot=async picks=>(await one(`select ${s}.validate_snapshot_ticket_selection($1,null,$2::jsonb,null) result`,
+    [member,JSON.stringify(picks)])).result;
+  const limit=/POINT_TICKET_DAILY_LIMIT_REACHED/;
+  await cap(2);
+  const first=await booking(day(1),'10:00'),second=await booking(day(1),'11:00');
+  await hold(first,1);await hold(first,2);
+  await t.test('AC447-01 pending reservations share the day, editing excludes only its own pending rows',async()=>{
+   await assert.rejects(hold(second,3),limit);
+   assert.equal(await usage(day(1)),2);
+   assert.equal(await usage(day(1),first),0);
+   assert.equal(await usage(day(1),second),2);
+  });
+  await t.test('AC447-02 concurrent distinct bookings cannot take the same final place',async()=>{
+   await cap(1);
+   const otherCard=(await one(`insert into ${s}.point_cards(card_id,title,status,created_by,updated_by)
+     values('DAILY-QA-2','Second point card','active','test','test') returning id`)).id;
+   await one(`insert into ${s}.point_balances(member_id,point_card_id,stamps) values($1,$2,10)`,[member,otherCard]);
+   await one(`update ${s}.point_tickets set point_card_id=$1 where ticket_id='PT-6'`,[otherCard]);
+   const ids=[await booking(day(3),'10:00'),await booking(day(3),'11:00')];
+   // The original point-balance guard may serialize inserts before COMMIT.
+   // Let each session finish independently, with both transactions opened.
+   const clients=await Promise.all([db.connect(),db.connect()]);
+   await Promise.all(clients.map(c=>c.query('begin')));
+   const results=await Promise.allSettled(clients.map(async(c,i)=>{
+    try{await hold(ids[i],i+5,c);await c.query('commit');}
+    catch(e){await c.query('rollback');throw e;}
+   }));
+   assert.equal(results.filter(x=>x.status==='fulfilled').length,1);
+   assert.match(String(results.find(x=>x.status==='rejected').reason),limit);
+   assert.equal(await usage(day(3)),1);
+  });
+  await t.test('AC447-03 lowering a limit preserves same-day reservations and refuses fresh direct use',async sub=>{
+   await cap(2);
+   const held=await booking(day(4),'13:00');
+   await one(`update ${s}.bookings set status='confirmed' where id=$1`,[held]);
+   // Seed an already-confirmed arrival on the current Taipei day regardless
+   // of the runner's wall clock. All ticket and settlement guards stay on.
+   await db.exec(`alter table ${s}.bookings disable trigger bookings_zz_enforce_live_clock`);
+   try{await one(`update ${s}.bookings set booking_date=$1 where id=$2`,[today,held]);}
+   finally{await db.exec(`alter table ${s}.bookings enable trigger bookings_zz_enforce_live_clock`);}
+   const point=[{kind:'points',id:'PT-9'}];
+   assert.equal((await snapshot(point)).length,1);
+   await hold(held,7);await hold(held,8);
+   await sub.test('AC447-09 snapshot must reconsider same-day holds at submission, independently per type',async()=>{
+    for(const n of [1,2]){
+      const ticket=await one(`insert into ${s}.event_tickets(event_ticket_id,title,ticket_type,status,created_by,updated_by)
+         values($1,'Event','coupon','active','test','test') returning id`,['QA-EVT-'+n]);
+      await one(`insert into ${s}.event_ticket_claims(claim_id,event_ticket_id,member_id,ticket_type,ticket_title)
+         values($1,$2,$3,'coupon','Event')`,['E-'+n,ticket.id,member]);
+    }
+    const event=[{kind:'event',id:'E-2'}];
+    assert.equal((await snapshot(event)).length,1);
+    await one(`insert into ${s}.booking_benefit_selections(booking_id,member_id,benefit_kind,benefit_ref)
+       values($1,$2,'event','E-1')`,[held,member]);
+    try {
+      await assert.rejects(snapshot(point),limit);
+      await assert.rejects(snapshot(event),/EVENT_TICKET_DAILY_LIMIT_REACHED/);
+      assert.deepEqual(await snapshot([]),[]);
+    } finally {
+      await one(`delete from ${s}.booking_benefit_selections where booking_id=$1 and benefit_kind='event'`,[held]);
+    }
+   });
+   await cap(1);
+   await db.exec(`update ${s}.point_card_settings set max_tickets_per_redemption=1`);
+   await one(`update ${s}.booking_benefit_selections set status='pending' where booking_id=$1`,[held]);
+   const version=(await one(`select updated_at from ${s}.bookings where id=$1`,[held])).updated_at;
+   await one(`select ${s}.complete_booking_with_benefits_request($1,$2,'test','')`,[held,version]);
+   assert.equal(await balance(),76);
+   await assert.rejects(redeem([9],'DAILY-NEW-CLAIM'),limit);
+   assert.equal(await balance(),76);
+   assert.equal((await one(`select status from ${s}.point_tickets where ticket_id='PT-9'`)).status,'available');
+   assert.equal(await usage(today,held),2);
+   await db.transaction(async tx=>{
+    await tx.exec('set local role service_role');
+    assert.equal((await tx.query(`select ${s}.booking_point_ticket_daily_usage($1,$2) n`,[member,today])).rows[0].n,2);
+   });
+  });
+  await t.test('AC447-04 rescheduling respects capacity, cancellation releases only on the final decision',async()=>{
+   await db.exec(`update ${s}.point_card_settings set max_tickets_per_redemption=4`);
+   await cap(2);
+   const moved=await booking(day(2),'12:00');
+   await hold(moved,4);
+   const move=()=>one(`update ${s}.bookings set booking_date=$1 where id=$2`,[day(1),moved]);
+   await assert.rejects(move(),limit);
+   assert.equal(await usage(day(2)),1);
+   await one(`update ${s}.bookings set cancellation_requested_at=now(),cancellation_requested_by='test',
+     cancellation_source_status='pending' where id=$1`,[first]);
+   await assert.rejects(hold(second,3),limit);
+   await one(`update ${s}.bookings set status='cancelled',cancellation_decision='approved',
+     cancellation_reviewed_at=now(),cancellation_reviewed_by='test',cancelled_by='test',cancelled_at=now()
+     where id=$1`,[first]);
+   assert.equal(await usage(day(1)),0);
+   await hold(second,3);await move();
+   assert.equal(await usage(day(1)),2);
+   assert.equal(await usage(day(2)),0);
+   assert.equal(await usage(day(1),moved),1);
+   assert.equal((await one(`select ${s}.booking_event_ticket_daily_usage($1,$2) n`,[member,day(1)])).n,0);
+  });
+  await t.test('AC447-05 zero and unset keep the merchant cap, and a direct replay cannot spend twice',async()=>{
+   await cap(0);
+   assert.equal((await redeem([9,10],'POINT-DAY-DIRECT')).alreadyApplied,false);
+   assert.equal(await usage(today),4);
+   assert.equal(await balance(),72);
+   await cap(null);
+   await assert.rejects(redeem([11],'POINT-DAY-NEXT'),limit);
+   await db.exec(`update ${s}.point_card_settings set max_tickets_per_redemption=1`);
+   assert.equal((await redeem([9,10],'POINT-DAY-DIRECT')).alreadyApplied,true);
+   assert.equal(await balance(),72);
+   await assert.rejects(redeem([11,12],'POINT-DAY-LARGE'),/TICKET_BATCH_LIMIT_EXCEEDED/);
+   await db.exec(`update ${s}.point_card_settings set max_tickets_per_redemption=0`);
+   await cap(0);
+   assert.equal((await redeem([11],'POINT-DAY-UNLIMITED')).alreadyApplied,false);
+   assert.equal(await usage(today),5);
+   assert.equal(await balance(),70);
+  });
+  await t.test('AC447-06 Taipei midnight splits days, and changing a date cannot double-use a slot',async()=>{
+   await cap(1);
+   const use=(n,instant)=>one(`update ${s}.point_tickets set status='used',used_at=$2::timestamptz where ticket_id=$1`,['PT-'+n,instant]);
+   await use(12,day(-4)+'T15:59:59.999999Z');
+   await use(13,day(-4)+'T16:00:00Z');
+   assert.equal(await usage(day(-4)),1);
+   assert.equal(await usage(day(-3)),1);
+   await assert.rejects(use(12,day(-4)+'T16:00:00Z'),limit);
+   assert.equal(await usage(day(-4)),1);
+   assert.equal(await usage(day(-3)),1);
+  });
+  await t.test('AC447-07 existing and future merchants have isolated daily usage and restricted RPC access',async()=>{
+   const future=(await h.approve('U'+'4'.repeat(32),'daily-future')).runtime_schema;
+   for(const scope of ['public',s,future]){
+    const rpc=scope+'.booking_point_ticket_daily_usage(uuid,date,uuid)';
+    for(const role of ['anon','authenticated','service_role']){
+     assert.equal((await one("select has_function_privilege($1,$2,'EXECUTE') ok",[role,rpc])).ok,role==='service_role');
+    }
+    assert.equal((await one(`select ${scope}.booking_point_ticket_daily_usage($1,$2) n`,[member,today])).n,scope===s?5:0);
+    assert.equal((await one("select count(*)::int n from pg_trigger where tgrelid=$1::regclass and tgname='point_daily_selection_quota'",
+      [scope+'.booking_benefit_selections'])).n,1);
+   }
+  });
+  await t.test('AC447-08 changing or settling a newly created reservation inside one transaction still uses quota',async()=>{
+   await cap(1);
+   const newBooking=await booking(day(3),'14:00');
+   await assert.rejects(db.transaction(async tx=>{
+    await hold(newBooking,14,tx);
+    await tx.query(`update ${s}.booking_benefit_selections set status='redeemed' where booking_id=$1`,[newBooking]);
+    await tx.query(`update ${s}.point_tickets set status='used',used_at=($1::date::timestamp at time zone 'Asia/Taipei') where ticket_id='PT-14'`,[day(3)]);
+   }),limit);
+   assert.equal(await usage(day(3)),1);
+   assert.equal((await one(`select status from ${s}.point_tickets where ticket_id='PT-14'`)).status,'available');
+   assert.equal((await one(`select count(*)::int n from ${s}.booking_benefit_selections where booking_id=$1`,[newBooking])).n,0);
+  });
+ }finally{await db.close();}
+});

@@ -63,6 +63,7 @@ function database(overrides = {}, fail = '') {
   }, async rpc(name, args) {
     if (name === 'member_service_minute_totals') return { data: args.p_member_ids.map(member_id => ({ member_id, total_minutes: 0 })), error: null };
     calls.push({ rpc: name, args });
+    if (name === 'booking_point_ticket_daily_usage') return { error: fail === name ? new Error('fixture failure') : null, data: Object.hasOwn(overrides,'pointDailyUsage') ? overrides.pointDailyUsage : 0 };
     if (name === 'booking_event_ticket_daily_usage') return { error: fail === name ? new Error('fixture failure') : null, data:overrides.eventDailyUsage ?? 0 };
     assert.ok(['event_ticket_claim_counts','event_ticket_used_counts'].includes(name), 'recommendation reads inventory only, never issues or consumes tickets');
     return { error: fail === name ? new Error('fixture failure') : null, data: args.p_event_ids.map(id => (
@@ -493,4 +494,35 @@ test('booking catalog applies independent tier caps and uses the chosen day, exc
  assert.equal(merchant.pointTicketMaxPerRedemption,2);
  assert.equal(merchant.eventTicketRemaining,2);
  await assert.rejects(loadBookingBenefits(database(overrides,'booking_event_ticket_daily_usage'),member,'silver',today,'',date));
+});
+
+test('AC447-001: dated point allowance uses the same cap and tenant/member as the booking, independently of event tickets', async () => {
+  const {loadBookingBenefits}=await modulePromise;
+  const date='2026-12-26';
+  const limits={membership_tier_settings:[{tier_key:'silver',point_tickets_per_use:2,event_tickets_per_day:1}],
+    point_card_settings:[{id:1,max_tickets_per_redemption:4}],event_ticket_settings:[{id:1,max_tickets_per_day:3}],
+    pointDailyUsage:1,eventDailyUsage:1};
+  const db=database(limits);
+  const catalog=await loadBookingBenefits(db,member,'silver',today,'current',date);
+  assert.equal(catalog.pointTicketMaxPerRedemption,2);
+  assert.equal(catalog.pointTicketRemaining,1);
+  assert.equal(catalog.eventTicketRemaining,0);
+  const rpc='booking_point_ticket_daily_usage';
+  assert.deepEqual(db.calls.filter(x=>x.rpc===rpc).map(x=>x.args),[
+    {p_member_id:member.id,p_booking_date:date,p_exclude_booking_id:'current'}]);
+  for (const tierCap of [null,0,5]) {
+    const shop=database({...limits,membership_tier_settings:[{tier_key:'silver',point_tickets_per_use:tierCap}]});
+    const result=await loadBookingBenefits(shop,member,'silver',today,'',date);
+    assert.equal(result.pointTicketRemaining,3);
+  }
+  const unlimited=database({...limits,membership_tier_settings:[],point_card_settings:[{id:1,max_tickets_per_redemption:0}]});
+  assert.equal((await loadBookingBenefits(unlimited,member,'silver',today,'',date)).pointTicketRemaining,null);
+  assert.equal(unlimited.calls.some(c=>c.rpc===rpc),false);
+  const over=database({...limits,pointDailyUsage:5});
+  assert.equal((await loadBookingBenefits(over,member,'silver',today,'',date)).pointTicketRemaining,0);
+  await assert.rejects(loadBookingBenefits(database(limits,rpc),member,'silver',today,'',date),/fixture failure/);
+  for(const invalid of [-1,'1',1.1,null]) {
+    await assert.rejects(loadBookingBenefits(database({...limits,pointDailyUsage:invalid}),member,'silver',today,'',date),
+      /BOOKING_POINT_DAILY_USAGE_INVALID/);
+  }
 });
