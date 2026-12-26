@@ -172,5 +172,63 @@ test('AC505-068 actual root settlement attributes normal reward to the owner sel
    await correct(true,beforeCorrection);assert.equal(await sum(m),626);
    assert.equal((await correct(true,beforeCorrection)).adjustment.alreadyApplied,true);assert.equal(await sum(m),626);
   });
+
+  await tests.test('AC448-FRIEND-PREVIEW only actual eligible inviter names and minutes, never private tiers or ids',async()=>{
+   await q("update S.members set display_name='QA owner' where id=$1",[m]);
+   const ownerSelected=async()=> (await one("select (S.create_group_booking_request_v2($1,$2,current_date+4,$3,$4,'')).id id",
+     ['BOOK-'+crypto.randomUUID(),b,'10:00',JSON.stringify([{...firstItem,technicianId:tech}])])).id;
+   const editing=await ownerSelected();
+   const addFriend=async(line,n,phone,consent=true)=>{
+     const id=(await one("insert into S.members(line_user_id,member_code,display_name) values($1,$2,$3) returning id",[line,'QA-'+crypto.randomUUID(),n])).id;
+     if(consent)await one("select S.accept_membership_terms($1,$2,$3,true,'1990-01-01',$4,$5,'mr') joined",[line,accepted.id,accepted.version,phone,n]);
+     return id;
+   };
+   const general=await addFriend('U'+'5'.repeat(32),'QA general inviter','+886912345680');
+   const general2=await addFriend('U'+'a'.repeat(32),'QA general second','+886912345685');
+   const waiting=await addFriend('U'+'6'.repeat(32),'QA pending inviter','+886912345681');
+   const testOther=await addFriend('U'+'7'.repeat(32),'QA different test inviter','+886912345682');
+   const noConsent=await addFriend('U'+'8'.repeat(32),'QA missing consent','+886912345683',false);
+   const passive=await addFriend('U'+'9'.repeat(32),'QA passive friend','+886912345684');
+   for(const [id,status,requested] of [[general,'accepted',general],[general2,'accepted',general2],[waiting,'pending',waiting],[testOther,'accepted',testOther],[noConsent,'accepted',noConsent],[passive,'accepted',b]]){
+     await q("insert into S.member_friendships(member_a,member_b,requested_by,status) values(least($1::uuid,$2::uuid),greatest($1::uuid,$2::uuid),$3,$4)",[b,id,requested,status]);
+   }
+   await q("update S.members set is_test_account=true where id=$1",[testOther]);
+   await q("update S.membership_tier_settings set friend_booking_bonus_percent=case when tier_key='silver' then 20 else 10 end");
+   assert.equal((await one('select S.current_tier_key($1) k',[m])).k,'silver');
+   assert.equal((await one('select S.current_tier_key($1) k',[general])).k,'general');
+   try{await db.exec(migration('20261226042100_booking_owner_friend_reward_preview.sql'));}catch(e){if(e.code!=='ENOENT')throw e;}
+   const preview=async(owner=b,technician=tech,minutes=30,booking=null,schema=s)=>(
+    await db.query('select '+schema+'.booking_owner_friend_reward_preview($1,$2,$3,$4) result',[owner,technician,minutes,booking])).rows[0].result;
+   assert.deepEqual(await preview(),[{minutes:3,names:['QA general inviter','QA general second']},{minutes:6,names:['QA owner']}]);
+   assert.deepEqual(await preview(b,tech,30,editing),[{minutes:6,names:['QA owner']}],'friend accepted after existing booking creation must not qualify');
+   for(const args of [[b,ordinary,30],[b,null,30],[b,tech,0],[b,tech,30,aOwn],[b,tech,30,null,other.runtime_schema],[general,tech,30]])assert.deepEqual(await preview(...args),[]);
+   await q("update S.booking_settings set primary_technician_ids='{}' where id=1");
+   assert.deepEqual(await preview(),[]);
+   await q("update S.booking_settings set primary_technician_ids=$1 where id=1",['{'+[tech,second].join(',')+'}']);
+   await assert.rejects(q("update S.booking_technicians set is_active=false where id=$1",[tech]),/BOOKING_PRIMARY_TECHNICIAN_DISABLED/);
+   assert.deepEqual(await preview(),[{minutes:3,names:['QA general inviter','QA general second']},{minutes:6,names:['QA owner']}]);
+   await q("update S.booking_settings set primary_technician_ids=$1 where id=1",['{'+second+'}']);
+   await q("update S.booking_technicians set is_active=false where id=$1",[tech]);
+   assert.deepEqual(await preview(),[]);
+   await q("update S.booking_technicians set is_active=true where id=$1",[tech]);
+   await q("update S.booking_settings set primary_technician_ids=$1 where id=1",['{'+[tech,second].join(',')+'}']);
+   await q("update S.members set status='disabled' where id=$1",[b]);
+   assert.deepEqual(await preview(),[]);
+   await q("update S.members set status='active' where id=$1",[b]);
+   await q("update platform_private.tenants set features=jsonb_set(features,'{membership}','false') where id=$1",[t.id]);
+   assert.deepEqual(await preview(),[]);
+   await q("update platform_private.tenants set features=jsonb_set(features,'{membership}','true') where id=$1",[t.id]);
+   const oldExpiry=(await one('select expires_at from platform_private.tenants where id=$1',[t.id])).expires_at;
+   await q("update platform_private.tenants set expires_at=now()-interval '1 day' where id=$1",[t.id]);
+   assert.deepEqual(await preview(),[]);
+   await q("update platform_private.tenants set expires_at=$2 where id=$1",[t.id,oldExpiry]);
+   assert.deepEqual(await preview(),[{minutes:3,names:['QA general inviter','QA general second']},{minutes:6,names:['QA owner']}]);
+   for(const role of ['anon','authenticated','service_role'])assert.equal(
+      (await one("select has_function_privilege($1,$2,'execute') ok",[role,s+'.booking_owner_friend_reward_preview(uuid,uuid,integer,uuid)'])).ok,role==='service_role');
+   assert.equal((await one("select count(*)::int n from S.service_time_entries where request_id like 'friend-service:%' and member_id in ($1,$2)",[m,general])).n,0,'preview must not write credit');
+   // Future provisioning is intentionally exercised in
+   // event-activity-booking-conditions.cjs, whose complete fixture supports
+   // the older disabled-settlement installer without replacing its guard.
+  });
  }finally{await db.close();}
 });

@@ -471,6 +471,17 @@ test('PG17 AC-PARTY-001..008: real booking eligibility, tenant isolation, defaul
         }
       }
     });
+    await scopeTest.test('AC448-FRIEND-PROVISION the actual future merchant chain installs the scoped read without public grants',async()=>{
+      const hasEntitlements=await get("select exists(select 1 from information_schema.columns where table_schema='platform_private' and table_name='tenants' and column_name='entitlements') present");
+      if(!hasEntitlements.present)await h.db.exec(sql('20261201224000_platform_tenant_feature_entitlements.sql').split('COMMENT ON COLUMN platform_private.tenants.entitlements')[0]);
+      await h.db.exec(sql('20261226042100_booking_owner_friend_reward_preview.sql'));
+      const created=await h.approve('U'+'9'.repeat(32),'friend-preview-'+uuid().slice(0,8));
+      const name=created.runtime_schema+'.booking_owner_friend_reward_preview(uuid,uuid,integer,uuid)';
+      const fn=await get('select to_regprocedure($1) installed',[name]);
+      assert.ok(fn.installed);
+      assert.deepEqual(await get("select has_function_privilege('anon',$1,'execute') outsider,has_function_privilege('authenticated',$1,'execute') member_role,has_function_privilege('service_role',$1,'execute') service",[name]),{outsider:false,member_role:false,service:true});
+      assert.deepEqual((await get('select '+created.runtime_schema+'.booking_owner_friend_reward_preview($1,$2,$3,$4) result',[member,tech,30,null])).result,[]);
+    });
   });
  }finally {await h.db.close();}
 });

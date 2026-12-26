@@ -42,3 +42,8 @@
 .booking-reward-recipient{display:flex;flex-wrap:wrap;align-items:center;gap:6px 9px;min-width:0}
 .booking-reward-recipient>b{font-size:13px;overflow-wrap:anywhere}
 .booking-reward-summary>small{color:var(--theme-text-muted);font-size:12px;line-height:1.5}
+
+.booking-reward-friends{display:grid;gap:3px;padding-top:8px;border-top:1px solid var(--theme-border);min-width:0}
+.booking-reward-friends>b{font-size:13px}
+.booking-reward-friends>strong{color:var(--theme-positive-text);font-size:13px}
+.booking-reward-friends>span{color:var(--theme-text-muted);font-size:12px;overflow-wrap:anywhere}

@@ -37,14 +37,14 @@ async function setup(initialPartySize = 2, maxPartySize = 3, companionFriends = 
   w.BookingServiceTypeColor = { slot: () => 0 };
   w.crypto.randomUUID = () => '50000000-0000-4000-8000-000000000001';
   if(options.rewardPreview){
-    w.BusinessContext={allows:feature=>feature==='points' && options.rewardPreview.enabled!==false};
+    w.BusinessContext={allows:feature=>(options.rewardPreview.features||['points']).includes(feature) && options.rewardPreview.enabled!==false};
     w.eval(fs.readFileSync(path.join(root,'booking/common.js'),'utf8'));
   }
   w.BookingSystem = {
     ...(options.rewardPreview?w.BookingSystem:{}),
     request: async (_config, _type, _token, action, payload) => {
       calls.push({action,payload});
-      if(action==='user.booking.group.slots')return {slots:[],settings:{}};
+      if(action==='user.booking.group.slots')return options.slotResponse?options.slotResponse(payload):{slots:[],settings:{}};
       return action === 'user.booking.group.bootstrap'
       ? {
           settings: { maxPartySize, primaryTechnicianId: 'tech-1', ...options.settings },
@@ -818,6 +818,10 @@ test('AC448-POINT-05 qualified owner and selected friend get separately named su
   f.card(1).querySelector('.service-add-button').click();
   assert.match(summary.textContent,/合成好友B腳底集點卡 \+1 點/);
   assert.equal(f.card(1).querySelector('.selected-service-item .booking-item-reward')?.textContent,'腳底集點卡 +1 點');
+  await w.BookingSystem.request({supabaseUrl:'https://fixture.supabase.co',supabasePublishableKey:'fixture-key'},'member','fixture-token','user.booking.slots',{bookingDate:date,items:[{serviceId:svc,quantity:1}]});
+  const scoped=f.calls.filter(call=>call.action==='user.booking.group.slots').at(-1);
+  assert.equal(scoped.payload.participants.length,2);
+  assert.ok(scoped.payload.participants.every(part=>!('friendMemberId'in part)),'even a linked guest never enters slot availability identity');
   change(1,'.participant-technician-field select','tech-3');
   assert.doesNotMatch(summary.textContent,/合成好友B/);
   change(0,'.participant-technician-field select','tech-2');
@@ -826,5 +830,58 @@ test('AC448-POINT-05 qualified owner and selected friend get separately named su
   w.dispatchEvent(new w.Event('business:features-changed'));
   assert.ok(summary.classList.contains('hidden'));
   assert.equal(w.document.querySelectorAll('.booking-item-reward').length,0);
+ }finally{f.dom.window.close();}
+});
+
+test('AC448-FRIEND-UI-01 actual owner quote names are grouped without companion identity and stale/date/revoked responses do not display',async()=>{
+ const svc='20000000-0000-4000-8000-000000000001';
+ const features={enabled:true,features:['points','membership','booking']};
+ const queued=[];
+ const f=await setup(1,3,[],{rewardPreview:features,slotResponse:payload=>new Promise((resolve,reject)=>queued.push({payload,resolve,reject})),
+  settings:{primaryTechnicianIds:['tech-1'],requirePrimaryTechnician:false},
+  technicians:[{technicianId:'tech-1',name:'專屬',isActive:true,gender:'male'},{technicianId:'tech-2',name:'普通',isActive:true,gender:'male'}],
+  services:[{serviceId:svc,title:'服務',serviceType:'腳底',durationMinutes:60,isActive:true,priceAmount:800,countsTowardMembership:true}]
+ });
+ try{
+  const w=f.w,summary=w.document.getElementById('bookingRewardSummary');
+  const choose=(selector,value)=>{const e=f.card(0).querySelector(selector);assert.ok(e);e.value=value;e.dispatchEvent(new w.Event('change',{bubbles:true}));};
+  const date=value=>{w.document.getElementById('bookingDate').value=value;w.dispatchEvent(new w.CustomEvent('booking:date-technicians-updated',{detail:{date:value,technicianIds:['tech-1','tech-2'],selectedTechnicianIds:[]}}));};
+  const quote=()=>w.BookingSystem.request({supabaseUrl:'https://fixture.supabase.co',supabasePublishableKey:'fixture-key'},'member','fixture-token','user.booking.slots',{bookingDate:w.document.getElementById('bookingDate').value,items:[{serviceId:svc,quantity:1}]});
+  date('2099-12-01');choose('.participant-gender-field select','male');choose('.participant-technician-field select','tech-1');
+  w.dispatchEvent(new w.CustomEvent('booking:selection-changed',{detail:{items:[{serviceId:svc,quantity:1}]}}));
+  const first=quote();
+  await new Promise(resolve=>setTimeout(resolve,0));
+  assert.ok(queued.length>=1);
+  const old=queued.at(-1);
+  choose('.participant-technician-field select','tech-2');
+  const fresh=quote();
+  await new Promise(resolve=>setTimeout(resolve,0));
+  assert.notEqual(queued.at(-1),old,'new actual quote must have a distinct pending reply');
+  queued.at(-1).reject(Error('synthetic offline'));
+  await assert.rejects(fresh,/offline/);
+  old.resolve({slots:[],settings:{},ownerRewardPreview:{friendRewards:[{minutes:6,names:['舊回覆']}]}});await first;
+  assert.ok(summary.classList.contains('hidden'));assert.doesNotMatch(summary.textContent,/舊回覆/);
+  choose('.participant-technician-field select','tech-1');
+  const current=quote();await new Promise(resolve=>setTimeout(resolve,0));
+  const last=queued.at(-1);
+  assert.notEqual(last,old);
+  assert.ok(last.payload.participants.every(part=>!('friendMemberId'in part)),'availability never receives companion identities');
+  last.resolve({slots:[],settings:{},ownerRewardPreview:{friendRewards:[{minutes:3,names:['好友甲','好友乙']},{minutes:6,names:['<img src=x>']},{minutes:0,names:['無獎勵']}]}});await current;
+  assert.ok(!summary.classList.contains('hidden'));
+  assert.match(summary.textContent,/回饋好友時數每人 \+3 分鐘（好友甲、好友乙）每人 \+6 分鐘（<img src=x>）/);
+  assert.equal(summary.querySelector('img'),null);
+  assert.doesNotMatch(summary.textContent,/無獎勵/);
+  features.enabled=false;w.dispatchEvent(new w.Event('business:features-changed'));
+  assert.ok(summary.classList.contains('hidden'));
+  features.enabled=true;w.dispatchEvent(new w.Event('business:features-changed'));
+  assert.ok(summary.classList.contains('hidden'),'regrant cannot revive a previous preview');
+  date('2099-12-02');
+  assert.ok(summary.classList.contains('hidden'),'date change must remove previous preview');
+  const next=quote();await new Promise(resolve=>setTimeout(resolve,0));
+  const pending=queued.at(-1);
+  assert.notEqual(pending,last);
+  w.dispatchEvent(new w.Event('member:access-ended'));
+  pending.resolve({slots:[],settings:{},ownerRewardPreview:{friendRewards:[{minutes:6,names:['撤權後舊回覆']}]}});await next;
+  assert.ok(summary.classList.contains('hidden'));assert.doesNotMatch(summary.textContent,/撤權後舊回覆/);
  }finally{f.dom.window.close();}
 });

@@ -39,6 +39,8 @@
     services: [],
     serviceTypeRewards: [],
     rewardPreviewValid: false,
+    ownerRewardPreview: null,
+    rewardQuoteSequence: 0,
     serviceTypeOrder: [],
     primaryItems: [],
     extras: [],
@@ -106,6 +108,8 @@
       state.services = Array.isArray(base.services) ? base.services.filter((item) => item.serviceId !== STORE_SERVICE_ID) : [];
       state.serviceTypeRewards = Array.isArray(base.settings?.serviceTypeRewards) ? base.settings.serviceTypeRewards : [];
       state.rewardPreviewValid = true;
+      state.ownerRewardPreview = null;
+      state.rewardQuoteSequence++;
       state.serviceTypeOrder = Array.isArray(base.settings?.serviceTypes) ? base.settings.serviceTypes : [];
       // The open day (or active edit) owns group records in staged mode.
       if (base.historyMode !== 'by-date') {
@@ -143,6 +147,8 @@
 
     if (action === 'user.booking.slots') {
       ensureEditingGroup(payload.bookingId);
+      const sequence=++state.rewardQuoteSequence;
+      state.ownerRewardPreview=null;
       const participants = buildParticipants(payload.items);
       updateCardSummaries();
       updateSelectionSummary();
@@ -154,11 +160,16 @@
           slots: [],
         };
       }
+      const quoteKey=ownerRewardQuoteKey();
       const result = await groupRequest('user.booking.group.slots', {
         bookingId: payload.bookingId,
         bookingDate: payload.bookingDate,
         participants,
       }, options);
+      if(sequence===state.rewardQuoteSequence&&state.rewardPreviewValid&&quoteKey===ownerRewardQuoteKey()){
+        const groups=result?.ownerRewardPreview?.friendRewards;
+        if(Array.isArray(groups))state.ownerRewardPreview={quoteKey,friendRewards:groups};
+      }
       updateSelectionSummary();
       return result;
     }
@@ -235,6 +246,8 @@
     if(rewardSummary){rewardSummary.replaceChildren();rewardSummary.classList.add('hidden');}
     document.querySelectorAll?.('.booking-item-reward')?.forEach(badge=>badge.remove());
     state.rewardPreviewValid=false;
+    state.ownerRewardPreview=null;
+    state.rewardQuoteSequence++;
     state.datedTechnicians = null;
     if(state.primaryTechnicianIds!==null){
       // A modern roster belongs to one verified member. A subsequent dated
@@ -1870,6 +1883,10 @@
   window.addEventListener('business:features-changed', () => {
     // Only the legacy text includes feature-dependent exclusions.
     if (state.primaryTechnicianIds === null) renderPrimaryRule();
+    if(window.BusinessContext?.allows?.('membership')!==true || window.BusinessContext?.allows?.('booking')!==true){
+      state.ownerRewardPreview=null;
+      state.rewardQuoteSequence++;
+    }
     if(state.catalogReady) renderParticipantCards();
   });
 
@@ -1945,6 +1962,26 @@
       bookingItemRewardEligible(index,service.serviceId),document.getElementById('bookingDate')?.value);
   }
 
+  // This draft identity contains no companion member identifiers. It only
+  // scopes the owner's verified quote to the current date and service selection.
+  function ownerRewardQuoteKey() {
+    return JSON.stringify([document.getElementById('bookingDate')?.value||'',state.editingBookingId||'',
+      Array.from({length:state.partySize},(_,index)=>[
+        state.participantTechnicians[index]||'',state.participantGenders[index]||'',state.participantOnsite[index]||false,
+        participantItems(index).map(item=>[item.serviceId,Number(item.quantity||1)]).sort((a,b)=>String(a[0]).localeCompare(String(b[0])))
+      ])]);
+  }
+
+  function eligibleOwnerFriendRewardGroups(){
+    if(!state.rewardPreviewValid || !state.ownerRewardPreview || state.ownerRewardPreview.quoteKey!==ownerRewardQuoteKey() ||
+       window.BusinessContext?.allows?.('membership')!==true || window.BusinessContext?.allows?.('booking')!==true ||
+       !state.primaryItems.some(item=>bookingItemRewardEligible(0,item.serviceId)))return [];
+    return state.ownerRewardPreview.friendRewards
+      .filter(row=>Number.isSafeInteger(row?.minutes)&&row.minutes>0&&Array.isArray(row.names)&&row.names.length&&
+        row.names.every(name=>typeof name==='string'&&name.trim()!==''))
+      .map(row=>({minutes:row.minutes,names:[...row.names]}));
+  }
+
   function renderBookingRewardSummary() {
     const summary = document.getElementById('bookingRewardSummary');
     if (!summary) return;
@@ -1960,9 +1997,10 @@
       if(!name)continue;
       rows.push({name,points});
     }
+    const friendGroups=eligibleOwnerFriendRewardGroups();
     summary.replaceChildren();
-    summary.classList.toggle('hidden',!rows.length);
-    if(!rows.length)return;
+    summary.classList.toggle('hidden',!rows.length&&!friendGroups.length);
+    if(!rows.length&&!friendGroups.length)return;
     const title=document.createElement('strong');
     title.textContent='本次預約可獲得獎勵';
     const content=document.createElement('div');
@@ -1982,8 +2020,25 @@
       content.append(block);
     }
     const note=document.createElement('small');
-    note.textContent='同類服務合併計點，完成符合資格的服務後發放。';
-    summary.append(title,content,note);
+    note.textContent=rows.length?'同類服務合併計點。預計獲得，依完成服務當時資格發放。':'預計獲得，依完成服務當時資格發放。';
+    summary.append(title);
+    if(rows.length)summary.append(content);
+    if(friendGroups.length){
+      const box=document.createElement('div');
+      box.className='booking-reward-friends';
+      const heading=document.createElement('b');
+      heading.textContent='回饋好友時數';
+      box.append(heading);
+      for(const group of friendGroups){
+        const line=document.createElement('strong');
+        line.textContent=`每人 +${group.minutes} 分鐘`;
+        const names=document.createElement('span');
+        names.textContent=`（${group.names.join('、')}）`;
+        box.append(line,names);
+      }
+      summary.append(box);
+    }
+    summary.append(note);
   }
 
   function formatServiceMoney(value) {

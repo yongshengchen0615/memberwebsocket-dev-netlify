@@ -208,7 +208,7 @@ async function normalizeGroup(supabase: ReturnType<typeof db>, body: Json, salut
   if (settings.require_primary_technician !== false && !primaryIds.includes(normalized[0]?.technicianId)) throw new ApiError(400, "BOOKING_PRIMARY_TECHNICIAN_REQUIRED", "第一位本人必須預約活動專屬技師。");
   if(settings.require_primary_technician!==false && modernDesignation && primaryIds.length>1)primaryId=normalized[0].technicianId;
 
-  const servicesResult = await supabase.from("booking_services").select("id,is_active,duration_minutes,price_amount,requires_companion_service,title,service_type,description,female_requires_female_technician").in("id", [...serviceIds, STORE_SERVICE_ID]);
+  const servicesResult = await supabase.from("booking_services").select("id,is_active,duration_minutes,price_amount,requires_companion_service,title,service_type,description,female_requires_female_technician,counts_toward_membership").in("id", [...serviceIds, STORE_SERVICE_ID]);
   if (servicesResult.error) throw new ApiError(500, "DATABASE_ERROR", "無法讀取預約項目規則。");
   const serviceMap = new Map((servicesResult.data || []).map((row: any) => [String(row.id), row]));
   const storeService = serviceMap.get(STORE_SERVICE_ID);
@@ -244,6 +244,36 @@ async function normalizeGroup(supabase: ReturnType<typeof db>, body: Json, salut
   const totalDurationMinutes = maxParticipantServiceMinutes + storeServiceMinutes;
   if (totalDurationMinutes < 1 || totalDurationMinutes > 1440) throw new ApiError(400, "INVALID_BOOKING_DURATION", "預約總時間不正確。");
   return { settings, primaryId, participants: normalized, assignments, totalDurationMinutes, totalAmount, storeServiceMinutes, staffParticipants, activeTechnicians:permitted };
+}
+
+// A best-effort read attached to the existing verified owner's quote.
+// It never carries another participant identity and never authorizes awards.
+async function readOwnerFriendRewardPreview(supabase:ReturnType<typeof db>,member:any,group:any,editingBookingId:string,useMemberRoster:boolean):Promise<Json|undefined> {
+  let timer:ReturnType<typeof setTimeout>|undefined;
+  try{
+    if(!useMemberRoster || !member?.id || businessContext()?.features?.membership!==true || businessContext()?.features?.booking!==true ||
+       businessContext()?.entitlements?.membershipTierEnabled===false) return undefined;
+    const self=group.staffParticipants?.[0],technicianId=String(self?.technicianId||"");
+    if(!technicianId || !activityExclusiveTechnicianIds(group.settings).includes(technicianId))return undefined;
+    if(!Array.isArray(self.items)||!Array.isArray(self.services))return undefined;
+    const services=new Map(self.services.map((service:any)=>[String(service.id),service]));
+    const minutes=self.items.reduce((total:number,item:any)=>{
+      const service:any=services.get(String(item.serviceId));
+      return service?.counts_toward_membership===true && service.is_active===true ? total+Number(service.duration_minutes)*Number(item.quantity):total;
+    },0);
+    if(!Number.isSafeInteger(minutes)||minutes<1||minutes>1440)return undefined;
+    // Start with the existing slot reads; a slow optional preview is omitted.
+    // It must not extend the first-batch path or block normal booking.
+    const result=await Promise.race([
+      supabase.rpc("booking_owner_friend_reward_preview",{p_owner:member.id,p_technician:technicianId,p_service_minutes:minutes,p_booking:editingBookingId||null}),
+      new Promise<any>(resolve=>{timer=setTimeout(()=>resolve(null),700);}),
+    ]);
+    if(!result || result.error || !Array.isArray(result.data))return undefined;
+    const friendRewards=result.data.filter((row:any)=>Number.isSafeInteger(row?.minutes)&&row.minutes>0&&
+      Array.isArray(row.names)&&row.names.length&&row.names.every((name:any)=>typeof name==="string"&&name.trim()!==""))
+      .map((row:any)=>({minutes:row.minutes,names:row.names}));
+    return friendRewards.length?{friendRewards}:undefined;
+  }catch(_){return undefined;}finally{if(timer!==undefined)clearTimeout(timer);}
 }
 
 async function slots(supabase: ReturnType<typeof db>, member: any, body: Json, origin?: string | null, useMemberRoster = false) {
@@ -294,6 +324,7 @@ async function slots(supabase: ReturnType<typeof db>, member: any, body: Json, o
     if (!bookingResult.data || !["pending", "confirmed"].includes(bookingResult.data.status)) throw new ApiError(409, "BOOKING_NOT_EDITABLE", "找不到可修改的預約。");
   }
 
+  const ownerRewardPreview=readOwnerFriendRewardPreview(supabase,member,group,excludedBookingId,useMemberRoster);
   const slotBufferMinutes = Number(group.settings.slot_buffer_minutes ?? 0);
   const summary = {
     settings: { maxPartySize: Number(group.settings.max_party_size || 1), requirePrimaryTechnician: group.settings.require_primary_technician !== false, primaryTechnicianId: group.primaryId, maxAdvanceDays, slotBufferMinutes },
@@ -305,7 +336,7 @@ async function slots(supabase: ReturnType<typeof db>, member: any, body: Json, o
     const slots = await readBookingRosterSlots(supabase,{...group,cfg:group.settings,duration:group.totalDurationMinutes},
       bookingDate,excludedBookingId,slotBufferMinutes,SLOT_INTERVAL,ApiError,
       ()=>new ApiError(500,"DATABASE_ERROR","無法確認技師預約時段。"));
-    return slotResponse(body,origin,summary,slots.values());
+    return bookingSlotWithOwnerPreview(body,origin,summary,slots.values(),ownerRewardPreview);
   }
 
   const technicianIds = [...new Set(group.assignments.map((assignment: any) => String(assignment.technicianId)))];
@@ -388,22 +419,33 @@ async function slots(supabase: ReturnType<typeof db>, member: any, body: Json, o
       };
     }
   }
-  return slotResponse(body,origin,summary,candidates());
+  return bookingSlotWithOwnerPreview(body,origin,summary,candidates(),ownerRewardPreview);
 }
 
-function slotResponse(body:Json,origin:string|null|undefined,summary:Json,iterator:Iterator<Json>) {
+async function bookingSlotWithOwnerPreview(body:Json,origin:string|null|undefined,summary:Json,iterator:Iterator<Json>,preview:Promise<Json|undefined>){
+  if(body.slotStream===1&&origin!==undefined)return slotResponse(body,origin,summary,iterator,preview);
+  const result=await preview.catch(()=>undefined);
+  return slotResponse(body,origin,result?{...summary,ownerRewardPreview:result}:summary,iterator);
+}
+
+function slotResponse(body:Json,origin:string|null|undefined,summary:Json,iterator:Iterator<Json>,preview?:Promise<Json|undefined>) {
   // The same authorized snapshot and candidate iterator serve both clients.
   if (body.slotStream === 1 && origin !== undefined) {
     const encoder = new TextEncoder();
     const batchSize = 8;
+    let cancelled=false;
     const stream = new ReadableStream<Uint8Array>({
-      pull(controller) {
+      async pull(controller) {
         const batch: Json[] = [];
         while (batch.length < batchSize) {
           const next = iterator.next();
           if (next.done) {
             if (batch.length) controller.enqueue(encoder.encode(JSON.stringify({ type: "batch", slots: batch }) + "\n"));
-            controller.enqueue(encoder.encode(JSON.stringify({ type: "done", data: summary }) + "\n"));
+            // The final metadata alone can wait on the bounded optional read.
+            const result=preview?await preview.catch(()=>undefined):undefined;
+            const data=result?{...summary,ownerRewardPreview:result}:summary;
+            if(cancelled)return;
+            controller.enqueue(encoder.encode(JSON.stringify({ type: "done", data }) + "\n"));
             controller.close();
             return;
           }
@@ -411,7 +453,7 @@ function slotResponse(body:Json,origin:string|null|undefined,summary:Json,iterat
         }
         controller.enqueue(encoder.encode(JSON.stringify({ type: "batch", slots: batch }) + "\n"));
       },
-      cancel() { iterator.return?.(undefined); },
+      cancel() { cancelled=true; iterator.return?.(undefined); },
     });
     return new Response(stream, { headers: { ...cors(origin), "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store, no-transform" } });
   }

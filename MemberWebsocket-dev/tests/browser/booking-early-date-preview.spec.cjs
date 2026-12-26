@@ -1220,3 +1220,34 @@ test('AC448-POINT-06 real mobile item badges and separately positioned preview f
   expect(h.calls).not.toContain('user.booking.benefits');
  }finally{h.hold.release();}
 });
+
+test('AC448-FRIEND-UI-02 real mobile stream keeps first slots usable, shows grouped owner reply only in final scoped metadata',async({page})=>{
+ await page.setViewportSize({width:320,height:740});
+ const h=await fixture(page,{slotStreaming:true,optionalPrimary:true});
+ try{
+  h.hold.release();await expect(page.locator('#bookingView')).toBeVisible();
+  await page.locator(`#calendarGrid [data-date="${h.open}"]`).click();
+  await page.locator('#startDayBookingButton').click();
+  const tech=page.locator('.participant-card[data-participant-index="0"] .participant-technician-field select');
+  await tech.selectOption('tech-foot');
+  await page.locator('#servicePicker .service-category-trigger').first().click();
+  await page.getByRole('button',{name:'增加 腳底服務'}).click();
+  await expect.poll(()=>page.evaluate(()=>fixtureSlotStreams.length)).toBeGreaterThanOrEqual(1);
+  await page.evaluate(date=>fixtureSlotStreams.at(-1).push({type:'batch',slots:[{startTime:'10:00',endTime:'10:40',startAt:date+'T10:00',endAt:date+'T10:40',available:true}]}),h.open);
+  const first=page.locator('#slotGrid').getByRole('button',{name:'10:00–10:40'});
+  await expect(first).toBeVisible();
+  await expect(page.locator('#bookingRewardSummary')).toBeHidden();
+  await first.click();await expect(first).toHaveAttribute('aria-pressed','true');
+  await page.evaluate(()=>fixtureSlotStreams.at(-1).finish({totalDurationMinutes:40,ownerRewardPreview:{friendRewards:[{minutes:3,names:['合成甲','合成乙']},{minutes:6,names:['合成丙']}]}}));
+  const summary=page.locator('#bookingRewardSummary');
+  await expect(summary).toBeVisible();
+  await expect(summary).toContainText('回饋好友時數');
+  await expect(summary).toContainText('每人 +3 分鐘');
+  await expect(summary).toContainText('（合成甲、合成乙）');
+  await expect(summary).toContainText('每人 +6 分鐘');
+  await expect(summary).toContainText('（合成丙）');
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  await tech.selectOption('tech-all');
+  await expect(summary).toBeHidden();
+ }finally{h.hold.release();}
+});
