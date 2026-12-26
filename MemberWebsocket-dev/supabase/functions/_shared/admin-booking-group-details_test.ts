@@ -40,4 +40,10 @@ Deno.test("AC505-089 ordinary admin actual group projection marks selected alter
  equal(output.bookingGroups[bid].normalRewardFriend,result);
  equal(output.bookingGroups[bid].totalAmount,300);
  equal(output.bookingGroups[bid].totalDurationMinutes,70);
+ equal(output.bookingGroups[bid].primaryTechnicianIds,[a,b]);
+ delete settings.primary_technician_ids;
+ settings.primary_technician_id=b;
+ const legacy=await groupDetails(client,{bookingIds:[bid]},(_status,_code,message)=>Error(message));
+ equal(legacy.primaryTechnicianIds,[b]);
+ equal(legacy.bookingGroups[bid].participants.map((p:any)=>[p.technicianId,p.isPrimaryTechnician]),[[c,false],[b,true]]);
 });

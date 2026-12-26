@@ -115,6 +115,14 @@ test('selected root can settle a confirmed member booking exactly once through c
           // Use the exact ordered-config migration only in the disposable
           // transaction; leave earlier original root settlement tests intact.
           await tx.exec(migration('20261226031000_booking_activity_exclusive_settings.sql'));
+          if(!(await tx.query("select to_regprocedure('platform_private.booking_roster_replace_once(text,text,text)') is not null ready")).rows[0].ready)
+            await tx.exec(migration('20261204204600_booking_roster_internal_base_writers.sql').split('create function platform_private.install_booking_roster_internal_base_writers')[0]);
+          await tx.exec(migration('20261226041200_booking_activity_exclusive_completion_preview.sql'));
+          await tx.exec('set local role service_role');
+          const legacy=(await tx.query('select public.platform_root_native_booking_completion_preview($1,$2,$3,$4) result',[t.slug,hash,id,readyVersion])).rows[0].result;
+          assert.deepEqual(legacy.group.primaryTechnicianIds,[tech]);
+          assert.equal(legacy.group.participants[0].isPrimaryTechnician,true);
+          await tx.exec('reset role');
           const [b,c]=(await tx.query(`insert into ${s}.booking_technicians(name,created_by) values('QA exclusive B',$1),('QA ordinary C',$1) returning id`,[owner])).rows.map(row=>row.id);
           await tx.query(`update ${s}.booking_settings set primary_technician_ids=array[$1,$2]::uuid[] where id=1`,[tech,b]);
           await tx.query(`update ${s}.booking_participants set technician_id=$2 where booking_id=$1 and position=1`,[id,c]);
@@ -122,6 +130,7 @@ test('selected root can settle a confirmed member booking exactly once through c
           const stamp=(await tx.query(`update ${s}.bookings set party_size=2 where id=$1 returning updated_at::text`,[id])).rows[0].updated_at;
           await tx.exec('set local role service_role');
           const data=(await tx.query('select public.platform_root_native_booking_completion_preview($1,$2,$3,$4) result',[t.slug,hash,id,stamp])).rows[0].result;
+          assert.deepEqual(data.group.primaryTechnicianIds,[tech,b]);
           assert.deepEqual(data.group.participants.map(p=>[p.technicianId,p.isPrimaryTechnician]),[[c,false],[b,true]]);
           assert.equal(data.group.normalRewardFriend,null);
           assert.equal(Object.hasOwn(data.booking,'memberId'),false);

@@ -4630,6 +4630,9 @@
     const typeByName = new Map((state.catalog.serviceTypes || []).map((type) => [String(type.name || '').trim().toLowerCase(), type]));
     const typeMinutes = new Map();
     const primaryTechnicianId = String(state.booking.primaryTechnicianId || '');
+    const configured = Array.isArray(group?.primaryTechnicianIds) ? group.primaryTechnicianIds : state.booking.settings?.primaryTechnicianIds;
+    const modern = Array.isArray(configured);
+    const primaryIds = new Set(modern ? configured : [primaryTechnicianId].filter(Boolean));
     const rawPeople = Array.isArray(group?.participants) ? group.participants : [];
     let serviceMinutes = 0;
     let allServiceMinutes = 0;
@@ -4637,8 +4640,8 @@
     let hasDurationDifference = false;
 
     const people = rawPeople.map((person, index) => {
-      const isPrimary = Boolean(person.isPrimaryTechnician === true
-        || (primaryTechnicianId && String(person.technicianId || '') === primaryTechnicianId));
+      const isPrimary = Boolean(primaryIds.has(String(person.technicianId || ''))
+        || (!modern && person.isPrimaryTechnician === true));
       let personMinutes = 0;
       let personAmount = 0;
       let eligibleMinutes = 0;
@@ -4700,7 +4703,8 @@
       });
     });
     return {
-      people, hasParticipantDetails: people.length > 0 && people.every((person) => person.items.length > 0), hasDurationDifference,
+      people, activityExclusiveCount:primaryIds.size,
+      hasParticipantDetails: people.length > 0 && people.every((person) => person.items.length > 0), hasDurationDifference,
       serviceMinutes, allServiceMinutes, totalAmount,
       scheduleMinutes: Math.max(0, Number(booking.totalDurationMinutes ?? group?.totalDurationMinutes ?? 0) || 0),
       hasStoreReserveDifference: group?.totalDurationMinutes != null && booking.totalDurationMinutes != null
@@ -4712,6 +4716,7 @@
 
   function openCompletionPreview(booking, adminNote, group = state.booking.groups?.[booking.bookingId], native = null) {
     const preview = completionPreviewData(booking, group);
+    const multipleExclusive = preview.activityExclusiveCount > 1;
     const pendingBenefits = Array.isArray(booking.benefits)
       ? booking.benefits.filter((benefit) => benefit.status === 'pending') : [];
     els.bookingAdminCrudModalTitle.textContent = '完成結算預覽';
@@ -4732,7 +4737,7 @@
         <header class="booking-completion-preview-person-heading">
           <span class="booking-completion-preview-person-index" aria-hidden="true">${index + 1}</span>
           <div><h4>${escapeHtml(person.label)}</h4><p>技師：${escapeHtml(person.technicianName)}</p><p>性別：${globalThis.BookingCopyText?.genderLabel(person.gender) || '未填'}</p></div>
-          ${person.isPrimary ? '<span class="booking-completion-preview-primary">主要技師</span>' : ''}
+          ${person.isPrimary ? '<span class="booking-completion-preview-primary">活動專屬技師</span>' : ''}
         </header>
         ${person.memberNote ? `<div class="booking-completion-preview-person-note"><strong>個別備註</strong><p>${escapeHtml(person.memberNote)}</p></div>` : ''}
         <div class="booking-completion-preview-list">${rows || '<p class="booking-completion-preview-empty">本位沒有服務項目。</p>'}</div>
@@ -4759,7 +4764,7 @@
         <section class="booking-completion-preview-section" aria-labelledby="bookingCompletionInfoTitle">
           <h3 id="bookingCompletionInfoTitle"><span aria-hidden="true">01</span> 預約資料</h3>
           <dl class="booking-completion-preview-context">
-            <div><dt>${group?.normalRewardFriend ? '正常獎勵會員' : '受服務會員'}</dt><dd>${escapeHtml(group?.normalRewardFriend ? (group.normalRewardFriend.eligible ? group.normalRewardFriend.name : '同行好友目前不符合獎勵資格') : group?.serviceRecipientName || booking.memberDisplayName || '會員')}</dd></div>
+            <div><dt>${group?.normalRewardFriend ? (multipleExclusive ? '已辨識的同行獎勵會員' : '正常獎勵會員') : '受服務會員'}</dt><dd>${escapeHtml(group?.normalRewardFriend ? (group.normalRewardFriend.eligible ? group.normalRewardFriend.name : '同行好友目前不符合獎勵資格') : group?.serviceRecipientName || booking.memberDisplayName || '會員')}</dd></div>
             <div><dt>預約人</dt><dd>${escapeHtml(booking.memberDisplayName || '會員')}${booking.memberCode ? `（${escapeHtml(booking.memberCode)}）` : ''}</dd></div>
             <div><dt>預約日期</dt><dd>${escapeHtml(booking.bookingDate || '—')}</dd></div>
             <div><dt>預約時段</dt><dd>${escapeHtml(booking.startTime || '—')}–${escapeHtml(booking.endTime || '—')}</dd></div>
@@ -4769,7 +4774,7 @@
           </dl>
           ${booking.memberNote ? `<div class="booking-completion-preview-note"><strong>會員備註</strong><p>${escapeHtml(booking.memberNote)}</p></div>` : ''}
           ${adminNote ? `<div class="booking-completion-preview-note"><strong>管理端備註</strong><p>${escapeHtml(adminNote)}</p></div>` : ''}
-          ${group?.normalRewardFriend ? '<p class="booking-completion-preview-assignment">主要技師服務由同行好友完成，正常獎勵歸符合資格的好友本人；預約本人不取得該服務的獎勵或同行加成。</p>' : ''}
+          ${group?.normalRewardFriend ? '<p class="booking-completion-preview-assignment">活動專屬技師服務由此同行好友完成，正常獎勵歸符合資格的好友本人；預約本人不取得該服務的獎勵或同行加成。'+(multipleExclusive?'此處僅顯示一位已辨識的同行獎勵對象，完整獎勵以結算結果為準。':'')+'</p>' : ''}
           ${group?.serviceRecipientMemberCode ? `<p class="booking-completion-preview-assignment">好友代約：受服務會員 ${escapeHtml(group.serviceRecipientMemberCode)}；票券使用預約建立者的資產。</p>` : ''}
         </section>
         <section class="booking-completion-preview-section" aria-labelledby="bookingCompletionItemsTitle">
@@ -5177,6 +5182,9 @@
     // business-wide technician roster. SQL revalidates the same list on submit.
     const group = state.booking.groups[booking.bookingId] || {};
     const primaryTechnicianId = String(state.booking.primaryTechnicianId || '');
+    const configured = Array.isArray(group.primaryTechnicianIds) ? group.primaryTechnicianIds : state.booking.settings?.primaryTechnicianIds;
+    const modern = Array.isArray(configured);
+    const primaryIds = new Set(modern ? configured : [primaryTechnicianId].filter(Boolean));
     const bookedPeople = Array.isArray(group.participants) ? [...group.participants] : [];
     if (!bookedPeople.length && booking.technicianId) bookedPeople.push({
       technicianId: booking.technicianId, technicianName: booking.technicianName || '預約技師',
@@ -5184,7 +5192,7 @@
     const candidateMap = new Map();
     for (const person of bookedPeople) {
       const id = String(person.technicianId || '');
-      if (!id || id === primaryTechnicianId || person.isPrimaryTechnician === true || candidateMap.has(id)) continue;
+      if (!id || primaryIds.has(id) || (!modern && person.isPrimaryTechnician === true) || candidateMap.has(id)) continue;
       candidateMap.set(id, { id, name: String(person.technicianName || '預約技師') });
     }
     const bookedVacationTechnicians = [...candidateMap.values()];
@@ -5217,7 +5225,7 @@
       </select></label>
       <section data-admin-vacation-technicians class="booking-admin-settings-block" hidden>
         <strong>選擇休假的技師（可多選）</strong>
-        <p class="booking-admin-time">僅顯示本筆預約已指派、非主要技師的人員；至少選擇一位，最多 10 位。</p>
+        <p class="booking-admin-time">僅顯示本筆預約已指派、非活動專屬技師的人員；至少選擇一位，最多 10 位。</p>
         <div data-admin-vacation-options></div>
       </section>
       <section data-admin-vacation-preview class="booking-admin-settings-block" hidden>

@@ -3166,5 +3166,6 @@ test('AC505-093 — management completion preview labels actual alternate B with
   await expect(person.nth(0).locator('.booking-completion-preview-primary')).toHaveCount(0);
   await expect(person.nth(1).locator('.booking-completion-preview-primary')).toHaveText('活動專屬技師');
   await expect(modal).toContainText('QA friend');
+  await expect(modal).toContainText('此處僅顯示一位已辨識的同行獎勵對象');
   expect(calls(info.fixture,'admin.booking.status.update')).toHaveLength(0);
 });

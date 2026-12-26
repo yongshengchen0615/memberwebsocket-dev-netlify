@@ -43,6 +43,7 @@
         browserAsset.searchParams.set('reply-withdraw','20261225-1');
         browserAsset.searchParams.set('activity-exclusive-admin-review','20261226-1');
         browserAsset.searchParams.set('activity-exclusive-admin-edits','20261226-1');
+        browserAsset.searchParams.set('activity-exclusive-completion-rejection','20261226-1');
       }
       script.src = browserAsset.href;
     }

@@ -838,11 +838,19 @@ test('frontdesk edit changes service plus technician atomically, sends only scop
    // and both desk rejection routes use this same server-side boundary.
    // The selected booking is a synthetic real persisted C+B group above.
    await h.db.exec(source('20261124162000_frontdesk_booking_only_vacation_candidates.sql').split('-- The previously exposed full merchant roster')[0]);
+   await h.db.exec(source('20261226041300_booking_activity_exclusive_vacation_candidates.sql'));
    const [{candidates}]=await sql('select platform_private.frontdesk_booked_vacation_candidates($1,$2) candidates',[s,exclusiveBooking]);
    assert.deepEqual(candidates,[{id:c,name:'Tech C'}]);
    assert.deepEqual((await sql('select platform_private.frontdesk_booked_vacation_names($1,$2,$3) names',[s,exclusiveBooking,JSON.stringify([b])]))[0].names,[]);
    assert.deepEqual((await sql('select platform_private.frontdesk_booked_vacation_names($1,$2,$3) names',[s,exclusiveBooking,JSON.stringify([c])]))[0].names,['Tech C']);
    assert.deepEqual((await sql('select platform_private.frontdesk_booked_vacation_candidates($1,$2) candidates',[foreign.runtime_schema,exclusiveBooking]))[0].candidates,[]);
+   // Unrelated booked B remains eligible when it is no longer designated,
+   // and the old empty configuration still returns only actual assignments.
+   for(const ids of [[a],[]]){
+    await sql('update SHOP.booking_settings set primary_technician_ids=$1::uuid[] where id=1',['{'+ids.join(',')+'}']);
+    const [{candidates:legacy}]=await sql('select platform_private.frontdesk_booked_vacation_candidates($1,$2) candidates',[s,exclusiveBooking]);
+    assert.deepEqual(legacy.map(x=>x.id),[c,b]);
+   }
   });
 
 
