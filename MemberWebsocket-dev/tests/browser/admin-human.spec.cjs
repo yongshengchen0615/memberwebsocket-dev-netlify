@@ -2852,6 +2852,78 @@ test('BOOKING_LINE_REPLY_MEMBER_NOTICE — retired LINE reply notice is not show
  expect(calls(info.fixture,'admin.booking.status.update')).toHaveLength(0);
 });
 
+test('BOOKING_LINE_REPLY_TIMES — AC952-TIME-UI-01 only verified confirmation and notice times in collapsed bookings',async({page:p},info)=>{
+ seedBooking(info.fixture,'confirmed');
+ const original=info.fixture.bookings[0];
+ const accepted={confirmedAt:'2026-12-25T15:59:57.123456Z',noticeStatus:'accepted',notifiedAt:'2026-12-26T00:00:04+08:00'};
+ original.lineReplyTimes=accepted;
+ const variants=[
+  ...['pending','sending','failed','skipped'].map(noticeStatus=>({...accepted,noticeStatus,notifiedAt:null})),
+  undefined,{}, {...accepted,confirmedAt:'2026-02-30T12:30:00Z'}, {...accepted,noticeStatus:'unknown'},
+  {...accepted,notifiedAt:null}, {...accepted,notifiedAt:'2026-12-26T12:34:00'},
+  {...accepted,notifiedAt:'2026-12-25T15:59:56Z'}, {...accepted,noticeStatus:'pending'},
+  {...accepted,notifiedAt:'2026-12-25T23:59:57.123455+08:00'},
+ ];
+ variants.forEach((lineReplyTimes,i)=>info.fixture.bookings.push({...original,bookingId:'variant-'+i,lineReplyTimes,
+  lineReplyConfirmed:true,lineReplyMemberNotices:[{status:'accepted',time:'2026-12-25T13:00:00Z'}]}));
+ await booking(p,'bookingAdminQueueSubtab');
+ await p.locator('[data-booking-filter="confirmed"]').click();
+ const queue=p.locator('#bookingAdminQueue'),row=queue.locator('[data-booking-id="booking-1"]');
+ const times=row.locator('summary > .booking-line-reply-times:last-child');
+ await expect(times.locator('time')).toHaveText(['2026-12-25 23:59:57','2026-12-26 00:00:04']);
+ await expect(times).toContainText('LINE 回覆確認');
+ await expect(times).toContainText('會員通知已送出');
+ await expect(queue.locator('.booking-line-reply-times')).toHaveCount(5);
+ for(const [i,label] of ['待送出','結果待確認','通知失敗','未發送'].entries()){
+  const status=queue.locator('[data-booking-id="variant-'+i+'"] .booking-line-reply-times');
+  await expect(status).toContainText(label);
+  await expect(status).not.toContainText('已送出');
+  await expect(status.locator('time')).toHaveCount(1);
+ }
+ await expect(queue.locator('.booking-line-reply-confirmed,.booking-line-reply-member-notice')).toHaveCount(0);
+ for(const theme of ['light','dark']){
+  await p.evaluate(value=>{document.documentElement.dataset.theme=value;},theme);
+  for(const width of [390,1280]){
+   await p.setViewportSize?.({width,height:800});
+   await expect(times).toBeVisible();
+   expect(await row.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+  }
+ }
+ await row.locator('summary').click();await expect(times).toBeHidden();
+ await row.locator('summary').click();await expect(times).toBeVisible();
+ delete original.lineReplyTimes;
+ await p.evaluate(()=>window.dispatchEvent(new Event('member-admin:frontdesk-rejection-settings-updated')));
+ await expect(times).toHaveCount(0);
+ await expect(queue.locator('.booking-line-reply-times')).toHaveCount(4);
+ await p.evaluate(()=>window.MemberAdminSession.clear());
+ await expect(queue.locator('.booking-line-reply-times')).toHaveCount(0);
+ expect(calls(info.fixture,'admin.booking.status.update')).toHaveLength(0);
+});
+
+test('BOOKING_LINE_REPLY_SCOPE — AC952-TIME-UI-03 same-millisecond receipt clears on a failed read and a shop switch',async({page:p},info)=>{
+ seedBooking(info.fixture,'confirmed');
+ info.fixture.bookings[0].lineReplyTimes={confirmedAt:'2026-12-25T15:59:57.123456Z',noticeStatus:'accepted',notifiedAt:'2026-12-25T23:59:57.123457+08:00'};
+ await booking(p,'bookingAdminQueueSubtab');
+ await p.locator('[data-booking-filter="confirmed"]').click();
+ const times=p.locator('#bookingAdminQueue .booking-line-reply-times');
+ await expect(times.locator('time')).toHaveText(['2026-12-25 23:59:57','2026-12-25 23:59:57']);
+ await expect(times.locator('time').last()).toHaveAttribute('datetime','2026-12-25T15:59:57.123457Z');
+ const sync=()=>p.evaluate(()=>window.dispatchEvent(new Event('member-admin:frontdesk-rejection-settings-updated')));
+ await p.route('**/functions/v1/booking-api',async route=>{
+  expect(route.request().postDataJSON().action).toBe('admin.booking.bootstrap');
+  return route.fulfill({status:503,json:{ok:false,error:{code:'TEST_READ_FAILED',message:'測試讀取失敗'}}});
+ },{times:1});
+ await sync();
+ await expect(times).toHaveCount(0);
+ await sync();
+ await expect(times).toBeVisible();
+ await p.evaluate(()=>{
+  const {config,idToken}=window.MemberAdminSession.get();
+  window.MemberAdminSession.establish({...config,business:'different-qa-shop'},idToken);
+ });
+ await expect(times).toHaveCount(0);
+});
+
 // Existing completed-editor path, entered from a bound snapshot instead of
 // a standard booking list. Synthetic record only; no new settlement.
 test('AC-SNAPSHOT-FIFTH-006 — linked snapshot correction reuses preview and applies one booking adjustment',async({page:p},info)=>{

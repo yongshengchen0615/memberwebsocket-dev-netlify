@@ -29,7 +29,7 @@
       if (!label) {
         label=document.createElement('span');
         label.className=labelClass;
-        summary.append(label);
+        summary.insertBefore(label,summary.querySelector('.booking-line-reply-times'));
       }
       const entries=receipts[card.dataset.bookingId]?.[card.dataset.relayEventKind];
       if (!Array.isArray(entries)) {

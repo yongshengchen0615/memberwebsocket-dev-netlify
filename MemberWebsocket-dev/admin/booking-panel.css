@@ -967,6 +967,18 @@
   display: none;
 }
 
+#bookingAdminQueue .booking-general-compact-summary > .booking-line-reply-times {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+  margin: 6px 0 0;
+  font-size: .9em;
+  font-variant-numeric: tabular-nums;
+}
+#bookingAdminQueue .booking-general-collapsible[open] > summary > .booking-line-reply-times {
+  display: none;
+}
+
 /* Keep the real cancellation time with the collapsed record metadata. */
 #bookingCancellationReviewList .booking-general-compact-summary > .booking-cancelled-time {
   display: block;

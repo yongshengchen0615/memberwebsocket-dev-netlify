@@ -456,6 +456,8 @@
   }
 
   function handleAdminSessionReady() {
+    if (!window.NativeAdminWorkbench && state.config &&
+        state.config.business!==window.MemberAdminSession?.get?.()?.config?.business) clearReplyTimes();
     startBookingBadgeSync();
     if (!openInitialBookingPanel() && rootBookingQueueVisible()) void refreshRootQueue();
   }
@@ -550,6 +552,8 @@
         renderBookings();
       });
       window.addEventListener('member-admin-session-cleared', clearRootBookingQueue);
+    } else {
+      window.addEventListener('member-admin-session-cleared', clearReplyTimes);
     }
     els.bookingAdminPhoneCreateButton.addEventListener('click', openPhoneBookingModal);
     els.bookingAdminStandardMode.addEventListener('click', () => setQueueMode('standard'));
@@ -1285,6 +1289,7 @@
     if (rootBookingQueueVisible()) void refreshRootQueue();
     const catalogRevision = ++state.catalogRevision;
     const scope = window.BusinessContext?.generation;
+    const replyRead = replyRevision;
     const finishPending = showSuccess ? window.AdminBookingUX?.begin?.() : null;
     els.bookingAdminPhoneCreateButton.disabled = true;
     setSyncStatus('同步預約資料中…');
@@ -1313,6 +1318,8 @@
         ...item,
         ...(contactsById.get(String(item.bookingId || '')) || {}),
       }));
+      // Only the current authorized bootstrap may supply these two timestamps.
+      if (!native && replyRead!==replyRevision) for (const row of bookings) delete row.lineReplyTimes;
       const nextBooking = {
         noShowRisk: booking.riskError ? state.booking.noShowRisk : booking.noShowRisk,
         frontdeskConflictPolicy: booking.frontdeskConflictPolicy || {},
@@ -1391,7 +1398,10 @@
     } catch (error) {
       if (scope !== window.BusinessContext?.generation || !canConfigureBooking() || parked!==parkedBooking()) return false;
       setSyncStatus(error?.message || '預約資料同步失敗', true);
-      if (!native) showMessage(els.bookingAdminQueueMessage, error?.message || '預約資料同步失敗', 'error');
+      if (!native) {
+        clearReplyTimes();
+        showMessage(els.bookingAdminQueueMessage, error?.message || '預約資料同步失敗', 'error');
+      }
     } finally {
       state.loading = false;
       finishPending?.();
@@ -2166,6 +2176,7 @@
     if (window.BusinessWorkspace?.allows('booking') === false) {
       clearCatalogPriceRefresh();
       if (window.NativeAdminWorkbench && els.bookingTab) clearRootBookingQueue();
+      if (!window.NativeAdminWorkbench) clearReplyTimes();
     }
     if (els.bookingTab?.getAttribute('aria-selected')==='true') setSubtab(state.subtab);
     if (technicianPanelVisible() && canConfigureBooking()) void refreshTechnicianCatalog();
@@ -3572,6 +3583,58 @@
     }
   }
 
+  let replyRevision=0;
+  function clearReplyTimes() {
+    replyRevision++;
+    for (const booking of state.booking.bookings) {
+      if (!booking.lineReplyTimes) continue;
+      delete booking.lineReplyTimes;
+      state.bookingRenderSignatures.delete(String(booking.bookingId));
+    }
+    els.bookingAdminQueue?.querySelectorAll('.booking-line-reply-times').forEach(node=>node.remove());
+  }
+
+  const replyTaipei=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',
+    day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
+  function replyInstant(value) {
+    if (typeof value!=='string') return null;
+    const parts=/^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.(\d{1,6}))?(?:Z|[+-](?:0\d|1[0-3]):[0-5]\d|[+-]14:00)$/.exec(value);
+    if (!parts) return null;
+    const date=new Date(value);
+    // Date normalizes e.g. Feb 30 to March. Reject that instead of showing a guessed time.
+    if (!Number.isFinite(date.getTime()) || new Date(parts[1]).toISOString().slice(0,10)!==parts[1]) return null;
+    // Keep the database's final three digits when comparing normalized UTC instants.
+    const micros=(parts[2]||'').padEnd(6,'0').slice(3);
+    return {date,utc:date.toISOString().replace('Z',micros+'Z')};
+  }
+
+  function appendReplyTimes(summary,booking) {
+    const times=booking.lineReplyTimes;
+    if (booking.status!=='confirmed' || !times || isFrontdeskReplacement(booking) ||
+        window.BusinessWorkspace?.allows('booking')===false) return;
+    const labels={pending:'待送出',sending:'結果待確認',accepted:'已送出',failed:'失敗',skipped:'未發送'};
+    const {noticeStatus,notifiedAt}=times;
+    if (typeof noticeStatus!=='string' || !Object.hasOwn(labels,noticeStatus)) return;
+    const confirmed=replyInstant(times.confirmedAt),notified=replyInstant(notifiedAt);
+    if (!confirmed || (noticeStatus==='accepted' ? !notified || notified.utc<confirmed.utc : notifiedAt!==null)) return;
+    const box=document.createElement('span');
+    box.className='booking-line-reply-times';
+    function line(text,instant) {
+      const row=document.createElement('span');
+      row.textContent=text;
+      if (instant) {
+        const time=document.createElement('time');
+        time.dateTime=instant.utc;
+        time.textContent=replyTaipei.format(instant.date);
+        row.append('：',time);
+      }
+      box.append(row);
+    }
+    line('LINE 回覆確認',confirmed);
+    line('會員通知'+labels[noticeStatus],notified);
+    summary.append(box);
+  }
+
   function renderBookingQueueSummary(booking, { allowCopy, historyPreview=false, group }) {
     const summary = document.createElement('summary');
     summary.className = 'booking-general-compact-summary';
@@ -3660,7 +3723,8 @@
       const cancellationCopy = linkedCancellationCopy(booking,query);
       const linkedCopy = linked && (query.get('bookingAction') === 'copy' || cancellationCopy);
       card.open = existingCard?.open ?? linked;
-      card.append(renderBookingQueueSummary(booking, { allowCopy: !window.NativeAdminWorkbench, historyPreview:Boolean(window.NativeAdminWorkbench), group }));
+      const summary=renderBookingQueueSummary(booking, { allowCopy: !window.NativeAdminWorkbench, historyPreview:Boolean(window.NativeAdminWorkbench), group });
+      card.append(summary);
       if (window.NativeAdminWorkbench) {
         attachRootSummaryCopy(card,booking,day);
         card.dataset.bookingMemberName = booking.memberDisplayName || bookingContactName(booking);
@@ -3668,6 +3732,7 @@
         card.dataset.bookingStartTime = String(booking.startTime || '').slice(0,5);
         card.dataset.bookingEndTime = String(booking.endTime || '').slice(0,5);
         if (nativeHistory) {
+          appendReplyTimes(summary,booking);
           attachRootStatusDetail(card,booking);
           appendBookingRecordStatus(card,booking,group,hasStoredParticipants);
           const view = state.rootStatusResult;
@@ -3728,6 +3793,7 @@
         els.bookingAdminQueue.append(card);
         return;
       }
+      appendReplyTimes(summary,booking);
       if (linked) {
         card.classList.add('booking-detail-target');
         const hint = document.createElement('p');

@@ -200,7 +200,7 @@
   "serviceGrantCategoryRound4Review": "2026-12-24：同店一般管理員與總管共用會員360發放對話框；僅依服務項目登記選擇區按商家既有類別及價格排序，同類型提示、選取後自動讀可信預覽，只有確認發放才會寫入。保留手動模式、預設訊息、原角色授權、資格及計算／重送規則。service_grant_ui.cjs 驗過競速、過時會員與商家、重複送出；root_native_member_grant_notification.cjs 驗讀取範圍、同版角色與新商家；既有 Chromium 旅程更新至新操作方式，未移除。完整同版 CI、獨立審查與 TEST 部署仍需實際驗證。",
   "reviewedSources": {
     "admin/service-grant.css": "21798c0e0845e56e6fb4d16015cce78d955cc6f38adc5d0865f715b4a0d93f53",
-    "admin/booking-relay-rooms.js": "36047da337abdc78c54af3435439775690235a484078fa6f9eac886130374274",
+    "admin/booking-relay-rooms.js": "1cd9ee7915d7003a591f77cc345bbbb8255602e4af14238dd87eb39f5bc55936",
     "admin/technician-portal-admin.js": "9e98c0ee2e7760496b41b7c1c03fb6279ce56f1219c4cb6c7d362a53dcdde434",
     "frontdesk-shared/app.js": "92c3592372949a2e5e7409e68f1470cb01e4fccdcd1f705df47f318958bd1270",
     "frontdesk-member-edit-comparison.js": "70315bdbd21a8dd39f0cfeac0091769c537c45ff292ee86ac3e6e309e04374c3",
@@ -211,7 +211,7 @@
     "merchant-name-editor.css": "3cd520f804df4fd043903a8e61598f3e9f406d3160a70846ecb52424d6c86138",
     "admin/client-title-shortcut.js": "2a8ef462fce72f6204ce22bec1c723eeb5832218be3468a29c8474971f3fd23d",
     "admin/booking-admin-ux.js": "4b08aa93a9f9f0cf0537e07584a294266ff78432979b884100bfd4e2cc7abade",
-    "admin/index.html": "c878ff6061fea369ef0e55f2f0b8556a8592ec1bad050887cbee0ad28ff7ef61",
+    "admin/index.html": "42e97b3787cf49d85b0a5bf265db278c78cd0a9c38f484d8ef5a4d236cedcb3d",
     "admin/app.js": "1d69affdec7cdfe1e8baf6a600def66c98d21c52dae53e69c1c3212c7e04f8e9",
     "admin/member-workspace-tabs.js": "3dfa5e2758a2249c65326ead147a07440e1df2e01c87c828b9cefd8e66aea0a1",
     "admin/terms.js": "428cd037f1daa11ac92212bc918b44c675b943fec4ef3b6f9f4254e15dc8b6d6",
@@ -222,8 +222,8 @@
     "admin/fixed-ticket-calendar-option.js": "4e5ba8dfb098237023694d2a5d4382f10d71d9cea2aaec54b4c971ded4b526cf",
     "admin/pointcard-redemption-limit.js": "e4cb0918d1f65e17e890390f2760ee201d3fe2945deb9fa992d8bf8fa5291f97",
     "admin/event-ticket-redemption-limit.js": "1eae4410e66d3493010eb1fdfdbac0f07c360e382bc903534b093d2bc396f757",
-    "admin/booking-panel.js": "6e5d91770902faf63591ebac2faa72288ccec58c2685a3a97c5b375ad51efc03",
-    "admin/booking-panel-core.js": "611326297181129b2e000cb2648f1b2881f50e64ba3924429fe0d0b1010b20b2",
+    "admin/booking-panel.js": "03b6f9d8d75052822866907d48d4c5b68e08e7632a8989e4f8878d38afb75169",
+    "admin/booking-panel-core.js": "4938a41f16b1bb06e6cefe2019ac934ddf9797a5479e74aee599fdffe8684bdf",
     "admin/booking-resources.js": "5ea86365f39bb05abe122d18e86aae4c707b1fcdd8c9deb7b2de0951da777226",
     "admin/booking-always-open.js": "9cb236902a7f3f36cf3fe4c3f13fbbac622f000c72d36ec34f7d4dde08e6e54a",
     "admin/booking-cancellation-sync.js": "20907c2b0581ca3e3300224f28063d48cff98ab1e8cc75e5607a3d613212b2e0",
@@ -258,7 +258,7 @@
     "calendar/styles.css": "de9cc17dd8356ddf41855aef3c74d11113bd86392b2d3ab646c5972f0535ac9e",
     "supabase/functions/api/index.ts": "fff81ad245e70319de00805b673321422d6a351559a9b416e7691e5e6f832b84",
     "supabase/functions/_shared/offer-accent.mjs": "803e42777a3076492f265f602cf91655dfb2410cafc53740c7570b9a6bb233ee",
-    "admin/booking-panel.css": "dbfa716b679870f02fd23e89722b2cf08598b33984cda2f9b22cf7fa1e2b8f47",
+    "admin/booking-panel.css": "f98e2b19060d7df3e9d7b542516c70c519e1bb5d52b7978b5927b3728f9ec56a",
     "admin/booking-line-reply-notice.js": "ebbebc2c7f6eced0d5ccb59fdbbe05dc3e3806090021b5bedeb8b886a6363bff",
     "admin/booking-resources.css": "ca8e0a9a9e1ec37e995d482b0d9eae8b03726100558a547e18ba8d1a9771cfa4"
   },
@@ -929,9 +929,11 @@
     {
       "id": "booking.line-reply-member-notice",
       "module": "booking",
-      "name": "LINE回覆辨識會員通知紀錄只顯示在展開尾端，手動確認無顯示",
+      "name": "已確認預約收合時顯示 LINE 回覆確認時間與會員通知送出時間或實際狀態，展開、人工確認與舊欄位不顯示",
       "cases": [
-        "BOOKING_LINE_REPLY_MEMBER_NOTICE"
+        "BOOKING_LINE_REPLY_MEMBER_NOTICE",
+        "BOOKING_LINE_REPLY_TIMES",
+        "BOOKING_LINE_REPLY_SCOPE"
       ]
     }
   ],

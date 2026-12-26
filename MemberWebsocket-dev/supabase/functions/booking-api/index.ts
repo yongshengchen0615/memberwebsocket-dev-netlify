@@ -2,6 +2,7 @@ import { memberTechnicianIds, memberTechnicianAllowed, memberBookingPrimarySetti
 import { latestBookingDate as bookingHorizonEnd } from "../_shared/booking-date-horizon.mjs";
 import { displayStoreServiceName } from "../_shared/store-service-name.mjs";
 import { normalizeBookingReminder, bookingReminderMatches } from "../_shared/booking-reminder-preference.mjs";
+import { readVerifiedLineReplyTimes } from '../_shared/line-reply-member-notice-records.mjs';
 import { adminDayBookingCopy, verifiedFrontdeskReplacements } from "../_shared/admin-booking-day-copy.ts";
 import { pendingBookingCapError } from "../_shared/member-pending-booking-cap.ts";
 import { bookingTechnicianViolation, findCommittedMemberOnsiteWrite, memberOnsiteViolation } from '../_shared/booking-technician-eligibility.mjs';
@@ -1369,6 +1370,27 @@ async function adminCancelledBookings(supabase: SupabaseClient): Promise<Json[]>
   return await hydrateBookings(supabase, result.data || []);
 }
 
+// Only management reads can ask for verified times. The underlying booking
+// hydration is shared with members and must never load administrative evidence.
+async function hydrateAdminBookings(supabase: SupabaseClient, rows: any[]): Promise<Json[]> {
+  const bookings = await hydrateBookings(supabase, rows);
+  const current = new Map(rows.filter(row => row.status === "confirmed" &&
+    row.confirmed_by === "system:line-quoted-reply" && row.confirmed_at)
+    .map(row => [row.id, row.confirmed_at]));
+  const matches = (booking: Json) => typeof booking.bookingId === "string" &&
+    booking.status === "confirmed" && typeof booking.confirmedAt === "string" &&
+    current.get(booking.bookingId) === booking.confirmedAt;
+  const ids = bookings.filter(matches).map(booking => String(booking.bookingId));
+  if (!ids.length) return bookings;
+  const times = await readVerifiedLineReplyTimes(supabase, ids);
+  return bookings.map(booking => {
+    const verified = matches(booking) && times.get(String(booking.bookingId));
+    if (!verified || verified.confirmedAt !== booking.confirmedAt) return booking;
+    const { confirmedAt, noticeStatus, notifiedAt } = verified;
+    return { ...booking, lineReplyTimes: { confirmedAt, noticeStatus, notifiedAt } };
+  });
+}
+
 async function adminBookings(supabase: SupabaseClient, view?: AdminBookingRecordView): Promise<Json[]> {
   const today = taipeiDate();
   const pending = !view || view === "all" ? await supabase.from("bookings")
@@ -1400,14 +1422,14 @@ async function adminBookings(supabase: SupabaseClient, view?: AdminBookingRecord
   const rows = new Map<string, any>();
   for (const row of [...(pending.data || []), ...(recent.data || []), ...(noShows.data || [])]) rows.set(row.id, row);
   const sorted = [...rows.values()].sort((a, b) => `${a.booking_date} ${a.start_time}`.localeCompare(`${b.booking_date} ${b.start_time}`));
-  if (!view) return await hydrateBookings(supabase, sorted);
+  if (!view) return await hydrateAdminBookings(supabase, sorted);
 
   // Preserve the ordinary 400-row recent window before filtering. Moving the
   // filter before LIMIT could include rows not shown in the ordinary console.
   const matching = view === "all" ? sorted : sorted.filter(row => row.status === view);
   const bookings: Json[] = [];
   for (let start = 0; start < matching.length; start += 40) {
-    for (const item of await hydrateBookings(supabase, matching.slice(start, start + 40))) {
+    for (const item of await hydrateAdminBookings(supabase, matching.slice(start, start + 40))) {
       // The status screen does not need stored client request identifiers.
       const { requestId: _requestId, ...booking } = item;
       bookings.push(booking);
@@ -1478,7 +1500,7 @@ async function adminBootstrap(supabase: SupabaseClient, body:Json={}): Promise<J
   ]);
   if ((servicesResult as any).error) throw mapDatabaseError((servicesResult as any).error);
   const target=await linkedBooking(supabase,asText(body.bookingId,60),null);
-  if(target && !bookings.some((b:any)=>b.bookingId===target.id)) bookings.unshift(...await hydrateBookings(supabase,[target]));
+  if(target && !bookings.some((b:any)=>b.bookingId===target.id)) bookings.unshift(...await hydrateAdminBookings(supabase,[target]));
   return {
     today: taipeiDate(),
     settings: { ...settingsClient(settings), serviceTypes },
@@ -1731,6 +1753,11 @@ async function route(supabase: SupabaseClient, identity: Identity, clientType: C
     if (body.historyView === "cancelled") return { bookings: await adminCancelledBookings(supabase) };
     const data=await adminBootstrap(supabase,body);
     if(businessContext()) data.noShowRisk=await bookingRisk(supabase,identity,"admin.booking.risk.get",{});
+    // A workbench request is rechecked by platform-handler. Also fence a
+    // merchant admin whose authorization changed during the receipt reads.
+    if (Array.isArray(data.bookings) && data.bookings.some(row => row?.lineReplyTimes)) {
+      await authorizeAdmin(supabase, identity);
+    }
     data.rejectionSettings = adminRejectionSettings();
     data.frontdeskConflictPolicy = {
       conflictCadence: businessContext()?.module_line?.booking?.frontdesk?.conflictCadence ?? null,

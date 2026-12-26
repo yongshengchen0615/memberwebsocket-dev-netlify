@@ -3333,6 +3333,54 @@ test('native confirmed history preserves bookings and refreshes without the reti
  await expect(badge).toHaveCount(0);
 });
 
+test('AC952-TIME-UI-02 native collapsed confirmation follows the current shop, read and booking status',async({page})=>{
+ const id='70000000-0000-4000-8000-000000000012';
+ const receipt={confirmedAt:'2026-12-25T23:10:05Z',noticeStatus:'accepted',notifiedAt:'2026-12-25T23:10:09Z'};
+ let lineReplyTimes=receipt;
+ const {queueTab,calls}=await openRootPending(page,{relayRevision:()=> 'room-list-1',
+  onRelayRooms:({ok})=>ok({revision:'room-list-1',rooms:{[id]:{created:['合成聊天室']}}}),
+  onStatusRecords:({ok,body})=>{
+  const base={status:body.view,bookingDate:'2099-01-09',startTime:'14:30',endTime:'15:30',
+   updatedAt:'2099-01-08T02:00:00.123456Z',items:[{serviceTitle:'合成服務',quantity:1}]};
+  return ok({bookings:[{...base,bookingId:id,memberDisplayName:'合成來源',lineReplyTimes},
+   {...base,bookingId:'70000000-0000-4000-8000-000000000013',memberDisplayName:'人工確認'}]});
+ },onRecordDetail:({ok,body})=>ok({bookingId:body.bookingId,updatedAt:body.expectedUpdatedAt,frontdeskReplacement:false,
+  contact:{bookingId:body.bookingId},group:{participants:[],partySize:0}})});
+ await queueTab.click();
+ const confirmed=page.locator('[data-booking-filter=confirmed]');
+ await confirmed.click();
+ const queue=page.locator('#bookingAdminQueue'),row=queue.locator('[data-booking-id="'+id+'"]');
+ const times=row.locator('summary > .booking-line-reply-times:last-child');
+ await expect(row.locator('summary .booking-relay-sent-rooms')).toContainText('合成聊天室');
+ await expect(times.locator('time')).toHaveText(['2026-12-26 07:10:05','2026-12-26 07:10:09']);
+ await expect(queue.locator('.booking-line-reply-times')).toHaveCount(1);
+ await expect(times.locator('button,img,a,canvas')).toHaveCount(0);
+ expect(calls.filter(c=>c.action==='admin.booking.record.detail')).toHaveLength(0);
+ for(const colorScheme of ['light','dark']){
+  await page.emulateMedia({colorScheme});
+  await page.evaluate(theme=>{document.documentElement.dataset.theme=theme;},colorScheme);
+  for(const width of [390,1280]){
+   await page.setViewportSize({width,height:740});
+   await expect(times).toBeVisible();
+   expect(await row.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+  }
+ }
+ await row.locator('summary').click();await expect(times).toBeHidden();
+ await row.locator('summary').click();await expect(times).toBeVisible();
+ lineReplyTimes=undefined;
+ await confirmed.click();
+ await expect(row).toContainText('合成來源');
+ await expect(times).toHaveCount(0);
+ lineReplyTimes=receipt;
+ await page.locator('[data-booking-filter=no_show]').click();
+ await expect(row).toContainText('合成來源');
+ await expect(times).toHaveCount(0);
+ await confirmed.click();
+ await expect(times).toBeVisible();
+ await page.evaluate(()=>window.dispatchEvent(new Event('native-admin:access-ended')));
+ await expect(queue.locator('.booking-line-reply-times')).toHaveCount(0);
+});
+
 test('native root status read does not show stale rows after switching to cancellation',async({page})=>{
  const id='70000000-0000-4000-8000-000000000040';
  let release, notify;

@@ -225,4 +225,47 @@ test('AC952 PG17: identical replies use the delivered reference, confirmation is
       assert.equal((await audits(target)).length,1);
     }
   });
+  await t.test('AC952-TIME-04 the tenant service reads the real writer clocks and only its own pending receipt',async()=>{
+    const {readVerifiedLineReplyTimes}=await import('../MemberWebsocket-dev/supabase/functions/_shared/line-reply-member-notice-records.mjs');
+    for(const {shop,id} of [first,second,paired]){
+      const {s}=shop;
+      assert.match(s,/^business_[0-9a-f]{32}$/);
+      const source=await db.transaction(async tx=>{
+        for(const table of ['bookings','booking_audit_events','notice_outbox']){
+          const rights=await tx.query(`select has_table_privilege('service_role',$1,'select') as service,
+            has_any_column_privilege('anon',$1,'select') as anon,
+            has_any_column_privilege('authenticated',$1,'select') as member`,[s+'.'+table]);
+          assert.deepEqual(rights.rows,[{service:true,anon:false,member:false}]);
+        }
+        await tx.query('set local role service_role');
+        // Use PostgreSQL's timestamp JSON encoding (as in PostgREST). The
+        // confirmation wall clock can differ from the transaction timestamp.
+        const rows=await tx.query(`select
+          jsonb_build_object('id',b.id,'confirmed_at',b.confirmed_at) bookings,
+          jsonb_build_object('target_id',a.target_id,'created_at',a.created_at) booking_audit_events,
+          jsonb_build_object('booking_id',o.booking_id,'event_key',o.event_key,'status',o.status,
+            'created_at',o.created_at,'accepted_at',o.accepted_at) notice_outbox
+          from ${s}.bookings b
+          join ${s}.booking_audit_events a on a.target_id=b.id::text and a.target_type='booking'
+            and a.actor_role='system' and a.actor_line_user_id=b.confirmed_by
+            and a.metadata->>'source'='line-quoted-reply' and a.metadata->>'previousStatus'='pending'
+            and a.action='BOOKING_CONFIRMED' and a.result='success'
+          join ${s}.notice_outbox o on o.booking_id=b.id and o.channel='member'
+            and o.created_at=a.created_at and o.event_key=b.id::text||':confirmed:'||b.updated_at::text
+          where b.id in ($1,$2) and b.status='confirmed' and b.confirmed_by='system:line-quoted-reply'
+            and b.confirmed_at>=a.created_at and a.created_at=b.updated_at`,[id,shop===a?second.id:first.id]);
+        assert.equal(rows.rowCount,1);
+        return rows.rows[0];
+      });
+      assert.equal(source.bookings.id,id);
+      assert.equal(source.notice_outbox.accepted_at,null);
+      const client={from(table){
+        // SQL above applies all predicates in the scoped service role.
+        const q={select:()=>q,eq:()=>q,in:()=>q,like:()=>q,limit:()=>({data:[source[table]],error:null})};
+        return q;
+      }};
+      const times=await readVerifiedLineReplyTimes(client,[id]);
+      assert.deepEqual(times.get(id),{confirmedAt:source.bookings.confirmed_at,noticeStatus:'pending',notifiedAt:null});
+    }
+  });
 });

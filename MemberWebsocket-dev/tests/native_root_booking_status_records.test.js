@@ -12,11 +12,13 @@ test('native status history accepts only a listed read and verifies selected mer
  let scope={tenantId,actor,business,features}, current={id:tenantId,slug:business,runtime_schema:schema,
    status:'active',version:1,isolation_verified_at:'2025-01-01',isolation_version:'business-v1-20261019',
    entitlements:DEFAULT_ENTITLEMENTS,features};
- let afterRead=()=>{};
+ let afterRead=()=>{},exposeTimes=false;
+ const timing={confirmedAt:'2026-12-26T20:00:10Z',noticeStatus:'accepted',notifiedAt:'2026-12-26T20:01:10Z'};
  const reads=[];
  const handler=createPlatformHandler({allowedOrigins:new Set([origin]),verifyIdentity:()=>assert.fail('no merchant login'),
   readNativeBookingStatusRecords:async(tenant,view)=>{
-    reads.push({tenant,view});afterRead();return [{bookingId:'synthetic-only',status:view==='all'?'completed':view}];
+    reads.push({tenant,view});afterRead();return [{bookingId:'synthetic-only',status:view==='all'?'completed':view,
+      ...(exposeTimes?{lineReplyTimes:timing}:{})}];
   },
   db:{rpc:async(name,args)=>{
     if(name==='platform_root_merchant_workbench_session'){
@@ -46,12 +48,18 @@ test('native status history accepts only a listed read and verifies selected mer
   assert.deepEqual((await res.json()).data,{bookings:[{bookingId:'synthetic-only',status:view==='all'?'completed':view}]});
  }
  assert.deepEqual(reads.map(row=>row.tenant),Array(4).fill({tenantId}));
+ exposeTimes=true;
+ const timed=await send();
+ assert.equal(timed.status,200);
+ assert.equal(timed.headers.get('cache-control'),'no-store');
+ assert.deepEqual((await timed.json()).data.bookings[0].lineReplyTimes,timing);
+ assert.equal((await send({lineReplyTimes:timing})).status,400);
  afterRead=()=>{current={...current,version:2};};
  assert.equal((await send()).status,409);
  afterRead=()=>{scope={...scope,actor:'U'+'6'.repeat(32)};};
  const revoked=await send();
  assert.equal(revoked.status,401);
- assert.doesNotMatch(await revoked.text(),/synthetic-only/);
+ assert.doesNotMatch(await revoked.text(),/synthetic-only|lineReplyTimes|2026-12-26T20|accepted/);
 });
 
 test('status records retain the ordinary date windows, avoid duplicate bookings and hydrate only bounded matching rows',async()=>{
@@ -156,4 +164,61 @@ test('retired recognition no longer queries history or returns a UI label; ordin
  assert.equal(unavailable.length,6);
  assert.equal(unavailable.some(row=>row.lineReplyConfirmed===true),false);
  assert.equal(queryLog.some(q=>q[0]==='booking_audit_events'),false,'do not query retired recognition history');
+});
+
+test('AC952-TIME-05 only current confirmed LINE rows in authorized admin batches receive exact verified times',async()=>{
+ const {readFileSync}=require('node:fs'),vm=require('node:vm');
+ const {stripTypeScriptTypes}=require('node:module');
+ const source=readFileSync(new URL('../supabase/functions/booking-api/index.ts','file://'+__filename),'utf8');
+ const actor='system:line-quoted-reply',stamp='2026-12-26T17:23:00.123456+00:00';
+ const rows=Array.from({length:7},(_,i)=>({id:'01234567-89ab-4def-8123-123456789ab'+i,
+   status:['confirmed','confirmed','confirmed','confirmed','completed','pending','confirmed'][i],
+   confirmed_by:i===1?'admin':actor,confirmed_at:i===6?null:stamp,booking_date:'2026-12-27',start_time:'16:00'}));
+ const times={confirmedAt:stamp,noticeStatus:'pending',notifiedAt:null};
+ const calls=[];
+ const db={from(name){
+   assert.equal(name,'bookings');
+   const q={then(ok,bad){return Promise.resolve({data:rows,error:null}).then(ok,bad)}};
+   for(const key of ['select','eq','gte','order','limit'])q[key]=()=>q;
+   return q;
+ }};
+ const ctx=vm.createContext({
+  taipeiDate:()=> '2026-12-27',addDays:()=> '2026-12-20',mapDatabaseError:e=>e,
+  hydrateBookings:async(_client,group)=>group.map(r=>({bookingId:r.id,confirmedAt:r.confirmed_at,status:r.status})),
+  readVerifiedLineReplyTimes:async(client,ids)=>{
+   assert.equal(client,db);calls.push([...ids]);
+   return new Map([[rows[0].id,times],[rows[1].id,times],
+    [rows[2].id,{...times,confirmedAt:'2026-12-26T17:23:00.123457+00:00'}],
+    [rows[4].id,times],[rows[5].id,times]]);
+  }
+ });
+ vm.runInContext(stripTypeScriptTypes(source.slice(source.indexOf('type AdminBookingRecordView'),source.indexOf('async function adminBookingSummary('))),ctx);
+ for(const view of [undefined,'confirmed','all','completed','no_show']){
+  const result=await ctx.adminBookings(db,view);
+  const exposed=result.filter(b=>b.lineReplyTimes);
+  if(view==='completed'||view==='no_show'){assert.equal(exposed.length,0);continue}
+  assert.deepEqual(Array.from(exposed,b=>b.bookingId),[rows[0].id]);
+  assert.deepEqual(JSON.parse(JSON.stringify(exposed[0].lineReplyTimes)),times);
+  assert.doesNotMatch(JSON.stringify(result),/system:line|roomId|notificationId|event_key|frameId|lineReplyConfirmed|lineReplyMemberNotices/);
+ }
+ assert.deepEqual(calls,Array.from({length:3},()=>[rows[0].id,rows[2].id,rows[3].id]));
+});
+
+test('AC952-TIME-06 recheck ordinary administrator rights before returning verified timestamps',async()=>{
+ const {readFileSync}=require('node:fs'),vm=require('node:vm');
+ const {stripTypeScriptTypes}=require('node:module');
+ const source=readFileSync(new URL('../supabase/functions/booking-api/index.ts','file://'+__filename),'utf8');
+ let checks=0,revoke=false,include=true;
+ const identity={lineUserId:'synthetic'},client={};
+ const ctx=vm.createContext({
+   authorizeAdmin:async(db,user)=>{assert.equal(db,client);assert.equal(user,identity);
+     if(++checks===2&&revoke)throw Error('stale')},
+   adminBootstrap:async()=>({bookings:[{bookingId:'one',...(include?{lineReplyTimes:{confirmedAt:'synthetic'}}:{})}]}),
+   businessContext:()=>null,adminRejectionSettings:()=>({}),
+ });
+ vm.runInContext(stripTypeScriptTypes(source.slice(source.indexOf('async function route('),source.indexOf('async function handleRequest('))),ctx);
+ const load=()=>ctx.route(client,identity,'admin','admin.booking.bootstrap',{});
+ await load();assert.equal(checks,2);
+ revoke=true;checks=0;await assert.rejects(load(),/stale/);
+ include=false;checks=0;await load();assert.equal(checks,1);
 });
