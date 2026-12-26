@@ -2,7 +2,7 @@ import { replyScanSpec, pendingNativeJump, verifiedReplyDecisions, nativeReviewC
 import { nativeQuoteProof, nativeJumpProof, nativeRoomMatches, nativeDiagnosticTarget, nativeDiagnosticOriginal } from './native-reply.mjs';
 import { validRelayDestination } from '../_shared/mobilerun-route-input.mjs';
 
-import {collectNativePair} from './native-pair.mjs';
+import {collectNativePair,collectNativeBatch} from './native-pair.mjs';
 
 const HOST='https://api.mobilerun.ai/v1';
 const DEVICE_ID=/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
@@ -93,24 +93,27 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
       return {terminal:r.task.terminal===true,status:r.task.status,output:r.task.output,...(metrics?{metrics}:{})};
     },result=>result.terminal);
   }
-  return {
-    // Internal dual-frame collector. Disabled unless the server supplies all
-    // three independent capabilities. No model, search, boot or notification.
-    async collectNativeReply(scope,services){
-      return collectNativePair(scope,services,{
-        id:deviceId,now,
-        status:()=>call(route),
-        read:()=>call(route+'/ui-state'),
-        tap:async point=>{
-          const response=await call(route+'/tap','POST',point,providerPostTimeoutMs,undefined,true);
-          if(response!==204)throw Error('RELAY_NATIVE_TAP');
-        },
-        screenshot:()=>fetchImpl(HOST+route+'/screenshots',{
-          method:'POST',redirect:'error',headers:{Authorization:'Bearer '+key,Accept:'image/png'},
-          signal:AbortSignal.timeout(providerPostTimeoutMs),
-        }),
-      });
+  // Server-only capability. No caller supplies gesture coordinates or URLs.
+  const collectionDevice={
+    id:deviceId,now,
+    status:()=>call(route),
+    read:()=>call(route+'/ui-state'),
+    tap:async point=>{
+      const response=await call(route+'/tap','POST',point,providerPostTimeoutMs,undefined,true);
+      if(response!==204)throw Error('RELAY_NATIVE_TAP');
     },
+    screenshot:()=>fetchImpl(HOST+route+'/screenshots',{
+      method:'POST',redirect:'error',headers:{Authorization:'Bearer '+key,Accept:'image/png'},
+      signal:AbortSignal.timeout(providerPostTimeoutMs),
+    }),
+    swipe:async gesture=>{
+      const response=await call(route+'/swipe','POST',gesture,providerPostTimeoutMs,undefined,true);
+      if(response!==204)throw Error('RELAY_NATIVE_SWIPE');
+    },
+  };
+  return {
+    collectNativeReply:(scope,services)=>collectNativePair(scope,services,collectionDevice),
+    collectNativeReplies:(scopes,services)=>collectNativeBatch(scopes,services,collectionDevice),
     // Only invoked by the signed one-time diagnostic worker with a private
     // permit. Never construct a provider AI task, resume or stop the phone.
     async nativeQuoteDiagnostic(scope,authorize){

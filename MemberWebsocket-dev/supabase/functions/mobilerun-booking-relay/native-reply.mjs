@@ -263,11 +263,11 @@ export const nativeRoomMatches=(state,chat)=>readScreen(state,chat)!==null;
 // The server selects one already-authorized delivery, never a code typed by
 // a user or proposed by a model. Keep this collection path separate from
 // the legacy preview and co-visible diagnostics.
+const collectionSuccess=text=>typeof text==='string'&&/^(?:確認預約|預約成功|已確認預約|已安排好了|已登記完成|幫您安排好了|已登記|確認)$/u.test(text);
 export function collectionQuote(state,scope) {
   const view=readScreen(state,scope.chat);
   if(!view)return null;
-  const {target}=quoteTargetDetails(view,scope.displayCode,
-    text=>typeof text==='string'&&/^(?:確認預約|預約成功|已確認預約|已安排好了|已登記完成|幫您安排好了|已登記|確認)$/u.test(text),'collect');
+  const {target}=quoteTargetDetails(view,scope.displayCode,collectionSuccess,'collect');
   if(!target||/(?:…|[.]{3})$/u.test(target.original))return null;
   const quoteText=target.original;
   // The parser also sees clipped rows outside the normal anchors. Never
@@ -295,4 +295,34 @@ export function collectionOriginal(state,scope,target) {
   return current.left===prior.left&&current.right===prior.right&&
     current.bottom-current.top===prior.bottom-prior.top&&
     Math.abs(current.top-prior.top)>=(prior.bottom-prior.top)/2;
+}
+
+// Only a unique LINE list containing the chat rows can supply gesture
+// geometry. A second scroll surface or floating row invalidates navigation.
+export function collectionList(state,scope){
+  const view=readScreen(state,scope.chat);
+  if(!view||!view.rows.length)return null;
+  const lists=view.nodes.filter(n=>n.packageName===LINE&&n.isScrollable===true);
+  if(lists.length!==1)return null;
+  const list=lists[0],bounds=bounded(list,view.screen);
+  const header=view.nodes.find(n=>resource(n,'header_title')&&bounded(n,view.screen));
+  if(!bounds||bounds.top<header.boundsInScreen.bottom||bounds.bottom-bounds.top<240||
+    bounds.right-bounds.left<view.screen.width*.7||!withinViewport(view,list,bounds))return null;
+  const children=new Set(descendants(list));
+  if(view.nodes.some(n=>['chat_ui_row_text_message','chat_ui_replied_original','chat_ui_message_text'].some(id=>resource(n,id))&&!children.has(n)))return null;
+  const quotes=relevantQuotes(view,scope.displayCode);
+  let reveal=null;
+  if(quotes.length===1){
+    const q=quotes[0],box=bounded(q,view.screen);
+    const row=view.rows.find(r=>r.direction==='incoming'&&r.quotes.length===1&&r.quotes[0]===q&&r.texts.length===1);
+    const contents=descendants(q).filter(n=>resource(n,'chat_ui_content_text'));
+    const reply=row?.texts[0],rb=bounded(reply,view.screen);
+    if(box&&row&&rb&&box.top<bounds.top&&box.bottom>bounds.top&&box.bottom<=rb.top&&
+       contained(box,row.bounds)&&contained(rb,row.bounds)&&contained(rb,bounds)&&
+       contents.length===1&&exactLine(contents[0].text,scope.displayCode)&&collectionSuccess(reply.text)&&
+       !view.quoteHits.some(hit=>hit.node!==q&&intersects(box,hit.bounds))){
+      reveal={body:contents[0].text,reply:reply.text,top:box.top};
+    }
+  }
+  return {bounds,reveal};
 }

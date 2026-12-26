@@ -61,7 +61,8 @@ async function scenario(options={}){
  const job={id:record.jobId,tenant_id:record.tenantId,booking_id:record.bookingId,booking_version:record.bookingVersion,
   route_epoch:record.routeEpoch,destination_id:record.destinationId,chat_name:record.chat,provider_task_id:record.providerTaskId,
   submission_reference:record.replyReference,submission_code:record.displayCode,submission_date:record.bookingDate,
-  submission_time:record.startTime,submission_sha256:digest(body),status:'sent',event_kind:'created',...options.job};
+  submission_time:record.startTime,submission_sha256:digest(body),status:'sent',event_kind:'created',route_mode:'dedicated',
+  acceptance_only:false,failure_reason:null,pending_room_cancel:null,...options.job};
  const binding={tenantId:record.tenantId,roomId:record.roomId,deviceId,providerTaskId:record.providerTaskId,
   jobId:record.jobId,messageSha256:digest(body),nativeMessageId:'native-original',...options.receipt};
  const snapshot={complete:true,authorized:true,leaseId:record.leaseId,deviceId,roomId:record.roomId,
@@ -180,7 +181,8 @@ test('AC952-PAIR same-room collisions, stale, revoked, cancelled and undocumente
     {snapshot:{status:'confirmed'}},{snapshot:{cancelled:true}},{snapshot:{roomId:'another'}},{snapshot:{bookingVersion:'v0'}},
     {snapshot:{authorizationVersion:'old'}},{job:{event_kind:'cancelled'}},{job:{submission_reference:null}},
     {job:{submission_code:null}},{job:{submission_sha256:'0'.repeat(64)}},{job:{route_epoch:'prior'}},
-    {job:{booking_id:'other'}},{job:{status:'review'}},{job:{provider_task_id:'other'}},{job:{tenant_id:'other'}},
+    {job:{acceptance_only:true}},{job:{route_mode:'shared'}},{job:{failure_reason:'uncertain'}},{job:{pending_room_cancel:{}}},
+    {job:{pending_room_cancel:undefined}},{job:{booking_id:'other'}},{job:{status:'review'}},{job:{provider_task_id:'other'}},{job:{tenant_id:'other'}},
     {receipt:{nativeMessageId:null}},{receipt:{jobId:'other'}},{receipt:{roomId:'other'}},{receipt:{messageSha256:'0'.repeat(64)}}]){
    const {result,events}=await scenario(args);
    assert.equal(result.status,'pending');assert.deepEqual(events,[]);
@@ -198,5 +200,105 @@ test('AC952-HISTORY five sent full-code mappings without live bookings cause zer
    {currentBooking:{tenantId:'shop-1',id:'booking-1',version:'ver-1',status:'cancelled'}},
    {currentBooking:{tenantId:'shop-1',id:'booking-1',version:'ver-2',status:'pending'}}]){
    assert.deepEqual((await scenario({snapshot})).events,[]);
+ }
+});
+
+// One synthetic scrollable chat, not a sequence of unrelated test devices.
+// The first quote crosses the upper edge. Every tap leaves the original on
+// screen until the collector returns to the same list by a bounded gesture.
+async function runBatch(count,mode=''){
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ let jumped=null,clipped=true,clock=1,actions=[],frames=0,claims=0;
+ const scopes=Array.from({length:count},(_,i)=>{
+   const replyReference='bb01300'+i+'-3333-4ddd-9fff-000000000000';
+   const displayCode=replyReference.replaceAll('-','').slice(0,10);
+   return {deviceId,chat,operationId:'op-'+i,leaseId:'lease-1',roomId:'room-1',routeEpoch:'epoch-1',destinationId:'dest-1',tenantId:'shop-1',
+     jobId:'job-'+i,bookingId:'booking-'+i,bookingVersion:'2027-01-02T00:01:02.123456+00:00',providerTaskId:'task-'+i,
+     authorizationVersion:'grant-v1',replyReference,displayCode,bookingDate:'2027-01-02',startTime:'09:00',messageSha256:digest(message(displayCode))};
+ });
+ if(mode==='duplicate')scopes[1]=scopes[0];
+ if(mode==='different-room')scopes[1].roomId='room-2';
+ const rowY=i=>113+99*i;
+ const view=()=>{
+   const rows=jumped===null?scopes.map(({displayCode},i)=>{
+     const y=rowY(i)-(clipped?24:0);
+     return node('chat_ui_row_text_message','',[12,y,375,y+95],[
+       node('chat_ui_replied_original','',[16,y+2,350,y+61],[node('chat_ui_content_text',message(displayCode),[20,y+3,346,y+60])]),
+       node('chat_ui_message_text',i===2?'收到':['確認','已登記','確認預約'][i%3],[18,y+62,349,y+90])]);
+   }):[original(message(scopes[jumped].displayCode))];
+   if(jumped===null)rows.push(node('chat_ui_row_text_message','',[10,1110,299,1150],[node('chat_ui_message_text','確認',[11,1112,280,1140])]));
+   const list=node('chat_list','',[5,105,715,1160],rows);
+   list.isScrollable=mode!=='no-scroll';
+   return state([list],jumped!==null&&mode==='wrong-header'?'異房':chat);
+ };
+ const phone=mobilerunPhone({key:'test-only',deviceId,now:()=>clock,fetchImpl:async(url,init)=>{
+   const path=url.split('/devices/'+deviceId)[1];
+   if(path==='')return Response.json({id:deviceId,platform:'android',state:'ready',activeTaskId:null});
+   if(path==='/ui-state')return Response.json(view());
+   if(path==='/screenshots')return new Response(png(mode==='reuse-source'&&frames===2?1:++frames),{headers:{'Content-Type':'image/png'}});
+   const args=JSON.parse(init.body);
+   if(path==='/swipe'){
+     actions.push(args.endY>args.startY?'reveal':'return');
+     assert.equal(init.method,'POST');assert.equal(args.startX,args.endX);
+     assert.ok(Math.min(args.startY,args.endY)>105&&Math.max(args.startY,args.endY)<1160);
+     if(mode==='no-motion')return new Response(null,{status:204});
+     if(jumped===null){assert.equal(clipped,true);assert.ok(args.endY>args.startY);clipped=false;}
+     else if(mode!=='stuck'){assert.ok(args.endY<args.startY);jumped=null;}
+     if(mode==='timeout')clock+=120001;
+     return new Response(null,{status:mode==='bad-response'?200:204});
+   }
+   if(path==='/tap'){
+     const index=scopes.findIndex((_,i)=>args.y===rowY(i)+32&&args.x===183);
+     actions.push(index);assert.ok(index>=0);assert.equal(clipped,false);assert.equal(jumped,null);jumped=index;
+     return new Response(null,{status:204});
+   }
+   throw Error('unexpected device endpoint');
+ }});
+ const services={
+   authorizeNavigation:async()=>mode!=='no-permit'&&!(mode==='revoked'&&jumped!==null),
+   claim:async()=>{claims++;return true},
+   authorize:async s=>({...s,complete:true,authorized:true,status:'pending',cancelled:false,
+     dispatchEvent:{tenant_id:s.tenantId,booking_id:s.bookingId,event_kind:'created',reply_reference:s.replyReference},
+     currentBooking:{tenantId:s.tenantId,id:s.bookingId,status:'pending',version:s.bookingVersion},
+     matchingJobs:[{id:s.jobId,tenant_id:s.tenantId,booking_id:s.bookingId,booking_version:s.bookingVersion,route_epoch:s.routeEpoch,
+       destination_id:s.destinationId,chat_name:s.chat,provider_task_id:s.providerTaskId,submission_reference:s.replyReference,
+       submission_code:s.displayCode,submission_date:s.bookingDate,submission_time:s.startTime,submission_sha256:s.messageSha256,
+       status:'sent',event_kind:'created',route_mode:'dedicated',acceptance_only:false,failure_reason:null,pending_room_cancel:null}],
+     nativeReceipt:{tenantId:s.tenantId,roomId:s.roomId,deviceId,providerTaskId:s.providerTaskId,jobId:s.jobId,messageSha256:s.messageSha256,nativeMessageId:mode==='reuse-native'?'same-native':'native-'+s.jobId}}),
+   stagePrivate:async({scope,operationId,kind,png})=>({operationId,kind,frameId:(mode==='reuse-frame'?'same':operationId)+'-'+kind,redacted:true,private:true,
+      tenantId:scope.tenantId,roomId:scope.roomId,authorizationVersion:scope.authorizationVersion,sourceSha256:digest(png)})
+ };
+ const results=await phone.collectNativeReplies(scopes,services);
+ return {results,actions,frames,claims};
+}
+test('AC952-NAV-01 reveal a clipped quote and restore the same room after each jump, skipping non-confirmations',async()=>{
+ for(const n of [5,10]){
+   const {results,actions,frames,claims}=await runBatch(n);
+   const selected=Array.from({length:n},(_,i)=>i).filter(i=>i!==2);
+   assert.deepEqual(actions,['reveal',...selected.flatMap(i=>[i,'return'])]);
+   assert.equal(frames,selected.length*2);assert.equal(claims,n);
+   assert.deepEqual(results.map(r=>r.status),Array.from({length:n},(_,i)=>i===2?'pending':'captured'));
+   assert.equal(new Set(results.flatMap(r=>r.status==='captured'?[r.replyFrameId,r.originalFrameId]:[])).size,frames);
+   assert.doesNotMatch(JSON.stringify(results),/合成|確認|2099|2027|bb013|job-/);
+ }
+});
+test('AC952-NAV-02 no blind Back, second tap, scrolling outside the room, or progression after lost control',async()=>{
+ for(const mode of ['duplicate','different-room','no-permit','no-scroll','bad-response','timeout','no-motion','wrong-header','stuck','revoked']){
+   const {results,actions,frames}=await runBatch(5,mode);
+   assert.ok(results.every(x=>x.status==='pending'),mode);
+   if(['duplicate','different-room','no-permit','no-scroll'].includes(mode))assert.deepEqual(actions,[],mode);
+   else if(['bad-response','timeout','no-motion'].includes(mode))assert.deepEqual(actions,['reveal'],mode);
+   else if(mode==='stuck')assert.deepEqual(actions,['reveal',0,'return'],mode);
+   else assert.deepEqual(actions,['reveal',0],mode);
+   assert.ok(frames<=2,mode);
+ }
+});
+
+test('AC952-NAV-03 reused frame IDs, PNGs or native receipts block the next tap',async()=>{
+ for(const mode of ['reuse-frame','reuse-native','reuse-source']){
+   const {results,actions}=await runBatch(5,mode);
+   assert.deepEqual(actions,['reveal',0,'return'],mode);
+   assert.equal(results[0].status,'captured');
+   assert.ok(results.slice(1).every(x=>x.status==='pending'),mode);
  }
 });

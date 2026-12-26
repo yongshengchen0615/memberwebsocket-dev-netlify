@@ -1,4 +1,4 @@
-import {collectionQuote,collectionOriginal} from './native-reply.mjs';
+import {collectionQuote,collectionOriginal,collectionList} from './native-reply.mjs';
 import {validRelayDestination} from '../_shared/mobilerun-route-input.mjs';
 
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -30,7 +30,8 @@ function currentDelivery(s,snapshot,originalId){
     event.reply_reference!==s.replyReference||booking?.tenantId!==s.tenantId||booking.id!==s.bookingId||
     booking.version!==s.bookingVersion||booking.status!=='pending')return null;
   const job=snapshot.matchingJobs[0],receipt=snapshot.nativeReceipt;
-  if(job?.status!=='sent'||job.event_kind!=='created'||job.id!==s.jobId||job.tenant_id!==s.tenantId||
+  if(job?.status!=='sent'||job.event_kind!=='created'||job.route_mode!=='dedicated'||job.acceptance_only!==false||
+    job.failure_reason!==null||job.pending_room_cancel!==null||job.id!==s.jobId||job.tenant_id!==s.tenantId||
     job.booking_id!==s.bookingId||job.booking_version!==s.bookingVersion||job.route_epoch!==s.routeEpoch||
     job.destination_id!==s.destinationId||job.chat_name!==s.chat||job.provider_task_id!==s.providerTaskId||
     job.submission_reference!==s.replyReference||job.submission_code!==s.displayCode||
@@ -80,11 +81,11 @@ async function readPng(response,screen){
 // delivery, room binding, current authorization and still-pending version.
 // stagePrivate must mask, restrict access and expire incomplete groups. Its
 // receipt proves only collection, never delivery, consent or confirmation.
-export async function collectNativePair(input,services,device){
+export async function collectNativePair(input,services,device,nav=null){
   try{
     const s=Object.freeze({...input});
     if(!valid(s,device.id)||!['authorize','claim','stagePrivate'].every(k=>typeof services?.[k]==='function'))return pending();
-    const started=device.now();
+    const started=nav?.start??device.now();
     let previousTime=started;
     const inBudget=()=>{
       const current=device.now();
@@ -94,8 +95,13 @@ export async function collectNativePair(input,services,device){
     };
     let originalId;
     const allowed=async()=>{
-      if(!inBudget())return false;
-      originalId=currentDelivery(s,await services.authorize(s),originalId);
+      if(!inBudget()||nav&&await services.authorizeNavigation(s)!==true)return false;
+      const current=currentDelivery(s,await services.authorize(s),originalId);
+      if(nav&&current&&!originalId){
+        if(nav.nativeIds.has(current))return false;
+        nav.nativeIds.add(current);
+      }
+      originalId=current;
       return Boolean(originalId)&&inBudget();
     };
     if(!await allowed()||await services.claim(s)!==true)return pending();
@@ -106,11 +112,44 @@ export async function collectNativePair(input,services,device){
         (row.activeTaskId===null||row.activeTaskId==='')&&await allowed();
     };
     if(!await idle())return pending();
-    const before=await device.read();
-    const target=collectionQuote(before,s);
-    if(!target||await hash(new TextEncoder().encode(target.quoteText))!==s.messageSha256)return pending();
+    let before=await device.read();
+    const list=nav&&collectionList(before,s);
+    if(nav&&!list)return pending();
     const screen=before.device_context.screen_bounds;
-    const sameScreen=state=>state?.device_context?.screen_bounds?.width===screen.width&&state.device_context.screen_bounds.height===screen.height;
+    const sameScreen=state=>{
+      if(state?.device_context?.screen_bounds?.width!==screen.width||state.device_context.screen_bounds.height!==screen.height)return false;
+      if(!nav)return true;
+      const current=collectionList(state,s);
+      return current&&['left','right','top','bottom'].every(k=>current.bounds[k]===list.bounds[k]);
+    };
+    // Re-observe the exact anchor on the same list immediately before a
+    // gesture. A 204 does not prove movement. Never use global Back, search,
+    // room selection, guessed coordinates or a retry after a failed gesture.
+    const scroll=async(reveal,verify)=>{
+      if(!await idle())return null;
+      const fresh=await device.read();
+      if(!sameScreen(fresh)||!verify(fresh)||!await allowed())return null;
+      const {left,right,top,bottom}=list.bounds;
+      const x=Math.round((left+right)/2),y=Math.round((top+bottom)/2);
+      const delta=Math.round((bottom-top)*(reveal ? 0.12 : -0.35));
+      await device.swipe({startX:x,endX:x,startY:y,endY:y+delta,duration:350,holdMs:100});
+      if(!await idle())return null;
+      const next=await device.read();
+      return sameScreen(next)&&await allowed()?next:null;
+    };
+    let target=collectionQuote(before,s);
+    if(nav&&!target){
+      const clipped=list.reveal;
+      if(!clipped){nav.resume=true;return pending();}
+      if(await hash(new TextEncoder().encode(clipped.body))!==s.messageSha256)return pending();
+      before=await scroll(true,state=>{
+        const anchor=collectionList(state,s)?.reveal;
+        return anchor?.body===clipped.body&&anchor.reply===clipped.reply&&anchor.top===clipped.top;
+      });
+      target=before&&collectionQuote(before,s);
+      if(!target||target.quoteText!==clipped.body||target.reply!==clipped.reply)return pending();
+    }
+    if(!target||await hash(new TextEncoder().encode(target.quoteText))!==s.messageSha256)return pending();
     const sameQuote=state=>{
       const next=collectionQuote(state,s);
       return next&&next.quoteText===target.quoteText&&next.reply===target.reply&&
@@ -122,13 +161,18 @@ export async function collectNativePair(input,services,device){
       const png=await readPng(await device.screenshot(),screen);
       try{
         const digest=await hash(png);
-        if(digest===previous||!await idle())return null;
+        if(digest===previous||nav?.sources.has(digest)||!await idle())return null;
         const current=await device.read();
         if(!sameScreen(current)||!verify(current)||!await allowed())return null;
         const receipt=await services.stagePrivate({scope:s,operationId:s.operationId,kind,png});
         if(receipt?.redacted!==true||receipt.private!==true||receipt.sourceSha256!==digest||
           receipt.tenantId!==s.tenantId||receipt.roomId!==s.roomId||receipt.authorizationVersion!==s.authorizationVersion||
           receipt.operationId!==s.operationId||receipt.kind!==kind||!key(receipt.frameId))return null;
+        if(nav){
+          if(nav.frames.has(receipt.frameId))return null;
+          nav.frames.add(receipt.frameId);
+          nav.sources.add(digest);
+        }
         return {digest,id:receipt.frameId};
       }finally{png.fill(0);}
     };
@@ -144,6 +188,43 @@ export async function collectNativePair(input,services,device){
     if(!sameScreen(after)||!matches(after))return pending();
     const original=await capture('original',matches,reply.digest);
     if(!original||original.id===reply.id||!await allowed())return pending();
+    if(nav){
+      // A small jump can leave the reply visible. Otherwise allow one
+      // bounded return from the independently re-read original. Require
+      // the original quote and reply again, never only the same header.
+      const restored=state=>{
+        const current=collectionQuote(state,s);
+        return current?.quoteText===target.quoteText&&current.reply===target.reply;
+      };
+      if(!await idle())return pending();
+      let view=await device.read();
+      if(!sameScreen(view)||!matches(view))return pending();
+      if(!restored(view))view=await scroll(false,matches);
+      if(!view||!restored(view)||!await allowed())return pending();
+      nav.resume=true;
+    }
     return {status:'captured',operationId:s.operationId,replyFrameId:reply.id,originalFrameId:original.id};
   }catch{return pending();}
+}
+
+// Batch order and authorization come only from the server. Never infer a
+// merchant, job or room from UI text. Every job uses its own one-time claim.
+export async function collectNativeBatch(inputs,services,device){
+  if(!Array.isArray(inputs)||!inputs.length||inputs.length>10)return [];
+  const scopes=Array.from(inputs,value=>Object.freeze({...value}));
+  const results=scopes.map(pending),first=scopes[0];
+  const shared=['tenantId','leaseId','roomId','chat','routeEpoch','authorizationVersion','destinationId'];
+  const unique=['operationId','jobId','providerTaskId','bookingId','replyReference','displayCode','messageSha256'];
+  if(typeof services?.authorizeNavigation!=='function'||
+     scopes.some(s=>!valid(s,device.id)||shared.some(k=>s[k]!==first[k]))||
+     unique.some(k=>new Set(scopes.map(s=>s[k])).size!==scopes.length))return results;
+  const start=device.now(),nativeIds=new Set(),frames=new Set(),sources=new Set();
+  for(const [index,scope] of scopes.entries()){
+    const elapsed=device.now()-start;
+    if(!Number.isFinite(elapsed)||elapsed<0||elapsed>=120000)break;
+    const nav={resume:false,start,nativeIds,frames,sources};
+    results[index]=await collectNativePair(scope,services,device,nav);
+    if(!nav.resume)break;
+  }
+  return results;
 }
