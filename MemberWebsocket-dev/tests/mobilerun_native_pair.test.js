@@ -1,0 +1,186 @@
+const test=require('node:test'),assert=require('node:assert/strict');
+const {createHash}=require('node:crypto');
+const {crc32,deflateSync}=require('node:zlib');
+const {Buffer}=require('node:buffer');
+const LINE='jp.naver.line.android',chat='合成房間';
+const ref='ab120000-45d8-4eaa-a12b-982abbaacbfd', deviceId='ae120000-45d8-4eaa-a12b-982abbaacbfd';
+const code=ref.replaceAll('-','').slice(0,10);
+const message=id=>'預約識別碼：'+id+'\n\n預約日期：2027-01-02\n預約時間：09:00\n合成服務';
+const digest=data=>createHash('sha256').update(data).digest('hex');
+const node=(resourceId,text,[left,top,right,bottom],children=[])=>({resourceId,text,packageName:LINE,
+  boundsInScreen:{left,top,right,bottom},children,isEnabled:true,isVisibleToUser:true,isClickable:true});
+function state(rows,room=chat){
+ return {phone_state:{packageName:LINE,keyboardVisible:false,isEditable:false},device_context:{screen_bounds:{width:720,height:1200}},
+  a11y_tree:{children:[node('header_title',room,[50,20,630,100]),...rows]}};
+}
+const quote=(text,reply='確認預約')=>node('chat_ui_row_text_message','',[22,200,430,550],[
+ node('chat_ui_replied_original','',[40,220,388,430],[node('chat_ui_content_text',text,[55,232,362,406])]),
+ node('chat_ui_message_text',reply,[40,442,388,510])]);
+const original=text=>node('chat_ui_row_text_message','',[330,660,705,1050],[node('chat_ui_message_text',text,[350,680,695,1040])]);
+
+// Valid local PNGs larger than the inline tool limit. No screenshots of people or conversations.
+function png(seed){
+ const uint=v=>{const buf=Buffer.alloc(4);buf.writeUInt32BE(v);return buf};
+ const chunk=(name,data)=>{const raw=Buffer.concat([Buffer.from(name),data]);return Buffer.concat([uint(data.length),raw,uint(crc32(raw))])};
+ const width=720,height=1200,stride=width*3+1,raw=Buffer.alloc(height*stride);
+ for(let i=0;i<raw.length;i++)if(i%stride)raw[i]=(seed+i)%256;
+ return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',Buffer.concat([uint(width),uint(height),Buffer.from([8,2,0,0,0])])),
+  chunk('IDAT',deflateSync(raw,{level:0})),chunk('IEND',Buffer.alloc(0))]);
+}
+const pictures=[png(1),png(2)];
+async function scenario(options={}){
+ let clock=0;
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const id=options.code||code,body=message(id),events=[],mem=[],staged=[];
+ const record={deviceId,chat,operationId:'op-1',leaseId:'lease-1',roomId:'native-room-1',routeEpoch:'epoch-1',destinationId:'dest-1',tenantId:'shop-1',jobId:'job-1',
+   bookingId:'booking-1',bookingVersion:'ver-1',providerTaskId:'task-1',authorizationVersion:'grant-v1',replyReference:ref,displayCode:id,
+   bookingDate:'2027-01-02',startTime:'09:00',messageSha256:digest(body),...options.scope};
+ let tapped=false,reads=0;
+ const phone=mobilerunPhone({key:'test-only',deviceId,now:()=>clock,fetchImpl:async(url,init)=>{
+   assert.equal(init.redirect,'error');
+   const path=url.split('/devices/'+deviceId)[1];
+   events.push([init.method,path]);
+   if(path==='')return Response.json({id:deviceId,state:'ready',platform:'android',activeTaskId:options.busy?'other':null});
+   if(path==='/ui-state'){
+     reads++;
+     if(options.moved&&reads===3)return Response.json(state([]));
+     if(!tapped)return Response.json(options.before||state([quote(body)]));
+     return Response.json(options.after||state([original(body)]));
+   }
+   if(path==='/tap'){
+     assert.deepEqual(JSON.parse(init.body),options.point||{x:214,y:325});
+     assert.equal(tapped,false);tapped=true;return new Response(null,{status:options.tapStatus??204});
+   }
+   if(path==='/screenshots'){
+     if(options.late&&tapped)clock+=120001;
+     const bytes=options.corrupt?new Uint8Array([0]):pictures[tapped&&!options.repeated?1:0];
+     return new Response(bytes,{headers:{'Content-Type':options.json?'application/json':'image/png',...(options.large?{'Content-Length':'9999999'}:{}),...(options.saved?{'X-Screenshot-Saved':'true'}:{})}});
+   }
+   throw Error('Unexpected endpoint');
+ }});
+ const job={id:record.jobId,tenant_id:record.tenantId,booking_id:record.bookingId,booking_version:record.bookingVersion,
+  route_epoch:record.routeEpoch,destination_id:record.destinationId,chat_name:record.chat,provider_task_id:record.providerTaskId,
+  submission_reference:record.replyReference,submission_code:record.displayCode,submission_date:record.bookingDate,
+  submission_time:record.startTime,submission_sha256:digest(body),status:'sent',event_kind:'created',...options.job};
+ const binding={tenantId:record.tenantId,roomId:record.roomId,deviceId,providerTaskId:record.providerTaskId,
+  jobId:record.jobId,messageSha256:digest(body),nativeMessageId:'native-original',...options.receipt};
+ const snapshot={complete:true,authorized:true,leaseId:record.leaseId,deviceId,roomId:record.roomId,
+  routeEpoch:record.routeEpoch,destinationId:record.destinationId,authorizationVersion:record.authorizationVersion,
+  tenantId:record.tenantId,bookingId:record.bookingId,bookingVersion:record.bookingVersion,status:'pending',cancelled:false,
+  matchingJobs:options.collision?[job,{...job,tenant_id:'other-shop'}]:[job],
+  nativeReceipt:options.noReceipt?null:binding,...options.snapshot};
+ const services={
+   authorize:async()=>options.denied||options.revoked&&staged.length?null:snapshot,
+   claim:async()=>!options.replay,
+   stagePrivate:async({operationId,kind,png})=>{
+     assert.equal(operationId,record.operationId);assert.ok(png.length>262144);mem.push(png);staged.push(kind);
+     return options.noMask?null:{operationId:options.mixed?'different':operationId,kind,frameId:'private-'+kind,redacted:true,private:true,tenantId:options.crossTenant?'shop-2':record.tenantId,roomId:record.roomId,authorizationVersion:record.authorizationVersion,sourceSha256:options.stale?'0'.repeat(64):digest(png)};
+   },
+ };
+ const result=await phone.collectNativeReply(record,services);
+ for(const bytes of mem)assert.ok(bytes.every(x=>x===0));
+ assert.doesNotMatch(JSON.stringify(result),/合成|確認預約|ab1200|task-1|預約時間/);
+ return {result,events,staged,reads};
+}
+test('AC952-PAIR server capture binds the full or ten-character reference to one before/tap/after operation',async()=>{
+ for(const id of [code,ref]){
+   const {result,events,staged,reads}=await scenario({code:id});
+   assert.equal(result.status,'captured');
+   assert.deepEqual(staged,['reply','original']);
+   assert.equal(reads,5);
+   assert.deepEqual(events.filter(([method])=>method==='POST').map(x=>x[1]),['/screenshots','/tap','/screenshots']);
+   assert.equal(result.confirmed,undefined);
+ }
+});
+test('AC952-PAIR reject ambiguity, replay, malformed or unverified scope and ordinary replies before capture',async()=>{
+ const text=message(code);
+ for(const args of [{busy:true},{denied:true},{replay:true},{scope:{displayCode:'abc123'}},{scope:{messageSha256:''}},
+   {scope:{deviceId:'other'}},{before:state([original(text)])},{before:state([quote(text)],'別房')},
+   {before:state([quote(text),quote(text)])},{before:state([quote(text),original(text)])},
+   {before:state([quote(text,'未確認預約')])},{before:state([quote(text,'收到')])},{before:state([quote(text,'確認預約？')])},
+   {before:state([quote(text.replace('09:00','10:00'))])},{before:state([quote(text+'…')])},
+   {before:state([quote('-----取消預約-----\n'+text)])},{before:state([quote(message(ref.slice(0,8)+'…'))])}]){
+    const {result,events}=await scenario(args);
+    assert.equal(result.status,'pending');assert.equal(events.some(([method])=>method==='POST'),false);
+ }
+});
+test('AC952-PAIR tap success alone cannot authorize an original or cross-pair images',async()=>{
+ const text=message(code);
+ for(const args of [{moved:true},{tapStatus:200},{json:true},{large:true},{late:true},{crossTenant:true},{stale:true},{corrupt:true},{mixed:true},{noMask:true},{saved:true},{repeated:true},{revoked:true},
+   {after:state([quote(text)])},{after:state([original(text)],'別房')},{after:state([original(text+'多一行')])},
+   {after:state([original(text),original(text)])},{after:state([original(message(ref))])}]){
+    const {result,events}=await scenario(args);assert.equal(result.status,'pending');
+    assert.ok(events.filter(([,path])=>path==='/tap').length<=1);
+    if(args.moved||args.json||args.crossTenant||args.stale||args.large||args.revoked||args.mixed||args.noMask||args.saved||args.corrupt)assert.ok(!events.some(([,path])=>path==='/tap'));
+ }
+});
+
+test('AC952-PAIR supports interleaved quotes without guessing a room, or addressing adjacent messages',async()=>{
+ for(const n of [5,10]){
+   const rows=[];
+   for(let i=0;i<n;i++){
+     const refText=i===1?code:'ffff00000'+i;
+     const top=115+i*105;
+     rows.push(node('chat_ui_row_text_message','',[12,top,372,top+98],[
+       node('chat_ui_replied_original','',[16,top+2,350,top+60],[node('chat_ui_content_text',message(refText),[20,top+4,344,top+57])]),
+       node('chat_ui_message_text',i===2?'收到':'確認預約',[18,top+61,349,top+91])]));
+   }
+   const args={before:state(rows),point:{x:183,y:251}};
+   const positive=await scenario(args);
+   assert.equal(positive.result.status,'captured');
+   assert.equal(positive.events.filter(([,path])=>path==='/tap').length,1);
+   rows[n-1].children[0].children[0].text=message(code);
+   assert.equal((await scenario(args)).events.some(([method])=>method==='POST'),false);
+ }
+});
+
+// Dec 27 field observations replayed only with independent synthetic keys,
+// no customer messages or screenshots. Recognition never changes a booking.
+test('AC952-PAIR five independent replies with ordinary messages, clipping, and an already visible original',async()=>{
+ const words=['確認預約','已登記','確認','確認預約','確認預約'];
+ for(let i=0;i<5;i++){
+  const id='bb01300'+i+'-3333-4ddd-9fff-000000000000',text=message(id),args={code:id,scope:{replyReference:id}};
+  const replies=[quote(text,words[i])];
+  for(let j=0;j<18;j++){
+   const y=565+j*33;
+   replies.push(node('chat_ui_row_text_message','',[8,y,253,y+31],[node('chat_ui_message_text',words[j%5],[12,y+2,212,y+28])]));
+  }
+  const before=state(replies);
+  if(i===0){
+   const clipped=structuredClone(before);
+   clipped.a11y_tree.children[1].boundsInScreen.top=-1;
+   const blocked=await scenario({...args,before:clipped});
+   assert.equal(blocked.result.status,'pending');
+   assert.equal(blocked.events.filter(([method])=>method==='POST').length,0);
+  }
+  const {result}=await scenario({...args,before});
+  assert.equal(result.status,'captured',words[i]);assert.equal(result.confirmed,undefined);
+  assert.equal((await scenario({...args,before:state(replies.slice(1))})).result.status,'pending');
+ }
+});
+test('AC952-PAIR co-visible original must move after the exact tap, a static pair or different room stays pending',async()=>{
+ const text=message(code),body=original(text),card=quote(text,'確認');
+ function move(row,delta){
+   row.boundsInScreen.top+=delta;row.boundsInScreen.bottom+=delta;
+   row.children.forEach(child=>move(child,delta));
+ }
+ move(body,-510);move(card,430);
+ const before=state([body,card]),args={before,point:{x:214,y:755}};
+ assert.equal((await scenario(args)).result.status,'captured');
+ for(const after of [before,state([body]),state([original(text)],'另一房間'),state([original(text.replace('09:00','10:00'))])]){
+  const result=await scenario({...args,after});
+  assert.equal(result.result.status,'pending');assert.deepEqual(result.staged,['reply']);
+ }
+});
+
+test('AC952-PAIR same-room collisions, stale, revoked, cancelled and undocumented deliveries never start a read',async()=>{
+ for(const args of [{noReceipt:true},{collision:true},{snapshot:{complete:false}},{snapshot:{authorized:false}},
+    {snapshot:{status:'confirmed'}},{snapshot:{cancelled:true}},{snapshot:{roomId:'another'}},{snapshot:{bookingVersion:'v0'}},
+    {snapshot:{authorizationVersion:'old'}},{job:{event_kind:'cancelled'}},{job:{submission_reference:null}},
+    {job:{submission_code:null}},{job:{submission_sha256:'0'.repeat(64)}},{job:{route_epoch:'prior'}},
+    {job:{booking_id:'other'}},{job:{status:'review'}},{job:{provider_task_id:'other'}},{job:{tenant_id:'other'}},
+    {receipt:{nativeMessageId:null}},{receipt:{jobId:'other'}},{receipt:{roomId:'other'}},{receipt:{messageSha256:'0'.repeat(64)}}]){
+   const {result,events}=await scenario(args);
+   assert.equal(result.status,'pending');assert.deepEqual(events,[]);
+ }
+});

@@ -255,6 +255,10 @@ const normalizeGrantInput = value => {
 export function createPlatformHandler({ db,
   readPrivateRelayEvidence = /** @type {((input:{actor:string,tenantId:string,operationId:string|null})=>Promise<unknown>) | null} */ (null),
   verifyIdentity, verifyApplicantIdentity = verifyIdentity, trustedAdminChannelId = async () => null, trustedPlatformChannelId = async () => null, encryptionKey, allowedOrigins, fetchImpl = fetch, publicSupabaseUrl, verifiedMemberOaBindingsJson = '', allowedActions = null, registerNativeSnapshot = /** @type {((tenant: {tenantId:string, features:Record<string,boolean>, entitlements:Record<string,unknown>}, args:Record<string,unknown>, review:Record<string,unknown>)=>Promise<Record<string,unknown>>) | null} */ (null), readNativeReceiptOptions = /** @type {((tenant: {tenantId:string, features:Record<string,boolean>, entitlements:Record<string,unknown>}, receiptId:string)=>Promise<Record<string,unknown>>) | null} */ (null), readNativeReceiptUrl = /** @type {((tenant: {tenantId:string}, input:Record<string,string>)=>Promise<Record<string,unknown>>) | null} */ (null), readNativeReceiptList = /** @type {((tenant: {tenantId:string})=>Promise<Record<string,unknown>>) | null} */ (null), readNativeBookingBenefitCatalog = /** @type {((tenant:{tenantId:string,features:Record<string,boolean>,entitlements:Record<string,unknown>},input:{bookingId:string,expectedUpdatedAt:string,benefits?:Array<{kind:'points'|'event',id:string}>})=>Promise<{booking:Record<string,unknown>,catalog:Record<string,unknown>}>) | null} */ (null), readNativeBookingRecordDetail = /** @type {((tenant:{tenantId:string},input:{bookingId:string,expectedUpdatedAt:string})=>Promise<Record<string,unknown>>) | null} */ (null), readNativeBookingStatusRecords = /** @type {((tenant:{tenantId:string},view:'confirmed'|'completed'|'no_show'|'all')=>Promise<unknown[]>) | null} */ (null), readNativeCancellationRecords = /** @type {((tenant:{tenantId:string},view:'requests'|'history')=>Promise<unknown[]>) | null} */ (null), readNativeBookingDay = /** @type {((tenant: {tenantId:string}, date: string)=>Promise<Record<string,unknown>>) | null} */ (null), readNativePhoneSlots = /** @type {((tenant: {tenantId:string}, input: Record<string,unknown>)=>Promise<Record<string,unknown>>) | null} */ (null), registerNativePhoneBooking = /** @type {((args:Record<string,unknown>, quote:Record<string,unknown>)=>Promise<Record<string,unknown>>) | null} */ (null), readNativeGrantNoticePresets = /** @type {((tenant:{tenantId:string})=>Promise<Record<string,unknown>>) | null} */ (null), sendNativeGrantNotice = /** @type {typeof import('../api/index.ts').default.sendNativeGrantNotice | null} */ (null), readNativeMemberWorkspace = /** @type {((tenant: {tenantId:string, features:Record<string,boolean>},action: string, input: Record<string,unknown>)=>Promise<any>) | null} */ (null), readNativeBookingSummary = /** @type {((tenant:{tenantId:string}, includeSnapshots:boolean)=>Promise<{pendingCount:number,accessibleReceiptPendingCount:number,confirmedCount:number}>) | null} */ (null), readNativeSyncRevision = /** @type {((tenant:{tenantId:string, features:Record<string,boolean>, entitlements?:Record<string,unknown>, settingsOnly?:boolean})=>Promise<string>) | null} */ (null), readNativeTodayPoints = /** @type {((tenant:{tenantId:string})=>Promise<number>) | null} */ (null), renderTechnicianReviewNotice = /** @type {typeof import("./technician-review-notice.ts").renderTechnicianReviewNotice | null} */ (null) }) {
+  // An injected TEST reader is the only source. A browser cannot turn it on.
+  const evidenceReader = publicSupabaseUrl==='https://bmwhojszsnxliekkhrka.supabase.co' &&
+    typeof readPrivateRelayEvidence==='function' && (!allowedActions||allowedActions.has('platform.root.mobilerun.evidence'))
+    ? readPrivateRelayEvidence : null;
   const moduleCredentials = async (current, feature) => {
     const stored=await db.rpc('platform_module_credentials',{p_tenant_id:current.id,p_feature:feature});
     if(stored.error)throw databaseError(stored.error);
@@ -3464,12 +3468,17 @@ export function createPlatformHandler({ db,
       // No reader is registered by a deployed entry point. In the isolated
       // integration the server owns the current room and consent version.
       if(body.action==='platform.root.mobilerun.evidence'){
-        if(!readPrivateRelayEvidence||publicSupabaseUrl!=='https://bmwhojszsnxliekkhrka.supabase.co')
+        if(!evidenceReader)
           throw new PlatformError(404,'ACTION_NOT_FOUND','目前未開放檢視。');
         const {tenantId,operationId=null}=body;
         if(!validId(tenantId)||(operationId!==null&&(typeof operationId!=='string'||!/^[a-zA-Z0-9_-]{1,100}$/.test(operationId))))
           throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請確認商家與紀錄。');
-        const pair=await readPrivateRelayEvidence({actor,tenantId,operationId});
+        // Repeat the narrower root check on both index and detail. The reader
+        // independently revalidates the selected tenant, room and consent.
+        const root=await db.rpc('platform_is_root_super_admin',{p_actor:actor});
+        if(root?.error)throw databaseError(root.error);
+        if(root?.data!==true)throw new PlatformError(403,'PLATFORM_ROOT_REQUIRED','僅原始總管理員可檢視。');
+        const pair=await evidenceReader({actor,tenantId,operationId});
         const data=relayEvidenceResponse(pair,tenantId,operationId);
         if(!data)
           throw new PlatformError(404,'EVIDENCE_UNAVAILABLE','紀錄不存在或已無法檢視。');
@@ -3747,6 +3756,8 @@ export function createPlatformHandler({ db,
         return json({ok:true,data:{profile:{displayName:identity.displayName},
           canManageSharedFrontdesk:!sharedFrontdeskAccess?.error && typeof sharedFrontdeskAccess?.data==='boolean'
             ? sharedFrontdeskAccess.data : null,
+          ...(evidenceReader&&!sharedFrontdeskAccess?.error&&sharedFrontdeskAccess?.data===true
+            ? {canReviewMobilerunEvidence:true} : {}),
           canManageMobilerunRelay:publicSupabaseUrl==='https://bmwhojszsnxliekkhrka.supabase.co' &&
             !sharedFrontdeskAccess?.error && sharedFrontdeskAccess?.data===true,
           features:FEATURES,tenants:(tenants.data || []).map(publicTenant),

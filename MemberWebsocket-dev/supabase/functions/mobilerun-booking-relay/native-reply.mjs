@@ -187,6 +187,10 @@ function quoteTargetDetails(view,ref,checkText,jumpStage=null){
       !withinViewport(view,body,body.boundsInScreen)||!withinViewport(view,match.quote,match.quote.boundsInScreen)||
       original.bounds.bottom>match.row.bounds.top||intersects(original.bounds,match.row.bounds)||(jumpStage!=='after'&&body.text!==match.original))
       return rejected('original_already_visible');
+    // In the capture path co-visibility locates the quote only. Remember
+    // the position of this exact outgoing body to reject a no-op tap.
+    if(jumpStage==='collect')return {target:{point:match.point,original:match.original,
+      reply:match.reply,prior:{...body.boundsInScreen}},reason:'unique_target'};
     return {target:null,directVerified:true,directEvidence:{original:match.original,reply:match.reply},reason:'co_visible_verified'};
   }
   if(matches.length===1){
@@ -255,3 +259,40 @@ export function nativeQuoteOriginal(state,chat,ref,target){
 
 // A same-room queue exception must use a freshly read native header, not a model echo.
 export const nativeRoomMatches=(state,chat)=>readScreen(state,chat)!==null;
+
+// The server selects one already-authorized delivery, never a code typed by
+// a user or proposed by a model. Keep this collection path separate from
+// the legacy preview and co-visible diagnostics.
+export function collectionQuote(state,scope) {
+  const view=readScreen(state,scope.chat);
+  if(!view)return null;
+  const {target}=quoteTargetDetails(view,scope.displayCode,
+    text=>typeof text==='string'&&/^(?:確認預約|預約成功|已確認預約|已安排好了|已登記完成|幫您安排好了|已登記|確認)$/u.test(text),'collect');
+  if(!target||/(?:…|[.]{3})$/u.test(target.original))return null;
+  const quoteText=target.original;
+  // The parser also sees clipped rows outside the normal anchors. Never
+  // ignore a second visible ref, a clipped original, or a cancellation.
+  const bodies=bookingBodies(view).filter(n=>n.text.includes(scope.displayCode));
+  if(bodies.length!==(target.prior?1:0)||relevantQuotes(view,scope.displayCode).length!==1)return null;
+  const lines=quoteText.split('\n');
+  const date=lines.filter(s=>/^(?:預約)?日期[：:]/.test(s));
+  const time=lines.filter(s=>/^(?:預約)?時間[：:]/.test(s));
+  if(!exactLine(quoteText,scope.displayCode)||date.length!==1||time.length!==1||
+    date[0].split('：')[1]?.replaceAll('/','-')!==scope.bookingDate||
+    time[0].split('：')[1]!==scope.startTime)return null;
+  return {...target,quoteText};
+}
+
+// A matching post-tap body must be fully visible, distinct from a quote,
+// and byte-for-byte identical to the server's original submission.
+export function collectionOriginal(state,scope,target) {
+  if(!nativeDiagnosticOriginal(state,scope.chat,scope.displayCode,target).verified)return false;
+  if(!target.prior)return true;
+  const [row]=originals(readScreen(state,scope.chat),scope.displayCode);
+  const current=row.texts[0].boundsInScreen,prior=target.prior;
+  // An unchanged image with the quote hidden or a few pixels of layout
+  // jitter is insufficient. Movement is necessary, never confirmation.
+  return current.left===prior.left&&current.right===prior.right&&
+    current.bottom-current.top===prior.bottom-prior.top&&
+    Math.abs(current.top-prior.top)>=(prior.bottom-prior.top)/2;
+}

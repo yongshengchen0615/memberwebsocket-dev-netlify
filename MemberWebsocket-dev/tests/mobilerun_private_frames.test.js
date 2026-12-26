@@ -146,7 +146,7 @@ test('AC952-R02-02 root evidence responses project the selected crop only, never
 test('AC952-R02-03 hosted handler cannot enable the isolated reader from request fields',async()=>{
   const {createPlatformHandler}=await import('../supabase/functions/_shared/platform-handler.mjs');
   let reads=0;
-  for(const mode of ['staff','unregistered','non-test','root']){
+  for(const mode of ['staff','platform-only','unregistered','non-test','root']){
     const tenantId='10000000-0000-4000-8000-000000000001',actor='U'+'a'.repeat(32);
     const handler=createPlatformHandler({
       publicSupabaseUrl:mode==='non-test'?'https://fixture.test':'https://bmwhojszsnxliekkhrka.supabase.co',
@@ -159,6 +159,7 @@ test('AC952-R02-03 hosted handler cannot enable the isolated reader from request
       db:{rpc:async name=>{
         if(name==='consume_api_rate_limit')return {data:true};
         if(name==='platform_is_super_admin')return {data:mode!=='staff'};
+        if(name==='platform_is_root_super_admin')return {data:mode==='root'};
         throw Error('no provider, routing, booking or delivery actions expected');
       }}
     });
@@ -166,8 +167,37 @@ test('AC952-R02-03 hosted handler cannot enable the isolated reader from request
       body:JSON.stringify({idToken:'synthetic',action:'platform.root.mobilerun.evidence',tenantId,
         role:'root',reader:true,actor:'other',roomKey:'other',authorizationVersion:'other'})}));
     assert.equal(r.headers.get('cache-control'),'no-store');
-    assert.equal(r.status,mode==='staff'?403:mode==='root'?200:404);
+    assert.equal(r.status,['staff','platform-only'].includes(mode)?403:mode==='root'?200:404);
     if(mode==='root')assert.deepEqual((await r.json()).data,{tenantId,roomKey:'r',authorizationVersion:'v',items:[]});
   }
   assert.equal(reads,1);
+});
+
+test('AC952 capability is omitted without TEST, a registered reader, action access and verified original root',async()=>{
+  const {createPlatformHandler}=await import('../supabase/functions/_shared/platform-handler.mjs');
+  const actor='U'+'a'.repeat(32);
+  let reads=0;
+  for(const mode of ['platform-only','unknown','unregistered','non-test','disabled','root']){
+    const handler=createPlatformHandler({
+      publicSupabaseUrl:mode==='non-test'?'https://fixture.test':'https://bmwhojszsnxliekkhrka.supabase.co',
+      allowedOrigins:new Set(),allowedActions:mode==='disabled'?new Set(['platform.bootstrap']):null,
+      verifyIdentity:async()=>({lineUserId:actor,issuedAtMs:Date.now()-1000}),
+      readPrivateRelayEvidence:mode==='unregistered'?null:async()=>{reads++;return null;},
+      db:{rpc:async(name,args)=>{
+        if(name==='consume_api_rate_limit')return {data:true};
+        assert.equal(args.p_actor,actor);
+        if(name==='platform_record_access_request'||name==='platform_is_super_admin')return {data:true};
+        if(name==='platform_list_tenants'||name==='platform_list_applications')return {data:[]};
+        if(name==='platform_is_root_super_admin')return mode==='unknown'?{error:{message:'offline'}}:{data:mode!=='platform-only'};
+        throw Error(name);
+      }}
+    });
+    const response=await handler(new Request('https://fixture.test',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({idToken:'synthetic',action:'platform.bootstrap',canReviewMobilerunEvidence:true})}));
+    assert.equal(response.status,200);
+    const {data}=await response.json();
+    assert.equal(Object.hasOwn(data,'canReviewMobilerunEvidence'),mode==='root',mode);
+    if(mode==='root')assert.equal(data.canReviewMobilerunEvidence,true);
+  }
+  assert.equal(reads,0);
 });

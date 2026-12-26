@@ -72,7 +72,7 @@ test('AC952-R02 private redacted pairs in the existing merchant dialog',async t=
    readPrivateRelayEvidence:withReader?async args=>{reads++;return store.read(args);}:null,
    db:{rpc:async(name,args)=>{
     if(name==='consume_api_rate_limit')return {data:true};
-    if(name==='platform_is_super_admin')return {data:rootAllowed&&args.p_actor===root};
+    if(name==='platform_is_super_admin'||name==='platform_is_root_super_admin')return {data:rootAllowed&&args.p_actor===root};
     if(name==='platform_mobilerun_route_settings')return {data:{mode:'dedicated',names:['合成櫃檯'],configured:true,revision:'r',epoch:'e'}};
     if(name==='platform_mobilerun_quota_settings')return {data:{unlimited:true,reserved:0}};
     throw Error('Unexpected side effect');
@@ -109,7 +109,7 @@ test('AC952-R02 private redacted pairs in the existing merchant dialog',async t=
   await page.setContent(source('index.html').match(/<dialog id="rootMerchantRelayDialog"[^>]*><\/dialog>/)[0]);
   await page.addStyleTag({content:source('platform.css')});
   await page.addScriptTag({content:source('mobilerun-settings.js')});
-  await page.addScriptTag({type:'module',content:source('relay-evidence-review.mjs')+'\nwindow.review=withPrivateEvidence(window.RootMobilerunSettings);'});
+  await page.addScriptTag({type:'module',content:source('relay-evidence-review.js')+'\nwindow.review=withPrivateEvidence(window.RootMobilerunSettings);'});
   await page.waitForFunction(()=>!!window.review);
   await page.exposeFunction('serverRead',call);
   await page.evaluate(tenantId=>{

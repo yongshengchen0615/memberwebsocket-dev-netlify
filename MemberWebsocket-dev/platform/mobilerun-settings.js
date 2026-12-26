@@ -27,12 +27,15 @@
   function clear() {
     if(!view)return;
     const {panel}=view;
+    view.clearReview();
     view=null;
     panel.oncancel=null;
     if(panel.open)panel.close();
     panel.replaceChildren();
   }
-  function open(panel,request,tenant) {
+  const mayReview=(tenant,enabled)=>enabled===true&&tenant.status==='active'&&
+    tenant.expired===false&&tenant.features?.booking===true;
+  function open(panel,request,tenant,reviewAllowed=false) {
     if(!panel||!tenant?.id||!tenant.name||view?.busy)return;
     clear();
     const tenantId=tenant.id;
@@ -80,6 +83,24 @@
     panel.replaceChildren(header,introduction,form,quotaSection,footer);
     panel.setAttribute('aria-labelledby',heading.id);
     const state={panel,tenantId,heading,current:null,fetchSequence:0,busy:false,switchTouched:false,quota:null,routeUnconfirmed:false,pendingDraft:null};
+    state.reviewAllowed=mayReview(tenant,reviewAllowed);
+    state.tenantVersion=tenant.version;
+    let review,reviewGeneration=0;
+    state.clearReview=()=>{reviewGeneration++;review?.clear();review=null;};
+    async function prepareReview(data){
+      if(!state.reviewAllowed||!hasRouteVersion(data)||data.activation.state!=='active'||
+         data.activation.contactAuthorizationRequired===true)return;
+      const generation=reviewGeneration;
+      try{
+        const {createPrivateReview}=await import('./relay-evidence-review.js?v=20261227-1');
+        if(view!==state||generation!==reviewGeneration||!panel.open||!state.reviewAllowed)return;
+        review=createPrivateReview();
+        review.open(panel,request,tenant);
+      }catch{
+        // Optional evidence cannot block editing, or fall back to a public URL.
+        if(view===state&&generation===reviewGeneration)state.clearReview();
+      }
+    }
     view=state;
     const current=(seq)=>view===state&&seq===state.fetchSequence;
 
@@ -97,6 +118,7 @@
       });
     }
     function changed() {
+      state.clearReview();
       info.textContent='';
     }
     let roomId=0;
@@ -253,6 +275,7 @@
       info.textContent='';
     }
     async function load() {
+      state.clearReview();
       const seq=++state.fetchSequence;
       if(state.routeUnconfirmed&&state.current)state.pendingDraft={names:draft(),enabled:enabled.checked};
       const preserve=state.pendingDraft;
@@ -265,6 +288,7 @@
         if(current(seq)){
           if(preserve&&!hasRouteVersion(data))throw Error('無法確認目前轉傳設定，已保留輸入；請重新讀取。');
           apply(data);
+          if(!preserve)void prepareReview(data);
           if(preserve){
             rooms.replaceChildren();for(const name of preserve.names)addRoom(name);
             enabled.checked=preserve.enabled;state.switchTouched=true;updateRoomControls();
@@ -336,10 +360,14 @@
     void load();
   }
   window.RootMobilerunSettings={
-    sync(tenants,allowed){
+    sync(tenants,allowed,reviewAllowed=false){
       if(!view)return;
       const tenant=allowed&&tenants.find(item=>item.id===view.tenantId);
       if(!tenant){clear();return;}
+      if(!mayReview(tenant,reviewAllowed)||tenant.version!==view.tenantVersion){
+        view.reviewAllowed=false;
+        view.clearReview();
+      }
       const title='LINE 預約轉傳設定｜'+tenant.name;
       if(view.heading.textContent!==title)view.heading.textContent=title;
     },

@@ -1,4 +1,4 @@
-// A disconnected review surface for synthetic crops only. The server must
+// A private review surface for redacted crops. The server must
 // authorize the complete pair on every read. The parent must call clear() on
 // navigation, loss of access or expiry, even if a request is still pending.
 const entitled = s => s?.role === 'root' && s.active === true && s.enabled === true &&
@@ -86,15 +86,14 @@ export function mountPrivatePair(container, currentScope, onExpiry=null) {
   return {show,clear};
 }
 
-// The private reader is available only to the isolated composition. No hosted
-// entry point installs it. Reads use the original authenticated request and
+// No hosted entry point installs a reader. Reads use the authenticated request and
 // receive only redacted RGB, never a public link or an image access token.
 function unpack(frame){
   if(!frame||typeof frame.rgb!=='string'||frame.rgb.length>2_000_000)return null;
   const rgb=Uint8Array.from(atob(frame.rgb),c=>c.charCodeAt(0));
   return {width:frame.width,height:frame.height,rgb};
 }
-export function withPrivateEvidence(settings){
+export function createPrivateReview(){
   let active=null;
   function release(){
     const prior=active;
@@ -108,10 +107,7 @@ export function withPrivateEvidence(settings){
   }
   function open(panel,request,tenant){
     if(!panel||!tenant?.id||!tenant.name)return;
-    const previous=panel.querySelector('#rootMerchantRelayTitle');
-    settings.open(panel,request,tenant);
-    const title=panel.querySelector('#rootMerchantRelayTitle');
-    if(!panel.open||!title||title===previous)return;
+    if(!panel.open||!panel.querySelector('#rootMerchantRelayTitle'))return;
     release();
     const section=document.createElement('section');
     section.className='mobilerun-section';
@@ -188,7 +184,7 @@ export function withPrivateEvidence(settings){
   }
   return {
     open,
-    clear(){release();settings.clear();},
+    clear:release,
     sync(tenants,allowed){
       // Clear on any authorization refresh, even if this tenant is still
       // listed. Its contact grant may have changed without a tenant rename.
@@ -196,7 +192,21 @@ export function withPrivateEvidence(settings){
         if(!allowed||!tenants.some(t=>t.id===active.tenantId))release();
         else active.erase();
       }
-      settings.sync(tenants,allowed);
     },
+  };
+}
+
+// The isolated integration also mounts the reader around the original editor.
+export function withPrivateEvidence(settings){
+  const review=createPrivateReview();
+  return {
+    open(panel,request,tenant){
+      if(!panel||!tenant?.id||!tenant.name)return;
+      const previous=panel.querySelector('#rootMerchantRelayTitle');
+      settings.open(panel,request,tenant);
+      if(panel.querySelector('#rootMerchantRelayTitle')!==previous)review.open(panel,request,tenant);
+    },
+    clear(){review.clear();settings.clear();},
+    sync(tenants,allowed){review.sync(tenants,allowed);settings.sync(tenants,allowed);},
   };
 }

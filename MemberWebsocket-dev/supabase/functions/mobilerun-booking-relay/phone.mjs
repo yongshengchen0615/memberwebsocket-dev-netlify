@@ -2,6 +2,8 @@ import { replyScanSpec, pendingNativeJump, verifiedReplyDecisions, nativeReviewC
 import { nativeQuoteProof, nativeJumpProof, nativeRoomMatches, nativeDiagnosticTarget, nativeDiagnosticOriginal } from './native-reply.mjs';
 import { validRelayDestination } from '../_shared/mobilerun-route-input.mjs';
 
+import {collectNativePair} from './native-pair.mjs';
+
 const HOST='https://api.mobilerun.ai/v1';
 const DEVICE_ID=/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
 const TASK_ID=/^[A-Za-z0-9-]{1,100}$/;
@@ -42,7 +44,7 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
         'header_unavailable','header_ambiguous','header_mismatch','header_clipped','viewport_unknown','scope_denied','direct_required'].includes(outcome))return;
     try{onNativeDiagnostic({stage,outcome,...(Number.isInteger(httpStatus)&&httpStatus>=100&&httpStatus<=599?{httpStatus}:{})});}catch{/* Observation must never change proof. */}
   }
-  async function call(path,method='GET',payload,timeoutMs=providerPostTimeoutMs,diagnosticStage=undefined) {
+  async function call(path,method='GET',payload,timeoutMs=providerPostTimeoutMs,diagnosticStage=undefined,statusOnly=false) {
     let res;
     try{res=await fetchImpl(HOST+path,{
       method,redirect:'error',signal:AbortSignal.timeout(timeoutMs),
@@ -50,6 +52,7 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
       ...(payload?{body:JSON.stringify(payload)}:{}),
     });}catch(error){diagnostic(diagnosticStage,error instanceof DOMException&&(error.name==='TimeoutError'||error.name==='AbortError')?'timeout':'transport_error');throw error;}
     if(!res.ok){diagnostic(diagnosticStage,'http_error',res.status);throw Error('RELAY_PROVIDER_HTTP_'+res.status);}
+    if(statusOnly){await res.body?.cancel();return res.status;}
     let raw;
     try{raw=await res.text();}catch(error){diagnostic(diagnosticStage,'body_error',res.status);throw error;}
     if(path.endsWith('/ui-state')&&raw.length>2000000){diagnostic(diagnosticStage,'body_limit',res.status);throw Error('RELAY_UI_STATE_TOO_LARGE');}
@@ -91,6 +94,23 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
     },result=>result.terminal);
   }
   return {
+    // Internal dual-frame collector. Disabled unless the server supplies all
+    // three independent capabilities. No model, search, boot or notification.
+    async collectNativeReply(scope,services){
+      return collectNativePair(scope,services,{
+        id:deviceId,now,
+        status:()=>call(route),
+        read:()=>call(route+'/ui-state'),
+        tap:async point=>{
+          const response=await call(route+'/tap','POST',point,providerPostTimeoutMs,undefined,true);
+          if(response!==204)throw Error('RELAY_NATIVE_TAP');
+        },
+        screenshot:()=>fetchImpl(HOST+route+'/screenshots',{
+          method:'POST',redirect:'error',headers:{Authorization:'Bearer '+key,Accept:'image/png'},
+          signal:AbortSignal.timeout(providerPostTimeoutMs),
+        }),
+      });
+    },
     // Only invoked by the signed one-time diagnostic worker with a private
     // permit. Never construct a provider AI task, resume or stop the phone.
     async nativeQuoteDiagnostic(scope,authorize){
