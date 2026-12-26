@@ -15,8 +15,17 @@ test('AC505-082 actual civil roster admin and root reassignment persist the sele
   await db.exec(migration('20261226040800_booking_activity_exclusive_admin_phone.sql'));
   // Install the same current admin civil-clock writer and stored eligibility
   // checks used by the production migration sequence, not a fake writer.
-  if(!(await one('select to_regprocedure($1) p',[s+'.validate_group_booking_eligibility(jsonb)'])).p)
-   await db.exec(migration('20261201103000_booking_service_type_gender_and_technician_eligibility.sql'));
+  // The isolated historical fixture predates the actual V2 gender wrapper,
+  // so load the exact production validator definition, without rewriting its
+  // unrelated older member V2 entrypoints. The admin writer itself is real.
+  const eligibility=migration('20261201103000_booking_service_type_gender_and_technician_eligibility.sql').match(
+   /CREATE OR REPLACE FUNCTION %1\$I\.validate_group_booking_eligibility\(p_participants jsonb\)[\s\S]+?\$body\$;/)[0];
+  for(const schema of ['public',s]){
+   await db.exec('alter table '+schema+'.booking_service_types add column if not exists female_requires_female_technician boolean not null default false');
+   await db.exec('alter table '+schema+'.booking_technicians add column if not exists gender text not null default \'unspecified\',add column if not exists allowed_service_ids uuid[]');
+   await db.exec('alter table '+schema+'.booking_participants add column if not exists gender text');
+   await db.exec(eligibility.replaceAll('%1$I',schema).replaceAll('%%','%'));
+  }
   await db.exec(migration('20261201114500_booking_admin_gender_eligibility_reassignment.sql'));
   for(const name of ['20261204205000_booking_roster_admin_replan.sql','20261204205100_booking_roster_admin_edit_bridge.sql'])
    await db.exec(migration(name));
