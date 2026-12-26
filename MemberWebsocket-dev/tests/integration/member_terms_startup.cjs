@@ -73,11 +73,13 @@ async function start(consentRequired, options = {}) {
         if (typeof options.profileSaveResult === 'function') return options.profileSaveResult(payload);
         return { profile: { ...currentProfile, profileComplete: true, membershipRequired: false } };
       }
+      if (action === 'user.member.phone.send' && options.phoneSendResult) return options.phoneSendResult(payload);
       if (action === 'user.member.oa.check' && options.oaCheck) return options.oaCheck();
       throw new Error(`Unexpected action: ${action}`);
     },
   };
   w.MembershipProgress = { render() {} };
+  if (options.asyncFeedback) w.AsyncActionFeedback = options.asyncFeedback;
   if (options.liff) w.liff = options.liff;
   w.eval(memberPhone);
   if (options.loadProfileExtension) w.eval(profileExtension);
@@ -392,6 +394,34 @@ test('R3 native renewed terms practice exercises original checkbox and confirmat
  }finally{dom.window.close();}
 });
 
+test('AC898-008: actual enrollment page prevents an unavailable SMS region, normalizes a legal phone, and preserves cooldown',{timeout:5000},async()=>{
+ const completed=Promise.withResolvers();
+ const asyncFeedback={begin(label){if(label==='正在發送手機驗證碼…')return ()=>completed.resolve();return ()=>{};}};
+ const pending={profileComplete:false,membershipRequired:true,phoneVerificationCountryCodes:['+886','+86','+852','+853','+65','+60']};
+ const {dom,w,calls}=await start(false,{profile:pending,loadProfileExtension:true,
+  bootstrapResult:()=>({profile:pending,terms,phoneVerificationRequired:true}),
+  phoneSendResult:()=>({sent:true,retryAfterSeconds:120}),asyncFeedback});
+ const get=id=>w.document.getElementById(id);
+ const send=get('profilePhoneSendCodeButton');
+ const choose=(code,value)=>{get('profileCountryCode').value=code;get('profileCountryCode').dispatchEvent(new w.Event('change',{bubbles:true}));
+  get('profilePhone').value=value;get('profilePhone').dispatchEvent(new w.Event('input',{bubbles:true}));};
+ try{
+  assert.match(get('profileCountryCode').querySelector('option[value="+81"]').textContent,/未開放簡訊/);
+  choose('+81','09012345678');send.click();
+  assert.match(get('profilePhoneVerificationMessage').textContent,/尚未開放/);
+  assert.equal(calls.filter(c=>c.action==='user.member.phone.send').length,0);
+  choose('+60','011-12345678');send.click();
+  await completed.promise;
+  assert.equal(calls.filter(c=>c.action==='user.member.phone.send').at(-1).payload.phone,'+601112345678');
+  assert.match(get('profilePhoneVerificationMessage').textContent,/驗證碼已發送/);
+  get('profilePhoneCode').value='123456';choose('+65','81234567');
+  assert.equal(get('profilePhoneCode').value,'');
+  assert.equal(send.disabled,true);
+  send.click();
+  assert.equal(calls.filter(c=>c.action==='user.member.phone.send').length,1);
+ }finally{dom.window.close();}
+});
+
 test('AC444-001 first missing signup field returns focus and highlights its entire group without a write',async()=>{
  const pending={profileComplete:false,membershipRequired:true};
  const {dom,w,calls}=await start(false,{profile:pending});
@@ -440,4 +470,236 @@ test('AC444-002 OTP signup focuses the usable action or phone when cooldown disa
   assert.equal(el('profilePhone').getAttribute('aria-invalid'),'true');
   assert.equal(calls.filter(c=>c.action==='user.member.phone.send'||c.action==='user.member.profile.save').length,0);
  }finally{dom.window.close();}
+});
+
+async function startRegionalPractice(required = true, codes = ['+886', '+86', '+852', '+853', '+65', '+60']) {
+  const pending = { lineUserId: 'DEMO-NATIVE-REGIONS', profileComplete: false, membershipRequired: true, phoneVerificationCountryCodes: codes };
+  const fixture = await start(false, {
+    profile: pending, loadProfileExtension: true, loadTour: true, loadNativeSignup: true,
+    bootstrapResult: () => ({ profile: pending, terms, phoneVerificationRequired: required }),
+  });
+  const { w } = fixture, get = id => w.document.getElementById(id);
+  const enter = (id, value) => {
+    const field = get(id);
+    field.value = value;
+    field.dispatchEvent(new w.Event(field.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
+  };
+  const open = () => {
+    get('profileSetupView').querySelector('[data-user-tour-open]').click();
+    assert.equal(get('memberTourDialog').getAttribute('role'), 'region');
+    assert.equal(get('memberPractice').hidden, true);
+    enter('profileSurname', '練習');
+    enter('profileSalutation', 'mr');
+    get('profileBirthdayPickerButton').click();
+    enter('profileBirthdayYear', '1991');
+    enter('profileBirthdayMonth', '02');
+    enter('profileBirthdayDay', '03');
+    get('confirmProfileBirthdayPicker').click();
+    assert.equal(get('profileBirthday').value, '1991-02-03');
+  };
+  return { ...fixture, get, enter, open };
+}
+
+test('R3-REGION-001: signup practice only simulates enabled mobile regions and clears codes on a number change', async () => {
+  const { dom, w, calls, get, enter, open } = await startRegionalPractice();
+  try {
+    enter('profileCountryCode', '+852');
+    enter('profilePhone', '65671234');
+    enter('profilePhoneCode', '678901');
+    open();
+    const send = get('profilePhoneSendCodeButton'), hint = get('profilePhoneVerificationMessage');
+    assert.match(get('profileCountryCode').querySelector('option[value="+81"]').textContent, /未開放簡訊/);
+    for (const [code, number, error] of [['+81', '09012345678', /尚未開放/], ['+886', '0223456789', /手機號碼/]]) {
+      enter('profileCountryCode', code);
+      enter('profilePhone', number);
+      send.click();
+      assert.match(hint.textContent, error);
+      assert.doesNotMatch(hint.textContent, /模擬簡訊已發送|123456/);
+      assert.doesNotMatch(get('memberTourTitle').textContent, /輸入練習驗證碼/);
+      get('profileForm').requestSubmit();
+      assert.doesNotMatch(get('memberTourTitle').textContent, /模擬加入完成/);
+    }
+    for (const [code, number] of [['+886', '0912000000'], ['+86', '13812345678'], ['+852', '61234567'], ['+853', '61234567'], ['+60', '011-12345678'], ['+65', '81234567']]) {
+      enter('profileCountryCode', code);
+      enter('profilePhone', number);
+      assert.equal(get('profilePhoneCode').value, '');
+      send.click();
+      assert.match(hint.textContent, /模擬簡訊已發送/);
+      enter('profilePhoneCode', '123456');
+    }
+    get('joinTermsAccepted').click();
+    get('profileForm').requestSubmit();
+    assert.match(get('memberTourTitle').textContent, /模擬加入完成/);
+    get('memberTourDismiss').click();
+    assert.equal(get('profileCountryCode').value, '+852');
+    assert.equal(get('profilePhone').value, '65671234');
+    assert.equal(get('profilePhoneCode').value, '678901');
+    assert.equal(w.MemberPhone.smsCooldownRemaining(), 0);
+    assert.deepEqual(calls.map(c => c.action), ['user.member.bootstrap']);
+  } finally { dom.window.close(); }
+});
+
+test('R3-REGION-002: signup practice offers a local example and uses a separate button state during the real countdown', async () => {
+  const { dom, w, calls, get, enter, open } = await startRegionalPractice(true, ['+60']);
+  try {
+    const send = get('profilePhoneSendCodeButton');
+    let now = 100000;
+    w.Date.now = () => now;
+    w.MemberPhone.rememberSmsCooldown(120);
+    enter('profileCountryCode', '+60');
+    assert.equal(send.disabled, true);
+    open();
+    assert.match(get('memberTourDescription').textContent, /01[0-9]{8,9}/);
+    assert.equal(send.disabled, false);
+    enter('profilePhone', '01112345678');
+    send.click();
+    assert.match(get('profilePhoneVerificationMessage').textContent, /模擬簡訊已發送/);
+    now += 30000;
+    get('memberTourDismiss').click();
+    assert.equal(w.MemberPhone.smsCooldownRemaining(), 90);
+    assert.equal(send.disabled, true);
+    assert.match(send.textContent, /01:30/);
+    assert.deepEqual(calls.map(c => c.action), ['user.member.bootstrap']);
+  } finally { dom.window.close(); }
+});
+
+test('R3-REGION-003: enrollment without SMS still accepts existing valid contact formats in practice', async () => {
+  const { dom, calls, get, enter, open } = await startRegionalPractice(false, []);
+  try {
+    open();
+    enter('profileCountryCode', '+886');
+    enter('profilePhone', '0223456789');
+    get('joinTermsAccepted').click();
+    get('profileForm').requestSubmit();
+    assert.match(get('memberTourTitle').textContent, /模擬加入完成/);
+    assert.deepEqual(calls.map(c => c.action), ['user.member.bootstrap']);
+  } finally { dom.window.close(); }
+});
+
+test('R3-REGION-005: a merchant without any SMS region cannot finish required verification even after a direct submit', async () => {
+  const { dom, calls, get, enter, open } = await startRegionalPractice(true, []);
+  try {
+    open();
+    assert.match(get('memberTourDescription').textContent, /沒有開放簡訊/);
+    enter('profileCountryCode', '+886');
+    enter('profilePhone', '0912000000');
+    get('profilePhoneSendCodeButton').click();
+    assert.match(get('profilePhoneVerificationMessage').textContent, /尚未開放/);
+    enter('profilePhoneCode', '123456');
+    get('joinTermsAccepted').click();
+    get('profileForm').requestSubmit();
+    assert.doesNotMatch(get('memberTourTitle').textContent, /模擬加入完成/);
+    assert.deepEqual(calls.map(c => c.action), ['user.member.bootstrap']);
+  } finally { dom.window.close(); }
+});
+
+for (const required of [true, false]) test('R3-SCOPE-001: switching merchants discards signup practice and stops stale writes; SMS=' + required, async () => {
+  const { dom, w, calls, get, enter, open } = await startRegionalPractice(required);
+  try {
+    open();
+    enter('profilePhone', '0912000000');
+    if (required) get('profilePhoneSendCodeButton').click();
+    enter('profilePhoneCode', '123456');
+    get('joinTermsAccepted').click();
+    w.BusinessContext = {slug: 'demo-b', generation: 2, allows: () => true};
+    w.dispatchEvent(new w.Event('business:features-changed'));
+    get('profilePhoneSendCodeButton').click();
+    get('profileForm').requestSubmit();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(calls.map(c => c.action), ['user.member.bootstrap']);
+    assert.equal(get('memberTourDialog').classList.contains('hidden'), true);
+    assert.equal(get('errorView').classList.contains('hidden'), false);
+    for (const id of ['profileSurname','profileBirthday','profilePhone','profilePhoneCode']) assert.equal(get(id).value, '', id);
+    assert.equal(get('joinTermsAccepted').checked, false);
+    assert.doesNotMatch(get('profilePhoneSendCodeButton').textContent, /模擬/);
+    enter('profilePhone', '0912000000');
+    get('profilePhoneSendCodeButton').dispatchEvent(new w.Event('click'));
+    get('joinTermsAccepted').click();
+    get('profileForm').requestSubmit();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(calls.map(c => c.action), ['user.member.bootstrap']);
+  } finally { dom.window.close(); }
+});
+
+for (const renewal of [false, true]) test('R3-SCOPE-002: realtime terms change cannot reuse pre-practice acceptance; renewal=' + renewal, async () => {
+  let current = terms;
+  const member = {lineUserId:'DEMO-NATIVE-TERMS', profileComplete:renewal, membershipRequired:!renewal};
+  const { dom, w, calls, update } = await start(renewal, {
+    profile:member, loadTour:true, loadNativeSignup:true,
+    bootstrapResult:()=>({profile:member,terms:current,consentRequired:renewal}),
+  });
+  const get = id => w.document.getElementById(id);
+  try {
+    const checkbox = get(renewal ? 'renewTermsAccepted' : 'joinTermsAccepted');
+    get('profileSurname').value='草稿';
+    checkbox.checked=true;
+    get(renewal ? 'termsRenewView' : 'profileSetupView').querySelector('[data-user-tour-open]').click();
+    assert.equal(get('memberTourDialog').getAttribute('role'), 'region');
+    current = {...terms, id:'terms-3', version:'v3'};
+    await update();
+    if (!get('memberTourDialog').classList.contains('hidden')) get('memberTourDismiss').click();
+    assert.equal(checkbox.checked,false,'must read and accept the new terms');
+    assert.match(get(renewal ? 'renewTermsSummary' : 'joinTermsSummary').textContent,/v3/);
+    if (!renewal) assert.equal(get('profileSurname').value,'草稿');
+    get(renewal ? 'renewTermsForm' : 'profileForm').requestSubmit();
+    assert.deepEqual(calls.map(c => c.action), ['user.member.bootstrap','user.member.bootstrap']);
+  } finally { dom.window.close(); }
+});
+
+test('R3-SCOPE-003: a verified switch of member within the same merchant ends practice even if the same signup view stays visible', async () => {
+  const { dom, w, calls, get, enter, open } = await startRegionalPractice();
+  try {
+    open();
+    enter('profilePhone', '0912000000');
+    w.dispatchEvent(new w.CustomEvent('member-profile-updated',{detail:{
+      profile:{lineUserId:'DEMO-NEW-IDENTITY', profileComplete:false, membershipRequired:true},
+    }}));
+    assert.equal(get('memberTourDialog').classList.contains('hidden'), true);
+    assert.equal(get('profilePhone').value, '');
+    get('profilePhoneSendCodeButton').click();
+    assert.deepEqual(calls.map(c=>c.action), ['user.member.bootstrap']);
+  } finally { dom.window.close(); }
+});
+
+test('R3-SCOPE-004: hiding signup during practice cannot leak example credentials into a reopened form', async () => {
+  const { dom, get, enter, open } = await startRegionalPractice();
+  try {
+    open();
+    enter('profilePhone', '0912000000');
+    get('profilePhoneSendCodeButton').click();
+    enter('profilePhoneCode','123456');
+    get('joinTermsAccepted').click();
+    get('profileSetupView').classList.add('hidden');
+    await new Promise(resolve=>setImmediate(resolve));
+    get('profileSetupView').classList.remove('hidden');
+    assert.equal(get('profilePhone').value,'');
+    assert.equal(get('profilePhoneCode').value,'');
+    assert.equal(get('joinTermsAccepted').checked,false);
+    assert.doesNotMatch(get('profilePhoneSendCodeButton').textContent,/模擬/);
+    assert.doesNotMatch(get('profilePhoneVerificationMessage').textContent,/模擬|練習/);
+  } finally { dom.window.close(); }
+});
+
+test('R3-SCOPE-005: a new SMS policy during signup ends simulation, clears stale OTP and restores the real draft', async () => {
+  const pending={lineUserId:'DEMO-LIVE-POLICY',profileComplete:false,membershipRequired:true};
+  let regions=['+886'];
+  const {dom,w,calls,update}=await start(false,{profile:pending,loadTour:true,loadNativeSignup:true,
+    bootstrapResult:()=>({profile:{...pending,phoneVerificationCountryCodes:regions},terms,phoneVerificationRequired:true})});
+  const get=id=>w.document.getElementById(id);
+  try {
+    get('profilePhone').value='0912111111';
+    get('profileSetupView').querySelector('[data-user-tour-open]').click();
+    get('profilePhone').value='0912000000';
+    get('profilePhoneSendCodeButton').click();
+    get('profilePhoneCode').value='123456';
+    await update();
+    assert.equal(get('memberTourDialog').getAttribute('role'),'region');
+    regions=['+60'];
+    await update();
+    assert.equal(get('memberTourDialog').classList.contains('hidden'),true);
+    assert.equal(get('profilePhone').value,'0912111111');
+    assert.equal(get('profilePhoneCode').value,'');
+    assert.match(get('profileCountryCode').selectedOptions[0].textContent,/未開放/);
+    assert.deepEqual(calls.map(c=>c.action),Array(3).fill('user.member.bootstrap'));
+  } finally {dom.window.close();}
 });

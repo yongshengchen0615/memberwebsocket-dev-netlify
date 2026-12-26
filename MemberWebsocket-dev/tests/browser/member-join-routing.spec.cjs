@@ -22,6 +22,7 @@ journeys.push({environment:'testing',surface:'booking',fallback:'foreign-config'
               ...['booking','points','event','calendar'].map(surface=>({environment:'testing',surface,fallback:'duplicate-merchant'})),
               ...['points','event','calendar'].map(surface=>({environment:'testing',surface,fallback:'no-callback'})));
 journeys.push(...['booking','points','event','calendar'].map(surface=>({environment:'testing',surface,practice:true})));
+journeys.push({environment:'testing',surface:'calendar',practice:true,fallback:'practice-access-ended'});
 for(const {environment,surface,fallback,practice} of journeys)test('MEMBER_JOIN_'+environment+'_'+surface+(fallback?'_'+fallback:'')+(practice?'_native_practice_then_real':'')+' — membership-required recovery discovers the same merchant membership LIFF',async({page})=>{
  const profile=JSON.parse(fs.readFileSync(path.join(root,'config',environment,'config.json'),'utf8')),calls=[],errors=[],nativeLaunches=[];
  const native=environment==='testing'&&surface==='booking';
@@ -106,6 +107,23 @@ for(const {environment,surface,fallback,practice} of journeys)test('MEMBER_JOIN_
   await page.locator('#profileBirthdayPickerButton').click();await expect(page.locator('#profileBirthdayPickerModal')).toBeVisible();
   await page.locator('#profileBirthdayYear').selectOption('1991');await page.locator('#profileBirthdayMonth').selectOption('02');await page.locator('#profileBirthdayDay').selectOption('03');
   await page.locator('#confirmProfileBirthdayPicker').click();await page.locator('#profileCountryCode').selectOption('+886');await page.locator('#profilePhone').fill('0912000000');await page.locator('#joinTermsAccepted').check();
+  if (fallback === 'practice-access-ended') {
+    await page.evaluate(() => window.dispatchEvent(new Event('member:access-ended')));
+    await expect(page.locator('#memberTourDialog')).toBeHidden();
+    await expect(page.locator('#profileSetupView')).toBeHidden();
+    await expect(page.locator('#errorMessage')).toContainText('重新整理');
+    await expect(page.locator('#profileSurname')).toHaveValue('');
+    await expect(page.locator('#profileBirthday')).toHaveValue('');
+    await expect(page.locator('#profilePhone')).toHaveValue('');
+    await expect(page.locator('#joinTermsAccepted')).not.toBeChecked();
+    await expect(page.locator('#saveProfileButton')).toBeDisabled();
+    await page.evaluate(() => document.getElementById('profileForm').requestSubmit());
+    await expect(page).toHaveURL(start);
+    expect(calls.filter(c=>['user.member.profile.save','user.member.phone.send','user.member.terms.accept','user.member.card.open'].includes(c.action))).toEqual([]);
+    expect(nativeLaunches).toEqual([]);
+    expect(errors).toEqual([]);
+    return;
+  }
   await page.locator('#saveProfileButton').click();await expect(page.locator('#memberTourTitle')).toHaveText('模擬加入完成');
   await page.locator('#saveProfileButton').click();await expect(page).toHaveURL(start);
   expect(calls.filter(c=>['user.member.profile.save','user.member.phone.send','user.member.terms.accept'].includes(c.action))).toHaveLength(0);

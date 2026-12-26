@@ -2213,6 +2213,16 @@ test('native root confirms a fresh same-merchant pending booking without a merch
   };
   const queue=(extra={})=>call({action:'admin.booking.pending-confirmations',status:undefined,
    bookingId:undefined,expectedUpdatedAt:undefined,...extra});
+  // Each real RPC starts its own transaction. Keep the 16 writes in the
+  // same minute regardless of runner speed, then exercise the next bucket.
+  // Only the bucket clock in this disposable PGlite instance is replaced.
+  const rateSql=(await h.db.query(
+   "select pg_get_functiondef('public.consume_api_rate_limit(text,boolean,integer,integer,integer)'::regprocedure) as source"
+  )).rows[0].source;
+  const bucketClock="date_trunc('minute', now())";
+  expect(rateSql.split(bucketClock)).toHaveLength(2);
+  await h.db.query("select set_config('fixture.booking_clock',(date_trunc('minute',now())+interval '59.999 seconds')::text,false)");
+  await h.db.exec(rateSql.replace(bucketClock,"date_trunc('minute', current_setting('fixture.booking_clock')::timestamptz)"));
   const before=await queue();
   expect(before.status,JSON.stringify({before,sql:h.rpc.lastError?.message})).toBe(200);
   expect(before.body.data.bookings).toMatchObject([{
@@ -2304,6 +2314,15 @@ test('native root confirms a fresh same-merchant pending booking without a merch
     message_text:expect.stringContaining(reason.memberDescription)});
   expect((await queue()).body.data.bookings.map(b=>b.bookingId)).toEqual([modification.id]);
   expect((await reject({expectedUpdatedAt:actionableVersion})).body.error.code).toBe('RATE_LIMITED');
+  await h.db.query("select set_config('fixture.booking_clock',(current_setting('fixture.booking_clock')::timestamptz+interval '1 millisecond')::text,false)");
+  expect((await reject({expectedUpdatedAt:actionableVersion})).body.error.code).toBe('BOOKING_CONFLICT');
+  // The same principal is admitted in the new minute, but the stale
+  // booking remains rejected and the previous counter is unchanged.
+  expect((await h.db.query(`select a.request_count as previous, b.request_count as current
+   from public.api_rate_limits a join public.api_rate_limits b using (principal_hash,bucket_type)
+   where a.bucket_type='write' and a.request_count=16
+     and b.bucket_at=a.bucket_at+interval '1 minute'`)).rows).toEqual([{previous:16,current:1}]);
+  await h.db.exec(rateSql);
   // Reset only the isolated fixture budget for separate policy checks.
   await h.db.exec('TRUNCATE public.api_rate_limits');
   const modificationDecision=await reject({bookingId:modification.id,expectedUpdatedAt:modification.version});

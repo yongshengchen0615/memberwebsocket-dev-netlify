@@ -5,6 +5,7 @@
   const state = { config: null, idToken: '', profile: null, lineProfile: null, profileSaveLocked: false, phoneVerificationRequired: false, phoneOtpSentTo: '', phoneOtpSending: false, terms: null, termsCheckPromise: null, joinReturn: null, birthdayPicker: { opener: null } };
   const els = {};
   let nativeSignupPractice = null;
+  let signupScopeExpired = false;
   let cardOpenRecorded = false;
   let avatarRenderVersion = 0;
   let joinFieldError = null;
@@ -26,11 +27,11 @@
     els.renewTermsForm.addEventListener('submit', acceptRenewedTerms);
     els.joinTermsAccepted.addEventListener('change', () => {
       if (nativeSignupPractice) { renderNativeSignupGuide(); return; }
-      if (els.joinTermsAccepted.checked) void verifyTermsSelection('join');
+      if (!signupScopeExpired && els.joinTermsAccepted.checked) void verifyTermsSelection('join');
     });
     els.renewTermsAccepted.addEventListener('change', () => {
       if (nativeSignupPractice) { renderNativeSignupGuide(); return; }
-      if (els.renewTermsAccepted.checked) void verifyTermsSelection('renew');
+      if (!signupScopeExpired && els.renewTermsAccepted.checked) void verifyTermsSelection('renew');
     });
     prepareBirthdayPicker();
     els.profileBirthdayPickerButton.addEventListener('click', openBirthdayPicker);
@@ -199,11 +200,14 @@
     showStartupDiagnostics();
     const config = state.config, idToken = state.idToken;
     const update = async () => {
+      if (signupScopeExpired) return;
       const latest = await window.MemberSystem.request(state.config, 'member', state.idToken, 'user.member.bootstrap');
       const profile = latest && latest.profile && typeof latest.profile === 'object' ? latest.profile : null;
-      if (!profile) return;
+      if (!profile || signupScopeExpired) return;
       state.profile = profile;
       state.phoneVerificationRequired = latest.phoneVerificationRequired === true;
+      nativeSignupPractice?.checkScope();
+      if (signupScopeExpired) return;
       renderPhoneVerificationControls();
       updateTerms(latest.terms);
       if (latest.consentRequired && profile.profileComplete) {
@@ -272,8 +276,10 @@
 
   function handleExternalProfileUpdate(event) {
     const profile = event?.detail?.profile;
-    if (!profile || typeof profile !== 'object') return;
+    if (signupScopeExpired || !profile || typeof profile !== 'object') return;
     state.profile = profile;
+    nativeSignupPractice?.checkScope();
+    if (signupScopeExpired) return;
     if (profile.profileComplete && !profile.membershipRequired) {
       renderProfile(profile);
       setView('member');
@@ -398,6 +404,7 @@
   // This staged adapter is enabled only in isolated tests until the full card
   // is ready. Never return mock profile data into normal success handlers.
   function openNativeSignupPractice(trigger,kind,scopeValid) {
+    if (signupScopeExpired) return false;
     if(nativeSignupPractice)return true;
     const signup=kind==='memberSetup',view=signup?els.profileSetupView:els.termsRenewView,form=signup?els.profileForm:els.renewTermsForm;
     if(typeof scopeValid!=='function'||!scopeValid()||!state.idToken||!state.terms||state.phoneOtpSending||state.profileSaveLocked||state.termsCheckPromise||view.classList.contains('hidden')||(signup?els.saveProfileButton.disabled:els.renewTermsButton.disabled))return false;
@@ -410,26 +417,73 @@
     const fields=[...form.querySelectorAll('input,select,textarea')].map(el=>({el,value:el.value,checked:el.checked}));
     const messages=[els.profileFormMessage,els.profilePhoneVerificationMessage,els.renewTermsMessage].map(el=>({el,text:el.textContent,className:el.className}));
     const details=[...form.querySelectorAll('details')].map(el=>({el,open:el.open}));
-    const termsVersion=String(state.terms.id)+'/'+String(state.terms.version);
-    const practice={kind,completed:false,otpSentTo:'',birthdayConfirmed:false,cleanup:[],valid:()=>nativeSignupPractice===practice&&scopeValid()&&!view.classList.contains('hidden')&&!document.body.hasAttribute('data-member-idle-locked')&&String(state.terms?.id)+'/'+String(state.terms?.version)===termsVersion};
+    const initialTerms = state.terms;
+    const smsPolicy = () => {
+      const codes = state.profile?.phoneVerificationCountryCodes;
+      return JSON.stringify([state.phoneVerificationRequired, Array.isArray(codes) ? [...new Set(codes)].sort() : null]);
+    };
+    const initialPolicy = smsPolicy();
+    const practice = {
+      kind, completed:false, otpSentTo:'', birthdayConfirmed:false, cleanup:[],
+      valid: () => nativeSignupPractice === practice && scopeValid() && sameDraftScope()
+        && !view.classList.contains('hidden') && !document.body.hasAttribute('data-member-idle-locked')
+        && sameTermsVersion(initialTerms, state.terms),
+    };
     nativeSignupPractice=practice;
     clearJoinFieldError();
     const listen=(el,type,fn,options)=>{el.addEventListener(type,fn,options);practice.cleanup.push(()=>el.removeEventListener(type,fn,options));};
-    const stop=restore=>{
+    const stop=(restore, accessEnded=false)=>{
       if(nativeSignupPractice!==practice)return;
       nativeSignupPractice=null;practice.cleanup.forEach(fn=>fn());
       clearJoinFieldError();
       if(hint.parentNode!==originalParent)originalParent.insertBefore(hint,originalNext?.parentNode===originalParent?originalNext:null);
       hint.classList.add('hidden');hint.classList.remove('member-native-inline');hint.setAttribute('role','dialog');hint.setAttribute('aria-modal','true');next.hidden=false;back.hidden=false;skip.hidden=false;
-      if(sameDraftScope()&&!view.classList.contains('hidden')){
+      closeBirthdayPicker();
+      // Never turn a simulated draft into a live form for a different member or business.
+      if (accessEnded || !sameDraftScope() || window.BusinessContext?.allows?.('membership') === false) {
+        signupScopeExpired = true;
+        els.profileForm.reset();
+        els.renewTermsForm.reset();
+        els.profileBirthday.value = '';
+        updateBirthdayInputDisplay();
+        state.phoneOtpSentTo = '';
+        window.MemberPhone?.pauseSmsCountdown?.(els.profilePhoneSendCodeButton);
+        els.profilePhoneSendCodeButton.textContent = '發送簡訊驗證碼';
+        els.profilePhoneSendCodeButton.disabled = els.saveProfileButton.disabled = els.renewTermsButton.disabled = true;
+        for (const {el} of messages) el.textContent = '';
+        showError({message:'會員或商家狀態已變更，請重新整理後再操作。'});
+        return;
+      }
+      if (!view.classList.contains('hidden')) {
         for(const item of fields){item.el.value=item.value;if(item.el.type==='checkbox'||item.el.type==='radio')item.el.checked=item.checked;}
         for(const item of messages){item.el.textContent=item.text;item.el.className=item.className;}
         for(const item of details)item.el.open=item.open;
-        closeBirthdayPicker();updateBirthdayInputDisplay();
+        updateBirthdayInputDisplay();
+        if (signup) {
+          if (initialPolicy !== smsPolicy()) {
+            state.phoneOtpSentTo = '';
+            els.profilePhoneCode.value = '';
+            showPhoneVerificationMessage('簡訊驗證設定已更新，請重新確認手機號碼。');
+          }
+          renderPhoneVerificationControls();
+        }
         if(originalJoinError&&restore&&scopeValid())showJoinFieldError(originalJoinError.control,originalJoinError.message);
         if(restore&&scopeValid())trigger?.focus({preventScroll:true});
-      }else closeBirthdayPicker();
+      } else {
+        form.reset();
+        if (signup) {
+          els.profileBirthday.value = '';
+          updateBirthdayInputDisplay();
+          state.phoneOtpSentTo = '';
+          showPhoneVerificationMessage('');
+          renderPhoneVerificationControls();
+        }
+      }
     };
+    practice.checkScope = () => {
+      if (!sameDraftScope() || (signup && initialPolicy !== smsPolicy())) stop(false);
+    };
+    practice.stop = stop;
     const block=e=>{if(e.cancelable)e.preventDefault();e.stopImmediatePropagation();};
     const guard=e=>{
       if(!practice.valid()){block(e);stop(false);return;}
@@ -443,24 +497,52 @@
     listen(window,'keydown',e=>{if(e.key==='Escape'&&(!signup||els.profileBirthdayPickerModal.classList.contains('hidden'))){e.preventDefault();e.stopImmediatePropagation();stop(true);}},true);
     listen(dismiss,'click',()=>stop(true));
     listen(view,'input',renderNativeSignupGuide);listen(view,'change',renderNativeSignupGuide);
-    for(const type of ['business:features-changed','member:access-ended','pagehide'])listen(window,type,()=>stop(false));
+    for(const type of ['business:features-changed','pagehide'])listen(window,type,()=>stop(false));
+    listen(window,'member:access-ended',()=>stop(false,true));
     listen(window,'member-profile-ready',()=>{if(!practice.valid())stop(false);});
     const observer=new MutationObserver(()=>{if(!practice.valid())stop(false);});observer.observe(view,{attributes:true,attributeFilter:['class','hidden','data-member-allowed']});practice.cleanup.push(()=>observer.disconnect());
-    if(signup){for(const item of fields)if(!['profileCountryCode'].includes(item.el.id)){if(item.el.type==='checkbox')item.el.checked=false;else item.el.value='';}updateBirthdayInputDisplay();showPhoneVerificationMessage('教學只需練習範例手機，不會發送真簡訊。');}else els.renewTermsAccepted.checked=false;
+    if (signup) {
+      for (const {el} of fields) {
+        if (el.id === 'profileCountryCode') continue;
+        if (el.type === 'checkbox') el.checked = false;
+        else el.value = '';
+      }
+      updateBirthdayInputDisplay();
+      renderPhoneVerificationControls();
+      showPhoneVerificationMessage('教學只需練習範例手機，不會發送真簡訊。');
+    } else els.renewTermsAccepted.checked=false;
     form.before(hint);hint.classList.add('member-native-inline');hint.classList.remove('hidden');hint.setAttribute('role','region');hint.removeAttribute('aria-modal');next.hidden=true;back.hidden=true;skip.hidden=true;
     renderNativeSignupGuide();return true;
+  }
+
+  const practiceNumbers = {
+    '+886': '0912000000', '+86': '13812345678', '+852': '61234567',
+    '+853': '61234567', '+65': '81234567', '+60': '01112345678',
+  };
+  function signupPracticePhoneHint() {
+    const country = els.profileCountryCode.value;
+    const phone = window.MemberPhone?.compose(country, els.profilePhone.value);
+    const allowed = state.profile?.phoneVerificationCountryCodes;
+    if (phone) return state.phoneVerificationRequired
+      ? window.MemberPhone?.smsValidationMessage?.(phone, allowed) : '';
+    if (state.phoneVerificationRequired && Array.isArray(allowed) && !allowed.includes(country)) {
+      return allowed.length ? '請先選擇已開放簡訊的地區。' : '目前沒有開放簡訊的地區，暫時無法練習驗證。';
+    }
+    const example = practiceNumbers[country];
+    return example ? '請輸入練習號碼 ' + example + '，不需真個資。' : '請依所選地區輸入練習號碼，不需真個資。';
   }
 
   function renderNativeSignupGuide() {
     const practice=nativeSignupPractice;if(!practice)return;
     const get=id=>document.getElementById(id);
+    const phoneHint = practice.kind === 'memberSetup' && signupPracticePhoneHint();
     let title,description;
     if(practice.completed){title=practice.kind==='memberSetup'?'模擬加入完成':'模擬同意完成';description='沒有建立會員、發送簡訊、記錄同意或跳轉頁面。關閉後恢復原資料。';}
     else if(practice.kind==='memberTerms'){title='閱讀並同意新版條款';description='使用原本條款與勾選按鈕，讀完後按原「同意並繼續」。';}
     else if(!String(get('profileSurname').value||'').trim()||!get('profileSalutation').value){title='填寫姓氏及稱謂';description='在原欄位輸入練習姓氏並選擇稱謂。';}
     else if(!practice.birthdayConfirmed){title='選擇生日';description='使用原生日選擇器，完成必要年月日。';}
-    else if(!window.MemberPhone?.compose(els.profileCountryCode.value,els.profilePhone.value)){title='輸入練習手機';description='用原電話欄位輸入練習號碼 0912000000，不需真個資。';}
-    else if(state.phoneVerificationRequired&&!practice.otpSentTo){title='模擬發送驗證碼';description='按原發送簡訊按鈕，不會發真簡訊。';}
+    else if(phoneHint){title='輸入練習手機';description=phoneHint;}
+    else if(state.phoneVerificationRequired&&!practice.otpSentTo){title='模擬發送驗證碼';description='按「模擬發送驗證碼」練習，不會發真簡訊。';}
     else if(state.phoneVerificationRequired&&els.profilePhoneCode.value.trim()!=='123456'){title='輸入練習驗證碼';description='請在原驗證碼欄輸入 123456。';}
     else if(!els.joinTermsAccepted.checked){title='閱讀會員條款';description='閱讀原條款並勾選同意。';}
     else{title='核對並送出';description='核對資料後按原加入會員按鈕，將顯示模擬結果。';}
@@ -472,8 +554,13 @@
   }
 
   function renderPhoneVerificationControls() {
+    window.MemberPhone?.markSmsRegions?.(els.profileCountryCode, state.phoneVerificationRequired, state.profile?.phoneVerificationCountryCodes);
     els.profilePhoneVerification.classList.toggle('hidden', !state.phoneVerificationRequired);
-    if (!state.phoneOtpSending) {
+    if (nativeSignupPractice?.kind === 'memberSetup') {
+      window.MemberPhone?.pauseSmsCountdown?.(els.profilePhoneSendCodeButton);
+      els.profilePhoneSendCodeButton.disabled = false;
+      els.profilePhoneSendCodeButton.textContent = '模擬發送驗證碼';
+    } else if (!state.phoneOtpSending) {
       window.MemberPhone?.renderSmsCooldownButton?.(els.profilePhoneSendCodeButton,
         state.phoneOtpSentTo ? '重新發送驗證碼' : '發送簡訊驗證碼');
     }
@@ -483,6 +570,7 @@
   }
 
   function resetPhoneVerificationForChangedNumber() {
+    if (signupScopeExpired) return;
     if (nativeSignupPractice) {
       const phone=window.MemberPhone?.compose(els.profileCountryCode.value,els.profilePhone.value)||'';
       if(nativeSignupPractice.otpSentTo&&nativeSignupPractice.otpSentTo!==phone){nativeSignupPractice.otpSentTo='';els.profilePhoneCode.value='';showPhoneVerificationMessage('教學：手機號碼變更，請重新模擬發送。');}
@@ -500,15 +588,21 @@
 
   async function sendPhoneVerificationCode() {
     const practice=nativeSignupPractice;
-    if(practice){
-      if(!practice.valid()||practice.completed||!state.phoneVerificationRequired)return;
-      const phone=window.MemberPhone?.compose(els.profileCountryCode.value,els.profilePhone.value)||'';
-      if(!phone)return showPhoneVerificationMessage('請先輸入正確且可接收簡訊的手機號碼。');
-      practice.otpSentTo=phone;els.profilePhoneCode.value='';showPhoneVerificationMessage('模擬簡訊已發送：請輸入練習驗證碼 123456，不會發送真簡訊。');els.profilePhoneCode.focus();renderNativeSignupGuide();return;
-    }
-    if (!state.phoneVerificationRequired || state.phoneOtpSending || window.MemberPhone?.smsCooldownRemaining?.() > 0) return;
+    if (signupScopeExpired || !state.phoneVerificationRequired || state.phoneOtpSending) return;
+    if (practice && (!practice.valid() || practice.completed || practice.kind !== 'memberSetup')) return;
+    if (!practice && window.MemberPhone?.smsCooldownRemaining?.() > 0) return;
     const phone = window.MemberPhone?.compose(els.profileCountryCode.value, els.profilePhone.value) || '';
     if (!phone) return showPhoneVerificationMessage('請先輸入正確且可接收簡訊的手機號碼。');
+    const smsError = window.MemberPhone?.smsValidationMessage?.(phone, state.profile?.phoneVerificationCountryCodes);
+    if (smsError) return showPhoneVerificationMessage(smsError);
+    if (practice) {
+      practice.otpSentTo = phone;
+      els.profilePhoneCode.value = '';
+      showPhoneVerificationMessage('模擬簡訊已發送：請輸入練習驗證碼 123456，不會發送真簡訊。');
+      els.profilePhoneCode.focus();
+      renderNativeSignupGuide();
+      return;
+    }
     state.phoneOtpSending = true;
     const finishFeedback = window.AsyncActionFeedback?.begin('正在發送手機驗證碼…');
     els.profilePhoneSendCodeButton.disabled = true;
@@ -541,6 +635,7 @@
 
   async function saveProfile(event) {
     event.preventDefault();
+    if (signupScopeExpired) return;
     const practice=nativeSignupPractice;
     if(practice&&(!practice.valid()||practice.completed||practice.kind!=='memberSetup'))return;
     if (state.profileSaveLocked) return showUncertainSaveMessage();
@@ -555,6 +650,8 @@
     if (!/^\d{4}-\d{2}-\d{2}$/.test(birthday)) return showJoinFieldError(els.profileBirthdayPickerButton,'請填寫正確的生日。');
     if (!phone) return showJoinFieldError(els.profileCountryCode.value ? els.profilePhone : els.profileCountryCode,'請選擇國碼並填寫正確的電話號碼。');
     if (state.phoneVerificationRequired) {
+      const smsError = window.MemberPhone?.smsValidationMessage?.(phone, state.profile?.phoneVerificationCountryCodes);
+      if (smsError) return showJoinFieldError(smsError.includes('尚未開放') ? els.profileCountryCode : els.profilePhone, smsError);
       if ((practice?practice.otpSentTo:state.phoneOtpSentTo) !== phone) return showJoinFieldError(els.profilePhoneSendCodeButton,'請先發送此手機號碼的簡訊驗證碼。');
       if (!/^[0-9]{6}$/.test(String(els.profilePhoneCode.value || '').trim())) {
         return showJoinFieldError(els.profilePhoneCode,'請輸入收到的簡訊驗證碼。');
@@ -607,6 +704,7 @@
       } else {
         const field=({INVALID_SURNAME:els.profileSurname,INVALID_SALUTATION:els.profileSalutation,
           INVALID_BIRTHDAY:els.profileBirthdayPickerButton,INVALID_PHONE:els.profilePhone,
+          PHONE_COUNTRY_UNAVAILABLE:els.profileCountryCode,PHONE_MOBILE_REQUIRED:els.profilePhone,
           TERMS_CONSENT_REQUIRED:els.joinTermsAccepted,PHONE_OTP_INVALID:els.profilePhoneCode,
           PHONE_OTP_EXPIRED:els.profilePhoneSendCodeButton})[error?.code];
         const message=error?.message || '資料暫時無法儲存，請稍後再試。';
@@ -620,6 +718,9 @@
   }
 
   function updateTerms(terms) {
+    // Restore any non-practice draft first, then reset consent for the new version.
+    if (nativeSignupPractice && !sameTermsVersion(state.terms, terms)) nativeSignupPractice.stop(false);
+    if (signupScopeExpired) return;
     state.terms = terms || null;
     for (const prefix of ['join', 'renew']) {
       els[prefix + 'TermsSummary'].textContent = terms ? `${terms.summary || terms.title}（版本 ${terms.version}）` : '目前尚無有效會員條款，請聯繫管理員。';
@@ -712,6 +813,7 @@
 
   async function acceptRenewedTerms(event) {
     event.preventDefault();
+    if (signupScopeExpired) return;
     const practice=nativeSignupPractice;
     if(practice&&(!practice.valid()||practice.completed||practice.kind!=='memberTerms'))return;
     els.renewTermsMessage.classList.add('hidden');
