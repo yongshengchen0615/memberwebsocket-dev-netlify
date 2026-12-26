@@ -49,10 +49,12 @@
     const current = tiers.find(tier => tier?.key === currentKey);
     const currentThreshold = configuredMinutes(current?.requiredServiceMinutes);
     const knownCurrent = configuredMinutes(raw.currentRequiredServiceMinutes);
-    if (currentThreshold !== null && knownCurrent !== null && currentThreshold !== knownCurrent) return '';
+    // Missing catalogue settings cannot be confused with the legacy profile's
+    // default of zero. Only a real configured threshold, including explicit 0,
+    // makes the member's old progress eligible to be displayed.
+    if (currentThreshold === null || (knownCurrent !== null && currentThreshold !== knownCurrent)) return '';
     if (raw.isHighestTier === true) {
-      return !raw.nextTierKey && !raw.nextTierLabel && (currentThreshold !== null || currentKey === 'platinum')
-        ? '已達最高階級' : '';
+      return !raw.nextTierKey && !raw.nextTierLabel ? '已達最高階級' : '';
     }
     const next = tiers.find(tier => tier?.key === raw.nextTierKey);
     const nextThreshold = configuredMinutes(next?.requiredServiceMinutes);
@@ -61,8 +63,9 @@
     const nextName = String(raw.nextTierLabel || '').trim();
     // A refreshed merchant catalogue can be newer than the member profile.
     // Hide a contradictory estimate until the profile itself is refreshed.
-    if (!nextName || knownNext === null || remaining === null ||
-        (nextThreshold !== null && nextThreshold !== knownNext)) return '';
+    if (!nextName || knownCurrent === null || nextThreshold === null ||
+        knownNext === null || remaining === null || remaining > knownNext ||
+        nextThreshold !== knownNext || String(next.label || '').trim() !== nextName) return '';
     return remaining === 0 ? '已達 ' + nextName + ' 門檻，請重新整理確認'
       : '距 ' + nextName + ' 還差 ' + remaining + ' 分鐘';
   }

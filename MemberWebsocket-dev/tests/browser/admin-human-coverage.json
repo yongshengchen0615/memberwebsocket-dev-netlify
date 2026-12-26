@@ -1,4 +1,5 @@
 {
+  "monthlyTierThreshold446Review": "2026-12-26 #446 第一切片：會員五頁只更新共用資源版本；實際同店月優惠新增已設定門檻、本人原有下一階差額，收合零請求、未開啟與既有權限保留。不變動管理端日曆工作流、日曆讀取或預約／集點／活動資格。新增 AC446-001～004 以及 member-monthly-thresholds-446.spec.cjs 真實瀏覽器 320／390／1024px 亮暗、鍵盤與長名稱；候選同版驗證待完成，不替代現有旅程。",
   "memberJoin444Review": "2026-12-25：僅舊會員申請服務端入口在原首次入會交易成功後讀回已保存資料，不以舊資料重寫 joined_at；原管理端會員名冊、條款設定、等級、工作流程、角色及權限不改。AC444-009 實際舊入口重現二次寫入並修正，會員表單及 #851 原返回旅程另走 member-join-terms 與 member-join-routing；首次入會同店已驗證管理員通知由單獨佇列及既有背景工作執行，AC444-003/004/005/006/007/008/010 核對交易、跨商家、重試與失敗隔離，無真實 LINE。原 admin-human 節點及斷言保留；此紀錄不替代同版遠端檢查。",
   "platformStartupShell455Review": "2026-12-26 #455：總管理端登入提示在商家共用程式延遲時仍需先顯示。原同步程式僅移至頁尾，內容及其他程式順序、身份驗證與工作區原隱藏狀態不改。兩個隔離 Chromium 角色案例先重現登入提示不可見，修改後待完整測試；既有 63 管理旅程不減少。",
   "monthlyDisclosureCompactReview": "2026-12-26 #456：同版實際截圖於320窄版、288px卡片顯示箭頭孤立換行。只更新共用五頁快取及窄版收合箭頭與操作文字同一區；原頁面授權、票券、活動、日曆與預約流程及原瀏覽器案例保留，另加亮色320及實際箭頭定位斷言，候選待遠端驗證。",
@@ -247,7 +248,7 @@
     "admin/frontdesk-settings/frontdesk-settings-page.js": "05b93c07dd5ad8279edf2ebc13c5dae9e903636bddc782a1d185132c9e666ab4",
     "admin/frontdesk-settings/frontdesk-settings-page.css": "a7ab53c049696b81d03a7f16875061450def8419f92978be5f9dcbb5dab21772",
     "admin/calendar-scope-rules.js": "ccc0f6ae94860582563fe1e053a3a6e93856cd822cc7fe7c394b76d73f0d9513",
-    "calendar/index.html": "00431dd32321940092dfc8333ec99720d3939f563e5b286c6cc640de5edf15d4",
+    "calendar/index.html": "3341dec715aad9ea5ed55aee4ba94f07a559762d02909f7d2a1c9a7406dc6aa3",
     "calendar/app.js": "98711f640fb90e62d2c30af9189d4071af1c7efd5180e3e8c4c7fc5771d2877e",
     "supabase/functions/member-calendar-api/index.ts": "8da26c98d3bbbebf53d3b2594990c19f6ad6618b6d878724b56d55f6352dd659",
     "admin/calendar-navigation.js": "f20139b4a083fb7578f101fe0933212fe576f29e20859a54c5190929cba0ebe2",
@@ -497,7 +498,7 @@
     {
       "id": "calendar.24",
       "module": "calendar",
-      "name": "會員活動專屬日曆前後月、今天、整格日期帶入與編輯器；會員端日曆階級進度隱藏、月優惠保留，由 ui-layout.spec.cjs 的會員端 Chromium 行為檢查確認",
+      "name": "會員活動專屬日曆前後月、今天、整格日期帶入與編輯器；會員端日曆階級進度隱藏、月優惠保留，由 ui-layout.spec.cjs 的會員端 Chromium 行為檢查確認；本月階級優惠門檻與本人差額另由 member-monthly-thresholds-446.spec.cjs、monthly_tier_threshold_446.test.js 核對，原旅程保持。",
       "cases": [
         "CALENDAR_NAV",
         "RUNNER_ADMIN_CALENDAR_NAVIGATION"

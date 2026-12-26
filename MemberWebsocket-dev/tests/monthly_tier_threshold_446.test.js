@@ -73,6 +73,17 @@ test('AC446-003: highest, exact boundary, absent data and mismatched newer thres
  await absent.bind(own({tierProgress:undefined}));assert.equal(absent.query('.member-monthly-tab-threshold').length,0);assert.deepEqual(absent.progress(),[]);
  const changed=harness({month:'2026-11',tiers:tiers.map(t=>t.key==='silver'?{...t,requiredServiceMinutes:900}:t)});
  await changed.bind(own());assert.deepEqual(changed.progress(),[],'do not mix older profile delta with newer merchant threshold');
+ const missingNext=harness({month:'2026-11',tiers:tiers.map(t=>t.key==='silver'?{...t,requiredServiceMinutes:null}:t)});
+ await missingNext.bind(own({tierProgress:{...own().tierProgress,nextRequiredServiceMinutes:0,remainingServiceMinutes:0}}));
+ assert.deepEqual(missingNext.progress(),[],'legacy default zero is not an explicitly configured next threshold');
+ const missingCurrent=harness({month:'2026-11',tiers:tiers.map(t=>t.key==='general'?{...t,requiredServiceMinutes:null}:t)});
+ await missingCurrent.bind(own());assert.deepEqual(missingCurrent.progress(),[],'legacy default zero is not a configured current threshold');
+ const missingHighest=harness({month:'2026-11',tiers:tiers.map(t=>t.key==='platinum'?{...t,requiredServiceMinutes:null}:t)});
+ await missingHighest.bind(own({tierKey:'platinum',tier:'白金會員',tierProgress:{isHighestTier:true}}));
+ assert.deepEqual(missingHighest.progress(),[],'an absent highest threshold cannot advertise completion');
+ const explicitZero=harness({month:'2026-11',tiers:tiers.map(t=>t.key==='silver'?{...t,requiredServiceMinutes:0}:t)});
+ await explicitZero.bind(own({tierProgress:{...own().tierProgress,nextRequiredServiceMinutes:0,remainingServiceMinutes:0}}));
+ assert.deepEqual(explicitZero.progress(),['已達 銀級會員 門檻，請重新整理確認','已達 銀級會員 門檻，請重新整理確認'],'explicit configured zero remains valid');
 });
 test('AC446-004: keyboard-friendly current tab data and disabled member rules retain scope on all five portals',async()=>{
  for(const surface of ['member','points','event','calendar','booking']){
