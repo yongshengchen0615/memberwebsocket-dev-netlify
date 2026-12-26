@@ -1171,6 +1171,7 @@ for(const group of [false,true])test('R3 native original booking '+(group?'group
   if(group)await first.locator('.participant-technician-field select').selectOption('tech-foot');
   await first.locator('#servicePicker .service-category-trigger').first().click();
   await first.getByRole('button',{name:'增加 腳底服務'}).click();
+  await page.evaluate(()=>{window.qaStalePracticeCategory=document.querySelector('#servicePicker .service-category-trigger');});
   await first.locator('[data-participant-note="0"]').fill('只在教學畫面顯示的測試備註');
   if(group){
    await page.getByRole('button',{name:'增加第二位預約人'}).click();
@@ -1210,6 +1211,10 @@ for(const group of [false,true])test('R3 native original booking '+(group?'group
    await page.locator('#calendarGrid [data-date="'+h.open+'"]').click();
    await page.locator('#startDayBookingButton').click();
    await expect(page.locator('[data-participant-note="0"]')).toHaveValue('');
+   await expect(page.locator('#servicePicker .service-category-trigger').first()).toHaveAttribute('aria-expanded','false');
+   expect(await page.evaluate(()=>{const old=window.qaStalePracticeCategory;if(!old||old.isConnected)return false;old.click();return true;})).toBe(true);
+   // Re-render via the original category-independent technician selector to expose any stale Map write.
+   const tech=page.locator('.participant-card[data-participant-index="0"] .participant-technician-field select');await tech.selectOption('tech-foot');await tech.selectOption('');
    await expect(page.locator('#servicePicker .service-category-trigger').first()).toHaveAttribute('aria-expanded','false');
    const streamsBefore=await page.evaluate(()=>fixtureSlotStreams.length);
    await page.locator('#servicePicker .service-category-trigger').first().click();
