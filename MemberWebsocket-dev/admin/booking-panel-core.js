@@ -2858,6 +2858,11 @@
     };
     const roster = settings.technicianHoursEnabled === true;
     const primaryId = state.booking.primaryTechnicianId;
+    const modernDesignation = Array.isArray(settings.primaryTechnicianIds);
+    const designationIds = modernDesignation
+      ? [...new Set(settings.primaryTechnicianIds.filter(id => typeof id === 'string' && id))]
+      : [primaryId].filter(Boolean);
+    const designationLabel = modernDesignation ? '活動專屬技師' : '主要技師';
     const maxPeople = Math.min(10, Math.max(1, Number(settings.maxPartySize) || 1));
     const technicians = (state.booking.technicians || []).filter(tech => tech.isActive !== false);
     const minDate = addDays(today, Number(settings.minAdvanceDays || 0));
@@ -2902,8 +2907,10 @@
     const message = form.querySelector('[data-modal-message]');
     const salutationInput = form.querySelector('[data-phone-salutation]');
     const makePerson = (gender, technician = '') => ({ gender, technician, items: new Map() });
-    const primaryIsActive = primaryId && technicians.some(tech => String(tech.technicianId || tech.id || '') === primaryId);
-    const people = [makePerson('male', roster && primaryIsActive ? primaryId : '')];
+    const activeDesignations = technicians.filter(tech => designationIds.includes(String(tech.technicianId || tech.id || '')));
+    const fixedDesignationId = designationIds.length === 1 && activeDesignations.length === 1
+      ? String(activeDesignations[0].technicianId || activeDesignations[0].id || '') : '';
+    const people = [makePerson('male', roster ? fixedDesignationId : '')];
     const selected = people[0].items;
     const genderPending = person => Boolean(person && people.length > 1 && !['male', 'female'].includes(person.gender));
     const salutationLabel = salutationInput.closest('label');
@@ -2916,14 +2923,19 @@
     const techId = tech => String(tech.technicianId || tech.id || '');
     const isOnsite = value => value === '$onsite' || value === '$onsiteFemale';
     const singlePrimaryRequired = () => roster && people.length === 1 && settings.requirePrimaryTechnician === true;
-    const primaryStaff = technicians.find(tech => techId(tech) === primaryId);
+    const soleDesignation = () => designationIds.length <= 1;
+    const primaryStaff = activeDesignations.find(tech => techId(tech) === fixedDesignationId);
+    const selectedPrimaryStaff = person => activeDesignations.find(tech => techId(tech) === person?.technician) || primaryStaff;
     const serviceAllowedForPerson = (person, service) => !person || !singlePrimaryRequired() ||
-      technicianOffersService(primaryStaff, person.gender, service);
+      (selectedPrimaryStaff(person)
+        ? technicianOffersService(selectedPrimaryStaff(person), person.gender, service)
+        : modernDesignation && !soleDesignation() && activeDesignations.some(tech => technicianOffersService(tech, person.gender, service)));
     function discardIncompatiblePrimaryServices(person) {
-      if (!primaryStaff) return false;
+      const staff = selectedPrimaryStaff(person);
+      if (!staff) return false;
       let removed = false;
       for (const service of personServices(person)) {
-        if (!technicianOffersService(primaryStaff, person.gender, service)) {
+        if (!technicianOffersService(staff, person.gender, service)) {
           person.items.delete(service.serviceId);
           removed = true;
         }
@@ -2986,25 +2998,30 @@
         staff.dataset.phoneTechnician = '';
         staff.dataset.phoneFocus = 'technician';
         staff.setAttribute('aria-label', '第 ' + (index + 1) + ' 位預約人的技師');
-        const locked = singlePrimaryRequired();
-        if (!locked) putOption(staff, '', '請選擇技師');
-        else person.technician = primaryStaff ? primaryId : '';
+        const designatedOnly = singlePrimaryRequired();
+        const locked = designatedOnly && soleDesignation();
+        if (!locked) {
+          putOption(staff, '', designatedOnly ? '請選擇' + designationLabel : '請選擇技師');
+          if (designatedOnly && person.technician && !designationIds.includes(person.technician)) person.technician = '';
+        } else person.technician = primaryStaff ? fixedDesignationId : '';
         const female = requiresFemale(person);
         const onsiteValue = female ? '$onsiteFemale' : '$onsite';
         const onsiteAllowed = female ? settings.allowMemberOnsiteFemale === true : settings.allowMemberOnsiteGeneral === true;
         if (isOnsite(person.technician) && person.technician !== onsiteValue) person.technician = onsiteAllowed ? onsiteValue : '';
-        if (!locked && onsiteAllowed) putOption(staff, onsiteValue, female ? '現場安排女技師' : '現場安排');
-        for (const tech of locked ? (primaryStaff ? [primaryStaff] : []) : availableStaff(person)) {
+        if (!designatedOnly && onsiteAllowed) putOption(staff, onsiteValue, female ? '現場安排女技師' : '現場安排');
+        const staffChoices = locked ? (primaryStaff ? [primaryStaff] : []) :
+          availableStaff(person).filter(tech => !designatedOnly || designationIds.includes(techId(tech)));
+        for (const tech of staffChoices) {
           const id = techId(tech);
           const gender = tech.gender === 'male' ? '（男）' : tech.gender === 'female' ? '（女）' : '';
           const taken = people.some(other => other !== person && other.technician === id);
-          const primary = id === primaryId ? '（主要技師）' : '';
+          const primary = designationIds.includes(id) ? '（' + designationLabel + '）' : '';
           putOption(staff, id, String(tech.name || '技師') + gender + primary + (taken ? '，另一位已選' : ''), taken);
         }
         if (person.technician && !Array.from(staff.options).some(option => option.value === person.technician)) {
           putOption(staff, person.technician, '原選技師或現場安排不符合規則，請重選', true);
         }
-        if (locked && !primaryStaff) putOption(staff, '', '主要技師目前無法預約');
+        if (designatedOnly && !staffChoices.length) putOption(staff, '', designationLabel + '目前無法預約');
         staff.value = person.technician;
         staff.disabled = locked || genderPending(person);
         staff.addEventListener('change', () => {
@@ -3049,16 +3066,20 @@
           remove.textContent = '移除這位';
           remove.setAttribute('aria-label', '移除第 ' + (index + 1) + ' 位預約人');
           remove.addEventListener('click', () => {
-            const removedPrimary = settings.requirePrimaryTechnician === true && primaryId &&
-              person.technician === primaryId;
+            const removedPrimary = settings.requirePrimaryTechnician === true && designationIds.includes(person.technician);
             people.splice(index, 1);
             const first = people[0];
-            if (removedPrimary && !people.some(guest => guest.technician === primaryId)) {
-              first.technician = primaryStaff ? primaryId : '';
-              const removedItems = discardIncompatiblePrimaryServices(first);
-              first.primaryChangeNotice = primaryStaff
-                ? '第一位已改為主要技師。' + (removedItems ? '已移除不符合的服務，請重新選擇。' : '請重新選擇預約時段。')
-                : '主要技師目前不可預約，請確認技師設定。';
+            if (removedPrimary && !people.some(guest => designationIds.includes(guest.technician))) {
+              if (soleDesignation()) {
+                first.technician = primaryStaff ? fixedDesignationId : '';
+                const removedItems = discardIncompatiblePrimaryServices(first);
+                first.primaryChangeNotice = primaryStaff
+                  ? '第一位已改為' + designationLabel + '。' + (removedItems ? '已移除不符合的服務，請重新選擇。' : '請重新選擇預約時段。')
+                  : designationLabel + '目前不可預約，請確認技師設定。';
+              } else {
+                if (people.length === 1) first.technician = '';
+                first.primaryChangeNotice = '請至少選擇一位' + designationLabel + '，再重新選擇預約時段。';
+              }
               updatePeople();
               refreshSlots();
               const notice = peopleList.firstElementChild?.querySelector('[data-phone-primary-notice]');
@@ -3079,12 +3100,14 @@
         peopleList.children[focusIndex]?.querySelector('[data-phone-focus="' + focusKey + '"]')?.focus({ preventScroll: true });
       }
     }
-    const technicianIsValid = person => Boolean(person.technician) && (isOnsite(person.technician)
+    const technicianIsValid = person => Boolean(person.technician) &&
+      (!singlePrimaryRequired() || designationIds.includes(person.technician)) && (isOnsite(person.technician)
       ? (requiresFemale(person) ? settings.allowMemberOnsiteFemale === true : settings.allowMemberOnsiteGeneral === true)
       : availableStaff(person).some(tech => techId(tech) === person.technician));
     const personComplete = person => person.items.size && person.gender && technicianIsValid(person);
-    const validPeople = () => people.every(personComplete) &&
-      (settings.requirePrimaryTechnician !== true || people.some(person => person.technician === primaryId));
+    const designationSatisfied = () => settings.requirePrimaryTechnician !== true ||
+      people.some(person => designationIds.includes(person.technician));
+    const validPeople = () => people.every(personComplete) && designationSatisfied();
     const serviceTarget = roster ? null : form.querySelector('[data-phone-service-target]');
     const missingFields = () => {
       if (!form.isConnected) return [];
@@ -3101,6 +3124,10 @@
             const element = row?.querySelector('.service-picker-fieldset');
             if (element) missing.push({ element, message: label + '服務項目。' });
           }
+        }
+        if (modernDesignation && people.every(personComplete) && !designationSatisfied()) {
+          const element = peopleList.firstElementChild?.querySelector('[data-phone-focus="technician"]');
+          if (element) missing.push({ element, message: '請至少選擇一位' + designationLabel + '。' });
         }
       } else if (!selected.size && services.length) {
         missing.push({ element: serviceTarget, message: '請選擇服務項目。' });
@@ -3422,7 +3449,9 @@
       loadingSlots = Boolean((roster ? validPeople() : selected.size) && date && dateInput.validity.valid);
       phoneRequiredGuard?.refresh();
       slotHint.textContent = loadingSlots ? '正在取得可預約時段…' : roster
-        ? '請逐位選好項目、性別及符合規則的技師或現場安排，再選日期。'
+        ? (modernDesignation && people.every(personComplete) && !designationSatisfied()
+          ? '請至少選擇一位' + designationLabel + '。'
+          : '請逐位選好項目、性別及符合規則的技師或現場安排，再選日期。')
         : '請先選擇預約項目與日期。';
       showDuration();
       updateSubmit();

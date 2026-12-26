@@ -11,10 +11,21 @@ export function memberTechnicianIds(member) {
 export function memberTechnicianAllowed(allowed,id){
  return allowed===null || validId(id)&&allowed.has(id.toLowerCase());
 }
+// A present array is authoritative; omitted/null preserves legacy scalar readers.
+// Stored IDs are validated by the shop-scoped setting guard.
+export function activityExclusiveTechnicianIds(settings){
+ const value=settings?.primary_technician_ids;
+ if(value==null)return validId(settings?.primary_technician_id)?[settings.primary_technician_id.toLowerCase()]:[];
+ if(!Array.isArray(value)||value.some(id=>!validId(id)))return [];
+ return [...new Set(value.map(id=>id.toLowerCase()))];
+}
+export function hasActivityExclusiveTechnicianList(settings){
+ return settings?.primary_technician_ids!=null;
+}
 // Derive the member policy from the verified member row only. Never accept a
 // client-supplied setting or mutate the shared merchant configuration.
 export function memberBookingPrimarySettings(settings,member){
- const designated=validId(settings?.primary_technician_id);
+ const designated=activityExclusiveTechnicianIds(settings).length>0;
  const override=member?.booking_require_primary_technician;
  const required=designated && (override===true || (override!==false && settings?.require_primary_technician===true));
  return {...settings,require_primary_technician:required,member_primary_optional:designated && override===false};
@@ -25,7 +36,7 @@ export function memberBookingPrimarySettings(settings,member){
 // service/gender mode and availability are validated by the group paths.
 export function memberGuestOnsiteOptionsAllowed(allowed,settings){
  return allowed===null || (settings?.require_primary_technician===true || settings?.member_primary_optional===true) &&
-  Number(settings?.max_party_size)>=2 && memberTechnicianAllowed(allowed,settings?.primary_technician_id) &&
+  Number(settings?.max_party_size)>=2 && activityExclusiveTechnicianIds(settings).some(id=>memberTechnicianAllowed(allowed,id)) &&
   (settings?.allow_member_onsite_general===true || settings?.allow_member_onsite_female===true);
 }
 export function memberGroupTechnicianAllowed(allowed,id,settings,participants,index){
@@ -34,7 +45,7 @@ export function memberGroupTechnicianAllowed(allowed,id,settings,participants,in
   participants.length>=2 && participants.length<=Number(settings.max_party_size) &&
   Number.isInteger(index) && index>0 && index<participants.length &&
   typeof participants[0]?.technicianId==='string' &&
-  participants[0].technicianId.toLowerCase()===String(settings.primary_technician_id).toLowerCase();
+  activityExclusiveTechnicianIds(settings).includes(participants[0].technicianId.toLowerCase());
 }
 export function filterMemberTechnicians(rows,allowed){
  return allowed===null?rows:rows.filter(row=>memberTechnicianAllowed(allowed,row.id));

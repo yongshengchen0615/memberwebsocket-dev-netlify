@@ -652,9 +652,11 @@
         ? '此技師目前沒有可預約的項目' : '目前沒有開放的預約項目';
 
     renderSelectedServices();
-    window.BookingBenefits?.setServiceContext?.(
-      bookingBenefitServiceContext()
-    );
+    // A group already publishes its scoped amounts and party size. Replacing them
+    // with the first participant alone can revoke a valid ticket during a repaint.
+    if ((window.BookingGroupUI?.partySize?.() ?? 1) === 1) {
+      window.BookingBenefits?.setServiceContext?.(bookingBenefitServiceContext());
+    }
   }
 
   function createServiceChoiceRow(service) {

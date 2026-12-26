@@ -2950,3 +2950,99 @@ for(const id of ['bookingAdminSettingsSubtab','bookingAdminStandardMode'])test(`
   await p.evaluate(tab=>document.getElementById(tab).click(),id);await expect(modal).toBeHidden();
   expect(calls(info.fixture,'admin.booking.completed.preview')).toHaveLength(0);expect(calls(info.fixture,'admin.booking.completed.correct')).toHaveLength(0);
 });
+
+test('AC505-064 — activity-exclusive roster accepts multiple active choices and retains selection after save/reload',async({page:p},info)=>{
+ info.fixture.settings.primaryTechnicianIds=['tech-1'];
+ await p.setViewportSize?.({width:320,height:740});await booking(p,'bookingAdminTechniciansSubtab');
+ const group=p.locator('#bookingAdminActivityExclusiveTechnicians');
+ const a=group.locator('input[value="tech-1"]'),b=group.locator('input[value="tech-2"]');
+ await expect(a).toBeChecked();await expect(b).not.toBeChecked();
+ await b.check();await click(p,'bookingAdminSavePartySizeButton');
+ await expect.poll(()=>info.fixture.settings.primaryTechnicianIds).toEqual(['tech-1','tech-2']);
+ await click(p,'bookingAdminResourceRefreshButton');await expect(b).toBeChecked();
+ await expect(p.locator('.booking-admin-technician-row').filter({hasText:'QA secondary'})).toContainText('活動專屬技師');
+ await a.uncheck();await b.uncheck();await click(p,'bookingAdminSavePartySizeButton');
+ await expect.poll(()=>info.fixture.settings.primaryTechnicianIds).toEqual([]);
+ if(typeof p.setViewportSize==='function')expect(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});
+test('AC505-065 — Member360 all designated technicians locked, individual exemption remains editable',async({page:p},info)=>{
+ info.fixture.settings.primaryTechnicianIds=['tech-1','tech-2'];
+ info.fixture.members[0].allowedTechnicianIds=['tech-1'];
+ await p.setViewportSize?.({width:320,height:740});await openMember360(p);
+ await p.getByRole('button',{name:'可預約技師',exact:true}).click();
+ const panel=p.getByRole('region',{name:'指定會員可預約技師'});
+ const mandatory=panel.locator('form > label').filter({hasText:'必須預約活動專屬技師'}).locator('input');
+ const a=panel.locator('fieldset input[value="tech-1"]'),b=panel.locator('fieldset input[value="tech-2"]');
+ await expect(mandatory).toBeChecked();await expect(a).toBeChecked();await expect(a).toBeDisabled();
+ await expect(b).toBeChecked();await expect(b).toBeDisabled();
+ // Opening the panel never widens historical individual access; only explicit save may.
+ expect(info.fixture.members[0].allowedTechnicianIds).toEqual(['tech-1']);
+ await mandatory.uncheck();await expect(b).toBeEnabled();await b.uncheck();
+ await panel.getByRole('button',{name:'儲存',exact:true}).click();await expect(panel.getByRole('status')).toContainText('已儲存');
+ expect(info.fixture.members[0].allowedTechnicianIds).toEqual(['tech-1']);expect(info.fixture.members[0].requirePrimaryTechnicianOverride).toBe(false);
+});
+
+test('AC505-072 — admin phone exposes all designated choices without forcing the first and accepts any designated participant',async({page:p},info)=>{
+ Object.assign(info.fixture.settings,{technicianHoursEnabled:true,requirePrimaryTechnician:true,primaryTechnicianId:'tech-1',
+  primaryTechnicianIds:['tech-1','tech-2'],maxPartySize:2,allowMemberOnsiteGeneral:true,allowMemberOnsiteFemale:true});
+ info.fixture.technicians[0].gender='male';info.fixture.technicians[1].gender='female';
+ info.fixture.technicians.push({technicianId:'tech-3',name:'QA ordinary',sortOrder:2,isActive:true,updatedAt:version,gender:'male'});
+ await p.setViewportSize?.({width:375,height:780});await booking(p,'bookingAdminQueueSubtab');
+ await click(p,'bookingAdminPhoneCreateButton');const form=p.locator('[data-phone-booking-form]');
+ const first=form.locator('[data-phone-participant="1"]'), staff=first.locator('[data-phone-technician]');
+ await expect(staff).toBeEnabled();await expect(staff).toHaveValue('');
+ await expect(staff.locator('option[value="tech-1"]')).toContainText('活動專屬技師');
+ await expect(staff.locator('option[value="tech-2"]')).toContainText('活動專屬技師');
+ await expect(staff.locator('option[value="tech-3"]')).toHaveCount(0);
+ await staff.selectOption('tech-2');await expect(staff).toHaveValue('tech-2');
+ if(p.mouse?.wheel)await first.locator('.service-category-trigger').click();
+ await first.locator('button[aria-label="增加 QA service"]').click();
+ await form.getByRole('button',{name:'新增預約人',exact:true}).click();
+ await staff.selectOption('tech-3');
+ const second=form.locator('[data-phone-participant="2"]');
+ await second.locator('select[aria-label="第 2 位預約人的性別"]').selectOption('female');
+ await second.locator('[data-phone-technician]').selectOption('tech-2');
+ if(p.mouse?.wheel)await second.locator('.service-category-trigger').click();
+ await second.locator('button[aria-label="增加 QA service"]').click();
+ const date=new Date(Date.parse(today()+'T00:00Z')+86400000).toISOString().slice(0,10);
+ await form.locator('[data-phone-date]').fill(date);
+ const slot=form.locator('button[aria-label="09:00–09:40，可選擇"]');await expect(slot).toBeEnabled();await slot.click();
+ await form.getByRole('button',{name:'確認登記',exact:true}).click();await expect(form).toBeHidden();
+ expect(calls(info.fixture,'admin.booking.phone.create').at(-1).payload.participants.map(row=>row.technicianId)).toEqual(['tech-3','tech-2']);
+});
+
+test('AC505-076 — snapshot manual review requires an explicit choice among multiple designated technicians and accepts C then B',async({page:p},info)=>{
+  await p.setViewportSize?.({width:390,height:844});
+  info.fixture.settings.primaryTechnicianIds=['tech-1','tech-2'];
+  info.fixture.settings.maxPartySize=2;
+  info.fixture.technicians.push({technicianId:'tech-3',name:'QA ordinary C',sortOrder:2,isActive:true,updatedAt:version});
+  await seedAccessible(p,info.fixture);
+  const people=p.locator('[data-snapshot-participant]');
+  const first=people.nth(0).locator('[data-technician-select]');
+  await expect(first).toHaveValue('');
+  await expect(first.locator('option[value="tech-2"]')).toContainText('活動專屬技師');
+  await selectSnapshotService(p);
+  await fill(p,'accessibleAdminDate',today());await fill(p,'accessibleAdminTime','10:03');
+  await click(p,'accessibleAdminSubmit');
+  await expect(p.locator('#accessibleAdminModal')).toBeVisible();
+  expect(calls(info.fixture,'admin.booking.receipt.register')).toHaveLength(0);
+  await p.getByRole('button',{name:'增加第二位預約人',exact:true}).click();
+  await expect(people).toHaveCount(2);
+  await people.nth(0).locator('summary').click();
+  await first.selectOption('tech-3');
+  await people.nth(1).locator('summary').click();
+  await people.nth(1).locator('[data-technician-select]').selectOption('tech-2');
+  const row=people.nth(1).locator('[data-service-id="service-1"]');
+  const trigger=people.nth(1).locator('.booking-service-category').filter({has:p.locator('[data-service-id="service-1"]')}).locator('.service-category-trigger');
+  if(typeof p.setViewportSize==='function' && await trigger.isVisible() && await trigger.getAttribute('aria-expanded')==='false')await trigger.click();
+  await row.getByRole('button',{name:/增加/}).click();
+  await expect(row.locator('[data-service-check]')).toBeChecked();
+  await click(p,'accessibleAdminSubmit');
+  await expect(p.locator('#accessibleAdminModal')).toBeHidden();
+  const writes=calls(info.fixture,'admin.booking.receipt.register');
+  expect(writes).toHaveLength(1);
+  expect(writes[0].payload.participants).toEqual([
+    {technicianId:'tech-3',memberNote:'',items:[{serviceId:'service-1',minutes:30,quantity:1}]},
+    {technicianId:'tech-2',memberNote:'',items:[{serviceId:'service-1',minutes:30,quantity:1}]}
+  ]);
+});

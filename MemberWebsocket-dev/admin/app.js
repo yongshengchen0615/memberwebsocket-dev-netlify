@@ -1991,35 +1991,38 @@
         label.className='member-technician-enable';
         const enableText=document.createElement('span');enableText.textContent='只允許預約以下技師';
         label.append(enable,enableText);
-        const primaryId=typeof result.primaryTechnicianId==='string'&&result.technicians.some(t=>t?.technicianId===result.primaryTechnicianId)?result.primaryTechnicianId:'';
+        const modern=Array.isArray(result.primaryTechnicianIds);
+        const primaryIds=(modern?result.primaryTechnicianIds:[result.primaryTechnicianId]).filter((id,index,all)=>typeof id==='string'&&all.indexOf(id)===index&&result.technicians.some(t=>t?.technicianId===id));
+        const primaryId=primaryIds[0]||'';
+        const designationName=modern?'活動專屬技師':'主要技師';
         const primaryPreference=document.createElement('label');primaryPreference.className='member-technician-enable';
         const requirePrimary=document.createElement('input');requirePrimary.type='checkbox';
         requirePrimary.checked=Boolean(primaryId)&&record.requirePrimaryTechnician!==false;
-        const primaryText=document.createElement('span');primaryText.textContent='必須預約主要技師';primaryPreference.append(requirePrimary,primaryText);
+        const primaryText=document.createElement('span');primaryText.textContent='必須預約'+designationName;primaryPreference.append(requirePrimary,primaryText);
         let savedPrimary=requirePrimary.checked;
         const help=document.createElement('p');
         const updateHelp=()=>{help.textContent=primaryId
-          ?(requirePrimary.checked?'主要技師固定勾選。啟用限制後，可以另外選擇允許的技師。':'會員可選擇已開放的技師，不必預約主要技師。')+'不勾選技師限制代表不限。'
+          ?(requirePrimary.checked?designationName+'固定勾選。啟用限制後，可以另外選擇允許的技師。':'會員可選擇已開放的技師，不必預約'+designationName+'。')+'不勾選技師限制代表不限。'
           :'不勾選限制代表不限。啟用限制後，會員必須指定允許的技師；若沒有選擇任何技師，會員將無法線上預約。';};
         updateHelp();
         const choices=document.createElement('fieldset');choices.setAttribute('aria-label','允許的技師');
         const selected=new Set(record.allowedTechnicianIds||[]);
         const seen=new Set();
-        const roster=primaryId?[...result.technicians.filter(t=>t?.technicianId===primaryId),...result.technicians.filter(t=>t?.technicianId!==primaryId)]:result.technicians;
+        const roster=primaryIds.length?[...primaryIds.map(id=>result.technicians.find(t=>t?.technicianId===id)),...result.technicians.filter(t=>!primaryIds.includes(t?.technicianId))]:result.technicians;
         for(const item of roster){
           if(typeof item?.technicianId!=='string'||!item.technicianId||typeof item.name!=='string'||seen.has(item.technicianId))continue;
           seen.add(item.technicianId);
           const row=document.createElement('label');
           const check=document.createElement('input');check.type='checkbox';check.value=item.technicianId;
-          const primary=primaryId===item.technicianId;
+          const primary=primaryIds.includes(item.technicianId);
           check.checked=(primary&&requirePrimary.checked)||selected.has(item.technicianId);check.disabled=primary&&requirePrimary.checked;
           if(primary&&requirePrimary.checked)row.classList.add('member-technician-primary');
-          const name=document.createElement('span');name.textContent=primary?item.name+'（主要技師）':item.name;
+          const name=document.createElement('span');name.textContent=primary?item.name+'（'+designationName+'）':item.name;
           row.append(check,name);choices.append(row);
         }
         requirePrimary.addEventListener('change',()=>{
-          const primaryCheck=[...choices.querySelectorAll('input')].find(input=>input.value===primaryId);
-          if(primaryCheck){
+          const primaryChecks=[...choices.querySelectorAll('input')].filter(input=>primaryIds.includes(input.value));
+          for(const primaryCheck of primaryChecks){
             if(requirePrimary.checked)primaryCheck.checked=true;
             primaryCheck.disabled=requirePrimary.checked;
             primaryCheck.closest('label')?.classList.toggle('member-technician-primary',requirePrimary.checked);
