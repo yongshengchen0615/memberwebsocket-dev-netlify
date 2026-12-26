@@ -270,7 +270,7 @@ test('PG17 AC-PARTY-001..008: real booking eligibility, tenant isolation, defaul
     assert.ok((await get('select to_regprocedure($1) v',[future.runtime_schema+'.booking_benefit_items(uuid)'])).v);
   });
 
-  await t.test('AC505-067 booking-linked offers follow the owner actual exclusive selection without expanding companion ticket eligibility',async()=>{
+  await t.test('AC505-067 booking-linked offers follow the owner actual exclusive selection without expanding companion ticket eligibility',async(scopeTests)=>{
     // The preceding actual helper migration test cleared the merchant’s old
     // designation. Create real isolated bookings first, then configure the
     // multi-designation settings so legacy writer behavior is not bypassed.
@@ -329,6 +329,58 @@ test('PG17 AC-PARTY-001..008: real booking eligibility, tenant isolation, defaul
     const futureHelper=await get('select pg_get_functiondef($1::regprocedure) as definition',[future.runtime_schema+'.booking_benefit_primary(uuid)']);
     assert.match(futureHelper.definition,/primary_technician_ids/);
     assert.deepEqual((await get('select primary_technician_ids from '+future.runtime_schema+'.booking_settings where id=1')).primary_technician_ids,[]);
+
+    await h.db.exec(sql("20261226101200_booking_owner_exclusive_offer_scope.sql"));
+    // AC505-067 above documents the migration's original behavior. #448
+    // supersedes it only for the owner's booking-linked offers. Exercise the
+    // same real rows without replacing the booking writer or the tier trigger.
+    await scopeTests.test('AC448-012a no designation: keep the booking and base minutes, no tier credit, discounts or tickets',async()=>{
+      await h.db.query('insert into '+s+".calendar_items(calendar_item_id,title,item_type,status,starts_on,ends_on,allowed_tier_keys,created_by,updated_by) values($1,'QA owner eligibility','event','active',$2::date,$2::date,$3::text[],'system','system')",['CAL-'+uuid(),next,'{general}']);
+      const settle=async(id)=>{
+        await h.db.query('insert into '+s+".service_time_entries(entry_id,member_id,minutes,note,created_by,request_id) values("+s+".new_public_id('SE'),$1,30,'QA base minutes','system',$2)",[member,'qa-base-'+id]);
+        await h.db.query('insert into '+s+".booking_completion_settlements(booking_id,member_id,service_minutes,reward_details,completed_by) values($1,$2,30,'[]'::jsonb,'system')",[id,member]);
+        return (await h.db.query('select minutes from '+s+'.service_time_entries where request_id=$1 and member_id=$2',['booking-tier-activity:'+id,member])).rows;
+      };
+      const entry=await settle(companionSecond);
+      assert.deepEqual(entry,[],'no activity time credit when no technician is designated');
+      assert.equal((await get('select minutes from '+s+'.service_time_entries where request_id=$1',['qa-base-'+companionSecond])).minutes,30);
+      assert.equal((await get('select count(*)::int n from '+s+'.point_entries where request_id=$1',['booking-tier-activity:'+companionSecond])).n,0);
+      assert.equal(await eligible(ownSecond),false);
+      assert.equal(await eligible(ownSecond,{groups:JSON.stringify([[ids[0],ids[1]]]),mode:'total',amount:350}),false);
+      assert.equal(await eligible(receipt),false);
+      assert.deepEqual(await items(ownSecond),[]);
+      await assert.rejects(h.db.query('insert into '+s+".booking_benefit_selections(booking_id,member_id,benefit_kind,benefit_ref) values($1,$2,'points','synthetic')",[ownSecond,member]),/BOOKING_BENEFIT_SERVICE_REQUIRED/);
+      assert.equal((await get('select count(*)::int n from '+s+'.bookings where id=$1',[ownSecond])).n,1);
+      assert.equal((await get('select minutes from '+s+'.service_time_entries where request_id=$1',['booking-tier-activity:'+booking])).minutes,23,'never recalculate existing credits');
+    });
+    await scopeTests.test('AC448-012b the first participant alone qualifies the owner, regardless of the configured ordering',async()=>{
+      await h.db.query('update '+s+'.booking_settings set primary_technician_ids=$1 where id=1',['{'+[tech,second].join(',')+'}']);
+      for(const disallowed of [legacyCompanion,companionSecond]){
+        assert.equal(await eligible(disallowed),false);
+        assert.equal(await eligible(disallowed,{groups:JSON.stringify([[ids[1]]])}),false);
+        assert.deepEqual(await items(disallowed),[]);
+      }
+      for(const allowed of [ownSecond,receipt]){
+        assert.equal(await eligible(allowed,{required:'{'+ids[0]+'}',mode:'total',amount:150}),true);
+        assert.equal(await eligible(allowed,{mode:'total',amount:151}),false);
+        assert.equal(await eligible(allowed,{groups:JSON.stringify([[ids[1]]])}),false);
+        assert.deepEqual(await items(allowed),[{service_id:ids[0],unit_price_amount:150,quantity:1}]);
+      }
+      await h.db.query('insert into '+s+".booking_completion_settlements(booking_id,member_id,service_minutes,reward_details,completed_by) values($1,$2,30,'[]'::jsonb,'system')",[ownSecond,member]);
+      assert.equal((await get('select minutes from '+s+'.service_time_entries where request_id=$1',['booking-tier-activity:'+ownSecond])).minutes,8,'30 minutes at 25% rounds to 8 when the owner chose a designated technician');
+      assert.equal((await get('select '+s+'.booking_benefit_in_scope(null) ok')).ok,true,'unbound offers are independent of the booking qualifier');
+      assert.equal((await get('select '+future.runtime_schema+'.booking_benefit_in_scope($1) ok',[ownSecond])).ok,false,'new merchants cannot take eligibility from another merchant');
+      assert.equal((await get("select has_function_privilege('authenticated',$1,'execute') ok",[s+'.booking_benefit_items(uuid)'])).ok,false);
+    });
+    await scopeTests.test('AC448-012c owner-only scope is installed for a newly provisioned merchant',async()=>{
+      const fresh=await h.approve('U'+'3'.repeat(32),'owner-scope-'+uuid().slice(0,8));
+      const other=fresh.runtime_schema;
+      const results=await get('select '+other+'.booking_benefit_in_scope($1) foreign_eligible, '+other+'.booking_benefit_in_scope(null) standalone',[ownSecond]);
+      assert.deepEqual(results,{foreign_eligible:false,standalone:true});
+      assert.equal((await get("select has_function_privilege('anon',$1,'execute') ok",[other+'.booking_benefit_primary(uuid)'])).ok,false);
+      assert.equal((await get("select has_function_privilege('service_role',$1,'execute') ok",[other+'.booking_benefit_items(uuid)'])).ok,true);
+      assert.equal((await get('select '+s+'.booking_benefit_in_scope($1) ok',[ownSecond])).ok,true,'original merchant still sees its own eligible item');
+    });
   });
  }finally {await h.db.close();}
 });
