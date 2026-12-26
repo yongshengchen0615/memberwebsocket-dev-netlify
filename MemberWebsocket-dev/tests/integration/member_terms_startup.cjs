@@ -592,3 +592,114 @@ test('R3-REGION-005: a merchant without any SMS region cannot finish required ve
     assert.deepEqual(calls.map(c => c.action), ['user.member.bootstrap']);
   } finally { dom.window.close(); }
 });
+
+for (const required of [true, false]) test('R3-SCOPE-001: switching merchants discards signup practice and stops stale writes; SMS=' + required, async () => {
+  const { dom, w, calls, get, enter, open } = await startRegionalPractice(required);
+  try {
+    open();
+    enter('profilePhone', '0912000000');
+    if (required) get('profilePhoneSendCodeButton').click();
+    enter('profilePhoneCode', '123456');
+    get('joinTermsAccepted').click();
+    w.BusinessContext = {slug: 'demo-b', generation: 2, allows: () => true};
+    w.dispatchEvent(new w.Event('business:features-changed'));
+    get('profilePhoneSendCodeButton').click();
+    get('profileForm').requestSubmit();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(calls.map(c => c.action), ['user.member.bootstrap']);
+    assert.equal(get('memberTourDialog').classList.contains('hidden'), true);
+    assert.equal(get('errorView').classList.contains('hidden'), false);
+    for (const id of ['profileSurname','profileBirthday','profilePhone','profilePhoneCode']) assert.equal(get(id).value, '', id);
+    assert.equal(get('joinTermsAccepted').checked, false);
+    assert.doesNotMatch(get('profilePhoneSendCodeButton').textContent, /模擬/);
+    enter('profilePhone', '0912000000');
+    get('profilePhoneSendCodeButton').dispatchEvent(new w.Event('click'));
+    get('joinTermsAccepted').click();
+    get('profileForm').requestSubmit();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(calls.map(c => c.action), ['user.member.bootstrap']);
+  } finally { dom.window.close(); }
+});
+
+for (const renewal of [false, true]) test('R3-SCOPE-002: realtime terms change cannot reuse pre-practice acceptance; renewal=' + renewal, async () => {
+  let current = terms;
+  const member = {lineUserId:'DEMO-NATIVE-TERMS', profileComplete:renewal, membershipRequired:!renewal};
+  const { dom, w, calls, update } = await start(renewal, {
+    profile:member, loadTour:true, loadNativeSignup:true,
+    bootstrapResult:()=>({profile:member,terms:current,consentRequired:renewal}),
+  });
+  const get = id => w.document.getElementById(id);
+  try {
+    const checkbox = get(renewal ? 'renewTermsAccepted' : 'joinTermsAccepted');
+    get('profileSurname').value='草稿';
+    checkbox.checked=true;
+    get(renewal ? 'termsRenewView' : 'profileSetupView').querySelector('[data-user-tour-open]').click();
+    assert.equal(get('memberTourDialog').getAttribute('role'), 'region');
+    current = {...terms, id:'terms-3', version:'v3'};
+    await update();
+    if (!get('memberTourDialog').classList.contains('hidden')) get('memberTourDismiss').click();
+    assert.equal(checkbox.checked,false,'must read and accept the new terms');
+    assert.match(get(renewal ? 'renewTermsSummary' : 'joinTermsSummary').textContent,/v3/);
+    if (!renewal) assert.equal(get('profileSurname').value,'草稿');
+    get(renewal ? 'renewTermsForm' : 'profileForm').requestSubmit();
+    assert.deepEqual(calls.map(c => c.action), ['user.member.bootstrap','user.member.bootstrap']);
+  } finally { dom.window.close(); }
+});
+
+test('R3-SCOPE-003: a verified switch of member within the same merchant ends practice even if the same signup view stays visible', async () => {
+  const { dom, w, calls, get, enter, open } = await startRegionalPractice();
+  try {
+    open();
+    enter('profilePhone', '0912000000');
+    w.dispatchEvent(new w.CustomEvent('member-profile-updated',{detail:{
+      profile:{lineUserId:'DEMO-NEW-IDENTITY', profileComplete:false, membershipRequired:true},
+    }}));
+    assert.equal(get('memberTourDialog').classList.contains('hidden'), true);
+    assert.equal(get('profilePhone').value, '');
+    get('profilePhoneSendCodeButton').click();
+    assert.deepEqual(calls.map(c=>c.action), ['user.member.bootstrap']);
+  } finally { dom.window.close(); }
+});
+
+test('R3-SCOPE-004: hiding signup during practice cannot leak example credentials into a reopened form', async () => {
+  const { dom, get, enter, open } = await startRegionalPractice();
+  try {
+    open();
+    enter('profilePhone', '0912000000');
+    get('profilePhoneSendCodeButton').click();
+    enter('profilePhoneCode','123456');
+    get('joinTermsAccepted').click();
+    get('profileSetupView').classList.add('hidden');
+    await new Promise(resolve=>setImmediate(resolve));
+    get('profileSetupView').classList.remove('hidden');
+    assert.equal(get('profilePhone').value,'');
+    assert.equal(get('profilePhoneCode').value,'');
+    assert.equal(get('joinTermsAccepted').checked,false);
+    assert.doesNotMatch(get('profilePhoneSendCodeButton').textContent,/模擬/);
+    assert.doesNotMatch(get('profilePhoneVerificationMessage').textContent,/模擬|練習/);
+  } finally { dom.window.close(); }
+});
+
+test('R3-SCOPE-005: a new SMS policy during signup ends simulation, clears stale OTP and restores the real draft', async () => {
+  const pending={lineUserId:'DEMO-LIVE-POLICY',profileComplete:false,membershipRequired:true};
+  let regions=['+886'];
+  const {dom,w,calls,update}=await start(false,{profile:pending,loadTour:true,loadNativeSignup:true,
+    bootstrapResult:()=>({profile:{...pending,phoneVerificationCountryCodes:regions},terms,phoneVerificationRequired:true})});
+  const get=id=>w.document.getElementById(id);
+  try {
+    get('profilePhone').value='0912111111';
+    get('profileSetupView').querySelector('[data-user-tour-open]').click();
+    get('profilePhone').value='0912000000';
+    get('profilePhoneSendCodeButton').click();
+    get('profilePhoneCode').value='123456';
+    await update();
+    assert.equal(get('memberTourDialog').getAttribute('role'),'region');
+    regions=['+60'];
+    await update();
+    assert.equal(get('memberTourDialog').classList.contains('hidden'),true);
+    assert.equal(get('profilePhone').value,'0912111111');
+    assert.equal(get('profilePhoneCode').value,'');
+    assert.match(get('profileCountryCode').selectedOptions[0].textContent,/未開放/);
+    assert.deepEqual(calls.map(c=>c.action),Array(3).fill('user.member.bootstrap'));
+  } finally {dom.window.close();}
+});

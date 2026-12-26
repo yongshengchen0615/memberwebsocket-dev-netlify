@@ -11,6 +11,13 @@
   let profile = null, saving = false, uncertain = false, sentPhone = '', sending = false, opener = null;
   let practice = null;
   const workingProfile = () => practice?.sample || profile;
+  // Only the editable fields are synthetic. SMS rules follow the live profile.
+  const smsPolicyKey = () => {
+    const codes = profile?.phoneVerificationCountryCodes;
+    return JSON.stringify([profile?.phoneVerificationRequired === true, Array.isArray(codes) ? [...new Set(codes)].sort() : null]);
+  };
+  const markSmsRegions = () => window.MemberPhone?.markSmsRegions?.($('allProfileCountryCode'),
+    profile?.phoneVerificationRequired, profile?.phoneVerificationCountryCodes);
   const scopeKey = () => {
     const session = window.MemberSystem?.getSession?.('member');
     return JSON.stringify([session?.idToken || '',session?.config?.business || '',window.BusinessContext?.slug || '',window.BusinessContext?.generation || 0,profile?.lineUserId || '']);
@@ -20,7 +27,8 @@
     if(practice || !window.MemberSystem?.getSession?.('member')?.idToken || document.body.hasAttribute('data-member-idle-locked') || typeof scopeValid !== 'function' || !scopeValid() || !profile?.profileComplete || locked(profile) || saving || uncertain || sending || !$('allProfileEditModal').classList.contains('hidden')) return false;
     const fields = [...$('allProfileEditForm').querySelectorAll('input,select,textarea,button')].map(el=>({el,value:el.value,disabled:el.disabled,text:el.tagName==='BUTTON'?el.textContent:null}));
     const messages = ['allProfileEditMessage','allProfileOtpMessage','allProfileVerification'].map(id=>({el:$(id),text:id==='allProfileVerification'?null:$(id).textContent,className:$(id).className}));
-    practice={scope:scopeKey(),scopeValid,onComplete,fields,messages,completed:false,otpSentTo:'',sample:{surname:'示例',salutation:'mr',birthday:'1990-01-01',phone:'+886912000000',phoneVerificationRequired:profile.phoneVerificationRequired===true}};
+    practice={scope:scopeKey(),scopeValid,onComplete,fields,messages,completed:false,otpSentTo:'',
+      sample:{surname:'示例',salutation:'mr',birthday:'1990-01-01',phone:'+886912000000'}};
     return true;
   }
   function stopPractice(restore=true) {
@@ -65,13 +73,33 @@
     $('saveAllProfileEditButton').textContent = on ? '確認中…' : uncertain ? '請重新整理確認' : '確認全部修改';
     status();
   }
+  function clearPracticeCode() {
+    practice.otpSentTo = '';
+    $('allProfileOtpCode').value = '';
+    $('allProfileOtpMessage').textContent = '';
+  }
+  function updateProfile(event) {
+    profile = event?.detail?.profile;
+    if (practice && !practiceValid()) return stopPractice(false);
+    if (practice && !$('allProfileEditModal').classList.contains('hidden')) {
+      const policy = smsPolicyKey();
+      if (practice.smsPolicy !== policy) {
+        practice.smsPolicy = policy;
+        clearPracticeCode();
+        markSmsRegions();
+        if (!practice.completed) message('教學模式・簡訊驗證設定已更新，請確認新號碼的驗證要求。');
+        refreshPhone();
+      }
+    }
+    status();
+  }
   function refreshPhone() {
     const next = phoneValue();
     if(practice){
       if(invalidPractice())return;
-      if(practice.otpSentTo!==next){practice.otpSentTo='';$('allProfileOtpCode').value='';$('allProfileOtpMessage').textContent='';}
+      if(practice.otpSentTo!==next)clearPracticeCode();
       const changed=Boolean(next&&next!==normalize(practice.sample.phone));
-      $('allProfileVerification').classList.toggle('hidden',!(changed&&practice.sample.phoneVerificationRequired));
+      $('allProfileVerification').classList.toggle('hidden',!(changed&&profile.phoneVerificationRequired===true));
       window.MemberPhone?.pauseSmsCountdown?.($('allProfileSendCodeButton'));
       $('allProfileSendCodeButton').disabled=practice.completed;
       $('allProfileSendCodeButton').textContent=practice.otpSentTo?'重新發送驗證碼':'發送新電話驗證碼';
@@ -91,12 +119,17 @@
     $('allProfileSalutation').value = String(p.salutation || '');
     $('allProfileBirthday').value = String(p.birthday || '');
     const parts = window.MemberPhone?.split?.(p.phone) || { countryCode: '+886', localNumber: p.phone || '' };
-    // Practice uses synthetic profile fields and the current store's SMS policy.
-    window.MemberPhone?.markSmsRegions?.($('allProfileCountryCode'), p.phoneVerificationRequired, profile?.phoneVerificationCountryCodes);
+    markSmsRegions();
     $('allProfileCountryCode').value = parts.countryCode;
     $('allProfilePhone').value = parts.localNumber;
     $('allProfileReason').value = '';
-    if(practice)practice.otpSentTo='';else sentPhone = ''; $('allProfileOtpCode').value = '';
+    if (practice) {
+      practice.smsPolicy = smsPolicyKey();
+      clearPracticeCode();
+    } else {
+      sentPhone = '';
+      $('allProfileOtpCode').value = '';
+    }
     refreshPhone();
   }
   async function open(event) {
@@ -132,10 +165,10 @@
     if(invalidPractice()||$('allProfileEditModal').classList.contains('hidden')||saving||sending||locked(profile)||(!practice&&(window.MemberPhone?.smsCooldownRemaining?.()||0)>0))return;
     const next = phoneValue();
     if (!next || next === normalize(workingProfile()?.phone)) return message('請先填寫需要變更的新電話號碼。');
+    if (practice && (practice.completed || profile.phoneVerificationRequired !== true)) return;
     const smsError = window.MemberPhone?.smsValidationMessage?.(next, profile?.phoneVerificationCountryCodes);
     if (smsError) return message(smsError);
     if (practice) {
-      if (practice.completed || !practice.sample.phoneVerificationRequired) return;
       practice.otpSentTo = next;
       $('allProfileOtpCode').value = '';
       $('allProfileOtpMessage').textContent = '教學：練習驗證碼 123456（未發送真簡訊）。';
@@ -173,13 +206,14 @@
       && birthday === String(working.birthday || '') && !phoneChanged) return message('資料沒有變更，不必重新確認。');
     if (reason.length < 5 || reason.length > 500) return message('請填寫 5～500 字的再次修改原因。');
     const otpCode = val('allProfileOtpCode');
-    const smsError = phoneChanged && profile.phoneVerificationRequired === true && window.MemberPhone?.smsValidationMessage?.(phone, profile.phoneVerificationCountryCodes);
+    const needsCode = phoneChanged && profile.phoneVerificationRequired === true;
+    const smsError = needsCode && window.MemberPhone?.smsValidationMessage?.(phone, profile.phoneVerificationCountryCodes);
     if (smsError) return message(smsError);
-    if (phoneChanged && working.phoneVerificationRequired === true && ((practice?practice.otpSentTo:sentPhone) !== phone || !/^\d{6}$/.test(otpCode))) {
+    if (needsCode && ((practice?practice.otpSentTo:sentPhone) !== phone || !/^\d{6}$/.test(otpCode))) {
       return message('更換電話必須先完成新號碼的簡訊驗證。');
     }
     if(practice){
-      if(phoneChanged&&working.phoneVerificationRequired===true&&otpCode!=='123456')return message('教學：請輸入正確練習驗證碼 123456。');
+      if(needsCode&&otpCode!=='123456')return message('教學：請輸入正確練習驗證碼 123456。');
       practice.completed=true;message('模擬修改完成。沒有更新會員資料、操作紀錄或14天限制。請關閉結束。');
       $('saveAllProfileEditButton').disabled=true;$('allProfileSendCodeButton').disabled=true;practice.onComplete?.();return;
     }
@@ -216,8 +250,8 @@
     $('allProfileCountryCode').addEventListener('change', refreshPhone);
     $('allProfileEditModal').addEventListener('click', event => { if (event.target === $('allProfileEditModal')) close(); });
     document.addEventListener('keydown', event => { if (event.key === 'Escape') close(); });
-    window.addEventListener('member-profile-ready', e => { profile=e?.detail?.profile;if(practice&&!practiceValid())stopPractice(false);status(); });
-    window.addEventListener('member-profile-updated', e => { profile=e?.detail?.profile;if(practice&&!practiceValid())stopPractice(false);status(); });
+    window.addEventListener('member-profile-ready', updateProfile);
+    window.addEventListener('member-profile-updated', updateProfile);
     if(window.MemberNativeProfileTutorialEnabled===true){
       window.MemberNativeProfilePractice=Object.freeze({start:startPractice,stop:stopPractice});
       for(const type of ['member:access-ended','business:features-changed','pagehide'])window.addEventListener(type,()=>stopPractice(false));

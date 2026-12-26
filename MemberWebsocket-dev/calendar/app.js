@@ -70,6 +70,17 @@
     applyCalendarSnapshot(result);
     if (calendarPractice && calendarPractice.scope !== practiceScope()) closeCalendarPractice(false);
     renderCalendar();
+    if (calendarPractice?.step === 4) {
+      // The refreshed grid replaced the original focus target. Follow the same
+      // date only while it is still available to this member.
+      const date = state.detailTrigger?.dataset.calendarDate;
+      const trigger = Array.from(els.calendarGrid.querySelectorAll('[data-calendar-date]'))
+        .find(day => day.dataset.calendarDate === date);
+      if (!trigger || !renderCalendarDateDetails(date, trigger)) {
+        discardCalendarPracticeDetail();
+        calendarPractice.step = 3;
+      }
+    }
     if (calendarPractice?.step === 3) renderCalendarPractice();
   }
 
@@ -244,8 +255,15 @@
   }
 
   async function openCalendarDateDetails(isoDate, trigger) {
+    if (!renderCalendarDateDetails(isoDate, trigger)) return;
+    els.calendarDetailModal.classList.remove('hidden');
+    els.closeCalendarDetailButton.focus();
+    advanceCalendarPractice('detail');
+  }
+
+  function renderCalendarDateDetails(isoDate, trigger) {
     const items = visibleCalendarItemsOnDate(state.items, isoDate);
-    if (!items.length || items.some((item) => item.itemType === 'holiday')) return;
+    if (!items.length || items.some((item) => item.itemType === 'holiday')) return false;
     const groups = splitCalendarDateItems(items);
     const sections = [];
     if (groups.notices.length) sections.push(createCalendarDetailGroup('休假提醒', groups.notices, 'notice'));
@@ -259,9 +277,7 @@
       ? `${items.length} 項相關日期說明`
       : `${groups.available.length} 項可用 · ${groups.locked.length} 項未解鎖`;
     els.calendarDetailItems.replaceChildren(...sections);
-    els.calendarDetailModal.classList.remove('hidden');
-    els.closeCalendarDetailButton.focus();
-    advanceCalendarPractice('detail');
+    return true;
   }
 
   function createCalendarDetailGroup(label, items, category) {
@@ -481,6 +497,15 @@
     renderCalendarPractice();
   }
 
+  // A withdrawn date or a scope change is not a user completing the close step.
+  function discardCalendarPracticeDetail() {
+    state.detailTrigger = null;
+    els.calendarDetailModal.classList.add('hidden');
+    els.calendarDetailTitle.textContent = '日期說明';
+    els.calendarDetailDate.textContent = '';
+    els.calendarDetailItems.replaceChildren();
+  }
+
   function closeCalendarPractice(restore) {
     const practice=calendarPractice;if(!practice)return;
     calendarPractice=null;practice.cleanup.forEach(fn=>fn());
@@ -488,9 +513,10 @@
     practice.dialog.classList.add('hidden');practice.dialog.classList.remove('member-tour-dialog-top');
     practice.dialog.setAttribute('role','dialog');practice.dialog.setAttribute('aria-modal','true');
     practice.dialog.style.removeProperty('--member-tour-progress');practice.back.hidden=false;practice.skip.hidden=false;practice.next.hidden=false;
+    discardCalendarPracticeDetail();
     if(restore&&practice.scope===practiceScope()&&!els.calendarView.classList.contains('hidden')) {
-      closeCalendarItemDetail(false);state.visibleMonth=practice.month;renderCalendar();practice.opener?.focus({preventScroll:true});
-    } else closeCalendarItemDetail(false);
+      state.visibleMonth=practice.month;renderCalendar();practice.opener?.focus({preventScroll:true});
+    }
   }
 
   function calendarDateLabel(isoDate) {

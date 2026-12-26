@@ -408,14 +408,10 @@ for (const fixture of ['hidden', 'holiday']) {
 
 test('R3 calendar: live changes during practice remove and restore available dates, and revoke access', async ({page}) => {
   await startDatePractice(page, 'mixed');
-  const refresh = rows => page.evaluate(items => {
-    window.__fixtureItems = items;
-    return window.__refreshCalendar();
-  }, rows);
-  await refresh([holiday]);
+  await refreshPracticeItems(page, [holiday]);
   expect(await page.locator('#memberTourDescription').textContent()).toContain('沒有可開啟');
   await expect(page.locator('#memberTourNext')).toBeHidden();
-  await refresh([available]);
+  await refreshPracticeItems(page, [available]);
   await expect(page.locator('#memberTourDescription')).not.toContainText('沒有可開啟');
   await page.locator('[data-calendar-date="2026-12-12"]').click();
   await expect(page.locator('#calendarDetailModal #memberTourDialog')).toBeVisible();
@@ -424,9 +420,68 @@ test('R3 calendar: live changes during practice remove and restore available dat
     window.dispatchEvent(new CustomEvent('business:features-changed'));
   });
   await expect(page.locator('#memberTourDialog')).toBeHidden();
+  await expectPracticeDetailCleared(page);
+});
+
+async function refreshPracticeItems(page, rows) {
+  await page.evaluate(items => {
+    window.__fixtureItems = items;
+    return window.__refreshCalendar();
+  }, rows);
+}
+
+async function expectPracticeDetailCleared(page) {
   await expect(page.locator('#calendarDetailModal')).toBeHidden();
   await expect(page.locator('#calendarDetailModal #memberTourDialog')).toHaveCount(0);
+  await expect(page.locator('#calendarDetailItems')).toBeEmpty();
+  await expect(page.locator('#calendarDetailDate')).toBeEmpty();
+  await expect(page.locator('#calendarDetailTitle')).toHaveText('日期說明');
+}
+
+test('R3 calendar AC-001: an open teaching detail follows the current offers until the member closes it', async ({page}) => {
+  const original = await startDatePractice(page, 'mixed');
+  const day = page.locator('[data-calendar-date="2026-12-12"]');
+  await day.click();
+  const items = page.locator('#calendarDetailItems');
+  await expect(items.locator('a')).toHaveCount(1);
+  await refreshPracticeItems(page, [{ ...locked, title: '更新後的限定活動' }]);
+  await expect(items).toContainText('更新後的限定活動');
+  await expect(items).not.toContainText(available.title);
+  await expect(items.locator('a')).toHaveCount(0);
+  await expect(page.locator('#calendarDetailDate')).toHaveText('0 項可用 · 1 項未解鎖');
+  await expect(page.locator('#calendarDetailModal #memberTourDialog')).toBeVisible();
+  await expect(page.locator('#memberTourProgress')).toHaveText('使用教學 5 / 6');
+  await expect(page.locator('#memberTourNext')).toBeHidden();
+  await page.locator('#closeCalendarDetailButton').click();
+  await expect(day).toBeFocused();
+  await expect(page.locator('#memberTourTitle')).toHaveText('教學完成');
+  await page.locator('#memberTourNext').click();
+  await expect(page.locator('#monthTitle')).toHaveText(original);
 });
+
+for (const change of ['withdrawn', 'holiday']) {
+  test('R3 calendar AC-002: ' + change + ' date returns to selection without completing the open teaching detail', async ({page}) => {
+    await startDatePractice(page, 'mixed');
+    await page.locator('[data-calendar-date="2026-12-12"]').click();
+    await expect(page.locator('#calendarDetailModal #memberTourDialog')).toBeVisible();
+    const other = { ...available, startsOn: '2026-12-13', endsOn: '2026-12-13' };
+    await refreshPracticeItems(page, change === 'holiday' ? [available, holiday] : [other]);
+    await expectPracticeDetailCleared(page);
+    await expect(page.locator('#memberTourDialog')).toBeVisible();
+    await expect(page.locator('#memberTourProgress')).toHaveText('使用教學 4 / 6');
+    await expect(page.locator('#memberTourNext')).toBeHidden();
+    await expect(page.locator('[data-calendar-date="2026-12-12"]')).toHaveCount(0);
+    if (change === 'holiday') {
+      await expect(page.locator('#memberTourDescription')).toContainText('沒有可開啟');
+      await refreshPracticeItems(page, [other]);
+    }
+    await expect(page.locator('#memberTourTitle')).toHaveText('查看日期內容');
+    await page.locator('[data-calendar-date="2026-12-13"]').click();
+    await expect(page.locator('#memberTourProgress')).toHaveText('使用教學 5 / 6');
+    await page.locator('#closeCalendarDetailButton').click();
+    await expect(page.locator('#memberTourTitle')).toHaveText('教學完成');
+  });
+}
 
 test('R3 calendar: refreshing under a different member exits the original detail and practice', async ({page}) => {
   await startDatePractice(page, 'mixed');
@@ -441,7 +496,6 @@ test('R3 calendar: refreshing under a different member exits the original detail
   });
   await expect(page.locator('#displayName')).toHaveText('另一會員');
   await expect(page.locator('#memberTourDialog')).toBeHidden();
-  await expect(page.locator('#calendarDetailModal')).toBeHidden();
-  await expect(page.locator('#calendarDetailModal #memberTourDialog')).toHaveCount(0);
   await expect(page.locator('#calendarGrid [data-calendar-date]')).toHaveCount(0);
+  await expectPracticeDetailCleared(page);
 });
