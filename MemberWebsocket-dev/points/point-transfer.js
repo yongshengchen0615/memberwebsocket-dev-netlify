@@ -565,7 +565,8 @@
     if (copyButton && !copyButton.dataset.bound) {
       copyButton.dataset.bound = 'true';
       copyButton.addEventListener('click', async () => {
-        if(practice||!state.memberCode||!session())return;
+        if (!state.memberCode || !session()) return;
+        if (practice) return;
         let copied = false;
         try {
           if (typeof navigator.clipboard?.writeText === 'function') {
