@@ -484,6 +484,7 @@
       // explicit choice and manual review may designate any participant.
       const desired = index === 0 && designations.length === 1 ? designations[0] : '';
       tech.value = [...tech.options].some(option => option.value === desired) ? desired : '';
+      if (index === 0) tech.addEventListener('change', renderBenefits);
       techField.append(tech);
       const itemsRoot = document.createElement('div');
       itemsRoot.className = 'accessible-admin-service-list booking-participant-items-form';
@@ -592,8 +593,23 @@
     requiredScroll?.dispose();
     requiredScroll = null;
   }
-  function selectedServiceIds() {
-    return new Set(collectSnapshotParticipants().flatMap(person => person.items.map(item => item.serviceId)).filter(Boolean));
+  // Any participant may meet the registration requirement. Only the owner's
+  // actual designation and services can qualify tickets on this receipt.
+  function selectedServiceIds(participants) {
+    const owner = participants[0];
+    if (!owner || !snapshotDesignationIds(state.options).includes(owner.technicianId)) return null;
+    return new Set(owner.items.map(item => item.serviceId)
+      .filter(id => id && id !== '00000000-0000-4000-8000-000000000010'));
+  }
+  function matchesOwnerServices(item, services) {
+    if (!services) return false;
+    const groups = item.requiredServiceGroups;
+    if (Array.isArray(groups) && groups.length) {
+      return groups.some(group => Array.isArray(group) && group.length && group.every(id => services.has(String(id))));
+    }
+    const required = Array.isArray(item.requiredServiceIds) ? item.requiredServiceIds.map(String) : [];
+    return !required.length || (item.requiredServiceMatchMode === 'all'
+      ? required.every(id => services.has(id)) : required.some(id => services.has(id)));
   }
   function benefitLimit(kind) {
     const catalog = state.options?.benefitCatalog || {};
@@ -605,10 +621,15 @@
     const feature=kind==='points'?'points':kind==='event'?'events':null;
     return feature&&window.BusinessWorkspace?.allows('booking',feature)!==false;
   }
-  function collectBenefits() {
+  function collectBenefits(participants) {
+    const services = selectedServiceIds(participants);
+    if (!services?.size || state.options.currentBookingStatus === 'completed') return [];
+    const items = state.options.benefitCatalog?.items || [];
     return [...el('accessibleAdminBenefits').querySelectorAll('[data-benefit-check]:checked')]
       .map(input => ({kind:String(input.dataset.kind || ''),id:String(input.dataset.selectionId || '')}))
-      .filter(item => item.id && benefitAllowed(item.kind));
+      .filter(item => item.id && benefitAllowed(item.kind) && items.some(option =>
+        option.kind === item.kind && option.selectionId === item.id && option.selectable === true &&
+        matchesOwnerServices(option, services)));
   }
   function pointBudgetSnapshot() {
     const root = el('accessibleAdminBenefits');
@@ -702,7 +723,8 @@
 
     const catalogItems = (state.options?.benefitCatalog?.items || []).filter(item => item.kind === 'points' || item.kind === 'event');
     const pendingKeys = new Set(currentBenefits.filter(item => item.status === 'pending').map(item => `${item.kind}:${item.id}`));
-    const selectedServices = selectedServiceIds();
+    const selectedServices = selectedServiceIds(collectSnapshotParticipants());
+    const hasDesignations = snapshotDesignationIds(state.options).length > 0;
     const shownKeys = new Set();
 
     if (!catalogItems.length && !pendingKeys.size) {
@@ -714,15 +736,15 @@
     catalogItems.forEach(item => {
       const key = `${item.kind}:${item.selectionId || ''}`;
       if (item.selectionId) shownKeys.add(key);
-      const required = Array.isArray(item.requiredServiceIds) ? item.requiredServiceIds.map(String).filter(Boolean) : [];
-      const matchAll = item.requiredServiceMatchMode === 'all';
-      const serviceEligible = !required.length || (matchAll ? required.every(id => selectedServices.has(id)) : required.some(id => selectedServices.has(id)));
+      const serviceEligible = matchesOwnerServices(item, selectedServices);
       const row = document.createElement('div'); row.className = 'accessible-admin-benefit';
       row.dataset.businessRequires='booking '+(item.kind==='points'?'points':'events');
       const label = document.createElement('label');
       const check = document.createElement('input'); check.type = 'checkbox'; check.dataset.benefitCheck = ''; check.dataset.kind = item.kind; check.dataset.selectionId = item.selectionId;
-      check.checked = Boolean(item.selectionId) && pendingKeys.has(key) && item.selectable === true && serviceEligible;
-      check.disabled = !item.selectionId || item.selectable !== true || !serviceEligible;
+      check.disabled = !item.selectionId || item.selectable !== true || !serviceEligible || !selectedServices?.size;
+      if (check.disabled && state.benefitChoices.has(key)) state.benefitChoices.set(key, false);
+      check.checked = Boolean(item.selectionId) && item.selectable === true && serviceEligible &&
+        (state.benefitChoices.get(key) ?? pendingKeys.has(key));
       check.dataset.baseDisabled = check.disabled ? 'true' : 'false';
       if (item.kind === 'points') {
         check.dataset.pointCard = String(item.cardId || item.cardTitle || '');
@@ -736,7 +758,11 @@
       const strong = document.createElement('strong'); strong.textContent = item.title || '預約票券';
       top.append(kind,strong);
       const small = document.createElement('small');
-      const reason = !serviceEligible
+      const reason = !hasDesignations
+        ? '本店尚未設定活動專屬技師，本次無法使用預約票券。'
+        : !selectedServices ? '第一位預約人指定' + snapshotDesignationLabel(state.options) + '後才能使用票券。'
+        : !selectedServices.size ? '請先選擇第一位預約人的服務項目。'
+        : !serviceEligible
         ? (item.requiredServiceRequirementLabel || '本次實際服務項目不符合票券限制')
         : (item.disabledReason || item.conditionLabel || item.subtitle || '');
       small.textContent = [item.subtitle, reason].filter(Boolean).filter((value,index,list)=>list.indexOf(value)===index).join(' · ');
@@ -765,6 +791,7 @@
             message(`會員目前可用點數不足：此票券需 ${cost} 點，目前這張集點卡只剩 ${remainingBeforeThisTicket} 點可再使用；請取消其他集點卡票券後再選擇。`, true);
           }
         }
+        state.benefitChoices.set(key, check.checked);
         updatePointBudgetSummary();
       });
     });
@@ -804,6 +831,7 @@
     const modal = ensureModal();
     el('accessibleAdminForm').reset(); el('accessibleAdminNewFields').disabled = false;
     state.selected = receipt; state.options = null;
+    state.benefitChoices = new Map();
     modal.dataset.receiptId = String(receipt.receiptId || '');
     modal.dataset.memberCode = String(receipt.memberCode || '');
     const generation = ++state.generation;
@@ -913,7 +941,7 @@
         !snapshotDesignationIds(state.options).some(id=>techIds.includes(id))) {
       message('每筆預約至少需要一位指定'+snapshotDesignationLabel(state.options)+'。', true); return;
     }
-    const benefits = collectBenefits();
+    const benefits = collectBenefits(participants);
     if (pointBudgetExceeded()) { message('會員目前可用點數不足，請取消部分集點卡票券後再完成審核。',true); updatePointBudgetSummary(); return; }
     const generation = state.generation;
     let uncertainWrite = false;

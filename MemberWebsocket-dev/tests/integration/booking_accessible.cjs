@@ -355,7 +355,7 @@ test('AC-SNAPSHOT-FIFTH-004: only a linked completed booking offers correction, 
 });
 
 
-test('AC505-075 snapshot manual review selects an explicit alternate activity-exclusive technician without defaulting to the first',async()=>{
+async function withSnapshotReview(overrides,run) {
   const dom=new JSDOM('<section id="bookingAdminQueuePanel"></section>',{url:'https://example.test/admin/',runScripts:'outside-only',pretendToBeVisual:true});
   const w=dom.window;const registrations=[];
   try{
@@ -369,7 +369,7 @@ test('AC505-075 snapshot manual review selects an explicit alternate activity-ex
         requirePrimaryTechnician:true,maxPartySize:2,technicians:[
           {technicianId:'tech-a',name:'A'},{technicianId:'tech-b',name:'B'},{technicianId:'tech-c',name:'C'}
         ],
-        rewardRules:[],benefitCatalog:{items:[]},currentBenefits:[],currentBookingServiceIds:[],currentBookingStatus:''
+        rewardRules:[],benefitCatalog:{items:[]},currentBenefits:[],currentBookingServiceIds:[],currentBookingStatus:'',...overrides
       };
       if(action.endsWith('.register')){registrations.push(payload);return {bookingId:'fixture',settlement:{serviceMinutes:0,rewards:[]}};}
       return {submissions:[],accessibleRecords:[]};
@@ -382,11 +382,22 @@ test('AC505-075 snapshot manual review selects an explicit alternate activity-ex
     const tech=card=>card.querySelector('[data-technician-select]');
     const chooseService=card=>{const node=card.querySelector('[data-service-check]');node.checked=true;node.dispatchEvent(new w.Event('change'));};
     const submit=async()=>{form.dispatchEvent(new w.Event('submit',{cancelable:true}));await tick();};
+    const assign=(index,id)=>{
+      const select=tech(cards()[index]);select.value=id;
+      select.dispatchEvent(new w.Event('change',{bubbles:true}));
+    };
+    const ticket=id=>d.querySelector('[data-benefit-check][data-selection-id="'+id+'"]');
+    d.getElementById('accessibleAdminDate').value='2020-01-01';
+    d.getElementById('accessibleAdminTime').value='10:03';
+    await run({d,cards,tech,assign,ticket,chooseService,submit,registrations});
+  }finally{w.dispatchEvent(new w.Event('pagehide'));w.close();}
+}
+
+test('AC505-075 snapshot manual review selects an explicit alternate activity-exclusive technician without defaulting to the first',()=>
+  withSnapshotReview({},async({d,cards,tech,chooseService,submit,registrations})=>{
     assert.equal(tech(cards()[0]).value,'','required multi configuration must not silently choose A');
     assert.match(tech(cards()[0]).querySelector('option[value="tech-b"]').textContent,/活動專屬技師/);
     chooseService(cards()[0]);
-    d.getElementById('accessibleAdminDate').value='2020-01-01';
-    d.getElementById('accessibleAdminTime').value='10:03';
     await submit();
     assert.equal(registrations.length,0,'no explicitly selected designation must not submit');
     d.querySelector('.participant-add-button').click();
@@ -400,5 +411,73 @@ test('AC505-075 snapshot manual review selects an explicit alternate activity-ex
       {technicianId:'tech-c',memberNote:'',items:[{serviceId:'service',minutes:30,quantity:1}]},
       {technicianId:'tech-b',memberNote:'',items:[{serviceId:'service',minutes:30,quantity:1}]}
     ]);
-  }finally{w.dispatchEvent(new w.Event('pagehide'));w.close();}
-});
+  }));
+
+const receiptOffers={
+  services:['service','guest'].map(id=>({id,title:id,service_type:'body',duration_minutes:30})),
+  benefitCatalog:{items:[
+    {kind:'event',selectionId:'E-1',title:'Event',selectable:true,requiredServiceIds:['service']},
+    {kind:'event',selectionId:'E-2',title:'Guest',selectable:true,requiredServiceIds:['guest']},
+    {kind:'event',selectionId:'E-3',title:'Combo',selectable:true,requiredServiceGroups:[['service','guest']]},
+    {kind:'points',selectionId:'P-1',title:'Points',selectable:true,cardId:'card',pointCost:2,pointBalance:3}
+  ],eventTicketMaxPerDay:2,pointTicketMaxPerRedemption:1}
+};
+
+test('AC448-013a a designated guest permits manual registration without qualifying the owner for tickets',()=>
+  withSnapshotReview({...receiptOffers,requestedBenefits:[{kind:'event',id:'E-1',title:'Event'}]},
+    async({d,cards,assign,ticket,chooseService,submit,registrations})=>{
+      chooseService(cards()[0]);
+      d.querySelector('.participant-add-button').click();
+      assign(0,'tech-c');assign(1,'tech-b');chooseService(cards()[1]);
+      assert.equal(ticket('E-1').disabled,true);
+      assert.equal(ticket('E-1').checked,false);
+      assert.equal(ticket('P-1').disabled,true);
+      assert.match(d.getElementById('accessibleAdminReceiptMeta').textContent,/Event/);
+      await submit();
+      assert.equal(registrations[0].participants.length,2);
+      assert.equal(registrations[0].benefits.length,0);
+    }));
+
+test('AC448-013b a second designation qualifies the owner for their own items only',()=>
+  withSnapshotReview(receiptOffers,async({d,cards,assign,ticket,chooseService,submit,registrations})=>{
+    assign(0,'tech-b');chooseService(cards()[0]);
+    ticket('E-1').click();
+    d.querySelector('.participant-add-button').click();assign(1,'tech-a');
+    cards()[1].querySelector('[data-service-id="guest"] [data-service-check]').click();
+    assert.equal(ticket('E-2').disabled,true);
+    assert.equal(ticket('E-3').disabled,true);
+    assert.equal(ticket('E-1').checked,true,'reviewer choice survives guest changes');
+    ticket('P-1').click();
+    await submit();
+    assert.deepEqual(JSON.parse(JSON.stringify(registrations[0].benefits)),[{kind:'event',id:'E-1'},{kind:'points',id:'P-1'}]);
+  }));
+
+test('AC448-013c an empty designation list ignores a stale scalar and still permits optional registration',()=>
+  withSnapshotReview({...receiptOffers,primaryTechnicianIds:[],primaryTechnicianConfigured:false,requirePrimaryTechnician:false},
+    async({cards,assign,ticket,chooseService,submit,registrations})=>{
+      assign(0,'tech-a');chooseService(cards()[0]);
+      assert.equal(ticket('P-1').disabled,true);
+      assert.equal(ticket('E-1').disabled,true);
+      await submit();
+      assert.equal(registrations[0].benefits.length,0);
+    }));
+
+test('AC448-013d changing owner assignment removes invalid choices and rechecks scope at submission',()=>
+  withSnapshotReview({...receiptOffers,requirePrimaryTechnician:false},async({cards,tech,assign,ticket,chooseService,submit,registrations})=>{
+    chooseService(cards()[0]);
+    assert.equal(ticket('P-1').disabled,true,'onsite is not a confirmed designation');
+    assign(0,'tech-b');ticket('P-1').click();assert.equal(ticket('P-1').checked,true);
+    assign(0,'tech-c');assert.equal(ticket('P-1').checked,false);assert.equal(ticket('P-1').disabled,true);
+    assign(0,'tech-a');assert.equal(ticket('P-1').checked,false);
+    ticket('P-1').click();
+    tech(cards()[0]).value='tech-c'; // draft restored without a change event
+    await submit();assert.equal(registrations[0].benefits.length,0);
+  }));
+
+test('AC448-013e assignment changes leave completed receipt benefits read-only and visible',()=>
+  withSnapshotReview({...receiptOffers,currentBookingStatus:'completed',currentBenefits:[{kind:'event',title:'Past ticket',status:'redeemed'}]},
+    async({d,cards,assign,chooseService})=>{
+      assign(0,'tech-c');chooseService(cards()[0]);
+      assert.match(d.getElementById('accessibleAdminBenefits').textContent,/Past ticket.*已完成核銷/);
+      assert.equal(d.querySelector('[data-benefit-check]'),null);
+    }));
