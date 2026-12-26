@@ -201,6 +201,12 @@
 
   window.BookingServiceCategoryPicker = { enhance, scrollToStart, mountEditableRows,
     capturePracticeView:()=>[...openByParticipant.entries()],
-    restorePracticeView:(entries=[])=>{scrollSequence++;openByParticipant.clear();for(const [key,value] of entries)openByParticipant.set(key,value);}
+    restorePracticeView:(entries=[])=>{scrollSequence++;openByParticipant.clear();for(const [key,value] of entries)openByParticipant.set(key,value);
+      // The closed first participant's picker may still have its previous DOM.
+      // Sync it in place without loading services from an expired context.
+      for (const section of document.querySelectorAll('#servicePicker .service-type-group')) {
+        setExpanded(section, openByParticipant.get('0') === section.dataset.serviceCategory);
+      }
+    }
   };
 })();

@@ -69,13 +69,17 @@
       container?.append(button);exits.push(button);
     }
     state.nativePractice={scope:practiceScope(),scopeValid,group,calendar,categoryView:window.BookingServiceCategoryPicker?.capturePracticeView?.()||[],notice,exits,opener:document.activeElement,completed:false,ending:false,formMessage:{text:els.formMessage.textContent,className:els.formMessage.className}};
+    // An exercise starts with its own category view, even if the ordinary form was closed.
+    window.BookingServiceCategoryPicker?.restorePracticeView?.([]);
     document.body.setAttribute('data-native-booking-practice','true');
     return true;
   }
   function stopNativePractice(restore=true){
     if(!state.nativePractice||state.nativePractice.ending)return;
     const p=state.nativePractice;p.ending=true;
-    const sameScope=restore&&p.scope===practiceScope()&&window.BusinessContext?.allows?.('booking')!==false&&!document.body.hasAttribute('data-member-idle-locked');
+    let callerActive=false;
+    try { callerActive=restore&&p.scopeValid(); } catch { /* A detached caller cannot restore a draft. */ }
+    const sameScope=callerActive&&p.scope===practiceScope()&&window.BusinessContext?.allows?.('booking')!==false&&!document.body.hasAttribute('data-member-idle-locked');
     invalidateSlotRead();els.bookingConfirmModal.classList.add('hidden');els.bookingBenefitModal.classList.add('hidden');clearConfirmMessage();
     state.selections=[];state.selectedSlot=null;state.editing=null;state.slotRestoration=null;state.confirmationPrices=[];state.reminderReviewedPreference=null;els.memberNote.value='';
     window.BookingCalendarPractice?.restore?.(p.calendar,sameScope);

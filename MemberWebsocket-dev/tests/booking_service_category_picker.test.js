@@ -8,6 +8,7 @@ const bookingDir = path.join(__dirname, '..', 'booking');
 class FakeNode {
   constructor(tag) {
     this.tagName = tag.toUpperCase();
+    this.isConnected = true;
     this.children = [];
     this.dataset = {};
     this.attributes = {};
@@ -118,4 +119,20 @@ test('AC-005: catalog-only enhancement is wired to both booking renderers with m
   assert.ok(helperAt >= 0 && helperAt < html.indexOf('group-booking.js?v='));
   assert.ok(helperAt < html.indexOf('./app.js?v='));
   assert.match(html, /service-category-picker\.css\?v=/);
+});
+
+test('AC-961: a detached category cannot change the restored picker', () => {
+  const { enhance, picker } = fixture();
+  const stale = picker(['腳底', '身體指壓']);
+  enhance(stale, 0);
+  const detached = button(stale.children[0]);
+  detached.isConnected = false;
+  const active = picker(['腳底', '身體指壓']);
+  enhance(active, 0);
+  button(active.children[1]).fire('click');
+  detached.fire('click');
+  const restored = picker(['腳底', '身體指壓']);
+  enhance(restored, 0);
+  assert.equal(button(restored.children[0]).getAttribute('aria-expanded'), 'false');
+  assert.equal(button(restored.children[1]).getAttribute('aria-expanded'), 'true');
 });

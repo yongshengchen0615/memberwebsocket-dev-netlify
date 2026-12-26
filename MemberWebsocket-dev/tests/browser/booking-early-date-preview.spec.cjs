@@ -1224,3 +1224,68 @@ for(const group of [false,true])test('R3 native original booking '+(group?'group
   }
  }finally{h.hold.release();}
 });
+
+for(const exit of ['same member','merchant switch','expired caller']) {
+ test('AC-961 picker restores the ordinary category only for an unchanged scope: '+exit,async({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  const h=await fixture(page,{optionalPrimary:true,nativePractice:true,slotStreaming:true});
+  h.hold.release();
+  await expect(page.locator('#bookingDatePreviewStatus')).toBeHidden();
+  const openForm=async date=>{
+   await page.locator('#calendarGrid [data-date="'+date+'"]').click();
+   await page.locator('#startDayBookingButton').click();
+   await expect(page.locator('#appointmentPanel')).toBeVisible();
+  };
+  const categories=page.locator('#servicePicker .service-category-trigger');
+  await openForm(h.open);
+  await categories.nth(1).click();
+  await expect(categories.nth(1)).toHaveAttribute('aria-expanded','true');
+  // The selected date falls outside the updated window. With no selections
+  // or notes the clean form can enter the exercise, retaining its UI state.
+  await page.evaluate(()=>window.dispatchEvent(new CustomEvent('booking:settings-updated',{
+   detail:{settings:{minAdvanceDays:15,maxAdvanceDays:25}},
+  })));
+  await expect(page.locator('#appointmentPanel')).toBeHidden();
+  await expect(page.locator('#bookingDate')).toHaveValue('');
+  expect(await page.evaluate(()=>NativeBookingPractice.start(()=>!window.fixtureCallerExpired))).toBe(true);
+  await openForm(h.secondOpen);
+  await expect(categories.nth(1)).toHaveAttribute('aria-expanded','false');
+  await categories.first().click();
+  await expect(categories.first()).toHaveAttribute('aria-expanded','true');
+  if(exit==='merchant switch')await page.evaluate(()=>BusinessContext.set('another-shop'));
+  if(exit==='expired caller')await page.evaluate(()=>{window.fixtureCallerExpired=true;});
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#nativeBookingPracticeNotice')).toHaveCount(0);
+  await expect(page.locator('#appointmentPanel')).toBeHidden();
+  await expect(categories.first()).toHaveAttribute('aria-expanded','false');
+  await expect(categories.nth(1)).toHaveAttribute('aria-expanded',exit==='same member'?'true':'false');
+  if(exit==='same member'){
+   await openForm(h.secondOpen);
+   await expect(page.getByRole('button',{name:'增加 指壓服務'})).toBeVisible();
+  }
+  expect(h.calls.filter(action=>/user\.booking\.(?:group\.)?(?:create|cancel|update)/.test(action))).toEqual([]);
+ });
+}
+
+test('AC-961 picker leaves a real booking draft and note intact when an exercise cannot start',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ const h=await fixture(page,{optionalPrimary:true,nativePractice:true,slotStreaming:true});
+ h.hold.release();
+ await expect(page.locator('#bookingDatePreviewStatus')).toBeHidden();
+ await page.locator('#calendarGrid [data-date="'+h.open+'"]').click();
+ await page.locator('#startDayBookingButton').click();
+ await page.locator('#servicePicker .service-category-trigger').first().click();
+ await page.getByRole('button',{name:'增加 腳底服務'}).click();
+ const note=page.locator('[data-participant-note="0"]');
+ await note.fill('保留我的備註');
+ const category=page.locator('#servicePicker .service-category-trigger').first();
+ await category.click();
+ await expect(category).toHaveAttribute('aria-expanded','true');
+ expect(await page.evaluate(()=>NativeBookingPractice.start(()=>true))).toBe(false);
+ await expect(page.locator('#nativeBookingPracticeNotice')).toHaveCount(0);
+ await expect(page.locator('#bookingDate')).toHaveValue(h.open);
+ await expect(page.locator('#selectedServiceList')).toContainText('腳底服務');
+ await expect(note).toHaveValue('保留我的備註');
+ await expect(category).toHaveAttribute('aria-expanded','true');
+ expect(h.calls.filter(action=>/user\.booking\.(?:group\.)?(?:create|cancel|update)/.test(action))).toEqual([]);
+});
