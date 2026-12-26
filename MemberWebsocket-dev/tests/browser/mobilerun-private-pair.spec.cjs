@@ -78,12 +78,14 @@ for(const width of [320,768,1280]) test('AC952 paired review is private, respons
 // requests are intercepted before leaving Chromium, including LIFF and assets.
 test('AC952 root editor loads one private operation on demand only after the server grants review',async({page})=>{
  const {createPlatformHandler}=await import('../../supabase/functions/_shared/platform-handler.mjs');
+ const {createPrivateRelayEvidenceReader}=await import('../../supabase/functions/_shared/relay-evidence-reader.mjs');
+ const projectUrl='https://bmwhojszsnxliekkhrka.supabase.co';
  const origin='https://fixture.test',root=path.resolve(__dirname,'../..');
  const tenants=['甲','乙'].map((name,i)=>({id:'10000000-0000-4000-8000-00000000000'+(i+1),
   name,slug:'fixture-'+i,features:{booking:true},line_config:{},status:'active',version:1}));
  const actor='U'+'a'.repeat(32),reads=[],errors=[],loaded=[];
  const now=Date.now();
- const items=['a','b'].map((operationId,i)=>({operationId,roomNumber:i+1,
+ const items=[crypto.randomUUID(),crypto.randomUUID()].map((operationId,i)=>({operationId,roomNumber:i+1,
   capturedAt:now-i*1000,expiresAt:now+120000,missing:i?'second':null}));
  const image=n=>({width:8,height:4,rgb:Buffer.alloc(8*4*3,n).toString('base64')});
  let rootAllowed=true,registered=false,enabled=true,hold,wrongTenant=false;
@@ -95,11 +97,11 @@ test('AC952 root editor loads one private operation on demand only after the ser
   return {...scope,tenantId:wrongTenant?tenants[1].id:tenantId,...items.find(i=>i.operationId===operationId),
    first:image(80),second:image(180)};
  };
- const handler=()=>createPlatformHandler({
-  publicSupabaseUrl:'https://bmwhojszsnxliekkhrka.supabase.co',allowedOrigins:new Set([origin]),
-  verifyIdentity:async()=>({lineUserId:actor,issuedAtMs:now-1000,displayName:'合成總管'}),
-  readPrivateRelayEvidence:registered?read:null,
-  db:{rpc:async name=>{
+ const db={rpc:async (name,args)=>{
+   if(name==='mobilerun_private_reply_evidence'){
+    if(args.p_action!=='read')throw Error('only manual reads allowed');
+    return {data:await read({actor:args.p_actor,tenantId:args.p_tenant,operationId:args.p_operation})};
+   }
    if(['consume_api_rate_limit','platform_record_access_request','platform_is_super_admin','platform_sync_verified_admin_name'].includes(name))return {data:true};
    if(name==='platform_is_root_super_admin')return {data:rootAllowed};
    if(name==='platform_list_tenants')return {data:tenants};
@@ -111,7 +113,11 @@ test('AC952 root editor loads one private operation on demand only after the ser
     forceAllRooms:{enabled:true,eligibleRooms:2,revision:'20000000-0000-4000-8000-000000000001'}}};
    if(name==='platform_mobilerun_quota_settings')return {data:{unlimited:true,reserved:0}};
    throw Error(name);
-  }}
+  }};
+ const handler=()=>createPlatformHandler({
+  db,publicSupabaseUrl:projectUrl,allowedOrigins:new Set([origin]),
+  verifyIdentity:async()=>({lineUserId:actor,issuedAtMs:now-1000,displayName:'合成總管'}),
+  readPrivateRelayEvidence:createPrivateRelayEvidenceReader({db,projectUrl,publicSupabaseUrl:projectUrl,enabled:registered}),
  });
  await page.addInitScript(()=>sessionStorage.setItem('platform-line-login-return-v1',String(Date.now())));
  page.on('pageerror',e=>errors.push(e.message));
@@ -143,6 +149,8 @@ test('AC952 root editor loads one private operation on demand only after the ser
  const relay=page.getByRole('button',{name:'LINE 預約轉傳設定',exact:true});
  const panel=page.locator('#rootMerchantRelayDialog');
  const action=panel.getByRole('button',{name:'檢視預約引用紀錄'});
+ const description='僅供人工核對。截圖無法證明 LINE 原生訊息已送達。檢視不會變更預約或發送通知。';
+ const manual=panel.getByText(description,{exact:true});
  const force=panel.getByRole('checkbox',{name:'強制傳送所有聊天室',exact:true});
  const picker=panel.getByRole('combobox',{name:'選擇引用紀錄'});
  const pixels=panel.locator('canvas');
@@ -151,6 +159,7 @@ test('AC952 root editor loads one private operation on demand only after the ser
  await expect(panel.locator('#rootMerchantRelayDispatch')).toHaveText('轉傳已開通');
  await expect(force).toBeChecked();
  await expect(action).toHaveCount(0);
+ await expect(manual).toHaveCount(0);
  expect(loaded).toEqual([]);
  expect(reads).toEqual([]);
  await close();
@@ -164,10 +173,12 @@ test('AC952 root editor loads one private operation on demand only after the ser
  enabled=true;
  await relay.first().click();
  await expect(action).toBeVisible();
+ await expect(manual).toBeVisible();
+ await expect(action).toHaveAccessibleDescription(description);
  expect(reads).toEqual([]);
  await action.click();
  await expect(pixels).toHaveCount(2);
- expect(reads).toEqual([[actor,tenants[0].id,null],[actor,tenants[0].id,'a']]);
+ expect(reads).toEqual([[actor,tenants[0].id,null],[actor,tenants[0].id,items[0].operationId]]);
  await expect(picker.locator('option')).toHaveCount(2);
  await expect(panel.locator('figcaption')).toHaveText(['引用預約回覆','原預約資料']);
  await page.evaluate(()=>{window.oldCrop=document.querySelector('canvas');});
@@ -191,11 +202,12 @@ test('AC952 root editor loads one private operation on demand only after the ser
  await expect(pixels).toHaveCount(0);
  await action.click();
  await expect(pixels).toHaveCount(2);
- expect(reads.at(-1)).toEqual([actor,tenants[1].id,'a']);
+ expect(reads.at(-1)).toEqual([actor,tenants[1].id,items[0].operationId]);
  await page.evaluate(()=>{window.oldCrop=document.querySelector('canvas');});
  registered=false;
  await page.locator('#rootSyncNow').evaluate(b=>b.click());
  await expect(action).toHaveCount(0);
+ await expect(manual).toHaveCount(0);
  await expect(pixels).toHaveCount(0);
  expect(await page.evaluate(()=>window.oldCrop.width)).toBe(0);
  await expect(force).toBeEnabled();

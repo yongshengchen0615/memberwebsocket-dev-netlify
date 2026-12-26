@@ -337,3 +337,54 @@ export function collectionList(state,scope){
   }
   return {bounds,reveal};
 }
+
+// Observations for a human reviewer only. The location comes from a
+// validated LINE node, never from supplied coordinates or a display name.
+function unobscured(view,node,box){
+  return !view.nodes.some(other=>{
+    if(other===node||other.isVisibleToUser===false)return false;
+    const text=other.text||other.contentDescription;
+    if(!text&&(!other.packageName||other.packageName===LINE))return false;
+    const b=other.boundsInScreen;
+    return !b||![b.left,b.right,b.top,b.bottom].every(Number.isSafeInteger)||!validArea(b)||intersects(b,box);
+  });
+}
+
+export function manualQuoteChoices(state,scope){
+  const view=readScreen(state,scope.chat);
+  if(!view)return [];
+  const refs=relevantQuotes(view,scope.displayCode);
+  if(!refs.length||refs.length>2)return [];
+  const choices=[];
+  for(const quote of refs){
+    const row=view.rows.find(r=>r.quotes.length===1&&r.quotes[0]===quote);
+    if(row?.direction!=='incoming'||row.texts.length!==1)return [];
+    const reply=row.texts[0];
+    if(!collectionSuccess(reply.text)||choices.some(c=>c.reply===reply.text))return [];
+    // Two distinct visible wordings may each select their own disjoint row.
+    // Each still needs its own permit, claim, tap and observed original.
+    const target=collectionQuote(state,scope,refs.length===1?null:reply.text);
+    const box=bounded(reply,view.screen),qb=bounded(quote,view.screen);
+    if(!target||!box||!qb||target.reply!==reply.text||target.point.x!==Math.round((qb.left+qb.right)/2)||
+       target.point.y!==Math.round((qb.top+qb.bottom)/2)||!unobscured(view,reply,box))return [];
+    const [content]=descendants(quote).filter(n=>resource(n,'chat_ui_content_text'));
+    if(!content||!unobscured(view,content,qb))return [];
+    choices.push({...target,box:{...box},quoteBox:{...qb}});
+  }
+  return choices;
+}
+
+export function manualOriginalBand(state,scope,target){
+  if(!collectionOriginal(state,scope,target))return null;
+  const view=readScreen(state,scope.chat);
+  const body=originals(view,scope.displayCode)[0].texts[0];
+  // Only the leading reference can be shown. Never carry a whole multiline
+  // text view into the crop. Require the exact blank separator and fixed
+  // non-contact fields before any service, member or contact information.
+  const lines=body.text.split('\n');
+  if(lines.length<5||lines[0]!=='預約識別碼：'+scope.displayCode||lines[1]!==''||
+    lines[2]!=='預約日期：'+scope.bookingDate||lines[3]!=='預約時間：'+scope.startTime)return null;
+  const box=body.boundsInScreen;
+  const band={...box,bottom:box.top+Math.floor((box.bottom-box.top)/lines.length)};
+  return band.bottom-band.top>=12&&unobscured(view,body,band)?band:null;
+}

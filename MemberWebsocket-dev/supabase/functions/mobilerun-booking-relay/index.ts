@@ -21,12 +21,15 @@ Deno.serve(async request => {
       Deno.env.get('MOBILERUN_RELAY_ENABLED') !== 'true') return respond(404);
   if (request.method !== 'POST') return respond(405);
   const workerHeader = request.headers.get('x-relay-worker');
+  const reviewHeader = request.headers.get('x-relay-private-review');
+  if(reviewHeader!==null&&workerHeader===null)return respond(401);
   const diagnosticHeader = request.headers.get('x-relay-native-proof');
   if (diagnosticHeader!==null&&workerHeader===null) return respond(401);
   if (workerHeader !== null && !await equal(Deno.env.get('MOBILERUN_RELAY_WORKER_SECRET')??'',workerHeader)) return respond(401);
   const db = createClient(url,key,{auth:{persistSession:false,autoRefreshToken:false}});
-  const rpc = async (name: string,args: Record<string,unknown> = {}) => {
-    const {data,error} = await db.rpc(name,args);
+  const rpc = async (name: string,args: Record<string,unknown> = {},signal?:AbortSignal) => {
+    const query=db.rpc(name,args);
+    const {data,error} = await (signal?query.abortSignal(signal):query);
     if (error) throw Error('RELAY_DB_CALL_FAILED');
     return data;
   };
@@ -101,7 +104,30 @@ Deno.serve(async request => {
   }
   try{
     if(diagnosticHeader!==null)return respond(410);
-    if (workerHeader!==null){await run();return respond(204);}
+    const privateReview = Deno.env.get('MOBILERUN_PRIVATE_REVIEW_ENABLED')==='true';
+    // Only a dedicated, authenticated invocation with an operator-provisioned
+    // one-use permit. Never fall through to dispatch, including on denial.
+    if(reviewHeader!==null){
+      if(!privateReview)return respond(404);
+      const phone=mobilerunPhone({key:Deno.env.get('MOBILERUN_API_KEY'),deviceId});
+      const saved=await phone.collectPrivateReview({
+        permitText:Deno.env.get('MOBILERUN_PRIVATE_REVIEW_PERMIT'),operationId:reviewHeader,
+        execute:(args: Record<string,unknown>,signal: AbortSignal)=>rpc('mobilerun_private_reply_evidence',args,signal),
+        release:(p_tenant:string,p_lease:string)=>rpc('mobilerun_relay_worker',
+          {p_action:'release',p_tenant,p_lease},AbortSignal.timeout(3000)),
+      });
+      return respond(saved?204:409);
+    }
+    if (workerHeader!==null){
+      await run();
+      // Reuse the existing authenticated maintenance tick. No additional
+      // device wakeup, polling or scheduler. Expiry is enforced even on error.
+      if(privateReview){
+        try{await rpc('mobilerun_private_reply_evidence',{p_action:'purge',p_tenant:null},AbortSignal.timeout(3000));}
+        catch{console.warn('Private review cleanup deferred.');}
+      }
+      return respond(204);
+    }
     function wakeWorker(deviceHint=false,readyHint=false) {
       const pending=run(deviceHint,readyHint).catch(()=>console.error('Mobilerun relay callback reconciliation deferred.'));
       (globalThis as unknown as {EdgeRuntime:{waitUntil:(task:Promise<void>)=>void}}).EdgeRuntime.waitUntil(pending);

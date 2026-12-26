@@ -50,7 +50,7 @@ export function currentDelivery(s,snapshot,originalId){
 // Official device PNG endpoint only. Do not accept JSON, inline truncation,
 // persistent media or an unbounded body. Full decoding and masking belong
 // exclusively to the trusted in-process stage, never to a page or model.
-async function readPng(response,screen,signal){
+export async function readPng(response,screen,signal){
   const max=8*1024*1024;
   const reader=response?.body?.getReader();
   if(!reader)throw Error('NO_FRAME');

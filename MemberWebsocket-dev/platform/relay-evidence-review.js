@@ -86,7 +86,7 @@ export function mountPrivatePair(container, currentScope, onExpiry=null) {
   return {show,clear};
 }
 
-// No hosted entry point installs a reader. Reads use the authenticated request and
+// Reads use the existing authenticated request and
 // receive only redacted RGB, never a public link or an image access token.
 function unpack(frame){
   if(!frame||typeof frame.rgb!=='string'||frame.rgb.length>2_000_000)return null;
@@ -115,9 +115,14 @@ export function createPrivateReview(){
     const action=document.createElement('button');
     action.type='button';
     action.textContent='檢視預約引用紀錄';
+    const hint=document.createElement('p');
+    hint.id='rootMerchantRelayReviewHint';
+    hint.className='hint';
+    hint.textContent='僅供人工核對。截圖無法證明 LINE 原生訊息已送達。檢視不會變更預約或發送通知。';
+    action.setAttribute('aria-describedby',hint.id);
     const content=document.createElement('div');
     content.style.minWidth='0';
-    section.append(action,content);
+    section.append(hint,action,content);
     panel.insertBefore(section,panel.querySelector('.mobilerun-settings-footer'));
     const tenantId=tenant.id;
     let scope=null,version=0,viewer=null;

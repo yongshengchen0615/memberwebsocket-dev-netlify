@@ -100,7 +100,7 @@
          data.activation.contactAuthorizationRequired===true)return;
       const generation=reviewGeneration;
       try{
-        const {createPrivateReview}=await import('./relay-evidence-review.js?v=20261227-1');
+        const {createPrivateReview}=await import('./relay-evidence-review.js?v=20261227-2');
         if(view!==state||generation!==reviewGeneration||!panel.open||!state.reviewAllowed)return;
         review=createPrivateReview();
         review.open(panel,request,tenant);

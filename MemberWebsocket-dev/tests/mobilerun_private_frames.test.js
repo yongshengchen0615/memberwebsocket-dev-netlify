@@ -201,3 +201,67 @@ test('AC952 capability is omitted without TEST, a registered reader, action acce
   }
   assert.equal(reads,0);
 });
+
+test('AC952-PRIVATE-EDGE-01 only an explicit server opt-in on the actual TEST project installs the reader',async()=>{
+  const entry=require('node:fs').readFileSync(require('node:path').join(__dirname,'../supabase/functions/platform-api/index.ts'),'utf8');
+  assert.ok(entry.includes("enabled:Deno.env.get('MOBILERUN_PRIVATE_REVIEW_ENABLED')==='true'"));
+  assert.ok(entry.includes("readPrivateRelayEvidence:createPrivateRelayEvidenceReader({"));
+  assert.ok(entry.includes("db,projectUrl:env('SUPABASE_URL'),publicSupabaseUrl"));
+  const {createPrivateRelayEvidenceReader}=await import('../supabase/functions/_shared/relay-evidence-reader.mjs');
+  const projectUrl='https://bmwhojszsnxliekkhrka.supabase.co';
+  const db={rpc:()=>assert.fail('registered readers must not preload any evidence')};
+  const config={db,projectUrl,publicSupabaseUrl:projectUrl};
+  for(const enabled of [undefined,false,'true',' true ',1,null]){
+    assert.equal(createPrivateRelayEvidenceReader({...config,enabled}),null);
+  }
+  for(const wrong of ['',undefined,'https://fixture.test',projectUrl+'.test']){
+    assert.equal(createPrivateRelayEvidenceReader({...config,enabled:true,projectUrl:wrong}),null);
+    assert.equal(createPrivateRelayEvidenceReader({...config,enabled:true,publicSupabaseUrl:wrong}),null);
+  }
+  assert.equal(typeof createPrivateRelayEvidenceReader({...config,enabled:true}),'function');
+});
+
+test('AC952-PRIVATE-EDGE-02 root reads the list or one projected TEST pair through a fixed read-only RPC',async()=>{
+  const {createPrivateRelayEvidenceReader}=await import('../supabase/functions/_shared/relay-evidence-reader.mjs');
+  const {createPlatformHandler}=await import('../supabase/functions/_shared/platform-handler.mjs');
+  const projectUrl='https://bmwhojszsnxliekkhrka.supabase.co',actor='U'+'a'.repeat(32),tenantId=crypto.randomUUID();
+  const operationId=crypto.randomUUID(),scope={tenantId,roomKey:'room-a',authorizationVersion:'current'};
+  const item={operationId,capturedAt:Date.now()-500,expiresAt:Date.now()+60_000,missing:null,roomNumber:2};
+  const crop={width:1,height:1,rgb:'AQID'},reads=[];
+  let root=true,mode='ok',rootChecks=0;
+  const db={rpc:async(name,args)=>{
+    if(['consume_api_rate_limit','platform_is_super_admin'].includes(name))return {data:true};
+    if(name==='platform_is_root_super_admin'){rootChecks++;return {data:root};}
+    reads.push({name,args});
+    if(mode==='offline')throw Error('private-failure');
+    const pair={...scope,...item,first:crop,second:crop,journal:'private-original'};
+    if(mode==='revoked')return {data:pair,error:{message:'private-failure'}};
+    if(mode==='scope')return {data:{...pair,tenantId:crypto.randomUUID()}};
+    return {data:args.p_operation===null?{...scope,items:[pair]}:pair};
+  }};
+  const handler=createPlatformHandler({db,publicSupabaseUrl:projectUrl,allowedOrigins:new Set(),
+    verifyIdentity:async()=>({lineUserId:actor,issuedAtMs:Date.now()-1000}),
+    readPrivateRelayEvidence:createPrivateRelayEvidenceReader({db,projectUrl,publicSupabaseUrl:projectUrl,enabled:true})});
+  const read=async(operationId,status)=>{
+    const response=await handler(new Request('https://fixture.test',{method:'POST',headers:{'content-type':'application/json'},
+      body:JSON.stringify({action:'platform.root.mobilerun.evidence',idToken:'synthetic',tenantId,operationId,
+        actor:'other',p_action:'write',p_operation:crypto.randomUUID(),enabled:true})}));
+    assert.equal(response.status,status);
+    assert.equal(response.headers.get('cache-control'),'no-store');
+    const result=await response.json();
+    assert.doesNotMatch(JSON.stringify(result),/private-failure|private-original/);
+    return result.data;
+  };
+  assert.deepEqual(await read(undefined,200),{...scope,items:[item]});
+  assert.deepEqual(await read(operationId,200),{...scope,...item,first:crop,second:crop});
+  assert.deepEqual(reads,[null,operationId].map(p_operation=>({name:'mobilerun_private_reply_evidence',
+    args:{p_action:'read',p_tenant:tenantId,p_actor:actor,p_operation}})));
+  assert.equal(rootChecks,2);
+  await read('opaque-but-not-a-uuid',404);
+  root=false;
+  await read(operationId,403);
+  assert.equal(reads.length,2);
+  root=true;
+  for(mode of ['offline','revoked','scope'])await read(operationId,404);
+  assert.equal(reads.length,5);
+});

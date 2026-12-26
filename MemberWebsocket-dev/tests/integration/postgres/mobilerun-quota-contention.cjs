@@ -861,3 +861,290 @@ test('PostgreSQL 17 AC-895-SUBMISSION-03 concurrent task records bind a single d
  assert.equal(await worker(b,'claim',lease),null);
  assert.equal(await q(b,`select status v from ${schema}.bookings where id=$1`,[bookingId]),'pending');
 });
+
+async function manualReplyFixture(t){
+ const fixture=await sharedRelayFixture(t);
+ const {db,a,q}=fixture;
+ assert.equal(await q(a,"select current_setting('server_version_num')::int/10000 v"),17);
+ for(const file of ['20261226154000_mobilerun_stop_after_room_pairs.sql','20261226161000_mobilerun_terminal_review_quarantine.sql',
+  '20261226170000_mobilerun_submission_fingerprint.sql','20261226173500_mobilerun_reply_progress.sql',
+  '20261226194000_mobilerun_private_reply_evidence.sql'])await db.exec(migrate(file));
+ await db.exec(`alter table ${schema}.bookings add column updated_at timestamptz default now(),add column contact_source text default 'member',
+  add column member_id uuid default gen_random_uuid(),add column receipt_submission_id uuid,add column request_id text default 'BOOK-synthetic',
+  add column start_at timestamp default '2099-01-01 09:30',add column cancellation_requested_at timestamptz,add column cancellation_reviewed_at timestamptz`);
+ return fixture;
+}
+
+test('PostgreSQL 17 AC952-SERVICE-PG-01 manual pairs consume one private operation and revalidate on every use',async t=>{
+ const {db,a,b,q,worker,other,enqueue,quota}=await manualReplyFixture(t);
+ const {relayEvidenceResponse}=await import('../../../supabase/functions/_shared/relay-evidence-response.mjs');
+ const {createPrivateRelayEvidenceReader}=await import('../../../supabase/functions/_shared/relay-evidence-reader.mjs');
+ const id=()=>crypto.randomUUID();
+ const rpc='public.mobilerun_private_reply_evidence(text,uuid,text,uuid,uuid,uuid,jsonb)';
+ const table='platform_private.mobilerun_manual_reply_evidence';
+ assert.equal(await q(a,"select relrowsecurity v from pg_class where oid=$1::regclass",[table]),true);
+ for(const role of ['anon','authenticated','service_role']){
+  assert.equal(await q(a,"select has_function_privilege($1,$2,'EXECUTE') v",[role,rpc]),role==='service_role');
+  assert.equal(await q(a,"select has_table_privilege($1,$2,'SELECT,INSERT,UPDATE,DELETE') v",[role,table]),false);
+  assert.equal(await q(a,`select count(*)::int v from pg_proc where pronamespace='platform_private'::regnamespace
+   and proname like 'mobilerun_manual_reply_%' and has_function_privilege($1,oid,'EXECUTE')`,[role]),0);
+ }
+ const bookingId=id(),facts={bookingDate:'2099-01-01',startTime:'09:30'};
+ const version=await q(a,`insert into ${schema}.bookings(id,status) values($1,'pending') returning updated_at::text v`,[bookingId]);
+ assert.equal(await q(a,"select platform_private.mobilerun_relay_enqueue_snapshot($1,$2,$3,'created',$4,false) v",[tenant,bookingId,version,facts]),true);
+ const initial=await worker(a,'acquire');
+ assert.equal(await worker(a,'resume',initial),true);
+ assert.equal(await worker(a,'reconcile_start',initial,null,'ready'),'owned');
+ const job=await worker(a,'claim',initial);
+ const replyReference=await q(a,"select reply_reference v from platform_private.mobilerun_dispatch_events where tenant_id=$1 and booking_id=$2 and event_kind='created'",[tenant,bookingId]);
+ const displayCode=replyReference.replaceAll('-','').slice(0,10),messageSha256='a'.repeat(64),providerTaskId='manual-test-task';
+ const input={bookingId,eventKind:'created',destination:job.destination,replyReference,displayCode,messageSha256,...facts};
+ assert.equal(await q(a,'select public.mobilerun_relay_record_submission($1,$2,$3,$4,$5) v',[tenant,initial,job.id,providerTaskId,input]),true);
+ const c=await db.connect(),d=await db.connect();
+ const call=(action,{actor=null,shop=tenant,delivery=job.id,lease=null,op=null,pair=null,client=c}={})=>
+  q(client,'select public.mobilerun_private_reply_evidence($1,$2,$3,$4,$5,$6,$7) v',[action,shop,actor,delivery,lease,op,pair]);
+ const read=(op=null,actor=root,shop=tenant,client=c)=>call('read',{op,actor,shop,delivery:null,client});
+ for(const role of ['anon','authenticated']){
+  await c.query('set role '+role);
+  await assert.rejects(read(),{code:'42501'});
+  await c.query('reset role');
+ }
+ for(const client of [c,d])await client.query('set role service_role');
+ const op=id();
+ assert.equal(await call('inspect',{lease:initial}),null);
+ assert.equal(await call('begin',{op}),null);
+ assert.equal(await q(a,"select public.mobilerun_relay_record_outcome($1,$2,$3,'sent',null) v",[tenant,initial,job.id]),true);
+ assert.equal(await call('inspect',{lease:initial}),null,'a regular lease is not a manual permit');
+ assert.equal(await call('begin',{op}),null,'never displace a running worker');
+ assert.equal(await worker(a,'release',initial),true);
+ const before=async()=>[await quota(a),await q(a,`select to_jsonb(b) v from ${schema}.bookings b where id=$1`,[bookingId]),
+  await q(a,'select to_jsonb(j) v from platform_private.mobilerun_booking_relay_jobs j where id=$1',[job.id])];
+ const baseline=await before();
+ assert.equal(await call('begin',{op,shop:other}),null);
+ assert.equal(await call('begin',{op,delivery:id()}),null);
+ const live=()=>q(b,'select lease_id v from platform_private.mobilerun_booking_relay_lanes where tenant_id=$1',[tenant]);
+ assert.equal(await live(),null);
+ const attempts=await Promise.all([call('begin',{op}),call('begin',{op,client:d})]);
+ assert.equal(attempts.filter(Boolean).length,1);
+ const lease=attempts.find(Boolean);
+ assert.equal(await live(),lease);
+ const scope=await call('inspect',{lease});
+ const binding=await q(a,`select jsonb_build_object('bookingVersion',booking_version,'routeEpoch',route_epoch,'destinationId',destination_id) v
+  from platform_private.mobilerun_booking_relay_jobs where id=$1`,[job.id]);
+ assert.deepEqual(scope,{tenantId:tenant,jobId:job.id,bookingId,...binding,providerTaskId,chat:job.destination,
+  replyReference,displayCode,messageSha256,...facts});
+ const pair={scope,observationSha256:'b'.repeat(64)};
+ const first={width:2,height:1,rgb:'AQIDBAUG'},second={width:1,height:1,rgb:'AAAA'};
+ const complete={...pair,first,second};
+ const claim=(extra={})=>call('claim',{lease,op,pair,...extra});
+ const store=(extra={})=>call('store',{lease,op,pair:complete,...extra});
+ assert.equal(await store(),false);
+ assert.equal(await claim({op:id()}),false);
+ assert.equal(await claim({lease:id()}),false);
+ assert.equal(await claim({pair:{...pair,scope:{...scope,chat:'different'}}}),false);
+ assert.equal(await claim({pair:{...pair,observationSha256:'synthetic message'}}),false);
+ assert.equal(await claim({pair:{...pair,text:'synthetic message'}}),false);
+ assert.equal((await Promise.all([claim(),claim({client:d})])).filter(Boolean).length,1);
+ assert.equal(await claim(),false);
+ assert.equal(await read(op),null,'no half pair');
+ const deadline=()=>q(a,`select expires_ms::float8 v from ${table} where operation_id=$1`,[op]);
+ const claimedDeadline=await deadline();
+ for(const malformed of [{...complete,second:null},{...complete,second:first},{...complete,first:{...first,rgb:'invalid!'}},
+  {...complete,first:{...first,width:'2'}},{...complete,first:{...first,raw:'extra'}},
+  {...complete,first:{width:401,height:400,rgb:'AAAA'.repeat(401*400)}},
+  {...complete,scope:{...scope,bookingVersion:version+'X'}},{...complete,observationSha256:'e'.repeat(64)}])
+  assert.equal(await store({pair:malformed}),false);
+ const storedAfter=await q(a,'select floor(extract(epoch from clock_timestamp())*1000)::float8 v');
+ assert.equal((await Promise.all([store(),store({client:d})])).filter(Boolean).length,1);
+ const storedDeadline=await deadline();
+ assert.ok(storedDeadline>claimedDeadline&&storedDeadline>=storedAfter+300000);
+ assert.equal(await store(),false);
+ assert.equal(await deadline(),storedDeadline,'replay must never extend storage');
+ assert.equal(await worker(a,'release',lease),true);
+ assert.equal(await call('begin',{op}),null,'begin replay after release');
+ assert.equal(await live(),null);
+ const list=await read(),detail=await read(op);
+ assert.deepEqual(relayEvidenceResponse(list,tenant,null),list);
+ assert.deepEqual(relayEvidenceResponse(detail,tenant,op),detail);
+ assert.deepEqual(list.items.map(x=>x.operationId),[op]);
+ assert.equal(list.items[0].roomNumber,1);
+ assert.equal(detail.expiresAt-detail.capturedAt,300000);
+ assert.equal(detail.expiresAt,storedDeadline);
+ const {items,...summary}=list;
+ assert.deepEqual(detail,{...summary,...items[0],first,second});
+ assert.doesNotMatch(JSON.stringify(list),/rgb|synthetic message|manual-test-task|合成/);
+ const projectUrl='https://bmwhojszsnxliekkhrka.supabase.co';
+ const reader=createPrivateRelayEvidenceReader({enabled:true,projectUrl,publicSupabaseUrl:projectUrl,
+  db:{async rpc(name,args){
+   assert.equal(name,'mobilerun_private_reply_evidence');
+   const data=await q(d,`select public.mobilerun_private_reply_evidence(p_action=>$1,p_tenant=>$2,p_actor=>$3,p_operation=>$4) v`,
+    [args.p_action,args.p_tenant,args.p_actor,args.p_operation]);
+   return {data};
+  }}});
+ for(const [operationId,expected] of [[null,list],[op,detail]]){
+  const actual=await reader({actor:root,tenantId:tenant,operationId});
+  assert.deepEqual(relayEvidenceResponse(actual,tenant,operationId),expected);
+ }
+ assert.equal(await read(op,root,other),null);
+ assert.equal(await read(op,'U'+'b'.repeat(32)),null);
+ assert.equal(await read(null,null),null);
+ const storage=()=>q(a,`select to_jsonb(e) v from ${table} e where operation_id=$1`,[op]);
+ assert.doesNotMatch(JSON.stringify(await storage()),/synthetic message|manual-test-task|合成|nativeReply/);
+ const next=id(),retry=await call('begin',{op:next});
+ assert.ok(retry&&retry!==lease);
+ assert.equal(await claim({op:next,lease:retry}),'duplicate','same observation cannot be re-claimed');
+ assert.equal(await claim({op:next,lease:retry,pair:{...pair,observationSha256:'c'.repeat(64)}}),true);
+ const retryStore={op:next,lease:retry,pair:{...complete,observationSha256:'c'.repeat(64)}};
+ const temporary=async(sql,values,check)=>{
+  await a.query('begin');
+  try{
+   await a.query(sql,values);
+   await a.query('set local role service_role');
+   await check();
+  }finally{await a.query('rollback');}
+ };
+ const denied=async()=>{
+  assert.equal(await read(op,root,tenant,a),null);
+  assert.deepEqual((await read(null,root,tenant,a))?.items??[],[]);
+  assert.equal(await call('inspect',{lease:retry,client:a}),null);
+  assert.equal(await store({...retryStore,client:a}),false);
+ };
+ for(const change of ["status='confirmed'","status='cancelled'","cancellation_requested_at=now()",
+   "updated_at=updated_at+interval '1 microsecond'","member_id=null"]){
+  await temporary(`update ${schema}.bookings set ${change} where id=$1`,[bookingId],denied);
+ }
+ for(const sql of ['delete from platform_private.mobilerun_contact_grants where tenant_id=$1',
+  "update platform_private.mobilerun_contact_grants set expires_at=clock_timestamp()+interval '1 day' where tenant_id=$1",
+  "update platform_private.mobilerun_route_modes set epoch=gen_random_uuid() where tenant_id=$1",
+  "update platform_private.mobilerun_destination_lists set revision=gen_random_uuid() where tenant_id=$1",
+  "update platform_private.mobilerun_booking_relay_lanes set enabled=false where tenant_id=$1",
+  "update platform_private.tenants set features='{}' where id=$1"])await temporary(sql,[tenant],denied);
+ await temporary("insert into platform_private.mobilerun_dispatch_events(tenant_id,booking_id,event_kind) values($1,$2,'cancelled')",
+  [tenant,bookingId],denied);
+ await temporary("update platform_private.super_admins set enabled=false",[],async()=>{
+  assert.equal(await read(op,root,tenant,a),null);
+  assert.equal(await read(null,root,tenant,a),null);
+ });
+ // A conflicting ten-character prefix in another merchant blocks the list,
+ // detail and store even though the full references are different.
+ const twin=displayCode+'f'.repeat(22);
+ const receipt=await q(a,"insert into platform_private.mobilerun_dispatch_events(tenant_id,booking_id,event_kind) values($1,$2,'created') returning reply_reference v",[other,id()]);
+ const collide="update platform_private.mobilerun_dispatch_events set reply_reference=$1 where reply_reference=$2";
+ await temporary(collide,[twin,receipt],denied);
+ await temporary(`select id from ${schema}.bookings where id=$1 for update`,[bookingId],async()=>{
+  assert.equal(await read(op),null,'a concurrent edit blocks access');
+  assert.equal(await store(retryStore),false);
+ });
+ assert.deepEqual(await read(op),detail);
+ assert.equal(await worker(a,'release',retry),true);
+ assert.equal(await store(retryStore),false);
+ await temporary("update platform_private.mobilerun_booking_relay_lanes set phase='off' where tenant_id=$1",[tenant],async()=>{
+  assert.equal(await call('begin',{op:id(),client:a}),null);
+ });
+ for(const change of ['cycle_tenant=$1','cycle_managed=false','phone_cycle=null']){
+  await temporary('update platform_private.mobilerun_reply_runtime set '+change,change.includes('$1')?[other]:[],async()=>{
+   assert.equal(await call('begin',{op:id(),client:a}),null);
+  });
+ }
+ await temporary(`insert into ${table}(operation_id,tenant_id,job_id,lease_id,binding_sha256,expires_ms)
+  select gen_random_uuid(),tenant_id,job_id,gen_random_uuid(),binding_sha256,expires_ms
+  from ${table},generate_series(1,18) where operation_id=$1`,[op],async()=>{
+  assert.equal(await call('begin',{op:id(),client:a}),null,'at most 20 live permits per shop');
+ });
+ await temporary(`update platform_private.mobilerun_booking_relay_jobs set submission_reference=null,submission_code=null,
+  submission_date=null,submission_time=null,submission_sha256=null where id=$1`,[job.id],async()=>{
+  assert.equal(await call('begin',{op:id(),client:a}),null,'no legacy fingerprint backfill');
+ });
+ const purge=()=>call('purge',{delivery:null,shop:null});
+ assert.equal(await purge(),0);
+ await b.query(`update ${table} set expires_ms=1 where operation_id=$1`,[op]);
+ assert.equal(await read(op),null);
+ assert.deepEqual((await read()).items,[]);
+ assert.ok((await storage()).frames,'root read does not perform cleanup');
+ assert.equal(await purge(),1);
+ assert.equal(await purge(),0);
+ assert.equal((await storage()).frames,null);
+ assert.equal(await call('begin',{op}),null,'purge cannot recycle the permit');
+ const last=id(),newLease=await call('begin',{op:last});
+ assert.ok(newLease);
+ assert.equal(await claim({op:last,lease:newLease}),'duplicate','purge cannot revive an observation');
+ assert.equal(await worker(a,'release',newLease),true);
+ await enqueue(other);
+ assert.equal(await call('begin',{op:id()}),null,'another merchant has ordinary work queued');
+ assert.equal(await live(),null);
+ assert.equal(await q(a,'select count(*)::int v from platform_private.mobilerun_reply_progress'),0);
+ assert.equal(await q(a,'select count(*)::int v from net.calls'),0);
+ assert.deepEqual(await before(),baseline);
+});
+
+test('PostgreSQL 17 AC952-SERVICE-PG-02 submitted text → private worker → two unique observations → current root only',async t=>{
+ const {db,a,q,worker,quota}=await manualReplyFixture(t);
+ const {digest,quote,state,original,reviewService,band}=require('../../fixtures/relay-review.cjs');
+ const {formatRelayBooking}=await import('../../../supabase/functions/mobilerun-booking-relay/queue.mjs');
+ const {relayEvidenceResponse}=await import('../../../supabase/functions/_shared/relay-evidence-response.mjs');
+ const {createPrivateRelayEvidenceReader}=await import('../../../supabase/functions/_shared/relay-evidence-reader.mjs');
+ const bookingId=crypto.randomUUID(),facts={bookingDate:'2099-01-01',startTime:'09:30'};
+ const version=await q(a,`insert into ${schema}.bookings(id,status) values($1,'pending') returning updated_at::text v`,[bookingId]);
+ assert.equal(await q(a,"select platform_private.mobilerun_relay_enqueue_snapshot($1,$2,$3,'created',$4,false) v",[tenant,bookingId,version,facts]),true);
+ const initial=await worker(a,'acquire');
+ assert.equal(await worker(a,'resume',initial),true);
+ assert.equal(await worker(a,'reconcile_start',initial,null,'ready'),'owned');
+ const job=await worker(a,'claim',initial);
+ const replyReference=await q(a,"select reply_reference v from platform_private.mobilerun_dispatch_events where tenant_id=$1 and booking_id=$2 and event_kind='created'",[tenant,bookingId]);
+ const displayCode=replyReference.replaceAll('-','').slice(0,10);
+ const body=formatRelayBooking({...facts,replyReference,eventKind:'created',reference:'TEST-01020304',name:'合成顧客',
+  phone:'0900000000',partySize:1,participants:[{position:1,gender:'female',technicianName:'01',items:[{serviceTitle:'合成項目',quantity:1}]}]},
+  {allowContact:true,ordinaryFormat:true,frontdeskFormat:true});
+ assert.match(body,/合成顧客/);
+ const input={bookingId,eventKind:'created',destination:job.destination,replyReference,displayCode,messageSha256:digest(body),...facts};
+ assert.equal(await q(a,'select public.mobilerun_relay_record_submission($1,$2,$3,$4,$5) v',[tenant,initial,job.id,'manual-service-task',input]),true);
+ assert.equal(await q(a,"select public.mobilerun_relay_record_outcome($1,$2,$3,'sent',null) v",[tenant,initial,job.id]),true);
+ assert.equal(await worker(a,'release',initial),true);
+ const baseline=async()=>[await quota(a),await q(a,`select to_jsonb(b) v from ${schema}.bookings b where id=$1`,[bookingId]),
+  await q(a,'select count(*) v from net.calls'),await q(a,'select count(*) v from platform_private.mobilerun_reply_progress')];
+ const before=await baseline();
+ const c=await db.connect();
+ await c.query('set role service_role');
+ const errors=[];
+ const rpc=async(name,{p_tenant,p_job,p_lease,p_actor,p_operation,p_action,p_pair})=>{
+  try{
+   if(name==='mobilerun_relay_worker'&&p_action==='release')
+    return await q(c,"select public.mobilerun_relay_worker($1,'release',$2) v",[p_tenant,p_lease]);
+   assert.equal(name,'mobilerun_private_reply_evidence');
+   return await q(c,'select public.mobilerun_private_reply_evidence($1,$2,$3,$4,$5,$6,$7) v',
+    [p_action,p_tenant,p_actor,p_job,p_lease,p_operation,p_pair]);
+  }catch(e){errors.push(e.code);throw e;}
+ };
+ const projectUrl='https://bmwhojszsnxliekkhrka.supabase.co';
+ const reader=createPrivateRelayEvidenceReader({projectUrl,publicSupabaseUrl:projectUrl,enabled:true,
+  db:{rpc:async(...args)=>({data:await rpc(...args)})}});
+ const read=async(operationId=null,actor=root)=>relayEvidenceResponse(await reader({tenantId:tenant,actor,operationId}),tenant,operationId);
+ const second=band(350,680,345,Math.floor(360/body.split('\n').length));
+ const shifted=quote(body,'預約成功');
+ const shift=n=>{n.boundsInScreen.top+=400;n.boundsInScreen.bottom+=400;n.children.forEach(shift)};
+ shift(shifted);
+ const run=async(rows,y)=>reviewService({rpc,permit:{jobId:job.id,tenantId:tenant},before:state(rows,job.destination),
+  after:state([original(body)],job.destination),frames:[band(40,y,348,68),second]});
+ const first=await run([quote(body,'已幫您登記')],442);
+ assert.deepEqual(errors,[]);
+ assert.equal(first.status,204);
+ const other=await run([shifted,quote(body,'已幫您登記')],842);
+ assert.deepEqual(errors,[]);
+ assert.equal(other.status,204);
+ const repeat=await run([quote(body,'預約成功')],442);
+ assert.equal(repeat.status,409);
+ assert.equal(repeat.frame,0);
+ assert.equal(repeat.tapped,false);
+ const list=await read();
+ assert.equal(list.items.length,2);
+ for(const {operationId} of list.items){
+  const detail=await read(operationId);
+  assert.equal(detail.first.width,348);
+  assert.equal(detail.second.width,345);
+  assert.doesNotMatch(JSON.stringify(detail),/合成顧客|0900000000|manual-service-task|預約成功|已幫您登記/);
+  assert.equal(await read(operationId,'U'+'f'.repeat(32)),null);
+ }
+ assert.equal(await q(a,"select count(distinct observation_sha256)::int v from platform_private.mobilerun_manual_reply_evidence where frames is not null"),2);
+ assert.deepEqual(await baseline(),before);
+ assert.deepEqual(errors,[]);
+});

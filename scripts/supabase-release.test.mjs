@@ -375,3 +375,12 @@ test('AC952 progress is a private TEST-only migration and never a production job
   assert.equal(testing.length,1);
   assert.doesNotMatch(testing[0].sql,/create\s+(?:or replace\s+)?function\s+public\.|grant\s+execute|cron\.schedule|net\.http_post|confirm_authorized_merchant_booking|insert\s+into\s+\S*notice_outbox/i);
 });
+
+test('AC952 service stores manual pairs only on TEST and never starts a worker or booking transaction',()=>{
+  const root=path.resolve(import.meta.dirname,'..');
+  const entries=env=>loadReleasePlan(root,env).migrations.filter(m=>m.filename==='20261226194000_mobilerun_private_reply_evidence.sql');
+  assert.equal(entries('production').length,0);
+  const testing=entries('testing');
+  assert.equal(testing.length,1);
+  assert.doesNotMatch(testing[0].sql,/cron\.schedule|net\.http_post|confirm_authorized_merchant_booking|insert\s+into\s+\S*notice_outbox/i);
+});

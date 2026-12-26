@@ -3,6 +3,7 @@ import { replyScanSpec, pendingNativeJump, verifiedReplyDecisions, nativeReviewC
 import { nativeQuoteProof, nativeJumpProof, nativeRoomMatches, nativeDiagnosticTarget, nativeDiagnosticOriginal } from './native-reply.mjs';
 import { validRelayDestination } from '../_shared/mobilerun-route-input.mjs';
 
+import {collectPrivateReview} from './private-review.mjs';
 import {runReplyWork} from './reply-work.mjs';
 import {collectNativePair,collectNativeBatch} from './native-pair.mjs';
 
@@ -114,6 +115,7 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
     },
   };
   return {
+    collectPrivateReview:options=>collectPrivateReview(options,collectionDevice),
     collectNativeReply:(scope,services)=>collectNativePair(scope,services,collectionDevice),
     collectReplyWork:(scopes,services)=>runReplyWork(scopes,services,collectionDevice),
     collectNativeReplies:(scopes,services)=>collectNativeBatch(scopes,services,collectionDevice),

@@ -3482,8 +3482,8 @@ export function createPlatformHandler({ db,
       const auth = await db.rpc('platform_is_super_admin',{p_actor:actor});
       if (auth.error) throw databaseError(auth.error);
       if (auth.data !== true) throw new PlatformError(403,'PLATFORM_ADMIN_REQUIRED','僅總管理員可管理商家。');
-      // No reader is registered by a deployed entry point. In the isolated
-      // integration the server owns the current room and consent version.
+      // Only the explicitly enabled TEST entry may install a reader.
+      // The server owns the current room and consent version.
       if(body.action==='platform.root.mobilerun.evidence'){
         if(!evidenceReader)
           throw new PlatformError(404,'ACTION_NOT_FOUND','目前未開放檢視。');

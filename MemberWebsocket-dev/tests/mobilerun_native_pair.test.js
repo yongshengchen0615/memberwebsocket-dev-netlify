@@ -1,33 +1,7 @@
 const test=require('node:test'),assert=require('node:assert/strict');
-const {createHash}=require('node:crypto');
-const {crc32,deflateSync}=require('node:zlib');
 const {Buffer}=require('node:buffer');
-const LINE='jp.naver.line.android',chat='合成房間';
-const ref='ab120000-45d8-4eaa-a12b-982abbaacbfd', deviceId='ae120000-45d8-4eaa-a12b-982abbaacbfd';
-const code=ref.replaceAll('-','').slice(0,10);
-const message=id=>'預約識別碼：'+id+'\n\n預約日期：2027-01-02\n預約時間：09:00\n合成服務';
-const digest=data=>createHash('sha256').update(data).digest('hex');
-const node=(resourceId,text,[left,top,right,bottom],children=[])=>({resourceId,text,packageName:LINE,
-  boundsInScreen:{left,top,right,bottom},children,isEnabled:true,isVisibleToUser:true,isClickable:true});
-function state(rows,room=chat){
- return {phone_state:{packageName:LINE,keyboardVisible:false,isEditable:false},device_context:{screen_bounds:{width:720,height:1200}},
-  a11y_tree:{children:[node('header_title',room,[50,20,630,100]),...rows]}};
-}
-const quote=(text,reply='確認預約')=>node('chat_ui_row_text_message','',[22,200,430,550],[
- node('chat_ui_replied_original','',[40,220,388,430],[node('chat_ui_content_text',text,[55,232,362,406])]),
- node('chat_ui_message_text',reply,[40,442,388,510])]);
-const original=text=>node('chat_ui_row_text_message','',[330,660,705,1050],[node('chat_ui_message_text',text,[350,680,695,1040])]);
-
-// Valid local PNGs larger than the inline tool limit. No screenshots of people or conversations.
-function png(seed){
- const uint=v=>{const buf=Buffer.alloc(4);buf.writeUInt32BE(v);return buf};
- const chunk=(name,data)=>{const raw=Buffer.concat([Buffer.from(name),data]);return Buffer.concat([uint(data.length),raw,uint(crc32(raw))])};
- const width=720,height=1200,stride=width*3+1,raw=Buffer.alloc(height*stride);
- for(let i=0;i<raw.length;i++)if(i%stride)raw[i]=(seed+i)%256;
- return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',Buffer.concat([uint(width),uint(height),Buffer.from([8,2,0,0,0])])),
-  chunk('IDAT',deflateSync(raw,{level:0})),chunk('IEND',Buffer.alloc(0))]);
-}
-const pictures=[png(1),png(2)];
+const {chat,ref,code,deviceId,digest,message,node,state,quote,original,pictures,png,reviewService}=
+ require('./fixtures/relay-review.cjs');
 async function scenario(options={}){
  let clock=0;
  const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
@@ -512,5 +486,64 @@ test('AC952-LATE-04 ordinary collector never substitutes a previous checkpoint f
    assert.equal(next.result.nextIndex,0,mode);
    assert.deepEqual(next.calls,{},mode);
    assert.deepEqual(saved,initial,mode);
+ }
+});
+
+test('AC952-SERVICE-01 signed TEST worker captures only an authorized masked observation for manual review',async()=>{
+ for(const id of [code,ref]){
+  const r=await reviewService({code:id});
+  assert.equal(r.status,204);
+  assert.equal(r.frame,2);
+  assert.deepEqual(r.calls.filter(x=>x!=='inspect'),['begin','claim','store','release']);
+  assert.equal(r.device.filter(x=>x==='/tap').length,1);
+  assert.equal(r.stored.observationSha256,r.claims[0]);
+  assert.deepEqual(Object.keys(r.stored).sort(),['first','observationSha256','scope','second']);
+  assert.doesNotMatch(JSON.stringify(r.stored),/合成服務|預約日期|確認預約|nativeMessageId|nativeReplyId/);
+  assert.equal(r.stored.first.width,348);
+  assert.equal(r.stored.second.width,345);
+  assert.ok(r.stored.second.height>=34&&r.stored.second.height<=72);
+  for(const image of [r.stored.first,r.stored.second]){
+   const pixels=Buffer.from(image.rgb,'base64');
+   assert.equal(pixels.length,image.width*image.height*3);
+   assert.deepEqual([...new Set(pixels)].sort(),[240,32]);
+  }
+ }
+});
+test('AC952-SERVICE-02 untrusted worker, expired or unconfigured one-shot permit, other project and replay cannot touch the phone',async()=>{
+ for(const o of [{noWorker:true},{headers:{'x-relay-worker':'wrong'}},{env:{MOBILERUN_PRIVATE_REVIEW_ENABLED:undefined}},
+  {env:{MOBILERUN_PRIVATE_REVIEW_PERMIT:'{}'}},{env:{SUPABASE_URL:'https://invalid.test'}},
+  {permit:{expiresAt:Date.now()-1}},{permit:{expiresAt:Date.now()+600000}},
+  {headers:{'x-relay-private-review':crypto.randomUUID()}},{replay:true}]){
+  const r=await reviewService(o);
+  assert.ok(r.status>=400);
+  assert.deepEqual(r.device,[]);
+  assert.deepEqual(r.calls,o.replay?['begin']:[]);
+ }
+});
+test('AC952-SERVICE-03 no action from stale, ambiguous, mismatched, unmasked or unverified screens',async()=>{
+ const b=message(code),overlay=node('unknown','合成遮擋',[60,450,200,500]);
+ for(const o of [{busy:true},{denied:true},{duplicate:true},{before:state([quote(b),quote(b)])},
+  {before:state([quote(b),overlay])},{before:state([original(b)])},{before:state([quote(b)],'另一間')},
+  {scope:{messageSha256:digest('wrong')}},{scope:{replyReference:crypto.randomUUID()}},{scope:{bookingDate:'2027-01-03'}},
+  {reply:'無法確認'},{changed:true},{drift:true},{revoked:true},{tapStatus:200},{same:true},
+  {after:state([quote(b)])},{after:state([original(b+'x')])},{after:state([original(b)],'另一間')},{unsafe:true},{storeDenied:true}]){
+  const r=await reviewService(o);
+  assert.equal(r.status,409,Object.keys(o).join());
+  assert.equal(r.stored,null);
+  assert.equal(r.calls.at(-1),'release');
+  if(!o.after&&!o.same&&!o.unsafe&&!o.storeDenied&&!o.tapStatus)assert.equal(r.tapped,false);
+ }
+});
+
+test('AC952-SERVICE-04 existing signed idle tick only purges expired pixels when enabled, never starts a review',async()=>{
+ for(const enabled of [false,true]){
+  const calls=[];
+  const r=await reviewService({tick:true,env:{MOBILERUN_PRIVATE_REVIEW_ENABLED:String(enabled)},rpc:(name,args)=>{
+   calls.push([name,JSON.parse(JSON.stringify(args))]);return null;
+  }});
+  assert.deepEqual(calls,[['mobilerun_relay_next_work',{}],
+    ...(enabled?[['mobilerun_private_reply_evidence',{p_action:'purge',p_tenant:null}]]:[])]);
+  assert.equal(r.status,204);
+  assert.deepEqual(r.device,[]);
  }
 });

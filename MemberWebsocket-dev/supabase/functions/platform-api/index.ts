@@ -14,6 +14,7 @@ import { createDeploymentLineVerifiers } from '../_shared/platform-auth.mjs';
 import { adminDayBookingCopy } from '../_shared/admin-booking-day-copy.ts';
 import { PlatformError } from '../_shared/platform-policy.mjs';
 import { createPlatformHandler, databaseError } from '../_shared/platform-handler.mjs';
+import { createPrivateRelayEvidenceReader } from '../_shared/relay-evidence-reader.mjs';
 import { renderTechnicianReviewNotice } from '../_shared/technician-review-notice.ts';
 import { resolvePlatformEncryptionKey } from '../_shared/platform-key.mjs';
 
@@ -27,8 +28,9 @@ const allowedOrigins = new Set([
   ...env('ALLOWED_ORIGINS').split(',').map(x => x.trim()).filter(Boolean),
 ]);
 const db = createClient(env('SUPABASE_URL'), env('SUPABASE_SERVICE_ROLE_KEY'), {auth:{persistSession:false,autoRefreshToken:false}});
+const publicSupabaseUrl = env('SUPABASE_PUBLIC_URL') || env('SUPABASE_URL');
 const lineVerifiers = createDeploymentLineVerifiers({
-  projectUrl:env('SUPABASE_PUBLIC_URL') || env('SUPABASE_URL'),
+  projectUrl:publicSupabaseUrl,
   resolveAdminLiffId:async()=>{
     const result=await db.rpc('platform_default_admin_login_get');
     if(result.error||!result.data?.adminLiffId)throw Error('GLOBAL_ADMIN_LOGIN_UNAVAILABLE');
@@ -44,7 +46,11 @@ function taipeiDay() {
 }
 
 export const handler = createPlatformHandler({
-  db, allowedOrigins, publicSupabaseUrl:env('SUPABASE_PUBLIC_URL') || env('SUPABASE_URL'),
+  db, allowedOrigins, publicSupabaseUrl,
+  readPrivateRelayEvidence:createPrivateRelayEvidenceReader({
+    db,projectUrl:env('SUPABASE_URL'),publicSupabaseUrl,
+    enabled:Deno.env.get('MOBILERUN_PRIVATE_REVIEW_ENABLED')==='true',
+  }),
   encryptionKey:() => resolvePlatformEncryptionKey({configuredKey:env('PLATFORM_CREDENTIAL_ENCRYPTION_KEY'),db}),
   renderTechnicianReviewNotice,
   readNativeBookingSummary: (tenant,includeSnapshots) => loadAdminBookingBadgeCounts(
