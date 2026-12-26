@@ -2949,3 +2949,32 @@ test('AC505-065 — Member360 all designated technicians locked, individual exem
  await panel.getByRole('button',{name:'儲存',exact:true}).click();await expect(panel.getByRole('status')).toContainText('已儲存');
  expect(info.fixture.members[0].allowedTechnicianIds).toEqual(['tech-1']);expect(info.fixture.members[0].requirePrimaryTechnicianOverride).toBe(false);
 });
+
+test('AC505-072 — admin phone exposes all designated choices without forcing the first and accepts any designated participant',async({page:p},info)=>{
+ Object.assign(info.fixture.settings,{technicianHoursEnabled:true,requirePrimaryTechnician:true,primaryTechnicianId:'tech-1',
+  primaryTechnicianIds:['tech-1','tech-2'],maxPartySize:2,allowMemberOnsiteGeneral:true,allowMemberOnsiteFemale:true});
+ info.fixture.technicians[0].gender='male';info.fixture.technicians[1].gender='female';
+ info.fixture.technicians.push({technicianId:'tech-3',name:'QA ordinary',sortOrder:2,isActive:true,updatedAt:version,gender:'male'});
+ await p.setViewportSize?.({width:375,height:780});await booking(p,'bookingAdminQueueSubtab');
+ await click(p,'bookingAdminPhoneCreateButton');const form=p.locator('[data-phone-booking-form]');
+ const first=form.locator('[data-phone-participant="1"]'), staff=first.locator('[data-phone-technician]');
+ await expect(staff).toBeEnabled();await expect(staff).toHaveValue('');
+ await expect(staff.locator('option[value="tech-1"]')).toContainText('活動專屬技師');
+ await expect(staff.locator('option[value="tech-2"]')).toContainText('活動專屬技師');
+ await expect(staff.locator('option[value="tech-3"]')).toHaveCount(0);
+ await staff.selectOption('tech-2');await expect(staff).toHaveValue('tech-2');
+ if(p.mouse?.wheel)await first.locator('.service-category-trigger').click();
+ await first.locator('button[aria-label="增加 QA service"]').click();
+ await form.getByRole('button',{name:'新增預約人',exact:true}).click();
+ await staff.selectOption('tech-3');
+ const second=form.locator('[data-phone-participant="2"]');
+ await second.locator('select[aria-label="第 2 位預約人的性別"]').selectOption('female');
+ await second.locator('[data-phone-technician]').selectOption('tech-2');
+ if(p.mouse?.wheel)await second.locator('.service-category-trigger').click();
+ await second.locator('button[aria-label="增加 QA service"]').click();
+ const date=new Date(Date.parse(today()+'T00:00Z')+86400000).toISOString().slice(0,10);
+ await form.locator('[data-phone-date]').fill(date);
+ const slot=form.locator('button[aria-label="09:00–09:40，可選擇"]');await expect(slot).toBeEnabled();await slot.click();
+ await form.getByRole('button',{name:'確認登記',exact:true}).click();await expect(form).toBeHidden();
+ expect(calls(info.fixture,'admin.booking.phone.create').at(-1).payload.participants.map(row=>row.technicianId)).toEqual(['tech-3','tech-2']);
+});
