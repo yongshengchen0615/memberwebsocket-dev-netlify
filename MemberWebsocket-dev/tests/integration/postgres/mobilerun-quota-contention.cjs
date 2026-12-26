@@ -441,8 +441,8 @@ for(const scenario of ['off','single','paired','expired'])test('PostgreSQL 17 AC
  await balance(0,0);
 });
 
-test('PostgreSQL 17 AC-895-R4-14 immediate cancellation stop, cross-shop unknown receipts and phone ownership',async t=>{
- const {db,a,b,q,worker}=await relayFixture(t,['合成甲群']);
+async function sharedRelayFixture(t,rooms=['合成甲群']){
+ const {db,a,b,q,worker,quota}=await relayFixture(t,rooms);
  const other=crypto.randomUUID(),otherSchema='business_'+other.replaceAll('-','');
  await db.exec(`alter table platform_private.tenants add column features jsonb default '{"booking":true}';
   create schema ${otherSchema};
@@ -475,6 +475,11 @@ test('PostgreSQL 17 AC-895-R4-14 immediate cancellation stop, cross-shop unknown
   assert.equal(await q(b,"select platform_private.mobilerun_relay_enqueue_snapshot($1,$2,now(),'created','{}',false) v",[shop,booking]),true);
   return booking;
  };
+ return {db,a,b,q,worker,quota,other,enqueue};
+}
+
+test('PostgreSQL 17 AC-895-R4-14 immediate cancellation stop, cross-shop unknown receipts and phone ownership',async t=>{
+ const {db,a,b,q,worker,other,enqueue}=await sharedRelayFixture(t);
  const cancel=async booking=>{
   await b.query(`update ${schema}.bookings set status='cancelled' where id=$1`,[booking]);
   await q(b,"select platform_private.mobilerun_relay_enqueue_snapshot($1,$2,now(),'cancelled','{}',false) v",[tenant,booking]);
@@ -660,4 +665,166 @@ for(const [scenario,credits,roomsSent] of [
   if(credits&&roomsSent)assert.equal(rows.filter(r=>r.quota_state==='included').length,credits%2);
  }else assert.ok(rows.every(r=>!r.quota_state));
  assert.equal(await q(a,'select count(*)::int v from net.calls'),0);
+});
+
+for(const [terminal,credits,paired=false,noArrival=false] of [
+ ['completed',1],['failed',2],['cancelled',3],['completed',2,true],['failed',1,false,true]
+])test('PostgreSQL 17 AC-895-R4-15 terminal ambiguity: '+terminal+', credits '+credits+(paired?', paired':', single room')+(noArrival?', disabled without new work':''),async t=>{
+ const rooms=paired?['合成甲群','合成次群']:['合成甲群'];
+ const {db,a,b,q,worker,quota,other,enqueue}=await sharedRelayFixture(t,rooms);
+ await db.exec(migrate('20261226154000_mobilerun_stop_after_room_pairs.sql'));
+ await db.exec(migrate('20261226161000_mobilerun_terminal_review_quarantine.sql'));
+ const rpc='public.mobilerun_relay_quarantine_terminal';
+ for(const role of ['anon','authenticated','service_role']){
+  assert.equal(await q(a,"select has_function_privilege($1,$2,'execute') v",[role,rpc+'(uuid,uuid,uuid,text,text)']),role==='service_role');
+ }
+ const service=await db.connect();await service.query('set role service_role');
+ const limited=await quota(a,'unlimited-off',0);
+ await quota(a,'increase',credits,limited.revision);
+ if(paired)await q(a,'select public.platform_mobilerun_force_all_rooms($1,$2,true,null) v',[root,tenant]);
+ const booking=await enqueue();
+ const cancelledAt=await q(b,'select clock_timestamp() v');
+ const cancel=async(version=cancelledAt)=>{
+  await b.query(`update ${schema}.bookings set status='cancelled' where id=$1`,[booking]);
+  return q(b,"select platform_private.mobilerun_relay_enqueue_snapshot($1,$2,$3,'cancelled','{}',false) v",[tenant,booking,version]);
+ };
+ if(paired)assert.equal(await cancel(),true);
+ const lease=await worker(a,'acquire');assert.ok(lease);
+ assert.equal(await worker(a,'resume',lease),true);
+ assert.equal(await worker(a,'reconcile_start',lease,null,'ready'),'owned');
+ const cycle=await q(a,'select phone_cycle v from platform_private.mobilerun_reply_runtime where singleton and cycle_managed');
+ assert.ok(cycle);
+ const job=await worker(a,'claim',lease);
+ assert.deepEqual([job.bookingId,job.eventKind,job.destination],[booking,'created',rooms[0]]);
+ const task='synthetic-terminal';
+ const quarantine=({c=service,shop=tenant,key=lease,id=job.id,provider=task,status=terminal}={})=>
+  q(c,`select ${rpc}($1,$2,$3,$4,$5) v`,[shop,key,id,provider,status]);
+ const read=()=>q(b,'select to_jsonb(j) v from platform_private.mobilerun_booking_relay_jobs j where id=$1',[job.id]);
+ const balance=async remaining=>{
+  const {remaining:r,reserved,available}=await quota(b);
+  const held=paired?2:1;
+  assert.deepEqual([r,reserved,available],[remaining,held,remaining-held]);
+ };
+ assert.equal(await quarantine(),false,'submitting has no bound provider task');
+ assert.equal(await worker(a,'record_task',lease,job.id,task),true);
+ if(!paired&&credits===2)await cancel(); // original running, before terminal evidence
+ const active=await read();
+ assert.equal(active.status,'running');
+ if(paired)assert.equal(active.pending_room_cancel.credit,'reserved');
+ for(const invalid of [{shop:other},{key:crypto.randomUUID()},{id:crypto.randomUUID()},{provider:null},{provider:'wrong'},
+  {status:null},{status:'running'},{status:'unknown'}])assert.equal(await quarantine(invalid),false);
+ await b.query('begin');
+ try{
+  await b.query("update platform_private.mobilerun_booking_relay_lanes set lease_until=now()-interval '1 second' where tenant_id=$1",[tenant]);
+  assert.equal(await quarantine({c:b}),false,'expired original lease');
+ }finally{await b.query('rollback');}
+ assert.deepEqual(await read(),active);
+ assert.equal(await worker(a,'mark_idle',lease),false);
+ await balance(credits);
+ // Competing provider callbacks have one durable winner. No terminal status
+ // is a delivery receipt. Leave both the reservation and paired facts intact.
+ assert.deepEqual((await Promise.all([quarantine(),quarantine({c:b})])).toSorted(),[false,true]);
+ let isolated=await read();
+ assert.deepEqual([isolated.status,isolated.failure_reason,isolated.stop_review_pending,isolated.quota_state,
+  isolated.review_terminal_status,isolated.review_lease,isolated.review_device_cycle,isolated.provider_task_id],
+  ['review','uncertain',false,'reserved',terminal,lease,cycle,task]);
+ assert.deepEqual(isolated.pending_room_cancel,active.pending_room_cancel);
+ if(credits===3){
+  assert.equal(isolated.review_cancel_version,null);
+  await cancel(); // cancellation arrived after terminal quarantine
+  const updated=await read();
+  assert.deepEqual(updated,{...isolated,review_cancel_version:updated.review_cancel_version});
+  isolated=updated;
+ }
+ if(credits>1){
+  assert.equal(await q(a,'select review_cancel_version=$2::timestamptz v from platform_private.mobilerun_booking_relay_jobs where id=$1',[job.id,cancelledAt]),true);
+  assert.equal(await cancel(await q(b,'select clock_timestamp() v')),false,'duplicate cancellation cannot overwrite the first version');
+ }else assert.equal(isolated.review_cancel_version,null);
+ const late=key=>q(b,"select public.mobilerun_relay_record_outcome($1,$2,$3,'sent',null) v",[tenant,key,job.id]);
+ assert.equal(await late(lease),false);
+ assert.equal(await quarantine(),false);
+ assert.equal(await worker(a,'claim',lease),null);
+ assert.equal(await worker(a,'mark_idle',lease),true);
+ // Even after the ordinary idle window, the observer cannot stop on its own lease.
+ await a.query("update platform_private.mobilerun_booking_relay_lanes set idle_since=now()-interval '2 minutes' where tenant_id=$1",[tenant]);
+ assert.equal(await worker(a,'reserve_stop',lease),false);
+ assert.equal((await worker(a,'snapshot',lease)).phase,'owned');
+ assert.deepEqual(await read(),isolated);
+ await balance(credits);
+ const target=credits===1||paired?other:tenant;
+ if(target===other){
+  const route=await q(a,"select public.platform_mobilerun_route_settings($1,$2,'read',null,null,null,null) v",[root,tenant]);
+  await q(a,'select public.platform_mobilerun_save_route_switch($1,$2,$3,$4,$5,false) v',[root,tenant,route.epoch,route.revision,rooms]);
+  assert.equal((await worker(a,'snapshot',lease)).enabled,false);
+ }
+ if(noArrival){
+  assert.equal(await worker(a,'release',lease),true);
+  assert.equal((await q(b,'select public.mobilerun_relay_next_work() v')).tenantId,tenant);
+  const final=(await q(b,'select public.mobilerun_relay_acquire_work($1) v',[tenant])).lease;
+  assert.ok(final);assert.notEqual(final,lease);
+  assert.equal(await worker(b,'reserve_stop',final),true,'no extra delivery needed to stop a disabled idle owner');
+  assert.equal(await worker(b,'reconcile',final,null,'stopped'),true);
+  assert.equal(await worker(b,'release',final),true);
+  for(let i=0;i<3;i++){
+   assert.equal(await q(b,'select public.mobilerun_relay_next_work() v'),null);
+   assert.deepEqual(await read(),isolated);
+   await balance(credits);
+  }
+  assert.equal(await q(b,'select count(*)::int v from net.calls'),0);
+  return;
+ }
+ const work=await enqueue(target);
+ const acquire=()=>q(b,'select public.mobilerun_relay_acquire_work($1) v',[target]);
+ assert.equal(await acquire(),null);
+ assert.equal(await worker(a,'release',lease),true);
+ assert.equal((await q(b,'select public.mobilerun_relay_next_work() v')).tenantId,target);
+ const next=(await acquire()).lease;
+ assert.ok(next);assert.notEqual(next,lease);
+ assert.equal(await late(lease),false);assert.equal(await late(next),false);
+ assert.equal(await quarantine({key:next}),false);
+ const run=(action,id=null,value=null)=>q(b,'select public.mobilerun_relay_worker($1,$2,$3,$4,$5) v',[target,action,next,id,value]);
+ const stop=id=>q(b,'select public.mobilerun_relay_stop_after_receipt($1,$2,$3) v',[target,next,id]);
+ const sent=async(item,prior=null)=>{
+  const send=await run('claim');assert.equal(send.bookingId,item);
+  if(prior)assert.equal(await stop(prior),false,'submitting prevents stop');
+  assert.equal(await run('record_task',send.id,'synthetic-'+item),true);
+  if(prior)assert.equal(await stop(prior),false,'running prevents stop');
+  assert.equal(await q(b,"select public.mobilerun_relay_record_outcome($1,$2,$3,'sent',null) v",[target,next,send.id]),true);
+  return send.id;
+ };
+ let last=await sent(work);
+ if(credits===3){
+  const arrival=await enqueue(target);
+  assert.equal(await stop(last),false,'new queued work prevents stop');
+  last=await sent(arrival,last);
+ }
+ assert.equal(await run('claim'),null,'the ambiguous send is never replayed');
+ assert.equal(await stop(last),true,'a later lease can stop only after other work finishes');
+ assert.equal(await run('reconcile',null,'stopped'),true);
+ assert.equal(await run('release'),true);
+ assert.equal(await q(b,'select public.mobilerun_relay_next_work() v'),null);
+ assert.deepEqual(await read(),isolated);
+ await balance(paired?2:1);
+ assert.equal(await q(b,"select count(*)::int v from platform_private.mobilerun_booking_relay_jobs where booking_id=$1 and event_kind='cancelled'",[booking]),0);
+ assert.equal(await q(b,'select count(*)::int v from net.calls'),0);
+});
+
+test('PostgreSQL 17 AC-895-R4-15 an unverified timeout still blocks stop after lease handoff',async t=>{
+ const {db,a,b,q,worker,enqueue}=await sharedRelayFixture(t);
+ await db.exec(migrate('20261226154000_mobilerun_stop_after_room_pairs.sql'));
+ await db.exec(migrate('20261226161000_mobilerun_terminal_review_quarantine.sql'));
+ await enqueue();
+ const lease=await worker(a,'acquire');
+ assert.equal(await worker(a,'resume',lease),true);
+ assert.equal(await worker(a,'reconcile_start',lease,null,'ready'),'owned');
+ const job=await worker(a,'claim',lease);
+ assert.equal(await worker(a,'record_task',lease,job.id,'synthetic-timeout'),true);
+ assert.equal(await q(a,"select public.mobilerun_relay_record_outcome($1,$2,$3,'review','uncertain') v",[tenant,lease,job.id]),true);
+ assert.equal(await worker(a,'release',lease),true);
+ const next=await worker(b,'acquire');assert.ok(next);
+ assert.equal(await q(b,"select public.mobilerun_relay_quarantine_terminal($1,$2,$3,'synthetic-timeout','completed') v",[tenant,next,job.id]),false);
+ assert.equal(await q(b,'select stop_review_pending and review_terminal_status is null v from platform_private.mobilerun_booking_relay_jobs where id=$1',[job.id]),true);
+ await b.query("update platform_private.mobilerun_booking_relay_lanes set idle_since=now()-interval '2 minutes' where tenant_id=$1",[tenant]);
+ assert.equal(await worker(b,'reserve_stop',next),false);
+ assert.equal(await worker(b,'claim',next),null);
 });

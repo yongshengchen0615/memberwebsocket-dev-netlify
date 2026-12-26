@@ -176,7 +176,15 @@ export async function relayTick({queue,phone,onReceiptDiagnostic,onQueueWait,onW
       const next=classifyRelayTask(snapshot.active,task);
       if(next!=='wait'){
         const diagnostic=relayReceiptDiagnostic(snapshot.active,task);
-        const finished=await queue.finish(lease,snapshot.active.id,next,relayTaskReviewReason(snapshot.active,task));
+        const reason=relayTaskReviewReason(snapshot.active,task);
+        // Only a task GET verified against the configured device can separate
+        // provider completion from delivery. Never retry a stale or lost write.
+        const quarantine=next==='review'&&reason==='uncertain'&&task.terminal===true&&
+          task.verifiedTaskId===snapshot.active.taskId&&['completed','failed','cancelled'].includes(task.status)&&
+          typeof queue.quarantineTerminal==='function';
+        const finished=quarantine
+          ? await queue.quarantineTerminal(lease,snapshot.active.id,snapshot.active.taskId,task.status)
+          : await queue.finish(lease,snapshot.active.id,next,reason);
         if(diagnostic)onReceiptDiagnostic?.(diagnostic);
         if(finished===true&&task.metrics){
           try{onTaskMetrics?.({outcome:next,...task.metrics});}catch{}

@@ -340,7 +340,8 @@ test('Mobilerun relay is not in the protected production release plan', () => {
   const forceRooms='20261226150500_mobilerun_force_room_settings.sql';
   assert.equal(relayMigrations.filter(m=>m.filename===forceRooms).length,1,'AC-895-R4-11: include room settings once in TEST');
   assert.ok(!prod.migrations.some(m=>m.filename===forceRooms),'AC-895-R4-11: room settings remain TEST-only');
-  for(const name of ['20261226153500_mobilerun_forced_room_pairs.sql','20261226154000_mobilerun_stop_after_room_pairs.sql']){
+  for(const name of ['20261226153500_mobilerun_forced_room_pairs.sql','20261226154000_mobilerun_stop_after_room_pairs.sql',
+    '20261226161000_mobilerun_terminal_review_quarantine.sql']){
     assert.equal(relayMigrations.filter(m=>m.filename===name).length,1,'AC-895-R4-11: exactly once in TEST '+name);
     assert.ok(!prod.migrations.some(m=>m.filename===name),'AC-895-R4-11: never production '+name);
   }

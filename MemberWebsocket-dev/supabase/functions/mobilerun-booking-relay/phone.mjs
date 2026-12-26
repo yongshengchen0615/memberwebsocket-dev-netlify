@@ -83,12 +83,12 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
   }
   const route='/devices/'+deviceId;
   async function inspectTask(id,stage='terminal_inspect_api'){
-    if(!TASK_ID.test(id??''))throw Error('RELAY_TASK_ID_INVALID');
+    if(typeof id!=='string'||!TASK_ID.test(id))throw Error('RELAY_TASK_ID_INVALID');
     return await observe(stage,async()=>{
       const r=await call('/tasks/'+id);
       if(r?.task?.id!==id||r.task.deviceId!==deviceId)throw Error('RELAY_TASK_DEVICE_MISMATCH');
       const metrics=terminalMetrics(r.task);
-      return {terminal:r.task.terminal===true,status:r.task.status,output:r.task.output,...(metrics?{metrics}:{})};
+      return {verifiedTaskId:id,terminal:r.task.terminal===true,status:r.task.status,output:r.task.output,...(metrics?{metrics}:{})};
     },result=>result.terminal);
   }
   return {
@@ -137,7 +137,9 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
     async status(){
       const r=await call(route);
       if(r?.id!==deviceId||r.platform!=='android')throw Error('RELAY_DEVICE_MISMATCH');
-      return {state:String(r.state).toLowerCase(),busy:r.activeTaskId!==null&&r.activeTaskId!==''};
+      if(typeof r.state!=='string')throw Error('RELAY_DEVICE_STATE_INVALID');
+      const idle=Object.hasOwn(r,'activeTaskId')&&(r.activeTaskId===null||r.activeTaskId==='');
+      return {state:r.state.toLowerCase(),busy:!idle};
     },
     resume:()=>observe('resume_api',()=>call(route+'/resume','POST')),
     stop:()=>observe('stop_api',()=>call(route+'/stop','POST')),
