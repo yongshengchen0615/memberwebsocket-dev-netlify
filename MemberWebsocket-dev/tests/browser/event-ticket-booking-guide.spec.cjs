@@ -74,6 +74,9 @@ test.beforeAll(async () => {
       res.end(fs.readFileSync(path.join(root,files[url.pathname]),'utf8'));
       return;
     }
+    if(url.pathname!=='/event/' && url.pathname!=='/booking/') {
+      res.writeHead(404);res.end('not found');return;
+    }
     res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});
     if(url.pathname==='/event/') {
       let html=fs.readFileSync(path.join(root,'event/index.html'),'utf8')
@@ -101,7 +104,6 @@ test.beforeAll(async () => {
         '<div id="bookingBenefitsList"></div></section></body></html>');
       return;
     }
-    res.writeHead(404);res.end('not found');
   });
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   base='http://127.0.0.1:'+server.address().port;
@@ -202,4 +204,176 @@ test('R3 event original reservation rows simulate cancellation and restore, stal
  expect(await page.evaluate(()=>window.NativeEventTicketPractice.start(()=>true))).toBe(true);
  await page.evaluate(async()=>{window.__staleCancel=document.querySelector('.ticket-reservation-cancel');qaNativeOffers[4].bookingSelections[0].editable=false;await qaNativeRefresh();window.__staleCancel.click();});
  await expect(general).toHaveCount(0);expect(await page.evaluate(()=>window.__nativeCalls)).toEqual([]);
+});
+
+async function eventWithTwoBookings(page) {
+  await page.goto(base+'/event/?nativePractice=1');
+  await expect(page.locator('#eventView')).toBeVisible();
+  const ids=await page.evaluate(async()=>{
+    const bookings=qaNativeOffers.find(offer=>offer.ticket.eventTicketId==='EVENT-BIND').eligibleBookings;
+    bookings.push({...bookings[0],bookingId:'df7234ea-3626-4b80-91d9-f2ab15de9c22',startTime:'14:00'});
+    await qaNativeRefresh();
+    return bookings.map(row=>row.bookingId);
+  });
+  return {
+    ids,
+    open:page.locator('#eventList [data-ticket-action="bind-booking"]'),
+    choice:page.locator('[data-ticket-booking-choice] select'),
+    action:page.locator('#ticketModalAction'),
+  };
+}
+
+for (const [width,withDraft] of [[390,true],[1280,false]]) {
+  test('R3 event booking choice isolates practice and restores normal selection at '+width+'px',async({page})=>{
+    await page.setViewportSize({width,height:844});
+    const {ids,open,choice,action}=await eventWithTwoBookings(page);
+    if(withDraft) {
+      await open.click();
+      await choice.selectOption(ids[0]);
+      await page.locator('#closeTicketModal').click();
+    }
+    expect(await page.evaluate(()=>NativeEventTicketPractice.start(()=>true))).toBe(true);
+    await open.click();
+    expect.soft(await choice.inputValue()).toBe('');
+    expect.soft(await action.isDisabled()).toBe(true);
+    await choice.selectOption(ids[1]);
+    await page.evaluate(()=>qaNativeRefresh());
+    await expect(choice).toHaveValue(ids[1]);
+    page.once('dialog',dialog=>dialog.accept());
+    await action.click();
+    await expect(page.locator('#ticketModalResult')).toContainText('模擬綁定完成');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#syncNotice')).toBeHidden();
+    await open.click();
+    expect(await choice.inputValue()).toBe(withDraft?ids[0]:'');
+    expect(await action.isEnabled()).toBe(withDraft);
+    expect(await page.evaluate(()=>[window.__nativeCalls,window.__gpsCalls])).toEqual([[],0]);
+  });
+}
+
+test('R3 event member change discards both drafts and simulation notice before normal controls return',async({page})=>{
+  const {ids,open,choice,action}=await eventWithTwoBookings(page);
+  await open.click();
+  await choice.selectOption(ids[0]);
+  await page.locator('#closeTicketModal').click();
+  expect(await page.evaluate(()=>NativeEventTicketPractice.start(()=>true))).toBe(true);
+  await open.click();
+  await choice.selectOption(ids[1]);
+  await page.evaluate(async()=>{
+    const request=MemberSystem.request;
+    MemberSystem.request=async(...args)=>{
+      const result=await request(...args);
+      if(args[3]==='user.event.bootstrap')result.profile.memberCode='QA-NEXT';
+      return result;
+    };
+    await qaNativeRefresh();
+  });
+  await expect(page.locator('#ticketModal')).toBeHidden();
+  expect.soft(await page.locator('#syncNotice').isVisible()).toBe(false);
+  await open.click();
+  expect(await choice.inputValue()).toBe('');
+  await expect(action).toBeDisabled();
+  expect(await page.evaluate(()=>[window.__nativeCalls,window.__gpsCalls])).toEqual([[],0]);
+});
+
+for (const event of ['refresh failed','pagehide']) {
+  test('R3 event ends practice cleanly on '+event+' and keeps the original ticket controls usable',async({page})=>{
+    const {open,choice,action}=await eventWithTwoBookings(page);
+    expect(await page.evaluate(()=>NativeEventTicketPractice.start(()=>true))).toBe(true);
+    const transfer=page.locator('#eventList .event-ticket').filter({hasText:'教學轉贈券'}).locator('[data-ticket-action="transfer"]');
+    await transfer.click();
+    await page.locator('#ticketTransferFriendSelect').selectOption('PRACTICE-EVENT-FRIEND');
+    if(event==='pagehide'){
+      await page.evaluate(()=>{
+        window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));
+        window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));
+      });
+    }else{
+      const error=await page.evaluate(async()=>{
+        const request=MemberSystem.request;
+        MemberSystem.request=async()=>{throw Error('network offline');};
+        try {await qaNativeRefresh();}catch(err){return err.message;}finally{MemberSystem.request=request;}
+      });
+      expect(error).toBe('network offline');
+      await expect(page.locator('#syncNotice')).toContainText('練習已結束');
+    }
+    await expect(page.locator('#ticketModal')).toBeHidden();
+    expect.soft(await page.locator('#ticketTransferFriendSelect').inputValue()).toBe('');
+    expect.soft(await page.locator('#syncNotice').textContent()).not.toMatch(/教學|模擬/);
+    await open.click();
+    expect(await page.locator('#ticketModal').isVisible()).toBe(true);
+    await expect(choice).toHaveValue('');
+    await expect(action).toBeDisabled();
+    expect(await page.evaluate(()=>[window.__nativeCalls,window.__gpsCalls])).toEqual([[],0]);
+  });
+}
+
+test('R3 event late failure of an older read cannot end a current exercise after a successful refresh',async({page})=>{
+  const {ids,open,choice,action}=await eventWithTwoBookings(page);
+  expect(await page.evaluate(()=>NativeEventTicketPractice.start(()=>true))).toBe(true);
+  await open.click();
+  await choice.selectOption(ids[1]);
+  const failedRead=await page.evaluate(async()=>{
+    const request=MemberSystem.request;
+    let fail;
+    MemberSystem.request=()=>new Promise((_,reject)=>{fail=reject;});
+    const pending=qaNativeRefresh().catch(error=>error.message);
+    MemberSystem.request=request;
+    await qaNativeRefresh();
+    fail(Error('earlier request failed'));
+    return pending;
+  });
+  expect(failedRead).toBe('earlier request failed');
+  expect(await page.locator('#ticketModal').isVisible()).toBe(true);
+  await expect(choice).toHaveValue(ids[1]);
+  page.once('dialog',dialog=>dialog.accept());
+  await action.click();
+  await expect(page.locator('#ticketModalResult')).toContainText('模擬綁定完成');
+  expect(await page.evaluate(()=>[window.__nativeCalls,window.__gpsCalls])).toEqual([[],0]);
+});
+
+test('R3 event revocation during transfer removes the prior booking draft even without opening a binding in practice',async({page})=>{
+  const {ids,open,choice}=await eventWithTwoBookings(page);
+  await open.click();
+  await choice.selectOption(ids[0]);
+  await page.locator('#closeTicketModal').click();
+  expect(await page.evaluate(()=>NativeEventTicketPractice.start(()=>true))).toBe(true);
+  await page.locator('#eventList .event-ticket').filter({hasText:'教學轉贈券'}).locator('[data-ticket-action="transfer"]').click();
+  await page.locator('#ticketTransferFriendSelect').selectOption('PRACTICE-EVENT-FRIEND');
+  await page.evaluate(()=>{
+    BusinessContext.allows=()=>false;
+    window.dispatchEvent(new Event('business:features-changed'));
+  });
+  await expect(page.locator('#ticketModal')).toBeHidden();
+  expect.soft(await page.locator('#syncNotice').isVisible()).toBe(false);
+  expect.soft(await page.locator('#ticketTransferFriendSelect').inputValue()).toBe('');
+  expect(await page.evaluate(()=>NativeEventTicketPractice.start(()=>true))).toBe(false);
+  await page.evaluate(async()=>{
+    BusinessContext.allows=()=>true;
+    await qaNativeRefresh();
+  });
+  await open.click();
+  expect(await choice.inputValue()).toBe('');
+  expect(await page.evaluate(()=>[window.__nativeCalls,window.__gpsCalls])).toEqual([[],0]);
+});
+
+test('R3 event eligibility changes cancel practice and recheck the old draft against the current booking list',async({page})=>{
+  const {ids,open,choice,action}=await eventWithTwoBookings(page);
+  await open.click();
+  await choice.selectOption(ids[0]);
+  await page.locator('#closeTicketModal').click();
+  expect(await page.evaluate(()=>NativeEventTicketPractice.start(()=>true))).toBe(true);
+  await open.click();
+  await choice.selectOption(ids[1]);
+  await page.evaluate(async()=>{
+    const bookings=qaNativeOffers.find(offer=>offer.ticket.eventTicketId==='EVENT-BIND').eligibleBookings;
+    bookings[0].bookingId='270b3b20-63c1-40a4-a087-a80042114722';
+    await qaNativeRefresh();
+  });
+  await expect(page.locator('#ticketModal')).toBeHidden();
+  await expect(page.locator('#syncNotice')).toBeHidden();
+  await open.click();
+  await expect(choice).toHaveValue('');
+  await expect(action).toBeDisabled();
+  expect(await page.evaluate(()=>[window.__nativeCalls,window.__gpsCalls])).toEqual([[],0]);
 });

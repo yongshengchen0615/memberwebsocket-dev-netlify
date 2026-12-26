@@ -20,6 +20,7 @@
   function startEventPractice(scopeValid){
     if(practice||!eventPracticeAllows()||!state.idToken||els.eventView.classList.contains('hidden')||!els.ticketModal.classList.contains('hidden')||state.processing||ticketReservationBusy||state.uncertainEventTicketId||state.usageAttempt||typeof scopeValid!=='function'||!scopeValid()||document.body.hasAttribute('data-member-idle-locked'))return false;
     if(!state.offers.length&&!state.usedTickets.length)return false;
+    if(!window.TicketBookingChoice?.beginPractice||!window.TicketBookingChoice?.endPractice)return false;
     const notice=document.getElementById('syncNotice');
     practice={scope:eventPracticeScope(),policy:eventPracticePolicy(),scopeValid,expanded:[...expandedReservationTickets],notice:notice?{text:notice.textContent,className:notice.className}:null,fix:null,completed:false,cancelled:new Set()};
     stopLiveLocation();renderOffers();setInlineStatus('教學模式・可練習活動票卷操作，不會領取、轉贈、取消或核銷真實票券。');return true;
@@ -27,12 +28,22 @@
   function stopEventPractice(restore=true){
     if(!practice)return;
     const previous=practice;practice=null;closeTicketModal();expandedReservationTickets.clear();
-    if(restore&&previous.scope===eventPracticeScope()){
-      for(const key of previous.expanded)expandedReservationTickets.add(key);
-      renderOffers();const notice=document.getElementById('syncNotice');if(notice&&previous.notice){notice.textContent=previous.notice.text;notice.className=previous.notice.className;}
+    const canRestore = restore && previous.scope === eventPracticeScope() && eventPracticeAllows()
+      && !document.body.hasAttribute('data-member-idle-locked') && !els.eventView.classList.contains('hidden');
+    window.TicketBookingChoice.endPractice(els.ticketModal.querySelector('[data-ticket-booking-choice]'), canRestore);
+    els.ticketTransferFriendSelect.replaceChildren();
+    els.ticketTransferButton.disabled = true;
+    els.ticketTransferStatus.textContent = '';
+    if (!canRestore) {
+      setInlineStatus('');
+      return;
     }
+    for(const key of previous.expanded)expandedReservationTickets.add(key);
+    renderOffers();
+    const notice=document.getElementById('syncNotice');
+    if(notice&&previous.notice){notice.textContent=previous.notice.text;notice.className=previous.notice.className;}
   }
-  const invalidEventPractice=()=>{if(practice&&!eventPracticeValid()){stopEventPractice(practice.scope===eventPracticeScope()&&eventPracticeAllows());return true;}return false;};
+  const invalidEventPractice=()=>{if(practice&&!eventPracticeValid()){stopEventPractice();return true;}return false;};
   function finishEventPractice(title,description){
     if(invalidEventPractice()||!practice||practice.completed)return;
     practice.completed=true;stopLiveLocation();els.ticketModalStatus.textContent=title;
@@ -74,8 +85,9 @@
     document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !state.processing) closeTicketModal(); });
     if(window.NativeEventTicketTutorialEnabled===true){
       window.NativeEventTicketPractice=Object.freeze({start:startEventPractice,stop:stopEventPractice});
-      for(const name of ['member:access-ended','pagehide'])window.addEventListener(name,()=>stopEventPractice(false));
-      window.addEventListener('business:features-changed',()=>stopEventPractice(practice?.scope===eventPracticeScope()&&eventPracticeAllows()));
+      window.addEventListener('member:access-ended',()=>stopEventPractice(false));
+      window.addEventListener('pagehide',event=>stopEventPractice(event.persisted===true));
+      window.addEventListener('business:features-changed',()=>stopEventPractice());
       window.addEventListener('keydown',event=>{if(practice&&event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();stopEventPractice();}},true);
     }
     window.addEventListener('event-ticket:selection-claimed', () => {
@@ -113,6 +125,7 @@
     if (showBusy) setInlineStatus('正在更新票卷…');
     const finishFeedback=showBusy?window.AsyncActionFeedback?.begin('正在載入票卷…'):null;
     const readVersion=++offerReadVersion;
+    const readingPractice=practice;
     try {
       const result = await window.MemberSystem.request(state.config, 'event', state.idToken, 'user.event.bootstrap', { compact: false });
       // A local selection refresh can finish before an older realtime read.
@@ -134,7 +147,18 @@
       appliedOfferVersion=readVersion;
       window.dispatchEvent(new CustomEvent('user-tour:capabilities',{detail:{surface:'event',practiceCapabilities:eventPracticeCapabilities()}}));
       if (showBusy) setInlineStatus('票卷已更新。');
-    } catch (error) { if(practice)stopEventPractice(false); if (!showBusy) throw error; if (/^(AUTH_|MEMBERSHIP_REQUIRED|MEMBER_)/.test(String(error && error.code || ''))) showError(error); else setInlineStatus('更新失敗，畫面保留上次資料。請重新整理頁面後重試；使用時會重新驗證資格。', true); } finally { finishFeedback?.(); }
+    } catch (error) {
+      const accessError = /^(AUTH_|MEMBERSHIP_REQUIRED|MEMBER_)/.test(String(error && error.code || ''));
+      if (practice && practice === readingPractice && readVersion >= appliedOfferVersion) {
+        // A failed background read must not strand simulated controls on the normal page.
+        const usable = !accessError && eventPracticeValid();
+        stopEventPractice(usable);
+        if (usable) setInlineStatus('票券更新失敗，練習已結束。目前為一般操作，請先確認票券狀態。', true);
+      }
+      if (!showBusy) throw error;
+      if (accessError) showError(error);
+      else setInlineStatus('更新失敗，畫面保留上次資料。請重新整理頁面後重試；使用時會重新驗證資格。', true);
+    } finally { finishFeedback?.(); }
   }
 
   function setInlineStatus(message, error = false) {
@@ -478,6 +502,7 @@
     const choiceMode = window.TicketBookingChoice?.eventOptions?.(ticket, offer.eligibleBookings)
       || { requiresBooking: true, bookings: [] };
     bookingChoice.hidden = transferMode || history || !claim || reserved || !choiceMode.requiresBooking;
+    if (practice) window.TicketBookingChoice.beginPractice(bookingChoice);
     if (transferMode) bookingChoice.replaceChildren();
     else window.TicketBookingChoice?.mount(bookingChoice, choiceMode.bookings, () => { els.ticketModalAction.disabled = !(canBindExistingBooking(offer) || offer.canUse) || !window.TicketBookingChoice.selected(bookingChoice); if (needsGps) syncLiveLocationState(offer); });
     let modalGuide = els.ticketModal.querySelector('[data-ticket-booking-guide]');
