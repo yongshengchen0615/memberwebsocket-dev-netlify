@@ -57,8 +57,8 @@ test('AC505-068 actual root settlement attributes normal reward to the owner sel
   await q("update S.booking_settings set max_party_size=2,primary_technician_id=null,require_primary_technician=false where id=1");
   const create=async(time,people)=>(await one("select (S.create_group_booking_request_v2($1,$2,current_date+3,$3,$4,'')).id id",
     ['BOOK-'+crypto.randomUUID(),m,time,JSON.stringify(people)])).id;
-  const firstItem={technicianId:second,items:[{serviceId:svc,quantity:1}]};
-  const ordinaryItem={technicianId:ordinary,items:[{serviceId:svc,quantity:1}]};
+  const firstItem={gender:'male',technicianId:second,items:[{serviceId:svc,quantity:1}]};
+  const ordinaryItem={gender:'male',technicianId:ordinary,items:[{serviceId:svc,quantity:1}]};
   const friendItem={...firstItem,friendMemberId:b};
   const aOwn=await create('10:00',[firstItem]);
   const bOwn=await create('12:00',[ordinaryItem,firstItem]);
