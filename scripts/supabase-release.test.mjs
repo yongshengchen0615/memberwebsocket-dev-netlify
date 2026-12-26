@@ -225,6 +225,30 @@ test('AC-TIER-RELEASE-001: tier privilege migration sorts after the testing ledg
     'never ship the unapplied out-of-order migration');
 });
 
+// AC-MEMBER-JOIN-RELEASE-001: the TEST ledger already includes the LINE
+// reply retirement migration, so the three unpublished member join notice
+// migrations must be an appended suffix, not a gap in the applied prefix.
+test('AC-MEMBER-JOIN-RELEASE-001: append all unpublished member join migrations after the applied TEST ledger', () => {
+  const root = path.resolve(import.meta.dirname, '..');
+  const testPlan = loadReleasePlan(root, 'testing');
+  const previous = testPlan.migrations.find(item => item.filename === '20261226010300_mobilerun_reply_retired.sql');
+  assert.ok(previous, 'retain the previously applied TEST migration');
+  assert.equal(previous.checksum, '7cbe60f32f1ff5206cb9d431eb1f08c81d06d3ea84c2a73c6ffd9b871f63387b');
+  const expected = [
+    ['20261226010400_member_join_admin_notice_queue.sql', '53c4dc1b918b563c7d3afe13d6498bf44ce4880005959a8ff779702fa65fd1d1'],
+    ['20261226010500_member_join_admin_notice_dispatch.sql', 'c4fa6efa0752cd97dfff9416b010470776e65948ae283f249c3466e792f6c6d4'],
+    ['20261226010600_member_join_admin_notice_scheduler.sql', '1950edc92c2a00b152bfcaeb819f1db2990a047622d91c59a5f683a71fa1ab58'],
+  ];
+  const select = plan => plan.migrations.filter(item => /_member_join_admin_notice_(?:queue|dispatch|scheduler)\.sql$/.test(item.filename));
+  const join = select(testPlan);
+  assert.equal(join.length, 3);
+  assert.ok(join.every(item => item.version > previous.version), 'an unpublished migration cannot precede an applied TEST ledger entry');
+  assert.deepEqual(join.map(item => [item.filename, item.checksum]), expected,
+    'rename only unpublished files; retain exact SQL bytes and dependency order');
+  assert.deepEqual(select(loadReleasePlan(root, 'production')).map(item => [item.filename, item.checksum]), expected,
+    'existing production plan participation stays unchanged');
+});
+
 // If the API cache is not refreshed, PostgreSQL can have the RPC while
 // PostgREST returns PGRST202. No new migration is required to refresh it.
 test('AC-SORT-RELEASE-002: existing-ledger release still sends one committed schema cache reload', async t => {
