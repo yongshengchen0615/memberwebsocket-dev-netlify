@@ -41,7 +41,7 @@
     else{for(const {el,disabled,text} of previous.fields){if(el.tagName!=='BUTTON')el.value='';else if(text!==null)el.textContent=text;el.disabled=disabled;}message('');$('allProfileOtpMessage').textContent='';$('allProfileVerification').classList.add('hidden');}
     if (same) window.MemberPhone?.renderSmsCooldownButton?.($('allProfileSendCodeButton'),
       sentPhone ? '重新發送驗證碼' : '發送新電話驗證碼');
-    if(restore&&same&&opener instanceof HTMLElement&&document.contains(opener))opener.focus();opener=null;status();
+    if(restore&&same&&opener instanceof HTMLElement&&document.contains(opener))opener.focus();opener=null;status();window.NativePagePractice?.refresh?.();
   }
   const invalidPractice = () => { if(practice&&!practiceValid()){stopPractice(false);return true;}return false; };
   const normalize = phone => window.MemberPhone?.normalizeStored?.(phone) || String(phone || '').trim();
@@ -252,8 +252,8 @@
     document.addEventListener('keydown', event => { if (event.key === 'Escape') close(); });
     window.addEventListener('member-profile-ready', updateProfile);
     window.addEventListener('member-profile-updated', updateProfile);
-    if(window.MemberNativeProfileTutorialEnabled===true){
-      window.MemberNativeProfilePractice=Object.freeze({start:startPractice,stop:stopPractice});
+    {
+       window.MemberNativeProfilePractice=Object.freeze({start:startPractice,stop:stopPractice,active:()=>Boolean(practice),canEnter:()=>!saving&&!uncertain&&!sending&&$('allProfileEditModal').classList.contains('hidden')});
       for(const type of ['member:access-ended','business:features-changed','pagehide'])window.addEventListener(type,()=>stopPractice(false));
     }
     window.addEventListener('focus', status);

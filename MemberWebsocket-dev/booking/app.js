@@ -59,8 +59,8 @@
     const notice=document.createElement('aside');notice.id='nativeBookingPracticeNotice';notice.className='service-info';notice.setAttribute('role','status');
     const label=document.createElement('span');label.textContent='使用教學・可以在原頁面練習新增、修改或取消符合條件的預約，不會建立真實預約或變更已有資料。';
     const exit=document.createElement('button');exit.type='button';exit.className='button button-light';exit.textContent='結束教學';exit.addEventListener('click',()=>stopNativePractice());notice.append(label,exit);
-    document.querySelector('#bookingView [data-booking-standard]')?.prepend(notice);
-    if(!notice.isConnected)els.bookingView.prepend(notice);
+    // Keep the exit visible in both original booking modes.
+    els.bookingView.prepend(notice);
     const exits=[];
     for(const id of ['appointmentPanel','bookingDayModal','bookingConfirmModal','bookingBenefitModal','bookingReceiptModal']){
       const modal=document.getElementById(id);if(!modal)continue;
@@ -144,7 +144,7 @@
     window.addEventListener('booking:primary-reassignment', discardIncompatiblePrimarySelections);
     els.retryBookingSlotsButton?.addEventListener('click', () => void loadSlots());
     window.addEventListener('member:access-ended', invalidateSlotRead);
-    if(window.NativeBookingTutorialEnabled===true){
+    {
       window.NativeBookingPractice=Object.freeze({start:startNativePractice,stop:stopNativePractice,active:()=>Boolean(state.nativePractice),valid:practiceValid,generation:()=>state.nativePractice?.serial||0});
       for(const name of ['member:access-ended','pagehide'])window.addEventListener(name,()=>stopNativePractice(false));
       window.addEventListener('business:features-changed',()=>stopNativePractice());

@@ -76,6 +76,86 @@
   let activeObserver = null;
   let positionFrame = null;
 
+
+  let nativePage = null;
+  // One page-scoped practice lifetime. Closing an original sub-dialog does not
+  // silently return that page to live operations. Existing upload/SMS/booking
+  // handlers remain responsible for simulation; transports deny real mutations.
+  function nativePageValid(session) {
+    return nativePage===session&&!accessEnded&&session.identity===verifiedIdentity&&session.scope===verifiedScope&&session.scope===currentScope()&&session.surface===activeSurface&&!ui.view.classList.contains('hidden')&&!document.body.hasAttribute('data-member-idle-locked')&&window.BusinessContext?.allows?.(session.grant)!==false;
+  }
+  function stopNativePage(restore=true) {
+    const session=nativePage;if(!session||session.ending)return;
+    session.ending=true;
+    const same=restore&&nativePageValid(session);
+    session.observer?.disconnect();
+    for(const adapter of session.adapters) adapter.api.stop(same);
+    session.hint.remove();
+    nativePage=null;
+    if(same){
+      if(session.originalCard){const tab=[...ui.view.querySelectorAll('#cardTabs button')].find(b=>b.dataset.cardId===session.originalCard);if(tab?.getAttribute('aria-selected')!=='true')tab?.click();}
+      for(const [node,open] of session.disclosures)if(node.isConnected)node.open=open;
+      if(session.trigger?.isConnected)session.trigger.focus({preventScroll:true});
+    }
+  }
+  function refreshNativePage() {
+    const session=nativePage;
+    if(!session||session.ending||session.refreshing)return;
+    session.refreshing=true;
+    queueMicrotask(()=>{
+      if(nativePage!==session||session.ending)return;
+      if(!nativePageValid(session)){stopNativePage(false);return;}
+      for(const adapter of session.adapters)if(!adapter.api.active())adapter.api.start(()=>nativePageValid(session));
+      session.refreshing=false;
+    });
+  }
+  function beginNativePage(trigger,grant) {
+    if(nativePage)return true;
+    if(!verifiedIdentity||verifiedScope!==currentScope())return false;
+    const surface=activeSurface;
+    const definitions={
+      member:[[window.MemberNativeProfilePractice,'#editAllProfileButton,#allProfileEditModal'],[window.MemberNativeFriendsPractice,'#openMemberFriends,#memberFriendsModal']],
+      points:[[window.NativePointTransferPractice,'#pointTransferButton,#pointTransferModal'],[window.NativePointRedeemPractice,'.ticket-overview-use,.ticket-overview-check,.ticket-reservation-cancel,#ticketBatchModal']],
+      event:[[window.NativeEventTicketPractice,'#eventList,#ticketModal,#usedTicketList']],
+    };
+    const adapters=(definitions[surface]||[]).map(([api,selector])=>({api,selector}));
+    if(!adapters.length||adapters.some(({api})=>!api))return false;
+    if(adapters.some(({api})=>api.canEnter?.()===false)){window.alert?.('請先完成或關閉目前操作，再開啟使用教學；原資料及草稿不會變更。');return false;}
+    const hint=document.createElement('aside');hint.id='nativePagePracticeNotice';hint.className='member-native-inline member-tour-dialog';hint.setAttribute('role','region');hint.setAttribute('aria-label','使用教學');
+    const title=document.createElement('h2');title.textContent='使用教學・練習模式';
+    const copy=document.createElement('p');copy.setAttribute('aria-live','polite');
+    copy.textContent={
+      member:'先查看會員卡、階級進度與優惠。可修改會員資料時，點選原本的「一次修改會員資料」，依畫面完成所有必要資料及驗證；再開啟好友中心練習查找、邀請與處理好友。所有結果皆為模擬，不變更真實資料。',
+      points:'先切換集點卡、查看點數及使用紀錄。符合資格時，使用原本的點數轉贈、票券勾選、預約選擇及確認流程；也可練習取消已選用的預約票券。不扣除真實點數或票券。',
+      event:'先查看本月優惠與活動詳情。符合資格時，透過原有按鈕練習使用、轉贈或取消已選用的票券；依畫面完成預約選擇、必要定位及確認。不使用真實票券或定位。',
+    }[surface];
+    const exit=document.createElement('button');exit.type='button';exit.className='button button-light';exit.textContent='結束教學';exit.addEventListener('click',()=>stopNativePage());hint.append(title,copy,exit);
+    const session={surface,grant,identity:verifiedIdentity,scope:verifiedScope,trigger,hint,adapters,refreshing:false,ending:false,originalCard:ui.view.querySelector('#cardTabs button[aria-selected="true"]')?.dataset.cardId,disclosures:[...ui.view.querySelectorAll('details')].map(node=>[node,node.open])};nativePage=session;
+    ui.view.prepend(hint);
+    for(const adapter of adapters)adapter.api.start(()=>nativePageValid(session));
+    const guard=()=>{
+      if(!nativePageValid(session))stopNativePage(false);
+    };
+    session.observer=new MutationObserver(guard);
+    session.observer.observe(ui.view,{attributes:true,attributeFilter:['class','hidden','data-member-allowed'],subtree:true});
+    title.tabIndex=-1;title.focus({preventScroll:true});return true;
+  }
+  function guardNativePage(event) {
+    const session=nativePage;if(!session)return;
+    const target=event.target instanceof Element?event.target:null;
+    const block=()=>{if(event.cancelable)event.preventDefault();event.stopImmediatePropagation();};
+    if(!nativePageValid(session)){block();stopNativePage(false);return;}
+    if(session.hint.contains(target))return;
+    if(target?.closest('#copyMemberIdentityCode,#pointTransferCopyOwnCode')){block();session.hint.querySelector('[data-native-copy-feedback]')?.remove();const result=document.createElement('p');result.dataset.nativeCopyFeedback='';result.setAttribute('role','status');result.textContent='模擬複製完成（沒有複製真實會員編號）';session.hint.append(result);return;}
+    if(!target||session.refreshing||event.type==='drop'||event.type==='auxclick'||target.closest('a[href],#logoutButton,#retryButton,#joinMemberButton,[hidden],.hidden'))return block();
+    // If eligibility changes between sub-dialogs, do not invoke its real handler.
+    if(session.adapters.some(adapter=>target.closest(adapter.selector)&&!adapter.api.active()))return block();
+    if(event.type==='submit'&&!target.closest('#allProfileEditModal,#memberFriendsModal,#pointTransferForm'))return block();
+  }
+  window.NativePagePractice=Object.freeze({
+    active:()=>Boolean(nativePage),refresh:refreshNativePage,
+  });
+
   document.addEventListener('DOMContentLoaded', () => {
     ui.view = document.querySelector('main[data-user-tour]');
     surface = ui.view?.dataset.userTour || '';
@@ -133,6 +213,10 @@
         event.preventDefault(); first?.focus({preventScroll:true});
       }
     });
+    for(const type of ['click','change','submit','auxclick','drop'])window.addEventListener(type,guardNativePage,true);
+    window.addEventListener('keydown',event=>{if(nativePage&&event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();stopNativePage();}},true);
+    for(const type of ['member:access-ended','business:features-changed','pagehide'])window.addEventListener(type,()=>stopNativePage(false));
+    document.addEventListener('visibilitychange',()=>{if(nativePage&&document.visibilityState==='hidden')stopNativePage();});
     window.addEventListener('resize', queuePositionFocus);
     window.visualViewport?.addEventListener('resize',queuePositionFocus);
     window.visualViewport?.addEventListener('scroll',queuePositionFocus);
@@ -237,6 +321,7 @@
     const nextSteps = SURFACES[nextSurface] || [];
     const nextView = nextSurface === 'memberSetup' ? setupView : nextSurface === 'memberTerms' ? document.getElementById('termsRenewView') : ui.surfaceView;
     if (!nextSteps.length || !nextView) return false;
+    if(nativePage&&activeSurface!==nextSurface)stopNativePage(false);
     if (active && activeSurface !== nextSurface) close('switch');
     activeSurface = nextSurface;
     if (!active || activeSurface !== nextSurface) STEPS = nextSteps;
@@ -253,8 +338,9 @@
 
     const identitySeed = resolveIdentitySeed(profile);
     const scope = currentScope();
-    if (!identitySeed) { if(active)close('switch'); verifiedIdentity='';verifiedScope='';storageKey='';return; }
+    if (!identitySeed) { if(nativePage)stopNativePage(false);if(active)close('switch'); verifiedIdentity='';verifiedScope='';storageKey='';return; }
     if (surfaceChanged || verifiedIdentity !== identitySeed || verifiedScope !== scope) {
+      if(nativePage)stopNativePage(false);
       if (active) close('switch');
       storageKey = '';checkedKey='';delete ui.memberTourDialog.dataset.storageKey;
       stopAutoOpenObserver();
@@ -409,20 +495,41 @@
   }
 
   function open(trigger) {
-    if(active)return true;
+    if(active||nativePage||window.NativeBookingPractice?.active?.()||window.MemberNativeSignupTutorial?.active?.())return true;
     if(!window.document?.body||accessEnded||document.body.hasAttribute('data-member-idle-locked'))return false;
     if(window.BusinessContext?.slug&&(!verifiedIdentity||verifiedScope!==currentScope()))return false;
     if(ui.view.classList.contains('hidden')||otherDialogOpen())return false;
     const grant={member:'membership',memberSetup:'membership',memberTerms:'membership',points:'points',event:'events',calendar:'calendar',booking:'booking'}[activeSurface];
     if(trigger&&window.BusinessContext?.allows&&grant&&window.BusinessContext.allows(grant)===false)return false;
     if(trigger&&activeSurface==='calendar'&&window.CalendarNativeTutorial)return window.CalendarNativeTutorial.open(trigger);
+    if(trigger&&activeSurface==='booking'&&window.NativeBookingPractice){
+      const identity=verifiedIdentity,scope=verifiedScope;
+      const valid=()=>Boolean(identity)&&!accessEnded&&verifiedIdentity===identity&&verifiedScope===scope&&currentScope()===scope&&activeSurface==='booking'&&window.BusinessContext?.allows?.('booking')!==false;
+      if(window.NativeBookingPractice.active())return true;
+      if(window.NativeBookingPractice.start(valid))return true;
+      // A live draft or an in-flight transaction must not be replaced by a practice.
+      const message='目前無法開始教學。請先完成或關閉現有預約操作，再重新開啟使用教學。';
+      if(typeof window.alert==='function')window.alert(message);
+      return false;
+    }
     if(trigger&&['memberSetup','memberTerms'].includes(activeSurface)&&window.MemberNativeSignupTutorial){
       const identity=verifiedIdentity,scope=verifiedScope,kind=activeSurface;
       return window.MemberNativeSignupTutorial.open(trigger,kind,()=>Boolean(identity)&&!accessEnded&&verifiedIdentity===identity&&verifiedScope===scope&&currentScope()===scope&&activeSurface===kind&&window.BusinessContext?.allows?.('membership')!==false);
     }
+    if(trigger&&(['member','points','event'].includes(activeSurface))&&(
+      (activeSurface==='member'&&window.MemberNativeProfilePractice&&window.MemberNativeFriendsPractice)||
+      (activeSurface==='points'&&window.NativePointTransferPractice&&window.NativePointRedeemPractice)||
+      (activeSurface==='event'&&window.NativeEventTicketPractice)
+    ))return beginNativePage(trigger,grant);
     if(trigger&&activeSurface==='member'&&window.MemberNativeReadOnlyTour) {
       const identity=verifiedIdentity,scope=verifiedScope;
       return window.MemberNativeReadOnlyTour.open(trigger,()=>Boolean(identity)&&!accessEnded&&verifiedIdentity===identity&&verifiedScope===scope&&currentScope()===scope&&activeSurface==='member'&&window.BusinessContext?.allows?.('membership')!==false);
+    }
+    // Release pages require the original controls; a missing/slow adapter must
+    // never silently open the retired imitation interface.
+    if(trigger&&ui.surfaceView?.hasAttribute('data-native-tutorial')){
+      window.alert?.('使用教學目前尚未載入完成，請稍後再試。原操作及資料不會變更。');
+      return false;
     }
     STEPS=SURFACES[activeSurface];
     manualSnapshotPolicy=null;

@@ -15,7 +15,7 @@ const scenarioGraph = require(path.join(root, 'e2e-scenario-graph.js'));
 const profile = (id = 'LINE_TEST_A') => ({ lineUserId: id, profileComplete: true, membershipRequired: false });
 const tick = () => new Promise((resolve) => setTimeout(resolve, 40));
 
-async function page({ surface = 'member', saved = {}, now = '2026-09-27T15:59:00Z', missing = '', testSession = false, query = 'qaPair=integration-tour', cryptoImpl = webcrypto.subtle, virtualConsole } = {}) {
+async function page({ surface = 'member', saved = {}, now = '2026-09-27T15:59:00Z', missing = '', testSession = false, query = 'qaPair=integration-tour', cryptoImpl = webcrypto.subtle, virtualConsole, nativeRelease=false } = {}) {
   const html = fs.readFileSync(path.join(root, surface, 'index.html'), 'utf8');
   const suffix = query ? `?${String(query).replace(/^\?/, '')}` : '';
   const dom = new JSDOM(html, { runScripts: 'outside-only', pretendToBeVisual: true, url: `https://example.test/${surface}/${suffix}`, virtualConsole });
@@ -30,6 +30,9 @@ async function page({ surface = 'member', saved = {}, now = '2026-09-27T15:59:00
   if (testSession) w.TestModeClient = { getSessionToken: () => 'test-session' };
   w.HTMLElement.prototype.scrollIntoView = function () {};
   const view = w.document.querySelector('main[data-user-tour]');
+  // This harness deliberately executes only the retired presentation modules.
+  // Native release cases keep the marker and exercise actual adapters elsewhere.
+  if(!nativeRelease)view.removeAttribute('data-native-tutorial');
   view.classList.remove('hidden');
   if (missing) w.document.querySelector(missing)?.remove();
   for (const [key, value] of Object.entries(saved)) w.localStorage.setItem(key, value);
@@ -792,5 +795,15 @@ test('R2 actual points transfer qualification changes invalidate practice in bot
   launcher.click();assert.ok(!completePractice(current).includes('points-transfer-result'));
   launcher.click();assert.equal(dialog.classList.contains('hidden'),false);await change(4);assert.equal(button.disabled,false,'real newly funded transfer is eligible');assert.equal(dialog.classList.contains('hidden'),true,'newly available operation invalidates older practice');assert.equal(practice.children.length,0);
   const beforeReplay=reads;launcher.click();assert.ok(completePractice(current).includes('points-transfer-result'));assert.equal(reads,beforeReplay,'practice alone adds no real option reads');assert.equal(writes,0);assert.equal(d.getElementById('pointTransferModal').classList.contains('hidden'),true);
+ }finally{current.dom.window.close();}
+});
+
+test('R3 release native anchor never opens retired imitation if the real adapter is unavailable',async()=>{
+ const current=await page({surface:'booking',query:'',nativeRelease:true});
+ try{await current.ready();let messages=[];current.w.alert=message=>messages.push(message);
+ current.w.document.getElementById('openMemberTour').click();
+ assert.equal(current.dialog.classList.contains('hidden'),true);
+ assert.equal(current.w.document.getElementById('memberPractice').children.length,0);
+ assert.match(messages[0],/尚未載入完成/);
  }finally{current.dom.window.close();}
 });

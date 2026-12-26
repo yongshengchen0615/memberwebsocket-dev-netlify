@@ -62,7 +62,7 @@
     document.getElementById('ticketBatchModal')?.classList.add('hidden');
     state.selected=new Set();expandedReservationTickets.clear();
     if(restore&&previous.scope===practiceScope()){state.selected=new Set(previous.selected);for(const key of previous.expanded)expandedReservationTickets.add(key);}
-    overviewError('');if(restore)render();
+    overviewError('');if(restore)render();window.NativePagePractice?.refresh?.();
   }
   const invalidPractice=()=>{if(practice&&!practiceValid()){stopPractice(practice.scope===practiceScope());return true;}return false;};
   function simulatePracticeLocation(){
@@ -200,6 +200,7 @@
   }
 
   async function refreshLiveLocation() {
+    if(window.NativePagePractice?.active?.()&&!practice)return;
     const modal = document.getElementById('ticketBatchModal');
     if (!modal || modal.classList.contains('hidden') || invalidPractice()) return;
     if(practice){simulatePracticeLocation();return;}
@@ -223,7 +224,7 @@
   }
 
   async function extensionRequest(operation, payload = {}) {
-    if(practice&&operation!=='member.settings.get')throw Error('教學模式不會送出票券操作。');
+    if((practice||window.NativePagePractice?.active?.())&&operation!=='member.settings.get')throw Error('教學模式不會送出票券操作。');
     if (!state.config || !hasMemberAuth()) {
       const error = new Error('票券登入狀態尚未完成。');
       error.code = 'AUTH_NOT_READY';
@@ -780,6 +781,7 @@
   }
 
   function openConfirmModal() {
+    if(window.NativePagePractice?.active?.()&&!practice)return;
     if(invalidPractice()||practice?.completed)return;
     if(practice)practice.fix=null;
     const tickets = selectedTickets();
@@ -1089,10 +1091,10 @@
     render();
   });
 
-  if(window.NativePointRedeemTutorialEnabled===true){
-    window.NativePointRedeemPractice=Object.freeze({start:startPractice,stop:stopPractice});
+  {
+     window.NativePointRedeemPractice=Object.freeze({start:startPractice,stop:stopPractice,active:()=>Boolean(practice),canEnter:()=>!state.busy&&!state.usageAttempt&&!state.selected.size&&(!document.getElementById('ticketBatchModal')||document.getElementById('ticketBatchModal').classList.contains('hidden'))});
     for(const name of ['member:access-ended','business:features-changed','pagehide'])window.addEventListener(name,()=>stopPractice(false));
-    window.addEventListener('keydown',event=>{if(practice&&event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();stopPractice();}},true);
+    window.addEventListener('keydown',event=>{if(practice&&event.key==='Escape'&&!window.NativePagePractice?.active?.()){event.preventDefault();event.stopImmediatePropagation();stopPractice();}},true);
   }
   window.addEventListener('pagehide', stopLiveLocation);
   document.addEventListener('visibilitychange', () => {

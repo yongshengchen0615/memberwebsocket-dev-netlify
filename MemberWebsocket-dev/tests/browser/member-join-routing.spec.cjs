@@ -31,7 +31,7 @@ for(const {environment,surface,fallback,practice} of journeys)test('MEMBER_JOIN_
  const terms={id:'test-only-terms',version:'1',title:'合成條款',body:'合成條款',required:true};
  const practiceIdentity='U'+'3'.repeat(32);
  const active={memberId:'synthetic-member',displayName:'Synthetic',status:'active',profileComplete:true,membershipRequired:false,...(practice?{lineUserId:practiceIdentity}:{})};
- if(practice)await page.addInitScript(()=>{window.MemberNativeSignupTutorialEnabled=true;});
+ // Real release signup tutorial is opened without a test-only flag.
  let joined=false, corruptedReturnLookup=false;
  const noReturn=['expired-join','other-merchant-join','active-no-callback','conflicting-merchant'].includes(fallback);
  const callbackWithoutSource=noReturn||['callback-lost-source','source-after-init','no-callback'].includes(fallback);

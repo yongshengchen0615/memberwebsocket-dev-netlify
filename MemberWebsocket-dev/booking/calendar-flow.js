@@ -1541,7 +1541,7 @@
     if (els.selectedDateSummary) els.selectedDateSummary.textContent = `${formatDate(actualDate)}｜請選擇預約項目與時間`;
   }
 
-  if(window.NativeBookingTutorialEnabled===true)window.BookingCalendarPractice=Object.freeze({
+  window.BookingCalendarPractice=Object.freeze({
     capture:()=>state.selectedDate||!els.appointmentPanel?.classList.contains('hidden')||!els.bookingDayModal?.classList.contains('hidden')?null:{month:state.month,historyDate:state.historyDate,filter:[...state.dateFilterSelected]},
     restore:(draft,restore)=>{closeAppointmentModal(false);closeDayModal(false);closeHolidayNotice(false);clearSelectedDate();state.lastDateTrigger=null;state.returnToDayAfterAppointment=false;if(restore&&draft){state.month=draft.month;state.historyDate=draft.historyDate;state.dateFilterSelected=new Set(draft.filter);renderCalendar();}}
   });

@@ -31,6 +31,7 @@
       for(const key of previous.expanded)expandedReservationTickets.add(key);
       renderOffers();const notice=document.getElementById('syncNotice');if(notice&&previous.notice){notice.textContent=previous.notice.text;notice.className=previous.notice.className;}
     }
+    window.NativePagePractice?.refresh?.();
   }
   const invalidEventPractice=()=>{if(practice&&!eventPracticeValid()){stopEventPractice(practice.scope===eventPracticeScope()&&eventPracticeAllows());return true;}return false;};
   function finishEventPractice(title,description){
@@ -72,11 +73,11 @@
     });
     els.refreshTicketButton.addEventListener('click', () => {if(!practice)window.location.reload();});
     document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !state.processing) closeTicketModal(); });
-    if(window.NativeEventTicketTutorialEnabled===true){
-      window.NativeEventTicketPractice=Object.freeze({start:startEventPractice,stop:stopEventPractice});
+    {
+       window.NativeEventTicketPractice=Object.freeze({start:startEventPractice,stop:stopEventPractice,active:()=>Boolean(practice),canEnter:()=>!state.processing&&!ticketReservationBusy&&!state.uncertainEventTicketId&&!state.usageAttempt&&els.ticketModal.classList.contains('hidden')});
       for(const name of ['member:access-ended','pagehide'])window.addEventListener(name,()=>stopEventPractice(false));
       window.addEventListener('business:features-changed',()=>stopEventPractice(practice?.scope===eventPracticeScope()&&eventPracticeAllows()));
-      window.addEventListener('keydown',event=>{if(practice&&event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();stopEventPractice();}},true);
+      window.addEventListener('keydown',event=>{if(practice&&event.key==='Escape'&&!window.NativePagePractice?.active?.()){event.preventDefault();event.stopImmediatePropagation();stopEventPractice();}},true);
     }
     window.addEventListener('event-ticket:selection-claimed', () => {
       void loadOffers(false).catch(() => {});
@@ -381,6 +382,7 @@
   }
 
   async function openTicketModal(eventTicketId, options = {}) {
+    if(window.NativePagePractice?.active?.()&&!practice)return;
     if(invalidEventPractice())return;
     if(practice){practice.fix=null;practice.completed=false;}
     const targetId = String(eventTicketId || '').trim();
@@ -764,6 +766,7 @@
   }
 
   async function refreshLiveLocation() {
+    if(window.NativePagePractice?.active?.()&&!practice)return;
     if (els.ticketModal.classList.contains('hidden')||invalidEventPractice()||practice?.completed) return;
     const offer = findOffer(state.pendingEventTicketId);
     if (!offer?.ticket?.requiresLocation || !offer.claim || offer.history || offer.reservedForBooking) return;

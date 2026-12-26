@@ -47,7 +47,7 @@
     document.addEventListener('keydown', (event) => { if (event.key === 'Escape') closeBirthdayPicker(); });
     window.addEventListener('member-profile-updated', handleExternalProfileUpdate);
     updateBirthdayInputDisplay();
-    if (window.MemberNativeSignupTutorialEnabled === true) window.MemberNativeSignupTutorial = Object.freeze({ open: openNativeSignupPractice });
+    window.MemberNativeSignupTutorial = Object.freeze({ open: openNativeSignupPractice, active: () => Boolean(nativeSignupPractice) });
     boot();
   });
 

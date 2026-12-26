@@ -1345,3 +1345,29 @@ test('R3 confirmed booking linked receipt uses the original history camera contr
   await expect(modal).toBeHidden();expect(writes()).toEqual([]);expect(await page.evaluate(()=>qaPracticeDeviceCalls)).toEqual({gps:0,camera:0});
  }finally{h.hold.release();h.historyHold.release();}
 });
+
+test('R3 booking genuine 使用教學入口 uses original controls, blocks direct write and restores real mode',async({page})=>{
+ const h=await fixture(page,{optionalPrimary:true,slotStreaming:true});
+ try{
+  h.hold.release();await expect(page.locator('#bookingDatePreviewStatus')).toBeHidden();
+  const launcher=page.locator('#openMemberTour');
+  await launcher.click();
+  await expect(page.locator('#nativeBookingPracticeNotice')).toBeVisible();
+  await expect(page.locator('#memberPractice')).toBeHidden();
+  await expect(page.locator('#app')).not.toHaveJSProperty('inert',true);
+  await page.locator('#calendarGrid [data-date="'+h.open+'"]').click();
+  await page.locator('#startDayBookingButton').click();
+  const first=page.locator('.participant-card[data-participant-index="0"]');
+  await first.locator('#servicePicker .service-category-trigger').first().click();
+  await first.getByRole('button',{name:'增加 腳底服務'}).click();
+  await expect.poll(()=>page.evaluate(()=>fixtureSlotStreams.some(f=>!f.aborted()))).toBe(true);
+  await page.evaluate(date=>{const stream=fixtureSlotStreams.filter(f=>!f.aborted()).at(-1);stream.push({type:'batch',slots:[{startTime:'10:00',endTime:'10:40',startAt:date+'T10:00',endAt:date+'T10:40',available:true}]});stream.finish({totalDurationMinutes:40});},h.open);
+  await page.locator('#slotGrid').getByRole('button',{name:'10:00–10:40'}).click();
+  await page.locator('#submitBookingButton').click();await page.locator('#confirmBookingButton').click();
+  await expect(page.locator('#bookingConfirmMessage')).toContainText('模擬預約送出完成');
+  expect(h.requests.filter(x=>/user\.booking\.(?:group\.)?(?:create|update|cancel)|user\.booking\.receipt\.(?:prepare|finalize|cancel)/.test(x.action))).toEqual([]);
+  await page.keyboard.press('Escape');await expect(page.locator('#nativeBookingPracticeNotice')).toHaveCount(0);
+  await expect(page.locator('#appointmentPanel')).toBeHidden();
+  await expect(launcher).toBeFocused();
+ }finally{h.hold.release();}
+});

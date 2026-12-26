@@ -11,15 +11,17 @@ const fixtureScript = String.raw`
   const profile = {
     surname: '林', salutation: 'mr', birthday: '1991-06-15', phone: '+886912345678',
     profileComplete: true, membershipRequired: false, phoneVerificationRequired: true,
+    lineUserId:'QA-PROFILE-IDENTITY',memberCode:'QA-PROFILE-CODE',status:'active',
     profileNextEditableAt: locked ? new Date(Date.now() + 5 * 86400000).toISOString()
       : '2025-01-01T00:00:00Z'
   };
   if(new URL(location.href).searchParams.has('regions')) profile.phoneVerificationCountryCodes=['+886','+86','+852','+853','+65','+60'];
   window.memberQaCalls = [];
   window.MemberSystem = {
-    getSession: () => ({ config: {}, idToken: 'synthetic-browser-only' }),
+    getSession: () => ({ config: {business:'fixture-shop'}, idToken: 'synthetic-browser-only' }),
     request: async (_config, _client, _token, action, payload = {}) => {
       window.memberQaCalls.push({ action, payload });
+      if(action==='member.friend.list')return {friends:[{memberCode:'QA-FRIEND',displayName:'正常好友',status:'accepted'}]};
       if (action === 'user.member.bootstrap') return { profile: { ...profile } };
       if (action === 'user.member.phone.send') return { sent: true, retryAfterSeconds: 120 };
       if (action === 'user.member.profile.save') {
@@ -43,14 +45,14 @@ const fixtureScript = String.raw`
 
 test.beforeAll(async () => {
   server = http.createServer((req, res) => {
-    const pathname = new URL(req.url, 'http://localhost').pathname;
+    const parsed=new URL(req.url,'http://localhost');const pathname=parsed.pathname;
     if (pathname === '/member/' || pathname === '/member/index.html') {
       let html = fs.readFileSync(path.join(root, 'member/index.html'), 'utf8')
         .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
       html = html.replace('</body>',
         '<script src="/member/member-phone.js"></script>' +
         '<script src="/member/profile-unified-edit.js"></script>' +
-        '<script src="/profile-fixture.js"></script></body>');
+        '<script src="/profile-fixture.js"></script>'+(parsed.searchParams.has('nativeEntry')?'<script src="/member/member-friends.js"></script><script src="/user-practice.js"></script><script src="/user-tour.js"></script>':'')+'</body>');
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       res.end(html);
       return;
@@ -364,3 +366,25 @@ for (const [id, change] of [['007', 'enable'], ['008', 'disable'], ['009', 'regi
     expect(await page.evaluate(() => window.memberQaCalls.map(c => c.action))).toEqual(['user.member.bootstrap']);
   });
 }
+
+test('R3 genuine member 使用教學 entry practices profile OTP then friends without waking real operations',async({page})=>{
+ await page.route('https://**',route=>route.abort());await page.goto(base+'/member/?regions&nativeEntry');
+ await expect(page.locator('#editAllProfileButton')).toBeEnabled();await expect(page.locator('#openMemberFriends')).toBeVisible();
+ const launch=page.locator('#openMemberTour');await launch.click();await expect(page.locator('#nativePagePracticeNotice')).toBeVisible();
+ await page.locator('#editAllProfileButton').click();await expect(page.locator('#allProfileEditModal')).toBeVisible();
+ await page.locator('#allProfileSurname').fill('教學');await page.locator('#allProfilePhone').fill('0923456789');
+ await page.locator('#allProfileSendCodeButton').click();await expect(page.locator('#allProfileOtpMessage')).toContainText('123456');
+ await page.locator('#allProfileOtpCode').fill('123456');await page.locator('#allProfileReason').fill('教學練習是否安全');
+ await page.locator('#saveAllProfileEditButton').click();await expect(page.locator('#allProfileEditMessage')).toContainText('模擬修改完成');
+ await page.locator('#closeAllProfileEditButton').click();await expect(page.locator('#nativePagePracticeNotice')).toBeVisible();
+ await page.locator('#openMemberFriends').click();const friends=page.locator('#memberFriendsModal');
+ await expect(friends).toBeVisible();await expect(friends.locator('#memberFriendListStatus')).toContainText('教學');
+ await friends.locator('#friendLookupCode').fill('PRACTICE-NEW');await friends.locator('#friendLookupCode').press('Enter');
+ await friends.locator('#confirmFriendRequest').click();await expect(friends.locator('#friendStatus')).toContainText('邀請已送出');
+ await friends.getByRole('button',{name:'關閉好友中心'}).click();await expect(friends).toBeHidden();
+ await page.locator('#openMemberFriends').click();await expect(friends.locator('#memberFriendListStatus')).toContainText('教學');
+ expect(await page.evaluate(()=>memberQaCalls)).toEqual([]);
+ await page.keyboard.press('Escape');await expect(page.locator('#nativePagePracticeNotice')).toHaveCount(0);await expect(friends).toBeHidden();await expect(launch).toBeFocused();
+ await page.locator('#editAllProfileButton').click();await expect(page.locator('#allProfileSurname')).toHaveValue('林');
+ expect(await page.evaluate(()=>memberQaCalls.map(x=>x.action))).toEqual(['user.member.bootstrap']);
+});

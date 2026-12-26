@@ -11,6 +11,9 @@ const files = {
   '/reservation-original.css': 'ticket-booking-selections.css',
   '/event-ticket-ui.js': 'event-ticket-ui.js',
   '/event-app.js': 'event/app.js',
+  '/user-tour.js':'user-tour.js',
+  '/user-practice.js':'user-practice.js',
+  '/user-tour.css':'user-tour.css',
   '/ticket-booking-selections.js': 'ticket-booking-selections.js',
   '/booking-benefits.js': 'booking/booking-benefits.js',
 };
@@ -21,7 +24,7 @@ const eventStub = String.raw`
   const nativeMode = new URLSearchParams(location.search).has('nativePractice');
   const eligibleId = 'f4b9e063-28dc-4e84-8a83-4e41781344c1';
   if(nativeMode){
-    window.NativeEventTicketTutorialEnabled=true;window.__nativeCalls=[];window.__gpsCalls=0;
+    if(!new URLSearchParams(location.search).has('nativeEntry'))window.NativeEventTicketTutorialEnabled=true;window.__nativeCalls=[];window.__gpsCalls=0;
     Object.defineProperty(navigator,'geolocation',{value:{watchPosition(){window.__gpsCalls++;throw Error('No device GPS in practice');},getCurrentPosition(){window.__gpsCalls++;throw Error('No device GPS in practice');}}});
     const mk=(key,title,ticket={},offer={})=>({ticket:{eventTicketId:'EVENT-'+key,title,ticketType:'coupon',description:'練習券',...ticket},claim:{claimId:'CLAIM-'+key,status:'available'},canUse:true,tierEligible:true,availability:'active',eligibleBookings:[{bookingId:'no-booking'}],...offer});
     window.qaNativeOffers=[
@@ -37,7 +40,7 @@ const eventStub = String.raw`
   window.MemberSystem = {
     bindDialogKeyboard(){},loadConfig:async()=>({}),signIn:async()=> 'test-token',subscribeRealtime(_config,_surface,refresh){if(nativeMode)window.qaNativeRefresh=refresh;},
     request:async(_config,_kind,_token,action,payload)=>{
-      if(nativeMode){if(action==='user.event.bootstrap')return {profile:{displayName:'QA會員',memberCode:'QA-SELF'},usedTickets:[],bookingSelections:[],usedTicketCount:0,offers:structuredClone(qaNativeOffers)};window.__nativeCalls.push({action,payload});if(action==='member.friend.list')return {friends:[{memberCode:'QA-NORMAL-FRIEND',displayName:'QA正常好友',status:'accepted'}]};throw Error('隔離正常動作確認');}
+      if(nativeMode){if(action==='user.event.bootstrap')return {profile:{displayName:'QA會員',memberCode:'QA-SELF',lineUserId:'QA-EVENT-IDENTITY',profileComplete:true},usedTickets:[],bookingSelections:[],usedTicketCount:0,offers:structuredClone(qaNativeOffers)};window.__nativeCalls.push({action,payload});if(action==='member.friend.list')return {friends:[{memberCode:'QA-NORMAL-FRIEND',displayName:'QA正常好友',status:'accepted'}]};throw Error('隔離正常動作確認');}
       if(action==='user.event.booking-selections.detail')return {booking:{bookingId:eligibleId,status:'confirmed',editable:true,updatedAt:'2026-11-23T00:00:00Z',selections:[{kind:'points',id:'PT-OTHER',status:'pending'}]},options:{items:[{kind:'event',selectionId:'EC-GUIDED',selectable:true}]}};
       if(action==='user.event.booking-selections.update'){window.__bindCalls.push(payload);return {ok:true};}
       if(action==='user.event.bootstrap')return {profile:{displayName:'QA會員'},usedTickets:[],bookingSelections:[],offers:[{
@@ -87,7 +90,7 @@ test.beforeAll(async () => {
         '<script defer src="/ticket-booking-choice.js"></script><script defer src="/ticket-live-location.js"></script>'+
         '<script defer src="/event-ticket-ui.js"></script>'+ 
         '<script defer src="/ticket-booking-selections.js"></script>'+
-        '<script defer src="/event-app.js"></script></head>');
+        '<script defer src="/event-app.js"></script>'+(url.searchParams.has('nativeEntry')?'<link rel="stylesheet" href="/user-tour.css"><script defer src="/user-practice.js"></script><script defer src="/user-tour.js"></script>':'')+'</head>');
       res.end(html);
       return;
     }
@@ -202,4 +205,27 @@ test('R3 event original reservation rows simulate cancellation and restore, stal
  expect(await page.evaluate(()=>window.NativeEventTicketPractice.start(()=>true))).toBe(true);
  await page.evaluate(async()=>{window.__staleCancel=document.querySelector('.ticket-reservation-cancel');qaNativeOffers[4].bookingSelections[0].editable=false;await qaNativeRefresh();window.__staleCancel.click();});
  await expect(general).toHaveCount(0);expect(await page.evaluate(()=>window.__nativeCalls)).toEqual([]);
+});
+
+test('R3 genuine event 使用教學 entry keeps original transfer and GPS redemption safe across sub-dialog closing',async({page})=>{
+ await page.goto(base+'/event/?nativePractice=1&nativeEntry');await expect(page.locator('#eventView')).toBeVisible();
+ const launch=page.locator('#openMemberTour');
+ await launch.click();await expect(page.locator('#nativePagePracticeNotice')).toBeVisible();await expect(page.locator('#memberPractice')).toBeHidden();
+ const card=title=>page.locator('#eventList .event-ticket').filter({hasText:title});
+ await card('教學轉贈券').locator('[data-ticket-action="transfer"]').click();
+ await page.locator('#ticketTransferFriendSelect').selectOption('PRACTICE-EVENT-FRIEND');
+ page.once('dialog',d=>d.accept());await page.locator('#ticketTransferButton').click();
+ await expect(page.locator('#ticketModalResult')).toContainText('模擬轉贈完成');
+ await page.locator('#closeTicketModal').click();await expect(page.locator('#nativePagePracticeNotice')).toBeVisible();
+ await card('教學定位券').locator('[data-ticket-action="use"]').click();
+ await expect(page.locator('#ticketModalAction')).toBeDisabled();await page.locator('#ticketModalLocationButton').click();
+ page.once('dialog',d=>d.accept());await page.locator('#ticketModalAction').click();
+ await expect(page.locator('#ticketModalResult')).toContainText('模擬使用完成');
+ expect(await page.evaluate(()=>[window.__nativeCalls,window.__gpsCalls])).toEqual([[],0]);
+ await page.keyboard.press('Escape');await expect(page.locator('#nativePagePracticeNotice')).toHaveCount(0);
+ await expect(page.locator('#ticketModal')).toBeHidden();await expect(launch).toBeFocused();
+ await card('教學轉贈券').locator('[data-ticket-action="transfer"]').click();await page.locator('#ticketTransferFriendSelect').selectOption('QA-NORMAL-FRIEND');
+ page.once('dialog',d=>d.accept());await page.locator('#ticketTransferButton').click();
+ await expect(page.locator('#ticketModalMessage')).toContainText('隔離正常動作確認');
+ expect(await page.evaluate(()=>window.__nativeCalls.map(c=>c.action))).toEqual(['member.friend.list','user.event.ticket.transfer']);
 });

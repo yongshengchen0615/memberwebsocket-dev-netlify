@@ -30,7 +30,7 @@
   }
   function stopPractice(){
     if(!practice)return;
-    practice=null;state.friendGeneration++;closeModal();
+    practice=null;state.friendGeneration++;closeModal();window.NativePagePractice?.refresh?.();
   }
   const invalidPractice=()=>{if(practice&&!practiceValid()){stopPractice();return true;}return false;};
   function newRequestId() {
@@ -632,8 +632,8 @@
     if (!document.getElementById('pointsView')?.classList.contains('hidden')) void loadOptions();
   });
 
-  if(window.NativePointTransferTutorialEnabled===true){
-    window.NativePointTransferPractice=Object.freeze({start:startPractice,stop:stopPractice});
+  {
+     window.NativePointTransferPractice=Object.freeze({start:startPractice,stop:stopPractice,active:()=>Boolean(practice),canEnter:()=>!state.pending&&!state.busy&&Boolean(document.getElementById('pointTransferModal')?.classList.contains('hidden'))});
     for(const type of ['business:features-changed','pagehide'])window.addEventListener(type,stopPractice);
   }
   window.addEventListener('online', () => {

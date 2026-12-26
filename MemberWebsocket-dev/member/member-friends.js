@@ -40,7 +40,7 @@
       {memberCode:'PRACTICE-EXISTING',displayName:'練習好友（已加入）',status:'accepted'}
     ]};return true;
   }
-  function stopPractice(){if(!practice)return;practice=null;hide();}
+  function stopPractice(){if(!practice)return;practice=null;hide();window.NativePagePractice?.refresh?.();}
   function practiceRequest(operation,code){
     if(!practiceValid()){stopPractice();throw Error('教學已結束。');}
     if(operation==='list')return {friends:practice.rows.map(row=>({...row}))};
@@ -221,7 +221,7 @@
   });
   dialog.addEventListener('close',()=>{
     if (dialog.open) return;
-    practice=null;clear();
+    practice=null;clear();window.NativePagePractice?.refresh?.();
     if (!trigger.hidden && validSession()) trigger.focus();
   });
   window.addEventListener('member-profile-ready',event=>{
@@ -240,8 +240,8 @@
     trigger.hidden = !ready;
   });
   window.addEventListener('pagehide',()=>{practice=null;hide();});
-  if(window.MemberNativeFriendsTutorialEnabled===true){
-    window.MemberNativeFriendsPractice=Object.freeze({start:startPractice,stop:stopPractice});
+  {
+     window.MemberNativeFriendsPractice=Object.freeze({start:startPractice,stop:stopPractice,active:()=>Boolean(practice),canEnter:()=>!busy&&!dialog.open});
     for(const event of ['member:access-ended','business:features-changed'])window.addEventListener(event,stopPractice);
   }
 })();
