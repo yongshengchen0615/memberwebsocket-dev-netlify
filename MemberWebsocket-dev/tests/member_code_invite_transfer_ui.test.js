@@ -74,3 +74,10 @@ test('R3 native friend practice uses controller-local simulation before actual f
  const request=source.slice(source.indexOf('async function request(s, operation, code)'),source.indexOf('const codeFor'));
  assert.ok(request.indexOf('practiceRequest')>=0&&request.indexOf('practiceRequest')<request.indexOf('window.MemberSystem.request'));
 });
+
+test('R3 native point transfer stops before idempotency storage and real external requests',()=>{
+ const source=read('points/point-transfer.js');
+ assert.match(source,/window\.NativePointTransferPractice\s*=/);
+ const submit=source.slice(source.indexOf('async function submitTransfer(event)'),source.indexOf('function bind()'));
+ assert.ok(submit.indexOf('practice.completed=true')>=0&&submit.indexOf('practice.completed=true')<submit.indexOf('newRequestId()'));
+});

@@ -20,6 +20,19 @@
     refreshQueued: false
   };
 
+  let practice=null;
+  const practiceScope=()=>JSON.stringify([session()?.idToken || '',session()?.config?.business || '',window.BusinessContext?.slug || '',window.BusinessContext?.generation || 0,state.memberCode]);
+  const practiceValid=()=>Boolean(practice&&practice.scope===practiceScope()&&practice.scopeValid()&&session()&&!state.pending&&!document.body.hasAttribute('data-member-idle-locked')&&practice.cardId===currentCardId()&&transferableBalance(practice.cardId)===practice.balance&&practice.balance>0);
+  function startPractice(scopeValid){
+    const cardId=currentCardId(),balance=transferableBalance(cardId);
+    if(practice||state.pending||state.busy||!session()||!state.memberCode||balance<=0||typeof scopeValid!=='function'||!scopeValid()||document.body.hasAttribute('data-member-idle-locked')||!document.getElementById('pointTransferModal')?.classList.contains('hidden'))return false;
+    practice={scope:practiceScope(),scopeValid,cardId,balance,completed:false};return true;
+  }
+  function stopPractice(){
+    if(!practice)return;
+    practice=null;state.friendGeneration++;closeModal();
+  }
+  const invalidPractice=()=>{if(practice&&!practiceValid()){stopPractice();return true;}return false;};
   function newRequestId() {
     const value = window.crypto?.randomUUID?.() || String(Date.now()) + Math.random().toString(36).slice(2);
     return 'pt-' + value.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 90);
@@ -174,14 +187,14 @@
     const select = document.getElementById('pointTransferFriendSelect');
     const status = document.getElementById('pointTransferFriendStatus');
     const s = session();
-    if (!s || !picker || !select || !status || state.pending) return;
+    if (invalidPractice() || !s || !picker || !select || !status || state.pending) return;
     const currentMember = state.memberCode;
     const generation = ++state.friendGeneration;
     select.disabled = true;
     select.replaceChildren(new Option('請選擇好友', ''));
     status.textContent = '正在載入好友…';
     try {
-      const response = await window.MemberSystem.request(s.config, 'points', s.idToken, 'member.friend.list');
+      const response = practice ? {friends:[{memberCode:'PRACTICE-RECEIVER',displayName:'練習好友',status:'accepted'}]} : await window.MemberSystem.request(s.config, 'points', s.idToken, 'member.friend.list');
       if (generation !== state.friendGeneration || picker.hidden || state.memberCode !== currentMember || !session()) return;
       const friends = (Array.isArray(response?.friends) ? response.friends : []).filter(friend =>
         friend.status === 'accepted' && /^[A-Za-z0-9_-]{4,40}$/.test(String(friend.memberCode || '')) &&
@@ -260,6 +273,7 @@
   }
 
   function updateModalBalance() {
+    if(invalidPractice())return;
     const cardId = document.getElementById('pointTransferCard')?.value;
     const option = state.options.get(cardId);
     const balance = transferableBalance(cardId);
@@ -267,7 +281,7 @@
     const previousMax = amount?.max || '';
     if (amount) amount.max = state.pending ? '' : String(balance);
     const submit = document.getElementById('pointTransferSubmit');
-    if (submit) submit.disabled = state.busy || (!state.pending && balance <= 0);
+    if (submit) submit.disabled = state.busy || Boolean(practice?.completed) || (!state.pending && balance <= 0);
     const modal = document.getElementById('pointTransferModal');
     if (modal && !modal.classList.contains('hidden') && !state.pending &&
         balance <= 0 && Number(previousMax) > 0) {
@@ -280,6 +294,7 @@
   }
 
   function openModal() {
+    if(invalidPractice()||practice?.completed)return;
     const modal = ensureModal();
     const cardId = state.pending?.cardId || currentCardId();
     const option = state.options.get(cardId);
@@ -316,10 +331,12 @@
     if (submit) submit.disabled = state.busy || (!state.pending && transferableBalance(cardId) <= 0);
     modal.classList.remove('hidden');
     document.body.classList.add('point-transfer-modal-open');
+    if(practice)setMessage('教學模式・可輸入練習會員編號 PRACTICE-RECEIVER 或選擇練習好友，不會扣除真實點數。');
     document.getElementById('pointTransferMemberCode')?.focus();
   }
 
   function closeModal() {
+    if(practice){stopPractice();return;}
     if (state.busy) return;
     window.MemberPanelDialog?.close(document.getElementById('pointTransferFriendPicker'));
     document.getElementById('pointTransferModal')?.classList.add('hidden');
@@ -412,7 +429,7 @@
   }
 
   async function lookupReceiver() {
-    if (state.busy || state.pending) return;
+    if (invalidPractice()||practice?.completed||state.busy||state.pending||document.getElementById('pointTransferModal')?.classList.contains('hidden')) return;
     const s = session();
     if (!s) return;
     const input = document.getElementById('pointTransferMemberCode');
@@ -422,6 +439,10 @@
     if (memberCode === state.memberCode.toUpperCase()) return setMessage('不可轉贈給自己。', true);
     input.value = memberCode;
     clearReceiver();
+    if(practice){
+      if(memberCode!=='PRACTICE-RECEIVER')return setMessage('找不到練習會員，請輸入 PRACTICE-RECEIVER。',true);
+      state.receiver={memberCode,displayName:'練習好友'};renderReceiver();setMessage('已確認練習收件會員，請核對點數後送出。');return;
+    }
     const generation = state.receiverGeneration;
     setMessage('正在確認收件會員…');
     const finishFeedback = window.AsyncActionFeedback?.begin('正在查詢點數轉贈收件人…');
@@ -447,7 +468,7 @@
 
   async function submitTransfer(event) {
     event.preventDefault();
-    if (state.busy) return;
+    if (invalidPractice()||practice?.completed||state.busy||document.getElementById('pointTransferModal')?.classList.contains('hidden')) return;
 
     const s = session();
     if (!s) return;
@@ -462,6 +483,13 @@
     if (!Number.isSafeInteger(amount) || amount <= 0) return setMessage('請輸入大於 0 的整數點數。', true);
     if (!state.pending && amount > transferableBalance(cardId)) return setMessage('轉贈點數不可超過目前可用點數。', true);
 
+    if(practice){
+      if(cardId!==practice.cardId||memberCode!=='PRACTICE-RECEIVER')return setMessage('請使用本次練習集點卡與收件好友。',true);
+      if(!window.confirm(`教學模式：確定模擬從「${option?.title||'集點卡'}」轉贈 ${amount} 點給 ${state.receiver.displayName} 嗎？`))return;
+      if(invalidPractice())return;
+      practice.completed=true;setMessage(`模擬轉贈完成。練習剩餘 ${practice.balance-amount} 點，沒有扣除真實點數。`);
+      document.getElementById('pointTransferSubmit').disabled=true;return;
+    }
     const fingerprint = JSON.stringify([cardId, memberCode, amount]);
     if (state.fingerprint !== fingerprint) {
       state.requestId = newRequestId();
@@ -537,7 +565,7 @@
     if (copyButton && !copyButton.dataset.bound) {
       copyButton.dataset.bound = 'true';
       copyButton.addEventListener('click', async () => {
-        if (!state.memberCode || !session()) return;
+        if(practice||!state.memberCode||!session())return;
         let copied = false;
         try {
           if (typeof navigator.clipboard?.writeText === 'function') {
@@ -561,6 +589,7 @@
   }
 
   window.addEventListener('member:access-ended', (event) => {
+    stopPractice();
     state.receiverGeneration += 1;
     state.receiver = null;
     if (event.detail?.code === 'MEMBER_REMOVED') savePending(null);
@@ -581,6 +610,7 @@
     if (event?.detail?.surface !== 'points') return;
     const nextCode = String(event?.detail?.profile?.memberCode || '').trim();
     if (nextCode !== state.memberCode) {
+      stopPractice();
         window.MemberPanelDialog?.close(document.getElementById('pointTransferFriendPicker'));
         state.receiverGeneration++; state.receiver = null;
       state.memberCode = nextCode;
@@ -601,6 +631,10 @@
     if (!document.getElementById('pointsView')?.classList.contains('hidden')) void loadOptions();
   });
 
+  if(window.NativePointTransferTutorialEnabled===true){
+    window.NativePointTransferPractice=Object.freeze({start:startPractice,stop:stopPractice});
+    for(const type of ['business:features-changed','pagehide'])window.addEventListener(type,stopPractice);
+  }
   window.addEventListener('online', () => {
     if (!document.getElementById('pointsView')?.classList.contains('hidden')) void loadOptions();
   });

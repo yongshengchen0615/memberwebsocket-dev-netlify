@@ -11,6 +11,7 @@ test.beforeAll(async()=>{
   }
   if(u.pathname==='/fixture.js'){
    res.writeHead(200,{'Content-Type':'text/javascript'});res.end(`
+    window.NativePointTransferTutorialEnabled=new URLSearchParams(location.search).has('nativePractice');
     window.qaTransfer={calls:[],sender:5,receiver:0,results:{},uncertain:false,friendError:false};
     const config={supabaseUrl:location.origin};
     window.MemberSystem={getSession:()=>({config,idToken:'isolated'}),request:async(c,t,k,action,p={})=>{
@@ -192,4 +193,38 @@ test('code copy and friend picker are independent of transfer debit',async({page
  await expect(page.locator('#pointTransferAmount')).toHaveValue('2');
  await expect(page.locator('#pointTransferMemberCode')).toHaveValue('BBBB');
  expect(await page.evaluate(()=>qaTransfer.calls.filter(c=>c.action==='points.transfer.create').length)).toBe(0);
+});
+
+test('R3 native transfer practices recipient selection, amount validation and confirmation without a debit or pending key',async({page})=>{
+ await page.goto(base+'/points/?nativePractice');await expect(page.locator('#pointTransferButton')).toBeEnabled();
+ expect(await page.evaluate(()=>window.NativePointTransferPractice.start(()=>true))).toBe(true);
+ await page.locator('#pointTransferButton').click();
+ await expect(page.locator('#pointTransferMessage')).toContainText('教學');
+ await page.locator('#pointTransferAmount').fill('2');
+ await page.locator('#pointTransferChooseFriend').click();
+ await page.locator('#pointTransferFriendSelect').selectOption('PRACTICE-RECEIVER');
+ await page.locator('#pointTransferUseFriend').click();
+ await expect(page.locator('#pointTransferReceiver')).toContainText('PRACTICE-RECEIVER');
+ await page.locator('#pointTransferAmount').fill('10');
+ await page.locator('#pointTransferLookup').click();
+ await page.evaluate(()=>document.getElementById('pointTransferForm').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));
+ await expect(page.locator('#pointTransferMessage')).toContainText('不可超過');
+ await page.locator('#pointTransferAmount').fill('2');await page.locator('#pointTransferLookup').click();
+ await page.locator('#pointTransferSubmit').click();await expect(page.locator('#pointTransferMessage')).toContainText('模擬轉贈完成');
+ await page.evaluate(()=>document.getElementById('pointTransferForm').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));
+ expect(await page.evaluate(()=>[qaTransfer.sender,qaTransfer.receiver])).toEqual([5,0]);
+ expect(await page.evaluate(()=>qaTransfer.calls.filter(c=>c.action!=='points.transfer.options'))).toEqual([]);
+ expect(await page.evaluate(()=>Object.keys(sessionStorage).filter(k=>k.startsWith('point-transfer-pending:')))).toEqual([]);
+ await page.locator('#pointTransferClose').click();await page.locator('#pointTransferButton').click();
+ await receiver(page);await transfer(page);
+ expect(await page.evaluate(()=>qaTransfer.calls.filter(c=>c.action==='points.transfer.create').length)).toBe(1);
+});
+test('R3 native transfer closes on realtime loss of available points and ignores stale submit',async({page})=>{
+ await page.goto(base+'/points/?nativePractice');await expect(page.locator('#pointTransferButton')).toBeEnabled();
+ expect(await page.evaluate(()=>window.NativePointTransferPractice.start(()=>true))).toBe(true);
+ await page.locator('#pointTransferButton').click();await page.locator('#pointTransferAmount').fill('2');
+ await page.locator('#pointTransferMemberCode').fill('PRACTICE-RECEIVER');await page.locator('#pointTransferLookup').click();
+ await page.evaluate(()=>{window.dispatchEvent(new CustomEvent('pointcard:active-changed',{detail:{cardId:'QA-CARD',title:'QA card',stamps:0}}));document.getElementById('pointTransferForm').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));});
+ await expect(page.locator('#pointTransferModal')).toBeHidden();await expect(page.locator('#pointTransferButton')).toBeDisabled();
+ expect(await page.evaluate(()=>qaTransfer.calls.filter(c=>c.action==='points.transfer.create'))).toEqual([]);
 });
