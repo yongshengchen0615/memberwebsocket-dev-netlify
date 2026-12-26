@@ -141,8 +141,10 @@
     window.addEventListener('booking:settings-updated', event=>{
       if(surface!=='booking')return;
       const settings=event.detail?.settings;if(!settings)return;
-      const next={...currentCapabilities,...event.detail.practiceCapabilities,groupBooking:Number(settings.maxPartySize)>1,primaryRequired:Boolean(settings.primaryTechnicianId&&settings.requirePrimaryTechnician!==false&&settings.memberPrimaryOptional!==true)};
-      if(manualPractice&&active&&['groupBooking','primaryRequired','modifyBooking','cancelBooking','reminder'].some(key=>currentCapabilities[key]!==next[key]))close('switch');
+      const policy=event.detail.practiceCapabilities;
+      const next={...currentCapabilities,...policy,groupBooking:Number(settings.maxPartySize)>1,
+        ...(policy?.primaryConfigured===undefined?window.MemberPractice?.bookingTechnicianCapabilities?.(settings):{})};
+      if(manualPractice&&active&&['groupBooking','primaryConfigured','primarySingle','primaryRequired','modifyBooking','cancelBooking','reminder'].some(key=>currentCapabilities[key]!==next[key]))close('switch');
       currentCapabilities=next;
     });
     window.addEventListener('member:access-ended', () => {accessEnded=true;identityGeneration++;verifiedIdentity='';verifiedScope='';storageKey='';checkedKey='';currentCapabilities={};currentProfileVerification=false;if(active)close('switch');});

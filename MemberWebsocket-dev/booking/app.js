@@ -357,7 +357,9 @@
     const settings=state.data.settings;
     return {groupBooking:Number(settings?.maxPartySize)>1,cancelBooking:state.data.cancellationMode==='direct',
       modifyBooking:window.MemberPractice?.canPracticeOnlineEdit?.({settings,today:state.data.today,now:currentServerTimeMs(),canModifyOnline:window.BookingOnsiteEditPolicy?.canModifyOnline})===true,
-      primaryRequired:Boolean(settings?.primaryTechnicianId&&settings?.requirePrimaryTechnician!==false&&settings?.memberPrimaryOptional!==true),
+      ...(window.MemberPractice?.bookingTechnicianCapabilities?.(settings)??{
+        primaryRequired:Boolean(settings?.primaryTechnicianId&&settings?.requirePrimaryTechnician!==false&&settings?.memberPrimaryOptional!==true)
+      }),
       reminder:Boolean(els.bookingReminderLeadHours)};
   }
 

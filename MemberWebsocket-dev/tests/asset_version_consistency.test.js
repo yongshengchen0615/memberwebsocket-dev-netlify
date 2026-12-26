@@ -41,6 +41,9 @@ test('shared membership assets use one cache version across every client entry',
   const userTourPages = ['member/index.html', 'points/index.html', 'event/index.html', 'calendar/index.html', 'booking/index.html'];
   for (const relativePath of userTourPages) {
     const html = read(relativePath);
+    assert.match(html,/user-tour\.js[^"]+exclusive-practice=20261227-1/,relativePath+' exclusive tour cache');
+    assert.match(html,/user-practice\.js[^"]+exclusive-practice=20261227-1/,relativePath+' exclusive practice cache');
+    if (relativePath === 'booking/index.html') assert.match(html,/app\.js[^"]+exclusive-practice=20261227-1/);
     assert.ok(html.includes('user-tour.js?v=participant-state-isolation-20261004-1'), relativePath);
     assert.ok(html.includes('tier-offers-tour-20261129-1'), relativePath + ': updated tour cache version');
     assert.equal((html.match(/tour-topics=20261224-1/g)||[]).length,2,relativePath+' updated tutorial script and styles');
@@ -169,4 +172,11 @@ test('AC-HEADER-001 five member entry pages render the monthly current-tier head
   }
   assert.ok(read('member/monthly-tier-benefits.js').includes('function updateHeadingTier('));
   assert.ok(read('member/monthly-tier-benefits.css').includes('.member-monthly-heading-tier-name'));
+});
+
+test('AC505 admin loads the correction preview and the historical points label together', () => {
+  const html = read('admin/index.html');
+  assert.match(html, /src="\.\/app\.js[^"]+exclusive-records=20261227-1/);
+  assert.match(html, /booking-panel\.js[^"]+companion-correction=20261227-1/);
+  assert.ok(read('admin/booking-panel.js').includes("searchParams.set('companion-correction', '20261227-1')"));
 });

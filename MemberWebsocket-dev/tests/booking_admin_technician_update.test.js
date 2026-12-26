@@ -44,6 +44,10 @@ test('AC505 labels cover single and multiple designations without exposing the o
   for (const file of files) {
     const code = fs.readFileSync('MemberWebsocket-dev/' + file, 'utf8');
     assert.ok(code.includes('活動專屬技師'), file);
-    assert.ok(!code.includes('主要技師'), file);
+    // The only allowed match reads the exact old system note. It must never be emitted by the UI.
+    const comparison = "record.note === '預約完成自動集點（僅主要技師項目）'";
+    if (file === 'admin/app.js') assert.ok(code.includes(comparison), file);
+    const visibleCode = file === 'admin/app.js' ? code.replace(comparison, '') : code;
+    assert.ok(!visibleCode.includes('主要技師'), file);
   }
 });

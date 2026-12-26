@@ -102,6 +102,33 @@ test('AC-001: point details use actual reward source rather than calling every g
   assert.deepEqual(Array.from(details({recordType:'point_entry',entryType:'grant',referenceType:'calendar_bonus'},'pointCards')), ['類型：日曆回饋','來源：日曆活動回饋']);
 });
 
+test('AC-505-01/06: only display the new wording for an exact legacy booking award', () => {
+  const { details, title } = harness();
+  const note = '預約完成自動集點（僅主要技師項目）';
+  const award = Object.freeze({
+    recordType: 'point_entry', recordId: 'point-entry:311fa798-82f0-490a-85ce-2e7ec18f788c',
+    entryType: 'grant', referenceType: 'booking', referenceId: '11b2ab6d-57a0-43d9-923e-b6cfce6dcd87',
+    amount: 2, title: '主要技師', note,
+  });
+  assert.deepEqual(Array.from(details(award, 'pointCards')), [
+    '類型：預約回饋', '備註：預約完成自動集點（活動專屬技師項目）', '來源：預約',
+  ]);
+  assert.equal(award.note, note);
+  assert.equal(title(award, 'pointCards'), '主要技師');
+  for (const change of [
+    { entryType: 'adjustment' }, { referenceType: '' }, { referenceType: 'calendar_bonus' },
+    { referenceId: undefined }, { referenceId: award.referenceId + '-extra' },
+    { recordId: undefined }, { recordId: 'point-entry:invalid' }, { recordId: award.referenceId },
+    { amount: -1 }, { amount: 0 }, { amount: 1.5 }, { note: '指定' + note }, { note: note + ' ' },
+    { note: '預約完成自動加入服務時間（僅主要技師項目）' },
+  ]) {
+    const row = { ...award, ...change };
+    assert.ok(details(row, 'pointCards').includes('備註：' + row.note), JSON.stringify(change));
+  }
+  assert.deepEqual(Array.from(details({ technicianName: '主要技師', memberNote: note }, 'bookings')),
+    ['技師：主要技師', '會員備註：' + note]);
+});
+
 test('AC-001/002: all keeps unknown records and excludes unexposed test automation', () => {
   const { list } = harness({presence:[{recordId:'unknown',event:'future'}], pointCards:[{recordId:'points'}], testAutomation:[{recordId:'private-test'}]});
   assert.deepEqual(Array.from(list(), r => r.recordId), ['unknown','points']);
