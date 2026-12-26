@@ -402,3 +402,96 @@ test('AC505-075 snapshot manual review selects an explicit alternate activity-ex
     ]);
   }finally{w.dispatchEvent(new w.Event('pagehide'));w.close();}
 });
+
+async function reviewDailyTicketRequest(t, limits, currentBenefits = []) {
+  const {window:w} = new JSDOM('<section id="bookingAdminQueuePanel"></section>', {
+    url:'https://example.test/admin/',runScripts:'outside-only',pretendToBeVisual:true,
+  });
+  t.after(() => {w.dispatchEvent(new w.Event('pagehide')); w.close();});
+  const d = w.document;
+  const receipt = {receiptId:'BR-daily',updatedAt:'2026-12-03T00:00:00Z',createdAt:'2026-12-03T00:00:00Z'};
+  const registrations = [];
+  const requestedBenefits = [{kind:'points',id:'P1'},{kind:'points',id:'P2'},{kind:'event',id:'E1'}];
+  w.MemberSystem = {getSession:()=>({config:{},idToken:'admin-fixture'}),request:async(c,t,token,action,payload)=>{
+    if(action.endsWith('.url')) return {signedUrl:'https://example.test/receipt.jpg'};
+    if(action.endsWith('.options')) return {
+      services:[{id:'service',title:'Body',service_type:'body',duration_minutes:30}],
+      bookings:[],requirePrimaryTechnician:false,technicians:[],rewardRules:[],
+      requestedBenefits,currentBenefits,currentBookingStatus:currentBenefits.length?'confirmed':'',
+      benefitCatalog:{...limits,items:[...requestedBenefits,...currentBenefits].map(({kind,id})=>({
+        kind,selectionId:id,title:id,selectable:true,pointCost:1,pointBalance:10,cardId:'card',
+        requiredServiceIds:['service'],
+      }))},
+    };
+    if(action.endsWith('.register')) { registrations.push(payload); return {bookingId:'fixture',settlement:{}}; }
+    return {submissions:[],accessibleRecords:[]};
+  }};
+  for(const script of ['booking/service-type-color.js','booking/service-category-picker.js','admin/booking-accessible-admin.js']) w.eval(read(script));
+  await tick();
+  w.dispatchEvent(new w.CustomEvent('admin:accessible-receipts-updated',{detail:{submissions:[receipt]}}));
+  d.querySelector('#accessibleAdminQueueList button').click();
+  await tick();
+  d.querySelector('[data-service-check]').click();
+  d.getElementById('accessibleAdminTime').value='10:03';
+  return {
+    registrations,
+    check:id=>d.querySelector('[data-selection-id="'+id+'"]'),
+    selected:()=>[...d.querySelectorAll('[data-benefit-check]:checked')].map(input=>input.dataset.selectionId),
+    message:()=>d.getElementById('accessibleAdminMessage').textContent,
+    hint:()=>d.getElementById('accessibleAdminBenefitHint').textContent,
+    submit:async()=>{d.getElementById('accessibleAdminForm').dispatchEvent(new w.Event('submit',{cancelable:true}));await tick();},
+  };
+}
+
+test('AC447 snapshot review caps preselection by each remaining daily allowance',async t=>{
+  const review=await reviewDailyTicketRequest(t,{
+    pointTicketMaxPerRedemption:3,pointTicketRemaining:1,eventTicketMaxPerDay:1,eventTicketRemaining:0,
+  });
+  assert.deepEqual(review.selected(),['P1']);
+  assert.match(review.hint(),/未自動勾選/);
+  review.check('P1').click();
+  review.check('P2').click();
+  assert.deepEqual(review.selected(),['P2']);
+});
+
+test('AC447 snapshot review rechecks daily allowances on submit without a change event',async t=>{
+  const review=await reviewDailyTicketRequest(t,{
+    pointTicketMaxPerRedemption:3,pointTicketRemaining:1,eventTicketMaxPerDay:1,eventTicketRemaining:0,
+  });
+  review.check('P1').checked=false;
+  review.check('P2').checked=true;
+  review.check('E1').checked=false;
+  for (const [id,label] of [['P1',/集點卡票券/],['E1',/活動票券/]]) {
+    // A restored form state need not emit a change event.
+    review.check(id).checked=true;
+    await review.submit();
+    assert.equal(review.registrations.length,0);
+    assert.match(review.message(),label);
+    review.check(id).checked=false;
+  }
+  await review.submit();
+  assert.equal(review.registrations.length,1);
+  assert.deepEqual(Array.from(review.registrations[0].benefits,item=>item.id),['P2']);
+});
+
+test('AC447 snapshot review preserves true pending booking reservations when the limit falls',async t=>{
+  const review=await reviewDailyTicketRequest(t,{
+    pointTicketMaxPerRedemption:1,pointTicketRemaining:0,eventTicketMaxPerDay:0,eventTicketRemaining:null,
+  },['P3','P4'].map(id=>({kind:'points',id,status:'pending'})));
+  assert.deepEqual(review.selected(),['E1','P3','P4']);
+  review.check('P1').click();
+  assert.deepEqual(review.selected(),['E1','P3','P4']);
+  review.check('P4').click();
+  review.check('P4').click();
+  await review.submit();
+  assert.deepEqual(Array.from(review.registrations[0].benefits,item=>item.id),['E1','P3','P4']);
+});
+
+test('AC447 snapshot review treats a zero maximum with null remaining as unlimited',async t=>{
+  const review=await reviewDailyTicketRequest(t,{
+    pointTicketMaxPerRedemption:0,pointTicketRemaining:null,eventTicketMaxPerDay:0,eventTicketRemaining:null,
+  });
+  assert.deepEqual(review.selected(),['P1','P2','E1']);
+  await review.submit();
+  assert.equal(review.registrations[0].benefits.length,3);
+});
