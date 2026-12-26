@@ -2742,6 +2742,45 @@
     }finally{snapshotCorrectionLoading=false;}
   }});
 
+  function completedCorrectionPreview(adjustment, ownerId) {
+    const {before, after, serviceMinutesDelta, pointDeltas=[]} = adjustment;
+    const signed = n => (n >= 0 ? '+' : '') + n;
+    const lines = [`服務對象的會員服務時間：${before.serviceMinutes} → ${after.serviceMinutes} 分鐘（差額 ${signed(serviceMinutesDelta)}）`];
+    if (Number(before.friendRewardMinutes || 0) !== Number(after.friendRewardMinutes || 0))
+      lines.push(`代預約會員的獎勵時間：${before.friendRewardMinutes} → ${after.friendRewardMinutes} 分鐘`);
+
+    // These aliases are local to this preview. The frozen settlement, not the
+    // current roster or the order of returned entries, determines each match.
+    const aliases = new Map();
+    const original = before.additionalNormalRewards;
+    const revised = after.additionalNormalRewards;
+    if (original !== undefined || revised !== undefined) {
+      const invalid = () => { throw clientError('API_RESPONSE_ERROR','無法確認同行會員的補正差額，請重新讀取。'); };
+      if (!Array.isArray(original) || !Array.isArray(revised) || original.length !== revised.length) invalid();
+      const participants = new Set();
+      for (const row of original) {
+        if (typeof row?.memberId !== 'string' || !row.memberId.trim() || row.memberId === ownerId ||
+            typeof row.participantId !== 'string' || !row.participantId.trim() ||
+            aliases.has(row.memberId) || participants.has(row.participantId)) invalid();
+        const next = revised.find(item => item?.memberId === row.memberId && item.participantId === row.participantId);
+        if (!next || ![row.serviceMinutes,next.serviceMinutes].every(n => Number.isSafeInteger(n) && n >= 0)) invalid();
+        const label = '同行會員 ' + (aliases.size + 1);
+        aliases.set(row.memberId,label);
+        participants.add(row.participantId);
+        lines.push(`${label} 的會員服務時間：${row.serviceMinutes} → ${next.serviceMinutes} 分鐘（差額 ${signed(next.serviceMinutes-row.serviceMinutes)}）`);
+      }
+    }
+    for (const item of pointDeltas) {
+      const label = aliases.get(item.memberId) || (item.memberId === ownerId ? '預約會員' : '服務對象');
+      lines.push(`${label} · ${item.cardTitle}：${signed(item.delta)} 點`);
+    }
+    const friend = adjustment.friendBookingBonusMinutesDelta;
+    const companion = adjustment.companionBookingBonusMinutesDelta;
+    if (Number.isInteger(friend) && friend !== 0) lines.push(`好友預約服務時數加成：${signed(friend)} 分鐘`);
+    if (Number.isInteger(companion) && companion !== 0) lines.push(`好友同行服務時數加成：${signed(companion)} 分鐘`);
+    return lines.join('\n');
+  }
+
   function openCompletedBookingModal(booking, group, native = null) {
     els.bookingAdminCrudModalTitle.textContent = '更正已完成訂單';
     els.bookingAdminCrudModalBody.innerHTML = '<form class="booking-admin-form booking-participant-items-form"><p>填寫每位客人的實際項目與分鐘。系統會預覽點數及會員服務時間的差額，確認後追加補正紀錄。</p><fieldset data-correction-fields><div data-correction-people></div><label>更正原因<input data-correction-reason required maxlength="500"></label></fieldset><div data-correction-preview role="status" aria-live="polite"></div><div data-modal-message class="form-message hidden"></div><div class="booking-admin-modal-actions"><button data-cancel class="button button-outline" type="button">取消</button><button class="button button-dark" type="submit">預覽並確認補正</button></div></form>';
@@ -2796,13 +2835,7 @@
             typeof result.booking.memberId!=='string'||!result.booking.memberId||!Number.isFinite(adjustment?.before?.serviceMinutes)||!Number.isFinite(adjustment?.after?.serviceMinutes)||
             !Number.isFinite(adjustment.serviceMinutesDelta)))
           throw clientError('API_RESPONSE_ERROR','無法確認補正預覽，請重新讀取。');
-        const preview=`服務對象的會員服務時間：${adjustment.before.serviceMinutes} → ${adjustment.after.serviceMinutes} 分鐘（差額 ${adjustment.serviceMinutesDelta>=0?'+':''}${adjustment.serviceMinutesDelta}）\n${Number(adjustment.before.friendRewardMinutes||0)!==Number(adjustment.after.friendRewardMinutes||0)?`代預約會員的獎勵時間：${adjustment.before.friendRewardMinutes} → ${adjustment.after.friendRewardMinutes} 分鐘\n`:''}`+(adjustment.pointDeltas||[]).map(item=>`${item.memberId===(native?result.booking.memberId:booking.memberId)?'預約會員':'服務對象'} · ${item.cardTitle}：${item.delta>=0?'+':''}${item.delta} 點`).join('\n');
-        const friendDelta = adjustment.friendBookingBonusMinutesDelta;
-        const friendConfirmation = Number.isInteger(friendDelta) && friendDelta !== 0
-          ? preview.trimEnd() + `\n好友預約服務時數加成：${friendDelta>0?'+':''}${friendDelta} 分鐘` : preview;
-        const companionDelta = adjustment.companionBookingBonusMinutesDelta;
-        const confirmation = Number.isInteger(companionDelta) && companionDelta !== 0
-          ? friendConfirmation.trimEnd() + `\n好友同行服務時數加成：${companionDelta>0?'+':''}${companionDelta} 分鐘` : friendConfirmation;
+        const confirmation=completedCorrectionPreview(adjustment,native?result.booking.memberId:booking.memberId);
         form.querySelector('[data-correction-preview]').textContent=confirmation;
         if (!window.confirm(`${confirmation}\n\n原因：${reason}\n確認追加補正？`)) return;
         if(!applicable())return;

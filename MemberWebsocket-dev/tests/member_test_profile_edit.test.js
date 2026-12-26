@@ -120,3 +120,12 @@ test('AC-PROFILE-001 through 006: one shared edit, explanation, deadline and ato
   assert.match(sql, /confirmationCooldownDays/);
   assert.match(sql, /REVOKE ALL ON FUNCTION public\.member_save_confirmed_profile/);
 });
+
+test('R3 native profile adapter sits before real profile sends and saves',()=>{
+  const source=read('member/profile-unified-edit.js');
+  assert.match(source,/window\.MemberNativeProfilePractice\s*=/);
+  const send=source.slice(source.indexOf('async function sendCode()'),source.indexOf('async function save(event)'));
+  const save=source.slice(source.indexOf('async function save(event)'),source.indexOf("window.addEventListener('DOMContentLoaded'"));
+  assert.ok(send.indexOf('practice.otpSentTo')>=0&&send.indexOf('practice.otpSentTo')<send.indexOf("request('user.member.phone.send'"));
+  assert.ok(save.indexOf('practice.completed')>=0&&save.indexOf('practice.completed')<save.indexOf("request('user.member.profile.save'"));
+});

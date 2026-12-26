@@ -9160,6 +9160,51 @@ test('native completed order uses the ordinary correction editor: '+mode,async({
  if(mode==='saved')expect(calls.filter(c=>c.action==='admin.booking.status.records').map(c=>c.view)).toEqual(['completed','completed']);
 });
 
+test('AC505-070 native completed order previews the companion’s own correction before a declined save',async({page})=>{
+ const bookingId='70000000-0000-4000-8000-000000000501',updatedAt='2099-01-08T02:00:00.123456Z';
+ const owner='70000000-0000-4000-8000-000000000502',memberId='70000000-0000-4000-8000-000000000503';
+ const participantId='70000000-0000-4000-8000-000000000504',pointCardId='70000000-0000-4000-8000-000000000505';
+ const serviceId='70000000-0000-4000-8000-000000000506';
+ const booking={bookingId,updatedAt,status:'completed',bookingSource:'member',bookingDate:'2099-01-08',
+  startTime:'10:00',endTime:'11:00',memberDisplayName:'合成補正',partySize:2};
+ const participants=[30,60].map((unitDurationMinutes,i)=>({position:i+1,technicianName:i?'37號':'10號',
+  items:[{serviceId,serviceTitle:'推拿',quantity:1,unitDurationMinutes}]}));
+ const snapshot=minutes=>({serviceMinutes:30,rewards:[],friendRewards:[],friendRewardMinutes:0,
+  additionalNormalRewards:[{memberId,participantId,serviceMinutes:minutes,rewards:minutes?[{pointCardId,points:2}]:[]}]});
+ const adjustment={before:snapshot(60),after:snapshot(0),serviceMinutesDelta:0,companionBookingBonusMinutesDelta:-6,
+  pointDeltas:[{memberId,pointCardId,cardTitle:'合成卡',delta:-2}]};
+ const {queueTab,calls}=await openRootPending(page,{
+  featureOverrides:{points:true},
+  onStatusRecords:({body,ok})=>ok({bookings:body.view==='completed'?[booking]:[]}),
+  onRecordDetail:({ok})=>ok({bookingId,updatedAt,frontdeskReplacement:false,contact:{bookingId},partySize:2,group:{partySize:2,participants}}),
+  onCorrection:({ok})=>ok({adjustment,booking:{...booking,memberId:owner}}),
+ });
+ await queueTab.click();
+ await page.locator('[data-booking-filter=completed]').click();
+ const card=page.locator('#bookingAdminQueue [data-booking-id="'+bookingId+'"]');
+ await card.locator('summary').click();
+ await card.getByRole('button',{name:'更正已完成訂單',exact:true}).click();
+ const modal=page.locator('#bookingAdminCrudModal');
+ await modal.locator('[data-correction-position="2"]').getByRole('button',{name:'移除 推拿'}).click();
+ await modal.locator('[data-correction-reason]').fill('同行服務未完成');
+ let confirmation;
+ page.once('dialog',async d=>{confirmation=d.message();await d.dismiss();});
+ const submit=modal.getByRole('button',{name:'預覽並確認補正'});
+ await submit.click();
+ const preview=modal.locator('[data-correction-preview]');
+ await expect(preview).toContainText('好友同行服務時數加成：-6 分鐘');
+ await expect(submit).toBeEnabled();
+ for(const text of [await preview.innerText(),confirmation]){
+  expect(text).toContain('同行會員 1 的會員服務時間：60 → 0 分鐘（差額 -60）');
+  expect(text).toContain('同行會員 1 · 合成卡：-2 點');
+  expect(text).not.toMatch(/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/i);
+ }
+ expect(calls.filter(c=>c.action.startsWith('admin.booking.completed.'))).toEqual([expect.objectContaining({
+  action:'admin.booking.completed.preview',bookingId,expectedUpdatedAt:updatedAt,
+  participants:[{position:1,items:[{serviceId,minutes:30,quantity:1}]},{position:2,items:[]}],
+ })]);
+});
+
 for(const mode of ['history','pending','day','stale','fallback','fallback-expiry','fallback-invalidation','incomplete','legacy','revoked','cancelled'])
 test('native collapsed copy reads verified details only on explicit click: '+mode,async({page})=>{
  await page.addInitScript(fallback=>{

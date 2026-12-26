@@ -2376,6 +2376,20 @@
     return '會員使用紀錄';
   }
 
+  function pointEntryDisplayNote(record) {
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+    const prefix = 'point-entry:';
+    if (record.note === '預約完成自動集點（僅主要技師項目）'
+        && record.entryType === 'grant' && record.referenceType === 'booking'
+        && Number.isSafeInteger(record.amount) && record.amount > 0
+        && typeof record.referenceId === 'string' && uuid.test(record.referenceId)
+        && typeof record.recordId === 'string' && record.recordId.startsWith(prefix)
+        && uuid.test(record.recordId.slice(prefix.length))) {
+      return '預約完成自動集點（活動專屬技師項目）';
+    }
+    return record.note;
+  }
+
   function memberRecordDetails(record, category) {
     const details = [];
     if (category === 'presence') {
@@ -2385,7 +2399,7 @@
     }
     if (category === 'pointCards' && record.recordType === 'point_entry') {
       if (record.entryType) details.push(`類型：${memberRecordSubcategoryLabel(record, category)}`);
-      if (record.note) details.push(`備註：${record.note}`);
+      if (record.note) details.push(`備註：${pointEntryDisplayNote(record)}`);
       if (record.referenceType) details.push(`來源：${memberRecordReferenceLabel(record.referenceType)}`);
       return details;
     }
