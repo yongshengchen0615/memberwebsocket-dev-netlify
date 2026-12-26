@@ -70,6 +70,7 @@ test('AC505-068 actual root settlement attributes normal reward to the owner sel
   await q('update S.members set booking_require_primary_technician=false where id=$1',[m]);
   await db.query('select platform_private.persist_booking_companions($1,$2,$3,$4::jsonb,false)',[s,bOwn,m,JSON.stringify([ordinaryItem,friendItem])]);
   await db.exec(migration('20261226040400_booking_activity_exclusive_normal_recipient.sql'));
+  await db.exec(migration('20261226113500_booking_exclusive_guest_settlement.sql'));
   try{await db.exec(migration('20261226040500_booking_activity_exclusive_companion_bonus.sql'));}catch(e){if(e.code!=='ENOENT')throw e;}
   await db.query('select platform_private.persist_booking_companions($1,$2,$3,$4::jsonb,false)',[s,companion,m,JSON.stringify([firstItem,{...ordinaryItem,friendMemberId:b}])]);
   await db.query('select platform_private.persist_booking_companions($1,$2,$3,$4::jsonb,false)',[s,activityCompanion,m,JSON.stringify([firstItem,{...ordinaryItem,friendMemberId:b}])]);
@@ -258,6 +259,36 @@ test('AC505-068 actual root settlement attributes normal reward to the owner sel
    await assert.rejects(complete(id,cancelled.updatedAt),/BOOKING_CONFLICT/);
    assert.deepEqual(await ledger(id),{minutes:[],points:[],friend:[]});
    assert.deepEqual(await q('select member_id from S.booking_completion_settlements where booking_id=$1',[id]),[]);
+  });
+  await tests.test('AC448-G7 actual member edit leaves only a guest designated, no award even in single-slot mode',async()=>{
+   await roster([tech,second]);
+   const id=await invitedBooking('19:00',[firstItem,legacyGuest]);
+   assert.equal((await one('select S.booking_benefit_in_scope($1) ok',[id])).ok,true);
+   const revision=(await one('select updated_at::text from S.bookings where id=$1',[id])).updated_at;
+   // Switch to one designation, then move the owner to a non-exclusive
+   // technician. The guest still uses the one legacy designation.
+   await roster([tech]);
+   await one("select (S.update_group_booking_request_v2($1,$2,$3,$4,$5,current_date+4,'19:00',$6,'')).id id",
+     [id,revision,friendLine,'BOOK-'+crypto.randomUUID(),b,JSON.stringify([ordinaryItem,legacyGuest])]);
+   assert.deepEqual((await q('select technician_id from S.booking_participants where booking_id=$1 order by position',[id]))
+     .map(row=>row.technician_id),[ordinary,tech]);
+   const version=await confirm(id);
+   assert.equal((await one('select S.booking_benefit_in_scope($1) ok',[id])).ok,false);
+   await complete(id,version);
+   assert.deepEqual(await ledger(id),{minutes:[],points:[],friend:[]});
+  });
+  await tests.test('AC448-G8 extra designated linked friend still earns separately from owner and unnamed guest',async()=>{
+   await roster([tech,second]);
+   await q('update S.booking_settings set max_party_size=3 where id=1');
+   const id=await invitedBooking('20:00',[ordinaryItem,legacyGuest,{...firstItem,friendMemberId:m}]);
+   const version=await confirm(id);
+   assert.equal((await one('select S.booking_benefit_in_scope($1) ok',[id])).ok,false);
+   await complete(id,version);
+   assert.deepEqual(await ledger(id),{minutes:[{member_id:m,minutes:30}],points:[{member_id:m,amount:1}],friend:[]});
+   assert.equal((await one('select platform_private.booking_activity_exclusive_normal_primary($1,$2) winner',[other.runtime_schema,id])).winner,null);
+   for(const role of ['anon','authenticated','service_role']){
+    assert.equal((await one("select has_function_privilege($1,'platform_private.booking_activity_exclusive_normal_primary(text,uuid)','EXECUTE') allowed",[role])).allowed,false);
+   }
   });
  }finally{await db.close();}
 });

@@ -64,6 +64,7 @@ test('AC505-073 PG17 explicit alternate designation in ordinary and root snapsho
   await db.exec(migration('20261226031000_booking_activity_exclusive_settings.sql'));
   await q("update S.booking_settings set max_party_size=2,primary_technician_ids=$1 where id=1",['{'+[tech,second].join(',')+'}']);
   await db.exec(migration('20261226040400_booking_activity_exclusive_normal_recipient.sql'));
+  await db.exec(migration('20261226113500_booking_exclusive_guest_settlement.sql'));
   await db.exec(migration('20261226040500_booking_activity_exclusive_companion_bonus.sql'));
   await db.exec(migration('20261204204600_booking_roster_internal_base_writers.sql').split('create function platform_private.install_booking_roster_internal_base_writers')[0]);
   await db.exec(migration('20261226040800_booking_activity_exclusive_admin_phone.sql').split('DO $admin_phone$')[0]);
