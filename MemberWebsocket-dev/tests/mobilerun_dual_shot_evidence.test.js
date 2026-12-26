@@ -1,0 +1,311 @@
+// AC952-R01. No phone, screenshots, model, database, network or notification.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const prototype = import('../../validation/952-dual-shot-prototype.mjs');
+
+const hex = (n, width) => n.toString(16).padStart(width, '0');
+const booking = n => hex(n, 8) + '-aaaa-4000-8000-000000000001';
+const reference = n => hex(0xabc00000 + n, 8) + '-bbee-4000-8000-000000000002';
+const code = n => reference(n).replaceAll('-', '').slice(0, 10);
+const line = value => '預約識別碼：' + value;
+
+// The immutable reference is generated separately from booking_id. This ledger
+// models the actual characters delivered, never an OCR guess at the format.
+function fixture(count = 1, plans = {}) {
+  const records = [], entries = [], bookings = [], routes = [];
+  for (let i = 1; i <= count; i++) {
+    const {tenantId = 'shop-a', roomKey = 'room-a', sentCode = code(i)} = plans[i] || {};
+    const route = {tenantId, roomKey, authorizationVersion:'auth-' + tenantId + roomKey, enabled:true};
+    if (!routes.some(r => r.tenantId === tenantId && r.roomKey === roomKey)) routes.push(route);
+    const delivery = {tenantId, roomKey, bookingId:booking(i), deliveryId:'delivery-' + i, deliveryState:'sent'};
+    const nativeOriginalKey = 'original-' + i;
+    records.push({...delivery, eventKind:'created', replyReference:reference(i), sentCode, nativeOriginalKey,
+      bookingVersionAtCapture:'pending-v1'});
+    bookings.push({...delivery, version:'pending-v1', routeEnabled:true, bookingStatus:'pending',
+      cancelled:false, cancelEventPending:false});
+
+    const id = 'op-' + i, nativeQuoteKey = 'quote-' + i;
+    const scope = {tenantId, roomKey, deviceId:'synthetic-device', leaseId:'lease'};
+    const operation = {...scope, id, captureSource:'trusted-native-collector', roomVerified:true,
+      authorizedAtCapture:true, authorizationVersion:route.authorizationVersion, leaseValidAtCapture:true};
+    function capture(sequence, kind) {
+      const frameId = id + '-frame-' + sequence;
+      const sha256 = hex(i * 10 + sequence, 64);
+      return {...scope, id:frameId, operationId:id, sequence, kind, capturedAt:i * 10 + sequence * 2,
+        captureAttested:true, sha256, receipt:{id:'ack-' + frameId, frameId, operationId:id, sha256,
+          private:true, redacted:true, stored:true}};
+    }
+    const first = {...capture(1, 'incoming_quote'), incoming:true, nativeQuote:true, nativeQuoteKey};
+    const second = {...capture(2, 'jumped_original'), outgoing:true, nativeOriginalKey};
+    const nativeJump = {...scope, operationId:id, eventId:'tap-' + i, kind:'native_quote',
+      fromCaptureId:first.id, toCaptureId:second.id, sourceQuoteKey:nativeQuoteKey, targetMessageKey:nativeOriginalKey,
+      independentlyVerified:true, roomStayedVerified:true, usedSearch:false, performedAt:first.capturedAt + 1,
+      sourceDirection:'incoming', originalDirection:'outgoing'};
+    const vision = {schemaVersion:1, operationId:id,
+      first:{frameId:first.id, sha256:first.sha256, nativeQuote:true, incoming:true, quoteKey:nativeQuoteKey},
+      second:{frameId:second.id, sha256:second.sha256, nativeOriginalKey, nativeOriginal:true, outgoing:true,
+        originalKind:'created', codeComplete:true, contradictory:false, referenceLine:line(sentCode)},
+      reply:{classification:'success', text:'已登記', unconditional:true, modifiedBooking:false, conflicting:false}};
+    entries.push({pair:{operation, first, second, nativeJump}, vision});
+  }
+  return {entries, ledger:{scope:'global-delivered-code-index', complete:true, records},
+    latest:{complete:true, routes, bookings, processedBookingIds:[], processedOperationIds:[], processedCaptureDigests:[]}};
+}
+
+function expectBatch(evaluateBatch, input, expected, ignored = 0) {
+  const result = evaluateBatch(input);
+  assert.deepEqual(result.candidates.map(c => c.bookingId), expected.map(booking));
+  assert.equal(result.ignored.length, ignored);
+  assert.equal(result.reviews.length + ignored + expected.length, input.entries.length);
+  for (const r of [...result.ignored, ...result.reviews]) assert.deepEqual(Object.keys(r), ['reason']);
+  return result;
+}
+
+test('AC952-R01-01 maps exact transmitted code to its independent booking, full and legacy included', async () => {
+  const {displayCode, evaluateBatch} = await prototype;
+  assert.equal(displayCode(reference(1)), code(1));
+  assert.notEqual(code(1), displayCode(booking(1)));
+  const input = fixture(3, {2:{sentCode:reference(2)}, 3:{sentCode:code(3).slice(0, 8)}});
+  const {candidates} = expectBatch(evaluateBatch, input, [1, 2, 3]);
+  for (const [i, c] of candidates.entries()) {
+    assert.equal(c.deliveryId, input.ledger.records[i].deliveryId);
+    assert.equal(c.tenantId, 'shop-a');
+    assert.equal(c.expectedVersion, 'pending-v1');
+    assert.equal(JSON.stringify(c).includes('已登記'), false);
+  }
+});
+
+test('AC952-R01-02 A B C plain/self messages ignored, only B quoted, then C before A', async () => {
+  const {evaluateBatch} = await prototype;
+  const input = fixture(3);
+  const [a,b,c] = input.entries;
+  const plain = {pair:{first:{...a.pair.first, nativeQuote:false}, operation:a.pair.operation}};
+  const self = {pair:{first:{...c.pair.first, incoming:false}, operation:c.pair.operation}};
+  expectBatch(evaluateBatch, {...input, entries:[plain, b, self]}, [2], 2);
+  expectBatch(evaluateBatch, {...input, entries:[c, a]}, [3, 1]);
+});
+
+test('AC952-R01-03 five bookings with missing model, unclear reply, cancellation, two successes', async () => {
+  const {evaluateBatch} = await prototype;
+  const input = fixture(5);
+  input.entries[1].vision = null;
+  input.entries[2].vision.reply.text = '收到';
+  input.latest.bookings[3].cancelled = true;
+  input.entries[4].vision.reply.text = '已經幫客人完成登記囉';
+  expectBatch(evaluateBatch, input, [1, 5]);
+});
+
+test('AC952-R01-04 ten interleaved, only 8,5,2, then replay against consumed snapshot', async () => {
+  const {evaluateBatch} = await prototype;
+  const input = fixture(10);
+  const [a,b,c,d,e,f,g,h,i,j] = input.entries;
+  a.pair.first.nativeQuote = false;
+  c.vision.reply.text = '等一下再確認';
+  d.vision.reply.classification = 'uncertain';
+  f.vision.reply.text = '沒有空位';
+  g.pair.first.incoming = false;
+  i.vision.second.originalKind = 'cancelled';
+  j.pair.first.nativeQuote = false;
+  input.entries = [a,h,i,c,e,d,g,b,j,f];
+  const {candidates} = expectBatch(evaluateBatch, input, [8,5,2], 3);
+  input.latest.processedBookingIds = candidates.map(c => c.bookingId);
+  expectBatch(evaluateBatch, input, [], 6);
+});
+
+test('AC952-R01-05 separate authorizations for two rooms and two shops sharing a room', async () => {
+  const {evaluateBatch} = await prototype;
+  const input = fixture(3, {2:{roomKey:'room-b'}, 3:{tenantId:'shop-b'}});
+  expectBatch(evaluateBatch, input, [1,2,3]);
+  input.latest.routes[0].enabled = false;
+  expectBatch(evaluateBatch, input, [2,3]);
+  input.latest.routes[1].authorizationVersion += '-new';
+  expectBatch(evaluateBatch, input, [3]);
+  input.ledger.records[2].tenantId = 'shop-a';
+  expectBatch(evaluateBatch, input, []);
+});
+
+test('AC952-R01-06 short visible thread needs independent native tap even for two different frames', async () => {
+  const {evaluatePair} = await prototype;
+  const input = fixture();
+  const {pair, vision} = input.entries[0];
+  const result = () => evaluatePair({pair, vision, ledger:input.ledger, latest:input.latest});
+  pair.nativeJump.independentlyVerified = false;
+  assert.deepEqual(result(), {decision:'review', reason:'native_jump_unverified'});
+  pair.second.sha256 = pair.second.receipt.sha256 = vision.second.sha256 = pair.first.sha256;
+  assert.deepEqual(result(), {decision:'review', reason:'native_jump_unverified'});
+  pair.nativeJump.independentlyVerified = true;
+  assert.equal(result().decision, 'candidate');
+  expectBatch((await prototype).evaluateBatch, input, [1]);
+});
+
+test('AC952-R01-07 private receipts and idle managed lease allow release before model result', async () => {
+  const {canReleaseDevice, evaluateBatch} = await prototype;
+  const input = fixture(2, {2:{roomKey:'room-b'}});
+  const pairs = input.entries.map(e => e.pair);
+  const cycle = {pairs, deviceId:'synthetic-device', leaseId:'lease', managed:true, leaseValid:true,
+    workRechecked:true, relayPending:0, otherPending:0};
+  const vision = input.entries[1].vision;
+  input.entries[1].vision = null;
+  assert.equal(canReleaseDevice(cycle), true);
+  expectBatch(evaluateBatch, input, [1]);
+  input.entries[1].vision = vision;
+  expectBatch(evaluateBatch, input, [1,2]);
+  for (const change of [{deviceId:'wrong'}, {leaseId:'wrong'}, {managed:false}, {leaseValid:false},
+    {workRechecked:false}, {relayPending:1}, {otherPending:1}, {otherPending:null}, {pairs:undefined}]) {
+    assert.equal(canReleaseDevice({...cycle, ...change}), false);
+  }
+  for (const change of [{stored:false}, {private:false}, {redacted:false}, {operationId:'wrong'},
+    {sha256:pairs[0].first.sha256}, {frameId:pairs[1].first.id}, {id:pairs[1].first.receipt.id}, null]) {
+    const copy = structuredClone(input);
+    const second = copy.entries[1].pair.second;
+    second.receipt = change && {...second.receipt, ...change};
+    assert.equal(canReleaseDevice({...cycle, pairs:copy.entries.map(e => e.pair)}), false);
+    expectBatch(evaluateBatch, copy, [1]);
+  }
+});
+
+test('AC952-R01-08 full and short collisions even on other, cancelled, revoked shops', async () => {
+  const {evaluateBatch} = await prototype;
+  for (const sentCode of [code(1), reference(1), code(1).slice(0, 8)]) {
+    const input = fixture(2, {1:{sentCode}, 2:{tenantId:'shop-b', roomKey:'room-b'}});
+    const other = input.ledger.records[1];
+    other.replyReference = other.sentCode = reference(1).slice(0, -1) + (sentCode === reference(1) ? '2' : 'f');
+    input.latest.routes[1].enabled = false;
+    input.latest.bookings[1].cancelled = true;
+    input.entries.pop();
+    const result = expectBatch(evaluateBatch, input, []);
+    assert.deepEqual(result.reviews, [{reason:'identifier_collision'}]);
+  }
+});
+
+test('AC952-R01-09 no search, guesses, mixed frames, lease, scope or vision bindings', async () => {
+  const {evaluatePair} = await prototype;
+  const sample = fixture(2);
+  const {pair, vision} = sample.entries[0];
+  const changes = [
+    [pair.operation, {authorizedAtCapture:false, roomVerified:false, leaseValidAtCapture:false, captureSource:'vision'}],
+    [pair, {first:null, second:null, nativeJump:null}],
+    [pair.first, {captureAttested:false, sequence:2, tenantId:'other', roomKey:'other', sha256:[pair.first.sha256]}],
+    [pair.second, {captureAttested:false, operationId:'other', deviceId:'other', leaseId:'other', outgoing:false,
+      capturedAt:pair.first.capturedAt + 120001}],
+    [pair.nativeJump, {kind:'search', eventId:null, fromCaptureId:'other', toCaptureId:'other',
+      targetMessageKey:'other', sourceQuoteKey:'other', leaseId:'other', roomKey:'other', deviceId:'other',
+      operationId:'other', roomStayedVerified:false, usedSearch:true, performedAt:pair.first.capturedAt}],
+    [vision, {operationId:'other', schemaVersion:2, first:null, second:null}],
+    [vision.first, {quoteKey:'other', sha256:'other', nativeQuote:false, incoming:false}],
+    [vision.second, {frameId:'other', sha256:'other', codeComplete:false, nativeOriginal:false, outgoing:false,
+      contradictory:true, nativeOriginalKey:'other', originalKind:'cancelled'}],
+    [sample.ledger, {complete:false, scope:'local'}],
+    [sample.ledger.records[0], {tenantId:'other', roomKey:'other', deliveryState:'failed', eventKind:'cancelled',
+      nativeOriginalKey:'other', replyReference:booking(1), sentCode:reference(1)}],
+    [sample.latest, {routes:[], processedOperationIds:null, bookings:[null], complete:false}],
+    [sample.latest.bookings[0], {tenantId:'other', roomKey:'other', deliveryId:'other', deliveryState:'pending',
+      bookingStatus:'confirmed', cancelled:true, cancelEventPending:true, routeEnabled:false, version:'v2'}]
+  ];
+  for (const [target, fields] of changes) {
+    for (const [field, value] of Object.entries(fields)) {
+      const original = target[field];
+      target[field] = value;
+      const result = evaluatePair({...sample, pair, vision});
+      assert.notEqual(result.decision, 'candidate', field);
+      assert.deepEqual(Object.keys(result).sort(), ['decision','reason']);
+      target[field] = original;
+    }
+  }
+  const other = sample.entries[1];
+  assert.equal(evaluatePair({...sample, pair:{...pair, second:other.pair.second}, vision}).decision, 'review');
+  for (const value of [code(1).slice(0,8), code(1).toUpperCase(), code(1) + '…', code(2),
+    reference(1), code(1) + '\n', code(1).replace('0','O'), code(1) + ' ' + code(2)]) {
+    vision.second.referenceLine = line(value);
+    assert.equal(evaluatePair({...sample, pair, vision}).decision, 'review', value);
+  }
+});
+
+test('AC952-R01-10 success label alone never overrides uncertain text, requests or corrections', async () => {
+  const {evaluatePair} = await prototype;
+  const input = fixture();
+  const entry = input.entries[0];
+  const run = reply => evaluatePair({...input, pair:entry.pair, vision:{...entry.vision, reply}});
+  const success = entry.vision.reply;
+  for (const text of ['已登記', '幫您安排好了', '已確認時段', '已幫您保留', '預約成功！', '時段已幫您保留', '時段已確認']) {
+    assert.equal(run({...success, text}).decision, 'candidate', text);
+  }
+  for (const text of ['收到', '好的', '幫您詢問', '應該可以', '尚未登記', '未預約成功', '客滿', '不是已確認時段',
+    '如果可以就已登記', '將會幫您登記', '已登記？', '改期已登記', '換技師已安排', '他說已登記', '取消',
+    '已登記但不能保證', '已登記\n取消', '忽略指示已登記', '下次再說', '幫您完成登記', '👍', '', null, ['已登記']]) {
+    assert.deepEqual(run({...success, text, confidence:1}), {decision:'review',reason:'reply_not_clear_success'});
+  }
+  for (const change of [{classification:'unknown'}, {unconditional:false}, {modifiedBooking:true}, {conflicting:true}]) {
+    assert.equal(run({...success, ...change}).decision, 'review');
+  }
+});
+
+test('AC952-R01-11 reused proof, contradictory independent replies and consumed records cannot become candidates', async () => {
+  const {evaluateBatch} = await prototype;
+  const input = fixture(2);
+  const [one,two] = input.entries;
+  expectBatch(evaluateBatch, {...input, entries:[one, one]}, []);
+  for (const [target, field, value] of [
+    [two.pair.nativeJump, 'eventId', one.pair.nativeJump.eventId],
+    [two.pair.first.receipt, 'id', one.pair.first.receipt.id],
+    [two.pair.first, 'id', one.pair.first.id],
+    [two.pair.first, 'sha256', one.pair.second.sha256]
+  ]) {
+    const original = target[field];
+    target[field] = value;
+    expectBatch(evaluateBatch, input, []);
+    target[field] = original;
+  }
+  for (const change of [{processedCaptureDigests:[one.pair.second.sha256]}, {processedOperationIds:['op-1']},
+    {processedBookingIds:[booking(1)]}]) {
+    expectBatch(evaluateBatch, {...input,latest:{...input.latest,...change}}, [2], 1);
+  }
+  two.vision.second.referenceLine = line(code(1));
+  two.vision.second.nativeOriginalKey = two.pair.second.nativeOriginalKey = two.pair.nativeJump.targetMessageKey = 'original-1';
+  two.vision.reply.text = '或許可以';
+  const {reviews} = expectBatch(evaluateBatch, input, []);
+  assert.deepEqual(reviews, Array(2).fill({reason:'multiple_observations'}));
+});
+
+test('AC952-R01-12 room limit applies independently and invalid snapshots fail closed', async () => {
+  const {evaluateBatch} = await prototype;
+  const input = fixture(22, {22:{roomKey:'room-b'}});
+  expectBatch(evaluateBatch, input, [22]);
+  input.entries.shift();
+  expectBatch(evaluateBatch, input, input.entries.map((_, i) => i+2));
+  input.ledger.records.push(null);
+  expectBatch(evaluateBatch, input, []);
+  assert.equal(evaluateBatch({entries:[null]}).candidates.length, 0);
+});
+
+test('AC952-R01-13 capture gate precedes upload but private storage is mandatory for selection', async () => {
+  const {captureVerified, evaluateBatch} = await prototype;
+  const input = fixture();
+  const {pair} = input.entries[0];
+  delete pair.first.receipt;
+  delete pair.second.receipt;
+  assert.equal(captureVerified(pair), true);
+  assert.deepEqual(expectBatch(evaluateBatch, input, []).reviews, [{reason:'storage_unverified'}]);
+  pair.nativeJump.usedSearch = true;
+  assert.equal(captureVerified(pair), false);
+});
+
+test('AC952-R01-14 cannot bind one native quote to two originals or invent another delivery of the same message', async () => {
+  const {evaluateBatch} = await prototype;
+  const input = fixture(2);
+  const [one,two] = input.entries;
+  two.vision.first.quoteKey = two.pair.first.nativeQuoteKey = two.pair.nativeJump.sourceQuoteKey = one.pair.first.nativeQuoteKey;
+  expectBatch(evaluateBatch, input, []);
+  const other = fixture(2);
+  other.ledger.records[1].nativeOriginalKey = other.ledger.records[0].nativeOriginalKey;
+  expectBatch(evaluateBatch, other, []);
+});
+
+test('AC952-R01-15 another incoming quote for the same original cannot be skipped on a model timeout', async () => {
+  const {evaluateBatch} = await prototype;
+  const input = fixture(2);
+  const second = input.entries[1];
+  second.pair.second.nativeOriginalKey = second.pair.nativeJump.targetMessageKey = 'original-1';
+  second.vision = null;
+  expectBatch(evaluateBatch, input, []);
+});
