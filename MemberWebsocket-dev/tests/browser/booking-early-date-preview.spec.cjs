@@ -5,7 +5,7 @@ const line={memberLiffId:'2010787602-member',bookingLiffId:'2010787602-booking',
 const config={supabaseUrl:api,supabaseFunctionUrl:api+'/functions/v1/api',supabasePublishableKey:'fixture',...line};
 const profile={lineUserId:'U'+'1'.repeat(32),profileComplete:true,displayName:'合成會員',status:'active',surname:'陳',salutation:'mr',phone:'0912345678'};
 function gate(){let release;const wait=new Promise(r=>{release=r;});return{wait,release};}
-async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHistory=false,firstDayFailure=false,fixtureSite=site,querySuffix='',holdBookingSdk=false,holdSnapshotHistory=false,snapshotGrant=false,benefitGrant=false,slotStreaming=false,holdBenefits=false,technicianFilter=false,collectiveLeave=false,dayRanges,optionalPrimary=false,requiredPrimaryDated=false,requiredEmptyWorking=false,requiredEmptyWorkingScoped=false,requiredEmptyWorkingClosed=false,restrictedOnsiteDisabled=false,restrictedFemaleService=false,pendingLimitFixture=false,pendingLimitRace=false,holdBusinessContext=false,dateStaffFilter=false,primaryDateStaffFilter=false,manyDateStaff=false,limitedDateStaff=false,dateHorizon=false,invalidMonthHorizon=false,nativePractice=false}={}){
+async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHistory=false,firstDayFailure=false,fixtureSite=site,querySuffix='',holdBookingSdk=false,holdSnapshotHistory=false,snapshotGrant=false,benefitGrant=false,slotStreaming=false,holdBenefits=false,technicianFilter=false,collectiveLeave=false,dayRanges,optionalPrimary=false,requiredPrimaryDated=false,requiredEmptyWorking=false,requiredEmptyWorkingScoped=false,requiredEmptyWorkingClosed=false,restrictedOnsiteDisabled=false,restrictedFemaleService=false,pendingLimitFixture=false,pendingLimitRace=false,holdBusinessContext=false,dateStaffFilter=false,primaryDateStaffFilter=false,manyDateStaff=false,limitedDateStaff=false,dateHorizon=false,invalidMonthHorizon=false,nativePractice=false,nativeHistory=false}={}){
  if(nativePractice)await page.addInitScript(()=>{window.NativeBookingTutorialEnabled=true;});
  const hold=gate(),historyHold=gate(),sdkHold=gate(),snapshotHold=gate(),benefitsHold=gate(),calls=[],requests=[],sdkRequests=[];
  const contextRequested=gate(),contextHold=gate();
@@ -97,6 +97,10 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
      ];
     }
    }
+  if(nativeHistory&&input.action==='user.booking.bootstrap'){
+   data.serverNow=today+'T00:00:00Z';data.cancellationMode='direct';
+   if(input.view==='day-history'&&input.bookingDate===open)data.bookings=[{bookingId:'old-day',bookingDate:open,status:'confirmed',updatedAt:today+'T01:00:00Z',startTime:'13:00',endTime:'13:40',startAt:open+'T13:00:00+08:00',endAt:open+'T13:40:00+08:00',totalDurationMinutes:40,totalAmount:600,items:[{serviceId:'80000000-0000-4000-8000-000000000001',serviceTitle:'腳底服務',quantity:1,unitDurationMinutes:30,unitPriceAmount:600}]}];
+  }
   if(input.action==='user.member.bootstrap')data={profile};
   if(pendingLimitFixture&&input.action==='user.booking.sync.status')data={revision:String(syncRevision)};
   if(input.action==='user.booking.benefits'&&holdBenefits) await benefitsHold.wait;
@@ -116,6 +120,7 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
    historyDate:input.bookingDate,
    bookingGroups:input.bookingDate===open ? {'old-day':{partySize:1,participants:[{items:[],memberNote:'原本的備註'}]}} : {},
   };
+  if(nativeHistory&&input.action==='user.booking.group.bootstrap'&&input.view==='day-history'&&input.bookingDate===open)data.bookingGroups={'old-day':{partySize:1,technicianId:'tech-foot',technicianName:'腳底技師',participants:[{gender:'male',technicianId:'tech-foot',technicianName:'腳底技師',memberNote:'原本的備註',items:[{serviceId:'80000000-0000-4000-8000-000000000001',quantity:1,serviceTitle:'腳底服務',unitDurationMinutes:30,unitPriceAmount:600}]}]}};
   if(pendingLimitRace && input.action==='user.booking.group.create'){
     pendingBookingGate={blocked:true,limit:1,recordDates:[pendingDate]};
     return r.fulfill({status:409,json:{ok:false,error:{code:'BOOKING_PENDING_LIMIT_REACHED',message:'待確認預約已達上限。'}}});
@@ -124,7 +129,7 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
    bookingId:'submitted-one',bookingDate:open,startTime:'10:00',endTime:'10:40',status:'pending',
    totalDurationMinutes:40,totalAmount:600,items:[],participants:input.participants,
   }};
-  if(input.action==='member.list')data={requests:[],cancellationMode:'approval'};
+  if(input.action==='member.list')data={requests:[],cancellationMode:nativeHistory?'direct':'approval'};
   if(input.action==='user.booking.receipt.list'){
     const target='BR-'+'1'.repeat(32), unrelated='BR-'+'2'.repeat(32);
     const rows=[
@@ -1228,4 +1233,43 @@ for(const group of [false,true])test('R3 native original booking '+(group?'group
    await expect.poll(()=>writes().length).toBe(1);
   }
  }finally{h.hold.release();}
+});
+
+for(const operation of ['cancel','edit'])test('R3 original booking history '+operation+' is simulated without mutating the reservation',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ const h=await fixture(page,{nativePractice:true,nativeHistory:true,lazyHistory:true,slotStreaming:true,optionalPrimary:true,benefitGrant:true});
+ const writes=()=>h.requests.filter(x=>/user\.booking\.(?:group\.)?(?:create|update|cancel)|member\.request/.test(x.action));
+ try{
+  h.hold.release();h.historyHold.release();
+  await expect(page.locator('#bookingDatePreviewStatus')).toBeHidden();
+  await expect.poll(()=>page.evaluate(()=>window.NativeBookingPractice?.start(()=>true))).toBe(true);
+  await page.locator('#calendarGrid [data-date="'+h.open+'"]').click();
+  const row=page.locator('#bookingDayModal [data-booking-id="old-day"]');
+  await expect(row).toBeVisible();
+  const action=row.getByRole('button',{name:operation==='cancel'?'取消預約':'修改預約',exact:true});
+  await expect(action).toBeEnabled();
+  await action.evaluate(node=>window.qaOldPracticeHistoryAction=node);
+  if(operation==='cancel'){
+   page.once('dialog',dialog=>dialog.dismiss());await action.click();await expect(row).toBeVisible();expect(writes()).toEqual([]);
+   page.once('dialog',async dialog=>{expect(dialog.message()).toContain('不會取消真實預約');await dialog.accept();});await action.click();
+   await expect(row).toHaveCount(0);await expect(page.locator('#bookingManagementStatus')).toContainText('模擬取消預約完成');
+  }else{
+   await action.click();await expect(page.locator('#appointmentPanel')).toBeVisible();
+   await expect(page.locator('#appointmentModalTitle')).toHaveText('修改預約');
+   await expect(page.locator('[data-participant-note="0"]')).toHaveValue('原本的備註');
+   await page.locator('[data-participant-note="0"]').fill('只改教學備註');
+   await expect.poll(()=>page.evaluate(()=>fixtureSlotStreams.some(f=>!f.aborted()))).toBe(true);
+   await page.evaluate(date=>{const stream=fixtureSlotStreams.filter(f=>!f.aborted()).at(-1);stream.push({type:'batch',slots:[{startTime:'13:00',endTime:'13:40',startAt:date+'T13:00',endAt:date+'T13:40',available:true},{startTime:'14:00',endTime:'14:40',startAt:date+'T14:00',endAt:date+'T14:40',available:true}]});stream.finish({totalDurationMinutes:40});},h.open);
+   await page.locator('#slotGrid').getByRole('button',{name:'14:00–14:40'}).click();
+   await page.locator('#submitBookingButton').click();await page.locator('#confirmBookingButton').click();
+   await expect(page.locator('#bookingBenefitModal')).toBeVisible();await page.locator('#skipBookingBenefitsButton').click();
+   await expect(page.locator('#bookingBenefitSubmitMessage')).toContainText('模擬修改預約完成');
+  }
+  expect(writes()).toEqual([]);await page.keyboard.press('Escape');
+  await expect(page.locator('#nativeBookingPracticeNotice')).toHaveCount(0);
+  await page.locator('#calendarGrid [data-date="'+h.open+'"]').click();await expect(row).toBeVisible();
+  await expect(row).toContainText('13:00');
+  expect(await page.evaluate(()=>{const old=window.qaOldPracticeHistoryAction;if(!old||old.isConnected)return false;old.click();return true;})).toBe(true);
+  await expect(page.locator('#appointmentPanel')).toBeHidden();await expect(row).toBeVisible();expect(writes()).toEqual([]);
+ }finally{h.hold.release();h.historyHold.release();}
 });

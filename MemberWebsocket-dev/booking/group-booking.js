@@ -1753,6 +1753,7 @@
     capturePracticeDraft:()=>state.editingBookingId||state.partySize!==1||state.primaryItems.length||state.extras.some(items=>items.length)||state.participantNotes.some(Boolean)||state.participantFriends.some(Boolean)||state.firstTechnicianManuallySelected?null:Object.fromEntries(practiceDraftKeys.map(key=>[key,state[key]===undefined?undefined:JSON.parse(JSON.stringify(state[key]))])),
     restorePracticeDraft:(draft,restore)=>{if(restore&&draft){Object.assign(state,draft);renderGroupControls();}else resetGroupSelection();},
     validatePracticeDraft:items=>buildParticipants(items,true),
+    preparePracticeEdit:bookingId=>{if(window.NativeBookingPractice?.valid?.()){state.editingBookingId=String(bookingId);applyBookingGroup(state.editingBookingId);}},
     missingItemsHint,
     refreshRequiredFields: () => requiredScroll?.refresh(),
     unavailableFemaleHint: () => state.allowMemberOnsiteFemale===false &&
