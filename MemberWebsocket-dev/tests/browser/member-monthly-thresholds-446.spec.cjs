@@ -121,3 +121,26 @@ test('AC446-UI-002: same member rebinding after module changes discards stale ex
   await expect(page.locator('[data-member-monthly-tier-widget]')).toBeHidden();
   expect(await page.evaluate(()=>window.qaCalls)).toBe(2);
 });
+
+test('AC446-UI-003: suspended rewards show no projected amounts, reloading after designation restores examples',async({page})=>{
+  await page.setViewportSize({width:320,height:900});
+  await page.goto(base+'/fixture?theme=dark');
+  await page.evaluate(()=>window.fixtureReady);
+  await page.evaluate(()=>{
+    window.fixtureDesignated=false;
+    window.MemberSystem.request=async()=>({month:'2026-11',tiers,exclusiveTechnicianConfigured:window.fixtureDesignated});
+  });
+  await page.locator('.member-monthly-benefits-heading').click();
+  const friend=page.locator('.member-monthly-privilege-item').filter({hasText:'回饋好友時數'});
+  await expect(friend.locator('dd').first()).toHaveText('暫不提供此時數獎勵');
+  await friend.locator('summary').click();
+  await expect(friend.locator('p')).toContainText('尚未設定活動專屬技師');
+  await expect(friend).not.toContainText('17%');
+  await expect(friend.locator('.member-monthly-privilege-examples')).toHaveCount(0);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+  await page.evaluate(()=>{window.fixtureDesignated=true;});
+  await page.locator('[data-member-monthly-tier-reload]').click();
+  await expect(friend.locator('dd').first()).toHaveText('設定值 +17%');
+  await friend.locator('summary').click();
+  await expect(friend.locator('.member-monthly-privilege-examples')).toContainText('推薦人額外累積 10 分鐘');
+});

@@ -134,6 +134,7 @@ test('AC446-007: actual monthly catalogue only describes granted modules, keepin
     max_online_booking_days:30, min_online_booking_days:0, activity_bonus_percent:20,
     friend_booking_bonus_percent:10, companion_booking_bonus_percent:10, activity_bonus_points:1};
   const rows = {
+    booking_settings:[{id:1,primary_technician_id:"test-designated"}],
     membership_tier_settings: [settings, {...tierRows[1], show_monthly_privileges:false}],
     event_tickets: [{id:'ticket', title:'會員券', status:'active', ticket_type:'coupon', allowed_tier_keys:['general']}],
     calendar_items: [{id:'activity', title:'活動', status:'active', item_type:'event', starts_on:'2026-11-01'}],
@@ -167,6 +168,7 @@ test('AC446-007: actual monthly catalogue only describes granted modules, keepin
     assert.deepEqual(h.progress(), ['距 銀級會員 還差 120 分鐘','距 銀級會員 還差 120 分鐘']);
     assert.equal(h.requests.length, 1);
     assert.deepEqual(db.calls.sort(),['membership_tier_settings',
+      ...(features?.booking===false?[]:['booking_settings']),
       ...offers.map(kind=>kind === 'ticket' ? 'event_tickets' : 'calendar_items')].sort());
   }
 });
@@ -186,4 +188,32 @@ test('AC446-008: tier examples distinguish merchant caps, booking eligibility, m
   }
   assert.match(rules[2],/月份.*較早/);
   assert.match(rules[3],/不延長服務時間/);
+});
+
+test('AC446-009: real catalogue with no designation labels suspended bonuses and keeps standalone tickets available', async () => {
+  const api = await loadCatalogue();
+  api.tenant = {features:{booking:true, membership:true, events:true, points:true, calendar:true}};
+  const rows = {membership_tier_settings:[{...tierRows[0], friend_booking_bonus_percent:10,
+    companion_booking_bonus_percent:12, activity_bonus_percent:20, activity_bonus_points:1, event_tickets_per_day:3}]};
+  for (const [id, fail, expected] of [[null,false,false],['private-roster-id',false,true],[null,true,null]]) {
+    const db = database({rows:{...rows,booking_settings:[{id:1,primary_technician_id:id}]},
+      errorTable: fail ? 'booking_settings' : undefined});
+    const result = await api.monthlyTierBenefits(db, {id:'member-a'});
+    assert.equal(result.exclusiveTechnicianConfigured,expected);
+    assert.doesNotMatch(JSON.stringify(result),/private-roster-id/);
+    assert.equal(db.calls.filter(x=>x==='booking_settings').length,1);
+    const ui=harness(result);await ui.bind(own());
+    const cards=ui.query('.member-monthly-privilege-item');
+    assert.equal(cards.length,5);
+    assert.equal(ui.query('.member-monthly-privilege-examples').length,expected===true?5:1);
+    if(expected===true) continue;
+    for(const card of cards.slice(1)) {
+      assert.match(card.children[1].textContent,fail?/設定確認中/:/暫不提供/);
+      assert.doesNotMatch(card.children[1].textContent,/\+/);
+      assert.match(card.children[2].children[0].children[1].textContent,fail?/尚未確認/:/尚未設定活動專屬技師/);
+    }
+  }
+  const hidden=database({rows:{membership_tier_settings:[{...rows.membership_tier_settings[0],show_monthly_privileges:false}]}});
+  await api.monthlyTierBenefits(hidden,{});
+  assert.equal(hidden.calls.includes('booking_settings'),false);
 });

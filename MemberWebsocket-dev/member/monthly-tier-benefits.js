@@ -94,12 +94,19 @@
     }
   }
 
-  function privilegeRows(perks, bookingEnabled) {
-    // This catalogue does not state whether an exclusive technician is currently
-    // configured or which booking qualifies. A displayed ratio is a setting,
-    // not a member's entitlement or a promise of completion rewards.
-    const bonus = (label, value, unit, rule, examples) =>
-      [label, value, unit, '+', rule + ' 未設定活動專屬技師時不發放。', examples, '設定值 +' + value + unit];
+  function privilegeRows(perks, bookingEnabled, configured) {
+    // Older catalogues omit the flag. Keep their conditional examples without
+    // presenting a failed read (null) as an empty merchant roster (false).
+    const bonus = (label, value, unit, rule, examples) => {
+      if (configured === false || configured === null) {
+        const pending = configured === null;
+        const unavailable = unit === ' 點' ? '暫不提供此點數獎勵' : '暫不提供此時數獎勵';
+        const reason = pending ? '尚未確認活動專屬技師設定，請更新後再查看。'
+          : '尚未設定活動專屬技師，' + unavailable + '。';
+        return [label, value, unit, '', reason + rule, [], pending ? '設定確認中' : unavailable];
+      }
+      return [label, value, unit, '+', rule + ' 未設定活動專屬技師時不發放。', examples, '設定值 +' + value + unit];
+    };
     const ticketRule = '須符合票券條件。商家另設上限時，取較低值。'
       + (bookingEnabled ? '預約用券另須符合活動專屬技師資格。' : '');
     const points = Number(perks.pointTicketsPerUse);
@@ -151,7 +158,7 @@
     return examples;
   }
 
-  function tierSection(tier, currentTier, ownProgress, bookingEnabled) {
+  function tierSection(tier, currentTier, ownProgress, bookingEnabled, configured) {
     const section = element('section', 'member-monthly-tier');
     section.dataset.tierKey = String(tier.key || '');
     section.dataset.membershipTierStyle = cardStyle(tier.styleKey);
@@ -165,7 +172,7 @@
     section.append(heading);
     if (tier.privileges && typeof tier.privileges === 'object') {
       // An unset (0) privilege is not a benefit to advertise.
-      const rows = privilegeRows(tier.privileges, bookingEnabled);
+      const rows = privilegeRows(tier.privileges, bookingEnabled, configured);
       if (rows.length > 0) {
         const group = element('section', 'member-monthly-privilege-group');
         group.append(element('h5', 'member-monthly-privilege-title', '階級特權'));
@@ -178,7 +185,8 @@
             const details = element('details', 'member-monthly-privilege-explanation');
             const disclosure = element('summary', '', '查看說明');
             disclosure.setAttribute('aria-label', label + '：查看說明');
-            details.append(disclosure, element('p', '', explanation), privilegeExample(examples));
+            details.append(disclosure, element('p', '', explanation));
+            if (examples.length) details.append(privilegeExample(examples));
             description.append(details);
             item.append(description);
           }
@@ -290,7 +298,7 @@
     }
     const target = root.querySelector('[data-member-monthly-tier-overview]');
     const selected = tiers.find(tier => tier.key === state.selected);
-    if (target) target.replaceChildren(...(selected ? [tierSection(selected, currentTier, ownProgress, data.bookingEnabled !== false)] : []));
+    if (target) target.replaceChildren(...(selected ? [tierSection(selected, currentTier, ownProgress, data.bookingEnabled !== false, data.exclusiveTechnicianConfigured)] : []));
     const status = root.querySelector('[data-member-monthly-tier-status]');
     if (status) status.textContent = tiers.length ? '本月優惠不受加入活動日曆設定影響；各階級內容僅供預覽，領取或使用仍須符合資格；選擇階級切換' : '本月尚無階級優惠資料';
   }

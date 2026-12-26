@@ -524,7 +524,7 @@ async function monthlyTierBenefits(supabase: SupabaseClient, member: any): Promi
   // The read-only monthly tier catalogue previews published offers across all
   // tiers. Claim/redemption and other surfaces still enforce tier eligibility;
   // never use this response as authorization to grant or redeem a ticket.
-  return buildMonthlyTierOverview({
+  const overview = buildMonthlyTierOverview({
     month,
     tickets: ticketRows.filter(row => !businessContext()?.entitlements?.disabledEventTicketTypes?.includes(row.ticket_type)),
     activities: activityRows,
@@ -534,6 +534,17 @@ async function monthlyTierBenefits(supabase: SupabaseClient, member: any): Promi
     showPoints: !features || features.points === true,
     tierSettings: tierPresentations(settings, true),
   });
+  // Only the optional, already-open catalogue needs this fact. #505 keeps
+  // the original scalar in sync with the first designation, also for legacy
+  // shops. Never return a roster, an ID, or an individual eligibility claim.
+  const hasReward = overview.tiers.some(({ privileges: p }) => p && (
+    p.friendBookingBonusPercent || p.companionBookingBonusPercent ||
+    p.activityBonusPercent || p.activityBonusPoints));
+  if (!hasReward) return overview;
+  const setting = await supabase.from("booking_settings")
+    .select("primary_technician_id").eq("id", 1).maybeSingle();
+  return { ...overview, exclusiveTechnicianConfigured: setting.error
+    ? null : Boolean(setting.data?.primary_technician_id) };
 }
 
 serveBusiness('member-profile-api',async (request: Request) => {
