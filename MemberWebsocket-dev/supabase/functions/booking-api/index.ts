@@ -21,7 +21,7 @@ import { resolveTestSession, TestModeAuthError } from "../_shared/test-mode-auth
 import { createClient, SupabaseClient } from '../_shared/business-runtime.ts';
 import { workWindow, slotFitsClosingTime, clockTime, occupiedRange, localRange, slotHasPassed, timeOnBusinessDate, localTimestamp, currentBusinessDate, overlapsWithBookingBuffer, occupiedDatePaddingDays } from "../_shared/booking-hours.ts";
 
-import { normalizeAdminPhoneRosterPeople } from "../_shared/admin-phone-roster.mjs";
+import { normalizeAdminPhoneRosterPeople, adminPhoneRosterSlotPolicy } from "../_shared/admin-phone-roster.mjs";
 import { readBookingRosterSlots } from "../_shared/booking-roster-slots.ts";
 
 type Json = Record<string, unknown>;
@@ -844,7 +844,7 @@ function adminPhoneRosterPeople(body: Json, settings: any, salutation: string) {
     throw new ApiError(400, "INVALID_BOOKING_CONTACT", "請選擇客人稱謂。");
   }
   const parsed = normalizeAdminPhoneRosterPeople(body.participants, {
-    primary: settings.primary_technician_id, required: settings.require_primary_technician === true,
+    primary: settings.primary_technician_id, primaryIds: settings.primary_technician_ids, required: settings.require_primary_technician === true,
     max: settings.max_party_size, salutation,
   });
   if ("code" in parsed) throw new ApiError(400, parsed.code, parsed.message);
@@ -887,8 +887,9 @@ async function adminPhoneRosterSlots(supabase: SupabaseClient, body: Json, setti
     totalDurationMinutes: duration, earliestBookingDate, latestBookingDate, slots: [] as Record<string, unknown>[] };
   if (date < earliestBookingDate || (latestBookingDate && date > latestBookingDate)) return quote;
   if (await isActiveBookingHoliday(supabase, date)) return { ...quote, holidayBlocked: true };
+  const slotPolicy=adminPhoneRosterSlotPolicy(settings,participants);
   quote.slots = await readBookingRosterSlots(supabase, {
-    cfg: settings, staffParticipants, activeTechnicians, duration, primaryId: settings.primary_technician_id,
+    cfg: slotPolicy.cfg, staffParticipants, activeTechnicians, duration, primaryId: slotPolicy.primaryId,
   }, date, "", Number(settings.slot_buffer_minutes) || 0, SLOT_START_INTERVAL_MINUTES, ApiError, mapDatabaseError);
   return quote;
 }
