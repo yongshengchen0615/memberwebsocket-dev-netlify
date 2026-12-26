@@ -36,8 +36,22 @@ function resolveTier(settings: any[], minutes: number): any {
   return selected;
 }
 function isFixedTicketNotification(row: any): boolean {
-  const requestId = asText(row?.request_id || row?.schedule_id,500);
-  return requestId.startsWith("FIXED-");
+  return row?.created_by === "fixed-ticket-automation" && typeof row.request_id === "string" &&
+    row.request_id.startsWith("FIXED-") && row.schedule_id === row.request_id;
+}
+
+// A verified operator supplies request_id, but only the writer chooses
+// schedule_id and created_by. Do not route by an operator-controlled prefix.
+// A future source needs its own claim and eligibility contract first.
+function supportedGrantNotice(row: any): boolean {
+  if (isFixedTicketNotification(row)) return true;
+  if (typeof row?.created_by !== "string" || typeof row.schedule_id !== "string" ||
+      typeof row.request_id !== "string" || !row.request_id) return false;
+  if (/^U[0-9a-f]{32}$/.test(row.created_by)) return /^SGM-[0-9a-f]{32}$/.test(row.schedule_id);
+  if (row.schedule_id !== row.request_id) return false;
+  if (isFriendCouponNotification(row)) return row.request_id.startsWith(FRIEND_COUPON_NOTICE_PREFIX);
+  if (isDirectEventAwardNotification(row)) return row.request_id.startsWith(DIRECT_EVENT_AWARD_NOTICE_PREFIX);
+  return false;
 }
 const FRIEND_COUPON_NOTICE_PREFIX = "FRIEND-COUPON-";
 function isFriendCouponNotification(row: any): boolean {
@@ -255,12 +269,21 @@ serveBusiness('scheduled-grant-messages',async (request: Request) => {
   const rows:any[] = Array.isArray(claim.data) ? claim.data : [];
   if (!rows.length) return new Response(JSON.stringify(await withJoinResult({ ok:true,claimed:0,sent:0,failed:0 })),{ status:200,headers:{ "Content-Type":"application/json","Cache-Control":"no-store" } });
 
-  const legacyToken = await lineToken(supabase);
-  const eventLiffUrl = await lineSetting(supabase, "event_ticket_liff_url", DEFAULT_EVENT_LIFF_URL);
+  const legacyToken = rows.some(supportedGrantNotice) ? await lineToken(supabase) : "";
+  const eventLiffUrl = rows.some(isFixedTicketNotification)
+    ? await lineSetting(supabase, "event_ticket_liff_url", DEFAULT_EVENT_LIFF_URL) : "";
   let sent = 0;
   let failed = 0;
 
   await processNotificationBatches(rows, 4, async (row: any) => {
+    if (!supportedGrantNotice(row)) {
+      const rejected = await supabase.from("scheduled_grant_messages").update({
+        status:"cancelled",last_error:"UNSUPPORTED_GRANT_NOTICE_SOURCE",updated_at:new Date().toISOString(),
+      }).eq("id",row.id).eq("status","sending").eq("attempt_count",row.attempt_count);
+      if (rejected.error) { failed++; return; }
+      await writeAudit(supabase,row,"failed",{ reason:"unsupported_grant_notice_source",skipped:true });
+      return;
+    }
     try {
       if (await isTestMember(supabase,row)) {
         await supabase.from("scheduled_grant_messages").update({

@@ -15,7 +15,7 @@ const batchSource = fs.readFileSync(path.join(__dirname, '../supabase/functions/
 const joinSource=fs.readFileSync(path.join(__dirname,'../supabase/functions/scheduled-grant-messages/member-join-admin-notices.mjs'),'utf8');
 const code = batchSource.replace(/^export\s+/gm, '') + '\n' + joinSource.replace(/^export\s+/gm,'')+'\n'+
   stripTypeScriptTypes(source.replace(/^import .*;\r?\n/gm, ''));
-const row = { id: '11111111-1111-4111-8111-111111111111', member_id: 'fixture-member', line_user_id: 'fixture-line', request_id: 'FIXED-fixture', schedule_id: 'fixture', message_text: '固定票券', attempt_count: 1 };
+const row = { id: '11111111-1111-4111-8111-111111111111', member_id: 'fixture-member', line_user_id: 'fixture-line', request_id: 'FIXED-fixture', schedule_id: 'FIXED-fixture', created_by:'fixed-ticket-automation', message_text: '固定票券', attempt_count: 1 };
 
 function fixture({ url = '', status = 200, acceptedId = '', testMember = false, rows = [row], delivery = {action:'send'}, deliveryError = false, context = null, member = {}, claim = null, joinJobs = [], joinProof = null, joinQueueError = false } = {}) {
   const calls = [];
@@ -154,7 +154,7 @@ test('friend coupon only sends the granted notice through membership and checks 
   assert.equal(eligible.calls[0].retryKey, row.id);
   assert.deepEqual(eligible.calls[0].body.messages,[{type:'text',text:friend.message_text}]);
 
-  const unauthorizedMarker = fixture({...defaults,rows:[{...friend,created_by:friend.line_user_id}]});
+  const unauthorizedMarker = fixture({...defaults,rows:[{...friend,created_by:friend.line_user_id,schedule_id:'SGM-'+'b'.repeat(32)}]});
   await unauthorizedMarker.dispatch();
   assert.equal(unauthorizedMarker.calls[0].body.messages[0].type,'flex','operator-supplied request ID does not reclassify a conventional grant');
   const attempt = fixture({...defaults,status:503});
@@ -252,4 +252,30 @@ test('AC444-007 existing authenticated worker drains join-admin notices even wit
  assert.equal(normal.sent,1,'join outage must not block the existing grant worker');
  assert.equal(normal.memberJoinNotices.failed,1);
  assert.equal(separate.calls[0].token,'Bearer fixture-channel-token');
+});
+
+test('AC449-17 unknown sources and reward notices cannot fall through to the general grant sender',async()=>{
+  const reward='MEMBERSHIP-REWARD-'+row.id;
+  for(const created_by of ['membership-reward-automation','another-automation','fixed-ticket-automation',
+     'friend-coupon-automation','direct-event-award-automation','',null,undefined,'U'+'c'.repeat(32)]){
+    const f=fixture({rows:[{...row,created_by,schedule_id:reward,request_id:reward}]});
+    const result=await (await f.dispatch()).json();
+    assert.equal(result.sent,0);
+    assert.equal(f.calls.length,0);
+    assert.equal(f.updates.at(-1).status,'cancelled');
+    assert.equal(f.updates.at(-1).last_error,'UNSUPPORTED_GRANT_NOTICE_SOURCE');
+  }
+  const f=fixture({rows:[{...row,created_by:'unknown',schedule_id:'SGM-'+'b'.repeat(32)}]});
+  await f.dispatch();assert.equal(f.calls.length,0);
+});
+
+test('AC449-18 valid operator grants keep their own route even with a reserved-looking request ID',async()=>{
+  const operator={...row,created_by:'U'+'b'.repeat(32),schedule_id:'SGM-'+'a'.repeat(32)};
+  for(const key of ['FIXED-','FRIEND-COUPON-','DIRECT-EVENT-AWARD-','MEMBERSHIP-REWARD-']){
+    const f=fixture({rows:[{...operator,request_id:key+row.id}],delivery:{action:'cancel'}});
+    assert.equal((await (await f.dispatch()).json()).sent,1);
+    assert.equal(f.calls[0].body.messages[0].type,'flex');
+    assert.equal(f.calls[0].retryKey,row.id);
+    assert.deepEqual(f.modules,['membership','membership']);
+  }
 });

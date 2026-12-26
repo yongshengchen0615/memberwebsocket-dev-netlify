@@ -12,6 +12,7 @@ type NoticeInput = {
     id: string; status: string; membership_status: string; is_test_account: boolean; line_user_id: string;
   };
   job: {
+    tenant_id: string; receipt: string; attempt_count: number;
     id: string; request_id: string; schedule_id: string; created_by: string; status: string; member_id: string; line_user_id: string;
   };
   grant: {
@@ -37,13 +38,14 @@ export function membershipRewardFlexForDelivery(
     member.membership_status !== "active" || member.is_test_account !== false ||
     typeof member.line_user_id !== "string" || !/^U[0-9a-f]{32}$/.test(member.line_user_id) ||
     member.id !== grant.member_id) return null;
-  // The existing sender uses the queue UUID as X-Line-Retry-Key.
+  // The private outbox keeps one UUID per receipt across attempts.
   if (job?.created_by !== "membership-reward-automation" || job.status !== "sending" ||
+    job.tenant_id !== tenant.id || typeof job.receipt !== "string" || !uuid.test(job.receipt) ||
+    !Number.isSafeInteger(job.attempt_count) || job.attempt_count < 1 || job.attempt_count > 3 ||
     typeof job.id !== "string" || !uuid.test(job.id) ||
     job.member_id !== member.id || job.line_user_id !== member.line_user_id ||
     job.request_id !== grant.request_id || job.schedule_id !== job.request_id ||
-    typeof job.request_id !== "string" || !job.request_id.startsWith(prefix) ||
-    !uuid.test(job.request_id.slice(prefix.length))) return null;
+    job.request_id !== prefix + job.receipt) return null;
 
   const title = grant.source === "membership_join" ? "入會獎勵" : grant.source === "referral" ? "好友邀請獎勵" : null;
   if (!title) return null;

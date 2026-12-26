@@ -9,6 +9,7 @@ const member = {
 };
 const key = 'MEMBERSHIP-REWARD-20000000-0000-4000-8000-000000000002';
 const job = {
+  tenant_id:tenant.id,receipt:key.slice('MEMBERSHIP-REWARD-'.length),attempt_count:1,
   id:'30000000-0000-4000-8000-000000000003', request_id:key, schedule_id:key,
   member_id:member.id, line_user_id:member.line_user_id,
   created_by:'membership-reward-automation', status:'sending', message_text:'不可信任的舊版文字',
@@ -58,6 +59,8 @@ test('AC449-13: no Flex from disabled, expired or mismatched merchants, members 
     {membership_status:'pending'},{line_user_id:'U'+'b'.repeat(32)},{id:'other'}])
     assert.equal(make({member:{...member,...patch}}),null);
   for(const patch of [{id:null},{id:'bad-retry-key'},{request_id:key+'x'},{schedule_id:'other'},{member_id:'other'},{line_user_id:'U'+'b'.repeat(32)},
+    {tenant_id:'shop-b'},{tenant_id:undefined},{receipt:member.id},{receipt:null},
+    {attempt_count:0},{attempt_count:4},{attempt_count:1.5},{attempt_count:'1'},
     {created_by:'friend-coupon-automation'},{status:'pending'},{status:'sent'}])
     assert.equal(make({job:{...job,...patch}}),null);
   for(const field of ['job','member','tenant','grant'])assert.equal(make({[field]:null}),null);

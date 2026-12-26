@@ -34,3 +34,18 @@
 - `event/app.js` 的票券來自 `user.event.bootstrap`，`calendar/app.js` 的活動由 `user.calendar.bootstrap` 及日期明細供應。商家功能分別為 events、calendar。舊連結、切店及重新整理需逐一核對，保留 `member-system.js` 和伺服器既有身分範圍。單一入口不代表兩種憑證可混用。
 - 同頁切換參考 [分段選擇](https://codepen.io/craftcodestudio/pen/emzpbXe) 與[縮放後堆疊的頁籤](https://codepen.io/EOTSS-ACCESS/pen/QwyKPJW) 的操作方式。預計兩類皆開啟才提供切換，一類直接顯示。保留原教學、鍵盤焦點與已領紀錄。未複製程式或樣式。
 - 仍待原活動比例與相容、可使用日日曆、排休檢核、介面及商家切換驗證。預約優惠選擇委由 #448，須等實際整合後再做跨卡驗證。
+
+## 12/26 23:33 指定續作，來源分流與認領隔離
+
+接續 77ad046f68eb8d7705b375f349cf001c8cc20a94，核對已發布 TEST 6c93921590221ef1a6ea30a3ab5fd82acebd6d69。本段取代前段實驗中把兩筆合成獎勵放進一般待發表的做法。**候選會改動既有派送函式的來源檢查。新增的獎勵佇列僅存在拋棄式測試庫，沒有對外派送、安裝遷移或自動觸發。**
+
+1. 現行人工排程由 grant-automation 產生 SGM 加上 32 位十六進位識別碼，建立者為已驗證的管理員 LINE ID。活動票券直發、好友券、固定券來源各有專屬標記，且排程與請求鍵相同，後續仍由原模組重新確認資格。修正前未知來源能走一般 Flex，人工請求名稱以 FIXED 開頭時被誤送入固定券檢查。AC449-17、18 先重現，再驗未知或錯置的來源取消、不推送，保留原派送的重試鍵、會員模組與固定券資格檢查。原固定券與管理員測試資料調整為實際寫入端產生的來源及排程鍵，保留舊斷言。
+2. PG17 原商家一參數認領在舊版實得兩筆新獎勵。改為獨立待發，以同店、領取收據、會員三者共同外鍵限制，與入帳原子寫入。AC449-19 使用商家原一、二、三參數函式均拿不到新獎勵，原三參數仍可取得原人工排程。初領、逾時重領、過期回執、異店、取消及重複完成分開驗。逾時沿用原 UUID，前一輪成功回執不能覆蓋下一輪。表與函式均無用戶端或一般服務角色權限。Flex 額外要求同店、同收據及 1–3 次有效嘗試。
+3. 未讀真實排程。若有倉庫以外的歷史寫入來源，嚴格檢查可能將其當作未知，整合前須先由 Dot 確認已知類型、舊待發及 public 認領相容性，不重發或改寫歷史。合成測試僅覆蓋商家資料庫與替身，不代表實際送達。正式事件接線、歷史獎勵依據、兩類功能同頁、日期與 #448 共用資格仍待續作。回退優先不採候選，或反向套用本段，保留舊帳本及待發資料，勿把新事件改寫回舊佇列。
+
+```sh
+node --test MemberWebsocket-dev/tests/{scheduled_grant_delivery_behavior,membership_reward_notice,membership_reward_policy,line_notification_dispatch_performance,member360_direct_ticket_operator_permission}.test.js
+node --test validation/449-member-reward-pg.cjs
+node --test MemberWebsocket-dev/tests/*.test.js
+deno check MemberWebsocket-dev/supabase/functions/scheduled-grant-messages/{index,membership-reward}.ts
+```

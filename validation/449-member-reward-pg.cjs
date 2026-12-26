@@ -1,5 +1,5 @@
 // AC449. A disposable transaction exercise only. Never applied to product
-// schemas. Real friendship RPC, ledgers and queue, synthetic reward journal.
+// schemas. Real friendship RPC, ledgers and legacy claim RPCs, isolated reward journal and queue.
 // No messaging worker, merchant API or notification connection.
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
@@ -64,6 +64,7 @@ for(const testAccount of [true,false]) test(
   // if the merchant changes reward or the invite direction is reversed.
   await db.exec(`create table qa449_claims (shop uuid,event_key text,recipient uuid,receipt uuid unique default gen_random_uuid(),card_title text,
     primary key(shop,event_key));`);
+  await db.exec(readFileSync(resolve(__dirname,'449-private-notices.sql'),'utf8'));
   async function apply(occurrence,policy,abort=false) {
     if(!policy.enabled || occurrence?.tenantId!==tenant.id || !occurrence.eventKey.startsWith(policy.source+':'))return false;
     return db.transaction(async tx=>{
@@ -92,17 +93,15 @@ for(const testAccount of [true,false]) test(
       if(recipient.is_test_account===false){
         // Fail the transaction on a duplicate queue key. An ordinary replay
         // exits at the claim above, before any ledger or pending row changes.
-        await tx.query(`insert into ${schema}.scheduled_grant_messages
-          (schedule_id,request_id,member_id,line_user_id,scheduled_for,message_text,status,created_by)
-          values($1,$1,$2,$3,now(),'合成測試','pending','membership-reward-automation')`,
-          [requestId,occurrence.recipientId,recipient.line_user_id]);
+        await tx.query(`insert into isolated_449.reward_notices(tenant_id,receipt,member_id,line_user_id)
+          values($1,$2,$3,$4)`,[tenant.id,receipt.receipt,occurrence.recipientId,recipient.line_user_id]);
       }
       if(abort)throw Error('ROLLBACK_FIXTURE');
       return true;
     });
   }
 
-  const queue=async()=>(await db.query(`select * from ${schema}.scheduled_grant_messages order by request_id`)).rows;
+  const queue=async()=>(await db.query(`select * from isolated_449.reward_notices order by request_id`)).rows;
   const firstJoin=membershipRewardOccurrence({...current,member:a,source:join.source,previouslyActive:false});
   const race=async(e,r)=>assert.equal((await Promise.all([apply(e,r),apply(e,r),apply(e,r)])).filter(Boolean).length,1);
   await assert.rejects(apply(firstJoin,join,true),/ROLLBACK_FIXTURE/);
@@ -138,7 +137,36 @@ for(const testAccount of [true,false]) test(
   if(testAccount)return;
   assert.ok(pending.every(job=>job.member_id===a.id && job.line_user_id===a.line_user_id && job.status==='pending'));
   assert.equal(new Set(pending.map(job=>job.request_id)).size,2);
-  const claim=()=>db.transaction(async tx=>(await tx.query(`select * from ${schema}.claim_due_grant_messages(1,true,true)`)).rows);
+  const legacy=async()=>{
+    for(const args of ['20','20,true','20,true,true']){
+      const jobs=(await db.query(`select * from ${schema}.claim_due_grant_messages(${args})`)).rows;
+      assert.equal(jobs.length,0,'legacy claim must never receive a membership reward');
+    }
+  };
+  await legacy();
+  const claim=(shop=tenant.id)=>db.transaction(async tx=>(await tx.query(
+    'select * from isolated_449.claim($1,1)',[shop])).rows);
+  const finish=(job,state,shop=tenant.id)=>one('select isolated_449.finish($1,$2,$3,$4) ok',
+    [shop,job.id,job.attempt_count,state]).then(r=>r.ok);
+  await t.test('AC449-19 private notices cannot be claimed by legacy workers or another shop',async()=>{
+    for(const role of ['anon','authenticated','service_role']){
+      const rights=await one(`select has_schema_privilege($1,'isolated_449','usage') scope,
+        has_table_privilege($1,'isolated_449.reward_notices','select,insert,update,delete') direct,
+        has_function_privilege($1,'isolated_449.claim(uuid,integer)','execute') claim,
+        has_function_privilege($1,'isolated_449.finish(uuid,uuid,integer,text)','execute') finish`,[role]);
+      assert.deepEqual(rights,{scope:false,direct:false,claim:false,finish:false});
+    }
+    assert.deepEqual(await claim(crypto.randomUUID()),[]);
+    assert.deepEqual(await queue(),pending);
+    // Positive control. The old merchant RPC must still claim its own work.
+    const control=await one(`insert into ${schema}.scheduled_grant_messages
+      (schedule_id,request_id,member_id,line_user_id,scheduled_for,message_text,status,created_by)
+      values($1,$2,$3,$4,now(),'Synthetic','pending',$5) returning id`,
+      ['SGM-'+crypto.randomUUID().replaceAll('-',''),crypto.randomUUID(),a.id,a.line_user_id,administrator]);
+    assert.deepEqual((await db.query(`select id from ${schema}.claim_due_grant_messages(20,true,true)`)).rows,[control]);
+    await legacy();
+    assert.deepEqual(await queue(),pending);
+  });
   const claimRace=async()=>(await Promise.all([claim(),claim(),claim()])).flat();
   const render=async job=>{
     const grants=await db.query(`select c.shop tenant_id,c.recipient member_id,split_part(c.event_key,':',1) as source,
@@ -164,9 +192,11 @@ for(const testAccount of [true,false]) test(
   });
   await t.test('AC449-16: timeout retains the same LINE retry key and a changed member binding suppresses delivery',async()=>{
     const [exhausted,retry]=pending;
-    await db.query(`update ${schema}.scheduled_grant_messages set updated_at=now()-interval '11 minutes',
+    await db.query(`update isolated_449.reward_notices set updated_at=now()-interval '11 minutes',
       attempt_count=3 where id=$1`,[exhausted.id]);
-    await db.query(`update ${schema}.scheduled_grant_messages set updated_at=now()-interval '11 minutes' where id=$1`,[retry.id]);
+    await db.query(`update isolated_449.reward_notices set updated_at=now()-interval '11 minutes' where id=$1`,[retry.id]);
+    await legacy();
+    assert.deepEqual(await claim(crypto.randomUUID()),[]);
     const claims=await claimRace();
     assert.equal(claims.length,1);
     const [again]=claims;
@@ -176,7 +206,12 @@ for(const testAccount of [true,false]) test(
     assert.equal((await render(again)).type,'flex');
     await db.query(`update ${schema}.members set line_user_id=$1 where id=$2`,['U'+'c'.repeat(32),a.id]);
     assert.equal(await render(again),null);
-    await db.query(`update ${schema}.scheduled_grant_messages set status='cancelled' where id=$1`,[again.id]);
+    assert.equal(await finish({...again,attempt_count:1},'sent'),false);
+    assert.equal(await finish(again,'sent',crypto.randomUUID()),false);
+    assert.equal(await finish(again,'unsupported'),false);
+    assert.equal(await finish(again,'cancelled'),true);
+    assert.equal(await finish(again,'sent'),false);
+    await legacy();
     const final=await queue();
     assert.equal(final.length,2);
     assert.equal(final.find(j=>j.id===exhausted.id).status,'failed');
