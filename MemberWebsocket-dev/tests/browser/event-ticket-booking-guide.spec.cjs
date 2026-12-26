@@ -377,3 +377,27 @@ test('R3 event eligibility changes cancel practice and recheck the old draft aga
   await expect(action).toBeDisabled();
   expect(await page.evaluate(()=>[window.__nativeCalls,window.__gpsCalls])).toEqual([[],0]);
 });
+
+test('R3 event invalidated caller scope discards the normal draft on explicit exit',async({page})=>{
+  const {ids,open,choice,action}=await eventWithTwoBookings(page);
+  await open.click();
+  await choice.selectOption(ids[0]);
+  await page.locator('#closeTicketModal').click();
+  expect(await page.evaluate(()=>{
+    window.qaPracticeScope=true;
+    return NativeEventTicketPractice.start(()=>window.qaPracticeScope);
+  })).toBe(true);
+  await open.click();
+  await choice.selectOption(ids[1]);
+  await page.evaluate(async()=>{
+    window.qaPracticeScope=false;
+    NativeEventTicketPractice.stop();
+    await qaNativeRefresh();
+  });
+  await expect(page.locator('#ticketModal')).toBeHidden();
+  await expect(page.locator('#syncNotice')).toBeHidden();
+  await open.click();
+  expect(await choice.inputValue()).toBe('');
+  await expect(action).toBeDisabled();
+  expect(await page.evaluate(()=>[window.__nativeCalls,window.__gpsCalls])).toEqual([[],0]);
+});

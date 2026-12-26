@@ -29,7 +29,8 @@
     if(!practice)return;
     const previous=practice;practice=null;closeTicketModal();expandedReservationTickets.clear();
     const canRestore = restore && previous.scope === eventPracticeScope() && eventPracticeAllows()
-      && !document.body.hasAttribute('data-member-idle-locked') && !els.eventView.classList.contains('hidden');
+      && !document.body.hasAttribute('data-member-idle-locked') && !els.eventView.classList.contains('hidden')
+      && previous.scopeValid();
     window.TicketBookingChoice.endPractice(els.ticketModal.querySelector('[data-ticket-booking-choice]'), canRestore);
     els.ticketTransferFriendSelect.replaceChildren();
     els.ticketTransferButton.disabled = true;
