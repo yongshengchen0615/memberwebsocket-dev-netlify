@@ -69,6 +69,7 @@
   }
 
   function beginSnapshotMode({ includeHistory = false } = {}) {
+    if(window.NativeBookingPractice?.active?.())return Promise.resolve(null);
     if (includeHistory) {
       snapshotModeActive = true;
       state.listReads.delete('linked-snapshot');
@@ -288,6 +289,7 @@
   }
 
   function openModal(bookingId, expectedUpdatedAt, accessible = false, options = {}) {
+    if(window.NativeBookingPractice?.active?.())return;
     const modal = ensureModal();
     window.dispatchEvent(new Event('booking:receipt-dialog-opening'));
     state.opener = document.activeElement;
@@ -409,6 +411,7 @@
   }
 
   function openAccessible() {
+    if(window.NativeBookingPractice?.active?.())return Promise.resolve(false);
     if (!snapshotModeAllowed()) return Promise.resolve(false);
     openModal('', '', true, { skipCamera: true });
     return authorizeSnapshot().then(ready => {
@@ -631,6 +634,7 @@
   }
 
   async function openAccessibleE2ESnapshot(blob) {
+    if(window.NativeBookingPractice?.active?.())throw new Error('教學模式不會上傳真實收據。');
     const testSessionToken = window.TestModeClient?.getSessionToken?.();
     if (!testSessionToken) throw Object.assign(new Error('只有有效測試 Session 可以使用 E2E 收據快照。'), { code: 'TEST_SESSION_REQUIRED' });
     if (!(blob instanceof Blob)) throw Object.assign(new Error('E2E 收據快照格式不正確。'), { code: 'E2E_RECEIPT_SNAPSHOT_REQUIRED' });
@@ -880,6 +884,7 @@
   }
 
   async function submitReceipt() {
+    if(window.NativeBookingPractice?.active?.())return;
     if (state.accessible && !snapshotModeAllowed()) return;
     if (state.busy || !state.photoCanSubmit || !state.selectedFile || (!state.selectedBookingId && !state.accessible)) return;
     if (state.accessible && state.ticketsLoading) { setMessage('票券仍在讀取中，請稍候。', true); return; }
