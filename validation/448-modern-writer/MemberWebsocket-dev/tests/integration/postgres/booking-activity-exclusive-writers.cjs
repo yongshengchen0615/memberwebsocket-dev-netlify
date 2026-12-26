@@ -129,68 +129,7 @@ test('AC505-059 PG17 actual member booking wrapper persists selected exclusive, 
   const friendSettings=migration('20261205164555_friend_booking_service_time_bonus.sql');
   await h.db.exec(friendSettings.split('CREATE FUNCTION platform_private.install_friend_booking_bonus_settings')[0]);
   await h.db.exec(migration('20261109215000_booking_completion_calendar_bonus.sql'));
-  await h.db.exec(migration('20261205164480_confirm_disabled_member_booking_settlement.sql').split('do $upgrade
-  await h.db.exec(migration('20261226031000_booking_activity_exclusive_settings.sql'));
-  await h.db.exec(migration('20261226033100_booking_activity_exclusive_member_guard.sql'));
-  await h.db.exec(migration('20261226034000_booking_activity_exclusive_member_plan.sql'));
-  const b=(await one(`insert into ${s}.booking_technicians(name,gender) values('QA exclusive B','female') returning id`)).id;
-  const c=(await one(`insert into ${s}.booking_technicians(name,gender) values('QA ordinary C','male') returning id`)).id;
-  await query("update platform_private.technician_schedules set work_start_time='09:00',work_end_time='12:00' where tenant_id=$1 and technician_id=$2",[shop.id,tech]);
-  await query("insert into platform_private.technician_schedules values($1,$2,'19:00','23:30',null),($1,$3,'19:00','23:30',null)",[shop.id,b,c]);
-  await query(`update ${s}.booking_settings set primary_technician_ids=array[$1,$2]::uuid[],max_party_size=2,work_end_time='23:30',allow_member_onsite_general=true`,[tech,b]);
-  await query(`update ${s}.members set booking_require_primary_technician=true,booking_allowed_technician_ids=array[$1,$2]::uuid[] where id=$3`,[b,c,mid]);
-  const file=path.resolve(__dirname,'../../../supabase/migrations',target);
-  await h.db.exec(migration(target));
-  for(const file of ['20261226040300_booking_activity_exclusive_offer_scope.sql','20261226040400_booking_activity_exclusive_normal_recipient.sql','20261226040500_booking_activity_exclusive_companion_bonus.sql','20261129102000_tier_privileges.sql','20261226040600_booking_activity_exclusive_tier_activity.sql','20261226040700_booking_activity_exclusive_multi_recipient.sql','20261226042000_booking_exclusive_required_offer_scope.sql','20261226042100_booking_owner_friend_reward_preview.sql','20261226042200_booking_owner_activity_reward_preview.sql','20261226042300_booking_owner_companion_reward_preview.sql'])await h.db.exec(migration(file));
-  const p=(id)=>({gender:'male',technicianId:id,items:[{serviceId:service,quantity:1}]});
-  const group=JSON.stringify([p(b),p(c)]);
-  const create=(key,slot,parts=group,day=next,owner=mid)=>one(`select b.id,b.technician_id,b.updated_at,b.start_time::text from ${s}.create_group_booking_with_benefits_reminder_v2(
-   $1,$2,$3,$4,$5,'','member',null,null,null,'[]',false,'18:00') b`,[key,owner,day,slot,parts]);
-  const assignments=async(id)=>(await query(`select p.position,p.technician_id selected,r.technician_id allocated from ${s}.booking_participants p
-   left join ${s}.booking_participant_reservations r on r.participant_id=p.id and r.is_active where p.booking_id=$1 order by p.position`,[id])).rows;
-  const count=async(key)=>(await one(`select count(*)::int n from ${s}.bookings where request_id=$1`,[key])).n;
-  await t.test('public member wrapper uses selected second exclusive and persists actual named companions; replay is idempotent',async()=>{
-   const booking=await create('BOOK-505-WRITE-FIRST','19:00');
-   assert.equal(booking.technician_id,b);
-   assert.deepEqual(await assignments(booking.id),[{position:1,selected:b,allocated:b},{position:2,selected:c,allocated:c}]);
-   assert.equal((await create('BOOK-505-WRITE-FIRST','19:00')).id,booking.id);
-   assert.equal(await count('BOOK-505-WRITE-FIRST'),1);
-   assert.deepEqual(await one(`select primary_technician_id,primary_technician_ids from ${s}.booking_settings where id=1`),{primary_technician_id:tech,primary_technician_ids:[tech,b]},'transaction must not change merchant-wide setting');
-   assert.equal((await one("select has_function_privilege('service_role',$1,'execute') allowed",[`${s}.create_exclusive_member_roster_atomic(text,uuid,date,time,uuid,jsonb,text,text,text,text,text)`])).allowed,false);
-  });
-  await t.test('active hold and unauthorized first/foreign member produce no new booking',async()=>{
-   const day=(await one('select ($1::date+1)::text as day',[next])).day;
-   await create('BOOK-505-WRITE-HOLD-SOURCE','19:00',group,day);
-   await assert.rejects(create('BOOK-505-WRITE-HOLD','19:00',group,day),/BOOKING_TECHNICIAN_UNAVAILABLE|BOOKING_SLOT_TAKEN/);
-   assert.equal(await count('BOOK-505-WRITE-HOLD'),0);
-   await assert.rejects(create('BOOK-505-WRITE-COMPANION','20:30',JSON.stringify([p(c),p(b)]),day),/BOOKING_PRIMARY_TECHNICIAN_REQUIRED|BOOKING_TECHNICIAN_UNAVAILABLE/);
-   assert.equal(await count('BOOK-505-WRITE-COMPANION'),0);
-   await assert.rejects(create('BOOK-505-WRITE-FOREIGN','20:30',group,day,crypto.randomUUID()),/MEMBER_PRIMARY_POLICY_CHANGED|MEMBER_TECHNICIAN_RESTRICTED|MEMBER_NOT_FOUND|BOOKING_MEMBER_NOT_FOUND|BOOKING_TECHNICIAN_UNAVAILABLE/);
-   assert.equal(await count('BOOK-505-WRITE-FOREIGN'),0);
-  });
-  await t.test('member edit recomputes selected clock and holds; a different member cannot take ownership',async()=>{
-   const day=(await one('select ($1::date+2)::text as day',[next])).day;
-   const booking=await create('BOOK-505-WRITE-EDIT-SOURCE','19:00',group,day);
-   const edit=(actor,req,owner=mid)=>one(`select b.id,b.technician_id,b.start_time::text from ${s}.update_group_booking_with_benefits_reminder_v2($1,$2,$3,$4,$5,$6,'20:30',$7,'','member',null,null,null,'[]',false,'18:00') b`,[booking.id,booking.updated_at,actor,req,owner,day,group]);
-   await assert.rejects(edit('U'+'7'.repeat(32),'BOOK-505-WRITE-FOREIGN-EDIT',crypto.randomUUID()),/BOOKING_NOT_EDITABLE|MEMBER_REQUIRED|MEMBER_NOT_FOUND|UNAUTHORIZED|BOOKING_ACTOR_FORBIDDEN|BOOKING_OWNER|FORBIDDEN|MEMBER_PRIMARY_POLICY_CHANGED|MEMBER_TECHNICIAN_RESTRICTED/);
-   const moved=await edit(user,'BOOK-505-WRITE-EDIT');
-   assert.equal(moved.id,booking.id);assert.equal(moved.technician_id,b);assert.equal(moved.start_time,'20:30:00');
-   assert.deepEqual(await assignments(moved.id),[{position:1,selected:b,allocated:b},{position:2,selected:c,allocated:c}]);
-   assert.equal((await edit(user,'BOOK-505-WRITE-EDIT')).id,booking.id);
-  });
-  await t.test('legacy shop clock and Member360 optional path remain independent of multi roster',async()=>{
-   await query(`update ${s}.booking_settings set technician_hours_enabled=false`);
-   const legacyDay=(await one('select ($1::date+3)::text as day',[next])).day;
-   const legacy=await create('BOOK-505-WRITE-LEGACY','15:00',JSON.stringify([p(b)]),legacyDay);
-   assert.equal(legacy.technician_id,b);
-   await query(`update ${s}.booking_settings set technician_hours_enabled=true`);
-   await query(`update ${s}.members set booking_require_primary_technician=false,booking_allowed_technician_ids=array[$1]::uuid[] where id=$2`,[c,mid]);
-   const optional=await create('BOOK-505-WRITE-OPTIONAL','19:00',JSON.stringify([p(c)]),legacyDay);
-   assert.equal(optional.technician_id,c);
-  });
- }finally{await h.db.close();}
-});
-)[0]);
+  await h.db.exec(migration('20261205164480_confirm_disabled_member_booking_settlement.sql').split('do $upgrade$')[0]);
   await query('select platform_private.install_disabled_member_booking_settlement($1)',[s]);
   await h.db.exec(migration('20261205164556_friend_booking_time_settlement.sql'));
   await h.db.exec(migration('20261220153500_root_native_booking_completion.sql'));
