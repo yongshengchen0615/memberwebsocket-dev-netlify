@@ -90,7 +90,8 @@ test('AC505-068 actual root settlement attributes normal reward to the owner sel
    const version=await confirm(aOwn);const result=await complete(aOwn,version);
    assert.equal(result.settlement.serviceMinutes,30);
    assert.deepEqual(await ledger(aOwn),{minutes:[{member_id:m,minutes:30}],points:[{member_id:m,amount:1}],friend:[]});
-   assert.equal((await one("select member_id from S.booking_completion_settlements where booking_id=$1",[aOwn])).member_id,m);
+   const settlement=await one("select member_id,correction_context from S.booking_completion_settlements where booking_id=$1",[aOwn]);
+   assert.equal(settlement.member_id,m);assert.equal(settlement.correction_context.primaryTechnicianId,second);
    await assert.rejects(complete(aOwn,version),/BOOKING_CONFLICT/);
   });
   await tests.test('A ordinary exception plus linked B configured second credits B own normal only, no A normal or bonus',async()=>{
@@ -100,7 +101,10 @@ test('AC505-068 actual root settlement attributes normal reward to the owner sel
    assert.ok(!JSON.stringify(before.group).includes(b));
    const result=await complete(bOwn,version);assert.equal(result.settlement.serviceMinutes,30);
    assert.deepEqual(await ledger(bOwn),{minutes:[{member_id:b,minutes:30}],points:[{member_id:b,amount:1}],friend:[]});
-   assert.equal((await one("select member_id from S.booking_completion_settlements where booking_id=$1",[bOwn])).member_id,b);
+   const settlement=await one("select member_id,correction_context from S.booking_completion_settlements where booking_id=$1",[bOwn]);
+   assert.equal(settlement.member_id,b);assert.equal(settlement.correction_context.primaryTechnicianId,second);
+   const participant=await one("select id from S.booking_participants where booking_id=$1 and friend_member_id=$2",[bOwn,b]);
+   assert.equal(settlement.correction_context.companionRewardParticipantId,participant.id);
    await assert.rejects(complete(bOwn,version),/BOOKING_CONFLICT/);
    assert.deepEqual(await ledger(bOwn),{minutes:[{member_id:b,minutes:30}],points:[{member_id:b,amount:1}],friend:[]});
   });
