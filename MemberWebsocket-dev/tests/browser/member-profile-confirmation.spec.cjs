@@ -129,3 +129,59 @@ test('AC-PROFILE-UI-003: changed telephone needs OTP but can join other field ed
     reason: '換手機號碼並更正姓名'
   });
 });
+
+test('R3 origin profile tutorial validates native fields, simulates OTP and save, restores then normal save works', async ({page})=>{
+  await page.route('https://**',route=>route.abort());
+  await page.addInitScript(()=>{window.MemberNativeProfileTutorialEnabled=true; window.__practiceUpdates=0; window.addEventListener('member-profile-updated',()=>window.__practiceUpdates++);});
+  await page.goto(base+'/member/');
+  const button=page.locator('#editAllProfileButton');await expect(button).toBeEnabled();
+  expect(await page.evaluate(()=>window.MemberNativeProfilePractice.start(()=>true))).toBe(true);
+  await button.click();
+  await expect(page.locator('#allProfileEditModal')).toBeVisible();
+  await expect(page.locator('#allProfileEditMessage')).toContainText('教學');
+  await page.locator('#allProfileSurname').fill('王');
+  await page.locator('#allProfilePhone').fill('0923456789');
+  await page.locator('#allProfileReason').fill('練習修改會員資料');
+  await page.locator('#saveAllProfileEditButton').click();
+  await expect(page.locator('#allProfileEditMessage')).toContainText('簡訊驗證');
+  await page.locator('#allProfileSendCodeButton').click();
+  await expect(page.locator('#allProfileOtpMessage')).toContainText('123456');
+  await page.locator('#allProfileOtpCode').fill('111111');
+  await page.locator('#saveAllProfileEditButton').click();
+  await expect(page.locator('#allProfileEditMessage')).toContainText('練習驗證碼');
+  await page.locator('#allProfileOtpCode').fill('123456');
+  await page.locator('#saveAllProfileEditButton').click();
+  await expect(page.locator('#allProfileEditMessage')).toContainText('模擬修改完成');
+  await page.evaluate(()=>document.getElementById('allProfileEditForm').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));
+  expect(await page.evaluate(()=>window.memberQaCalls)).toEqual([]);
+  expect(await page.evaluate(()=>window.__practiceUpdates)).toBe(0);
+  await page.locator('#cancelAllProfileEditButton').click();
+  await expect(page.locator('#allProfileEditModal')).toBeHidden();await expect(button).toBeEnabled();
+  await button.click();await expect(page.locator('#allProfileSurname')).toHaveValue('林');
+  await page.locator('#allProfileSurname').fill('陳');
+  await page.locator('#allProfileReason').fill('測試正常修改會員資料');
+  await page.locator('#saveAllProfileEditButton').click();
+  await expect(page.locator('#allProfileEditModal')).toBeHidden();await expect(button).toBeDisabled();
+  expect((await page.evaluate(()=>window.memberQaCalls)).map(c=>c.action)).toEqual(['user.member.bootstrap','user.member.profile.save']);
+});
+
+test('R3 origin profile tutorial cannot arm a locked profile',async({page})=>{
+  await page.route('https://**',route=>route.abort());
+  await page.addInitScript(()=>{window.MemberNativeProfileTutorialEnabled=true;});
+  await page.goto(base+'/member/?locked');
+  await expect(page.locator('#editAllProfileButton')).toBeDisabled();
+  expect(await page.evaluate(()=>window.MemberNativeProfilePractice.start(()=>true))).toBe(false);
+  expect(await page.evaluate(()=>window.memberQaCalls)).toEqual([]);
+});
+
+
+test('R3 native profile practice exits on current-scope expiry; direct hidden submit and send cannot mutate',async({page})=>{
+  await page.route('https://**',route=>route.abort());await page.addInitScript(()=>{window.MemberNativeProfileTutorialEnabled=true;});
+  await page.goto(base+'/member/');await expect(page.locator('#editAllProfileButton')).toBeEnabled();
+  await page.evaluate(()=>{window.__profileScope=true;window.MemberNativeProfilePractice.start(()=>window.__profileScope);});
+  await page.locator('#editAllProfileButton').click();await expect(page.locator('#allProfileEditModal')).toBeVisible();
+  await page.locator('#allProfilePhone').fill('0923456789');await page.locator('#allProfileReason').fill('練習修改會員資料');
+  await page.evaluate(()=>{window.__profileScope=false;document.getElementById('allProfileSendCodeButton').click();document.getElementById('allProfileEditForm').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));});
+  await expect(page.locator('#allProfileEditModal')).toBeHidden();expect(await page.evaluate(()=>window.memberQaCalls)).toEqual([]);
+  await page.locator('#editAllProfileButton').click();await expect(page.locator('#allProfileSurname')).toHaveValue('林');
+});
