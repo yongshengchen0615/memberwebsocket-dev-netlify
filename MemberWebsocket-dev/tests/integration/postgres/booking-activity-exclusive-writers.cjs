@@ -92,7 +92,7 @@ test('AC505-059 PG17 actual member booking wrapper persists selected exclusive, 
   await query(`update ${s}.booking_settings set primary_technician_ids=array[$1,$2]::uuid[],max_party_size=2,work_end_time='23:30',allow_member_onsite_general=true`,[tech,b]);
   await query(`update ${s}.members set booking_require_primary_technician=true,booking_allowed_technician_ids=array[$1,$2]::uuid[] where id=$3`,[b,c,mid]);
   const file=path.resolve(__dirname,'../../../supabase/migrations',target);
-  if(fs.existsSync(file))await h.db.exec(migration(target));
+  await h.db.exec(migration(target));
   const p=(id)=>({gender:'male',technicianId:id,items:[{serviceId:service,quantity:1}]});
   const group=JSON.stringify([p(b),p(c)]);
   const create=(key,slot,parts=group,day=next,owner=mid)=>one(`select b.id,b.technician_id,b.updated_at,b.start_time::text from ${s}.create_group_booking_with_benefits_reminder_v2(
@@ -106,6 +106,8 @@ test('AC505-059 PG17 actual member booking wrapper persists selected exclusive, 
    assert.deepEqual(await assignments(booking.id),[{position:1,selected:b,allocated:b},{position:2,selected:c,allocated:c}]);
    assert.equal((await create('BOOK-505-WRITE-FIRST','19:00')).id,booking.id);
    assert.equal(await count('BOOK-505-WRITE-FIRST'),1);
+   assert.deepEqual(await one(`select primary_technician_id,primary_technician_ids from ${s}.booking_settings where id=1`),{primary_technician_id:tech,primary_technician_ids:[tech,b]},'transaction must not change merchant-wide setting');
+   assert.equal((await one("select has_function_privilege('service_role',$1,'execute') allowed",[`${s}.create_exclusive_member_roster_atomic(text,uuid,date,time,uuid,jsonb,text,text,text,text,text)`])).allowed,false);
   });
   await t.test('active hold and unauthorized first/foreign member produce no new booking',async()=>{
    const day=(await one('select ($1::date+1)::text as day',[next])).day;
