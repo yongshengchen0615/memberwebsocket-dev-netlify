@@ -1,4 +1,5 @@
 {
+  "memberJoin444Review": "2026-12-25：僅舊會員申請服務端入口在原首次入會交易成功後讀回已保存資料，不以舊資料重寫 joined_at；原管理端會員名冊、條款設定、等級、工作流程、角色及權限不改。AC444-009 實際舊入口重現二次寫入並修正，會員表單及 #851 原返回旅程另走 member-join-terms 與 member-join-routing；首次入會同店已驗證管理員通知由單獨佇列及既有背景工作執行，AC444-003/004/005/006/007/008/010 核對交易、跨商家、重試與失敗隔離，無真實 LINE。原 admin-human 節點及斷言保留；此紀錄不替代同版遠端檢查。",
   "platformStartupShell455Review": "2026-12-26 #455：總管理端登入提示在商家共用程式延遲時仍需先顯示。原同步程式僅移至頁尾，內容及其他程式順序、身份驗證與工作區原隱藏狀態不改。兩個隔離 Chromium 角色案例先重現登入提示不可見，修改後待完整測試；既有 63 管理旅程不減少。",
   "monthlyDisclosureCompactReview": "2026-12-26 #456：同版實際截圖於320窄版、288px卡片顯示箭頭孤立換行。只更新共用五頁快取及窄版收合箭頭與操作文字同一區；原頁面授權、票券、活動、日曆與預約流程及原瀏覽器案例保留，另加亮色320及實際箭頭定位斷言，候選待遠端驗證。",
   "companionBooking957Review": "2026-12-24：好友同行只由已登入本人預約；好友選擇以姓名顯示，無會員編號或電話。會員 DOM 選擇、重複及失效 2/2；一般/共用櫃檯 UI/LINE/權限回歸25/25、實際編輯投影與通知交易回歸通過；會員階級分離設定、四級顯示及舊客戶端保留42/42；會員入口13/13；實際結算及補正以原始主要技師與本人參與者、合格同行分鐘及原階級比例驗證。MEMBER_TIERS Chromium 現有旅程新增獨立百分比保存/讀回，另新增 AC-COMPANION-UI-001 手機320px名稱、重複選擇及溢出；最新確認：若主要技師實際服務的是符合資格的同行好友，正常點數/分鐘歸好友本人，預約人不領同一服務/同行獎勵。實際結算60分鐘/2點及更正−30分鐘/−1點、預覽與通知防誤報通過。最終實際 Chromium CI 與跨端驗收仍待執行，原旅程及其他斷言均保留。",
@@ -252,7 +253,7 @@
     "admin/calendar-navigation.js": "f20139b4a083fb7578f101fe0933212fe576f29e20859a54c5190929cba0ebe2",
     "admin/calendar-navigation.css": "59e3ec124ff3cd337dec365bf766b3d807bc38617c1bc5e6bbdefb5d32581b39",
     "calendar/styles.css": "de9cc17dd8356ddf41855aef3c74d11113bd86392b2d3ab646c5972f0535ac9e",
-    "supabase/functions/api/index.ts": "684cc0005192b40fa9822090212145c734610bfee3965dcaa90bd536f30f2f31",
+    "supabase/functions/api/index.ts": "c794ada2c6fe49974d7f675b98193f15388b33088afab7ca2e0052319f5b079f",
     "supabase/functions/_shared/offer-accent.mjs": "803e42777a3076492f265f602cf91655dfb2410cafc53740c7570b9a6bb233ee",
     "admin/booking-panel.css": "dbfa716b679870f02fd23e89722b2cf08598b33984cda2f9b22cf7fa1e2b8f47",
     "admin/booking-line-reply-notice.js": "ebbebc2c7f6eced0d5ccb59fdbbe05dc3e3806090021b5bedeb8b886a6363bff"

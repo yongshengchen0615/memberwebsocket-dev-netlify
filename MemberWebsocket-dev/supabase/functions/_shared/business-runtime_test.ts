@@ -570,3 +570,37 @@ Deno.test('AC-IDLE-FLP-ADMIN-SCOPED: explicit owner/operator status is authorize
   assert(idleCalls.length===count&&invoked===success,'denied request checked, created or renewed an idle marker');
  }finally{Deno.env.get=oldEnv;globalThis.fetch=previous;}
 });
+
+Deno.test('AC444-008 admission notice RPCs take tenant only from the current worker scope, not caller arguments',async()=>{
+ const previousEnv=Deno.env.get,previousFetch=globalThis.fetch,calls:{name:string;body:Record<string,unknown>}[]=[];
+ const err=(message:string)=>{throw Error(message);};
+ Deno.env.get=(key:string)=>({SUPABASE_URL:'https://runtime-fixture.supabase.co',SUPABASE_PUBLIC_URL:'https://bmwhojszsnxliekkhrka.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'fixture'} as Record<string,string>)[key];
+ globalThis.fetch=(async(input:RequestInfo|URL,init?:RequestInit)=>{
+  const url=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url);
+  const body=typeof init?.body==='string'?JSON.parse(init.body):{};
+  const reply=(data:unknown)=>new Response(JSON.stringify(data),{headers:{'Content-Type':'application/json'}});
+  if(url.pathname.endsWith('/platform_default_admin_login_get'))return reply({adminLiffId:'2010791619-TestAdmin',version:1});
+  if(url.pathname.endsWith('/platform_business_context_v2'))return reply(body.p_slug===b.slug?b:a);
+  if(url.pathname.includes('/rpc/platform_')&&url.pathname.includes('member_join_admin_notice')){
+    calls.push({name:url.pathname.split('/').at(-1)!,body});
+    return reply(null);
+  }
+  return err('unexpected path '+url.pathname);
+ }) as typeof fetch;
+ try{
+  const handler=businessHandler('scheduled-grant-messages',async()=>{
+   const db=createClient('https://runtime-fixture.supabase.co','fixture',{auth:{autoRefreshToken:false,persistSession:false}});
+   const otherTenant='99999999-9999-4999-8999-999999999999',id='30000000-0000-4000-8000-000000000003';
+   await db.rpc('platform_queue_member_join_admin_notices',{p_tenant_id:otherTenant,p_limit:20});
+   await db.rpc('platform_claim_member_join_admin_notices',{p_tenant_id:otherTenant,p_limit:10});
+   await db.rpc('platform_read_member_join_admin_notice',{p_tenant_id:otherTenant,p_id:id,p_attempt:1});
+   await db.rpc('platform_finish_member_join_admin_notice',{p_tenant_id:otherTenant,p_id:id,p_attempt:1,p_result:'cancelled'});
+   return Response.json({ok:true});
+  });
+  const request=(business:string)=>new Request('https://backend.test',{method:'POST',body:JSON.stringify({business})});
+  const responses=await Promise.all([handler(request(a.slug)),handler(request(b.slug))]);
+  assert(responses.every(r=>r.status===200));assert(calls.length===8);
+  for(const tenant of [a.id,b.id])assert(calls.filter(c=>c.body.p_tenant_id===tenant).length===4);
+  assert(calls.every(c=>Object.hasOwn(c.body,'p_tenant_id')&&!Object.hasOwn(c.body,'recipient')&&!Object.hasOwn(c.body,'message')));
+ }finally{Deno.env.get=previousEnv;globalThis.fetch=previousFetch;}
+});

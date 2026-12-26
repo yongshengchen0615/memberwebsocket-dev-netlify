@@ -156,3 +156,32 @@ for(const input of [
   await expect(page.locator('#memberView')).toBeVisible();
   await expect(page).toHaveURL(url);
 });
+
+for(const scenario of [{width:320,height:720,theme:'light'},{width:390,height:844,theme:'dark'},{width:1280,height:800,theme:'light'}]){
+ test(`AC444-001 first missing join field visible and focused on ${scenario.width}px ${scenario.theme}`,async({page})=>{
+  await page.setViewportSize({width:scenario.width,height:scenario.height});
+  await page.emulateMedia({colorScheme:scenario.theme,reducedMotion:'reduce'});
+  await page.goto(base+'/member-join');
+  await page.evaluate(theme=>{document.documentElement.dataset.theme=theme},scenario.theme);
+  await expect(page.locator('#profileSetupView')).toBeVisible();
+  await page.locator('#saveProfileButton').click();
+  await expect(page.locator('#profileSurname')).toBeFocused();
+  await expect(page.locator('#profileSurname')).toHaveAttribute('aria-invalid','true');
+  const group=page.locator('.profile-field.join-field-invalid');
+  await expect(group).toHaveCount(1);
+  await expect(group.locator('#profileInlineValidation')).toContainText('姓氏');
+  expect(await group.evaluate(el=>{
+   const b=el.getBoundingClientRect();return b.left>=0&&b.right<=window.innerWidth&&b.top>=0&&b.bottom<=window.innerHeight
+  })).toBe(true);
+  await expect(group).toHaveCSS('animation-name','none');
+  expect(await page.evaluate(()=>qaJoinCalls.filter(x=>x.action==='user.member.profile.save').length)).toBe(0);
+  await page.locator('#profileSurname').fill('王');
+  await expect(page.locator('#profileSurname')).not.toHaveAttribute('aria-invalid','true');
+  await page.locator('#saveProfileButton').click();
+  await expect(page.locator('#profileSalutation')).toBeFocused();
+  await page.locator('#profileSalutation').selectOption('mr');
+  await page.locator('#saveProfileButton').click();
+  await expect(page.locator('#profileBirthdayPickerButton')).toBeFocused();
+  await expect(page.locator('#profileBirthdayPickerButton')).toHaveAttribute('aria-describedby',/profileBirthdayHint.*profileInlineValidation/);
+ });
+}
