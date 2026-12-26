@@ -265,3 +265,38 @@ test('R3 point practice with two bookings never preselects a rehearsal choice fo
   assert.equal(calls.filter(c=>c.operation==='member.redeem').length,0);
  } finally {dom.window.close();}
 });
+
+for(const exit of ['pagehide','business:features-changed','revoked','member-change']){
+ test('R3 point draft restoration follows the current member and permissions on '+exit,async()=>{
+  const {dom,w,calls}=await pointFixture([booking('A'),booking('B')],true);
+  try {
+   const find=selector=>w.document.querySelector(selector);
+   let access=true,member='fixture';
+   w.MemberSystem={getSession:()=>({idToken:member})};
+   w.BusinessContext={allows:()=>access};
+   find('[data-ticket-select]').click();
+   find('.ticket-overview-use').click();
+   find('[data-ticket-booking-choice] select').value='A';
+   find('.ticket-batch-cancel').click();
+   assert.equal(w.NativePointRedeemPractice.start(()=>true),true);
+   find('[data-ticket-select]').click();
+   find('.ticket-overview-use').click();
+   find('[data-ticket-booking-choice] select').value='B';
+   if(exit==='revoked')access=false;
+   if(exit==='member-change')member='different-member';
+   if(exit==='pagehide')w.dispatchEvent(new w.PageTransitionEvent('pagehide',{persisted:true}));
+   else w.dispatchEvent(new w.Event('business:features-changed'));
+   assert.ok(find('#ticketBatchModal').classList.contains('hidden'));
+   assert.equal(find('[data-ticket-booking-choice] select'),null);
+   const restore=access&&member==='fixture';
+   if (restore) assert.equal(find('[data-ticket-select]').checked,true);
+   else assert.equal(find('[data-ticket-select]'),null,'stale controls must be discarded');
+   assert.equal(find('.ticket-overview-use').disabled,!restore);
+   if(restore){
+    find('.ticket-overview-use').click();
+    assert.equal(find('[data-ticket-booking-choice] select').value,'A');
+   }
+   assert.equal(calls.filter(c=>c.operation==='member.redeem').length,0);
+  } finally {dom.window.close();}
+ });
+}

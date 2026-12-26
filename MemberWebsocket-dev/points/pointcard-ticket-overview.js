@@ -68,7 +68,15 @@
     window.TicketBookingChoice.endPractice(modal?.querySelector('[data-ticket-booking-choice]'),restoreDraft);
     state.selected=new Set();expandedReservationTickets.clear();
     if(restoreDraft){state.selected=new Set(previous.selected);for(const key of previous.expanded)expandedReservationTickets.add(key);}
-    overviewError('');if(restore)render();
+    overviewError('');
+    if (restoreDraft) {
+      render();
+    } else {
+      // Invalidate stale practice controls until the next authorised snapshot.
+      groups?.replaceChildren();
+      updateSummary(0,0);
+      updateSelection();
+    }
   }
   const invalidPractice=()=>{if(practice&&!practiceValid()){stopPractice(practice.scope===practiceScope());return true;}return false;};
   function simulatePracticeLocation(){
@@ -1098,7 +1106,9 @@
 
   if(window.NativePointRedeemTutorialEnabled===true){
     window.NativePointRedeemPractice=Object.freeze({start:startPractice,stop:stopPractice});
-    for(const name of ['member:access-ended','business:features-changed','pagehide'])window.addEventListener(name,()=>stopPractice(false));
+    window.addEventListener('member:access-ended',()=>stopPractice(false));
+    window.addEventListener('business:features-changed',()=>stopPractice());
+    window.addEventListener('pagehide',event=>stopPractice(event.persisted===true));
     window.addEventListener('keydown',event=>{if(practice&&event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();stopPractice();}},true);
   }
   window.addEventListener('pagehide', stopLiveLocation);
