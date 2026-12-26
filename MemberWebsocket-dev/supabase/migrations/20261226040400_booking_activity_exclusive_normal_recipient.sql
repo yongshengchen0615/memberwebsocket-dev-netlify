@@ -47,7 +47,7 @@ BEGIN
  d:=pg_get_functiondef(format('%I.complete_booking_with_rewards_base(uuid,timestamptz,text,text)',p_schema)::regprocedure);
  IF strpos(d,'booking_activity_exclusive_normal_primary')=0 THEN
   anchor:=format('select primary_technician_id into v_primary_technician_id from %I.booking_settings where id=1;',p_schema);
-  d:=platform_private.booking_roster_replace_once(d,anchor,
+  d:=platform_private.friend_booking_bonus_replace_once(d,anchor,
    format('select platform_private.booking_activity_exclusive_normal_primary(%L,p_booking_id) into v_primary_technician_id;',p_schema));
   anchor:=format($old$  select primary_technician_id
     into v_primary_technician_id
@@ -57,7 +57,7 @@ BEGIN
   -- settings lock. A changed designation causes a conflict instead of silently
   -- awarding against a different selection. Existing ineligible friend
   -- handling below still completes without reward rather than crediting owner.
-  d:=platform_private.booking_roster_replace_once(d,anchor,format($new$  IF NOT v_companion_blocked THEN
+  d:=platform_private.friend_booking_bonus_replace_once(d,anchor,format($new$  IF NOT v_companion_blocked THEN
     BEGIN
      PERFORM 1 FROM %1$I.booking_settings WHERE id=1 FOR SHARE NOWAIT;
      IF v_primary_technician_id IS DISTINCT FROM platform_private.booking_activity_exclusive_normal_primary(%2$L,p_booking_id)
@@ -69,7 +69,7 @@ BEGIN
  END IF;
  d:=pg_get_functiondef(format('%I.booking_companion_primary_preview(uuid[])',p_schema)::regprocedure);
  IF strpos(d,'booking_activity_exclusive_normal_primary')=0 THEN
-  d:=platform_private.booking_roster_replace_once(d,'cfg.primary_technician_id,false)',
+  d:=platform_private.friend_booking_bonus_replace_once(d,'cfg.primary_technician_id,false)',
    format('platform_private.booking_activity_exclusive_normal_primary(%L,b.id),false)',p_schema));
   EXECUTE d;
  END IF;
