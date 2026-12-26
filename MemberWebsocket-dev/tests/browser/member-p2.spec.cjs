@@ -415,6 +415,9 @@ test('R2 keyboard can open practice explanation and Tab onward to the next contr
 test('R3 original member read-only tutorial uses live disclosures and preserves real account draft',async({page})=>{
  await page.setViewportSize({width:390,height:844});await openMember(page);
  const widget=page.locator('[data-member-monthly-tier-widget]'),history=page.locator('#memberReceivedBookingHistory');
+ await page.addScriptTag({url:base+'/member/native-readonly-tour.js'});
+ await page.addScriptTag({url:base+'/member/monthly-tier-benefits.js'});
+ await page.evaluate(()=>{const original=MemberSystem.request;MemberSystem.request=async(c,t,k,action,payload={})=>{if(action!=='user.member.monthly-tier-benefits')return original(c,t,k,action,payload);p2Calls.push({action,payload});return {month:'2026-12',tiers:[{key:'general',label:'一般會員',styleKey:'forest',offers:[]},{key:'silver',label:'銀級會員',styleKey:'lavender',offers:[]}]};};return MemberMonthlyTierBenefits.bind(document.querySelector('[data-member-monthly-tier-widget]'),{supabaseUrl:location.origin,business:'QA'},'fixture',{lineUserId:'QA-A',tierKey:'general',status:'active',profileComplete:true},'member');});
  await expect(widget.locator('summary')).toBeVisible();await expect(history.locator('summary')).toBeVisible();
  await page.evaluate(()=>{document.getElementById('allProfileSurname').value='未送出草稿';});
  const initial=await page.evaluate(()=>({tier:document.querySelector('[data-member-monthly-tier-widget]').open,history:document.getElementById('memberReceivedBookingHistory').open}));
@@ -428,10 +431,13 @@ test('R3 original member read-only tutorial uses live disclosures and preserves 
  await expect(page.locator('#memberTourTitle')).toContainText('本月階級');
  await widget.locator('summary').click();await expect(widget).toHaveAttribute('open','');
  await expect(page.locator('#memberTourTitle')).toContainText('受預約紀錄');
+ const silver=widget.locator('[data-member-monthly-tier-tabs] button[data-tier-key="silver"]');await silver.click();await expect(silver).toHaveAttribute('aria-pressed','true');
+ expect(await page.evaluate(()=>document.getElementById('allProfileEditForm').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})))).toBe(false);
  await history.locator('summary').click();await expect(history).toHaveAttribute('open','');
  await expect(history.getByRole('listitem')).toHaveText('2026-12-01　09:30　已完成');
  await page.locator('#memberTourDismiss').click();await expect(page.locator('#memberTourDialog')).toBeHidden();
  expect(await page.evaluate(()=>({tier:document.querySelector('[data-member-monthly-tier-widget]').open,history:document.getElementById('memberReceivedBookingHistory').open}))).toEqual(initial);
  expect(await page.locator('#allProfileSurname').inputValue()).toBe('未送出草稿');
- expect(await page.evaluate(()=>p2Calls)).toEqual([{action:'member.received-bookings.list',payload:{}}]);
+ await expect(widget.locator('[data-member-monthly-tier-tabs] button[data-tier-key="general"]')).toHaveAttribute('aria-pressed','true');
+ expect(await page.evaluate(()=>p2Calls)).toEqual([{action:'user.member.monthly-tier-benefits',payload:{}},{action:'member.received-bookings.list',payload:{}}]);
 });

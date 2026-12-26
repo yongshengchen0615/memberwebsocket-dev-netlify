@@ -221,3 +221,6 @@
 .member-practice-picker button,.member-practice-field .date-picker-trigger{min-height:44px;white-space:normal;overflow-wrap:anywhere;}
 .member-practice-field .date-picker-trigger{width:100%;}
 @media(max-width:480px){.member-tour-dialog.member-tour-practice{padding:16px;}}
+
+/* Native read-only teaching hint in the original document flow. */
+.member-tour-dialog.member-native-inline { position: relative; inset: auto; width: 100%; max-height: none; box-sizing: border-box; margin: 12px 0; overflow: visible; box-shadow: none; }

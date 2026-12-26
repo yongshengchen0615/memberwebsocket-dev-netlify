@@ -121,6 +121,7 @@
       if (manualPractice && active && event.target instanceof Node && !ui.memberTourDialog.contains(event.target)) ui.memberTourTitle.focus({preventScroll:true});
     }, true);
     ui.memberTourDialog.addEventListener('keydown', (event) => {
+      if (!active) return; // Native page adapters own their non-modal hint.
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close('dismiss'); }
       if (event.key !== 'Tab') return;
       const focusable = Array.from(ui.memberTourDialog.querySelectorAll('button,a[href],input,select,textarea,summary,[tabindex="0"]')).filter(button=>!button.disabled&&!button.closest('[hidden],.hidden'));
@@ -415,6 +416,10 @@
     const grant={member:'membership',memberSetup:'membership',memberTerms:'membership',points:'points',event:'events',calendar:'calendar',booking:'booking'}[activeSurface];
     if(trigger&&window.BusinessContext?.allows&&grant&&window.BusinessContext.allows(grant)===false)return false;
     if(trigger&&activeSurface==='calendar'&&window.CalendarNativeTutorial)return window.CalendarNativeTutorial.open(trigger);
+    if(trigger&&activeSurface==='member'&&window.MemberNativeReadOnlyTour) {
+      const identity=verifiedIdentity,scope=verifiedScope;
+      return window.MemberNativeReadOnlyTour.open(trigger,()=>Boolean(identity)&&!accessEnded&&verifiedIdentity===identity&&verifiedScope===scope&&currentScope()===scope&&activeSurface==='member'&&window.BusinessContext?.allows?.('membership')!==false);
+    }
     STEPS=SURFACES[activeSurface];
     manualSnapshotPolicy=null;
     const first=findStep(0,1),journey=trigger&&window.MemberPractice?.buildPracticeJourney(activeSurface,practiceCapability);
