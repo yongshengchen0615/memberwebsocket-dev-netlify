@@ -778,13 +778,32 @@ test('frontdesk edit changes service plus technician atomically, sends only scop
   await sql("update platform_private.technician_schedules set work_start_time=case when technician_id=$2 then '08:00'::time else '18:00'::time end,work_end_time=case when technician_id=$2 then '12:00'::time else '22:00'::time end where tenant_id=$1",[t.id,a]);
   await h.db.exec(source('20261226031000_booking_activity_exclusive_settings.sql'));
   await sql('update SHOP.booking_settings set primary_technician_ids=array[$1,$2]::uuid[] where id=1',[a,b]);
-  // The historic frontdesk fixture has the real planner, but does not
-  // load the unrelated nonmember phone writer. Apply the exact current
-  // planner-changing migration section and its original guarded helper.
+  // This fixture predates the shared phone writer. Install its private
+  // prerequisites as complete statements, without unrelated provisioning
+  // or public APIs. Always execute the entire #505 migration unchanged.
+  const beforeInstaller=async(name,installer)=>{
+   const script=source(name);
+   const boundary='create function platform_private.'+installer+'(';
+   const cut=script.indexOf(boundary);
+   assert.ok(cut>0&&cut===script.lastIndexOf(boundary),'unexpected installer boundary: '+name);
+   await h.db.exec(script.slice(0,cut));
+  };
   if(!(await sql("select to_regprocedure('platform_private.booking_roster_replace_once(text,text,text)') is not null ready"))[0].ready)
-   await h.db.exec(source('20261204204600_booking_roster_internal_base_writers.sql').split('create function platform_private.install_booking_roster_internal_base_writers')[0]);
-  const phone505=source('20261226040800_booking_activity_exclusive_admin_phone.sql');
-  await h.db.exec(phone505.split(" d:=pg_get_functiondef('platform_private.admin_register_roster_booking")[0]+'END;\n$admin_phone$;');
+   await beforeInstaller('20261204204600_booking_roster_internal_base_writers.sql','install_booking_roster_internal_base_writers');
+  await beforeInstaller('20261211224909_admin_roster_phone_registration.sql','install_admin_roster_registration');
+  const native=source('20261220123000_root_native_phone_registration.sql');
+  const end='END $roster$;';
+  const stop=native.indexOf(end);
+  assert.ok(stop>0&&stop===native.lastIndexOf(end),'expected a single native roster installation');
+  await h.db.exec(native.slice(0,stop+end.length));
+  const merchant='platform_private.admin_register_roster_booking(uuid,text,text,date,time,text,text,text,jsonb,text)';
+  const core='platform_private.phone_registration_roster_core(uuid,text,text,date,time,text,text,text,jsonb,text,boolean)';
+  const definition=async signature=>(await sql('select pg_get_functiondef($1::regprocedure) body',[signature]))[0].body;
+  const wrapper=await definition(merchant);
+  assert.match(wrapper,/phone_registration_roster_core\(/);
+  await h.db.exec(source('20261226040800_booking_activity_exclusive_admin_phone.sql'));
+  assert.equal(await definition(merchant),wrapper,'frontdesk upgrade preserves the merchant wrapper');
+  assert.equal((await definition(core)).split('booking_activity_exclusive_admin_selected(').length,2);
   // Run the exact frontdesk product migration; preserve all previous assertions.
   await h.db.exec(source('20261226041100_booking_activity_exclusive_frontdesk_edits.sql'));
   const multiOptions=await call('options',{bookingId:exclusiveBooking});

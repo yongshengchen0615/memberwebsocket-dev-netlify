@@ -16,6 +16,8 @@ REVOKE ALL ON FUNCTION platform_private.booking_activity_exclusive_admin_selecte
 
 DO $admin_phone$
 DECLARE d text; anchor text;
+ merchant constant regprocedure:='platform_private.admin_register_roster_booking(uuid,text,text,date,time,text,text,text,jsonb,text)'::regprocedure;
+ core constant regprocedure:=to_regprocedure('platform_private.phone_registration_roster_core(uuid,text,text,date,time,text,text,text,jsonb,text,boolean)');
 BEGIN
  -- The existing planner already owns service eligibility, gender,
  -- civil-date/overnight grids, actual occupied intervals and phone holds.
@@ -26,7 +28,22 @@ BEGIN
   'select slot_interval_minutes,require_primary_technician,coalesce(platform_private.booking_activity_exclusive_admin_selected(primary_technician_ids,$3),primary_technician_id) as primary_technician_id');
  EXECUTE d;
 
- d:=pg_get_functiondef('platform_private.admin_register_roster_booking(uuid,text,text,date,time,text,text,text,jsonb,text)'::regprocedure);
+ -- Since 20261220123000 the merchant entry is an SQL wrapper. Patch the
+ -- underlying shared planner exactly once, without replacing that wrapper
+ -- or the private root/merchant authorization checks. Older installations
+ -- still have the PL/pgSQL body directly in the merchant entry.
+ d:=pg_get_functiondef(merchant);
+ IF core IS NOT NULL THEN
+  IF strpos(d,'platform_private.phone_registration_roster_core(')=0 OR strpos(d,'p_admin_note,false)')=0
+   THEN RAISE EXCEPTION 'BOOKING_EXCLUSIVE_PHONE_WRAPPER_DRIFT'; END IF;
+  d:=pg_get_functiondef(core);
+  IF strpos(d,$auth$if p_native_root is not true then
+ execute format('select true from %I.admins where line_user_id=$1 and role=''admin'' and status=''active'' for share',s)
+  into actor_active using p_actor;
+ if actor_active is not true then raise exception 'ADMIN_REQUIRED';end if;
+ end if;$auth$)=0
+   THEN RAISE EXCEPTION 'BOOKING_EXCLUSIVE_PHONE_AUTH_DRIFT'; END IF;
+ END IF;
  anchor:='if party>least(cfg.max_party_size,10) then raise exception ''INVALID_PARTY_SIZE'';end if;';
  d:=platform_private.booking_roster_replace_once(d,anchor,anchor||$actual$
  if cfg.require_primary_technician and cardinality(cfg.primary_technician_ids)>1 then
