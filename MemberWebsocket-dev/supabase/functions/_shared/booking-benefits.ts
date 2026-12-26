@@ -24,7 +24,7 @@ export async function loadBookingBenefits(db: SupabaseClient, member: any, tier:
   const tierEnabled=(db as any).businessEntitlements?.membershipTierEnabled !== false;
   const allowed=(feature:string)=>!features||features[feature]===true;
   if (!['points','events','calendar'].some(allowed)) {
-    return {asOf:new Date().toISOString(),items:[],eventTicketMaxPerDay:1,pointTicketMaxPerRedemption:1,eventTicketRemaining:null};
+    return {asOf:new Date().toISOString(),items:[],eventTicketMaxPerDay:1,pointTicketMaxPerRedemption:1,pointTicketRemaining:null,eventTicketRemaining:null};
   }
   const empty={data:[],error:null};
   // Member and tier are resolved by the authenticated handler, never the body.
@@ -94,6 +94,14 @@ export async function loadBookingBenefits(db: SupabaseClient, member: any, tier:
     tierEnabled ? tierSettings.data?.event_tickets_per_day : 0);
   const pointTicketMaxPerRedemption = effectiveTicketCap(pointSettings.data?.max_tickets_per_redemption,
     tierEnabled ? tierSettings.data?.point_tickets_per_use : 0);
+  // Keep the legacy settings key. The same limit applies across every
+  // booking on the selected Taipei date, including direct redemptions.
+  const pointDailyUsage = allowed('points') && pointTicketMaxPerRedemption > 0 && bookingDate
+    ? db.rpc('booking_point_ticket_daily_usage', {
+        p_member_id: String(member.id), p_booking_date: bookingDate,
+        p_exclude_booking_id: currentBookingId || null,
+      })
+    : Promise.resolve(null);
   const dailyUsage = allowed('events') && eventTicketMaxPerDay > 0 && bookingDate
     ? db.rpc('booking_event_ticket_daily_usage', {
         p_member_id: String(member.id), p_booking_date: bookingDate,
@@ -106,7 +114,7 @@ export async function loadBookingBenefits(db: SupabaseClient, member: any, tier:
   const pendingPointTicketIds = [...new Set(
     (pendingPointSelections.data || []).filter((row: any) => row.benefit_kind === 'points').map((row: any) => String(row.benefit_ref || '')).filter(Boolean)
   )];
-  const [pointBalancesResult, reservationTicketsResult, dayUsage] = await Promise.all([
+  const [pointBalancesResult, reservationTicketsResult, dayUsage, pointUsage] = await Promise.all([
     pointCardIds.length
       ? db.from('point_balances')
           .select('point_card_id,stamps')
@@ -119,8 +127,11 @@ export async function loadBookingBenefits(db: SupabaseClient, member: any, tier:
           .eq('member_id', String(member.id))
           .in('ticket_id', pendingPointTicketIds)
       : Promise.resolve({ data: [], error: null }),
-    dailyUsage,
+    dailyUsage, pointDailyUsage,
   ]);
+  if (pointUsage?.error) throw pointUsage.error;
+  if (pointUsage && (!Number.isSafeInteger(pointUsage.data) || pointUsage.data < 0)) throw new Error('BOOKING_POINT_DAILY_USAGE_INVALID');
+  const pointTicketRemaining = pointUsage ? remainingTicketCount(pointTicketMaxPerRedemption, pointUsage.data) : null;
   if (dayUsage?.error) throw dayUsage.error;
   if (dayUsage && (!Number.isInteger(dayUsage.data) || dayUsage.data < 0)) throw new Error('BOOKING_EVENT_DAILY_USAGE_INVALID');
   const eventTicketRemaining = dayUsage ? remainingTicketCount(eventTicketMaxPerDay, dayUsage.data) : null;
@@ -239,6 +250,7 @@ export async function loadBookingBenefits(db: SupabaseClient, member: any, tier:
     asOf: new Date().toISOString(),
     eventTicketMaxPerDay,
     pointTicketMaxPerRedemption,
+    pointTicketRemaining,
     eventTicketRemaining,
     items: [
       ...points.map((offer) => {
@@ -274,7 +286,7 @@ export async function loadBookingBenefits(db: SupabaseClient, member: any, tier:
           requiresLocation: locationRestricted,
           // Booking selection records intent; only direct ticket redemption requires GPS.
           selectable: hasTicket && hasEnoughPoints && !reservedForOtherBooking, selectionId: offer.ticketId,
-          conditionLabel: `${requiredServiceRequirementLabel ? `預約項目限制：${requiredServiceRequirementLabel} · ` : '預約項目限制：不限 · '}本卡可用 ${pointBalance} 點${otherBookingReserved > 0 ? ` · 其他預約已保留 ${otherBookingReserved} 點` : ''} · 此票券需 ${pointCost} 點 · ${pointTicketMaxPerRedemption === 0 ? '單次預約使用張數不限' : `單次預約最多使用 ${pointTicketMaxPerRedemption} 張`}${locationRestricted ? ' · 現場單獨使用需 GPS 定位' : ''}`,
+          conditionLabel: `${requiredServiceRequirementLabel ? `預約項目限制：${requiredServiceRequirementLabel} · ` : '預約項目限制：不限 · '}本卡可用 ${pointBalance} 點${otherBookingReserved > 0 ? ` · 其他預約已保留 ${otherBookingReserved} 點` : ''} · 此票券需 ${pointCost} 點 · ${pointTicketMaxPerRedemption === 0 ? '每日使用張數不限' : `每日最多使用 ${pointTicketMaxPerRedemption} 張`}${locationRestricted ? ' · 現場單獨使用需 GPS 定位' : ''}`,
           disabledReason: !hasTicket
             ? '目前沒有可核銷的票券'
             : !hasEnoughPoints

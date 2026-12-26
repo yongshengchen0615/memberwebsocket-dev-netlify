@@ -75,8 +75,9 @@ function mapDbError(error: any): ApiError {
     ["BOOKING_SLOT_TAKEN",409,"BOOKING_SLOT_TAKEN","選擇的技師在這段時間剛被預約，請選擇其他時間。"],
     ["INVALID_BOOKING_BENEFITS",400,"INVALID_BOOKING_BENEFITS","選用優惠資料格式不正確。"],
     ["EVENT_TICKET_ALREADY_REGISTERED",409,"EVENT_TICKET_ALREADY_REGISTERED","這張活動票券已在一般預約或快照模式登記，不能重複登記。"],
+    ["POINT_TICKET_DAILY_LIMIT_REACHED",409,"POINT_TICKET_DAILY_LIMIT_REACHED","當日集點卡票券已達上限，請減少勾選。"],
     ["EVENT_TICKET_DAILY_LIMIT_REACHED",409,"EVENT_TICKET_DAILY_LIMIT_REACHED","這個預約日期的票卷已達每日上限，請減少勾選或改選日期。"],
-    ["POINT_TICKET_SELECTION_LIMIT_EXCEEDED",409,"POINT_TICKET_SELECTION_LIMIT_EXCEEDED","已達集點卡單次票券上限，請減少勾選。"],
+    ["POINT_TICKET_SELECTION_LIMIT_EXCEEDED",409,"POINT_TICKET_SELECTION_LIMIT_EXCEEDED","已達集點卡每日票券上限，請減少勾選。"],
     ["BOOKING_BENEFIT_NOT_AVAILABLE",409,"BOOKING_BENEFIT_NOT_AVAILABLE","其中一項優惠目前已不可使用，請重新整理後再選擇。"],
     ["BOOKING_BENEFIT_LOCATION_REQUIRED",409,"BOOKING_BENEFIT_LOCATION_REQUIRED","其中一張票券需要定位核銷，無法綁定至預約自動核銷。"],
     ["BOOKING_REDEEMED_BENEFIT_SERVICE_REQUIRED",409,"BOOKING_REDEEMED_BENEFIT_SERVICE_REQUIRED","已核銷票券所需的服務項目不能移除。"],
@@ -514,8 +515,8 @@ async function validateBookingBenefitSelectionLimit(s: SupabaseClient, value: un
   const maxEvent=Number.isInteger(rawEvent)&&rawEvent>=0&&rawEvent<=50?rawEvent:1;
   const rawPoint=Number(pointSetting.data?.max_tickets_per_redemption??1);
   const maxPoint=Number.isInteger(rawPoint)&&rawPoint>=0&&rawPoint<=50?rawPoint:1;
-  if (maxEvent>0&&eventCount>maxEvent) throw new ApiError(409,"EVENT_TICKET_SELECTION_LIMIT_EXCEEDED",`活動票券每筆預約最多可選 ${maxEvent} 張。`);
-  if (maxPoint>0&&pointCount>maxPoint) throw new ApiError(409,"POINT_TICKET_SELECTION_LIMIT_EXCEEDED",`集點卡票券每筆預約最多可選 ${maxPoint} 張。`);
+  if (maxEvent>0&&eventCount>maxEvent) throw new ApiError(409,"EVENT_TICKET_SELECTION_LIMIT_EXCEEDED",`活動票券每日最多可選 ${maxEvent} 張。`);
+  if (maxPoint>0&&pointCount>maxPoint) throw new ApiError(409,"POINT_TICKET_SELECTION_LIMIT_EXCEEDED",`集點卡票券每日最多可選 ${maxPoint} 張。`);
   return benefits;
 }
 function reminderInput(body: Json) {

@@ -84,6 +84,7 @@ test('shared legacy ticket validation retains claim, service compatibility, cate
  assert.throws(()=>validate([{kind:'event',id:'unclaimed'}]),{code:'BOOKING_BENEFIT_NOT_AVAILABLE'});
  assert.throws(()=>validate([{kind:'event',id:'claim'}],{...context,booking:{items:[{serviceType:'足底'}]}}),{code:'BOOKING_BENEFIT_SERVICE_REQUIRED'});
  assert.throws(()=>validate([{kind:'event',id:'claim'}],{...context,catalog:{...context.catalog,eventTicketRemaining:0}}),{code:'EVENT_TICKET_DAILY_LIMIT_REACHED'});
+ assert.throws(()=>validate([{kind:'points',id:'point-one'}],{...context,catalog:{...context.catalog,pointTicketRemaining:0}}),{code:'POINT_TICKET_DAILY_LIMIT_REACHED'});
  assert.throws(()=>validate([{kind:'points',id:'point-one'},{kind:'points',id:'point-two'}]),{code:'POINT_TICKET_INSUFFICIENT_POINTS'});
  assert.throws(()=>validate([{kind:'points',id:'point-one'},{kind:'points',id:'point-two'}],
   {...context,catalog:{...context.catalog,pointTicketMaxPerRedemption:1}}),{code:'POINT_TICKET_SELECTION_LIMIT_EXCEEDED'});

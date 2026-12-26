@@ -107,7 +107,7 @@ test('benefit UI uses three grouped entitlement sections and exact selection ids
   assert.match(ui, /booking-benefit-group/);
   assert.match(ui, /dataset\.bookingBenefitKind/);
   assert.match(ui, /dataset\.bookingBenefitId/);
-  assert.match(source, /單次預約最多使用 \$\{pointTicketMaxPerRedemption\} 張/);
+  assert.match(source, /每日最多使用 \$\{pointTicketMaxPerRedemption\} 張/);
   assert.match(source, /會員條件：目前會員階級適用/);
 });
 

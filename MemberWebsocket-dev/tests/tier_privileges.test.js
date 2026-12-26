@@ -76,7 +76,9 @@ test('AC-004: ticket picker reads distinct category caps and the authoritative r
   assert.match(benefitCatalog, /select\('point_tickets_per_use,event_tickets_per_day'\)/);
   assert.match(benefitCatalog, /booking_event_ticket_daily_usage/);
   assert.match(picker, /eventLimit !== null && selectedEventCount\(\) >= eventLimit/);
-  assert.match(picker, /selectedPointCount\(\) >= pointTicketMaxPerRedemption/);
+  assert.match(benefitCatalog, /booking_point_ticket_daily_usage/);
+  assert.match(picker, /pointLimit !== null && selectedPointCount\(\) >= pointLimit/);
+  assert.match(picker, /nextPointRemaining !== pointTicketRemaining/);
   assert.match(picker, /nextEventRemaining !== eventTicketRemaining/);
 });
 

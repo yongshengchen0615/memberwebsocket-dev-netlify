@@ -90,8 +90,10 @@ test('snapshot respects member point-card aggregate point budget and admin ticke
   assert.match(source,/catalog\.pointTicketMaxPerRedemption/);
   assert.match(source,/catalog\.eventTicketMaxPerDay/);
   assert.match(source,/catalog\.usedTodayCount/);
+  assert.match(source,/catalog\.pointTicketRemaining/);
+  assert.match(source,/catalog\.eventTicketRemaining/);
   assert.match(source,/spent \+ needed > available/);
-  assert.match(source,/selectedPoints >= pointLimit/);
+  assert.match(source,/selectedPoints >= pointRemaining/);
   assert.match(source,/usedEventsToday \+ selectedEvents >= eventLimit/);
   assert.match(source,/input\.disabled = fixedBlocked \|\| Boolean\(reason\)/);
   assert.match(source,/pointLimit === 0 \? '不限張數'/);

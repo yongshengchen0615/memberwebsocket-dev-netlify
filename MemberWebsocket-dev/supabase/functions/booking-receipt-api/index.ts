@@ -131,8 +131,9 @@ function dbError(error:unknown):ApiError{
     ["LOCATION_REQUIRED",409,"LOCATION_REQUIRED","此票券需要有效 GPS 定位，請重新定位。"],
     ["BOOKING_BENEFIT_SERVICE_REQUIRED",409,"BOOKING_BENEFIT_SERVICE_REQUIRED","其中一張票券不符合本次實際服務項目，請重新核對票券。"],
     ["POINT_TICKET_INSUFFICIENT_POINTS",409,"POINT_TICKET_INSUFFICIENT_POINTS","會員目前可用點數不足，請取消部分集點卡票券。"],
+    ["POINT_TICKET_DAILY_LIMIT_REACHED",409,"POINT_TICKET_DAILY_LIMIT_REACHED","當日集點卡票券已達上限，請減少勾選。"],
     ["EVENT_TICKET_DAILY_LIMIT_REACHED",409,"EVENT_TICKET_DAILY_LIMIT_REACHED","會員今日活動票券使用張數已達上限。"],
-    ["TICKET_BATCH_LIMIT_EXCEEDED",409,"TICKET_BATCH_LIMIT_EXCEEDED","本次選用的集點卡票券超過單次核銷上限。"],
+    ["TICKET_BATCH_LIMIT_EXCEEDED",409,"TICKET_BATCH_LIMIT_EXCEEDED","本次選用的集點卡票券超過每日核銷上限。"],
     ["INSUFFICIENT_POINTS",409,"INSUFFICIENT_POINTS","會員目前點數不足，無法核銷所選集點卡票券。"],
     ["TICKET_NOT_AVAILABLE",409,"BOOKING_BENEFIT_NOT_AVAILABLE","其中一張集點卡票券已不可使用。"],
     ["CLAIM_NOT_AVAILABLE",409,"BOOKING_BENEFIT_NOT_AVAILABLE","其中一張活動票券已不可使用。"],
@@ -476,12 +477,14 @@ async function snapshotGeoTicketPreview(
 async function accessibleBenefitCatalog(supabase:SupabaseClient,member:any,currentBookingId="",location:unknown=null):Promise<Json>{
   const tierResult=await supabase.rpc("current_tier_key",{p_member_id:member.id});
   if(tierResult.error) throw dbError(tierResult.error);
+  const today=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Taipei",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
   const raw=await loadBookingBenefits(
     supabase,
     member,
     String(tierResult.data||"general"),
-    new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Taipei",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date()),
+    today,
     currentBookingId,
+    today,
   );
   const items=(Array.isArray(raw?.items)?raw.items:[])
     .filter((item:any)=>["points","event"].includes(String(item?.kind||"")))
@@ -531,7 +534,6 @@ async function accessibleBenefitCatalog(supabase:SupabaseClient,member:any,curre
         :item.conditionLabel};
   });
   const snapshotItems=await snapshotGeoTicketPreview(supabase,String(member.id),snapshotCandidates,location);
-  const today=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Taipei",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
   const dayStart=new Date(today+"T00:00:00+08:00");
   const dayEnd=new Date(dayStart.getTime()+86400000);
   const used=await supabase.from("event_ticket_claims")
@@ -542,6 +544,8 @@ async function accessibleBenefitCatalog(supabase:SupabaseClient,member:any,curre
   return {
     asOf:raw?.asOf||new Date().toISOString(),
     usedTodayCount:Math.max(0,Number(used.count||0)),
+    eventTicketRemaining:raw?.eventTicketRemaining ?? null,
+    pointTicketRemaining:raw?.pointTicketRemaining ?? null,
     eventTicketMaxPerDay:selectionLimit(raw?.eventTicketMaxPerDay),
     pointTicketMaxPerRedemption:selectionLimit(raw?.pointTicketMaxPerRedemption),
     items:snapshotItems,
@@ -676,7 +680,7 @@ async function snapshotRequestedBenefitOptions(
     const businessFailures=[
       "BOOKING_BENEFIT_NOT_AVAILABLE","BOOKING_BENEFIT_RESERVED",
       "BOOKING_BENEFIT_LOCATION_REQUIRED","MEMBERSHIP_REQUIRED",
-      "POINT_TICKET_INSUFFICIENT_POINTS","EVENT_TICKET_DAILY_LIMIT_REACHED",
+      "POINT_TICKET_INSUFFICIENT_POINTS","POINT_TICKET_DAILY_LIMIT_REACHED","EVENT_TICKET_DAILY_LIMIT_REACHED",
       "TICKET_BATCH_LIMIT_EXCEEDED",
     ];
     const failure=String(eligible.error?.message||"");

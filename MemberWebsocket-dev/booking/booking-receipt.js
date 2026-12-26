@@ -447,7 +447,13 @@
       };
       const pointLimit = normalizeLimit(catalog.pointTicketMaxPerRedemption);
       const eventLimit = normalizeLimit(catalog.eventTicketMaxPerDay);
-      const usedEventsToday = Math.max(0, Number(catalog.usedTodayCount) || 0);
+      // The server counts both reservations and redemptions. Older replies
+      // only included redeemed event tickets. Never subtract a use twice.
+      const pointRemaining = Number.isInteger(catalog.pointTicketRemaining)
+        ? Math.max(0, Math.min(pointLimit, catalog.pointTicketRemaining)) : pointLimit;
+      const usedEventsToday = Number.isInteger(catalog.eventTicketRemaining)
+        ? Math.max(0, eventLimit - catalog.eventTicketRemaining)
+        : Math.max(0, Number(catalog.usedTodayCount) || 0);
       const itemByKey = new Map(items.filter(item => item.selectionId)
         .map(item => [String(item.kind) + ':' + String(item.selectionId), item]));
       items.forEach(item => {
@@ -549,14 +555,14 @@
               const available = Math.max(0, Number(ticket.pointBalance) || 0);
               const spent = spendByCard.get(cardKey) || 0;
               const needed = Math.max(0, Number(ticket.pointCost) || 0);
-              if (pointLimit > 0 && selectedPoints >= pointLimit) {
-                reason = '已達管理端設定的單次上限 ' + pointLimit + ' 張，請先取消其他票券。';
+              if (pointLimit > 0 && selectedPoints >= pointRemaining) {
+                reason = '集點卡券每日上限 ' + pointLimit + ' 張，今天已無剩餘額度。';
               } else if (spent + needed > available) {
                 reason = '點數不足：剩餘可用 ' + Math.max(0, available - spent) + ' 點，此票券需要 ' + needed + ' 點。';
               }
             } else if (ticket.kind === 'event' && eventLimit > 0 &&
                        usedEventsToday + selectedEvents >= eventLimit) {
-              reason = '已達管理端設定的每日上限 ' + eventLimit + ' 張（今日已用 ' + usedEventsToday + ' 張）。';
+              reason = '已達管理端設定的每日上限 ' + eventLimit + ' 張（今日已用或預留 ' + usedEventsToday + ' 張）。';
             }
           }
           input.disabled = fixedBlocked || Boolean(reason);
@@ -580,8 +586,8 @@
             return card.title + '預計扣 ' + amount + ' 點（可用 ' + card.balance + ' 點）';
           });
           const limits = [
-            window.BusinessContext?.allows?.('points')!==false?'集點卡單次 ' + (pointLimit === 0 ? '不限張數' : '最多 ' + pointLimit + ' 張'):'',
-            window.BusinessContext?.allows?.('events')!==false?'票卷今日' + (eventLimit === 0 ? '不限張數' : '剩餘 ' + Math.max(0, eventLimit - usedEventsToday) + ' 張'):'',
+            window.BusinessContext?.allows?.('points')!==false?'集點卡券今日' + (pointLimit === 0 ? '不限張數' : '剩餘 ' + Math.max(0, pointRemaining - selectedPoints) + ' 張'):'',
+            window.BusinessContext?.allows?.('events')!==false?'票卷今日' + (eventLimit === 0 ? '不限張數' : '剩餘 ' + Math.max(0, eventLimit - usedEventsToday - selectedEvents) + ' 張'):'',
           ].filter(Boolean).join('；');
           selectionSummary.textContent = checked.length
             ? '本次已選擇 ' + checked.length + ' 張票券；' + (budgets.length ? '預計扣點：' + budgets.join('、') + '。' : '') +
@@ -605,8 +611,8 @@
         const cardKey = String(item?.cardId || item?.cardTitle || item?.selectionId);
         const overBudget = checkbox.dataset.snapshotKind === 'points' &&
           (pointSum.get(cardKey) || 0) > Math.max(0, Number(item?.pointBalance) || 0);
-        if (overBudget || (pointLimit > 0 && pointPicks.length > pointLimit) ||
-            (eventLimit > 0 && usedEventsToday + eventPicks.length > eventLimit)) {
+        if (overBudget || (checkbox.dataset.snapshotKind === 'points' && pointLimit > 0 && pointPicks.length > pointRemaining) ||
+            (checkbox.dataset.snapshotKind === 'event' && eventLimit > 0 && usedEventsToday + eventPicks.length > eventLimit)) {
           checkbox.checked = false;
           resetTicketRequest();
         }

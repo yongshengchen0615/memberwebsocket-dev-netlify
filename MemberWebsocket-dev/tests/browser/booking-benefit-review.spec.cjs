@@ -393,7 +393,7 @@ test('AC-TYPED-TICKET-LIMITS: point and daily event allowances are separate and 
   await page.evaluate(() => {
     window.MemberUI = { ...window.MemberUI, pointCardStyleKey: () => 'citrus' };
     window.BookingSystem.bookingBenefits = async () => ({
-      pointTicketMaxPerRedemption:2, eventTicketMaxPerDay:3, eventTicketRemaining:1,
+      pointTicketMaxPerRedemption:3, pointTicketRemaining:2, eventTicketMaxPerDay:3, eventTicketRemaining:1,
       items: [
         ...['A','B','C'].map(id=>({kind:'points', id, selectionId:'P-'+id, title:'集點券 '+id,
           cardId:'CARD', selectable:true, pointCost:1, pointBalance:20})),
@@ -405,7 +405,7 @@ test('AC-TYPED-TICKET-LIMITS: point and daily event allowances are separate and 
   await page.evaluate(() => window.BookingBenefits.start({}, 'fixture'));
   const dialog = page.getByRole('dialog', { name:'選擇優惠', exact:true });
   const hint = dialog.locator('#bookingBenefitLimits');
-  await expect(hint).toContainText('集點卡單次最多 2 張');
+  await expect(hint).toContainText('集點卡每日最多 3 張，當日還可選 2 張集點卡券');
   await expect(hint).toContainText('活動票卷每日最多 3 張');
   await expect(hint).toContainText('當日還可選 1 張活動票卷');
   await dialog.getByRole('checkbox', { name:'本次預約使用集點券 A' }).check();
@@ -414,6 +414,7 @@ test('AC-TYPED-TICKET-LIMITS: point and daily event allowances are separate and 
   await dialog.getByRole('checkbox', { name:'本次預約使用活動票卷 A' }).check();
   await expect(dialog.getByRole('checkbox', { name:'本次預約使用活動票卷 B' })).toHaveCount(0);
   await expect(hint).toContainText('當日還可選 0 張活動票卷');
+  await expect(hint).toContainText('當日還可選 0 張集點卡券');
   expect(await page.evaluate(() => window.BookingBenefits.selectionPayload())).toEqual([
     {kind:'points',id:'P-A'}, {kind:'points',id:'P-B'}, {kind:'event',id:'E-A'},
   ]);

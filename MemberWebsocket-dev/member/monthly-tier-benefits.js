@@ -107,7 +107,7 @@
       }
       return [label, value, unit, '+', rule + ' 未設定活動專屬技師時不發放。', examples, '設定值 +' + value + unit];
     };
-    const ticketRule = '須符合票券條件。商家另設上限時，取較低值。'
+    const ticketRule = '同一天的預約與核銷共用額度。須符合票券條件，商家另設上限時取較低值。'
       + (bookingEnabled ? '預約用券另須符合活動專屬技師資格。' : '');
     const points = Number(perks.pointTicketsPerUse);
     const tickets = Number(perks.eventTicketsPerDay);
@@ -118,9 +118,9 @@
     const companion = Number(perks.companionBookingBonusPercent);
     const extra = Number(perks.activityBonusPoints);
     return [
-      ['集點卡單次最多使用', points, ' 張', '',
+      ['集點卡券每日最多使用', points, ' 張', '',
         ticketRule,
-        [[('持有 ' + (points + 1) + ' 張'), ('本次最多 ' + points + ' 張')]]],
+        [['當日已預留 1 張', '當日最多再使用 ' + (points - 1) + ' 張']]],
       ['每日最多使用活動票卷', tickets, ' 張', '',
         ticketRule,
         [['今天已使用 ' + tickets + ' 張', '今天不能再使用']]],

@@ -106,7 +106,7 @@ test('AC446-UI-002: same member rebinding after module changes discards stale ex
     window.MemberSystem.request = async ()=>{window.qaCalls++;return data;};
     await window.MemberMonthlyTierBenefits.bind(root,config,'synthetic-token',profile,'member');
   }, {features:api.tenant.features, data});
-  await expect(items.locator('dt')).toHaveText(['集點卡單次最多使用','每日最多使用活動票卷']);
+  await expect(items.locator('dt')).toHaveText(['集點卡券每日最多使用','每日最多使用活動票卷']);
   await expect(page.locator('.member-monthly-tier-progress')).toHaveText(/還差 120 分鐘/);
   await items.first().locator('summary').click();
   await expect(items.first().locator('p')).toContainText('較低');

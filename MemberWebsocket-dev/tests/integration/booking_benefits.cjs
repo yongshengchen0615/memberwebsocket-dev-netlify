@@ -820,3 +820,28 @@ for (const { name, primaryTechnicianIds, requirement, retireGuestService, option
     } finally { w.close(); }
   });
 }
+
+test('AC447-002: a second booking sees the remaining point tickets; a competing change removes only excess picks', async()=>{
+  let remaining=1;
+  const h=fixture(async()=>({eventTicketMaxPerDay:2,eventTicketRemaining:1,
+    pointTicketMaxPerRedemption:2,pointTicketRemaining:remaining,items:[
+      ...['A','B'].map(id=>({kind:'points',id,selectionId:id,selectable:true,title:id,cardId:'C',pointCost:1,pointBalance:20})),
+      {kind:'event',id:'E',selectionId:'E',selectable:true,title:'活動'}]}));
+  try {
+    const ui=h.w.BookingBenefits;
+    const find=id=>h.el('bookingBenefitsList').querySelector('[data-booking-benefit-id="'+id+'"]');
+    const hint=()=>h.el('bookingBenefitLimits').textContent;
+    ui.setBookingDate('2026-12-26');h.start();await nextTurn();
+    assert.match(hint(),/集點卡每日最多 2 張，當日還可選 1 張/);
+    find('A').click();assert.equal(find('B'),null);find('E').click();
+    assert.match(hint(),/集點卡每日最多 2 張，當日還可選 0 張/);
+    remaining=0;ui.syncNow();await nextTurn();
+    assert.deepEqual(Array.from(ui.selectionPayload(),s=>s.id),['E']);
+    assert.equal(find('A'),null);
+    assert.match(h.el('bookingBenefitsStatus').textContent,/已取消勾選/);
+    remaining=2;ui.setBookingDate('2026-12-27');ui.syncNow();await nextTurn();
+    assert.match(hint(),/當日還可選 2 張集點卡券/);
+    find('A').click();find('B').click();
+    assert.deepEqual(Array.from(ui.selectionPayload(),s=>s.id),['E','A','B']);
+  } finally {h.close();}
+});

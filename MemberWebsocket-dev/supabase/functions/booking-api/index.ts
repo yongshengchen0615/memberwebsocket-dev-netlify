@@ -150,8 +150,9 @@ function mapDatabaseError(error: unknown): ApiError {
     ["BOOKING_COMPLETION_REQUIRES_SETTLEMENT", 409, "BOOKING_COMPLETION_CANONICAL_REQUIRED", "完成預約必須使用結算流程。"],
     ["INVALID_BOOKING_BENEFITS", 400, "INVALID_BOOKING_BENEFITS", "選用優惠資料格式不正確。"],
     ["EVENT_TICKET_ALREADY_REGISTERED", 409, "EVENT_TICKET_ALREADY_REGISTERED", "這張活動票券已在一般預約或快照模式登記，不能重複登記。"],
+    ["POINT_TICKET_DAILY_LIMIT_REACHED",409,"POINT_TICKET_DAILY_LIMIT_REACHED","當日集點卡票券已達上限，請減少勾選。"],
     ["EVENT_TICKET_DAILY_LIMIT_REACHED",409,"EVENT_TICKET_DAILY_LIMIT_REACHED","這個預約日期的票卷已達每日上限，請減少勾選或改選日期。"],
-    ["POINT_TICKET_SELECTION_LIMIT_EXCEEDED",409,"POINT_TICKET_SELECTION_LIMIT_EXCEEDED","已達集點卡單次票券上限，請減少勾選。"],
+    ["POINT_TICKET_SELECTION_LIMIT_EXCEEDED",409,"POINT_TICKET_SELECTION_LIMIT_EXCEEDED","已達集點卡每日票券上限，請減少勾選。"],
     ["BOOKING_BENEFIT_NOT_AVAILABLE", 409, "BOOKING_BENEFIT_NOT_AVAILABLE", "其中一項優惠目前已不可使用，請重新整理後再選擇。"],
     ["BOOKING_BENEFIT_LOCATION_REQUIRED", 409, "BOOKING_BENEFIT_LOCATION_REQUIRED", "其中一張票券需要定位核銷，無法綁定至預約自動核銷。"],
     ["BOOKING_REDEEMED_BENEFIT_SERVICE_REQUIRED",409,"BOOKING_REDEEMED_BENEFIT_SERVICE_REQUIRED","已核銷票券所需的服務項目不能移除。"],
@@ -451,10 +452,10 @@ async function validateBookingBenefitSelectionLimit(supabase: SupabaseClient, va
 
   // The write transaction also checks the member-specific category caps.
   if (maxTicketsPerDay > 0 && eventCount > maxTicketsPerDay) {
-    throw new ApiError(409, "EVENT_TICKET_SELECTION_LIMIT_EXCEEDED", `活動票券每筆預約最多可選 ${maxTicketsPerDay} 張。`);
+    throw new ApiError(409, "EVENT_TICKET_SELECTION_LIMIT_EXCEEDED", `活動票券每日最多可選 ${maxTicketsPerDay} 張。`);
   }
   if (maxPointTicketsPerRedemption > 0 && pointCount > maxPointTicketsPerRedemption) {
-    throw new ApiError(409, "POINT_TICKET_SELECTION_LIMIT_EXCEEDED", `集點卡票券每筆預約最多可選 ${maxPointTicketsPerRedemption} 張。`);
+    throw new ApiError(409, "POINT_TICKET_SELECTION_LIMIT_EXCEEDED", `集點卡票券每日最多可選 ${maxPointTicketsPerRedemption} 張。`);
   }
   return benefits;
 }

@@ -101,7 +101,7 @@ test('AC446-005: every configured tier privilege has a short example computed fr
  const allText=n=>[n.textContent,...n.children.flatMap(allText)].filter(Boolean).join(' ');
  assert.equal(rows.length,8);assert.equal(h.query('.member-monthly-privilege-examples').length,8);
  const text=rows.map(allText);
- assert.match(text[0],/持有 3 張.*本次最多 2 張/);
+ assert.match(text[0],/當日已預留 1 張.*當日最多再使用 1 張/);
  assert.match(text[1],/今天已使用 1 張.*今天不能再使用/);
  assert.match(text[2],/最遠 30 天後/);assert.match(text[3],/最早今天/);
  assert.match(text[4],/設定值 \+20%.*60 分鐘服務.*階級累積 72 分鐘.*90 分鐘服務.*階級累積 108 分鐘.*120 分鐘服務.*階級累積 144 分鐘/);
@@ -139,7 +139,7 @@ test('AC446-007: actual monthly catalogue only describes granted modules, keepin
     event_tickets: [{id:'ticket', title:'會員券', status:'active', ticket_type:'coupon', allowed_tier_keys:['general']}],
     calendar_items: [{id:'activity', title:'活動', status:'active', item_type:'event', starts_on:'2026-11-01'}],
   };
-  const labels = ['集點卡單次最多使用','每日最多使用活動票卷','最遠線上預約','最少提前預約',
+  const labels = ['集點卡券每日最多使用','每日最多使用活動票卷','最遠線上預約','最少提前預約',
     '會員活動服務時數加成','回饋好友時數','好友同行加贈時數','會員活動額外獎勵點數'];
   const all = {membership:true, booking:true, points:true, calendar:true, events:true};
   for (const [features, visible, offers] of [

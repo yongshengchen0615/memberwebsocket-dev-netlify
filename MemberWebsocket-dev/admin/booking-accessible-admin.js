@@ -599,7 +599,9 @@
     const catalog = state.options?.benefitCatalog || {};
     const raw = kind === 'event' ? catalog.eventTicketMaxPerDay : catalog.pointTicketMaxPerRedemption;
     const value = Number(raw ?? 0);
-    return Number.isInteger(value) && value >= 0 ? value : 1;
+    const remaining = kind === 'event' ? catalog.eventTicketRemaining : catalog.pointTicketRemaining;
+    if (Number.isInteger(remaining)) return Math.max(0, Math.min(remaining, value || remaining));
+    return Number.isInteger(value) && value >= 0 ? value || null : 1;
   }
   function benefitAllowed(kind) {
     const feature=kind==='points'?'points':kind==='event'?'events':null;
@@ -753,7 +755,7 @@
         if (check.checked) {
           const limit = benefitLimit(item.kind);
           const selected = [...root.querySelectorAll(`[data-benefit-check][data-kind="${item.kind}"]:checked`)].length;
-          if (limit > 0 && selected > limit) {
+          if (limit !== null && selected > limit) {
             check.checked = false;
             message(item.kind === 'event' ? `活動票券本次最多可審核 ${limit} 張。` : `集點卡票券本次最多可審核 ${limit} 張。`, true);
           } else if (item.kind === 'points' && pointBudgetExceeded()) {
@@ -782,7 +784,7 @@
     const eventLimit = benefitLimit('event');
     const pointLimit = benefitLimit('points');
     hint.dataset.businessRequires='booking points events';
-    hint.textContent = `活動票券：${eventLimit === 0 ? '張數不限' : `最多 ${eventLimit} 張`}；集點卡票券：${pointLimit === 0 ? '張數不限' : `最多 ${pointLimit} 張`}。管理員不可代替會員領取尚未領取的活動票券。`;
+    hint.textContent = `活動票券：${eventLimit === null ? '張數不限' : `今日可選 ${eventLimit} 張`}；集點卡票券：${pointLimit === null ? '張數不限' : `今日可選 ${pointLimit} 張`}。管理員不可代替會員領取尚未領取的活動票券。`;
     updatePointBudgetSummary();
   }
   function close(force = false) {
