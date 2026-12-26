@@ -1,0 +1,45 @@
+name: Validate 448 exclusive owner scope GREEN
+on:
+  push:
+    branches:
+      - 'codex/448-exclusive-benefit-scope-validation-20261226'
+    paths:
+      - 'validation/448-exclusive-benefit-green.cjs'
+      - 'validation/448-exclusive-benefit-scope.sql'
+      - '.github/workflows/test-448-exclusive-benefit-green.yml'
+permissions:
+  contents: read
+jobs:
+  synthetic-pg-green:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: synthetic-ci-only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: MemberWebsocket-dev/tests/integration/package-lock.json
+      - name: Install pinned existing client
+        run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: MemberWebsocket-dev/tests/integration
+      - name: Apply the candidate scope only in real synthetic PG fixtures
+        env:
+          POSTGRES_TEST_PORT: ${{ job.services.postgres.ports[5432] }}
+          POSTGRES_TEST_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          cp validation/448-exclusive-benefit-scope.sql MemberWebsocket-dev/supabase/migrations/20261226042000_booking_exclusive_required_offer_scope.sql
+          cp validation/448-exclusive-benefit-green.cjs MemberWebsocket-dev/tests/integration/postgres/event-activity-booking-conditions.cjs
+          node --test --test-concurrency=1 MemberWebsocket-dev/tests/integration/postgres/event-activity-booking-conditions.cjs
