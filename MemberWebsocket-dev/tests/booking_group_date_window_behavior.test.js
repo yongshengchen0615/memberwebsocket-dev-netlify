@@ -346,7 +346,7 @@ test('AC-003: group availability waits for edit ownership and rejects inaccessib
 
 test('AC-003: each occupancy lookup failure preserves the database error and blocks the result', async () => {
   for (const [kind, message] of [
-    ['legacy', '無法讀取主要技師時段。'],
+    ['legacy', '無法讀取活動專屬技師時段。'],
     ['phone', '無法確認電話預約佔用時段。'],
     ['participant', '無法讀取技師預約時段。'],
   ]) {

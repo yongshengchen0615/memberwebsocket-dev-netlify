@@ -157,15 +157,15 @@ async function normalizeGroup(supabase: ReturnType<typeof db>, body: Json, salut
     throw new ApiError(400, "INVALID_PARTY_SIZE", "預約人數超出目前允許範圍。");
   }
   const modernDesignation=settings.primary_technician_ids!=null;
-  let primaryId = modernDesignation?(activityExclusiveTechnicianIds(settings)[0]||""):optionalUuid(settings.primary_technician_id, "主要技師");
+  let primaryId = modernDesignation?(activityExclusiveTechnicianIds(settings)[0]||""):optionalUuid(settings.primary_technician_id, "活動專屬技師");
   const primaryIds=modernDesignation?activityExclusiveTechnicianIds(settings):(primaryId?[primaryId]:[]);
-  if (settings.require_primary_technician !== false && !primaryIds.length) throw new ApiError(409, "BOOKING_PRIMARY_TECHNICIAN_MISSING", "管理端尚未設定主要技師。");
+  if (settings.require_primary_technician !== false && !primaryIds.length) throw new ApiError(409, "BOOKING_PRIMARY_TECHNICIAN_MISSING", "管理端尚未設定活動專屬技師。");
 
   if (techResult.error) throw new ApiError(500, "DATABASE_ERROR", "無法讀取技師設定。");
   const permitted = allowed === null ? techResult.data || [] : filterMemberTechnicians(techResult.data || [], allowed);
   const activeTechnicians = new Set(permitted.map((row: any) => String(row.id)));
   const technicianMap = new Map(permitted.map((row: any) => [String(row.id), row]));
-  if (settings.require_primary_technician !== false && !primaryIds.some(id=>activeTechnicians.has(id))) throw new ApiError(409, "BOOKING_PRIMARY_TECHNICIAN_DISABLED", "主要技師目前未開放預約。");
+  if (settings.require_primary_technician !== false && !primaryIds.some(id=>activeTechnicians.has(id))) throw new ApiError(409, "BOOKING_PRIMARY_TECHNICIAN_DISABLED", "活動專屬技師目前未開放預約。");
 
   const serviceIds = new Set<string>();
   const selectedTechnicians = new Set<string>();
@@ -205,7 +205,7 @@ async function normalizeGroup(supabase: ReturnType<typeof db>, body: Json, salut
     if (persistedGender && requestedGender && requestedGender !== persistedGender) throw new ApiError(409, "BOOKING_PROFILE_GENDER_MISMATCH", "預約人性別與會員稱謂不一致，請重新整理或更新會員資料。");
     normalized.push({ technicianId: technicianId || null, gender: persistedGender || requestedGender, items });
   }
-  if (settings.require_primary_technician !== false && !primaryIds.includes(normalized[0]?.technicianId)) throw new ApiError(400, "BOOKING_PRIMARY_TECHNICIAN_REQUIRED", "第一位本人必須預約主要技師。");
+  if (settings.require_primary_technician !== false && !primaryIds.includes(normalized[0]?.technicianId)) throw new ApiError(400, "BOOKING_PRIMARY_TECHNICIAN_REQUIRED", "第一位本人必須預約活動專屬技師。");
   if(settings.require_primary_technician!==false && modernDesignation && primaryIds.length>1)primaryId=normalized[0].technicianId;
 
   const servicesResult = await supabase.from("booking_services").select("id,is_active,duration_minutes,price_amount,requires_companion_service,title,service_type,description,female_requires_female_technician").in("id", [...serviceIds, STORE_SERVICE_ID]);
@@ -345,7 +345,7 @@ async function slots(supabase: ReturnType<typeof db>, member: any, body: Json, o
   if (availabilityResult.error)
     throw new ApiError(503,"TECHNICIAN_AVAILABILITY_UNAVAILABLE","暫時無法確認技師上班及休假時間，請稍後重試。");
   const technicianAvailable = buildTechnicianAvailability(availabilityResult.data);
-  if (primaryRows.error) throw new ApiError(500, "DATABASE_ERROR", "無法讀取主要技師時段。");
+  if (primaryRows.error) throw new ApiError(500, "DATABASE_ERROR", "無法讀取活動專屬技師時段。");
   if (phoneResult.error) throw new ApiError(500, "DATABASE_ERROR", "無法確認電話預約佔用時段。");
   if (reservationResult.error) throw new ApiError(500, "DATABASE_ERROR", "無法讀取技師預約時段。");
 

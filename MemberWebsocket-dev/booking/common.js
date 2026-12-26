@@ -1129,7 +1129,7 @@
     const primary = part('service-reward-primary');
     primary.append(part('service-reward-label', '集點方式'), part('service-reward-ratio', `${minutes} 分鐘 → 1 點`));
     const details = part('service-reward-details');
-    details.append(part('service-reward-card', card), part('service-reward-condition', '只計主要技師的服務'));
+    details.append(part('service-reward-card', card), part('service-reward-condition', '只計本人完成的活動專屬技師服務'));
     rule.append(primary, details);
     return rule;
   }

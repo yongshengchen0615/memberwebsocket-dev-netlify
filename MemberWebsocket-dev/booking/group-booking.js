@@ -237,6 +237,8 @@
       state.participantOnsite=state.participantOnsite.map(()=>false);
       state.technicians=[];
       state.catalogReady=false;
+      const rule = document.getElementById('primaryTechnicianRule');
+      if (rule) rule.textContent = '';
       state.firstTechnicianManuallySelected=false;
     }
     if (state.firstTechnicianDefaultId && state.participantTechnicians[0] === state.firstTechnicianDefaultId) {
@@ -351,7 +353,7 @@
       add('.participant-technician-field','請選擇活動專屬技師');
     }else if(!multiplePrimary()&&state.requirePrimaryTechnician&&primary&&technicianEligibleForParticipant(index,primary)&&
        state.participantTechnicians[0] !== state.primaryTechnicianId && index === 0){
-      add('.participant-technician-field','請選擇主要技師');
+      add('.participant-technician-field','請選擇活動專屬技師');
     }else if(hasOnsitePolicy()&&!state.participantTechnicians[index]&&!state.participantOnsite[index]&&
        (hasSelectableTechnician(index)||onsiteOptionAllowed(index))){
       add('.participant-technician-field','請選擇技師');
@@ -403,25 +405,30 @@
     state.partySize = clamp(state.partySize, 1, state.maxPartySize);
     ensureParticipantCount(false);
     reconcileOnsiteChoices();
-    renderPrimaryRule();
     renderParticipantCards();
     syncBenefitServiceContext();
   }
 
-  function renderPrimaryRule() {
+  function renderPrimaryRule(eligible, taken) {
     const rule = document.getElementById('primaryTechnicianRule');
     if (!rule) return;
     const primary = technicianById(state.primaryTechnicianId);
     if (state.primaryTechnicianIds!==null) {
-      const permitted=state.technicians.filter(tech=>tech.isActive&&isDesignatedTechnician(tech.technicianId));
+      // Use the same options as the first participant, including dated staff,
+      // gender, service restrictions and names already assigned to companions.
+      const permitted=state.requirePrimaryTechnician ? eligible.filter(tech=>!taken.has(tech.technicianId)) : [];
       rule.className='group-booking-rule';
       if(!state.requirePrimaryTechnician){
         rule.textContent=state.primaryTechnicianIds.length
-          ? '你可以選擇其他開放技師；活動相關優惠依本次實際服務與活動條件判定。'
+          ? '你可以選擇其他開放技師。本人須預約活動專屬技師才能使用限定優惠，完成服務且符合活動條件後才計算獎勵。'
           : '請選擇符合資格的技師，依所選服務確認可預約時段。';
+      }else if(currentDatedRoster()?.ids===null){
+        rule.textContent='正在確認當天的活動專屬技師名單。';
+      }else if(!currentDatedRoster() && (multiplePrimary() || hasOnsitePolicy())){
+        rule.textContent='請先選擇日期，再確認第一位本人可預約的活動專屬技師。';
       }else if(!permitted.length){
         rule.className='group-booking-rule error';
-        rule.textContent='目前沒有符合資格的活動專屬技師，請聯繫店家。';
+        rule.textContent='目前沒有符合本次條件的活動專屬技師，請調整日期、技師篩選或服務項目。';
       }else{
         rule.textContent='第一位本人須選擇一位符合本次服務條件的活動專屬技師：'+permitted.map(t=>t.name).join('、')+
           '。其他預約人可以選擇已開放的技師，或依店家設定選擇現場安排。';
@@ -430,17 +437,17 @@
     }
     if (!state.requirePrimaryTechnician) {
       rule.className = 'group-booking-rule';
-      const excluded=[window.BusinessContext?.allows?.('points')!==false?'主要技師集點':'',window.BusinessContext?.allows?.('membership')!==false?'會員服務時間':''].filter(Boolean);
-      rule.textContent = '目前不必預約主要技師也能成立預約，可選其他開放技師。'+(excluded.length?'未預約主要技師的服務不計入'+excluded.join('與')+'。':'');
+      const excluded=[window.BusinessContext?.allows?.('points')!==false?'活動專屬技師集點':'',window.BusinessContext?.allows?.('membership')!==false?'會員服務時間':''].filter(Boolean);
+      rule.textContent = '目前不必預約活動專屬技師也能成立預約，可選其他開放技師。'+(excluded.length?'未預約活動專屬技師的服務不計入'+excluded.join('與')+'。':'');
       return;
     }
     if (!primary) {
       rule.className = 'group-booking-rule error';
-      rule.textContent = '管理端尚未設定可用的主要技師，目前無法送出預約。';
+      rule.textContent = '管理端尚未設定可用的活動專屬技師，目前無法送出預約。';
       return;
     }
     rule.className = 'group-booking-rule';
-    rule.textContent = `預約成立條件：不論預約幾位，第一位本人必須預約主要技師「${primary.name}」才能成立預約；其他服務對象可選其他技師，或依店家設定選擇現場安排。`;
+    rule.textContent = `預約成立條件：不論預約幾位，第一位本人必須預約活動專屬技師「${primary.name}」才能成立預約；其他服務對象可選其他技師，或依店家設定選擇現場安排。`;
   }
 
   function changePartySize(nextSize) {
@@ -467,9 +474,9 @@
         }));
       }
       state.primaryReassignmentNotice = available
-        ? '第一位已改為主要技師。' + (countItems(state.primaryItems) < originalCount
+        ? '第一位已改為活動專屬技師。' + (countItems(state.primaryItems) < originalCount
           ? '已移除不符合的服務，請重新選擇。' : '請重新選擇預約時段。')
-        : '主要技師目前不可預約，請重新選擇日期。';
+        : '活動專屬技師目前不可預約，請重新選擇日期。';
       renderParticipantCards();
       reloadSlots();
       const notice = document.querySelector('[data-primary-reassignment-notice]');
@@ -528,7 +535,7 @@
         state.participantOnsite[index] = false;
         clearedGuest = true;
       }
-      if (clearedGuest) system.showNotice('主要技師已固定給第一位本人，請為原本選擇主要技師的同行人重新選擇技師。', {title:'預約技師條件提醒'});
+      if (clearedGuest) system.showNotice('活動專屬技師已固定給第一位本人，請為原本選擇活動專屬技師的同行人重新選擇技師。', {title:'預約技師條件提醒'});
     }
     reconcileOnsiteChoices();
     const root = document.getElementById('participantCardList');
@@ -742,7 +749,9 @@
       reloadSlots();
     });
     const hint = document.createElement('small');
-    hint.textContent = '本人完成主要技師服務後，才依本人的會員階級計算同行好友實際完成的合格服務時數加成。';
+    hint.textContent = state.primaryTechnicianId
+      ? '本人完成活動專屬技師服務後，才依本人的會員階級計算同行好友實際完成的合格服務時數加成。'
+      : '本店未設定活動專屬技師，本次不提供好友同行時數加成。';
     label.append(title,select,hint);
     return label;
   }
@@ -849,7 +858,7 @@
     if (!remaining.some(item => allowed.some(service => service.serviceId === item.serviceId && !service.requiresCompanionService))) remaining = [];
     state.primaryItems = remaining;
     window.dispatchEvent(new CustomEvent('booking:primary-reassignment', {detail:{allowedServiceIds:[...ids]}}));
-    system.showNotice('本人已固定主要技師，已移除不符合資格的服務項目，請重新確認預約內容與時段。', {title:'預約項目條件提醒'});
+    system.showNotice('本人已固定活動專屬技師，已移除不符合資格的服務項目，請重新確認預約內容與時段。', {title:'預約項目條件提醒'});
   }
 
   const activeDateStaffFilter = () => !state.editingBookingId && Boolean(currentDatedRoster()?.selectedIds?.size);
@@ -1048,9 +1057,9 @@
       placeholder.value='';placeholder.disabled=!state.participantTechnicians[index] && !state.participantOnsite[index];
       // Keep eligible choices visible; a missing party member gender locks the control.
       if (currentDatedRoster()?.ids === null) placeholder.textContent = '正在確認當天技師名單';
-      else if (locked) placeholder.textContent = '主要技師目前無法預約';
+      else if (locked) placeholder.textContent = '活動專屬技師目前無法預約';
       else if (canOnsite || hasSelectableTechnician(index)) placeholder.textContent = '請選擇技師';
-      else if (needsPrimaryBeforeOnsite()) placeholder.textContent = '請先選擇主要技師';
+      else if (needsPrimaryBeforeOnsite()) placeholder.textContent = '請先選擇活動專屬技師';
       else if (onsiteChoicePending(index)) placeholder.textContent = '現場安排選項待確認';
       else placeholder.textContent = '無法預約';
       select.append(placeholder);
@@ -1063,7 +1072,9 @@
     }
 
     const selectedElsewhere = otherAssignments(index);
-    state.technicians.filter((technician) => technicianEligibleForParticipant(index, technician)).forEach((technician) => {
+    const eligible = state.technicians.filter((technician) => technicianEligibleForParticipant(index, technician));
+    if (index === 0) renderPrimaryRule(eligible, selectedElsewhere);
+    eligible.forEach((technician) => {
       const option = document.createElement('option');
       option.value = technician.technicianId;
       option.textContent = namedTechnicianLabel(technician);
@@ -1438,16 +1449,16 @@
     }
     const missingGender = missingGenderEligibilityHint();
     if (missingGender) return missingGender;
-    if (incompatibleFixedPrimaryItem(state.primaryItems)) return '本人有不符合主要技師資格的服務，請重新選擇。';
+    if (incompatibleFixedPrimaryItem(state.primaryItems)) return '本人有不符合活動專屬技師資格的服務，請重新選擇。';
     if (state.requirePrimaryTechnician && multiplePrimary()) {
       if (!hasSelectableTechnician(0) && !hasChosenPrimary()) return '目前沒有符合本次條件的活動專屬技師。';
       if (!hasChosenPrimary()) return '請先選擇活動專屬技師，再查看可預約時間。';
     }else if (state.requirePrimaryTechnician) {
       if (!state.primaryTechnicianId || !technicianById(state.primaryTechnicianId)) {
-        return '管理端尚未設定可用的主要技師，請聯繫店家。';
+        return '管理端尚未設定可用的活動專屬技師，請聯繫店家。';
       }
       if (state.participantTechnicians[0] !== state.primaryTechnicianId) {
-        return '請先選擇主要技師，再查看可預約時間。';
+        return '請先選擇活動專屬技師，再查看可預約時間。';
       }
     }
     return missingTechnicianHint();
@@ -1469,11 +1480,11 @@
     ensureParticipantCount(false);
     syncSelfParticipantGender();
     if (incompatibleFixedPrimaryItem(state.primaryItems)) {
-      if (strict) throw clientError('BOOKING_TECHNICIAN_UNAVAILABLE','本人有不符合主要技師資格的服務，請重新選擇。');
+      if (strict) throw clientError('BOOKING_TECHNICIAN_UNAVAILABLE','本人有不符合活動專屬技師資格的服務，請重新選擇。');
       return null;
     }
     if (state.requirePrimaryTechnician && (multiplePrimary()? !hasChosenPrimary() : (!state.primaryTechnicianId || state.participantTechnicians[0] !== state.primaryTechnicianId))) {
-      if (strict) throw clientError('BOOKING_PRIMARY_TECHNICIAN_REQUIRED', '第一位本人須預約主要技師，才能成立預約。');
+      if (strict) throw clientError('BOOKING_PRIMARY_TECHNICIAN_REQUIRED', '第一位本人須預約活動專屬技師，才能成立預約。');
       return null;
     }
     const missingTechnician=missingTechnicianHint();
@@ -1844,7 +1855,10 @@
     gendersSnapshot: () => state.participantGenders.slice(0, state.partySize),
     primaryMemberNote: () => String(state.participantNotes[0] || '').trim(),
   });
-  window.addEventListener('business:features-changed',renderPrimaryRule);
+  window.addEventListener('business:features-changed', () => {
+    // Only the legacy text includes feature-dependent exclusions.
+    if (state.primaryTechnicianIds === null) renderPrimaryRule();
+  });
 
   function syncBenefitServiceContext() {
     // A refreshed catalog may drop a guest item while the draft still retains its id.
@@ -1941,7 +1955,7 @@
   function namedTechnicianLabel(technician) {
     const gender = technician.gender === 'male' ? '（男）' : technician.gender === 'female' ? '（女）' : '';
     const primary = isDesignatedTechnician(technician.technicianId)
-      ? (state.primaryTechnicianIds!==null?'（活動專屬技師）':'（主要技師）') : '';
+      ? '（活動專屬技師）' : '';
     return `${technician.name}${gender}${primary}`;
   }
 

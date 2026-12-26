@@ -47,7 +47,7 @@
         return quantity > 1 ? `${title} × ${quantity}` : title;
       }).join('、') || (clipboard ? field(p.missingItemsLabel) : '') || '—';
       const position = clipboard && Number.isSafeInteger(p.position) && p.position > 0 ? p.position : i + 1;
-      lines.push(`${names[position-1] || `第 ${position} `}位預約`,...(clipboard ? [`性別：${genderLabel(participantGender(p,i,b.firstParticipantGender))}`] : []),`預約項目：${items}`,`預約技師：${field(p.technicianName || '現場安排').replace(/（主要技師）/g,'').trim() || '現場安排'}`);
+      lines.push(`${names[position-1] || `第 ${position} `}位預約`,...(clipboard ? [`性別：${genderLabel(participantGender(p,i,b.firstParticipantGender))}`] : []),`預約項目：${items}`,`預約技師：${field(p.technicianName || '現場安排').replace(/（(?:主要|活動專屬)技師）/g,'').trim() || '現場安排'}`);
       if (String(p.memberNote || '').trim()) lines.push(`個別備註：${field(p.memberNote).trim()}`);
       if(i < participants.length-1) lines.push('');
     });

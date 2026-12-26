@@ -116,7 +116,7 @@ function mapDatabaseError(error: unknown): ApiError {
     ["BOOKING_NO_SHOW_NOT_ALLOWED",409,"BOOKING_NO_SHOW_NOT_ALLOWED","只有待確認或已確認的一般預約可標記爽約，請重新整理。"],
     ["TECHNICIAN_BOOKING_CONFLICT",409,"BOOKING_TECHNICIAN_UNAVAILABLE","此時段不在技師可服務時間內，請重新選擇。"],
     ["BOOKING_ROSTER_REQUIRED",409,"BOOKING_ROSTER_REQUIRED","預約已改用技師班表，請重新整理再選擇技師。"],
-    ["BOOKING_PRIMARY_TECHNICIAN_REQUIRED",409,"BOOKING_PRIMARY_TECHNICIAN_REQUIRED","每筆預約至少要有一位選擇主要技師。"],
+    ["BOOKING_PRIMARY_TECHNICIAN_REQUIRED",409,"BOOKING_PRIMARY_TECHNICIAN_REQUIRED","每筆預約至少要有一位選擇活動專屬技師。"],
     ["BOOKING_TECHNICIAN_REQUIRED",400,"BOOKING_TECHNICIAN_REQUIRED","請選擇技師或現場安排。"],
     ["BOOKING_ROSTER_DISABLED",409,"BOOKING_ROSTER_DISABLED","技師預約規則已更新，請重新開啟登記表單。"],
     ["INVALID_PARTY_SIZE",400,"INVALID_PARTY_SIZE","預約人數超出目前允許範圍。"],
@@ -701,7 +701,7 @@ function legacyRosterParticipant(items: RequestedItem[], settings: any, member: 
   }
   const technicianId = settings.require_primary_technician === false ? null : settings.primary_technician_id;
   if (settings.require_primary_technician !== false && !technicianId) {
-    throw new ApiError(409, "BOOKING_PRIMARY_TECHNICIAN_MISSING", "管理端尚未設定主要技師。");
+    throw new ApiError(409, "BOOKING_PRIMARY_TECHNICIAN_MISSING", "管理端尚未設定活動專屬技師。");
   }
   const salutation = String(member?.salutation || "").toLowerCase();
   const participant={technicianId,gender:salutation==="mr"?"male":salutation==="ms"?"female":"",

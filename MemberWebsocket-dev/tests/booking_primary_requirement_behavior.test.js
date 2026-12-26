@@ -58,7 +58,7 @@ for(const slug of ['booking-group-api','booking-group-slots-api']) {
   assert.equal(result.primaryId,other,'the actual selected exclusive controls the member slot');
   await invoke(standard,[item(primary)]);
   await invoke(member,[item(other),item(ordinary)]);
-  await assert.rejects(invoke(member,[item(ordinary),item(other)]),{code:'BOOKING_PRIMARY_TECHNICIAN_REQUIRED'});
+  await assert.rejects(invoke(member,[item(ordinary),item(other)]),{code:'BOOKING_PRIMARY_TECHNICIAN_REQUIRED',message:'第一位本人必須預約活動專屬技師。'});
   await assert.rejects(invoke(member,[item(other),item(primary)]),{code:'MEMBER_TECHNICIAN_RESTRICTED'});
   await invoke(member,[item(other),item(null,'female')],true);
   await invoke(standard,[item(other,'female')],true);

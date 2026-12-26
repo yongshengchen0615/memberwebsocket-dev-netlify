@@ -95,6 +95,7 @@ test('AC-COMPANION-GENDER: optional friends never intercept the mandatory gender
     f.card(1).querySelector('summary').click();
     const card=f.card(1),optional=card.querySelector('.participant-friend-field');
     assert.ok(optional);
+    assert.match(optional.querySelector('small').textContent,/本人完成活動專屬技師服務/);
     assert.equal(optional.querySelector('select').required,false);
     const required=f.getMissingFields().find(row=>row.message?.includes('第二位')&&row.message?.includes('請選擇性別'));
     assert.ok(required,'ordinary companion must still supply gender');
@@ -659,6 +660,9 @@ test('AC505-044: optional first participant can review offers for the alternate 
     change('gender','female');
     w.dispatchEvent(new w.CustomEvent('booking:selection-changed',{detail:{items:[{serviceId, quantity:1}]}}));
     const before = f.calls.length;
+    const rule = w.document.getElementById('primaryTechnicianRule');
+    assert.match(rule.textContent, /其他開放技師/);
+    assert.match(rule.textContent, /本人.*活動專屬技師.*優惠/);
     for (const [tech, eligible] of [['tech-2',true], ['tech-3',false], ['tech-1',true], ['tech-2',true]]) {
       change('technician', tech);
       assert.equal(w.BookingGroupUI.skipsBenefitReview(), !eligible, tech);
@@ -713,5 +717,72 @@ test('AC505-045: an unscoped offer counts the current fixed store service once, 
     settings.requirePrimaryTechnician = true;
     await f.bootstrap();
     assert.deepEqual(context, {rows:[{serviceId, amount:1600}], size:2}, 'an assigned scope excludes store and guest services');
+  } finally { f.dom.window.close(); }
+});
+
+test('AC505-member-rule: first-person guidance follows current roster, service, selection and access', async () => {
+  const serviceId = '20000000-0000-4000-8000-000000000001';
+  const settings = {primaryTechnicianIds:['tech-1','tech-2'],requirePrimaryTechnician:true,
+    allowMemberOnsiteGeneral:true,allowMemberOnsiteFemale:true};
+  const f = await setup(1,2,[],{
+    settings,
+    technicians:[
+      {technicianId:'tech-1',name:'10號',gender:'male',isActive:true},
+      {technicianId:'tech-2',name:'37號',gender:'female',isActive:true},
+      {technicianId:'tech-3',name:'50號',gender:'female',isActive:true},
+    ],
+    services:[{serviceId,title:'限定服務',durationMinutes:40,priceAmount:800,isActive:true,femaleRequiresFemaleTechnician:true}],
+  });
+  try {
+    const { w } = f;
+    const before = f.calls.length;
+    const rule = w.document.getElementById('primaryTechnicianRule');
+    const date = '2099-12-01';
+    w.document.getElementById('bookingDate').value = date;
+    const roster = (technicianIds, selectedTechnicianIds = []) =>
+      w.dispatchEvent(new w.CustomEvent('booking:date-technicians-updated',{detail:{date,technicianIds,selectedTechnicianIds}}));
+    const both = ['tech-1','tech-2','tech-3'];
+    const names = () => rule.textContent.match(/\d+號/g) || [];
+    roster(both);
+    assert.deepEqual(names(),['10號','37號']);
+    roster(both,['tech-2']);
+    assert.deepEqual(names(),['37號']);
+    roster(null);
+    assert.match(rule.textContent,/正在確認/);
+    assert.deepEqual(names(),[]);
+    assert.equal(rule.classList.contains('error'),false);
+    roster(both);
+    w.dispatchEvent(new w.CustomEvent('booking:member-loaded',{detail:{profile:{salutation:'ms'}}}));
+    w.dispatchEvent(new w.CustomEvent('booking:selection-changed',{detail:{items:[{serviceId,quantity:1}]}}));
+    assert.deepEqual(names(),['37號']);
+    roster(['tech-1','tech-3']);
+    assert.match(rule.textContent,/沒有符合/);
+    assert.equal(rule.classList.contains('error'),true);
+    assert.deepEqual(names(),[]);
+    roster(both);
+    assert.deepEqual(names(),['37號']);
+    assert.equal(rule.classList.contains('error'),false);
+    assert.equal(f.calls.length,before,'guidance reuses the loaded roster');
+    w.dispatchEvent(new w.Event('member:access-ended'));
+    assert.deepEqual(names(),[]);
+  } finally { f.dom.window.close(); }
+});
+
+test('AC505-member-empty: clearing designations removes stale badges and companion bonus guidance', async () => {
+  const settings = {primaryTechnicianIds:['tech-1'], requirePrimaryTechnician:true};
+  const friend = {id:'20000000-0000-4000-8000-000000000004',name:'同行好友',gender:'female'};
+  const f = await setup(2,2,[friend],{settings,technicians:[{technicianId:'tech-1',name:'10號',isActive:true}]});
+  try {
+    const technician = () => f.card(0).querySelector('.participant-technician-field select');
+    const friendHint = () => f.card(1).querySelector('.participant-friend-field small').textContent;
+    assert.equal(technician().disabled,true);
+    assert.equal(technician().value,'tech-1');
+    assert.equal(technician().selectedOptions[0].textContent,'10號（活動專屬技師）');
+    assert.match(friendHint(),/本人完成活動專屬技師服務/);
+    settings.primaryTechnicianIds=[];
+    await f.bootstrap();
+    assert.equal(technician().querySelector('option[value="tech-1"]').textContent,'10號');
+    assert.doesNotMatch(f.w.document.getElementById('primaryTechnicianRule').textContent,/10號|專屬技師/);
+    assert.match(friendHint(),/未設定活動專屬技師.*不提供好友同行時數加成/);
   } finally { f.dom.window.close(); }
 });

@@ -1353,11 +1353,15 @@ for(const width of [390,1280])test('AC505-040: first participant chooses one eli
  await gender(0).selectOption('female');
  await expect(tech(0)).toBeEnabled();
  await expect(tech(0)).toHaveValue('');
+ const rule=page.locator('#primaryTechnicianRule');
+ await expect(rule).toContainText('10號、37號');
  await expect(tech(0).locator('option[value="a"]')).toContainText('活動專屬技師');
  await expect(tech(0).locator('option[value="b"]')).toContainText('活動專屬技師');
  await expect(tech(0).locator('option[value="c"],option[value="onsite"]')).toHaveCount(0);
  await page.evaluate(()=>window.dispatchEvent(new CustomEvent('booking:selection-changed',{detail:{items:[{serviceId:'restricted',quantity:1}]}})));
  await expect(tech(0).locator('option[value="a"]')).toHaveCount(0);
+ await expect(rule).toContainText('37號');
+ await expect(rule).not.toContainText('10號');
  await tech(0).selectOption('b');
  await page.locator('.participant-add-button').click();
  await gender(1).selectOption('female');
@@ -1376,6 +1380,8 @@ for(const width of [390,1280])test('AC505-040: first participant chooses one eli
   date:'2099-03-01',technicianIds:['a','c'],selectedTechnicianIds:['c']}})));
  await expect(tech(0)).toHaveValue('');
  await expect(tech(0).locator('option[value="a"],option[value="b"],option[value="c"],option[value="onsite"]')).toHaveCount(0);
+ await expect(rule).toContainText('沒有符合');
+ await expect(rule).not.toContainText('37號');
  expect(await page.evaluate(()=>window.offerContext)).toEqual({rows:[],partySize:2});
  const result=await page.evaluate(async()=>{
   const before=window.groupCalls.length;
