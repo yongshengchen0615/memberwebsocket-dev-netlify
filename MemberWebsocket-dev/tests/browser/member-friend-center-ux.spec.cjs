@@ -2,10 +2,11 @@ const {test,expect}=require('playwright/test');
 const fs=require('node:fs'),path=require('node:path');
 const root=path.resolve(__dirname,'../..'),base='https://friend-ui.test';
 const memberCode='MEMBER-000000000000000000000000002';
-async function start(page,{listErrors=0,width=320}={}){
+async function start(page,{listErrors=0,width=320,practice=false}={}){
  await page.setViewportSize({width,height:568});
- await page.addInitScript(({memberCode,listErrors})=>{
+ await page.addInitScript(({memberCode,listErrors,practice})=>{
   let listCalls=0;
+  if(practice)window.MemberNativeFriendsTutorialEnabled=true;
   window.friendCalls=[];
   window.MemberSystem={getSession:()=>({config:{business:'fixture-shop'},idToken:'synthetic-session'}),
    request:async(_config,_surface,_token,action,payload)=>{
@@ -25,7 +26,7 @@ async function start(page,{listErrors=0,width=320}={}){
    document.getElementById('loadingView').classList.add('hidden');
    window.dispatchEvent(new CustomEvent('member-profile-ready',{detail:{profile:{lineUserId:'synthetic-member',memberCode:'MEMBER-001',profileComplete:true}}}));
   });
- },{memberCode,listErrors});
+ },{memberCode,listErrors,practice});
  await page.route('**/*',route=>{
   const url=new URL(route.request().url());
   if(url.origin!==base||route.request().method()!=='GET')return route.abort();
@@ -40,6 +41,7 @@ async function start(page,{listErrors=0,width=320}={}){
  });
  await page.goto(base+'/member/');
  const trigger=page.locator('#openMemberFriends');
+ if(practice){await expect(trigger).toBeVisible();expect(await page.evaluate(()=>window.MemberNativeFriendsPractice.start(()=>true))).toBe(true);}
  await trigger.click();
  return {trigger,dialog:page.getByRole('dialog',{name:'好友中心'})};
 }
@@ -71,4 +73,31 @@ test('friend center retries the list in place without clearing the lookup draft 
  await page.keyboard.press('Enter');
  await expect(dialog.getByRole('status').filter({hasText:'邀請已送出'})).toBeVisible();
  expect(await page.evaluate(()=>window.friendCalls.filter(x=>x.action==='member.friend.request'))).toEqual([{action:'member.friend.request',payload:{memberCode}}]);
+});
+
+
+test('R3 original friend center practices lookup, send, accept, remove, block and unblock without member requests',async({page})=>{
+ const {dialog,trigger}=await start(page,{practice:true,width:320});
+ await expect(dialog).toBeVisible();
+ await expect(dialog.locator('#memberFriendListStatus')).toContainText('教學');
+ const input=dialog.getByRole('textbox',{name:'好友的會員編號'});
+ await input.fill('UNKNOWN-TEST');await input.press('Enter');
+ await expect(dialog.locator('#friendStatus')).toContainText('找不到');
+ await input.fill('PRACTICE-NEW');await input.press('Enter');
+ await expect(dialog.getByRole('button',{name:'送出邀請',exact:true})).toBeVisible();
+ await dialog.getByRole('button',{name:'送出邀請',exact:true}).click();
+ await expect(dialog.locator('#friendStatus')).toContainText('邀請已送出');
+ const outgoing=dialog.locator('li').filter({hasText:'PRACTICE-NEW'});
+ await expect(outgoing).toContainText('等待對方接受');
+ await outgoing.getByRole('button',{name:'取消邀請'}).click();await expect(outgoing).toHaveCount(0);
+ const incoming=dialog.locator('li').filter({hasText:'PRACTICE-IN'});
+ await incoming.getByRole('button',{name:'接受',exact:true}).click();await expect(incoming).toContainText('已加好友');
+ await incoming.getByRole('button',{name:'封鎖',exact:true}).click();await expect(incoming).toContainText('已封鎖');
+ await incoming.getByRole('button',{name:'解除封鎖'}).click();await expect(incoming).toHaveCount(0);
+ const existing=dialog.locator('li').filter({hasText:'PRACTICE-EXISTING'});
+ await existing.getByRole('button',{name:'移除',exact:true}).click();await expect(existing).toHaveCount(0);
+ expect(await page.evaluate(()=>window.friendCalls)).toEqual([]);
+ await page.keyboard.press('Escape');await expect(dialog).toBeHidden();await expect(trigger).toBeFocused();
+ await trigger.click();await expect(dialog.locator('li')).toHaveCount(2);
+ expect(await page.evaluate(()=>window.friendCalls.map(x=>x.action))).toEqual(['member.friend.list']);
 });

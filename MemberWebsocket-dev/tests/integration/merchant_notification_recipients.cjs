@@ -431,3 +431,67 @@ test('AC444-003: committed first joins queue only pre-existing, eligible same-sh
 
  }finally{await db.close();}
 });
+
+test('AC961-444 native signup practice never commits a membership audit or notice; exit then real join queues exactly one bound admin',async()=>{
+ const x=await setup(),db=x.h.db,s=x.t.runtime_schema,tenant=x.t.id;
+ const fs=require('node:fs'),path=require('node:path'),{JSDOM}=require('jsdom');
+ const {webcrypto}=require('node:crypto');const root=path.join(__dirname,'../..');
+ const one=async(sql,args=[]) => (await db.query(sql,args)).rows[0];
+ const service=async(sql,args=[])=>db.transaction(async tx=>{await tx.exec('set local role service_role');return (await tx.query(sql,args)).rows[0];});
+ let dom;
+ try{
+  const terms={version:'native-join-fixture',title:'合成條款',summary:'練習',body:'合成條款',required:true};
+  terms.id=(await one(`insert into ${s}.membership_terms(version,title,body,status,required,effective_at,activated_at,created_by,updated_by) values($1,$2,$3,'active',true,now()-interval '1 day',now(),$4,$4) returning id`,[terms.version,terms.title,terms.body,owner])).id;
+  const line='U'+'c'.repeat(32);
+  const memberId=(await one(`insert into ${s}.members(line_user_id,member_code,status,membership_status,is_test_account) values($1,'NATIVE-JOIN-QA','active','pending',false) returning id`,[line])).id;
+  await db.query("insert into platform_private.merchant_notification_recipients(tenant_id,login_line_user_id,messaging_channel_id,notification_line_user_id,verified_at) values($1,$2,'2010123456',$3,clock_timestamp()-interval '1 hour')",[tenant,owner,recipient]);
+  const migrations=path.join(root,'supabase/migrations');
+  // #444's unpublished migrations may be renumbered by its protected release;
+  // require exactly one of each named file and their original dependency order.
+  const filenames=['member_join_admin_notice_queue.sql','member_join_admin_notice_dispatch.sql','member_join_admin_notice_scheduler.sql'].map(suffix=>{const names=fs.readdirSync(migrations).filter(n=>n.endsWith('_'+suffix));assert.equal(names.length,1);return names[0];});
+  assert.deepEqual([...filenames].sort(),filenames);
+  await db.exec(`create schema net;create table net.join_calls(url text,body jsonb);
+    create function net.http_post(url text,headers jsonb,body jsonb,timeout_milliseconds integer) returns bigint language plpgsql as $$begin insert into net.join_calls values(url,body);return 1;end$$;
+    insert into vault.decrypted_secrets(name,decrypted_secret,updated_at) values('project_url','https://fixture.supabase.co',now()),('GRANT_MESSAGE_DISPATCH_SECRET','synthetic-fixture-only',now());`);
+  for(const f of filenames)await db.exec(fs.readFileSync(path.join(migrations,f),'utf8'));
+  const snapshot=()=>one(`select * from ${s}.members where id=$1`,[memberId]);
+  const counts=async()=>({audit:(await one(`select count(*)::int n from ${s}.audit_logs where action='MEMBERSHIP_JOIN_CONSENT' and target_id=$1`,[memberId])).n,events:(await one('select count(*)::int n from platform_private.member_join_notice_events where tenant_id=$1 and member_id=$2',[tenant,memberId])).n,notices:(await one('select count(*)::int n from platform_private.member_join_admin_notices where tenant_id=$1 and member_id=$2',[tenant,memberId])).n});
+  const before=await snapshot();assert.deepEqual(await counts(),{audit:0,events:0,notices:0});
+  dom=new JSDOM(fs.readFileSync(path.join(root,'member/index.html'),'utf8'),{runScripts:'outside-only',url:'https://example.test/member/'});
+  const w=dom.window;await new Promise(resolve=>w.addEventListener('load',resolve,{once:true}));
+  const calls=[],payloads=[];const get=id=>w.document.getElementById(id);
+  const profile=async()=>({lineUserId:line,memberId,status:'active',profileComplete:(await snapshot()).membership_status==='active',membershipRequired:(await snapshot()).membership_status!=='active'});
+  w.MemberSystem={bindDialogKeyboard(){},loadConfig:async()=>({brandName:'QA'}),signIn:async()=>'synthetic',initials:()=> '會',formatDate:v=>v||'',subscribeRealtime(){return()=>{};},request:async(_c,_s,_t,action,payload)=>{
+   calls.push(action);
+   if(action==='user.member.bootstrap')return {profile:await profile(),terms,phoneVerificationRequired:false};
+   if(action==='user.member.profile.save'){payloads.push({...payload,lineUserId:line});await one(`select ${s}.accept_membership_terms_api($1::jsonb) joined`,[JSON.stringify({...payload,lineUserId:line})]);return {profile:await profile()};}
+   if(action==='user.member.card.open')return {};
+   throw Error('Forbidden non-fixture operation: '+action);
+  }};
+  w.MembershipProgress={render(){}};Object.defineProperty(w.crypto,'subtle',{value:webcrypto.subtle});w.TextEncoder=TextEncoder;
+  w.MemberNativeSignupTutorialEnabled=true;
+  for(const f of ['member/member-phone.js','user-practice.js','user-tour.js'])w.eval(fs.readFileSync(path.join(root,f),'utf8'));
+  w.document.dispatchEvent(new w.Event('DOMContentLoaded'));w.eval(fs.readFileSync(path.join(root,'member/app.js'),'utf8'));w.dispatchEvent(new w.Event('DOMContentLoaded'));
+  const wait=async(fn)=>{const deadline=Date.now()+5000;while(!await fn()){if(Date.now()>deadline)throw Error('Native join fixture did not reach expected state');await new Promise(r=>setTimeout(r,15));}};
+  const change=(id,value,type='input')=>{get(id).value=value;get(id).dispatchEvent(new w.Event(type,{bubbles:true}));};
+  const fill=()=>{change('profileSurname','QA');change('profileSalutation','mr','change');get('profileBirthdayPickerButton').click();for(const [id,val] of [['profileBirthdayYear','1991'],['profileBirthdayMonth','02'],['profileBirthdayDay','03']])change(id,val,'change');get('confirmProfileBirthdayPicker').click();change('profileCountryCode','+886','change');change('profilePhone','0912000000');get('joinTermsAccepted').checked=true;get('joinTermsAccepted').dispatchEvent(new w.Event('change',{bubbles:true}));};
+  const submit=()=>get('profileForm').requestSubmit();
+  await wait(()=>get('memberTourDialog').dataset.storageKey?.startsWith('member-setup-tour:')&&!get('profileSetupView').classList.contains('hidden'));
+  change('profileSurname','原草稿');get('profileSetupView').querySelector('[data-user-tour-open]').click();assert.equal(get('memberTourDialog').getAttribute('role'),'region');assert.equal(Boolean(get('app').inert),false);assert.equal(get('memberPractice').hidden,true);
+  fill();submit();await wait(()=>get('memberTourTitle').textContent==='模擬加入完成');submit();
+  assert.equal(payloads.length,0);assert.equal(calls.includes('user.member.phone.send'),false);assert.deepEqual(await snapshot(),before);assert.deepEqual(await counts(),{audit:0,events:0,notices:0});
+  await db.query('select public.platform_tick_businesses()');assert.deepEqual(await counts(),{audit:0,events:0,notices:0});assert.deepEqual((await db.query('select url,body from net.join_calls')).rows,[]);
+  get('memberTourDismiss').click();assert.equal(get('profileSurname').value,'原草稿');assert.equal(get('profileSetupView').classList.contains('hidden'),false);
+  fill();submit();await wait(async()=>payloads.length===1&&(await snapshot()).membership_status==='active'&&!get('memberView').classList.contains('hidden'));
+  assert.equal((await counts()).audit,1);
+  await db.query('select public.platform_tick_businesses()');assert.deepEqual(await counts(),{audit:1,events:1,notices:1});
+  assert.deepEqual((await db.query('select url,body from net.join_calls')).rows,[{url:'https://fixture.supabase.co/functions/v1/scheduled-grant-messages',body:{business:x.t.slug}}]);
+  const claimed=(await service('select public.platform_claim_member_join_admin_notices($1,20) jobs',[tenant])).jobs;assert.equal(claimed.length,1);
+  const job=claimed[0],recipientProof=(await service('select public.platform_read_member_join_admin_notice($1,$2,$3) job',[tenant,job.id,job.attempt])).job;assert.equal(recipientProof.recipientId,recipient);
+  assert.equal((await service('select public.platform_finish_member_join_admin_notice($1,$2,$3,$4) ok',[tenant,job.id,job.attempt,'sent'])).ok,true);
+  // Retry actual canonical join payload and a later scheduler wake; no second
+  // audit or bound-admin job can be produced by duplicate consent or teaching.
+  assert.equal((await one(`select ${s}.accept_membership_terms_api($1::jsonb) joined`,[JSON.stringify(payloads[0])])).joined,false);
+  await db.query('truncate net.join_calls');await db.query('select public.platform_tick_businesses()');assert.deepEqual(await counts(),{audit:1,events:1,notices:1});assert.deepEqual((await db.query('select url,body from net.join_calls')).rows,[]);assert.equal(x.urls.some(u=>u.endsWith('/message/push')),false);
+ }finally{dom?.window.close();await db.close();}
+});
