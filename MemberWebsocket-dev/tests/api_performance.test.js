@@ -65,7 +65,11 @@ function database({ rows = {}, errorTable, hold = () => false, calendarResultId 
       single() { single = true; return q; }, maybeSingle() { single = true; return q; },
       insert() { writes.push(table); return q; }, update() { writes.push(table); return q; },
       then(resolve, reject) {
-        const selected = (data[table] || []).filter(row => filters.every(filter => filter(row))).slice(0, rowLimit);
+        let selected = (data[table] || []).filter(row => filters.every(filter => filter(row))).slice(0, rowLimit);
+        // Do not let the full fixture mask a column missing from the wallet projection.
+        if (table === 'membership_tier_settings' && columns !== '*') {
+          selected = selected.map(row => Object.fromEntries(columns.split(',').map(key => [key, row[key]])));
+        }
         calls.push({ table, columns, equalities, returnedRows: selected.length, returnedBytes: Buffer.byteLength(JSON.stringify(selected)) });
         const result = { data: options?.head ? null : single ? selected[0] || null : selected, count: selected.length, error: table === errorTable ? { message: 'fixture database failure' } : null };
         const promise = hold(table, columns) ? new Promise(done => releases.push(() => done(result))) : Promise.resolve(result);
@@ -201,6 +205,91 @@ test('empty active cards skip identity lookup and issuance', async () => {
   assert.equal(db.calls.filter(c => c.table === 'point_cards').length, 1);
   assert.equal(db.calls.filter(c => c.table === 'issue_eligible_point_tickets_for_member').length, 0);
 });
+test('AC-455-EVENT-01: one projected tier read covers the member, owned, used and transferred tickets', async () => {
+  const tiers = [
+    {tier_key:'general',tier_label:'一般',required_service_minutes:0,style_key:'rose',event_tickets_per_day:4},
+    {tier_key:'silver',tier_label:'銀級',required_service_minutes:60,style_key:'mint',max_online_booking_days:15},
+  ];
+  const db = database({rows:{
+    membership_tier_settings:tiers,
+    event_ticket_claims:[
+      {member_id:member.id,event_ticket_id:event.id,claim_id:'MINE',status:'available'},
+      {member_id:member.id,event_ticket_id:'old',claim_id:'USED',status:'used',event_tickets:{...event,allowed_tier_keys:['silver']}},
+      {member_id:'other',event_ticket_id:event.id,claim_id:'OTHER',status:'available'},
+    ],
+    event_ticket_transfers:[{sender_member_id:member.id,claim_id:'SENT',event_ticket_id:event.id,
+      created_at:'2026-12-25T12:30:00Z',event_tickets:event}],
+  }});
+  const result = await api().handleAction(db,identity,'user.event.bootstrap',{memberId:'other'});
+  const reads = db.calls.filter(c => c.table === 'membership_tier_settings');
+  assert.equal(reads.length,1);
+  assert.equal(reads[0].columns,'tier_key,tier_label,required_service_minutes,style_key');
+  assert.ok(reads[0].returnedBytes < Buffer.byteLength(JSON.stringify(tiers)));
+  assert.equal(result.profile.tier,'一般');
+  assert.equal(result.profile.tierProgress.nextTierLabel,'銀級');
+  assert.equal(result.profile.tierProgress.remainingServiceMinutes,10);
+  assert.equal(result.profile.tierStyleKey,'rose');
+  assert.equal(result.offers.length,1);
+  assert.equal(result.offers[0].claim.claimId,'MINE');
+  assert.equal(result.offers[0].ticket.tierStyleKey,'rose');
+  assert.equal(result.usedTickets.find(t=>t.claim.claimId==='USED').ticket.tierStyleKey,'mint');
+  assert.equal(result.usedTickets.find(t=>t.claim.claimId==='SENT').ticket.tierStyleKey,'rose');
+  assert.ok(result.usedTickets.every(t=>!t.canUse));
+  assert.deepEqual(db.calls.filter(c=>c.table==='issue_member_tier_event_tickets').map(c=>c.args.p_member_id),[member.id]);
+  assert.deepEqual(db.writes,['members']);
+});
+
+test('AC-455-EVENT-02: concurrent shops and a subsequent ticket detail each read their own current tiers',async()=>{
+  const context=api();
+  const tier={tier_key:'general',tier_label:'一般',required_service_minutes:0,style_key:'ocean'};
+  const wallet=row=>database({rows:{membership_tier_settings:[row],event_tickets:[]}});
+  const a=wallet(tier),b=wallet({...tier,style_key:'rose'});
+  const read=db=>context.handleAction(db,identity,'user.event.bootstrap',{});
+  const [first,second]=await Promise.all([read(a),read(b)]);
+  assert.equal(first.usedTickets[0].ticket.tierStyleKey,'ocean');
+  assert.equal(second.usedTickets[0].ticket.tierStyleKey,'rose');
+  for(const db of [a,b])assert.equal(db.calls.filter(c=>c.table==='membership_tier_settings').length,1);
+  // A shop's next read must reflect new settings even if the client object is reused.
+  tier.style_key='mint';
+  const detail=await context.handleAction(a,identity,'user.event.ticket.detail',{eventTicketId:'OLD'});
+  assert.equal(detail.offer.ticket.tierStyleKey,'mint');
+  assert.equal(a.calls.filter(c=>c.table==='membership_tier_settings').length,2);
+  const empty=database({rows:{event_tickets:[],event_ticket_claims:[]}});
+  assert.equal((await read(empty)).usedTicketCount,0);
+  assert.equal(empty.calls.filter(c=>c.table==='membership_tier_settings').length,1);
+});
+
+test('AC-455-EVENT-03: authorization and issuance gate the read, and tier failure never returns a partial wallet',async()=>{
+  const context=api();
+  const read=db=>context.handleAction(db,identity,'user.event.bootstrap',{});
+  const disabled=database({rows:{members:[{...member,status:'disabled'}]}});
+  await assert.rejects(read(disabled),{code:'MEMBER_DISABLED'});
+  const noConsent=database();
+  context.hasCurrentTermsConsent=async()=>false;
+  await assert.rejects(read(noConsent),{code:'TERMS_RECONSENT_REQUIRED'});
+  context.hasCurrentTermsConsent=async()=>true;
+  const issuance=database(),rpc=issuance.rpc;
+  issuance.rpc=(name,args)=>name==='issue_member_tier_event_tickets'?Promise.resolve({error:{message:'offline'}}):rpc(name,args);
+  await assert.rejects(read(issuance),{code:'DATABASE_ERROR'});
+  for(const db of [disabled,noConsent,issuance])assert.ok(db.calls.every(c=>c.table==='members'));
+  const failed=database({errorTable:'membership_tier_settings'});
+  await assert.rejects(read(failed),{code:'DATABASE_ERROR'});
+  assert.equal(failed.calls.filter(c=>c.table==='membership_tier_settings').length,1);
+  assert.equal(failed.calls.some(c=>c.table==='event_ticket_claim_counts'),false);
+});
+
+test('AC-455-EVENT-04: the wallet projection does not narrow administrator tier settings',async()=>{
+  const db=database({rows:{membership_tier_settings:[{tier_key:'general',tier_label:'一般',required_service_minutes:0,
+    point_tickets_per_use:0,event_tickets_per_day:3,max_online_booking_days:17,show_monthly_privileges:false}]}});
+  const result=await api().handleAction(db,identity,'admin.bootstrap',{});
+  assert.deepEqual(db.calls.filter(c=>c.table==='membership_tier_settings').map(c=>c.columns),['*']);
+  const [tier]=result.tierSettings;
+  assert.equal(tier.pointTicketsPerUse,0);
+  assert.equal(tier.eventTicketsPerDay,3);
+  assert.equal(tier.maxOnlineBookingDays,17);
+  assert.equal(tier.showMonthlyPrivileges,false);
+});
+
 test('event bootstrap counts issued stock and never advertises an unissued claim', async () => {
   const withoutClaim = await api().eventBootstrap(database(), member);
   assert.equal(withoutClaim.offers.length, 0, 'unissued templates are not visible');
