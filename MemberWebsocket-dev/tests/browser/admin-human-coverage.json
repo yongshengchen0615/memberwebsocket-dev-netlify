@@ -1,5 +1,6 @@
 {
   "memberJoin444Review": "2026-12-25：僅舊會員申請服務端入口在原首次入會交易成功後讀回已保存資料，不以舊資料重寫 joined_at；原管理端會員名冊、條款設定、等級、工作流程、角色及權限不改。AC444-009 實際舊入口重現二次寫入並修正，會員表單及 #851 原返回旅程另走 member-join-terms 與 member-join-routing；首次入會同店已驗證管理員通知由單獨佇列及既有背景工作執行，AC444-003/004/005/006/007/008/010 核對交易、跨商家、重試與失敗隔離，無真實 LINE。原 admin-human 節點及斷言保留；此紀錄不替代同版遠端檢查。",
+  "platformStartupShell455Review": "2026-12-26 #455：總管理端登入提示在商家共用程式延遲時仍需先顯示。原同步程式僅移至頁尾，內容及其他程式順序、身份驗證與工作區原隱藏狀態不改。兩個隔離 Chromium 角色案例先重現登入提示不可見，修改後待完整測試；既有 63 管理旅程不減少。",
   "monthlyDisclosureCompactReview": "2026-12-26 #456：同版實際截圖於320窄版、288px卡片顯示箭頭孤立換行。只更新共用五頁快取及窄版收合箭頭與操作文字同一區；原頁面授權、票券、活動、日曆與預約流程及原瀏覽器案例保留，另加亮色320及實際箭頭定位斷言，候選待遠端驗證。",
   "companionBooking957Review": "2026-12-24：好友同行只由已登入本人預約；好友選擇以姓名顯示，無會員編號或電話。會員 DOM 選擇、重複及失效 2/2；一般/共用櫃檯 UI/LINE/權限回歸25/25、實際編輯投影與通知交易回歸通過；會員階級分離設定、四級顯示及舊客戶端保留42/42；會員入口13/13；實際結算及補正以原始主要技師與本人參與者、合格同行分鐘及原階級比例驗證。MEMBER_TIERS Chromium 現有旅程新增獨立百分比保存/讀回，另新增 AC-COMPANION-UI-001 手機320px名稱、重複選擇及溢出；最新確認：若主要技師實際服務的是符合資格的同行好友，正常點數/分鐘歸好友本人，預約人不領同一服務/同行獎勵。實際結算60分鐘/2點及更正−30分鐘/−1點、預覽與通知防誤報通過。最終實際 Chromium CI 與跨端驗收仍待執行，原旅程及其他斷言均保留。",
   "tutorial961Round2Review": "2026-12-24 #961 第二輪：會員五頁及註冊/續簽獨立教學由本頁安全示例直接完整操作，原頁 inert、無跨頁教學或實際交易，必要欄位/真實控制順序/模擬送出結果，退出/撤權/閒置失效清理。原管理工作流程與測試清單保留；本輪重建後同版遠端CI/真機必須重新取證。原 calendar/index.html SHA 已按實際新增資產重算。",
@@ -232,7 +233,7 @@
     "business-context.js": "e37e517fe9dfe6bc499175ce262dd011a8fc5e2fff02edbe1b9c521946b95d57",
     "admin/business-line-settings.js": "649be1195aed12b572222e727c20c7cb1615c7fc256d9fa80144140b512588ba",
     "admin/booking-risk.js": "e38f40ce79efcdda2b67a93e7be135257b6ee036022c70ff318278b663f30741",
-    "platform/index.html": "3f7128d2c8520da268c1e01cddbee516d5fb1b2584999db01208019c7e865c9e",
+    "platform/index.html": "a3ecbc61255908387d1862b9177f458cf58adaf33958d33c5d3b8859cec8a16a",
     "admin/productized-workspace.js": "ecb3c62e9b40e0bcaec13e71f4a4cf27eb58173a7a3dd8ce3835789d19d5c750",
     "platform/mobilerun-settings.js": "2945a291438cfa70afd18fbb5d998b1d90b8ba649d9b740935c9a3931fe86be1",
     "platform/platform.css": "61b5e1b8ab7169e0e7d0ecf1a8403fce1a0ce416d26c8399cacfcd881e2dce98",
