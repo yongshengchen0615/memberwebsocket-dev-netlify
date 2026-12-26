@@ -87,6 +87,18 @@ for (const width of [320, 390, 1280]) {
       expect(geometry.top).toBeGreaterThanOrEqual(0);
       expect(geometry.bottom).toBeLessThanOrEqual(760);
       expect(await badge.evaluate(node => node.hasAttribute('style'))).toBe(false);
+      // A startup page must remain legible even when JavaScript is delayed.
+      // This fixture deliberately strips scripts, keeping the initial CSS fallback.
+      if (['admin', 'member', 'points', 'event', 'calendar', 'booking'].includes(surface)) {
+        const values=await page.locator('#loadingView p:not(.kicker):visible').evaluateAll(nodes=>nodes.map(el=>{
+          let current=el,background;
+          while(current){background=getComputedStyle(current).backgroundColor;if(background!=='rgba(0, 0, 0, 0)')break;current=current.parentElement;}
+          const lum=s=>s.match(/[\d.]+/g).slice(0,3).map(Number).map(v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;}).reduce((n,v,i)=>n+v*[.2126,.7152,.0722][i],0);
+          const a=lum(getComputedStyle(el).color),b=lum(background);return (Math.max(a,b)+.05)/(Math.min(a,b)+.05);
+        }));
+        expect(values.length,surface+' startup message').toBeGreaterThan(0);
+        for(const contrast of values)expect(contrast,surface+' startup text at '+width).toBeGreaterThanOrEqual(4.5);
+      }
       if (width === 390 && ['admin', 'member', 'booking'].includes(surface)) {
         const image = await page.screenshot({ animations: 'disabled' });
         await info.attach(`version-${surface}-mobile`, { body: image, contentType: 'image/png' });

@@ -102,7 +102,7 @@
    });
    refresh.addEventListener('click',()=>{
     if(busy)return;
-    if(conflict){if(!window.confirm('重新載入會捨棄未儲存的政策草稿，改用伺服器最新政策。確認重新載入？')){refresh.focus();return;}}
+    if(conflict){if(!window.confirm('重新載入會捨棄未儲存的政策草稿，改用目前最新政策。確認重新載入？')){refresh.focus();return;}}
     else if(dirty){status.textContent='有未儲存的變更，請先儲存或還原後更新紀錄。';return;}
     void run('get',{});
    });

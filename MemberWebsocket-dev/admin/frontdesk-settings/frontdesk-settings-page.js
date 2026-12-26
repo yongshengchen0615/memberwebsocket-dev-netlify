@@ -139,11 +139,11 @@
       'platform.frontdesk.staff.delete',
     ]).has(action);
     const finishFeedback = isWrite
-      ? window.AsyncActionFeedback?.begin('正在儲存櫃檯設定並等待後端確認…') : null;
+      ? window.AsyncActionFeedback?.begin('正在儲存櫃檯設定，請稍候…') : null;
     try {
     const endpoint = new URL(config.supabaseFunctionUrl);
     endpoint.pathname = endpoint.pathname.replace(/\/api\/?$/, '/platform-api');
-    if (!endpoint.pathname.endsWith('/platform-api')) throw new Error('商家 API 設定不正確。');
+    if (!endpoint.pathname.endsWith('/platform-api')) throw new Error('商家服務入口設定不正確，請聯絡總管理員。');
     let response;
     try {
       response = await fetch(endpoint.href, {
@@ -154,11 +154,11 @@
           : { action, ...payload, business, idToken })
       });
     } catch {
-      throw Object.assign(new Error('無法確認伺服器結果，請使用相同操作重試。'), { uncertain: true });
+      throw Object.assign(new Error('無法確認操作結果，請使用相同操作重試。'), { uncertain: true });
     }
     let body;
     try { body = await response.json(); }
-    catch { throw Object.assign(new Error('無法確認伺服器回應，請使用相同操作重試。'), { uncertain: true }); }
+    catch { throw Object.assign(new Error('無法確認操作結果，請使用相同操作重試。'), { uncertain: true }); }
     if (requestEpoch !== epoch) throw Object.assign(new Error('登入狀態已變更。'), { code: 'AUTH_INVALID' });
     if (!response.ok || !body.ok) {
       if(!nativeTarget&&body.error?.code?.startsWith('PORTAL_IDLE_')){adminIdleScope?.invalidate();dismiss('登入工作階段已閒置逾時。',false);if(adminIdleScope)adminIdleScope.lock();else adminIdleScope=window.MemberSurfaceIdle?.lockAdminScope(config);}
@@ -256,7 +256,7 @@
         return;
       }
       idToken = window.liff.getIDToken() || '';
-      if (!idToken) throw new Error('無法取得 LINE 身分憑證，請確認 openid 權限。');
+      if (!idToken) throw new Error('無法確認 LINE 登入身分，請重新開啟原入口；若仍無法登入，請聯絡總管理員。');
       if(window.MemberSurfaceIdle?.startAdminScope)adminIdleScope=await window.MemberSurfaceIdle.startAdminScope(config,request,()=>dismiss('登入工作階段已閒置逾時。',false));
       const data = await request('platform.frontdesk.access');
       if (epoch !== currentEpoch) return;

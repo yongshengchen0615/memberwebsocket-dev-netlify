@@ -8,6 +8,52 @@ const cancelSql=readFileSync(resolve(__dirname,'../../supabase/migrations/202612
 const routingSql=readFileSync(resolve(__dirname,'../../supabase/migrations/20261218030128_mobilerun_destination_routes.sql'),'utf8');
 const A='10000000-0000-4000-8000-000000000001',B='10000000-0000-4000-8000-000000000002';
 const first='20000000-0000-4000-8000-000000000001',second='20000000-0000-4000-8000-000000000002',third='20000000-0000-4000-8000-000000000003';
+// A recorded category of provider disagreement, reproduced with synthetic
+// native LINE rows and exact real SQL-backed authorization at every read.
+async function inspectDirectionDisputedQuote(entry,reference,wording,authorize,timeline=null) {
+ const {mobilerunPhone}=await import('../../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const deviceId=crypto.randomUUID(),PKG='jp.naver.line.android';
+ const originalText='預約日期：2099-01-01\n預約時間：09:30\n預約識別碼：'+reference;
+ const native=(id,text,[left,top,right,bottom],children=[])=>({packageName:PKG,resourceId:PKG+':id/'+id,text,className:'android.widget.TextView',
+   boundsInScreen:{left,top,right,bottom},isVisibleToUser:true,isEnabled:true,isClickable:true,children});
+ const original=native('chat_ui_row_text_message','',[460,185,1040,540],[native('chat_ui_message_text',originalText,[480,190,1020,535])]);
+ const quoted=native('chat_ui_row_text_message','',[110,600,565,930],[
+  native('chat_ui_replied_original','',[140,630,530,810],[native('chat_ui_content_text',originalText,[150,640,515,800])]),
+  native('chat_ui_message_text',wording,[140,830,530,915])]);
+ const nativeScreen={phone_state:{packageName:PKG,keyboardVisible:false,isEditable:false},device_context:{screen_bounds:{width:1080,height:2400}},
+  a11y_tree:{children:[native('header_title',entry.chat,[100,75,900,170]),original,quoted]}};
+ if(timeline){
+  const content=ref=>originalText.replace(reference,ref);
+  const rows=timeline.map(([kind,ref,reply],i)=>{
+   const y=180+i*205;
+   if(kind==='image')return native('chat_ui_row_image_message','',[110,y,530,y+185]);
+   if(kind==='original')return native('chat_ui_row_text_message','',[460,y,1040,y+190],[
+    native('chat_ui_message_text',content(ref),[480,y+5,1020,y+185])]);
+   const quote=kind==='quote'?[native('chat_ui_replied_original','',[140,y+5,530,y+115],[
+    native('chat_ui_content_text',content(ref),[150,y+10,515,y+110])])]:[];
+   return native('chat_ui_row_text_message','',[110,y,565,y+190],[
+    ...quote,native('chat_ui_message_text',reply,[140,y+120,530,y+185])]);
+  });
+  nativeScreen.a11y_tree.children.splice(1,2,...rows);
+ }
+ let reads=0,authorized=0;
+ const phone=mobilerunPhone({key:'synthetic-only',deviceId,authorizeReplyScan:async candidate=>{
+   authorized++;assert.equal(candidate.dispatchLease,entry.dispatchLease);return await authorize(candidate)===true;
+  },fetchImpl:async(url,opts)=>{
+   assert.equal(opts.method,'GET','direction dispute must never cause a native tap or send');
+   if(url.endsWith('/tasks/'+entry.taskId))return Response.json({task:{id:entry.taskId,deviceId,status:'completed',terminal:true,output:{
+      outcome:'observed',chat:entry.chat,chatUnique:true,observations:[{reference,quoteObserved:true,inbound:true,originalCreated:true,
+      replyText:wording,classification:'success',anchor:{jumpAction:'native_quote',chatAfterJump:entry.chat,originalOutgoing:false,originalReferenceLine:'預約識別碼：'+reference}}]}}});
+   if(url.endsWith('/ui-state')){reads++;return Response.json(nativeScreen);}
+   return Response.json({id:deviceId,state:'ready',platform:'android',activeTaskId:null});
+  }});
+ const observed=await phone.inspectReplyScan(entry);
+ assert.equal(reads,2);assert.ok(authorized>=5);
+ assert.deepEqual(observed.candidates,[reference]);
+ assert.deepEqual(observed.review,[]);
+ assert.deepEqual(observed.nativeReview,{reference,decision:'success',text:wording});
+ return observed;
+}
 test('relay SQL: queue does not lose an arrival or duplicate a claim around shutdown',async()=>{
  const db=new PGlite();
  try{
@@ -1895,6 +1941,20 @@ test('AC-REPLY-CONFIRM: real quoted-reply transaction invokes the existing membe
   assert.equal((await h.state(a)).status,'confirmed');
   assert.equal((await h.state(a)).confirmed_by,'system:line-quoted-reply');
   assert.deepEqual(await notices(),[{channel:'member',recipient:memberLine,status:'pending'}]);
+  // AC952-012: the real deferred notice and system-source audit must share
+  // the exact transaction timestamp and actual event key, not just booking ID.
+  const linkedNotice=await q(`select a.target_id, a.created_at::text audit_time,
+      o.created_at::text notice_time, o.event_key, o.status
+    from S.booking_audit_events a join S.notice_outbox o on
+      o.booking_id::text=a.target_id and o.channel='member'
+      and o.created_at=a.created_at
+      and o.event_key=a.target_id||':confirmed:'||a.created_at::text
+    where a.target_id=$1 and a.action='BOOKING_CONFIRMED' and a.result='success'
+      and a.actor_role='system' and a.actor_line_user_id='system:line-quoted-reply'
+      and a.metadata->>'source'='line-quoted-reply'`,[a]);
+  assert.equal(linkedNotice.length,1);
+  assert.equal(linkedNotice[0].audit_time,linkedNotice[0].notice_time);
+  assert.equal(linkedNotice[0].status,'pending');
   assert.equal(await finish([refA]),false);
   assert.equal((await notices()).length,1,'one member confirmation notice only');
   assert.equal(await one(`select status v from ${os}.bookings where id=$1`,[b]),'pending');
@@ -2045,6 +2105,312 @@ test('AC-REPLY-CONFIRM: real quoted-reply transaction invokes the existing membe
     const id=await one(`select (${schema}.create_group_booking_request_v2($1,$2,current_date+3,$3,$4,'')).id v`,['BOOK-'+crypto.randomUUID(),person,time,[{technicianId:null,items:[{serviceId:service,quantity:1}]}]]);
     await emitMemberAudit(schema,line,id);return id;
   };
+  // AC-REPLY-MULTI-ROUND: a current room may contain multiple different
+  // originals. Give every eligible reference its own bounded native task,
+  // preserving the same phone cycle and never re-reading an already tried
+  // reference in that cycle. Actual canonical confirmations, not model output.
+  await db.exec('begin');try{
+    const first=warmBooking, extra=[];
+    for(const [i,time] of [[0,'17:00'],[1,'18:00']]){
+      const line='U'+String(i+2).repeat(32);
+      const person=await one(`insert into ${os}.members(line_user_id,member_code,invite_code,status,membership_status,is_test_account)
+        values($1,$2,$3,'active','active',true) returning id v`,[line,'QA-ROUND-'+i,'CDEF12345'+i]);
+      await db.query(`update ${os}.members set is_test_account=false where id=$1`,[person]);
+      await db.exec('set constraints all deferred');
+      const id=await bookingAt(os,person,osvc,time,line);
+      await db.exec('set constraints all immediate');
+      await db.query("update platform_private.mobilerun_booking_relay_jobs set status='sent',provider_task_id=$2 where tenant_id=$1 and booking_id=$3 and event_kind='created'",[other.id,crypto.randomUUID(),id]);
+      extra.push(id);
+    }
+    const ids=[first,...extra];
+    // Isolated fixture: only these three originals are still eligible.
+    await db.query("update platform_private.mobilerun_booking_relay_jobs set status='cancelled' where event_kind='created' and not (booking_id=any($1::uuid[]))",[ids]);
+    await db.query("update platform_private.mobilerun_reply_scans set status='cancelled' where status in('queued','submitting','running')");
+    const cycleId=crypto.randomUUID();
+    await db.query("update platform_private.mobilerun_reply_runtime set phone_cycle=$1,cycle_started_at=clock_timestamp(),cycle_managed=true,cycle_tenant=$2 where singleton",[cycleId,other.id]);
+    await db.query("update platform_private.mobilerun_reply_settings set next_check_at=clock_timestamp()+interval '1 hour'");
+    await db.query("update platform_private.mobilerun_reply_settings set next_check_at=clock_timestamp()-interval '1 minute' where tenant_id=$1",[other.id]);
+    for(const file of ['20261224120200_mobilerun_reply_semantic_review.sql','20261224120300_mobilerun_native_quote_diagnostic.sql',
+      '20261225001000_mobilerun_native_covisible_proof.sql','20261225001700_mobilerun_scoped_reply_confirmation_trial.sql'])await db.exec(migration(file));
+    await db.exec(migration('20261225002350_mobilerun_reply_single_reference_round.sql'));
+    await db.exec(migration('20261225002400_mobilerun_reply_capture_budget.sql'));
+    await db.exec(migration('20261226000100_mobilerun_reply_bind_claim_cycle.sql'));
+    assert.equal(await one('select platform_private.mobilerun_reply_plan_due() v'),1);
+    const queued=()=>one("select jsonb_build_object('id',id,'refs',refs,'cycle',phone_cycle,'destination',destination_id) v from platform_private.mobilerun_reply_scans where tenant_id=$1 and status='queued'",[other.id]);
+    const refs=await Promise.all(ids.map(id=>one("select reply_reference v from platform_private.mobilerun_dispatch_events where tenant_id=$1 and booking_id=$2 and event_kind='created'",[other.id,id])));
+    // AC-REPLY-STALE-HINT: two starting-phase hints can outlive ready.
+    // The second worker acquires normally but does not reselect the tenant.
+    await db.exec('savepoint stale_hint');
+    {
+      const scheduled=await queued();
+      assert.equal(scheduled.refs.length,1);
+      const onlyId=ids[refs.indexOf(scheduled.refs[0])];assert.ok(onlyId);
+      await db.query("update platform_private.mobilerun_booking_relay_jobs set status='cancelled' where tenant_id=$1 and booking_id<>$2 and event_kind='created'",[other.id,onlyId]);
+      await db.query("update platform_private.mobilerun_booking_relay_lanes set phase='off',lease_id=null,lease_until=null where tenant_id=$1",[other.id]);
+      const selectWork=()=>one('select public.mobilerun_relay_next_work() v');
+      const acquire=async()=> (await one('select public.mobilerun_relay_acquire_work($1) v',[other.id])).lease;
+      const release=lease=>one("select public.mobilerun_relay_worker($1,'release',$2) v",[other.id,lease]);
+      const act=(lease,action)=>one('select public.mobilerun_reply_worker($1,$2,$3) v',[other.id,lease,action]);
+      const start=await acquire();assert.equal(await act(start,'resume'),true);await release(start);
+      const hintA=await selectWork(),hintB=await selectWork();
+      assert.equal(hintA.tenantId,other.id);assert.equal(hintB.tenantId,other.id);
+      const leaseA=await acquire();assert.equal(await act(leaseA,'ready'),true);await release(leaseA);
+      const leaseB=await acquire();assert.equal((await act(leaseB,'snapshot')).eligible,true);
+      const current=await one('select phone_cycle v from platform_private.mobilerun_reply_runtime where singleton');
+      assert.ok(current);
+      await db.exec('savepoint bad_cycle');
+      await db.query("update platform_private.mobilerun_reply_scans set phone_cycle=gen_random_uuid() where id=$1",[scheduled.id]);
+      assert.equal(await act(leaseB,'claim'),null,'a queued scan from another cycle cannot bypass the warm planner');
+      await db.exec('rollback to bad_cycle');
+      await db.query("update platform_private.mobilerun_reply_runtime set phone_cycle=null where singleton");
+      assert.equal(await act(leaseB,'claim'),null,'a missing physical cycle cannot authorize submission');
+      await db.exec('rollback to bad_cycle');
+      await db.query("insert into platform_private.mobilerun_reply_scans(tenant_id,destination_id,revision,route_epoch,refs,phone_cycle,status) select tenant_id,destination_id,revision,route_epoch,refs,$2,'review' from platform_private.mobilerun_reply_scans where id=$1",[scheduled.id,current]);
+      assert.equal(await act(leaseB,'claim'),null,'late duplicate cannot claim a second task for an attempted reference');
+      await db.exec('rollback to bad_cycle');
+      await db.query("insert into platform_private.mobilerun_reply_scans(tenant_id,destination_id,revision,route_epoch,refs,phone_cycle,status) select tenant_id,destination_id,revision,route_epoch,$3::uuid[],$2,'review' from platform_private.mobilerun_reply_scans where id=$1",[scheduled.id,current,Array.from({length:20},()=>crypto.randomUUID())]);
+      assert.equal(await act(leaseB,'claim'),null,'delayed work cannot exceed the room cap');
+      await db.exec('rollback to bad_cycle; release bad_cycle');
+      const claim=await act(leaseB,'claim'),task=crypto.randomUUID();
+      assert.equal(claim.id,scheduled.id);assert.deepEqual(claim.references,scheduled.refs);
+      assert.equal(await one("select public.mobilerun_reply_worker($1,$2,'bind',$3,$4) v",[other.id,leaseB,claim.id,task]),true);
+      const actualCycle=await one("select phone_cycle v from platform_private.mobilerun_reply_scans where id=$1 and status='running'",[claim.id]);
+      assert.equal(await one("select public.mobilerun_reply_worker($1,$2,'finish',$3,$4,'uncertain',null,array[]::uuid[]) v",[other.id,leaseB,claim.id,task]),true);
+      const more=await one('select platform_private.mobilerun_reply_plan_warm() v');
+      assert.deepEqual({cycleBound:actualCycle===current,capture:claim.allowCapture,more,queuedAgain:!!(await queued())},
+        {cycleBound:true,capture:true,more:false,queuedAgain:false},'stale starting hint must not permit a second attempt in this phone cycle');
+      await release(leaseB);
+    }
+    await db.exec('rollback to stale_hint; release stale_hint');
+    // AC-REPLY-CAP-FAIRNESS: a lost provider receipt consumes this turn,
+    // but 20 previously attempted references cannot starve an untouched 21st.
+    await db.exec('savepoint abandoned_round');
+    {
+      const moreIds=[...ids],allRefs=[...refs];
+      for(let i=0;i<18;i++){
+        const line='U'+(i+171).toString(16).padStart(32,'a');
+        const time=String(8+Math.floor(i/2)).padStart(2,'0')+':'+(i%2?'30':'00');
+        const person=await one(`insert into ${os}.members(line_user_id,member_code,invite_code,status,membership_status,is_test_account)
+          values($1,$2,$3,'active','active',true) returning id v`,[line,'QA-CAP-'+i,'DDEF1234'+String(i).padStart(2,'0')]);
+        await db.query(`update ${os}.members set is_test_account=false where id=$1`,[person]);
+        await db.exec('set constraints all deferred');
+        const id=await bookingAt(os,person,osvc,time,line);
+        await db.exec('set constraints all immediate');
+        await db.query("update platform_private.mobilerun_booking_relay_jobs set status='sent',provider_task_id=$2 where tenant_id=$1 and booking_id=$3 and event_kind='created'",[other.id,crypto.randomUUID(),id]);
+        moreIds.push(id);
+        allRefs.push(await one("select reply_reference v from platform_private.mobilerun_dispatch_events where tenant_id=$1 and booking_id=$2 and event_kind='created'",[other.id,id]));
+      }
+      assert.equal(new Set(allRefs).size,21);
+      const tried=new Set();
+      for(let i=0;i<20;i++){
+        assert.equal(await one('select platform_private.mobilerun_reply_plan_warm() v'),true);
+        const claim=await one("select public.mobilerun_reply_worker($1,$2,'claim') v",[other.id,warmLease]);
+        assert.equal(claim.allowCapture,i===0);assert.equal(claim.references.length,1);
+        const [ref]=claim.references,task=crypto.randomUUID();
+        assert.ok(allRefs.includes(ref)&&!tried.has(ref));tried.add(ref);
+        assert.equal(await one("select public.mobilerun_reply_worker($1,$2,'bind',$3,$4) v",[other.id,warmLease,claim.id,task]),true);
+        assert.equal(await one("select public.mobilerun_reply_worker($1,$2,'abandon',$3) v",[other.id,warmLease,claim.id]),true);
+      }
+      assert.equal(await one('select platform_private.mobilerun_reply_plan_warm() v'),false);
+      const next=crypto.randomUUID();
+      await db.query('update platform_private.mobilerun_reply_runtime set phone_cycle=$1 where singleton',[next]);
+      assert.equal(await one('select platform_private.mobilerun_reply_plan_warm() v'),true);
+      const later=await queued();assert.equal(later.cycle,next);
+      assert.deepEqual(later.refs,allRefs.filter(ref=>!tried.has(ref)),'next cycle must check the only untouched original first, even after lost receipts');
+      assert.equal(await one(`select count(*)::int v from ${os}.bookings where id=any($1::uuid[]) and status='pending'`,[moreIds]),21);
+      assert.equal(await one(`select count(*)::int v from ${os}.notice_outbox where booking_id=any($1::uuid[]) and channel='member' and event_key like '%:confirmed:%'`,[moreIds]),0);
+    }
+    await db.exec('rollback to abandoned_round; release abandoned_round');
+    // Exercise the actual leased adapter → observed transaction → member
+    // outbox with synthetic native trees, alongside the verified-only path.
+    const [ra,rb,rc]=refs;
+    const prefix=[['original',ra],['plain',null,'預約成功'],['original',rb],['image'],['original',rc]];
+    const profiles=[
+      {timeline:[...prefix,['quote',rb,'已確認時段']],counts:[0,1,0]},
+      {timeline:[...prefix,['quote',rc,'已安排完成'],['plain',null,'收到'],['image'],['quote',ra,'已登記'],['plain',null,'好']],counts:[1,0,1]},
+      {timeline:prefix,counts:[0,0,0]},
+    ];
+    for(const {timeline,counts} of profiles){
+      await db.exec('savepoint separate_replies');
+      const scanned=new Set();
+      for(let i=0;i<3;i++){
+        assert.equal(await one('select platform_private.mobilerun_reply_plan_warm() v'),true);
+        const claim=await one("select public.mobilerun_reply_worker($1,$2,'claim') v",[other.id,warmLease]);
+        assert.equal(claim.allowCapture,i===0);assert.equal(claim.references.length,1);
+        const [ref]=claim.references,task=crypto.randomUUID();
+        assert.ok(refs.includes(ref)&&!scanned.has(ref));scanned.add(ref);
+        assert.equal(await one("select public.mobilerun_reply_worker($1,$2,'bind',$3,$4) v",[other.id,warmLease,claim.id,task]),true);
+        const reply=timeline.find(([kind,id])=>kind==='quote'&&id===ref);
+        if(!reply){
+          assert.equal(await one("select public.mobilerun_reply_worker($1,$2,'finish',$3,$4,'observed',null,array[]::uuid[]) v",[other.id,warmLease,claim.id,task]),true);
+          continue;
+        }
+        const actual=await inspectDirectionDisputedQuote({...claim,taskId:task},ref,reply[2],entry=>
+          one("select public.mobilerun_reply_worker($1,$2,'authorize',$3,$4,null,$5,$6::uuid[]) v",
+            [other.id,entry.dispatchLease,entry.id,entry.taskId,entry.chat,entry.references]),timeline);
+        const finish=()=>one('select public.mobilerun_reply_finish_observed($1,$2,$3,$4,$5::uuid[],$6::uuid[],$7::jsonb) v',
+          [other.id,warmLease,claim.id,task,actual.candidates,actual.review,actual.nativeReview]);
+        assert.equal(await finish(),true);assert.equal(await finish(),false,'never replay a successful observed scan');
+      }
+      assert.equal(await one('select platform_private.mobilerun_reply_plan_warm() v'),false);
+      await db.exec('set constraints all immediate');
+      assert.deepEqual(await Promise.all(ids.map(id=>one(`select status v from ${os}.bookings where id=$1`,[id]))),counts.map(n=>n?'confirmed':'pending'));
+      assert.deepEqual(await Promise.all(ids.map(id=>one(`select count(*)::int v from ${os}.notice_outbox where booking_id=$1 and channel='member' and event_key like '%:confirmed:%'`,[id]))),counts);
+      await db.exec('rollback to separate_replies; release separate_replies');
+    }
+    // AC-REPLY-MULTI-SCALE: distinct synthetic members, one leased cycle per
+    // profile. Only the provider receipt and LINE accessibility trees are fake.
+    // The new handoff supplies no post-jump evidence. Only the native tap
+    // can expose the full outgoing original behind the reference-only preview.
+    for(const singleJump of [false,true])for(const size of [5,10]){
+      await db.exec('savepoint scale_replies');
+      const started=performance.now(),group=crypto.randomUUID(),batch=[];
+      await db.query("update platform_private.mobilerun_reply_scans set status='cancelled' where status='queued'");
+      await db.query("update platform_private.mobilerun_booking_relay_jobs set status='cancelled' where event_kind='created' and status='sent'");
+      await db.query("update platform_private.mobilerun_reply_runtime set phone_cycle=$1,cycle_started_at=clock_timestamp() where singleton",[group]);
+      for(let n=1;n<=size;n++){
+        const memberKey=100*size+n+(singleJump?10000:0);
+        const line='U'+String(memberKey).padStart(32,'0');
+        const person=await one(`insert into ${os}.members(line_user_id,member_code,invite_code,status,membership_status,is_test_account)
+          values($1,$2,$3,'active','active',true) returning id v`,[line,(singleJump?'QA-JUMP-':'QA-SCALE-')+size+'-'+n,'ABEF'+String(memberKey).padStart(6,'0')]);
+        await db.query(`update ${os}.members set is_test_account=false where id=$1`,[person]);
+        await db.exec('set constraints all deferred');
+        const time=String(8+n).padStart(2,'0')+':30',id=await bookingAt(os,person,osvc,time,line);
+        await db.exec('set constraints all immediate');
+        const job=await one("update platform_private.mobilerun_booking_relay_jobs set status='sent',provider_task_id=$2 where tenant_id=$1 and booking_id=$3 and event_kind='created' returning id v",[other.id,crypto.randomUUID(),id]);
+        assert.ok(job);
+        const ref=await one("select reply_reference v from platform_private.mobilerun_dispatch_events where tenant_id=$1 and booking_id=$2 and event_kind='created'",[other.id,id]);
+        const day=await one(`select to_char(start_at,'YYYY-MM-DD') v from ${os}.bookings where id=$1`,[id]);
+        batch.push({id,n,line,ref,body:'預約識別碼：'+ref+'\n預約日期：'+day+'\n預約時間：'+time});
+      }
+      // The latest ten bubbles contain all three replies, but none of their
+      // quoted originals. Use a real independent native jump per reference.
+      const responses=size===5?[[5,'時段已確認'],[4,'已安排完成'],[3,'待確認'],[1,'已登記']]:
+        [[8,'已安排完成'],[5,'時段已確認'],[2,'已登記']];
+      const timeline=batch.map(item=>({kind:'original',item}));
+      timeline.push({kind:'image'},{kind:'plain',text:'預約成功'},{kind:'image'});
+      for(const [n,text] of responses)timeline.push({kind:'quote',item:batch[n-1],text},{kind:'plain',text:'其他訊息'},{kind:'image'});
+      timeline.splice(-2);
+      const latest=timeline.slice(-10);
+      assert.deepEqual(latest.filter(x=>x.kind==='quote').map(x=>x.item.n),responses.map(([n])=>n));
+      assert.ok(latest.every(x=>x.kind!=='original'));
+      const {mobilerunPhone}=await import('../../supabase/functions/mobilerun-booking-relay/phone.mjs');
+      const deviceId=crypto.randomUUID(),seen=new Set(),results=[];
+      const node=(id,text,left,top,right,bottom,children=[])=>({packageName:'jp.naver.line.android',resourceId:'jp.naver.line.android:id/'+id,
+        text,children,boundsInScreen:{left,top,right,bottom},isVisibleToUser:true,isEnabled:true,isClickable:true});
+      const screen=rows=>({phone_state:{packageName:'jp.naver.line.android',keyboardVisible:false,isEditable:false},
+        device_context:{screen_bounds:{width:1080,height:2400}},a11y_tree:{children:[node('header_title',room,100,75,900,170),
+          ...rows.map(({kind,item,text},i)=>{
+            const y=180+i*205;
+            if(kind==='image')return node('chat_ui_row_image_message','',110,y,530,y+185);
+            if(kind==='original')return node('chat_ui_row_text_message','',460,y,1040,y+190,[node('chat_ui_message_text',item.body,480,y+5,1020,y+185)]);
+            const anchor=kind==='quote'?[node('chat_ui_replied_original','',140,y+5,530,y+115,[node('chat_ui_content_text',singleJump?'預約識別碼：'+item.ref:item.body,150,y+10,515,y+110)])]:[];
+            return node('chat_ui_row_text_message','',110,y,565,y+190,[...anchor,node('chat_ui_message_text',text,140,y+120,530,y+185)]);
+          })]}});
+      for(let i=0;i<size;i++){
+        assert.equal(await one('select platform_private.mobilerun_reply_plan_warm() v'),true);
+        const sc=await queued(),claim=await one("select public.mobilerun_reply_worker($1,$2,'claim') v",[other.id,warmLease]);
+        assert.equal(sc.cycle,group);assert.equal(claim.id,sc.id);assert.equal(claim.chat,room);assert.equal(claim.dispatchLease,warmLease);
+        assert.equal(claim.allowCapture,i===0);assert.equal(claim.references.length,1);
+        const [ref]=claim.references,task=crypto.randomUUID(),row=batch.find(x=>x.ref===ref);
+        assert.ok(row&&!seen.has(ref));seen.add(ref);
+        assert.equal(await one("select public.mobilerun_reply_worker($1,$2,'bind',$3,$4) v",[other.id,warmLease,claim.id,task]),true);
+        const timeout=size===5&&row.n===2,unclear=size===5&&row.n===3,cancel=size===5&&row.n===4;
+        const qIndex=latest.findIndex(x=>x.kind==='quote'&&x.item.ref===ref),quote=latest[qIndex];
+        const observations=quote?[{reference:ref,quoteObserved:true,inbound:true,originalCreated:!singleJump,classification:unclear?'unclear':'success',
+          replyText:quote.text,anchor:singleJump?
+            {jumpAction:'native_quote_ready',chatAfterJump:'',originalOutgoing:false,originalReferenceLine:''}:
+            {jumpAction:'native_quote',chatAfterJump:room,originalOutgoing:true,originalReferenceLine:'預約識別碼：'+ref}}]:[];
+        let reads=0,taps=0;
+        const phone=mobilerunPhone({key:'synthetic-only',deviceId,authorizeReplyScan:entry=>
+          one("select public.mobilerun_reply_worker($1,$2,'authorize',$3,$4,null,$5,$6::uuid[]) v",
+            [other.id,entry.dispatchLease,entry.id,entry.taskId,entry.chat,entry.references]),fetchImpl:async(url,opts)=>{
+          if(url.endsWith('/tasks/'+task))return Response.json({task:{id:task,deviceId,terminal:true,...(timeout?
+            {status:'failed',error:'Task execution timed out after 115 seconds'}:
+            {status:'completed',output:{outcome:'observed',chat:room,chatUnique:true,observations}})}});
+          if(url.endsWith('/tap')){
+            assert.equal(opts.method,'POST');assert.deepEqual(JSON.parse(opts.body),{x:335,y:240+205*qIndex});
+            taps++;return new Response(null,{status:204});
+          }
+          assert.equal(opts.method,'GET');
+          if(url.endsWith('/ui-state')){reads++;return Response.json(screen(taps?timeline.slice(0,size):latest));}
+          assert.ok(url.endsWith('/devices/'+deviceId));return Response.json({id:deviceId,state:'ready',platform:'android',activeTaskId:null});
+        }});
+        const actual=await phone.inspectReplyScan({...claim,taskId:task});
+        assert.equal(actual.terminal,true);assert.equal(actual.outcome,timeout?'uncertain':'observed');
+        assert.equal(reads,quote?2:0);assert.equal(taps,quote?1:0);
+        assert.deepEqual(actual.candidates,quote&&!unclear?[ref]:[]);assert.deepEqual(actual.review,unclear?[ref]:[]);
+        if(quote)assert.deepEqual(actual.nativeReview,{reference:ref,text:quote.text,decision:unclear?'unclear':'success'});
+        // Cancellation wins after the physical read and before the writer.
+        if(cancel)await db.query(`update ${os}.bookings set status='cancelled',cancelled_by=$2,cancelled_at=clock_timestamp() where id=$1`,[row.id,owner]);
+        const finish=()=>actual.nativeReview?one('select public.mobilerun_reply_finish_observed($1,$2,$3,$4,$5::uuid[],$6::uuid[],$7::jsonb) v',
+          [other.id,warmLease,claim.id,task,actual.candidates,actual.review,actual.nativeReview]):
+          one("select public.mobilerun_reply_worker($1,$2,'finish',$3,$4,$5,null,$6::uuid[]) v",[other.id,warmLease,claim.id,task,actual.outcome,actual.review]);
+        assert.equal(await finish(),true);assert.equal(await finish(),false);
+        assert.equal(await one('select status v from platform_private.mobilerun_reply_scans where id=$1',[claim.id]),cancel?'cancelled':timeout||unclear?'review':'done');
+        assert.equal(await one("select public.mobilerun_reply_worker($1,$2,'reserve_stop_after_reply',$3) v",[other.id,warmLease,claim.id]),i===size-1);
+      }
+      assert.equal(seen.size,size);
+      assert.equal(await one("select count(*)::int v from platform_private.mobilerun_reply_scans where phone_cycle=$1",[group]),size);
+      assert.equal(await one("select phase v from platform_private.mobilerun_booking_relay_lanes where tenant_id=$1",[other.id]),'stopping');
+      await db.exec('set constraints all immediate');
+      for(const {id,n,line,ref} of batch){
+        const ok=(size===5?[1,5]:[2,5,8]).includes(n);
+        const status=await one(`select status v from ${os}.bookings where id=$1`,[id]);
+        assert.equal(status,ok?'confirmed':size===5&&n===4?'cancelled':'pending');
+        const notices=(await db.query(`select recipient,status from ${os}.notice_outbox where booking_id=$1 and channel='member' and event_key like '%:confirmed:%'`,[id])).rows;
+        assert.deepEqual(notices,ok?[{recipient:line,status:'pending'}]:[]);
+        assert.equal(await one(`select count(*)::int v from ${os}.booking_audit_events where target_id=$1 and action='BOOKING_CONFIRMED' and metadata->>'source'='line-quoted-reply'`,[id]),Number(ok));
+        const semantic=await one("select ai_decision v from platform_private.mobilerun_reply_semantic_records where tenant_id=$1 and reference=$2",[other.id,ref]);
+        assert.equal(semantic,ok?'success':size===5&&n===3?'unclear':undefined);
+        results.push([n,status,notices.length]);
+      }
+      console.log('AC-REPLY-MULTI-SCALE',JSON.stringify({size,singleJump,milliseconds:Math.round(performance.now()-started),results}));
+      await db.exec('rollback to scale_replies; release scale_replies');
+    }
+
+    const seen=new Set();
+    for(let i=0;i<3;i++){
+      assert.equal(await one('select platform_private.mobilerun_reply_plan_warm() v'),true);
+      const sc=await queued();
+      assert.equal(sc.refs.length,1,'each provider task must have one independently confirmable original');
+      assert.equal(sc.cycle,cycleId);assert.ok(refs.includes(sc.refs[0]));assert.ok(!seen.has(sc.refs[0]),'do not rescan a reference in this phone cycle');seen.add(sc.refs[0]);
+      const taskId=crypto.randomUUID();
+      const claimed=await one("select public.mobilerun_reply_worker($1,$2,'claim') v",[other.id,warmLease]);
+      assert.equal(claimed.id,sc.id);assert.deepEqual(claimed.references,sc.refs);
+      assert.equal(claimed.allowCapture,i===0,'only one capture opportunity across independent claims in the same room and phone cycle');
+      assert.equal(await one("select public.mobilerun_reply_worker($1,$2,'bind',$3,$4) v",[other.id,warmLease,sc.id,taskId]),true);
+      if(sc.refs[0]===refs[1]){
+        assert.equal(await one("select platform_private.mobilerun_reply_record_review($1,$2,$3,$4,'observed',array[]::uuid[]) v",[other.id,warmLease,sc.id,taskId]),true);
+      }else{
+        const confirm=()=>one('select public.mobilerun_reply_finish_verified($1,$2,$3,$4,$5::uuid[],array[]::uuid[]) v',[other.id,warmLease,sc.id,taskId,sc.refs]);
+        assert.equal(await confirm(),true);assert.equal(await confirm(),false,'no repeat of same completed scan');
+      }
+    }
+    assert.deepEqual([...seen].sort(),[...refs].sort());
+    assert.equal(await one('select platform_private.mobilerun_reply_plan_warm() v'),false,'no further scan when all three originals have been handled');
+    assert.deepEqual(await Promise.all(ids.map(id=>one(`select status v from ${os}.bookings where id=$1`,[id]))),['confirmed','pending','confirmed']);
+    assert.deepEqual(await Promise.all(ids.map(id=>one(`select count(*)::int v from ${os}.notice_outbox where booking_id=$1 and channel='member' and event_key like '%:confirmed:%'`,[id]))),[1,0,1]);
+    // A room is not held open indefinitely just because many valid
+    // originals remain. Add 17 distinct previously scanned references;
+    // the 20-ref cap must defer a newly eligible fourth to the next cycle.
+    await db.exec('set constraints all deferred');
+    const fourth=await bookingAt(os,newMember,osvc,'19:00',newcomer);
+    await db.exec('set constraints all immediate');
+    await db.query("update platform_private.mobilerun_booking_relay_jobs set status='sent',provider_task_id=$2 where tenant_id=$1 and booking_id=$3 and event_kind='created'",[other.id,crypto.randomUUID(),fourth]);
+    const fourthRef=await one("select reply_reference v from platform_private.mobilerun_dispatch_events where tenant_id=$1 and booking_id=$2 and event_kind='created'",[other.id,fourth]);
+    assert.ok(fourthRef);
+    const anyScan=await one("select id v from platform_private.mobilerun_reply_scans where tenant_id=$1 and phone_cycle=$2 limit 1",[other.id,cycleId]);
+    await db.query("insert into platform_private.mobilerun_reply_scans(tenant_id,destination_id,revision,route_epoch,refs,phone_cycle,status) select tenant_id,destination_id,revision,route_epoch,$2::uuid[],phone_cycle,'review' from platform_private.mobilerun_reply_scans where id=$1",[anyScan,Array.from({length:17},()=>crypto.randomUUID())]);
+    assert.equal(await one('select platform_private.mobilerun_reply_plan_warm() v'),false,'20 distinct references caps the warm room round');
+    assert.equal(await one(`select status v from ${os}.bookings where id=$1`,[fourth]),'pending');
+    const nextCycle=crypto.randomUUID();await db.query('update platform_private.mobilerun_reply_runtime set phone_cycle=$1 where singleton',[nextCycle]);
+    assert.equal(await one('select platform_private.mobilerun_reply_plan_warm() v'),true,'remaining reference may enter next legal cycle');
+    const later=await queued();assert.equal(later.cycle,nextCycle);assert.equal(later.refs.length,1);
+    assert.ok([refs[1],fourthRef].includes(later.refs[0]));
+    const nextClaim=await one("select public.mobilerun_reply_worker($1,$2,'claim') v",[other.id,warmLease]);
+    assert.equal(nextClaim.allowCapture,true,'new phone cycle gets a fresh room budget');
+  }finally{await db.exec('rollback');}
   // Race: A claims with no ordinary work; B's audited booking becomes queued
   // before provider authorization. An exception must never be invented after claim.
   await db.exec('begin');try{
@@ -2244,7 +2610,16 @@ test('AC-REPLY-CONFIRM: real quoted-reply transaction invokes the existing membe
     assert.equal(await one("select public.mobilerun_reply_worker($1,$2,'finish',$3,$4,'observed',null,$5::uuid[]) v",[other.id,aReplyLease,uncertainScan,uncertainTask,[freshRef]]),true);
     assert.ok((await readSettings()).reviews.some(r=>r.reason==='source_unverified'&&r.count===1),'later unverified quote remains in generic review despite prior native record');
     const positiveTask=crypto.randomUUID(),positiveScan=await one("insert into platform_private.mobilerun_reply_scans(tenant_id,destination_id,revision,route_epoch,refs,status,provider_task_id,phone_cycle) select tenant_id,destination_id,revision,route_epoch,refs,'running',$2,phone_cycle from platform_private.mobilerun_reply_scans where id=$1 returning id v",[negativeScan.id,positiveTask]);
-    assert.equal(await one('select public.mobilerun_reply_finish_observed($1,$2,$3,$4,$5::uuid[],array[]::uuid[],$6::jsonb) v',[other.id,aReplyLease,positiveScan,positiveTask,[freshRef],{reference:freshRef,decision:'success',text:'已幫您登記'}]),true);
+    // Use the actual adapter output, not a hand-constructed success receipt.
+    // The full merchant fixture installs the established confirmation notice
+    // trigger and the adapter authorization is the real leased SQL scope.
+    const connected=await inspectDirectionDisputedQuote({
+      chat:negativeScan.chat,references:[freshRef],id:positiveScan,taskId:positiveTask,dispatchLease:aReplyLease
+    },freshRef,'已幫您登記',entry=>one("select public.mobilerun_reply_worker($1,$2,'authorize',$3,$4,null,$5,$6::uuid[]) v",
+      [other.id,entry.dispatchLease,entry.id,entry.taskId,entry.chat,entry.references]));
+    assert.equal(await one(`select status v from ${os}.bookings where id=$1`,[freshBooking]),'pending');
+    assert.equal(await one('select public.mobilerun_reply_finish_observed($1,$2,$3,$4,$5::uuid[],$6::uuid[],$7::jsonb) v',[other.id,aReplyLease,positiveScan,positiveTask,connected.candidates,connected.review,connected.nativeReview]),true);
+    assert.equal(await one('select public.mobilerun_reply_finish_observed($1,$2,$3,$4,$5::uuid[],$6::uuid[],$7::jsonb) v',[other.id,aReplyLease,positiveScan,positiveTask,connected.candidates,connected.review,connected.nativeReview]),false,'repeat receipt cannot confirm or enqueue a second notice');
     const positive=(await readSettings()).reviewRecords.find(r=>r.aiDecision==='success');assert.ok(positive);assert.equal(positive.confirmed,true);assert.equal(positive.manualDecision,null);
     assert.equal(await one(`select status v from ${os}.bookings where id=$1`,[freshBooking]),'confirmed');
     await db.exec('set constraints all immediate'); // Observe real deferred outbox writes inside rollback fixture.
@@ -2280,56 +2655,27 @@ test('AC-REPLY-CONFIRM: real quoted-reply transaction invokes the existing membe
 });
 
 // Both actual settings DOM implementations use the same inheritance contract.
-test('AC-REPLY-INHERIT-UI: both administrator routes expose only opt-in and interval, never a separate room selector',async()=>{
-const {JSDOM}=require('jsdom');
-const src=file=>readFileSync(resolve(__dirname,'../../',file),'utf8');
-const wait=()=>new Promise(resolve=>setImmediate(resolve));
-
-const d=new JSDOM('<dialog id="relay"></dialog>',{runScripts:'outside-only'}),w=d.window,p=w.document.querySelector('dialog');p.showModal=()=>{p.open=true;};p.close=()=>{p.open=false;};
-let calls=[],rooms=[{id:'a',name:'甲櫃檯',selected:true}];
-w.eval(src('platform/mobilerun-settings.js'));
-await w.RootMobilerunSettings.open(p,async(action,body)=>{calls.push({action,body});if(action.endsWith('reply.read'))return {enabled:false,intervalMinutes:60,revision:null,rooms};if(action.endsWith('reply.save'))return {enabled:body.enabled,intervalMinutes:body.intervalMinutes,revision:'ok',rooms};return {mode:'dedicated',names:['甲櫃檯'],revision:'v1',epoch:'e1',testDispatchAvailable:true};},{id:'shop',name:'合成商家'});
-await wait();let section=p.querySelector('.mobilerun-reply-section');section.open=true;section.dispatchEvent(new w.Event('toggle'));await wait();
-assert.equal(section.querySelectorAll('input[type=checkbox]').length,1,'root no redundant room controls');assert.match(section.textContent,/自動沿用/);section.querySelector('input[type=checkbox]').checked=true;p.querySelector('#rootMerchantRelayForm').dispatchEvent(new w.Event('submit',{cancelable:true}));await wait();const b=calls.find(x=>x.action.endsWith('reply.save')).body;assert.equal(Object.hasOwn(b,'destinations'),false);assert.equal(b.enabled,true);d.window.close();
-const source=src('admin/booking-panel-core.js');const html=source.slice(source.indexOf('<details id="bookingReplySettings"'),source.indexOf('</details>',source.indexOf('<details id="bookingReplySettings"'))+10);
-const a=new JSDOM(html,{runScripts:'outside-only'}),x=a.window;let serverCalls=[];x.MemberAdminSession={get:()=>({config:{mobilerunReplySettingsPreview:true,supabaseUrl:'https://synthetic.test',business:'fixture'},idToken:'synthetic'})};x.BusinessWorkspace={allows:()=>true};x.fetch=async(url,opts)=>{const body=JSON.parse(opts.body);serverCalls.push(body);return {ok:true,json:async()=>({ok:true,data:{enabled:body.enabled??false,intervalMinutes:body.intervalMinutes??60,revision:null,rooms}})};};
-const c=source.slice(source.indexOf('  let replyUi,'),source.indexOf('  async function context()'));x.eval('function canUseBookingSetting(){return true;}\n'+c+'\nmountReplySettings();');
-section=x.document.querySelector('#bookingReplySettings');section.open=true;section.dispatchEvent(new x.Event('toggle'));await wait();assert.equal(section.querySelectorAll('input[type=checkbox]').length,1,'ordinary admin no redundant room controls');assert.match(section.textContent,/自動沿用/);assert.deepEqual([...section.querySelectorAll('button')].map(b=>b.textContent),['重新讀取','儲存']);section.querySelector('form').dispatchEvent(new x.Event('submit',{cancelable:true}));await wait();assert.equal(serverCalls.filter(c=>c.action.endsWith('reply.save')).length,0);section.querySelector('input[type=checkbox]').checked=true;section.querySelector('form').dispatchEvent(new x.Event('submit',{cancelable:true}));await wait();const saved=serverCalls.find(x=>x.action.endsWith('reply.save'));assert.equal(Object.hasOwn(saved,'destinations'),false);assert.equal(saved.enabled,true);a.window.close();
-
-});
-
-
-test('AC-REPLY-LABEL-UI: root can explicitly mark a native reply, ordinary admin only sees source and result',async()=>{
- const {JSDOM}=require('jsdom'),src=file=>readFileSync(resolve(__dirname,'../../',file),'utf8'),wait=()=>new Promise(r=>setImmediate(r));
- const records=[{id:'row-1',revision:'revision-1',text:'可能可以 <img onerror=bad>',aiDecision:'unclear',manualDecision:null,confirmed:false,checkedAt:'2026-12-24T00:00:00Z'},
- {id:'row-2',revision:'revision-2',text:'已安排好了',aiDecision:'success',manualDecision:null,confirmed:true,checkedAt:'2026-12-24T00:00:00Z'},
- {id:'row-3',revision:'revision-3',text:'尚未登記',aiDecision:'not_success',manualDecision:null,confirmed:false,checkedAt:'2026-12-24T00:00:00Z'}];
- const d=new JSDOM('<dialog></dialog>',{runScripts:'outside-only'}),w=d.window,p=w.document.querySelector('dialog');p.showModal=()=>{p.open=true;};p.close=()=>{p.open=false;};
- let sent=[],current=records,rooms=[{id:'a',name:'合成群',selected:true}];
- w.eval(src('platform/mobilerun-settings.js'));
- await w.RootMobilerunSettings.open(p,async(action,body)=>{
-  sent.push({action,body});
-  if(action.endsWith('reply.read'))return {enabled:true,intervalMinutes:60,revision:'setting',rooms,reviewRecords:current};
-  if(action.endsWith('reply.label')){current=current.map(r=>r.id===body.recordId?{...r,revision:'new-revision',manualDecision:body.confirmed,confirmed:body.confirmed,manualAt:'2026-12-24T01:00:00Z'}:r);return {reviewRecords:current};}
-  return {mode:'dedicated',names:['合成群'],revision:'v1',epoch:'e1',testDispatchAvailable:true};
- },{id:'shop',name:'合成商家'});
- await wait();const section=p.querySelector('.mobilerun-reply-section');section.open=true;section.dispatchEvent(new w.Event('toggle'));await wait();
- const rows=()=>[...section.querySelectorAll('.mobilerun-reply-record')];
- assert.equal(rows().length,3);assert.match(rows()[0].textContent,/待總管理員判斷/);assert.equal(rows()[0].querySelector('img'),null,'literal reply is never HTML');
- assert.deepEqual(rows().map(r=>r.querySelector('input').checked),[false,true,false]);
- // Explicitly mark the initial unchecked unclear as a human negative.
- rows()[0].querySelector('button').click();await wait();assert.equal(sent.at(-1).body.confirmed,false);assert.match(rows()[0].textContent,/總管理員已標記為非確認預約/);
- rows()[0].querySelector('input').checked=true;rows()[0].querySelector('button').click();await wait();
- assert.deepEqual(JSON.parse(JSON.stringify(sent.at(-1))),{action:'platform.root.mobilerun.reply.label',body:{tenantId:'shop',recordId:'row-1',revision:'new-revision',confirmed:true}});
- assert.match(rows()[0].textContent,/原辨識：不確定/);assert.match(rows()[0].textContent,/總管理員已標記為確認預約/);assert.equal(rows()[0].querySelector('input').checked,true);d.window.close();
- const source=src('admin/booking-panel-core.js'),start=source.indexOf('<details id="bookingReplySettings"'),html=source.slice(start,source.indexOf('</details>',start)+10);
- const a=new JSDOM(html,{runScripts:'outside-only'}),x=a.window;let serverCalls=[];
- x.MemberAdminSession={get:()=>({config:{mobilerunReplySettingsPreview:true,supabaseUrl:'https://synthetic.test',business:'fixture'},idToken:'synthetic'})};x.BusinessWorkspace={allows:()=>true};
- x.fetch=async(url,opts)=>{const body=JSON.parse(opts.body);serverCalls.push(body);return {ok:true,json:async()=>({ok:true,data:{enabled:true,intervalMinutes:60,revision:'setting',rooms,reviewRecords:current}})};};
- x.eval('function canUseBookingSetting(){return true;}\n'+source.slice(source.indexOf('  let replyUi,'),source.indexOf('  async function context()'))+'\nmountReplySettings();');
- const ordinary=x.document.querySelector('#bookingReplySettings');ordinary.open=true;ordinary.dispatchEvent(new x.Event('toggle'));await wait();
- assert.equal(ordinary.querySelectorAll('.mobilerun-reply-record').length,3);assert.equal(ordinary.querySelectorAll('.mobilerun-reply-record input,.mobilerun-reply-record button').length,0);assert.match(ordinary.textContent,/總管理員已標記為確認預約/);assert.equal(ordinary.querySelector('img'),null);
- assert.equal(serverCalls.length,1);x.dispatchEvent(new x.Event('member-admin-session-cleared'));assert.equal(ordinary.querySelectorAll('.mobilerun-reply-record').length,0,'session/merchant change clears sensitive records');a.window.close();
+test('AC-REPLY-INHERIT-UI: neither administrator route exposes the withdrawn feature',async()=>{
+ const {JSDOM}=require('jsdom'),src=file=>readFileSync(resolve(__dirname,'../../',file),'utf8');
+ const d=new JSDOM('<dialog></dialog>',{runScripts:'outside-only'}),w=d.window,p=w.document.querySelector('dialog');
+ p.showModal=()=>p.open=true;p.close=()=>p.open=false;
+ const calls=[];
+ try{
+  w.eval(src('platform/mobilerun-settings.js'));
+  w.RootMobilerunSettings.open(p,async(action,body)=>{
+   calls.push({action,body});return {configured:true,mode:'dedicated',names:['甲'],revision:'r1',epoch:'e1',testDispatchAvailable:true,activation:{state:'active',enabled:true},
+    reviewRecords:[{text:'<img onerror=bad>',confirmed:true}]};
+  },{id:'shop',name:'甲商家'});
+  await new Promise(r=>setImmediate(r));
+  assert.equal(p.querySelector('.mobilerun-reply-section'),null);
+  assert.equal(p.querySelector('.mobilerun-reply-record'),null);
+  assert.equal(p.querySelector('img'),null);
+  assert.doesNotMatch(p.textContent,/LINE 預約回覆辨識|回覆文字紀錄/);
+  assert.deepEqual(calls.map(c=>c.action),['platform.root.mobilerun.settings.read']);
+  assert.doesNotMatch(src('admin/booking-panel-core.js'),/bookingReplySettings|mobilerunReplySettingsPreview|reply\.label/);
+  assert.deepEqual([...p.querySelectorAll('footer button')].map(b=>b.textContent),['重新讀取','儲存']);
+  assert.equal(p.querySelector('.mobilerun-room-list input').value,'甲');
+ }finally{w.close();}
 });
 
 test('AC-REPLY-PROOF-003: real private diagnostic permit is once-only, exact TEST binding and idle lease, with original bookings and capability gate unchanged',async()=>{
@@ -2490,7 +2836,18 @@ test('AC-REPLY-PROOF-003: real private diagnostic permit is once-only, exact TES
   await db.query(`update ${schema}.members set line_user_id=$1`,[staff]);
   assert.equal(await finishPilot([directReference]),false,'recipient changes fail closed');
   await db.query(`update ${schema}.members set line_user_id=$1`,[root]);
-  const finishObserved=()=>one('select public.mobilerun_reply_finish_observed($1,$2,$3,$4,$5::uuid[],array[]::uuid[],$6::jsonb) v',[A,acquired.lease,pilot,pt,[directReference],{reference:directReference,decision:'success',text:'已幫您保留'}]);
+  // AC-REPLY-SCOPED-DIRECTION-E2E: replay the direction disagreement
+  // through the actual phone adapter, exact database-bound lease and native
+  // dual screen proof, then pass the resulting receipt to the real SQL
+  // transaction. All device responses are synthetic; no provider calls.
+  const wording='已幫您保留';
+  const observed=await inspectDirectionDisputedQuote({...ps,id:pilot,taskId:pt,dispatchLease:acquired.lease},directReference,wording,
+    entry=>pp('authorize',entry.id,entry.taskId,entry.chat,entry.references));
+  assert.deepEqual(observed.candidates,[directReference],'independent native evidence resolves semantic direction disagreement');
+  assert.deepEqual(observed.review,[]);
+  assert.deepEqual(observed.nativeReview,{reference:directReference,decision:'success',text:wording});
+  assert.equal(await one(`select status v from ${schema}.bookings where id=$1`,[third]),'pending','adapter alone does not write bookings');
+  const finishObserved=()=>one('select public.mobilerun_reply_finish_observed($1,$2,$3,$4,$5::uuid[],$6::uuid[],$7::jsonb) v',[A,acquired.lease,pilot,pt,observed.candidates,observed.review,observed.nativeReview]);
   assert.equal(await finishObserved(),true,'canonical observed confirmation used with one current exact reference');
   assert.equal(await finishObserved(),false,'duplicate provider observation cannot confirm again');
   assert.equal(await one('select count(*)::int v from platform_private.mobilerun_reply_semantic_records where tenant_id=$1 and reference=$2',[A,directReference]),1);
@@ -2502,297 +2859,124 @@ test('AC-REPLY-PROOF-003: real private diagnostic permit is once-only, exact TES
   assert.equal(await one('select status v from platform_private.mobilerun_reply_scans where id=$1',[unscopedScan]),'queued');
   assert.equal(await one('select platform_private.mobilerun_reply_worker_scan_allowed($1) v',[unscopedScan]),false);
   assert.equal(await pp('reserve_stop_after_reply',pilot),true,'after a finished trial the managed phone stops even with an unapproved pending reply scan');
+  // AC952-WITHDRAW003: apply the later retirement to the already tested historical schema.
+  const retired=migration('20261226010300_mobilerun_reply_retired.sql');
+  const beforeRows=(await db.query('select id,status,provider_task_id from platform_private.mobilerun_booking_relay_jobs order by id')).rows;
+  const beforeProof=(await db.query('select id,result from platform_private.mobilerun_native_diagnostic_permits order by id')).rows;
+  const beforeSemantic=(await db.query('select * from platform_private.mobilerun_reply_semantic_records order by id')).rows;
+  const beforeCalls=await one('select count(*)::int v from net.calls');
+  const beforeBookings=(await db.query(`select * from ${schema}.bookings order by id`)).rows;
+  await db.exec('begin');try{
+   await db.query("update platform_private.mobilerun_reply_scans set status='running' where id=$1",[pilot]);
+   await assert.rejects(db.exec(retired),/RELAY_REPLY_ACTIVE_RECONCILIATION_REQUIRED/);
+  }finally{await db.exec('rollback');}
+  await db.exec(retired);
+  assert.equal(await one('select enabled v from platform_private.mobilerun_reply_settings where tenant_id=$1',[A]),false);
+  assert.equal(await one('select status v from platform_private.mobilerun_reply_scans where id=$1',[unscopedScan]),'cancelled');
+  assert.equal(await one('select platform_private.mobilerun_reply_verified() v'),false);
+  assert.equal(await one('select platform_private.mobilerun_reply_plan_due() v'),0);
+  assert.equal(await one('select platform_private.mobilerun_reply_plan_warm() v'),false);
+  assert.equal(await one('select platform_private.mobilerun_reply_next_due_tenant() v'),null);
+  assert.equal(await one('select platform_private.mobilerun_reply_scan_scope($1) v',[unscopedScan]),null);
+  assert.equal(await armTrial(),null);
+  assert.equal(await arm(),null);
+  assert.equal(await dispatch(trialProof),false);
+  assert.equal(await claim(trialProof),null);
+  assert.equal(await finishObserved(),false);
+  assert.equal(await finishPilot([directReference]),false);
+  assert.equal(await pp('resume'),null);
+  await assert.rejects(db.query('update platform_private.mobilerun_reply_settings set enabled=true'),/check constraint/);
+  assert.deepEqual((await db.query('select id,status,provider_task_id from platform_private.mobilerun_booking_relay_jobs order by id')).rows,beforeRows);
+  assert.deepEqual((await db.query('select id,result from platform_private.mobilerun_native_diagnostic_permits order by id')).rows,beforeProof);
+  assert.deepEqual((await db.query('select * from platform_private.mobilerun_reply_semantic_records order by id')).rows,beforeSemantic);
+  assert.equal(await one('select count(*)::int v from net.calls'),beforeCalls);
+  assert.equal(await one(`select status v from ${schema}.bookings where id=$1`,[third]),'confirmed');
+  assert.deepEqual((await db.query(`select * from ${schema}.bookings order by id`)).rows,beforeBookings);
+  // Existing normal forwarding can still acquire, claim and retain its original room.
+  await db.query("update platform_private.mobilerun_booking_relay_lanes set phase='off',lease_id=null,lease_until=null where tenant_id=$1",[A]);
+  const ordinary=crypto.randomUUID();await prepare(ordinary,false);
+  assert.equal((await one('select public.mobilerun_relay_next_work() v')).tenantId,A);
+  const normal=await one('select public.mobilerun_relay_acquire_work($1) v',[A]);assert.ok(normal.lease);
+  const warm=(action)=>one('select public.mobilerun_reply_worker($1,$2,$3) v',[A,normal.lease,action]);
+  assert.equal(await warm('adopt_ready'),true,'ordinary ready-device adoption is retained');
+  const normalJob=await one("select public.mobilerun_relay_worker($1,'claim',$2,null,null) v",[A,normal.lease]);
+  assert.ok(normalJob,'ordinary claim still works');
+
 
  }finally{await db.close();}
 });
 
-test('AC-REPLY-SHARED-ACTIONS: one settings footer validates both drafts, separates permissions and retains partial failures',async()=>{
- const {JSDOM}=require('jsdom'),wait=()=>new Promise(r=>setImmediate(r));
- const d=new JSDOM('<dialog></dialog>',{runScripts:'outside-only'}),w=d.window,p=w.document.querySelector('dialog');
- p.showModal=()=>{p.open=true;};p.close=()=>{p.open=false;};
- const source=readFileSync(resolve(__dirname,'../../platform/mobilerun-settings.js'),'utf8');
- const calls=[];let failReply=false,failRoute=false,held=null,route={configured:true,mode:'dedicated',names:['甲'],revision:'r1',epoch:'e1',testDispatchAvailable:true,activation:{state:'active',enabled:true}},
- reply={enabled:false,intervalMinutes:60,revision:'s1',rooms:[{id:'a',name:'甲'}],reviewRecords:[]};
- const request=async(action,body)=>{
-  calls.push({action,body});
-  if(action.endsWith('settings.read'))return structuredClone(route);
-  if(action.endsWith('reply.read'))return structuredClone(reply);
-  if(action.endsWith('settings.saveEnabled')){
-   if(failRoute)throw Object.assign(new Error('合成轉傳失敗'),{status:400,code:'RELAY_ROUTE_INVALID'});
-   route={...route,mode:body.enabled?'dedicated':'off',names:body.names,revision:'r2',testDispatchAvailable:body.enabled,activation:{state:body.enabled?'active':'route_required',enabled:body.enabled}};
-   reply={...reply,rooms:body.enabled?body.names.map((name,i)=>({id:String(i),name})):[]};
-   return structuredClone(route);
-  }
-  if(action.endsWith('reply.save')){
-   if(held)await held;
-   if(failReply===true)throw new Error('合成辨識失敗');
-   reply={...reply,enabled:body.enabled,intervalMinutes:body.intervalMinutes,revision:'s2'};
-   if(failReply==='committed')throw new Error('合成辨識回應遺失');
-   return structuredClone(reply);
-  }
-  throw Error('unexpected '+action);
- };
- try{
-  w.eval(source);w.RootMobilerunSettings.open(p,request,{id:'shop-a',name:'甲商家'});await wait();
-  const find=title=>[...p.querySelectorAll('button')].filter(b=>b.textContent===title);
-  assert.equal(find('重新讀取').length,1);assert.equal(find('儲存').length,1);
-  assert.equal(find('重新讀取辨識設定').length+find('儲存辨識設定').length,0);
-  assert.deepEqual(calls.map(c=>c.action.split('.').slice(-2).join('.')),['settings.read','reply.read']);
-  const section=p.querySelector('.mobilerun-reply-section');section.open=true;await wait();
-  const enabled=section.querySelector('input[type=checkbox]'),minutes=section.querySelector('input[type=number]');
-  const writes=()=>calls.filter(c=>c.action.endsWith('saveEnabled')||c.action.endsWith('reply.save'));
-  const submit=()=>p.querySelector('#rootMerchantRelayForm').dispatchEvent(new w.Event('submit',{cancelable:true}));
-  submit();await wait();assert.equal(writes().length,0,'ordinary unchanged save does not write');
-  enabled.checked=true;enabled.dispatchEvent(new w.Event('change'));minutes.value='25';
-  submit();submit();await wait();assert.deepEqual(writes().map(c=>c.action.split('.').slice(-2).join('.')),['reply.save']);
-  const rooms=p.querySelector('.mobilerun-room-list');find('新增聊天室')[0].click();rooms.querySelector('li:last-child input').value='乙';
-  minutes.value='0';submit();await wait();assert.equal(writes().length,1,'bad reply value prevents partial forwarding write');
-  minutes.value='30';failRoute=true;submit();await wait();assert.equal(writes().length,2);assert.ok(writes().at(-1).action.endsWith('saveEnabled'));
-  failRoute=false;failReply=true;submit();await wait();
-  assert.deepEqual(writes().slice(-2).map(c=>c.action.split('.').slice(-2).join('.')),['settings.saveEnabled','reply.save']);
-  assert.equal(minutes.value,'30');assert.match(p.querySelector('footer').textContent,/轉傳.*已儲存/);assert.match(p.querySelector('footer').textContent,/辨識.*未/);
-  assert.deepEqual([...rooms.querySelectorAll('input')].map(x=>x.value),['甲','乙']);
-  failReply=false;const count=writes().length;submit();await wait();assert.equal(writes().length,count+1);assert.ok(writes().at(-1).action.endsWith('reply.save'));
-  assert.equal(reply.intervalMinutes,30);
-  // A lost response after commit is reconciled on the next explicit save
-  // without repeating that mutation.
-  failReply='committed';minutes.value='35';submit();await wait();
-  const committedCount=writes().length;assert.equal(reply.intervalMinutes,35);
-  failReply=false;submit();await wait();assert.equal(writes().length,committedCount);
-  assert.match(p.querySelector('footer').textContent,/已確認辨識設定，無須重複儲存/);
-  const before=calls.length;find('重新讀取')[0].click();await wait();
-  assert.deepEqual(calls.slice(before).map(c=>c.action.split('.').slice(-2).join('.')),['settings.read','reply.read']);
-  // Revoked tenant ignores the outstanding reply result and never dispatches an additional write.
-  section.open=true;minutes.value='40';let release;held=new Promise(r=>release=r);submit();await wait();
-  w.RootMobilerunSettings.sync([],false);release();await wait();assert.equal(p.children.length,0);
-  assert.ok(calls.every(c=>c.body.tenantId==='shop-a'));
- }finally{w.close();}
-});
-
-test('AC-REPLY-SHARED-ACTIONS-ACTIVATION: reply-only never activates legacy forwarding; explicit unchanged activation remains, and first room may be saved with opt-in',async()=>{
- const {JSDOM}=require('jsdom'),wait=()=>new Promise(r=>setImmediate(r));
- const source=readFileSync(resolve(__dirname,'../../platform/mobilerun-settings.js'),'utf8');
- const d=new JSDOM('<dialog></dialog>',{runScripts:'outside-only'}),w=d.window,p=w.document.querySelector('dialog');
- p.showModal=()=>p.open=true;p.close=()=>p.open=false;
- const calls=[];
- let route={configured:true,mode:'dedicated',names:['甲'],revision:'r1',epoch:'e1',testDispatchAvailable:true,
-  activation:{state:'legacy',enabled:true,contactAuthorizationRequired:true}};
- let reply={enabled:false,intervalMinutes:60,revision:'s1',rooms:[{id:'a',name:'甲'}]};
- const request=async(action,body)=>{
-  calls.push({action,body});
-  if(action.endsWith('settings.saveEnabled')){
-   route={...route,mode:body.enabled?'dedicated':'off',names:body.names,activation:{state:body.enabled?'active':'route_required',enabled:body.enabled},revision:'r2',testDispatchAvailable:body.enabled};
-   reply={...reply,rooms:body.enabled?body.names.map((name,i)=>({id:String(i),name})):[]};
-  }
-  if(action.endsWith('reply.save'))reply={...reply,enabled:body.enabled,intervalMinutes:body.intervalMinutes,revision:'s2'};
-  return structuredClone(action.includes('.reply.')?reply:route);
- };
- const open=async()=>{w.RootMobilerunSettings.open(p,request,{id:'shop',name:'甲商家'});await wait();};
- const submit=()=>p.querySelector('#rootMerchantRelayForm').dispatchEvent(new w.Event('submit',{cancelable:true}));
- const writes=()=>calls.filter(c=>c.action.endsWith('saveEnabled')||c.action.endsWith('reply.save')).map(c=>c.action.split('.').slice(-2).join('.'));
- try{
-  w.eval(source);await open();
-  let section=p.querySelector('.mobilerun-reply-section');section.open=true;await wait();
-  assert.match(p.textContent,/只修改辨識不會開通轉傳/);
-  section.querySelector('input[type=checkbox]').checked=true;submit();await wait();
-  assert.deepEqual(writes(),['reply.save']);assert.equal(route.activation.contactAuthorizationRequired,true);
-  submit();await wait();assert.deepEqual(writes(),['reply.save','settings.saveEnabled']);assert.equal(route.activation.state,'active');
-  submit();await wait();assert.equal(writes().length,2);
-  w.RootMobilerunSettings.clear();
-  route={...route,mode:'off',names:[],revision:'r3',testDispatchAvailable:false,activation:{state:'route_required',enabled:false}};
-  reply={enabled:false,intervalMinutes:60,revision:'s3',rooms:[]};
-  await open();section=p.querySelector('.mobilerun-reply-section');section.open=true;await wait();
-  section.querySelector('input[type=checkbox]').checked=true;
-  submit();await wait();assert.equal(writes().length,2,'no current or proposed room');
-  [...p.querySelectorAll('button')].find(b=>b.textContent==='新增聊天室').click();
-  p.querySelector('.mobilerun-room-list input').value='乙';
-  p.querySelector('#rootMerchantRelayForm input[type=checkbox]').checked=true;
-  submit();await wait();assert.deepEqual(writes().slice(-2),['settings.saveEnabled','reply.save']);assert.equal(reply.enabled,true);assert.equal(reply.rooms[0].name,'乙');
-  p.querySelector('#rootMerchantRelayForm input[type=checkbox]').checked=false;
-  section.querySelector('input[type=checkbox]').checked=false;
-  submit();await wait();
-  assert.deepEqual(writes().slice(-2),['settings.saveEnabled','reply.save']);
-  assert.equal(route.testDispatchAvailable,false);assert.equal(reply.enabled,false);
-  assert.equal(section.hidden,false,'reply settings are still independently visible after forwarding is off');
-  assert.equal(section.querySelector('input[type=checkbox]').disabled,false);
- }finally{w.close();}
-});
-
-test('AC-REPLY-SHARED-ACTIONS-ORDINARY: standard controls save only changed scoped recognition settings and preserve a failed draft',async()=>{
- const {JSDOM}=require('jsdom'),wait=()=>new Promise(r=>setImmediate(r));
- const source=readFileSync(resolve(__dirname,'../../admin/booking-panel-core.js'),'utf8');
- const start=source.indexOf('<details id="bookingReplySettings"');
- const d=new JSDOM(source.slice(start,source.indexOf('</details>',start)+10),{runScripts:'outside-only'}),w=d.window;
- let fail=false;const calls=[];
- w.MemberAdminSession={get:()=>({config:{mobilerunReplySettingsPreview:true,supabaseUrl:'https://synthetic.test',business:'fixture'},idToken:'synthetic'})};
- w.BusinessWorkspace={allows:()=>true};
- w.fetch=async(url,opts)=>{const body=JSON.parse(opts.body);calls.push(body);if(fail&&body.action.endsWith('reply.save'))throw Error('synthetic');
-  return {ok:true,json:async()=>({ok:true,data:{enabled:body.enabled??false,intervalMinutes:body.intervalMinutes??60,revision:null,rooms:[{id:'a',name:'甲'}]}})};};
- const run=source.slice(source.indexOf('  let replyUi,'),source.indexOf('  async function context()'));
- try{
-  w.eval('function canUseBookingSetting(){return true;}\n'+run+'\nmountReplySettings();');
-  const section=w.document.querySelector('#bookingReplySettings');section.open=true;section.dispatchEvent(new w.Event('toggle'));await wait();
-  const submit=()=>section.querySelector('form').dispatchEvent(new w.Event('submit',{cancelable:true}));
-  const enabled=section.querySelector('input[type=checkbox]'),minutes=section.querySelector('input[type=number]');
-  submit();await wait();assert.equal(calls.filter(c=>c.action.endsWith('reply.save')).length,0);
-  enabled.checked=true;enabled.dispatchEvent(new w.Event('change'));minutes.value='35';fail=true;
-  submit();await wait();assert.equal(enabled.checked,true);assert.equal(minutes.value,'35');assert.match(section.textContent,/已保留輸入/);
-  fail=false;submit();await wait();assert.equal(calls.filter(c=>c.action.endsWith('reply.save')).length,2);
-  assert.ok(calls.every(c=>c.action==='platform.mobilerun.reply.read'||c.action==='platform.mobilerun.reply.save'));
-  assert.ok(calls.every(c=>c.business==='fixture'&&c.idToken==='synthetic'));
- }finally{w.close();}
-});
-
-test('AC-REPLY-SHARED-ACTIONS-FENCE: a mismatched or revoked route receipt never starts a reply write',async()=>{
+// The shared footer used to save independent reply settings. The scope
+// has been explicitly withdrawn; the forwarding-only controls must retain
+// the pre-existing readback, draft and revision guards.
+test('AC-REPLY-SHARED-ACTIONS and ACTIVATION: forwarding only, explicit activation and unchanged no-op',async()=>{
  const {JSDOM}=require('jsdom'),wait=()=>new Promise(r=>setImmediate(r));
  const d=new JSDOM('<dialog></dialog>',{runScripts:'outside-only'}),w=d.window,p=w.document.querySelector('dialog');
  p.showModal=()=>p.open=true;p.close=()=>p.open=false;
- const source=readFileSync(resolve(__dirname,'../../platform/mobilerun-settings.js'),'utf8');
- const calls=[];let held=null,route={configured:true,mode:'dedicated',names:['甲'],revision:'r1',epoch:'e1',testDispatchAvailable:true,activation:{state:'active',enabled:true}};
- const reply={enabled:false,intervalMinutes:60,revision:'s1',rooms:[{id:'a',name:'甲'}]};
- const request=async(action,body)=>{
-  calls.push({action,body});
-  if(action.endsWith('settings.read'))return route;
-  if(action.endsWith('reply.read'))return reply;
-  if(action.endsWith('settings.saveEnabled')){
-   if(held)await held;
-   return {...route,names:held?body.names:['不相符']};
-  }
-  throw Error('unexpected '+action);
- };
- try{
-  w.eval(source);w.RootMobilerunSettings.open(p,request,{id:'shop-a',name:'甲商家'});await wait();
-  const section=p.querySelector('.mobilerun-reply-section');section.open=true;await wait();
-  const edit=[...p.querySelectorAll('button')].find(b=>b.textContent==='修改');
-  edit.click();const field=p.querySelector('.mobilerun-room-list input');field.value='乙';
-  section.querySelector('input[type=checkbox]').checked=true;
-  const submit=()=>p.querySelector('#rootMerchantRelayForm').dispatchEvent(new w.Event('submit',{cancelable:true}));
-  submit();await wait();assert.equal(field.value,'乙');
-  assert.match(p.querySelector('footer').textContent,/無法確認轉傳設定/);
-  assert.equal(calls.some(c=>c.action.endsWith('reply.save')),false);
-  let release;held=new Promise(r=>release=r);submit();await wait();
-  w.RootMobilerunSettings.sync([],false);release();await wait();
-  assert.equal(p.children.length,0);assert.equal(calls.some(c=>c.action.endsWith('reply.save')),false);
-  assert.ok(calls.every(c=>c.body.tenantId==='shop-a'));
- }finally{w.close();}
-});
-
-test('AC-REPLY-SHARED-UNKNOWN-ROUTE: reverting a lost route write cannot change reply on a different actual route',async()=>{
- const {JSDOM}=require('jsdom'),wait=()=>new Promise(r=>setImmediate(r));
- const d=new JSDOM('<dialog></dialog>',{runScripts:'outside-only'}),w=d.window,p=w.document.querySelector('dialog');p.showModal=()=>p.open=true;p.close=()=>p.open=false;
- const source=readFileSync(resolve(__dirname,'../../platform/mobilerun-settings.js'),'utf8');
- let route={configured:true,mode:'dedicated',names:['甲'],revision:'r1',epoch:'e1',testDispatchAvailable:true,activation:{state:'active',enabled:true}},reply={enabled:false,intervalMinutes:60,revision:'s1',rooms:[{id:'a',name:'甲'}]},lost=true,failRead=false;
+ let route={configured:true,mode:'dedicated',names:['甲'],revision:'r1',epoch:'e1',testDispatchAvailable:true,activation:{state:'legacy',enabled:true,contactAuthorizationRequired:true}};
  const calls=[];
- const request=async(action,body)=>{
-  calls.push({action,body});
-  if(action.endsWith('settings.read')&&failRead===true)throw Error('readback unavailable');
-  if(action.endsWith('settings.read')&&failRead==='malformed')return {mode:'dedicated',names:['乙']};
-  if(action.endsWith('settings.read')&&failRead==='null-version')return {...route,revision:null,epoch:null};
-  if(action.endsWith('settings.read')&&failRead==='missing-configured'){const {configured,...rest}=route;return rest;}
-  if(action.endsWith('settings.saveEnabled')){
-   route={...route,names:body.names,revision:'r2'};reply={...reply,rooms:body.names.map(name=>({id:name,name}))};
-   if(lost){lost=false;throw Error('response lost');}
-  }
-  if(action.endsWith('reply.save'))reply={...reply,enabled:body.enabled,intervalMinutes:body.intervalMinutes,revision:'s2'};
-  return structuredClone(action.includes('.reply.')?reply:route);
- };
  try{
-  w.eval(source);w.RootMobilerunSettings.open(p,request,{id:'shop',name:'甲商家'});await wait();
-  const section=p.querySelector('.mobilerun-reply-section');section.open=true;await wait();
-  const room=()=>p.querySelector('.mobilerun-room-list input');
-  const submit=()=>p.querySelector('#rootMerchantRelayForm').dispatchEvent(new w.Event('submit',{cancelable:true}));
-  const writes=()=>calls.filter(c=>c.action.endsWith('saveEnabled')||c.action.endsWith('reply.save'));
-  [...p.querySelectorAll('button')].find(b=>b.textContent==='修改').click();room().value='乙';section.querySelector('input[type=checkbox]').checked=true;
-  submit();await wait();assert.equal(route.names[0],'乙');assert.equal(writes().length,1);
-  room().value='甲';submit();await wait();
-  assert.equal(writes().length,1,'unknown actual route blocks reply and every route write');
-  assert.match(p.querySelector('footer').textContent,/重新讀取/);
-  const reload=[...p.querySelectorAll('button')].find(b=>b.textContent==='重新讀取');
-  failRead=true;reload.click();await wait();submit();await wait();assert.equal(writes().length,1);
-  for(const bad of ['malformed','null-version','missing-configured']){failRead=bad;reload.click();await wait();submit();await wait();assert.equal(writes().length,1,bad);}
-  failRead=false;reload.click();await wait();
-  assert.equal(room().value,'甲','explicit read preserves current desired room even after a failed or malformed readback');assert.equal(section.querySelector('input[type=checkbox]').checked,true);
-  assert.equal(writes().length,1,'readback never writes');
-  submit();await wait();assert.equal(route.names[0],'甲');assert.equal(reply.enabled,true);assert.equal(writes().length,3);
- }finally{w.close();}
-});
-test('AC-REPLY-SHARED-UNKNOWN-REPLY: root reverted draft after a lost reply commit must read actual settings before no-op or write',async()=>{
- const {JSDOM}=require('jsdom'),wait=()=>new Promise(r=>setImmediate(r));
- const d=new JSDOM('<dialog></dialog>',{runScripts:'outside-only'}),w=d.window,p=w.document.querySelector('dialog');p.showModal=()=>p.open=true;p.close=()=>p.open=false;
- const source=readFileSync(resolve(__dirname,'../../platform/mobilerun-settings.js'),'utf8');
- const route={configured:true,mode:'dedicated',names:['甲'],revision:'r1',epoch:'e1',testDispatchAvailable:true,activation:{state:'active',enabled:true}};
- let reply={enabled:false,intervalMinutes:60,revision:'s1',rooms:[{id:'a',name:'甲'}]},lost=true;const calls=[];
- try{
-  w.eval(source);w.RootMobilerunSettings.open(p,async(action,body)=>{
+  w.eval(readFileSync(resolve(__dirname,'../../platform/mobilerun-settings.js'),'utf8'));
+  w.RootMobilerunSettings.open(p,async(action,body)=>{
    calls.push({action,body});
-   if(action.endsWith('reply.save')){reply={...reply,enabled:body.enabled,intervalMinutes:body.intervalMinutes,revision:'s2'};if(lost){lost=false;throw Error('reply response lost');}}
-   return structuredClone(action.includes('.reply.')?reply:route);
+   if(action.endsWith('settings.saveEnabled'))route={...route,mode:body.enabled?'dedicated':'off',names:body.names,revision:'r2',testDispatchAvailable:body.enabled,activation:{state:body.enabled?'active':'route_required',enabled:body.enabled}};
+   return structuredClone(route);
   },{id:'shop',name:'甲商家'});await wait();
-  const section=p.querySelector('.mobilerun-reply-section');section.open=true;await wait();const field=section.querySelector('input[type=checkbox]');
   const submit=()=>p.querySelector('#rootMerchantRelayForm').dispatchEvent(new w.Event('submit',{cancelable:true}));
-  const writes=()=>calls.filter(c=>c.action.endsWith('saveEnabled')||c.action.endsWith('reply.save'));
-  field.checked=true;submit();await wait();assert.equal(reply.enabled,true);
-  field.checked=false;submit();await wait();
-  assert.equal(writes().length,1);assert.ok(calls.at(-1).action.endsWith('reply.read'));assert.doesNotMatch(p.querySelector('footer').textContent,/沒有需要儲存/);
-  [...p.querySelectorAll('button')].find(b=>b.textContent==='修改').click();
-  p.querySelector('.mobilerun-room-list input').value='乙';submit();await wait();assert.equal(writes().length,1,'uncertain reply must be read before route mutation');
-  p.querySelector('.mobilerun-room-list input').value='甲';
-  [...p.querySelectorAll('button')].find(b=>b.textContent==='重新讀取').click();await wait();assert.equal(field.checked,false);assert.equal(writes().length,1);
-  submit();await wait();assert.equal(reply.enabled,false);assert.equal(writes().length,2);
- }finally{w.close();}
-});
-test('AC-REPLY-SHARED-UNKNOWN-ORDINARY: reverted ordinary reply draft cannot mask an uncertain committed setting',async()=>{
- const {JSDOM}=require('jsdom'),wait=()=>new Promise(r=>setImmediate(r));
- const source=readFileSync(resolve(__dirname,'../../admin/booking-panel-core.js'),'utf8'),start=source.indexOf('<details id="bookingReplySettings"');
- const d=new JSDOM(source.slice(start,source.indexOf('</details>',start)+10),{runScripts:'outside-only'}),w=d.window;
- let reply={enabled:false,intervalMinutes:60,revision:'s1',rooms:[{id:'a',name:'甲'}]},lost=true;const calls=[];
- w.MemberAdminSession={get:()=>({config:{mobilerunReplySettingsPreview:true,supabaseUrl:'https://synthetic.test',business:'fixture'},idToken:'synthetic'})};w.BusinessWorkspace={allows:()=>true};
- w.fetch=async(url,opts)=>{const body=JSON.parse(opts.body);calls.push(body);if(body.action.endsWith('reply.save')){reply={...reply,enabled:body.enabled,intervalMinutes:body.intervalMinutes,revision:'s2'};if(lost){lost=false;throw Error('lost');}}return {ok:true,json:async()=>({ok:true,data:structuredClone(reply)})};};
- try{
-  w.eval('function canUseBookingSetting(){return true;}\n'+source.slice(source.indexOf('  let replyUi,'),source.indexOf('  async function context()'))+'\nmountReplySettings();');
-  const section=w.document.querySelector('#bookingReplySettings');section.open=true;section.dispatchEvent(new w.Event('toggle'));await wait();
-  const field=section.querySelector('input[type=checkbox]'),submit=()=>section.querySelector('form').dispatchEvent(new w.Event('submit',{cancelable:true}));
-  const writes=()=>calls.filter(c=>c.action.endsWith('reply.save'));
-  field.checked=true;submit();await wait();assert.equal(reply.enabled,true);
-  field.checked=false;submit();await wait();assert.equal(writes().length,1);assert.ok(calls.at(-1).action.endsWith('reply.read'));assert.doesNotMatch(section.textContent,/沒有需要儲存/);
-  section.querySelector('#bookingReplyReload').click();await wait();assert.equal(field.checked,false);assert.equal(writes().length,1);
-  submit();await wait();assert.equal(reply.enabled,false);assert.equal(writes().length,2);
-  assert.ok(calls.every(c=>c.business==='fixture'&&c.idToken==='synthetic'));
+  const writes=()=>calls.filter(c=>c.action.endsWith('saveEnabled'));
+  const toggle=()=>p.querySelector('#rootMerchantRelayForm input[type=checkbox]');
+  assert.equal(p.querySelector('.mobilerun-reply-section'),null);
+  assert.equal(writes().length,0,'opening alone cannot activate forwarding');
+  submit();await wait();assert.equal(writes().length,1);assert.equal(route.activation.state,'active');
+  submit();await wait();assert.equal(writes().length,1,'unchanged active route cannot duplicate a save');
+  [...p.querySelectorAll('button')].find(b=>b.textContent==='新增聊天室').click();
+  submit();await wait();assert.equal(writes().length,1,'blank new room cannot activate');
+  p.querySelectorAll('.mobilerun-room-list input')[1].value='甲';submit();await wait();assert.equal(writes().length,1,'duplicate room cannot activate');
+  p.querySelectorAll('.mobilerun-room-list input')[1].value='乙';submit();await wait();assert.deepEqual(Array.from(route.names),['甲','乙']);
+  toggle().checked=false;submit();await wait();assert.equal(route.mode,'off');assert.deepEqual(Array.from(route.names),['甲','乙']);
+  assert.ok(calls.every(c=>c.body.tenantId==='shop'&&!c.action.includes('.reply.')));
  }finally{w.close();}
 });
 
-test('AC-REPLY-SHARED-ROUTE-RECEIPT: malformed save receipts cannot authorize a reply write, valid legacy recovery remains possible',async()=>{
+test('AC-REPLY-SHARED-UNKNOWN-ROUTE and RECEIPT: uncertain route cannot be changed until explicit valid readback',async()=>{
  const {JSDOM}=require('jsdom'),wait=()=>new Promise(r=>setImmediate(r));
- const source=readFileSync(resolve(__dirname,'../../platform/mobilerun-settings.js'),'utf8');
- for(const malformed of [{mode:'off'},{configured:false},{revision:null},{epoch:null},{activation:{state:'active',enabled:false}},{activation:{state:'legacy',enabled:true}}]){
+ for(const malformed of ['lost',{mode:'off'},{configured:false},{revision:null},{epoch:null},{activation:{state:'active',enabled:false}},{activation:{state:'legacy',enabled:true}}]){
   const d=new JSDOM('<dialog></dialog>',{runScripts:'outside-only'}),w=d.window,p=w.document.querySelector('dialog');
   p.showModal=()=>p.open=true;p.close=()=>p.open=false;
   let route={configured:true,mode:'dedicated',names:['甲'],revision:'r1',epoch:'e1',testDispatchAvailable:true,activation:{state:'active',enabled:true}};
-  let reply={enabled:false,intervalMinutes:60,revision:'s1',rooms:[{id:'a',name:'甲'}]},bad=true;
-  const calls=[];
+  let bad=true,failRead=false,hold=null;const calls=[];
   try{
-   w.eval(source);w.RootMobilerunSettings.open(p,async(action,body)=>{
+   w.eval(readFileSync(resolve(__dirname,'../../platform/mobilerun-settings.js'),'utf8'));
+   w.RootMobilerunSettings.open(p,async(action,body)=>{
     calls.push({action,body});
     if(action.endsWith('settings.saveEnabled')){
-     route={...route,configured:true,mode:body.enabled?'dedicated':'off',names:body.names,revision:'r2',epoch:'e2',activation:{state:'legacy',enabled:true,contactAuthorizationRequired:false}};
-     reply={...reply,rooms:body.names.map(name=>({id:name,name}))};
-     return {...route,...(bad?malformed:{})};
+     if(hold)await hold;
+     route={...route,names:body.names,revision:'r2',epoch:'e2'};
+     if(bad&&malformed==='lost')throw Error('response lost');
+     return structuredClone({...route,...(bad?malformed:{})});
     }
-    if(action.endsWith('reply.save'))reply={...reply,enabled:body.enabled,intervalMinutes:body.intervalMinutes,revision:'s2'};
-    return structuredClone(action.includes('.reply.')?reply:route);
+    if(failRead===true)throw Error('readback unavailable');
+    if(failRead)return {...route,...failRead};
+    return structuredClone(route);
    },{id:'shop',name:'甲商家'});await wait();
-   const section=p.querySelector('.mobilerun-reply-section');section.open=true;await wait();
    const submit=()=>p.querySelector('#rootMerchantRelayForm').dispatchEvent(new w.Event('submit',{cancelable:true}));
-   const writes=()=>calls.filter(c=>c.action.endsWith('saveEnabled')||c.action.endsWith('reply.save'));
+   const writes=()=>calls.filter(c=>c.action.endsWith('saveEnabled'));
    const room=()=>p.querySelector('.mobilerun-room-list input');
-   [...p.querySelectorAll('button')].find(b=>b.textContent==='修改').click();room().value='乙';section.querySelector('input[type=checkbox]').checked=true;
-   submit();await wait();
-   assert.equal(writes().length,1,JSON.stringify(malformed));assert.match(p.querySelector('footer').textContent,/重新讀取/);
-   submit();await wait();assert.equal(writes().length,1);
-   bad=false;route={configured:false,mode:'off',names:[],revision:null,epoch:null,testDispatchAvailable:true,activation:{state:'legacy',enabled:true,contactAuthorizationRequired:false}};
-   [...p.querySelectorAll('button')].find(b=>b.textContent==='重新讀取').click();await wait();
-   assert.equal(room().value,'乙');assert.equal(section.querySelector('input[type=checkbox]').checked,true);
-   submit();await wait();assert.equal(writes().length,3);assert.equal(reply.enabled,true);
+   const button=text=>[...p.querySelectorAll('button')].find(b=>b.textContent===text);
+   button('修改').click();room().value='乙';submit();await wait();
+   assert.equal(writes().length,1);assert.match(p.querySelector('footer').textContent,/重新讀取/);
+   room().value='甲';submit();await wait();assert.equal(writes().length,1,'reverting visible draft cannot mask unknown commit');
+   for(const broken of [true,{configured:undefined},{revision:null},{epoch:null}]){
+    failRead=broken;button('重新讀取').click();await wait();submit();await wait();assert.equal(writes().length,1);
+   }
+   bad=false;failRead=false;button('重新讀取').click();await wait();assert.equal(room().value,'甲');
+   submit();await wait();assert.equal(writes().length,2);assert.equal(route.names[0],'甲');
+   assert.equal(writes()[1].body.revision,'r2');
+   // A stale result from a save after access left the merchant must not reopen the dialog.
+   let release;hold=new Promise(r=>release=r);
+   button('修改').click();room().value='丙';submit();await wait();
+   w.RootMobilerunSettings.sync([],false);release();await wait();assert.equal(p.children.length,0);
+   assert.ok(calls.every(c=>c.body.tenantId==='shop'&&!c.action.includes('.reply.')));
   }finally{w.close();}
  }
 });

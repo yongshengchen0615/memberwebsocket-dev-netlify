@@ -5,10 +5,16 @@
   const load = (name, version) => new Promise((resolve, reject) => {
     const script = document.createElement('script');
     script.src = new URL(`./${name}?v=${version}&grants=20261106-1`, current).toString();
+    if (name === 'booking-panel-core.js' || name === 'booking-risk.js') {
+      const copyAsset = new URL(script.src);
+      copyAsset.searchParams.set('plain-copy', '20261225-3');
+      script.src = copyAsset.href;
+    }
     if (name === 'booking-panel-core.js' || name === 'booking-cancellation-sync.js') {
       const browserAsset = new URL(script.src);
       browserAsset.searchParams.set('frontdesk-copy-link', '20261216-2');
       browserAsset.searchParams.set('copy-preference','20261224-2');
+      browserAsset.searchParams.set('reply-member-notice','20261225-1');
       browserAsset.searchParams.set('root-cancellation-parity', '20261221-1');
       browserAsset.searchParams.set('root-booking-copy', '20261221-1');
       browserAsset.searchParams.set('root-collapsed-copy', '20261221-1');
@@ -30,6 +36,8 @@
         browserAsset.searchParams.set('reply-confirmation-badge', '20261224-1');
         browserAsset.searchParams.set('reply-shared-actions', '20261224-1');
         browserAsset.searchParams.set('reply-unknown-fence', '20261224-1');
+        browserAsset.searchParams.set('snapshot-correction-round5','20261226-1');
+        browserAsset.searchParams.set('reply-withdraw','20261225-1');
       }
       script.src = browserAsset.href;
     }

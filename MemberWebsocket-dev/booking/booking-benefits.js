@@ -328,7 +328,7 @@
       const owned = renderedItems.find(item => item.kind === 'event' && item.id === guidedTicketId && item.selectionId);
       const guideText = el('bookingTicketGuideText');
       if (guideText) guideText.textContent = owned
-        ? '請切換至一般預約模式，選擇日期、服務與時段，確認預約內容後於「選擇優惠」視窗勾選「' + String(owned.title || '票卷') + '」，再確認送出預約。實際核銷將於服務完成時由後端再次驗證。'
+        ? '請切換至一般預約模式，選擇日期、服務與時段，確認預約內容後於「選擇優惠」視窗勾選「' + String(owned.title || '票卷') + '」，再確認送出預約。服務完成時，系統會再次確認優惠是否符合使用條件。'
         : '請切換至一般預約模式，選擇日期、服務與時段，確認預約內容後於優惠視窗勾選已發放且符合使用條件的票卷。若未顯示票券，請檢查會員資格、活動期限與使用名額。';
     }
     window.dispatchEvent(new CustomEvent('booking:benefits-loaded', { detail: { items: renderedItems } }));

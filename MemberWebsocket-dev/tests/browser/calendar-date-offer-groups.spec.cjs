@@ -71,11 +71,31 @@ const ids = [
   'calendarOngoingTicketList','emptyView','calendarDetailModal','closeCalendarDetailButton',
   'calendarDetailTitle','calendarDetailDate','calendarDetailItems'
 ];
+const actualHtml = file('index.html').toString('utf8');
+// Only the real page's local published styles and the two real controller files
+// are served by the full-page visual fixture; other flows remain synthetic.
+const actualAssets = new Set([...actualHtml.matchAll(/<link[^>]*href="([^"]+\.css)(?:\?[^"]*)?"/g)].map(([,href])=>new URL(href,'https://calendar-test.example/calendar/').pathname));
+actualAssets.add('/theme.js');actualAssets.add('/calendar/app.js');
 let server, base;
 
 test.beforeAll(async () => {
   server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
+    if (url.pathname === '/calendar-theme-fixture.js') {
+      const selected=cases[url.searchParams.get('case')]||cases.mixed;
+      const rows=selected.map(item=>({...item,description:'活動說明：長文字測試，限符合會員資格與指定預約條件後使用。'.repeat(2),usageConditionLabels:['需於活動期限內完成預約','僅符合本次服務項目時使用']}));
+      res.setHeader('Content-Type','text/javascript');
+      res.end('window.__fixtureItems='+JSON.stringify(rows)+';window.MemberSystem={bindDialogKeyboard(){},loadConfig:async()=>({}),signIn:async()=>"fixture",request:async()=>({profile:{displayName:"測試會員",tierKey:"general"},items:window.__fixtureItems,ongoingTickets:[]}),subscribeRealtime(){return ()=>{}}};window.MembershipProgress={render(){}};window.MemberMonthlyTierBenefits={bind(){}};window.BusinessContext={slug:"merchant-a"};');return;
+    }
+    if (actualAssets.has(url.pathname)&&url.pathname!=='/calendar/app.js') {
+      const local=path.resolve(root,'.'+url.pathname);
+      res.setHeader('Content-Type',url.pathname.endsWith('.css')?'text/css':'text/javascript');res.end(fs.readFileSync(local));return;
+    }
+    if (url.pathname==='/calendar/'&&url.searchParams.get('full')==='1') {
+      const which=Object.hasOwn(cases,url.searchParams.get('case'))?url.searchParams.get('case'):'mixed';
+      const html=actualHtml.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'').replace('</body>','<script src="/theme.js"></script><script src="/calendar-theme-fixture.js?case='+which+'"></script><script src="/calendar/app.js"></script></body>');
+      res.setHeader('Content-Type','text/html; charset=utf-8');res.end(html);return;
+    }
     if (url.pathname === '/calendar/app.js' || url.pathname === '/calendar/styles.css'
         || url.pathname === '/calendar/mobile-type-badges.css') {
       res.setHeader('Content-Type', url.pathname.endsWith('.css') ? 'text/css' : 'text/javascript');
@@ -106,7 +126,7 @@ test.afterAll(async () => { if (server) await new Promise(resolve => server.clos
 
 const secureOrigin = 'https://calendar-test.example';
 
-async function open(page, which) {
+async function open(page, which, full = false) {
   await page.clock.setFixedTime(new Date('2026-12-12T04:00:00Z'));
   // Keep the production HTTPS-only link policy intact while serving isolated
   // local fixtures. No external site or member data is contacted.
@@ -119,7 +139,7 @@ async function open(page, which) {
       headers: { 'content-type': response.headers()['content-type'] || 'text/plain' }
     });
   });
-  await page.goto(secureOrigin + '/calendar/?case=' + which);
+  await page.goto(secureOrigin + '/calendar/?case=' + which+(full?'&full=1':''));
   await expect(page.locator('#calendarView')).toBeVisible();
   if (which !== 'hidden' && which !== 'holiday') {
     await page.locator('[data-calendar-date="2026-12-12"]').click();
@@ -243,3 +263,39 @@ for (const width of [390, 1280]) {
     }
   });
 }
+
+// UI-456 complete published page, actual calendar renderer, populated offers and
+// both themes. The older minimal behavior fixture and all assertions stay intact.
+for(const {width,height,theme} of [
+ {width:320,height:800,theme:'light'},{width:320,height:800,theme:'dark'},
+ {width:844,height:390,theme:'light'},{width:844,height:390,theme:'dark'},
+ {width:1280,height:800,theme:'light'},{width:1280,height:800,theme:'dark'},
+]) test(`UI-456 populated activity calendar ${width}x${height} ${theme}`,async({page},info)=>{
+  await page.setViewportSize({width,height});await page.emulateMedia({colorScheme:theme,reducedMotion:'reduce'});
+  await page.route('https://**',route=>route.abort());
+  const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  await open(page,'four',true);await expect(page.locator('html')).toHaveAttribute('data-theme',theme);
+  const modal=page.locator('#calendarDetailModal');
+  await expect(modal.locator('.calendar-detail-group')).toHaveCount(4);
+  await expect(modal.locator('.calendar-detail-item')).toHaveCount(8);
+  await expect(modal.locator('.calendar-detail-group.locked a')).toHaveCount(0);
+  const result=await modal.locator('.calendar-detail-card').evaluate(card=>{
+    const parse=s=>{const vals=s.match(/[\d.]+/g).map(Number);return s.startsWith('color(srgb')?vals.slice(0,3).map(v=>255*v).concat(vals[3]??1):vals.slice(0,3).concat(vals[3]??1);};
+    const lum=c=>c.slice(0,3).map(v=>v/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((n,v,i)=>n+v*[.2126,.7152,.0722][i],0);
+    const over=(f,b)=>f.slice(0,3).map((v,i)=>v*f[3]+b[i]*(1-f[3])).concat(1);
+    const results=[...card.querySelectorAll('.calendar-detail-date,.calendar-detail-group-header h3,.calendar-detail-group-count,.calendar-detail-item h4,.calendar-detail-item p,.calendar-detail-usage-conditions strong,.calendar-detail-usage-conditions li,.calendar-detail-link')].filter(el=>!el.hidden&&el.getClientRects().length).map(el=>{
+      let current=el,bg=[];while(current){bg.unshift(parse(getComputedStyle(current).backgroundColor));current=current.parentElement;}
+      const background=bg.reduce((base,layer)=>over(layer,base),[255,255,255,1]);const fg=over(parse(getComputedStyle(el).color),background);const a=lum(fg),b=lum(background);
+      return {label:el.textContent.slice(0,35),ratio:(Math.max(a,b)+.05)/(Math.min(a,b)+.05)};
+    });
+    const bounds=card.getBoundingClientRect();return {results,cardOverflow:card.scrollWidth-card.clientWidth,pageOverflow:document.documentElement.scrollWidth-innerWidth,bounds:[bounds.left,bounds.right,bounds.top,bounds.bottom]};
+  });
+  expect(result.results.length).toBeGreaterThan(24);
+  for(const r of result.results)expect(r.ratio,`${theme} ${width} ${r.label}`).toBeGreaterThanOrEqual(4.5);
+  expect(result.cardOverflow).toBeLessThanOrEqual(1);expect(result.pageOverflow).toBeLessThanOrEqual(1);
+  expect(result.bounds[0]).toBeGreaterThanOrEqual(-1);expect(result.bounds[1]).toBeLessThanOrEqual(width+1);
+  expect(result.bounds[2]).toBeGreaterThanOrEqual(-1);expect(result.bounds[3]).toBeLessThanOrEqual(height+1);
+  const close=modal.locator('#closeCalendarDetailButton');await close.focus();await expect(close).toBeInViewport();
+  await info.attach(`calendar-full-${width}-${theme}`,{body:await page.screenshot(),contentType:'image/png'});
+  await close.click();await expect(modal).toBeHidden();expect(errors).toEqual([]);
+});

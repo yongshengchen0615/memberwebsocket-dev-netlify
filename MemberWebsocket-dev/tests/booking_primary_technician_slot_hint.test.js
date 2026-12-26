@@ -54,7 +54,9 @@ test('AC-002: choosing the primary technician clears the missing-selection hint'
   state.extras = [[{ serviceId: SERVICE, selectionId: 'extra' }]];
   state.participantTechnicians = [OTHER, PRIMARY];
   state.participantGenders = ['male','female'];
-  assert.equal(hint(), '', 'primary may be any participant, not just the first');
+  assert.equal(hint(), '請先選擇主要技師，再查看可預約時間。', 'a companion alone does not satisfy the required member assignment');
+  state.participantTechnicians = [PRIMARY, OTHER];
+  assert.equal(hint(), '', 'the first participant satisfies the requirement');
 });
 
 test('AC-003: optional primary technician keeps onsite/other technician bookings available', () => {

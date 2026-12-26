@@ -84,6 +84,7 @@ async function start(consentRequired, options = {}) {
   if(options.loadTour){
     Object.defineProperty(w.crypto,'subtle',{value:require('node:crypto').webcrypto.subtle});
     w.TextEncoder=TextEncoder;
+    w.eval(fs.readFileSync(path.join(root,'user-practice.js'),'utf8'));
     w.eval(fs.readFileSync(path.join(root,'user-tour.js'),'utf8'));
     w.document.dispatchEvent(new w.Event('DOMContentLoaded'));
   }
@@ -330,17 +331,17 @@ test('realtime member view transitions keep the actual manual tutorial reachable
   const launcher=get(view).querySelector('[data-user-tour-open]')||get('openMemberTour');
   launcher.click();
   assert.equal(get('memberTourDialog').classList.contains('hidden'),false,view);
-  assert.ok([...doc.querySelectorAll('#memberTourTopics button')].some(b=>b.textContent===title));
+  assert.equal(get('memberPractice').dataset.step,title);assert.equal(doc.querySelector('#memberTourTopics'),null);
   get('memberTourDismiss').click();
  };
  try{
-  open('memberView','會員卡與個人資料');
+  open('memberView','member-pass');
   next={profile:current,terms,consentRequired:true};await update();
-  open('termsRenewView','閱讀新版條款');
+  open('termsRenewView','terms-read');
   next={profile:current,terms,consentRequired:false};await update();
-  open('memberView','會員卡與個人資料');
+  open('memberView','member-pass');
   next={profile:{...current,profileComplete:false,membershipRequired:true},terms,consentRequired:false};await update();
-  open('profileSetupView','加入會員');
+  open('profileSetupView','setup-profile');
   assert.equal(calls.filter(c=>c.action==='user.member.terms.accept'||c.action==='user.member.profile.save').length,0);
  }finally{dom.window.close()}
 });

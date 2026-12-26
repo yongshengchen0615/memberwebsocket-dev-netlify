@@ -62,7 +62,7 @@ test('relay settings no longer load or display recent delivery records',async({p
  await expect(page.getByText('最近轉傳紀錄',{exact:true})).toHaveCount(0);
  await expect(page.getByRole('button',{name:'查詢轉傳紀錄'})).toHaveCount(0);
  await expect(page.getByRole('button',{name:'載入更早紀錄'})).toHaveCount(0);
- expect(await page.evaluate(()=>window.relayCalls)).toEqual([{action:'platform.root.mobilerun.settings.read',body:{tenantId:'fixture-selected-shop',includeQuota:true}},{action:'platform.root.mobilerun.reply.read',body:{tenantId:'fixture-selected-shop'}}]);
+ expect(await page.evaluate(()=>window.relayCalls)).toEqual([{action:'platform.root.mobilerun.settings.read',body:{tenantId:'fixture-selected-shop',includeQuota:true}}]);
 });
 
 test('AC-RELAY-SWITCH-002 explicit merchant switch preserves room names and does not write until save',async({page})=>{
@@ -81,7 +81,7 @@ test('AC-RELAY-SWITCH-002 explicit merchant switch preserves room names and does
  const toggle=page.getByRole('checkbox',{name:'啟用 LINE 預約轉傳'});
  await expect(toggle).toBeChecked();
  await toggle.uncheck();
- expect(await page.evaluate(()=>window.relayCalls.map(c=>c.action.split('.').slice(-2).join('.')))).toEqual(['settings.read','reply.read']);
+ expect(await page.evaluate(()=>window.relayCalls.map(c=>c.action.split('.').slice(-2).join('.')))).toEqual(['settings.read']);
  await page.getByRole('button',{name:'儲存',exact:true}).click();
  await expect(page.locator('#rootMerchantRelayDispatch')).toHaveText('已停用');
  await expect(toggle).not.toBeChecked();

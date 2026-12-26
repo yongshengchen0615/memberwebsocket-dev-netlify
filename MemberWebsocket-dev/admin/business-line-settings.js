@@ -255,7 +255,7 @@
     } catch { throw Object.assign(Error('無法確認儲存結果，請重試相同操作。'), {uncertain:true}); }
     let body;
     try { body = await response.json(); }
-    catch { throw Object.assign(Error('無法確認伺服器回應，請重試相同操作。'), {uncertain:true}); }
+    catch { throw Object.assign(Error('無法確認操作結果，請重試相同操作。'), {uncertain:true}); }
     if(epoch!==generation)throw {stale:true};
     if (!response.ok || !body.ok) {const error=Object.assign(Error(body.error?.message || '無法取得 LINE 設定。'), {code:body.error?.code,uncertain:response.status>=500});revokeForAction(action,error);throw error;}
     if(epoch!==generation)throw {stale:true};return body.data;
@@ -331,9 +331,9 @@
     const savedChannel=tenant.line?.adminChannelId||'';
     const hasUnsaved=shared.dirty.size>0 || Boolean(views.get('booking')?.routes?.get('admin')?.dirty);
     shared.status.textContent=hasUnsaved
-      ? '尚未儲存：目前顯示的是編輯中的內容，請按下方儲存按鈕，並等待伺服器核對成功。'
+      ? '尚未儲存：目前顯示的是編輯中的內容，請按下方儲存按鈕，並等待系統核對成功。'
       : tenant.line?.adminChannelId && tenant.line?.adminLiffId
-      ? '目前顯示伺服器已儲存的商家登入設定（資料版本 '+tenant.version+'）。修改後須按「一起儲存」並看到伺服器核對成功；本訊息不表示本次修改已送出。'
+      ? '目前顯示已儲存的商家登入設定（資料版本 '+tenant.version+'）。修改後須按「一起儲存」並看到系統核對成功；本訊息不表示本次修改已送出。'
         +(configuredChannel && savedChannel!==configuredChannel
           ? ' 此商家 Login Channel '+savedChannel+' 與目前登入 Channel '+configuredChannel+' 不同；可修改商家 LIFF，但更換後須使用新入口重新登入。':'')
       : '尚未設定商家共用登入資料；請輸入目前環境的管理端 Login Channel 及相符 LIFF。';
@@ -493,18 +493,18 @@
       // from the deployment-pinned verifier. A notice-only edit must not force
       // them to migrate or rewrite their sign-in identity.
       if(changed && !validForm(shared.form)){
-        shared.status.textContent='登入欄位未通過格式或 Channel／LIFF 對應檢查；尚未提交，資料庫沒有變更。';
+        shared.status.textContent='登入資料的格式或對應入口不正確；尚未送出，原有設定不變。';
         return;
       }
       if(adminRoute?.dirty && !validForm(adminRoute.form)){
-        shared.status.textContent='管理員通知 Channel 或 Token 尚未填寫正確；尚未提交，資料庫沒有變更。';
+        shared.status.textContent='管理員通知的 Channel ID 或 Token 尚未填寫正確；尚未送出，原有設定不變。';
         adminRoute.status.textContent=shared.status.textContent;
         return;
       }
       if(!changed && !adminRoute?.dirty){
         const refreshed=await load(true);
         if(refreshed && epoch===generation && shared)
-          shared.status.textContent='未偵測到設定異動；已重新載入伺服器目前儲存的資料，沒有新增寫入。';
+          shared.status.textContent='未偵測到設定異動；已重新載入目前儲存的資料，沒有變更設定。';
         return;
       }
       if(changed && !window.confirm('確定修改此商家的管理端 LINE Login Channel／LIFF？儲存後請使用新 LIFF 重新登入驗證。若新 LINE Login Channel 位於不同 Provider，LINE User ID 可能不同，原帳號將無法直接通過管理員驗證；請先確認 Provider 與 Endpoint URL。原管理端入口保留作為回復設定的途徑。'))return;
@@ -542,21 +542,21 @@
         || latest.line?.adminLiffId!==saved.line.adminLiffId
         || (combined && (route?.mode!==saved.notification.mode
           || (saved.notification.mode==='custom' && route?.channelId!==saved.notification.messagingChannelId))))
-        throw Object.assign(Error('伺服器回讀與剛才儲存的設定不一致；請重試相同操作，避免覆蓋資料。'),{uncertain:true});
+        throw Object.assign(Error('重新核對的資料與剛才儲存的設定不一致；請重試相同操作，避免覆蓋資料。'),{uncertain:true});
       tenant=latest;shared.pending=null;shared.dirty.clear();shared.derived.clear();
       window.MerchantNotificationRecipients?.mount?.({root:shared.section,tenant,request});
       window.MerchantNotificationRecipients?.refresh?.();
       if(combined && adminRoute){
         adminRoute.dirty=false;adminRoute.token.value='';
         adminRoute.status.textContent=noticeOnly
-          ? '管理員通知設定已儲存並從伺服器確認；既有管理端登入資料未變更。'
-          : '管理員通知設定已與 LIFF 一起儲存，並從伺服器確認。';
+          ? '管理員通知設定已儲存並由系統核對；既有管理端登入資料未變更。'
+          : '管理員通知設定已與 LIFF 一起儲存，並由系統核對。';
       }
       adapter?.onUpdate?.(tenant);
       for(const view of views.values())update(view);
       updateShared();
       if(channelSwitched){
-        shared.status.textContent='伺服器已回報管理端 Login Channel／LIFF 設定寫入成功。本次未使用舊登入憑證再次讀回；請使用新 LIFF 重新登入並確認設定。若新 Channel 無法識別原管理員，請用原管理端入口回復。';
+        shared.status.textContent='管理端 Login Channel／LIFF 設定已儲存。本次尚未透過新入口再次確認；請使用新 LIFF 重新登入並確認設定。若新 Channel 無法識別原管理員，請用原管理端入口回復。';
         const newLiff=new URL('https://liff.line.me/'+saved.line.adminLiffId+'/');
         newLiff.searchParams.set('business',tenant.slug);
         const next=node('a','以新 LIFF 重新登入');next.href=newLiff.href;next.target='_blank';next.rel='noopener noreferrer';
@@ -566,7 +566,7 @@
         const old=node('a','使用原 Channel 回復設定');old.href=recovery.href;
         shared.status.append(document.createTextNode(' '),next,document.createTextNode('；'),old);
       }else{
-        shared.status.textContent='設定已儲存並從伺服器核對最新設定。'+(saved.line.adminLiffId!==window.MemberAdminSession?.get()?.config?.adminLiffId ? ' 請透過新的商家管理端 LIFF 重新登入；若登入失敗，請在原管理端入口網址加上 legacyAdminLogin=1，以原 Channel 登入後回復設定。' : '')+' 管理員通知仍依所選 Messaging API Channel 發送。';
+        shared.status.textContent='設定已儲存並核對最新設定。'+(saved.line.adminLiffId!==window.MemberAdminSession?.get()?.config?.adminLiffId ? ' 請透過新的商家管理端 LIFF 重新登入；若登入失敗，請在原管理端入口網址加上 legacyAdminLogin=1，以原 Channel 登入後回復設定。' : '')+' 管理員通知仍依所選 Messaging API Channel 發送。';
       }
     }catch(error){
       if(epoch!==generation)return;
@@ -576,7 +576,7 @@
           ? '管理員通知儲存被拒絕；既有登入資料未變更。'
           : '儲存被拒絕，登入與管理員通知設定均未更新。';
       const channelAdvice=error.code==='LINE_CHANNEL_IN_USE'
-        ? ' 目前資料與其他商家的 Channel 所有權衝突。管理員通知的純推播通道允許共用，但登入、會員通知或其他接收 Webhook 的設定仍須使用本商家授權的 Channel；請確認本次提交的欄位與後端版本。'
+        ? ' 這組 LINE 設定已屬於其他商家。管理員通知可以共用，但登入、會員通知及接收訊息的設定仍須使用本商家已授權的 LINE Channel；請確認填寫資料及商家授權。'
         : '';
       shared.status.textContent=explanation+' '+error.message+channelAdvice;
       if(adminRoute)adminRoute.status.textContent=shared.status.textContent;

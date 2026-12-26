@@ -13,7 +13,7 @@ test('event ticket editor exposes reusable audience presets without changing rol
   for (const preset of ['all', 'general', 'silver-plus', 'gold-plus', 'platinum']) {
     assert.ok(html.includes('data-audience-preset="' + preset + '"'), preset);
   }
-  assert.match(html, /本設定只影響此張票券。適用階級仍由伺服器驗證/);
+  assert.match(html, /本設定只影響此張票券。適用階級仍由系統驗證/);
   assert.match(html, /id="eventTicketVisibilityPolicy"/);
   assert.match(app, /visibilityPolicy: document\.getElementById\('eventTicketVisibilityPolicy'\)\.value/);
   assert.match(app, /function audiencePresetTierKeys\(/);

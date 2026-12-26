@@ -88,12 +88,12 @@ function mapDatabaseError(error: unknown): ApiError {
   ];
   for (const [needle, status, code, userMessage] of rules) if (message.includes(needle)) return new ApiError(status, code, userMessage);
   if (raw?.code === "23505") return new ApiError(409, "DUPLICATE_VALUE", "資料重複，請使用其他名稱。" );
-  return new ApiError(500, "DATABASE_ERROR", "資料庫暫時無法完成預約管理操作。" );
+  return new ApiError(500, "DATABASE_ERROR", "目前無法確認預約管理操作結果，請先查看紀錄，避免重複操作。" );
 }
 function dbClient(body: Record<string, any> = {}): SupabaseClient {
   const url = env("SUPABASE_URL");
   const key = env("SUPABASE_SERVICE_ROLE_KEY");
-  if (!url || !key) throw new ApiError(503, "SUPABASE_CONFIG_MISSING", "Supabase server 設定尚未完成。" );
+  if (!url || !key) throw new ApiError(503, "SUPABASE_CONFIG_MISSING", "服務尚未完成設定，請聯絡管理員。" );
   return withBookingPrices(createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false }, ...bookingPriceOptions(body) }), body);
 }
 function asText(value: unknown, max = 1000): string { return String(value ?? "").trim().slice(0, max); }

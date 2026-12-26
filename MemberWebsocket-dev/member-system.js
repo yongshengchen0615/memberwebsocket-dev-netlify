@@ -106,18 +106,18 @@
     const publishableKey = String(config && config.supabasePublishableKey || '').trim();
 
     if (!SUPABASE_URL_PATTERN.test(supabaseUrl) || supabaseUrl.includes('REPLACE_')) {
-      throw clientError('CONFIG_ERROR', '尚未設定 Supabase Project URL。');
+      throw clientError('CONFIG_ERROR', '平台連線網址尚未設定，請聯絡總管理員。');
     }
     if (!SUPABASE_FUNCTION_PATTERN.test(functionUrl) || functionUrl.includes('REPLACE_')) {
-      throw clientError('CONFIG_ERROR', '尚未設定 Supabase Edge Function URL。');
+      throw clientError('CONFIG_ERROR', '功能服務入口尚未設定，請聯絡總管理員。');
     }
     // Both formats above exclude credentials, ports, query strings and paths
     // outside the function prefix; DNS host names remain case-insensitive.
     if (!functionUrl.toLowerCase().startsWith(supabaseUrl.toLowerCase() + '/functions/v1/')) {
-      throw clientError('CONFIG_ERROR', 'Supabase Edge Function 必須屬於同一專案。');
+      throw clientError('CONFIG_ERROR', '功能服務入口與平台設定不一致，請聯絡總管理員。');
     }
     if (!publishableKey || publishableKey.includes('REPLACE_')) {
-      throw clientError('CONFIG_ERROR', '尚未設定 Supabase Publishable Key。');
+      throw clientError('CONFIG_ERROR', '平台連線設定尚未完成，請聯絡總管理員。');
     }
     // Realtime is optional for initial authentication and API access. If the
     // SDK fails to load, subscribeRealtime uses authenticated periodic reads.
@@ -251,7 +251,7 @@
     }
 
     const idToken = window.liff.getIDToken() || '';
-    if (!idToken) throw clientError('AUTH_REQUIRED', '無法取得 LINE ID token，請確認 LIFF 已啟用 openid scope。');
+    if (!idToken) throw clientError('AUTH_REQUIRED', '無法確認 LINE 登入身分，請重新開啟原入口；若仍無法登入，請聯絡店家或管理員。');
     return idToken;
   }
 
@@ -558,7 +558,7 @@
     const scopeAtStart = currentRequestScope();
     const endpoint = requestEndpoint(config, clientType, action);
     if (!SUPABASE_FUNCTION_PATTERN.test(endpoint) || endpoint.includes('REPLACE_')) {
-      throw clientError('CONFIG_ERROR', '此功能的 Supabase Edge Function URL 尚未設定。');
+      throw clientError('CONFIG_ERROR', '此功能的服務入口尚未設定，請聯絡總管理員。');
     }
     // LINE ID token authenticates identity, but the first membership join also
     // needs a user access token for the server to check the linked member OA.

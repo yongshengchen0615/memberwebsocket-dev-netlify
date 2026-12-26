@@ -473,16 +473,28 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
 
   // A real in-progress booking is eligible for no-show but not settlement.
   // Temporary synthetic hours cover the current clock; restore after marking.
-  const nowSlot=(await h.db.query(`with clock as (select date_trunc('hour',now() at time zone 'Asia/Taipei') ts),
-      slot as (select date_bin(interval '5 minutes',now() at time zone 'Asia/Taipei','2000-01-01'::timestamp)-interval '10 minutes' ts)
-      select ts::date::text as "day",to_char(ts,'HH24:MI') as "start",to_char(ts+interval '30 minutes','HH24:MI') finish,
-        to_char(ts-interval '5 minutes','HH24:MI') shift_start,to_char(ts+interval '35 minutes','HH24:MI') shift_end from slot`)).rows[0];
+  // booking_date is the local BUSINESS opening date, not necessarily the
+  // local calendar date of the service. If a midnight booking follows an
+  // overnight shift opening at 23:55, its business day is the previous day.
+  const clockFixture=async(ts=null)=>(await h.db.query(`with slot as (
+      select coalesce($1::timestamp,date_bin(interval '5 minutes',now() at time zone 'Asia/Taipei','2000-01-01'::timestamp)-interval '10 minutes') ts)
+      select (ts-interval '5 minutes')::date::text as "day",to_char(ts,'HH24:MI') as "start",to_char(ts+interval '30 minutes','HH24:MI') finish,
+        to_char(ts-interval '5 minutes','HH24:MI') shift_start,to_char(ts+interval '35 minutes','HH24:MI') shift_end,ts::text expected_start from slot`,[ts])).rows[0];
+  // Exercise the very same fixture calculation at either side of midnight
+  // even when CI runs in daylight; don't skip or weaken the live assertion.
+  for(const ts of ['2026-12-25 23:55:00','2026-12-26 00:00:00','2026-12-26 00:05:00']){
+   const slot=await clockFixture(ts);
+   const aligned=(await h.db.query(`select ${schema}.booking_slot_start_at($1::date,$2::time,$3::time,$4::time)=$5::timestamp as ok`,[slot.day,slot.start,slot.shift_start,slot.shift_end,ts])).rows[0].ok;
+   assert.equal(aligned,true,'synthetic service instant must align with its business opening day at '+ts);
+  }
+  const nowSlot=await clockFixture();
   const oldHours=(await h.db.query(`select work_start_time,work_end_time from ${schema}.booking_settings where id=1`)).rows[0];
   await h.db.query(`update platform_private.technician_schedules set work_start_time=$3,work_end_time=$4 where tenant_id=$1 and technician_id=$2 and archived_at is null`,[t.id,tech.technicianId,nowSlot.shift_start,nowSlot.shift_end]);
   await h.db.query(`update ${schema}.booking_settings set work_start_time=$1,work_end_time=$2 where id=1`,[nowSlot.shift_start,nowSlot.shift_end]);
   await h.db.query(`update ${schema}.booking_no_show_policy set enabled=true,threshold_count=100,lookback_days=90,duration_count=1,duration_unit='weeks',grace_minutes=5,contact_text='synthetic fixture' where id`);
   try{
    const live=await booking(nowSlot.day,nowSlot.start,nowSlot.finish,{participantEnd:nowSlot.finish,historical:'confirmed'});
+   assert.equal((await h.db.query(`select start_at=$2::timestamp as ok from ${schema}.bookings where id=$1`,[live,nowSlot.expected_start])).rows[0].ok,true,'in-progress fixture must represent the actual local time');
    const row=(await workspace('booking.list',{status:'confirmed'})).bookings.find(x=>x.id===live);
    assert.ok(row,'in-progress booking is visible to its paired technician');
    assert.deepEqual([row.canNoShow,row.canComplete],[true,false]);

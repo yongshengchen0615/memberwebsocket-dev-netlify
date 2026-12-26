@@ -493,7 +493,7 @@ export function businessHandler(name:string,handler:(request:Request)=>Response|
    const origin=request.headers.get('Origin');
    if(origin&&options.allowedOrigins&&!options.allowedOrigins().has(origin)){
     void request.body?.cancel().catch(()=>{});
-    throw Object.assign(Error('此網站來源未被允許使用會員 API。'),{status:403,code:'ORIGIN_NOT_ALLOWED'});
+    throw Object.assign(Error('目前的網站入口未獲授權使用會員服務，請從店家提供的入口開啟。'),{status:403,code:'ORIGIN_NOT_ALLOWED'});
    }
    const bytes=await readRequestBytes(request,options.maxRequestBytes??8_000_000);
    // Consume once: cloning tees the untrusted stream and retains a second
