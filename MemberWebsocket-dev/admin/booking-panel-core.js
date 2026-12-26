@@ -4332,9 +4332,14 @@
 
   function participantEditPrimarySettings() {
     const rootDay=window.NativeAdminWorkbench&&state.rootEditDay;
+    const settings=rootDay?.settings||state.booking.settings;
+    const primaryId=String((rootDay?rootDay.primaryTechnicianId:state.booking.primaryTechnicianId)||'');
+    const configured=rootDay?rootDay.primaryTechnicianIds:settings?.primaryTechnicianIds;
+    const modern=Array.isArray(configured);
+    const primaryIds=[...new Set((modern?configured:[primaryId]).map(id=>String(id||'')).filter(Boolean))];
     return {
-      required:(rootDay?.settings||state.booking.settings)?.requirePrimaryTechnician!==false,
-      primaryId:String((rootDay?rootDay.primaryTechnicianId:state.booking.primaryTechnicianId)||''),
+      required:settings?.requirePrimaryTechnician!==false, primaryId, primaryIds, modern,
+      designationLabel:modern?'活動專屬技師':'主要技師',
     };
   }
 
@@ -4343,19 +4348,22 @@
     const participant = group?.participants?.[participantIndex];
     const catalog = (state.catalog.services || []).filter((service) => service.serviceId !== STORE_SERVICE_ID);
     if (!participant || !catalog.length) return window.alert('目前沒有可供管理員選擇的服務項目。');
-    const {required,primaryId}=participantEditPrimarySettings();
-    const soloPrimary=group.participants.length===1&&required&&Boolean(primaryId);
+    const {required,primaryIds,designationLabel}=participantEditPrimarySettings();
+    const soloPrimary=group.participants.length===1&&required&&primaryIds.length>0;
     const staff = state.booking.technicians || [];
-    const primary = soloPrimary ? staff.find(t => String(t.technicianId) === primaryId && t.isActive) : null;
-    if (soloPrimary && !primary) return window.alert('主要技師目前不可用，無法修改服務項目。');
     const assignedId = String(participant.technicianId || '');
-    const needsReassignment = soloPrimary && assignedId !== primaryId;
+    const needsReassignment = soloPrimary && !primaryIds.includes(assignedId);
+    // A valid existing alternate owns the service catalog. Only a historical
+    // ordinary/unassigned booking may repair services for a future designation.
+    const candidatePrimaries = soloPrimary ? staff.filter(t => t.isActive && primaryIds.includes(String(t.technicianId)) &&
+      (needsReassignment || String(t.technicianId)===assignedId)) : [];
+    if (soloPrimary && !candidatePrimaries.length) return window.alert(designationLabel+'目前不可用，無法修改服務項目。');
     const assigned = needsReassignment && assignedId ? staff.find(t => String(t.technicianId) === assignedId) : null;
 
     const current = new Map((participant.items || []).map((item) => [String(item.serviceId || ''), Math.max(1, Number(item.quantity || 1))]));
     const services = soloPrimary ? catalog.filter(service =>
       (service.isActive !== false || current.has(String(service.serviceId))) &&
-      technicianOffersService(primary, participant.gender, service) &&
+      candidatePrimaries.some(t=>technicianOffersService(t, participant.gender, service)) &&
       (!assigned || technicianOffersService(assigned, participant.gender, service))
     ) : catalog;
     const excludedSaved = soloPrimary && [...current.keys()].some(id => !services.some(service => String(service.serviceId) === id));
@@ -4368,10 +4376,10 @@
       const note = document.createElement('p');
       note.setAttribute('role', 'status');
       note.textContent = !services.length
-        ? (needsReassignment && assigned ? '原技師與主要技師目前沒有共同符合的服務，無法先修改項目。' : '主要技師目前沒有符合這位預約人條件的服務，無法儲存。')
+        ? (needsReassignment && assigned ? '原技師與'+designationLabel+'目前沒有共同符合的服務，無法先修改項目。' : designationLabel+'目前沒有符合這位預約人條件的服務，無法儲存。')
         : needsReassignment
-        ? '這筆預約尚未安排主要技師。請先儲存符合條件的服務，再使用「修改此位技師」完成改派。取消不會改動原預約。'
-        : '原預約有不符合主要技師資格的服務，無法保留。請確認合適的項目再儲存；取消不會改動原預約。';
+        ? '這筆預約尚未安排'+designationLabel+'。請先儲存符合條件的服務，再使用「修改此位技師」完成改派。取消不會改動原預約。'
+        : '原預約有不符合'+designationLabel+'資格的服務，無法保留。請確認合適的項目再儲存；取消不會改動原預約。';
       rows.before(note);
       if (!services.length) form.querySelector('button[type="submit"]').disabled = true;
     }
@@ -4413,6 +4421,10 @@
         quantity: Number(checkbox.closest('[data-editable-service-row]')?.querySelector('select')?.value || 1),
       }));
       if (!selected.length) return showMessage(form.querySelector('[data-modal-message]'), '請至少選擇一個預約項目。', 'error');
+      if (soloPrimary && !candidatePrimaries.some(t=>selected.every(item=>{
+        const service=services.find(s=>String(s.serviceId)===item.serviceId);
+        return service && technicianOffersService(t,participant.gender,service);
+      }))) return showMessage(form.querySelector('[data-modal-message]'), '請選擇可由同一位'+designationLabel+'完成的服務項目。', 'error');
 
       const participants = (group.participants || []).map((person, index) => ({
         position: Number(person.position || index + 1),
@@ -4435,11 +4447,14 @@
 
   function openParticipantTechnicianEditor(booking, group, participantIndex) {
     if (!canEditParticipant(booking,'technician')) return window.alert('這筆預約目前無法修改預約技師。');
-    const {required,primaryId}=participantEditPrimarySettings();
+    const {required,primaryIds,modern,designationLabel}=participantEditPrimarySettings();
     const groupEdit=participantIndex===null;
     const people=group?.participants || [];
-    const primaryTechnicianId=String(primaryId || '');
-    const lockedToPrimary=people.length===1&&required&&Boolean(primaryTechnicianId);
+    const primaryTechnicianId=primaryIds[0]||'';
+    const soloPrimary=people.length===1&&required&&primaryIds.length>0;
+    const multiple=modern&&primaryIds.length>1;
+    const lockedToPrimary=soloPrimary&&!multiple;
+    const requiredNotice=modern?'每筆預約至少一位服務對象須預約活動專屬技師，才能成立預約。':'每筆預約至少一位服務對象須預約主要技師，才能成立預約。';
     const positions=groupEdit ? people.map((_,index)=>index) : [participantIndex];
     if (!positions.length || positions.some(index=>!people[index])) return;
 
@@ -4447,18 +4462,23 @@
       .slice()
       .sort((a, b) => Number(a.sortOrder || 0) - Number(b.sortOrder || 0) || String(a.name || '').localeCompare(String(b.name || ''), 'zh-Hant'));
     const activePrimary=lockedToPrimary&&technicians.some(t=>t.isActive&&String(t.technicianId)===primaryTechnicianId);
+    const compatible=(person,t)=>t.isActive&&(person.items||[]).filter(item=>String(item.serviceId||'')!==STORE_SERVICE_ID).every(item=>{
+      const service=(state.catalog.services||[]).find(s=>String(s.serviceId)===String(item.serviceId));
+      return service&&technicianOffersService(t,person.gender,service);
+    });
+    const soloChoices=soloPrimary&&multiple ? technicians.filter(t=>primaryIds.includes(String(t.technicianId))&&compatible(people[0],t)) : [];
     if (!technicians.length && required) return window.alert('目前沒有可用技師，請先到預約人數與技師設定新增技師。');
 
     els.bookingAdminCrudModalTitle.textContent = groupEdit ? '同時修改多人技師' : `${participantLabel(participantIndex)}｜修改技師`;
     els.bookingAdminCrudModalBody.innerHTML = '<form class="booking-admin-form"><p class="booking-admin-time"></p><div data-technician-choices></div><div data-modal-message class="form-message hidden"></div><div class="booking-admin-modal-actions"><button data-cancel class="button button-outline" type="button">取消</button><button class="button button-dark" type="submit">儲存修改</button></div></form>';
     const form = els.bookingAdminCrudModalBody.querySelector('form');
     if(window.NativeAdminWorkbench) form.dataset.nativeBookingEdit='true';
-    form.querySelector('.booking-admin-time').textContent = lockedToPrimary
-      ? (activePrimary ? '這筆只有一位預約人，須安排主要技師。儲存時會重新檢查服務資格及時段。'
-        : '主要技師目前不可用，無法修改技師。')
+    form.querySelector('.booking-admin-time').textContent = soloPrimary
+      ? ((lockedToPrimary?activePrimary:soloChoices.length>0) ? '這筆只有一位預約人，須安排'+designationLabel+'。儲存時會重新檢查服務資格及時段。'
+        : designationLabel+'目前不可用，無法修改技師。')
       : !required
-      ? '目前不必預約主要技師也能成立預約，可選其他技師或現場安排。同一筆多人預約不可重複指定同一位技師；儲存時重新檢查時段衝突。'
-      : '每筆預約至少一位服務對象須預約主要技師，才能成立預約。同一筆多人預約不可重複指定同一位技師；儲存時重新檢查時段衝突。';
+      ? '目前不必預約'+designationLabel+'也能成立預約，可選其他技師或現場安排。同一筆多人預約不可重複指定同一位技師；儲存時重新檢查時段衝突。'
+      : requiredNotice+'同一筆多人預約不可重複指定同一位技師；儲存時重新檢查時段衝突。';
     const container=form.querySelector('[data-technician-choices]');
     const selects=new Map(positions.map(index=>{
       const currentId=String(people[index].technicianId || '');
@@ -4468,31 +4488,33 @@
       select.dataset.participantTechnician='';
       const onsite=document.createElement('option');
       onsite.value='';
-      onsite.textContent=lockedToPrimary?'主要技師目前不可用':'現場安排';
-      if(!lockedToPrimary||!activePrimary)select.appendChild(onsite);
+      onsite.textContent=soloPrimary?(lockedToPrimary?designationLabel+'目前不可用':'請選擇'+designationLabel):'現場安排';
+      if(!soloPrimary || (lockedToPrimary&&!activePrimary) ||
+         (multiple&&soloPrimary&&!soloChoices.some(t=>String(t.technicianId)===currentId)))select.appendChild(onsite);
       technicians.filter(item=>lockedToPrimary
         ? item.isActive&&String(item.technicianId)===primaryTechnicianId
-        : item.isActive||String(item.technicianId || '')===currentId).forEach(technician=>{
+        : soloPrimary&&multiple ? soloChoices.includes(item)
+        : String(item.technicianId||'')===currentId || (multiple?compatible(people[index],item):item.isActive)).forEach(technician=>{
         const option=document.createElement('option');
         option.value=String(technician.technicianId || '');
-        const primary=option.value && option.value===String(primaryId || '');
-        option.textContent=`${String(technician.name || '未命名技師')}${primary ? '（主要技師）' : ''}${technician.isActive ? '' : '（目前停用）'}`;
+        const primary=option.value && primaryIds.includes(option.value);
+        option.textContent=`${String(technician.name || '未命名技師')}${primary ? '（'+designationLabel+'）' : ''}${technician.isActive ? '' : '（目前停用）'}`;
         select.appendChild(option);
       });
-      if (!lockedToPrimary && currentId && ![...select.options].some(option=>option.value===currentId)) {
+      if (!soloPrimary && currentId && ![...select.options].some(option=>option.value===currentId)) {
         const current=document.createElement('option');
         current.value=currentId;
         current.textContent=`${people[index].technicianName || '原技師'}（保留原指派）`;
         select.appendChild(current);
       }
-      select.value=lockedToPrimary?(activePrimary?primaryTechnicianId:''):currentId;
+      select.value=lockedToPrimary?(activePrimary?primaryTechnicianId:''):[...select.options].some(option=>option.value===currentId)?currentId:'';
       select.disabled=lockedToPrimary;
       label.appendChild(select);
       container.appendChild(label);
       return [index,select];
     }));
 
-    if(lockedToPrimary&&!activePrimary)form.querySelector('button[type="submit"]').disabled=true;
+    if(soloPrimary&&!(lockedToPrimary?activePrimary:soloChoices.length>0))form.querySelector('button[type="submit"]').disabled=true;
     form.querySelector('[data-cancel]').addEventListener('click', closeModal);
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
@@ -4504,8 +4526,8 @@
       if (new Set(selectedIds).size !== selectedIds.length) {
         return showMessage(form.querySelector('[data-modal-message]'), '同一筆多人預約不可重複指定同一位技師。', 'error');
       }
-      if (required && primaryTechnicianId && !selectedIds.includes(primaryTechnicianId)) {
-        return showMessage(form.querySelector('[data-modal-message]'), '每筆預約至少一位服務對象須預約主要技師，才能成立預約。', 'error');
+      if (required && primaryIds.length && !primaryIds.some(id=>selectedIds.includes(id))) {
+        return showMessage(form.querySelector('[data-modal-message]'), requiredNotice, 'error');
       }
 
       await submitParticipantEdit(booking,'technician',participants,async () => operationsRequest('admin.booking.participants.technicians.update', {

@@ -98,7 +98,9 @@ test('AC505-063 actual PG17 root workbench saves ordered settings with existing 
   await h.db.exec(techAccess.slice(techAccess.indexOf('create function platform_private.root_booking_tech_access('),techAccess.indexOf('create function public.platform_root_native_booking_technicians_update(')));
   for(const s of [A,B])await h.db.exec('alter table '+s+'.booking_participants add column if not exists gender text');
   await h.db.exec(migration('20261215220000_root_native_booking_edit_list.sql'));
-  try{await h.db.exec(migration('20261226041000_booking_activity_exclusive_admin_edits.sql'));}catch(e){if(e.code!=='ENOENT')throw e;}
+  // This fixture tests only the actual root date read. The full migration,
+  // both real edit writers and reservations are covered independently in AC505-082.
+  try{await h.db.exec(migration('20261226041000_booking_activity_exclusive_admin_edits.sql').split('-- Existing management edit transactions')[0]);}catch(e){if(e.code!=='ENOENT')throw e;}
   const foreignToken='f'.repeat(64);
   await query('insert into platform_private.root_native_workbench_sessions(session_hash,actor,issued_at,tenant_id,surface,expires_at) values($1,$2,clock_timestamp(),$3,\'admin\',clock_timestamp()+interval \'5 minutes\')',[foreignToken,h.root,b.id]);
   const read=(slug=a.slug,hash=token)=>h.db.transaction(async tx=>{
