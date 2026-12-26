@@ -43,6 +43,10 @@ async function stageWave(h,sessions,stage,phase,tasks,offered){
  }});
  release();await Promise.allSettled(workers);monitorDone=true;await polling;
  const result={phase,offered_identity_limit:offered,distinct_task_identities:new Set(tasks.map(t=>t.who)).size,offered_tasks:tasks.length,attempted:attempts,completed,expectedRejected,unexpected:errors.length,physical_clients:physicalCount,distinct_backend_pids:new Set(controls.map(c=>c.pressurePid)).size,issued_in_flight_peak:maxInFlight,sampled_pg_active_peak:Math.max(0,...samples),active_samples:samples.length,request_latency:stats(durations),completion_from_enqueue_latency:stats(wall),elapsed_ms:Number((performance.now()-started).toFixed(2)),errors};
+ const bucket=stage.phaseSamples[phase]??={requestMs:[],completionMs:[]};
+ bucket.requestMs.push(...durations);bucket.completionMs.push(...wall);
+ const phaseWaves=stage.waves.filter(w=>w.phase===phase).concat(result);
+ stage.phaseSummary[phase]={waves:phaseWaves.length,attempted:phaseWaves.reduce((n,w)=>n+w.attempted,0),completed:phaseWaves.reduce((n,w)=>n+w.completed,0),expectedRejected:phaseWaves.reduce((n,w)=>n+w.expectedRejected,0),unexpected:phaseWaves.reduce((n,w)=>n+w.unexpected,0),physicalClientsPeak:Math.max(...phaseWaves.map(w=>w.physical_clients)),issuedInFlightPeak:Math.max(...phaseWaves.map(w=>w.issued_in_flight_peak)),sampledPgActivePeak:Math.max(...phaseWaves.map(w=>w.sampled_pg_active_peak)),latency:stats(bucket.requestMs),completionLatency:stats(bucket.completionMs)};
  stage.waves.push(result);checkpoint();console.log('PRESSURE_WAVE '+JSON.stringify(result));
  if(errors.length)throw Error('PRESSURE_STOP '+errors[0]);
  assert.equal(completed,tasks.length);return result;
@@ -119,7 +123,7 @@ test('isolated PG17 staged membership, booking, cancellation, notification queue
     const n=memberSeq++,line=id(n);
     const member=(await one(db,"insert into "+s+".members(line_user_id,member_code,status,membership_status,is_test_account) values($1,$2,'active','pending',false) returning id",[line,'P-'+n])).id;
     const payload={lineUserId:line,termsId:terms,termsVersion:'pressure-v1',accepted:true,birthday:'1990-01-01',phone:'+8869'+String(n).padStart(8,'0'),surname:'QA',salutation:'mr'};
-    const invite='P'+String(n).padStart(9,'0');
+    const invite='A'+n.toString(16).toUpperCase().padStart(9,'0');
     const person={shop,member,line,payload,invite,request:'PRESSURE-BOOK-'+n,p,booking:null};
     shop.people.push(person);members.push(person);
    }
@@ -140,7 +144,7 @@ test('isolated PG17 staged membership, booking, cancellation, notification queue
    assert.equal(row.n,expected,'occupancy must reflect booking/cancel commit');
   };
   for(const [count,offered] of [[2,50],[5,100],[10,200]]){
-   phase='seed-stage-'+count;const stage={shops:count,members:count*100,admins:count*3,ownerAdmins:count,notificationOnlyAdmins:count*2,root:1,waves:[],invariants:[]};metrics.stages.push(stage);checkpoint();
+   phase='seed-stage-'+count;const stage={shops:count,members:count*100,admins:count*3,ownerAdmins:count,notificationOnlyAdmins:count*2,root:1,waves:[],phaseSamples:{},phaseSummary:{},invariants:[]};metrics.stages.push(stage);checkpoint();
    const prior=shops.length;
    for(let i=prior;i<count;i++)await seedShop(i);
    const newShops=shops.slice(prior),fresh=newShops.flatMap(s=>s.people);
@@ -248,7 +252,7 @@ test('isolated PG17 staged membership, booking, cancellation, notification queue
    // Whole population consistency instead of counting only newly added shops.
    assert.equal(new Set(members.map(m=>m.line)).size,count*100);
    assert.equal(new Set(shops.flatMap(s=>s.admins)).size,count*3);
-   stage.status='passed';checkpoint();console.log('PRESSURE_STAGE '+JSON.stringify({shops:count,members:count*100,admins:count*3,root:1,invariants:stage.invariants}));
+   stage.status='passed';checkpoint();console.log('PRESSURE_STAGE '+JSON.stringify({shops:count,members:count*100,admins:count*3,root:1,invariants:stage.invariants,phaseSummary:stage.phaseSummary}));
   }
   metrics.status='passed';checkpoint();
  }catch(e){metrics.status='stopped';metrics.failure={phase,message:String(e.message).slice(0,500),code:e.code||null};checkpoint();console.log('PRESSURE_STOP '+JSON.stringify(metrics.failure));throw e;}
