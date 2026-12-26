@@ -672,7 +672,7 @@ test('AC505-044: optional first participant can review offers for the alternate 
   } finally { f.dom.window.close(); }
 });
 
-test('AC505-045: an unscoped offer counts the current fixed store service once, outside the participant picker', async () => {
+test('AC505-045: the unscoped total counts the fixed store service once but cannot enable a booking offer', async () => {
   const serviceId = '20000000-0000-4000-8000-000000000001';
   const storeId = '00000000-0000-4000-8000-000000000010';
   const services = [
@@ -704,6 +704,7 @@ test('AC505-045: an unscoped offer counts the current fixed store service once, 
     choices[0].click();
     const combined = {serviceId, amount:2400};
     assert.deepEqual(context, {rows:[combined, {serviceId:storeId, amount:50}], size:2});
+    assert.equal(w.BookingGroupUI.skipsBenefitReview(), true, 'AC448-012: price alone cannot establish eligibility');
     assert.equal(f.calls.length, calls, 'no extra lookup for the fixed price');
 
     services[1] = {...services[1], priceAmount:75};

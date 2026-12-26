@@ -30,6 +30,7 @@
   const el = (id) => document.getElementById(id);
   const keyFor = (kind, id) => `${String(kind || '')}:${String(id || '')}`;
   const allowed=item=>window.BusinessContext?.allowsBenefit?.(item?.kind)!==false;
+  const ownerEligible = () => window.BookingGroupUI?.skipsBenefitReview?.() !== true;
   const hasBenefitFeature=()=>kindOrder.some(kind=>allowed({kind}));
 
   function state(value, message) {
@@ -42,10 +43,12 @@
   }
 
   function selectionPayload() {
+    if (!ownerEligible()) return [];
     return [...selected.values()].filter(allowed).map((item) => ({ kind: item.kind, id: item.id }));
   }
 
   function selectionSummary() {
+    if (!ownerEligible()) return [];
     return [...selected.values()].filter(allowed).map((item) => ({
       kind: item.kind,
       id: item.id,
@@ -214,6 +217,12 @@
   }
 
   function reconcileSelectedItems(items, eventLimit = null) {
+    // During a dated roster refresh valid choices are hidden until confirmed.
+    if (!ownerEligible() && !window.BookingGroupUI?.benefitReviewPending?.()) {
+      const changed = selected.size > 0;
+      selected.clear();
+      return changed;
+    }
     const byKey = new Map();
     for (const item of Array.isArray(items) ? items : []) {
       const kind = String(item?.kind || '');
@@ -259,7 +268,7 @@
   }
 
   async function handleSelectionChange(item, input) {
-    if(!allowed(item)){input.checked=false;return;}
+    if (!ownerEligible() || !allowed(item)) { input.checked = false; return; }
     const selectionId = String(item.selectionId || '');
     const selectedKey = selectionId ? keyFor(item.kind, selectionId) : '';
     if (!input.checked) {
@@ -337,6 +346,8 @@
     if (!list) return;
     const eventLimit = eventSelectionLimit();
     list.replaceChildren();
+    // The snapshot flow reads the shared inventory above, independently of the booking draft.
+    if (!ownerEligible()) return updateReadyMessage(0);
     let cardCount = 0;
 
     for (const kind of kindOrder) {

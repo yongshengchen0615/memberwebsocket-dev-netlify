@@ -1100,6 +1100,8 @@
       }
       state.participantOnsite[index]=select.value==='onsite' && canOnsite ? onsiteMode(index) : false;
       state.participantTechnicians[index] = state.participantOnsite[index]?'':String(select.value || '');
+      // An edit can restore the old ticket before the target inventory is ready.
+      if (index === 0 && !isDesignatedTechnician(state.participantTechnicians[0])) window.BookingBenefits?.clearSelection?.();
       state.openCardIndex = index;
       renderParticipantCards();
       reloadSlots();
@@ -1844,11 +1846,9 @@
     renderControls: renderGroupControls,
     partySize: () => state.partySize,
     primaryTechnicianSelected: () => Boolean(state.participantTechnicians[0]),
-    skipsBenefitReview: () => {
-      const scope = benefitTechnicianId();
-      return Boolean(scope) && !state.requirePrimaryTechnician &&
-        !state.participantTechnicians.slice(0, state.partySize).includes(scope);
-    },
+    // Only the owner's verified designation qualifies for booking offers.
+    skipsBenefitReview: () => currentDatedRoster()?.ids === null || !hasChosenPrimary(),
+    benefitReviewPending: () => currentDatedRoster()?.ids === null && isDesignatedTechnician(state.participantTechnicians[0]),
     primaryTechnicianOffers,
     notesSnapshot: () => state.participantNotes.slice(0, state.partySize),
     friendsSnapshot: () => state.participantFriends.slice(0, state.partySize),
@@ -1873,11 +1873,12 @@
       if (!id || id === STORE_SERVICE_ID || !amounts.has(id) || !Number.isSafeInteger(count) || count < 1) return;
       quantities.set(id, (quantities.get(id) || 0) + count);
     };
+    // Keep the unscoped total for pricing. A guest can never substitute for the owner.
     const scope = benefitTechnicianId();
-    const inScope = index => !scope || state.participantTechnicians[index] === scope;
-    if (inScope(0)) for (const item of state.primaryItems) include(item?.serviceId, item?.quantity || 1);
-    for (let index = 1; index < state.partySize; index += 1) {
-      if (!inScope(index)) continue;
+    if (!scope || state.participantTechnicians[0] === scope) {
+      for (const item of state.primaryItems) include(item?.serviceId, item?.quantity || 1);
+    }
+    for (let index = 1; !scope && index < state.partySize; index += 1) {
       for (const selection of state.extras[index - 1] || []) include(selection?.serviceId, 1);
     }
     const context = [...quantities].map(([serviceId, quantity]) => ({
@@ -1890,7 +1891,6 @@
     window.BookingBenefits?.setServiceContext?.(context, state.partySize);
   }
 
-  // Mirror booking_benefit_primary: use the owner's actual designation.
   // A second designated participant must not expand the ticket subtotal.
   function benefitTechnicianId() {
     const owner = state.participantTechnicians[0];

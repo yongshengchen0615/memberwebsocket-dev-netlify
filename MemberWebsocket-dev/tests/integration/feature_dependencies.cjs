@@ -187,16 +187,24 @@ test('review: public grant refresh aborts at its deadline and a later refresh re
 for(const group of [false,true])test('review: open '+(group?'group':'single')+' confirmation isolates tickets while revoke filters selected intent',async()=>{
  const h=await memberGrantFixture({booking:true,points:true,events:true});try{
   const w=h.w;
-  w.BookingSystem={formatDate:x=>x,request:async()=>({}),bookingBenefits:async()=>({items:[]})};
+  const service={serviceId:'S',title:'service',durationMinutes:30,priceAmount:100,isActive:true};
+  const technician={technicianId:'exclusive',name:'QA exclusive',isActive:true,allowedServiceIds:['S']};
+  w.BookingSystem={formatDate:x=>x,request:async(_config,_type,_token,action)=>
+   action==='user.booking.group.bootstrap'?{settings:{maxPartySize:1,primaryTechnicianIds:['exclusive'],requirePrimaryTechnician:true},technicians:[technician]}:
+   {services:[service],settings:{},bookings:[]},bookingBenefits:async()=>({items:[]})};
   w.eval(fs.readFileSync(path.join(root,'booking/booking-benefits.js'),'utf8'));
   const source=fs.readFileSync(path.join(root,'booking/app.js'),'utf8').replace('  window.MemberClientQaHooks =','  window.__confirmationTest={state,els,renderConfirmation};\n  window.MemberClientQaHooks =');
   w.eval(source);
-  const t=w.__confirmationTest,service={serviceId:'S',title:'service',durationMinutes:30,priceAmount:100,isActive:true};
+  const t=w.__confirmationTest;
   t.state.config=h.config;t.state.data={services:[service],settings:{}};t.state.selections=[{serviceId:'S',quantity:1}];t.state.selectedSlot={startTime:'10:00',endTime:'10:40'};
   for(const id of ['bookingDate','bookingConfirmModal','bookingConfirmSummary','memberNote','bookingReminderLeadHours'])t.els[id]=h.d.getElementById(id);
   if(group){
    const script=fs.readFileSync(path.join(root,'booking/group-booking.js'),'utf8').replace('  window.BookingGroupUI =','  window.__groupState=state;\n  window.BookingGroupUI =');w.eval(script);
-   Object.assign(w.__groupState,{config:h.config,services:[service],primaryItems:[{serviceId:'S',quantity:1}],partySize:1});
+   await w.BookingSystem.request(h.config,'member','synthetic','user.booking.bootstrap');
+   // Preserve the existing synthetic selected item; technician and designation
+   // must originate from the actual authoritative booking startup handler.
+   w.__groupState.primaryItems=[{serviceId:'S',quantity:1}];
+   assert.equal(w.BookingGroupUI.skipsBenefitReview(),false,'the owner actually has a valid exclusive technician');
   }
   w.BookingBenefits.setSelection([{kind:'points',id:'P',title:'point draft'},{kind:'event',id:'E',title:'event draft'}]);
   t.els.bookingConfirmModal.classList.remove('hidden');t.renderConfirmation([{service,quantity:1}]);
