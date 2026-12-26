@@ -41,6 +41,12 @@ test('shared membership assets use one cache version across every client entry',
   const userTourPages = ['member/index.html', 'points/index.html', 'event/index.html', 'calendar/index.html', 'booking/index.html'];
   for (const relativePath of userTourPages) {
     const html = read(relativePath);
+    assert.match(html,/user-tour\.js[^"]+exclusive-practice=20261227-1/,relativePath+' exclusive tour cache');
+    assert.match(html,/user-practice\.js[^"]+exclusive-practice=20261227-1/,relativePath+' exclusive practice cache');
+    if (relativePath === 'booking/index.html') {
+      assert.match(html,/app\.js[^"]+exclusive-practice=20261227-1/);
+      assert.match(html,/app\.js[^"]+practice-quota=20261227-1/);
+    }
     assert.ok(html.includes('user-tour.js?v=participant-state-isolation-20261004-1'), relativePath);
     assert.ok(html.includes('tier-offers-tour-20261129-1'), relativePath + ': updated tour cache version');
     assert.equal((html.match(/tour-topics=20261224-1/g)||[]).length,2,relativePath+' updated tutorial script and styles');
@@ -51,6 +57,10 @@ test('shared membership assets use one cache version across every client entry',
     assert.match(html,/user-practice\.js[^"]+policy=20261225-1/,relativePath+' practice policy cache');
     assert.match(html,/user-tour\.js[^"]+tour-p2=20261225-1/,relativePath+' review cache');
     assert.match(html,/user-tour\.js[^"]+tour-points-refresh=20261225-1/,relativePath+' point capability refresh cache');
+    assert.match(html,/user-tour\.js[^"]+tour-native-calendar=20261226-1/,relativePath+' native tutorial cache');
+    assert.match(html,/user-tour\.js[^"]+native-entry=20261226-3/,relativePath+' actual native tutorial entry cache');
+    assert.match(html,/user-tour\.css[^"]+native-entry-layout=20261226-1/,relativePath+' native inline notice layout cache');
+    assert.match(html,/data-user-tour="[^"]+" data-native-tutorial/,relativePath+' production page cannot use imitation fallback');
     assert.match(html,/user-practice\.js[^"]+p2=20261225-1/,relativePath+' practice review cache');
     assert.ok(html.indexOf('user-practice.js?v=20261224-2')>0 && html.indexOf('user-practice.js?v=20261224-2')<html.indexOf('user-tour.js?v='),relativePath+' practice loaded before lifecycle');
   }
@@ -169,4 +179,11 @@ test('AC-HEADER-001 five member entry pages render the monthly current-tier head
   }
   assert.ok(read('member/monthly-tier-benefits.js').includes('function updateHeadingTier('));
   assert.ok(read('member/monthly-tier-benefits.css').includes('.member-monthly-heading-tier-name'));
+});
+
+test('AC505 admin loads the correction preview and the historical points label together', () => {
+  const html = read('admin/index.html');
+  assert.match(html, /src="\.\/app\.js[^"]+exclusive-records=20261227-1/);
+  assert.match(html, /booking-panel\.js[^"]+companion-correction=20261227-1/);
+  assert.ok(read('admin/booking-panel.js').includes("searchParams.set('companion-correction', '20261227-1')"));
 });
