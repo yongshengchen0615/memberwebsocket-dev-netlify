@@ -735,6 +735,11 @@
     if (isBackgroundE2ERunner()) return;
     const eventTypes = Array.isArray(context.eventTypes) ? context.eventTypes.map(String) : [];
     const reasons = Array.isArray(context.reasons) ? context.reasons.map(String) : [];
+    // Merchant revision probes do not include individual event types.
+    if (reasons.includes('revision-changed') || eventTypes.some(type =>
+      type === 'booking.technician.availability.changed' || type === 'admin.booking.resources.settings.save' ||
+      type.startsWith('booking.db.booking_settings.') || type.startsWith('booking.db.booking_technicians.')))
+      invalidateBookingLeaves();
     const realtimeOnly = reasons.length > 0 && reasons.every((reason) => reason === 'realtime');
     const bookingRealtimeOnly = eventTypes.length > 0
       && eventTypes.every((type) => type.startsWith('booking.'))
@@ -939,7 +944,9 @@
     applyAdminEntitlementControls();
     syncOfferRuleControls('events');syncOfferRuleControls('calendar');
     if(result.authorization==='platform-root') {
+      const previousRevision = nativeSyncRevision;
       nativeSyncRevision = typeof result.syncRevision === 'string' ? result.syncRevision : '';
+      if (nativeSyncRevision !== previousRevision) invalidateBookingLeaves();
       setNativeBookingBadge(result.features?.booking===true?result.bookingSummary:undefined);
       window.NativeBookingRelayRooms?.setRevision(state.config.business,window.BusinessContext?.generation,result.relayDeliveryRevision);
       if(!state.writeConfirmationRequired) {
@@ -2002,35 +2009,38 @@
         label.className='member-technician-enable';
         const enableText=document.createElement('span');enableText.textContent='只允許預約以下技師';
         label.append(enable,enableText);
-        const primaryId=typeof result.primaryTechnicianId==='string'&&result.technicians.some(t=>t?.technicianId===result.primaryTechnicianId)?result.primaryTechnicianId:'';
+        const modern=Array.isArray(result.primaryTechnicianIds);
+        const primaryIds=(modern?result.primaryTechnicianIds:[result.primaryTechnicianId]).filter((id,index,all)=>typeof id==='string'&&all.indexOf(id)===index&&result.technicians.some(t=>t?.technicianId===id));
+        const primaryId=primaryIds[0]||'';
+        const designationName='活動專屬技師';
         const primaryPreference=document.createElement('label');primaryPreference.className='member-technician-enable';
         const requirePrimary=document.createElement('input');requirePrimary.type='checkbox';
         requirePrimary.checked=Boolean(primaryId)&&record.requirePrimaryTechnician!==false;
-        const primaryText=document.createElement('span');primaryText.textContent='必須預約主要技師';primaryPreference.append(requirePrimary,primaryText);
+        const primaryText=document.createElement('span');primaryText.textContent='必須預約'+designationName;primaryPreference.append(requirePrimary,primaryText);
         let savedPrimary=requirePrimary.checked;
         const help=document.createElement('p');
         const updateHelp=()=>{help.textContent=primaryId
-          ?(requirePrimary.checked?'主要技師固定勾選。啟用限制後，可以另外選擇允許的技師。':'會員可選擇已開放的技師，不必預約主要技師。')+'不勾選技師限制代表不限。'
+          ?(requirePrimary.checked?designationName+'固定勾選。啟用限制後，可以另外選擇允許的技師。':'會員可選擇已開放的技師，不必預約'+designationName+'。')+'不勾選技師限制代表不限。'
           :'不勾選限制代表不限。啟用限制後，會員必須指定允許的技師；若沒有選擇任何技師，會員將無法線上預約。';};
         updateHelp();
         const choices=document.createElement('fieldset');choices.setAttribute('aria-label','允許的技師');
         const selected=new Set(record.allowedTechnicianIds||[]);
         const seen=new Set();
-        const roster=primaryId?[...result.technicians.filter(t=>t?.technicianId===primaryId),...result.technicians.filter(t=>t?.technicianId!==primaryId)]:result.technicians;
+        const roster=primaryIds.length?[...primaryIds.map(id=>result.technicians.find(t=>t?.technicianId===id)),...result.technicians.filter(t=>!primaryIds.includes(t?.technicianId))]:result.technicians;
         for(const item of roster){
           if(typeof item?.technicianId!=='string'||!item.technicianId||typeof item.name!=='string'||seen.has(item.technicianId))continue;
           seen.add(item.technicianId);
           const row=document.createElement('label');
           const check=document.createElement('input');check.type='checkbox';check.value=item.technicianId;
-          const primary=primaryId===item.technicianId;
+          const primary=primaryIds.includes(item.technicianId);
           check.checked=(primary&&requirePrimary.checked)||selected.has(item.technicianId);check.disabled=primary&&requirePrimary.checked;
           if(primary&&requirePrimary.checked)row.classList.add('member-technician-primary');
-          const name=document.createElement('span');name.textContent=primary?item.name+'（主要技師）':item.name;
+          const name=document.createElement('span');name.textContent=primary?item.name+'（'+designationName+'）':item.name;
           row.append(check,name);choices.append(row);
         }
         requirePrimary.addEventListener('change',()=>{
-          const primaryCheck=[...choices.querySelectorAll('input')].find(input=>input.value===primaryId);
-          if(primaryCheck){
+          const primaryChecks=[...choices.querySelectorAll('input')].filter(input=>primaryIds.includes(input.value));
+          for(const primaryCheck of primaryChecks){
             if(requirePrimary.checked)primaryCheck.checked=true;
             primaryCheck.disabled=requirePrimary.checked;
             primaryCheck.closest('label')?.classList.toggle('member-technician-primary',requirePrimary.checked);
@@ -3992,7 +4002,18 @@
         const names = [...leaves.values()];
         names.slice(0, 2).forEach(name => {
           const label = document.createElement('span');
-          label.textContent = (kind === 'booking' ? '主要技師休假 · ' : '技師休假 · ') + name;
+          if (kind === 'booking') {
+            const caption = document.createElement('strong');
+            caption.className = 'calendar-exclusive-leave-caption';
+            const designation = document.createElement('bdi');
+            designation.textContent = '活動專屬技師';
+            const separator = document.createElement('bdi');
+            separator.textContent = ' · ';
+            caption.append(designation, '休假', separator);
+            label.append(caption, name);
+            label.setAttribute('role', 'note');
+            label.setAttribute('aria-label', label.textContent);
+          } else label.textContent = '技師休假 · ' + name;
           list.append(label);
         });
         if (names.length > 2) {
@@ -4136,18 +4157,9 @@
     const discardObsolete = () => {
       if (primaryLeaveCalendarRequest === request) primaryLeaveCalendarRequest = null;
     };
-    void loader({ business, startDate, endDate, scope: 'primary' }).then(data => {
+    void loader({ business, startDate, endDate, scope: 'activity-exclusive' }).then(data => {
       if (!current()) { discardObsolete(); return; }
-      // An older server may ignore scope and return the entire roster. Never
-      // render that response in the booking workspace.
-      const rows = data?.scope === 'primary' && Array.isArray(data.technicianLeaves) ? data.technicianLeaves : [];
-      const valid = window.MemberAdminCalendarScopes.validIsoDate;
-      if (new Set(rows.map(row => row?.technicianId)).size <= 1) request.rows = rows.filter(row =>
-        row?.technicianId && row.displayName && valid(row.startDate) && valid(row.endDate) &&
-        row.startDate <= row.endDate && row.startDate <= endDate && row.endDate >= startDate).map(row => ({
-          technicianId: String(row.technicianId), displayName: String(row.displayName),
-          startsOn: row.startDate, endsOn: row.endDate,
-        }));
+      request.rows = bookingLeaveProjection(data, startDate, endDate);
       request.loading = false;
       renderBookingOverviewCalendar();
     }).catch(() => {
@@ -4155,6 +4167,44 @@
       else discardObsolete();
     });
     return [];
+  }
+
+  function invalidateBookingLeaves() {
+    if (!primaryLeaveCalendarRequest) return;
+    // A pending read may predate the change. Supersede it even in the same month.
+    primaryLeaveCalendarRequest = null;
+    renderBookingOverviewCalendar();
+  }
+
+  function bookingLeaveProjection(data, startDate, endDate) {
+    const rows = data?.technicianLeaves;
+    if (!Array.isArray(rows)) return [];
+    const valid = window.MemberAdminCalendarScopes.validIsoDate;
+    const validLeave = row => typeof row?.technicianId === 'string' && row.technicianId.trim() &&
+      typeof row.displayName === 'string' && row.displayName.trim() &&
+      typeof row.startDate === 'string' && typeof row.endDate === 'string' &&
+      valid(row.startDate) && valid(row.endDate) && row.startDate <= row.endDate;
+    const project = row => ({ technicianId: row.technicianId, displayName: row.displayName,
+      startsOn: row.startDate, endsOn: row.endDate });
+    // Older services may ignore a new scope and send the unrestricted roster.
+    // Only the explicitly marked single-person contract is backwards compatible.
+    if (data?.scope === 'primary') {
+      if (new Set(rows.map(row => row?.technicianId)).size > 1) return [];
+      return rows.filter(row => validLeave(row) && row.startDate <= endDate && row.endDate >= startDate).map(project);
+    }
+    const ids = data.technicianIds;
+    if (data.scope !== 'activity-exclusive' || Object.keys(data).length !== 3 || !Array.isArray(ids)) return [];
+    const byId = new Map();
+    for (const id of ids) {
+      if (typeof id !== 'string' || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(id) || byId.has(id)) return [];
+      byId.set(id, []);
+    }
+    for (const row of rows) {
+      if (!validLeave(row) || Object.keys(row).length !== 4 || row.startDate < startDate || row.endDate > endDate ||
+          !byId.has(row.technicianId)) return [];
+      byId.get(row.technicianId).push(project(row));
+    }
+    return Array.from(byId.values()).flat();
   }
 
   function renderBookingOverviewCalendar(options = {}) {

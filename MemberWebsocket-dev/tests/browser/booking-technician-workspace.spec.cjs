@@ -698,7 +698,7 @@ test('merchant can set both member onsite policies independently without changin
  const general=page.locator('#bookingAdminAllowMemberOnsiteGeneral');
  const primary=page.locator('#bookingAdminPrimaryTechnician');
  await expect(page.locator('#bookingAdminRequirePrimaryTechnician')).toHaveCount(0);
- await expect(primary.locator('option[value=""]')).toHaveText('不指定主要技師');
+ await expect(primary.locator('option[value=""]')).toHaveText('不指定活動專屬技師');
  await primary.selectOption('tech-2');
  await expect(page.locator('#bookingAdminPrimaryRequirementHint')).toContainText('至少一位');
  await expect(checkbox).toBeChecked();

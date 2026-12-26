@@ -83,7 +83,7 @@ function transport(s, action, p={}, slug='api',record=true) {
       if(p.expectedUpdatedAt!==m.updatedAt)throw Object.assign(new Error('stale version'),{code:'CONFLICT'});
       m.allowedTechnicianIds=p.allowedTechnicianIds;if(Object.hasOwn(p,'requirePrimaryTechnician'))m.requirePrimaryTechnicianOverride=p.requirePrimaryTechnician;m.updatedAt=stamp();
     }
-    return {member:{lineUserId:m.lineUserId,updatedAt:m.updatedAt,allowedTechnicianIds:m.allowedTechnicianIds??null,requirePrimaryTechnician:Boolean(s.settings.primaryTechnicianId)&&m.requirePrimaryTechnicianOverride!==false,requirePrimaryTechnicianOverride:m.requirePrimaryTechnicianOverride??null},technicians:s.technicians.filter(t=>t.isActive),primaryTechnicianId:s.settings.primaryTechnicianId||null};
+    return {member:{lineUserId:m.lineUserId,updatedAt:m.updatedAt,allowedTechnicianIds:m.allowedTechnicianIds??null,requirePrimaryTechnician:Boolean(s.settings.primaryTechnicianId)&&m.requirePrimaryTechnicianOverride!==false,requirePrimaryTechnicianOverride:m.requirePrimaryTechnicianOverride??null},technicians:s.technicians.filter(t=>t.isActive),primaryTechnicianId:s.settings.primaryTechnicianId||null,...(Array.isArray(s.settings.primaryTechnicianIds)?{primaryTechnicianIds:s.settings.primaryTechnicianIds}: {})};
   }
   if(action==='admin.member.update'){const m=s.members.find(m=>m.lineUserId===p.lineUserId);return {member:save('members','memberId',{...m,...p,...p.profile})};}
   if(action==='admin.member.remove'){const m=s.members.find(m=>m.lineUserId===p.lineUserId);if(m.memberCode!==p.confirmMemberCode)throw Object.assign(new Error('confirmation mismatch'),{code:'CONFIRMATION_MISMATCH'});s.members=s.members.filter(m=>m.lineUserId!==p.lineUserId);return {state:'complete',jobId:'qa-removal'};}
@@ -190,7 +190,7 @@ function transport(s, action, p={}, slug='api',record=true) {
     s.settings={...s.settings,...Object.fromEntries(keys.map(key=>[key,p[key]])),updatedAt:stamp()};
     return {messages:Object.fromEntries(keys.map(key=>[key,s.settings[key]])),updatedAt:s.settings.updatedAt};
   }
-  if(action==='admin.booking.settings.save'||action==='admin.booking.resources.settings.save'){s.settings={...s.settings,...p,allowEndOverrun:Number(p.maxEndOverrunMinutes ?? s.settings.maxEndOverrunMinutes ?? 0)>0,updatedAt:stamp()};return {settings:s.settings};}
+  if(action==='admin.booking.settings.save'||action==='admin.booking.resources.settings.save'){s.settings={...s.settings,...p,...(Array.isArray(p.primaryTechnicianIds)?{primaryTechnicianId:p.primaryTechnicianIds[0]||'',requirePrimaryTechnician:p.primaryTechnicianIds.length>0}:{}),allowEndOverrun:Number(p.maxEndOverrunMinutes ?? s.settings.maxEndOverrunMinutes ?? 0)>0,updatedAt:stamp()};return {settings:s.settings};}
   if(action==='admin.booking.resources.technician.profile.update'||action==='admin.booking.resources.technician.services.update'){
     const profile=action.endsWith('.profile.update');
     if(s.operatorCapabilities?.[profile?'technicianProfile':'technicianServices']!==true)throw new Error('BUSINESS_FORBIDDEN');
@@ -368,7 +368,7 @@ function transport(s, action, p={}, slug='api',record=true) {
   if(action==='admin.booking.status.update'||action==='admin.booking.status.complete'){const b=s.bookings.find(b=>b.bookingId===p.bookingId);Object.assign(b,p,{status:action.endsWith('.complete')?'completed':p.status,updatedAt:stamp()});return {booking:b};}
   if(action==='admin.booking.receipt.list')return {submissions:s.submissions,accessibleRecords:s.accessibleRecords,bookings:s.bookings,receipts:s.receipts};
   if(action==='admin.booking.receipt.url')return {signedUrl:'https://fixture.supabase.co/storage/v1/object/sign/booking-receipts/qa.svg?token=fixture'};
-  if(action==='admin.booking.receipt.options')return {services:s.services.map(x=>({id:x.serviceId,title:x.title,service_type:x.serviceType,duration_minutes:x.durationMinutes,price_amount:x.priceAmount})),serviceTypes:s.serviceTypes.map(x=>x.name),technicians:s.technicians.filter(x=>x.isActive),primaryTechnicianId:s.settings.primaryTechnicianId,requirePrimaryTechnician:true,maxPartySize:s.settings.maxPartySize,primaryTechnicianConfigured:true,rewardRules:[],benefitCatalog:s.benefitCatalog};
+  if(action==='admin.booking.receipt.options')return {services:s.services.map(x=>({id:x.serviceId,title:x.title,service_type:x.serviceType,duration_minutes:x.durationMinutes,price_amount:x.priceAmount})),serviceTypes:s.serviceTypes.map(x=>x.name),technicians:s.technicians.filter(x=>x.isActive),primaryTechnicianId:s.settings.primaryTechnicianId,...(Array.isArray(s.settings.primaryTechnicianIds)?{primaryTechnicianIds:s.settings.primaryTechnicianIds}:{}),requirePrimaryTechnician:true,maxPartySize:s.settings.maxPartySize,primaryTechnicianConfigured:true,rewardRules:[],benefitCatalog:s.benefitCatalog};
   if(action==='admin.booking.receipt.register'){
     if(s.hold?.action===action){const wait=s.hold.wait;s.hold=null;return wait.then(()=>transport(s,action,p,slug,false));}
     if(s.receiptResults[p.receiptId])return {...structuredClone(s.receiptResults[p.receiptId]),alreadyApplied:true};

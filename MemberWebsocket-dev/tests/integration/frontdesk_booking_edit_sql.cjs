@@ -4,8 +4,8 @@ const source=name=>fs.readFileSync(path.join(__dirname,'../../supabase/migration
 const identity=n=>'U'+n.repeat(32);
 const owner=identity('2'), member=identity('3'), staff=identity('4'), ta=identity('a'), tb=identity('b'), tc=identity('c');
 const login='2010999999';
-test('frontdesk edit changes service plus technician atomically, sends only scoped notices and remains idempotent',async()=>{
- const h=await fixture({beforeWebhookMigration:true});
+test('frontdesk edit changes service plus technician atomically, sends only scoped notices and remains idempotent',async(tests)=>{
+ const h=await fixture({beforeWebhookMigration:true,...(process.env.POSTGRES_TEST_PORT?await require('./postgres/database.cjs')():{})});
  try{
   const t=await h.approve(owner,'desk-edit-fixture'),s=t.runtime_schema;
   const foreign=await h.approve(identity('8'),'desk-edit-foreign');
@@ -764,6 +764,95 @@ test('frontdesk edit changes service plus technician atomically, sends only scop
   const afterRoot=await h.approve(identity('6'),'root-edit-future-fixture');
   assert.equal((await sql("select to_regprocedure(format('%I.root_booking_tech_command(uuid,timestamptz,text,jsonb)',$1::text)) is not null installed",[afterRoot.runtime_schema]))[0].installed,true);
   assert.equal((await sql("select to_regprocedure(format('%I.root_booking_service_items_command(uuid,timestamptz,text,jsonb)',$1::text)) is not null installed",[afterRoot.runtime_schema]))[0].installed,true);
+
+  // AC505-085..087: exercise current ordinary frontdesk edit RPC with its
+  // verified approved operator and actual provider-independent shared core.
+  // Earlier shared wrapper tests in this fixture use isolated routing
+  // substitutes; this block does not claim to test live shared authentication.
+  await setMode('review');
+  const [{id:exclusiveBooking}]=await sql("select (SHOP.create_group_booking_request_v2($1,$2,current_date+17,'10:00',$3,'')).id id",
+   ['BOOK-505-EDIT-'+crypto.randomUUID(),memberId,[{technicianId:a,items:[{serviceId:oldService,quantity:1}]}]]);
+  await sql("update SHOP.bookings set roster_civil_date=true where id=$1",[exclusiveBooking]);
+  await sql("update SHOP.booking_participants set gender='male' where booking_id=$1",[exclusiveBooking]);
+  await sql("update SHOP.booking_technicians set gender='male' where id in ($1,$2,$3)",[a,b,c]);
+  await sql("update platform_private.technician_schedules set work_start_time=case when technician_id=$2 then '08:00'::time else '18:00'::time end,work_end_time=case when technician_id=$2 then '12:00'::time else '22:00'::time end where tenant_id=$1",[t.id,a]);
+  await h.db.exec(source('20261226031000_booking_activity_exclusive_settings.sql'));
+  await sql('update SHOP.booking_settings set primary_technician_ids=array[$1,$2]::uuid[] where id=1',[a,b]);
+  // The historic frontdesk fixture has the real planner, but does not
+  // load the unrelated nonmember phone writer. Apply the exact current
+  // planner-changing migration section and its original guarded helper.
+  if(!(await sql("select to_regprocedure('platform_private.booking_roster_replace_once(text,text,text)') is not null ready"))[0].ready)
+   await h.db.exec(source('20261204204600_booking_roster_internal_base_writers.sql').split('create function platform_private.install_booking_roster_internal_base_writers')[0]);
+  const phone505=source('20261226040800_booking_activity_exclusive_admin_phone.sql');
+  await h.db.exec(phone505.split(" d:=pg_get_functiondef('platform_private.admin_register_roster_booking")[0]+'END;\n$admin_phone$;');
+  // Run the exact frontdesk product migration; preserve all previous assertions.
+  await h.db.exec(source('20261226041100_booking_activity_exclusive_frontdesk_edits.sql'));
+  const multiOptions=await call('options',{bookingId:exclusiveBooking});
+  const multiDraft={bookingId:exclusiveBooking,expectedUpdatedAt:multiOptions.updatedAt,participants:[
+   {position:1,sourcePosition:1,technicianId:b,items:[{serviceId:oldService,quantity:1}]}
+  ]};
+  await tests.test('AC505-085 same merchant options preserve ordered active exclusive set',async()=>{
+   assert.deepEqual(multiOptions.primaryTechnicianIds,[a,b]);
+   assert.equal(multiOptions.primaryRequired,true);
+   assert.deepEqual((await adoptedEdit('options',{bookingId:exclusiveBooking})).primaryTechnicianIds,[a,b],'isolated adopted wrapper invokes the same multi-option core');
+   await assert.rejects(call('options',{bookingId:exclusiveBooking},foreign.id),/FRONTDESK_/);
+  });
+  await tests.test('AC505-086 selected alternate evening starts use its real shift, not first designation morning',async()=>{
+   const slots=(await call('slots',multiDraft)).slots;
+   assert.ok(slots.some(x=>x.startTime==='18:00'&&x.available));
+   assert.equal(slots.some(x=>x.startTime==='10:00'&&x.available),false);
+   assert.deepEqual((await adoptedEdit('slots',multiDraft)).slots,slots,'isolated adopted wrapper uses the same actual slot core');
+  });
+  await tests.test('AC505-087 normal frontdesk save keeps actual selected alternate in header, participant and allocation',async()=>{
+   const request={...multiDraft,startTime:'18:00',requestId:crypto.randomUUID()};
+   await call('save',request);
+   const rows=await sql(`select b.technician_id header,p.technician_id selected,r.technician_id allocated
+    from SHOP.bookings b join SHOP.booking_participants p on p.booking_id=b.id
+    join SHOP.booking_participant_reservations r on r.participant_id=p.id and r.is_active
+    where b.id=$1`,[exclusiveBooking]);
+   assert.deepEqual(rows,[{header:b,selected:b,allocated:b}]);
+   assert.equal((await call('save',request)).alreadyApplied,true);
+  });
+  await tests.test('AC505-088 manual desk group may retain nonexclusive first person with actual exclusive second',async()=>{
+   const current=await call('options',{bookingId:exclusiveBooking});
+   const group={bookingId:exclusiveBooking,expectedUpdatedAt:current.updatedAt,participants:[
+    {position:1,technicianId:c,items:[{serviceId:oldService,quantity:1}]},
+    {position:2,gender:'male',technicianId:b,items:[{serviceId:oldService,quantity:1}]}
+   ]};
+   assert.ok((await call('slots',group)).slots.some(x=>x.startTime==='18:00'&&x.available));
+   await call('save',{...group,startTime:'18:00',requestId:crypto.randomUUID()});
+   const rows=await sql(`select p.position,b.technician_id header,p.technician_id selected,r.technician_id allocated
+    from SHOP.bookings b join SHOP.booking_participants p on p.booking_id=b.id
+    join SHOP.booking_participant_reservations r on r.participant_id=p.id and r.is_active
+    where b.id=$1 order by p.position`,[exclusiveBooking]);
+   assert.deepEqual(rows,[{position:1,header:b,selected:c,allocated:c},{position:2,header:b,selected:b,allocated:b}]);
+   const kept=await call('options',{bookingId:exclusiveBooking});
+   const missing={bookingId:exclusiveBooking,expectedUpdatedAt:kept.updatedAt,participants:[
+    {position:1,sourcePosition:1,technicianId:c,items:[{serviceId:oldService,quantity:1}]}
+   ]};
+   assert.equal((await call('slots',missing)).slots.some(x=>x.available),false,'removing the last actual designation cannot make ordinary C eligible');
+  });
+
+  await tests.test('AC505-091 original booked-only vacation candidate boundary excludes every configured exclusive technician',async()=>{
+   // Use the exact existing candidate+name functions. Ordinary administrator
+   // and both desk rejection routes use this same server-side boundary.
+   // The selected booking is a synthetic real persisted C+B group above.
+   await h.db.exec(source('20261124162000_frontdesk_booking_only_vacation_candidates.sql').split('-- The previously exposed full merchant roster')[0]);
+   await h.db.exec(source('20261226041300_booking_activity_exclusive_vacation_candidates.sql'));
+   const [{candidates}]=await sql('select platform_private.frontdesk_booked_vacation_candidates($1,$2) candidates',[s,exclusiveBooking]);
+   assert.deepEqual(candidates,[{id:c,name:'Tech C'}]);
+   assert.deepEqual((await sql('select platform_private.frontdesk_booked_vacation_names($1,$2,$3) names',[s,exclusiveBooking,JSON.stringify([b])]))[0].names,[]);
+   assert.deepEqual((await sql('select platform_private.frontdesk_booked_vacation_names($1,$2,$3) names',[s,exclusiveBooking,JSON.stringify([c])]))[0].names,['Tech C']);
+   assert.deepEqual((await sql('select platform_private.frontdesk_booked_vacation_candidates($1,$2) candidates',[foreign.runtime_schema,exclusiveBooking]))[0].candidates,[]);
+   // Unrelated booked B remains eligible when it is no longer designated,
+   // and the old empty configuration still returns only actual assignments.
+   for(const ids of [[a],[]]){
+    await sql('update SHOP.booking_settings set primary_technician_ids=$1::uuid[] where id=1',['{'+ids.join(',')+'}']);
+    const [{candidates:legacy}]=await sql('select platform_private.frontdesk_booked_vacation_candidates($1,$2) candidates',[s,exclusiveBooking]);
+    assert.deepEqual(legacy.map(x=>x.id),[c,b]);
+   }
+  });
+
 
  }finally{await h.db.close();}
 });

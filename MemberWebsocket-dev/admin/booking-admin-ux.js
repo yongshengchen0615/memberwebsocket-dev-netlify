@@ -44,7 +44,7 @@
   const formLabels = {
     bookingAdminSettingsForm: '儲存預約與票券共用設定',
     bookingAdminMessagesForm: '儲存所有預約通知訊息',
-    bookingAdminPartySizeForm: '儲存預約人數與主要技師設定',
+    bookingAdminPartySizeForm: '儲存預約人數與活動專屬技師設定',
     bookingAdminTechnicianForm: '儲存技師資料',
     accessibleAdminForm: '審核收據、登記服務並完成點數與票券結算',
   };

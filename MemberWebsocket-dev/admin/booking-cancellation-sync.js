@@ -688,7 +688,7 @@
       const items = document.createElement('p');
       items.textContent = `預約項目：${participantItemsLabel(participant.items)}`;
       const technician = document.createElement('p');
-      technician.textContent = `預約技師：${String(participant.technicianName || '現場安排').replace(/（主要技師）/g, '').trim() || '現場安排'}`;
+      technician.textContent = `預約技師：${String(participant.technicianName || '現場安排').replace(/（(?:主要|活動專屬)技師）/g, '').trim() || '現場安排'}`;
       const gender = document.createElement('p');
       gender.className = 'booking-participant-gender';
       gender.dataset.gender = globalThis.BookingCopyText?.participantGender?.(participant,index,firstGender) || '';

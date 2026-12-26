@@ -13,7 +13,7 @@ assert.match(resources, /function restoreTechnician\(/);
 assert.match(resources, /function disableTechnician\(/);
 assert.match(resources, /booking:technician-disabled/);
 assert.match(resources, /已停用，已移至/);
-assert.match(resources, /主要技師不可直接停用/);
+assert.match(resources, /活動專屬技師不可直接停用/);
 assert.match(resources, /booking:technician-restored/);
 assert.match(resources, /恢復公開/);
 assert.match(resources, /已公開/);

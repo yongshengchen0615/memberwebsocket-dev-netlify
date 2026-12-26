@@ -12,6 +12,7 @@
     }
     if (name === 'booking-panel-core.js' || name === 'booking-cancellation-sync.js') {
       const browserAsset = new URL(script.src);
+      browserAsset.searchParams.set('exclusive-labels', '20261226-1');
       browserAsset.searchParams.set('frontdesk-copy-link', '20261216-2');
       browserAsset.searchParams.set('copy-preference','20261224-2');
       browserAsset.searchParams.set('reply-member-notice','20261225-1');
@@ -42,11 +43,15 @@
         browserAsset.searchParams.set('reply-unknown-fence', '20261224-1');
         browserAsset.searchParams.set('snapshot-correction-round5','20261226-1');
         browserAsset.searchParams.set('reply-withdraw','20261225-1');
+        browserAsset.searchParams.set('activity-exclusive-admin-review','20261226-1');
+        browserAsset.searchParams.set('activity-exclusive-admin-edits','20261226-1');
+        browserAsset.searchParams.set('activity-exclusive-completion-rejection','20261226-1');
       }
       script.src = browserAsset.href;
     }
     if (name === 'booking-panel-core.js') {
       const browserAsset = new URL(script.src);
+      browserAsset.searchParams.set('activity-exclusive-calendar', '20261226-1');
       browserAsset.searchParams.set('line-copy-link', '20261212-1');
       browserAsset.searchParams.set('root-booking-confirm', '20261213-2');
       browserAsset.searchParams.set('root-booking-reject', '20261213-3');
@@ -74,6 +79,7 @@
     }
     if (name === 'booking-resources.js') {
       const browserAsset = new URL(script.src);
+      browserAsset.searchParams.set('exclusive-labels', '20261226-1');
       browserAsset.searchParams.set('operator-roster', '20261214-1');
       browserAsset.searchParams.set('technician-scheduling-access', '20261214-1');
       browserAsset.searchParams.set('technician-shared-editor', '20261216-2');
@@ -112,7 +118,7 @@
     ['booking-risk.js', 'booking-risk-recovery-20261022-1-risk-tab-20261023-1-risk-ux-20261023-2-layout-20261028-1-figma-20261029-1-native-20261207-1-root-preconfigure-risk-20261208-1-no-show-restore-20261223-2-no-show-start-policy-20261223-1-no-show-round3-20261224-1'],
     ['booking-always-open.js', 'booking-always-open-20260917-2'],
     ['booking-cancellation-sync.js', 'layout-stability-20261001-1-controls-20261010-2-frontdesk-cancel-20261124-1-recorded-gender-20261204-1-booking-gender-20261205-1-native-20261207-1-unified-booking-copy-20261209-1-tw-phone-display-20261210-1-direct-cancel-history-20261222-1'],
-    ['booking-resources.js', 'booking-technician-disable-action-20260920-1-booking-settings-20261006-2-ui-20261006-1-gender-eligibility-20261201-1-editor-layout-20261201-1-technician-catalog-sync-20261204-1-technician-portal-20261204-1-technician-top-20261204-1-roster-lifecycle-20261204-1-review-20261205-1-availability-20261205-1-leave-calendar-20261205-1-mobile-caret-20261205-1-leave-toggle-20261205-1-ios-keyboard-20261205-1-manual-booking-20261205-1-required-gender-20261205-1-technician-editor-page-20261205-1-leave-policy-20261206-1-native-20261207-1-root-preconfigure-leave-20261208-1-root-preconfigure-shift-20261208-1-root-preconfigure-vacation-20261208-1-root-preconfigure-roster-20261208-1-root-discard-roster-20261208-1-onsite-female-policy-20261209-1-onsite-dual-20261209-1-line-assignment-20261209-1-dated-staff-20261209-1-technician-remove-feedback-20261209-1-linked-direct-remove-20261209-1-single-save-20261209-1-primary-selector-20261209-1-initial-leave-calendar-20261209-1-new-technician-all-services-20261209-1-leave-policy-ui-20261210-2-manual-technician-removal-20261210-1-monthly-leave-20261212-1-prestored-schedule-ux-20261212-1-technician-detail-grants-20261214-2'],
+    ['booking-resources.js', 'booking-technician-disable-action-20260920-1-booking-settings-20261006-2-ui-20261006-1-gender-eligibility-20261201-1-editor-layout-20261201-1-technician-catalog-sync-20261204-1-technician-portal-20261204-1-technician-top-20261204-1-roster-lifecycle-20261204-1-review-20261205-1-availability-20261205-1-leave-calendar-20261205-1-mobile-caret-20261205-1-leave-toggle-20261205-1-ios-keyboard-20261205-1-manual-booking-20261205-1-required-gender-20261205-1-technician-editor-page-20261205-1-leave-policy-20261206-1-native-20261207-1-root-preconfigure-leave-20261208-1-root-preconfigure-shift-20261208-1-root-preconfigure-vacation-20261208-1-root-preconfigure-roster-20261208-1-root-discard-roster-20261208-1-onsite-female-policy-20261209-1-onsite-dual-20261209-1-line-assignment-20261209-1-dated-staff-20261209-1-technician-remove-feedback-20261209-1-linked-direct-remove-20261209-1-single-save-20261209-1-primary-selector-20261209-1-initial-leave-calendar-20261209-1-new-technician-all-services-20261209-1-leave-policy-ui-20261210-2-manual-technician-removal-20261210-1-monthly-leave-20261212-1-prestored-schedule-ux-20261212-1-technician-detail-grants-20261214-2-activity-exclusive-settings-20261226-1'],
   ];
 
   Promise.allSettled(preloadExtensions.map(([name, version]) => load(name, version)))

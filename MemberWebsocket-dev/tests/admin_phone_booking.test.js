@@ -139,3 +139,24 @@ test('AC-ADMIN-REGISTER-004: roster input preserves people without accepting a f
   assert.equal(read([{...first,items:[{...item,quantity:2}]}]).code,'PHONE_BOOKING_SINGLE_SERVICE_QUANTITY');
   assert.equal(read([first,second,second]).code,'INVALID_PARTY_SIZE');
 });
+
+test('AC505-074: manual phone quotes select the actual alternate designation without changing member policy', async () => {
+  const {normalizeAdminPhoneRosterPeople,adminPhoneRosterSlotPolicy}=await import('../supabase/functions/_shared/admin-phone-roster.mjs');
+  const a='00000000-0000-4000-8000-000000000001',b='00000000-0000-4000-8000-000000000002';
+  const c='00000000-0000-4000-8000-000000000003',svc='00000000-0000-4000-8000-000000000004';
+  const people=[{gender:'male',technicianId:c,items:[{serviceId:svc,quantity:1}]},
+    {gender:'female',technicianId:b,items:[{serviceId:svc,quantity:1}]}];
+  const parsed=normalizeAdminPhoneRosterPeople(people,{primary:a,primaryIds:[a,b],required:true,max:2,salutation:'mr'});
+  assert.deepEqual(parsed,{participants:people});
+  const settings={primary_technician_id:a,primary_technician_ids:[a,b],require_primary_technician:true};
+  assert.deepEqual(adminPhoneRosterSlotPolicy(settings,parsed.participants),{
+    cfg:{...settings,primary_technician_id:b,primary_technician_ids:[b]},primaryId:b,
+  });
+  assert.deepEqual(settings,{primary_technician_id:a,primary_technician_ids:[a,b],require_primary_technician:true});
+  assert.equal(normalizeAdminPhoneRosterPeople([people[0]],{primary:a,primaryIds:[a,b],required:true,max:2,salutation:'mr'}).code,'BOOKING_PRIMARY_TECHNICIAN_REQUIRED');
+  assert.equal(normalizeAdminPhoneRosterPeople(people,{primary:a,required:true,max:2,salutation:'mr'}).code,'BOOKING_PRIMARY_TECHNICIAN_REQUIRED');
+  const phoneRead=api.slice(api.indexOf('function adminPhoneRosterPeople('),api.indexOf('async function adminPhoneSlots('));
+  assert.match(phoneRead,/primaryIds: settings\.primary_technician_ids/);
+  assert.match(phoneRead,/const slotPolicy=adminPhoneRosterSlotPolicy\(settings,participants\)/);
+  assert.match(phoneRead,/cfg: slotPolicy\.cfg, staffParticipants, activeTechnicians, duration, primaryId: slotPolicy\.primaryId/);
+});

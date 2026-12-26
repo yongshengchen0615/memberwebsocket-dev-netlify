@@ -49,3 +49,20 @@ test('snapshot registration blocks link-to-existing and creates participant-owne
   assert.match(migration, /platform_private\.business_templates/);
   assert.match(migration, /quote_ident\(/);
 });
+
+
+test('AC505-077 snapshot review receives the configured ordered technician list and invalidates both shared administration assets',()=>{
+  const api=read('supabase/functions/booking-receipt-api/index.ts');
+  const ui=read('admin/booking-accessible-admin.js');
+  const html=read('admin/index.html');
+  const loader=read('admin/booking-panel.js');
+  assert.match(api,/select\("primary_technician_id,primary_technician_ids,require_primary_technician,max_party_size"\)/);
+  assert.match(api,/Array\.isArray\(settings\.data\?\.primary_technician_ids\) \? settings\.data\.primary_technician_ids : \[settings\.data\?\.primary_technician_id\]/);
+  assert.match(api,/primaryTechnicianConfigured:primaryTechnicianIds\.length>0,\s*primaryTechnicianId:primaryTechnicianIds\[0\]\|\|"",\s*primaryTechnicianIds,/);
+  assert.match(ui,/snapshotDesignationIds\(state\.options\)\.some\(id=>techIds\.includes\(id\)\)/);
+  assert.match(api,/action===\"admin\.booking\.receipt\.options\"\) data=await registrationOptions\(supabase,body\)/);
+  assert.match(api,/registrationOptions\(dbClient\(\{action:\"admin\.booking\.receipt\.options\"\}\),\{receiptId\}\)/);
+  assert.match(html,/src="\.\/booking-panel\.js\?v=[^"]+&amp;activity-exclusive-admin-review=20261226-1"/);
+  assert.match(html,/src="\.\/booking-accessible-admin\.js\?v=[^"]+&amp;activity-exclusive-admin-review=20261226-1"/);
+  assert.match(loader,/browserAsset\.searchParams\.set\('activity-exclusive-admin-review','20261226-1'\)/);
+});

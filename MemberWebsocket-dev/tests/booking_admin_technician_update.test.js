@@ -8,7 +8,7 @@ const core = fs.readFileSync('MemberWebsocket-dev/admin/booking-panel-core.js', 
 assert.ok(core.includes('修改此位技師'));
 assert.ok(core.includes('admin.booking.participants.technicians.update'));
 assert.ok(core.includes('expectedUpdatedAt: booking.updatedAt'));
-assert.ok(core.includes('每筆預約至少一位服務對象須預約主要技師，才能成立預約'));
+assert.ok(core.includes('每筆預約至少一位服務對象須預約活動專屬技師，才能成立預約'));
 assert.ok(core.includes('同一筆多人預約不可重複指定同一位技師'));
 assert.equal(fs.existsSync('MemberWebsocket-dev/booking-admin-group-details.js'), false);
 
@@ -31,3 +31,19 @@ assert.ok(migration.includes('when exclusion_violation'));
 assert.ok(migration.includes('BOOKING_PARTICIPANT_TECHNICIANS_UPDATED'));
 
 console.log('booking participant technician update is owned by the current admin renderer');
+
+const { test } = require('node:test');
+test('AC505 labels cover single and multiple designations without exposing the obsolete role', () => {
+  const files = [
+    'admin/app.js', 'admin/booking-panel-core.js', 'admin/booking-resources.js',
+    'admin/booking-accessible-admin.js', 'admin/booking-admin-ux.js', 'admin/frontdesk-settings.js',
+    'frontdesk/app.js', 'frontdesk-edit-form.js', 'member/monthly-tier-benefits.js',
+    'supabase/functions/_shared/admin-phone-roster.mjs', 'supabase/functions/_shared/technician-handler.mjs',
+    'supabase/functions/_shared/native-booking-settings.mjs'
+  ];
+  for (const file of files) {
+    const code = fs.readFileSync('MemberWebsocket-dev/' + file, 'utf8');
+    assert.ok(code.includes('活動專屬技師'), file);
+    assert.ok(!code.includes('主要技師'), file);
+  }
+});

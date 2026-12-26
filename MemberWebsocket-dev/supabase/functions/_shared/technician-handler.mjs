@@ -45,7 +45,7 @@ const errors = [
   ['INVALID_TECHNICIAN_GENDER',400,'請選擇技師性別。'],
   ['INVALID_TECHNICIAN_SERVICES',400,'可服務項目已變更，請重新選擇。'],
   ['DUPLICATE_TECHNICIAN',409,'技師名稱不可重複。'],
-  ['BOOKING_PRIMARY_TECHNICIAN_DISABLED',409,'主要技師不可停用，請先變更主要技師。'],
+  ['BOOKING_PRIMARY_TECHNICIAN_DISABLED',409,'活動專屬技師不可停用，請先變更活動專屬技師。'],
   ['TECHNICIAN_NOT_LINKED',403,'管理員尚未分配技師資料。'],
   ['TECHNICIAN_APPROVAL_REQUIRED',403,'你的技師申請尚未核准或已停用。'],
   ['TECHNICIAN_AUTH_INVALID',401,'技師登入已失效，請重新登入。'],

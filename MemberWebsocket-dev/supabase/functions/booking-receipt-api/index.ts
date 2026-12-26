@@ -138,7 +138,7 @@ function dbError(error:unknown):ApiError{
     ["TICKET_NOT_AVAILABLE",409,"BOOKING_BENEFIT_NOT_AVAILABLE","其中一張集點卡票券已不可使用。"],
     ["CLAIM_NOT_AVAILABLE",409,"BOOKING_BENEFIT_NOT_AVAILABLE","其中一張活動票券已不可使用。"],
     ["BOOKING_SERVICE_NOT_FOUND",400,"BOOKING_SERVICE_NOT_FOUND","服務項目已停用，請重新選擇。"],
-    ["BOOKING_PRIMARY_TECHNICIAN_MISSING",409,"BOOKING_PRIMARY_TECHNICIAN_MISSING","請先設定有效的主要技師。"],
+    ["BOOKING_PRIMARY_TECHNICIAN_MISSING",409,"BOOKING_PRIMARY_TECHNICIAN_MISSING","請先設定有效的活動專屬技師。"],
     ["BOOKING_NOT_FOUND",404,"BOOKING_NOT_FOUND","找不到這筆預約。"],
     ["BOOKING_NOT_OWNED",403,"BOOKING_NOT_OWNED","不可操作其他會員的預約。"],
     ["INVALID_BOOKING_TRANSITION",409,"INVALID_BOOKING_TRANSITION","此預約目前不能完成。"],
@@ -748,7 +748,7 @@ async function registrationOptions(supabase:SupabaseClient,body:Json):Promise<Js
 
   const [services,settings,bookings,rewardRules,memberResult,currentBenefitsResult,technicians,serviceTypes]=await Promise.all([
     supabase.from("booking_services").select("id,title,duration_minutes,service_type,counts_toward_membership,price_amount,price_version").eq("is_active",true).is("deleted_at",null).neq("id","00000000-0000-4000-8000-000000000010").order("title"),
-    supabase.from("booking_settings").select("primary_technician_id,require_primary_technician,max_party_size").eq("id",1).maybeSingle(),
+    supabase.from("booking_settings").select("primary_technician_id,primary_technician_ids,require_primary_technician,max_party_size").eq("id",1).maybeSingle(),
     Promise.resolve({data:[],error:null}),
     supabase.from("booking_service_type_rewards").select("minutes_per_point,booking_service_types(name),point_cards(title)"),
     supabase.from("members").select("id,birthday").eq("id",receipt.data.member_id).maybeSingle(),
@@ -776,13 +776,15 @@ async function registrationOptions(supabase:SupabaseClient,body:Json):Promise<Js
     ...heldOptions,
   ];
 
+  const primaryTechnicianIds:string[] = [...new Set<string>((Array.isArray(settings.data?.primary_technician_ids) ? settings.data.primary_technician_ids : [settings.data?.primary_technician_id]).map((id:any)=>String(id||"")).filter(Boolean))];
   return {
     requestedBenefits:receipt.data.requested_benefits||[],
     rewardRules:(rewardRules.data||[]).map((r:any)=>({serviceType:r.booking_service_types?.name||"",minutesPerPoint:r.minutes_per_point,cardTitle:r.point_cards?.title||""})),
     services:services.data||[],
     serviceTypes:(serviceTypes.data||[]).map((row:any)=>String(row.name||"").trim()).filter(Boolean),
-    primaryTechnicianConfigured:Boolean(settings.data?.primary_technician_id),
-    primaryTechnicianId:String(settings.data?.primary_technician_id||""),
+    primaryTechnicianConfigured:primaryTechnicianIds.length>0,
+    primaryTechnicianId:primaryTechnicianIds[0]||"",
+    primaryTechnicianIds,
     requirePrimaryTechnician:settings.data?.require_primary_technician !== false,
     maxPartySize:Math.max(1,Math.min(10,Number(settings.data?.max_party_size||1))),
     technicians:(technicians.data||[]).map((row:any)=>({

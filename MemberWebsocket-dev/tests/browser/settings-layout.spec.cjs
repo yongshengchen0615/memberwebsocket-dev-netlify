@@ -192,7 +192,7 @@ for(const variant of [
   else expect(fields[1].y).toBeGreaterThan(fields[0].y+fields[0].height);
   await expect(page.locator('#bookingAdminRequirePrimaryTechnician')).toHaveCount(0);
   await page.locator('#bookingAdminPrimaryTechnician').selectOption('');
-  await expect(page.locator('#bookingAdminPrimaryRequirementHint')).toContainText('不必預約主要技師');
+  await expect(page.locator('#bookingAdminPrimaryRequirementHint')).toContainText('不必預約活動專屬技師');
   expect(fields[0].height).toBeGreaterThanOrEqual(44);
   const save=await page.locator('#bookingAdminSavePartySizeButton').boundingBox();expect(save.height).toBeGreaterThanOrEqual(44);
   const policyImage=info.outputPath('primary-technician-settings.png');
@@ -263,7 +263,7 @@ test('roster mode hides obsolete shop hours and retains slot settings',async({pa
   for (const id of ['bookingAdminStartTime','bookingAdminEndTime','bookingAdminMaxEndOverrunMinutes']) {
     await expect(page.locator('#'+id)).toBeHidden();
   }
-  await expect(page.locator('#bookingAdminHoursPreview')).toContainText('主要技師班表：09:00～17:00');
+  await expect(page.locator('#bookingAdminHoursPreview')).toContainText('活動專屬技師班表：09:00～17:00');
   const interval=page.locator('#bookingAdminSlotInterval');
   await interval.fill('15');
   await page.locator('#bookingAdminSaveSettingsButton').click();

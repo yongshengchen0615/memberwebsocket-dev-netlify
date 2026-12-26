@@ -269,5 +269,66 @@ test('PG17 AC-PARTY-001..008: real booking eligibility, tenant isolation, defaul
     const future=await h.approve('U'+'5'.repeat(32),'primary-benefit-'+uuid().slice(0,8));
     assert.ok((await get('select to_regprocedure($1) v',[future.runtime_schema+'.booking_benefit_items(uuid)'])).v);
   });
+
+  await t.test('AC505-067 booking-linked offers follow the owner actual exclusive selection without expanding companion ticket eligibility',async()=>{
+    // The preceding actual helper migration test cleared the merchant’s old
+    // designation. Create real isolated bookings first, then configure the
+    // multi-designation settings so legacy writer behavior is not bypassed.
+    const get=async(q,args=[]) => (await h.db.query(q,args)).rows[0];
+    const second=(await get('insert into '+s+".booking_technicians(name,is_active) values('QA exclusive second',true) returning id")).id;
+    const ordinary=(await get('insert into '+s+".booking_technicians(name,is_active) values('QA ordinary',true) returning id")).id;
+    const next=(await get("select ($1::date+1)::text as day",[date])).day;
+    const create=async(time,first,guest)=> (await get('select ('+s+'.create_group_booking_request_v2($1,$2,$3,$4,$5,$6)).id id',
+      ['BOOK-'+uuid(),member,next,time,JSON.stringify([
+       {technicianId:first,items:[{serviceId:ids[0],quantity:1}]},
+       {technicianId:guest,items:[{serviceId:ids[1],quantity:1}]}
+      ]),''])).id;
+    const ownSecond=await create('10:00',second,tech);
+    const companionSecond=await create('12:00',ordinary,second);
+    const legacyCompanion=await create('14:00',ordinary,tech);
+    const receipt=await create('16:00',second,tech);
+    await h.db.exec(sql('20261205164550_booking_primary_selection_policy.sql'));
+    await h.db.exec(sql('20261226031000_booking_activity_exclusive_settings.sql'));
+    await h.db.query('update '+s+'.booking_settings set primary_technician_ids=$1 where id=1',['{'+[tech,second].join(',')+'}']);
+    try{await h.db.exec(sql('20261226040300_booking_activity_exclusive_offer_scope.sql'));}catch(e){if(e.code!=='ENOENT')throw e;}
+    const effective=async b=>(await get('select '+s+'.booking_benefit_primary($1) id',[b])).id;
+    const items=async b=>(await h.db.query('select service_id,unit_price_amount,quantity from '+s+'.booking_benefit_items($1) order by service_id',[b])).rows;
+    const eligible=async(b,{required='{}',groups='[]',mode='none',amount=0}={})=>(await get(
+      'select '+s+".booking_meets_activity_usage($1,$2,$3::uuid[],'all',$4::jsonb,$5,$6,'{}',2,2) v",
+      [b,member,required,groups,mode,amount])).v;
+    // Owner first selected the second configured technician. Companion on
+    // legacy first must not satisfy owner ticket service or amount criteria.
+    assert.equal(await effective(ownSecond),second);
+    assert.deepEqual(await items(ownSecond),[{service_id:ids[0],unit_price_amount:150,quantity:1}]);
+    assert.equal(await eligible(ownSecond,{required:'{'+ids[0]+'}',mode:'total',amount:150}),true);
+    assert.equal(await eligible(ownSecond,{required:'{'+ids[1]+'}'}),false);
+    assert.equal(await eligible(ownSecond,{groups:JSON.stringify([[ids[0],ids[1]]])}),false);
+    assert.equal(await eligible(ownSecond,{mode:'total',amount:151}),false);
+    // A's individual exemption or historical ordinary booking must not make
+    // a companion's newly designated technician eligible for A's ticket.
+    assert.equal(await effective(companionSecond),tech);
+    assert.deepEqual(await items(companionSecond),[]);
+    assert.equal(await eligible(companionSecond,{required:'{'+ids[1]+'}'}),false);
+    // Preserve exactly the existing legacy scalar companion scope; no new
+    // expansion of that behavior, and normal rewards handled separately.
+    assert.equal(await effective(legacyCompanion),tech);
+    assert.deepEqual(await items(legacyCompanion),[{service_id:ids[1],unit_price_amount:200,quantity:1}]);
+    assert.equal(await eligible(legacyCompanion,{required:'{'+ids[1]+'}'}),true);
+    // Existing receipt-linked booking exemption remains. No real receipt,
+    // upload, external communication or service transaction is performed.
+    const key='QA-RECEIPT-'+uuid();
+    await h.db.query('insert into '+s+'.booking_receipts(receipt_id,booking_id,member_id,request_id,object_path,declared_mime_type,declared_size_bytes) values($1,$2,$3,$4,$5,$6,100)',
+      [key,receipt,member,'QA-'+uuid(),'synthetic/'+uuid(),'image/jpeg']);
+    assert.equal(await effective(receipt),null);
+    assert.equal(await eligible(receipt,{groups:JSON.stringify([[ids[0],ids[1]]]),mode:'total',amount:350}),true);
+    assert.equal((await get("select has_function_privilege('anon',$1,'execute') v",[s+'.booking_benefit_primary(uuid)'])).v,false);
+    await h.db.query('update '+s+".booking_settings set primary_technician_ids='{}' where id=1");
+    assert.equal(await effective(ownSecond),null);
+    assert.equal(await eligible(ownSecond,{groups:JSON.stringify([[ids[0],ids[1]]]),mode:'total',amount:350}),true);
+    const future=await h.approve('U'+'4'.repeat(32),'offer-scope-'+uuid().slice(0,8));
+    const futureHelper=await get('select pg_get_functiondef($1::regprocedure) as definition',[future.runtime_schema+'.booking_benefit_primary(uuid)']);
+    assert.match(futureHelper.definition,/primary_technician_ids/);
+    assert.deepEqual((await get('select primary_technician_ids from '+future.runtime_schema+'.booking_settings where id=1')).primary_technician_ids,[]);
+  });
  }finally {await h.db.close();}
 });
