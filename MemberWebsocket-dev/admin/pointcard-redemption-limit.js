@@ -61,7 +61,7 @@
   }
 
   function limitText(value) {
-    return value === 0 ? '不限張數' : `${value} 張／次`;
+    return value === 0 ? '不限張數' : `${value} 張／日`;
   }
 
   function ensurePanel() {
@@ -77,19 +77,19 @@
     panel.setAttribute('aria-labelledby', 'pointCardGlobalTicketSettingsTitle');
     panel.innerHTML = `
       <header class="usage-policy-heading">
-        <div><p class="kicker">Point ticket policy</p><h3 id="pointCardGlobalTicketSettingsTitle">集點卡票券使用設定</h3><p>所有集點卡共用這項設定，跨集點卡選取的票券會合併計算單次張數。</p></div>
+        <div><p class="kicker">Point ticket policy</p><h3 id="pointCardGlobalTicketSettingsTitle">集點卡票券使用設定</h3><p>同一位會員在同一天使用的集點卡票券合併計算，跨集點卡或分筆預約也共用額度。</p></div>
         <div class="usage-policy-current"><span id="globalTicketLimitStatusLabel">目前生效</span><strong id="globalTicketCurrentLimit">載入中…</strong></div>
       </header>
       <div class="usage-policy-body">
         <div class="usage-policy-control">
-          <label for="globalMaxTicketsPerRedemption">單次最多使用票券數</label>
-          <div class="usage-policy-number"><input id="globalMaxTicketsPerRedemption" type="number" min="0" max="50" step="1" inputmode="numeric" value="1" required aria-describedby="globalMaxTicketsPerRedemptionHint" disabled><span>張／次</span></div>
-          <small id="globalMaxTicketsPerRedemptionHint">0 代表不限張數；1–50 代表會員每次核銷可使用的總票券數。</small>
-          <div class="usage-policy-presets" role="group" aria-label="快速設定集點卡票券張數">
+          <label for="globalMaxTicketsPerRedemption">每日最多使用集點卡票券數</label>
+          <div class="usage-policy-number"><input id="globalMaxTicketsPerRedemption" type="number" min="0" max="50" step="1" inputmode="numeric" value="1" required aria-describedby="globalMaxTicketsPerRedemptionHint" disabled><span>張／日</span></div>
+          <small id="globalMaxTicketsPerRedemptionHint">商家填 0 代表不限張數，填 1–50 表示每位會員的每日上限。階級另設的上限仍適用。</small>
+          <div class="usage-policy-presets" role="group" aria-label="快速設定集點卡票券每日張數">
             <button type="button" data-policy-limit="0">不限張數</button><button type="button" data-policy-limit="1">1 張</button><button type="button" data-policy-limit="3">3 張</button><button type="button" data-policy-limit="5">5 張</button><button type="button" data-policy-limit="10">10 張</button>
           </div>
         </div>
-        <div class="usage-policy-preview" aria-live="polite"><span>設定預覽</span><strong id="globalTicketPreview">正在讀取設定…</strong><p id="globalTicketPreviewHint">僅影響單次核銷張數，不變更各集點卡的集點與兌換條件。</p></div>
+        <div class="usage-policy-preview" aria-live="polite"><span>設定預覽</span><strong id="globalTicketPreview">正在讀取設定…</strong><p id="globalTicketPreviewHint">每日上限不會改變各集點卡的集點與兌換條件。</p></div>
       </div>
       <div id="globalTicketSettingMessage" class="form-message hidden" role="status" aria-live="polite"></div>
       <footer class="usage-policy-footer"><span id="globalTicketChangeStatus">設定載入中</span><div class="usage-policy-buttons"><button id="refreshGlobalTicketSettingButton" class="button button-outline" type="button" hidden>重新載入</button><button id="saveGlobalTicketSettingButton" class="button button-dark" type="button" disabled>儲存票券使用設定</button></div></footer>
@@ -134,11 +134,11 @@
     if(effectiveLabel)effectiveLabel.textContent=
       state.pendingActivation?'預存設定':'目前生效';
     panel.querySelector('#globalTicketCurrentLimit').textContent = loaded ? limitText(state.savedLimit) : '載入中…';
-    preview.textContent = value === null ? '請輸入 0–50 的整數' : `單次最多可使用 ${limitText(value)}`;
+    preview.textContent = value === null ? '請輸入 0–50 的整數' : `商家每日上限 ${limitText(value)}`;
     status.textContent = !loaded ? '設定載入中' : value === null ? '輸入值不正確' : state.draftConflict ? '原設定已變更，請重新確認預存上限' : dirty ? '有尚未儲存的變更' : state.pendingActivation ? '開通後才套用' : '已與目前設定同步';
     panel.querySelector('#globalTicketPreviewHint').textContent = value === 0
-      ? '不限張數只取消單次上限；仍須符合點數、票券效期及其他使用限制。'
-      : '跨集點卡合併計數；不會改變票券效期、點數與核銷資格。';
+      ? '商家不設每日上限。仍須符合階級上限、點數與票券效期等條件。'
+      : '跨集點卡合併計數。若階級另有較低上限，依較少的張數計算。';
     input.disabled = !loaded || state.saving;
     input.setAttribute('aria-invalid', String(loaded && value === null));
     panel.querySelector('#saveGlobalTicketSettingButton').disabled = !loaded || state.saving || !dirty || value === null;
@@ -174,7 +174,7 @@
       state.pendingActivation = result.pendingActivation === true;
       state.draftConflict = result.draftConflict === true;
       input.value = String(state.savedLimit);
-      showMessage(state.pendingActivation ? '已預存集點卡票券使用設定，開通後才套用。' : state.savedLimit === 0 ? '已儲存：集點卡票券單次使用張數不限。' : `已儲存：會員單次最多可使用 ${state.savedLimit} 張集點卡票券。`);
+      showMessage(state.pendingActivation ? '已預存集點卡票券使用設定，開通後才套用。' : state.savedLimit === 0 ? '已儲存，商家不設集點卡票券每日上限。' : `已儲存，商家設定每位會員每日最多可用 ${state.savedLimit} 張集點卡票券。`);
     } catch (error) {
       showMessage(error && error.message || '儲存失敗，請重新載入後再試。', true);
     } finally {

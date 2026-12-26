@@ -151,6 +151,7 @@ export async function editableBenefitContext(supabase: SupabaseClient, bookingId
       asOf: catalog?.asOf || new Date().toISOString(),
       eventTicketMaxPerDay: selectionLimit(catalog?.eventTicketMaxPerDay),
       eventTicketRemaining: catalog?.eventTicketRemaining ?? null,
+      pointTicketRemaining: catalog?.pointTicketRemaining ?? null,
       pointTicketMaxPerRedemption: selectionLimit(catalog?.pointTicketMaxPerRedemption),
       items,
     },
@@ -187,15 +188,19 @@ export function validateAdminBenefitChoices(requested: Array<{kind:"points"|"eve
   const pointCount = requested.filter((item) => item.kind === "points").length;
   const eventLimit = selectionLimit(context.catalog?.eventTicketMaxPerDay);
   const pointLimit = selectionLimit(context.catalog?.pointTicketMaxPerRedemption);
+  const pointRemaining = context.catalog?.pointTicketRemaining;
+  if (typeof pointRemaining === "number" && Number.isInteger(pointRemaining) && pointCount > pointRemaining) {
+    throw makeError(409,"POINT_TICKET_DAILY_LIMIT_REACHED","此預約日期的集點卡票券張數已達上限，請減少勾選。");
+  }
   const dayRemaining = context.catalog?.eventTicketRemaining;
   if (typeof dayRemaining === "number" && Number.isInteger(dayRemaining) && eventCount > dayRemaining) {
     throw makeError(409,"EVENT_TICKET_DAILY_LIMIT_REACHED","此預約日期的活動票券張數已達上限，請減少勾選。");
   }
   if (eventLimit > 0 && eventCount > eventLimit) {
-    throw makeError(409, "EVENT_TICKET_SELECTION_LIMIT_EXCEEDED", `活動票券每筆預約最多可選 ${eventLimit} 張。`);
+    throw makeError(409, "EVENT_TICKET_SELECTION_LIMIT_EXCEEDED", `活動票券每日最多可選 ${eventLimit} 張。`);
   }
   if (pointLimit > 0 && pointCount > pointLimit) {
-    throw makeError(409, "POINT_TICKET_SELECTION_LIMIT_EXCEEDED", `集點卡票券每筆預約最多可選 ${pointLimit} 張。`);
+    throw makeError(409, "POINT_TICKET_SELECTION_LIMIT_EXCEEDED", `集點卡票券每日最多可選 ${pointLimit} 張。`);
   }
 
   const serviceTypes = new Set(

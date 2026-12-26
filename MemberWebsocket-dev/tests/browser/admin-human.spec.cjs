@@ -243,6 +243,20 @@ test('MEMBER_TIERS — edit threshold, style and tier privileges, save and reloa
     await expect(card.locator('#tier'+suffix+'Style')).toHaveCount(1);
     await expect(card.locator('[data-tier-key="'+tierKey+'"][data-tier-perk]')).toHaveCount(9);
   }
+  // AC447-UI: the two daily caps use the original keys, with a distinct blank and zero.
+  const gold=p.locator('[data-tier-group="gold"]');
+  const points=gold.getByLabel('每日最多使用集點卡票券數'),events=gold.getByLabel('每日最多使用活動票券數');
+  await expect(points).toHaveValue('');
+  await expect(events).toHaveValue('');
+  for(const invalid of ['51','-1','1.5']){
+    await points.fill(invalid);
+    await click(p,'saveTierSettingsButton');
+    await expect(p.locator('#tierSettingsFormMessage')).toContainText('0–50');
+    expect(calls(info.fixture,'admin.member-tiers.save')).toHaveLength(0);
+  }
+  await points.fill('0');
+  await events.fill('');
+  await p.locator('[data-tier-group="general"]').getByLabel('每日最多使用活動票券數').fill('50');
   await fill(p,'tierSilverMinutes','120');
   await select(p,'tierSilverStyle','ocean');
   await expect(p.locator('[data-tier-style-preview="silver"]')).toHaveAttribute('data-style','ocean');
@@ -268,8 +282,13 @@ test('MEMBER_TIERS — edit threshold, style and tier privileges, save and reloa
   const saved=calls(info.fixture,'admin.member-tiers.save')[0].payload.tierSettings.find(t=>t.tierKey==='silver');
   for(const [key,value] of Object.entries(privileged))expect(saved[key]).toBe(Number(value));
   expect(saved.showMonthlyPrivileges).toBe(false);
+  const tiers=calls(info.fixture,'admin.member-tiers.save')[0].payload.tierSettings;
+  expect(tiers.find(t=>t.tierKey==='gold')).toMatchObject({pointTicketsPerUse:0,eventTicketsPerDay:null});
+  expect(tiers.find(t=>t.tierKey==='general')).toMatchObject({pointTicketsPerUse:null,eventTicketsPerDay:50});
   expect(calls(info.fixture,'admin.member-tiers.save')[0].payload.tierSettings.find(t=>t.tierKey==='gold').showMonthlyPrivileges).toBe(true);
   await p.reload();await click(p,'memberTierSettingsTab');
+  await expect(points).toHaveValue('0');
+  await expect(events).toHaveValue('');
   await expect(p.locator('#tierSilverMinutes')).toHaveValue('120');
   await expect(p.locator('#tierSilverStyle')).toHaveValue('ocean');
   await expect(p.locator('[data-tier-key="silver"][data-tier-perk="pointTicketsPerUse"]')).toHaveValue('4');

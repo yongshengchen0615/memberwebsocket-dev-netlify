@@ -72,12 +72,15 @@
 
   window.MembershipProgress = Object.freeze({ render });
 
+  // Current pages already load the versioned overview. A second script would
+  // recreate it and discard the authenticated allowance during startup.
+  if (document.querySelector('script[src^="./pointcard-ticket-overview.js"]')) return;
   const style = document.createElement('link');
   style.rel = 'stylesheet';
   style.href = './pointcard-ticket-overview.css?v=20260916-1';
   document.head.append(style);
   const script = document.createElement('script');
-  script.src = './pointcard-ticket-overview.js?v=20260916-1';
+  script.src = './pointcard-ticket-overview.js?v=20261226-447';
   script.defer = true;
   document.head.append(script);
 })();

@@ -609,3 +609,48 @@ test('ordinary booking can defer benefits until an explicit inventory view, with
     assert.equal(loads, 2);
   } finally { h.close(); }
 });
+
+test('AC447-002: a second booking sees the remaining point tickets; a competing change removes only excess picks', async()=>{
+  let remaining=1;
+  const h=fixture(async()=>({eventTicketMaxPerDay:2,eventTicketRemaining:1,
+    pointTicketMaxPerRedemption:2,pointTicketRemaining:remaining,items:[
+      ...['A','B'].map(id=>({kind:'points',id,selectionId:id,selectable:true,title:id,cardId:'C',pointCost:1,pointBalance:20})),
+      {kind:'event',id:'E',selectionId:'E',selectable:true,title:'活動'}]}));
+  try {
+    const ui=h.w.BookingBenefits;
+    const find=id=>h.el('bookingBenefitsList').querySelector('[data-booking-benefit-id="'+id+'"]');
+    const hint=()=>h.el('bookingBenefitLimits').textContent;
+    ui.setBookingDate('2026-12-26');h.start();await nextTurn();
+    assert.match(hint(),/集點卡每日最多 2 張，當日還可選 1 張/);
+    find('A').click();assert.equal(find('B'),null);find('E').click();
+    assert.match(hint(),/集點卡每日最多 2 張，當日還可選 0 張/);
+    remaining=0;ui.syncNow();await nextTurn();
+    assert.deepEqual(Array.from(ui.selectionPayload(),s=>s.id),['E']);
+    assert.equal(find('A'),null);
+    assert.match(h.el('bookingBenefitsStatus').textContent,/已取消勾選/);
+    remaining=2;ui.setBookingDate('2026-12-27');ui.syncNow();await nextTurn();
+    assert.match(hint(),/當日還可選 2 張集點卡券/);
+    find('A').click();find('B').click();
+    assert.deepEqual(Array.from(ui.selectionPayload(),s=>s.id),['E','A','B']);
+  } finally {h.close();}
+});
+
+test('AC447: daily caps remain visible while only confirmed remaining counts are shown for each category', async () => {
+  let counts = { eventTicketRemaining: 1 };
+  const h = fixture(async () => ({ items, pointTicketMaxPerRedemption: 3, eventTicketMaxPerDay: 2, ...counts }));
+  try {
+    const ui = h.w.BookingBenefits;
+    const hint = () => h.el('bookingBenefitLimits').textContent;
+    h.start();
+    await nextTurn();
+    assert.equal(hint(), '集點卡每日最多 3 張；活動票卷每日最多 2 張，當日還可選 1 張活動票卷');
+    counts = { pointTicketRemaining: 0, eventTicketRemaining: null };
+    ui.syncNow();
+    await nextTurn();
+    assert.equal(hint(), '集點卡每日最多 3 張，當日還可選 0 張集點卡券；活動票卷每日最多 2 張');
+    counts = { pointTicketRemaining: null, eventTicketRemaining: null };
+    ui.syncNow();
+    await nextTurn();
+    assert.equal(hint(), '集點卡每日最多 3 張；活動票卷每日最多 2 張');
+  } finally { h.close(); }
+});

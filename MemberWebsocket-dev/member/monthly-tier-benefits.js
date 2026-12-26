@@ -44,8 +44,8 @@
       // An unset (0) privilege is not a benefit to advertise.
       const perks = tier.privileges;
       const rows = [
-        ['集點卡單次最多使用', Number(perks.pointTicketsPerUse), ' 張', ''],
-        ['每日最多使用活動票卷', Number(perks.eventTicketsPerDay), ' 張', ''],
+        ['集點卡券每日最多使用', Number(perks.pointTicketsPerUse), ' 張', ''],
+        ['活動券每日最多使用', Number(perks.eventTicketsPerDay), ' 張', ''],
         ['最遠線上預約', Number(perks.maxOnlineBookingDays), ' 天', ''],
         ...(perks.minOnlineBookingDays == null ? [] : [['最少提前預約', Number(perks.minOnlineBookingDays), ' 天', '']]),
         ['會員活動服務時數加成', Number(perks.activityBonusPercent), '%', '+',

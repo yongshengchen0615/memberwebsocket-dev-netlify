@@ -591,11 +591,30 @@
     const catalog = state.options?.benefitCatalog || {};
     const raw = kind === 'event' ? catalog.eventTicketMaxPerDay : catalog.pointTicketMaxPerRedemption;
     const value = Number(raw ?? 0);
-    return Number.isInteger(value) && value >= 0 ? value : 1;
+    const remaining = kind === 'event' ? catalog.eventTicketRemaining : catalog.pointTicketRemaining;
+    if (Number.isInteger(remaining)) return Math.max(0, Math.min(remaining, value || remaining));
+    return Number.isInteger(value) && value >= 0 ? value || null : 1;
   }
   function benefitAllowed(kind) {
     const feature=kind==='points'?'points':kind==='event'?'events':null;
     return feature&&window.BusinessWorkspace?.allows('booking',feature)!==false;
+  }
+  function excessBenefitChecks(kind) {
+    const limit = benefitLimit(kind);
+    if (limit === null || !benefitAllowed(kind)) return [];
+    const checked = [...el('accessibleAdminBenefits').querySelectorAll(`[data-benefit-check][data-kind="${kind}"]:checked`)];
+    if (checked.length <= limit) return [];
+    // A snapshot request is not a reservation. Only the booking's own
+    // pending tickets can settle above a subsequently lowered daily cap.
+    const reserved = new Set((state.options.currentBenefits || [])
+      .filter(item => item.kind === kind && item.status === 'pending').map(item => String(item.id)));
+    const additions = checked.filter(input => !reserved.has(input.dataset.selectionId));
+    const reservedCount = checked.length - additions.length;
+    return additions.slice(Math.max(0, limit - reservedCount));
+  }
+  function showBenefitLimit(kind) {
+    const label = kind === 'event' ? '活動票券' : '集點卡票券';
+    message(`${label}今日可選 ${benefitLimit(kind)} 張，請減少勾選。`, true);
   }
   function collectBenefits() {
     return [...el('accessibleAdminBenefits').querySelectorAll('[data-benefit-check]:checked')]
@@ -743,11 +762,9 @@
       label.append(check,copy); row.append(label); root.append(row);
       check.addEventListener('change', () => {
         if (check.checked) {
-          const limit = benefitLimit(item.kind);
-          const selected = [...root.querySelectorAll(`[data-benefit-check][data-kind="${item.kind}"]:checked`)].length;
-          if (limit > 0 && selected > limit) {
+          if (excessBenefitChecks(item.kind).length) {
             check.checked = false;
-            message(item.kind === 'event' ? `活動票券本次最多可審核 ${limit} 張。` : `集點卡票券本次最多可審核 ${limit} 張。`, true);
+            showBenefitLimit(item.kind);
           } else if (item.kind === 'points' && pointBudgetExceeded()) {
             const cardKey = String(check.dataset.pointCard || check.dataset.pointCardTitle || '未分類集點卡');
             const cost = Math.max(0, Number(check.dataset.pointCost || 0));
@@ -773,8 +790,11 @@
 
     const eventLimit = benefitLimit('event');
     const pointLimit = benefitLimit('points');
+    const excess = [...excessBenefitChecks('points'), ...excessBenefitChecks('event')];
+    for (const input of excess) input.checked = false;
     hint.dataset.businessRequires='booking points events';
-    hint.textContent = `活動票券：${eventLimit === 0 ? '張數不限' : `最多 ${eventLimit} 張`}；集點卡票券：${pointLimit === 0 ? '張數不限' : `最多 ${pointLimit} 張`}。管理員不可代替會員領取尚未領取的活動票券。`;
+    hint.textContent = `活動票券：${eventLimit === null ? '張數不限' : `今日可選 ${eventLimit} 張`}；集點卡票券：${pointLimit === null ? '張數不限' : `今日可選 ${pointLimit} 張`}。管理員不可代替會員領取尚未領取的活動票券。`;
+    if (excess.length) hint.textContent += `會員登記的票券中有 ${excess.length} 張超過今日額度，未自動勾選，請核對。`;
     updatePointBudgetSummary();
   }
   function close(force = false) {
@@ -904,6 +924,9 @@
     if (state.options.requirePrimaryTechnician !== false &&
         !techIds.includes(String(state.options.primaryTechnicianId || ''))) {
       message('每筆預約至少需要一位指定主要技師。', true); return;
+    }
+    for (const kind of ['points','event']) {
+      if (excessBenefitChecks(kind).length) return showBenefitLimit(kind);
     }
     const benefits = collectBenefits();
     if (pointBudgetExceeded()) { message('會員目前可用點數不足，請取消部分集點卡票券後再完成審核。',true); updatePointBudgetSummary(); return; }
