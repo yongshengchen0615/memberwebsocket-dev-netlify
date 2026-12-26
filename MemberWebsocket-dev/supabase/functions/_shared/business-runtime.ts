@@ -136,6 +136,14 @@ export function createClient(url:string,key:string,options?:any):import('npm:@su
      return control().rpc(name,{p_tenant_id:current.id});
    if(name==='platform_notification_admin_fanout')
      return control().rpc(name,{p_tenant_id:current.id});
+   // Separate first-join notice worker. A request/job cannot select another
+   // merchant, a recipient, a channel, or arbitrary message content.
+   if(name==='platform_queue_member_join_admin_notices'||name==='platform_claim_member_join_admin_notices')
+     return control().rpc(name,{p_tenant_id:current.id,p_limit:params?.p_limit});
+   if(name==='platform_read_member_join_admin_notice')
+     return control().rpc(name,{p_tenant_id:current.id,p_id:params?.p_id,p_attempt:params?.p_attempt});
+   if(name==='platform_finish_member_join_admin_notice')
+     return control().rpc(name,{p_tenant_id:current.id,p_id:params?.p_id,p_attempt:params?.p_attempt,p_result:params?.p_result});
    if(name==='platform_notification_delivery_recipient'){
      const adminRoute=current.module_line?.booking?.notifications?.admin;
      if(adminRoute?.mode!=='custom'||!/^U[0-9a-f]{32}$/.test(params?.p_actor||''))
@@ -485,7 +493,7 @@ export function businessHandler(name:string,handler:(request:Request)=>Response|
    const origin=request.headers.get('Origin');
    if(origin&&options.allowedOrigins&&!options.allowedOrigins().has(origin)){
     void request.body?.cancel().catch(()=>{});
-    throw Object.assign(Error('此網站來源未被允許使用會員 API。'),{status:403,code:'ORIGIN_NOT_ALLOWED'});
+    throw Object.assign(Error('目前的網站入口未獲授權使用會員服務，請從店家提供的入口開啟。'),{status:403,code:'ORIGIN_NOT_ALLOWED'});
    }
    const bytes=await readRequestBytes(request,options.maxRequestBytes??8_000_000);
    // Consume once: cloning tees the untrusted stream and retains a second

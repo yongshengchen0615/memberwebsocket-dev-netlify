@@ -486,3 +486,18 @@ html[data-theme="dark"] .frontdesk-page .frontdesk-modal-backdrop{
 .frontdesk-account-summary-name { margin-inline-end:8px; }
 .frontdesk-account-disclosure .frontdesk-notification-state { display:block; margin-block-start:4px; }
 .frontdesk-account-disclosure[open] > summary { margin-block-end:8px; }
+
+/* UI-456 necessary frontdesk input boundaries */
+.frontdesk-settings :is(input:not([type=checkbox]):not([type=radio]):not([type=color]):not([type=hidden]),select,textarea):not(:disabled),
+.frontdesk-page .frontdesk-phone-form :is(input:not([type=checkbox]):not([type=radio]):not([type=color]):not([type=hidden]),select,textarea):not(:disabled),
+.frontdesk-page .frontdesk-rejection-field select:not(:disabled),
+.frontdesk-page .frontdesk-rejection-form :is(select,input[type=time],input[type=number]):not(:disabled) {
+ border-color:var(--fd-muted);
+}
+.frontdesk-settings :is(input:not([type=checkbox]):not([type=radio]):not([type=color]):not([type=hidden]),select,textarea):not(:disabled):focus-visible,
+.frontdesk-page .frontdesk-phone-form :is(input:not([type=checkbox]):not([type=radio]):not([type=color]):not([type=hidden]),select,textarea):not(:disabled):focus-visible,
+.frontdesk-page .frontdesk-rejection-field select:not(:disabled):focus-visible,
+.frontdesk-page .frontdesk-rejection-form :is(select,input[type=time],input[type=number]):not(:disabled):focus-visible {
+ outline:3px solid var(--fd-primary);
+ outline-offset:2px;
+}

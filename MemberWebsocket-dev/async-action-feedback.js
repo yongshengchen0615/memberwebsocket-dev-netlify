@@ -17,7 +17,7 @@
   label.className = 'async-action-feedback-label';
   const hint = document.createElement('span');
   hint.className = 'async-action-feedback-hint';
-  hint.textContent = '請勿重複點擊，系統正在等待後端回覆。';
+  hint.textContent = '請勿重複點擊，正在等待處理結果。';
   banner.append(spinner,label,hint);
   document.body.append(banner);
 

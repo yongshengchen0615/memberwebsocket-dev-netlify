@@ -179,3 +179,17 @@ test('AC-454-EVENT-001: older realtime ticket response cannot replace newer sele
   assert.equal(reads,3);assert.equal(h.writes(),0);
  }finally{h.close();}
 });
+
+test('R2 successful ticket refresh publishes current tutorial capabilities and rejects older snapshots',async()=>{
+ let phase='initial',release;
+ const payload=gps=>({profile:{displayName:'QA 會員'},usedTickets:[],usedTicketCount:0,bookingSelections:[],offers:[ticket({ticket:{...ticket().ticket,requiresLocation:gps}})]});
+ const h=await setup(ticket(),{naturalBoot:true,bootstrap:()=>phase==='old'?new Promise(resolve=>release=()=>resolve(payload(true))):payload(phase==='initial')});
+ try {
+  const captured=[];h.w.addEventListener('user-tour:capabilities',event=>captured.push(event.detail.practiceCapabilities));
+  phase='old';const old=h.refresh();await waitFor(()=>Boolean(release),'old read');
+  phase='new';await h.refresh();assert.equal(captured.length,1);assert.equal(captured[0].ticketGps,false);
+  release();await old;assert.equal(captured.length,1,'older read cannot restore tutorial flags');
+  phase='initial';await h.refresh();assert.equal(captured.at(-1).ticketGps,true);
+  assert.equal(h.writes(),0);
+ }finally{h.close();}
+});

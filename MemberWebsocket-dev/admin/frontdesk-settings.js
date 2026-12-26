@@ -900,7 +900,7 @@
         metrics.append(metric);
       }
       approvals.append(metrics, metricsHint);
-      approvals.append(node('p', '通知狀態依伺服器資料顯示；未核准或商家櫃檯停用時不會推播。是否允許本人開關通知，與預約審核權限分開設定。', 'frontdesk-staff-help'));
+      approvals.append(node('p', '通知狀態依目前已儲存的設定顯示；未核准或商家櫃檯停用時不會推播。是否允許本人開關通知，與預約審核權限分開設定。', 'frontdesk-staff-help'));
       if (!people.length) approvals.append(node('p', '目前沒有申請。櫃檯人員請透過商家專屬 frontdesk 頁面提出申請。'));
       const staffRows = [];
       const changes = () => staffRows.flatMap(({person,state,mode,allowToggle,viewInputs}) => {
@@ -1127,7 +1127,7 @@
       if (!background) {
         busy = true;
         lock();
-        status.textContent = '正在確認伺服器上的最新櫃檯設定…';
+        status.textContent = '正在確認最新櫃檯設定…';
       }
       try {
         const result = await request('platform.frontdesk.get');
@@ -1139,7 +1139,7 @@
           const focusedEditor = details.contains(document.activeElement) &&
             document.activeElement.matches('input, textarea, select, [contenteditable="true"]');
           if (background && (dirty || focusedEditor)) {
-            syncState.textContent = '伺服器有較新資料；目前編輯或搜尋不會被覆蓋。請按「重新整理」更新。';
+            syncState.textContent = '已有較新資料；目前編輯或搜尋不會被覆蓋。請按「重新整理」更新。';
             return;
           }
           data = result;
@@ -1148,7 +1148,7 @@
           render();
           status.textContent = result.pendingActivation?'已載入預存櫃檯設定。':'已同步最新櫃檯設定與人員申請。';
         } else if (!background) {
-          status.textContent = '櫃檯設定與伺服器一致。';
+          status.textContent = '櫃檯設定已同步。';
         }
         if (!background || changed) {
           syncState.textContent = '最後確認：' + new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' });
@@ -1175,7 +1175,7 @@
       }
     }
     reload.onclick = () => {
-      if (dirty && !window.confirm('確定捨棄尚未儲存的修改並載入伺服器最新版本？')) return;
+      if (dirty && !window.confirm('確定捨棄尚未儲存的修改並載入目前最新版本？')) return;
       dirty = false;
       void load({ force: true });
       if (historyKeys.has(selectedTab)) void loadHistory();

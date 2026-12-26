@@ -65,6 +65,7 @@ test('status records retain the ordinary date windows, avoid duplicate bookings 
    assert.equal(today,'2026-12-21');assert.equal(offset,-7);return '2026-12-14';
   },
   mapDatabaseError:err=>err,
+  readLineReplyMemberNotices:(await import('../supabase/functions/_shared/line-reply-member-notice-records.mjs')).readLineReplyMemberNotices,
   hydrateBookings:async(db,rows)=>{
    db.slices.push(rows.map(row=>row.id));
    return rows.map(row=>({bookingId:row.id,status:row.status,requestId:'not-part-of-this-screen'}));
@@ -110,7 +111,7 @@ test('status records retain the ordinary date windows, avoid duplicate bookings 
  }
 });
 
-test('only the current confirmed booking with the matching successful system audit gets the LINE badge projection', async()=>{
+test('retired recognition no longer queries history or returns a UI label; ordinary booking records remain', async()=>{
  const {readFileSync}=require('node:fs');
  const vm=require('node:vm');
  const {stripTypeScriptTypes}=require('node:module');
@@ -142,18 +143,17 @@ test('only the current confirmed booking with the matching successful system aud
    return q;
   };return q;
  }};
- const context=vm.createContext({taipeiDate:()=> '2026-12-24',addDays:()=> '2026-12-17',
+ const context=vm.createContext({readLineReplyMemberNotices:(await import('../supabase/functions/_shared/line-reply-member-notice-records.mjs')).readLineReplyMemberNotices,taipeiDate:()=> '2026-12-24',addDays:()=> '2026-12-17',
   hydrateBookings:async(db,rows)=>rows.map(r=>({bookingId:r.id,status:r.status,requestId:'private'})),mapDatabaseError:e=>e});
  vm.runInContext(stripTypeScriptTypes(source.slice(source.indexOf('type AdminBookingRecordView'),source.indexOf('async function adminBookingSummary('))),context);
  for(const view of ['confirmed','all',undefined]){
   const output=await context.adminBookings(db,view);
-  assert.deepEqual(Array.from(output.filter(b=>b.lineReplyConfirmed===true),b=>b.bookingId),[ids[0]]);
+  assert.equal(output.some(b=>Object.hasOwn(b,'lineReplyConfirmed')||Object.hasOwn(b,'lineReplyMemberNotices')),false);assert.ok(output.some(b=>b.bookingId===ids[0]));
   for(const row of output)assert.equal(JSON.stringify(row).includes(actor),false);
  }
  auditError=true;
  const unavailable=await context.adminBookings(db,'confirmed');
  assert.equal(unavailable.length,6);
  assert.equal(unavailable.some(row=>row.lineReplyConfirmed===true),false);
- assert.ok(queryLog.some(q=>q[0]==='booking_audit_events'&&q[1]==='in'&&q[2]==='target_id'));
- assert.ok(queryLog.filter(q=>q[0]==='booking_audit_events'&&q[1]==='in').every(q=>!q[3].includes(ids[1])&&!q[3].includes(ids[6])&&!q[3].includes(ids[7])));
+ assert.equal(queryLog.some(q=>q[0]==='booking_audit_events'),false,'do not query retired recognition history');
 });

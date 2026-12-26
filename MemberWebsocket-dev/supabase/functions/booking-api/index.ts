@@ -194,13 +194,13 @@ function mapDatabaseError(error: unknown): ApiError {
   if (raw?.code === "23P01" || raw?.code === "23505") {
     return new ApiError(409, "BOOKING_SLOT_TAKEN", "這段時間已被預約，請選擇其他時間。");
   }
-  return new ApiError(500, "DATABASE_ERROR", "資料庫暫時無法完成預約操作。");
+  return new ApiError(500, "DATABASE_ERROR", "目前無法確認預約操作結果，請先查看紀錄，避免重複操作。");
 }
 
 function dbClient(body: Record<string, any> = {}): SupabaseClient {
   const url = env("SUPABASE_URL");
   const key = env("SUPABASE_SERVICE_ROLE_KEY");
-  if (!url || !key) throw new ApiError(503, "SUPABASE_CONFIG_MISSING", "Supabase server 設定尚未完成。");
+  if (!url || !key) throw new ApiError(503, "SUPABASE_CONFIG_MISSING", "服務尚未完成設定，請聯絡管理員。");
   return withBookingPrices(createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false }, ...bookingPriceOptions(body) }), body);
 }
 
@@ -1354,30 +1354,19 @@ async function adminCreatePhoneBooking(supabase: SupabaseClient, identity: Ident
 }
 
 type AdminBookingRecordView = "confirmed" | "completed" | "no_show" | "all";
-// Management-list-only provenance. The same successful canonical transaction
-// wrote both the current confirmer and this audit. Never infer from AI review,
-// notes or relay delivery. Unknown history must not acquire a badge.
-async function managementBookingRows(supabase: SupabaseClient, rows: any[]): Promise<Json[]> {
-  const actor = "system:line-quoted-reply";
-  const ids = rows.filter(row => row.status === "confirmed" && row.confirmed_by === actor && row.confirmed_at)
-    .map(row => row.id);
-  const verified = new Set<string>();
-  // Existing management batches are bounded; the legacy bootstrap may have
-  // more rows, so keep the audit URL bounded too. Only target IDs leave the DB.
-  for (let start = 0; start < ids.length; start += 40) {
-    const result = await supabase.from("booking_audit_events").select("target_id")
-      .in("target_id", ids.slice(start, start + 40))
-      .eq("target_type", "booking").eq("action", "BOOKING_CONFIRMED").eq("result", "success")
-      .eq("actor_role", "system").eq("actor_line_user_id", actor)
-      .eq("metadata->>source", "line-quoted-reply").eq("metadata->>previousStatus", "pending");
-    // Provenance is supplementary. If unavailable, the booking stays visible
-    // but without an unverified label.
-    if (!result.error) for (const event of result.data || []) verified.add(String(event.target_id));
-  }
-  const bookings = await hydrateBookings(supabase, rows);
-  return bookings.map(booking => verified.has(String(booking.bookingId)) && booking.status === "confirmed"
-    ? {...booking, lineReplyConfirmed: true} : booking);
+async function adminCancelledBookings(supabase: SupabaseClient): Promise<Json[]> {
+  const result = await supabase.from("bookings")
+    .select("*, members!bookings_member_id_fkey(display_name, member_code)")
+    .eq("status", "cancelled")
+    .gte("booking_date", addDays(taipeiDate(), -7))
+    .order("cancelled_at", { ascending: false, nullsFirst: false })
+    .order("booking_date", { ascending: false })
+    .order("id", { ascending: false })
+    .limit(400);
+  if (result.error) throw mapDatabaseError(result.error);
+  return await hydrateBookings(supabase, result.data || []);
 }
+
 async function adminBookings(supabase: SupabaseClient, view?: AdminBookingRecordView): Promise<Json[]> {
   const today = taipeiDate();
   const pending = !view || view === "all" ? await supabase.from("bookings")
@@ -1409,14 +1398,14 @@ async function adminBookings(supabase: SupabaseClient, view?: AdminBookingRecord
   const rows = new Map<string, any>();
   for (const row of [...(pending.data || []), ...(recent.data || []), ...(noShows.data || [])]) rows.set(row.id, row);
   const sorted = [...rows.values()].sort((a, b) => `${a.booking_date} ${a.start_time}`.localeCompare(`${b.booking_date} ${b.start_time}`));
-  if (!view) return await managementBookingRows(supabase, sorted);
+  if (!view) return await hydrateBookings(supabase, sorted);
 
   // Preserve the ordinary 400-row recent window before filtering. Moving the
   // filter before LIMIT could include rows not shown in the ordinary console.
   const matching = view === "all" ? sorted : sorted.filter(row => row.status === view);
   const bookings: Json[] = [];
   for (let start = 0; start < matching.length; start += 40) {
-    for (const item of await managementBookingRows(supabase, matching.slice(start, start + 40))) {
+    for (const item of await hydrateBookings(supabase, matching.slice(start, start + 40))) {
       // The status screen does not need stored client request identifiers.
       const { requestId: _requestId, ...booking } = item;
       bookings.push(booking);
@@ -1487,7 +1476,7 @@ async function adminBootstrap(supabase: SupabaseClient, body:Json={}): Promise<J
   ]);
   if ((servicesResult as any).error) throw mapDatabaseError((servicesResult as any).error);
   const target=await linkedBooking(supabase,asText(body.bookingId,60),null);
-  if(target && !bookings.some((b:any)=>b.bookingId===target.id)) bookings.unshift(...await managementBookingRows(supabase,[target]));
+  if(target && !bookings.some((b:any)=>b.bookingId===target.id)) bookings.unshift(...await hydrateBookings(supabase,[target]));
   return {
     today: taipeiDate(),
     settings: { ...settingsClient(settings), serviceTypes },
@@ -1737,6 +1726,7 @@ async function route(supabase: SupabaseClient, identity: Identity, clientType: C
   if (action === "admin.booking.notifications.read") return await adminMarkBookingNotificationsRead(supabase, identity, body);
   if (["admin.booking.risk.get","admin.booking.risk.save","admin.booking.risk.revoke","admin.booking.risk.release"].includes(action)) return await bookingRisk(supabase,identity,action,body);
   if (action === "admin.booking.bootstrap") {
+    if (body.historyView === "cancelled") return { bookings: await adminCancelledBookings(supabase) };
     const data=await adminBootstrap(supabase,body);
     if(businessContext()) data.noShowRisk=await bookingRisk(supabase,identity,"admin.booking.risk.get",{});
     data.rejectionSettings = adminRejectionSettings();

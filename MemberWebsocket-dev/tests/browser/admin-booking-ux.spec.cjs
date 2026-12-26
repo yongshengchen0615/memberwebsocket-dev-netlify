@@ -256,7 +256,11 @@ test('cancelled history copies recorded gender without inferring it from the dis
   const end = source.indexOf('  function showMessage(', start);
   expect(start).toBeGreaterThanOrEqual(0);
   expect(end).toBeGreaterThan(start);
-  const functions = source.slice(start, end);
+  const timeStart = source.indexOf('  function timestampValue(');
+  const timeEnd = source.indexOf('  function renderActiveMode(', timeStart);
+  expect(timeStart).toBeGreaterThanOrEqual(0);
+  expect(timeEnd).toBeGreaterThan(timeStart);
+  const functions = source.slice(timeStart, timeEnd) + source.slice(start, end);
   await page.route('https://fixture.test/cancellation-gender', route => route.fulfill({ contentType: 'text/html', body: '<meta charset="utf-8"><body></body>' }));
   await page.goto('https://fixture.test/cancellation-gender');
   await page.addScriptTag({ path: path.join(root, 'booking-copy-text.js') });

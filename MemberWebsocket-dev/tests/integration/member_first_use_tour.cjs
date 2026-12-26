@@ -1,12 +1,13 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { webcrypto } = require('node:crypto');
-const { JSDOM } = require('jsdom');
+const { JSDOM, VirtualConsole } = require('jsdom');
 const fs = require('node:fs');
 const path = require('node:path');
 
 const root = path.join(__dirname, '../..');
 const script = fs.readFileSync(path.join(root, 'user-tour.js'), 'utf8');
+const practiceScript = fs.readFileSync(path.join(root, 'user-practice.js'), 'utf8');
 const styles = fs.readFileSync(path.join(root, 'user-tour.css'), 'utf8');
 const memberApp = fs.readFileSync(path.join(root, 'member/app.js'), 'utf8');
 const userQa = fs.readFileSync(path.join(root, 'user-test-control.js'), 'utf8');
@@ -14,10 +15,10 @@ const scenarioGraph = require(path.join(root, 'e2e-scenario-graph.js'));
 const profile = (id = 'LINE_TEST_A') => ({ lineUserId: id, profileComplete: true, membershipRequired: false });
 const tick = () => new Promise((resolve) => setTimeout(resolve, 40));
 
-async function page({ surface = 'member', saved = {}, now = '2026-09-27T15:59:00Z', missing = '', testSession = false, query = 'qaPair=integration-tour', cryptoImpl = webcrypto.subtle } = {}) {
+async function page({ surface = 'member', saved = {}, now = '2026-09-27T15:59:00Z', missing = '', testSession = false, query = 'qaPair=integration-tour', cryptoImpl = webcrypto.subtle, virtualConsole } = {}) {
   const html = fs.readFileSync(path.join(root, surface, 'index.html'), 'utf8');
   const suffix = query ? `?${String(query).replace(/^\?/, '')}` : '';
-  const dom = new JSDOM(html, { runScripts: 'outside-only', pretendToBeVisual: true, url: `https://example.test/${surface}/${suffix}` });
+  const dom = new JSDOM(html, { runScripts: 'outside-only', pretendToBeVisual: true, url: `https://example.test/${surface}/${suffix}`, virtualConsole });
   const w = dom.window;
   await new Promise((resolve) => w.addEventListener('load', resolve, { once: true }));
   Object.defineProperty(w.crypto, 'subtle', { value: cryptoImpl });
@@ -32,6 +33,7 @@ async function page({ surface = 'member', saved = {}, now = '2026-09-27T15:59:00
   view.classList.remove('hidden');
   if (missing) w.document.querySelector(missing)?.remove();
   for (const [key, value] of Object.entries(saved)) w.localStorage.setItem(key, value);
+  w.eval(practiceScript);
   w.eval(script);
   w.document.dispatchEvent(new w.Event('DOMContentLoaded'));
   const ready = async (id = 'LINE_TEST_A') => {
@@ -116,8 +118,7 @@ test('permanent opt-out survives another day and manual replay, isolated by memb
  const saved=Object.fromEntries(Object.entries(first.w.localStorage));assert.equal(JSON.parse(Object.values(saved)[0]).disabled,true);first.dom.window.close();
  const tomorrow=await page({saved,now:'2026-10-03T16:00:00Z'});await tomorrow.ready();assert.equal(tomorrow.dialog.classList.contains('hidden'),true);
  tomorrow.w.document.getElementById('openMemberTour').click();assert.equal(tomorrow.dialog.classList.contains('hidden'),false);
- tomorrow.w.document.querySelector('#memberTourTopics button').click();
- for(let i=0;i<8&&!tomorrow.dialog.classList.contains('hidden');i++)tomorrow.w.document.getElementById('memberTourNext').click();
+ completePractice(tomorrow);
  assert.equal(JSON.parse(Object.values(Object.fromEntries(Object.entries(tomorrow.w.localStorage)))[0]).disabled,true);
  await tomorrow.ready('LINE_TEST_B');assert.equal(tomorrow.dialog.classList.contains('hidden'),false);
  tomorrow.dialog.dispatchEvent(new tomorrow.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));assert.equal(tomorrow.w.document.getElementById('app').inert,false);tomorrow.dom.window.close();
@@ -370,6 +371,18 @@ test('refresh during the tour restarts safely, and absent anchors leave the page
   noAnchors.dom.window.close();
 });
 
+test('R2 auto-open observer cannot touch an already-closed member document', async () => {
+  const errors=[], virtualConsole=new VirtualConsole();
+  virtualConsole.on('jsdomError',error=>errors.push(error));
+  const current=await page({virtualConsole});
+  for(const selector of ['#memberPass','#membershipProgress','.profile-details'])current.w.document.querySelector(selector).remove();
+  await current.ready();
+  assert.equal(current.dialog.classList.contains('hidden'),true);
+  current.dom.window.close();
+  await tick();
+  assert.deepEqual(errors.map(error=>error.message),[]);
+});
+
 test('every member client has a permanent opt-out and manual replay button', async () => {
   let saved = {};
   const titles = {
@@ -487,7 +500,8 @@ test('the unified E2E runner completes the tutorial journey on all five client s
   const priorSkip = { [`user-tour:booking:${hash}`]: JSON.stringify({ outcome: 'skip', source: 'explicit', skippedAt: '2026-09-27T15:59:00Z' }) };
   const fixtures = ['member', 'points', 'event', 'calendar', 'booking'].map((surface) => ({ surface, saved: {} }));
   fixtures.push({ surface: 'booking', saved: priorSkip });
-  for (const { surface, saved } of fixtures) {
+  fixtures.push({surface:'booking',saved:{},asyncSnapshot:true});
+  for (const { surface, saved, asyncSnapshot=false } of fixtures) {
     const current = await page({ surface, saved, query: 'qaPair=tour-e2e' });
     const { w, dialog } = current;
     w.history.replaceState(null, '', `https://example.test/MemberWebsocket-dev/${surface}/?qaPair=tour-e2e`);
@@ -510,6 +524,8 @@ test('the unified E2E runner completes the tutorial journey on all five client s
       assert.ok(keys.indexOf('COMMON_TOUR_JOURNEY') < keys.indexOf('COMMON_CONFIG'), `${surface} ${suite}`);
     }
     await current.ready();
+    let snapshotReads=0;
+    if(asyncSnapshot){const toggle=w.document.getElementById('bookingAccessibleToggle');toggle.hidden=false;toggle.disabled=false;toggle.classList.remove('hidden');w.BookingReceipts={getPracticeSnapshotLocationPolicy:()=>{snapshotReads++;return new Promise(resolve=>w.setTimeout(()=>resolve(true),15));}};}
     const auto = await w.__tourQa.tourAutoStartCase();
     assert.equal(auto.status, 'passed', `${surface}: ${auto.message}`);
     assert.equal(dialog.classList.contains('hidden'), true);
@@ -518,6 +534,7 @@ test('the unified E2E runner completes the tutorial journey on all five client s
     w.document.getElementById('memberTourSkip').addEventListener('click',()=>w.localStorage.setItem(foreignKey,'concurrent-write'));
     const journey = await w.__tourQa.tourJourneyCase();
     assert.equal(journey.status, 'passed', `${surface}: ${journey.message}`);
+    if(asyncSnapshot){assert.equal(snapshotReads,2,'policy loaded on first practice and replay');assert.ok(journey.actual.steps.some(step=>step==='booking-snapshot-location'||step.id==='booking-snapshot-location'));}
     assert.ok(journey.actual.steps.length >= 2, surface);
     assert.equal(journey.actual.stateRestored, true, surface);
     assert.equal(w.localStorage.getItem(foreignKey),'concurrent-write',surface+' must preserve another participant state');
@@ -545,20 +562,6 @@ test('registration and renewed terms each expose a manual tutorial, without subm
  }
 });
 
-test('manual teaching starts at a topic picker, returns to topics without changing the underlying page',async()=>{
- const current=await page({query:''});const {w,dialog}=current;const doc=w.document;
- try{
-  await current.ready();let scrolls=0;w.HTMLElement.prototype.scrollIntoView=()=>{scrolls++};
-  doc.getElementById('openMemberTour').click();
-  const topics=doc.getElementById('memberTourTopics');assert.ok(topics);assert.equal(topics.hidden,false);
-  const choice=topics.querySelector('button');assert.ok(choice);assert.match(choice.textContent,/會員/);
-  choice.click();assert.equal(topics.hidden,true);assert.match(dialog.textContent,/這是你的會員卡/);
-  doc.getElementById('memberTourTopicsBack').click();assert.equal(topics.hidden,false);
-  doc.getElementById('memberTourDismiss').click();assert.equal(doc.activeElement.id,'openMemberTour');assert.equal(scrolls,0);
-  assert.equal(doc.getElementById('app').inert,false);
- }finally{current.dom.window.close()}
-});
-
 test('same member switching merchants never keeps the earlier tutorial or opt-out key',async()=>{
  const current=await page({query:''});const {w,dialog}=current;const doc=w.document;
  let slug='alpha',generation=1;w.BusinessContext={get slug(){return slug},get generation(){return generation}};
@@ -582,42 +585,11 @@ test('feature-gated anchors are omitted and a grant change closes the active tut
  const current=await page({surface:'member',query:''});const {w,dialog}=current;const doc=w.document;
  try{
   await current.ready();const tier=doc.getElementById('membershipProgress');tier.removeAttribute('hidden');tier.dataset.memberAllowed='false';
-  doc.getElementById('openMemberTour').click();const topics=doc.getElementById('memberTourTopics');
-  assert.equal(Array.from(topics.querySelectorAll('button')).some(b=>b.textContent.includes('階級與升等')),false);
+  doc.getElementById('openMemberTour').click();assert.ok(!completePractice(current).includes('tier-progress'));doc.getElementById('openMemberTour').click();
   w.dispatchEvent(new w.CustomEvent('business:features-changed',{detail:{features:{membership:false}}}));
   assert.equal(dialog.classList.contains('hidden'),true);assert.equal(doc.getElementById('app').inert,false);
   assert.equal(w.localStorage.length,0);
  }finally{current.dom.window.close()}
-});
-
-test('every manual topic is read-only on all five member routes, including current tier offers',async()=>{
- for(const surface of ['member','points','event','calendar','booking']){
-  const current=await page({surface,query:''});const {w,dialog}=current;const doc=w.document;
-  try{
-   await current.ready();let requests=0,forms=0,appClicks=0;const app=doc.getElementById('app')||doc.querySelector('.app-shell');assert.ok(app);
-   w.fetch=async()=>{requests++;throw Error('tutorial must not request data')};
-   app.addEventListener('submit',e=>{forms++;e.preventDefault()});
-   const launcher=doc.getElementById('openMemberTour');launcher.click();
-   const menu=doc.getElementById('memberTourTopics');const labels=()=>Array.from(menu.querySelectorAll('button')).map(b=>b.textContent);
-   assert.ok(labels().includes('本月階級優惠'),surface+': visible current tier offer has tutorial');
-   const widget=doc.querySelector('[data-member-monthly-tier-widget]');widget.hidden=true;await tick();
-   assert.equal(labels().includes('本月階級優惠'),false,surface+': newly hidden tier offer disappears');
-   widget.hidden=false;await tick();assert.ok(labels().includes('本月階級優惠'));
-   app.addEventListener('click',()=>{appClicks++});
-   const choices=labels();
-   for(const label of choices){
-    menu.querySelectorAll('button').forEach(button=>{if(button.textContent===label)button.click()});
-    assert.equal(menu.hidden,true,surface+': '+label);
-    const count=Number(doc.getElementById('memberTourProgress').textContent.match(/\/\s*(\d+)$/)?.[1]);
-    assert.ok(count>=1&&count<=5,surface+': bounded topic steps');
-    if(count>1){doc.getElementById('memberTourNext').click();assert.equal(dialog.classList.contains('hidden'),false);doc.getElementById('memberTourBack').click();}
-    doc.getElementById('memberTourTopicsBack').click();assert.equal(menu.hidden,false);
-   }
-   doc.getElementById('memberTourDismiss').click();
-   assert.deepEqual({requests,forms,appClicks},{requests:0,forms:0,appClicks:0});
-   assert.equal(app.inert,false);assert.equal(w.localStorage.length,0);
-  }finally{current.dom.window.close()}
- }
 });
 
 test('tutorial follows a reduced visual viewport without forcing the document to scroll',async()=>{
@@ -629,200 +601,196 @@ test('tutorial follows a reduced visual viewport without forcing the document to
   dialog.getBoundingClientRect=()=>({width:280,height:220,left:0,right:280});
   doc.getElementById('openMemberTour').click();
   assert.ok(Number.parseFloat(dialog.style.top)>=24);assert.ok(Number.parseFloat(dialog.style.top)+220<=354);
-  doc.querySelector('#memberTourTopics button').click();
   Object.assign(viewport,{height:290,offsetTop:40});w.dispatchEvent(new w.Event('resize'));await tick();
   assert.ok(Number.parseFloat(dialog.style.top)>=40);assert.ok(Number.parseFloat(dialog.style.top)+220<=330);assert.equal(forced,0);
   doc.getElementById('memberTourDismiss').click();
  }finally{current.dom.window.close()}
 });
 
-test('booking history tutorial is reachable from the calendar before opening any day modal',async()=>{
- const current=await page({surface:'booking',query:''});const {w,dialog}=current;const doc=w.document;
- try{
-  await current.ready();assert.ok(doc.getElementById('bookingDayModal').classList.contains('hidden'));
-  doc.getElementById('openMemberTour').click();
-  const menu=doc.getElementById('memberTourTopics');const history=[...menu.querySelectorAll('button')].find(b=>b.textContent==='我的預約');
-  assert.ok(history,'history guidance is available before opening a date');
-  history.click();assert.match(dialog.textContent,/查看我的預約/);
-  for(const title of ['辨識預約狀態','修改或取消','拍攝收據']){
-   doc.getElementById('memberTourNext').click();assert.match(dialog.textContent,new RegExp(title));
-  }
-  assert.ok(doc.getElementById('bookingDayModal').classList.contains('hidden'));
- }finally{current.dom.window.close()}
-});
 
-test('closed point history disclosure keeps its expand guidance in the manual and paired tours',async()=>{
- for(const query of ['', 'qaPair=integration-tour']){
-  const current=await page({surface:'points',query});const {w,dialog}=current;const doc=w.document;
+function completePractice(current,inspect=()=>{}){
+ const {w,dialog}=current,d=w.document,panel=d.getElementById('memberPractice'),visited=[];
+ for(let count=0;count<110&&!dialog.classList.contains('hidden');count++){
+  const id=panel.dataset.step;assert.ok(id);if(visited.at(-1)!==id)visited.push(id);inspect(id,panel);
+  for(const disclosure of panel.querySelectorAll('details'))disclosure.open=true;
+  if(panel.querySelector('[data-field="otp"]'))panel.querySelector('.member-practice-body > button').click();
+  for(const field of panel.querySelectorAll('[data-field]')){
+    if(field.querySelector('[data-birthday-open]')){
+      field.querySelector('[data-birthday-open]').click();
+      for(const [part,value] of [['year','1990'],['month','06'],['day','15']]){const sel=field.querySelector('[data-date-part="'+part+'"]');sel.value=value;sel.dispatchEvent(new w.Event('change',{bubbles:true}));}
+      field.querySelector('[data-birthday-confirm]').click();continue;
+    }
+    const input=field.querySelector('input');
+    if(input){if(input.type==='checkbox')input.checked=true;else input.value={surname:'王',birthday:'1990-06-15',phone:'0912000000',reason:'練習確認修改',friendCode:'DEMO-002',amount:'2',otp:'123456',note:'練習'}[field.dataset.field]||'sample';input.dispatchEvent(new w.Event('input',{bubbles:true}));}
+    else if(field.querySelector('select')){const sel=field.querySelector('select');sel.selectedIndex=1;sel.dispatchEvent(new w.Event('change',{bubbles:true}));}
+    else field.querySelector('button:not([hidden]):not(:disabled)')?.click();
+  }
+  panel.querySelector('.member-practice-actions button:last-child').click();
+ }
+ assert.equal(dialog.classList.contains('hidden'),true,'journey must finish');return visited;
+}
+test('R2 all five pages open directly, complete locally, preserve drafts and never invoke real controls or APIs',async()=>{
+ for(const surface of ['member','points','event','calendar','booking']){
+  const current=await page({surface,query:''});const {w,dialog}=current,d=w.document;
   try{
-   const history=doc.getElementById('ticketHistoryDisclosure');assert.equal(history.open,false);
-   await current.ready();
-   if(!query){doc.getElementById('openMemberTour').click();[...doc.querySelectorAll('#memberTourTopics button')].find(b=>b.textContent==='票券與使用紀錄').click()}
-   let seen=false;
-   for(let i=0;i<8&&!dialog.classList.contains('hidden');i++){
-    if(doc.getElementById('memberTourTitle').textContent==='查看使用紀錄'){seen=true;break}
-    doc.getElementById('memberTourNext').click();
-   }
-   assert.equal(seen,true,query||'manual');
-   assert.equal(history.open,false,'teaching does not expand history');
+   await current.ready();const app=d.getElementById('app')||d.querySelector('.app-shell');let writes=0;
+   w.fetch=()=>{writes++;throw Error('network forbidden');};w.liff={sendMessages(){writes++;},shareTargetPicker(){writes++;}};
+   Object.defineProperty(w.navigator,'mediaDevices',{value:{getUserMedia(){writes++;}}});Object.defineProperty(w.navigator,'geolocation',{value:{getCurrentPosition(){writes++;}}});
+   app.addEventListener('submit',e=>{writes++;e.preventDefault();});app.addEventListener('click',e=>{if(e.target.id!=='openMemberTour')writes++;});
+   const draft=d.querySelector('input:not([type=hidden]),textarea');if(draft)draft.value='draft';const original=draft?.value;
+   const realButton=d.createElement('button');realButton.type='button';app.append(realButton);const realForm=d.createElement('form');app.append(realForm);
+   d.getElementById('openMemberTour').click();assert.equal(dialog.getAttribute('role'),'dialog');assert.equal(app.inert,true);assert.equal(d.querySelector('#memberTourTopics'),null);assert.equal(dialog.querySelector('a[href]'),null);
+   realButton.click();realForm.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
+   assert.ok(completePractice(current).length>=3);assert.equal(writes,0,surface);assert.equal(draft?.value,original);assert.equal(app.inert,false);assert.equal(d.activeElement.id,'openMemberTour');assert.equal(w.localStorage.length,0);
+   realButton.click();assert.equal(writes,1);
+  }finally{current.dom.window.close();}
+ }
+});
+test('R2 signup/reconsent requires synthetic data, confirmed birthday, correct OTP and explicit terms; no real forms',async()=>{
+ for(const scenario of [{view:'profileSetupView',profile:{lineUserId:'LINE_TEST_A',profileComplete:false,membershipRequired:true}},{view:'termsRenewView',profile:profile()}]){
+  const current=await page({query:''});const {w,dialog}=current,d=w.document;
+  try{
+   d.getElementById('memberView').classList.add('hidden');const view=d.getElementById(scenario.view);view.classList.remove('hidden');d.getElementById('profilePhoneVerification').classList.remove('hidden');
+   let writes=0;view.addEventListener('submit',e=>{writes++;e.preventDefault();});w.fetch=()=>writes++;
+   w.dispatchEvent(new w.CustomEvent('member-profile-ready',{detail:{profile:scenario.profile}}));await tick();
+   const launch=view.querySelector('[data-user-tour-open]');launch.click();const panel=d.getElementById('memberPractice'),first=panel.dataset.step;
+   panel.querySelector('.member-practice-actions button:last-child').click();assert.equal(panel.dataset.step,first);
+   const visited=completePractice(current,(id,p)=>{
+    if(id==='setup-profile'){const launch=p.querySelector('[data-birthday-open]');launch.click();const confirm=p.querySelector('[data-birthday-confirm]');assert.equal(confirm.disabled,true);p.querySelector('.member-practice-actions button:last-child').click();assert.equal(p.dataset.step,id);
+      for(const [part,value] of [['year','2024'],['month','02']]){const sel=p.querySelector('[data-date-part="'+part+'"]');sel.value=value;sel.dispatchEvent(new w.Event('change',{bubbles:true}));}
+      const day=p.querySelector('[data-date-part="day"]');assert.equal([...day.options].some(o=>o.value==='30'),false);day.value='29';day.dispatchEvent(new w.Event('change',{bubbles:true}));assert.equal(confirm.disabled,false);confirm.click();assert.equal(launch.textContent,'2024-02-29');launch.click();p.querySelector('[data-practice-birthday-picker] button:last-child').click();assert.equal(launch.textContent,'2024-02-29');
+    }
+   });assert.ok(visited.some(x=>x.endsWith('result')));if(scenario.view==='profileSetupView')assert.ok(visited.includes('setup-verify'));assert.equal(writes,0);assert.equal(d.activeElement,launch);
   }finally{current.dom.window.close()}
  }
 });
-
-test('AC-961-R1: manual booking topic permits the real date selection and follows the opened appointment form',async()=>{
- const current=await page({surface:'booking',query:''});const {w,dialog}=current;const doc=w.document;
+test('R2 booking full workflow with enabled options and isolated real modal, mandatory selection and benefit review',async()=>{
+ const current=await page({surface:'booking',query:''});const {w,dialog}=current,d=w.document;
  try{
-  await current.ready();
-  const calendar=doc.getElementById('calendarGrid'), appointment=doc.getElementById('appointmentPanel');
-  const date=doc.createElement('button');date.type='button';date.dataset.date='2026-12-25';date.textContent='12/25';calendar.append(date);
-  const selector=doc.getElementById('servicePicker');const item=doc.createElement('button');item.type='button';item.textContent='腳底40分鐘';selector.append(item);
-  let dateClicks=0,serviceClicks=0,submits=0;
-  date.addEventListener('click',()=>{dateClicks++;appointment.classList.remove('hidden');doc.getElementById('bookingDate').value='2026-12-25';});
-  item.addEventListener('click',()=>{serviceClicks++;doc.getElementById('selectionSummary').classList.remove('hidden');});
-  doc.getElementById('bookingForm').addEventListener('submit',e=>{submits++;e.preventDefault()});
-  doc.getElementById('openMemberTour').click();
-  Array.from(doc.querySelectorAll('#memberTourTopics button')).find(b=>b.textContent==='我要預約').click();
-  assert.notEqual(doc.querySelector('.app-shell').inert,true,'actual booking form must be interactive');
-  assert.equal(dialog.getAttribute('role'),'region','step must not trap real feature controls');assert.equal(dialog.hasAttribute('aria-modal'),false);
-  // Read notice then select a real date; guide must follow the actual modal, not repeat the calendar anchor.
-  doc.getElementById('memberTourNext').click();
-  date.click();await tick();
-  assert.equal(dateClicks,1);assert.match(dialog.textContent,/預約人|項目/);
-  assert.equal(appointment.contains(dialog),true,'the guide must stay reachable inside the real active dialog');
-  item.click();await tick();assert.equal(serviceClicks,1);assert.equal(submits,0);
-  doc.getElementById('memberTourDismiss').click();assert.equal(appointment.classList.contains('hidden'),false,'dismiss guide not the original booking form');
-  assert.notEqual(doc.querySelector('.app-shell').inert,true);
+  await current.ready();const toggle=d.getElementById('bookingAccessibleToggle');toggle.hidden=false;toggle.disabled=false;toggle.classList.remove('hidden');
+  w.dispatchEvent(new w.CustomEvent('user-tour:ready',{detail:{surface:'booking',profile:profile(),practiceCapabilities:{groupBooking:true,modifyBooking:true,cancelBooking:true,reminder:true}}}));await tick();w.BookingReceipts={getPracticeSnapshotLocationPolicy:async()=>false};d.getElementById('openMemberTour').click();await tick();
+  const visited=completePractice(current,(id,p)=>{if(id==='booking-person'){assert.equal(p.querySelector('[data-field="technician"]').hidden,true);p.querySelector('.member-practice-actions button:last-child').click();assert.equal(p.dataset.step,id);}if(id==='booking-edit-submit'){p.querySelector('.member-practice-actions button:last-child').click();assert.equal(p.dataset.step,id);}});
+  for(const id of ['booking-date','booking-person','booking-companion','booking-time','booking-review','booking-benefits','booking-result','booking-history','booking-edit-review','booking-edit-submit','booking-cancel-submit','booking-snapshot-submit','booking-snapshot-withdraw-result','booking-done'])assert.ok(visited.includes(id),id);
+  for(const id of ['appointmentPanel','bookingAccessiblePanel','bookingDayModal'])assert.equal(d.getElementById(id).classList.contains('hidden'),true);
+ }finally{current.dom.window.close();}
+});
+test('R2 disabled features are not practiced and new real modal closes practice',async()=>{
+ const current=await page({surface:'booking',query:''});const {w,dialog}=current,d=w.document;
+ try{await current.ready();d.getElementById('openMemberTour').click();const visited=completePractice(current);for(const id of ['booking-companion','booking-edit-submit','booking-cancel-submit','booking-snapshot-submit'])assert.ok(!visited.includes(id),id);d.getElementById('openMemberTour').click();d.getElementById('bookingNoticeModal').classList.remove('hidden');await tick();assert.equal(dialog.classList.contains('hidden'),true);}
+ finally{current.dom.window.close();}
+});
+test('R2 legacy cross-page handoff is consumed without opening a journey; paired point history remains observational',async()=>{
+ const current=await page({surface:'booking',query:''});try{current.w.sessionStorage.setItem('member-tour:feature-handoff',JSON.stringify({destination:'booking'}));await current.ready();assert.equal(current.dialog.classList.contains('hidden'),true);assert.equal(current.w.sessionStorage.getItem('member-tour:feature-handoff'),null);}finally{current.dom.window.close();}
+ const paired=await page({surface:'points'});try{await paired.ready();const d=paired.w.document,history=d.getElementById('ticketHistoryDisclosure');let seen=false;for(let i=0;i<8&&!paired.dialog.classList.contains('hidden');i++){if(d.getElementById('memberTourTitle').textContent==='查看使用紀錄'){seen=true;break;}d.getElementById('memberTourNext').click();}assert.equal(seen,true);assert.equal(history.open,false);}finally{paired.dom.window.close();}
+});
+test('R2 allowed profile edit and friend lifecycle reach mock outcomes, OTP and incomplete data cannot skip',async()=>{
+ const current=await page({query:''});const {w,dialog}=current,d=w.document;
+ try{await current.ready();w.dispatchEvent(new w.CustomEvent('member-profile-ready',{detail:{profile:{...profile(),phoneVerificationRequired:true}}}));await tick();d.getElementById('editAllProfileButton').disabled=false;const friends=d.createElement('button');friends.id='openMemberFriends';friends.type='button';d.querySelector('main[data-user-tour]').append(friends);let writes=0;
+ d.getElementById('allProfileEditForm').addEventListener('submit',e=>{e.preventDefault();writes++});d.getElementById('friendAddForm').addEventListener('submit',e=>{e.preventDefault();writes++});w.fetch=()=>writes++;d.getElementById('openMemberTour').click();
+ const visited=completePractice(current,(id,p)=>{if(['member-edit','member-verify','friend-lookup'].includes(id)){p.querySelector('.member-practice-actions button:last-child').click();assert.equal(p.dataset.step,id);}});
+ for(const id of ['member-verify','member-edit-result','friend-result','friend-accept-result','friend-remove-result','friend-block-result','friend-unblock-result'])assert.ok(visited.includes(id),id);assert.equal(writes,0);assert.equal(d.getElementById('allProfileEditModal').classList.contains('hidden'),true);
  }finally{current.dom.window.close()}
 });
-
-test('AC-961-R1: friend topic follows the native dialog and leaves actual input usable without inviting',async()=>{
- const current=await page({query:''});const {w,dialog}=current;const doc=w.document;
- try{
-  await current.ready();const trigger=doc.createElement('button');trigger.id='openMemberFriends';trigger.type='button';trigger.textContent='好友中心';doc.querySelector('main[data-user-tour]').append(trigger);
-  const modal=doc.getElementById('memberFriendsModal');let write=0;
-  trigger.addEventListener('click',()=>modal.setAttribute('open',''));
-  doc.getElementById('confirmFriendRequest').addEventListener('click',()=>write++);
-  doc.getElementById('openMemberTour').click();Array.from(doc.querySelectorAll('#memberTourTopics button')).find(b=>b.textContent==='好友中心').click();
-  trigger.click();await tick();
-  assert.equal(modal.contains(dialog),true);assert.match(dialog.textContent,/查找好友|好友的會員編號/);
-  doc.getElementById('friendLookupCode').value='EXAMPLE';doc.getElementById('friendLookupCode').dispatchEvent(new w.Event('input',{bubbles:true}));
-  assert.equal(write,0);doc.getElementById('memberTourDismiss').click();assert.equal(modal.hasAttribute('open'),true);assert.equal(write,0);
- }finally{current.dom.window.close()}
-});
-
-async function tenantReady(current,slug='alpha',id='LINE_TEST_A',grants=['membership','booking']){
- const {w,dialog}=current;w.BusinessContext={slug,generation:1,allows:feature=>grants.includes(feature)};
- const s=w.document.querySelector('main[data-user-tour]').dataset.userTour;
- const hash=Buffer.from(await webcrypto.subtle.digest('SHA-256',new TextEncoder().encode(`${slug}\u0000${id}`))).toString('hex');
- w.dispatchEvent(new w.CustomEvent(s==='member'?'member-profile-ready':'user-tour:ready',{detail:{surface:s,profile:profile(id)}}));
- const deadline=Date.now()+3000;while(!dialog.dataset.storageKey?.endsWith(hash)){assert.ok(Date.now()<deadline);await tick()}
- await tick();return hash;
-}
-
-test('AC-961-R1: an explicitly selected authorized cross-page topic enters live feature once, bound to the same member and merchant',async()=>{
- const first=await page({query:''});let saved;
- try{
-  const hash=await tenantReady(first);const d=first.w.document;d.getElementById('openMemberTour').click();
-  const target=d.querySelector('#memberTourTopics a[data-tour-destination="booking"]');
-  assert.ok(target,'authorized booking topic should directly link to the existing feature');
-  assert.equal(new URL(target.href).pathname,'/booking/');assert.equal(new URL(target.href).searchParams.get('business'),'alpha');
-  assert.equal(d.querySelector('#memberTourTopics a[data-tour-destination="points"]'),null,'disabled feature omitted');
-  target.addEventListener('click',e=>e.preventDefault());target.click();
-  saved=Object.fromEntries(Object.entries(first.w.sessionStorage));assert.ok(Object.keys(saved).length);assert.match(JSON.stringify(saved),new RegExp(hash));assert.doesNotMatch(JSON.stringify(saved),/LINE_TEST_A/);
- }finally{first.dom.window.close()}
- for(const scenario of [{slug:'alpha',id:'LINE_TEST_A',grants:['membership','booking'],open:true},{slug:'beta',id:'LINE_TEST_A',grants:['membership','booking'],open:false},{slug:'alpha',id:'LINE_TEST_B',grants:['membership','booking'],open:false},{slug:'alpha',id:'LINE_TEST_A',grants:['membership'],open:false}]){
-  const next=await page({surface:'booking',query:''});try{
-   for(const [k,v] of Object.entries(saved))next.w.sessionStorage.setItem(k,v);
-   await tenantReady(next,scenario.slug,scenario.id,scenario.grants);
-   assert.equal(!next.dialog.classList.contains('hidden'),scenario.open,JSON.stringify(scenario));
-   assert.equal(next.w.sessionStorage.length,0,'handoff is consumed even when authorization fails');
-   if(scenario.open){assert.equal(next.dialog.getAttribute('role'),'region');assert.equal(next.dialog.hasAttribute('aria-modal'),false);assert.notEqual(next.w.document.querySelector('.app-shell').inert,true);assert.match(next.dialog.textContent,/預約/);}
-  }finally{next.dom.window.close()}
+test('R2 actual available transfer/GPS practice completes locally, access-ended clears all practice controls',async()=>{
+ for(const surface of ['points','event']){
+  const current=await page({surface,query:''});const {w,dialog}=current,d=w.document;
+  try{await current.ready();if(surface==='points')d.getElementById('pointTransferButton').disabled=false;
+  else{w.dispatchEvent(new w.CustomEvent('user-tour:ready',{detail:{surface,profile:profile(),practiceCapabilities:{ticketGps:true,ticketTransfer:true}}}));await tick();}
+  let effects=0;w.fetch=()=>effects++;Object.defineProperty(w.navigator,'geolocation',{value:{getCurrentPosition:()=>effects++}});
+  d.getElementById('openMemberTour').click();
+  const visited=completePractice(current,(id,p)=>{
+   if(id==='points-lookup'){const code=p.querySelector('[data-field="friendCode"] input');code.value='WRONG';code.dispatchEvent(new w.Event('input',{bubbles:true}));p.querySelector('.member-practice-actions button:last-child').click();assert.equal(p.dataset.step,id);p.querySelector('[data-recipient-choose]').click();const use=p.querySelector('[data-recipient-use]');assert.equal(use.disabled,true);const friend=p.querySelector('[data-recipient-friend]');friend.value='DEMO-002';friend.dispatchEvent(new w.Event('change',{bubbles:true}));use.click();assert.equal(code.value,'DEMO-002');}
+   if(id==='points-transfer'){const amount=p.querySelector('[data-field="amount"] input');amount.value='7';amount.dispatchEvent(new w.Event('input',{bubbles:true}));p.querySelector('.member-practice-actions button:last-child').click();assert.equal(p.dataset.step,id);}
+  });
+  for(const id of surface==='points'?['points-transfer-result','points-use-result']:['event-location','event-use-result','event-transfer-result'])assert.ok(visited.includes(id),id);assert.equal(effects,0);
+  d.getElementById('openMemberTour').click();w.dispatchEvent(new w.CustomEvent('member:access-ended',{detail:{code:'MEMBER_IDLE_EXPIRED'}}));assert.equal(dialog.classList.contains('hidden'),true);assert.equal(d.getElementById('memberPractice').children.length,0);
+  d.body.setAttribute('data-member-idle-locked','');w.dispatchEvent(new w.CustomEvent('user-tour:ready',{detail:{surface,profile:profile()}}));d.getElementById('openMemberTour').click();assert.equal(dialog.classList.contains('hidden'),true,'expired page cannot replay after stale ready');
+  }finally{current.dom.window.close()}
  }
 });
-
-test('AC-961-R1: activity details use their actual modal and never trigger ticket redemption',async()=>{
- const current=await page({surface:'event',query:''});const {w,dialog}=current;const d=w.document;
+test('R2 blocked booking omits new booking while real requestSubmit is blocked and current history remains',async()=>{
+ const current=await page({surface:'booking',query:''});const {w,dialog}=current,d=w.document;try{await current.ready();const notice=d.getElementById('bookingPendingLimitNotice');notice.hidden=false;notice.classList.remove('hidden');let writes=0;d.getElementById('bookingForm').addEventListener('submit',e=>{writes++;e.preventDefault()});d.getElementById('openMemberTour').click();d.getElementById('bookingForm').requestSubmit();const visited=completePractice(current);assert.ok(visited.includes('booking-blocked')&&visited.includes('booking-history'));assert.ok(!visited.includes('booking-date'));assert.equal(writes,0);}finally{current.dom.window.close();}
+});
+test('R2 direct typed receiver is sufficient and changing an earlier field clears later OTP practice',async()=>{
+ const current=await page({surface:'points',query:''});try{await current.ready();const d=current.w.document;d.getElementById('pointTransferButton').disabled=false;d.getElementById('openMemberTour').click();const visited=completePractice(current,(id,p)=>{if(id==='points-lookup')assert.equal(p.querySelector('[data-practice-recipient-picker]').hidden,true);});assert.ok(visited.includes('points-transfer-result'));}finally{current.dom.window.close();}
+});
+test('R2 no-show practice is conditional, permits only mock history view, and closes on updated policy',async()=>{
+ const current=await page({surface:'booking',query:''}),{w,dialog}=current,d=w.document;
+ try {
+   await current.ready();
+   const policy=d.createElement('section');policy.id='bookingNoShowPolicy';policy.textContent='爽約制度';
+   const history=d.createElement('section');history.id='bookingNoShowHistory';history.textContent='爽約紀錄';
+   d.querySelector('main[data-user-tour]').append(policy,history);
+   let writes=0;w.fetch=()=>{writes++;throw Error('write forbidden');};history.addEventListener('click',()=>writes++);
+   d.getElementById('openMemberTour').click();
+   const visited=completePractice(current,(id,p)=>{
+     if(id==='booking-no-show-history'){p.querySelector('.member-practice-actions button:last-child').click();assert.equal(p.dataset.step,id);}
+   });
+   assert.ok(visited.includes('booking-no-show-policy'));assert.ok(visited.includes('booking-no-show-history'));assert.ok(visited.includes('booking-no-show-record'));assert.equal(writes,0);
+   d.getElementById('openMemberTour').click();policy.remove();await tick();
+   assert.equal(dialog.classList.contains('hidden'),true);
+   d.getElementById('openMemberTour').click();const onlyHistory=completePractice(current);
+   assert.ok(!onlyHistory.includes('booking-no-show-policy'));assert.ok(onlyHistory.includes('booking-no-show-history'));
+ }finally{current.dom.window.close();}
+});
+test('R2 snapshot practice obtains policy without starting snapshot, GPS, or media and rejects stale result',async()=>{
+ const current=await page({surface:'booking',query:''}),{w,dialog}=current,d=w.document;
  try{
-  await current.ready();const list=d.getElementById('eventList');const item=d.createElement('article');item.className='event-ticket';const view=d.createElement('button');view.type='button';view.textContent='查看並使用';item.append(view);list.append(item);
-  const modal=d.getElementById('ticketModal');let redeemed=0;view.addEventListener('click',()=>modal.classList.remove('hidden'));d.getElementById('ticketModalAction').addEventListener('click',()=>redeemed++);
-  d.getElementById('openMemberTour').click();Array.from(d.querySelectorAll('#memberTourTopics button')).find(b=>b.textContent==='活動與票券').click();
-  // User may go straight to the real feature while the tutorial is active.
-  view.click();await tick();assert.equal(modal.contains(dialog),true);assert.match(dialog.textContent,/票券詳情|使用條件/);assert.equal(redeemed,0);
-  d.getElementById('memberTourDismiss').click();assert.equal(modal.classList.contains('hidden'),false);assert.equal(modal.contains(d.activeElement),true,'dismissing guide must keep focus in the opened ticket dialog');assert.equal(redeemed,0);
- }finally{current.dom.window.close()}
+  await current.ready();const toggle=d.getElementById('bookingAccessibleToggle');toggle.hidden=false;toggle.disabled=false;toggle.classList.remove('hidden');
+  const retry=d.getElementById('bookingSnapshotLocationRetry');retry.classList.add('hidden');
+  let reads=0,writes=0;let resolve;w.BookingReceipts={getPracticeSnapshotLocationPolicy(){reads++;return Promise.resolve(true);},beginSnapshotMode(){writes++;}};
+  w.fetch=()=>{writes++;throw Error('real write forbidden');};
+  d.getElementById('openMemberTour').click();await tick();
+  assert.equal(reads,1);assert.ok(completePractice(current).includes('booking-snapshot-location'));assert.equal(writes,0);
+  w.BookingReceipts.getPracticeSnapshotLocationPolicy=async()=>false;
+  d.getElementById('openMemberTour').click();await tick();let steps=completePractice(current);assert.ok(!steps.includes('booking-snapshot-location'));assert.ok(steps.includes('booking-snapshot-submit'));
+  w.BookingReceipts.getPracticeSnapshotLocationPolicy=async()=>{throw Error('weak network');};
+  d.getElementById('openMemberTour').click();await tick();steps=completePractice(current);assert.ok(steps.includes('booking-snapshot-policy-unknown'));assert.ok(!steps.includes('booking-snapshot-submit'));
+
+  w.BookingReceipts.getPracticeSnapshotLocationPolicy=()=>new Promise(r=>{resolve=r;});
+  d.getElementById('openMemberTour').click();await tick();d.getElementById('memberTourDismiss').click();resolve(true);await tick();
+  assert.equal(dialog.classList.contains('hidden'),true);assert.equal(d.getElementById('memberPractice').children.length,0);
+ }finally{current.dom.window.close();}
+});
+test('R2 event capability change discards active practice; subsequent journey follows new inventory',async()=>{
+ const current=await page({surface:'event',query:''}),{w,dialog}=current,d=w.document;
+ try{
+  await current.ready();
+  w.dispatchEvent(new w.CustomEvent('user-tour:capabilities',{detail:{surface:'event',practiceCapabilities:{ticketTransfer:true}}}));
+  d.getElementById('openMemberTour').click();assert.equal(dialog.classList.contains('hidden'),false);
+  w.dispatchEvent(new w.CustomEvent('user-tour:capabilities',{detail:{surface:'event',practiceCapabilities:{ticketTransfer:false,ticketBinding:true}}}));
+  assert.equal(dialog.classList.contains('hidden'),true);
+  d.getElementById('openMemberTour').click();const steps=completePractice(current);assert.ok(steps.includes('event-bind'));assert.ok(!steps.includes('event-transfer'));
+ }finally{current.dom.window.close();}
+});
+test('R2 shared capture accepts native practice summary Tab toward next control',async()=>{
+ const current=await page({query:''}),{w,dialog}=current,d=w.document;
+ try{
+  await current.ready();w.HTMLElement.prototype.getClientRects=function(){return this.closest('.hidden,[hidden],[inert]')?[]:[{}];};
+  w.eval(fs.readFileSync(path.join(root,'dialog-accessibility.js'),'utf8'));
+  d.getElementById('openMemberTour').click();await tick();
+  const summary=dialog.querySelector('summary');assert.ok(summary);summary.focus();assert.equal(d.activeElement,summary);
+  const e=new w.KeyboardEvent('keydown',{key:'Tab',bubbles:true,cancelable:true});summary.dispatchEvent(e);
+  assert.equal(e.defaultPrevented,false,'common capture must allow Tab past the summary');
+  assert.equal(d.activeElement,summary,'common capture must not return to close button');
+ }finally{w.dispatchEvent(new w.Event('pagehide'));current.dom.window.close();}
 });
 
-test('AC-961-R1: snapshot mode is an actual toggled feature, no camera or uploads are invoked',async()=>{
- const current=await page({surface:'booking',query:''});const {w,dialog}=current;const d=w.document;
+test('R2 actual points transfer qualification changes invalidate practice in both directions without a transfer write',async()=>{
+ const current=await page({surface:'points',query:''}),{w,dialog}=current,d=w.document;
  try{
-  await current.ready();const toggle=d.getElementById('bookingAccessibleToggle'),panel=d.getElementById('bookingAccessiblePanel');toggle.hidden=false;toggle.disabled=false;toggle.classList.remove('hidden');let uploads=0;
-  toggle.addEventListener('click',()=>{toggle.setAttribute('aria-pressed','true');panel.classList.remove('hidden');d.getElementById('bookingDateList').classList.add('hidden');});
-  d.getElementById('bookingAccessibleUpload').addEventListener('click',()=>uploads++);
-  d.getElementById('openMemberTour').click();Array.from(d.querySelectorAll('#memberTourTopics button')).find(b=>b.textContent==='快照預約').click();toggle.click();await tick();
-  assert.equal(panel.classList.contains('hidden'),false);assert.match(dialog.textContent,/快照|收據/);assert.ok(d.getElementById('memberTourFocus').dataset.targetSelector?.includes('bookingAccessiblePanel'),'actual open panel is the target, not the mode toggle');assert.equal(uploads,0);
- }finally{current.dom.window.close()}
-});
-
-test('AC-961-R1: point-card selection by the member moves the tutorial to the real card and no points are consumed',async()=>{
- const current=await page({surface:'points',query:''});const {w,dialog}=current;const d=w.document;
- try{
-  await current.ready();const tabs=d.getElementById('cardTabs'),view=d.getElementById('activeCardView');const first=d.createElement('button');first.type='button';first.textContent='身體卡';const b=d.createElement('button');b.type='button';b.textContent='腳底卡';tabs.append(first,b);let selected=0,firstSelected=0;first.addEventListener('click',()=>firstSelected++);
-  b.addEventListener('click',()=>{selected++;view.classList.remove('hidden');});
-  d.getElementById('openMemberTour').click();Array.from(d.querySelectorAll('#memberTourTopics button')).find(x=>x.textContent==='集點卡與點數').click();assert.match(dialog.textContent,/切換集點卡/);
-  b.click();await tick();assert.equal(selected,1);assert.equal(firstSelected,0);assert.match(dialog.textContent,/查看集點進度/);assert.equal(view.classList.contains('hidden'),false);
- }finally{current.dom.window.close()}
-});
-
-test('AC-961-R1: unrelated real dialog temporarily owns focus, and a feature revocation closes only the guide',async()=>{
- const current=await page({surface:'booking',query:''});const {w,dialog}=current;const d=w.document;
- try{
-  await current.ready();d.getElementById('openMemberTour').click();Array.from(d.querySelectorAll('#memberTourTopics button')).find(x=>x.textContent==='我要預約').click();
-  const notice=d.getElementById('bookingNoticeModal');notice.classList.remove('hidden');await tick();
-  assert.equal(dialog.classList.contains('member-tour-practice-suspended'),true,'unrelated real alert must not be covered');
-  assert.ok(dialog.hidden||dialog.classList.contains('hidden'),'calendar Escape guard must not see suspended guide as a visible dialog');
-  notice.classList.add('hidden');await tick();assert.equal(dialog.classList.contains('member-tour-practice-suspended'),false);assert.equal(dialog.hidden,false,'guide resumes after actual alert closes');
-  w.dispatchEvent(new w.CustomEvent('business:features-changed',{detail:{features:{booking:false}}}));
-  assert.equal(dialog.classList.contains('hidden'),true);assert.equal(dialog.classList.contains('member-tour-practice-suspended'),false);
- }finally{current.dom.window.close()}
-});
-
-test('AC-961-R1 review: interactive booking guide is not a competing dialog for the original Escape guard',async()=>{
- const current=await page({surface:'booking',query:''});const {w,dialog}=current;const d=w.document;
- try{
-  await current.ready();const date=d.createElement('button');date.type='button';d.getElementById('calendarGrid').append(date);
-  const appointment=d.getElementById('appointmentPanel');date.addEventListener('click',()=>appointment.classList.remove('hidden'));
-  d.getElementById('openMemberTour').click();[...d.querySelectorAll('#memberTourTopics button')].find(b=>b.textContent==='我要預約').click();
-  d.getElementById('memberTourNext').click();date.click();await tick();
-  assert.equal(appointment.contains(dialog),true);
-  assert.equal(dialog.matches('[role=dialog],[role=alertdialog]'),false,'existing Escape guard must not consider the active teaching panel an extra dialog');
-  assert.equal(dialog.getAttribute('role'),'region');
- }finally{current.dom.window.close()}
-});
-
-test('AC-961-R1 review: member profile tutorial follows the enabled unified editor',async()=>{
- const current=await page({query:''});const {w,dialog}=current;const d=w.document;
- try{
-  await current.ready();const trigger=d.getElementById('editAllProfileButton'),modal=d.getElementById('allProfileEditModal');
-  trigger.disabled=false;trigger.addEventListener('click',()=>modal.classList.remove('hidden'));
-  d.getElementById('openMemberTour').click();[...d.querySelectorAll('#memberTourTopics button')].find(b=>b.textContent==='會員卡與個人資料').click();
-  for(let i=0;i<2;i++)d.getElementById('memberTourNext').click();
-  assert.match(d.getElementById('memberTourTitle').textContent,/修改會員資料/);
-  trigger.click();await tick();assert.equal(modal.contains(dialog),true);assert.match(d.getElementById('memberTourTitle').textContent,/查看修改欄位/);assert.equal(dialog.hidden,false);
- }finally{current.dom.window.close()}
-});
-
-test('AC-961-R1 review: actual history open change advances after deferred native default action',async()=>{
- const current=await page({surface:'points',query:''});const {w,dialog}=current;const d=w.document;
- try{
-  await current.ready();const history=d.getElementById('ticketHistoryDisclosure');
-  d.getElementById('openMemberTour').click();[...d.querySelectorAll('#memberTourTopics button')].find(b=>b.textContent==='票券與使用紀錄').click();
-  for(let i=0;i<2;i++)d.getElementById('memberTourNext').click();
-  assert.match(d.getElementById('memberTourTitle').textContent,/查看使用紀錄/);
-  // Simulate a default action taking place after the captured click microtask.
-  history.querySelector('summary').addEventListener('click',e=>e.preventDefault(),{once:true});
-  history.querySelector('summary').click();await tick();assert.equal(history.open,false);
-  history.open=true;await tick();
-  assert.match(d.getElementById('memberTourTitle').textContent,/核對紀錄/);
- }finally{current.dom.window.close()}
+  await current.ready();let balance=6,reads=0,writes=0;
+  w.MemberSystem={getSession:()=>({config:{},idToken:'synthetic'}),request:async(_config,_surface,_token,op)=>{if(op!=='points.transfer.options'){writes++;throw Error('unexpected write');}reads++;return {cards:[{cardId:'demo-card',title:'練習卡',balance}]};}};
+  w.fetch=()=>{writes++;throw Error('unexpected network');};
+  w.eval(fs.readFileSync(path.join(root,'points/point-transfer.js'),'utf8'));
+  w.dispatchEvent(new w.CustomEvent('user-tour:ready',{detail:{surface:'points',profile:{...profile(),memberCode:'DEMO-001'}}}));
+  const change=async stamps=>{balance=stamps;w.dispatchEvent(new w.CustomEvent('pointcard:active-changed',{detail:{cardId:'demo-card',title:'練習卡',stamps,transferEligible:true}}));await tick();};
+  const button=d.getElementById('pointTransferButton'),launcher=d.getElementById('openMemberTour'),practice=d.getElementById('memberPractice');
+  await change(6);assert.equal(button.disabled,false,'real transfer is eligible');launcher.click();assert.equal(dialog.classList.contains('hidden'),false);
+  await change(3);assert.equal(dialog.classList.contains('hidden'),false,'same capability keeps practice');
+  await change(0);assert.equal(button.disabled,true,'real reserved balance blocks transfer');assert.equal(dialog.classList.contains('hidden'),true,'withdrawn eligibility clears existing practice');assert.equal(practice.children.length,0);
+  launcher.click();assert.ok(!completePractice(current).includes('points-transfer-result'));
+  launcher.click();assert.equal(dialog.classList.contains('hidden'),false);await change(4);assert.equal(button.disabled,false,'real newly funded transfer is eligible');assert.equal(dialog.classList.contains('hidden'),true,'newly available operation invalidates older practice');assert.equal(practice.children.length,0);
+  const beforeReplay=reads;launcher.click();assert.ok(completePractice(current).includes('points-transfer-result'));assert.equal(reads,beforeReplay,'practice alone adds no real option reads');assert.equal(writes,0);assert.equal(d.getElementById('pointTransferModal').classList.contains('hidden'),true);
+ }finally{current.dom.window.close();}
 });

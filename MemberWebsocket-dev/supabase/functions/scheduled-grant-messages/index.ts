@@ -1,5 +1,6 @@
 import { businessContext, memberSystemFooter } from '../_shared/business-scope.ts';
 import { processNotificationBatches } from '../_shared/notification-batches.mjs';
+import { dispatchMemberJoinAdminNotices } from './member-join-admin-notices.mjs';
 import { withBusinessModule, businessEnv, businessFetch as fetch, serveBusiness } from '../_shared/business-runtime.ts';
 import { createClient, SupabaseClient } from '../_shared/business-runtime.ts';
 import { buildDirectEventAwardFlex } from "./direct-event-award.ts";
@@ -229,12 +230,30 @@ serveBusiness('scheduled-grant-messages',async (request: Request) => {
     return new Response(JSON.stringify({ ok:false,error:"UNAUTHORIZED" }),{ status:401,headers:{ "Content-Type":"application/json","Cache-Control":"no-store" } });
   }
 
+  // Run the separate first-join administrator queue only after the same
+  // dispatch-secret gate and inside a verified merchant context. It does
+  // not consume or rewrite the customer-grant queue, and errors are isolated.
+  const joinContext=businessContext();
+  const joinNotice=joinContext?.id&&joinContext.features?.membership===true
+    ? dispatchMemberJoinAdminNotices(supabase,{
+        context:businessContext,
+        withAdminScope:(run:()=>Promise<void>)=>withBusinessModule('booking',run),
+        // Only a loaded, explicit admin custom credential; no member fallback.
+        adminToken:()=>businessContext()?.notificationCredentials?.admin || '',
+        fetchImpl:fetch,
+      }).catch(()=>({queued:0,claimed:0,sent:0,failed:1,cancelled:0,retry:0,uncertain:0}))
+    : Promise.resolve(null);
+  const withJoinResult=async(body:Json)=>{
+    const memberJoinNotices=await joinNotice;
+    return memberJoinNotices ? {...body,memberJoinNotices} : body;
+  };
+
   // The SQL-first rollout leaves legacy dispatchers on the one-argument RPC.
   const claim = await supabase.rpc("claim_due_grant_messages",{ p_limit:20,p_include_friend_coupon:true,
     ...(businessContext()?{p_include_direct_event_award:true}:{}) });
-  if (claim.error) return new Response(JSON.stringify({ ok:false,error:"CLAIM_FAILED" }),{ status:500,headers:{ "Content-Type":"application/json" } });
+  if (claim.error) return new Response(JSON.stringify(await withJoinResult({ ok:false,error:"CLAIM_FAILED" })),{ status:500,headers:{ "Content-Type":"application/json" } });
   const rows:any[] = Array.isArray(claim.data) ? claim.data : [];
-  if (!rows.length) return new Response(JSON.stringify({ ok:true,claimed:0,sent:0,failed:0 }),{ status:200,headers:{ "Content-Type":"application/json","Cache-Control":"no-store" } });
+  if (!rows.length) return new Response(JSON.stringify(await withJoinResult({ ok:true,claimed:0,sent:0,failed:0 })),{ status:200,headers:{ "Content-Type":"application/json","Cache-Control":"no-store" } });
 
   const legacyToken = await lineToken(supabase);
   const eventLiffUrl = await lineSetting(supabase, "event_ticket_liff_url", DEFAULT_EVENT_LIFF_URL);
@@ -286,7 +305,7 @@ serveBusiness('scheduled-grant-messages',async (request: Request) => {
       await supabase.from("scheduled_grant_messages").update({
         status:terminal ? "failed" : "pending",
         scheduled_for:terminal ? row.scheduled_for : new Date(Date.now() + 2 * 60 * 1000).toISOString(),
-        last_error:"LINE Messaging API 尚未設定。",
+        last_error:"LINE 通知尚未設定。",
         updated_at:new Date().toISOString(),
       }).eq("id",row.id).eq("status","sending");
       await writeAudit(supabase,row,"failed",{ reason:"token_missing",terminal,attemptCount:attempts });
@@ -322,5 +341,5 @@ serveBusiness('scheduled-grant-messages',async (request: Request) => {
     }
   }, (row: any) => String(row.line_user_id || ''));
 
-  return new Response(JSON.stringify({ ok:true,claimed:rows.length,sent,failed }),{ status:200,headers:{ "Content-Type":"application/json","Cache-Control":"no-store" } });
+  return new Response(JSON.stringify(await withJoinResult({ ok:true,claimed:rows.length,sent,failed })),{ status:200,headers:{ "Content-Type":"application/json","Cache-Control":"no-store" } });
 });

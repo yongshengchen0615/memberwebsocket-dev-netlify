@@ -966,3 +966,11 @@
 #bookingAdminQueue .booking-general-collapsible[open] > summary > .booking-line-reply-confirmed {
   display: none;
 }
+
+/* Keep the real cancellation time with the collapsed record metadata. */
+#bookingCancellationReviewList .booking-general-compact-summary > .booking-cancelled-time {
+  display: block;
+  margin: 4px 0 0;
+  font-size: .9em;
+  overflow-wrap: anywhere;
+}

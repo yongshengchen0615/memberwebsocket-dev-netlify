@@ -25,7 +25,7 @@ export async function adminCancellationRecords(
   createError: (status:number,code:string,message:string)=>Error,
   view: 'legacy' | 'requests' | 'history' = 'legacy',
 ): Promise<Json> {
-  let query = supabase.from("bookings").select("id,request_id,status,member_id,cancelled_at,cancellation_reviewed_at,cancellation_decision,booking_date,start_time,end_time,start_at,end_at,total_duration_minutes,member_note,admin_note,cancellation_source_status,cancellation_requested_at,updated_at,contact_source,contact_surname,contact_salutation,contact_phone,technician_id,party_size,members!bookings_member_id_fkey(display_name,member_code,surname,salutation,phone),booking_technicians(name),service_recipient_member_id,recipient:members!bookings_service_recipient_member_id_fkey(salutation)");
+  let query = supabase.from("bookings").select("id,request_id,status,member_id,confirmed_by,confirmed_at,cancelled_at,cancellation_reviewed_at,cancellation_decision,booking_date,start_time,end_time,start_at,end_at,total_duration_minutes,member_note,admin_note,cancellation_source_status,cancellation_requested_at,updated_at,contact_source,contact_surname,contact_salutation,contact_phone,technician_id,party_size,members!bookings_member_id_fkey(display_name,member_code,surname,salutation,phone),booking_technicians(name),service_recipient_member_id,recipient:members!bookings_service_recipient_member_id_fkey(salutation)");
   if (view === 'history') {
     // Same rolling date floor as adminBookings, but only scan cancelled rows
     // and hydrate those rows rather than downloading the entire operations queue.

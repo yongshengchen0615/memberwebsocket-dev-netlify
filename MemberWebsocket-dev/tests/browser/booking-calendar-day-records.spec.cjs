@@ -324,6 +324,52 @@ for(const width of [320,1280])test('restricted member sees reason and existing r
  await page.locator('[data-date="2026-10-30"]').click();await expect(page.locator('#startDayBookingButton')).toBeVisible();
 });
 
+for(const width of [320,390,768,1280])for(const theme of ['light','dark'])test('AC-60-ROUND4: restricted member notice uses readable danger colors '+width+' '+theme,async({page})=>{
+ await page.setViewportSize({width,height:840});
+ await page.addInitScript(()=>{window.fixtureNoShowPolicy={restricted:true,expiresAt:'2026-11-13T00:00:00Z',policy:{enabled:true,thresholdCount:3,lookbackDays:90,durationCount:2,durationUnit:'weeks',graceMinutes:15}};});
+ await page.goto(base+'/booking/');
+ await page.evaluate(value=>document.documentElement.setAttribute('data-theme',value),theme);
+ const notice=page.locator('#bookingRestrictionNotice');
+ await expect(notice).toBeVisible();
+ await expect(notice).toHaveAttribute('role','status');
+ await expect(notice.locator('h3')).toHaveText('因爽約次數已達限制，暫時無法線上預約');
+ await expect(notice.locator('p')).toContainText('到期時間');
+ await expect(notice.locator('p')).toContainText('既有預約與會員權益仍可查詢');
+ const colors=await notice.evaluate(el=>{
+  const s=getComputedStyle(el),root=getComputedStyle(document.documentElement);
+  const toRgb=value=>{
+    const str=value.trim();
+    if(/^#[0-9a-f]{6}$/i.test(str))return str.slice(1).match(/../g).map(x=>parseInt(x,16));
+    return str.match(/\d+(?:\.\d+)?/g).slice(0,3).map(Number);
+  };
+  const lum=value=>toRgb(value).map(x=>x/255).map(x=>x<=0.04045?x/12.92:((x+.055)/1.055)**2.4).reduce((sum,x,i)=>sum+x*[.2126,.7152,.0722][i],0);
+  const ratio=(a,b)=>(Math.max(lum(a),lum(b))+.05)/(Math.min(lum(a),lum(b))+.05);
+  const r=el.getBoundingClientRect();
+  const text=root.getPropertyValue('--theme-danger-text'),bg=root.getPropertyValue('--theme-danger-soft');
+  return {text:toRgb(s.color),heading:toRgb(getComputedStyle(el.querySelector('h3')).color),
+    detail:toRgb(getComputedStyle(el.querySelector('p')).color),border:toRgb(s.borderTopColor),
+    background:toRgb(s.backgroundColor),expectedText:toRgb(text),expectedBackground:toRgb(bg),
+    ratio:ratio(s.color,s.backgroundColor),borderRatio:ratio(s.borderTopColor,getComputedStyle(document.body).backgroundColor),
+    left:r.left,right:r.right,viewport:innerWidth,scrollWidth:el.scrollWidth,clientWidth:el.clientWidth};
+ });
+ expect(colors.text).toEqual(colors.expectedText);
+ expect(colors.heading).toEqual(colors.expectedText);
+ expect(colors.detail).toEqual(colors.expectedText);
+ expect(colors.border).toEqual(colors.expectedText);
+ expect(colors.background).toEqual(colors.expectedBackground);
+ expect(colors.text[0]).toBeGreaterThan(colors.text[1]);
+ expect(colors.background[0]).toBeGreaterThan(colors.background[1]);
+ expect(colors.ratio).toBeGreaterThanOrEqual(4.5);
+ expect(colors.borderRatio).toBeGreaterThanOrEqual(3);
+ expect(colors.left).toBeGreaterThanOrEqual(-1);
+ expect(colors.right).toBeLessThanOrEqual(colors.viewport+1);
+ expect(colors.scrollWidth).toBeLessThanOrEqual(colors.clientWidth+1);
+ await expect(page.locator('#bookingDateListTitle')).toHaveText('我的預約紀錄');
+ await page.evaluate(()=>{window.fixtureNoShowPolicy.restricted=false;window.fixturePolicyRefresh();});
+ await expect(notice).toHaveCount(0);
+ await expect(page.locator('#bookingDateListTitle')).toHaveText('可預約日期');
+});
+
 test('active no-show restriction expires in already-open member page without another bootstrap',async({page})=>{
  await page.addInitScript(()=>{window.fixtureNoShowPolicy={restricted:true,expiresAt:'2026-10-30T00:00:06Z',policy:{enabled:true,thresholdCount:3,lookbackDays:90,durationCount:2,durationUnit:'weeks',graceMinutes:15}};});
  await page.goto(base+'/booking/');

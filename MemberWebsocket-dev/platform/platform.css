@@ -336,7 +336,7 @@ html[data-workspace="merchant"] input::placeholder,html[data-workspace="merchant
   gap: .3rem;
 }
 .root-settings-vacation-days button { min-block-size: 2.75rem; padding: .25rem; }
-.root-settings-vacation-days button[aria-pressed="true"] { background: var(--ink, #22364b); color: #fff; }
+.root-settings-vacation-days button[aria-pressed="true"] { background: var(--platform-primary, #22364b); color: var(--platform-on-primary, #fff); }
 .root-settings-vacation-days button[data-changed="true"] { outline: 2px dashed currentColor; outline-offset: -4px; }
 
 .root-mobilerun-settings{width:min(640px,calc(100% - 24px));min-width:0;overflow-wrap:anywhere}
@@ -371,17 +371,3 @@ html[data-workspace="merchant"] input::placeholder,html[data-workspace="merchant
 .root-mobilerun-settings .mobilerun-quota-adjust input{width:100%;min-width:0;box-sizing:border-box}
 .root-mobilerun-settings .mobilerun-quota-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .root-mobilerun-settings .mobilerun-quota-actions button{min-width:0;min-height:44px;white-space:normal}
-
-.root-mobilerun-settings .mobilerun-reply-section summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:center;gap:8px;overflow-wrap:anywhere}
-.root-mobilerun-settings .mobilerun-reply-section summary::before{content:"＋"}
-.root-mobilerun-settings .mobilerun-reply-section[open] summary::before{content:"−"}
-.root-mobilerun-settings .mobilerun-reply-form{display:grid;gap:12px;margin-top:16px;min-width:0}
-.root-mobilerun-settings .mobilerun-reply-form fieldset{min-width:0;display:grid;gap:12px;border:1px solid var(--platform-border-strong);border-radius:8px;padding:12px}
-.root-mobilerun-settings .mobilerun-reply-form input[type="number"]{width:100%;min-width:0;box-sizing:border-box}
-.root-mobilerun-settings .mobilerun-reply-form .form-actions button{min-height:44px;white-space:normal}
-
-/* Semantic review list: visible wording and status, not color alone. */
-.root-mobilerun-settings .mobilerun-reply-records{display:grid;gap:10px;min-width:0}
-.root-mobilerun-settings .mobilerun-reply-record{display:grid;gap:8px;min-width:0;border:1px solid var(--platform-border-strong);border-radius:8px;padding:12px;overflow-wrap:anywhere}
-.root-mobilerun-settings .mobilerun-reply-record p,.root-mobilerun-settings .mobilerun-reply-record small{margin:0;min-width:0;overflow-wrap:anywhere}
-.root-mobilerun-settings .mobilerun-reply-record .mobilerun-confirm,.root-mobilerun-settings .mobilerun-reply-record button{min-height:44px;white-space:normal}

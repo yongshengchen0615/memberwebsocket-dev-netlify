@@ -85,6 +85,7 @@ async function start(consentRequired, options = {}) {
   if(options.loadTour){
     Object.defineProperty(w.crypto,'subtle',{value:require('node:crypto').webcrypto.subtle});
     w.TextEncoder=TextEncoder;
+    w.eval(fs.readFileSync(path.join(root,'user-practice.js'),'utf8'));
     w.eval(fs.readFileSync(path.join(root,'user-tour.js'),'utf8'));
     w.document.dispatchEvent(new w.Event('DOMContentLoaded'));
   }
@@ -331,17 +332,17 @@ test('realtime member view transitions keep the actual manual tutorial reachable
   const launcher=get(view).querySelector('[data-user-tour-open]')||get('openMemberTour');
   launcher.click();
   assert.equal(get('memberTourDialog').classList.contains('hidden'),false,view);
-  assert.ok([...doc.querySelectorAll('#memberTourTopics button')].some(b=>b.textContent===title));
+  assert.equal(get('memberPractice').dataset.step,title);assert.equal(doc.querySelector('#memberTourTopics'),null);
   get('memberTourDismiss').click();
  };
  try{
-  open('memberView','會員卡與個人資料');
+  open('memberView','member-pass');
   next={profile:current,terms,consentRequired:true};await update();
-  open('termsRenewView','閱讀新版條款');
+  open('termsRenewView','terms-read');
   next={profile:current,terms,consentRequired:false};await update();
-  open('memberView','會員卡與個人資料');
+  open('memberView','member-pass');
   next={profile:{...current,profileComplete:false,membershipRequired:true},terms,consentRequired:false};await update();
-  open('profileSetupView','加入會員');
+  open('profileSetupView','setup-profile');
   assert.equal(calls.filter(c=>c.action==='user.member.terms.accept'||c.action==='user.member.profile.save').length,0);
  }finally{dom.window.close()}
 });
@@ -370,5 +371,55 @@ test('AC898-008: actual enrollment page prevents an unavailable SMS region, norm
   assert.equal(send.disabled,true);
   send.click();
   assert.equal(calls.filter(c=>c.action==='user.member.phone.send').length,1);
+ }finally{dom.window.close();}
+});
+
+test('AC444-001 first missing signup field returns focus and highlights its entire group without a write',async()=>{
+ const pending={profileComplete:false,membershipRequired:true};
+ const {dom,w,calls}=await start(false,{profile:pending});
+ try{
+  const el=id=>w.document.getElementById(id);
+  const form=el('profileForm'),scrolls=[];
+  w.HTMLElement.prototype.scrollIntoView=function(){scrolls.push(this)};
+  const submit=()=>form.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
+  const change=(id,value)=>{const f=el(id);f.value=value;f.dispatchEvent(new w.Event('input',{bubbles:true}));f.dispatchEvent(new w.Event('change',{bubbles:true}));};
+  const expectError=(id,groupClass,pattern)=>{
+   const field=el(id);
+   assert.equal(w.document.activeElement,field);
+   assert.equal(field.getAttribute('aria-invalid'),'true');
+   assert.ok(field.closest(groupClass).classList.contains('join-field-invalid'));
+   const message=el('profileInlineValidation');
+   assert.ok(field.closest(groupClass).contains(message));
+   assert.match(message.textContent,pattern);
+   assert.ok(field.getAttribute('aria-describedby').split(/\s+/).includes(message.id));
+   assert.equal(calls.filter(c=>c.action==='user.member.profile.save').length,0);
+   assert.equal(scrolls.at(-1),field.closest(groupClass));
+  };
+  submit();expectError('profileSurname','.profile-field',/姓氏/);
+  change('profileSurname','王');assert.notEqual(el('profileSurname').getAttribute('aria-invalid'),'true');
+  submit();expectError('profileSalutation','.profile-field',/稱謂/);
+  change('profileSalutation','mr');submit();expectError('profileBirthdayPickerButton','.profile-field',/生日/);
+  assert.ok(el('profileBirthdayPickerButton').getAttribute('aria-describedby').includes('profileBirthdayHint'));
+  change('profileBirthday','1990-01-15');submit();expectError('profilePhone','.profile-field',/電話號碼/);
+  change('profilePhone','0912345678');submit();expectError('joinTermsAccepted','.terms-box',/同意會員條款/);
+  assert.equal(form.querySelectorAll('.join-field-invalid').length,1);
+ }finally{dom.window.close();}
+});
+
+test('AC444-002 OTP signup focuses the usable action or phone when cooldown disables it',async()=>{
+ const pending={profileComplete:false,membershipRequired:true};
+ const {dom,w,calls}=await start(false,{profile:pending,bootstrapResult:()=>({profile:pending,terms,phoneVerificationRequired:true})});
+ try{
+  const el=id=>w.document.getElementById(id);
+  el('profileSurname').value='王';el('profileSalutation').value='mr';el('profileBirthday').value='1990-01-15';el('profilePhone').value='0912345678';
+  const submit=()=>el('profileForm').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
+  submit();
+  assert.equal(w.document.activeElement,el('profilePhoneSendCodeButton'));
+  assert.match(el('profileInlineValidation').textContent,/先發送/);
+  el('profilePhoneSendCodeButton').disabled=true;
+  submit();
+  assert.equal(w.document.activeElement,el('profilePhone'));
+  assert.equal(el('profilePhone').getAttribute('aria-invalid'),'true');
+  assert.equal(calls.filter(c=>c.action==='user.member.phone.send'||c.action==='user.member.profile.save').length,0);
  }finally{dom.window.close();}
 });

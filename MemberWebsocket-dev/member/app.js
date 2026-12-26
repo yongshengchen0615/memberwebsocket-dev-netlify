@@ -6,16 +6,19 @@
   const els = {};
   let cardOpenRecorded = false;
   let avatarRenderVersion = 0;
+  let joinFieldError = null;
   const LOGIN_PROGRESS_TICK_MS = 650;
   let loginProgressTimer = null;
   let loginProgressValue = 8;
 
   window.addEventListener('DOMContentLoaded', () => {
     window.MemberSystem.bindDialogKeyboard();
-    ['app', 'loadingView', 'loadingProgress', 'loadingProgressBar', 'loadingProgressText', 'loadingStatus', 'errorView', 'errorTitle', 'errorMessage', 'retryButton', 'profileSetupView', 'profileForm', 'profileBirthday', 'profileBirthdayDisplay', 'profileBirthdayPickerButton', 'profileBirthdayPickerModal', 'profileBirthdayPickerTitle', 'closeProfileBirthdayPicker', 'cancelProfileBirthdayPicker', 'confirmProfileBirthdayPicker', 'profileBirthdayPickerMessage', 'profileBirthdayYear', 'profileBirthdayMonth', 'profileBirthdayDay', 'profileCountryCode', 'profilePhone', 'profilePhoneVerification', 'profilePhoneSendCodeButton', 'profilePhoneCode', 'profilePhoneVerificationMessage', 'profileFormMessage', 'joinTermsSummary', 'joinTermsTitle', 'joinTermsBody', 'joinTermsAccepted', 'termsRenewView', 'renewTermsForm', 'renewTermsSummary', 'renewTermsTitle', 'renewTermsBody', 'renewTermsAccepted', 'renewTermsMessage', 'renewTermsButton', 'saveProfileButton', 'refreshProfileButton', 'memberView', 'memberPass', 'brandName', 'displayName', 'memberStatus', 'memberInitial', 'memberName', 'memberTier', 'joinedAt', 'memberBirthday', 'memberPhone', 'membershipProgress'].forEach((id) => { els[id] = document.getElementById(id); });
+    ['app', 'loadingView', 'loadingProgress', 'loadingProgressBar', 'loadingProgressText', 'loadingStatus', 'errorView', 'errorTitle', 'errorMessage', 'retryButton', 'profileSetupView', 'profileForm', 'profileSurname', 'profileSalutation', 'profileBirthday', 'profileBirthdayDisplay', 'profileBirthdayPickerButton', 'profileBirthdayPickerModal', 'profileBirthdayPickerTitle', 'closeProfileBirthdayPicker', 'cancelProfileBirthdayPicker', 'confirmProfileBirthdayPicker', 'profileBirthdayPickerMessage', 'profileBirthdayYear', 'profileBirthdayMonth', 'profileBirthdayDay', 'profileCountryCode', 'profilePhone', 'profilePhoneVerification', 'profilePhoneSendCodeButton', 'profilePhoneCode', 'profilePhoneVerificationMessage', 'profileFormMessage', 'joinTermsSummary', 'joinTermsTitle', 'joinTermsBody', 'joinTermsAccepted', 'termsRenewView', 'renewTermsForm', 'renewTermsSummary', 'renewTermsTitle', 'renewTermsBody', 'renewTermsAccepted', 'renewTermsMessage', 'renewTermsButton', 'saveProfileButton', 'refreshProfileButton', 'memberView', 'memberPass', 'brandName', 'displayName', 'memberStatus', 'memberInitial', 'memberName', 'memberTier', 'joinedAt', 'memberBirthday', 'memberPhone', 'membershipProgress'].forEach((id) => { els[id] = document.getElementById(id); });
     els.retryButton.addEventListener('click', () => window.location.reload());
     els.refreshProfileButton.addEventListener('click', () => window.location.reload());
     els.profileForm.addEventListener('submit', saveProfile);
+    els.profileForm.addEventListener('input', clearJoinErrorOnEdit);
+    els.profileForm.addEventListener('change', clearJoinErrorOnEdit);
     els.profilePhoneSendCodeButton.addEventListener('click', sendPhoneVerificationCode);
     els.profilePhone.addEventListener('input', resetPhoneVerificationForChangedNumber);
     els.profileCountryCode.addEventListener('change', resetPhoneVerificationForChangedNumber);
@@ -451,21 +454,26 @@
   async function saveProfile(event) {
     event.preventDefault();
     if (state.profileSaveLocked) return showUncertainSaveMessage();
+    clearJoinFieldError();
     hideMessage();
+    const surname=String(els.profileSurname.value || '').trim();
+    const salutation=String(els.profileSalutation.value || '');
+    if (!surname || surname.length>40) return showJoinFieldError(els.profileSurname,'請填寫姓氏。');
+    if (!['mr','ms'].includes(salutation)) return showJoinFieldError(els.profileSalutation,'請選擇稱謂。');
     const birthday = String(els.profileBirthday.value || '').trim();
     const phone = window.MemberPhone?.compose(els.profileCountryCode.value, els.profilePhone.value) || '';
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(birthday)) return showMessage('請填寫正確的生日。');
-    if (!phone) return showMessage('請選擇國碼並填寫正確的電話號碼。');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(birthday)) return showJoinFieldError(els.profileBirthdayPickerButton,'請填寫正確的生日。');
+    if (!phone) return showJoinFieldError(els.profileCountryCode.value ? els.profilePhone : els.profileCountryCode,'請選擇國碼並填寫正確的電話號碼。');
     if (state.phoneVerificationRequired) {
       const smsError = window.MemberPhone?.smsValidationMessage?.(phone, state.profile?.phoneVerificationCountryCodes);
-      if (smsError) return showMessage(smsError);
-      if (state.phoneOtpSentTo !== phone) return showMessage('請先發送此手機號碼的簡訊驗證碼。');
+      if (smsError) return showJoinFieldError(smsError.includes('尚未開放') ? els.profileCountryCode : els.profilePhone, smsError);
+      if (state.phoneOtpSentTo !== phone) return showJoinFieldError(els.profilePhoneSendCodeButton,'請先發送此手機號碼的簡訊驗證碼。');
       if (!/^[0-9]{6}$/.test(String(els.profilePhoneCode.value || '').trim())) {
-        return showMessage('請輸入收到的簡訊驗證碼。');
+        return showJoinFieldError(els.profilePhoneCode,'請輸入收到的簡訊驗證碼。');
       }
     }
     if (!state.terms) return showMessage('目前尚無有效會員條款，請稍後再試或聯繫管理員。');
-    if (!els.joinTermsAccepted.checked) return showMessage('請閱讀並勾選同意會員條款。');
+    if (!els.joinTermsAccepted.checked) return showJoinFieldError(els.joinTermsAccepted,'請閱讀並勾選同意會員條款。');
     if (state.termsCheckPromise) {
       const stillCurrent = await state.termsCheckPromise;
       if (!stillCurrent || !els.joinTermsAccepted.checked) return;
@@ -480,7 +488,7 @@
           : '目前尚無有效會員條款，請稍後再試或聯繫管理員。');
         return;
       }
-      const result = await window.MemberSystem.request(state.config, 'member', state.idToken, 'user.member.profile.save', { birthday, phone, surname: String(document.getElementById('profileSurname').value || '').trim(), salutation: document.getElementById('profileSalutation').value, termsId: state.terms.id, termsVersion: state.terms.version, accepted: true, ...(state.phoneVerificationRequired ? { otpCode: String(els.profilePhoneCode.value || '').trim() } : {}) });
+      const result = await window.MemberSystem.request(state.config, 'member', state.idToken, 'user.member.profile.save', { birthday, phone, surname, salutation, termsId: state.terms.id, termsVersion: state.terms.version, accepted: true, ...(state.phoneVerificationRequired ? { otpCode: String(els.profilePhoneCode.value || '').trim() } : {}) });
       state.profile = result.profile || {};
       if (await returnAfterJoin(state.profile)) return;
       renderProfile(state.profile);
@@ -504,7 +512,14 @@
           showMessage('會員條款已更新，但最新內容載入失敗，請重新整理後再試。');
         }
       } else {
-        showMessage(error && error.message || '資料暫時無法儲存，請稍後再試。');
+        const field=({INVALID_SURNAME:els.profileSurname,INVALID_SALUTATION:els.profileSalutation,
+          INVALID_BIRTHDAY:els.profileBirthdayPickerButton,INVALID_PHONE:els.profilePhone,
+          PHONE_COUNTRY_UNAVAILABLE:els.profileCountryCode,PHONE_MOBILE_REQUIRED:els.profilePhone,
+          TERMS_CONSENT_REQUIRED:els.joinTermsAccepted,PHONE_OTP_INVALID:els.profilePhoneCode,
+          PHONE_OTP_EXPIRED:els.profilePhoneSendCodeButton})[error?.code];
+        const message=error?.message || '資料暫時無法儲存，請稍後再試。';
+        if (field && !field.closest('.hidden')) showJoinFieldError(field,message);
+        else showMessage(message);
       }
     } finally {
       finishFeedback?.();
@@ -656,6 +671,43 @@
 
   function setSaving(saving) { els.saveProfileButton.disabled = saving || state.profileSaveLocked || !state.terms; els.saveProfileButton.textContent = saving ? '加入中…' : state.profileSaveLocked ? '請重新整理確認' : state.phoneVerificationRequired ? '驗證手機並加入會員' : verifiedJoinReturn() ? '加入會員並返回原入口' : '加入會員並開啟會員卡'; }
   function showUncertainSaveMessage() { showMessage('無法確認資料是否已儲存。請先重新整理確認；在確認前請勿再次送出。'); els.refreshProfileButton.classList.remove('hidden'); els.saveProfileButton.disabled = true; els.saveProfileButton.textContent = '請重新整理確認'; }
+  function clearJoinFieldError() {
+    if (!joinFieldError) return;
+    const {control,group,inline,oldDescription,oldInvalid}=joinFieldError;
+    group.classList.remove('join-field-invalid');
+    if (oldDescription === null) control.removeAttribute('aria-describedby');
+    else control.setAttribute('aria-describedby',oldDescription);
+    if (oldInvalid === null) control.removeAttribute('aria-invalid');
+    else control.setAttribute('aria-invalid',oldInvalid);
+    inline.remove();
+    joinFieldError=null;
+  }
+  function clearJoinErrorOnEdit(event) {
+    if (!joinFieldError?.group.contains(event.target)) return;
+    const message=joinFieldError.message;
+    clearJoinFieldError();
+    if (els.profileFormMessage.textContent===message) hideMessage();
+  }
+  function showJoinFieldError(control,message) {
+    if (control === els.profilePhoneSendCodeButton && control.disabled) control=els.profilePhone;
+    clearJoinFieldError();
+    showMessage(message);
+    const group=control?.closest('.profile-field,.terms-box');
+    if (!group) return;
+    const inline=document.createElement('p');
+    inline.id='profileInlineValidation';
+    inline.className='join-field-validation';
+    inline.textContent=message;
+    group.append(inline);
+    const oldDescription=control.getAttribute('aria-describedby');
+    const oldInvalid=control.getAttribute('aria-invalid');
+    control.setAttribute('aria-describedby',[oldDescription,inline.id].filter(Boolean).join(' '));
+    control.setAttribute('aria-invalid','true');
+    group.classList.add('join-field-invalid');
+    joinFieldError={control,group,inline,oldDescription,oldInvalid,message};
+    control.focus({preventScroll:true});
+    group.scrollIntoView?.({block:'center',inline:'nearest',behavior:window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
+  }
   function showMessage(message) { els.profileFormMessage.textContent = message; els.profileFormMessage.classList.remove('hidden'); }
   function hideMessage() { els.profileFormMessage.textContent = ''; els.profileFormMessage.classList.add('hidden'); if (!state.profileSaveLocked) els.refreshProfileButton.classList.add('hidden'); }
 

@@ -203,7 +203,7 @@ const SQL_ERRORS = {
   RELAY_ROUTE_INVALID:[400,'請確認轉傳模式與查詢條件。'],
   RELAY_DESTINATIONS_INVALID:[400,'請輸入不重複且不超過 120 個字的聊天室名稱。'],
   PLATFORM_TENANT_NOT_FOUND:[404,'找不到商家。'], PLATFORM_PROVISIONING_REQUIRED:[409,'商家尚未完成獨立資料環境驗證。'],
-  PLATFORM_SUPABASE_ONLY_APPROVAL:[403,'Platform 管理權限只能由 Supabase 管理者修改。'],
+  PLATFORM_SUPABASE_ONLY_APPROVAL:[403,'此權限只能由負責系統維護的授權管理者調整，無法在此頁操作。'],
   PLATFORM_ROOT_REQUIRED:[403,'只有最高管理員可以核准或撤銷 Platform 管理權。'],
   PLATFORM_SELF_OR_ROOT_REVIEW_FORBIDDEN:[403,'不可核准自己或變更最高管理員權限。'],
   PLATFORM_ACCESS_REQUEST_NOT_FOUND:[404,'找不到待審核的 Platform 管理員登入紀錄。'],
@@ -231,7 +231,7 @@ const SQL_ERRORS = {
   INVALID_SERVICE_ITEMS:[400,'請確認服務項目與數量。'],
   SERVICE_GRANT_PREVIEW_STALE:[409,'服務項目或集點規則已變更，請重新預覽。'],
   PLATFORM_REMOVAL_SCOPE_INVALID:[409,'資料歸屬無法安全確認，已停止移除。'],
-  PLATFORM_INVALID_INPUT:[400,'商家資料格式不正確。'], PLATFORM_APPLICATION_NOT_FOUND:[404,'找不到管理員申請。'], PLATFORM_APPLICATION_REVIEWED:[409,'申請已完成審核。'], PLATFORM_APPLICATION_NOT_APPROVED:[403,'申請尚未通過審核。'], PLATFORM_CREDENTIALS_REQUIRED:[400,'請完整設定 LINE 伺服器憑證。'], PLATFORM_IMMUTABLE_IDENTITY:[409,'已建立商家的代碼與管理員身分不可直接更換。'],
+  PLATFORM_INVALID_INPUT:[400,'商家資料格式不正確。'], PLATFORM_APPLICATION_NOT_FOUND:[404,'找不到管理員申請。'], PLATFORM_APPLICATION_REVIEWED:[409,'申請已完成審核。'], PLATFORM_APPLICATION_NOT_APPROVED:[403,'申請尚未通過審核。'], PLATFORM_CREDENTIALS_REQUIRED:[400,'請完整設定 LINE 通知憑證。'], PLATFORM_IMMUTABLE_IDENTITY:[409,'已建立商家的代碼與管理員身分不可直接更換。'],
 };
 export function databaseError(error) {
   for (const [code,[status,message]] of Object.entries(SQL_ERRORS)) if (String(error?.message || '').includes(code)) return new PlatformError(status,code,message);
@@ -740,7 +740,8 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
               p_slug:tenant.business,p_session_hash:digest,p_date:body.date,
             });
             if(result.error)throw databaseError(result.error);
-            return json({ok:true,data:result.data});
+            const data=result.data;
+            return json({ok:true,data});
           }
           if(bookingServiceRead||bookingServiceEdit){
             const args={p_slug:tenant.business,p_session_hash:digest};
@@ -2295,42 +2296,10 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         }
         return json({ok:true,data:{profile:{displayName:identity.displayName},features:FEATURES,...workspace}});
       }
-      if(body.action==='platform.root.mobilerun.reply.label'){
-        if(publicSupabaseUrl!=='https://bmwhojszsnxliekkhrka.supabase.co')
-          throw new PlatformError(404,'ACTION_NOT_FOUND','LINE 預約回覆辨識僅在測試環境開放。');
-        if(Object.keys(body).some(key=>!['action','idToken','tenantId','recordId','revision','confirmed'].includes(key))||
-          !validId(body.tenantId)||!validId(body.recordId)||!validId(body.revision)||typeof body.confirmed!=='boolean')
-          throw new PlatformError(400,'RELAY_REPLY_INVALID','請確認回覆標記。');
-        const auth=await db.rpc('platform_is_super_admin',{p_actor:actor});
-        if(auth.error)throw databaseError(auth.error);
-        if(auth.data!==true)throw new PlatformError(403,'PLATFORM_ADMIN_REQUIRED','僅總管理員可校正回覆。');
-        const result=await db.rpc('platform_mobilerun_reply_review_label',{p_actor:actor,p_tenant:body.tenantId,p_record:body.recordId,p_revision:body.revision,p_confirmed:body.confirmed});
-        if(result.error)throw databaseError(result.error);
-        return json({ok:true,data:result.data});
-      }
-      if(['platform.mobilerun.reply.read','platform.mobilerun.reply.save','platform.root.mobilerun.reply.read','platform.root.mobilerun.reply.save'].includes(body.action)){
-        if(publicSupabaseUrl!=='https://bmwhojszsnxliekkhrka.supabase.co')
-          throw new PlatformError(404,'ACTION_NOT_FOUND','LINE 預約回覆辨識僅在測試環境開放。');
-        const root=body.action.startsWith('platform.root.'),save=body.action.endsWith('.save');
-        if(root){
-          const auth=await db.rpc('platform_is_super_admin',{p_actor:actor});
-          if(auth.error)throw databaseError(auth.error);
-          if(auth.data!==true)throw new PlatformError(403,'PLATFORM_ADMIN_REQUIRED','僅總管理員可管理商家。');
-        }
-        const tenantId=root?body.tenantId:scopedMerchantId;
-        const allowed=new Set(['action','idToken',root?'tenantId':'business',...(save?['enabled','intervalMinutes','destinations','revision']:[])]);
-        if(!validId(tenantId)||Object.keys(body).some(key=>!allowed.has(key))||
-          (save&&(typeof body.enabled!=='boolean'||!Number.isInteger(body.intervalMinutes)||body.intervalMinutes<1||body.intervalMinutes>1440||
-            (body.destinations!==undefined&&(!Array.isArray(body.destinations)||body.destinations.length>20||body.destinations.some(id=>!validId(id))||
-            new Set(body.destinations).size!==body.destinations.length))||(body.revision!==null&&!validId(body.revision)))))
-          throw new PlatformError(400,'RELAY_REPLY_INVALID','請確認聊天室與檢查分鐘數。');
-        const result=await db.rpc('platform_mobilerun_reply_settings',{
-          p_actor:actor,p_tenant:tenantId,p_issued_at:new Date(identity.issuedAtMs).toISOString(),
-          p_root:root,p_action:save?'save':'read',p_enabled:save?body.enabled:null,p_interval:save?body.intervalMinutes:null,
-          p_destinations:save?(body.destinations??null):null,p_revision:save?body.revision:null
-        });
-        if(result.error)throw databaseError(result.error);
-        return json({ok:true,data:result.data});
+      // A cached client must not reactivate or read a withdrawn feature.
+      if(['platform.mobilerun.reply.read','platform.mobilerun.reply.save','platform.root.mobilerun.reply.read',
+          'platform.root.mobilerun.reply.save','platform.root.mobilerun.reply.label'].includes(body.action)){
+        throw new PlatformError(410,'RELAY_REPLY_RETIRED','此功能目前暫不開放。');
       }
       if (body.action === 'platform.settings.access') {
         const settings=await scopedSettings();
@@ -3875,7 +3844,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
       // platform_private.super_admins.enabled in the Table Editor.
       if (body.action === 'platform.operator.review') {
         throw new PlatformError(403,'PLATFORM_SUPABASE_ONLY_APPROVAL',
-          'Platform 管理權限只能由 Supabase 管理者修改。');
+          '此權限只能由負責系統維護的授權管理者調整，無法在此頁操作。');
       }
       if (body.action === 'platform.application.approve') {
         if (!uuid.test(body.requestId || '') || !uuid.test(body.applicationId || ''))
