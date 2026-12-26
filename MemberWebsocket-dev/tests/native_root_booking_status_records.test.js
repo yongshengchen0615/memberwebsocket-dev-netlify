@@ -65,6 +65,7 @@ test('status records retain the ordinary date windows, avoid duplicate bookings 
    assert.equal(today,'2026-12-21');assert.equal(offset,-7);return '2026-12-14';
   },
   mapDatabaseError:err=>err,
+  readLineReplyMemberNotices:(await import('../supabase/functions/_shared/line-reply-member-notice-records.mjs')).readLineReplyMemberNotices,
   hydrateBookings:async(db,rows)=>{
    db.slices.push(rows.map(row=>row.id));
    return rows.map(row=>({bookingId:row.id,status:row.status,requestId:'not-part-of-this-screen'}));
@@ -142,12 +143,12 @@ test('retired recognition no longer queries history or returns a UI label; ordin
    return q;
   };return q;
  }};
- const context=vm.createContext({taipeiDate:()=> '2026-12-24',addDays:()=> '2026-12-17',
+ const context=vm.createContext({readLineReplyMemberNotices:(await import('../supabase/functions/_shared/line-reply-member-notice-records.mjs')).readLineReplyMemberNotices,taipeiDate:()=> '2026-12-24',addDays:()=> '2026-12-17',
   hydrateBookings:async(db,rows)=>rows.map(r=>({bookingId:r.id,status:r.status,requestId:'private'})),mapDatabaseError:e=>e});
  vm.runInContext(stripTypeScriptTypes(source.slice(source.indexOf('type AdminBookingRecordView'),source.indexOf('async function adminBookingSummary('))),context);
  for(const view of ['confirmed','all',undefined]){
   const output=await context.adminBookings(db,view);
-  assert.equal(output.some(b=>Object.hasOwn(b,'lineReplyConfirmed')),false);assert.ok(output.some(b=>b.bookingId===ids[0]));
+  assert.equal(output.some(b=>Object.hasOwn(b,'lineReplyConfirmed')||Object.hasOwn(b,'lineReplyMemberNotices')),false);assert.ok(output.some(b=>b.bookingId===ids[0]));
   for(const row of output)assert.equal(JSON.stringify(row).includes(actor),false);
  }
  auditError=true;

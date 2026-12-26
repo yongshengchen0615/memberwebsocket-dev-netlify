@@ -25,7 +25,7 @@ test.beforeAll(async()=>{
     const events=document.getElementById('eventList');if(events){events.innerHTML='<article class="event-ticket"><h3>QA 活動票券</h3><button type="button">查看並使用</button></article>';events.querySelector('button').addEventListener('click',()=>document.getElementById('ticketModal').classList.remove('hidden'));}
     const profile={lineUserId:new URL(location.href).searchParams.get('account')||'QA-A',profileComplete:true,membershipRequired:false,memberCode:'AAAA',inviteCode:'AAAA000000'};
     window.dispatchEvent(new CustomEvent('${surface==='member'?'member-profile-ready':surface==='booking'?'booking:member-loaded':'p2-unused'}',{detail:{profile}}));window.dispatchEvent(new CustomEvent('user-tour:ready',{detail:{surface:'${surface}',profile}}));},0));`;
-   fixtures.set(surface,fixture);html=html.replace('</body>',`${surface==='booking'?'<script src="/business-context.js"></script>':''}<script src="/p2-fixture.js?surface=${surface}"></script>${surface==='booking'?'<script src="/booking/booking-accessible.js"></script>':''}<script src="/user-tour.js"></script>${surface==='event'?'':''+(surface==='member'?'<script src="/member/member-growth.js"></script><script src="/member/member-friends.js"></script>':'')+'<script src="/qr-scan-dialog.js"></script><script src="/dialog-accessibility.js"></script>'}</body>`);
+   fixtures.set(surface,fixture);html=html.replace('</body>',`${surface==='booking'?'<script src="/business-context.js"></script>':''}<script src="/p2-fixture.js?surface=${surface}"></script>${surface==='booking'?'<script src="/booking/booking-accessible.js"></script>':''}<script src="/user-practice.js"></script><script src="/user-tour.js"></script>${surface==='event'?'':''+(surface==='member'?'<script src="/member/member-growth.js"></script><script src="/member/member-friends.js"></script>':'')+'<script src="/qr-scan-dialog.js"></script><script src="/dialog-accessibility.js"></script>'}</body>`);
    res.writeHead(200,{'Content-Type':'text/html'});res.end(html);return;
   }
   if(url.pathname==='/p2-fixture.js'){res.writeHead(200,{'Content-Type':'text/javascript'});res.end(fixtures.get(url.searchParams.get('surface')));return;}
@@ -35,33 +35,40 @@ test.beforeAll(async()=>{
 });
 test.afterAll(async()=>new Promise(r=>server.close(r)));
 test.beforeEach(async({page})=>page.route('https://**',r=>r.abort()));
-for(const surface of ['booking','event'])for(const [width,theme] of [[320,'light'],[390,'dark'],[768,'light'],[1280,'light'],[1280,'dark'],[1440,'dark']])test('tour '+surface+' '+width+' '+theme+' target stays clear and opt-out survives replay',async({page},info)=>{
+async function advancePractice(page,visited=new Set(),limit=110){
+ const panel=page.locator('#memberPractice');
+ for(let i=0;i<limit&&await panel.isVisible();i++){
+  const id=await panel.getAttribute('data-step');visited.add(id);
+  for(const summary of await panel.locator('details:not([open]) > summary').all())await summary.click();
+  if(await panel.locator('[data-field="otp"]').count())await panel.getByRole('button',{name:'發送簡訊驗證碼（模擬）'}).click();
+  for(const field of await panel.locator('[data-field]').all()){
+   if(!await field.isVisible())continue;
+   if(await field.locator('[data-birthday-open]').count()){
+    await field.locator('[data-birthday-open]').click();for(const [part,value] of [['year','1990'],['month','06'],['day','15']])await field.locator('[data-date-part="'+part+'"]').selectOption(value);await field.locator('[data-birthday-confirm]').click();continue;
+   }
+   const c=field.locator('input');
+   if(await c.count()){if(await c.getAttribute('type')==='checkbox')await c.check();else await c.fill({surname:'王',birthday:'1990-06-15',phone:'0912000000',reason:'練習修改會員資料',friendCode:'DEMO-002',amount:'2',otp:'123456',note:'練習'}[await field.getAttribute('data-field')]||'sample');}
+   else if(await field.locator('select').count())await field.locator('select').selectOption({index:1});
+   else await field.locator('button:not([hidden]):not(:disabled)').first().click();
+  }
+  await panel.locator('.member-practice-actions button').last().click();
+ }
+ await expect(panel).toBeHidden();return visited;
+}
+for(const surface of ['booking','event'])for(const [width,theme] of [[320,'light'],[390,'dark'],[768,'light'],[1280,'light'],[1280,'dark'],[1440,'dark']])test('tour '+surface+' '+width+' '+theme+' isolated modal fits and opt-out survives replay',async({page},info)=>{
  await page.setViewportSize({width,height:844});await page.addInitScript(theme=>document.addEventListener('DOMContentLoaded',()=>document.documentElement.dataset.theme=theme),theme);
  await page.goto(base+'/'+surface+'/'+(surface==='booking'?'?business=fixture-tour-benefits':''));
- await expect(page.locator(surface==='event'?'#eventList .event-ticket button':'#bookingAccessibleToggle')).toBeVisible();
- await expect(page.locator('#memberTourDialog')).toBeHidden();
-  await page.locator('#openMemberTour').evaluate(button => button.click());
- await expect(page.locator('#memberTourDialog')).toBeVisible();
- await expect(page.locator('#memberTourTopics')).toBeVisible();
- await page.locator('#memberTourTopics').getByRole('button',{name:surface==='event'?'活動與票券':'快照預約',exact:true}).click();
- const target=surface==='event'?'#eventList .event-ticket button':'#bookingAccessibleToggle';
- if(surface==='event')await page.locator('#memberTourNext').click();
- await expect(page.locator('#memberTourTitle')).toContainText(surface==='event'?'查看票券詳情':'切換快照預約');
- await expect(page.locator('#memberTourDialog')).toHaveAttribute('role','region');
- expect(await page.locator('#memberTourDialog').getAttribute('aria-modal')).toBeNull();
+ await expect(page.locator(surface==='event'?'#eventList .event-ticket button':'#bookingAccessibleToggle')).toBeVisible();await expect(page.locator('#memberTourDialog')).toBeHidden();
+ await page.locator('#openMemberTour').evaluate(b=>b.click());await expect(page.locator('#memberTourDialog')).toBeVisible();
+ await expect(page.locator('#memberTourTopics')).toHaveCount(0);await expect(page.locator('#memberTourDialog')).toHaveAttribute('role','dialog');await expect(page.locator('#memberTourDialog')).toHaveAttribute('aria-modal','true');
+ expect(await page.evaluate(()=>(document.getElementById('app')||document.querySelector('.app-shell')).inert)).toBe(true);
+ const box=await page.locator('#memberTourDialog').boundingBox();expect(box.x).toBeGreaterThanOrEqual(0);expect(box.x+box.width).toBeLessThanOrEqual(width+1);expect(box.y+box.height).toBeLessThanOrEqual(845);
+ expect(await page.locator('#memberTourDialog').evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+ await info.attach('tour-practice-layout',{body:await page.screenshot(),contentType:'image/png'});await page.locator('#memberTourSkip').click();await expect(page.locator('#openMemberTour')).toBeFocused();
+ expect(await page.evaluate(()=>p2Calls.filter(c=>/claim|redeem|create|cancel|transfer|update/.test(c.action)))).toHaveLength(0);
+ await page.reload();await expect(page.locator('#memberTourDialog')).toBeHidden();await page.locator('#openMemberTour').evaluate(b=>b.click());await expect(page.locator('#memberTourDialog')).toBeVisible();
+ await page.keyboard.press('Escape');await expect(page.locator('#memberTourDialog')).toBeHidden();await page.reload();await expect(page.locator('#memberTourDialog')).toBeHidden();
  expect(await page.evaluate(()=>(document.getElementById('app')||document.querySelector('.app-shell')).inert)).toBe(false);
- await page.locator(target).scrollIntoViewIfNeeded();
- await expect.poll(async()=>page.evaluate(target=>{const a=document.querySelector(target).getBoundingClientRect(),b=document.getElementById('memberTourDialog').getBoundingClientRect();return Math.max(0,Math.min(a.right,b.right)-Math.max(a.left,b.left))*Math.max(0,Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top));},target)).toBe(0);
- const box=await page.locator('#memberTourDialog').boundingBox();expect(box.x).toBeGreaterThanOrEqual(0);expect(box.x+box.width).toBeLessThanOrEqual(width+1);
- await info.attach('tour-target-layout',{body:await page.screenshot(),contentType:'image/png'});
- await page.locator(target).click();
- if(surface==='event'){await expect(page.locator('#ticketModal')).toBeVisible();await expect(page.locator('#ticketModal #memberTourDialog')).toBeVisible();await expect(page.locator('#memberTourTitle')).toContainText('票券詳情');}
- else {await expect(page.locator('#bookingAccessiblePanel')).toBeVisible();await expect(page.locator('#memberTourTitle')).toContainText('查看收據送審');}
- expect(await page.evaluate(()=>p2Calls.filter(c=>/claim|redeem|create/.test(c.action)))).toHaveLength(0);
- await page.locator('#memberTourSkip').click();
- if(surface==='event')expect(await page.evaluate(()=>document.getElementById('ticketModal').contains(document.activeElement))).toBe(true);
- await page.reload();await expect(page.locator('#memberTourDialog')).toBeHidden();
- await page.locator('#openMemberTour').evaluate(b=>b.click());await expect(page.locator('#memberTourDialog')).toBeVisible();await page.keyboard.press('Escape');await expect(page.locator('#memberTourDialog')).toBeHidden();await page.reload();await expect(page.locator('#memberTourDialog')).toBeHidden();expect(await page.evaluate(()=>(document.getElementById('app')||document.querySelector('.app-shell')).inert)).toBe(false);
 });
 async function openMember(page,fragment=''){
  const key='member-tour:'+require('node:crypto').createHash('sha256').update('QA-A').digest('hex');
@@ -197,10 +204,9 @@ test('member onboarding spotlight reposition emits no blocked inline-style CSP v
   await expect(page.locator('#memberTourDialog')).toBeHidden();
   await page.locator('#openMemberTour').evaluate(button => button.click());
   await expect(page.locator('#memberTourDialog')).toBeVisible();
-  await page.locator('#memberTourTopics').getByRole('button',{name:'活動與票券',exact:true}).click();
   const masks = page.locator('[data-member-tour-mask]');
   await expect(masks).toHaveCount(4);
-  await page.locator('#memberTourNext').click();
+  await page.locator('#memberPractice .member-practice-actions button').last().click();
   await expect(page.locator('#memberTourDialog')).toBeVisible();
   await page.evaluate(() => window.dispatchEvent(new Event('resize')));
   await page.waitForTimeout(180);
@@ -214,7 +220,7 @@ test('member onboarding spotlight reposition emits no blocked inline-style CSP v
   expect(states.every(mask => mask.position === 'absolute')).toBe(true);
 });
 
-for (const surface of ['member','points','event','calendar','booking']) for (const [theme, width] of [['light',390],['dark',390],['dark',320]]) {
+for (const surface of ['member','points','event','calendar','booking']) for (const [theme, width] of [['light',390],['dark',390],['light',320],['dark',320]]) {
   test('compact monthly tier offers appear in '+surface+' '+theme+' '+width+' only when opened, with one mobile tier panel',async({page},info)=>{
     await page.setViewportSize({width,height:844});
     await page.goto(base+'/'+surface+'/');
@@ -342,6 +348,22 @@ for (const surface of ['member','points','event','calendar','booking']) for (con
     await widget.locator('summary').click();
     expect(await widget.evaluate(node=>node.open)).toBe(false);
     await expect(action).toHaveText('展開查看');
+    // Actual page after the signed-in tier badge is populated: the action
+    // and disclosure arrow must wrap as one pill, not leave a lonely arrow.
+    const compactLayout=await widget.locator('summary').evaluate(node=>{
+      const action=node.querySelector('[data-member-monthly-tier-teaser]');
+      const outer=node.getBoundingClientRect(), inner=action.getBoundingClientRect();
+      const arrow=getComputedStyle(action,'::after');
+      return {standalone:getComputedStyle(node,'::after').display,
+        arrow:arrow.content, arrowDisplay:arrow.display,
+        contained:inner.left>=outer.left&&inner.right<=outer.right&&inner.bottom<=outer.bottom,
+        height:Math.round(outer.height)};
+    });
+    expect(compactLayout.standalone).toBe('none');
+    expect(compactLayout.arrow).toContain('⌄');
+    expect(compactLayout.arrowDisplay).not.toBe('none');
+    expect(compactLayout.contained).toBe(true);
+    expect(compactLayout.height).toBeLessThanOrEqual(66);
     await info.attach('compact-monthly-tier-'+surface,{body:await widget.screenshot(),contentType:'image/png'});
   });
 }
@@ -363,80 +385,29 @@ test('former service recipient can read past appointment time and status on a na
  await expect(history.getByRole('listitem')).toHaveCount(0);
 });
 
-test('booking tour skips the unavailable snapshot step when no benefit grant is enabled',async({page})=>{
- await page.setViewportSize({width:390,height:844});
- await page.goto(base+'/booking/?business=fixture-tour-no-benefits');
- await expect(page.locator('#bookingView')).toBeVisible();
- await expect(page.locator('#bookingAccessibleToggle')).toBeHidden();
- await expect(page.locator('#bookingAccessibleToggle')).toBeDisabled();
- await page.locator('#openMemberTour').evaluate(button=>button.click());
- await expect(page.locator('#memberTourDialog')).toBeVisible();
- await expect(page.locator('#memberTourTopics').getByRole('button',{name:'快照預約',exact:true})).toHaveCount(0);
- await page.locator('#memberTourTopics').getByRole('button',{name:'我要預約',exact:true}).click();
- await expect(page.locator('#memberTourTitle')).toHaveText('閱讀預約說明');
- await page.locator('#memberTourNext').click();
- await expect(page.locator('#memberTourTitle')).toHaveText('選擇日期與技師');
+test('booking tour skips unavailable snapshot when merchant benefit grants disabled',async({page})=>{
+ await page.setViewportSize({width:390,height:844});await page.goto(base+'/booking/?business=fixture-tour-no-benefits');await expect(page.locator('#bookingView')).toBeVisible();await expect(page.locator('#bookingAccessibleToggle')).toBeHidden();
+ await page.locator('#openMemberTour').evaluate(b=>b.click());await expect(page.locator('#memberPractice')).toBeVisible();const visited=await advancePractice(page);expect(visited.has('booking-snapshot-open')).toBe(false);expect(visited.has('booking-result')).toBe(true);expect(await page.evaluate(()=>p2Calls)).toHaveLength(0);
+});
+test('booking history and point disclosure practice do not open actual modals or histories',async({page})=>{
+ await page.setViewportSize({width:390,height:844});await page.goto(base+'/booking/?business=fixture-tour-benefits');await expect(page.locator('#calendarGrid button')).toBeVisible();await page.locator('#openMemberTour').evaluate(b=>b.click());const booking=await advancePractice(page);expect(booking.has('booking-history')).toBe(true);await expect(page.locator('#bookingDayModal')).toBeHidden();expect(await page.evaluate(()=>p2Calls)).toHaveLength(0);
+ await page.goto(base+'/points/');await expect(page.locator('#pointsView')).toBeVisible();const history=page.locator('#ticketHistoryDisclosure');await expect(history).not.toHaveAttribute('open','');await page.locator('#openMemberTour').evaluate(b=>b.click());const points=await advancePractice(page);expect(points.has('points-history')).toBe(true);await expect(history).not.toHaveAttribute('open','');expect(await page.evaluate(()=>p2Calls)).toHaveLength(0);
+});
+for(const width of [320,390,1280])test('R2 booking practice requires selections and preserves untouched real draft '+width,async({page},info)=>{
+ await page.setViewportSize({width,height:844});await page.goto(base+'/booking/?business=fixture-tour-benefits');await expect(page.locator('#calendarGrid button')).toBeVisible();await page.locator('#memberNote').evaluate(el=>el.value='unsubmitted draft');await page.locator('#openMemberTour').evaluate(b=>b.click());const panel=page.locator('#memberPractice');
+ while(await panel.getAttribute('data-step')!=='booking-date'){for(const d of await panel.locator('details:not([open]) > summary').all())await d.click();await panel.locator('.member-practice-actions button').last().click();}
+ await panel.locator('.member-practice-actions button').last().click();await expect(panel).toHaveAttribute('data-step','booking-date');await expect(panel.locator('[role=alert]')).toContainText('必要操作');
+ await info.attach('required-practice-'+width,{body:await page.screenshot(),contentType:'image/png'});const visited=await advancePractice(page);expect(visited.has('booking-benefits')).toBe(true);expect(visited.has('booking-result')).toBe(true);await expect(page.locator('#appointmentPanel')).toBeHidden();await expect(page.locator('#bookingAccessiblePanel')).toBeHidden();expect(await page.locator('#memberNote').inputValue()).toBe('unsubmitted draft');expect(await page.evaluate(()=>p2Calls)).toHaveLength(0);
+});
+test('R2 second point card selection changes practice only',async({page})=>{
+ await page.goto(base+'/points/');await expect(page.locator('#pointsView')).toBeVisible();await page.locator('#openMemberTour').evaluate(b=>b.click());const panel=page.locator('#memberPractice');while(await panel.getAttribute('data-step')!=='points-tab'){for(const summary of await panel.locator('details:not([open]) > summary').all())await summary.click();await panel.locator('.member-practice-actions button').last().click();}
+ await panel.getByRole('button',{name:'身體集點卡'}).click();await expect(panel.getByRole('button',{name:'身體集點卡'})).toHaveAttribute('aria-pressed','true');await panel.locator('.member-practice-actions button').last().click();await expect(panel).toHaveAttribute('data-step','points-progress');await page.locator('#memberTourDismiss').click();expect(await page.evaluate(()=>p2Calls)).toHaveLength(0);
+});
+test('R2 keyboard can open practice explanation and Tab onward to the next control',async({page})=>{
+ await page.goto(base+'/member/');await expect(page.locator('#memberView')).toBeVisible();await page.locator('#openMemberTour').evaluate(b=>b.click());
+ const panel=page.locator('#memberPractice'),summary=panel.locator('summary');await expect(summary).toBeVisible();
+ await summary.focus();await page.keyboard.press('Enter');await expect(panel.locator('details')).toHaveAttribute('open','');
+ await page.keyboard.press('Tab');await expect(panel.locator('.member-practice-actions button:last-child')).toBeFocused();
+ await page.keyboard.press('Enter');await expect(panel).not.toHaveAttribute('data-step','member-pass');
  expect(await page.evaluate(()=>p2Calls)).toHaveLength(0);
-});
-
-test('booking history and closed points history tutorials are reachable without opening underlying controls',async({page})=>{
- await page.setViewportSize({width:390,height:844});
- await page.goto(base+'/booking/?business=fixture-tour-benefits');
- await expect(page.locator('#calendarGrid button')).toBeVisible();
- await page.locator('#openMemberTour').evaluate(button=>button.click());
- await page.locator('#memberTourTopics').getByRole('button',{name:'我的預約',exact:true}).click();
- await expect(page.locator('#memberTourTitle')).toHaveText('查看我的預約');
- for(const title of ['辨識預約狀態','修改或取消','拍攝收據']){
-  await page.locator('#memberTourNext').click();
-  await expect(page.locator('#memberTourTitle')).toHaveText(title);
- }
- await expect(page.locator('#bookingDayModal')).toBeHidden();
- expect(await page.evaluate(()=>p2Calls)).toHaveLength(0);
- await page.locator('#memberTourDismiss').click();
- await page.goto(base+'/points/');
- await expect(page.locator('#pointsView')).toBeVisible();
- const history=page.locator('#ticketHistoryDisclosure');
- await expect(history).not.toHaveAttribute('open','');
- await page.locator('#openMemberTour').evaluate(button=>button.click());
- await page.locator('#memberTourTopics').getByRole('button',{name:'票券與使用紀錄',exact:true}).click();
- await expect(page.locator('#memberTourTitle')).toHaveText('查看可用票券');
- await page.locator('#memberTourNext').click();
- await expect(page.locator('#memberTourTitle')).toHaveText('查看票券條件');
- await page.locator('#memberTourNext').click();
- await expect(page.locator('#memberTourTitle')).toHaveText('查看使用紀錄');
- await expect(history).not.toHaveAttribute('open','');
- expect(await page.evaluate(()=>p2Calls)).toHaveLength(0);
-});
-
-for(const width of [320,390,1280]) test('AC-961-R1 live booking tutorial admits real date and service clicks '+width,async({page},info)=>{
- await page.setViewportSize({width,height:844});await page.goto(base+'/booking/?business=fixture-tour-benefits');
- await expect(page.locator('#calendarGrid button')).toBeVisible();await page.locator('#openMemberTour').click();
- await page.locator('#memberTourTopics').getByRole('button',{name:'我要預約',exact:true}).click();
- await page.locator('#memberTourNext').click();
- await expect(page.locator('#memberTourTitle')).toContainText('選擇日期與技師');
- await page.locator('#calendarGrid button').click();await expect(page.locator('#appointmentPanel')).toBeVisible();
- await expect(page.locator('#appointmentPanel #memberTourDialog')).toBeVisible();await expect(page.locator('#memberTourTitle')).toContainText('選擇預約人及項目');
- await page.locator('#servicePicker button').click();await expect(page.locator('#selectionSummary')).toBeVisible();
- expect(await page.evaluate(()=>p2Calls.filter(x=>/create|claim|redeem|submit/.test(x.action)))).toHaveLength(0);
- await info.attach('interactive-guide-booking-'+width,{body:await page.screenshot(),contentType:'image/png'});
- await page.locator('#memberTourDismiss').click();await expect(page.locator('#appointmentPanel')).toBeVisible();await expect(page.locator('#memberTourDialog')).toBeHidden();
-});
-
-test('AC-961-R1 review: any visible card tab advances practice, not just the first tab',async({page})=>{
- await page.goto(base+'/points/');await expect(page.locator('#pointsView')).toBeVisible();
- await page.evaluate(()=>{let tabs=document.getElementById('cardTabs'),card=document.getElementById('activeCardView');tabs.replaceChildren();for(const label of ['身體卡','腳底卡']){let b=document.createElement('button');b.type='button';b.textContent=label;b.addEventListener('click',()=>card.classList.remove('hidden'));tabs.append(b);}});
- await page.locator('#openMemberTour').click();await page.locator('#memberTourTopics').getByRole('button',{name:'集點卡與點數',exact:true}).click();
- await expect(page.locator('#memberTourTitle')).toContainText('切換集點卡');
- await page.locator('#cardTabs').getByRole('button',{name:'腳底卡'}).click();await expect(page.locator('#memberTourTitle')).toContainText('查看集點進度');
- expect(await page.evaluate(()=>p2Calls.filter(x=>/create|claim|redeem|transfer/.test(x.action)))).toHaveLength(0);
-});
-
-test('AC-961-R1 review: real native history toggle advances the guide',async({page})=>{
- await page.goto(base+'/points/');await expect(page.locator('#pointsView')).toBeVisible();
- await page.locator('#openMemberTour').click();await page.locator('#memberTourTopics').getByRole('button',{name:'票券與使用紀錄',exact:true}).click();
- await page.locator('#memberTourNext').click();await page.locator('#memberTourNext').click();
- await expect(page.locator('#memberTourTitle')).toHaveText('查看使用紀錄');
- await page.locator('#ticketHistoryDisclosure > summary').click();
- await expect(page.locator('#ticketHistoryDisclosure')).toHaveAttribute('open','');
- await expect(page.locator('#memberTourTitle')).toHaveText('核對紀錄');
 });

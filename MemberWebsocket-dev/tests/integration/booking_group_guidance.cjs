@@ -22,6 +22,7 @@ async function setup(initialPartySize = 2, maxPartySize = 3, companionFriends = 
   const w = dom.window;
   const scrolls = [];
   const notices=[];
+  const calls=[];
   const technicians=options.technicians||[{technicianId:'tech-1',name:'主要技師',isActive:true}];
   const services=options.services||[{serviceId:'20000000-0000-4000-8000-000000000001',title:'測試服務',durationMinutes:40,priceAmount:800,isActive:true}];
   let getMissingFields=()=>[];
@@ -35,25 +36,29 @@ async function setup(initialPartySize = 2, maxPartySize = 3, companionFriends = 
   w.BookingServiceTypeColor = { slot: () => 0 };
   w.crypto.randomUUID = () => '50000000-0000-4000-8000-000000000001';
   w.BookingSystem = {
-    request: async (_config, _type, _token, action) => action === 'user.booking.group.bootstrap'
+    request: async (_config, _type, _token, action, payload) => {
+      calls.push({action,payload});
+      if(action==='user.booking.group.slots')return {slots:[],settings:{}};
+      return action === 'user.booking.group.bootstrap'
       ? {
-          settings: { maxPartySize, primaryTechnicianId: 'tech-1' },
+          settings: { maxPartySize, primaryTechnicianId: 'tech-1', ...options.settings },
           technicians,serviceTypeRules:options.serviceTypeRules||[],
-          bookingGroups: {}, companionFriends,
+          bookingGroups: options.bookingGroups || {}, companionFriends,
         }
       : {
           settings: {}, bookings: [],
           services,
-        },
+        };
+    },
     clientError: (code, message) => Object.assign(new Error(message), { code }),
     showNotice: (message)=>notices.push(message),
   };
   w.fetch = async () => new Response(JSON.stringify({
     ok: true,
     data: {
-      settings: { maxPartySize, primaryTechnicianId: 'tech-1' },
+      settings: { maxPartySize, primaryTechnicianId: 'tech-1', ...options.settings },
       technicians,serviceTypeRules:options.serviceTypeRules||[],
-      bookingGroups: {}, companionFriends,
+      bookingGroups: options.bookingGroups || {}, companionFriends,
     },
   }), { status: 200 });
 
@@ -77,7 +82,7 @@ async function setup(initialPartySize = 2, maxPartySize = 3, companionFriends = 
     scrolls.length = 0;
   }
   return {
-    dom, w, scrolls, bootstrap, notices, getMissingFields:()=>getMissingFields(),
+    dom, w, scrolls, bootstrap, notices, calls, getMissingFields:()=>getMissingFields(),
     card: (index) => w.document.querySelector(`.participant-card[data-participant-index="${index}"]`),
     warning: (index) => w.document.querySelector(`.participant-card[data-participant-index="${index}"] .participant-item-warning`),
   };
@@ -409,4 +414,178 @@ test('AC-BOOKING-GENDER-GATE-ROUND2: a newly added participant cannot select tec
     assert.equal(catalog().disabled, false);
     assert.equal(f.card(0).querySelector('.participant-gender-field select').value, '', 'Other participants are unchanged');
   } finally { f.dom.window.close(); }
+});
+
+test('AC894-601: required primary belongs to the member in a group, not a companion',async()=>{
+ const f=await setup(2,3,[],{technicians:[
+  {technicianId:'tech-1',name:'主要技師',gender:'male',isActive:true},
+  {technicianId:'tech-2',name:'其他技師',gender:'female',isActive:true}
+ ]});
+ try{
+  const gender=f.card(0).querySelector('.participant-gender-field select');
+  gender.value='female';gender.dispatchEvent(new f.w.Event('change',{bubbles:true}));
+  const staff=f.card(0).querySelector('.participant-technician-field select');
+  assert.equal(staff.value,'tech-1');assert.equal(staff.disabled,true);
+  assert.ok(![...staff.options].some(o=>o.value==='tech-2'));
+  assert.match(f.card(0).querySelector('summary strong').textContent,/本人/);
+  assert.doesNotMatch(f.card(1).querySelector('summary strong').textContent,/本人/);
+ }finally{f.dom.window.close();}
+});
+
+for(const allow of [true,false])test('AC894-602: female companion selecting restricted item switches to onsite only if allowed='+allow,async()=>{
+ const normal='20000000-0000-4000-8000-000000000011',restricted='20000000-0000-4000-8000-000000000012';
+ const f=await setup(2,3,[],{settings:{allowMemberOnsiteGeneral:true,allowMemberOnsiteFemale:allow},technicians:[
+  {technicianId:'tech-1',name:'主要技師',gender:'male',isActive:true},
+  {technicianId:'tech-2',name:'同行男技師',gender:'male',isActive:true},
+  {technicianId:'tech-3',name:'同行女技師',gender:'female',isActive:true}
+ ],services:[
+  {serviceId:normal,title:'一般服務',durationMinutes:40,priceAmount:800,isActive:true},
+  {serviceId:restricted,title:'限定服務',durationMinutes:60,priceAmount:900,isActive:true,femaleRequiresFemaleTechnician:true}
+ ]});
+ try{
+  const w=f.w,date='2099-12-01';
+  w.document.getElementById('bookingDate').value=date;
+  w.dispatchEvent(new w.CustomEvent('booking:date-technicians-updated',{detail:{date,technicianIds:['tech-1','tech-2','tech-3'],selectedTechnicianIds:[]}}));
+  const change=(i,selector,value)=>{const e=f.card(i).querySelector(selector);e.value=value;e.dispatchEvent(new w.Event('change',{bubbles:true}));};
+  change(0,'.participant-gender-field select','female');
+  change(1,'.participant-gender-field select','female');
+  change(1,'.participant-technician-field select','tech-2');
+  assert.equal(f.card(1).querySelector('.participant-technician-field select').value,'tech-2');
+  const button=[...f.card(1).querySelectorAll('.service-add-button')].find(b=>b.getAttribute('aria-label').includes('限定服務'));
+  assert.ok(button);button.click();
+  const staff=f.card(1).querySelector('.participant-technician-field select');
+  assert.equal(staff.value,allow?'onsite':'');
+  if(allow)assert.equal(staff.selectedOptions[0].textContent,'現場安排女技師');
+  else assert.ok(![...staff.options].some(o=>o.value==='onsite'));
+  assert.ok(![...staff.options].some(o=>o.value==='tech-2'));
+  assert.equal(f.card(0).querySelector('.participant-technician-field select').value,'tech-1');
+  assert.equal(f.card(1).querySelectorAll('.selected-service-item').length,1);
+ }finally{f.dom.window.close();}
+});
+
+test('AC894-605: the female member sees only compatible items with a fixed male primary; individual exception remains selectable',async()=>{
+ const normal='20000000-0000-4000-8000-000000000021',restricted='20000000-0000-4000-8000-000000000022';
+ const options={technicians:[
+  {technicianId:'tech-1',name:'主要技師',gender:'male',isActive:true},
+  {technicianId:'tech-2',name:'其他女技師',gender:'female',isActive:true}
+ ],services:[
+  {serviceId:normal,title:'一般服務',durationMinutes:40,priceAmount:800,isActive:true},
+  {serviceId:restricted,title:'限定服務',durationMinutes:60,priceAmount:900,isActive:true,femaleRequiresFemaleTechnician:true}
+ ]};
+ for(const required of [true,false]){
+  const f=await setup(2,3,[],{...options,settings:{requirePrimaryTechnician:required,memberPrimaryOptional:!required}});
+  try{
+   const gender=f.card(0).querySelector('.participant-gender-field select');
+   gender.value='female';gender.dispatchEvent(new f.w.Event('change',{bubbles:true}));
+   const staff=f.card(0).querySelector('.participant-technician-field select');
+   assert.equal(staff.disabled,required);
+   assert.equal(f.w.BookingGroupUI.primaryTechnicianOffers(normal),true);
+   if(required){
+    assert.equal(staff.value,'tech-1');
+    assert.equal(f.w.BookingGroupUI.primaryTechnicianOffers(restricted),false);
+   }else{
+    assert.ok([...staff.options].some(o=>o.value==='tech-2'));
+    staff.value='tech-2';staff.dispatchEvent(new f.w.Event('change',{bubbles:true}));
+    assert.equal(f.w.BookingGroupUI.primaryTechnicianOffers(restricted),true);
+   }
+  }finally{f.dom.window.close();}
+ }
+});
+
+test('AC894-606: editing a legacy companion-primary booking changes only the draft and clears the duplicate assignment',async()=>{
+ const serviceId='20000000-0000-4000-8000-000000000001';
+ const group={partySize:2,participants:[{technicianId:'tech-2',gender:'male',items:[{serviceId,quantity:1}]},{technicianId:'tech-1',gender:'female',items:[{serviceId,quantity:1}]}]};
+ const f=await setup(1,3,[],{bookingGroups:{'old-booking':group},technicians:[
+  {technicianId:'tech-1',name:'主要技師',gender:'male',isActive:true},
+  {technicianId:'tech-2',name:'其他技師',gender:'female',isActive:true}
+ ]});
+ try{
+  const old=f.w.document.createElement('div');old.className='booking-item';old.dataset.bookingId='old-booking';
+  old.innerHTML='<button>修改預約</button>';f.w.document.body.append(old);old.querySelector('button').click();
+  assert.equal(f.card(0).querySelector('.participant-technician-field select').value,'tech-1');
+  assert.equal(f.card(1).querySelector('.participant-technician-field select').value,'');
+  assert.equal(f.card(1).querySelectorAll('.selected-service-item').length,1,'companion services remain in the draft');
+  assert.equal(group.participants[0].technicianId,'tech-2');assert.equal(group.participants[1].technicianId,'tech-1');
+  assert.ok(f.notices.some(n=>String(n).includes('重新選擇')));
+ }finally{f.dom.window.close();}
+});
+
+test('AC894-607: changing the member gender removes only incompatible fixed-primary draft items and retains the required primary',async()=>{
+ const ordinary='20000000-0000-4000-8000-000000000031',restricted='20000000-0000-4000-8000-000000000032';
+ const f=await setup(2,3,[],{technicians:[{technicianId:'tech-1',name:'主要技師',gender:'male',isActive:true},{technicianId:'tech-2',name:'同行女技師',gender:'female',isActive:true}],services:[
+ {serviceId:ordinary,title:'一般服務',durationMinutes:30,priceAmount:100,isActive:true},
+ {serviceId:restricted,title:'限定服務',durationMinutes:30,priceAmount:100,isActive:true,femaleRequiresFemaleTechnician:true}
+ ]});
+ try{
+  const change=(i,sel,val)=>{const x=f.card(i).querySelector(sel);x.value=val;x.dispatchEvent(new f.w.Event('change',{bubbles:true}));};
+  change(0,'.participant-gender-field select','male');
+  change(1,'.participant-gender-field select','female');
+  change(1,'.participant-technician-field select','tech-2');
+  [...f.card(1).querySelectorAll('.service-add-button')].find(x=>x.getAttribute('aria-label').includes('一般服務')).click();
+  let selected=[{serviceId:ordinary,quantity:1},{serviceId:restricted,quantity:1}];
+  const changeItems=()=>f.w.dispatchEvent(new f.w.CustomEvent('booking:selection-changed',{detail:{items:selected}}));
+  // The actual app consumes this existing event to reconcile its draft.
+  const received=[];
+  f.w.addEventListener('booking:primary-reassignment',e=>{
+    received.push([...e.detail.allowedServiceIds]);selected=selected.filter(i=>e.detail.allowedServiceIds.includes(i.serviceId));changeItems();
+  });
+  changeItems();
+  change(0,'.participant-gender-field select','female');
+  assert.deepEqual(received,[[ordinary]]);
+  assert.deepEqual(selected,[{serviceId:ordinary,quantity:1}]);
+  assert.equal(f.card(0).querySelector('.participant-technician-field select').value,'tech-1');
+  assert.equal(f.card(1).querySelector('.participant-technician-field select').value,'tech-2');
+  assert.equal(f.card(1).querySelectorAll('.selected-service-item').length,1);
+  assert.ok(f.notices.some(n=>String(n).includes('服務')));
+  // A stale external draft cannot request a slot or create with the
+  // removed item. The production server still independently checks eligibility.
+  const payload={items:[{serviceId:restricted,quantity:1}],bookingDate:'2099-03-01',startTime:'13:30'};
+  const slots=await f.w.BookingSystem.request({},'member','fixture','user.booking.slots',payload);
+  assert.equal(slots.slots.length,0);
+  await assert.rejects(f.w.BookingSystem.request({},'member','fixture','user.booking.create',payload),{code:'BOOKING_TECHNICIAN_UNAVAILABLE'});
+ }finally{f.dom.window.close();}
+});
+
+for(const allow of [true,false])test('AC894-608: explicitly checked male guest switches to legal female onsite without revealing unchecked staff; allow='+allow,async()=>{
+ const normal='20000000-0000-4000-8000-000000000011',restricted='20000000-0000-4000-8000-000000000012';
+ const f=await setup(2,3,[],{settings:{allowMemberOnsiteGeneral:true,allowMemberOnsiteFemale:allow},technicians:[
+  {technicianId:'tech-1',name:'主要技師',gender:'male',isActive:true},
+  {technicianId:'tech-2',name:'同行男技師',gender:'male',isActive:true},
+  {technicianId:'tech-3',name:'同行女技師',gender:'female',isActive:true}
+ ],services:[
+  {serviceId:normal,title:'一般服務',durationMinutes:40,priceAmount:800,isActive:true},
+  {serviceId:restricted,title:'限定服務',durationMinutes:60,priceAmount:900,isActive:true,femaleRequiresFemaleTechnician:true}
+ ]});
+ try{
+  const w=f.w,date='2099-12-01';
+  w.document.getElementById('bookingDate').value=date;
+  w.dispatchEvent(new w.CustomEvent('booking:date-technicians-updated',{detail:{date,technicianIds:['tech-1','tech-2','tech-3'],selectedTechnicianIds:['tech-1','tech-2']}}));
+  const change=(i,selector,value)=>{const e=f.card(i).querySelector(selector);e.value=value;e.dispatchEvent(new w.Event('change',{bubbles:true}));};
+  change(0,'.participant-gender-field select','female');
+  change(1,'.participant-gender-field select','female');
+  change(1,'.participant-technician-field select','tech-2');
+  assert.equal(f.card(1).querySelector('.participant-technician-field select').value,'tech-2');
+  const button=[...f.card(1).querySelectorAll('.service-add-button')].find(b=>b.getAttribute('aria-label').includes('限定服務'));
+  assert.ok(button);button.click();
+  const staff=f.card(1).querySelector('.participant-technician-field select');
+  assert.equal(staff.value,allow?'onsite':'');
+  if(allow)assert.equal(staff.selectedOptions[0].textContent,'現場安排女技師');
+  else assert.ok(![...staff.options].some(o=>o.value==='onsite'));
+  assert.ok(![...staff.options].some(o=>o.value==='tech-2'));
+  assert.ok(![...staff.options].some(o=>o.value==='tech-3'),'unchecked female name must not appear');
+  assert.equal(f.card(0).querySelector('.participant-technician-field select').value,'tech-1');
+  assert.equal(f.card(1).querySelectorAll('.selected-service-item').length,1);
+  const before=f.calls.filter(c=>c.action==='user.booking.group.slots').length;
+  await w.BookingSystem.request({},'member','fixture','user.booking.slots',{items:[{serviceId:normal,quantity:1}],bookingDate:date});
+  const queries=f.calls.filter(c=>c.action==='user.booking.group.slots');
+  assert.equal(queries.length,before+(allow?1:0));
+  if(allow) {
+   const sent=queries.at(-1).payload.participants;
+   assert.equal(sent[0].technicianId,'tech-1');
+   assert.equal(sent[1].technicianId,null);
+   assert.equal(sent[1].gender,'female');
+   assert.equal(sent[1].items[0].serviceId,restricted);
+  }
+
+ }finally{f.dom.window.close();}
 });

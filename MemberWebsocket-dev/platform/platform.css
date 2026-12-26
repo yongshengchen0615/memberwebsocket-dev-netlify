@@ -336,7 +336,7 @@ html[data-workspace="merchant"] input::placeholder,html[data-workspace="merchant
   gap: .3rem;
 }
 .root-settings-vacation-days button { min-block-size: 2.75rem; padding: .25rem; }
-.root-settings-vacation-days button[aria-pressed="true"] { background: var(--ink, #22364b); color: #fff; }
+.root-settings-vacation-days button[aria-pressed="true"] { background: var(--platform-primary, #22364b); color: var(--platform-on-primary, #fff); }
 .root-settings-vacation-days button[data-changed="true"] { outline: 2px dashed currentColor; outline-offset: -4px; }
 
 .root-mobilerun-settings{width:min(640px,calc(100% - 24px));min-width:0;overflow-wrap:anywhere}

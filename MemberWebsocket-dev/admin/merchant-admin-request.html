@@ -1,8 +1,10 @@
 <!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer"><title>申請商家管理員身分</title>
-<style>body{margin:0;background:#f4f7fa;color:#142435;font:16px/1.65 -apple-system,BlinkMacSystemFont,"Noto Sans TC",sans-serif}.panel{max-width:540px;margin:5vh auto;padding:28px;background:white;border-radius:16px;box-shadow:0 5px 25px #24364815}h1{font-size:1.3rem;margin:0 0 14px}button{padding:10px 17px;border:0;border-radius:8px;background:#184d6f;color:white;cursor:pointer}</style>
+<link rel="stylesheet" href="../theme.css?v=standalone-theme-20261225-1">
+<link rel="stylesheet" href="./standalone-auth.css?v=20261225-2">
+<script src="../theme.js?v=m3-ui-20260929-1"></script>
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js" defer></script>
-<script src="./merchant-admin-request.js?v=20261204-auto-review-1" defer></script>
-</head><body><main class="panel"><h1>申請商家管理員身分</h1><p>請使用此商家的管理端 LINE 帳號登入，驗證後系統會自動送出申請。總管理員必須逐項核准可管理的功能。通知收件者綁定與後台操作授權分開審核。</p>
+<script src="./merchant-admin-request.js?v=20261204-auto-review-1&amp;plain-config=20261225-2" defer></script>
+</head><body class="line-auth-standalone"><main class="panel"><h1>申請商家管理員身分</h1><p>請使用此商家的管理端 LINE 帳號登入，驗證後系統會自動送出申請。總管理員必須逐項核准可管理的功能。通知收件者綁定與後台操作授權分開審核。</p>
 <button type="button" id="submitMerchantAdminRequest" hidden>重試驗證與送審</button><p id="merchantAdminRequestStatus" role="status" aria-live="polite"></p>
 </main></body></html>

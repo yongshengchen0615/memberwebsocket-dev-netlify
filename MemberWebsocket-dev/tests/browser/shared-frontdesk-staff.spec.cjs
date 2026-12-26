@@ -632,7 +632,7 @@ test('lost confirmation response does not block editing after the same booking i
  expect(f.requests.filter(x=>x.action==='shared-frontdesk.booking.update')).toHaveLength(1);
 });
 
-test('shared workbench keeps technician tabs and actions accessible with large text at 320px',async({page})=>{
+test('shared workbench keeps technician tabs and actions accessible with large text at 320px',async({page},info)=>{
  const f=await setup(page,{width:320});
  f.technicianWorkspace=true;
  f.techRosters={
@@ -646,6 +646,25 @@ test('shared workbench keeps technician tabs and actions accessible with large t
  const tech=page.getByRole('navigation',{name:'依技師查看預約'}).getByRole('button',{name:/專業足部保養技師/});
  const confirm=page.getByRole('button',{name:'確認預約',exact:true});
  await expect(tech).toBeVisible();
+ for(const theme of ['light','dark']){
+  await page.evaluate(theme=>window.LumenTheme.set(theme),theme);
+  for(const viewport of [{width:320,height:844},{width:360,height:800},{width:768,height:1024},{width:844,height:390}]){
+   await page.setViewportSize(viewport);
+   await confirm.focus();
+   const audit=await confirm.evaluate(b=>{
+    const box=b.getBoundingClientRect(),style=getComputedStyle(b);
+    const card=b.closest('.booking-card'),bg=getComputedStyle(card).backgroundColor;
+    const rgb=s=>s.match(/[\d.]+/g).slice(0,3).map(Number);
+    const lum=s=>rgb(s).map(v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;}).reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0);
+    const ratio=(x,y)=>(Math.max(lum(x),lum(y))+.05)/(Math.min(lum(x),lum(y))+.05);
+    return {fits:document.documentElement.scrollWidth<=innerWidth+1&&box.left>=0&&box.right<=innerWidth+1&&b.scrollWidth<=b.clientWidth+1&&b.scrollHeight<=b.clientHeight+1,focus:ratio(style.outlineColor,bg),style:style.outlineStyle};
+   });
+   expect(audit.fits,theme+' '+viewport.width+' shared confirm').toBe(true);
+   expect(audit.style).toBe('solid');expect(audit.focus).toBeGreaterThanOrEqual(3);
+   if(viewport.width===320||viewport.width===768) await info.attach(`shared-desk-large-${theme}-${viewport.width}`,{body:await page.screenshot({fullPage:true}),contentType:'image/png'});
+  }
+ }
+ await page.setViewportSize({width:320,height:844});
  await page.evaluate(()=>document.documentElement.dataset.theme='dark');
  const pending=tech.locator('.technician-tab-pending');
  await expect(pending).toHaveText('108');

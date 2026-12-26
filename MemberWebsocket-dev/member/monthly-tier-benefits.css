@@ -463,11 +463,24 @@ html[data-theme="dark"] .member-monthly-benefits {
   line-height: 1.6;
 }
 @media (max-width: 420px) {
-  .member-monthly-benefits-heading { gap: 6px; padding: 6px 10px; flex-wrap: wrap; }
+  .member-monthly-benefits-heading { gap: 2px 6px; padding: 4px 10px; flex-wrap: wrap; }
   .member-monthly-benefits-heading .member-monthly-heading-tier { max-width: min(38vw, 130px); }
   .member-monthly-benefits-heading .member-monthly-heading-tier-name { padding: 2px 5px; font-size: 11px; }
-  .member-monthly-benefits-heading small { padding: 4px 7px; min-height: 26px; }
-  .member-monthly-benefits-heading::after { flex-basis: 24px; width: 24px; height: 24px; }
+  /* Keep the disclosure cue joined to its action when the narrow row wraps. */
+  .member-monthly-benefits-heading small { padding: 4px 7px; min-height: 26px; gap: 4px; }
+  .member-monthly-benefits-heading::after { display: none; }
+  .member-monthly-benefits-heading small::after {
+    content: "⌄";
+    display: inline-grid;
+    flex: 0 0 14px;
+    width: 14px;
+    height: 14px;
+    place-items: center;
+    font-size: 16px;
+    line-height: 1;
+    transition: transform .16s ease;
+  }
+  .member-monthly-benefits[open] .member-monthly-benefits-heading small::after { transform: rotate(180deg); }
   .member-monthly-benefits-spark { flex-basis: 24px; width: 24px; height: 24px; }
   .member-monthly-benefits-body { padding: 9px 9px 11px; }
   .member-monthly-benefits-tabs { gap: 4px; }
@@ -479,6 +492,7 @@ html[data-theme="dark"] .member-monthly-benefits {
 @media (prefers-reduced-motion: reduce) {
   .member-monthly-benefits-heading,
   .member-monthly-benefits-heading::after,
+  .member-monthly-benefits-heading small::after,
   .member-monthly-benefits-controls [data-member-monthly-tier-reload],
   .member-monthly-benefits-tabs button { transition: none; }
 }

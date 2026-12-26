@@ -20,7 +20,7 @@ Deno.serve((request: Request) => {
     status: 410,
     error: {
       code: "FUNCTION_RETIRED",
-      message: "舊會員日曆 API 已停用，請重新整理頁面使用新版服務。",
+      message: "舊版會員日曆已停用，請重新整理頁面使用新版服務。",
       details: { replacement: REPLACEMENT_FUNCTION },
     },
   }), { status: 410, headers });

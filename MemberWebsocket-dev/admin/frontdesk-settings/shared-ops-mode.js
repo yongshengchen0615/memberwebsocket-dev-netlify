@@ -248,7 +248,7 @@
       try {
         const result = await request(saveAction, { enabled });
         if (current() && accept(result)) status.textContent = result.enabled === enabled
-          ? '已儲存。' + readiness() : '後端回傳的模式未變更。' + readiness();
+          ? '已儲存。' + readiness() : '目前作業模式沒有變更。' + readiness();
       } catch (error) {
         if (!current()) return;
         if (notOwner(error)) { requireOwner(); return; }

@@ -13,7 +13,7 @@
   let expiryTimer = null;
   let config = null;
 
-  const uncertain = () => Object.assign(new Error('無法確認伺服器結果，請重新整理確認。'), {
+  const uncertain = () => Object.assign(new Error('無法確認操作結果，請重新整理確認。'), {
     code: 'API_RESPONSE_UNCERTAIN',
   });
   const requiresConfirmation = action =>
@@ -25,7 +25,7 @@
     if (!/^https:\/\/[a-z0-9]+\.supabase\.co$/i.test(config.supabaseUrl || '') ||
         endpoint.origin !== config.supabaseUrl || !/^\/functions\/v1\/api\/?$/.test(endpoint.pathname) ||
         endpoint.search || endpoint.hash || endpoint.username || endpoint.password || !config.supabasePublishableKey) {
-      throw Object.assign(new Error('商家 API 設定不正確。'), { code: 'CONFIG_ERROR' });
+      throw Object.assign(new Error('商家服務入口設定不正確，請聯絡總管理員。'), { code: 'CONFIG_ERROR' });
     }
     endpoint.pathname = '/functions/v1/platform-api';
     let response, result;
@@ -44,7 +44,7 @@
       });
     } catch {
       if (!reads.has(action)) throw uncertain();
-      throw Object.assign(new Error('無法確認伺服器結果，請重新整理確認。'), {code: 'NETWORK_ERROR'});
+      throw Object.assign(new Error('無法確認操作結果，請重新整理確認。'), {code: 'NETWORK_ERROR'});
     }
     // A proxy or the database gateway can fail after the transaction committed.
     // Only a well-formed business rejection can settle a pending issuance.

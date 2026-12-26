@@ -2183,15 +2183,6 @@
     const technicianEditor=memberTechnicianEditor(member,actions);
     if(window.NativeAdminWorkbench){
       if(window.BusinessWorkspace?.allows('membership')===true && canUseMemberAction('status'))actions.append(statusAction);
-      if(canUseMemberAction('forceLogout')){
-        const logoutAction=document.createElement('button');
-        logoutAction.type='button';
-        logoutAction.className='button button-outline member-records-action-secondary';
-        logoutAction.textContent='強制下線';
-        logoutAction.addEventListener('click',()=>forceMemberLogout(member,logoutAction,true));
-        actions.append(logoutAction);
-      }
-
       if(member.status==='active' && canUseMemberAction('manualGrant'))actions.append(grantAction);
       appendAwardAction();
       if(member.memberCode && canUseMemberAction('remove'))actions.append(removeAction);
@@ -3545,18 +3536,18 @@
       if (ticket.requiredServiceMatchMode === 'groups' && (!result.eventTicket ||
           result.eventTicket.requiredServiceMatchMode !== 'groups' ||
           JSON.stringify(result.eventTicket.requiredServiceGroups) !== JSON.stringify(ticket.requiredServiceGroups))) {
-        throw new Error('後端未保留預約組合設定，請勿使用此票券；請聯絡系統管理員確認 API 版本後重新儲存。');
+        throw new Error('未能完整儲存預約組合設定，請勿使用此票券；請重新讀取確認，若仍不一致請聯絡總管理員。');
       }
       if (!result.eventTicket || result.eventTicket.minBookingAmountMode !== ticket.minBookingAmountMode
           || Number(result.eventTicket.minBookingAmount || 0) !== ticket.minBookingAmount
           || JSON.stringify(result.eventTicket.minBookingServiceIds || []) !== JSON.stringify(ticket.minBookingServiceIds)) {
-        throw new Error('後端未保留最低預約金額設定，請確認 API 與資料庫已升級。');
+        throw new Error('未能完整儲存最低預約金額設定，請重新讀取確認，若仍不一致請聯絡總管理員。');
       }
       if (!result.eventTicket || Number(result.eventTicket.minBookingPartySize || 0) !== ticket.minBookingPartySize || Number(result.eventTicket.maxBookingPartySize || 0) !== ticket.maxBookingPartySize) {
-        throw new Error('後端未保留預約人數條件，請確認 API 與資料庫已升級。');
+        throw new Error('未能完整儲存預約人數條件，請重新讀取確認，若仍不一致請聯絡總管理員。');
       }
       if (!result.eventTicket || result.eventTicket.validityMode !== ticket.validityMode || (ticket.validityMode !== 'fixed' && Number(result.eventTicket.validityDays) !== ticket.validityDays)) {
-        throw new Error('後端未保留活動票券使用期限設定，請確認 API 與資料庫已升級。');
+        throw new Error('未能完整儲存活動票券使用期限設定，請重新讀取確認，若仍不一致請聯絡總管理員。');
       }
       if (result.eventTicket) { state.eventTickets = replaceById(state.eventTickets, result.eventTicket, 'eventTicketId'); loadEventTicketForm(result.eventTicket.eventTicketId); }
       if(result.pendingActivation===true){
@@ -4449,7 +4440,7 @@
         || result.calendarItem.minBookingAmountMode !== item.minBookingAmountMode
         || Number(result.calendarItem.minBookingAmount || 0) !== item.minBookingAmount
         || JSON.stringify(result.calendarItem.requiredServiceIds || []) !== JSON.stringify(item.requiredServiceIds)
-      ))) throw new Error('後端未保留會員活動使用條件，請重新整理並確認 API 與資料庫版本。');
+      ))) throw new Error('未能完整儲存會員活動使用條件，請重新讀取確認，若仍不一致請聯絡總管理員。');
       if(result.pendingActivation===true){
         if(!draftOnly)throw new Error('功能狀態已變更，請重新整理。');
         state.activityDrafts=replaceById(state.activityDrafts,result.calendarItem,'calendarItemId');
@@ -5132,7 +5123,7 @@
       }
       els.errorView.insertBefore(actions,els.retryButton);return;
     }
-    if (error && error.code === 'ADMIN_PENDING') { els.pendingUserId.textContent = String(error.details && error.details.lineUserId || '請查看 Admins 資料表'); els.pendingBox.classList.remove('hidden'); showError('此 LINE 帳號尚未授權', 'GAS 已記錄這次管理端登入，但目前不允許進入管理功能。'); return; } if (error && error.code === 'ADMIN_FORBIDDEN') { showError('沒有管理端權限', '此 LINE 帳號未啟用管理權限，請檢查 Admins 的 role 與 status。'); return; } showError(error && error.code === 'CONFIG_ERROR' ? '系統尚未完成設定' : '暫時無法進入管理端', error && error.message || '請稍後重新整理。'); }
+    if (error && error.code === 'ADMIN_PENDING') { els.pendingUserId.textContent = String(error.details && error.details.lineUserId || '尚未取得帳號識別資料'); els.pendingBox.classList.remove('hidden'); showError('此 LINE 帳號尚未授權', '系統已記錄這次登入，目前尚未取得管理權限。'); return; } if (error && error.code === 'ADMIN_FORBIDDEN') { showError('沒有管理端權限', '此 LINE 帳號未啟用管理權限。請聯絡總管理員確認此帳號的管理權限。'); return; } showError(error && error.code === 'CONFIG_ERROR' ? '系統尚未完成設定' : '暫時無法進入管理端', error && error.message || '請稍後重新整理。'); }
   function setView(view) {
     els.loadingView.classList.toggle('hidden', view !== 'loading');
     els.errorView.classList.toggle('hidden', view !== 'error');

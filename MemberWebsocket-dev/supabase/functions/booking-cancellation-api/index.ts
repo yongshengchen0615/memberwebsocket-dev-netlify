@@ -33,7 +33,7 @@ function asText(value: unknown, max = 1000): string { return String(value ?? "")
 function dbClient(): SupabaseClient {
   const url = env("SUPABASE_URL");
   const key = env("SUPABASE_SERVICE_ROLE_KEY");
-  if (!url || !key) throw new ApiError(503, "SUPABASE_CONFIG_MISSING", "Supabase server 設定尚未完成。");
+  if (!url || !key) throw new ApiError(503, "SUPABASE_CONFIG_MISSING", "服務尚未完成設定，請聯絡管理員。");
   return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
 }
 function allowedOrigins(): Set<string> {

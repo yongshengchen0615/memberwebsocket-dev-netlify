@@ -95,7 +95,7 @@ test('AC-009: a legacy API that drops groups cannot report a successful save or 
   expect(issuanceConfirmations).toEqual([expect.stringContaining('只有成功使用／核銷才計入上限')]);
 
   const alert = page.locator('#eventTicketFormMessage');
-  await expect(alert).toContainText('後端未保留預約組合設定');
+  await expect(alert).toContainText('未能完整儲存預約組合設定');
   await expect(alert).not.toHaveClass(/success/);
   await expect(page.locator('#eventTicketRequiredServiceMatchMode')).toHaveValue('groups');
   await expect(items.locator('input[value="service-1"]')).toBeChecked();
