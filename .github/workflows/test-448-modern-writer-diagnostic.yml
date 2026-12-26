@@ -1,0 +1,39 @@
+name: Validate 448 actual multi exclusive writer and reward diagnostic
+on:
+  push:
+    branches: ['codex/448-modern-writer-diagnostic-20261226']
+    paths: ['.github/workflows/test-448-modern-writer-diagnostic.yml','validation/448-modern-writer/**']
+permissions:
+  contents: read
+jobs:
+  pg17:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: synthetic-ci-only
+        ports: ['5432/tcp']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: MemberWebsocket-dev/tests/integration/package-lock.json
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: MemberWebsocket-dev/tests/integration
+      - name: Original 505 actual roster writer and existing isolated reward prerequisites
+        env:
+          POSTGRES_TEST_PORT: ${{ job.services.postgres.ports[5432] }}
+          POSTGRES_TEST_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          cp -a validation/448-modern-writer/MemberWebsocket-dev/. MemberWebsocket-dev/
+          git rev-parse HEAD
+          node --test --test-concurrency=1 MemberWebsocket-dev/tests/integration/postgres/booking-activity-exclusive-writers.cjs
