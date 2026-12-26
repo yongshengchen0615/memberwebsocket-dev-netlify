@@ -88,6 +88,7 @@ async function start(consentRequired, options = {}) {
     w.eval(fs.readFileSync(path.join(root,'user-tour.js'),'utf8'));
     w.document.dispatchEvent(new w.Event('DOMContentLoaded'));
   }
+  if(options.loadNativeSignup)w.MemberNativeSignupTutorialEnabled=true;
   w.eval(app);
   w.dispatchEvent(new w.Event('DOMContentLoaded'));
   await new Promise((resolve) => setTimeout(resolve, 20));
@@ -348,7 +349,7 @@ test('realtime member view transitions keep the actual manual tutorial reachable
 
 test('R3 native signup practice uses original birthday, phone, terms and submit without real SMS or profile save', async()=>{
  const pending={lineUserId:'DEMO-NATIVE-SIGNUP',profileComplete:false,membershipRequired:true};
- const {dom,w,calls}=await start(false,{profile:pending,loadTour:true,bootstrapResult:()=>({profile:pending,terms,phoneVerificationRequired:true})});
+ const {dom,w,calls}=await start(false,{profile:pending,loadTour:true,loadNativeSignup:true,bootstrapResult:()=>({profile:pending,terms,phoneVerificationRequired:true})});
  const d=w.document,get=id=>d.getElementById(id),tick=()=>new Promise(resolve=>setTimeout(resolve,25));
  try{
   await tick();get('profileSurname').value='未送草稿';get('profileSalutation').value='ms';get('profilePhone').value='0912-345-678';get('profileBirthday').value='1990-01-01';
@@ -379,7 +380,7 @@ test('R3 native signup practice uses original birthday, phone, terms and submit 
 
 test('R3 native renewed terms practice exercises original checkbox and confirmation without recording consent',async()=>{
  const member={lineUserId:'DEMO-NATIVE-TERMS',profileComplete:true,membershipRequired:false};
- const {dom,w,calls}=await start(true,{profile:member,loadTour:true,bootstrapResult:()=>({profile:member,terms,consentRequired:true})});
+ const {dom,w,calls}=await start(true,{profile:member,loadTour:true,loadNativeSignup:true,bootstrapResult:()=>({profile:member,terms,consentRequired:true})});
  const d=w.document,get=id=>d.getElementById(id),tick=()=>new Promise(resolve=>setTimeout(resolve,25));
  try{
   await tick();const original=get('renewTermsAccepted').checked;get('termsRenewView').querySelector('[data-user-tour-open]').click();

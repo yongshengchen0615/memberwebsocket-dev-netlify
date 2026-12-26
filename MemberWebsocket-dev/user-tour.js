@@ -416,6 +416,10 @@
     const grant={member:'membership',memberSetup:'membership',memberTerms:'membership',points:'points',event:'events',calendar:'calendar',booking:'booking'}[activeSurface];
     if(trigger&&window.BusinessContext?.allows&&grant&&window.BusinessContext.allows(grant)===false)return false;
     if(trigger&&activeSurface==='calendar'&&window.CalendarNativeTutorial)return window.CalendarNativeTutorial.open(trigger);
+    if(trigger&&['memberSetup','memberTerms'].includes(activeSurface)&&window.MemberNativeSignupTutorial){
+      const identity=verifiedIdentity,scope=verifiedScope,kind=activeSurface;
+      return window.MemberNativeSignupTutorial.open(trigger,kind,()=>Boolean(identity)&&!accessEnded&&verifiedIdentity===identity&&verifiedScope===scope&&currentScope()===scope&&activeSurface===kind&&window.BusinessContext?.allows?.('membership')!==false);
+    }
     if(trigger&&activeSurface==='member'&&window.MemberNativeReadOnlyTour) {
       const identity=verifiedIdentity,scope=verifiedScope;
       return window.MemberNativeReadOnlyTour.open(trigger,()=>Boolean(identity)&&!accessEnded&&verifiedIdentity===identity&&verifiedScope===scope&&currentScope()===scope&&activeSurface==='member'&&window.BusinessContext?.allows?.('membership')!==false);

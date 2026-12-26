@@ -4,6 +4,7 @@
   const MEMBER_TIER_STYLE_KEYS = Object.freeze(['forest', 'midnight', 'ocean', 'sunset', 'lavender', 'rose', 'gold', 'platinum', 'mint', 'cherry']);
   const state = { config: null, idToken: '', profile: null, lineProfile: null, profileSaveLocked: false, phoneVerificationRequired: false, phoneOtpSentTo: '', phoneOtpSending: false, terms: null, termsCheckPromise: null, joinReturn: null, birthdayPicker: { opener: null } };
   const els = {};
+  let nativeSignupPractice = null;
   let cardOpenRecorded = false;
   let avatarRenderVersion = 0;
   const LOGIN_PROGRESS_TICK_MS = 650;
@@ -21,9 +22,11 @@
     els.profileCountryCode.addEventListener('change', resetPhoneVerificationForChangedNumber);
     els.renewTermsForm.addEventListener('submit', acceptRenewedTerms);
     els.joinTermsAccepted.addEventListener('change', () => {
+      if (nativeSignupPractice) { renderNativeSignupGuide(); return; }
       if (els.joinTermsAccepted.checked) void verifyTermsSelection('join');
     });
     els.renewTermsAccepted.addEventListener('change', () => {
+      if (nativeSignupPractice) { renderNativeSignupGuide(); return; }
       if (els.renewTermsAccepted.checked) void verifyTermsSelection('renew');
     });
     prepareBirthdayPicker();
@@ -40,6 +43,7 @@
     document.addEventListener('keydown', (event) => { if (event.key === 'Escape') closeBirthdayPicker(); });
     window.addEventListener('member-profile-updated', handleExternalProfileUpdate);
     updateBirthdayInputDisplay();
+    if (window.MemberNativeSignupTutorialEnabled === true) window.MemberNativeSignupTutorial = Object.freeze({ open: openNativeSignupPractice });
     boot();
   });
 
@@ -385,6 +389,74 @@
   }
 
 
+
+  // Explicit, controller-owned mock boundary: the original form and birthday
+  // picker remain real DOM; only practice-local OTP and completion are changed.
+  // This staged adapter is enabled only in isolated tests until the full card
+  // is ready. Never return mock profile data into normal success handlers.
+  function openNativeSignupPractice(trigger,kind,scopeValid) {
+    if(nativeSignupPractice)return true;
+    const signup=kind==='memberSetup',view=signup?els.profileSetupView:els.termsRenewView,form=signup?els.profileForm:els.renewTermsForm;
+    if(typeof scopeValid!=='function'||!scopeValid()||!state.idToken||!state.terms||state.phoneOtpSending||state.profileSaveLocked||state.termsCheckPromise||view.classList.contains('hidden'))return false;
+    const get=id=>document.getElementById(id),hint=get('memberTourDialog'),next=get('memberTourNext'),back=get('memberTourBack'),skip=get('memberTourSkip'),dismiss=get('memberTourDismiss');
+    if(![hint,next,back,skip,dismiss].every(Boolean)||!hint.classList.contains('hidden'))return false;
+    const originalParent=hint.parentNode,originalNext=hint.nextSibling;
+    const fields=[...form.querySelectorAll('input,select,textarea')].map(el=>({el,value:el.value,checked:el.checked}));
+    const messages=[els.profileFormMessage,els.profilePhoneVerificationMessage,els.renewTermsMessage].map(el=>({el,text:el.textContent,className:el.className}));
+    const details=[...form.querySelectorAll('details')].map(el=>({el,open:el.open}));
+    const termsVersion=String(state.terms.id)+'/'+String(state.terms.version);
+    const practice={kind,completed:false,otpSentTo:'',birthdayConfirmed:false,cleanup:[],valid:()=>nativeSignupPractice===practice&&scopeValid()&&!view.classList.contains('hidden')&&!document.body.hasAttribute('data-member-idle-locked')&&String(state.terms?.id)+'/'+String(state.terms?.version)===termsVersion};
+    nativeSignupPractice=practice;
+    const listen=(el,type,fn,options)=>{el.addEventListener(type,fn,options);practice.cleanup.push(()=>el.removeEventListener(type,fn,options));};
+    const stop=restore=>{
+      if(nativeSignupPractice!==practice)return;
+      nativeSignupPractice=null;practice.cleanup.forEach(fn=>fn());
+      if(hint.parentNode!==originalParent)originalParent.insertBefore(hint,originalNext?.parentNode===originalParent?originalNext:null);
+      hint.classList.add('hidden');hint.classList.remove('member-native-inline');hint.setAttribute('role','dialog');hint.setAttribute('aria-modal','true');next.hidden=false;back.hidden=false;skip.hidden=false;
+      if(restore&&scopeValid()&&!view.classList.contains('hidden')){
+        for(const item of fields){item.el.value=item.value;if(item.el.type==='checkbox'||item.el.type==='radio')item.el.checked=item.checked;}
+        for(const item of messages){item.el.textContent=item.text;item.el.className=item.className;}
+        for(const item of details)item.el.open=item.open;
+        closeBirthdayPicker();updateBirthdayInputDisplay();trigger?.focus({preventScroll:true});
+      }else closeBirthdayPicker();
+    };
+    const block=e=>{if(e.cancelable)e.preventDefault();e.stopImmediatePropagation();};
+    const guard=e=>{
+      if(!practice.valid()){block(e);stop(false);return;}
+      const target=e.target instanceof Element?e.target:null;if(!target||e.type==='auxclick'||e.type==='drop'){block(e);return;}
+      if(e.type==='submit'){if(target!==form)block(e);return;}
+      if(hint.contains(target))return;
+      if((form.contains(target)||signup&&els.profileBirthdayPickerModal.contains(target))&&!target.closest('a[href],#refreshProfileButton'))return;
+      block(e);
+    };
+    for(const type of ['click','submit','auxclick','drop'])listen(window,type,guard,true);
+    listen(window,'keydown',e=>{if(e.key==='Escape'&&(!signup||els.profileBirthdayPickerModal.classList.contains('hidden'))){e.preventDefault();e.stopImmediatePropagation();stop(true);}},true);
+    listen(dismiss,'click',()=>stop(true));
+    listen(view,'input',renderNativeSignupGuide);listen(view,'change',renderNativeSignupGuide);
+    for(const type of ['business:features-changed','member:access-ended','pagehide'])listen(window,type,()=>stop(false));
+    listen(window,'member-profile-ready',()=>{if(!practice.valid())stop(false);});
+    const observer=new MutationObserver(()=>{if(!practice.valid())stop(false);});observer.observe(view,{attributes:true,attributeFilter:['class','hidden','data-member-allowed']});practice.cleanup.push(()=>observer.disconnect());
+    if(signup){for(const item of fields)if(!['profileCountryCode'].includes(item.el.id)){if(item.el.type==='checkbox')item.el.checked=false;else item.el.value='';}updateBirthdayInputDisplay();showPhoneVerificationMessage('教學只需練習範例手機，不會發送真簡訊。');}else els.renewTermsAccepted.checked=false;
+    form.before(hint);hint.classList.add('member-native-inline');hint.classList.remove('hidden');hint.setAttribute('role','region');hint.removeAttribute('aria-modal');next.hidden=true;back.hidden=true;skip.hidden=true;
+    renderNativeSignupGuide();return true;
+  }
+
+  function renderNativeSignupGuide() {
+    const practice=nativeSignupPractice;if(!practice)return;
+    const get=id=>document.getElementById(id);
+    let title,description;
+    if(practice.completed){title=practice.kind==='memberSetup'?'模擬加入完成':'模擬同意完成';description='沒有建立會員、發送簡訊、記錄同意或跳轉頁面。關閉後恢復原資料。';}
+    else if(practice.kind==='memberTerms'){title='閱讀並同意新版條款';description='使用原本條款與勾選按鈕，讀完後按原「同意並繼續」。';}
+    else if(!String(get('profileSurname').value||'').trim()||!get('profileSalutation').value){title='填寫姓氏及稱謂';description='在原欄位輸入練習姓氏並選擇稱謂。';}
+    else if(!practice.birthdayConfirmed){title='選擇生日';description='使用原生日選擇器，完成必要年月日。';}
+    else if(!window.MemberPhone?.compose(els.profileCountryCode.value,els.profilePhone.value)){title='輸入練習手機';description='用原電話欄位輸入練習號碼 0912000000，不需真個資。';}
+    else if(state.phoneVerificationRequired&&!practice.otpSentTo){title='模擬發送驗證碼';description='按原發送簡訊按鈕，不會發真簡訊。';}
+    else if(state.phoneVerificationRequired&&els.profilePhoneCode.value.trim()!=='123456'){title='輸入練習驗證碼';description='請在原驗證碼欄輸入 123456。';}
+    else if(!els.joinTermsAccepted.checked){title='閱讀會員條款';description='閱讀原條款並勾選同意。';}
+    else{title='核對並送出';description='核對資料後按原加入會員按鈕，將顯示模擬結果。';}
+    get('memberTourTitle').textContent=title;get('memberTourDescription').textContent='教學模式・'+description;get('memberTourProgress').textContent='使用教學';
+  }
+
   function showPhoneVerificationMessage(message) {
     els.profilePhoneVerificationMessage.textContent = message;
   }
@@ -401,6 +473,11 @@
   }
 
   function resetPhoneVerificationForChangedNumber() {
+    if (nativeSignupPractice) {
+      const phone=window.MemberPhone?.compose(els.profileCountryCode.value,els.profilePhone.value)||'';
+      if(nativeSignupPractice.otpSentTo&&nativeSignupPractice.otpSentTo!==phone){nativeSignupPractice.otpSentTo='';els.profilePhoneCode.value='';showPhoneVerificationMessage('教學：手機號碼變更，請重新模擬發送。');}
+      renderNativeSignupGuide();return;
+    }
     const current = window.MemberPhone?.compose(els.profileCountryCode.value, els.profilePhone.value) || '';
     if (state.phoneOtpSentTo && current !== state.phoneOtpSentTo) {
       state.phoneOtpSentTo = '';
@@ -412,6 +489,13 @@
   }
 
   async function sendPhoneVerificationCode() {
+    const practice=nativeSignupPractice;
+    if(practice){
+      if(!practice.valid()||practice.completed||!state.phoneVerificationRequired)return;
+      const phone=window.MemberPhone?.compose(els.profileCountryCode.value,els.profilePhone.value)||'';
+      if(!phone)return showPhoneVerificationMessage('請先輸入正確且可接收簡訊的手機號碼。');
+      practice.otpSentTo=phone;els.profilePhoneCode.value='';showPhoneVerificationMessage('模擬簡訊已發送：請輸入練習驗證碼 123456，不會發送真簡訊。');els.profilePhoneCode.focus();renderNativeSignupGuide();return;
+    }
     if (!state.phoneVerificationRequired || state.phoneOtpSending || window.MemberPhone?.smsCooldownRemaining?.() > 0) return;
     const phone = window.MemberPhone?.compose(els.profileCountryCode.value, els.profilePhone.value) || '';
     if (!phone) return showPhoneVerificationMessage('請先輸入正確且可接收簡訊的手機號碼。');
@@ -447,6 +531,8 @@
 
   async function saveProfile(event) {
     event.preventDefault();
+    const practice=nativeSignupPractice;
+    if(practice&&(!practice.valid()||practice.completed||practice.kind!=='memberSetup'))return;
     if (state.profileSaveLocked) return showUncertainSaveMessage();
     hideMessage();
     const birthday = String(els.profileBirthday.value || '').trim();
@@ -454,13 +540,19 @@
     if (!/^\d{4}-\d{2}-\d{2}$/.test(birthday)) return showMessage('請填寫正確的生日。');
     if (!phone) return showMessage('請選擇國碼並填寫正確的電話號碼。');
     if (state.phoneVerificationRequired) {
-      if (state.phoneOtpSentTo !== phone) return showMessage('請先發送此手機號碼的簡訊驗證碼。');
+      if ((practice?practice.otpSentTo:state.phoneOtpSentTo) !== phone) return showMessage('請先發送此手機號碼的簡訊驗證碼。');
       if (!/^[0-9]{6}$/.test(String(els.profilePhoneCode.value || '').trim())) {
         return showMessage('請輸入收到的簡訊驗證碼。');
       }
     }
     if (!state.terms) return showMessage('目前尚無有效會員條款，請稍後再試或聯繫管理員。');
     if (!els.joinTermsAccepted.checked) return showMessage('請閱讀並勾選同意會員條款。');
+    if(practice){
+      if(!String(document.getElementById('profileSurname').value||'').trim()||!['mr','ms'].includes(document.getElementById('profileSalutation').value))return showMessage('請填寫姓氏及稱謂。');
+      if(!practice.birthdayConfirmed)return showMessage('請使用原生日選擇器完成日期。');
+      if(state.phoneVerificationRequired&&els.profilePhoneCode.value.trim()!=='123456')return showMessage('練習驗證碼不正確，請輸入 123456。');
+      practice.completed=true;renderNativeSignupGuide();return;
+    }
     if (state.termsCheckPromise) {
       const stillCurrent = await state.termsCheckPromise;
       if (!stillCurrent || !els.joinTermsAccepted.checked) return;
@@ -600,12 +692,15 @@
 
   async function acceptRenewedTerms(event) {
     event.preventDefault();
+    const practice=nativeSignupPractice;
+    if(practice&&(!practice.valid()||practice.completed||practice.kind!=='memberTerms'))return;
     els.renewTermsMessage.classList.add('hidden');
     if (!state.terms || !els.renewTermsAccepted.checked) {
       els.renewTermsMessage.textContent = '請閱讀並同意目前有效條款。';
       els.renewTermsMessage.classList.remove('hidden');
       return;
     }
+    if(practice){practice.completed=true;renderNativeSignupGuide();return;}
     if (state.termsCheckPromise) {
       const stillCurrent = await state.termsCheckPromise;
       if (!stillCurrent || !els.renewTermsAccepted.checked) return;
@@ -710,6 +805,7 @@
     if (els.confirmProfileBirthdayPicker.disabled) return;
     const value = `${els.profileBirthdayYear.value}-${els.profileBirthdayMonth.value}-${els.profileBirthdayDay.value}`;
     els.profileBirthday.value = value;
+    if(nativeSignupPractice)nativeSignupPractice.birthdayConfirmed=true;
     els.profileBirthday.dispatchEvent(new Event('input', { bubbles: true }));
     closeBirthdayPicker();
   }
