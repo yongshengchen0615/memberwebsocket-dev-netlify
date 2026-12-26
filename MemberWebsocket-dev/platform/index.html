@@ -22,7 +22,7 @@
   <script src="./shared-frontdesk-settings.js?v=20261205-source-1&amp;plain-copy=20261225-3" defer></script>
   <script src="./mobilerun-settings.js?v=20261224-reply-semantic-1&amp;reply-shared-actions=20261224-1&amp;reply-unknown-fence=20261224-2&amp;reply-withdraw=20261226-1" defer></script>
   <script src="../admin/native-workbench-session.js?v=20261207-3&amp;root-feature-preparation=20261222-1" defer></script>
-  <script src="./app.js?v=root-sync-flicker-20261103-1-frontdesk-20261119-1&sync=20261119-2&brand=20261122-1&loading=20261124-1&root-line-20261203-2&own-line=20261203-2&operator-review=20261203-637-merchant-dialog-1&permanent-remove=20261203-1&global-admin-login=20261203-1&setting-grants=20261204-3&member-test-removed=20261204-1&frontdesk-default=20261204-1&shared-frontdesk-settings=20261204-1&technician-grant=20261204-1&permission-labels=20261204-1&frontdesk-line-panel=20261204-1&shared-frontdesk-access=20261205-1&merchant-card-actions=20261205-1&admin-feature-order=20261206-1&activity-ticket-types=20261206-1&operator-details=20261206-1&startup-recovery=20261206-2&amp;merchant-entry=20261207-1&amp;root-settings=20261207-15&native-workbench-entry=20261207-1&amp;root-preconfigure-frontdesk=20261208-1&amp;primary-selector=20261209-1&tier-ticket-categories=20261210-1&friend-booking-bonus=20261210-1&amp;operator-details=20261210-1&amp;operator-groups=20261211-1&amp;operator-member-actions=20261211-1&amp;merchant-owner-actions=20261211-1&amp;manager-settings-inline=20261211-1&amp;manager-function-operations=20261211-1&merchant-name=20261212-1&amp;qualification-remove=20261213-2&amp;direct-member-award=20261213-1&amp;technician-details=20261214-1&amp;operator-guidance=20261215-1&amp;mobilerun-settings=20261218-2&amp;operator-sync=20261221-1&amp;root-feature-preparation=20261222-1&amp;line-merchant-scenarios=20261222-1&amp;no-show-start-policy=20261223-1&amp;retired-date-messages=20261224-1&amp;companion-booking=20261224-1&amp;cross-reentry=20261224-2&amp;portal-idle-policy=20261224-1&amp;admin-idle=20261224-4&amp;plain-config=20261225-2&amp;plain-copy=20261225-3" defer></script>
+  <script src="./app.js?v=root-sync-flicker-20261103-1-frontdesk-20261119-1&sync=20261119-2&brand=20261122-1&loading=20261124-1&root-line-20261203-2&own-line=20261203-2&operator-review=20261203-637-merchant-dialog-1&permanent-remove=20261203-1&global-admin-login=20261203-1&setting-grants=20261204-3&member-test-removed=20261204-1&frontdesk-default=20261204-1&shared-frontdesk-settings=20261204-1&technician-grant=20261204-1&permission-labels=20261204-1&frontdesk-line-panel=20261204-1&shared-frontdesk-access=20261205-1&merchant-card-actions=20261205-1&admin-feature-order=20261206-1&activity-ticket-types=20261206-1&operator-details=20261206-1&startup-recovery=20261206-2&amp;merchant-entry=20261207-1&amp;root-settings=20261207-15&native-workbench-entry=20261207-1&amp;root-preconfigure-frontdesk=20261208-1&amp;primary-selector=20261209-1&tier-ticket-categories=20261210-1&friend-booking-bonus=20261210-1&amp;operator-details=20261210-1&amp;operator-groups=20261211-1&amp;operator-member-actions=20261211-1&amp;merchant-owner-actions=20261211-1&amp;manager-settings-inline=20261211-1&amp;manager-function-operations=20261211-1&merchant-name=20261212-1&amp;qualification-remove=20261213-2&amp;direct-member-award=20261213-1&amp;technician-details=20261214-1&amp;operator-guidance=20261215-1&amp;mobilerun-settings=20261218-2&amp;operator-sync=20261221-1&amp;root-feature-preparation=20261222-1&amp;line-merchant-scenarios=20261222-1&amp;no-show-start-policy=20261223-1&amp;retired-date-messages=20261224-1&amp;companion-booking=20261224-1&amp;cross-reentry=20261224-2&amp;portal-idle-policy=20261224-1&amp;admin-idle=20261224-4&amp;plain-config=20261225-2&amp;plain-copy=20261225-3&amp;exclusive-resources=20261226-1" defer></script>
   <link rel="stylesheet" href="../portal-navigation.css?v=unified-20261018-1">
   <script src="../portal-navigation.js?v=unified-20261018-1" defer></script>
 </head>
@@ -488,15 +488,19 @@
           <div id="rootMerchantPricePublications" aria-label="既有價格發布紀錄"></div>
         </section>
         <section id="rootMerchantBookingResources" hidden aria-labelledby="rootMerchantBookingResourcesHeading">
-          <h3 id="rootMerchantBookingResourcesHeading">預約人數上限與主要技師</h3>
-          <button id="rootMerchantLoadBookingResources" type="button" class="secondary">載入預約人數與主要技師</button>
+          <h3 id="rootMerchantBookingResourcesHeading">預約人數上限與活動專屬技師</h3>
+          <button id="rootMerchantLoadBookingResources" type="button" class="secondary">載入預約人數與活動專屬技師</button>
           <form id="rootMerchantBookingResourcesForm" hidden>
             <fieldset>
               <legend>預約資源</legend>
               <label>每筆預約最多人數 <input name="maxPartySize" type="number" min="1" max="10" step="1" required></label>
-              <label>主要技師 <select name="primaryTechnicianId"></select></label>
-              <p>選了主要技師，每筆新預約至少一位須選該技師；不指定則不要求。</p>
-              <button type="submit">儲存預約人數與主要技師</button>
+              <label>活動專屬技師 <select name="primaryTechnicianId"></select></label>
+              <fieldset id="rootMerchantDesignations" hidden>
+                <legend>活動專屬技師（可複選）</legend>
+                <div class="features" id="rootMerchantDesignationChoices"></div>
+              </fieldset>
+              <p>指定後，第一位預約人須選其中一位。可在會員360為個別會員取消限制。未指定時不限制技師。</p>
+              <button type="submit">儲存預約人數與活動專屬技師</button>
             </fieldset>
           </form>
         </section>

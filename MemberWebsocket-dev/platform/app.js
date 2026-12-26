@@ -244,6 +244,7 @@
       el('rootMerchantBookingResources').hidden=form.hidden=true;
       el('rootMerchantLoadBookingResources').disabled=form.querySelector('fieldset').disabled=false;
       form.reset();form.elements.primaryTechnicianId.replaceChildren();
+      el('rootMerchantDesignationChoices').replaceChildren();
     }
     if(el('rootMerchantPointCards')){
       const form=el('rootMerchantPointCardsForm');
@@ -1077,6 +1078,37 @@
       status.textContent=error?.uncertain?'尚未確認儲存結果，請重新載入爽約限制。':error?.message||'無法更新爽約限制。';
     }finally{if(snap===rootSettingsState){snap.busy=false;fields.disabled=load.disabled=false;}}
   }
+  function renderRootBookingDesignations(snap,select,data){
+    const group=el('rootMerchantDesignations'),choices=el('rootMerchantDesignationChoices');
+    const multiple=Array.isArray(data.primaryTechnicianIds);
+    select.closest('label').hidden=multiple;
+    group.hidden=!multiple;
+    select.replaceChildren();choices.replaceChildren();
+    snap.designations=multiple?new Set(data.primaryTechnicianIds):null;
+    const roster=new Map(data.technicians.map(t=>[t.id,t.name]));
+    // An inactive legacy selection is not available for new assignments.
+    // Keep it visible and selected until the operator explicitly removes it.
+    const current=snap.designations||(data.primaryTechnicianId?[data.primaryTechnicianId]:[]);
+    for(const id of current)if(!roster.has(id))roster.set(id,'原設定技師（目前無法預約）');
+    if(!multiple){
+      select.append(rootEditorOption('','不指定活動專屬技師'));
+      for(const [id,name] of roster)select.append(rootEditorOption(id,name));
+      select.value=data.primaryTechnicianId||'';
+      return;
+    }
+    if(!roster.size)choices.textContent='尚無可設定的技師。';
+    for(const [id,name] of roster){
+      const label=document.createElement('label'),input=document.createElement('input');
+      input.type='checkbox';input.value=id;input.checked=snap.designations.has(id);
+      // Keep the compatibility projection stable when the roster is sorted.
+      input.addEventListener('change',()=>{
+        if(input.checked)snap.designations.add(id);
+        else snap.designations.delete(id);
+      });
+      label.append(input,document.createTextNode(name));
+      choices.append(label);
+    }
+  }
   async function rootBookingResourcesRequest(event,write=false){
     event.preventDefault();
     const snap=rootSettingsState,generation=rootBrowseGeneration;
@@ -1086,7 +1118,9 @@
     const payload={business:rootMerchantSlug};
     if(write){
       if(form.hidden||!snap.resources||document.hidden)return;
-      const primaryTechnicianId=f.primaryTechnicianId.value||null,requirePrimaryTechnician=Boolean(primaryTechnicianId);
+      const ids=snap.designations?[...snap.designations]:null;
+      const primaryTechnicianId=(ids?ids[0]:f.primaryTechnicianId.value)||null,requirePrimaryTechnician=Boolean(primaryTechnicianId);
+      if(ids)payload.primaryTechnicianIds=ids;
       Object.assign(payload,{expectedUpdatedAt:snap.resources.updatedAt,maxPartySize:f.maxPartySize.valueAsNumber,
         primaryTechnicianId,requirePrimaryTechnician});
     }
@@ -1094,21 +1128,26 @@
     try{
       const data=await request('platform.root.merchant-entry.booking-resources.'+(write?'save':'get'),payload);
       if(snap!==rootSettingsState||generation!==rootBrowseGeneration)return;
-      if(data?.business!==rootMerchantSlug||typeof data.updatedAt!=='string')throw new Error('無法確認預約人數與主要技師。');
-      if(write)snap.resources={...snap.resources,...payload,updatedAt:data.updatedAt};
+      if(data?.business!==rootMerchantSlug||typeof data.updatedAt!=='string')throw new Error('無法確認預約人數與活動專屬技師。');
+      if(write){
+        if(payload.primaryTechnicianIds&&JSON.stringify(data.primaryTechnicianIds)!==JSON.stringify(payload.primaryTechnicianIds)){
+          form.hidden=true;snap.resources=null;
+          throw new Error('無法確認活動專屬技師名單，請重新載入設定。');
+        }
+        snap.resources={...snap.resources,...payload,updatedAt:data.updatedAt};
+      }
       else{
         if(!Array.isArray(data.technicians))throw new Error('技師清單載入失敗。');
         snap.resources=data;f.maxPartySize.value=data.maxPartySize;
-        f.primaryTechnicianId.replaceChildren(rootEditorOption('','不指定'),...data.technicians.map(t=>rootEditorOption(t.id,t.name)));
-        if(data.technicians.some(t=>t.id===data.primaryTechnicianId))f.primaryTechnicianId.value=data.primaryTechnicianId;
+        renderRootBookingDesignations(snap,f.primaryTechnicianId,data);
         form.hidden=false;
       }
-      status.textContent=write?'已儲存此商家的設定。':'已載入預約人數與主要技師。';
+      status.textContent=write?'已儲存此商家的設定。':'已載入預約人數與活動專屬技師。';
     }catch(error){
       if(snap!==rootSettingsState||generation!==rootBrowseGeneration)return;
       if(error?.status===401||error?.status===403){clearRootMerchantEntry();el('platformStatus').textContent='無法再存取此商家的設定。';return;}
       if(error?.status===409||error?.uncertain){form.hidden=true;snap.resources=null;}
-      status.textContent=error?.uncertain?'尚未確認儲存結果，請重新載入設定。':error?.message||'無法更新預約人數與主要技師。';
+      status.textContent=error?.uncertain?'尚未確認儲存結果，請重新載入設定。':error?.message||'無法更新預約人數與活動專屬技師。';
     }finally{if(snap===rootSettingsState){snap.busy=false;fields.disabled=load.disabled=false;}}
   }
   function updateRootPointTicketFields(){
