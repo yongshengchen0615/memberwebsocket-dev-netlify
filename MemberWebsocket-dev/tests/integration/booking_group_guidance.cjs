@@ -628,3 +628,42 @@ test('AC505-041: actual group form keeps the second activity designation and lim
   assert.deepEqual(Array.from(query.payload.participants,p=>p.technicianId),['tech-2','tech-3']);
  }finally{f.dom.window.close();}
 });
+
+test('AC505-044: optional first participant can review offers for the alternate designation and loses them on switching away', async () => {
+  const f = await setup(1, 2, [], {
+    settings: {primaryTechnicianIds:['tech-1','tech-2'], requirePrimaryTechnician:false, memberPrimaryOptional:true,
+      allowMemberOnsiteGeneral:true, allowMemberOnsiteFemale:true},
+    technicians: ['tech-1','tech-2','tech-3'].map((technicianId, index) => ({
+      technicianId, name:['10號','37號','50號'][index], gender:'female', isActive:true,
+    })),
+  });
+  try {
+    const { w } = f;
+    const date = '2099-12-01';
+    const serviceId = '20000000-0000-4000-8000-000000000001';
+    const ids = ['tech-1','tech-2','tech-3'];
+    let offers;
+    w.BookingBenefits = {setServiceContext(rows, size) {
+      offers = {rows:Array.from(rows, row => ({...row})), size};
+    }};
+    w.document.getElementById('bookingDate').value = date;
+    w.dispatchEvent(new w.CustomEvent('booking:date-technicians-updated', {
+      detail:{date, technicianIds:ids, selectedTechnicianIds:ids},
+    }));
+    const change = (field, value) => {
+      const el = f.card(0).querySelector('.participant-' + field + '-field select');
+      el.value = value;
+      assert.equal(el.value, value);
+      el.dispatchEvent(new w.Event('change', {bubbles:true}));
+    };
+    change('gender','female');
+    w.dispatchEvent(new w.CustomEvent('booking:selection-changed',{detail:{items:[{serviceId, quantity:1}]}}));
+    const before = f.calls.length;
+    for (const [tech, eligible] of [['tech-2',true], ['tech-3',false], ['tech-1',true], ['tech-2',true]]) {
+      change('technician', tech);
+      assert.equal(w.BookingGroupUI.skipsBenefitReview(), !eligible, tech);
+      assert.deepEqual(offers, {rows:eligible ? [{serviceId,amount:800}] : [], size:1}, tech);
+    }
+    assert.equal(f.calls.length, before, 'the client-side scope calculation needs no extra request');
+  } finally { f.dom.window.close(); }
+});

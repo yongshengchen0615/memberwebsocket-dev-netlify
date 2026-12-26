@@ -1327,6 +1327,7 @@ for(const width of [390,1280])test('AC505-040: first participant chooses one eli
   if(!crypto.randomUUID)crypto.randomUUID=()=> '50000000-0000-4000-8000-000000000001';
   window.BookingServiceTypeColor={slot:()=>0};
   window.groupCalls=[];
+  window.BookingBenefits={setServiceContext(rows,partySize){window.offerContext={rows,partySize};}};
   window.BookingSystem={showNotice(){},request:async(_c,_r,_t,action,payload)=>{
    if(action==='user.booking.group.bootstrap')return {settings:{maxPartySize:2,primaryTechnicianId:'a',primaryTechnicianIds:['a','b'],
     requirePrimaryTechnician:true,memberTechnicianRestricted:true,allowMemberOnsiteGeneral:true,allowMemberOnsiteFemale:true},
@@ -1334,7 +1335,7 @@ for(const width of [390,1280])test('AC505-040: first participant chooses one eli
       {technicianId:'c',name:'50號',gender:'female',isActive:true}],bookingGroups:{}};
    if(action==='user.booking.bootstrap')return {settings:{},bookings:[],services:[
     {serviceId:'ordinary',title:'一般項目',durationMinutes:30,isActive:true,femaleRequiresFemaleTechnician:false},
-    {serviceId:'restricted',title:'限定項目',durationMinutes:30,isActive:true,femaleRequiresFemaleTechnician:true},
+    {serviceId:'restricted',title:'限定項目',priceAmount:800,durationMinutes:30,isActive:true,femaleRequiresFemaleTechnician:true},
    ]};
    window.groupCalls.push({action,payload});return {slots:[]};
   }};
@@ -1370,10 +1371,12 @@ for(const width of [390,1280])test('AC505-040: first participant chooses one eli
    {technicianId:'b',gender:'female',items:[{serviceId:'restricted'}]},
    {technicianId:'c',gender:'female',items:[{serviceId:'ordinary'}]}
  ]}});
+ expect(await page.evaluate(()=>window.offerContext)).toEqual({rows:[{serviceId:'restricted',amount:800}],partySize:2});
  await page.evaluate(()=>window.dispatchEvent(new CustomEvent('booking:date-technicians-updated',{detail:{
   date:'2099-03-01',technicianIds:['a','c'],selectedTechnicianIds:['c']}})));
  await expect(tech(0)).toHaveValue('');
  await expect(tech(0).locator('option[value="a"],option[value="b"],option[value="c"],option[value="onsite"]')).toHaveCount(0);
+ expect(await page.evaluate(()=>window.offerContext)).toEqual({rows:[],partySize:2});
  const result=await page.evaluate(async()=>{
   const before=window.groupCalls.length;
   try{await BookingSystem.request({},'member','fixture','user.booking.create',{items:[{serviceId:'restricted',quantity:1}],bookingDate:'2099-03-01',startTime:'13:00'});}

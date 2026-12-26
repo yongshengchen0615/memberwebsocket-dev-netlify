@@ -89,3 +89,20 @@ test('eligible amounts exclude other technicians and store time, including when 
   mixed.participantTechnicians=['OTHER',''];
   assert.deepEqual(generalBookingAmountContext(mixed),{});
 });
+
+test('AC505-043: offer amounts follow the owner’s chosen designation, never both configured technicians', () => {
+  const mixed = state([{serviceId:'A', quantity:2}], [[{serviceId:'B'}]]);
+  mixed.primaryTechnicianId = 'MAIN';
+  mixed.primaryTechnicianIds = ['MAIN', 'ALT'];
+  mixed.participantTechnicians = ['ALT', 'MAIN'];
+  assert.deepEqual(generalBookingAmountContext(mixed), {A:200});
+  mixed.participantTechnicians = ['MAIN', 'ALT'];
+  assert.deepEqual(generalBookingAmountContext(mixed), {A:200});
+  mixed.participantTechnicians = ['OTHER', 'ALT'];
+  assert.deepEqual(generalBookingAmountContext(mixed), {}, 'a new guest designation cannot enable the owner’s ticket');
+  mixed.participantTechnicians = ['OTHER', 'MAIN'];
+  assert.deepEqual(generalBookingAmountContext(mixed), {B:200}, 'retain the scalar fallback exercised by SQL AC505-067');
+  mixed.participantTechnicians = ['ALT', ''];
+  mixed.primaryTechnicianIds = ['MAIN'];
+  assert.deepEqual(generalBookingAmountContext(mixed), {}, 'removed designation cannot retain a stale eligible subtotal');
+});
