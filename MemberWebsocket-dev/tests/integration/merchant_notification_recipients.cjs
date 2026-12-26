@@ -300,7 +300,7 @@ test('AC444-003: committed first joins queue only pre-existing, eligible same-sh
   await db.query("insert into platform_private.merchant_admin_grants(tenant_id,login_line_user_id,display_name,role,state,approved_at) values($1,$2,'通知專用','notification_admin','active',clock_timestamp()-interval '1 hour')",[tenant,early]);
   await db.query("insert into platform_private.merchant_notification_recipients(tenant_id,login_line_user_id,messaging_channel_id,notification_line_user_id,verified_at) values($1,$2,'2010123456',$3,clock_timestamp()-interval '1 hour')",[tenant,early,'U'+'8'.repeat(32)]);
   const historical=await join(10);
-  await apply('20261225010000_member_join_admin_notice_queue.sql');
+  await apply('20261226010400_member_join_admin_notice_queue.sql');
   const active=await join(11),testOnly=await join(12,true);
   // Reconsent is not a first-join event.
   assert.equal((await one(`select ${s}.accept_membership_terms_api($1::jsonb) joined`,[JSON.stringify(active.payload)])).joined,false);
@@ -331,7 +331,7 @@ test('AC444-003: committed first joins queue only pre-existing, eligible same-sh
   const claim=async (id=tenant)=>(await service('select public.platform_claim_member_join_admin_notices($1,20) jobs',[id])).jobs;
   const read=async (id,attempt=1,tid=tenant)=>(await service('select public.platform_read_member_join_admin_notice($1,$2,$3) job',[tid,id,attempt])).job;
   const finish=async (id,attempt,result,tid=tenant)=>(await service('select public.platform_finish_member_join_admin_notice($1,$2,$3,$4) ok',[tid,id,attempt,result])).ok;
-  await apply('20261225010100_member_join_admin_notice_dispatch.sql');
+  await apply('20261226010500_member_join_admin_notice_dispatch.sql');
   const claimed=await claim();
   assert.equal(claimed.length,4);
   assert.equal(claimed.every(j=>Object.keys(j).sort().join(',')==='attempt,id'&&j.attempt===1),true);
@@ -403,7 +403,7 @@ test('AC444-003: committed first joins queue only pre-existing, eligible same-sh
   assert.equal((await one(`select count(*)::int n from ${s}.scheduled_grant_messages`)).n,0);
   await db.query('select public.platform_tick_businesses()');
   assert.deepEqual((await db.query('select url,body from net.join_calls')).rows,[],'baseline does not dispatch join-only work');
-  await apply('20261225010200_member_join_admin_notice_scheduler.sql');
+  await apply('20261226010600_member_join_admin_notice_scheduler.sql');
   await db.query('select public.platform_tick_businesses()');
   assert.deepEqual((await db.query("select url,body from net.join_calls where url like '%/scheduled-grant-messages'")).rows,
    [{url:'https://fixture.supabase.co/functions/v1/scheduled-grant-messages',body:{business:x.t.slug}}]);
