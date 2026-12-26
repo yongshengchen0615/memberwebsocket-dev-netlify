@@ -77,9 +77,17 @@
     const quotaHint=node('p','每個聊天室確認送達扣 1 點；尚未確認先保留點數。有限額剩 0 點時停止轉傳。');quotaHint.className='hint';
     quotaSection.append(quotaAdjust,quotaHint);
     const quotaInfo=live(quotaSection);
-    panel.replaceChildren(header,introduction,form,quotaSection,footer);
+    const forceSection=node('section');forceSection.className='mobilerun-section';
+    const force=input(forceSection,'強制傳送所有聊天室','input',{type:'checkbox',disabled:true});
+    force.parentElement.className='mobilerun-confirm';
+    const forceHint=node('p');forceHint.className='hint';forceHint.id='rootMerchantRelayForceHint';
+    force.setAttribute('aria-describedby',forceHint.id);
+    forceSection.append(forceHint);
+    const forceInfo=live(forceSection);
+    panel.replaceChildren(header,introduction,form,forceSection,quotaSection,footer);
     panel.setAttribute('aria-labelledby',heading.id);
     const state={panel,tenantId,heading,current:null,fetchSequence:0,busy:false,switchTouched:false,quota:null,routeUnconfirmed:false,pendingDraft:null};
+    state.force=null;state.forceUnconfirmed=false;
     view=state;
     const current=(seq)=>view===state&&seq===state.fetchSequence;
 
@@ -146,7 +154,45 @@
       updateRoomControls();
       reload.disabled=close.disabled=busy;
       syncQuotaControls();
+      syncForce();
     }
+    function syncForce(){
+      force.disabled=state.busy||!state.force;
+      force.indeterminate=!state.force;
+      force.checked=state.force?.enabled===true;
+    }
+    function forceValue(value){
+      if(typeof value?.enabled!=='boolean'||!Number.isInteger(value.eligibleRooms)||value.eligibleRooms<0||value.eligibleRooms>maxRooms)return null;
+      if(value.revision===null)return value.enabled?null:value;
+      return typeof value.revision==='string'&&value.revision.trim()?value:null;
+    }
+    function applyForce(value){
+      state.force=forceValue(value);
+      forceHint.textContent=!state.force?'無法確認強制傳送設定，請重新讀取。':
+        (state.force.eligibleRooms<2?'設定兩個以上聊天室才適用。':'')+
+        '切換後立即儲存，只影響之後的新預約。開啟時，即使提早取消，各有效聊天室仍會先收到新預約，再收到取消。';
+      forceInfo.textContent='';
+      syncForce();
+    }
+    force.addEventListener('change',async()=>{
+      if(state.busy||!state.force){syncForce();return;}
+      const enabled=force.checked,revision=state.force.revision,seq=++state.fetchSequence;
+      lock(true);forceInfo.textContent='正在儲存強制傳送設定…';
+      try{
+        const value=await request(prefix+'settings.forceAllRooms',{tenantId,enabled,revision});
+        if(!current(seq))return;
+        const saved=forceValue(value);
+        if(!saved||saved.enabled!==enabled||!saved.revision||saved.revision===revision)
+          throw Error('無法確認強制傳送設定，請重新讀取。');
+        applyForce(saved);
+        forceInfo.textContent=enabled?'已開啟強制傳送設定。':'已關閉強制傳送設定。';
+      }catch(error){
+        if(current(seq)){
+          state.forceUnconfirmed=true;
+          applyForce(null);forceInfo.textContent=errorText(error,'儲存結果不明，請重新讀取。');
+        }
+      }finally{if(current(seq))lock(false);}
+    });
     function syncQuotaControls() {
       const locked=state.busy||!state.quota;
       const isUnlimited=state.quota?.unlimited===true;
@@ -220,7 +266,7 @@
         (data.activation?.state==='legacy'&&data.activation.contactAuthorizationRequired===true);
     }
     function apply(data) {
-      state.current=data;state.switchTouched=false;applyQuota(data.quota);
+      state.current=data;state.switchTouched=false;applyQuota(data.quota);applyForce(data.forceAllRooms);state.forceUnconfirmed=false;
       enabled.checked=!(data.configured===true&&data.mode==='off')&&
         (typeof data.activation?.enabled==='boolean'?data.activation.enabled:data.mode==='dedicated'&&!!data.names?.length);
       rooms.replaceChildren();
@@ -254,9 +300,10 @@
     }
     async function load() {
       const seq=++state.fetchSequence;
-      if(state.routeUnconfirmed&&state.current)state.pendingDraft={names:draft(),enabled:enabled.checked};
+      if((state.routeUnconfirmed||state.forceUnconfirmed)&&state.current)state.pendingDraft={names:draft(),enabled:enabled.checked};
       const preserve=state.pendingDraft;
       state.current=null;state.routeUnconfirmed=Boolean(preserve);enabled.checked=false;state.switchTouched=false;state.quota=null;quotaSummary.textContent='額度讀取中';delete quotaSummary.dataset.exhausted;quotaInfo.textContent='';amount.value='';
+      state.force=null;forceInfo.textContent='';forceHint.textContent='讀取中';
       rooms.replaceChildren();listHint.textContent='';
       dispatchValue.textContent='讀取中';delete dispatchValue.dataset.state;
       lock(true);info.textContent='正在讀取聊天室設定…';

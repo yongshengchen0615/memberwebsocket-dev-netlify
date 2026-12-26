@@ -47,6 +47,69 @@ test('PostgreSQL 17 AC-RELAY-QUOTA-005 parallel events and terminal receipts can
  assert.equal((await a.query("select count(*)::int n from platform_private.mobilerun_merchant_quota_changes where tenant_id=$1 and action='topup'",[tenant])).rows[0].n,1);
  assert.equal((await a.query("select count(*)::int n from platform_private.mobilerun_booking_relay_jobs where tenant_id=$1 and status='queued'",[tenant])).rows[0].n,0,'no historic replay after refill');
  await db.exec(migrate('20261222114000_mobilerun_quota_delta.sql'));
+ await t.test('AC-895-R4-07 independent root settings use one version per shop and count only authorized destinations',async()=>{
+  const other=crypto.randomUUID(),staff='U'+'b'.repeat(32);
+  await a.query("insert into platform_private.tenants values($1,$2,'synthetic-other','active','合成乙',null)",[other,'business_'+other.replaceAll('-','')]);
+  await db.exec(migrate('20261226150500_mobilerun_force_room_settings.sql'));
+  const read=(id=tenant,actor=root)=>q(a,'select public.platform_mobilerun_delivery_controls($1,$2) v',[actor,id]);
+  const write=(c,on,revision=null,id=tenant,actor=root)=>q(c,'select public.platform_mobilerun_force_all_rooms($1,$2,$3,$4) v',[actor,id,on,revision]);
+  const snapshot=async()=>q(a,`select jsonb_build_object('jobs',(select jsonb_agg(j order by id) from platform_private.mobilerun_booking_relay_jobs j),
+   'route',public.platform_mobilerun_route_settings($1,$2,'read',null,null,null,null),
+   'quota',public.platform_mobilerun_quota_settings($1,$2,'read',null,null),
+   'grants',(select jsonb_agg(g order by destination_id) from platform_private.mobilerun_contact_grants g)) v`,[root,tenant]);
+  const before=await snapshot();
+  const empty={enabled:false,revision:null,eligibleRooms:0};
+  assert.deepEqual((await read(other)).forceAllRooms,empty);
+  assert.deepEqual(await read(),{quota:before.quota,forceAllRooms:{...empty,eligibleRooms:2}});
+  assert.equal(await q(a,'select count(*)::int v from platform_private.mobilerun_force_room_settings'),0,'reads must not seed settings');
+  for(const role of ['anon','authenticated','service_role']){
+   for(const fn of ['public.platform_mobilerun_delivery_controls(text,uuid)','public.platform_mobilerun_force_all_rooms(text,uuid,boolean,uuid)'])
+    assert.equal(await q(a,"select has_function_privilege($1,$2,'EXECUTE') v",[role,fn]),role==='service_role');
+   assert.equal(await q(a,"select has_table_privilege($1,'platform_private.mobilerun_force_room_settings','INSERT,SELECT,UPDATE,DELETE') v",[role]),false);
+  }
+  await assert.rejects(read(tenant,staff),/PLATFORM_ADMIN_REQUIRED/);
+  await assert.rejects(write(a,true,null,tenant,staff),/PLATFORM_ADMIN_REQUIRED/);
+  await assert.rejects(write(a,true,null,crypto.randomUUID()),/PLATFORM_TENANT_NOT_FOUND/);
+  await assert.rejects(write(a,null),/RELAY_ROUTE_INVALID/);
+  const race=async(enabled,revision)=>{
+   const rows=await Promise.allSettled([write(a,enabled,revision),write(b,enabled,revision)]);
+   assert.equal(rows.filter(x=>x.status==='fulfilled').length,1);
+   assert.match(rows.find(x=>x.status==='rejected').reason.message,/RELAY_CONFIG_CONFLICT/);
+   const value=rows.find(x=>x.status==='fulfilled').value;
+   assert.equal(value.enabled,enabled);assert.equal(value.eligibleRooms,2);
+   assert.match(value.revision,/^[0-9a-f-]{36}$/);assert.notEqual(value.revision,revision);
+   assert.deepEqual((await read()).forceAllRooms,value);
+   return value;
+  };
+  const first=await race(true,null),second=await race(false,first.revision);
+  const saved=await write(a,true,second.revision);
+  assert.deepEqual((await read(other)).forceAllRooms,empty);
+  await assert.rejects(write(a,false,saved.revision,other),/RELAY_CONFIG_CONFLICT/);
+  await assert.rejects(write(a,false,first.revision),/RELAY_CONFIG_CONFLICT/);
+  assert.deepEqual(await snapshot(),before,'no changes to original route, quota, grants or historical jobs');
+  await a.query('begin');
+  try{
+   const receipt=(id,kind='created')=>q(a,`insert into platform_private.mobilerun_dispatch_events(tenant_id,booking_id,event_kind)
+     values($1,$2,$3) returning force_all_rooms v`,[tenant,id,kind]);
+   const pinned=crypto.randomUUID();
+   assert.equal(await q(a,'select count(*)::int v from platform_private.mobilerun_dispatch_events where force_all_rooms'),0,'old events never backfilled');
+   assert.equal(await receipt(pinned),true);
+   assert.equal(await receipt(pinned,'cancelled'),false);
+   const off=await write(a,false,saved.revision);
+   assert.equal(await receipt(crypto.randomUUID()),false);
+   assert.equal(await q(a,"select force_all_rooms v from platform_private.mobilerun_dispatch_events where tenant_id=$1 and booking_id=$2 and event_kind='created'",[tenant,pinned]),true,'toggling cannot rewrite the original policy');
+   const restored=await write(a,true,off.revision);
+   await a.query('delete from platform_private.mobilerun_contact_grants where tenant_id=$1 and destination_id=(select destination_id from platform_private.mobilerun_destination_targets($1) limit 1)',[tenant]);
+   assert.deepEqual((await read()).forceAllRooms,{...restored,eligibleRooms:1},'single eligible room retains the saved preference');
+   assert.equal(await receipt(crypto.randomUUID()),false,'a single authorized room always uses normal cancellation');
+   await a.query('update platform_private.mobilerun_booking_relay_lanes set enabled=false where tenant_id=$1',[tenant]);
+   assert.deepEqual((await read()).forceAllRooms,{...restored,eligibleRooms:0});
+   await a.query('update platform_private.super_admins set enabled=false');
+   await assert.rejects(write(a,false,restored.revision),/PLATFORM_ADMIN_REQUIRED/);
+  }finally{await a.query('rollback');}
+  assert.deepEqual((await read()).forceAllRooms,saved);
+  await write(a,false,saved.revision);
+ });
  const initial=await quota(a);
  const mutations=await Promise.allSettled([quota(a,'decrease',2,initial.revision),quota(b,'decrease',2,initial.revision)]);
  assert.equal(mutations.filter(x=>x.status==='fulfilled').length,1);
