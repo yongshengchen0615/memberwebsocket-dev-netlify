@@ -156,7 +156,7 @@ async function normalizeGroup(supabase: ReturnType<typeof db>, body: Json, salut
   if (rawParticipants.length < 1 || rawParticipants.length > Number(settings.max_party_size || 1)) {
     throw new ApiError(400, "INVALID_PARTY_SIZE", "預約人數超出目前允許範圍。");
   }
-  const modernDesignation=hasActivityExclusiveTechnicianList(settings);
+  const modernDesignation=settings.primary_technician_ids!=null;
   let primaryId = modernDesignation?(activityExclusiveTechnicianIds(settings)[0]||""):optionalUuid(settings.primary_technician_id, "主要技師");
   const primaryIds=modernDesignation?activityExclusiveTechnicianIds(settings):(primaryId?[primaryId]:[]);
   if (settings.require_primary_technician !== false && !primaryIds.length) throw new ApiError(409, "BOOKING_PRIMARY_TECHNICIAN_MISSING", "管理端尚未設定主要技師。");
