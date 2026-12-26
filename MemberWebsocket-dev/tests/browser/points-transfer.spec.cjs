@@ -267,3 +267,38 @@ test('R3 genuine points 使用教學 entry stays simulated after closing transfe
  await open.click();await receiver(page);await transfer(page);
  expect(await page.evaluate(()=>qaTransfer.calls.filter(c=>c.action==='points.transfer.create').length)).toBe(1);
 });
+
+test('R3+AC447 shared daily quota revokes native point redemption but preserves eligible cancellation and restores on release',async({page})=>{
+ let remaining=1;const mutations=[];
+ await page.route(base+'/functions/v1/pointcard-extension-api',async route=>{
+  const operation=route.request().postDataJSON()?.operation;
+  if(operation!=='member.settings.get')mutations.push(operation);
+  await route.fulfill({json:{ok:true,data:{maxTicketsPerRedemption:2,pointTicketRemaining:remaining}}});
+ });
+ await page.goto(base+'/points/?nativeEntry');await expect(page.locator('#pointTransferButton')).toBeEnabled();
+ await page.evaluate(async()=>{
+  window.MemberUI={pointTicketDetails({pointCost}){const span=document.createElement('span');span.textContent='需要 '+pointCost+' 點';return span;}};
+  const reward={rewardDbId:'qa-reward',rewardTitle:'QA 核銷券',thresholdStamps:2,rewardType:'coupon'};
+  const ticket={ticketId:'qa-ticket',rewardId:'qa-reward',ticketTitle:'QA 核銷券',thresholdStamps:2,ticketType:'coupon',eligibleBookings:[{bookingId:'qa-confirmed'},{bookingId:'qa-confirmed-2'}],status:'available'};
+  const reservation={...ticket,ticketId:'qa-reserved',ticketTitle:'QA 保留券',reservedForBooking:true,eligibleBookings:[],bookingSelections:[{bookingId:'f4b9e063-28dc-4e84-8a83-4e41781344c1',status:'pending',editable:true,bookingDate:'2099-01-01',startTime:'10:00'}]};
+  await PointCardTicketOverview.initialize({config:{supabaseUrl:location.origin,supabasePublishableKey:'qa'},idToken:'qa-isolated'});
+  window.dispatchEvent(new CustomEvent('pointcard:active-changed',{detail:{cardId:'QA-CARD',title:'QA card',stamps:5}}));
+  window.qaQuotaSnapshot={cards:[{cardId:'QA-CARD',title:'QA card',availableStamps:5,status:'active',rewards:[reward]}],cardDetails:{'QA-CARD':{tickets:[ticket,reservation]}}};
+  PointCardTicketOverview.renderSnapshot(qaQuotaSnapshot);
+ });
+ await page.locator('#openMemberTour').click();const notice=page.locator('#nativePagePracticeNotice');
+ await expect(notice).toBeVisible();const checkbox=page.locator('[data-ticket-select="qa-ticket"]');
+ await checkbox.check();await page.locator('.ticket-overview-use').click();await expect(page.locator('#ticketBatchModal')).toBeVisible();
+ remaining=0;await page.evaluate(()=>PointCardTicketOverview.refreshSettings());
+ await expect(page.locator('#ticketBatchModal')).toBeHidden();await expect(checkbox).toBeDisabled();await expect(notice).toBeVisible();
+ const details=page.locator('.ticket-reservation-disclosure');await details.locator('summary').click();
+ const cancel=details.getByRole('button',{name:/一般預約票券/});await expect(cancel).toBeEnabled();await cancel.click();
+ await expect(cancel).toHaveCount(0);expect(await page.evaluate(()=>qaQuotaSnapshot.cardDetails['QA-CARD'].tickets[1].bookingSelections.length)).toBe(1);
+ expect(mutations).toEqual([]);expect(await page.evaluate(()=>qaTransfer.calls.filter(c=>c.action!=='points.transfer.options'))).toEqual([]);
+ remaining=1;await page.evaluate(()=>PointCardTicketOverview.refreshSettings());
+ await expect(checkbox).toBeEnabled();await checkbox.check();await page.locator('.ticket-overview-use').click();
+ await page.locator('[data-ticket-booking-choice] select').selectOption('qa-confirmed');await page.locator('.ticket-batch-confirm').click();
+ await expect(page.locator('[data-batch-title]')).toContainText('模擬使用完成');
+ await page.keyboard.press('Escape');await expect(notice).toHaveCount(0);await expect(page.locator('#ticketBatchModal')).toBeHidden();
+ expect(mutations).toEqual([]);expect(await page.evaluate(()=>[qaTransfer.sender,qaTransfer.receiver,qaQuotaSnapshot.cardDetails['QA-CARD'].tickets[1].bookingSelections.length])).toEqual([5,0,1]);
+});

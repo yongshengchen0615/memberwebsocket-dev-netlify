@@ -143,6 +143,7 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
     data={snapshotLocationRequired:nativeSnapshot?.required===true,bookings:nativeSnapshot?.linked?[{bookingId:'old-day',canSubmitReceipt:true,updatedAt:today+'T01:00:00Z',receipt:null}]:[],submissions:rows};
   }
   if(nativeSnapshot!==null&&input.action==='user.booking.receipt.options')data={items:[{kind:'points',selectionId:'fixture-snapshot-points',title:'合成集點票券',selectable:true,cardId:'fixture-card',cardTitle:'腳底集點卡',pointBalance:5,pointCost:1},{kind:'event',selectionId:'fixture-location-ticket',title:'需要真實定位的合成票券',selectable:false,requiresLocation:true,disabledReason:'需要定位'}],pointTicketMaxPerRedemption:1,eventTicketMaxPerDay:1,usedTodayCount:0};
+  if(nativeSnapshot?.dailyCaps&&input.action==='user.booking.receipt.options'){data.pointTicketRemaining=0;data.eventTicketRemaining=0;data.items.push({kind:'event',selectionId:'fixture-daily-event',title:'合成活動票券',selectable:true,requiresLocation:false});}
   if(input.action==='user.booking.calendar'){
    if(calendarUnavailable)return r.fulfill({status:503,json:{ok:false,error:{code:'PENDING_BOOKING_LIMIT_UNAVAILABLE'}}});
    if(input.view==='technician-leave'&&limitedDateStaff)
@@ -1390,4 +1391,23 @@ test('R3 genuine booking practice restores original opened monthly tier choice w
   await expect(widget).toHaveJSProperty('open',true);await expect(silver).toHaveAttribute('aria-pressed','true');await expect(launch).toBeFocused();
   expect(h.requests.filter(x=>/user\.booking\.(?:group\.)?(?:create|update|cancel)|user\.booking\.receipt\.(?:prepare|finalize|cancel)/.test(x.action))).toEqual([]);
  }finally{h.hold.release();}
+});
+
+test('R3+AC447 native snapshot respects zero remaining ticket allowance while receipt-only practice stays available',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ const h=await fixture(page,{nativeSnapshot:{required:false,dailyCaps:true},snapshotGrant:true,benefitGrant:true,optionalPrimary:true});
+ const writes=()=>h.requests.filter(x=>/user\.booking\.receipt\.(?:prepare|finalize|cancel)|user\.booking\.(?:group\.)?(?:create|update|cancel)/.test(x.action));
+ try{
+  h.hold.release();await expect(page.locator('#bookingDatePreviewStatus')).toBeHidden();
+  await page.locator('#openMemberTour').click();await expect(page.locator('#nativeBookingPracticeNotice')).toBeVisible();
+  await page.locator('#bookingAccessibleToggle').click();await page.locator('#bookingAccessibleUpload').click();
+  const modal=page.locator('#bookingReceiptModal');await expect(modal).toBeVisible();
+  await expect(modal.locator('[data-snapshot-id="fixture-snapshot-points"]')).toBeDisabled();
+  await expect(modal.locator('[data-snapshot-id="fixture-daily-event"]')).toBeDisabled();
+  await expect(modal.locator('#snapshotTicketSelectionSummary')).toContainText('剩餘 0 張');
+  await page.locator('#bookingReceiptCapture').click();await expect(page.locator('#bookingReceiptFileMeta')).toContainText('教學範例收據.png');
+  await page.locator('#bookingReceiptSubmit').click();await expect(page.locator('#bookingReceiptMessage')).toContainText('模擬送出審核完成');
+  expect(writes()).toEqual([]);expect(await page.evaluate(()=>qaPracticeDeviceCalls)).toEqual({gps:0,camera:0});expect(h.sdkRequests).toEqual([]);
+  await page.keyboard.press('Escape');await expect(modal).toBeHidden();expect(writes()).toEqual([]);
+ }finally{h.hold.release();h.snapshotHold.release();}
 });
