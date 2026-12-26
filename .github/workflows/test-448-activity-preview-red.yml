@@ -1,42 +1,29 @@
-name: Validate 448 complete companion settlement fixture
+name: Validate 448 offer details RED
 on:
   push:
     branches: ['codex/448-activity-preview-red-20261226']
-    paths: ['.github/workflows/test-448-activity-preview-red.yml','validation/448-companion-preview/**']
+    paths: ['.github/workflows/test-448-activity-preview-red.yml','validation/448-offer-details-red.cjs']
 permissions:
   contents: read
 jobs:
-  future-merchant:
+  offer-details:
     runs-on: ubuntu-latest
     timeout-minutes: 8
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_PASSWORD: synthetic-ci-only
-        ports:
-          - 5432/tcp
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '24'
+          node-version: '22'
           cache: npm
           cache-dependency-path: MemberWebsocket-dev/tests/integration/package-lock.json
       - run: npm ci --ignore-scripts --no-audit --no-fund
         working-directory: MemberWebsocket-dev/tests/integration
-      - name: Actual existing full scope fixture provisions future merchant after preview installer
-        env:
-          POSTGRES_TEST_PORT: ${{ job.services.postgres.ports[5432] }}
-          POSTGRES_TEST_CONTAINER: ${{ job.services.postgres.id }}
+      - name: Original compact benefit regression and new disclosure proof
         run: |
           cp -a validation/448-owner-merge/MemberWebsocket-dev/. MemberWebsocket-dev/
+          cp -a validation/448-points-preview/MemberWebsocket-dev/. MemberWebsocket-dev/
           cp -a validation/448-friend-preview/MemberWebsocket-dev/. MemberWebsocket-dev/
           cp -a validation/448-activity-preview/MemberWebsocket-dev/. MemberWebsocket-dev/
           cp -a validation/448-companion-preview/MemberWebsocket-dev/. MemberWebsocket-dev/
-          node --test --test-concurrency=1 MemberWebsocket-dev/tests/integration/postgres/event-activity-booking-conditions.cjs MemberWebsocket-dev/tests/integration/postgres/booking-activity-exclusive-normal-recipient.cjs
+          cp validation/448-offer-details-red.cjs MemberWebsocket-dev/tests/integration/booking_benefits.cjs
+          node --test --test-concurrency=1 MemberWebsocket-dev/tests/integration/booking_benefits.cjs
