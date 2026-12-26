@@ -559,28 +559,47 @@ async function updateBooking(s: SupabaseClient, i: Identity, m: any, body: Json)
 async function adminBootstrap(s: SupabaseClient) {
   const [cfg,tr,svc] = await Promise.all([settings(s),s.from("booking_technicians").select("*").order("sort_order",{ascending:true}).order("created_at",{ascending:true}),s.from("booking_services").select("id,title,service_type").eq("is_active",true).is("deleted_at",null).neq("id",STORE_SERVICE_ID)]);
   if (tr.error) throw mapDbError(tr.error); if (svc.error) throw mapDbError(svc.error);
-  return { settings:{maxPartySize:Number(cfg.max_party_size||1),requirePrimaryTechnician:cfg.require_primary_technician !== false,primaryTechnicianId:cfg.primary_technician_id||"",allowMemberOnsiteFemale:cfg.allow_member_onsite_female,allowMemberOnsiteGeneral:cfg.allow_member_onsite_general,updatedAt:cfg.updated_at}, technicians:(tr.data||[]).filter((row:any)=>!row.removed_at).map(techClient), services:(svc.data||[]).map((row:any)=>({serviceId:row.id,title:row.title,serviceType:row.service_type||""})) };
+  return { settings:{maxPartySize:Number(cfg.max_party_size||1),requirePrimaryTechnician:activityExclusiveTechnicianIds(cfg).length>0,primaryTechnicianId:activityExclusiveTechnicianIds(cfg)[0]||"",primaryTechnicianIds:activityExclusiveTechnicianIds(cfg),allowMemberOnsiteFemale:cfg.allow_member_onsite_female,allowMemberOnsiteGeneral:cfg.allow_member_onsite_general,updatedAt:cfg.updated_at}, technicians:(tr.data||[]).filter((row:any)=>!row.removed_at).map(techClient), services:(svc.data||[]).map((row:any)=>({serviceId:row.id,title:row.title,serviceType:row.service_type||""})) };
 }
 async function saveSettings(s: SupabaseClient, i: Identity, body: Json) {
   const max=Number(body.maxPartySize); if (!Number.isInteger(max)||max<1||max>10) throw new ApiError(400,"INVALID_PARTY_SIZE","預約人數上限必須介於 1–10 人。");
   const expected=asText(body.expectedUpdatedAt,80);
-  const primary=Object.hasOwn(body,"primaryTechnicianId") ? optionalUuid(body.primaryTechnicianId,"主要技師")
-    : String((await settings(s)).primary_technician_id||"");
-  const required = Boolean(primary);
+  const cfg=await settings(s);
+  const previous=activityExclusiveTechnicianIds(cfg);
+  const explicit=Object.hasOwn(body,"primaryTechnicianIds");
+  let ids=previous;
+  if (explicit) {
+    if (!expected || !Number.isFinite(Date.parse(expected))) throw new ApiError(400,"INVALID_INPUT","請重新讀取預約設定後再儲存。");
+    if (!Array.isArray(body.primaryTechnicianIds)||body.primaryTechnicianIds.length>500) throw new ApiError(400,"INVALID_INPUT","活動專屬技師設定無效。");
+    ids=body.primaryTechnicianIds.map(id=>{
+      if(typeof id!=="string"||!id.trim()) throw new ApiError(400,"INVALID_INPUT","活動專屬技師設定無效。");
+      return optionalUuid(id,"活動專屬技師").toLowerCase();
+    });
+    if(new Set(ids).size!==ids.length) throw new ApiError(400,"INVALID_INPUT","活動專屬技師不可重複。");
+  } else if (Object.hasOwn(body,"primaryTechnicianId")) {
+    const legacy=optionalUuid(body.primaryTechnicianId,"活動專屬技師").toLowerCase();
+    if(legacy!==(previous[0]||"")) ids=legacy?[legacy]:[];
+  }
+  const primary=ids[0]||"",required=ids.length>0;
   if (body.requirePrimaryTechnician !== undefined && typeof body.requirePrimaryTechnician !== "boolean")
     throw new ApiError(400,"INVALID_INPUT","主要技師必填設定必須是布林值。");
   const allowOnsite=body.allowMemberOnsiteFemale,allowGeneral=body.allowMemberOnsiteGeneral;
   if ([allowOnsite,allowGeneral].some(flag=>flag!==undefined && typeof flag!=="boolean"))
     throw new ApiError(400,"INVALID_INPUT","現場安排設定必須是布林值。");
-  if (primary) {
-    const tr=await s.from("booking_technicians").select("id,is_active").eq("id",primary).maybeSingle(); if (tr.error) throw mapDbError(tr.error);
-    if (!tr.data) throw new ApiError(404,"BOOKING_TECHNICIAN_NOT_FOUND","找不到選擇的主要技師。");
-    if (!tr.data.is_active) throw new ApiError(409,"BOOKING_TECHNICIAN_DISABLED","主要技師必須是開放狀態。");
+  if (explicit && ids.length) {
+    const tr=await s.from("booking_technicians").select("id,is_active,removed_at").in("id",ids);
+    if(tr.error)throw mapDbError(tr.error);
+    if(ids.some(id=>!tr.data?.some(t=>String(t.id)===id)))throw new ApiError(404,"BOOKING_TECHNICIAN_NOT_FOUND","找不到選擇的活動專屬技師。");
+    if(tr.data?.some(t=>!t.is_active||t.removed_at))throw new ApiError(409,"BOOKING_TECHNICIAN_DISABLED","活動專屬技師必須是開放狀態。");
+  } else if (!explicit && primary && primary!==(previous[0]||"")) {
+    const tr=await s.from("booking_technicians").select("id,is_active,removed_at").eq("id",primary).maybeSingle(); if (tr.error) throw mapDbError(tr.error);
+    if (!tr.data) throw new ApiError(404,"BOOKING_TECHNICIAN_NOT_FOUND","找不到選擇的活動專屬技師。");
+    if (!tr.data.is_active||tr.data.removed_at) throw new ApiError(409,"BOOKING_TECHNICIAN_DISABLED","活動專屬技師必須是開放狀態。");
   }
-  let q=s.from("booking_settings").update({max_party_size:max,primary_technician_id:primary||null,require_primary_technician:required,...(allowOnsite===undefined?{}:{allow_member_onsite_female:allowOnsite}),...(allowGeneral===undefined?{}:{allow_member_onsite_general:allowGeneral}),updated_by:i.lineUserId}).eq("id",1); if (expected) q=q.eq("updated_at",expected);
+  let q=s.from("booking_settings").update({max_party_size:max,...(explicit?{primary_technician_ids:ids}:{primary_technician_id:primary||null}),require_primary_technician:required,...(allowOnsite===undefined?{}:{allow_member_onsite_female:allowOnsite}),...(allowGeneral===undefined?{}:{allow_member_onsite_general:allowGeneral}),updated_by:i.lineUserId}).eq("id",1); if (expected) q=q.eq("updated_at",expected);
   const r=await q.select("*").maybeSingle(); if (r.error) throw mapDbError(r.error); if (!r.data) throw new ApiError(409,"CONFLICT","預約設定已被其他操作更新，請重新整理。");
-  await audit(s,i,"admin","BOOKING_RESOURCE_SETTINGS_UPDATED","booking_settings","1",{maxPartySize:max,requirePrimaryTechnician:required,primaryTechnicianId:primary||null,allowMemberOnsiteFemale:r.data.allow_member_onsite_female,allowMemberOnsiteGeneral:r.data.allow_member_onsite_general});
-  return {settings:{maxPartySize:max,requirePrimaryTechnician:required,primaryTechnicianId:primary||"",allowMemberOnsiteFemale:r.data.allow_member_onsite_female,allowMemberOnsiteGeneral:r.data.allow_member_onsite_general,updatedAt:r.data.updated_at}};
+  await audit(s,i,"admin","BOOKING_RESOURCE_SETTINGS_UPDATED","booking_settings","1",{maxPartySize:max,requirePrimaryTechnician:required,primaryTechnicianId:primary||null,primaryTechnicianIds:ids,allowMemberOnsiteFemale:r.data.allow_member_onsite_female,allowMemberOnsiteGeneral:r.data.allow_member_onsite_general});
+  return {settings:{maxPartySize:max,requirePrimaryTechnician:required,primaryTechnicianId:activityExclusiveTechnicianIds(r.data)[0]||"",primaryTechnicianIds:activityExclusiveTechnicianIds(r.data),allowMemberOnsiteFemale:r.data.allow_member_onsite_female,allowMemberOnsiteGeneral:r.data.allow_member_onsite_general,updatedAt:r.data.updated_at}};
 }
 async function saveTechnician(s: SupabaseClient, i: Identity, body: Json) {
   const id=asText(body.technicianId,60), expected=asText(body.expectedUpdatedAt,80);
@@ -598,7 +617,7 @@ async function saveTechnician(s: SupabaseClient, i: Identity, body: Json) {
     }
     if (!body.isActive) {
       const cfg=await settings(s);
-      if (String(cfg.primary_technician_id||"")===id) throw new ApiError(409,"BOOKING_PRIMARY_TECHNICIAN_DISABLED","主要技師不可停用，請先變更主要技師。");
+      if (activityExclusiveTechnicianIds(cfg).includes(id)) throw new ApiError(409,"BOOKING_PRIMARY_TECHNICIAN_DISABLED","活動專屬技師不可停用，請先變更活動專屬技師。");
     }
     const result=await s.from("booking_technicians").update({is_active:body.isActive,updated_at:new Date().toISOString()})
       .eq("id",id).eq("updated_at",expected).select("*").maybeSingle();
@@ -624,7 +643,7 @@ async function saveTechnician(s: SupabaseClient, i: Identity, body: Json) {
   }
   if (!id && isActive && allowedServiceIds !== undefined && !allowedServiceIds.length) throw new ApiError(400,"TECHNICIAN_SERVICE_REQUIRED","公開新技師前，請至少設定一項可服務項目。");
   const capabilityPatch = { gender, ...(allowedServiceIds !== undefined ? {allowed_service_ids:allowedServiceIds} : {}) };
-  if (id && !isActive) { const cfg=await settings(s); if (String(cfg.primary_technician_id||"")===id) throw new ApiError(409,"BOOKING_PRIMARY_TECHNICIAN_DISABLED","主要技師不可停用，請先變更主要技師。"); }
+  if (id && !isActive) { const cfg=await settings(s); if (activityExclusiveTechnicianIds(cfg).includes(id)) throw new ApiError(409,"BOOKING_PRIMARY_TECHNICIAN_DISABLED","活動專屬技師不可停用，請先變更活動專屬技師。"); }
   if (tenant) {
     const authority=tenant.verifiedAdmin;
     if (authority?.actor!==i.lineUserId || !authority.issuedAt) throw new ApiError(403,"ADMIN_FORBIDDEN","目前沒有權限儲存技師資料。");

@@ -287,7 +287,7 @@ test('saving booking resources derives primary requirement from explicit choice,
  const save=vm.runInNewContext(code+`
    settings=async client=>client.resource;
    audit=async()=>{};
-   saveSettings`,{Deno:{env:{get:()=>''},serve(){}},TextEncoder,AbortSignal});
+   saveSettings`,{...memberTechnicianPolicy,Deno:{env:{get:()=>''},serve(){}},TextEncoder,AbortSignal,serveBusiness(){}});
  const client={
   resource:{primary_technician_id:other,require_primary_technician:true,updated_at:'2026-12-09T00:00:00.000Z'},
   from(table){
@@ -313,4 +313,33 @@ test('saving booking resources derives primary requirement from explicit choice,
  const clear=await save(client,actor,{maxPartySize:4,primaryTechnicianId:'',requirePrimaryTechnician:true});
  assert.equal(clear.settings.primaryTechnicianId,'');
  assert.equal(clear.settings.requirePrimaryTechnician,false);
+});
+
+test("AC505-061 ordered admin exclusive settings preserve legacy and explicit clear",async()=>{
+ const source=fs.readFileSync(path.join(__dirname,'../supabase/functions/booking-group-api/index.ts'),'utf8');
+ const code=stripTypeScriptTypes(source.replace(/^import .*;\r?\n/gm,''));
+ const save=vm.runInNewContext(code+`
+ settings=async client=>client.resource; audit=async()=>{}; saveSettings
+ `,{...memberTechnicianPolicy,Deno:{env:{get:()=>''},serve(){}},TextEncoder,AbortSignal,serveBusiness(){}});
+ const version='2026-12-09T00:00:00.000Z';
+ const roster=[{id:primary,is_active:true},{id:other,is_active:true},{id:ordinary,is_active:false}];
+ const c={resource:{primary_technician_id:primary,primary_technician_ids:[primary,other],require_primary_technician:true,updated_at:version},
+ from(table){let patch,filters={},ids;const q={select(){return q;},eq(k,v){filters[k]=v;return q;},in(k,v){ids=v;return Promise.resolve({data:roster.filter(r=>v.includes(r.id)),error:null});},update(p){patch=p;return q;},async maybeSingle(){
+ if(table==='booking_technicians')return {data:roster.find(r=>r.id===filters.id)||null,error:null};
+ assert.equal(table,'booking_settings'); if(filters.updated_at&&filters.updated_at!==version)return {data:null,error:null}; 
+ c.resource={...c.resource,...patch}; if(Object.hasOwn(patch,'primary_technician_ids'))c.resource.primary_technician_id=patch.primary_technician_ids[0]||null;
+ return {data:c.resource,error:null};}};return q;}};
+ const actor={lineUserId:'test-operator'}, base={maxPartySize:3,expectedUpdatedAt:version};
+ const reorder=await save(c,actor,{...base,primaryTechnicianIds:[other,primary]});
+ assert.deepEqual(Array.from(reorder.settings.primaryTechnicianIds),[other,primary]);assert.equal(reorder.settings.primaryTechnicianId,other);
+ const legacySame=await save(c,actor,{...base,primaryTechnicianId:other});
+ assert.deepEqual(Array.from(legacySame.settings.primaryTechnicianIds),[other,primary]);
+ const maxOnly=await save(c,actor,{...base,maxPartySize:4});
+ assert.deepEqual(Array.from(maxOnly.settings.primaryTechnicianIds),[other,primary]);
+ await assert.rejects(save(c,actor,{...base,primaryTechnicianIds:[other,other]}));
+ await assert.rejects(save(c,actor,{...base,primaryTechnicianIds:[ordinary]}));
+ await assert.rejects(save(c,actor,{...base,primaryTechnicianIds:['10000000-0000-4000-8000-000000000099']}));
+ await assert.rejects(save(c,actor,{...base,expectedUpdatedAt:'2020-01-01T00:00:00Z',primaryTechnicianIds:[]}));
+ const clear=await save(c,actor,{...base,primaryTechnicianIds:[]});
+ assert.deepEqual(Array.from(clear.settings.primaryTechnicianIds),[]);assert.equal(clear.settings.requirePrimaryTechnician,false);
 });
