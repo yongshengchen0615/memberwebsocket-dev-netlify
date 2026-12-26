@@ -2,10 +2,12 @@
 -- policy (any explicitly selected activity-exclusive participant qualifies).
 -- Use that exact selected technician for the civil-clock grid and persisted
 -- header; never choose another configured technician by list order.
+-- The 20261215155500 migration retained the core as an authorization wrapper;
+-- the actual shared implementation is the scoped function below.
 DO $frontdesk_exclusive$
 DECLARE d text;
 BEGIN
- d:=pg_get_functiondef('platform_private.frontdesk_booking_edit_core(uuid,text,text,timestamptz,text,jsonb)'::regprocedure);
+ d:=pg_get_functiondef('platform_private.frontdesk_booking_edit_scoped(uuid,text,text,timestamptz,text,jsonb,boolean,boolean)'::regprocedure);
  d:=platform_private.booking_roster_replace_once(d,
  $old$'primaryRequired',cfg.require_primary_technician,'primaryTechnicianId',cfg.primary_technician_id,'participants',$old$,
  $new$'primaryRequired',cfg.require_primary_technician,'primaryTechnicianId',cfg.primary_technician_id,
