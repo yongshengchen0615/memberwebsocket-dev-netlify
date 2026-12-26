@@ -3,7 +3,7 @@ const database=require('./database.cjs');
 const migration=name=>fs.readFileSync(path.resolve(__dirname,'../../../supabase/migrations',name),'utf8');
 const target='20261226037000_booking_activity_exclusive_root_resources.sql';
 test('AC505-063 actual PG17 root workbench saves ordered settings with existing authority and versions',async t=>{
- const h=await require('../business-runtime-fixture.cjs')({...await database()});
+ const h=await require('../business-platform-fixture.cjs')({...await database()});
  try{
  const a=await h.approve('U'+'2'.repeat(32),'exclusive-root-a'),b=await h.approve('U'+'3'.repeat(32),'exclusive-root-b'),A=a.runtime_schema,B=b.runtime_schema;
  const query=(sql,args=[])=>h.db.query(sql,args),one=async(sql,args=[]) => (await query(sql,args)).rows[0];
