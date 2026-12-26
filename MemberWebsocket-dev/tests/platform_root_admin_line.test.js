@@ -182,6 +182,8 @@ test('AC-885-008 relay settings RPCs are TEST-only and require the current platf
     if(name==='platform_is_super_admin')return {data:root};
     if(name==='platform_mobilerun_save_enabled_route')return {data:{activation:{state:'active'}}};
     if(name==='platform_mobilerun_save_route_switch')return {data:{mode:args.p_enabled?'dedicated':'off',names:args.p_names,activation:{enabled:args.p_enabled}}};
+    if(name==='platform_mobilerun_delivery_controls')return {data:{quota:{unlimited:false,remaining:2,reserved:1,available:1,revision:tenant},
+     forceAllRooms:{enabled:false,revision:null,eligibleRooms:1}}};
     if(name==='platform_mobilerun_quota_settings')return {data:{unlimited:false,remaining:2,reserved:1,available:1,revision:tenant}};
     if(name==='platform_mobilerun_route_settings')return {data:{mode:'dedicated',names:['驗收櫃檯']}};
     if(name==='platform_mobilerun_activate_confirmed_shop')return {data:true};
@@ -241,7 +243,10 @@ test('AC-885-008 relay settings RPCs are TEST-only and require the current platf
  }
  const readQuota=await run(testUrl,true,'platform.root.mobilerun.settings.read',{tenantId:tenant,includeQuota:true});
  assert.equal(readQuota.status,200);
- assert.deepEqual((await readQuota.json()).data.quota,{unlimited:false,remaining:2,reserved:1,available:1,revision:tenant});
+ const controls=(await readQuota.json()).data;
+ assert.deepEqual(controls.forceAllRooms,{enabled:false,revision:null,eligibleRooms:1});
+ assert.deepEqual(calls.at(-1),{name:'platform_mobilerun_delivery_controls',args:{p_actor:actor,p_tenant:tenant}});
+ assert.deepEqual(controls.quota,{unlimited:false,remaining:2,reserved:1,available:1,revision:tenant});
  const results=await run(testUrl,true,'platform.root.mobilerun.reports',{tenantId:tenant,chat:'驗收櫃檯'});
  assert.equal(results.status,200);
  assert.deepEqual(await results.json(),{ok:true,data:{rows:[],hasMore:false}});
@@ -345,3 +350,65 @@ test('AC-IDLE-FLP-IDENTITY-007: ordinary platform idle claim exposes only verifi
  assert.equal((await call('check')).status,401);assert.equal(calls.filter(c=>c.name==='platform_portal_idle_identity_changed').length,before);
  active=true;assert.equal((await call('begin','b'.repeat(64))).status,200);
 });
+
+// AC-895-R4 independent merchant switch. No real services.
+{
+const tenantId='00000000-0000-4000-8000-000000000111',actor='U'+'1'.repeat(32);
+const revision='00000000-0000-4000-8000-000000000112',previous='00000000-0000-4000-8000-000000000113';
+const testUrl='https://bmwhojszsnxliekkhrka.supabase.co';
+const write={tenantId,enabled:true,revision:null};
+async function invoke(input,{root=true,url=testUrl,ack=null,legacy=false}={}){
+  const {createPlatformHandler}=await import('../supabase/functions/_shared/platform-handler.mjs');
+  const calls=[];
+  const handler=createPlatformHandler({publicSupabaseUrl:url,allowedOrigins:new Set(),
+    verifyIdentity:async()=>({lineUserId:actor,issuedAtMs:Date.now()-1000}),
+    db:{rpc:async(name,args)=>{
+      if(name==='consume_api_rate_limit')return {data:true};
+      if(name==='platform_is_super_admin')return {data:root};
+      calls.push({name,args});
+      if(legacy&&name==='platform_mobilerun_route_settings')return {data:{mode:'off',names:[]}};
+      if(legacy&&name==='platform_mobilerun_delivery_controls')return {error:{code:'PGRST202'}};
+      if(legacy&&name==='platform_mobilerun_quota_settings'&&args.p_action==='read')return {data:{available:3}};
+      if(name==='platform_mobilerun_force_all_rooms')return {data:ack??{enabled:args.p_enabled,revision,eligibleRooms:1}};
+      throw Error('unexpected settings side effect');
+    }}});
+  const response=await handler(new Request('https://fixture.test',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({action:'platform.root.mobilerun.settings.forceAllRooms',idToken:'synthetic',...input})}));
+  return {status:response.status,calls,body:await response.json()};
+}
+test('AC-895-R4-01 independent root save carries no route or quota writes',async()=>{
+  const a=await invoke(write);
+  assert.equal(a.status,200);
+  assert.deepEqual(a.calls,[{name:'platform_mobilerun_force_all_rooms',args:{p_actor:actor,p_tenant:tenantId,p_enabled:true,p_expected_revision:null}}]);
+  assert.deepEqual(a.body.data,{enabled:true,revision,eligibleRooms:1});
+});
+test('AC-895-R4-02 non-root is denied before settings writes',async()=>{
+  const a=await invoke(write,{root:false});assert.equal(a.status,403);assert.deepEqual(a.calls,[]);
+});
+test('AC-895-R4-03 non-TEST environment stays disabled',async()=>{
+  const a=await invoke(write,{url:'https://fixture.test'});assert.equal(a.status,404);assert.deepEqual(a.calls,[]);
+});
+test('AC-895-R4-04 require explicit boolean, tenant and valid revision',async()=>{
+  for(const patch of [{revision:undefined},{enabled:undefined},{enabled:1},{enabled:'false'},{tenantId:null},{revision:'unknown'}]){
+    const a=await invoke({...write,...patch});assert.equal(a.status,400);assert.deepEqual(a.calls,[]);
+  }
+});
+
+test('AC-895-R4-05 explicitly disabling preserves the expected revision and uses one write',async()=>{
+  const a=await invoke({tenantId,enabled:false,revision:previous});
+  assert.equal(a.status,200);
+  assert.deepEqual(a.calls,[{name:'platform_mobilerun_force_all_rooms',args:{p_actor:actor,p_tenant:tenantId,p_enabled:false,p_expected_revision:previous}}]);
+  assert.deepEqual(a.body.data,{enabled:false,revision,eligibleRooms:1});
+});
+test('AC-895-R4-06 mismatched or incomplete save acknowledgement requires reread',async()=>{
+  for(const ack of [{enabled:false,revision,eligibleRooms:2},{enabled:true},{enabled:true,revision:'unknown',eligibleRooms:1},{enabled:true,revision,eligibleRooms:-1},{enabled:true,revision,eligibleRooms:21}]){
+    const a=await invoke(write,{ack});assert.equal(a.status,409);assert.equal(a.calls.length,1);
+  }
+});
+test('AC-895-R4-10 older DB can still return quota without inventing a switch state',async()=>{
+  const a=await invoke({action:'platform.root.mobilerun.settings.read',tenantId,includeQuota:true},{legacy:true});
+  assert.equal(a.status,200);
+  assert.deepEqual(a.body.data,{mode:'off',names:[],quota:{available:3},forceAllRooms:null});
+  assert.deepEqual(a.calls.map(c=>c.name),['platform_mobilerun_route_settings','platform_mobilerun_delivery_controls','platform_mobilerun_quota_settings']);
+});
+}

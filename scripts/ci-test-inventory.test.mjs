@@ -24,7 +24,7 @@ function nodeInputs(source) {
     }
     command = command.replace(/\\\n/g, ' ');
     for (const match of command.matchAll(/(?:^|\n)\s*node\s+([^\n#]+)/g)) {
-      for (const input of match[1].matchAll(/(?:^|\s)((?:scripts|MemberWebsocket-dev)\/[^\s'"\\]+\.(?:mjs|cjs))(?=\s|$)/g)) inputs.add(input[1]);
+      for (const input of match[1].matchAll(/(?:^|\s)((?:scripts|MemberWebsocket-dev|validation)\/[^\s'"\\]+\.(?:mjs|cjs))(?=\s|$)/g)) inputs.add(input[1]);
     }
   }
   return inputs;
@@ -74,4 +74,22 @@ test('AC-002: comments, echo and step names cannot conceal missing test wiring',
           echo node --test scripts/echo.test.mjs
           node --test scripts/real.test.mjs # scripts/trailing.test.mjs
       # run: node --test scripts/yaml-comment.test.mjs`)], ['scripts/real.test.mjs']);
+});
+
+test('AC952-CI-01: reply evidence and notification tests run in the serial PostgreSQL 17 job', () => {
+  const source = readFileSync(new URL('.github/workflows/test-memberwebsocket-dev.yml', root), 'utf8');
+  const postgres = source.split(/^  postgres-integration:\s*$/m)[1].split(/^  [a-z-]+:\s*$/m)[0];
+  assert.match(postgres, /^        image: postgres:17$/m);
+  const step = postgres.split(/^      - name: /m).find(block => nodeInputs(block).has(
+    'MemberWebsocket-dev/tests/integration/postgres/mobilerun-quota-contention.cjs'
+  ));
+  assert.ok(step, 'retain the #895 quota and concurrency tests');
+  assert.ok(step.includes('POSTGRES_TEST_PORT: ${{ job.services.postgres.ports[5432] }}'));
+  assert.ok(step.includes('POSTGRES_TEST_CONTAINER: ${{ job.services.postgres.id }}'));
+  assert.match(step, /node --test --test-concurrency=1\s/);
+  assert.doesNotMatch(step, /continue-on-error|--test-name-pattern|--test-skip-pattern|--test-only/);
+  const inputs = nodeInputs(step);
+  // The separate private review fixture also needs Chromium, unavailable in this job.
+  const required = ['progress', 'reply-once', 'confirmation', 'delivery'].map(name => 'validation/952-' + name + '-pg.cjs');
+  assert.deepEqual(required.filter(file => !inputs.has(file)), [], 'Missing reply validation in PostgreSQL 17');
 });

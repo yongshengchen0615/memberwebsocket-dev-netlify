@@ -138,7 +138,7 @@ function relevantQuotes(view,ref){
     descendants(n)?.some(c=>resource(c,'chat_ui_content_text')&&typeof c.text==='string'&&
       (c.text.includes(ref)||previewForJump(c.text,ref))));
 }
-function quoteTargetDetails(view,ref,checkText,jumpStage=null){
+function quoteTargetDetails(view,ref,checkText,jumpStage=null,verifiedReply=null){
   const awaitingJump=jumpStage==='before';
   const rejected=reason=>({target:null,reason});
   if(!view)return rejected('screen_invalid');
@@ -174,7 +174,17 @@ function quoteTargetDetails(view,ref,checkText,jumpStage=null){
   }
   // An exact matching quote excluded for physical overlap still counts as
   // ambiguous evidence for this reference; never let a second clear copy win.
-  if(matches.length>1||sameRefQuotes.length>1||failures.has('ambiguous_target'))return rejected('ambiguous_target');
+  if(failures.has('ambiguous_target'))return rejected('ambiguous_target');
+  if(matches.length>1||sameRefQuotes.length>1){
+    // Only a server-bound original with independent, fully visible incoming
+    // replies can disambiguate two quotes. Phrasing alone never grants a tap.
+    const chosen=matches.filter(m=>m.reply===verifiedReply);
+    if(jumpStage!=='collect'||!verifiedReply||chosen.length!==1||visibleOriginals.length||
+       matches.length!==sameRefQuotes.length||matches.some(m=>m.original!==chosen[0].original||
+         !sameRefQuotes.includes(m.quote)||!withinViewport(view,m.quote,m.quote.boundsInScreen)||
+         matches.some(other=>other!==m&&intersects(m.row.bounds,other.row.bounds))))return rejected('ambiguous_target');
+    matches.splice(0,matches.length,chosen[0]);
+  }
   if(visibleOriginals.length){
     // A co-visible proof is a separate, stronger structural match, NOT a
     // successful jump. The native quotation card and the independently
@@ -187,6 +197,10 @@ function quoteTargetDetails(view,ref,checkText,jumpStage=null){
       !withinViewport(view,body,body.boundsInScreen)||!withinViewport(view,match.quote,match.quote.boundsInScreen)||
       original.bounds.bottom>match.row.bounds.top||intersects(original.bounds,match.row.bounds)||(jumpStage!=='after'&&body.text!==match.original))
       return rejected('original_already_visible');
+    // In the capture path co-visibility locates the quote only. Remember
+    // the position of this exact outgoing body to reject a no-op tap.
+    if(jumpStage==='collect')return {target:{point:match.point,original:match.original,
+      reply:match.reply,prior:{...body.boundsInScreen}},reason:'unique_target'};
     return {target:null,directVerified:true,directEvidence:{original:match.original,reply:match.reply},reason:'co_visible_verified'};
   }
   if(matches.length===1){
@@ -255,3 +269,71 @@ export function nativeQuoteOriginal(state,chat,ref,target){
 
 // A same-room queue exception must use a freshly read native header, not a model echo.
 export const nativeRoomMatches=(state,chat)=>readScreen(state,chat)!==null;
+
+// The server selects one already-authorized delivery, never a code typed by
+// a user or proposed by a model. Keep this collection path separate from
+// the legacy preview and co-visible diagnostics.
+const collectionSuccess=text=>typeof text==='string'&&/^(?:確認預約|預約成功|已幫您登記|已確認預約|已安排好了|已登記完成|幫您安排好了|已登記|確認)$/u.test(text);
+export function collectionQuote(state,scope,verifiedReply=null) {
+  const view=readScreen(state,scope.chat);
+  if(!view)return null;
+  const {target}=quoteTargetDetails(view,scope.displayCode,collectionSuccess,'collect',verifiedReply);
+  if(verifiedReply!==null&&target?.reply!==verifiedReply)return null;
+  if(!target||/(?:…|[.]{3})$/u.test(target.original))return null;
+  const quoteText=target.original;
+  // The parser also sees clipped rows outside the normal anchors. Never
+  // ignore a second visible ref, a clipped original, or a cancellation.
+  const bodies=bookingBodies(view).filter(n=>n.text.includes(scope.displayCode));
+  if(bodies.length!==(target.prior?1:0)||(!verifiedReply&&relevantQuotes(view,scope.displayCode).length!==1))return null;
+  const lines=quoteText.split('\n');
+  const date=lines.filter(s=>/^(?:預約)?日期[：:]/.test(s));
+  const time=lines.filter(s=>/^(?:預約)?時間[：:]/.test(s));
+  if(!exactLine(quoteText,scope.displayCode)||date.length!==1||time.length!==1||
+    date[0].split('：')[1]?.replaceAll('/','-')!==scope.bookingDate||
+    time[0].split('：')[1]!==scope.startTime)return null;
+  return {...target,quoteText};
+}
+
+// A matching post-tap body must be fully visible, distinct from a quote,
+// and byte-for-byte identical to the server's original submission.
+export function collectionOriginal(state,scope,target) {
+  if(!nativeDiagnosticOriginal(state,scope.chat,scope.displayCode,target).verified)return false;
+  if(!target.prior)return true;
+  const [row]=originals(readScreen(state,scope.chat),scope.displayCode);
+  const current=row.texts[0].boundsInScreen,prior=target.prior;
+  // An unchanged image with the quote hidden or a few pixels of layout
+  // jitter is insufficient. Movement is necessary, never confirmation.
+  return current.left===prior.left&&current.right===prior.right&&
+    current.bottom-current.top===prior.bottom-prior.top&&
+    Math.abs(current.top-prior.top)>=(prior.bottom-prior.top)/2;
+}
+
+// Only a unique LINE list containing the chat rows can supply gesture
+// geometry. A second scroll surface or floating row invalidates navigation.
+export function collectionList(state,scope){
+  const view=readScreen(state,scope.chat);
+  if(!view||!view.rows.length)return null;
+  const lists=view.nodes.filter(n=>n.packageName===LINE&&n.isScrollable===true);
+  if(lists.length!==1)return null;
+  const list=lists[0],bounds=bounded(list,view.screen);
+  const header=view.nodes.find(n=>resource(n,'header_title')&&bounded(n,view.screen));
+  if(!bounds||bounds.top<header.boundsInScreen.bottom||bounds.bottom-bounds.top<240||
+    bounds.right-bounds.left<view.screen.width*.7||!withinViewport(view,list,bounds))return null;
+  const children=new Set(descendants(list));
+  if(view.nodes.some(n=>['chat_ui_row_text_message','chat_ui_replied_original','chat_ui_message_text'].some(id=>resource(n,id))&&!children.has(n)))return null;
+  const quotes=relevantQuotes(view,scope.displayCode);
+  let reveal=null;
+  if(quotes.length===1){
+    const q=quotes[0],box=bounded(q,view.screen);
+    const row=view.rows.find(r=>r.direction==='incoming'&&r.quotes.length===1&&r.quotes[0]===q&&r.texts.length===1);
+    const contents=descendants(q).filter(n=>resource(n,'chat_ui_content_text'));
+    const reply=row?.texts[0],rb=bounded(reply,view.screen);
+    if(box&&row&&rb&&box.top<bounds.top&&box.bottom>bounds.top&&box.bottom<=rb.top&&
+       contained(box,row.bounds)&&contained(rb,row.bounds)&&contained(rb,bounds)&&
+       contents.length===1&&exactLine(contents[0].text,scope.displayCode)&&collectionSuccess(reply.text)&&
+       !view.quoteHits.some(hit=>hit.node!==q&&intersects(box,hit.bounds))){
+      reveal={body:contents[0].text,reply:reply.text,top:box.top};
+    }
+  }
+  return {bounds,reveal};
+}

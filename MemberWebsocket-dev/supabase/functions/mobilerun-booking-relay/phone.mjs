@@ -1,6 +1,10 @@
+import {relayHeading} from './display-reference.mjs';
 import { replyScanSpec, pendingNativeJump, verifiedReplyDecisions, nativeReviewCandidates, nativeReplyReview } from './reply.mjs';
 import { nativeQuoteProof, nativeJumpProof, nativeRoomMatches, nativeDiagnosticTarget, nativeDiagnosticOriginal } from './native-reply.mjs';
 import { validRelayDestination } from '../_shared/mobilerun-route-input.mjs';
+
+import {runReplyWork} from './reply-work.mjs';
+import {collectNativePair,collectNativeBatch} from './native-pair.mjs';
 
 const HOST='https://api.mobilerun.ai/v1';
 const DEVICE_ID=/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
@@ -42,14 +46,15 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
         'header_unavailable','header_ambiguous','header_mismatch','header_clipped','viewport_unknown','scope_denied','direct_required'].includes(outcome))return;
     try{onNativeDiagnostic({stage,outcome,...(Number.isInteger(httpStatus)&&httpStatus>=100&&httpStatus<=599?{httpStatus}:{})});}catch{/* Observation must never change proof. */}
   }
-  async function call(path,method='GET',payload,timeoutMs=providerPostTimeoutMs,diagnosticStage=undefined) {
+  async function call(path,method='GET',payload,timeoutMs=providerPostTimeoutMs,diagnosticStage=undefined,statusOnly=false,outerSignal=undefined) {
     let res;
     try{res=await fetchImpl(HOST+path,{
-      method,redirect:'error',signal:AbortSignal.timeout(timeoutMs),
+      method,redirect:'error',signal:outerSignal?AbortSignal.any([outerSignal,AbortSignal.timeout(timeoutMs)]):AbortSignal.timeout(timeoutMs),
       headers:{Authorization:'Bearer '+key,'content-type':'application/json'},
       ...(payload?{body:JSON.stringify(payload)}:{}),
     });}catch(error){diagnostic(diagnosticStage,error instanceof DOMException&&(error.name==='TimeoutError'||error.name==='AbortError')?'timeout':'transport_error');throw error;}
     if(!res.ok){diagnostic(diagnosticStage,'http_error',res.status);throw Error('RELAY_PROVIDER_HTTP_'+res.status);}
+    if(statusOnly){await res.body?.cancel();return res.status;}
     let raw;
     try{raw=await res.text();}catch(error){diagnostic(diagnosticStage,'body_error',res.status);throw error;}
     if(path.endsWith('/ui-state')&&raw.length>2000000){diagnostic(diagnosticStage,'body_limit',res.status);throw Error('RELAY_UI_STATE_TOO_LARGE');}
@@ -82,15 +87,36 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
   }
   const route='/devices/'+deviceId;
   async function inspectTask(id,stage='terminal_inspect_api'){
-    if(!TASK_ID.test(id??''))throw Error('RELAY_TASK_ID_INVALID');
+    if(typeof id!=='string'||!TASK_ID.test(id))throw Error('RELAY_TASK_ID_INVALID');
     return await observe(stage,async()=>{
       const r=await call('/tasks/'+id);
       if(r?.task?.id!==id||r.task.deviceId!==deviceId)throw Error('RELAY_TASK_DEVICE_MISMATCH');
       const metrics=terminalMetrics(r.task);
-      return {terminal:r.task.terminal===true,status:r.task.status,output:r.task.output,...(metrics?{metrics}:{})};
+      return {verifiedTaskId:id,terminal:r.task.terminal===true,status:r.task.status,output:r.task.output,...(metrics?{metrics}:{})};
     },result=>result.terminal);
   }
+  // Server-only capability. No caller supplies gesture coordinates or URLs.
+  const collectionDevice={
+    id:deviceId,now,
+    status:({signal}={})=>call(route,'GET',undefined,providerPostTimeoutMs,undefined,false,signal),
+    read:({signal}={})=>call(route+'/ui-state','GET',undefined,providerPostTimeoutMs,undefined,false,signal),
+    tap:async(point,{signal}={})=>{
+      const response=await call(route+'/tap','POST',point,providerPostTimeoutMs,undefined,true,signal);
+      if(response!==204)throw Error('RELAY_NATIVE_TAP');
+    },
+    screenshot:({signal}={})=>fetchImpl(HOST+route+'/screenshots',{
+      method:'POST',redirect:'error',headers:{Authorization:'Bearer '+key,Accept:'image/png'},
+      signal:signal?AbortSignal.any([signal,AbortSignal.timeout(providerPostTimeoutMs)]):AbortSignal.timeout(providerPostTimeoutMs),
+    }),
+    swipe:async(gesture,{signal}={})=>{
+      const response=await call(route+'/swipe','POST',gesture,providerPostTimeoutMs,undefined,true,signal);
+      if(response!==204)throw Error('RELAY_NATIVE_SWIPE');
+    },
+  };
   return {
+    collectNativeReply:(scope,services)=>collectNativePair(scope,services,collectionDevice),
+    collectReplyWork:(scopes,services)=>runReplyWork(scopes,services,collectionDevice),
+    collectNativeReplies:(scopes,services)=>collectNativeBatch(scopes,services,collectionDevice),
     // Only invoked by the signed one-time diagnostic worker with a private
     // permit. Never construct a provider AI task, resume or stop the phone.
     async nativeQuoteDiagnostic(scope,authorize){
@@ -136,7 +162,9 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
     async status(){
       const r=await call(route);
       if(r?.id!==deviceId||r.platform!=='android')throw Error('RELAY_DEVICE_MISMATCH');
-      return {state:String(r.state).toLowerCase(),busy:r.activeTaskId!==null&&r.activeTaskId!==''};
+      if(typeof r.state!=='string')throw Error('RELAY_DEVICE_STATE_INVALID');
+      const idle=Object.hasOwn(r,'activeTaskId')&&(r.activeTaskId===null||r.activeTaskId==='');
+      return {state:r.state.toLowerCase(),busy:!idle};
     },
     resume:()=>observe('resume_api',()=>call(route+'/resume','POST')),
     stop:()=>observe('stop_api',()=>call(route+'/stop','POST')),
@@ -149,15 +177,15 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
         : ordinary
         ? /^(?:-----取消預約-----\n)?日期：\d{4}-\d{2}-\d{2}\n時間：\d{2}:\d{2}\n預約人：[^\n]+\n電話：[^\n]+\n/
         : /^(?:-----取消預約-----\n)?日期：\d{4}-\d{2}-\d{2}\n時間：\d{2}:\d{2}\n預約人：[^\n]+\n/;
-      // The reference is public, opaque and frozen with the booking. New
-      // messages may carry it only once as the first line; historic jobs
-      // without a reference preserve the original field order.
-      const expectedRef=entry?.booking?.replyReference;
+      // Keep legacy messages without identifiers unchanged. For numbered
+      // messages require the exact event heading followed directly by the date.
+      const numbered=entry?.booking?.replyReference!=null;
+      const expectedPrefix=numbered?relayHeading(entry.booking):'';
       const referenceLines=typeof message==='string'?(message.match(/^預約識別碼[：:].*$/gm)??[]):[];
-      const expectedPrefix=expectedRef==null?'':'預約識別碼：'+expectedRef+'\n';
-      const referenceValid=expectedRef==null?referenceLines.length===0:
-        typeof expectedRef==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(expectedRef)&&
-        typeof message==='string'&&message.startsWith(expectedPrefix)&&referenceLines.length===1;
+      const referenceValid=numbered
+        ? expectedPrefix!==null && typeof message==='string' && referenceLines.length===1 &&
+          message.startsWith(expectedPrefix+(frontdesk?'預約日期：':'日期：'))
+        : referenceLines.length===0;
       if(!validRelayDestination(destination)||(frontdesk&&(!ordinary||authorizeDestination===null))||(ordinary&&!frontdesk&&destination!==DESTINATION)||!/^TEST-[A-F0-9]{8,16}$/.test(entry.reference??'')||
         typeof message!=='string'||!referenceValid||!messageHeader.test(message.slice(expectedPrefix.length))||message.includes(entry.reference)||
         (!ordinary&&/^電話：(?!（電話未轉傳）$)/m.test(message))||

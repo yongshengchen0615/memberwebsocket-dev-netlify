@@ -434,6 +434,10 @@ jobs:
           MemberWebsocket-dev/tests/integration/postgres/booking-phone.cjs
           MemberWebsocket-dev/tests/integration/postgres/booking-roster-contention.cjs
           MemberWebsocket-dev/tests/integration/postgres/mobilerun-quota-contention.cjs
+          validation/952-progress-pg.cjs
+          validation/952-reply-once-pg.cjs
+          validation/952-confirmation-pg.cjs
+          validation/952-delivery-pg.cjs
           MemberWebsocket-dev/tests/integration/postgres/booking-phone-fallback.cjs
           MemberWebsocket-dev/tests/integration/postgres/booking-end-overrun.cjs
           MemberWebsocket-dev/tests/integration/postgres/booking-participant-notes.cjs
