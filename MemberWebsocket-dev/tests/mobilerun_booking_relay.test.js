@@ -576,26 +576,33 @@ test('AC-888 stale queued snapshot can stop only when fresh snapshot is drained,
  }
 });
 
-test('new booking reference is the same for new and cancellation messages, never replaces internal receipt reference',async()=>{
+test('AC895-10: display ten characters of the same UUID with one empty line and retain the ordinary body',async()=>{
  const {formatRelayBooking}=await load();
  const replyReference='c7b8801d-5970-4fbe-a53d-77a82d019e61';
  const options={allowContact:true,ordinaryFormat:true,frontdeskFormat:true};
  const ordinary=formatRelayBooking(seed,options);
  const newMessage=formatRelayBooking({...seed,replyReference,eventKind:'created'},options);
  const cancelled=formatRelayBooking({...seed,replyReference,eventKind:'cancelled'},options);
- const prefix='預約識別碼：'+replyReference+'\n';
+ const prefix='預約識別碼：c7b8801d59\n\n';
  assert.equal(newMessage,prefix+ordinary);
- assert.equal(cancelled,prefix+'-----取消預約-----\n'+ordinary);
+ assert.equal(cancelled,'-----取消預約-----\n'+prefix+ordinary);
+ assert.match(newMessage,/^預約識別碼：c7b8801d59\n\n預約日期：2026-12-24\n預約時間：08:30/);
+ assert.ok(!newMessage.includes(replyReference)&&!cancelled.includes(replyReference));
+ assert.match(newMessage,/預約人數：2 位\n\n第一位預約[\s\S]*預約技師：10\n\n第二位預約[\s\S]*預約技師：06$/);
+ const withoutContact=formatRelayBooking({...seed,replyReference,eventKind:'created'});
+ assert.equal(withoutContact,prefix+formatRelayBooking(seed));
+ assert.doesNotMatch(withoutContact,/合成王小姐|0900000000/);
+ assert.throws(()=>formatRelayBooking({...seed,replyReference:'c7b8801d59'},options),/RELAY_INCOMPLETE_BOOKING/);
  assert.doesNotMatch(newMessage,/TEST-|商家資料/);
  assert.throws(()=>formatRelayBooking({...seed,replyReference:'spoof\n預約識別碼：fake'},options),/RELAY_INCOMPLETE_BOOKING/);
  assert.equal(formatRelayBooking({...seed,replyReference:null},options),ordinary,'historic messages retain original format');
  assert.equal(formatRelayBooking({...seed,eventKind:'cancelled',replyReference:null},options),'-----取消預約-----\n'+ordinary,'historic cancellation preserves header');
 });
 
-test('provider admits the exact frozen reply ID at first line on new and cancellation and rejects bad or duplicate IDs',async()=>{
+test('AC895-11: submitted references require the frozen full UUID, exact short display, event header and spacing',async()=>{
  const {formatRelayBooking}=await load();
  const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
- const calls=[],ref='c7b8801d-5970-4fbe-a53d-77a82d019e61',other='d7b8801d-5970-4fbe-a53d-77a82d019e61';
+ const calls=[],ref='c7b8801d-5970-4fbe-a53d-77a82d019e61',other='d7b8801d59';
  const phone=mobilerunPhone({key:'mock',deviceId:'10000000-0000-4000-8000-000000000098',authorizeDestination:async()=>true,
   fetchImpl:async(_url,opts)=>{calls.push(JSON.parse(opts.body));return new Response('{"id":"synthetic-task"}');}});
  const options={allowContact:true,ordinaryFormat:true,frontdeskFormat:true};
@@ -605,13 +612,33 @@ test('provider admits the exact frozen reply ID at first line on new and cancell
   const message=formatRelayBooking(booking,options);
   assert.equal(await phone.submit(entry,message),'synthetic-task');
   assert.ok(calls.at(-1).task.includes(JSON.stringify(message)));
-  for(const invalid of [message.replace(ref,other),message.replace(ref,ref.slice(0,8)),message+'\n預約識別碼：'+ref,
-    message.replace('預約識別碼：'+ref+'\n','')+'\n預約識別碼：'+ref,message.replace('預約識別碼：'+ref+'\n','')])
+  const code='c7b8801d59',prefix='預約識別碼：'+code+'\n\n';
+  assert.equal(booking.replyReference,ref);
+  assert.ok(!calls.at(-1).task.includes(ref));
+  await assert.rejects(phone.submit({...entry,booking:{...booking,replyReference:code}},message),/RELAY_DESTINATION_OR_MESSAGE_INVALID/);
+  for(const invalid of [message.replace(code,other),message.replace(code,code.slice(0,8)),message.replace(code,ref),
+    message.replace(prefix,prefix.trimEnd()+'\n'),message.replace(prefix,prefix+'\n'),
+    message+'\n預約識別碼：'+code,message.replace(prefix,'')+'\n預約識別碼：'+code,message.replace(prefix,''),
+    message.replace(prefix,prefix+'-----取消預約-----\n'),
+    eventKind==='created'?'-----取消預約-----\n'+message:message.replace('-----取消預約-----\n','')])
     await assert.rejects(phone.submit(entry,invalid),/RELAY_DESTINATION_OR_MESSAGE_INVALID/);
  }
  assert.equal(calls.length,2);
 });
 
+
+test('AC895-12: a matching display prefix is not delivery evidence or the internal job identity',async()=>{
+ const {formatRelayBooking,classifyRelayTask}=await load();
+ const first={...seed,eventKind:'created',replyReference:'1a2b3c4d-5e60-4fbe-a53d-77a82d019e61'};
+ const second={...seed,eventKind:'created',replyReference:'1a2b3c4d-5e99-4888-b222-000000000002',reference:'TEST-99887766'};
+ assert.equal(formatRelayBooking(first),formatRelayBooking(second));
+ assert.ok(formatRelayBooking(first).startsWith('預約識別碼：1a2b3c4d5e\n\n'));
+ const entry={destination:'合成房',reference:first.reference};
+ const attempt=reference=>({terminal:true,status:'completed',output:{outcome:'sent_observed',chat:entry.destination,reference}});
+ assert.equal(classifyRelayTask(entry,attempt('1a2b3c4d5e')),'review');
+ assert.equal(classifyRelayTask(entry,attempt(second.reference)),'review');
+ assert.equal(classifyRelayTask(entry,attempt(first.reference)),'sent');
+});
 
 test('ready idle phone already opened outside this worker may adopt a lawful shared lease but never boot or stop on no work',async()=>{
  const {relayTick}=await load();const calls=[];let snapshots=0;
