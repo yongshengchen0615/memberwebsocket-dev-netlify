@@ -1,0 +1,41 @@
+name: Validate #446 original feature-grant read cursor
+on:
+  push:
+    branches:
+      - 'codex/446-feature-grant-cursor-validation-20261226'
+    paths:
+      - 'validation/446-feature-grant-sync.cjs'
+      - '.github/workflows/test-446-feature-grant-cursor.yml'
+permissions:
+  contents: read
+jobs:
+  actual-browser-cursor:
+    runs-on: ubuntu-latest
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble@sha256:42f02d323c310069b4d54c94bd91a608966a486c3492c48ae0b1cea747ec5ca2
+      options: --user 1001 --shm-size=1g
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: MemberWebsocket-dev/tests/browser
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: MemberWebsocket-dev/tests/integration
+      - name: Focused original grant fixture with real read synchronization
+        run: |
+          cp validation/446-feature-grant-sync.cjs MemberWebsocket-dev/tests/browser/feature-grant-sync.spec.cjs
+          cd MemberWebsocket-dev/tests/browser
+          npm test -- feature-grant-sync.spec.cjs --repeat-each=3 --workers=1
+      - name: Save synthetic diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: feature-grant-read-cursor
+          path: |
+            MemberWebsocket-dev/tests/browser/browser-results.xml
+            MemberWebsocket-dev/tests/browser/test-results
+          retention-days: 7
+          if-no-files-found: warn
