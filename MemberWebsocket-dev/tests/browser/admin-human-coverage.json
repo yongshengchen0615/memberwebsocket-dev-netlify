@@ -1,4 +1,5 @@
 {
+  "bookingRewards448Review": "2026-12-27 #448 會員預約以既有項目資料預覽集點，保留舊版選單格式函式。優惠及獎勵預覽不寫入，管理端核銷與結算仍依原授權。覆核 AC448-POINT-07、AC448-FRIEND-READ-01 至 04、AC505-068 及 320px 服務類別舊版選單。",
   "activityExclusiveLabels505Review": "#505 保留舊版單一設定及會員個別免強制，管理、櫃檯、總管、會員端依實際技師名單使用活動專屬技師標示。核對會員360、管理端電話新增／修改、取消及快照、櫃檯改單和休假提示，歷史姓名與備註不回寫。對應 MEMBER_PRIMARY_OPTION、BOOKING_RESOURCE_SETTINGS、AC-ADMIN-REGISTER-007、AC505-064～065、072、076、078～080、083、092～093 與日曆旅程。",
   "activityExclusiveCalendar505Review": "#505 預約月曆與單日頁按本店活動專屬技師設定順序顯示休假。舊 primary 仍限單人，一般與總管只讀，權限撤銷或切換商家時清除舊標記與隱藏單日資料。獨立技師日曆仍顯示授權範圍。見 admin-calendar-navigation.spec.cjs、platform-access.spec.cjs 與 booking_exclusive_calendar_505.test.js。",
   "memberJoin444Review": "2026-12-25：僅舊會員申請服務端入口在原首次入會交易成功後讀回已保存資料，不以舊資料重寫 joined_at；原管理端會員名冊、條款設定、等級、工作流程、角色及權限不改。AC444-009 實際舊入口重現二次寫入並修正，會員表單及 #851 原返回旅程另走 member-join-terms 與 member-join-routing；首次入會同店已驗證管理員通知由單獨佇列及既有背景工作執行，AC444-003/004/005/006/007/008/010 核對交易、跨商家、重試與失敗隔離，無真實 LINE。原 admin-human 節點及斷言保留；此紀錄不替代同版遠端檢查。",
@@ -241,7 +242,7 @@
     "platform/mobilerun-settings.js": "b5f7aa26fbbe41a2c9c3d6ebc34e4a6a456219ef1b6f14a8be0061a16f655bd4",
     "platform/platform.css": "1f149de2518c4545050f85f0bed7f3d1f9b15023213c2c0e62b8f2602901e22b",
     "admin/business-line-settings.css": "5b900edfb451b64e4bc712ddde86abf2cb7a735e52335f0a996d8c40c946c249",
-    "booking/common.js": "ddfb482fd93f9ca52234ba00d5b2b5e384be05607ac0fae58f08a8326d14fbdf",
+    "booking/common.js": "1ab760560ccfbbf72a085d34dfd606f3b12cb618bab0a90fe770ba3f9761d48e",
     "admin/frontdesk-settings.js": "919f5752d73a1e0e0a9c8afeb6f9ef68d9dd170e9ddc6022342c3dea77a4cb6a",
     "frontdesk/app.js": "f800542126e67270a1f11654c644217dc116e9245151137e780476ac2b59eb3f",
     "frontdesk/styles.css": "81cb7e94195fcf6439a4bd7f28247d2c5f399c3d1c9f127fe329592f7a5108e3",
