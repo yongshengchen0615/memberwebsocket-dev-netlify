@@ -196,5 +196,63 @@ test('AC505-068 actual root settlement attributes normal reward to the owner sel
    assert.deepEqual(evidence.friend,[],'the original inviter receives nothing for an ordinary non-designated booking');
    assert.deepEqual(evidence.points,[]);
   });
+
+  // An actual service by the same technician on two separate bookings. Only
+  // eligibility at completion differs. Keep the original cases above intact.
+  if(!(await one("select to_regprocedure('platform_private.install_booking_exclusive_required_offer_scope(text)') is not null installed")).installed)
+   await db.exec(migration('20261226042000_booking_exclusive_required_offer_scope.sql'));
+  const setRoster=ids=>q('update S.booking_settings set primary_technician_ids=$1::uuid[] where id=1',
+    ['{'+ids.join(',')+'}']);
+  const inScope=async id=>(await one('select S.booking_benefit_in_scope($1) eligible',[id])).eligible;
+  for(const restored of [false,true]){
+   const scenario=restored?'AC448-ROSTER-RESTORED':'AC448-ROSTER-REMOVED';
+   await tests.test(scenario+' eligibility is checked at completion and never recomputed on replay',async()=>{
+    await setRoster([ordinary,tech]);
+    const id=await ordinaryBooking(b,restored?'16:00':'14:00'),version=await confirm(id);
+    assert.equal(await inScope(id),true);
+    await setRoster([tech]);
+    assert.equal(await inScope(id),false);
+    if(restored)await setRoster([tech,ordinary]);
+    assert.equal(await inScope(id),restored);
+    const actualItems=()=>q(`select p.technician_id,i.service_id,i.unit_duration_minutes*i.quantity as minutes
+      from S.booking_participants p join S.booking_participant_items i on i.participant_id=p.id
+      where p.booking_id=$1 and p.position=1`,[id]);
+    const booked=await actualItems();
+    assert.deepEqual(booked,[{technician_id:ordinary,service_id:svc,minutes:30}]);
+    const credits=()=>q('select recommender_id,bonus_percent,credited_minutes from S.friend_booking_service_credits where booking_id=$1',[id]);
+    const totals=()=>one(`select
+      (select coalesce(sum(minutes),0)::int from S.service_time_entries where member_id=$1) as invitee,
+      (select coalesce(sum(minutes),0)::int from S.service_time_entries where member_id=$2) as inviter,
+      coalesce((select stamps from S.point_balances where member_id=$1 and point_card_id=$3),0) as stamps`,[b,m,card]);
+    const before=await totals();
+    const result=await complete(id,version);
+    const posted=await ledger(id),after=await totals(),attribution=await credits();
+    assert.deepEqual(await actualItems(),booked);
+    const settlement=()=>one('select member_id,service_minutes,reward_details,correction_context from S.booking_completion_settlements where booking_id=$1',[id]);
+    const original=await settlement();
+    assert.equal(original.member_id,b);
+    assert.equal(original.service_minutes,result.settlement.serviceMinutes);
+    // Invert eligibility after completion. Replaying the old version must
+    // neither turn a prior miss into a grant nor claw back an earned award.
+    await setRoster(restored?[tech]:[tech,ordinary]);
+    assert.equal(await inScope(id),!restored);
+    await assert.rejects(complete(id,version),/BOOKING_CONFLICT/);
+    assert.deepEqual(await ledger(id),posted);
+    assert.deepEqual(await settlement(),original);
+    assert.deepEqual(await totals(),after);
+    assert.deepEqual(await credits(),attribution);
+    console.log(scenario,JSON.stringify({bookedMinutes:booked[0].minutes,serviceMinutes:original.service_minutes,
+      timeEntries:posted.minutes.map(r=>r.minutes),points:posted.points.map(r=>r.amount),
+      referral:posted.friend.map(r=>r.minutes),creditRows:attribution.map(r=>r.credited_minutes),
+      replayUnchanged:true}));
+    assert.deepEqual(posted.points,restored?[{member_id:b,amount:1}]:[]);
+    assert.deepEqual(posted.friend,restored?[{member_id:m,minutes:3}]:[]);
+    assert.equal(after.inviter-before.inviter,restored?3:0);
+    assert.equal(after.stamps-before.stamps,restored?1:0);
+    assert.equal(original.service_minutes,30,'confirmed 30-minute service retains base minutes independently of booking rewards');
+    assert.deepEqual(posted.minutes,[{member_id:b,minutes:30}]);
+    assert.equal(after.invitee-before.invitee,30);
+   });
+  }
  }finally{await db.close();}
 });
