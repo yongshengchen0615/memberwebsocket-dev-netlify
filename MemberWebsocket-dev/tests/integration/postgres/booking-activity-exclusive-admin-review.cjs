@@ -50,6 +50,9 @@ test('AC505-073 PG17 explicit alternate designation in ordinary and root snapsho
   for(const member of [m,b])assert.equal((await one('select S.has_current_membership_terms_consent($1) valid',[member])).valid,true);
   await q("insert into S.member_friendships(member_a,member_b,requested_by,status) values(least($1::uuid,$2::uuid),greatest($1::uuid,$2::uuid),$1,'accepted')",[m,b]);
   await q("update S.booking_services set counts_toward_membership=true where id=$1",[svc]);
+  const thirdLine='U'+'5'.repeat(32);
+  const third=(await one("insert into S.members(line_user_id,member_code,display_name) values($1,'EXCLUSIVE-REVIEW-THIRD','QA third review member') returning id",[thirdLine])).id;
+  assert.equal((await one("select S.accept_membership_terms($1,$2,$3,true,'1990-01-01',$4,$5,'mr') joined",[thirdLine,accepted.id,accepted.version,'+886912345680','QA third review member'])).joined,true);
   const card=(await one("insert into S.point_cards(card_id,title,status,expiry_mode,created_by,updated_by) values('EXCLUSIVE-NORMAL-CARD','QA normal reward','active','unlimited',$1,$1) returning id",[owner])).id;
   await q("insert into S.booking_service_type_rewards(service_type_id,point_card_id,minutes_per_point) select id,$1,30 from S.booking_service_types where name='QA'",[card]);
   await q("update S.membership_tier_settings set friend_booking_bonus_percent=10,companion_booking_bonus_percent=10");
@@ -69,10 +72,10 @@ test('AC505-073 PG17 explicit alternate designation in ordinary and root snapsho
   await db.query(`insert into platform_private.root_native_workbench_sessions(session_hash,actor,issued_at,tenant_id,surface,expires_at)
     values($1,$2,clock_timestamp(),$3,'admin',clock_timestamp()+interval '5 minutes')`,[token,root,t.id]);
   const date=(await one("select ((clock_timestamp() at time zone 'Asia/Taipei')::date-1)::text as day")).day;
-  const seed=async key=>{
+  const seed=async (key,memberId)=>{
    const id='BR-'+key.repeat(32);
    const expected=(await one(`insert into S.booking_receipts(receipt_id,member_id,request_id,object_path,declared_mime_type,declared_size_bytes,status,submission_mode)
-      values($1,$2,$1,$1,'image/jpeg',100,'awaiting_review','accessible') returning updated_at::text`,[id,m])).updated_at;
+      values($1,$2,$1,$1,'image/jpeg',100,'awaiting_review','accessible') returning updated_at::text`,[id,memberId])).updated_at;
    return {id,expected};
   };
   const item={serviceId:svc,quantity:1,minutes:30};
@@ -89,7 +92,7 @@ test('AC505-073 PG17 explicit alternate designation in ordinary and root snapsho
   });
   const peopleRead=async booking=>q('select position,technician_id from S.booking_participants where booking_id=$1 order by position',[booking]);
   await tests.test('root review actual alternate first grants only owner actual service, stores exact header and replays',async()=>{
-   const r=await seed('a'),people=[person(second),person(ordinary)],result=await asRoot(r,people);
+   const r=await seed('a',m),people=[person(second),person(ordinary)],result=await asRoot(r,people);
    assert.equal(result.settlement.serviceMinutes,30);
    assert.equal((await one('select technician_id from S.bookings where id=$1',[result.bookingId])).technician_id,second);
    assert.deepEqual(await peopleRead(result.bookingId),[{position:1,technician_id:second},{position:2,technician_id:ordinary}]);
@@ -98,14 +101,14 @@ test('AC505-073 PG17 explicit alternate designation in ordinary and root snapsho
    const replay=await asRoot(r,people);assert.equal(replay.bookingId,result.bookingId);assert.equal(replay.alreadyApplied,true);
   });
   await tests.test('manual ordinary administrator accepts alternate second header without inventing unnamed guest recipient',async()=>{
-   const r=await seed('b'),result=await asAdmin(r,[person(ordinary),person(second)]);
+   const r=await seed('b',b),result=await asAdmin(r,[person(ordinary),person(second)]);
    assert.equal((await one('select technician_id from S.bookings where id=$1',[result.bookingId])).technician_id,second);
    assert.deepEqual(await peopleRead(result.bookingId),[{position:1,technician_id:ordinary},{position:2,technician_id:second}]);
    assert.equal(result.settlement.serviceMinutes,0);
    assert.deepEqual(await q('select member_id,minutes from S.service_time_entries where request_id=$1',['booking-complete:'+result.bookingId]),[]);
   });
   await tests.test('required multi legacy flat payload must identify actual designation; single legacy still works',async()=>{
-   const r=await seed('c');await assert.rejects(asRoot(r,[item],'14:00'),/BOOKING_PRIMARY_TECHNICIAN_REQUIRED/);
+   const r=await seed('c',third);await assert.rejects(asRoot(r,[item],'14:00'),/BOOKING_PRIMARY_TECHNICIAN_REQUIRED/);
    assert.deepEqual(await one('select status,booking_id from S.booking_receipts where receipt_id=$1',[r.id]),{status:'awaiting_review',booking_id:null});
    await q('update S.booking_settings set primary_technician_ids=array[$1]::uuid[] where id=1',[tech]);
    const result=await asRoot(r,[item],'14:00');
