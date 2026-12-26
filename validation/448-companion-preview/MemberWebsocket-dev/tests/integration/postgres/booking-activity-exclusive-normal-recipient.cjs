@@ -251,15 +251,26 @@ test('AC505-068 actual root settlement attributes normal reward to the owner sel
    assert.equal((await ownerPreview(m,second,1)).companionRate,undefined);
    assert.equal((await ownerPreview(m,second,2,aOwn)).companionRate,undefined);
    const actual=(await one("select (S.create_group_booking_request_v2($1,$2,$3,$4,$5,'')).id id",
-    ['BOOK-'+crypto.randomUUID(),m,date,'10:00',JSON.stringify([firstItem,ordinaryItem])])).id;
-   await db.query('select platform_private.persist_booking_companions($1,$2,$3,$4::jsonb,false)',[s,actual,m,JSON.stringify([firstItem,{...ordinaryItem,friendMemberId:b}])]);
-   const predicted=Math.floor(actualService.duration_minutes*(await ownerPreview(m,second,2,actual)).companionRate/100);
+    ['BOOK-'+crypto.randomUUID(),m,date,'10:00',JSON.stringify([{...firstItem,technicianId:tech},ordinaryItem])])).id;
+   await db.query('select platform_private.persist_booking_companions($1,$2,$3,$4::jsonb,false)',[s,actual,m,JSON.stringify([{...firstItem,technicianId:tech},{...ordinaryItem,friendMemberId:b}])]);
+   const predicted=Math.floor(actualService.duration_minutes*(await ownerPreview(m,tech,2,actual)).companionRate/100);
    assert.equal(predicted,9);
    assert.equal((await one("select count(*)::int n from S.companion_booking_service_credits where booking_id=$1",[actual])).n,0);
    const version=await confirm(actual);await complete(actual,version);
    assert.deepEqual(await q("select member_id,minutes from S.service_time_entries where request_id=$1",['companion-service:'+actual]),[{member_id:m,minutes:predicted}]);
    await assert.rejects(complete(actual,version),/BOOKING_CONFLICT/);
    assert.deepEqual(await q("select member_id,minutes from S.service_time_entries where request_id=$1",['companion-service:'+actual]),[{member_id:m,minutes:predicted}]);
+   // This fixture's legacy create writer accepts the first configured tech.
+   // The quote above independently established the second tech's same rate.
+   const revoked=(await one("select (S.create_group_booking_request_v2($1,$2,$3,$4,$5,'')).id id",
+    ['BOOK-'+crypto.randomUUID(),m,date,'12:00',JSON.stringify([{...firstItem,technicianId:tech},ordinaryItem])])).id;
+   await db.query('select platform_private.persist_booking_companions($1,$2,$3,$4::jsonb,false)',[s,revoked,m,JSON.stringify([{...firstItem,technicianId:tech},{...ordinaryItem,friendMemberId:b}])]);
+   // Model the existing member removal operation's committed status from a
+   // second device, then exercise the real completion transaction.
+   await q("update S.member_friendships set status='removed',updated_at=now() where member_a=least($1::uuid,$2::uuid) and member_b=greatest($1::uuid,$2::uuid)",[m,b]);
+   const revokedVersion=await confirm(revoked);await complete(revoked,revokedVersion);
+   assert.deepEqual(await q("select member_id,minutes from S.service_time_entries where request_id=$1",['companion-service:'+revoked]),[]);
+   assert.equal((await one("select count(*)::int n from S.companion_booking_service_credits where booking_id=$1",[revoked])).n,0);
   });
 
  }finally{await db.close();}
