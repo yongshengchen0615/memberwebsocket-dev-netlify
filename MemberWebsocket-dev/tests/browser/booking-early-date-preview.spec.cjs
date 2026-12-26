@@ -1211,10 +1211,11 @@ for(const group of [false,true])test('R3 native original booking '+(group?'group
    await page.locator('#startDayBookingButton').click();
    await expect(page.locator('[data-participant-note="0"]')).toHaveValue('');
    await expect(page.locator('#servicePicker .service-category-trigger').first()).toHaveAttribute('aria-expanded','false');
+   const streamsBefore=await page.evaluate(()=>fixtureSlotStreams.length);
    await page.locator('#servicePicker .service-category-trigger').first().click();
    await page.getByRole('button',{name:'增加 腳底服務'}).click();
-   await expect.poll(()=>page.evaluate(()=>fixtureSlotStreams.some(f=>!f.aborted()))).toBe(true);
-   await page.evaluate(date=>{const stream=fixtureSlotStreams.filter(f=>!f.aborted()).at(-1);stream.push({type:'batch',slots:[{startTime:'10:00',endTime:'10:40',startAt:date+'T10:00',endAt:date+'T10:40',available:true}]});stream.finish({totalDurationMinutes:40});},h.open);
+   await expect.poll(()=>page.evaluate(before=>fixtureSlotStreams.slice(before).some(f=>!f.aborted()),streamsBefore)).toBe(true);
+   await page.evaluate(({date,before})=>{const stream=fixtureSlotStreams.slice(before).filter(f=>!f.aborted()).at(-1);stream.push({type:'batch',slots:[{startTime:'10:00',endTime:'10:40',startAt:date+'T10:00',endAt:date+'T10:40',available:true}]});stream.finish({totalDurationMinutes:40});},{date:h.open,before:streamsBefore});
    await page.locator('#slotGrid').getByRole('button',{name:'10:00–10:40'}).click();
    expect(await page.evaluate(()=>NativeBookingPractice.start(()=>true))).toBe(false);
    await page.locator('#submitBookingButton').click();
