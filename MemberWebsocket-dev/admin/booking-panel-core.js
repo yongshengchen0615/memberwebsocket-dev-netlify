@@ -229,18 +229,6 @@
               </div>
             </div>
           </form>
-          <details id="bookingReplySettings" class="booking-admin-settings-block" hidden>
-            <summary>LINE 預約回覆辨識</summary>
-            <p class="field-help">只辨識引用原始預約的回覆；只有明確確認的回覆才能通知會員，其他已核實文字僅供查看。已確認 LINE 引用可找到原始預約；自動辨識仍待安全驗證，目前儲存設定不會啟動手機或通知會員。</p>
-            <form class="booking-admin-form" novalidate>
-              <label class="booking-admin-toggle"><input type="checkbox" id="bookingReplyEnabled" disabled><span>啟用 LINE 預約回覆辨識</span></label>
-              <label class="booking-admin-settings-field">檢查間隔（分鐘）<input type="number" id="bookingReplyMinutes" min="1" max="1440" step="1" inputmode="numeric" disabled></label>
-              <p id="bookingReplyRooms" class="field-help"></p>
-              <div id="bookingReplyReviews"></div>
-              <p id="bookingReplyStatus" role="status" aria-live="polite"></p>
-              <div class="booking-admin-settings-action-buttons"><button class="button button-outline" type="button" id="bookingReplyReload">重新讀取</button><button class="button button-dark" type="submit" id="bookingReplySave" disabled>儲存</button></div>
-            </form>
-          </details>
         </section>
 
 
@@ -492,7 +480,6 @@
     els.bookingTab.addEventListener('click', activateBookingPanel);
     PRIMARY_TAB_IDS.forEach((id) => document.getElementById(id)?.addEventListener('click', deactivateBookingPanel));
     els.bookingAdminSettingsForm.addEventListener('submit', saveSettings);
-    mountReplySettings();
     els.bookingAdminMessagesForm.addEventListener('submit', saveMessages);
     els.bookingAdminMessagesForm.addEventListener('input', (event) => {
       if (!MESSAGE_INPUT_IDS.includes(event.target?.id)) return;
@@ -768,7 +755,6 @@
     if (state.subtab === 'queue') setQueueMode(state.queueMode);
     else if (native && wasQueue && state.queueMode === 'accessible') setQueueMode('standard');
     if (state.subtab === 'risk') loadRiskSettingsAfterRegrant();
-    syncReplySettings();
   }
 
   function activateBookingPanel() {
@@ -983,138 +969,6 @@
     els.bookingTab.setAttribute('aria-selected', 'false');
     els.bookingPanel.classList.add('hidden');
     window.dispatchEvent(new CustomEvent('member-admin:booking-calendar-closed'));
-  }
-
-  // Isolate reply-recognition controls from the existing reservation-settings save.
-  let replyUi, replyScope, replyData, replyRequest, replySequence = 0, replyNeedsReadback = false, replyPendingDraft = null;
-  function currentReplyScope() {
-    const session=window.MemberAdminSession?.get?.(), config=session?.config;
-    if(window.NativeAdminWorkbench||window.BusinessWorkspace?.allows('booking')!==true||
-      !canUseBookingSetting('shared')||config?.mobilerunReplySettingsPreview!==true||!config.supabaseUrl||
-      !config.business||!session.idToken||
-      (window.BusinessContext?.slug&&window.BusinessContext.slug!==config.business))return null;
-    return {business:config.business,idToken:session.idToken,key:config.supabasePublishableKey,origin:new URL(config.supabaseUrl).origin,generation:window.BusinessContext?.generation};
-  }
-  function sameReplyScope(a,b){return Boolean(a&&b&&a.business===b.business&&a.idToken===b.idToken&&a.key===b.key&&a.origin===b.origin&&a.generation===b.generation);}
-  function replyControls(){
-    if(!replyUi)return;
-    const {enabled,minutes,save,reload}=replyUi;
-    enabled.disabled=Boolean(replyRequest||!replyData);
-    minutes.disabled=enabled.disabled||!enabled.checked;
-    save.disabled=enabled.disabled;reload.disabled=Boolean(replyRequest);
-  }
-  function clearReplySettings(){
-    if(!replyUi)return;
-    replySequence++;replyRequest?.abort();replyRequest=null;replyScope=null;replyData=null;replyNeedsReadback=false;replyPendingDraft=null;
-    replyUi.section.open=false;replyUi.section.hidden=true;replyUi.enabled.checked=false;
-    replyUi.minutes.value='';replyUi.rooms.textContent='';
-    replyUi.reviews.replaceChildren();replyUi.status.textContent='';replyControls();
-  }
-  function syncReplySettings(){
-    if(!replyUi)return;
-    const scope=currentReplyScope();
-    if(!sameReplyScope(scope,replyScope)){clearReplySettings();replyScope=scope;}
-    replyUi.section.hidden=!scope;
-  }
-  function renderReplySettings(value){
-    if(typeof value?.enabled!=='boolean'||!Number.isInteger(value.intervalMinutes)||value.intervalMinutes<1||
-      value.intervalMinutes>1440||!Array.isArray(value.rooms))throw Error('Invalid reply settings');
-    replyData=value;replyUi.enabled.checked=value.enabled;replyUi.minutes.value=String(value.intervalMinutes);
-    replyUi.rooms.textContent=value.rooms.length?'自動沿用此商家已設定的所有預約轉傳聊天室（'+value.rooms.length+' 個）。':'目前沒有已設定的預約轉傳聊天室；新增後自動沿用。';
-    replyUi.reviews.replaceChildren();
-    for(const review of (Array.isArray(value.reviews)?value.reviews.slice(0,20):[])){
-      const reason={source_unverified:'回覆來源待人工確認',read_uncertain:'讀取結果不明'}[review.reason];
-      if(!reason||!Number.isInteger(review.count)||review.count<0)continue;
-      const date=new Date(review.checkedAt);if(!Number.isFinite(date.getTime()))continue;
-      const line=document.createElement('p');line.textContent=reason+(review.count?' · '+review.count+' 筆':'')+' · '+date.toLocaleString('zh-TW',{timeZone:'Asia/Taipei'});replyUi.reviews.append(line);
-    }
-    const title=document.createElement('h4');title.textContent='回覆文字紀錄（最近 20 筆）';replyUi.reviews.append(title);
-    for(const record of (Array.isArray(value.reviewRecords)?value.reviewRecords.slice(0,20):[])){
-      if(typeof record?.text!=='string'||record.text.length>300||!['success','not_success','unclear'].includes(record.aiDecision)||![null,true,false].includes(record.manualDecision)||typeof record.confirmed!=='boolean')continue;
-      const row=document.createElement('section');row.className='mobilerun-reply-record';
-      const text=document.createElement('p');text.textContent=record.text;row.append(text);
-      const detail=document.createElement('p');
-      detail.textContent={success:'原辨識：確認預約',not_success:'原辨識：非確認預約',unclear:'原辨識：不確定'}[record.aiDecision]+' · '+
-        (record.manualDecision===true?'總管理員已標記為確認預約':record.manualDecision===false?'總管理員已標記為非確認預約':record.aiDecision==='unclear'?'待總管理員判斷':record.aiDecision==='success'?'自動勾選':'自動未勾選');row.append(detail);
-      const label=document.createElement('p');label.textContent=record.confirmed?'文字標記：確認預約':record.manualDecision===null&&record.aiDecision==='unclear'?'文字標記：尚未判斷':'文字標記：非確認預約';row.append(label);
-      const stamp=new Date(record.checkedAt);
-      if(Number.isFinite(stamp.getTime())){const time=document.createElement('small');time.textContent='辨識時間：'+stamp.toLocaleString('zh-TW',{timeZone:'Asia/Taipei'});row.append(time);}
-      const manual=new Date(record.manualAt??'');if(record.manualDecision!==null&&Number.isFinite(manual.getTime())){const time=document.createElement('small');time.textContent='標記時間：'+manual.toLocaleString('zh-TW',{timeZone:'Asia/Taipei'});row.append(time);}
-      replyUi.reviews.append(row);
-    }
-    if(!value.reviewRecords?.length){const empty=document.createElement('p');empty.textContent='目前沒有已核實引用的回覆文字。';replyUi.reviews.append(empty);}
-    replyControls();
-  }
-  async function runReplySettings(write){
-    syncReplySettings();
-    if(!replyScope||replyRequest||write&&!replyData)return;
-    const scope=replyScope, seq=++replySequence;
-    const data=write?{enabled:replyUi.enabled.checked,intervalMinutes:Number(replyUi.minutes.value),
-      revision:replyData.revision??null}:{};
-    if(write&&(!Number.isInteger(data.intervalMinutes)||data.intervalMinutes<1||data.intervalMinutes>1440||data.enabled&&!replyData.enabled&&!replyData.rooms.length)){
-      replyUi.status.textContent='請設定 1–1440 分鐘，首次啟用須先儲存預約轉傳聊天室。';return;
-    }
-    if(write&&!replyNeedsReadback&&data.enabled===replyData.enabled&&data.intervalMinutes===replyData.intervalMinutes){
-      replyUi.status.textContent='沒有需要儲存的變更。';return;
-    }
-    if(!write&&(replyNeedsReadback||replyPendingDraft)&&replyData){
-      replyPendingDraft={enabled:replyUi.enabled.checked,minutes:replyUi.minutes.value};
-    }
-    const controller=new AbortController();replyRequest=controller;if(!write){replyData=null;replyNeedsReadback=false;}
-    replyUi.reviews.replaceChildren();replyControls();
-    // timer-policy: deadline; reason=bound settings read or uncertain save without automatic retry; cleanup=finally or session revoke abort; test=admin-booking-settings-grants.spec.cjs
-    const timer=setTimeout(()=>controller.abort(),write?30000:15000);
-    const valid=()=>seq===replySequence&&sameReplyScope(scope,currentReplyScope());
-    replyUi.status.textContent=write?'正在儲存…':'讀取中…';
-    try{
-      const request=async(action,payload)=>{
-        const response=await fetch(scope.origin+'/functions/v1/platform-api',{method:'POST',cache:'no-store',signal:controller.signal,
-          headers:{'Content-Type':'application/json',apikey:String(scope.key||'')},body:JSON.stringify({action:'platform.mobilerun.reply.'+action,business:scope.business,idToken:scope.idToken,...payload})});
-        const result=await response.json();if(!response.ok||result?.ok!==true)throw Error('Unavailable');
-        return result.data;
-      };
-      if(write&&replyNeedsReadback){
-        const previous=replyData,fresh=await request('read',{});
-        if(!valid())return;
-        if(!fresh||!Object.hasOwn(fresh,'revision')||!(fresh.revision===null||typeof fresh.revision==='string'&&fresh.revision.length>0))throw Error('Unavailable');
-        if(fresh?.enabled===data.enabled&&fresh?.intervalMinutes===data.intervalMinutes){
-          renderReplySettings(fresh);replyNeedsReadback=false;replyUi.status.textContent='已儲存辨識設定。';return;
-        }
-        if((fresh?.revision??null)!==data.revision||fresh?.enabled!==previous.enabled||fresh?.intervalMinutes!==previous.intervalMinutes)
-          throw Error('Changed');
-        renderReplySettings(fresh);
-        replyUi.enabled.checked=data.enabled;replyUi.minutes.value=String(data.intervalMinutes);replyControls();
-        if(data.enabled&&!fresh.enabled&&!fresh.rooms.length)throw Error('Unavailable');
-      }
-      const result=await request(write?'save':'read',data);
-      if(valid()){
-        if(write&&(result?.enabled!==data.enabled||result?.intervalMinutes!==data.intervalMinutes))throw Error('Unavailable');
-        if(!write&&replyPendingDraft&&(!result||!Object.hasOwn(result,'revision')||
-          !(result.revision===null||typeof result.revision==='string'&&result.revision.length>0)))throw Error('Unavailable');
-        renderReplySettings(result);replyNeedsReadback=false;
-        if(!write&&replyPendingDraft){
-          replyUi.enabled.checked=replyPendingDraft.enabled;replyUi.minutes.value=replyPendingDraft.minutes;replyPendingDraft=null;
-          replyUi.status.textContent='已重新讀取目前設定，保留未確認的輸入；請確認後再儲存。';replyControls();
-        }else replyUi.status.textContent=write?'已儲存辨識設定。':'';
-      }
-    }catch{
-      if(valid()){if(write)replyNeedsReadback=true;replyUi.status.textContent=write?'無法確認辨識設定是否儲存，已保留輸入；請重試或重新讀取。':'暫時無法讀取辨識設定。';}
-    }finally{
-      clearTimeout(timer);
-      if(valid()){replyRequest=null;replyControls();}else if(seq===replySequence)clearReplySettings();
-    }
-  }
-  function mountReplySettings(){
-    const section=document.getElementById('bookingReplySettings');if(!section)return;
-    const byId=suffix=>document.getElementById('bookingReply'+suffix);
-    replyUi={section,enabled:byId('Enabled'),minutes:byId('Minutes'),rooms:byId('Rooms'),reviews:byId('Reviews'),status:byId('Status'),save:byId('Save'),reload:byId('Reload')};
-    section.addEventListener('toggle',()=>{if(section.open&&!replyData&&!replyRequest)void runReplySettings(false);});
-    replyUi.enabled.addEventListener('change',replyControls);
-    replyUi.reload.addEventListener('click',()=>void runReplySettings(false));
-    section.querySelector('form').addEventListener('submit',event=>{event.preventDefault();void runReplySettings(true);});
-    window.addEventListener('member-admin-session-cleared',clearReplySettings);
-    window.addEventListener('pagehide',clearReplySettings);
-    syncReplySettings();
   }
 
   async function context() {
@@ -2280,7 +2134,6 @@
   // bootstrap. When access returns, re-fetch the authoritative catalog before
   // rebuilding the still-open type editor's options; keep its unsaved fields.
   window.addEventListener('member-admin:features-updated', () => {
-    syncReplySettings();
     const benefitsForm=els.bookingAdminCrudModalBody?.querySelector('[data-native-booking-benefits]');
     if(benefitsForm && benefitsForm.dataset.nativeBookingBenefits!==nativeBookingBenefitsRights())closeModal(true);
     if(window.NativeAdminWorkbench && els.bookingAdminQueue && rootBookingQueueVisible())renderBookings();
@@ -3706,12 +3559,6 @@
       quickCopy.classList.add('booking-compact-copy-button');
       summary.append(quickCopy);
     }
-    if (booking.status === 'confirmed' && booking.lineReplyConfirmed === true) {
-      const label = document.createElement('span');
-      label.className = 'booking-line-reply-confirmed';
-      label.textContent = 'LINE 聊天室回覆確認';
-      summary.append(label);
-    }
     return summary;
   }
 
@@ -3834,7 +3681,7 @@
             actions.append(...decisions);
           }
         }
-        window.BookingLineReplyNotice?.append(card,booking);
+
         if (existingCard) existingCard.remove();
         retainedCards.add(card);
         els.bookingAdminQueue.append(card);
@@ -3936,7 +3783,6 @@
         card.appendChild(actions);
       }
 
-      window.BookingLineReplyNotice?.append(card,booking);
       if (existingCard) existingCard.remove();
       retainedCards.add(card);
       els.bookingAdminQueue.appendChild(card);
@@ -3995,10 +3841,7 @@
         throw error;
       }
     },current);
-    if(bound){
-      const summary=card.querySelector('summary');
-      summary.insertBefore(button,summary.querySelector('.booking-line-reply-confirmed'));
-    }
+    if(bound)card.querySelector('summary').append(button);
   }
 
   function attachRootStatusDetail(card,booking) {
@@ -4053,7 +3896,7 @@
           }));
         }
         box.replaceChildren(detail);
-        window.BookingLineReplyNotice?.append(card,result);
+
       } catch(error) {
         if (!current()) return;
         if ([401,403].includes(error?.status)) {

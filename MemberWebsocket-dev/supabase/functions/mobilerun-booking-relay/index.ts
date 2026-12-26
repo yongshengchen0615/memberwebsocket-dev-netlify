@@ -2,7 +2,6 @@ import { createClient } from 'npm:@supabase/supabase-js@2.57.0';
 import { relayTick } from './queue.mjs';
 import { mobilerunPhone } from './phone.mjs';
 import { handleRelayWebhook } from './webhook.mjs';
-import { runNativeDiagnostic } from './native-diagnostic.mjs';
 
 const deviceId='aa76b478-5d29-4ef0-81da-f5a2ec2f5dc2';
 const refOf = (id: string) => 'TEST-' + id.replaceAll('-', '').slice(0,16).toUpperCase();
@@ -59,30 +58,10 @@ Deno.serve(async request => {
     const replyCall = (p_action:string,p_lease:string,p_scan:string|null=null,p_task:string|null=null,
       p_outcome:string|null=null,p_chat:string|null=null,p_refs:string[]|null=null) =>
       rpc('mobilerun_reply_worker',{p_tenant:id,p_lease,p_action,p_scan,p_task,p_outcome,p_chat,p_refs});
-    let replyRelevant=false;
     const queue = {
-        replySnapshot:(l:string)=>replyRelevant?replyCall('snapshot',l):Promise.resolve(null),
-        replyReserveResume:(l:string)=>deviceHint?Promise.resolve(false):replyCall('resume',l),
-        replyReady:(l:string)=>replyCall('ready',l),
-        replyClaim:(l:string)=>replyCall('claim',l),
-        replyBind:(l:string,s:string,t:string)=>replyCall('bind',l,s,t),
-        replyAbandon:(l:string,s:string)=>replyCall('abandon',l,s),
-        replyDeferRoom:(l:string,s:string)=>replyCall('defer_room',l,s),
-        replyDeferLateNormal:(l:string,s:string)=>replyCall('defer_late_normal',l,s),
-        replyDeferBudget:(l:string,s:string)=>replyCall('defer_budget',l,s),
-        replyReserveStop:(l:string,s:string)=>replyCall('reserve_stop_after_reply',l,s),
-        replyFinish:(l:string,s:string,t:string,o:string,refs:string[])=>replyCall('finish',l,s,t,o,null,refs),
-        replyFinishObserved:(l:string,s:string,t:string,success:string[],review:string[],observation:{reference:string,decision:string,text:string})=>
-          rpc('mobilerun_reply_finish_observed',{p_tenant:id,p_lease:l,p_scan:s,p_task:t,p_success_refs:success,p_review_refs:review,p_observation:observation}),
-        replyFinishVerified:(l:string,s:string,t:string,success:string[],review:string[])=>
-          rpc('mobilerun_reply_finish_verified',{p_tenant:id,p_lease:l,p_scan:s,p_task:t,p_success_refs:success,p_review_refs:review}),
-      acquire: async () => {
-        const acquired=await rpc('mobilerun_relay_acquire_work',{p_tenant:id});
-        replyRelevant=acquired?.replyRelevant===true;
-        return acquired?.lease??null;
-      },
+      acquire: async () => (await rpc('mobilerun_relay_acquire_work',{p_tenant:id}))?.lease??null,
       release: (l: string) => call('release',l),
-      adoptReady:async (l:string)=>{const adopted=await replyCall('adopt_ready',l)===true;if(adopted)replyRelevant=true;return adopted;},
+      adoptReady:(l:string)=>replyCall('adopt_ready',l),
       observeExternalStop:(l:string)=>deviceHint&&!readyHint?replyCall('observe_external_stop',l):Promise.resolve(false),
       releaseExternalIdle:(l:string)=>replyCall('release_external_idle',l),
       snapshot: async (l: string) => {
@@ -108,10 +87,7 @@ Deno.serve(async request => {
     };
     const phone=mobilerunPhone({key:Deno.env.get('MOBILERUN_API_KEY'),deviceId,
       authorizeDestination: async entry=>await authorizeDispatch(entry)===true,
-      authorizeReplyScan:async entry=>await replyCall('authorize',entry.dispatchLease,entry.id,entry.taskId??null,null,entry.chat,entry.references)===true,
-      replySubmitBudget:entry=>replyCall('submit_budget',entry.dispatchLease,entry.id,null,null,entry.chat,entry.references),
-      onObservation: ({stage,elapsedMs,outcome})=>console.info(JSON.stringify({event:'mobilerun_relay_api_timing',stage,elapsedMs,outcome})),
-      onNativeDiagnostic:({stage,outcome,httpStatus})=>console.info(JSON.stringify({event:'mobilerun_reply_native_diagnostic',stage,outcome,...(httpStatus===undefined?{}:{httpStatus})}))});
+      onObservation: ({stage,elapsedMs,outcome})=>console.info(JSON.stringify({event:'mobilerun_relay_api_timing',stage,elapsedMs,outcome}))});
     await relayTick({queue,phone,
       onWarmContinuation:({elapsedMs,outcome}:{elapsedMs:number,outcome:string})=>console.info(JSON.stringify({event:'mobilerun_relay_warm_continuation',stage:'receipt_to_next_dispatch',elapsedMs,outcome})),
       onQueueWait:(elapsedMs: number)=>console.info(JSON.stringify({event:'mobilerun_relay_queue_wait',stage:'enqueue_to_claim',elapsedMs})),
@@ -120,15 +96,7 @@ Deno.serve(async request => {
       onReceiptDiagnostic:(reason: string)=>console.warn('Mobilerun relay delivery review:',reason)});
   }
   try{
-    if(workerHeader!==null&&diagnosticHeader!==null){
-      const proof=await runNativeDiagnostic({permit:diagnosticHeader,
-        claim:(permit:string)=>rpc('mobilerun_native_diagnostic_claim',{p_permit:permit}),
-        authorize:(permit:string,lease:string)=>rpc('mobilerun_native_diagnostic_authorize',{p_permit:permit,p_lease:lease}),
-        finish:(permit:string,lease:string,result:Record<string,boolean>)=>rpc('mobilerun_native_diagnostic_finish',{p_permit:permit,p_lease:lease,p_result:result}),
-        phoneFactory:()=>mobilerunPhone({key:Deno.env.get('MOBILERUN_API_KEY'),deviceId,
-          onNativeDiagnostic:({stage,outcome,httpStatus})=>console.info(JSON.stringify({event:'mobilerun_native_diagnostic',stage,outcome,...(httpStatus===undefined?{}:{httpStatus})}))})});
-      return Response.json(proof,{headers:{'Cache-Control':'no-store'}});
-    }
+    if(diagnosticHeader!==null)return respond(410);
     if (workerHeader!==null){await run();return respond(204);}
     function wakeWorker(deviceHint=false,readyHint=false) {
       const pending=run(deviceHint,readyHint).catch(()=>console.error('Mobilerun relay callback reconciliation deferred.'));

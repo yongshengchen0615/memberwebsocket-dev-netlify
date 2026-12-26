@@ -47,19 +47,24 @@ test('AC-439-CANCEL-BOUND: ordinary history selects and orders cancellation rows
   assert.ok(start>=0&&end>start,'a scoped cancellation history reader is required');
   const source=api.slice(start,end).replace('supabase: SupabaseClient','supabase').replace(': Promise<Json[]>','');
   const calls=[];
-  const data=[{id:'most-recent-cancel'}];
+  // Model a recent cancellation buried after more than 400 other bookings.
+  const data=Array.from({length:401},(_,i)=>({id:'confirmed-'+i,status:'confirmed',booking_date:'2026-12-19',cancelled_at:null}));
+  data.push({id:'older-cancel',status:'cancelled',booking_date:'2026-12-20',cancelled_at:'2026-12-24T08:00:00Z'},
+    {id:'most-recent-cancel',status:'cancelled',booking_date:'2026-12-30',cancelled_at:'2026-12-25T08:00:00Z'},
+    {id:'too-old',status:'cancelled',booking_date:'2026-12-18',cancelled_at:'2026-12-26T08:00:00Z'});
+  let selected=data.slice(), orders=[];
   const query={
     select(fields){calls.push(['select',fields]);return this;},
-    eq(key,value){calls.push(['eq',key,value]);return this;},
-    gte(key,value){calls.push(['gte',key,value]);return this;},
-    order(key,options){calls.push(['order',key,options.ascending,options.nullsFirst??null]);return this;},
-    limit(value){calls.push(['limit',value]);return this;},
-    then(resolve){resolve({data,error:null});},
+    eq(key,value){calls.push(['eq',key,value]);selected=selected.filter(row=>row[key]===value);return this;},
+    gte(key,value){calls.push(['gte',key,value]);selected=selected.filter(row=>row[key]>=value);return this;},
+    order(key,options){calls.push(['order',key,options.ascending,options.nullsFirst??null]);orders.push(key);return this;},
+    limit(value){calls.push(['limit',value]);selected.sort((a,b)=>{for(const key of orders){const diff=String(b[key]||'').localeCompare(String(a[key]||''));if(diff)return diff;}return 0;});selected=selected.slice(0,value);return this;},
+    then(resolve){resolve({data:selected,error:null});},
   };
-  const context={taipeiDate:()=> '2026-12-26',addDays:(_d,n)=>{assert.equal(n,-7);return '2026-12-19';},mapDatabaseError:e=>e,managementBookingRows:async(_db,rows)=>rows};
+  const context={taipeiDate:()=> '2026-12-26',addDays:(_d,n)=>{assert.equal(n,-7);return '2026-12-19';},mapDatabaseError:e=>e,hydrateBookings:async(_db,rows)=>rows};
   vm.runInNewContext(source+'\nthis.read=adminCancelledBookings;',context);
   const result=await context.read({from(table){assert.equal(table,'bookings');return query;}});
-  assert.deepEqual(result,data);
+  assert.deepEqual(result.map(row=>row.id),['most-recent-cancel','older-cancel']);
   assert.deepEqual(calls.slice(1),[['eq','status','cancelled'],['gte','booking_date','2026-12-19'],
     ['order','cancelled_at',false,false],['order','booking_date',false,null],['order','id',false,null],['limit',400]]);
   assert.match(api,/if\s*\(body\.historyView\s*===\s*["']cancelled["']\)\s*return\s+\{\s*bookings:\s*await adminCancelledBookings\(supabase\)\s*\}/);

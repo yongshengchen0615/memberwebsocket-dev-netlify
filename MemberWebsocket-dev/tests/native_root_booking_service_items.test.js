@@ -88,7 +88,7 @@ test('native ordinary booking edit list reads a bounded date in the selected wor
  assert.equal(calls.length,1);
 });
 
-test('AC952-012 native day read adds only tenant-bound reply notice records and rechecks revocation',async()=>{
+test('AC952-012 native day read no longer calls retired reply notice projection, retains authorization',async()=>{
  const {createPlatformHandler}=await import('../supabase/functions/_shared/platform-handler.mjs');
  const origin='https://fixture.test',business='same-merchant',tenantId='01234567-89ab-4def-8123-123456789abc';
  const id='10000000-0000-4000-8000-000000000001',pending='10000000-0000-4000-8000-000000000002';
@@ -110,7 +110,7 @@ test('AC952-012 native day read adds only tenant-bound reply notice records and 
  const send=()=>handler(new Request(origin+'/functions/v1/platform-api',{method:'POST',headers:{Origin:origin},
   body:JSON.stringify({action:'admin.booking.participants.edit-list',business,surface:'admin',workbenchSession:'b'.repeat(64),date:'2026-12-25'})}));
  const good=await send();assert.equal(good.status,200);
- assert.deepEqual((await good.json()).data.bookings,[{bookingId:id,status:'confirmed',lineReplyMemberNotices:records},{bookingId:pending,status:'pending'}]);
- assert.equal(reads,1);
- revoke=true;const denied=await send();assert.equal(denied.status,401);assert.doesNotMatch(await denied.text(),/accepted/);
+ assert.deepEqual((await good.json()).data.bookings,[{bookingId:id,status:'confirmed'},{bookingId:pending,status:'pending'}]);
+ assert.equal(reads,0);
+ live=false;const denied=await send();assert.equal(denied.status,401);assert.doesNotMatch(await denied.text(),/accepted/);
 });
