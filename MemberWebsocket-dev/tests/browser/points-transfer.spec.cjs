@@ -318,6 +318,11 @@ test('R3+AC447 shared daily quota revokes native point redemption but preserves 
  await expect(page.locator('.ticket-batch-confirm')).toBeDisabled();
  await page.locator('[data-ticket-booking-choice] select').selectOption('qa-confirmed');await page.locator('.ticket-batch-confirm').click();
  await expect(page.locator('[data-batch-title]')).toContainText('模擬使用完成');
+ // A later quota change must not dismiss a completed result as stale input.
+ remaining=0;await page.evaluate(()=>PointCardTicketOverview.refreshSettings());
+ await expect(page.locator('#ticketBatchModal')).toBeVisible();
+ await expect(page.locator('.ticket-batch-confirm')).toHaveText('關閉');
+ await expect(checkbox).not.toBeChecked();await expect(checkbox).toBeDisabled();
  await page.keyboard.press('Escape');await expect(notice).toHaveCount(0);await expect(page.locator('#ticketBatchModal')).toBeHidden();
  expect(mutations).toEqual([]);expect(await page.evaluate(()=>[qaTransfer.sender,qaTransfer.receiver,qaQuotaSnapshot.cardDetails['QA-CARD'].tickets[1].bookingSelections.length])).toEqual([5,0,1]);
 });

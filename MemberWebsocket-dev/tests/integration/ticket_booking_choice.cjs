@@ -223,6 +223,50 @@ test('R3 native point ticket redemption simulates original confirmed booking flo
  }finally{dom.window.close();}
 });
 
+test('R3+AC447: a quota update after simulated redemption leaves a closable result and no stale selection',async()=>{
+  const {dom,w,calls}=await pointFixture([booking('A')],true);
+  try {
+    const doc=w.document, overview=w.PointCardTicketOverview, practice=w.NativePointRedeemPractice;
+    const choice=()=>doc.querySelector('[data-ticket-select]');
+    const use=doc.querySelector('.ticket-overview-use');
+    let remaining=1;
+    w.fetch=async(_url,options)=>{
+      const payload=JSON.parse(options.body);
+      calls.push(payload);
+      assert.equal(payload.operation,'member.settings.get');
+      return {ok:true,json:async()=>({ok:true,data:{maxTicketsPerRedemption:2,pointTicketRemaining:remaining}})};
+    };
+    await overview.refreshSettings();
+    assert.equal(practice.start(()=>true),true);
+    choice().click();use.click();
+    const result=doc.querySelector('#ticketBatchModal');
+    const confirm=result.querySelector('.ticket-batch-confirm');
+    confirm.click();
+    assert.match(result.querySelector('[data-batch-title]').textContent,/模擬使用完成/);
+
+    remaining=0;
+    await overview.refreshSettings();
+    assert.equal(result.classList.contains('hidden'),false,'a result is no longer a pending redemption');
+    assert.equal(choice().checked,false);
+    assert.equal(choice().disabled,true);
+    assert.equal(confirm.textContent,'關閉');
+    assert.equal(confirm.disabled,false);
+    confirm.click();
+    assert.equal(practice.active(),false);
+    assert.equal(result.classList.contains('hidden'),true);
+
+    remaining=1;
+    await overview.refreshSettings();
+    assert.equal(practice.start(()=>true),true);
+    choice().click();
+    assert.equal(use.disabled,false);
+    use.click();
+    assert.equal(result.classList.contains('hidden'),false);
+    assert.equal(confirm.dataset.mode,'redeem');
+    assert.equal(calls.every(call=>call.operation==='member.settings.get'),true);
+  } finally {dom.window.close();}
+});
+
 test('R3 native point cancel practice ignores stale detached controls after eligibility refresh',async()=>{
  const {dom,w,calls}=await pointFixture([],true);try{
   w.eval(fs.readFileSync(path.join(__dirname,'../../ticket-booking-selections.js'),'utf8'));

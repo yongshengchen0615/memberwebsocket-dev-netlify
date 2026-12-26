@@ -101,6 +101,9 @@
       if(invalidPractice())return;
     }
     practice.completed=true;
+    // A completed result is no longer a pending selection. Keep its Close
+    // button available if the daily allowance changes before dismissal.
+    state.selected.clear();
     modal.querySelector('[data-ticket-booking-choice]').hidden=true;
     modal.querySelector('[data-batch-title]').textContent='模擬使用完成';
     modal.querySelector('[data-batch-message]').textContent='沒有扣除真實點數、核銷或抽出真實獎品。練習結果：'+spendSummaryText(tickets);
