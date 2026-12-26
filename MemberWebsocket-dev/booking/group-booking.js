@@ -51,6 +51,7 @@
   };
 
   system.request = async function groupBookingRequest(config, clientType, idToken, action, payload = {}, options) {
+    if(window.NativeBookingPractice?.active?.()&&['user.booking.group.create','user.booking.group.update','user.booking.receipt.prepare','user.booking.receipt.finalize','user.booking.receipt.cancel'].includes(action))throw clientError('PRACTICE_WRITE_DISABLED','教學模式不會送出真實資料。');
     if (clientType !== 'member') return originalRequest(config, clientType, idToken, action, payload, options);
     state.config = config;
     state.idToken = idToken;
@@ -144,12 +145,14 @@
         bookingId: payload.bookingId,
         bookingDate: payload.bookingDate,
         participants,
+        ...(window.NativeBookingPractice?.active?.()?{participants:participants.map(({memberNote,...participant})=>({...participant,memberNote:''}))}:{}),
       }, options);
       updateSelectionSummary();
       return result;
     }
 
     if (action === 'user.booking.create' || action === 'user.booking.update') {
+      if(window.NativeBookingPractice?.active?.())throw clientError('PRACTICE_WRITE_DISABLED','教學模式不會送出真實預約。');
       ensureEditingGroup(payload.bookingId);
       const participants = buildParticipants(payload.items, true);
       const result = await groupRequest(action === 'user.booking.create' ? 'user.booking.group.create' : 'user.booking.group.update', {
@@ -176,6 +179,7 @@
     }
 
     if (action === 'user.booking.cancel') {
+      if(window.NativeBookingPractice?.active?.())throw clientError('PRACTICE_WRITE_DISABLED','教學模式不會取消真實預約。');
       const result = await originalRequest(config, clientType, idToken, action, payload);
       if (result?.booking) result.booking = normalizeBookingForMember(result.booking, state.bookingGroups.get(result.booking.bookingId));
       return result;
@@ -264,6 +268,7 @@
         return;
       }
       if (button.textContent?.trim() !== '修改預約') return;
+      if(window.NativeBookingPractice?.active?.())return;
       const bookingId = String(button.closest('.booking-item')?.dataset.bookingId || '');
       if (!bookingId) return;
       state.editingBookingId = bookingId;
@@ -1743,7 +1748,11 @@
     else node.prepend(box);
   }
 
+  const practiceDraftKeys=['partySize','primaryItems','extras','participantTechnicians','participantGenders','participantFriends','participantNotes','participantOnsite','firstTechnicianManuallySelected','firstTechnicianDefaultId','primaryReassignmentNotice','profileGenderApplied','openCardIndex','editingBookingId','confirmationPrices'];
   window.BookingGroupUI = Object.freeze({
+    capturePracticeDraft:()=>state.editingBookingId||state.partySize!==1||state.primaryItems.length||state.extras.some(items=>items.length)||state.participantNotes.some(Boolean)||state.participantFriends.some(Boolean)||state.firstTechnicianManuallySelected?null:Object.fromEntries(practiceDraftKeys.map(key=>[key,state[key]===undefined?undefined:JSON.parse(JSON.stringify(state[key]))])),
+    restorePracticeDraft:(draft,restore)=>{if(restore&&draft){Object.assign(state,draft);renderGroupControls();}else resetGroupSelection();},
+    validatePracticeDraft:items=>buildParticipants(items,true),
     missingItemsHint,
     refreshRequiredFields: () => requiredScroll?.refresh(),
     unavailableFemaleHint: () => state.allowMemberOnsiteFemale===false &&

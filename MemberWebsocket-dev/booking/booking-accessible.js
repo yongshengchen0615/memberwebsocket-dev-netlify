@@ -56,6 +56,7 @@
   }
 
   function setMode(value) {
+    if(value&&window.NativeBookingPractice?.active?.())return;
     enabled = Boolean(value) && snapshotModeAllowed();
     syncSnapshotModeAvailability();
     historyDate = '';
@@ -348,6 +349,7 @@
       if (benefits.length) status.textContent += ` 登記票券：${benefits.map(item => item.title || item.id).join('、')}。`;
       const cancel = document.createElement('button'); cancel.type='button'; cancel.className='button button-outline'; cancel.textContent='撤回登記';
       cancel.addEventListener('click', async () => {
+        if(window.NativeBookingPractice?.active?.())return;
         if (!window.confirm(ticketFeaturesEnabled()?'撤回這次收據與票券登記？尚未核准的票券不會核銷。':'撤回這次收據登記？')) return;
         cancel.disabled=true;
         try { const session=window.BookingSystem.getSession(); await window.BookingSystem.request(session.config,'booking',session.idToken,'user.booking.receipt.cancel',{receiptId:latest.receiptId,expectedUpdatedAt:latest.updatedAt}); await window.BookingReceipts.refresh({afterWrite:true}); }

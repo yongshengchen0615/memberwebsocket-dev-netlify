@@ -5,7 +5,8 @@ const line={memberLiffId:'2010787602-member',bookingLiffId:'2010787602-booking',
 const config={supabaseUrl:api,supabaseFunctionUrl:api+'/functions/v1/api',supabasePublishableKey:'fixture',...line};
 const profile={lineUserId:'U'+'1'.repeat(32),profileComplete:true,displayName:'合成會員',status:'active',surname:'陳',salutation:'mr',phone:'0912345678'};
 function gate(){let release;const wait=new Promise(r=>{release=r;});return{wait,release};}
-async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHistory=false,firstDayFailure=false,fixtureSite=site,querySuffix='',holdBookingSdk=false,holdSnapshotHistory=false,snapshotGrant=false,benefitGrant=false,slotStreaming=false,holdBenefits=false,technicianFilter=false,collectiveLeave=false,dayRanges,optionalPrimary=false,requiredPrimaryDated=false,requiredEmptyWorking=false,requiredEmptyWorkingScoped=false,requiredEmptyWorkingClosed=false,restrictedOnsiteDisabled=false,restrictedFemaleService=false,pendingLimitFixture=false,pendingLimitRace=false,holdBusinessContext=false,dateStaffFilter=false,primaryDateStaffFilter=false,manyDateStaff=false,limitedDateStaff=false,dateHorizon=false,invalidMonthHorizon=false}={}){
+async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHistory=false,firstDayFailure=false,fixtureSite=site,querySuffix='',holdBookingSdk=false,holdSnapshotHistory=false,snapshotGrant=false,benefitGrant=false,slotStreaming=false,holdBenefits=false,technicianFilter=false,collectiveLeave=false,dayRanges,optionalPrimary=false,requiredPrimaryDated=false,requiredEmptyWorking=false,requiredEmptyWorkingScoped=false,requiredEmptyWorkingClosed=false,restrictedOnsiteDisabled=false,restrictedFemaleService=false,pendingLimitFixture=false,pendingLimitRace=false,holdBusinessContext=false,dateStaffFilter=false,primaryDateStaffFilter=false,manyDateStaff=false,limitedDateStaff=false,dateHorizon=false,invalidMonthHorizon=false,nativePractice=false}={}){
+ if(nativePractice)await page.addInitScript(()=>{window.NativeBookingTutorialEnabled=true;});
  const hold=gate(),historyHold=gate(),sdkHold=gate(),snapshotHold=gate(),benefitsHold=gate(),calls=[],requests=[],sdkRequests=[];
  const contextRequested=gate(),contextHold=gate();
  const currentMonth=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit'}).format(new Date());
@@ -1149,5 +1150,77 @@ test('restricted primary-only group does not invent onsite when merchant disable
   await second.locator('.participant-gender-field select').selectOption('male');
   await expect(second.locator('.participant-technician-field option[value="onsite"],.participant-technician-field option[value="tech-body"]')).toHaveCount(0);
   await expect(page.locator('#submitBookingButton')).toBeDisabled();
+ }finally{h.hold.release();}
+});
+
+for(const group of [false,true])test('R3 native original booking '+(group?'group and benefit':'single and normal return')+' uses mandatory controls without writing',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ const h=await fixture(page,{slotStreaming:true,optionalPrimary:true,benefitGrant:true,nativePractice:true});
+ const writes=()=>h.requests.filter(x=>/user\.booking\.(?:group\.)?(?:create|update|cancel)|user\.booking\.receipt\.(?:prepare|finalize|cancel)/.test(x.action));
+ try{
+  h.hold.release();
+  await expect(page.locator('#bookingDatePreviewStatus')).toBeHidden();
+  await expect(page.locator('#calendarGrid')).toBeVisible();
+  await expect.poll(()=>page.evaluate(()=>window.NativeBookingPractice?.start(()=>true))).toBe(true);
+  await expect(page.locator('#nativeBookingPracticeNotice')).toContainText('不會建立真實預約');
+  await page.locator('#calendarGrid [data-date="'+h.open+'"]').click();
+  await page.locator('#startDayBookingButton').click();
+  await expect(page.locator('#appointmentPanel')).toBeVisible();
+  await expect(page.locator('#submitBookingButton')).toBeDisabled();
+  const first=page.locator('.participant-card[data-participant-index="0"]');
+  if(group)await first.locator('.participant-technician-field select').selectOption('tech-foot');
+  await first.locator('#servicePicker .service-category-trigger').first().click();
+  await first.getByRole('button',{name:'增加 腳底服務'}).click();
+  await first.locator('[data-participant-note="0"]').fill('只在教學畫面顯示的測試備註');
+  if(group){
+   await page.getByRole('button',{name:'增加第二位預約人'}).click();
+   const second=page.locator('.participant-card[data-participant-index="1"]');
+   await expect(second.locator('.participant-gender-field select')).toHaveValue('');
+   await expect(second.locator('.participant-technician-field select')).toBeDisabled();
+   await expect(page.locator('#submitBookingButton')).toBeDisabled();
+   await second.locator('.participant-gender-field select').selectOption('female');
+   await second.locator('.participant-technician-field select').selectOption('tech-body');
+   await second.locator('.service-picker-fieldset .service-category-trigger').first().click();
+   await second.getByRole('button',{name:'增加 指壓服務'}).click();
+  }
+  await expect.poll(()=>page.evaluate(group=>fixtureSlotStreams.some(f=>f.input.participants?.length===(group?2:1)&&!f.aborted()),group)).toBe(true);
+  await page.evaluate(({date,group})=>{
+   const stream=fixtureSlotStreams.filter(f=>f.input.participants?.length===(group?2:1)&&!f.aborted()).at(-1);
+   stream.push({type:'batch',slots:[{startTime:'10:00',endTime:'10:40',startAt:date+'T10:00',endAt:date+'T10:40',available:true}]});
+   stream.finish({totalDurationMinutes:40});
+  },{date:h.open,group});
+  expect(await page.evaluate(()=>JSON.stringify(fixtureSlotStreams.map(f=>f.input)))).not.toContain('只在教學畫面');
+  await page.locator('#slotGrid').getByRole('button',{name:'10:00–10:40'}).click();
+  await page.locator('#submitBookingButton').click();
+  await expect(page.locator('#bookingConfirmModal')).toBeVisible();
+  await expect(page.locator('#bookingConfirmSummary')).toContainText('只在教學畫面顯示的測試備註');
+  await page.locator('#confirmBookingButton').click();
+  if(group){
+   await expect(page.locator('#bookingBenefitModal')).toBeVisible();
+   await page.locator('#skipBookingBenefitsButton').click();
+   await expect(page.locator('#bookingBenefitSubmitMessage')).toContainText('模擬預約送出完成');
+  }else await expect(page.locator('#bookingConfirmMessage')).toContainText('模擬預約送出完成');
+  expect(writes()).toEqual([]);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#nativeBookingPracticeNotice')).toHaveCount(0);
+  await expect(page.locator('#appointmentPanel')).toBeHidden();
+  await expect(page.locator('#bookingDate')).toHaveValue('');
+  expect(writes()).toEqual([]);
+  if(!group){
+   await page.locator('#calendarGrid [data-date="'+h.open+'"]').click();
+   await page.locator('#startDayBookingButton').click();
+   await expect(page.locator('[data-participant-note="0"]')).toHaveValue('');
+   await expect(page.locator('#servicePicker .service-category-trigger').first()).toHaveAttribute('aria-expanded','false');
+   const streamsBefore=await page.evaluate(()=>fixtureSlotStreams.length);
+   await page.locator('#servicePicker .service-category-trigger').first().click();
+   await page.getByRole('button',{name:'增加 腳底服務'}).click();
+   await expect.poll(()=>page.evaluate(before=>fixtureSlotStreams.slice(before).some(f=>!f.aborted()),streamsBefore)).toBe(true);
+   await page.evaluate(({date,before})=>{const stream=fixtureSlotStreams.slice(before).filter(f=>!f.aborted()).at(-1);stream.push({type:'batch',slots:[{startTime:'10:00',endTime:'10:40',startAt:date+'T10:00',endAt:date+'T10:40',available:true}]});stream.finish({totalDurationMinutes:40});},{date:h.open,before:streamsBefore});
+   await page.locator('#slotGrid').getByRole('button',{name:'10:00–10:40'}).click();
+   expect(await page.evaluate(()=>NativeBookingPractice.start(()=>true))).toBe(false);
+   await page.locator('#submitBookingButton').click();
+   await page.locator('#confirmBookingButton').click();
+   await expect.poll(()=>writes().length).toBe(1);
+  }
  }finally{h.hold.release();}
 });
