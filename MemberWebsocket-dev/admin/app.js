@@ -3991,7 +3991,18 @@
         const names = [...leaves.values()];
         names.slice(0, 2).forEach(name => {
           const label = document.createElement('span');
-          label.textContent = (kind === 'booking' ? '活動專屬技師休假 · ' : '技師休假 · ') + name;
+          if (kind === 'booking') {
+            const caption = document.createElement('strong');
+            caption.className = 'calendar-exclusive-leave-caption';
+            const designation = document.createElement('bdi');
+            designation.textContent = '活動專屬技師';
+            const separator = document.createElement('bdi');
+            separator.textContent = ' · ';
+            caption.append(designation, '休假', separator);
+            label.append(caption, name);
+            label.setAttribute('role', 'note');
+            label.setAttribute('aria-label', label.textContent);
+          } else label.textContent = '技師休假 · ' + name;
           list.append(label);
         });
         if (names.length > 2) {

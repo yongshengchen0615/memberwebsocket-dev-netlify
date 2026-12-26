@@ -343,6 +343,11 @@ for (const width of [320, 1280]) test('AC505 booking month and day show only thi
     await page.evaluate(value=>window.LumenTheme.set(value),theme);
     await expect(page.locator('html')).toHaveAttribute('data-theme',theme);
     await expect(markers).toHaveText(a.map(row=>'活動專屬技師休假 · '+row.displayName));
+    if(width===320) {
+      await expect(markers).toHaveText(a.map(row=>'休假 '+row.displayName),{useInnerText:true});
+      await expect(markers.first()).toHaveAccessibleName('活動專屬技師休假 · 10號技師');
+      expect(await markers.first().evaluate(el=>el.offsetHeight)).toBeLessThan(100);
+    }
     await expect(markers.last()).toBeVisible();
     await expect(calendar).not.toContainText(other.displayName);
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
