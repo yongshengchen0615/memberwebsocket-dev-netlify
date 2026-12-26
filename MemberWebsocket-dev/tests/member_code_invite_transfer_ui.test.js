@@ -66,3 +66,11 @@ test('AC-006: revoked sessions must disable copy and prevent a new point gift', 
   assert.match(points, /copyButton\.disabled = !state\.memberCode \|\| !session\(\)/);
   assert.match(points, /if \(!state\.memberCode \|\| !session\(\)\) return/);
 });
+
+
+test('R3 native friend practice uses controller-local simulation before actual friend transport',()=>{
+ const source=read('member/member-friends.js');
+ assert.match(source,/window\.MemberNativeFriendsPractice\s*=/);
+ const request=source.slice(source.indexOf('async function request(s, operation, code)'),source.indexOf('const codeFor'));
+ assert.ok(request.indexOf('practiceRequest')>=0&&request.indexOf('practiceRequest')<request.indexOf('window.MemberSystem.request'));
+});
