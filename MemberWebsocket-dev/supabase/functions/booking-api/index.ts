@@ -369,6 +369,7 @@ function serviceClient(row: any): Json {
     durationMinutes: Number(row.duration_minutes || 30),
     priceAmount: Number(row.price_amount || 0), priceVersion: row.price_version || null, nextPriceAt: row.next_price_at || null,
     requiresCompanionService: Boolean(row.requires_companion_service),
+    ...(typeof row.counts_toward_membership === "boolean" ? {countsTowardMembership:row.counts_toward_membership} : {}),
     ...(typeof row.female_requires_female_technician === "boolean" ? {femaleRequiresFemaleTechnician:row.female_requires_female_technician} : {}),
     isActive: Boolean(row.is_active),
     createdAt: row.created_at,
@@ -624,20 +625,30 @@ async function bookingServiceTypeRewards(supabase: SupabaseClient): Promise<Json
   const [rewardResult, typeResult, cardResult] = await Promise.all([
     supabase.from("booking_service_type_rewards").select("service_type_id,point_card_id,minutes_per_point"),
     supabase.from("booking_service_types").select("id,name"),
-    supabase.from("point_cards").select("id,title"),
+    supabase.from("point_cards").select("id,title,status,expiry_mode,expires_on"),
   ]);
   if (rewardResult.error) throw mapDatabaseError(rewardResult.error);
   if (typeResult.error) throw mapDatabaseError(typeResult.error);
   if (cardResult.error) throw mapDatabaseError(cardResult.error);
 
   const typeNames = new Map((typeResult.data || []).map((row: any) => [String(row.id), String(row.name || "").trim()]));
-  const cardTitles = new Map((cardResult.data || []).map((row: any) => [String(row.id), String(row.title || "").trim()]));
-  return (rewardResult.data || []).map((row: any) => ({
-    serviceType: typeNames.get(String(row.service_type_id)) || "",
-    pointCardId: String(row.point_card_id || ""),
-    pointCardTitle: cardTitles.get(String(row.point_card_id)) || "",
-    minutesPerPoint: Number(row.minutes_per_point || 0),
-  })).filter((row: any) => row.serviceType && row.pointCardId && row.pointCardTitle && Number.isInteger(row.minutesPerPoint) && row.minutesPerPoint > 0);
+  const cards = new Map((cardResult.data || []).map((row: any) => [String(row.id), row]));
+  const today = taipeiDate();
+  return (rewardResult.data || []).map((row: any) => {
+    const card: any = cards.get(String(row.point_card_id));
+    const unlimited = card?.expiry_mode === "unlimited";
+    const expiresOn = typeof card?.expires_on === "string" ? card.expires_on : "";
+    const rewardAvailable = card?.status === "active" && (unlimited ||
+      (card?.expiry_mode === "date" && /^\d{4}-\d{2}-\d{2}$/.test(expiresOn) && expiresOn >= today));
+    return {
+      serviceType: typeNames.get(String(row.service_type_id)) || "",
+      pointCardId: String(row.point_card_id || ""),
+      pointCardTitle: String(card?.title || "").trim(),
+      minutesPerPoint: Number(row.minutes_per_point || 0),
+      rewardAvailable,
+      rewardExpiresOn: unlimited ? null : (expiresOn || null),
+    };
+  }).filter((row: any) => row.serviceType && row.pointCardId && row.pointCardTitle && Number.isInteger(row.minutesPerPoint) && row.minutesPerPoint > 0);
 }
 
 async function normalizeRequestedItems(supabase: SupabaseClient, body: Json): Promise<RequestedItem[]> {

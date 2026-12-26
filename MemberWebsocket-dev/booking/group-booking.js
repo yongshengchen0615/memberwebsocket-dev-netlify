@@ -38,6 +38,7 @@
     serviceTypeRules: new Map(),
     services: [],
     serviceTypeRewards: [],
+    rewardPreviewValid: false,
     serviceTypeOrder: [],
     primaryItems: [],
     extras: [],
@@ -104,6 +105,7 @@
         : DEFAULT_STORE_SERVICE_MINUTES;
       state.services = Array.isArray(base.services) ? base.services.filter((item) => item.serviceId !== STORE_SERVICE_ID) : [];
       state.serviceTypeRewards = Array.isArray(base.settings?.serviceTypeRewards) ? base.settings.serviceTypeRewards : [];
+      state.rewardPreviewValid = true;
       state.serviceTypeOrder = Array.isArray(base.settings?.serviceTypes) ? base.settings.serviceTypes : [];
       // The open day (or active edit) owns group records in staged mode.
       if (base.historyMode !== 'by-date') {
@@ -229,6 +231,10 @@
   window.addEventListener('booking:startup-failed', invalidateDatedTechnicianScope);
 
   function invalidateDatedTechnicianScope() {
+    const rewardSummary=document.getElementById('bookingRewardSummary');
+    if(rewardSummary){rewardSummary.replaceChildren();rewardSummary.classList.add('hidden');}
+    document.querySelectorAll?.('.booking-item-reward')?.forEach(badge=>badge.remove());
+    state.rewardPreviewValid=false;
     state.datedTechnicians = null;
     if(state.primaryTechnicianIds!==null){
       // A modern roster belongs to one verified member. A subsequent dated
@@ -644,6 +650,8 @@
     const primary = technicianById(state.participantTechnicians[0]);
     const filterKey = JSON.stringify([primary?.technicianId || '', primary?.allowedServiceIds ?? null,
       requiresPrimaryForSelf(), requiresPrimaryForSelf() ? state.participantGenders[0] : null,
+      window.BusinessContext?.allows?.('points') === true, isDesignatedTechnician(primary?.technicianId),
+      [...(currentDatedRoster()?.ids || [])], currentDatedRoster()?.ids === null,
       ...(multiplePrimary() ? [state.technicians.filter(t=>technicianEligibleForParticipant(0,t)).map(t=>[t.technicianId,t.allowedServiceIds,t.gender])] : [])]);
     if (filterKey !== state.primaryServiceFilterKey) {
       state.primaryServiceFilterKey = filterKey;
@@ -1225,7 +1233,6 @@
 
       const heading = document.createElement('strong');
       heading.textContent = `${group.label}（${group.entries.length}）`;
-      const reward = window.BookingSystem?.createServiceTypeReward?.(serviceTypeRewardOf(group.label));
 
       const list = document.createElement('div');
       list.className = listClass;
@@ -1236,7 +1243,6 @@
       visibleEntries.forEach((entry) => list.appendChild(createRow(entry)));
 
       section.append(heading);
-      if (reward) section.append(reward);
       section.append(list);
       container.appendChild(section);
     }
@@ -1254,6 +1260,8 @@
     const meta = document.createElement('small');
     meta.textContent = `服務 ${Number(service.durationMinutes || 0)} 分鐘 · ${formatServiceMoney(service.priceAmount)}${service.requiresCompanionService ? ' · 加購／需搭配一般項目' : ''}`;
     text.append(title, meta);
+    const rewardBadge = participantBookingItemReward(index,service);
+    if (rewardBadge) text.append(rewardBadge);
     main.appendChild(text);
 
     const addButton = document.createElement('button');
@@ -1294,6 +1302,8 @@
     const meta = document.createElement('small');
     meta.textContent = `服務 ${Number(service.durationMinutes || 0)} 分鐘 · ${formatServiceMoney(service.priceAmount)}${service.requiresCompanionService ? ' · 加購／需搭配一般項目' : ''}`;
     text.append(title, meta);
+    const rewardBadge = participantBookingItemReward(index,service);
+    if (rewardBadge) text.append(rewardBadge);
 
     const removeButton = document.createElement('button');
     removeButton.type = 'button';
@@ -1618,6 +1628,7 @@
     syncBenefitServiceContext();
     const root = document.getElementById('selectionSummary');
     if (!root) return;
+    renderBookingRewardSummary();
     if (!state.primaryItems.length) {
       root.replaceChildren();
       root.classList.add('hidden');
@@ -1850,6 +1861,7 @@
     skipsBenefitReview: () => currentDatedRoster()?.ids === null || !hasChosenPrimary(),
     benefitReviewPending: () => currentDatedRoster()?.ids === null && isDesignatedTechnician(state.participantTechnicians[0]),
     primaryTechnicianOffers,
+    bookingItemRewardEligible,
     notesSnapshot: () => state.participantNotes.slice(0, state.partySize),
     friendsSnapshot: () => state.participantFriends.slice(0, state.partySize),
     gendersSnapshot: () => state.participantGenders.slice(0, state.partySize),
@@ -1858,6 +1870,7 @@
   window.addEventListener('business:features-changed', () => {
     // Only the legacy text includes feature-dependent exclusions.
     if (state.primaryTechnicianIds === null) renderPrimaryRule();
+    if(state.catalogReady) renderParticipantCards();
   });
 
   function syncBenefitServiceContext() {
@@ -1912,9 +1925,65 @@
     return String(value || '').trim().toLocaleLowerCase('zh-Hant-TW');
   }
 
-  function serviceTypeRewardOf(label) {
-    const key = serviceTypeKey(label);
-    return state.serviceTypeRewards.find((reward) => serviceTypeKey(reward?.serviceType) === key) || null;
+  function bookingItemRewardEligible(index, serviceId) {
+    if (!state.catalogReady || !state.rewardPreviewValid || state.participantOnsite[index] || !document.getElementById('bookingDate')?.value ||
+        currentDatedRoster()?.ids === null || (index > 0 && !friendFor(index))) return false;
+    const id = state.participantTechnicians[index];
+    const technician = technicianById(id);
+    const service = state.services.find(item => item.serviceId === serviceId);
+    if (!service || !isDesignatedTechnician(id) || !technicianEligibleForParticipant(index,technician) ||
+        !technicianOffersService(technician,serviceId)) return false;
+    // A restricted item with unknown gender is not yet a confirmed match.
+    if (requiresFemaleTechnician(service) &&
+        (!['male','female'].includes(state.participantGenders[index]) ||
+         (state.participantGenders[index] === 'female' && technician.gender !== 'female'))) return false;
+    return true;
+  }
+
+  function participantBookingItemReward(index, service) {
+    return window.BookingSystem?.createBookingItemReward?.(service,state.serviceTypeRewards,
+      bookingItemRewardEligible(index,service.serviceId),document.getElementById('bookingDate')?.value);
+  }
+
+  function renderBookingRewardSummary() {
+    const summary = document.getElementById('bookingRewardSummary');
+    if (!summary) return;
+    const date = document.getElementById('bookingDate')?.value;
+    const rows = [];
+    for(let index=0;state.primaryItems.length && index<state.partySize;index++){
+      const items=participantItems(index).filter(item=>bookingItemRewardEligible(index,item.serviceId)).map(item=>({
+        service:state.services.find(service=>service.serviceId===item.serviceId),quantity:Number(item.quantity || 1)
+      }));
+      const points=window.BookingSystem?.bookingPointsPreview?.(items,state.serviceTypeRewards,true,date) || [];
+      if(!points.length)continue;
+      const name=index===0?'本人':friendFor(index)?.name;
+      if(!name)continue;
+      rows.push({name,points});
+    }
+    summary.replaceChildren();
+    summary.classList.toggle('hidden',!rows.length);
+    if(!rows.length)return;
+    const title=document.createElement('strong');
+    title.textContent='本次預約可獲得獎勵';
+    const content=document.createElement('div');
+    content.className='booking-reward-recipients';
+    for(const row of rows){
+      const block=document.createElement('div');
+      block.className='booking-reward-recipient';
+      const name=document.createElement('b');
+      name.textContent=row.name;
+      block.append(name);
+      for(const reward of row.points){
+        const line=document.createElement('span');
+        line.className='booking-item-reward';
+        line.textContent=`${reward.pointCardTitle} +${reward.points} 點`;
+        block.append(line);
+      }
+      content.append(block);
+    }
+    const note=document.createElement('small');
+    note.textContent='同類服務合併計點，完成符合資格的服務後發放。';
+    summary.append(title,content,note);
   }
 
   function formatServiceMoney(value) {

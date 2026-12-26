@@ -33,3 +33,12 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
+
+/* A qualified item chip is not a second award; summary groups the same points by recipient. */
+.booking-item-reward{display:inline-flex;align-items:center;justify-self:start;max-width:100%;width:fit-content;padding:3px 8px;border-radius:8px;background:var(--theme-positive-soft);color:var(--theme-positive-text);font-size:12px;font-weight:800;line-height:1.5;overflow-wrap:anywhere}
+.booking-reward-summary{display:grid;gap:9px;border:1px solid var(--theme-border);background:var(--theme-surface-raised);color:var(--theme-text);margin-top:8px}
+.booking-reward-summary>strong{font-size:14px}
+.booking-reward-recipients{display:grid;gap:6px;min-width:0}
+.booking-reward-recipient{display:flex;flex-wrap:wrap;align-items:center;gap:6px 9px;min-width:0}
+.booking-reward-recipient>b{font-size:13px;overflow-wrap:anywhere}
+.booking-reward-summary>small{color:var(--theme-text-muted);font-size:12px;line-height:1.5}

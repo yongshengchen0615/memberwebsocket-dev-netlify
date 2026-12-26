@@ -1112,26 +1112,49 @@
     return true;
   }
 
-  function createServiceTypeReward(reward) {
-    if (window.BusinessContext?.allows?.('points') === false) return null;
-    const minutes = Number(reward?.minutesPerPoint || 0);
-    const card = String(reward?.pointCardTitle || '').trim();
-    if (!Number.isInteger(minutes) || minutes <= 0 || !card) return null;
+  // A preview only: the booking completion transaction remains the authority.
+  // Sum eligible minutes by service type before flooring, then merge cards.
+  function bookingPointsPreview(items, rewards, eligible, bookingDate) {
+    if (eligible !== true || window.BusinessContext?.allows?.('points') !== true) return [];
+    const date = String(bookingDate || '');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return [];
+    const key = value => String(value || '').trim().toLowerCase();
+    const minutesByType = new Map();
+    for (const item of Array.isArray(items) ? items : []) {
+      const service = item?.service;
+      const minutes = Number(service?.durationMinutes);
+      const quantity = Number(item?.quantity);
+      const type = key(service?.serviceType);
+      if (!type || service?.countsTowardMembership !== true || service?.isActive === false ||
+          service.serviceId === '00000000-0000-4000-8000-000000000010' ||
+          !Number.isSafeInteger(minutes) || minutes <= 0 || !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 2) continue;
+      const subtotal = (minutesByType.get(type) || 0) + minutes * quantity;
+      if (Number.isSafeInteger(subtotal)) minutesByType.set(type, subtotal);
+    }
+    const cards = new Map();
+    for (const reward of Array.isArray(rewards) ? rewards : []) {
+      if (reward?.rewardAvailable !== true) continue;
+      const threshold = Number(reward.minutesPerPoint);
+      const cardId = String(reward.pointCardId || '');
+      const cardTitle = String(reward.pointCardTitle || '').trim();
+      const expires = reward.rewardExpiresOn;
+      if (!cardId || !cardTitle || !Number.isSafeInteger(threshold) || threshold <= 0 ||
+          (expires !== null && (!/^\d{4}-\d{2}-\d{2}$/.test(String(expires || '')) || date > expires))) continue;
+      const points = Math.floor((minutesByType.get(key(reward.serviceType)) || 0) / threshold);
+      if (points <= 0) continue;
+      const total = (cards.get(cardId)?.points || 0) + points;
+      if (Number.isSafeInteger(total)) cards.set(cardId,{pointCardId:cardId,pointCardTitle:cardTitle,points:total});
+    }
+    return [...cards.values()];
+  }
 
-    const rule = document.createElement('div');
-    rule.className = 'service-type-reward';
-    const part = (className, text) => {
-      const entry = document.createElement('span');
-      entry.className = className;
-      if (text !== undefined) entry.textContent = text;
-      return entry;
-    };
-    const primary = part('service-reward-primary');
-    primary.append(part('service-reward-label', '集點方式'), part('service-reward-ratio', `${minutes} 分鐘 → 1 點`));
-    const details = part('service-reward-details');
-    details.append(part('service-reward-card', card), part('service-reward-condition', '只計本人完成的活動專屬技師服務'));
-    rule.append(primary, details);
-    return rule;
+  function createBookingItemReward(service, rewards, eligible, bookingDate) {
+    const preview = bookingPointsPreview([{service,quantity:1}],rewards,eligible,bookingDate);
+    if (!preview.length) return null;
+    const badge = document.createElement('span');
+    badge.className = 'booking-item-reward';
+    badge.textContent = preview.map(card => `${card.pointCardTitle} +${card.points} 點`).join('・');
+    return badge;
   }
 
   function formatDate(value) {
@@ -1152,6 +1175,6 @@
     return { config: authenticatedSession.config, idToken: authenticatedSession.idToken };
   }
 
-  window.BookingSystem = { loadConfig, initializeLine, signIn, completeSignIn, startPresence, startBookingPresence, claimBrowserSession, getSession, request, setBookingNotice, memberProfile, monthlyTierBenefits, bookingBenefits, claimEventTicket, sendMemberChatMessage, subscribeRealtime, openMemberJoin, logout, showNotice, createServiceTypeReward, formatDate, addDays, clientError, requestGuard, ensureBookingStorageSdk, prepareIdleSignIn, showIdleRetry: () => idlePage?.lock() };
+  window.BookingSystem = { loadConfig, initializeLine, signIn, completeSignIn, startPresence, startBookingPresence, claimBrowserSession, getSession, request, setBookingNotice, memberProfile, monthlyTierBenefits, bookingBenefits, claimEventTicket, sendMemberChatMessage, subscribeRealtime, openMemberJoin, logout, showNotice, createBookingItemReward, bookingPointsPreview, formatDate, addDays, clientError, requestGuard, ensureBookingStorageSdk, prepareIdleSignIn, showIdleRetry: () => idlePage?.lock() };
 })();
 
