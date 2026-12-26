@@ -1,0 +1,43 @@
+name: Diagnostic #505 civil admin edit PG17
+on:
+  push:
+    branches: ['codex/diagnostic-505-admin-civil']
+    paths:
+      - '.github/diagnostics/505-admin-civil.cjs'
+      - '.github/workflows/diagnostic-505-admin-civil.yml'
+permissions:
+  contents: read
+jobs:
+  postgres:
+    name: AC505-082 isolated actual PostgreSQL 17 writers
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: synthetic-ci-only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: MemberWebsocket-dev/tests/integration/package-lock.json
+      - name: Install existing pinned fixture dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: MemberWebsocket-dev/tests/integration
+      - name: Copy isolated test into canonical fixture path and run only AC505-082
+        env:
+          POSTGRES_TEST_PORT: ${{ job.services.postgres.ports[5432] }}
+          POSTGRES_TEST_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          cp .github/diagnostics/505-admin-civil.cjs MemberWebsocket-dev/tests/integration/postgres/booking-activity-exclusive-admin-edits.cjs
+          node --test --test-concurrency=1 --test-reporter=spec MemberWebsocket-dev/tests/integration/postgres/booking-activity-exclusive-admin-edits.cjs
