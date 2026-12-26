@@ -174,6 +174,7 @@ test('AC505-068 actual root settlement attributes normal reward to the owner sel
   });
 
   await tests.test('AC448-FRIEND-PREVIEW only actual eligible inviter names and minutes, never private tiers or ids',async()=>{
+   await q("update S.members set display_name='QA owner' where id=$1",[m]);
    const ownerSelected=async()=> (await one("select (S.create_group_booking_request_v2($1,$2,current_date+4,$3,$4,'')).id id",
      ['BOOK-'+crypto.randomUUID(),b,'10:00',JSON.stringify([{...firstItem,technicianId:tech}])])).id;
    const editing=await ownerSelected();
