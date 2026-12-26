@@ -609,3 +609,114 @@ test('ordinary booking can defer benefits until an explicit inventory view, with
     assert.equal(loads, 2);
   } finally { h.close(); }
 });
+
+for (const { name, primaryTechnicianIds, requirement } of [
+  {name:'exactly two participants with either designation', primaryTechnicianIds:['A','B'],
+    requirement:{minBookingPartySize:2, maxBookingPartySize:2}},
+  {name:'the combined amount without a designation', primaryTechnicianIds:[],
+    requirement:{minBookingAmountMode:'total', minBookingAmount:1600}},
+]) {
+  test('AC505-046: changing the first technician preserves a checked ticket for ' + name, async () => {
+    const read = file => fs.readFileSync(path.join(root, file), 'utf8');
+    const { window:w } = new JSDOM(read('booking/index.html'), {
+      url:'https://example.test/booking/', runScripts:'outside-only', pretendToBeVisual:true,
+    });
+    const date = '2099-01-15';
+    const ids = ['A','B','C'];
+    const serviceId = '20000000-0000-4000-8000-000000000001';
+    const slots = [];
+    let reads = 0;
+    w.matchMedia = () => ({matches:false});
+    w.BookingSystem = {
+      loadConfig:async () => ({}), signIn:async () => 'fixture', memberProfile:async () => ({}),
+      subscribeRealtime:() => () => {}, formatDate:d => d, addDays:(d,n) =>
+        new Date(Date.parse(d+'T00:00:00Z')+n*86400000).toISOString().slice(0,10),
+      request:async (_config, _type, _token, action, payload) => {
+        if (action === 'user.booking.bootstrap') return {
+          today:'2099-01-10', settings:{maxAdvanceDays:14}, bookings:[],
+          services:[{serviceId, title:'一般服務', durationMinutes:40, priceAmount:800, isActive:true}],
+        };
+        if (action === 'user.booking.group.bootstrap') return {
+          settings:{maxPartySize:2, primaryTechnicianIds, requirePrimaryTechnician:!!primaryTechnicianIds.length},
+          technicians:ids.map(technicianId => ({technicianId, name:technicianId, isActive:true})),
+        };
+        if (action === 'user.booking.group.slots') {
+          slots.push(Array.from(payload.participants, p => p.technicianId));
+          return {slots:[{startTime:'10:00', endTime:'10:50', startAt:date+'T10:00:00+08:00', available:true}]};
+        }
+        throw Error(action);
+      },
+      bookingBenefits:async () => {
+        reads++;
+        return {eventTicketRemaining:1, items:[
+          {kind:'event', id:'ticket', selectionId:'EC-1', selectable:true, title:'活動券', ...requirement},
+        ]};
+      },
+    };
+    const el = id => w.document.getElementById(id);
+    const card = i => w.document.querySelector('.participant-card[data-participant-index="'+i+'"]');
+    const field = (i, key, value) => {
+      const select = card(i).querySelector('.participant-'+key+'-field select');
+      assert.ok(!select.disabled && [...select.options].some(o => o.value === value && !o.disabled), key+' '+value);
+      select.value = value;
+      select.dispatchEvent(new w.Event('change', {bubbles:true}));
+    };
+    const review = async () => {
+      el('slotGrid').querySelector('button').click();
+      el('submitBookingButton').click();
+      assert.match(el('bookingConfirmSummary').textContent, /本次預約 2 位/);
+      el('confirmBookingButton').click();
+      await nextTurn();
+      assert.equal(el('bookingBenefitModal').classList.contains('hidden'), false);
+    };
+    const goBack = () => {
+      el('backToBookingReviewButton').click();
+      el('cancelBookingConfirmButton').click();
+    };
+    const ticket = () => el('bookingBenefitsList').querySelector('[data-booking-benefit-id="EC-1"]');
+    const chosen = () => Array.from(w.BookingBenefits.selectionPayload(), item => item.id);
+    try {
+      for (const file of ['ui-components.js','booking/service-type-color.js','booking/group-booking.js','booking/booking-benefits.js','booking/app.js'])
+        w.eval(read(file));
+      await nextTurn();
+      assert.equal(reads, 0, 'initial inventory read is deferred');
+      // Calendar publishes its selected date and roster before opening the booking form.
+      el('bookingDate').disabled = false;
+      el('bookingDate').value = date;
+      w.dispatchEvent(new w.CustomEvent('booking:date-technicians-updated', {
+        detail:{date, technicianIds:ids, selectedTechnicianIds:ids},
+      }));
+      el('bookingDate').dispatchEvent(new w.Event('change', {bubbles:true}));
+      el('appointmentPanel').classList.remove('hidden');
+      w.dispatchEvent(new w.CustomEvent('booking:date-selected'));
+      for (const i of [0, 1]) {
+        if (i) w.document.querySelector('.participant-add-button').click();
+        field(i, 'gender', 'female');
+        field(i, 'technician', i ? 'C' : 'A');
+        card(i).querySelector('.service-add-button').click();
+      }
+      await nextTurn();
+      assert.deepEqual(slots.at(-1), ['A','C']);
+      await review();
+      ticket().click();
+      assert.deepEqual(chosen(), ['EC-1']);
+      goBack();
+      card(0).querySelector('summary').click();
+      field(0, 'technician', 'B');
+      await nextTurn();
+      assert.deepEqual(slots.at(-1), ['B','C']);
+      assert.equal(reads, 1, 'switching technicians needs no new inventory');
+      assert.ok(ticket(), 'the new technician still qualifies before any inventory refresh');
+      assert.deepEqual(chosen(), ['EC-1'], 'the local rerender must preserve the checked ticket');
+      await review();
+      assert.ok(ticket(), 'the same ticket is still eligible under the new technician');
+      assert.deepEqual(chosen(), ['EC-1'], 'the original selection must survive returning to review');
+      assert.equal(ticket().checked, true);
+      assert.equal(el('useBookingBenefitsButton').disabled, false);
+      goBack();
+      w.document.querySelector('.participant-remove-button').click();
+      assert.equal(ticket(), null, 'one participant no longer qualifies');
+      assert.deepEqual(chosen(), []);
+    } finally { w.close(); }
+  });
+}

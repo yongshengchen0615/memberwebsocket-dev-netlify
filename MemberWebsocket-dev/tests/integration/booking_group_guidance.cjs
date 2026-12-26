@@ -667,3 +667,51 @@ test('AC505-044: optional first participant can review offers for the alternate 
     assert.equal(f.calls.length, before, 'the client-side scope calculation needs no extra request');
   } finally { f.dom.window.close(); }
 });
+
+test('AC505-045: an unscoped offer counts the current fixed store service once, outside the participant picker', async () => {
+  const serviceId = '20000000-0000-4000-8000-000000000001';
+  const storeId = '00000000-0000-4000-8000-000000000010';
+  const services = [
+    {serviceId, title:'一般服務', durationMinutes:40, priceAmount:800, isActive:true},
+    {serviceId:storeId, title:'固定店內服務', durationMinutes:10, priceAmount:50, isActive:true},
+  ];
+  const settings = {primaryTechnicianId:'', primaryTechnicianIds:[], requirePrimaryTechnician:false};
+  const f = await setup(1, 2, [], {services, settings});
+  try {
+    const { w } = f;
+    let context;
+    w.BookingBenefits = {setServiceContext(rows, size) {
+      context = {rows:Array.from(rows, row => ({...row})), size};
+    }};
+    const select = items => w.dispatchEvent(new w.CustomEvent('booking:selection-changed', {detail:{items}}));
+    const fixed = {serviceId:storeId, quantity:1};
+    select([fixed]);
+    assert.deepEqual(context, {rows:[], size:1}, 'no service selected');
+    const calls = f.calls.length;
+    select([{serviceId, quantity:2}, fixed]);
+    assert.deepEqual(context, {rows:[{serviceId, amount:1600}, {serviceId:storeId, amount:50}], size:1});
+    w.document.querySelector('.participant-add-button').click();
+    const gender = f.card(1).querySelector('.participant-gender-field select');
+    gender.value = 'female';
+    gender.dispatchEvent(new w.Event('change', {bubbles:true}));
+    const choices = f.card(1).querySelectorAll('.service-add-button');
+    assert.equal(choices.length, 1);
+    assert.match(choices[0].getAttribute('aria-label'), /一般服務/);
+    choices[0].click();
+    const combined = {serviceId, amount:2400};
+    assert.deepEqual(context, {rows:[combined, {serviceId:storeId, amount:50}], size:2});
+    assert.equal(f.calls.length, calls, 'no extra lookup for the fixed price');
+
+    services[1] = {...services[1], priceAmount:75};
+    await f.bootstrap();
+    assert.deepEqual(context, {rows:[combined, {serviceId:storeId, amount:75}], size:2});
+    services.pop();
+    await f.bootstrap();
+    assert.deepEqual(context, {rows:[combined], size:2}, 'a missing store service clears the old price');
+    services.push({serviceId:storeId, title:'固定店內服務', durationMinutes:10, priceAmount:50, isActive:true});
+    settings.primaryTechnicianIds = ['tech-1'];
+    settings.requirePrimaryTechnician = true;
+    await f.bootstrap();
+    assert.deepEqual(context, {rows:[{serviceId, amount:1600}], size:2}, 'an assigned scope excludes store and guest services');
+  } finally { f.dom.window.close(); }
+});

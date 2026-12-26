@@ -26,10 +26,11 @@ const state = (primaryItems,extras) => ({
   partySize: extras.length+1,
   primaryTechnicianId: '',
   participantTechnicians: [],
+  // The bootstrap keeps the fixed price outside the selectable services.
+  storeServicePrice: 50,
   services: [
     {serviceId:'A',priceAmount:100},
     {serviceId:'B',priceAmount:200},
-    {serviceId:'00000000-0000-4000-8000-000000000010',priceAmount:50},
   ],
 });
 
@@ -51,6 +52,19 @@ test('AC-011: group booking repeated service across members aggregates rather th
 
 test('AC-012: empty booking has no store charge or eligible event amount',()=>{
   assert.deepEqual(generalBookingAmountContext(state([],[])),{});
+});
+
+test('AC505-045: participant rows cannot duplicate the fixed service, even at a zero price', () => {
+  const storeId = '00000000-0000-4000-8000-000000000010';
+  const fixed = {serviceId:storeId, quantity:2};
+  const draft = state([fixed], [[fixed]]);
+  assert.deepEqual(generalBookingAmountContext(draft), {});
+  draft.primaryItems.push({serviceId:'A', quantity:1});
+  assert.deepEqual(generalBookingAmountContext(draft), {A:100, [storeId]:50});
+  draft.storeServicePrice = 0;
+  assert.deepEqual(generalBookingAmountContext(draft), {A:100, [storeId]:0});
+  draft.storeServicePrice = null;
+  assert.deepEqual(generalBookingAmountContext(draft), {A:100});
 });
 
 test('AC-013: adding and removing another participant immediately updates amount eligibility',()=>{

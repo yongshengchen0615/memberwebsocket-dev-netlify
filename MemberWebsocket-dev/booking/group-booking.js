@@ -42,6 +42,7 @@
     primaryItems: [],
     extras: [],
     storeServiceMinutes: DEFAULT_STORE_SERVICE_MINUTES,
+    storeServicePrice: null,
     storeServiceName: '店內服務',
     bookingGroups: new Map(),
     editingBookingId: '',
@@ -94,6 +95,8 @@
       const storeService = Array.isArray(base.services)
         ? base.services.find((item) => item.serviceId === STORE_SERVICE_ID)
         : null;
+      state.storeServicePrice = storeService && storeService.isActive !== false
+        ? Number(storeService.priceAmount ?? 0) : null;
       state.storeServiceName = String(base.settings?.storeServiceName || '店內服務');
       const configuredStoreMinutes = Number(storeService?.durationMinutes ?? DEFAULT_STORE_SERVICE_MINUTES);
       state.storeServiceMinutes = Number.isInteger(configuredStoreMinutes) && configuredStoreMinutes >= 0
@@ -1848,7 +1851,7 @@
     const include = (serviceId, quantity) => {
       const id = String(serviceId || '').trim();
       const count = Number(quantity);
-      if (!id || !Number.isSafeInteger(count) || count < 1) return;
+      if (!id || id === STORE_SERVICE_ID || !Number.isSafeInteger(count) || count < 1) return;
       quantities.set(id, (quantities.get(id) || 0) + count);
     };
     const scope = benefitTechnicianId();
@@ -1858,14 +1861,14 @@
       if (!inScope(index)) continue;
       for (const selection of state.extras[index - 1] || []) include(selection?.serviceId, 1);
     }
-    // The store service is inserted once per booking, not per participant.
-    if (!scope && quantities.size && state.services.some((service) => service.serviceId === STORE_SERVICE_ID))
-      include(STORE_SERVICE_ID, 1);
     const amounts = new Map(state.services.map((service) => [String(service.serviceId), Number(service.priceAmount || 0)]));
     const context = [...quantities].map(([serviceId, quantity]) => ({
       serviceId,
       amount: Math.max(0, amounts.get(serviceId) || 0) * quantity,
     }));
+    // The fixed service belongs to the whole booking, outside the participant picker.
+    if (!scope && context.length && Number.isSafeInteger(state.storeServicePrice) && state.storeServicePrice >= 0)
+      context.push({serviceId: STORE_SERVICE_ID, amount: state.storeServicePrice});
     window.BookingBenefits?.setServiceContext?.(context, state.partySize);
   }
 
