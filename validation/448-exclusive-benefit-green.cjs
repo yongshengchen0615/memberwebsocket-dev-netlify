@@ -278,8 +278,8 @@ test('PG17 AC-PARTY-001..008: real booking eligibility, tenant isolation, defaul
     const second=(await get('insert into '+s+".booking_technicians(name,is_active) values('QA exclusive second',true) returning id")).id;
     const ordinary=(await get('insert into '+s+".booking_technicians(name,is_active) values('QA ordinary',true) returning id")).id;
     const next=(await get("select ($1::date+1)::text as day",[date])).day;
-    const create=async(time,first,guest)=> (await get('select ('+s+'.create_group_booking_request_v2($1,$2,$3,$4,$5,$6)).id id',
-      ['BOOK-'+uuid(),member,next,time,JSON.stringify([
+    const create=async(time,first,guest,bookingDay=next)=> (await get('select ('+s+'.create_group_booking_request_v2($1,$2,$3,$4,$5,$6)).id id',
+      ['BOOK-'+uuid(),member,bookingDay,time,JSON.stringify([
        {technicianId:first,items:[{serviceId:ids[0],quantity:1}]},
        {technicianId:guest,items:[{serviceId:ids[1],quantity:1}]}
       ]),''])).id;
@@ -348,7 +348,8 @@ test('PG17 AC-PARTY-001..008: real booking eligibility, tenant isolation, defaul
       assert.equal((await get('select used_at from '+s+'.event_ticket_claims where claim_id=$1',[unrestrictedClaim])).used_at,null);
       assert.equal((await get('select '+s+".booking_ticket_meets_amount(null::uuid,$1,'event',$2) enabled",[member,unrestrictedClaim])).enabled,true,
         'standalone no-booking unrestricted ticket preserves old amount rules');
-      const ordinaryBooking=await create('18:00',ordinary,second);
+      // Use the previously legal time on a different fixture day; the two newly created technicians have no earlier booking there.
+      const ordinaryBooking=await create('12:00',ordinary,second,date);
       assert.ok((await get('select id from '+s+'.bookings where id=$1',[ordinaryBooking])).id,'ordinary booking without benefit remains allowed');
     });
     await h.db.query('update '+s+'.booking_settings set primary_technician_ids=$1 where id=1',['{'+[tech,second].join(',')+'}']);
