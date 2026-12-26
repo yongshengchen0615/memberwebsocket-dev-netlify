@@ -10,7 +10,7 @@ function category(label, key, count = 8) {
     '<article class="service-choice"><strong>' + label + ' ' + (index + 1) +
     '</strong><button type="button" class="service-add-button">增加</button></article>').join('');
   return '<section class="service-info service-type-group booking-service-category" data-service-category="' + key + '">' +
-    '<strong>' + label + '（' + count + '）</strong><small class="service-type-reward"></small>' +
+    '<strong>' + label + '（' + count + '）</strong>' +
     '<div class="service-picker">' + choices + '</div></section>';
 }
 
@@ -180,32 +180,62 @@ test('doubled text keeps the long service and confirmation controls readable and
  expect(await page.evaluate(()=>window.buttonClicked)).toBe(true);
 });
 
-test('points rule is readable at 320px and opens with the existing keyboard control', async ({ page }) => {
+test('per-item points wrap at 320px with large text and follow keyboard open and close', async ({ page }) => {
   await mount(page, 320);
   await page.addScriptTag({ content: read('booking/common.js') });
-  await page.evaluate(() => {
-    document.documentElement.style.fontSize = '22px';
-    const rule = BookingSystem.createServiceTypeReward({
-      pointCardTitle: '腳底集點卡：測試手機大字模式閱讀與換行及實際比例',
-      minutesPerPoint: 60,
-    });
-    document.querySelector('#servicePicker .service-type-reward').replaceWith(rule);
-  });
+  const cardTitle = '腳底集點卡：測試手機大字模式閱讀與換行及實際比例';
   const first = page.locator('#servicePicker > .booking-service-category').first();
   const trigger = first.locator(':scope > .service-category-trigger');
-  const rule = first.locator(':scope > .service-type-reward');
-  await expect(rule).toBeHidden();
+  const choice = first.locator('.service-choice').first();
+  const ineligibleHasBadge = await choice.evaluate((row, pointCardTitle) => {
+    document.documentElement.style.fontSize = '22px';
+    window.BusinessContext = { allows: name => name === 'points' };
+    const service = { serviceType: '腳底', durationMinutes: 60, countsTowardMembership: true };
+    const rewards = [{ serviceType: '腳底', pointCardId: 'foot', pointCardTitle,
+      minutesPerPoint: 60, rewardAvailable: true, rewardExpiresOn: null }];
+    // Match createServiceChoiceRow: the badge follows the service details inside the item.
+    row.querySelector('strong').outerHTML =
+      '<div class="service-choice-main"><span><strong>腳底服務</strong><small>服務 60 分鐘 · $600</small></span></div>';
+    const text = row.querySelector('.service-choice-main > span');
+    text.append(BookingSystem.createBookingItemReward(service, rewards, true, '2027-01-03'));
+    return BookingSystem.createBookingItemReward(service, rewards, false, '2027-01-03') !== null;
+  }, cardTitle);
+  expect(ineligibleHasBadge).toBe(false);
+  const badge = choice.locator('.booking-item-reward');
+  await expect(badge).toHaveCount(1);
+  await expect(badge).toBeHidden();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
   await trigger.focus();
   await trigger.press('Enter');
-  await expect(rule).toBeVisible();
-  await expect(rule.locator('.service-reward-primary .service-reward-ratio')).toHaveText('60 分鐘 → 1 點');
-  await expect(rule.locator('.service-reward-details .service-reward-condition')).toHaveText('只計本人完成的活動專屬技師服務');
-  expect(await rule.evaluate(el => {
-    const ratio = el.querySelector('.service-reward-ratio');
-    const card = el.querySelector('.service-reward-card');
-    return ratio.getBoundingClientRect().bottom <= card.getBoundingClientRect().top
-      && parseFloat(getComputedStyle(ratio).fontSize) > parseFloat(getComputedStyle(card).fontSize);
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  await expect(badge).toBeVisible();
+  await expect(badge).toHaveText(cardTitle + ' +1 點');
+  expect(await badge.evaluate(el => {
+    const meta = el.previousElementSibling;
+    return parseFloat(getComputedStyle(el).fontSize) > parseFloat(getComputedStyle(meta).fontSize);
   })).toBe(true);
-  expect(await rule.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-  expect(await rule.evaluate(el => el.getBoundingClientRect().right <= innerWidth)).toBe(true);
+  // The badge uses a fixed px size, so enlarging the root alone would not exercise text scaling.
+  await badge.evaluate(el => { el.style.fontSize = 2 * parseFloat(getComputedStyle(el).fontSize) + 'px'; });
+  await expect(badge).toBeInViewport({ ratio: 1 });
+  expect(await badge.evaluate(el => {
+    const box = el.getBoundingClientRect();
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const lines = [...range.getClientRects()];
+    return lines.at(-1).top > lines[0].top && lines.every(line =>
+      line.left >= box.left && line.right <= box.right && line.top >= box.top && line.bottom <= box.bottom);
+  })).toBe(true);
+  expect(await badge.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
+  expect(await badge.evaluate(el => {
+    const box = el.getBoundingClientRect();
+    return box.left >= 0 && box.right <= innerWidth
+      && el.previousElementSibling.getBoundingClientRect().bottom <= box.top
+      && box.bottom <= el.closest('.service-choice').querySelector('button').getBoundingClientRect().top;
+  })).toBe(true);
+  await page.keyboard.press('Tab');
+  await expect(choice.getByRole('button', { name: '增加' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  await expect(badge).toBeHidden();
+  await expect(trigger).toBeFocused();
 });
