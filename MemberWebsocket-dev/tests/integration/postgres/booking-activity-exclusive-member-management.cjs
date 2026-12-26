@@ -21,7 +21,9 @@ test('AC505-062 actual PG17 Member360 roster and lifecycle retain ordered design
  await h.db.query(`update ${A}.booking_settings set primary_technician_ids=$1 where id=1`,['{'+[first,second].join(',')+'}']);
  await h.db.query(`update ${B}.booking_settings set primary_technician_ids=$1 where id=1`,['{'+foreign+'}']);
  const member='U'+'9'.repeat(32);
- await h.db.query(`insert into ${A}.members(line_user_id,member_code,membership_status,booking_allowed_technician_ids) values($1,'QA-MEMBER','active',$2::uuid[])`,[member,'{'+first+'}']);
+ await h.db.query(`insert into ${A}.members(line_user_id,member_code,booking_allowed_technician_ids) values($1,'QA-MEMBER',$2::uuid[])`,[member,'{'+first+'}']);
+ const terms=(await one(`insert into ${A}.membership_terms(version,title,body,status,activated_at,created_by,updated_by) values('v1','QA 條款','同意','active',now(),$1,$1) returning id`,[a.owner_line_user_id])).id;
+ const consent=await one(`select ${A}.accept_membership_terms($1,$2,'v1',true,'1990-01-01','+886912345678','測試','mr') joined`,[member,terms]);assert.equal(consent.joined,true);
  try{await h.db.exec(migration(target));}catch(e){if(e.code!=='ENOENT')throw e;}
  const read=()=>one(`select ${A}.admin_member_booking_technician_policy($1,$2,false,null,null,null) as value`,[a.owner_line_user_id,member]).then(r=>r.value);
  const save=(ids,required,version)=>one(`select ${A}.admin_member_booking_technician_policy($1,$2,true,$3,$4::jsonb,$5) as value`,[a.owner_line_user_id,member,version,JSON.stringify(ids),required]).then(r=>r.value);
