@@ -176,6 +176,7 @@
     const phone = phoneEditCandidate();
     const changed = phoneEditHasChanged(phone);
     const required = currentProfile?.phoneVerificationRequired === true;
+    window.MemberPhone?.markSmsRegions?.(document.getElementById('phoneEditCountryCode'), required, currentProfile?.phoneVerificationCountryCodes);
     document.getElementById('phoneEditVerification')?.classList.toggle('hidden', !required || !changed);
     if (!phoneOtpSending) {
       window.MemberPhone?.renderSmsCooldownButton?.(document.getElementById('phoneEditSendCodeButton'),
@@ -205,6 +206,8 @@
     const phone = phoneEditCandidate();
     if (!phone) return showModalMessage('phone', '請先填寫正確的手機號碼。');
     if (!phoneEditHasChanged(phone)) return showModalMessage('phone', '目前號碼未變更，不需要重複驗證。');
+    const smsError = window.MemberPhone?.smsValidationMessage?.(phone, currentProfile?.phoneVerificationCountryCodes);
+    if (smsError) return showModalMessage('phone', smsError);
     const button = document.getElementById('phoneEditSendCodeButton');
     const hint = document.getElementById('phoneEditVerificationMessage');
     phoneOtpSending = true;
@@ -246,6 +249,8 @@
 
     const required = currentProfile?.phoneVerificationRequired === true;
     const otpCode = valueOf('phoneEditCode');
+    const smsError = required && window.MemberPhone?.smsValidationMessage?.(phone, currentProfile?.phoneVerificationCountryCodes);
+    if (smsError) return showModalMessage('phone', smsError);
     if (required && (phoneOtpSentTo !== phone || !/^[0-9]{6}$/.test(otpCode))) {
       return showModalMessage('phone', '請先發送新電話的簡訊驗證碼，並輸入收到的 6 位數驗證碼。');
     }

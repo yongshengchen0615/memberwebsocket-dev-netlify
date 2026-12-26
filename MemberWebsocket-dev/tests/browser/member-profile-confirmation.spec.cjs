@@ -14,6 +14,7 @@ const fixtureScript = String.raw`
     profileNextEditableAt: locked ? new Date(Date.now() + 5 * 86400000).toISOString()
       : '2025-01-01T00:00:00Z'
   };
+  if(new URL(location.href).searchParams.has('regions')) profile.phoneVerificationCountryCodes=['+886','+86','+852','+853','+65','+60'];
   window.memberQaCalls = [];
   window.MemberSystem = {
     getSession: () => ({ config: {}, idToken: 'synthetic-browser-only' }),
@@ -128,4 +129,29 @@ test('AC-PROFILE-UI-003: changed telephone needs OTP but can join other field ed
     surname: '王', phone: '+886923456789', otpCode: '123456',
     reason: '換手機號碼並更正姓名'
   });
+});
+
+test('AC898-007: unified edit distinguishes supported and unsupported SMS region without altering existing data',async({page})=>{
+  await page.route('https://**',route=>route.abort());
+  await page.setViewportSize({width:390,height:844});
+  await page.goto(base+'/member/?regions');
+  await page.locator('#editAllProfileButton').click();
+  await expect(page.locator('#allProfileEditModal')).toBeVisible();
+  await expect(page.locator('#allProfileCountryCode')).toHaveValue('+886');
+  await expect(page.locator('#allProfileCountryCode option[value="+81"]')).toContainText('未開放簡訊');
+  await page.locator('#allProfileCountryCode').selectOption('+81');
+  await page.locator('#allProfilePhone').fill('09012345678');
+  await page.locator('#allProfileSendCodeButton').click();
+  await expect(page.locator('#allProfileEditMessage')).toContainText('尚未開放');
+  expect(await page.evaluate(()=>memberQaCalls.filter(x=>x.action==='user.member.phone.send'))).toHaveLength(0);
+  await page.locator('#allProfileCountryCode').selectOption('+852');
+  await page.locator('#allProfilePhone').fill('61234567');
+  await page.locator('#allProfileSendCodeButton').click();
+  await expect(page.locator('#allProfileOtpMessage')).toContainText('簡訊已發送');
+  await page.locator('#allProfileOtpCode').fill('123456');
+  await page.locator('#allProfileReason').fill('本人更換國際手機號碼');
+  await page.locator('#saveAllProfileEditButton').click();
+  await expect(page.locator('#allProfileEditModal')).toBeHidden();
+  expect(await page.evaluate(()=>memberQaCalls.filter(x=>x.action==='user.member.phone.send').map(x=>x.payload.phone))).toEqual(['+85261234567']);
+  expect(await page.evaluate(()=>memberQaCalls.filter(x=>x.action==='user.member.profile.save').map(x=>x.payload.phone))).toEqual(['+85261234567']);
 });
