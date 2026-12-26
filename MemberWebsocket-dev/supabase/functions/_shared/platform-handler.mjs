@@ -3477,13 +3477,31 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
       if (auth.data !== true) throw new PlatformError(403,'PLATFORM_ADMIN_REQUIRED','僅總管理員可管理商家。');
       if (['platform.root.mobilerun.settings.read','platform.root.mobilerun.settings.save',
         'platform.root.mobilerun.reports','platform.root.mobilerun.settings.activation',
-        'platform.root.mobilerun.settings.saveEnabled','platform.root.mobilerun.quota'].includes(body.action)) {
+        'platform.root.mobilerun.settings.saveEnabled','platform.root.mobilerun.settings.forceAllRooms',
+        'platform.root.mobilerun.quota'].includes(body.action)) {
         if(publicSupabaseUrl!=='https://bmwhojszsnxliekkhrka.supabase.co')
           throw new PlatformError(404,'ACTION_NOT_FOUND','LINE 轉傳設定僅在測試環境開放。');
         const invalid=()=>new PlatformError(400,'RELAY_ROUTE_INVALID','請確認商家、聊天室及轉傳設定。');
         const tenantId=body.tenantId??null;
         if(tenantId!==null&&!validId(tenantId))throw invalid();
         if(body.includeQuota!==undefined&&typeof body.includeQuota!=='boolean')throw invalid();
+        const forceView=value=>{
+          if(typeof value?.enabled!=='boolean'||!Number.isInteger(value.eligibleRooms)||value.eligibleRooms<0||value.eligibleRooms>20||
+            !(validId(value.revision)||(value.revision===null&&!value.enabled)))return null;
+          return {enabled:value.enabled,revision:value.revision,eligibleRooms:value.eligibleRooms};
+        };
+        if(body.action==='platform.root.mobilerun.settings.forceAllRooms'){
+          const {enabled,revision}=body;
+          if(!tenantId||typeof enabled!=='boolean'||(revision!==null&&!validId(revision)))throw invalid();
+          const result=await db.rpc('platform_mobilerun_force_all_rooms',{
+            p_actor:actor,p_tenant:tenantId,p_enabled:enabled,p_expected_revision:revision
+          });
+          if(result.error)throw databaseError(result.error);
+          const saved=forceView(result.data);
+          if(!saved||saved.enabled!==enabled||!saved.revision||saved.revision===revision)
+            throw new PlatformError(409,'RELAY_ROUTE_CHANGED','無法確認強制傳送設定，請重新讀取。');
+          return json({ok:true,data:saved});
+        }
         if(body.action==='platform.root.mobilerun.quota'){
           const {operation,value,revision=null}=body;
           if(!tenantId||!['increase','decrease','unlimited-on','unlimited-off'].includes(operation)||!Number.isInteger(value)||value<0||value>2147483647
@@ -3496,10 +3514,17 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         }
         const withQuota=async(data)=>{
           if(body.includeQuota!==true||!tenantId)return data;
-          const quota=await db.rpc('platform_mobilerun_quota_settings',{
-            p_actor:actor,p_tenant:tenantId,p_action:'read',p_value:null,p_expected_revision:null
-          });
-          return {...data,quota:quota.error?null:quota.data};
+          const controls=await db.rpc('platform_mobilerun_delivery_controls',{p_actor:actor,p_tenant:tenantId});
+          // While a previous DB version is served, keep its quota readable.
+          // Never retry a failed write or interpret an unknown preference as off.
+          if(controls.error?.code==='PGRST202'){
+            const quota=await db.rpc('platform_mobilerun_quota_settings',{
+              p_actor:actor,p_tenant:tenantId,p_action:'read',p_value:null,p_expected_revision:null
+            });
+            return {...data,quota:quota.error?null:quota.data,forceAllRooms:null};
+          }
+          if(controls.error)throw databaseError(controls.error);
+          return {...data,quota:controls.data?.quota??null,forceAllRooms:forceView(controls.data?.forceAllRooms)};
         };
         if(body.action==='platform.root.mobilerun.reports'){
           const chat=body.chat??null,before=body.before??null,beforeId=body.beforeId??null;

@@ -78,6 +78,8 @@ Deno.serve(async request => {
       finish: (l: string,j: string,status: string,reason: string|null=null) =>
         rpc('mobilerun_relay_record_outcome',{p_tenant:id,p_lease:l,p_job:j,p_status:status,
           p_reason:reason??(status==='review'?'uncertain':null)}),
+      quarantineTerminal: (lease: string,job: string,task: string,status: string) =>
+        rpc('mobilerun_relay_quarantine_terminal',{p_tenant:id,p_lease:lease,p_job:job,p_task:task,p_terminal_status:status}),
       markIdle: (l: string) => call('mark_idle',l),
       reserveStopIfEmpty: (l: string) => call('reserve_stop',l),
       reserveStopAfterReceipt: (l: string,j: string) =>

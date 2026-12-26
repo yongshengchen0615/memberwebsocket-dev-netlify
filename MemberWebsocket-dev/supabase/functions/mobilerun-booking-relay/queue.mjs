@@ -1,3 +1,4 @@
+import {relayHeading} from './display-reference.mjs';
 import '../../../booking-copy-text.js';
 import {replyWorkerTick} from './reply.mjs';
 
@@ -12,21 +13,17 @@ export function formatRelayBooking(booking,{allowContact=false,allowNotes=false,
   if(ordinaryFormat&&(!allowContact||!booking.name?.trim()||!booking.phone?.trim())) {
     throw Error('RELAY_ACCEPTANCE_CONTACT_REQUIRED');
   }
-  const replyReference=booking.replyReference;
-  if(replyReference!=null&&(typeof replyReference!=='string'||
-    !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(replyReference))) {
-    throw Error('RELAY_INCOMPLETE_BOOKING');
-  }
+  const heading=relayHeading(booking);
+  if(heading===null)throw Error('RELAY_INCOMPLETE_BOOKING');
   const sanitized={...booking,
     name:allowContact?booking.name:'（姓名未轉傳）',
     phone:allowContact?booking.phone:'',
     adminNote:allowNotes&&!ordinaryFormat?booking.adminNote:'',
     participants:people.map(p=>({...p,memberNote:allowNotes&&!ordinaryFormat?p.memberNote:''})),
   };
-  const header=booking.eventKind==='cancelled'?'-----取消預約-----\n':'';
   const text=globalThis.BookingCopyText.formatClipboard(sanitized,{includePhone:allowContact});
   const frontdeskText=text.replace(/^日期：([^\n]+)\n時間：/,'預約日期：$1\n預約時間：');
-  return (replyReference?'預約識別碼：'+replyReference+'\n':'')+header+(frontdeskFormat?frontdeskText:text);
+  return heading+(frontdeskFormat?frontdeskText:text);
 }
 
 export function classifyRelayTask(job,task) {
@@ -179,7 +176,15 @@ export async function relayTick({queue,phone,onReceiptDiagnostic,onQueueWait,onW
       const next=classifyRelayTask(snapshot.active,task);
       if(next!=='wait'){
         const diagnostic=relayReceiptDiagnostic(snapshot.active,task);
-        const finished=await queue.finish(lease,snapshot.active.id,next,relayTaskReviewReason(snapshot.active,task));
+        const reason=relayTaskReviewReason(snapshot.active,task);
+        // Only a task GET verified against the configured device can separate
+        // provider completion from delivery. Never retry a stale or lost write.
+        const quarantine=next==='review'&&reason==='uncertain'&&task.terminal===true&&
+          task.verifiedTaskId===snapshot.active.taskId&&['completed','failed','cancelled'].includes(task.status)&&
+          typeof queue.quarantineTerminal==='function';
+        const finished=quarantine
+          ? await queue.quarantineTerminal(lease,snapshot.active.id,snapshot.active.taskId,task.status)
+          : await queue.finish(lease,snapshot.active.id,next,reason);
         if(diagnostic)onReceiptDiagnostic?.(diagnostic);
         if(finished===true&&task.metrics){
           try{onTaskMetrics?.({outcome:next,...task.metrics});}catch{}
