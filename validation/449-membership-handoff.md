@@ -10,9 +10,24 @@
 
 ## 測試與限制
 
-在根目錄執行 `node --test MemberWebsocket-dev/tests/membership_reward_policy.test.js`。另在既有一次性 PostgreSQL 17 測試服務與整合測試依賴就緒時執行 `node --test validation/449-member-reward-pg.cjs`。後者使用專案商家建置、好友請求、接受、刪除、反向重加的原有 RPC 與點數和時數帳本。兩條各以三連線寫入並驗證失敗回滾。合成設定為首次入會 2 點、好友邀請 30 分鐘，僅供測試。測後刪除此獨立測試庫。
+在根目錄執行 `node --test MemberWebsocket-dev/tests/membership_reward_policy.test.js`。另在既有一次性 PostgreSQL 17 測試服務與整合測試依賴就緒時執行 `node --test validation/449-member-reward-pg.cjs`。後者使用專案商家建置、好友請求、接受、刪除、反向重加的原有 RPC 與點數和時數帳本。兩種獎勵各以三條獨立連線競爭寫入並驗證失敗回滾。合成設定為首次入會 2 點、好友邀請 30 分鐘，僅供測試。測後刪除此獨立測試庫。
 
-判斷所需的首入會、歷史好友狀態由測試注入。測試中的領取表與寫入器只存在於拋棄式資料庫。沒有正式資料表或觸發器、商家設定端點、Flex 發送或上線開關。正式接線仍須核對舊會員／已刪好友的歷史來源、逐商家權限、帳本整數範圍、當下卡片與到期日、門檻發券及通知同交易防重。尚未驗收，回退時撤下本階段程式及測試即可，無資料遷移。
+判斷所需的首入會、歷史好友狀態由測試注入。測試中的領取表與寫入器只存在於拋棄式資料庫。尚未接上正式事件、商家設定端點或上線開關。實際接線仍須核對舊會員／已刪好友的歷史來源、逐商家權限、帳本整數範圍、當下卡片與到期日及門檻發券。
+
+## 03–04 入帳後的 LINE Flex 與待發紀錄
+
+接續 `48217071588f2567c9f1e6250f6d43f7dbeee4f8`。實作只組裝通知，未接入派送器。沒有新增請求、計時器或資料遷移。回退可撤下本次組裝函式、測試與說明，既有入帳及通知不受影響。
+
+| 測試 | 合成情境與預期結果 |
+| --- | --- |
+| AC449-11、12 | 入會或好友接受，各以點數、服務分鐘驗卡片。沿用 `buildLineFlexNotice` 與商家頁尾。標題限制在單行，保留入帳時的卡名和實得值，對方姓名、會員 ID、內部鍵和任意佇列文字都不進入訊息。 |
+| AC449-13、14 | 以同店已入帳證據、會員目前狀態及通知綁定重核。跨店、停用、測試帳號、收件者改綁、無有效重試鍵、兩種金額並存或來源不明均不產生卡片。 |
+| AC449-10、15 | PostgreSQL 17 以合成一般會員與測試會員分開執行。缺少條款同意時一般會員無法啟用。領取、帳本及 `scheduled_grant_messages` 在同一筆模擬交易內寫入。中途回滾後可重試，三次競爭及反向重加不重複發獎或通知。一般會員兩筆獎勵各一筆待發，測試會員無待發。修改卡名後重讀仍顯示原值。 |
+| AC449-16 | 以原三參數 `claim_due_grant_messages` 並行認領。過時任務再領保留原 UUID，供既有傳送程式當作重試鍵。達第三次上限後終止。已換綁會員不再組裝，未模擬成功收件。 |
+
+在根目錄使用 Node 24 執行 `node --test MemberWebsocket-dev/tests/membership_reward_*.test.js MemberWebsocket-dev/tests/scheduled_grant_delivery_behavior.test.js MemberWebsocket-dev/tests/member_join_admin_worker.test.js`。以 `deno check MemberWebsocket-dev/supabase/functions/scheduled-grant-messages/membership-reward.ts` 檢查型別。資料庫測試沿用上一節命令，僅用本機拋棄式資料庫，沒有連線到 LINE。該驗證腳本須另外執行，未納入遠端 PostgreSQL 自動測試清單。
+
+**舊版派送器會把未知類別視為一般通知。**正式接線前，須先讓舊版認領程序排除新類別，再由支援新類別的程序明確選取，並依當下會員模組授權及通知設定派送。不得先寫入線上佇列。真實交易觸發、舊版回退相容、外部送達與人工驗收均未驗證。
 
 ## 其他工作範圍
 
