@@ -7,6 +7,8 @@
   const form=node('form'),fields=node('div');fields.className='frontdesk-edit-fields';
   const serviceMap=new Map((options.services||[]).map(x=>[x.id,x]));
   const technicians=options.technicians||[],primary=options.primaryTechnicianId||null;
+  const primaryIds=new Set(Array.isArray(options.primaryTechnicianIds)?options.primaryTechnicianIds:primary?[primary]:[]);
+  const multiplePrimary=primaryIds.size>1;
   const categoryOf=service=>String(service?.type||'').trim();
   const categoryKey=value=>String(value||'').trim().toLocaleLowerCase('zh-Hant-TW');
   const isAddon=service=>service?.requiresCompanionService===true;
@@ -29,7 +31,7 @@
   const people=options.participants.map(makeSelection), expanded=new Set([0]), max=Math.min(10,Math.max(1,Math.trunc(Number(options.maxPartySize)||1)));
   const ownerRemovalLocked=options.companionOwnerLocked===true;
   const ownerRemovalHint='這是好友同行預約，第一位為預約會員本人，不可移除。若本人無法到場，請取消原預約，由同行者自行預約。';
-  const primarySelected=()=>Boolean(primary&&people.some(p=>p.technicianId===primary));
+  const primarySelected=()=>people.some(p=>primaryIds.has(p.technicianId));
   const soloPrimary=()=>options.primaryRequired===true&&people.length===1;
   const fitsTechnician=(service,tech,person)=>tech&&
    (!Array.isArray(tech.allowedServiceIds)||tech.allowedServiceIds.includes(service.id))&&
@@ -68,7 +70,7 @@
   function missingField(p,index){
    if(!p.existing&&!p.gender)return ['gender','性別'];
    if(index===0&&options.primaryRequired&&!primarySelected())
-    return ['technician','技師','這筆預約至少需要一位安排主要技師。'];
+    return ['technician','技師',multiplePrimary?'這筆預約至少需要一位安排活動專屬技師。':'這筆預約至少需要一位安排主要技師。'];
    if(!p.items.size)return ['service','服務項目'];
    const issue=serviceIssue(selectedServices(p));
    return issue?['service','服務項目',issue]:null;
@@ -156,8 +158,15 @@
    reassignmentNotice='';
    const previous=[...expanded];expanded.clear();
    for(const i of previous)if(i!==index)expanded.add(i>index?i-1:i);
-   if(options.primaryRequired&&primary&&removed?.technicianId===primary&&!primarySelected()){
-    const first=people[0],tech=technicians.find(t=>t.id===primary);
+   if(options.primaryRequired&&primaryIds.has(removed?.technicianId)&&!primarySelected()){
+    if(multiplePrimary){
+     reassignmentNotice='請選擇一位符合服務的活動專屬技師，再重新選擇預約時段。';
+     expanded.clear();expanded.add(0);renderPeople();invalidate();
+     const notice=peopleFields.querySelector('[data-primary-reassignment-notice]');
+     notice?.scrollIntoView({block:'center',behavior:'instant'});notice?.focus({preventScroll:true});
+     return;
+    }
+    const first=people[0],tech=technicians.find(t=>primaryIds.has(t.id));
     const before=first.items.size;
     if(tech){
      first.technicianId=primary;
@@ -252,9 +261,13 @@
      notice.className='booking-required-scroll-notice';notice.setAttribute('role','status');notice.tabIndex=-1;
      person.append(notice);
     }
-    const techChoices=technicians.filter(tech=>(!requiringPrimary||tech.id===primary)&&
-     !people.some(other=>other!==p&&other.technicianId===tech.id)).map(tech=>[tech.id,tech.name]);
-    const choiceRows=requiringPrimary?[['',techChoices.length?'請選擇主要技師':'主要技師目前無法預約'],...techChoices]:
+    const techChoices=technicians.filter(tech=>(!requiringPrimary||primaryIds.has(tech.id))&&
+     (!multiplePrimary||!primaryIds.has(tech.id)||selectedServices(p).every(service=>fitsTechnician(service,tech,p)))&&
+     !people.some(other=>other!==p&&other.technicianId===tech.id)).map(tech=>[tech.id,
+      multiplePrimary&&primaryIds.has(tech.id)?tech.name+'（活動專屬技師）':tech.name]);
+    const choiceRows=requiringPrimary?[['',multiplePrimary?
+      (techChoices.length?'請選擇活動專屬技師':'活動專屬技師目前無法預約'):
+      (techChoices.length?'請選擇主要技師':'主要技師目前無法預約')],...techChoices]:
      [['','現場安排'],...techChoices];
     // Keep the original assignment visible even when it no longer appears among eligible choices.
     // It must not become a selectable alternative or silently reset to onsite.
