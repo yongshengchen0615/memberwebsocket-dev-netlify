@@ -2918,3 +2918,34 @@ for(const id of ['bookingAdminSettingsSubtab','bookingAdminStandardMode'])test(`
   await p.evaluate(tab=>document.getElementById(tab).click(),id);await expect(modal).toBeHidden();
   expect(calls(info.fixture,'admin.booking.completed.preview')).toHaveLength(0);expect(calls(info.fixture,'admin.booking.completed.correct')).toHaveLength(0);
 });
+
+test('AC505-064 activity-exclusive roster accepts multiple active choices and retains selection after save/reload',async({page:p},info)=>{
+ info.fixture.settings.primaryTechnicianIds=['tech-1'];
+ await p.setViewportSize?.({width:320,height:740});await booking(p,'bookingAdminTechniciansSubtab');
+ const group=p.locator('#bookingAdminActivityExclusiveTechnicians');
+ const a=group.locator('input[value="tech-1"]'),b=group.locator('input[value="tech-2"]');
+ await expect(a).toBeChecked();await expect(b).not.toBeChecked();
+ await b.check();await click(p,'bookingAdminSavePartySizeButton');
+ await expect.poll(()=>info.fixture.settings.primaryTechnicianIds).toEqual(['tech-1','tech-2']);
+ await click(p,'bookingAdminResourceRefreshButton');await expect(b).toBeChecked();
+ await expect(p.locator('.booking-admin-technician-row').filter({hasText:'QA secondary'})).toContainText('活動專屬技師');
+ await a.uncheck();await b.uncheck();await click(p,'bookingAdminSavePartySizeButton');
+ await expect.poll(()=>info.fixture.settings.primaryTechnicianIds).toEqual([]);
+ if(typeof p.setViewportSize==='function')expect(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});
+test('AC505-065 Member360 all designated technicians locked, individual exemption remains editable',async({page:p},info)=>{
+ info.fixture.settings.primaryTechnicianIds=['tech-1','tech-2'];
+ info.fixture.members[0].allowedTechnicianIds=['tech-1'];
+ await p.setViewportSize?.({width:320,height:740});await openMember360(p);
+ await p.getByRole('button',{name:'可預約技師',exact:true}).click();
+ const panel=p.getByRole('region',{name:'指定會員可預約技師'});
+ const mandatory=panel.locator('form > label').filter({hasText:'必須預約活動專屬技師'}).locator('input');
+ const a=panel.locator('fieldset input[value="tech-1"]'),b=panel.locator('fieldset input[value="tech-2"]');
+ await expect(mandatory).toBeChecked();await expect(a).toBeChecked();await expect(a).toBeDisabled();
+ await expect(b).toBeChecked();await expect(b).toBeDisabled();
+ // Opening the panel never widens historical individual access; only explicit save may.
+ expect(info.fixture.members[0].allowedTechnicianIds).toEqual(['tech-1']);
+ await mandatory.uncheck();await expect(b).toBeEnabled();await b.uncheck();
+ await panel.getByRole('button',{name:'儲存',exact:true}).click();await expect(panel.getByRole('status')).toContainText('已儲存');
+ expect(info.fixture.members[0].allowedTechnicianIds).toEqual(['tech-1']);expect(info.fixture.members[0].requirePrimaryTechnicianOverride).toBe(false);
+});
