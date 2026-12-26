@@ -287,6 +287,10 @@ test('PG17 AC-PARTY-001..008: real booking eligibility, tenant isolation, defaul
     const companionSecond=await create('12:00',ordinary,second);
     const legacyCompanion=await create('14:00',ordinary,tech);
     const receipt=await create('16:00',second,tech);
+    const reassignDay=(await get("select ($1::date+2)::text as day",[date])).day;
+    const reassignItems=id=>[{technicianId:id,items:[{serviceId:ids[0],quantity:1}]}];
+    const reassign=(await get('select ('+s+'.create_group_booking_request_v2($1,$2,$3,$4,$5,$6)).id id',
+      ['BOOK-'+uuid(),member,reassignDay,'10:00',JSON.stringify(reassignItems(tech)),''])).id;
     await h.db.exec(sql('20261205164550_booking_primary_selection_policy.sql'));
     await h.db.exec(sql('20261226031000_booking_activity_exclusive_settings.sql'));
     await h.db.query('update '+s+'.booking_settings set primary_technician_ids=$1 where id=1',['{'+[tech,second].join(',')+'}']);
@@ -421,6 +425,37 @@ test('PG17 AC-PARTY-001..008: real booking eligibility, tenant isolation, defaul
         ['QA-RECEIPT-'+uuid(),legacyCompanion,member,'QA-'+uuid(),'synthetic/'+uuid(),'image/jpeg']);
       assert.equal((await get('select '+s+'.booking_benefit_in_scope($1) v',[legacyCompanion])).v,false);
       assert.deepEqual(await items(legacyCompanion),[]);
+    });
+    await scopeTest.test('AC448-013 actual booking edit and completion revalidate formerly eligible held ticket without consuming it',async()=>{
+      const held='Q-'+uuid().slice(0,12);
+      const heldEvent=(await get('insert into '+s+".event_tickets(event_ticket_id,title,ticket_type,status,created_by,updated_by) values($1,'QA held before edit','coupon','active','system','system') returning id",['ACT-'+uuid()])).id;
+      await h.db.query('insert into '+s+".event_ticket_claims(claim_id,event_ticket_id,member_id,ticket_type,ticket_title) values($1,$2,$3,'coupon','QA held before edit')",[held,heldEvent,member]);
+      assert.equal((await get('select '+s+".booking_ticket_matches_services($1,$2,'event',$3) eligible",[reassign,member,held])).eligible,true);
+      await h.db.query('insert into '+s+".booking_benefit_selections(booking_id,member_id,benefit_kind,benefit_ref,title_snapshot,status) values($1,$2,'event',$3,'QA held before edit','pending')",[reassign,member,held]);
+      const before=(await get('select updated_at::text v from '+s+'.bookings where id=$1',[reassign])).v;
+      const memberLine=(await get('select line_user_id from '+s+'.members where id=$1',[member])).line_user_id;
+      // Follow the actual configuration and edit writer, not a direct
+      // participant-row mutation. No configured designation means this
+      // ordinary appointment edit is allowed.
+      await h.db.query('update '+s+".booking_settings set primary_technician_ids='{}' where id=1");
+      await get('select ('+s+'.update_group_booking_request_v2($1,$2,$3,$4,$5,$6,$7,$8,$9)).id id',
+        [reassign,before,memberLine,'BOOK-'+uuid(),member,reassignDay,'10:00',JSON.stringify(reassignItems(ordinary)),'']);
+      const edited=await get('select status,technician_id from '+s+'.bookings where id=$1',[reassign]);
+      assert.deepEqual(edited,{status:'pending',technician_id:ordinary});
+      await h.db.query('update '+s+'.booking_settings set primary_technician_ids=$1 where id=1',['{'+[tech,second].join(',')+'}']);
+      assert.equal((await get('select '+s+".booking_ticket_matches_services($1,$2,'event',$3) eligible",[reassign,member,held])).eligible,false);
+      assert.equal((await get('select used_at from '+s+'.event_ticket_claims where claim_id=$1',[held])).used_at,null);
+      const version=(await get('update '+s+".bookings set status='confirmed' where id=$1 returning updated_at::text v",[reassign])).v;
+      // Invoke the existing tenant completion transaction, including the
+      // normal pre-debit reconciliation; no external notification delivery.
+      await get('select '+s+'.complete_booking_with_benefits_request($1,$2,$3,$4) result',[reassign,version,'U'+'8'.repeat(32),'QA synthetic complete']);
+      const final=await get('select status from '+s+'.bookings where id=$1',[reassign]);
+      assert.equal(final.status,'completed');
+      assert.equal((await get('select status from '+s+'.booking_benefit_selections where booking_id=$1 and benefit_ref=$2',[reassign,held])).status,'cancelled');
+      assert.equal((await get('select used_at from '+s+'.event_ticket_claims where claim_id=$1',[held])).used_at,null);
+      assert.equal((await get('select service_minutes from '+s+'.booking_completion_settlements where booking_id=$1',[reassign])).service_minutes,0,'ordinary completion preserves existing original service-minute policy');
+      await assert.rejects(get('select '+s+'.complete_booking_with_benefits_request($1,$2,$3,$4) result',[reassign,version,'U'+'8'.repeat(32),'QA synthetic repeat']),/BOOKING_CONFLICT|INVALID_BOOKING_TRANSITION/);
+      assert.equal((await get('select count(*)::int n from '+s+'.booking_completion_settlements where booking_id=$1',[reassign])).n,1);
     });
     await scopeTest.test('AC448-005 future provision and restricted execution stay intact',async()=>{
       const created=await h.approve('U'+'3'.repeat(32),'required-offers-'+uuid().slice(0,8));
