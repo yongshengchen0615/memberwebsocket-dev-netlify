@@ -2521,10 +2521,10 @@
       return !required.length || required.some((value) => bookingServiceTypes.has(value.toLocaleLowerCase('zh-Hant-TW')));
     };
     // A zero remaining allowance is exhausted. Only a zero maximum means unlimited.
-    const available = (max, remaining) => Number.isInteger(remaining)
+    const dailyAllowance = (max, remaining) => Number.isInteger(remaining)
       ? Math.max(0, Math.min(remaining, Number(max) || remaining)) : Number(max) || null;
-    const eventLimit = available(catalog.eventTicketMaxPerDay, catalog.eventTicketRemaining);
-    const pointLimit = available(catalog.pointTicketMaxPerRedemption, catalog.pointTicketRemaining);
+    const eventLimit = dailyAllowance(catalog.eventTicketMaxPerDay, catalog.eventTicketRemaining);
+    const pointLimit = dailyAllowance(catalog.pointTicketMaxPerRedemption, catalog.pointTicketRemaining);
 
     els.bookingAdminCrudModalBody.innerHTML = '<form class="booking-admin-form"><p class="booking-admin-time">可新增、移除或更換這筆預約要使用的票券。管理端只能選擇會員已持有且目前可用的票券；尚未領取的活動票券不會由管理端代領。</p><div data-booking-benefit-summary class="booking-admin-time"></div><div data-booking-benefit-rows style="display:grid;gap:10px"></div><div data-modal-message class="form-message hidden"></div><div class="booking-admin-modal-actions"><button data-cancel class="button button-outline" type="button">取消</button><button class="button button-dark" type="submit">儲存預約票券</button></div></form>';
     const form = els.bookingAdminCrudModalBody.querySelector('form');
