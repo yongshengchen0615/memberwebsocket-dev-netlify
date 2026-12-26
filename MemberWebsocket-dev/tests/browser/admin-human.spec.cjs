@@ -2978,3 +2978,39 @@ test('AC505-072 — admin phone exposes all designated choices without forcing t
  await form.getByRole('button',{name:'確認登記',exact:true}).click();await expect(form).toBeHidden();
  expect(calls(info.fixture,'admin.booking.phone.create').at(-1).payload.participants.map(row=>row.technicianId)).toEqual(['tech-3','tech-2']);
 });
+
+test('AC505-076 — snapshot manual review requires an explicit choice among multiple designated technicians and accepts C then B',async({page:p},info)=>{
+  await p.setViewportSize?.({width:390,height:844});
+  info.fixture.settings.primaryTechnicianIds=['tech-1','tech-2'];
+  info.fixture.settings.maxPartySize=2;
+  info.fixture.technicians.push({technicianId:'tech-3',name:'QA ordinary C',sortOrder:2,isActive:true,updatedAt:version});
+  await seedAccessible(p,info.fixture);
+  const people=p.locator('[data-snapshot-participant]');
+  const first=people.nth(0).locator('[data-technician-select]');
+  await expect(first).toHaveValue('');
+  await expect(first.locator('option[value="tech-2"]')).toContainText('活動專屬技師');
+  await selectSnapshotService(p);
+  await fill(p,'accessibleAdminDate',today());await fill(p,'accessibleAdminTime','10:03');
+  await click(p,'accessibleAdminSubmit');
+  await expect(p.locator('#accessibleAdminModal')).toBeVisible();
+  expect(calls(info.fixture,'admin.booking.receipt.register')).toHaveLength(0);
+  await p.getByRole('button',{name:'增加第二位預約人',exact:true}).click();
+  await expect(people).toHaveCount(2);
+  await people.nth(0).locator('summary').click();
+  await first.selectOption('tech-3');
+  await people.nth(1).locator('summary').click();
+  await people.nth(1).locator('[data-technician-select]').selectOption('tech-2');
+  const row=people.nth(1).locator('[data-service-id="service-1"]');
+  const trigger=people.nth(1).locator('.booking-service-category').filter({has:p.locator('[data-service-id="service-1"]')}).locator('.service-category-trigger');
+  if(typeof p.setViewportSize==='function' && await trigger.isVisible() && await trigger.getAttribute('aria-expanded')==='false')await trigger.click();
+  await row.getByRole('button',{name:/增加/}).click();
+  await expect(row.locator('[data-service-check]')).toBeChecked();
+  await click(p,'accessibleAdminSubmit');
+  await expect(p.locator('#accessibleAdminModal')).toBeHidden();
+  const writes=calls(info.fixture,'admin.booking.receipt.register');
+  expect(writes).toHaveLength(1);
+  expect(writes[0].payload.participants).toEqual([
+    {technicianId:'tech-3',memberNote:'',items:[{serviceId:'service-1',minutes:30,quantity:1}]},
+    {technicianId:'tech-2',memberNote:'',items:[{serviceId:'service-1',minutes:30,quantity:1}]}
+  ]);
+});

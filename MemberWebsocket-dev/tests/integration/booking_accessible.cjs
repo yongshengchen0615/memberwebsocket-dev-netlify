@@ -353,3 +353,52 @@ test('AC-SNAPSHOT-FIFTH-004: only a linked completed booking offers correction, 
     assert.equal(captured.current(),false,'switching back must not reactivate the previous intent');
   }finally{w.dispatchEvent(new w.Event('pagehide'));w.close();}
 });
+
+
+test('AC505-075 snapshot manual review selects an explicit alternate activity-exclusive technician without defaulting to the first',async()=>{
+  const dom=new JSDOM('<section id="bookingAdminQueuePanel"></section>',{url:'https://example.test/admin/',runScripts:'outside-only',pretendToBeVisual:true});
+  const w=dom.window;const registrations=[];
+  try{
+    w.HTMLElement.prototype.scrollIntoView=function(){};
+    const receipt={receiptId:'BR-multi',updatedAt:'2026-12-03T00:00:00Z',memberName:'Fixture',memberCode:'M',createdAt:'2026-12-03T00:00:00Z'};
+    w.MemberSystem={getSession:()=>({config:{},idToken:'admin-fixture'}),request:async(c,t,token,action,payload)=>{
+      if(action.endsWith('.url'))return {signedUrl:'https://example.test/receipt.jpg'};
+      if(action.endsWith('.options'))return {
+        services:[{id:'service',title:'Body',service_type:'body',duration_minutes:30}],
+        bookings:[],primaryTechnicianConfigured:true,primaryTechnicianId:'tech-a',primaryTechnicianIds:['tech-a','tech-b'],
+        requirePrimaryTechnician:true,maxPartySize:2,technicians:[
+          {technicianId:'tech-a',name:'A'},{technicianId:'tech-b',name:'B'},{technicianId:'tech-c',name:'C'}
+        ],
+        rewardRules:[],benefitCatalog:{items:[]},currentBenefits:[],currentBookingServiceIds:[],currentBookingStatus:''
+      };
+      if(action.endsWith('.register')){registrations.push(payload);return {bookingId:'fixture',settlement:{serviceMinutes:0,rewards:[]}};}
+      return {submissions:[],accessibleRecords:[]};
+    }};
+    w.eval(read('booking/service-type-color.js'));w.eval(read('booking/service-category-picker.js'));w.eval(read('admin/booking-accessible-admin.js'));await tick();
+    w.dispatchEvent(new w.CustomEvent('admin:accessible-receipts-updated',{detail:{submissions:[receipt]}}));
+    w.document.querySelector('#accessibleAdminQueueList button').click();await tick();
+    const d=w.document, form=d.getElementById('accessibleAdminForm');
+    const cards=()=>[...d.querySelectorAll('[data-snapshot-participant]')];
+    const tech=card=>card.querySelector('[data-technician-select]');
+    const chooseService=card=>{const node=card.querySelector('[data-service-check]');node.checked=true;node.dispatchEvent(new w.Event('change'));};
+    const submit=async()=>{form.dispatchEvent(new w.Event('submit',{cancelable:true}));await tick();};
+    assert.equal(tech(cards()[0]).value,'','required multi configuration must not silently choose A');
+    assert.match(tech(cards()[0]).querySelector('option[value="tech-b"]').textContent,/活動專屬技師/);
+    chooseService(cards()[0]);
+    d.getElementById('accessibleAdminDate').value='2020-01-01';
+    d.getElementById('accessibleAdminTime').value='10:03';
+    await submit();
+    assert.equal(registrations.length,0,'no explicitly selected designation must not submit');
+    d.querySelector('.participant-add-button').click();
+    assert.equal(cards().length,2);
+    tech(cards()[0]).value='tech-c';
+    tech(cards()[1]).value='tech-b';
+    chooseService(cards()[1]);
+    await submit();
+    assert.equal(registrations.length,1,'manual C first, explicitly designated B second is eligible');
+    assert.deepEqual(JSON.parse(JSON.stringify(registrations[0].participants)),[
+      {technicianId:'tech-c',memberNote:'',items:[{serviceId:'service',minutes:30,quantity:1}]},
+      {technicianId:'tech-b',memberNote:'',items:[{serviceId:'service',minutes:30,quantity:1}]}
+    ]);
+  }finally{w.dispatchEvent(new w.Event('pagehide'));w.close();}
+});
