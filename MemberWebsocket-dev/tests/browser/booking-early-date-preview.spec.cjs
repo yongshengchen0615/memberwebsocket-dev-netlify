@@ -1210,6 +1210,7 @@ for(const group of [false,true])test('R3 native original booking '+(group?'group
    await page.locator('#calendarGrid [data-date="'+h.open+'"]').click();
    await page.locator('#startDayBookingButton').click();
    await expect(page.locator('[data-participant-note="0"]')).toHaveValue('');
+   await expect(page.locator('#servicePicker .service-category-trigger').first()).toHaveAttribute('aria-expanded','false');
    await page.locator('#servicePicker .service-category-trigger').first().click();
    await page.getByRole('button',{name:'增加 腳底服務'}).click();
    await expect.poll(()=>page.evaluate(()=>fixtureSlotStreams.some(f=>!f.aborted()))).toBe(true);
