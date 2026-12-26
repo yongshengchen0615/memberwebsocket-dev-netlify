@@ -12,7 +12,7 @@ test.beforeAll(async () => {
     const url = new URL(req.url, 'http://localhost');
     if (url.pathname === '/pointcard-ticket-scope-fixture') {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end('<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><span id="ticketSummary"></span><div id="ticketList"></div><script src="/ticket-booking-choice.js"></script><script src="/ticket-live-location.js"></script><script src="/points/pointcard-ticket-overview.js"></script></html>');
+      res.end('<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/points/styles.css"><link rel="stylesheet" href="/points/pointcard-ticket-overview.css"><link rel="stylesheet" href="/ticket-booking-selections.css"><span id="ticketSummary"></span><div id="ticketList"></div><script src="/ticket-booking-choice.js"></script><script src="/ticket-live-location.js"></script><script src="/points/pointcard-ticket-overview.js"></script></html>');
       return;
     }
     if (url.pathname === '/functions/v1/pointcard-extension-api') {
@@ -27,7 +27,7 @@ test.beforeAll(async () => {
     if (!file.startsWith(root + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
       res.writeHead(404); res.end(); return;
     }
-    res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' });
+    res.writeHead(200, { 'Content-Type': file.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8' });
     res.end(fs.readFileSync(file));
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -126,7 +126,7 @@ test('R3 native points redemption uses the original ticket, confirmed-booking se
  await page.locator('[data-live-location-button]').click();await expect(confirm).toBeEnabled();
  await confirm.click();await expect(page.locator('[data-batch-title]')).toContainText('模擬使用完成');
  expect(await page.evaluate(()=>window.qaGpsRequests)).toBe(0);expect(writes).toEqual([]);
- await confirm.click();await expect(page.locator('#ticketBatchModal')).toBeHidden();await expect(checkbox).toBeChecked();
+ await confirm.click();await expect(page.locator('#ticketBatchModal')).toBeHidden();await expect(page.locator('#ticketBatchModal')).toHaveCSS('display','none');await expect(checkbox).toBeChecked();
  await page.evaluate(()=>{qaSnapshot.cardDetails['card-a'].tickets[0].requiresLocation=false;PointCardTicketOverview.renderSnapshot(qaSnapshot);});
  await page.locator('.ticket-overview-use').click();await booking.selectOption('booking-a');await confirm.click();
  await expect(page.locator('[data-batch-message]')).toContainText('隔離正常核銷測試');expect(writes).toHaveLength(1);
@@ -137,5 +137,5 @@ test('R3 native point redemption closes when live booking eligibility disappears
  await page.locator('[data-ticket-select="ticket-a"]').check();await page.locator('.ticket-overview-use').click();
  await expect(page.locator('#ticketBatchModal')).toBeVisible();
  await page.evaluate(()=>{qaSnapshot.cardDetails['card-a'].tickets[0].eligibleBookings=[];PointCardTicketOverview.renderSnapshot(qaSnapshot);});
- await expect(page.locator('#ticketBatchModal')).toBeHidden();await expect(page.locator('[data-ticket-select="ticket-a"]')).toBeDisabled();
+ await expect(page.locator('#ticketBatchModal')).toBeHidden();await expect(page.locator('#ticketBatchModal')).toHaveCSS('display','none');await expect(page.locator('[data-ticket-select="ticket-a"]')).toBeDisabled();
 });
