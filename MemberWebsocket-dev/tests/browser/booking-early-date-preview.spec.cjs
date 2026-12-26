@@ -1358,7 +1358,8 @@ test('R3 booking genuine 使用教學入口 uses original controls, blocks direc
   await expect(page.locator('#memberPractice')).toBeHidden();
   const shell=page.locator('.app-shell');await expect(shell).toBeVisible();await expect(shell).toHaveJSProperty('inert',false);
   // Same authenticated synthetic session, genuine gateway: the practice fence must stop the request before it reaches the fixture.
-  expect(await page.evaluate(async()=>{const session=BookingSystem.getSession();if(!session)throw Error('Missing synthetic member session');try{await BookingSystem.request(session.config,'booking',session.idToken,'user.booking.group.create',{});return 'unexpected request';}catch(error){return error?.code;}})).toBe('PRACTICE_ONLY');
+  expect(await page.evaluate(async()=>{const session=BookingSystem.getSession();if(!session)throw Error('Missing synthetic member session');const results=[];for(const action of ['user.booking.group.create','user.booking.create']){try{await BookingSystem.request(session.config,'booking',session.idToken,action,{});results.push('unexpected request');}catch(error){results.push(error?.code);}}return results;})).toEqual(['PRACTICE_WRITE_DISABLED','PRACTICE_ONLY']);
+  expect(h.requests.filter(x=>/user\.booking\.(?:group\.)?create/.test(x.action))).toEqual([]);
   await page.locator('#calendarGrid [data-date="'+h.open+'"]').click();
   await page.locator('#startDayBookingButton').click();
   const first=page.locator('.participant-card[data-participant-index="0"]');
