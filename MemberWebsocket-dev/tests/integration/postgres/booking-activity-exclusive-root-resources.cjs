@@ -91,5 +91,27 @@ test('AC505-063 actual PG17 root workbench saves ordered settings with existing 
   await activate();assert.equal((await physical(ordinary)).is_active,false);assert.deepEqual(await drafts(),[]);
   assert.deepEqual((await one(`select primary_technician_ids from ${B}.booking_settings`)).primary_technician_ids,[foreign]);
  });
+ await t.test('AC505-081 root booking day edit read has all ordered designations under the same verified shop',async()=>{
+  // Use the actual root authorization and date projection, not a stub. Other
+  // technician mutation setup is irrelevant to this read-only entrypoint.
+  const techAccess=migration('20261215071500_root_native_booking_technician_edit.sql');
+  await h.db.exec(techAccess.slice(techAccess.indexOf('create function platform_private.root_booking_tech_access('),techAccess.indexOf('create function public.platform_root_native_booking_technicians_update(')));
+  for(const s of [A,B])await h.db.exec('alter table '+s+'.booking_participants add column if not exists gender text');
+  await h.db.exec(migration('20261215220000_root_native_booking_edit_list.sql'));
+  try{await h.db.exec(migration('20261226041000_booking_activity_exclusive_admin_edits.sql'));}catch(e){if(e.code!=='ENOENT')throw e;}
+  const foreignToken='f'.repeat(64);
+  await query('insert into platform_private.root_native_workbench_sessions(session_hash,actor,issued_at,tenant_id,surface,expires_at) values($1,$2,clock_timestamp(),$3,\'admin\',clock_timestamp()+interval \'5 minutes\')',[foreignToken,h.root,b.id]);
+  const read=(slug=a.slug,hash=token)=>h.db.transaction(async tx=>{
+   await tx.exec('set local role service_role');
+   return (await tx.query('select public.platform_root_native_booking_edit_list($1,$2,$3) result',[slug,hash,'2026-12-26'])).rows[0].result;
+  });
+  const value=await read();
+  assert.equal(value.primaryTechnicianId,first);
+  assert.deepEqual(value.primaryTechnicianIds,[first,second]);
+  assert.equal(value.settings.requirePrimaryTechnician,true);
+  assert.deepEqual((await read(b.slug,foreignToken)).primaryTechnicianIds,[foreign]);
+  await assert.rejects(read(b.slug,token),/WORKBENCH_SESSION_INVALID/);
+  for(const role of ['anon','authenticated'])assert.equal((await one("select has_function_privilege($1,'public.platform_root_native_booking_edit_list(text,text,date)','execute') allowed",[role])).allowed,false);
+ });
  }finally{await h.db.close();}
 });

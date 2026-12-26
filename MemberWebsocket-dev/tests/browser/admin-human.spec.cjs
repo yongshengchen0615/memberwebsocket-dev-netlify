@@ -3046,3 +3046,80 @@ test('AC505-076 — snapshot manual review requires an explicit choice among mul
     {technicianId:'tech-2',memberNote:'',items:[{serviceId:'service-1',minutes:30,quantity:1}]}
   ]);
 });
+
+
+test('AC505-078 — single manual booking retains alternate designation B and allows a compatible designated reassignment',async({page:p},info)=>{
+  seedBooking(info.fixture,'confirmed');
+  Object.assign(info.fixture.settings,{requirePrimaryTechnician:true,primaryTechnicianId:'tech-1',primaryTechnicianIds:['tech-1','tech-2']});
+  Object.assign(info.fixture.technicians[0],{gender:'male'});Object.assign(info.fixture.technicians[1],{gender:'female'});
+  info.fixture.technicians.push({technicianId:'tech-3',name:'QA ordinary C',isActive:true,sortOrder:2,gender:'female'});
+  info.fixture.bookings[0].technicianId='tech-2';
+  info.fixture.groups['booking-1']={partySize:1,participants:[
+    {position:1,gender:'female',technicianId:'tech-2',technicianName:'QA B',items:info.fixture.bookings[0].items},
+  ]};
+  await booking(p,'bookingAdminQueueSubtab');
+  await p.locator('[data-booking-filter="confirmed"]').click();
+  const card=await expandGeneralBooking(p);
+  await card.getByRole('button',{name:'修改此位技師'}).click();
+  const select=p.locator('[data-participant-technician]');
+  await expect(select).toHaveValue('tech-2');
+  await expect(select).toBeEnabled();
+  await expect(select.locator('option[value="tech-1"]')).toHaveCount(1);
+  await expect(select.locator('option[value="tech-3"]')).toHaveCount(0);
+  await expect(select.locator('option[value=""]')).toHaveCount(0);
+  await select.selectOption('tech-1');
+  await p.locator('#bookingAdminCrudModal button[type="submit"]').click();
+  await expect(p.locator('#bookingAdminCrudModal')).toBeHidden();
+  expect(calls(info.fixture,'admin.booking.participants.technicians.update')).toHaveLength(1);
+  expect(calls(info.fixture,'admin.booking.participants.technicians.update')[0].payload.participants).toEqual([{position:1,technicianId:'tech-1'}]);
+});
+test('AC505-079 — single alternate B actual compatible female service is not hidden by first designated A',async({page:p},info)=>{
+  seedBooking(info.fixture,'confirmed');
+  Object.assign(info.fixture.settings,{requirePrimaryTechnician:true,primaryTechnicianId:'tech-1',primaryTechnicianIds:['tech-1','tech-2']});
+  Object.assign(info.fixture.technicians[0],{gender:'male',allowedServiceIds:['service-1']});
+  Object.assign(info.fixture.technicians[1],{gender:'female',allowedServiceIds:['service-1','service-2']});
+  info.fixture.services[1].femaleRequiresFemaleTechnician=true;
+  info.fixture.bookings[0].technicianId='tech-2';
+  info.fixture.groups['booking-1']={partySize:1,participants:[
+    {position:1,gender:'female',technicianId:'tech-2',technicianName:'QA B',items:[{...info.fixture.bookings[0].items[0],serviceId:'service-2'}]},
+  ]};
+  await booking(p,'bookingAdminQueueSubtab');
+  await p.locator('[data-booking-filter="confirmed"]').click();
+  const card=await expandGeneralBooking(p);
+  await card.getByRole('button',{name:'修改此位項目'}).click();
+  const modal=p.locator('#bookingAdminCrudModal'),rows=modal.locator('[data-participant-item-rows]');
+  await expect(rows.locator('input[value="service-2"]')).toBeChecked();
+  await modal.locator('[data-cancel]').click();
+  expect(calls(info.fixture,'admin.booking.participants.items.update')).toHaveLength(0);
+  await card.getByRole('button',{name:'修改此位技師'}).click();
+  const select=modal.locator('[data-participant-technician]');
+  await expect(select).toHaveValue('tech-2');
+  await expect(select.locator('option[value="tech-1"]')).toHaveCount(0);
+  await modal.locator('[data-cancel]').click();
+  expect(calls(info.fixture,'admin.booking.participants.technicians.update')).toHaveLength(0);
+});
+test('AC505-080 — manual group editing permits ordinary C while alternate B remains, but cannot remove last designation',async({page:p},info)=>{
+  seedBooking(info.fixture,'confirmed');
+  Object.assign(info.fixture.settings,{requirePrimaryTechnician:true,primaryTechnicianId:'tech-1',primaryTechnicianIds:['tech-1','tech-2']});
+  info.fixture.technicians.push({technicianId:'tech-3',name:'QA ordinary C',isActive:true,sortOrder:2},{technicianId:'tech-4',name:'QA ordinary D',isActive:true,sortOrder:3});
+  info.fixture.bookings[0].technicianId='tech-2';
+  info.fixture.groups['booking-1']={partySize:2,participants:[
+    {position:1,gender:'male',technicianId:'tech-3',technicianName:'QA C',items:info.fixture.bookings[0].items},
+    {position:2,gender:'male',technicianId:'tech-2',technicianName:'QA B',items:info.fixture.bookings[0].items},
+  ]};
+  await booking(p,'bookingAdminQueueSubtab');
+  await p.locator('[data-booking-filter="confirmed"]').click();
+  const card=await expandGeneralBooking(p);
+  await card.getByRole('button',{name:'修改此位技師'}).first().click();
+  const modal=p.locator('#bookingAdminCrudModal');
+  await modal.locator('[data-participant-technician]').selectOption('tech-4');
+  await modal.locator('button[type="submit"]').click();
+  await expect(modal).toBeHidden();
+  expect(calls(info.fixture,'admin.booking.participants.technicians.update')).toHaveLength(1);
+  expect(calls(info.fixture,'admin.booking.participants.technicians.update')[0].payload.participants).toEqual([{position:1,technicianId:'tech-4'},{position:2,technicianId:'tech-2'}]);
+  await card.getByRole('button',{name:'修改此位技師'}).nth(1).click();
+  await modal.locator('[data-participant-technician]').selectOption('tech-3');
+  await modal.locator('button[type="submit"]').click();
+  await expect(modal.locator('[data-modal-message]')).toContainText('活動專屬技師');
+  expect(calls(info.fixture,'admin.booking.participants.technicians.update')).toHaveLength(1);
+});
