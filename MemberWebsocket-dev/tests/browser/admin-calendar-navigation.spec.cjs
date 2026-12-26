@@ -192,7 +192,7 @@ test('AC-TECH-CAL: technician calendar displays all leave names read-only, with 
   await page.route(host.base+'/functions/v1/booking-admin-api',async route=>{
     const data=route.request().postDataJSON();
     if(data.action!=='admin.booking.technician-leave.calendar')return route.fallback();
-    if(data.scope==='primary')return route.fulfill({json:{ok:true,data:{scope:'primary',technicianLeaves:[]}}});
+    if(data.scope==='activity-exclusive')return route.fulfill({json:{ok:true,data:{scope:data.scope,technicianIds:[],technicianLeaves:[]}}});
     expect(data.business).toBe('shop-a');
     expect(data.idToken).toBe('local-fixture');
     expect(Object.keys(data).sort()).toEqual(['action','business','clientType','endDate','idToken','startDate']);
@@ -265,7 +265,7 @@ test('AC-TECH-CAL: returning to the technician calendar picks up leave saved in 
   await page.route(host.base+'/functions/v1/booking-admin-api',async route=>{
     const data=route.request().postDataJSON();
     if(data.action!=='admin.booking.technician-leave.calendar')return route.fallback();
-    if(data.scope==='primary')return route.fulfill({json:{ok:true,data:{scope:'primary',technicianLeaves:[]}}});
+    if(data.scope==='activity-exclusive')return route.fulfill({json:{ok:true,data:{scope:data.scope,technicianIds:[],technicianLeaves:[]}}});
     reads++;
     expect(data.business).toBe('shop-a');
     return route.fulfill({json:{ok:true,data:{technicianLeaves:leaves}}});
@@ -305,10 +305,75 @@ test('AC-TECH-CAL: returning to the technician calendar picks up leave saved in 
   expect(reads).toBe(3);
 });
 
+for (const width of [320, 1280]) test('AC505 booking month and day show only this merchant’s activity-exclusive leave at ' + width + 'px', async ({page}, info) => {
+  await page.setViewportSize({width,height:900});
+  await page.clock.setFixedTime(new Date('2026-12-04T12:00:00+08:00'));
+  const date='2026-12-06';
+  const leave=(number)=>({
+    technicianId:'10000000-0000-4000-8000-0000000000'+number,
+    displayName:number+'號技師',startDate:date,endDate:date,
+  });
+  const a=[leave('10'),leave('37')], other=leave('56'), b=leave('88');
+  const reads=[];
+  await page.route(host.base+'/fixture.js',async route=>{
+    const response=await route.fetch();
+    await route.fulfill({response,body:(await response.text()).replace("const config={supabaseUrl:", "const config={business:'shop-a',supabaseUrl:")});
+  });
+  await page.route(host.base+'/functions/v1/booking-admin-api',async route=>{
+    const body=route.request().postDataJSON();
+    if(body.action!=='admin.booking.technician-leave.calendar')return route.fallback();
+    const ok=data=>route.fulfill({json:{ok:true,data}});
+    if(!body.scope)return ok({technicianLeaves:[other,...a]});
+    expect(body).not.toHaveProperty('technicianIds');
+    expect(body.idToken).toBe('local-fixture');
+    reads.push([body.business,body.scope]);
+    if(body.scope!=='activity-exclusive')return ok({scope:'primary',technicianLeaves:[a[0]]});
+    const rows=body.business==='shop-b'?[b]:a;
+    return ok({scope:body.scope,technicianIds:rows.map(row=>row.technicianId),technicianLeaves:[...rows].reverse()});
+  });
+  await openScopedTechnician(page,info);
+  await expect(page.locator('#technicianLeaveCalendarWorkspace')).toContainText(other.displayName);
+  await page.locator('#bookingTab').click();
+  const calendar=page.locator('#bookingOverviewCalendarWorkspace');
+  const day=calendar.locator('article[data-booking-calendar-date="'+date+'"]');
+  const markers=day.locator('[data-calendar-technician-leave] span');
+  for(const theme of ['light','dark']){
+    await page.evaluate(value=>window.LumenTheme.set(value),theme);
+    await expect(page.locator('html')).toHaveAttribute('data-theme',theme);
+    await expect(markers).toHaveText(a.map(row=>'活動專屬技師休假 · '+row.displayName));
+    await expect(markers.last()).toBeVisible();
+    await expect(calendar).not.toContainText(other.displayName);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    await day.locator('button[data-booking-calendar-date]').click();
+    await expect(calendar.locator('.calendar-technician-leave-day .calendar-time-label')).toHaveText('活動專屬技師休假');
+    await expect(calendar.locator('.calendar-technician-leave-names li')).toHaveText(a.map(row=>row.displayName));
+    await expect(calendar).not.toContainText(other.displayName);
+    await calendar.locator('[data-calendar-month-view]').click();
+  }
+  expect(reads.length).toBeGreaterThan(0);
+  expect(reads.every(([business,scope])=>business==='shop-a'&&scope==='activity-exclusive')).toBe(true);
+  // Reuse the same month and DOM so a cache keyed only by date cannot pass.
+  const previousNames=await page.evaluate(()=>{
+    const {config,idToken}=window.MemberSystem.getSession();
+    config.business='shop-b';
+    window.MemberAdminSession.establish(config,idToken);
+    window.BusinessWorkspace.apply({business:{slug:'shop-b',name:'商家 B'},features:{membership:true,booking:true,technician:true}});
+    const oldNames=document.querySelector('#bookingOverviewCalendarWorkspace').textContent;
+    window.dispatchEvent(new Event('member-admin:booking-calendar-opened'));
+    return oldNames;
+  });
+  expect(previousNames).not.toMatch(/10號技師|37號技師|56號技師/);
+  await expect(markers).toHaveText(['活動專屬技師休假 · '+b.displayName]);
+  expect(reads.at(-1)).toEqual(['shop-b','activity-exclusive']);
+  await day.locator('button[data-booking-calendar-date]').click();
+  await expect(calendar.locator('.calendar-technician-leave-names li')).toHaveText([b.displayName]);
+  await expect(calendar).not.toContainText(/10號技師|37號技師|56號技師/);
+});
+
 test('booking calendar shows only the paired primary leave alongside bookings, never offers a holiday editor',async({page},info)=>{
   await page.clock.setFixedTime(new Date('2026-12-04T12:00:00+08:00'));
-  let legacy=false;
-  let legacyReads=0;
+  let fault=null;
+  let faultReads=0;
   await page.route(host.base+'/fixture.js',async route=>{
     const response=await route.fetch();
     await route.fulfill({response,body:(await response.text()).replace("const config={supabaseUrl:", "const config={business:'shop-a',supabaseUrl:")});
@@ -316,19 +381,22 @@ test('booking calendar shows only the paired primary leave alongside bookings, n
   await page.route(host.base+'/functions/v1/booking-admin-api',async route=>{
     const data=route.request().postDataJSON();
     if(data.action!=='admin.booking.technician-leave.calendar')return route.fallback();
-    if(data.scope!=='primary')return route.fulfill({json:{ok:true,data:{technicianLeaves:[]}}});
+    if(data.scope!=='activity-exclusive')return route.fulfill({json:{ok:true,data:{technicianLeaves:[]}}});
     expect(data.business).toBe('shop-a');
-    if(legacy) legacyReads++;
-    const date=legacy ? '2027-01-05' : '2026-12-06';
-    const row={technicianId:'p',displayName:legacy?'舊版回傳勿顯示':'王技師',startDate:date,endDate:date,reason:'不應顯示'};
-    return route.fulfill({json:{ok:true,data:{...(!legacy?{scope:'primary'}:{}),technicianLeaves:[row]}}});
+    if(fault){
+      faultReads++;
+      if(fault.unavailable)return route.fulfill({status:503,json:{ok:false,error:{code:'UNAVAILABLE'}}});
+      return route.fulfill({json:{ok:true,data:fault}});
+    }
+    const row={technicianId:'p',displayName:'王技師',startDate:'2026-12-06',endDate:'2026-12-06',reason:'不應顯示'};
+    return route.fulfill({json:{ok:true,data:{scope:'primary',technicianLeaves:[row]}}});
   });
   await openScopedTechnician(page, info);
   await page.locator('#bookingTab').click();
   const workspace=page.locator('#bookingOverviewCalendarWorkspace');
   await workspace.locator('[data-calendar-month-picker]').fill('2026-12');
   const day=workspace.locator('article[data-booking-calendar-date="2026-12-06"]');
-  await expect(day.locator('[data-calendar-technician-leave]')).toHaveText('主要技師休假 · 王技師');
+  await expect(day.locator('[data-calendar-technician-leave]')).toHaveText('活動專屬技師休假 · 王技師');
   await page.evaluate(()=>window.dispatchEvent(new CustomEvent('member-admin:booking-snapshot',{detail:{bookings:[
     {bookingId:'qa-active-booking',bookingDate:'2026-12-06',startTime:'10:00',endTime:'11:00',memberDisplayName:'保留既有預約',status:'confirmed'}
   ]}})));
@@ -339,12 +407,28 @@ test('booking calendar shows only the paired primary leave alongside bookings, n
   await expect(workspace.locator('[data-calendar-add],[data-calendar-create]')).toHaveCount(0);
   await expect(page.locator('#bookingStoreHolidayCreate')).toHaveCount(0);
   await expect(page.locator('#calendarEditorModal')).toBeHidden();
-  legacy=true;
   await workspace.locator('[data-calendar-view-select]').selectOption('month');
-  await workspace.locator('[data-calendar-month-picker]').fill('2027-01');
-  await expect.poll(()=>legacyReads).toBe(1);
-  await expect(workspace.locator('[data-calendar-technician-leave]')).toHaveCount(0);
-  await expect(workspace).not.toContainText('舊版回傳勿顯示');
+  const id='10000000-0000-4000-8000-000000000010',other='10000000-0000-4000-8000-000000000099';
+  const scope='activity-exclusive';
+  for(const [index,reply] of [
+    {}, {fullRoster:true}, {scope}, {scope,technicianIds:[other]}, {scope,technicianIds:['p']}, {unavailable:true},
+  ].entries()){
+    const month='2027-0'+(index+1), date=month+'-05';
+    const row={technicianId:reply.technicianIds?.[0]==='p'?'p':id,displayName:'舊版回傳勿顯示',startDate:date,endDate:date};
+    const technicianLeaves=reply.fullRoster?[row,{...row,technicianId:other,displayName:'整店名冊'}]:[row];
+    fault=reply.fullRoster?{technicianLeaves}:{...reply,technicianLeaves};
+    const response=page.waitForResponse(r=>r.url()===host.base+'/functions/v1/booking-admin-api' &&
+      r.request().postDataJSON().action==='admin.booking.technician-leave.calendar' &&
+      r.request().postDataJSON().scope===scope);
+    await workspace.locator('[data-calendar-month-picker]').fill(month);
+    await (await response).finished();
+    await expect(workspace.locator('[data-calendar-technician-leave]')).toHaveCount(0);
+    await workspace.locator('button[data-booking-calendar-date="'+date+'"]').click();
+    await expect(workspace.locator('.calendar-technician-leave-names')).toHaveCount(0);
+    await expect(workspace).not.toContainText(/舊版回傳勿顯示|整店名冊/);
+    await workspace.locator('[data-calendar-month-view]').click();
+    expect(faultReads).toBe(index+1);
+  }
 });
 
 test('booking calendar reloads a discarded same-month request and refreshes when the tab is visible again', async ({page},info)=>{
@@ -359,7 +443,7 @@ test('booking calendar reloads a discarded same-month request and refreshes when
   await page.route(endpoint,async route=>{
     const data=route.request().postDataJSON();
     if(data.action!=='admin.booking.technician-leave.calendar')return route.fallback();
-    if(data.scope!=='primary')return route.fulfill({json:{ok:true,data:{technicianLeaves:[]}}});
+    if(data.scope!=='activity-exclusive')return route.fulfill({json:{ok:true,data:{technicianLeaves:[]}}});
     if(trackPrimary) reads++;
     if(trackPrimary && reads===1) await hiddenGate;
     return route.fulfill({json:{ok:true,data:{scope:'primary',technicianLeaves:[{
@@ -369,7 +453,7 @@ test('booking calendar reloads a discarded same-month request and refreshes when
   await openScopedTechnician(page,info);
   trackPrimary=true;
   const primaryResponse=page.waitForResponse(r=>r.url()===endpoint &&
-    r.request().postDataJSON()?.action==='admin.booking.technician-leave.calendar' && r.request().postDataJSON()?.scope==='primary');
+    r.request().postDataJSON()?.action==='admin.booking.technician-leave.calendar' && r.request().postDataJSON()?.scope==='activity-exclusive');
   await page.locator('#bookingTab').click();
   try {
     await expect.poll(()=>reads).toBe(1);
@@ -383,11 +467,11 @@ test('booking calendar reloads a discarded same-month request and refreshes when
   await page.locator('#bookingTab').click();
   await expect.poll(()=>reads).toBe(2);
   const holiday=page.locator('#bookingOverviewCalendarGrid article[data-booking-calendar-date="2026-12-06"] [data-calendar-technician-leave]');
-  await expect(holiday).toHaveText('主要技師休假 · 王技師');
+  await expect(holiday).toHaveText('活動專屬技師休假 · 王技師');
   expect(reads).toBe(2);
   displayName='陳技師';
   await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
-  await expect(holiday).toHaveText('主要技師休假 · 陳技師');
+  await expect(holiday).toHaveText('活動專屬技師休假 · 陳技師');
   expect(reads).toBe(3);
 });
 

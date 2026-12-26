@@ -2392,7 +2392,7 @@ test('native root confirms a fresh same-merchant pending booking without a merch
  }finally{await h.db.close();}
 });
 
-async function openRootPending(page, {onRead, onConfirm, onDayCopy, onCancellation, onStatusRecords, onRecordDetail, onFrontdeskPublic, onTechnicians, onServiceItems, onEditList, onRegistration, onCompletion, onNoShow, onNoShowRestore, onDirectCancel, onBenefitsList, onBenefitsUpdate, onCorrection, onRisk, onSnapshot, catalog, resources, pricePublishing = false, featureOverrides = {}, failRisk = false, rejectTest = false, bookingSummary = null, syncRevision = null, relayRevision = null, onRelayRooms = null, shop = 'native-booking-confirm-ui'} = {}) {
+async function openRootPending(page, {onRead, onConfirm, onDayCopy, onLeaveCalendar, onCancellation, onStatusRecords, onRecordDetail, onFrontdeskPublic, onTechnicians, onServiceItems, onEditList, onRegistration, onCompletion, onNoShow, onNoShowRestore, onDirectCancel, onBenefitsList, onBenefitsUpdate, onCorrection, onRisk, onSnapshot, catalog, resources, pricePublishing = false, featureOverrides = {}, failRisk = false, rejectTest = false, bookingSummary = null, syncRevision = null, relayRevision = null, onRelayRooms = null, shop = 'native-booking-confirm-ui'} = {}) {
  const reason={id:'custom_11111111-1111-4111-8111-111111111111',label:'暫時無法安排'};
  const calls=[], id='70000000-0000-4000-8000-000000000021', updatedAt='2099-01-01T00:00:00.000Z';
  const modifiedId='70000000-0000-4000-8000-000000000022';
@@ -2426,6 +2426,7 @@ async function openRootPending(page, {onRead, onConfirm, onDayCopy, onCancellati
   expect(b).not.toHaveProperty('idToken');
   if(b.action==='admin.bootstrap')return ok({authorization:'platform-root',business:{slug:shop,name:'測試商家'},
    role:'總管理員',features,...(syncRevision?{syncRevision:syncRevision()}:{}),...(relayRevision?{relayDeliveryRevision:relayRevision()}:{}),...(bookingSummary?{bookingSummary:bookingSummary({confirmed})}:{}),memberPage:{page:1,pageSize:100,total:0,totalPages:1},stats:{},members:[],tierSettings:[],cards:[],tickets:[],eventTickets:[],calendarItems:[],messagePresets:[]});
+  if(b.action==='admin.booking.technician-leave.calendar'&&onLeaveCalendar)return onLeaveCalendar({r,ok,body:b,shop});
   if(b.action==='admin.booking.relay.sent-rooms'&&onRelayRooms)return onRelayRooms({r,ok,body:b});
   if(b.action==='admin.sync.status'&&relayRevision)return ok({revision:syncRevision?.()||'native',relayDeliveryRevision:relayRevision()});
   if(b.action==='platform.native-line.get')return ok({authorization:'platform-root',permissions:{memberLineSettings:true},
@@ -2639,6 +2640,49 @@ async function openRootCalendarDate(page,date,{tap=false}={}) {
  else await day.click();
  await expect(calendar.locator('[data-calendar-day-view]')).toBeVisible();
 }
+test('AC505 native root booking calendar requests activity-exclusive leave for its own workbench',async({page})=>{
+ const date='2026-12-06';
+ await page.clock.setFixedTime(new Date('2026-12-04T12:00:00+08:00'));
+ const rows=['10','37'].map(number=>({
+  technicianId:'10000000-0000-4000-8000-0000000000'+number,
+  displayName:number+'號技師',startDate:date,endDate:date,
+ }));
+ const {calls}=await openRootPending(page,{
+  shop:'shop-a',featureOverrides:{technician:true},
+  onLeaveCalendar:({r,ok,body})=>{
+   expect(new URL(r.request().url()).pathname).toBe('/functions/v1/platform-api');
+   if(body.scope!=='activity-exclusive')return ok({technicianLeaves:[{...rows[0],displayName:'未標範圍的名冊'}]});
+   return ok({scope:body.scope,technicianIds:rows.map(row=>row.technicianId),technicianLeaves:rows});
+  },
+  onEditList:({ok})=>ok({bookings:[],groups:{}}),
+ });
+ const calendar=page.locator('#bookingOverviewCalendarWorkspace');
+ const cell=calendar.locator('article[data-booking-calendar-date="'+date+'"]');
+ for(const width of [320,1280]){
+  await page.setViewportSize({width,height:900});
+  for(const theme of ['light','dark']){
+   await page.evaluate(value=>window.LumenTheme.set(value),theme);
+   await expect(page.locator('html')).toHaveAttribute('data-theme',theme);
+   const markers=cell.locator('[data-calendar-technician-leave] span');
+   await expect(markers).toHaveText(rows.map(row=>'活動專屬技師休假 · '+row.displayName));
+   await expect(markers.last()).toBeVisible();
+   await expect(calendar).not.toContainText('未標範圍的名冊');
+   await cell.locator('button[data-booking-calendar-date]').click();
+   await expect(calendar.locator('.calendar-technician-leave-day .calendar-time-label')).toHaveText('活動專屬技師休假');
+   await expect(calendar.locator('.calendar-technician-leave-names li')).toHaveText(rows.map(row=>row.displayName));
+   await expect(calendar.locator('[data-calendar-add],[data-calendar-create]')).toHaveCount(0);
+   await calendar.locator('[data-calendar-month-view]').click();
+  }
+ }
+ const reads=calls.filter(c=>c.action==='admin.booking.technician-leave.calendar');
+ expect(reads).toHaveLength(1);
+ for(const read of reads){
+  expect(read).toMatchObject({business:'shop-a',surface:'admin',scope:'activity-exclusive'});
+  expect(read).not.toHaveProperty('technicianIds');
+ }
+ expect(await page.evaluate(()=>Boolean(window.testMerchantLiffUsed))).toBe(false);
+});
+
 test('AC-ROOT-CALENDAR-PARITY: shared calendar replaces duplicate root controls',async({page})=>{
  const {card,calls,queueReads}=await openRootPending(page,{
   onEditList:({ok,id,updatedAt,body})=>ok({bookings:[{bookingId:id,updatedAt,status:'pending',
