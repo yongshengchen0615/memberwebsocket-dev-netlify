@@ -106,11 +106,13 @@ async function serviceMinutesTotal(supabase: SupabaseClient, memberId: string): 
   if (result.error) throw new ApiError(500, "DATABASE_ERROR", "會員服務時間暫時無法讀取。");
   return Number(result.data?.[0]?.total_minutes || 0);
 }
-function tierPresentations(settings: any[]): Json[] {
+function tierPresentations(settings: any[], includeMonthlyThresholds = false): Json[] {
   return settings.map((row: any) => ({
     tier_key: asText(row.tier_key, 20),
     tier_label: asText(row.tier_label, 40),
     style_key: asText(row.style_key, 24),
+    ...(includeMonthlyThresholds ? { required_service_minutes: Number.isSafeInteger(row.required_service_minutes)
+      && row.required_service_minutes >= 0 ? row.required_service_minutes : null } : {}),
     show_monthly_privileges: row.show_monthly_privileges !== false,
     point_tickets_per_use: Number(row.point_tickets_per_use || 0),
     event_tickets_per_day: Number(row.event_tickets_per_day || 0),
@@ -528,7 +530,7 @@ async function monthlyTierBenefits(supabase: SupabaseClient, member: any): Promi
     activities: activityRows,
     showTickets,
     showActivities,
-    tierSettings: tierPresentations(settings),
+    tierSettings: tierPresentations(settings, true),
   });
 }
 
