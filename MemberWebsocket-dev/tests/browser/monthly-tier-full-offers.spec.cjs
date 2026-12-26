@@ -127,14 +127,14 @@ for (const width of [320,1280]) {
     await page.locator('summary').click();
     await expect(page.locator('.member-monthly-privilege-title')).toHaveText('階級特權');
     await expect(page.locator('.member-monthly-privilege-item dt')).toHaveText([
-      '最遠線上預約','會員活動服務時數加成','好友預約服務時數加成','會員活動額外獎勵點數'
+      '最遠線上預約','會員活動服務時數加成','回饋好友時數','會員活動額外獎勵點數'
     ]);
     const activity = page.locator('.member-monthly-privilege-item').filter({hasText:'會員活動服務時數加成'});
-    const friend = page.locator('.member-monthly-privilege-item').filter({hasText:'好友預約服務時數加成'});
+    const friend = page.locator('.member-monthly-privilege-item').filter({hasText:'回饋好友時數'});
     await expect(activity.locator('details')).toHaveCount(1);
     await expect(friend.locator('details')).toHaveCount(1);
     await expect(page.locator('.member-monthly-privilege-value')).toHaveText([
-      '45 天','+25%','+20%','+2 點'
+      '45 天','設定值 +25%','設定值 +20%','設定值 +2 點'
     ]);
     await expect(activity.locator('details')).not.toHaveAttribute('open');
     await expect(friend.locator('details')).not.toHaveAttribute('open');
@@ -142,10 +142,15 @@ for (const width of [320,1280]) {
     await page.keyboard.press('Enter');
     await expect(activity.locator('details p')).toBeVisible();
     await expect(activity.locator('details p')).toContainText('符合會員活動條件');
+    await expect(activity.locator('.member-monthly-privilege-example')).toHaveCount(3);
+    await expect(activity.locator('.member-monthly-privilege-example').first()).toContainText('階級累積 75 分鐘');
     await expect(friend.locator('details')).not.toHaveAttribute('open');
     await friend.locator('summary').click();
     await expect(friend.locator('details p')).toBeVisible();
     await expect(friend.locator('details p')).toContainText('推薦人');
+    await expect(friend.locator('details p')).toContainText('未設定活動專屬技師時不發放');
+    await expect(friend.locator('.member-monthly-privilege-example')).toContainText('推薦人額外累積 12 分鐘');
+    await expect(page.locator('.member-monthly-privilege-examples')).toHaveCount(4);
     await activity.locator('summary').click();
     await expect(activity.locator('details p')).toBeHidden();
     await expect(friend.locator('details p')).toBeVisible();

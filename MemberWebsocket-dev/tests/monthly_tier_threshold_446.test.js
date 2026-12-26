@@ -1,0 +1,189 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+// This file lives under validation for the baseline red check, then is copied
+// unchanged into the repository's normal regression tests (root detection is path-based).
+const root=fs.existsSync(path.join(__dirname,'../member/monthly-tier-benefits.js'))?path.join(__dirname,'..'):path.join(__dirname,'../MemberWebsocket-dev');
+const {loadCatalogue,database}=require(path.join(root,'tests/helpers/monthly-catalogue.cjs'));
+const source=fs.readFileSync(path.join(root,'member/monthly-tier-benefits.js'),'utf8');
+const tierRows=[
+ {tier_key:'general',tier_label:'銅級會員',required_service_minutes:0},
+ {tier_key:'silver',tier_label:'銀級會員',required_service_minutes:600},
+ {tier_key:'gold',tier_label:'金級會員',required_service_minutes:1800},
+ {tier_key:'platinum',tier_label:'白金會員',required_service_minutes:3600}
+];
+const own=(extra={})=>({lineUserId:'synthetic-member-a',status:'active',tierKey:'general',tier:'銅級會員',profileComplete:true,membershipRequired:false,
+ tierProgress:{serviceMinutesTotal:480,currentRequiredServiceMinutes:0,nextTierKey:'silver',nextTierLabel:'銀級會員',nextRequiredServiceMinutes:600,remainingServiceMinutes:120,isHighestTier:false},...extra});
+const tiers=tierRows.map(r=>({key:r.tier_key,label:r.tier_label,requiredServiceMinutes:r.required_service_minutes,offers:[]}));
+test('AC446-001: read-only actual catalogue exposes merchant thresholds without private totals or invented defaults',async()=>{
+ const api=await loadCatalogue();
+ const a=database({rows:{membership_tier_settings:tierRows},errorTable:'member_service_minute_totals'});
+ const result=await api.monthlyTierBenefits(a,{id:'synthetic-a'});
+ assert.deepEqual(Array.from(result.tiers,t=>t.requiredServiceMinutes),[0,600,1800,3600]);
+ assert.deepEqual(a.calls.sort(),['calendar_items','event_tickets','membership_tier_settings']);
+ const b=database({rows:{membership_tier_settings:[
+  {tier_key:'gold',required_service_minutes:900},
+  {tier_key:'general',required_service_minutes:null},
+  {tier_key:'silver',required_service_minutes:-1},
+  {tier_key:'platinum',required_service_minutes:1.25}
+ ]}});
+ assert.deepEqual(Array.from((await api.monthlyTierBenefits(b,{id:'synthetic-b'})).tiers,t=>t.requiredServiceMinutes),[null,null,900,null]);
+});
+function harness(data={month:'2026-11',tiers}){
+ const nodes={},requests=[],listeners={};
+ class Node {
+  constructor(tag){this.tagName=tag.toUpperCase();this.children=[];this.dataset={};this.attributes={};this.textContent='';this.hidden=false;this.className='';this.classList={add:x=>this.className+=' '+x};}
+  append(...xs){for(const x of xs){x.parentElement=this;this.children.push(x);}}
+  replaceChildren(...xs){this.children=[];this.append(...xs);}
+  setAttribute(k,v){this.attributes[k]=String(v);}
+  removeAttribute(k){delete this.attributes[k];}
+  querySelectorAll(q){const ownProgress=q==='[data-member-monthly-own-progress]';const match=n=>ownProgress?Object.hasOwn(n.dataset,'memberMonthlyOwnProgress'):q.startsWith('.')&&n.className.split(' ').includes(q.slice(1));const out=[];const walk=n=>{for(const child of n.children){if(match(child))out.push(child);walk(child);}};walk(this);return out;}
+  querySelector(q){return this.querySelectorAll(q)[0]||null;}
+ }
+ const root=new Node('details');root.open=true;root.addEventListener=(name,fn)=>listeners[name]=fn;
+ for(const [selector,tag]of Object.entries({'[data-member-monthly-tier-overview]':'div','[data-member-monthly-tier-tabs]':'div','[data-member-monthly-tier-status]':'p','[data-member-monthly-tier-month]':'span','[data-member-monthly-tier-teaser]':'small','[data-member-monthly-tier-reload]':'button'})){
+  nodes[selector]=new Node(tag);root.append(nodes[selector]);
+ }
+ const badge=new Node('span'),label=new Node('span');label.className='member-monthly-heading-tier-name';badge.append(label);nodes['[data-member-monthly-current-tier]']=badge;root.append(badge);
+ root.querySelector=selector=>nodes[selector]||Node.prototype.querySelector.call(root,selector);
+ const window={BusinessContext:{slug:'shop-a'},MemberSystem:{request:(...args)=>{requests.push(args);return Promise.resolve(data);}},BookingSystem:{monthlyTierBenefits:(...args)=>{requests.push(args);return Promise.resolve(data);}}};
+ vm.runInNewContext(source,{document:{createElement:tag=>new Node(tag)},window,Date,Intl,Promise,JSON,Set,WeakMap,String,Number,Error,Object});
+ const config={supabaseUrl:'https://fixture.supabase.co',business:'shop-a'};
+ const bind=(profile,surface='member')=>window.MemberMonthlyTierBenefits.bind(root,config,'synthetic-token',profile,surface);
+ const tabList=()=>nodes['[data-member-monthly-tier-tabs]'].children;
+ const progress=()=>root.querySelectorAll('[data-member-monthly-own-progress]').filter(n=>!n.hidden).map(n=>n.textContent);
+ return {root,nodes,window,bind,requests,tabList,progress,query:q=>root.querySelectorAll(q)};
+}
+test('AC446-002: each tier threshold and only own next difference are visible in minutes; cache updates own progress without extra reads',async()=>{
+ const h=harness();await h.bind(own());
+ assert.deepEqual(h.query('.member-monthly-tab-threshold').map(n=>n.textContent),['門檻 0 分鐘','門檻 600 分鐘','門檻 1800 分鐘','門檻 3600 分鐘']);
+ assert.deepEqual(h.progress(),['距 銀級會員 還差 120 分鐘','距 銀級會員 還差 120 分鐘']);
+ assert.match(h.tabList()[0].attributes['aria-label'],/門檻 0 分鐘.*還差 120 分鐘/);
+ h.tabList()[2].onclick();assert.deepEqual(h.progress(),['距 銀級會員 還差 120 分鐘']);
+ await h.bind(own({tierProgress:{...own().tierProgress,serviceMinutesTotal:510,remainingServiceMinutes:90}}));
+ assert.deepEqual(h.progress(),['距 銀級會員 還差 90 分鐘']);
+ assert.equal(h.requests.length,1,'same open catalogue must not refetch merely for own progress');
+ assert.match(h.tabList()[0].attributes['aria-label'],/還差 90 分鐘/);
+});
+test('AC446-003: highest, exact boundary, absent data and mismatched newer thresholds are safe',async()=>{
+ const highest=harness();await highest.bind(own({tierKey:'platinum',tier:'白金會員',tierProgress:{isHighestTier:true}}));
+ assert.deepEqual(highest.progress(),['已達最高階級','已達最高階級']);
+ const exact=harness();await exact.bind(own({tierProgress:{...own().tierProgress,serviceMinutesTotal:600,remainingServiceMinutes:0}}));
+ assert.deepEqual(exact.progress(),['已達 銀級會員 門檻，請重新整理確認','已達 銀級會員 門檻，請重新整理確認']);
+ const absent=harness({month:'2026-11',tiers:tiers.map(t=>({...t,requiredServiceMinutes:null}))});
+ await absent.bind(own({tierProgress:undefined}));assert.equal(absent.query('.member-monthly-tab-threshold').length,0);assert.deepEqual(absent.progress(),[]);
+ const changed=harness({month:'2026-11',tiers:tiers.map(t=>t.key==='silver'?{...t,requiredServiceMinutes:900}:t)});
+ await changed.bind(own());assert.deepEqual(changed.progress(),[],'do not mix older profile delta with newer merchant threshold');
+ const missingNext=harness({month:'2026-11',tiers:tiers.map(t=>t.key==='silver'?{...t,requiredServiceMinutes:null}:t)});
+ await missingNext.bind(own({tierProgress:{...own().tierProgress,nextRequiredServiceMinutes:0,remainingServiceMinutes:0}}));
+ assert.deepEqual(missingNext.progress(),[],'legacy default zero is not an explicitly configured next threshold');
+ const missingCurrent=harness({month:'2026-11',tiers:tiers.map(t=>t.key==='general'?{...t,requiredServiceMinutes:null}:t)});
+ await missingCurrent.bind(own());assert.deepEqual(missingCurrent.progress(),[],'legacy default zero is not a configured current threshold');
+ const missingHighest=harness({month:'2026-11',tiers:tiers.map(t=>t.key==='platinum'?{...t,requiredServiceMinutes:null}:t)});
+ await missingHighest.bind(own({tierKey:'platinum',tier:'白金會員',tierProgress:{isHighestTier:true}}));
+ assert.deepEqual(missingHighest.progress(),[],'an absent highest threshold cannot advertise completion');
+ const explicitZero=harness({month:'2026-11',tiers:tiers.map(t=>t.key==='silver'?{...t,requiredServiceMinutes:0}:t)});
+ await explicitZero.bind(own({tierProgress:{...own().tierProgress,nextRequiredServiceMinutes:0,remainingServiceMinutes:0}}));
+ assert.deepEqual(explicitZero.progress(),['已達 銀級會員 門檻，請重新整理確認','已達 銀級會員 門檻，請重新整理確認'],'explicit configured zero remains valid');
+});
+test('AC446-004: keyboard-friendly current tab data and disabled member rules retain scope on all five portals',async()=>{
+ for(const surface of ['member','points','event','calendar','booking']){
+  const h=harness();h.root.open=false;await h.bind(own(),surface);assert.equal(h.requests.length,0);
+  h.root.open=true;await h.bind(own(),surface);assert.equal(h.requests.length,1);assert.equal(h.tabList().length,4);
+  await h.bind(own({membershipTierEnabled:false}),surface);assert.equal(h.root.hidden,true);assert.equal(h.tabList().length,0);assert.equal(h.requests.length,1);
+ }
+});
+
+test('AC446-005: every configured tier privilege has a short example computed from its actual configured number',async()=>{
+ const perks={pointTicketsPerUse:2,eventTicketsPerDay:1,maxOnlineBookingDays:30,minOnlineBookingDays:0,
+  activityBonusPercent:20,friendBookingBonusPercent:17,companionBookingBonusPercent:17,activityBonusPoints:1};
+ const data={month:'2026-11',tiers:tiers.map(t=>({...t,privileges:perks}))};const h=harness(data);await h.bind(own());
+ const rows=h.query('.member-monthly-privilege-item');
+ const allText=n=>[n.textContent,...n.children.flatMap(allText)].filter(Boolean).join(' ');
+ assert.equal(rows.length,8);assert.equal(h.query('.member-monthly-privilege-examples').length,8);
+ const text=rows.map(allText);
+ assert.match(text[0],/持有 3 張.*本次最多 2 張/);
+ assert.match(text[1],/今天已使用 1 張.*今天不能再使用/);
+ assert.match(text[2],/最遠 30 天後/);assert.match(text[3],/最早今天/);
+ assert.match(text[4],/設定值 \+20%.*60 分鐘服務.*階級累積 72 分鐘.*90 分鐘服務.*階級累積 108 分鐘.*120 分鐘服務.*階級累積 144 分鐘/);
+ assert.match(text[5],/^回饋好友時數.*設定值 \+17%.*推薦人額外累積 10 分鐘/);
+ assert.match(text[6],/^好友同行加贈時數.*設定值 \+17%.*本人額外累積 10 分鐘/);
+ assert.match(text[7],/^會員活動額外獎勵點數.*設定值 \+1 點.*符合資格的集點卡 \+1 點/);
+ for(const x of text.slice(4))assert.match(x,/未設定活動專屬技師時不發放/);
+ assert.match(text[4],/階級累積分鐘/);
+ assert.match(text[5],/受邀好友自行預約活動專屬技師/);
+ assert.match(text[6],/第一位本人完成活動專屬技師服務.*非好友、爽約和取消不計/);
+ assert.equal(h.requests.length,1,'no additional read is made for examples');
+});
+test('AC446-006: absent setup is not presented as current entitlement; zero and hidden tier rules are unchanged',async()=>{
+ const perks={pointTicketsPerUse:0,eventTicketsPerDay:0,maxOnlineBookingDays:0,minOnlineBookingDays:0,
+  activityBonusPercent:0,friendBookingBonusPercent:10,companionBookingBonusPercent:10,activityBonusPoints:0};
+ const data={month:'2026-11',tiers:tiers.map(t=>({...t,privileges:perks}))};const h=harness(data);await h.bind(own());
+ assert.equal(h.query('.member-monthly-privilege-item').length,3);
+ assert.deepEqual(h.query('.member-monthly-privilege-value').map(n=>n.textContent),['0 天','設定值 +10%','設定值 +10%']);
+ const descriptions=h.query('.member-monthly-privilege-description');
+ assert.equal(descriptions.length,3);
+ assert.ok(descriptions.slice(1).every(n=>n.children[0].children[1].textContent.includes('未設定活動專屬技師時不發放')));
+ assert.ok(descriptions.slice(1).every(n=>!n.children[0].children[1].textContent.includes('目前已符合')));
+ const hidden=harness({month:'2026-11',tiers:tiers.map(t=>({...t,privileges:null}))});await hidden.bind(own());
+ assert.equal(hidden.query('.member-monthly-privilege-group').length,0);
+});
+
+test('AC446-007: actual monthly catalogue only describes granted modules, keeping standalone ticket limits and old tenants', async () => {
+  const api = await loadCatalogue();
+  const settings = {...tierRows[0], point_tickets_per_use:2, event_tickets_per_day:1,
+    max_online_booking_days:30, min_online_booking_days:0, activity_bonus_percent:20,
+    friend_booking_bonus_percent:10, companion_booking_bonus_percent:10, activity_bonus_points:1};
+  const rows = {
+    membership_tier_settings: [settings, {...tierRows[1], show_monthly_privileges:false}],
+    event_tickets: [{id:'ticket', title:'會員券', status:'active', ticket_type:'coupon', allowed_tier_keys:['general']}],
+    calendar_items: [{id:'activity', title:'活動', status:'active', item_type:'event', starts_on:'2026-11-01'}],
+  };
+  const labels = ['集點卡單次最多使用','每日最多使用活動票卷','最遠線上預約','最少提前預約',
+    '會員活動服務時數加成','回饋好友時數','好友同行加贈時數','會員活動額外獎勵點數'];
+  const all = {membership:true, booking:true, points:true, calendar:true, events:true};
+  for (const [features, visible, offers] of [
+    [{membership:true, booking:false, points:false, calendar:false, events:false}, [], []],
+    [{membership:true, points:true, events:true, booking:false}, [0,1], ['ticket']],
+    [{...all, calendar:false}, [0,1,2,3,5,6], ['ticket']],
+    [{...all, events:false}, [0,2,3,4,5,6,7], ['activity']],
+    [{...all, points:false}, [1,2,3,4,5,6], ['ticket','activity']],
+    [{membership:true, booking:true}, [2,3,5,6], []],
+    [all, [0,1,2,3,4,5,6,7], ['ticket','activity']],
+    [undefined, [0,1,2,3,4,5,6,7], ['ticket','activity']],
+  ]) {
+    api.tenant = {features};
+    const db = database({rows});
+    const result = await api.monthlyTierBenefits(db, {id:'synthetic-member-a'});
+    const h = harness(result);
+    await h.bind(own());
+    assert.deepEqual(h.query('.member-monthly-privilege-item').map(item=>item.children[0].textContent),
+      visible.map(i=>labels[i]), JSON.stringify(features));
+    assert.equal(h.query('.member-monthly-privilege-examples').length,visible.length);
+    if (features?.booking === false) {
+      for (const note of h.query('.member-monthly-privilege-explanation')) assert.doesNotMatch(note.children[1].textContent,/預約/);
+    }
+    assert.deepEqual(Array.from(result.tiers[0].offers, x=>x.kind), offers);
+    assert.equal(result.tiers[1].privileges, null);
+    assert.deepEqual(h.progress(), ['距 銀級會員 還差 120 分鐘','距 銀級會員 還差 120 分鐘']);
+    assert.equal(h.requests.length, 1);
+    assert.deepEqual(db.calls.sort(),['membership_tier_settings',
+      ...offers.map(kind=>kind === 'ticket' ? 'event_tickets' : 'calendar_items')].sort());
+  }
+});
+
+test('AC446-008: tier examples distinguish merchant caps, booking eligibility, month limits and credited minutes', async () => {
+  const {effectiveTicketCap} = await import('../supabase/functions/_shared/tier-ticket-category-limits.mjs');
+  const {latestBookingDate} = await import('../supabase/functions/_shared/booking-date-horizon.mjs');
+  assert.equal(effectiveTicketCap(1, 3), 1);
+  assert.equal(latestBookingDate('2026-11-29', 90, 1), '2026-12-31');
+  const privileges = {pointTicketsPerUse:3, eventTicketsPerDay:3, maxOnlineBookingDays:90, activityBonusPercent:20};
+  const h = harness({month:'2026-11', tiers:tiers.map(t=>({...t, privileges}))});
+  await h.bind(own());
+  const rules = h.query('.member-monthly-privilege-explanation').map(n=>n.children[1].textContent);
+  for (const rule of rules.slice(0,2)) {
+    assert.match(rule,/商家.*較低/);
+    assert.match(rule,/預約.*活動專屬技師/);
+  }
+  assert.match(rules[2],/月份.*較早/);
+  assert.match(rules[3],/不延長服務時間/);
+});
