@@ -2,6 +2,10 @@ const {test}=require('node:test');const assert=require('node:assert/strict');
 const fs=require('./helpers/edge-test-fs.cjs');const path=require('node:path');const vm=require('node:vm');
 const {stripTypeScriptTypes}=require('node:module');
 const memberTechnicianPolicy=require('../supabase/functions/_shared/member-booking-technician-policy.mjs');
+const bookingHorizonEnd=require('../supabase/functions/_shared/booking-date-horizon.mjs').latestBookingDate;
+const {normalizeBookingReminder}=require('../supabase/functions/_shared/booking-reminder-preference.mjs');
+const {formatBookingPhone}=require('../supabase/functions/_shared/booking-contact-phone.ts');
+const {localTimestamp}=require('../supabase/functions/_shared/booking-hours.ts');
 const primary='10000000-0000-4000-8000-000000000001',other='10000000-0000-4000-8000-000000000002',service='20000000-0000-4000-8000-000000000001';
 const store='00000000-0000-4000-8000-000000000010',ordinary='10000000-0000-4000-8000-000000000003';
 for(const slug of ['booking-group-api','booking-group-slots-api']) {
@@ -9,7 +13,7 @@ for(const slug of ['booking-group-api','booking-group-slots-api']) {
  const code=stripTypeScriptTypes(source.replace(/^import .*;\r?\n/gm,''));
  const policyCode=fs.readFileSync(path.join(__dirname,'../supabase/functions/_shared/booking-technician-eligibility.mjs'),'utf8').replace(/^export /gm,'');
  const {bookingTechnicianViolation,memberOnsiteViolation}=vm.runInNewContext(policyCode+'\n({bookingTechnicianViolation,memberOnsiteViolation})');
- const handlers=vm.runInNewContext(code+'\n({normalizeGroup, slots, '+(slug==='booking-group-api'?'createBooking, updateBooking, memberBootstrap':'')+'})',{Deno:{env:{get:()=>''},serve(){}},TextEncoder,AbortSignal,bookingTechnicianViolation,memberOnsiteViolation,businessContext:()=>null,...memberTechnicianPolicy});
+ const handlers=vm.runInNewContext(code+'\n({normalizeGroup, slots, '+(slug==='booking-group-api'?'createBooking, updateBooking, memberBootstrap':'')+'})',{Deno:{env:{get:()=>''},serve(){}},TextEncoder,AbortSignal,bookingTechnicianViolation,memberOnsiteViolation,businessContext:()=>null,bookingHorizonEnd,normalizeBookingReminder,formatBookingPhone,localTimestamp,...memberTechnicianPolicy});
  const actual=handlers.normalizeGroup;
  const normalize=(client,body)=>slug==='booking-group-api'?actual(client,{id:'member-verified'},body):actual(client,body);
  function db(required=true,primaryId=primary,allowOnsite=undefined,restricted=false,multi=undefined) {
@@ -27,6 +31,24 @@ for(const slug of ['booking-group-api','booking-group-slots-api']) {
   }};
  }
  const body=technicianId=>({requirePrimaryTechnician:false,participants:[{technicianId,gender:'male',items:[{serviceId:service,quantity:1}]}]});
+ if(slug==='booking-group-api')test('AC505-060 actual member create and update submit verified ownership and selected B, ignoring forged identity',async()=>{
+  const member={id:'member-verified',booking_allowed_technician_ids:[other,ordinary],booking_require_primary_technician:true};
+  const identity={lineUserId:'U-verified'},client=db(true,primary,true,false,[primary,other]);
+  const stop=Error('stop after real writer dispatch'),calls=[],filters=[];
+  const originalRpc=client.rpc.bind(client),originalFrom=client.from.bind(client);
+  client.rpc=async(name,args)=>{if(name.endsWith('_benefits_reminder_v2')){calls.push([name,args]);throw stop;}return originalRpc(name,args);};
+  const bookingId='40000000-0000-4000-8000-000000000001',day='2098-02-04',stamp='2098-01-01T00:00:00Z';
+  client.from=table=>{if(table!=='bookings')return originalFrom(table);
+   const q={select(){return q;},eq(key,value){filters.push([key,value]);return q;},
+    maybeSingle(){return Promise.resolve({data:{contact_source:'member',booking_date:day,start_at:day+'T20:00:00',status:'confirmed',roster_civil_date:true},error:null});}};return q;};
+  const input={...body(other),bookingDate:day,startTime:'20:00',requestId:'BOOK-505-WRITE-UI',memberId:'forged-member',tenantId:'forged-shop',primaryTechnicianId:primary};
+  await assert.rejects(handlers.createBooking(client,identity,member,input),e=>e===stop);
+  await assert.rejects(handlers.updateBooking(client,identity,member,{...input,bookingId,expectedUpdatedAt:stamp}),e=>e===stop);
+  assert.deepEqual(calls.map(([name])=>name),['create_group_booking_with_benefits_reminder_v2','update_group_booking_with_benefits_reminder_v2']);
+  for(const [,args] of calls){assert.equal(args.p_member_id,'member-verified');assert.equal(args.p_participants[0].technicianId,other);assert.equal(Object.hasOwn(args,'p_tenant_id'),false);}
+  assert.equal(calls[1][1].p_actor,'U-verified');
+  assert.deepEqual(filters,[['id',bookingId],['member_id','member-verified']]);
+ });
  test(slug+' AC505-056 required multi designation checks first member only and preserves authorized roster and gender',async()=>{
   const member={id:'member-verified',booking_allowed_technician_ids:[other,ordinary],booking_require_primary_technician:null};
   const standard={id:'member-verified'};

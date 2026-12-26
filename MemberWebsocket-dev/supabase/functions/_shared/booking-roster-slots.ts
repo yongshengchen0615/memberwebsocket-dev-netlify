@@ -16,6 +16,13 @@ export async function readBookingRosterSlots(s:SupabaseClient,g:any,date:string,
   defaultInterval:number,ErrorType:SlotError,errorFromDb:(error:any)=>Error) {
   const ids=g.activeTechnicians.map((row:any)=>String(row.id));
   if (!ids.length) return [];
+  const primaryRequired=g.cfg.require_primary_technician!==false;
+  const multipleExclusive=Array.isArray(g.cfg.primary_technician_ids)&&g.cfg.primary_technician_ids.length>1;
+  const selectedFirst=String(g.staffParticipants[0]?.technicianId||'');
+  // The request's normalized first participant already passed membership,
+  // designation and gender rules; never let a companion own that clock.
+  if(primaryRequired&&multipleExclusive&&(!g.cfg.primary_technician_ids.includes(selectedFirst)||g.primaryId!==selectedFirst||!ids.includes(selectedFirst)))return [];
+  const primaryClock=primaryRequired?(multipleExclusive?selectedFirst:String(g.cfg.primary_technician_id||'')):'';
   for (const participant of g.staffParticipants) {
     if (participant.technicianId) continue;
     const violation=bookingTechnicianViolation(participant,null,participant.services);
@@ -56,9 +63,7 @@ export async function readBookingRosterSlots(s:SupabaseClient,g:any,date:string,
   for (const row of legacy.data||[]) if(row.id!==excluded) record(parentsByTech,row);
   const namedSingle=g.staffParticipants.length===1 ? g.staffParticipants[0].technicianId : null;
   const shiftCalendar=buildTechnicianAvailability(shiftResult.data,{requireShift:true});
-  const primaryRequired=g.cfg.require_primary_technician!==false;
-  // A designated technician only owns the booking clock when required.
-  const primaryClock=primaryRequired ? String(g.cfg.primary_technician_id||'') : '';
+  // The configured/selected technician only owns the booking clock when required.
   const source=(shiftResult.data?.schedules||[]).filter((row:any)=>!primaryClock||row.technicianId===primaryClock);
   const hasOpeningCoverage=rosterOpeningCoverage({schedules:source,vacations:shiftResult.data?.vacations},date);
   const buffers=new Map<string,number>((shiftResult.data?.schedules||[]).map((row:any)=>[

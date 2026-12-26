@@ -218,3 +218,26 @@ test('each shift overrun is bounded and only extends an appointment begun before
  data.vacations.push({technicianId:'N',startDate:'2098-02-05',endDate:'2098-02-05'});
  assert.ok(!(await starts('N')).includes('23:30'),'overruns never consume leave dates');
 });
+
+test('AC505-058 real slot preview uses selected second exclusive clock and retains occupancy guards',async()=>{
+ const {readBookingRosterSlots}=await import('../supabase/functions/_shared/booking-roster-slots.ts');
+ const date='2098-02-04',ts=time=>date+'T'+time+':00';
+ const A='10000000-0000-4000-8000-000000000001',B='10000000-0000-4000-8000-000000000002',C='10000000-0000-4000-8000-000000000003';
+ const shifts=[{technicianId:B,workStartTime:'22:00',workEndTime:'02:00'},{technicianId:C,workStartTime:'22:00',workEndTime:'02:00'}];
+ const phone=[{id:'phone',start_at:ts('22:30'),end_at:ts('23:00')}];
+ const reserved=[{booking_id:'held',technician_id:B,start_at:ts('00:00'),end_at:ts('00:45')}];
+ const calls=[];
+ const client={rpc:async(name,args)=>{calls.push([name,args]);return {data:{schedules:shifts,vacations:[]}};},
+  from:table=>{const q={data:table==='booking_participant_reservations'?reserved:[]};for(const k of ['select','gte','lte','eq','limit','in'])q[k]=()=>q;
+   q.like=()=>{q.data=phone;return q;};return q;}};
+ const person=(id,gender='male')=>({durationMinutes:30,technicianId:id,gender,services:[{female_requires_female_technician:true}]});
+ const cfg={require_primary_technician:true,primary_technician_id:A,primary_technician_ids:[A,B],slot_interval_minutes:30};
+ const g={cfg,primaryId:B,duration:40,staffParticipants:[person(B,'female'),person(C)],activeTechnicians:[{id:B,gender:'female'},{id:C,gender:'male'}]};
+ const starts=async(input)=>(await readBookingRosterSlots(client,input,date,'',0,30,Error,Error)).map(s=>s.startTime);
+ const v=await starts(g);
+ assert.ok(v.includes('01:00')&&v.includes('23:00'),'B owns actual overnight and evening slots');
+ assert.ok(!v.includes('00:30')&&!v.includes('22:00')&&!v.includes('22:30'),'named hold and shopwide phone fence remain');
+ assert.deepEqual(calls[0],['platform_technician_booking_availability',{p_technician_ids:[B,C],p_date:date}]);
+ assert.deepEqual(await starts({...g,staffParticipants:[person(C),person(B,'female')]}),[],'companion B does not satisfy the selected first member');
+ assert.deepEqual(await starts({...g,cfg:{...cfg,primary_technician_ids:undefined}}),[],'legacy required scalar does not silently widen');
+});
