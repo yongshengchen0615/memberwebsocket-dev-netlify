@@ -501,3 +501,26 @@ html[data-theme="dark"] .frontdesk-page .frontdesk-modal-backdrop{
  outline:3px solid var(--fd-primary);
  outline-offset:2px;
 }
+
+/* This standalone portal does not load theme.css. Scope booking colors to
+   individual records, keeping the workload tabs and action colors independent. */
+.frontdesk-page [data-booking-tone="pending"] {
+ --booking-tone-bg:#fff4d9; --booking-tone-border:#a07923; --booking-tone-ink:#765817;
+}
+.frontdesk-page [data-booking-tone="no_show"] {
+ --booking-tone-bg:#f9dedc; --booking-tone-border:#b45444; --booking-tone-ink:#9c3d31;
+}
+html[data-theme="dark"] .frontdesk-page [data-booking-tone="pending"] {
+ --booking-tone-bg:#2b2617; --booking-tone-border:#bd9c48; --booking-tone-ink:#e5c675;
+}
+html[data-theme="dark"] .frontdesk-page [data-booking-tone="no_show"] {
+ --booking-tone-bg:#3b1916; --booking-tone-border:#d27969; --booking-tone-ink:#ff9f90;
+}
+.frontdesk-page [data-booking-tone],
+.frontdesk-page .frontdesk-card[data-booking-tone]:focus-within,
+.frontdesk-page .frontdesk-card[data-booking-tone] :is(.frontdesk-badge,.frontdesk-participant,.frontdesk-note) {
+ background-color:var(--booking-tone-bg);
+ border-color:var(--booking-tone-border);
+ color:var(--booking-tone-ink);
+}
+.frontdesk-page .frontdesk-original-booking[data-booking-tone] p {color:inherit}

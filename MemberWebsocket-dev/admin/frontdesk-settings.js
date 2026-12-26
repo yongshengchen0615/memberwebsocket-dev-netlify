@@ -115,7 +115,13 @@
           day:'2-digit', hour:'2-digit', minute:'2-digit', hour12:false });
     };
     const displayStatus = value => ({pending:'待確認',confirmed:'已確認',
-      rejected:'已拒絕',cancelled:'已取消',completed:'已完成'}[value] || '其他狀態');
+      rejected:'已拒絕',cancelled:'已取消',completed:'已完成',no_show:'爽約'}[value] || '其他狀態');
+    // A staff action and its two current bookings have separate states.
+    function markHistoryTone(section, booking, status) {
+      if (!booking) return;
+      if (status === 'no_show' || (status === 'pending' && !booking.cancellationPending &&
+          booking.reviewKind !== 'modification')) section.dataset.bookingTone = status;
+    }
     const rejectionText = value => ({
       technician_leave:'技師請假',
       unrecorded_phone_booking:'該時段已被現場人員預約但未登記'
@@ -194,13 +200,19 @@
           card.append(node('p', '處理時間：' + formatActionAt(record.actionAt)));
           card.append(node('p', '處理人員：' + String(record.actorName || '櫃檯人員')));
           if (statusKey === 'rejected') card.append(node('p', '拒絕原因：' + (booking?.rejectionReasonLabel || rejectionText(record.rejectionReason))));
+          const current = node('section', '', 'frontdesk-history-current');
+          markHistoryTone(current, booking, record.currentStatus);
           if (record.currentStatus && record.currentStatus !== statusKey)
-            card.append(node('p', '目前狀態：' + displayStatus(record.currentStatus) + '（與當時操作不同）',
+            current.append(node('p', '目前狀態：' + displayStatus(record.currentStatus) + '（與當時操作不同）',
               'frontdesk-history-state'));
-          bookingDetails(card, booking);
+          bookingDetails(current, booking);
+          card.append(current);
           if (statusKey === 'rejected' && record.phoneBooking) {
             const replacement = node('section', '', 'frontdesk-history-replacement');
             replacement.append(node('h5', '後續登記的現場／電話預約'));
+            markHistoryTone(replacement, record.phoneBooking, record.phoneBooking.status);
+            if (replacement.dataset.bookingTone)
+              replacement.append(node('p', '目前狀態：' + displayStatus(record.phoneBooking.status), 'frontdesk-history-state'));
             bookingDetails(replacement, record.phoneBooking);
             card.append(replacement);
           }

@@ -2296,6 +2296,10 @@
     const category = String(record.recordCategory || '');
     const article = document.createElement('article');
     article.className = `member-record-item category-${category}`;
+    if (category === 'bookings') {
+      const status = memberRecordSubcategory(record, category);
+      if (status === 'pending' || status === 'no_show') article.dataset.bookingTone = status;
+    }
     const feature = {pointCards:'points',eventTickets:'events',calendar:'calendar',bookings:'booking',testAutomation:'testing'}[category];
     article.dataset.businessRequires = feature ? 'membership ' + feature : 'membership';
 
@@ -3739,9 +3743,10 @@
     button.type = 'button';
     button.className = `admin-calendar-booking status-${booking.status}`;
     if (booking.cancellationRequestedAt && booking.status !== 'completed') button.classList.add('has-cancellation-request');
+    if (booking.status === 'pending' && !booking.cancellationRequestedAt) button.dataset.bookingTone = 'pending';
     button.dataset.adminBookingId = booking.bookingId;
     const time = booking.startTime || '—';
-    button.textContent = `${time} ${booking.memberDisplayName || booking.memberCode || '會員'}`;
+    button.textContent = (button.dataset.bookingTone ? '待確認 ' : '') + `${time} ${booking.memberDisplayName || booking.memberCode || '會員'}`;
     const details = [operationalBookingStatusLabel(booking), booking.technicianName, booking.partySize > 1 ? booking.partySize + ' 人' : ''].filter(Boolean);
     button.title = details.join(' · ');
     button.setAttribute('aria-label', `${time} ${booking.memberDisplayName || '會員'}，${details.join('，')}；前往預約管理`);
@@ -3975,9 +3980,12 @@
           button.setAttribute('aria-label', '編輯活動票券：' + String(item.title || '未命名活動票券'));
         } else {
           button.className = 'admin-calendar-booking status-' + String(item.status || '');
+          const pending = item.status === 'pending' && !item.cancellationRequestedAt;
+          const statusPrefix = pending ? '待確認 ' : '';
+          if (pending) button.dataset.bookingTone = 'pending';
           button.dataset.bookingCalendarId = String(item.bookingId);
-          button.textContent = (item.startTime || '—') + ' ' + String(item.memberDisplayName || item.memberCode || '會員');
-          button.setAttribute('aria-label', '查看預約：' + String(item.memberDisplayName || '會員') + ' ' + (item.startTime || ''));
+          button.textContent = statusPrefix + (item.startTime || '—') + ' ' + String(item.memberDisplayName || item.memberCode || '會員');
+          button.setAttribute('aria-label', '查看預約：' + statusPrefix + String(item.memberDisplayName || '會員') + ' ' + (item.startTime || ''));
         }
         row.append(button);
         items.append(row);

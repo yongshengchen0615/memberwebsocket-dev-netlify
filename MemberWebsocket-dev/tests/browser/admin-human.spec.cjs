@@ -3188,3 +3188,36 @@ test('AC505-093 — management completion preview labels actual alternate B with
   await expect(modal).toContainText('此處僅顯示一位已辨識的同行獎勵對象');
   expect(calls(info.fixture,'admin.booking.status.update')).toHaveLength(0);
 });
+
+for(const width of [320,390,768,1280])test('BOOKING_RECORD_TONE_'+width+' — AC456-TONE merchant booking records retain separate status colors in the same queue',async({page:p},info)=>{
+ seedBooking(info.fixture);
+ const item=info.fixture.bookings[0];
+ info.fixture.bookings=['confirmed','pending','no_show'].map((status,i)=>({...item,bookingId:'tone-'+status,
+  startTime:['09:00','10:00','11:00'][i],status}));
+ await booking(p,'bookingAdminQueueSubtab');
+ await p.locator('[data-booking-filter="all"]').click();
+ const row=status=>p.locator('#bookingAdminQueue [data-booking-id="tone-'+status+'"]');
+ await expect(row('confirmed')).toBeVisible();
+ await expect(row('confirmed')).not.toHaveAttribute('data-booking-tone',/.+/);
+ for(const status of ['pending','no_show']){
+  await expect(row(status)).toHaveAttribute('data-booking-tone',status);
+  await expect(row(status).locator('summary .booking-queue-tone-label')).toHaveText(status==='pending'?'待確認':'爽約');
+ }
+ // The companion DOM runner exercises the same rendering without a layout engine.
+ if(typeof p.setViewportSize==='function'){
+  const {checkTone,setTheme}=require('./booking-tone.cjs');
+  await p.setViewportSize({width,height:900});
+  for(const theme of ['light','dark']){
+   await setTheme(p,theme);
+   for(const status of ['pending','no_show']){
+    const card=row(status);
+    const label='summary .booking-queue-tone-label';
+    await checkTone(card,status,label,theme,width);
+    await card.locator('summary').press('Enter');
+    await expect(card).toHaveAttribute('open','');
+    await checkTone(card,status,'.booking-admin-booking-heading .status-'+status,theme,width);
+    await card.locator('summary').press('Enter');
+   }
+  }
+ }
+});

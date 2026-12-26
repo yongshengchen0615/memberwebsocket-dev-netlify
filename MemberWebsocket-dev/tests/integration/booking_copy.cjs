@@ -312,14 +312,19 @@ test('management summary: LINE confirmation uses only the confirmed record flag 
   w.bookingVisibleItems=()=>[];
   w.STORE_SERVICE_ID='store';
   w.createBookingCopyButton=()=>w.document.createElement('button');
-  w.eval(source.slice(source.indexOf('  function renderBookingQueueSummary('),source.indexOf('  function linkedCancellationCopy('))+
+  const statusLabels=source.slice(source.indexOf('  const STATUS_LABELS ='),source.indexOf('  const WEEKDAY_LABELS ='));
+  w.eval(statusLabels+source.slice(source.indexOf('  function renderBookingQueueSummary('),source.indexOf('  function linkedCancellationCopy('))+
    '\nwindow.renderQueueSummaryForFixture=renderBookingQueueSummary;');
   for(const native of [false,true]){
    w.NativeAdminWorkbench=native?{}:undefined;
-   for(const [status,flag,expected] of [['confirmed',true,false],['confirmed',false,false],['confirmed',undefined,false],
-    ['confirmed','true',false],['pending',true,false],['cancelled',true,false],['no_show',true,false],['completed',true,false]]){
+   for(const [status,flag,expected,labels=[]] of [['confirmed',true,false],['confirmed',false,false],['confirmed',undefined,false],
+    ['confirmed','true',false],['pending',true,false,['待確認']],['pending',undefined,false,['待確認']],
+    ['no_show',true,false,['爽約']],['no_show',undefined,false,['爽約']],
+    ['cancelled',true,false],['completed',true,false],['rejected',true,false]]){
     const row={...booking,status,lineReplyConfirmed:flag,memberDisplayName:'合成會員',adminNote:'LINE 聊天室回覆確認'};
     const summary=w.renderQueueSummaryForFixture(row,{allowCopy:!native,historyPreview:native,group:null});
+    assert.deepEqual(Array.from(summary.querySelectorAll('.booking-queue-tone-label'),el=>el.textContent),labels,
+     JSON.stringify({native,status,flag}));
     const badge=summary.querySelector('.booking-line-reply-confirmed');
     assert.equal(Boolean(badge),expected,JSON.stringify({native,status,flag}));
     if(expected){assert.equal(badge.textContent,'LINE 聊天室回覆確認');assert.equal(summary.lastElementChild,badge);}

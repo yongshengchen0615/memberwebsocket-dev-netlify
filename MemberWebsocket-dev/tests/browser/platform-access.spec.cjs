@@ -3266,6 +3266,14 @@ test('native root uses ordinary confirmed and no-show status filters without eag
  await page.locator('[data-booking-filter=no_show]').click();
  await expect(row).toContainText('合成爽約');
  await expect(row).not.toContainText('合成已確認');
+ const {checkTone,setTheme}=require('./booking-tone.cjs');
+ for(const theme of ['light','dark']){
+  await setTheme(page,theme);
+  for(const width of [320,390,768,1280]){
+   await page.setViewportSize({width,height:900});
+   await checkTone(row,'no_show','summary .booking-queue-tone-label',theme,width);
+  }
+ }
  await row.locator('summary').click();
  await expect(row.locator('.booking-admin-status.status-no_show')).toHaveText('爽約');
  await expect(row).toContainText('合成服務');
@@ -9512,4 +9520,22 @@ for(const mode of ['confirmed','stale','stale-filter','stale-page','stale-page-b
  page.once('dialog',dialog=>dialog.accept());await modal.getByRole('button',{name:'預覽並確認補正'}).click();await expect(modal).toBeHidden();
  expect(calls.filter(x=>x.action==='admin.booking.completed.correct')).toHaveLength(1);expect(calls.filter(x=>x.action==='admin.booking.receipt.register')).toHaveLength(0);
  expect(stored).toBe(true);
+});
+
+test('AC456-TONE root pending queue keeps legible labels without fetching contact',async({page})=>{
+ const {checkTone,setTheme}=require('./booking-tone.cjs');
+ const {queueTab,card,calls}=await openRootPending(page);
+ await queueTab.click();
+ await expect(card).toBeVisible();
+ for(const theme of ['light','dark']){
+  await setTheme(page,theme);
+  for(const width of [320,390,768,1280]){
+   await page.setViewportSize({width,height:900});
+   await checkTone(card,'pending','summary .booking-queue-tone-label',theme,width);
+   await card.locator('summary').press('Enter');
+   await checkTone(card,'pending','.booking-admin-booking-heading .status-pending',theme,width);
+   await card.locator('summary').press('Enter');
+  }
+ }
+ expect(calls.filter(x=>x.action==='admin.booking.record.detail')).toHaveLength(0);
 });

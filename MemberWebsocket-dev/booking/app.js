@@ -1718,6 +1718,7 @@
       const summaryStatus = state.data.today && noShowGraceExpired(booking) ? 'uncancellable' : statusKey;
       status.className = `status-badge status-${summaryStatus}`;
       status.dataset.bookingTimeStatus = summaryStatus;
+      if (summaryStatus === 'pending' || summaryStatus === 'no_show') item.dataset.bookingTone = summaryStatus;
       status.textContent = summaryStatus === 'uncancellable' ? '無法取消預約' : STATUS_LABELS[statusKey] || statusKey;
       top.append(titleBox, status);
       item.appendChild(top);

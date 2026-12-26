@@ -518,6 +518,7 @@
     const time = segment ? (segment.fromPreviousDay ? '前日 ' : '') + String(row.startTime || '').slice(0,5) + '–' + String(row.endTime || '').slice(0,5) + (segment.continues ? '（跨日）' : '') : (isBooking ? '時間未提供' : '全天');
     entry.append(node('small', 'calendar-day-entry-time', time), node('strong', '', title));
     if (isBooking) {
+      if (row.status === 'pending' && !row.cancellationRequestedAt) entry.dataset.bookingTone = 'pending';
       const status = ({pending:'待確認',confirmed:'已確認',completed:'已完成'})[row.status] || '';
       const details = [status, row.technicianName, row.partySize > 1 ? row.partySize + ' 人' : ''].filter(Boolean).join(' · ');
       entry.append(node('small', '', details));

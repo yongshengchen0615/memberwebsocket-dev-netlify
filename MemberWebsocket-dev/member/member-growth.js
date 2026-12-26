@@ -419,6 +419,8 @@
         const rows = Array.isArray(result?.bookings) ? result.bookings : [];
         list.replaceChildren(...rows.map(row => {
           const item = document.createElement('li');
+          // This projection provides labels only. "未成立" covers multiple outcomes.
+          if (row.statusLabel === '待確認') item.dataset.bookingTone = 'pending';
           item.textContent = [row.bookingDate, row.startTime, row.statusLabel].filter(Boolean).join('　');
           return item;
         }));

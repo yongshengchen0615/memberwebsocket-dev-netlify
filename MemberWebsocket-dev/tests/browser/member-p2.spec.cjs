@@ -411,3 +411,41 @@ test('R2 keyboard can open practice explanation and Tab onward to the next contr
  await page.keyboard.press('Enter');await expect(panel).not.toHaveAttribute('data-step','member-pass');
  expect(await page.evaluate(()=>p2Calls)).toHaveLength(0);
 });
+
+test('AC-456 received bookings use the pending tone only for an explicit pending label',async({page})=>{
+ await openMember(page,'?business=shop-fixture');
+ const history=page.locator('#memberReceivedBookingHistory');
+ // The recipient endpoint returns date, time and a localized label only.
+ await page.evaluate(()=>{
+  const request=window.MemberSystem.request;
+  window.MemberSystem.request=async(...args)=>{
+   const result=await request(...args);
+   if(args[3]==='member.received-bookings.list')result.bookings=['待確認','已確認','已完成','已取消','未成立']
+    .map((statusLabel,i)=>({bookingDate:'2026-12-01',startTime:'1'+i+':30',statusLabel}));
+   return result;
+  };
+ });
+ await history.locator('summary').click();
+ const records=history.getByRole('listitem');
+ await expect(records).toHaveCount(5);
+ await expect(history.locator('[data-booking-tone]')).toHaveCount(1);
+ const pending=records.first();
+ await expect(pending).toHaveAttribute('data-booking-tone','pending');
+ await expect(pending).toHaveText('2026-12-01　10:30　待確認');
+ await expect(records.last()).toContainText('未成立');
+ for(const width of [320,390,768,1280]){
+  await page.setViewportSize({width,height:844});
+  for(const theme of ['light','dark']){
+   await page.evaluate(mode=>{document.documentElement.dataset.theme=mode;},theme);
+   const [background,ink,border]=theme==='dark'
+    ? ['rgb(43, 38, 23)','rgb(229, 198, 117)','rgb(189, 156, 72)']
+    : ['rgb(255, 244, 217)','rgb(118, 88, 23)','rgb(160, 121, 35)'];
+   await expect(pending).toHaveCSS('background-color',background);
+   await expect(pending).toHaveCSS('color',ink);
+   await expect(pending).toHaveCSS('border-top-color',border);
+   await expect(pending).toHaveCSS('border-top-style','solid');
+   expect(await pending.evaluate(el=>el.clientWidth>=el.scrollWidth&&el.getBoundingClientRect().right<=innerWidth)).toBe(true);
+  }
+ }
+ expect(await page.evaluate(()=>p2Calls)).toEqual([{action:'member.received-bookings.list',payload:{}}]);
+});

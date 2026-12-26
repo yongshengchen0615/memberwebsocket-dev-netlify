@@ -3575,6 +3575,12 @@
   function renderBookingQueueSummary(booking, { allowCopy, historyPreview=false, group }) {
     const summary = document.createElement('summary');
     summary.className = 'booking-general-compact-summary';
+    if (booking.status === 'pending' || booking.status === 'no_show') {
+      const label = document.createElement('span');
+      label.className = 'booking-queue-tone-label';
+      label.textContent = STATUS_LABELS[booking.status];
+      summary.append(label);
+    }
     const replacement = isFrontdeskReplacement(booking);
     const fields = [
       ['span', '日期', booking.bookingDate || '—'],
@@ -3653,6 +3659,7 @@
       const card = document.createElement('details');
       card.className = 'booking-admin-booking booking-summary-normalized booking-general-collapsible';
       card.dataset.bookingId = bookingId;
+      if (booking.status === 'pending' || booking.status === 'no_show') card.dataset.bookingTone = booking.status;
       if (window.NativeAdminWorkbench) card.dataset.relayEventKind = booking.status==='cancelled'?'cancelled':'created';
       if (copyBusiness) card.dataset.bookingCopyBusiness = copyBusiness;
       const query = new URLSearchParams(window.location.search);
