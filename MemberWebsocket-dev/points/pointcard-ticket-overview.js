@@ -26,16 +26,35 @@
 
   let practice=null;
   const practiceScope=()=>JSON.stringify([state.idToken,state.config?.business||'',window.BusinessContext?.slug||'',window.BusinessContext?.generation||0,state.activeCardId]);
-  const practicePolicy=()=>JSON.stringify([state.maxTicketsPerRedemption,allOffers().filter(t=>t.cardId===String(state.activeCardId||state.snapshot?.cards?.[0]?.cardId||'')).map(t=>[t.ticketId,t.baseCanUse,t.cardStamps,t.thresholdStamps,t.requiresLocation,t.redemptionLocations,t.eligibleBookings])]);
+  const practicePolicy=()=>JSON.stringify([state.maxTicketsPerRedemption,allOffers().filter(t=>t.cardId===String(state.activeCardId||state.snapshot?.cards?.[0]?.cardId||'')).map(t=>[t.ticketId,t.baseCanUse,t.cardStamps,t.thresholdStamps,t.requiresLocation,t.redemptionLocations,t.eligibleBookings,t.bookingSelections,t.pendingSnapshots])]);
   const practiceValid=()=>Boolean(practice&&practice.scope===practiceScope()&&practice.policy===practicePolicy()&&practice.scopeValid()&&hasMemberAuth()&&!document.body.hasAttribute('data-member-idle-locked'));
+  const reservationKey=(kind,context,offer)=>JSON.stringify([kind,String(kind==='booking'?context?.bookingId:context?.receiptId||''),String(context?.ticketId||offer.ticketId||'')]);
+  function canPracticeCancellation(kind,context,offer){
+    const ticketId=String(context?.ticketId||offer.ticketId||'');
+    if(!ticketId||ticketId.length>120)return false;
+    if(kind==='booking')return context?.status==='pending'&&context?.editable===true&&/^[0-9a-f]{8}-[0-9a-f-]{27,}$/.test(String(context.bookingId||''));
+    return Boolean(context?.receiptId&&context?.updatedAt);
+  }
+  function simulatePracticeCancellation(kind,context,offer){
+    if(invalidPractice()||!practice||practice.completed||state.busy)return;
+    const key=reservationKey(kind,context,offer);
+    const exists=allOffers().some(current=>current.cardId===offer.cardId&&(kind==='booking'?current.bookingSelections:current.pendingSnapshots).some(row=>reservationKey(kind,row,current)===key&&canPracticeCancellation(kind,row,current)));
+    if(!exists||practice.cancelled.has(key))return overviewError('此筆票券目前不能取消，請重新確認。');
+    const text=kind==='booking'?'確定取消這張集點卡票券的預約使用？\\n預約本身與其他票券均不受影響。':`確定取消「${offer.ticketTitle}」於這筆快照的票券使用意願？收據與其他待審核票券仍會保留。`;
+    if(!window.confirm('教學模式・'+text+'（不會取消真實票券）'))return;
+    if(invalidPractice()||!practice)return;
+    practice.cancelled.add(key);
+    practice.result=kind==='booking'?'模擬取消一般預約票券完成；原預約、其他票券及真實點數均不變。':'模擬取消快照票券完成；原收據、其他票券及真實點數均不變。';
+    overviewError('');render();
+  }
   function startPractice(scopeValid){
     if(practice||!state.initialized||!state.snapshot||state.busy||state.usageAttempt||!hasMemberAuth()||typeof scopeValid!=='function'||!scopeValid()||document.body.hasAttribute('data-member-idle-locked'))return false;
     const modal=document.getElementById('ticketBatchModal');
     if(modal&&!modal.classList.contains('hidden'))return false;
     const cardId=String(state.activeCardId||state.snapshot.cards?.[0]?.cardId||'');
-    if(!allOffers().some(t=>t.cardId===cardId&&t.baseCanUse))return false;
-    practice={scope:practiceScope(),policy:practicePolicy(),scopeValid,selected:[...state.selected],expanded:[...expandedReservationTickets],fix:null,completed:false};
-    state.selected.clear();stopLiveLocation();render();overviewError('教學模式・選擇票券及本次使用的預約，不會扣除真實點數。');return true;
+    if(!allOffers().some(t=>t.cardId===cardId&&(t.baseCanUse||t.bookingSelections.some(row=>canPracticeCancellation('booking',row,t))||t.pendingSnapshots.some(row=>canPracticeCancellation('snapshot',row,t)))))return false;
+    practice={scope:practiceScope(),policy:practicePolicy(),scopeValid,selected:[...state.selected],expanded:[...expandedReservationTickets],fix:null,completed:false,cancelled:new Set(),result:''};
+    state.selected.clear();stopLiveLocation();render();overviewError('教學模式・可練習使用或取消預約票券，不會扣點或取消真實票券。');return true;
   }
   function stopPractice(restore=true){
     if(!practice)return;
@@ -430,7 +449,7 @@
   function handleSelectionChange(event) {
     const input = event.target instanceof HTMLInputElement ? event.target.closest('[data-ticket-select]') : null;
     if (!input || invalidPractice() || practice?.completed) return;
-    if(practice)practice.fix=null;
+    if(practice){practice.fix=null;practice.result='';}
     const ticketId = String(input.dataset.ticketSelect || '');
     if (!ticketId) return;
     overviewError('');
@@ -634,18 +653,20 @@
         const prizeOpportunities = createLotteryPrizeOpportunities(offer);
         if (prizeOpportunities) item.append(prizeOpportunities);
         item.append(cost, footer);
+        const renderingPractice=practice;
         const reservationDetails = window.TicketBookingSelections?.createTicketReservationDisclosure({
           title: offer.ticketTitle,
-          bookingSelections: offer.bookingSelections,
-          pendingSnapshots: offer.pendingSnapshots,
+          bookingSelections: renderingPractice ? offer.bookingSelections.filter(row=>!renderingPractice.cancelled.has(reservationKey('booking',row,offer))) : offer.bookingSelections,
+          pendingSnapshots: renderingPractice ? offer.pendingSnapshots.filter(row=>!renderingPractice.cancelled.has(reservationKey('snapshot',row,offer))) : offer.pendingSnapshots,
           expanded: expandedReservationTickets.has(`${offer.cardId}:${offer.rewardDbId || offer.rewardId || offer.thresholdStamps}`),
           onToggle: (open) => {
+            if(renderingPractice!==practice)return;
             const disclosureKey = `${offer.cardId}:${offer.rewardDbId || offer.rewardId || offer.thresholdStamps}`;
             if (open) expandedReservationTickets.add(disclosureKey);
             else expandedReservationTickets.delete(disclosureKey);
           },
           onCancelBooking: async (context) => {
-            if(practice){overviewError('目前正在練習票券使用，不會取消真實預約。');return;}
+            if(renderingPractice||practice){if(renderingPractice === practice&&practice)simulatePracticeCancellation('booking',context,offer);return;}
             if (state.busy) return;
             state.busy = true;
             try {
@@ -658,7 +679,7 @@
             }
           },
           onCancelSnapshot: async (snapshot) => {
-            if(practice){overviewError('目前正在練習票券使用，不會取消真實快照。');return;}
+            if(renderingPractice||practice){if(renderingPractice === practice&&practice)simulatePracticeCancellation('snapshot',snapshot,offer);return;}
             if (state.busy) return;
             if (!window.confirm(`確定取消「${offer.ticketTitle}」於這筆快照的票券使用意願？收據與其他待審核票券仍會保留。`)) return;
             state.busy = true;
@@ -707,9 +728,9 @@
         : `尚未選擇票券・單次使用 ${redemptionLimitLabel()}`;
     }
     if (selectionHint) {
-      selectionHint.textContent = count
+      selectionHint.textContent = practice?.result || (count
         ? `預計扣點：${spendSummaryText(tickets)}`
-        : '本張集點卡的票券節點會顯示於下方；點數不足或目前不可用的票券不能勾選。';
+        : '本張集點卡的票券節點會顯示於下方；點數不足或目前不可用的票券不能勾選。');
     }
     if (useButton) {
       useButton.disabled = state.busy || count === 0;

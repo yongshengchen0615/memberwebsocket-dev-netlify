@@ -166,3 +166,19 @@ test('R3 native point ticket redemption simulates original confirmed booking flo
   assert.equal(calls.filter(c=>c.operation==='member.redeem').length,0);
  }finally{dom.window.close();}
 });
+
+test('R3 native point cancel practice ignores stale detached controls after eligibility refresh',async()=>{
+ const {dom,w,calls}=await pointFixture([],true);try{
+  w.eval(fs.readFileSync(path.join(__dirname,'../../ticket-booking-selections.js'),'utf8'));
+  let realCalls=0;w.MemberSystem={request:async()=>{realCalls++;throw Error('No real mutation');}};w.confirm=()=>true;
+  const card={cardId:'CARD',title:'QA card',status:'active',stamps:20,rewards:[{rewardDbId:'R-1',thresholdStamps:5,rewardTitle:'QA coupon'}]};
+  const held={ticketId:'P-1',rewardId:'R-1',thresholdStamps:5,ticketTitle:'QA coupon',status:'available',reservedForBooking:true,bookingSelections:[{bookingId:'f4b9e063-28dc-4e84-8a83-4e41781344c1',status:'pending',editable:true}],eligibleBookings:[]};
+  const snap={cards:[card],cardDetails:{CARD:{card,tickets:[held]}}};
+  w.PointCardTicketOverview.renderSnapshot(snap);assert.equal(w.NativePointRedeemPractice.start(()=>true),true);
+  const stale=w.document.querySelector('.ticket-reservation-cancel');assert.ok(stale);
+  held.bookingSelections[0].editable=false;w.PointCardTicketOverview.renderSnapshot(snap);
+  assert.equal(w.document.querySelector('.ticket-reservation-cancel'),null);
+  stale.click();await new Promise(r=>setTimeout(r,10));
+  assert.equal(realCalls,0);assert.equal(calls.filter(c=>c.operation==='member.redeem').length,0);assert.equal(held.bookingSelections.length,1);
+ }finally{dom.window.close();}
+});
