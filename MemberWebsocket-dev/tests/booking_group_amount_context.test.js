@@ -120,3 +120,12 @@ test('AC505-043: offer amounts follow the owner’s chosen designation, never bo
   mixed.primaryTechnicianIds = ['MAIN'];
   assert.deepEqual(generalBookingAmountContext(mixed), {}, 'removed designation cannot retain a stale eligible subtotal');
 });
+
+test('AC505-047: only current bookable services can satisfy an offer, including legitimate free items', () => {
+  const draft = state([{serviceId:'removed',quantity:1}],[[{serviceId:'paused'}]]);
+  draft.services.push({serviceId:'paused', isActive:false, priceAmount:200});
+  assert.deepEqual(generalBookingAmountContext(draft), {});
+  draft.services.push({serviceId:'free', isActive:true, priceAmount:0});
+  draft.extras[0].push({serviceId:'free'});
+  assert.deepEqual(generalBookingAmountContext(draft), {free:0, '00000000-0000-4000-8000-000000000010':50});
+});

@@ -610,13 +610,16 @@ test('ordinary booking can defer benefits until an explicit inventory view, with
   } finally { h.close(); }
 });
 
-for (const { name, primaryTechnicianIds, requirement } of [
+const guestServiceId = '20000000-0000-4000-8000-000000000002';
+for (const { name, primaryTechnicianIds, requirement, retireGuestService } of [
   {name:'exactly two participants with either designation', primaryTechnicianIds:['A','B'],
     requirement:{minBookingPartySize:2, maxBookingPartySize:2}},
   {name:'the combined amount without a designation', primaryTechnicianIds:[],
     requirement:{minBookingAmountMode:'total', minBookingAmount:1600}},
+  {name:'AC505-047: retiring a guest service removes its checked ticket after a realtime catalog refresh',
+    primaryTechnicianIds:[], requirement:{requiredServiceIds:[guestServiceId]}, retireGuestService:true},
 ]) {
-  test('AC505-046: changing the first technician preserves a checked ticket for ' + name, async () => {
+  test(retireGuestService ? name : 'AC505-046: changing the first technician preserves a checked ticket for ' + name, async () => {
     const read = file => fs.readFileSync(path.join(root, file), 'utf8');
     const { window:w } = new JSDOM(read('booking/index.html'), {
       url:'https://example.test/booking/', runScripts:'outside-only', pretendToBeVisual:true,
@@ -625,16 +628,19 @@ for (const { name, primaryTechnicianIds, requirement } of [
     const ids = ['A','B','C'];
     const serviceId = '20000000-0000-4000-8000-000000000001';
     const slots = [];
+    let refreshCatalog;
+    let guestAvailable = retireGuestService;
     let reads = 0;
     w.matchMedia = () => ({matches:false});
     w.BookingSystem = {
       loadConfig:async () => ({}), signIn:async () => 'fixture', memberProfile:async () => ({}),
-      subscribeRealtime:() => () => {}, formatDate:d => d, addDays:(d,n) =>
+      subscribeRealtime:(_config, refresh) => { refreshCatalog = refresh; return () => {}; }, formatDate:d => d, addDays:(d,n) =>
         new Date(Date.parse(d+'T00:00:00Z')+n*86400000).toISOString().slice(0,10),
       request:async (_config, _type, _token, action, payload) => {
         if (action === 'user.booking.bootstrap') return {
           today:'2099-01-10', settings:{maxAdvanceDays:14}, bookings:[],
-          services:[{serviceId, title:'一般服務', durationMinutes:40, priceAmount:800, isActive:true}],
+          services:[{serviceId, title:'一般服務', durationMinutes:40, priceAmount:800, isActive:true},
+            ...(guestAvailable ? [{serviceId:guestServiceId, title:'同行項目', durationMinutes:10, priceAmount:0, isActive:true}] : [])],
         };
         if (action === 'user.booking.group.bootstrap') return {
           settings:{maxPartySize:2, primaryTechnicianIds, requirePrimaryTechnician:!!primaryTechnicianIds.length},
@@ -693,7 +699,12 @@ for (const { name, primaryTechnicianIds, requirement } of [
         if (i) w.document.querySelector('.participant-add-button').click();
         field(i, 'gender', 'female');
         field(i, 'technician', i ? 'C' : 'A');
-        card(i).querySelector('.service-add-button').click();
+        if (retireGuestService) {
+          const add = title => [...card(i).querySelectorAll('.service-add-button')]
+            .find(button => button.getAttribute('aria-label').includes(title)).click();
+          add('一般服務');
+          if (i) add('同行項目');
+        } else card(i).querySelector('.service-add-button').click();
       }
       await nextTurn();
       assert.deepEqual(slots.at(-1), ['A','C']);
@@ -701,6 +712,22 @@ for (const { name, primaryTechnicianIds, requirement } of [
       ticket().click();
       assert.deepEqual(chosen(), ['EC-1']);
       goBack();
+      if (retireGuestService) {
+        const guestItems = () => card(1).querySelector('.selected-service-list').textContent;
+        assert.match(guestItems(), /同行項目/);
+        guestAvailable = false;
+        await refreshCatalog();
+        await nextTurn();
+        assert.match(guestItems(), /一般服務/);
+        assert.doesNotMatch(guestItems(), /同行項目/);
+        assert.deepEqual(chosen(), [], 'an absent service cannot satisfy the guest ticket requirement');
+        assert.equal(ticket(), null);
+        await w.BookingBenefits.syncNow();
+        await nextTurn();
+        assert.deepEqual(chosen(), []);
+        assert.equal(ticket(), null, 'refreshing inventory cannot reinstate the retired service');
+        return;
+      }
       card(0).querySelector('summary').click();
       field(0, 'technician', 'B');
       await nextTurn();

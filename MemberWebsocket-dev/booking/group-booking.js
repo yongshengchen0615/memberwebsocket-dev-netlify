@@ -1847,11 +1847,16 @@
   window.addEventListener('business:features-changed',renderPrimaryRule);
 
   function syncBenefitServiceContext() {
+    // A refreshed catalog may drop a guest item while the draft still retains its id.
+    const amounts = new Map();
+    for (const service of state.services) {
+      if (service.isActive !== false) amounts.set(String(service.serviceId), Number(service.priceAmount || 0));
+    }
     const quantities = new Map();
     const include = (serviceId, quantity) => {
       const id = String(serviceId || '').trim();
       const count = Number(quantity);
-      if (!id || id === STORE_SERVICE_ID || !Number.isSafeInteger(count) || count < 1) return;
+      if (!id || id === STORE_SERVICE_ID || !amounts.has(id) || !Number.isSafeInteger(count) || count < 1) return;
       quantities.set(id, (quantities.get(id) || 0) + count);
     };
     const scope = benefitTechnicianId();
@@ -1861,7 +1866,6 @@
       if (!inScope(index)) continue;
       for (const selection of state.extras[index - 1] || []) include(selection?.serviceId, 1);
     }
-    const amounts = new Map(state.services.map((service) => [String(service.serviceId), Number(service.priceAmount || 0)]));
     const context = [...quantities].map(([serviceId, quantity]) => ({
       serviceId,
       amount: Math.max(0, amounts.get(serviceId) || 0) * quantity,
