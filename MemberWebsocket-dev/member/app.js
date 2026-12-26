@@ -426,6 +426,7 @@
         for(const item of messages){item.el.textContent=item.text;item.el.className=item.className;}
         for(const item of details)item.el.open=item.open;
         closeBirthdayPicker();updateBirthdayInputDisplay();
+        if (signup) renderPhoneVerificationControls();
         if(originalJoinError&&restore&&scopeValid())showJoinFieldError(originalJoinError.control,originalJoinError.message);
         if(restore&&scopeValid())trigger?.focus({preventScroll:true});
       }else closeBirthdayPicker();
@@ -446,21 +447,48 @@
     for(const type of ['business:features-changed','member:access-ended','pagehide'])listen(window,type,()=>stop(false));
     listen(window,'member-profile-ready',()=>{if(!practice.valid())stop(false);});
     const observer=new MutationObserver(()=>{if(!practice.valid())stop(false);});observer.observe(view,{attributes:true,attributeFilter:['class','hidden','data-member-allowed']});practice.cleanup.push(()=>observer.disconnect());
-    if(signup){for(const item of fields)if(!['profileCountryCode'].includes(item.el.id)){if(item.el.type==='checkbox')item.el.checked=false;else item.el.value='';}updateBirthdayInputDisplay();showPhoneVerificationMessage('教學只需練習範例手機，不會發送真簡訊。');}else els.renewTermsAccepted.checked=false;
+    if (signup) {
+      for (const {el} of fields) {
+        if (el.id === 'profileCountryCode') continue;
+        if (el.type === 'checkbox') el.checked = false;
+        else el.value = '';
+      }
+      updateBirthdayInputDisplay();
+      renderPhoneVerificationControls();
+      showPhoneVerificationMessage('教學只需練習範例手機，不會發送真簡訊。');
+    } else els.renewTermsAccepted.checked=false;
     form.before(hint);hint.classList.add('member-native-inline');hint.classList.remove('hidden');hint.setAttribute('role','region');hint.removeAttribute('aria-modal');next.hidden=true;back.hidden=true;skip.hidden=true;
     renderNativeSignupGuide();return true;
+  }
+
+  const practiceNumbers = {
+    '+886': '0912000000', '+86': '13812345678', '+852': '61234567',
+    '+853': '61234567', '+65': '81234567', '+60': '01112345678',
+  };
+  function signupPracticePhoneHint() {
+    const country = els.profileCountryCode.value;
+    const phone = window.MemberPhone?.compose(country, els.profilePhone.value);
+    const allowed = state.profile?.phoneVerificationCountryCodes;
+    if (phone) return state.phoneVerificationRequired
+      ? window.MemberPhone?.smsValidationMessage?.(phone, allowed) : '';
+    if (state.phoneVerificationRequired && Array.isArray(allowed) && !allowed.includes(country)) {
+      return allowed.length ? '請先選擇已開放簡訊的地區。' : '目前沒有開放簡訊的地區，暫時無法練習驗證。';
+    }
+    const example = practiceNumbers[country];
+    return example ? '請輸入練習號碼 ' + example + '，不需真個資。' : '請依所選地區輸入練習號碼，不需真個資。';
   }
 
   function renderNativeSignupGuide() {
     const practice=nativeSignupPractice;if(!practice)return;
     const get=id=>document.getElementById(id);
+    const phoneHint = practice.kind === 'memberSetup' && signupPracticePhoneHint();
     let title,description;
     if(practice.completed){title=practice.kind==='memberSetup'?'模擬加入完成':'模擬同意完成';description='沒有建立會員、發送簡訊、記錄同意或跳轉頁面。關閉後恢復原資料。';}
     else if(practice.kind==='memberTerms'){title='閱讀並同意新版條款';description='使用原本條款與勾選按鈕，讀完後按原「同意並繼續」。';}
     else if(!String(get('profileSurname').value||'').trim()||!get('profileSalutation').value){title='填寫姓氏及稱謂';description='在原欄位輸入練習姓氏並選擇稱謂。';}
     else if(!practice.birthdayConfirmed){title='選擇生日';description='使用原生日選擇器，完成必要年月日。';}
-    else if(!window.MemberPhone?.compose(els.profileCountryCode.value,els.profilePhone.value)){title='輸入練習手機';description='用原電話欄位輸入練習號碼 0912000000，不需真個資。';}
-    else if(state.phoneVerificationRequired&&!practice.otpSentTo){title='模擬發送驗證碼';description='按原發送簡訊按鈕，不會發真簡訊。';}
+    else if(phoneHint){title='輸入練習手機';description=phoneHint;}
+    else if(state.phoneVerificationRequired&&!practice.otpSentTo){title='模擬發送驗證碼';description='按「模擬發送驗證碼」練習，不會發真簡訊。';}
     else if(state.phoneVerificationRequired&&els.profilePhoneCode.value.trim()!=='123456'){title='輸入練習驗證碼';description='請在原驗證碼欄輸入 123456。';}
     else if(!els.joinTermsAccepted.checked){title='閱讀會員條款';description='閱讀原條款並勾選同意。';}
     else{title='核對並送出';description='核對資料後按原加入會員按鈕，將顯示模擬結果。';}
@@ -472,8 +500,13 @@
   }
 
   function renderPhoneVerificationControls() {
+    window.MemberPhone?.markSmsRegions?.(els.profileCountryCode, state.phoneVerificationRequired, state.profile?.phoneVerificationCountryCodes);
     els.profilePhoneVerification.classList.toggle('hidden', !state.phoneVerificationRequired);
-    if (!state.phoneOtpSending) {
+    if (nativeSignupPractice?.kind === 'memberSetup') {
+      window.MemberPhone?.pauseSmsCountdown?.(els.profilePhoneSendCodeButton);
+      els.profilePhoneSendCodeButton.disabled = false;
+      els.profilePhoneSendCodeButton.textContent = '模擬發送驗證碼';
+    } else if (!state.phoneOtpSending) {
       window.MemberPhone?.renderSmsCooldownButton?.(els.profilePhoneSendCodeButton,
         state.phoneOtpSentTo ? '重新發送驗證碼' : '發送簡訊驗證碼');
     }
@@ -500,15 +533,21 @@
 
   async function sendPhoneVerificationCode() {
     const practice=nativeSignupPractice;
-    if(practice){
-      if(!practice.valid()||practice.completed||!state.phoneVerificationRequired)return;
-      const phone=window.MemberPhone?.compose(els.profileCountryCode.value,els.profilePhone.value)||'';
-      if(!phone)return showPhoneVerificationMessage('請先輸入正確且可接收簡訊的手機號碼。');
-      practice.otpSentTo=phone;els.profilePhoneCode.value='';showPhoneVerificationMessage('模擬簡訊已發送：請輸入練習驗證碼 123456，不會發送真簡訊。');els.profilePhoneCode.focus();renderNativeSignupGuide();return;
-    }
-    if (!state.phoneVerificationRequired || state.phoneOtpSending || window.MemberPhone?.smsCooldownRemaining?.() > 0) return;
+    if (!state.phoneVerificationRequired || state.phoneOtpSending) return;
+    if (practice && (!practice.valid() || practice.completed || practice.kind !== 'memberSetup')) return;
+    if (!practice && window.MemberPhone?.smsCooldownRemaining?.() > 0) return;
     const phone = window.MemberPhone?.compose(els.profileCountryCode.value, els.profilePhone.value) || '';
     if (!phone) return showPhoneVerificationMessage('請先輸入正確且可接收簡訊的手機號碼。');
+    const smsError = window.MemberPhone?.smsValidationMessage?.(phone, state.profile?.phoneVerificationCountryCodes);
+    if (smsError) return showPhoneVerificationMessage(smsError);
+    if (practice) {
+      practice.otpSentTo = phone;
+      els.profilePhoneCode.value = '';
+      showPhoneVerificationMessage('模擬簡訊已發送：請輸入練習驗證碼 123456，不會發送真簡訊。');
+      els.profilePhoneCode.focus();
+      renderNativeSignupGuide();
+      return;
+    }
     state.phoneOtpSending = true;
     const finishFeedback = window.AsyncActionFeedback?.begin('正在發送手機驗證碼…');
     els.profilePhoneSendCodeButton.disabled = true;
@@ -555,6 +594,8 @@
     if (!/^\d{4}-\d{2}-\d{2}$/.test(birthday)) return showJoinFieldError(els.profileBirthdayPickerButton,'請填寫正確的生日。');
     if (!phone) return showJoinFieldError(els.profileCountryCode.value ? els.profilePhone : els.profileCountryCode,'請選擇國碼並填寫正確的電話號碼。');
     if (state.phoneVerificationRequired) {
+      const smsError = window.MemberPhone?.smsValidationMessage?.(phone, state.profile?.phoneVerificationCountryCodes);
+      if (smsError) return showJoinFieldError(smsError.includes('尚未開放') ? els.profileCountryCode : els.profilePhone, smsError);
       if ((practice?practice.otpSentTo:state.phoneOtpSentTo) !== phone) return showJoinFieldError(els.profilePhoneSendCodeButton,'請先發送此手機號碼的簡訊驗證碼。');
       if (!/^[0-9]{6}$/.test(String(els.profilePhoneCode.value || '').trim())) {
         return showJoinFieldError(els.profilePhoneCode,'請輸入收到的簡訊驗證碼。');
@@ -607,6 +648,7 @@
       } else {
         const field=({INVALID_SURNAME:els.profileSurname,INVALID_SALUTATION:els.profileSalutation,
           INVALID_BIRTHDAY:els.profileBirthdayPickerButton,INVALID_PHONE:els.profilePhone,
+          PHONE_COUNTRY_UNAVAILABLE:els.profileCountryCode,PHONE_MOBILE_REQUIRED:els.profilePhone,
           TERMS_CONSENT_REQUIRED:els.joinTermsAccepted,PHONE_OTP_INVALID:els.profilePhoneCode,
           PHONE_OTP_EXPIRED:els.profilePhoneSendCodeButton})[error?.code];
         const message=error?.message || '資料暫時無法儲存，請稍後再試。';

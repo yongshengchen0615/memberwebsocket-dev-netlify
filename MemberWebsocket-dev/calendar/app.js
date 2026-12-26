@@ -68,7 +68,9 @@
   async function loadCalendar() {
     const result = await window.MemberSystem.request(state.config, 'calendar', state.idToken, 'user.calendar.bootstrap', { includeAll: true, compact: false });
     applyCalendarSnapshot(result);
+    if (calendarPractice && calendarPractice.scope !== practiceScope()) closeCalendarPractice(false);
     renderCalendar();
+    if (calendarPractice?.step === 3) renderCalendarPractice();
   }
 
   function applyCalendarSnapshot(payload) {
@@ -222,6 +224,9 @@
   }
 
   function handleCalendarTouchStart(event) {
+    // Tutorial month changes must use the highlighted arrows. A swipe would
+    // otherwise bypass the click guard and replace the required date cards.
+    if (calendarPractice) return;
     const touch = event.touches && event.touches.length === 1 ? event.touches[0] : null;
     state.touchStart = touch ? { x: touch.clientX, y: touch.clientY } : null;
   }
@@ -407,6 +412,8 @@
     if (![dialog,next,back,skip,dismiss,byId('memberTourTitle'),byId('memberTourDescription'),byId('memberTourProgress')].every(Boolean) || !dialog.classList.contains('hidden') || !els.calendarDetailModal.classList.contains('hidden')) return false;
     const practice = {step:0, scope:practiceScope(), month:state.visibleMonth, opener, dialog, dialogParent:dialog.parentNode, dialogNext:dialog.nextSibling, next, back, skip, dismiss, cleanup:[]};
     calendarPractice = practice;
+    state.touchStart = null;
+    state.suppressCalendarDayClickUntil = 0;
     const listen = (target,type,handler,options) => {target.addEventListener(type,handler,options);practice.cleanup.push(()=>target.removeEventListener(type,handler,options));};
     const end = () => closeCalendarPractice(false);
     const valid = () => calendarPractice === practice && practice.scope === practiceScope() && !els.calendarView.classList.contains('hidden') && !document.body.hasAttribute('data-member-idle-locked') && window.BusinessContext?.allows?.('calendar') !== false;
@@ -442,7 +449,10 @@
       ['切換到下個月','請點原本月曆右側箭頭。'],['切換到上個月','請點原本月曆左側箭頭。'],['回到本月','請點原本的「回到本月」。'],
       ['查看日期內容','點選月曆上可開啟日期說明的原日期卡。灰色休假日不能開啟。'],['查看並關閉日期說明','這是原本的日期說明。閱讀後點右上方關閉。活動連結在教學中不會跳到其他頁面。'],['教學完成','你已使用原本月曆操作；沒有送出資料。']
     ];
-    const [title,description]=steps[practice.step];
+    const noDates = practice.step === 3 && !els.calendarGrid.querySelector('[data-calendar-date]');
+    const [title,description] = noDates
+      ? ['目前沒有可練習的日期', '本月沒有可開啟的日期。請先關閉教學，等有活動或票券時，再點選有標示的日期查看說明。']
+      : steps[practice.step];
     document.getElementById('memberTourTitle').textContent=title;
     document.getElementById('memberTourDescription').textContent='教學模式・'+(message||description);
     document.getElementById('memberTourProgress').textContent='使用教學 '+(practice.step+1)+' / '+steps.length;
@@ -468,9 +478,6 @@
     const expected=['next','previous','today','detail','close'][practice.step];
     if(action!==expected)return;
     practice.step++;
-    if(practice.step===3&&!els.calendarGrid.querySelector('[data-calendar-date]')) {
-      practice.step=5;renderCalendarPractice('本月沒有可開啟的活動日期；日期說明操作本次無法練習，未假裝完成。');return;
-    }
     renderCalendarPractice();
   }
 

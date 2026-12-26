@@ -31,6 +31,8 @@
     if(same){for(const {el,value,disabled,text} of previous.fields){el.value=value;el.disabled=disabled;if(text!==null)el.textContent=text;}
       for(const {el,text,className} of previous.messages){if(text!==null)el.textContent=text;el.className=className;}}
     else{for(const {el,disabled,text} of previous.fields){if(el.tagName!=='BUTTON')el.value='';else if(text!==null)el.textContent=text;el.disabled=disabled;}message('');$('allProfileOtpMessage').textContent='';$('allProfileVerification').classList.add('hidden');}
+    if (same) window.MemberPhone?.renderSmsCooldownButton?.($('allProfileSendCodeButton'),
+      sentPhone ? '重新發送驗證碼' : '發送新電話驗證碼');
     if(restore&&same&&opener instanceof HTMLElement&&document.contains(opener))opener.focus();opener=null;status();
   }
   const invalidPractice = () => { if(practice&&!practiceValid()){stopPractice(false);return true;}return false; };
@@ -70,6 +72,7 @@
       if(practice.otpSentTo!==next){practice.otpSentTo='';$('allProfileOtpCode').value='';$('allProfileOtpMessage').textContent='';}
       const changed=Boolean(next&&next!==normalize(practice.sample.phone));
       $('allProfileVerification').classList.toggle('hidden',!(changed&&practice.sample.phoneVerificationRequired));
+      window.MemberPhone?.pauseSmsCountdown?.($('allProfileSendCodeButton'));
       $('allProfileSendCodeButton').disabled=practice.completed;
       $('allProfileSendCodeButton').textContent=practice.otpSentTo?'重新發送驗證碼':'發送新電話驗證碼';
       return;
@@ -88,6 +91,8 @@
     $('allProfileSalutation').value = String(p.salutation || '');
     $('allProfileBirthday').value = String(p.birthday || '');
     const parts = window.MemberPhone?.split?.(p.phone) || { countryCode: '+886', localNumber: p.phone || '' };
+    // Practice uses synthetic profile fields and the current store's SMS policy.
+    window.MemberPhone?.markSmsRegions?.($('allProfileCountryCode'), p.phoneVerificationRequired, profile?.phoneVerificationCountryCodes);
     $('allProfileCountryCode').value = parts.countryCode;
     $('allProfilePhone').value = parts.localNumber;
     $('allProfileReason').value = '';
@@ -127,7 +132,17 @@
     if(invalidPractice()||$('allProfileEditModal').classList.contains('hidden')||saving||sending||locked(profile)||(!practice&&(window.MemberPhone?.smsCooldownRemaining?.()||0)>0))return;
     const next = phoneValue();
     if (!next || next === normalize(workingProfile()?.phone)) return message('請先填寫需要變更的新電話號碼。');
-    if(practice){if(practice.completed)return;practice.otpSentTo=next;$('allProfileOtpCode').value='';$('allProfileOtpMessage').textContent='教學：練習驗證碼 123456（未發送真簡訊）。';refreshPhone();return;}
+    const smsError = window.MemberPhone?.smsValidationMessage?.(next, profile?.phoneVerificationCountryCodes);
+    if (smsError) return message(smsError);
+    if (practice) {
+      if (practice.completed || !practice.sample.phoneVerificationRequired) return;
+      practice.otpSentTo = next;
+      $('allProfileOtpCode').value = '';
+      $('allProfileOtpMessage').textContent = '教學：練習驗證碼 123456（未發送真簡訊）。';
+      message('');
+      refreshPhone();
+      return;
+    }
     sending = true; message('');
     $('allProfileSendCodeButton').disabled = true;
     const finish = window.AsyncActionFeedback?.begin?.('正在發送新電話驗證碼…');
@@ -158,6 +173,8 @@
       && birthday === String(working.birthday || '') && !phoneChanged) return message('資料沒有變更，不必重新確認。');
     if (reason.length < 5 || reason.length > 500) return message('請填寫 5～500 字的再次修改原因。');
     const otpCode = val('allProfileOtpCode');
+    const smsError = phoneChanged && profile.phoneVerificationRequired === true && window.MemberPhone?.smsValidationMessage?.(phone, profile.phoneVerificationCountryCodes);
+    if (smsError) return message(smsError);
     if (phoneChanged && working.phoneVerificationRequired === true && ((practice?practice.otpSentTo:sentPhone) !== phone || !/^\d{6}$/.test(otpCode))) {
       return message('更換電話必須先完成新號碼的簡訊驗證。');
     }
