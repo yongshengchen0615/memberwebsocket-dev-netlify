@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path');
 const database=require('./database.cjs');
 const migration=name=>fs.readFileSync(path.resolve(__dirname,'../../../supabase/migrations',name),'utf8');
-const target='20261226036000_booking_activity_exclusive_member_management.sql';
+const target='20261226040000_booking_activity_exclusive_member_management.sql';
 test('AC505-062 actual PG17 Member360 roster and lifecycle retain ordered designations',async(t)=>{
  const h=await require('../business-runtime-fixture.cjs')({...await database()});
  try{
@@ -12,7 +12,7 @@ test('AC505-062 actual PG17 Member360 roster and lifecycle retain ordered design
  const seed=async(s,name)=>(await one(`insert into ${s}.booking_technicians(name) values($1) returning id`,[name])).id;
  const first=await seed(A,'A-one'),second=await seed(A,'A-two'),other=await seed(A,'A-three'),foreign=await seed(B,'B-one');
  for(const s of ['public',A,B]){
-  await h.db.exec(`alter table ${s}.members add column if not exists booking_require_primary_technician boolean, add column if not exists booking_allowed_technician_ids uuid[]`);
+  await h.db.exec(`alter table ${s}.members add column if not exists booking_require_primary_technician boolean, add column if not exists booking_allowed_technician_ids uuid[]; alter table ${s}.booking_technicians add column if not exists removed_at timestamptz`);
   const old=migration('20261224006000_member_primary_preference.sql').match(/CREATE FUNCTION public\.admin_member_booking_technician_policy\([\s\S]+?\$fn\$;/)[0];
   await h.db.exec(old.replaceAll('public.',s+'.'));
  }
@@ -39,6 +39,8 @@ test('AC505-062 actual PG17 Member360 roster and lifecycle retain ordered design
  });
  await t.test('configured second designation cannot be deactivated and neighboring merchant is unchanged',async()=>{
   await assert.rejects(h.db.query(`update ${A}.booking_technicians set is_active=false where id=$1`,[second]),/BOOKING_PRIMARY_TECHNICIAN_DISABLED/);
+  await assert.rejects(h.db.query(`update ${A}.booking_technicians set removed_at=clock_timestamp() where id=$1`,[second]),/BOOKING_PRIMARY_TECHNICIAN_DISABLED/);
+  await assert.rejects(h.db.query(`delete from ${A}.booking_technicians where id=$1`,[second]),/BOOKING_PRIMARY_TECHNICIAN_DISABLED/);
   await h.db.query(`update ${A}.booking_settings set primary_technician_ids='{}' where id=1`);
   await h.db.query(`update ${A}.booking_technicians set is_active=false where id=$1`,[second]);
   assert.deepEqual((await one(`select primary_technician_ids from ${B}.booking_settings`)).primary_technician_ids,[foreign]);
