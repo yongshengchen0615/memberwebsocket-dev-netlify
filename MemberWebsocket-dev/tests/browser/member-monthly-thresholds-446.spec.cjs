@@ -81,3 +81,43 @@ for(const [width,theme]of [[320,'light'],[390,'dark'],[1024,'light'],[1024,'dark
  expect(await page.evaluate(()=>window.qaCalls)).toBe(1);
  await summary.focus();await page.keyboard.press('Enter');await expect(widget).not.toHaveAttribute('open','');
 });
+
+test('AC446-UI-002: same member rebinding after module changes discards stale examples and preserves direct tickets', async ({page}) => {
+  const {loadCatalogue, database} = require('../helpers/monthly-catalogue.cjs');
+  const api = await loadCatalogue();
+  api.tenant = {features:{membership:true, points:true, events:true, booking:false, calendar:false}};
+  const data = await api.monthlyTierBenefits(database({rows:{membership_tier_settings:[
+    {tier_key:'general', required_service_minutes:0, point_tickets_per_use:2, event_tickets_per_day:1,
+      activity_bonus_percent:20, friend_booking_bonus_percent:10, min_online_booking_days:0},
+    {tier_key:'silver', required_service_minutes:600, tier_label:tiers[1].label},
+  ]}}), {id:'synthetic-446'});
+  await page.setViewportSize({width:320,height:900});
+  await page.goto(base+'/fixture?theme=dark');
+  await page.evaluate(()=>window.fixtureReady);
+  await page.evaluate(()=>{
+    config.grantedFeatures={membership:true, booking:true, points:true, events:true, calendar:true};
+    return window.fixtureUpdate(120);
+  });
+  const items = page.locator('.member-monthly-privilege-item');
+  await page.locator('.member-monthly-benefits-heading').click();
+  await expect(items).toHaveCount(8);
+  await page.evaluate(async ({features, data})=>{
+    config.grantedFeatures = features;
+    window.MemberSystem.request = async ()=>{window.qaCalls++;return data;};
+    await window.MemberMonthlyTierBenefits.bind(root,config,'synthetic-token',profile,'member');
+  }, {features:api.tenant.features, data});
+  await expect(items.locator('dt')).toHaveText(['集點卡單次最多使用','每日最多使用活動票卷']);
+  await expect(page.locator('.member-monthly-tier-progress')).toHaveText(/還差 120 分鐘/);
+  await items.first().locator('summary').click();
+  await expect(items.first().locator('p')).toContainText('較低');
+  await expect(items.first().locator('p')).not.toContainText('預約');
+  await page.evaluate(()=>window.fixtureUpdate(90));
+  await expect(page.locator('.member-monthly-tier-progress')).toHaveText(/還差 90 分鐘/);
+  expect(await page.evaluate(()=>window.qaCalls)).toBe(2);
+  await page.locator('.member-monthly-benefits-heading').click();
+  await page.evaluate(()=>{config.grantedFeatures.booking=true;return window.fixtureUpdate(80);});
+  await expect(items).toHaveCount(0);
+  await page.evaluate(()=>{config.grantedFeatures.membership=false;return window.fixtureUpdate(80);});
+  await expect(page.locator('[data-member-monthly-tier-widget]')).toBeHidden();
+  expect(await page.evaluate(()=>window.qaCalls)).toBe(2);
+});

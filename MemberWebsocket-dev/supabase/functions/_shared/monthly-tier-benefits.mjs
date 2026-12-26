@@ -75,11 +75,14 @@ function isCalendarTicketMirror(row) {
  *   activities?: Record<string, unknown>[],
  *   showTickets?: boolean,
  *   showActivities?: boolean,
+ *   showBooking?: boolean,
+ *   showPoints?: boolean,
  *   tierSettings?: Record<string, unknown>[]
  * }} options
  */
 export function buildMonthlyTierOverview({
-  month, tickets = [], activities = [], showTickets = true, showActivities = true, tierSettings = [],
+  month, tickets = [], activities = [], showTickets = true, showActivities = true,
+  showBooking = true, showPoints = true, tierSettings = [],
 }) {
   const { start, end } = monthlyTierBounds(month);
   const presentations = new Map(
@@ -87,6 +90,9 @@ export function buildMonthlyTierOverview({
       .filter((row) => row && VALID_KEYS.has(String(row.tier_key || '')))
       .map((row) => [String(row.tier_key), row])
   );
+  // Activity rewards depend on a completed booking and a calendar event.
+  // Point and event tickets may still be redeemed without online booking.
+  const showActivityBonus = showBooking && showActivities;
   const tiers = MONTHLY_TIERS.map((tier) => {
     const setting = presentations.get(tier.key);
     const name = String(setting?.tier_label || '').trim().slice(0, 40);
@@ -100,14 +106,14 @@ export function buildMonthlyTierOverview({
         ? setting.required_service_minutes : null,
       // Presentation is per merchant/tier. Never change booking or reward enforcement.
       privileges: setting?.show_monthly_privileges === false ? null : {
-        pointTicketsPerUse: privilegeNumber(setting?.point_tickets_per_use, 50),
-        eventTicketsPerDay: privilegeNumber(setting?.event_tickets_per_day, 50),
-        maxOnlineBookingDays: privilegeNumber(setting?.max_online_booking_days, 365),
-        minOnlineBookingDays: setting?.min_online_booking_days == null ? null : privilegeNumber(setting.min_online_booking_days, 365),
-        activityBonusPercent: privilegeNumber(setting?.activity_bonus_percent, 100),
-        friendBookingBonusPercent: privilegeNumber(setting?.friend_booking_bonus_percent, 100),
-        companionBookingBonusPercent: privilegeNumber(setting?.companion_booking_bonus_percent, 100),
-        activityBonusPoints: privilegeNumber(setting?.activity_bonus_points, 50),
+        pointTicketsPerUse: showPoints ? privilegeNumber(setting?.point_tickets_per_use, 50) : 0,
+        eventTicketsPerDay: showTickets ? privilegeNumber(setting?.event_tickets_per_day, 50) : 0,
+        maxOnlineBookingDays: showBooking ? privilegeNumber(setting?.max_online_booking_days, 365) : 0,
+        minOnlineBookingDays: !showBooking || setting?.min_online_booking_days == null ? null : privilegeNumber(setting.min_online_booking_days, 365),
+        activityBonusPercent: showActivityBonus ? privilegeNumber(setting?.activity_bonus_percent, 100) : 0,
+        friendBookingBonusPercent: showBooking ? privilegeNumber(setting?.friend_booking_bonus_percent, 100) : 0,
+        companionBookingBonusPercent: showBooking ? privilegeNumber(setting?.companion_booking_bonus_percent, 100) : 0,
+        activityBonusPoints: showActivityBonus && showPoints ? privilegeNumber(setting?.activity_bonus_points, 50) : 0,
       },
       offers: [],
     };
@@ -146,7 +152,7 @@ export function buildMonthlyTierOverview({
     tier.offers.sort((a, b) => a.startsOn.localeCompare(b.startsOn)
       || a.kind.localeCompare(b.kind) || a.title.localeCompare(b.title, 'zh-Hant'));
   }
-  return { month, tiers };
+  return { month, tiers, ...(showBooking ? {} : { bookingEnabled: false }) };
 }
 
 /**

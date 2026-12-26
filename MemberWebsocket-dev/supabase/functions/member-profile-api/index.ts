@@ -530,6 +530,8 @@ async function monthlyTierBenefits(supabase: SupabaseClient, member: any): Promi
     activities: activityRows,
     showTickets,
     showActivities,
+    showBooking: !features || features.booking === true,
+    showPoints: !features || features.points === true,
     tierSettings: tierPresentations(settings, true),
   });
 }

@@ -127,3 +127,63 @@ test('AC446-006: absent setup is not presented as current entitlement; zero and 
  const hidden=harness({month:'2026-11',tiers:tiers.map(t=>({...t,privileges:null}))});await hidden.bind(own());
  assert.equal(hidden.query('.member-monthly-privilege-group').length,0);
 });
+
+test('AC446-007: actual monthly catalogue only describes granted modules, keeping standalone ticket limits and old tenants', async () => {
+  const api = await loadCatalogue();
+  const settings = {...tierRows[0], point_tickets_per_use:2, event_tickets_per_day:1,
+    max_online_booking_days:30, min_online_booking_days:0, activity_bonus_percent:20,
+    friend_booking_bonus_percent:10, companion_booking_bonus_percent:10, activity_bonus_points:1};
+  const rows = {
+    membership_tier_settings: [settings, {...tierRows[1], show_monthly_privileges:false}],
+    event_tickets: [{id:'ticket', title:'會員券', status:'active', ticket_type:'coupon', allowed_tier_keys:['general']}],
+    calendar_items: [{id:'activity', title:'活動', status:'active', item_type:'event', starts_on:'2026-11-01'}],
+  };
+  const labels = ['集點卡單次最多使用','每日最多使用活動票卷','最遠線上預約','最少提前預約',
+    '會員活動服務時數加成','回饋好友時數','好友同行加贈時數','會員活動額外獎勵點數'];
+  const all = {membership:true, booking:true, points:true, calendar:true, events:true};
+  for (const [features, visible, offers] of [
+    [{membership:true, booking:false, points:false, calendar:false, events:false}, [], []],
+    [{membership:true, points:true, events:true, booking:false}, [0,1], ['ticket']],
+    [{...all, calendar:false}, [0,1,2,3,5,6], ['ticket']],
+    [{...all, events:false}, [0,2,3,4,5,6,7], ['activity']],
+    [{...all, points:false}, [1,2,3,4,5,6], ['ticket','activity']],
+    [{membership:true, booking:true}, [2,3,5,6], []],
+    [all, [0,1,2,3,4,5,6,7], ['ticket','activity']],
+    [undefined, [0,1,2,3,4,5,6,7], ['ticket','activity']],
+  ]) {
+    api.tenant = {features};
+    const db = database({rows});
+    const result = await api.monthlyTierBenefits(db, {id:'synthetic-member-a'});
+    const h = harness(result);
+    await h.bind(own());
+    assert.deepEqual(h.query('.member-monthly-privilege-item').map(item=>item.children[0].textContent),
+      visible.map(i=>labels[i]), JSON.stringify(features));
+    assert.equal(h.query('.member-monthly-privilege-examples').length,visible.length);
+    if (features?.booking === false) {
+      for (const note of h.query('.member-monthly-privilege-explanation')) assert.doesNotMatch(note.children[1].textContent,/預約/);
+    }
+    assert.deepEqual(Array.from(result.tiers[0].offers, x=>x.kind), offers);
+    assert.equal(result.tiers[1].privileges, null);
+    assert.deepEqual(h.progress(), ['距 銀級會員 還差 120 分鐘','距 銀級會員 還差 120 分鐘']);
+    assert.equal(h.requests.length, 1);
+    assert.deepEqual(db.calls.sort(),['membership_tier_settings',
+      ...offers.map(kind=>kind === 'ticket' ? 'event_tickets' : 'calendar_items')].sort());
+  }
+});
+
+test('AC446-008: tier examples distinguish merchant caps, booking eligibility, month limits and credited minutes', async () => {
+  const {effectiveTicketCap} = await import('../supabase/functions/_shared/tier-ticket-category-limits.mjs');
+  const {latestBookingDate} = await import('../supabase/functions/_shared/booking-date-horizon.mjs');
+  assert.equal(effectiveTicketCap(1, 3), 1);
+  assert.equal(latestBookingDate('2026-11-29', 90, 1), '2026-12-31');
+  const privileges = {pointTicketsPerUse:3, eventTicketsPerDay:3, maxOnlineBookingDays:90, activityBonusPercent:20};
+  const h = harness({month:'2026-11', tiers:tiers.map(t=>({...t, privileges}))});
+  await h.bind(own());
+  const rules = h.query('.member-monthly-privilege-explanation').map(n=>n.children[1].textContent);
+  for (const rule of rules.slice(0,2)) {
+    assert.match(rule,/商家.*較低/);
+    assert.match(rule,/預約.*活動專屬技師/);
+  }
+  assert.match(rules[2],/月份.*較早/);
+  assert.match(rules[3],/不延長服務時間/);
+});

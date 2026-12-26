@@ -94,12 +94,14 @@
     }
   }
 
-  function privilegeRows(perks) {
+  function privilegeRows(perks, bookingEnabled) {
     // This catalogue does not state whether an exclusive technician is currently
     // configured or which booking qualifies. A displayed ratio is a setting,
     // not a member's entitlement or a promise of completion rewards.
     const bonus = (label, value, unit, rule, examples) =>
       [label, value, unit, '+', rule + ' 未設定活動專屬技師時不發放。', examples, '設定值 +' + value + unit];
+    const ticketRule = '須符合票券條件。商家另設上限時，取較低值。'
+      + (bookingEnabled ? '預約用券另須符合活動專屬技師資格。' : '');
     const points = Number(perks.pointTicketsPerUse);
     const tickets = Number(perks.eventTicketsPerDay);
     const last = Number(perks.maxOnlineBookingDays);
@@ -110,19 +112,19 @@
     const extra = Number(perks.activityBonusPoints);
     return [
       ['集點卡單次最多使用', points, ' 張', '',
-        '限符合本次預約及票券的其他使用條件。',
+        ticketRule,
         [[('持有 ' + (points + 1) + ' 張'), ('本次最多 ' + points + ' 張')]]],
       ['每日最多使用活動票卷', tickets, ' 張', '',
-        '仍須符合當次預約及票券資格。',
+        ticketRule,
         [['今天已使用 ' + tickets + ' 張', '今天不能再使用']]],
       ['最遠線上預約', last, ' 天', '',
-        '仍以商家營業日、技師與可預約名額為準。',
-        [['今天預約', '最遠 ' + last + ' 天後']]],
+        '商家另設月份上限時，取較早的截止日。實際可約時段依營業日、技師班表與名額為準。',
+        [['未受月份限制時', '最遠 ' + last + ' 天後']]],
       ...(perks.minOnlineBookingDays == null ? [] : [['最少提前預約', first, ' 天', '',
         '仍以商家營業日及可預約名額為準。',
         [['今天預約', first === 0 ? '最早今天' : '最早 ' + first + ' 天後']]]]),
       bonus('會員活動服務時數加成', activity, '%',
-        '預約活動專屬技師並完成符合會員活動條件的服務，階級累積分鐘加贈，同一筆不因多個活動重複加成。',
+        '預約活動專屬技師並完成符合會員活動條件的服務，增加階級累積分鐘，不延長服務時間。同一筆不重複加成。',
         [60,90,120].map(minutes => [minutes + ' 分鐘服務', '階級累積 ' + (minutes + Math.round(minutes * activity / 100)) + ' 分鐘'])),
       bonus('回饋好友時數', friend, '%',
         '受邀好友自行預約活動專屬技師並完成合格服務，推薦人依自己的階級比例獲得，不是好友的服務延長。',
@@ -149,7 +151,7 @@
     return examples;
   }
 
-  function tierSection(tier, currentTier, ownProgress) {
+  function tierSection(tier, currentTier, ownProgress, bookingEnabled) {
     const section = element('section', 'member-monthly-tier');
     section.dataset.tierKey = String(tier.key || '');
     section.dataset.membershipTierStyle = cardStyle(tier.styleKey);
@@ -163,7 +165,7 @@
     section.append(heading);
     if (tier.privileges && typeof tier.privileges === 'object') {
       // An unset (0) privilege is not a benefit to advertise.
-      const rows = privilegeRows(tier.privileges);
+      const rows = privilegeRows(tier.privileges, bookingEnabled);
       if (rows.length > 0) {
         const group = element('section', 'member-monthly-privilege-group');
         group.append(element('h5', 'member-monthly-privilege-title', '階級特權'));
@@ -288,7 +290,7 @@
     }
     const target = root.querySelector('[data-member-monthly-tier-overview]');
     const selected = tiers.find(tier => tier.key === state.selected);
-    if (target) target.replaceChildren(...(selected ? [tierSection(selected, currentTier, ownProgress)] : []));
+    if (target) target.replaceChildren(...(selected ? [tierSection(selected, currentTier, ownProgress, data.bookingEnabled !== false)] : []));
     const status = root.querySelector('[data-member-monthly-tier-status]');
     if (status) status.textContent = tiers.length ? '本月優惠不受加入活動日曆設定影響；各階級內容僅供預覽，領取或使用仍須符合資格；選擇階級切換' : '本月尚無階級優惠資料';
   }
@@ -312,13 +314,17 @@
       if (button) button.onclick = () => { if (state.ready) void load(root, state); };
     }
     const clientType = String(surface || 'member');
-    const permitted = surfaces.has(clientType) && Boolean(config && idToken && profile && profile.lineUserId)
+    const features = config?.grantedFeatures;
+    const permitted = features?.membership !== false && surfaces.has(clientType) && Boolean(config && idToken && profile && profile.lineUserId)
       && String(profile?.status || '').toLowerCase() === 'active'
       && profile?.membershipRequired !== true && profile?.profileComplete !== false
       && config?.membershipTierEnabled !== false && profile?.membershipTierEnabled !== false;
     const business = String(window.BusinessContext?.slug || config?.business || '');
     const currentMonth = new Intl.DateTimeFormat('en-US', {timeZone:'Asia/Taipei',year:'numeric',month:'2-digit'}).format(new Date());
-    const key = permitted ? JSON.stringify([config.supabaseUrl, business, idToken, profile.lineUserId, profile.tierKey, clientType, currentMonth]) : '';
+    // A module grant can change while the same member and tier stay active.
+    // Invalidate this catalogue only when its own feature set changes.
+    const scope = features && [features.points, features.events, features.calendar, features.booking];
+    const key = permitted ? JSON.stringify([config.supabaseUrl, business, idToken, profile.lineUserId, profile.tierKey, clientType, currentMonth, scope]) : '';
     if (state.key !== key || !permitted) {
       state.generation += 1;
       state.key = key;
