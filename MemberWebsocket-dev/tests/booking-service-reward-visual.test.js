@@ -10,37 +10,71 @@ function setup(enabled = true) {
     return { tagName, children: [], textContent: '', append(...children) { this.children.push(...children); } };
   }};
   const window = { BusinessContext: { allows: name => name === 'points' && enabled } };
-  vm.runInNewContext(read('common.js'), { window, document, location: { href: 'https://example.test/booking/' } });
+  vm.runInNewContext(read('common.js'), { window, document, location: { href: 'https://fixture.test/booking/' } });
   return window.BookingSystem;
 }
-const reward = (pointCardTitle, minutesPerPoint) => ({ pointCardTitle, minutesPerPoint });
-
-test('集點規則清楚區分卡名、兌換比例與適用條件', () => {
-  const system = setup();
-  const first = system.createServiceTypeReward(reward(' 腳底集點卡 ', '60'));
-  assert.equal(first.className, 'service-type-reward');
-  const [primary, details] = first.children;
-  assert.equal(primary.className, 'service-reward-primary');
-  assert.deepEqual(primary.children.map(el => el.textContent), ['集點方式', '60 分鐘 → 1 點']);
-  assert.equal(details.className, 'service-reward-details');
-  assert.deepEqual(details.children.map(el => el.textContent), ['腳底集點卡', '只計本人完成的活動專屬技師服務']);
-  const second = system.createServiceTypeReward(reward('修腳卡', 35));
-  assert.equal(second.children[1].children[0].textContent, '修腳卡');
-  assert.equal(second.children[0].children[1].textContent, '35 分鐘 → 1 點');
-  assert.equal(system.createServiceTypeReward(reward('<img src=x>', 30)).children[1].children[0].textContent, '<img src=x>');
+const reward=(name,minutesPerPoint,extra={})=>({pointCardId:name,serviceType:name,pointCardTitle:name+'集點卡',minutesPerPoint,rewardAvailable:true,rewardExpiresOn:null,...extra});
+const service=(type,minutes,extra={})=>({serviceId:type+'-'+minutes,serviceType:type,durationMinutes:minutes,countsTowardMembership:true,...extra});
+const date='2027-01-03';
+const plain=x=>JSON.parse(JSON.stringify(x));
+test('AC448-POINT-01 per-service points use actual eligible service and card, not a conversion-ratio heading',()=>{
+  const system=setup();
+  const rewards=[reward('腳底',60)];
+  const badge=system.createBookingItemReward(service('腳底',60),rewards,true,date);
+  assert.equal(badge.textContent,'腳底集點卡 +1 點');
+  assert.equal(badge.className,'booking-item-reward');
+  assert.equal(system.createBookingItemReward(service('腳底',40),rewards,true,date),null);
+  assert.equal(system.createBookingItemReward(service('腳底',60),rewards,false,date),null);
+  assert.equal(system.createBookingItemReward(service('腳底',60,{countsTowardMembership:undefined}),rewards,true,date),null);
+  assert.equal(system.createBookingItemReward(service('腳底',60),[reward('腳底',60,{rewardAvailable:false})],true,date),null);
+  assert.equal(setup(false).createBookingItemReward(service('腳底',60),rewards,true,date),null);
+  const literal=system.createBookingItemReward(service('身體',60),[reward('身體',60,{pointCardTitle:'<img src=x>'})],true,date);
+  assert.equal(literal.textContent,'<img src=x> +1 點');
+});
+test('AC448-POINT-02 same-type minutes are summed before floor, never badge addition; point cards then aggregate per person',()=>{
+  const system=setup();
+  const rows=[{service:service('腳底',40),quantity:2},{service:service('身體',50),quantity:1}];
+  const rewards=[reward('腳底',60,{pointCardId:'same',pointCardTitle:'共用卡'}),reward('身體',50,{pointCardId:'same',pointCardTitle:'共用卡'})];
+  assert.equal(system.createBookingItemReward(rows[0].service,rewards,true,date),null);
+  assert.deepEqual(plain(system.bookingPointsPreview(rows,rewards,true,date)),[{pointCardId:'same',pointCardTitle:'共用卡',points:2}]);
+  assert.deepEqual(plain(system.bookingPointsPreview(rows,rewards,false,date)),[]);
+  assert.deepEqual(plain(system.bookingPointsPreview(rows,[reward('腳底',0),reward('腳底',2.5),reward('身體',50,{rewardExpiresOn:'2027-01-02'})],true,date)),[]);
+  assert.deepEqual(plain(system.bookingPointsPreview([{service:service('身體',50),quantity:1}],[reward('身體',50,{rewardExpiresOn:date})],true,date)),[{pointCardId:'身體',pointCardTitle:'身體集點卡',points:1}]);
+  assert.deepEqual(plain(system.bookingPointsPreview(rows,rewards,true,'')),[]);
+});
+test('AC448-POINT-03 single and group service rows use the same qualified item reward helper, not a type conversion heading',()=>{
+  for(const name of ['app.js','group-booking.js']){
+    assert.match(read(name), /createBookingItemReward/);
+    assert.doesNotMatch(read(name),/createServiceTypeReward\?\.\(serviceTypeRewardOf\(group\.label\)\)/);
+  }
+  assert.match(read('group-booking.js'), /bookingRewardSummary/);
 });
 
-test('無資格或無有效規則時不建立卡片', () => {
-  const system = setup();
-  for (const value of [null, reward('腳底', 0), reward('腳底', 2.5), reward('', 60)]) {
-    assert.equal(system.createServiceTypeReward(value), null);
-  }
-  assert.equal(setup(false).createServiceTypeReward(reward('腳底', 60)), null);
-});
-
-test('單人與多人預約共用顯示元件', () => {
-  for (const name of ['app.js', 'group-booking.js']) {
-    assert.match(read(name), /createServiceTypeReward\?\.\(serviceTypeRewardOf\(group\.label\)\)/);
-    assert.doesNotMatch(read(name), /僅主要技師項目計算：每/);
-  }
+test('AC448-POINT-04 existing booking catalogue returns eligibility facts from the same reads, no extra query',async()=>{
+  const {stripTypeScriptTypes}=require('node:module');
+  const api=fs.readFileSync(path.join(__dirname,'..','supabase','functions','booking-api','index.ts'),'utf8');
+  const readFn=(name,next)=>{
+    const start=api.indexOf(name),end=api.indexOf(next,start);
+    assert.ok(start>=0&&end>start);
+    return stripTypeScriptTypes(api.slice(start,end));
+  };
+  const context={taipeiDate:()=> '2027-01-01',mapDatabaseError:e=>e};
+  vm.createContext(context);
+  vm.runInContext(readFn('async function bookingServiceTypeRewards(','async function normalizeRequestedItems(')+'\n'+readFn('function serviceClient(','function itemClient('),context);
+  const calls=[];
+  const data={
+    booking_service_types:[{id:'t',name:'腳底'}],
+    booking_service_type_rewards:['active','expired','disabled','future'].map(point_card_id=>({service_type_id:'t',point_card_id,minutes_per_point:60})),
+    point_cards:[{id:'active',title:'A',status:'active',expiry_mode:'unlimited',expires_on:null},
+      {id:'expired',title:'B',status:'active',expiry_mode:'date',expires_on:'2026-12-31'},
+      {id:'disabled',title:'C',status:'draft',expiry_mode:'unlimited'},{id:'future',title:'D',status:'active',expiry_mode:'date',expires_on:'2027-01-03'}]
+  };
+  const db={from(name){return {select(columns){calls.push({name,columns});return Promise.resolve({data:data[name]});}};}};
+  const result=plain(await context.bookingServiceTypeRewards(db));
+  assert.equal(calls.length,3,'same existing catalogue reads only');
+  assert.deepEqual(result.map(r=>[r.pointCardId,r.rewardAvailable,r.rewardExpiresOn]),[
+    ['active',true,null],['expired',false,'2026-12-31'],['disabled',false,null],['future',true,'2027-01-03']]);
+  assert.equal(context.serviceClient({counts_toward_membership:true}).countsTowardMembership,true);
+  assert.equal(context.serviceClient({counts_toward_membership:false}).countsTowardMembership,false);
+  assert.equal('countsTowardMembership' in context.serviceClient({}),false,'unknown may not be assumed eligible');
 });

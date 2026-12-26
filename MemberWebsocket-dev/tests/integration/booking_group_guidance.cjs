@@ -13,6 +13,7 @@ async function setup(initialPartySize = 2, maxPartySize = 3, companionFriends = 
       <fieldset class="service-picker-fieldset"><legend>可選預約項目</legend><div id="servicePicker"></div></fieldset>
       <fieldset class="selected-service-fieldset"><legend>目前選擇</legend><div id="selectedServiceList"></div></fieldset>
       <div id="selectionSummary" class="hidden"></div>
+      <section id="bookingRewardSummary" class="hidden"></section>
       <div id="formMessage" class="hidden"></div>
       <input id="bookingDate" value="">
     </div></div>
@@ -35,7 +36,12 @@ async function setup(initialPartySize = 2, maxPartySize = 3, companionFriends = 
   w.matchMedia = () => ({ matches: false });
   w.BookingServiceTypeColor = { slot: () => 0 };
   w.crypto.randomUUID = () => '50000000-0000-4000-8000-000000000001';
+  if(options.rewardPreview){
+    w.BusinessContext={allows:feature=>feature==='points' && options.rewardPreview.enabled!==false};
+    w.eval(fs.readFileSync(path.join(root,'booking/common.js'),'utf8'));
+  }
   w.BookingSystem = {
+    ...(options.rewardPreview?w.BookingSystem:{}),
     request: async (_config, _type, _token, action, payload) => {
       calls.push({action,payload});
       if(action==='user.booking.group.slots')return {slots:[],settings:{}};
@@ -46,7 +52,7 @@ async function setup(initialPartySize = 2, maxPartySize = 3, companionFriends = 
           bookingGroups: options.bookingGroups || {}, companionFriends,
         }
       : {
-          settings: {}, bookings: [],
+          settings: {serviceTypeRewards:options.rewards||[]}, bookings: [],
           services,
         };
     },
@@ -672,7 +678,7 @@ test('AC505-044: optional first participant can review offers for the alternate 
   } finally { f.dom.window.close(); }
 });
 
-test('AC505-045: an unscoped offer counts the current fixed store service once, outside the participant picker', async () => {
+test('AC505-045: the unscoped total counts the fixed store service once but cannot enable a booking offer', async () => {
   const serviceId = '20000000-0000-4000-8000-000000000001';
   const storeId = '00000000-0000-4000-8000-000000000010';
   const services = [
@@ -704,6 +710,7 @@ test('AC505-045: an unscoped offer counts the current fixed store service once, 
     choices[0].click();
     const combined = {serviceId, amount:2400};
     assert.deepEqual(context, {rows:[combined, {serviceId:storeId, amount:50}], size:2});
+    assert.equal(w.BookingGroupUI.skipsBenefitReview(), true, 'AC448-012: price alone cannot establish eligibility');
     assert.equal(f.calls.length, calls, 'no extra lookup for the fixed price');
 
     services[1] = {...services[1], priceAmount:75};
@@ -785,4 +792,39 @@ test('AC505-member-empty: clearing designations removes stale badges and compani
     assert.doesNotMatch(f.w.document.getElementById('primaryTechnicianRule').textContent,/10號|專屬技師/);
     assert.match(friendHint(),/未設定活動專屬技師.*不提供好友同行時數加成/);
   } finally { f.dom.window.close(); }
+});
+
+test('AC448-POINT-05 qualified owner and selected friend get separately named summary; ordinary or revoked states clear it',async()=>{
+ const svc='20000000-0000-4000-8000-000000000001',friend='20000000-0000-4000-8000-000000000009';
+ const preview={enabled:true};
+ const f=await setup(2,3,[{id:friend,name:'合成好友B',gender:'male'}],{
+  rewardPreview:preview,
+  settings:{primaryTechnicianIds:['tech-1','tech-2'],requirePrimaryTechnician:false},
+  technicians:['tech-1','tech-2','tech-3'].map(technicianId=>({technicianId,name:technicianId,isActive:true,gender:'male'})),
+  services:[{serviceId:svc,title:'足部服務',serviceType:'腳底',durationMinutes:60,priceAmount:800,isActive:true,countsTowardMembership:true}],
+  rewards:[{serviceType:'腳底',pointCardId:'foot',pointCardTitle:'腳底集點卡',minutesPerPoint:60,rewardAvailable:true,rewardExpiresOn:null}]
+ });
+ try{
+  const w=f.w,date='2099-12-01',summary=w.document.getElementById('bookingRewardSummary');
+  w.document.getElementById('bookingDate').value=date;
+  w.dispatchEvent(new w.CustomEvent('booking:date-technicians-updated',{detail:{date,technicianIds:['tech-1','tech-2','tech-3'],selectedTechnicianIds:['tech-1','tech-2','tech-3']}}));
+  const change=(index,selector,value)=>{const select=f.card(index).querySelector(selector);assert.ok(select);select.value=value;select.dispatchEvent(new w.Event('change',{bubbles:true}));};
+  change(0,'.participant-gender-field select','male');
+  change(0,'.participant-technician-field select','tech-1');
+  w.dispatchEvent(new w.CustomEvent('booking:selection-changed',{detail:{items:[{serviceId:svc,quantity:1}]}}));
+  assert.ok(!summary.classList.contains('hidden'));assert.match(summary.textContent,/本人腳底集點卡 \+1 點/);
+  change(1,'.participant-friend-field select',friend);
+  change(1,'.participant-technician-field select','tech-2');
+  f.card(1).querySelector('.service-add-button').click();
+  assert.match(summary.textContent,/合成好友B腳底集點卡 \+1 點/);
+  assert.equal(f.card(1).querySelector('.selected-service-item .booking-item-reward')?.textContent,'腳底集點卡 +1 點');
+  change(1,'.participant-technician-field select','tech-3');
+  assert.doesNotMatch(summary.textContent,/合成好友B/);
+  change(0,'.participant-technician-field select','tech-2');
+  assert.match(summary.textContent,/本人腳底集點卡 \+1 點/);
+  preview.enabled=false;
+  w.dispatchEvent(new w.Event('business:features-changed'));
+  assert.ok(summary.classList.contains('hidden'));
+  assert.equal(w.document.querySelectorAll('.booking-item-reward').length,0);
+ }finally{f.dom.window.close();}
 });
