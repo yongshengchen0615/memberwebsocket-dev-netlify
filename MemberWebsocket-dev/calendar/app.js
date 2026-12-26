@@ -4,6 +4,7 @@
   const initialMonth = firstOfMonth(taipeiToday());
   const state = { config: null, idToken: '', profile: null, items: [], ongoingTickets: [], initialMonth: initialMonth, visibleMonth: initialMonth, detailTrigger: null, touchStart: null, suppressCalendarDayClickUntil: 0 };
   const els = {};
+  let calendarPractice = null;
   const LOGIN_PROGRESS_TICK_MS = 650;
   let loginProgressTimer = null;
   let loginProgressValue = 8;
@@ -22,6 +23,7 @@
     els.closeCalendarDetailButton.addEventListener('click', closeCalendarItemDetail);
     els.calendarDetailModal.addEventListener('click', (event) => { if (event.target === els.calendarDetailModal) closeCalendarItemDetail(); });
     document.addEventListener('keydown', (event) => { if (event.key === 'Escape') closeCalendarItemDetail(); });
+    window.CalendarNativeTutorial = Object.freeze({ open: openCalendarPractice });
     boot();
   });
 
@@ -53,12 +55,14 @@
     closeCalendarItemDetail(false);
     state.visibleMonth = nextMonth;
     renderCalendar();
+    advanceCalendarPractice(offset === 1 ? 'next' : 'previous');
   }
 
   function showInitialMonth() {
     closeCalendarItemDetail(false);
     state.visibleMonth = state.initialMonth;
     renderCalendar();
+    advanceCalendarPractice('today');
   }
 
   async function loadCalendar() {
@@ -252,6 +256,7 @@
     els.calendarDetailItems.replaceChildren(...sections);
     els.calendarDetailModal.classList.remove('hidden');
     els.closeCalendarDetailButton.focus();
+    advanceCalendarPractice('detail');
   }
 
   function createCalendarDetailGroup(label, items, category) {
@@ -366,6 +371,10 @@
   }
 
   function openCalendarLinkInLine(url) {
+    if (calendarPractice) {
+      if (calendarPractice.step === 4) renderCalendarPractice('教學模式不會開啟其他頁面，請關閉日期說明繼續。');
+      return;
+    }
     if (!isSafeCalendarLink(url)) return;
     if (window.liff && typeof window.liff.openWindow === 'function') {
       window.liff.openWindow({ url, external: false });
@@ -380,6 +389,88 @@
     const trigger = state.detailTrigger;
     state.detailTrigger = null;
     if (restoreFocus && trigger && document.contains(trigger)) trigger.focus();
+    advanceCalendarPractice('close');
+  }
+
+
+  // Read-only first native tutorial adapter. All month and date operations run
+  // through the actual calendar control handlers above; no substitute form or
+  // fabricated member data is mounted and no request or external link is run.
+  const practiceScope = () => [window.BusinessContext?.slug || '', window.BusinessContext?.generation ?? 0, state.profile?.lineUserId || ''].join('\u0000');
+
+  function openCalendarPractice(opener) {
+    if (calendarPractice) return true;
+    if (els.calendarView.classList.contains('hidden') || !state.idToken || !state.profile?.lineUserId || window.BusinessContext?.allows?.('calendar') === false || document.body.hasAttribute('data-member-idle-locked')) return false;
+    const byId = id => document.getElementById(id);
+    const dialog = byId('memberTourDialog');
+    const next = byId('memberTourNext'), back = byId('memberTourBack'), skip = byId('memberTourSkip'), dismiss = byId('memberTourDismiss');
+    if (![dialog,next,back,skip,dismiss,byId('memberTourTitle'),byId('memberTourDescription'),byId('memberTourProgress')].every(Boolean) || !dialog.classList.contains('hidden') || !els.calendarDetailModal.classList.contains('hidden')) return false;
+    const practice = {step:0, scope:practiceScope(), month:state.visibleMonth, opener, dialog, next, back, skip, dismiss, cleanup:[]};
+    calendarPractice = practice;
+    const listen = (target,type,handler,options) => {target.addEventListener(type,handler,options);practice.cleanup.push(()=>target.removeEventListener(type,handler,options));};
+    const end = () => closeCalendarPractice(false);
+    const valid = () => calendarPractice === practice && practice.scope === practiceScope() && !els.calendarView.classList.contains('hidden') && !document.body.hasAttribute('data-member-idle-locked') && window.BusinessContext?.allows?.('calendar') !== false;
+    const block = event => {if(event.cancelable)event.preventDefault();event.stopImmediatePropagation();};
+    const protect = event => {
+      if (!valid()) {block(event);end();return;}
+      const target=event.target instanceof Element ? event.target : null;
+      if(event.type==='submit'||event.type==='auxclick'||!target){block(event);return;}
+      if(dialog.contains(target))return;
+      const allowed=['#nextMonthButton','#previousMonthButton','#todayButton','#calendarGrid [data-calendar-date]','#closeCalendarDetailButton,#calendarDetailItems a',null][practice.step];
+      if(!allowed||!target.closest(allowed))block(event);
+    };
+    listen(window,'click',protect,true);listen(window,'auxclick',protect,true);listen(window,'submit',protect,true);
+    listen(window,'member:access-ended',end);listen(window,'business:features-changed',end);listen(window,'pagehide',end);
+    listen(window,'user-tour:ready',()=>{if(!valid())end();});
+    listen(window,'keydown',event=>{if(event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();closeCalendarPractice(true);}},true);
+    listen(dismiss,'click',()=>closeCalendarPractice(true));
+    listen(next,'click',()=>{if(practice.step===5)closeCalendarPractice(true);});
+    // The previous action is itself required; restart the guided sequence using
+    // original controls rather than jumping past an unfinished operation.
+    back.hidden=true;skip.hidden=true;next.hidden=true;
+    dialog.setAttribute('role','region');dialog.removeAttribute('aria-modal');dialog.classList.remove('hidden');
+    const observer=new MutationObserver(()=>{if(!valid())end();});
+    observer.observe(document.body,{subtree:true,attributes:true,attributeFilter:['class','hidden','data-member-idle-locked','data-member-allowed']});
+    practice.cleanup.push(()=>observer.disconnect());
+    renderCalendarPractice();
+    return true;
+  }
+
+  function renderCalendarPractice(message) {
+    const practice=calendarPractice;if(!practice)return;
+    const steps=[
+      ['切換到下個月','請點原本月曆右側箭頭。'],['切換到上個月','請點原本月曆左側箭頭。'],['回到本月','請點原本的「回到本月」。'],
+      ['查看日期內容','點選月曆上可開啟日期說明的原日期卡。灰色休假日不能開啟。'],['查看並關閉日期說明','這是原本的日期說明。閱讀後點右上方關閉。活動連結在教學中不會跳到其他頁面。'],['教學完成','你已使用原本月曆操作；沒有送出資料。']
+    ];
+    const [title,description]=steps[practice.step];
+    document.getElementById('memberTourTitle').textContent=title;
+    document.getElementById('memberTourDescription').textContent='教學模式・'+(message||description);
+    document.getElementById('memberTourProgress').textContent='使用教學 '+(practice.step+1)+' / '+steps.length;
+    practice.next.hidden=practice.step!==5;practice.next.textContent='完成';
+    practice.dialog.style.setProperty('--member-tour-progress',Math.round((practice.step+1)/steps.length*100)+'%');
+    practice.dialog.classList.toggle('member-tour-dialog-top',practice.step===4);
+  }
+
+  function advanceCalendarPractice(action) {
+    const practice=calendarPractice;if(!practice)return;
+    const expected=['next','previous','today','detail','close'][practice.step];
+    if(action!==expected)return;
+    practice.step++;
+    if(practice.step===3&&!els.calendarGrid.querySelector('[data-calendar-date]')) {
+      practice.step=5;renderCalendarPractice('本月沒有可開啟的活動日期；日期說明操作本次無法練習，未假裝完成。');return;
+    }
+    renderCalendarPractice();
+  }
+
+  function closeCalendarPractice(restore) {
+    const practice=calendarPractice;if(!practice)return;
+    calendarPractice=null;practice.cleanup.forEach(fn=>fn());
+    practice.dialog.classList.add('hidden');practice.dialog.classList.remove('member-tour-dialog-top');
+    practice.dialog.setAttribute('role','dialog');practice.dialog.setAttribute('aria-modal','true');
+    practice.dialog.style.removeProperty('--member-tour-progress');practice.back.hidden=false;practice.skip.hidden=false;practice.next.hidden=false;
+    if(restore&&practice.scope===practiceScope()&&!els.calendarView.classList.contains('hidden')) {
+      closeCalendarItemDetail(false);state.visibleMonth=practice.month;renderCalendar();practice.opener?.focus({preventScroll:true});
+    } else closeCalendarItemDetail(false);
   }
 
   function calendarDateLabel(isoDate) {

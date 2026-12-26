@@ -414,6 +414,7 @@
     if(ui.view.classList.contains('hidden')||otherDialogOpen())return false;
     const grant={member:'membership',memberSetup:'membership',memberTerms:'membership',points:'points',event:'events',calendar:'calendar',booking:'booking'}[activeSurface];
     if(trigger&&window.BusinessContext?.allows&&grant&&window.BusinessContext.allows(grant)===false)return false;
+    if(trigger&&activeSurface==='calendar'&&window.CalendarNativeTutorial)return window.CalendarNativeTutorial.open(trigger);
     STEPS=SURFACES[activeSurface];
     manualSnapshotPolicy=null;
     const first=findStep(0,1),journey=trigger&&window.MemberPractice?.buildPracticeJourney(activeSurface,practiceCapability);
