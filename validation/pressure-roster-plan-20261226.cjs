@@ -52,7 +52,14 @@ test('actual final planner duplicate legacy-phone scan: bounded plan evidence an
   // was provisioned (its composite return has 40 vs 42 columns). Seed only
   // a synthetic legacy header, with the real existing occupancy trigger on.
   const legacyMinutes=(await one(db,"select sum(duration_minutes)::int n from "+s+".booking_services where id in ($1,'00000000-0000-4000-8000-000000000010')",[svc])).n;
-  const legacy=(await one(db,"insert into "+s+".bookings(request_id,service_id,booking_date,start_time,end_time,total_duration_minutes,status,member_note,admin_note,contact_source,contact_surname,contact_salutation,contact_phone,confirmed_by,confirmed_at,party_size,roster_civil_date) values($1,$2,$3,'23:30',('23:30'::time+make_interval(mins=>$4))::time,$4,'confirmed','','','custom','Synthetic','mr','0000000000',$5,clock_timestamp(),1,false) returning id",[h.nonce(),svc,day,legacyMinutes,owner])).id;
+  const legacy=await db.transaction(async tx=>{
+const id=(await one(tx,"insert into "+s+".bookings(request_id,service_id,member_id,booking_date,start_time,end_time,total_duration_minutes,status,member_note,admin_note,contact_source,contact_surname,contact_salutation,contact_phone,technician_id,confirmed_by,confirmed_at,party_size,roster_civil_date) values($1,$2,null,$3,'23:30',('23:30'::time+make_interval(mins=>$4))::time,$4,'confirmed','','','custom','Synthetic','mr','0000000000',null,$5,clock_timestamp(),1,false) returning id",[h.nonce(),svc,day,legacyMinutes,owner])).id;
+    const participant=(await one(tx,"insert into "+s+".booking_participants(booking_id,position,technician_id) values($1,1,null) returning id",[id])).id;
+    await tx.query("insert into "+s+".booking_items(booking_id,service_id,service_title,unit_duration_minutes,unit_price_amount,quantity,service_type,counts_toward_membership) select $1,k.id,k.title,k.duration_minutes,k.price_amount,1,k.service_type,k.counts_toward_membership from "+s+".booking_services k where id in ($2,'00000000-0000-4000-8000-000000000010')",[id,svc]);
+    await tx.query("insert into "+s+".booking_participant_items(participant_id,service_id,service_title,unit_duration_minutes,unit_price_amount,quantity) select $1,k.id,k.title,k.duration_minutes,k.price_amount,1 from "+s+".booking_services k where id in ($2,'00000000-0000-4000-8000-000000000010')",[participant,svc]);
+    await tx.query("insert into "+s+".booking_audit_events(actor_line_user_id,actor_role,action,target_type,target_id,result,metadata) values($1,'admin','BOOKING_PHONE_CREATED','booking',$2,'success','{\"source\":\"phone\",\"partySize\":1}')",[owner,id]);
+    return id;
+  });
   const occupied=await one(db,"select start_at::text starts,end_at::text ends,roster_civil_date roster from "+s+".bookings where id=$1",[legacy]);
   assert.equal(occupied.roster,false);
   await db.query("update "+s+".booking_settings set technician_hours_enabled=true,slot_buffer_minutes=0");
