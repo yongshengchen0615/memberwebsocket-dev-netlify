@@ -91,3 +91,13 @@ test('ticket-local disclosure exposes independent pending booking cancellation',
     assert.match(read('points/index.html'), new RegExp(asset.replace(/\./g, '\\.') + '\\?v=[^"]*reservation-disclosure-20261014-1'));
   }
 });
+
+test('R3 reservation cancellation uses a local practice branch before every original write',()=>{
+ const s=read('points/pointcard-ticket-overview.js');
+ assert.match(s,/function simulatePracticeCancellation\(/);
+ const booking=s.slice(s.indexOf('onCancelBooking: async'),s.indexOf('onCancelSnapshot: async'));
+ const snapshot=s.slice(s.indexOf('onCancelSnapshot: async'),s.indexOf('if (reservationDetails) item.append'));
+ assert.ok(booking.indexOf('simulatePracticeCancellation')>=0&&booking.indexOf('simulatePracticeCancellation')<booking.indexOf('cancelPointTicket('));
+ assert.ok(snapshot.indexOf('simulatePracticeCancellation')>=0&&snapshot.indexOf('simulatePracticeCancellation')<snapshot.indexOf('user.pointcard.snapshot-ticket.cancel'));
+ assert.match(booking,/renderingPractice === practice/); assert.match(snapshot,/renderingPractice === practice/);
+});
