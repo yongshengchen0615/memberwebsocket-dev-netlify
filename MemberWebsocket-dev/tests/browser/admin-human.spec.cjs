@@ -1565,17 +1565,23 @@ test('BOOKING_QUEUE_COLLAPSIBLE — five summary fields, compact copy and origin
   await expect(summary).toBeVisible();
   const summaryFields=()=>summary.evaluate(node=>JSON.stringify([...node.children].filter(field=>field.matches('span,strong')).map(field=>field.textContent)));
   await expect.poll(summaryFields).toBe(JSON.stringify([
-    `日期：${today()}`,'預約時間：10:00','預約人：QA先生','電話：0912345678','預約項目：QA service',
+    '待確認',`日期：${today()}`,'預約時間：10:00','預約人：QA先生','電話：0912345678','預約項目：QA service',
   ]));
+  const tone=summary.locator('.booking-queue-tone-label');
+  await expect(tone).toHaveCount(1);
+  await expect(tone).toHaveText('待確認');
+  await expect(tone).toBeVisible();
   await expect(summary.locator('strong')).toHaveText('預約人：QA先生');
   await expect(summary.locator('.booking-compact-copy-button')).toBeVisible();
   await expect(row.getByRole('button',{name:'確認預約',includeHidden:true})).toBeHidden();
   // Only Chromium simulates native keyboard activation; the DOM lane clicks the same disclosure.
   if(typeof summary.press==='function')await summary.press('Enter');
   else await summary.click();
+  if(typeof summary.press==='function')await expect(tone).toBeHidden();
   await expect(row.getByRole('button',{name:'確認預約'})).toBeVisible();
   await expect(row.locator('.booking-received-summary [aria-label="複製 QA先生 的預約內容"]')).toBeVisible();
   await summary.click();
+  await expect(tone).toBeVisible();
   await expect(row.getByRole('button',{name:'確認預約',includeHidden:true})).toBeHidden();
   expect(calls(info.fixture,'admin.booking.status.update')).toHaveLength(0);
 });
