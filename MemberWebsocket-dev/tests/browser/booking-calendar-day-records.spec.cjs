@@ -406,12 +406,27 @@ for(const width of [320,1280])test('past confirmed no-shows have separate date c
  await expect(modal.locator('[data-booking-id="normal"]')).toHaveCount(0);
  await expect(modal.locator('#startDayBookingButton')).toBeHidden();
  await expect(modal.locator('#bookingSnapshotHistory')).toBeHidden();
+ const footer=modal.locator('.booking-day-footer');
+ await expect(modal).toHaveAttribute('data-no-show-history-only','');
+ expect(await footer.evaluate(el=>el.getBoundingClientRect().height)).toBe(0);
+ await expect(footer).toBeHidden();
  await page.keyboard.press('Escape');
  await history.getByRole('button',{name:'載入更多爽約紀錄'}).click();
  await expect(history.locator('[data-no-show-date="2026-09-01"]')).toBeVisible();
  await expect(history.locator('[data-no-show-date="2026-10-30"]')).toBeVisible({timeout:18000});
  await expect(today.locator('[data-booking-time-status=no_show]')).toHaveCount(0);
  await expect(today.locator('.calendar-booking-times small')).toContainText(['07:00–07:30 無法取消預約','15:00–16:00 無法取消預約']);
+ // AC60-R5: the same dialog must restore all regular-day actions after history.
+ await page.locator('#calendarGrid [data-date="2026-10-31"]').click();
+ await expect(modal).not.toHaveAttribute('data-no-show-history-only','');
+ await expect(footer).toBeVisible();
+ await expect(footer.locator('#startDayBookingButton')).toBeVisible();
+ await page.keyboard.press('Escape');
+ await history.locator('[data-no-show-date="2026-10-28"]').click();
+ await expect(modal.locator('[data-booking-id="past-missed"]')).toBeVisible();
+ await expect(footer).toBeHidden();
+ await page.keyboard.press('Escape');
+ await expect(modal).toBeHidden();
 });
 
 

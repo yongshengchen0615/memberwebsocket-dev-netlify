@@ -273,6 +273,7 @@ html[data-theme="dark"] .booking-day-footer .booking-day-out-of-range-notice {
 .booking-no-show-history{display:grid;gap:8px;margin-block:12px;min-width:0}
 .booking-no-show-history h3{margin:0;color:var(--theme-text)}
 .booking-no-show-history-list{display:grid;gap:8px;min-width:0}
+#bookingDayModal[data-no-show-history-only] .booking-day-footer{display:none}
 #bookingDayModal[data-no-show-history-only] #bookingSnapshotHistory{display:none!important}
 
 /* Multi-activity designation retains the existing checkbox/chip treatment.
