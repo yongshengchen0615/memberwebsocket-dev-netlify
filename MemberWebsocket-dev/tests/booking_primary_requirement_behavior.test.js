@@ -326,7 +326,7 @@ test("AC505-061 ordered admin exclusive settings preserve legacy and explicit cl
  const c={resource:{primary_technician_id:primary,primary_technician_ids:[primary,other],require_primary_technician:true,updated_at:version},
  from(table){let patch,filters={},ids;const q={select(){return q;},eq(k,v){filters[k]=v;return q;},in(k,v){ids=v;return Promise.resolve({data:roster.filter(r=>v.includes(r.id)),error:null});},update(p){patch=p;return q;},async maybeSingle(){
  if(table==='booking_technicians')return {data:roster.find(r=>r.id===filters.id)||null,error:null};
- assert.equal(table,'booking_settings'); if(filters.updated_at&&filters.updated_at!==version)return {data:null,error:null}; 
+ assert.equal(table,'booking_settings'); if(filters.updated_at&&filters.updated_at!==version)return {data:null,error:null};
  c.resource={...c.resource,...patch}; if(Object.hasOwn(patch,'primary_technician_ids'))c.resource.primary_technician_id=patch.primary_technician_ids[0]||null;
  return {data:c.resource,error:null};}};return q;}};
  const actor={lineUserId:'test-operator'}, base={maxPartySize:3,expectedUpdatedAt:version};

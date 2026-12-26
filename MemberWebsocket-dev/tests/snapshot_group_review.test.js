@@ -62,7 +62,7 @@ test('AC505-077 snapshot review receives the configured ordered technician list 
   assert.match(ui,/snapshotDesignationIds\(state\.options\)\.some\(id=>techIds\.includes\(id\)\)/);
   assert.match(api,/action===\"admin\.booking\.receipt\.options\"\) data=await registrationOptions\(supabase,body\)/);
   assert.match(api,/registrationOptions\(dbClient\(\{action:\"admin\.booking\.receipt\.options\"\}\),\{receiptId\}\)/);
-  assert.match(html,/src="\.\/booking-panel\.js\?v=[^"]+&amp;activity-exclusive-admin-review=20261226-1"/);
-  assert.match(html,/src="\.\/booking-accessible-admin\.js\?v=[^"]+&amp;activity-exclusive-admin-review=20261226-1"/);
+  assert.match(html,/src="\.\/booking-panel\.js\?v=[^"]+&amp;activity-exclusive-admin-review=20261226-1&amp;daily-ticket-cap=20261226-1"/);
+  assert.match(html,/src="\.\/booking-accessible-admin\.js\?v=[^"]+&amp;activity-exclusive-admin-review=20261226-1&amp;daily-ticket-cap=20261226-1"/);
   assert.match(loader,/browserAsset\.searchParams\.set\('activity-exclusive-admin-review','20261226-1'\)/);
 });

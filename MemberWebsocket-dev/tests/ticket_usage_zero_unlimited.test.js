@@ -41,7 +41,8 @@ test('ticket usage setting zero means unlimited across admin, member, booking, e
   assert.match(bookingShared, /effectiveTicketCap\(pointSettings\.data\?\.max_tickets_per_redemption/);
   assert.match(read('supabase/functions/_shared/tier-ticket-category-limits.mjs'), /number >= 0/);
   assert.match(bookingShared, /每日使用張數不限/);
-  assert.match(bookingShared, /單次預約使用張數不限/);
+  assert.match(bookingShared, /pointTicketMaxPerRedemption === 0 \? '每日使用張數不限'/);
+  assert.doesNotMatch(bookingShared, /單次預約使用張數不限/);
 
   assert.match(bookingApi, /max_tickets_per_day \?\? 1/);
   assert.match(bookingApi, /max_tickets_per_redemption \?\? 1/);
