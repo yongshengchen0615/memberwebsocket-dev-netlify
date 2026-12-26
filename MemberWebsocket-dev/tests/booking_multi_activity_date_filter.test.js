@@ -9,6 +9,23 @@ const source = fs.readFileSync(path.join(__dirname, '../booking/calendar-flow.js
 // server responses. The roster represents only the authenticated member's own
 // permitted technicians, and the month map is supplied by the server.
 function harness() {
+  // Minimal DOM adapter for inspecting actual renderer output when the test
+  // runner has no browser; the separate Chromium case checks real semantics.
+  class Element {
+    constructor(tagName){this.tagName=tagName;this.children=[];this.dataset={};this.classList={toggle(){}};}
+    append(...nodes){this.children.push(...nodes);}
+    replaceChildren(...nodes){this.children=nodes;}
+    querySelectorAll(selector){
+      const found=[];
+      const add=node=>{if(node.tagName===selector)found.push(node);node.children.forEach(add);};
+      this.children.forEach(add);return found;
+    }
+    addEventListener(){}
+    setAttribute(name,value){this[name]=value;}
+  }
+  const els={bookingDateTechnicianFilter:new Element('fieldset'),
+    bookingDateTechnicianChoices:new Element('div'),bookingDateTechnicianLimit:new Element('p'),
+    bookingDateTechnicianClear:new Element('button')};
   const first = source.indexOf('  function updateDateFilterRoster(');
   const last = source.indexOf('  function renderCalendar()', first);
   assert.ok(first >= 0 && last > first);
@@ -21,8 +38,8 @@ function harness() {
     bookableTechniciansByDate: new Map(),
   };
   const api = vm.runInNewContext(source.slice(first,last) +
-    '\n({updateDateFilterRoster,selectedFilterIds,namedFilterIds,visibleDateFilterRoster,dateMatchesTechnicians})',
-    {state, bookingBlockReason: () => '', isRosterOnlyDate: () => false});
+    '\n({updateDateFilterRoster,selectedFilterIds,namedFilterIds,visibleDateFilterRoster,dateMatchesTechnicians,renderDateFilter})',
+    {state,els,document:{createElement:tag=>new Element(tag)},bookingBlockReason: () => '', isRosterOnlyDate: () => false});
   const technicians = [{technicianId:'a',name:'10號',isActive:true},
     {technicianId:'b',name:'37號',isActive:true},
     {technicianId:'c',name:'50號',isActive:true},
@@ -39,7 +56,7 @@ function harness() {
     state.workingTechnicianIdsByDate = working;
     state.selectableTechniciansByDate = working;
   };
-  return {state,api,technicians,day,update};
+  return {state,api,els,technicians,day,update};
 }
 
 test('AC505-024: required multi-designation is an OR for the default calendar, not a fixed first technician', () => {
@@ -116,4 +133,36 @@ test('AC505-030: changing the designation set clears stale monthly projections',
   assert.deepEqual(Array.from(h.api.selectedFilterIds()),['a']);
   assert.equal(h.state.technicianLeaveMonth,'');
   assert.equal(h.state.workingTechnicianIdsByDate,null);
+});
+
+const groupSource=fs.readFileSync(path.join(__dirname,'../booking/group-booking.js'),'utf8');
+
+async function groupBootstrap(groupSettings, baseSettings={}) {
+  const original=async(_cfg,_type,_id,action)=>action==='user.booking.group.bootstrap'
+    ? {settings:groupSettings,technicians:[{technicianId:'a',name:'10號',isActive:true},{technicianId:'b',name:'37號',isActive:true}],bookingGroups:{}}
+    : {settings:baseSettings,services:[],bookings:[]};
+  const window={BookingSystem:{request:original},addEventListener(){}};
+  vm.runInNewContext(groupSource,{window,document:{getElementById:()=>null}});
+  return window.BookingSystem.request({},'member','fixture','user.booking.bootstrap', {view:'date-first'});
+}
+test('AC505-032: only the authoritative group bootstrap supplies the designation array to the calendar',async()=>{
+  const result=await groupBootstrap({primaryTechnicianId:'a',primaryTechnicianIds:['a','b','b',null,''],maxPartySize:3,requirePrimaryTechnician:true},{primaryTechnicianIds:['obsolete']});
+  assert.deepEqual(Array.from(result.settings.primaryTechnicianIds),['a','b']);
+  const legacy=await groupBootstrap({primaryTechnicianId:'a',maxPartySize:3,requirePrimaryTechnician:true},{primaryTechnicianIds:['obsolete']});
+  assert.ok(!Object.hasOwn(legacy.settings,'primaryTechnicianIds'));
+  assert.equal(legacy.settings.primaryTechnicianId,'a');
+  const empty=await groupBootstrap({primaryTechnicianId:'a',primaryTechnicianIds:[],maxPartySize:3,requirePrimaryTechnician:true});
+  assert.deepEqual(Array.from(empty.settings.primaryTechnicianIds),[]);
+});
+
+test('AC505-033: activity and other technician names are rendered in separate labelled sections, leaving all alternatives unchecked',()=>{
+  const h=harness();
+  h.update({primaryTechnicianId:'a',primaryTechnicianIds:['a','b'],requirePrimaryTechnician:true});
+  h.api.renderDateFilter();
+  const groups=h.els.bookingDateTechnicianChoices.children;
+  assert.deepEqual(Array.from(groups,x=>x.dataset.dateStaffGroup),['activity','other']);
+  assert.equal(groups[0].children[0].textContent,'活動專屬技師');
+  assert.equal(groups[1].children[0].textContent,'其他可預約技師');
+  assert.deepEqual(Array.from(groups[0].querySelectorAll('input'),x=>[x.value,x.checked,x.disabled]),[['a',false,false],['b',false,false]]);
+  assert.deepEqual(Array.from(groups[1].querySelectorAll('input'),x=>[x.value,x.checked,x.disabled]),[['c',false,false]]);
 });

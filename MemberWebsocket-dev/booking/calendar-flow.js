@@ -44,6 +44,10 @@
     dateFilterRoster: [],
     dateFilterPrimaryId: '',
     dateFilterDesignatedId: '',
+    // Null is the legacy single-technician contract; an explicit list belongs
+    // to the multi-designation response and is authoritative even when empty.
+    dateFilterDesignatedIds: null,
+    dateFilterRequiredIds: null,
     dateFilterDesignation: null,
     dateFilterRosterKnown: false,
     dateFilterSelected: new Set(),
@@ -612,6 +616,7 @@
     if (!Array.isArray(detail.technicians)) return;
     const previousPrimary=state.dateFilterPrimaryId;
     const previousDesignated=state.dateFilterDesignatedId;
+    const previousMulti=JSON.stringify([state.dateFilterDesignatedIds,state.dateFilterRequiredIds]);
     const previousIds=state.dateFilterRoster.map(tech=>tech.technicianId).join(',');
     const seen = new Set();
     const roster=detail.technicians.filter(tech =>
@@ -619,17 +624,26 @@
       typeof tech.name === 'string' && tech.name.trim() && !seen.has(tech.technicianId) && seen.add(tech.technicianId));
     // The group response is already scoped by the member's saved permission.
     // Never invent a primary or show an unassigned name from an old roster.
-    const designated=typeof cfg.primaryTechnicianId==='string'?cfg.primaryTechnicianId:'';
+    const configured = Array.isArray(cfg.primaryTechnicianIds)
+      ? [...new Set(cfg.primaryTechnicianIds.filter(id=>typeof id==='string'&&id))] : null;
+    const designated=configured ? (configured.length===1?configured[0]:'') :
+      (typeof cfg.primaryTechnicianId==='string'?cfg.primaryTechnicianId:'');
+    const permittedDesignated=configured?.filter(id=>seen.has(id)) ?? null;
+    const explicitRequired=Boolean(configured?.length)&&cfg.requirePrimaryTechnician!==false;
     const primary=cfg.requirePrimaryTechnician!==false&&seen.has(designated)?designated:'';
     state.dateFilterPrimaryId=primary;
     state.dateFilterDesignatedId=designated;
-    state.dateFilterDesignation=cfg.requirePrimaryTechnician===false&&designated&&!seen.has(designated)&&
+    state.dateFilterDesignatedIds=permittedDesignated;
+    state.dateFilterRequiredIds=explicitRequired?permittedDesignated:null;
+    state.dateFilterDesignation=!configured&&cfg.requirePrimaryTechnician===false&&designated&&!seen.has(designated)&&
       typeof cfg.primaryTechnicianName==='string'&&cfg.primaryTechnicianName.trim()
       ? {technicianId:designated,name:cfg.primaryTechnicianName.trim().slice(0,120),displayOnly:true}:null;
-    state.dateFilterAvailable = Boolean(primary) || cfg.requirePrimaryTechnician === false;
+    state.dateFilterAvailable = configured
+      ? !explicitRequired || permittedDesignated.length>0
+      : Boolean(primary) || cfg.requirePrimaryTechnician === false;
     state.dateFilterRoster = state.dateFilterAvailable ? roster : [];
     state.dateFilterLimit = Math.max(1, Math.min(10, Math.trunc(Number(cfg.maxPartySize) || 1)));
-    if(state.dateFilterRosterKnown&&(previousPrimary!==primary||previousDesignated!==designated||previousIds!==state.dateFilterRoster.map(tech=>tech.technicianId).join(','))){
+    if(state.dateFilterRosterKnown&&(previousPrimary!==primary||previousDesignated!==designated||previousMulti!==JSON.stringify([state.dateFilterDesignatedIds,state.dateFilterRequiredIds])||previousIds!==state.dateFilterRoster.map(tech=>tech.technicianId).join(','))){
       state.technicianLeaveMonth='';
       state.workingTechniciansByDate=null;
       state.workingTechnicianIdsByDate=null;
@@ -653,7 +667,7 @@
     // scoped selectable IDs. Use that safe evidence when the entire working
     // projection is unavailable; a populated working map stays authoritative.
     const working=state.workingTechnicianIdsByDate;
-    if(state.dateFilterPrimaryId&&(!working||Object.keys(working).length===0))
+    if((state.dateFilterPrimaryId||state.dateFilterRequiredIds?.length)&&(!working||Object.keys(working).length===0))
       return state.selectableTechniciansByDate || working;
     return working;
   }
@@ -663,6 +677,24 @@
   }
   function visibleDateFilterRoster() {
     const primary=state.dateFilterPrimaryId;
+    if (Array.isArray(state.dateFilterDesignatedIds) && !primary) {
+      const designated = new Set(state.dateFilterDesignatedIds);
+      const required = state.dateFilterRequiredIds;
+      if (required?.length===0) return [];
+      const current=state.technicianLeaveMonth===state.month&&dateFilterWorkingIdMap();
+      const shared=new Set();
+      if (required && current) for (const [date,ids] of Object.entries(current)) {
+        if(!date.startsWith(state.month+'-')||(bookingBlockReason(date)&&!isRosterOnlyDate(date))||!Array.isArray(ids)||
+           !required.some(id=>ids.includes(id))) continue;
+        for(const id of ids)shared.add(id);
+      }
+      const roster=required?state.dateFilterRoster.filter(t=>designated.has(t.technicianId)||shared.has(t.technicianId)):state.dateFilterRoster;
+      if(required&&current) {
+        const visible=new Set(roster.map(t=>t.technicianId));
+        state.dateFilterSelected=new Set([...state.dateFilterSelected].filter(id=>visible.has(id)));
+      }
+      return [...roster.filter(t=>designated.has(t.technicianId)),...roster.filter(t=>!designated.has(t.technicianId))];
+    }
     if(!primary){
       const designated=state.dateFilterDesignatedId;
       return [...(state.dateFilterDesignation?[state.dateFilterDesignation]:[]),...state.dateFilterRoster.filter(t=>t.technicianId===designated),...state.dateFilterRoster.filter(t=>t.technicianId!==designated)];
@@ -690,18 +722,23 @@
       return;
     }
     const primary=state.dateFilterPrimaryId,designated=state.dateFilterDesignatedId;
-    const existing = [...els.bookingDateTechnicianChoices.querySelectorAll('input')];
-    const sameRoster = existing.length === roster.length && existing.every((input,i) =>
+    const choices=els.bookingDateTechnicianChoices;
+    const grouped=Array.isArray(state.dateFilterDesignatedIds)&&state.dateFilterDesignatedIds.length>0;
+    const isDesignated=id=>grouped?state.dateFilterDesignatedIds.includes(id):id===designated;
+    const existing = [...choices.querySelectorAll('input')];
+    const sameRoster = choices.dataset.activityGroups===String(grouped)&&existing.length === roster.length && existing.every((input,i) =>
       input.value === roster[i].technicianId && input.dataset.label === roster[i].name&&
-      input.dataset.primary===String(input.value===designated)&&input.dataset.displayOnly===String(Boolean(roster[i].displayOnly)));
+      input.dataset.primary===String(isDesignated(input.value))&&input.dataset.displayOnly===String(Boolean(roster[i].displayOnly)));
     if (!sameRoster) {
-      els.bookingDateTechnicianChoices.replaceChildren(...roster.map(tech => {
+      choices.dataset.activityGroups=String(grouped);
+      choices.classList.toggle('has-activity-groups',grouped);
+      const makeLabel=tech=>{
         const label = document.createElement('label');
         const input = document.createElement('input');
         input.type = 'checkbox';
         input.value = tech.technicianId;
         input.dataset.label = tech.name;
-        input.dataset.primary=String(input.value===designated);
+        input.dataset.primary=String(isDesignated(input.value));
         input.dataset.displayOnly=String(Boolean(tech.displayOnly));
         input.addEventListener('change', () => {
           if(input.dataset.displayOnly==='true'){input.checked=false;return;}
@@ -711,22 +748,52 @@
           renderCalendar();
         });
         const name = document.createElement('span');
-        name.textContent = tech.name+(input.value===designated?'（主要技師）':'')+(tech.displayOnly?'・目前未開放':'');
+        name.textContent = tech.name+(!grouped&&isDesignated(input.value)?'（主要技師）':'')+(tech.displayOnly?'・目前未開放':'');
         label.append(input, name);
         return label;
-      }));
+      };
+      if(grouped){
+        const makeGroup=(kind,title,rows)=>{
+          const section=document.createElement('section');
+          section.className='booking-date-technician-group';
+          section.dataset.dateStaffGroup=kind;
+          section.setAttribute('aria-label',title);
+          const heading=document.createElement('h4');
+          heading.textContent=title;
+          const track=document.createElement('div');
+          track.className='booking-date-technician-track';
+          track.append(...rows.map(makeLabel));
+          section.append(heading,track);
+          return section;
+        };
+        const sections=[makeGroup('activity','活動專屬技師',roster.filter(t=>isDesignated(t.technicianId)))];
+        const others=roster.filter(t=>!isDesignated(t.technicianId));
+        if(others.length)sections.push(makeGroup('other','其他可預約技師',others));
+        choices.replaceChildren(...sections);
+      }else choices.replaceChildren(...roster.map(makeLabel));
     }
     for (const input of els.bookingDateTechnicianChoices.querySelectorAll('input')) {
       const displayOnly=input.dataset.displayOnly==='true';
       input.checked = !displayOnly&&(input.value===primary||state.dateFilterSelected.has(input.value));
       input.disabled = displayOnly||input.value===primary||!input.checked && selectedFilterIds().length >= state.dateFilterLimit;
     }
-    els.bookingDateTechnicianLimit.textContent = `已選 ${selectedFilterIds().length} / ${state.dateFilterLimit} 位；${primary?'主要技師固定勾選，':''}只篩選同日上班，不代表有空位。`;
+    els.bookingDateTechnicianLimit.textContent = `已選 ${selectedFilterIds().length} / ${state.dateFilterLimit} 位；${primary?(grouped?'活動專屬技師固定勾選，':'主要技師固定勾選，'):grouped&&state.dateFilterRequiredIds?.length?'首位須選任一活動專屬技師，':''}只篩選同日上班，不代表有空位。`;
     els.bookingDateTechnicianClear.disabled = state.dateFilterSelected.size === 0;
   }
 
   function dateMatchesTechnicians(date) {
     const ids=selectedFilterIds();
+    const required=state.dateFilterRequiredIds;
+    if (required?.length===0) return false;
+    if (required && !state.dateFilterPrimaryId) {
+      // Default is one permitted activity-exclusive technician, not every
+      // configured technician nor the legacy first ID. Explicit checked staff
+      // continue to require simultaneous working days.
+      const map=state.technicianLeaveMonth===state.month&&dateFilterWorkingIdMap();
+      if(!map) return ids.length===0;
+      const working=map[date];
+      return Array.isArray(working)&&required.some(id=>working.includes(id))&&ids.every(id=>working.includes(id));
+    }
     if (!ids.length) return true;
     if (state.technicianLeaveMonth !== state.month || !dateFilterWorkingIdMap()) {
       // For an implicit primary alone, the existing closure calculation is
@@ -1062,6 +1129,8 @@
     state.dateFilterRoster = [];
     state.dateFilterPrimaryId = '';
     state.dateFilterDesignatedId = '';
+    state.dateFilterDesignatedIds = null;
+    state.dateFilterRequiredIds = null;
     state.dateFilterDesignation = null;
     state.dateFilterRosterKnown = false;
     state.dateFilterSelected.clear();
@@ -1342,7 +1411,7 @@
     const displayed = new Set(cards.map(card => card.dataset.date));
     // Date-list changes (not ordinary badge refreshes) can add an informational
     // card without changing slot eligibility. Preserve focus on other updates.
-    if (state.dateFilterPrimaryId || state.dateFilterSelected.size || rosterOnlyDates.some(date => !displayed.has(date)) ||
+    if (state.dateFilterPrimaryId || state.dateFilterRequiredIds || state.dateFilterSelected.size || rosterOnlyDates.some(date => !displayed.has(date)) ||
         cards.some(card => bookingBlockReason(card.dataset.date) && !isRosterOnlyDate(card.dataset.date))) renderCalendar();
     else for (const card of cards) updateTechnicianBadges(card);
     renderTechnicianLeaveStatus();

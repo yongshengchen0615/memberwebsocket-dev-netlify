@@ -120,6 +120,11 @@
         allowMemberOnsiteFemale: state.allowMemberOnsiteFemale,
         allowMemberOnsiteGeneral: state.allowMemberOnsiteGeneral,
       };
+      // The group bootstrap is the member-scoped roster authority. Do not
+      // carry over a stale designation array from the independent base read.
+      if (Array.isArray(group.settings?.primaryTechnicianIds)) {
+        base.settings.primaryTechnicianIds = [...new Set(group.settings.primaryTechnicianIds.filter(id=>typeof id==='string'&&id))];
+      } else delete base.settings.primaryTechnicianIds;
       base.technicians = state.technicians;
       base.bookings = (base.bookings || []).map((booking) => normalizeBookingForMember(booking, state.bookingGroups.get(booking.bookingId)));
       renderGroupControls();
