@@ -21,7 +21,7 @@ test('AC505-050 PG17 merchant-exclusive selection is persisted and scoped across
   await release(h.db,'20261205164550_booking_primary_selection_policy.sql');
   await h.db.query(`update ${A}.booking_settings set primary_technician_id=$1 where id=1`,[a1]);
   await h.db.query(`update ${B}.booking_settings set primary_technician_id=$1 where id=1`,[b1]);
-  if(fs.existsSync(path.join(migrations,migration)))await release(h.db,migration);
+  await release(h.db,migration);
   const read=s=>one(`select primary_technician_id,primary_technician_ids,require_primary_technician from ${s}.booking_settings where id=1`);
   const save=(s,ids)=>h.db.query(`update ${s}.booking_settings set primary_technician_ids=$1::uuid[] where id=1`,['{'+ids.join(',')+'}']);
   await t.test('existing single selection remains authoritative for each merchant',async()=>{
