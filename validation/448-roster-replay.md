@@ -23,19 +23,19 @@
 
 ## 重現
 
-在此分支根目錄執行。沿用已啟動且綁定本機連接埠的隔離測試容器。測試框架為每次執行建立獨立臨時資料庫，完成後清理該庫。此基線預期退出碼為 1。從標準輸入執行以沿用原相對路徑，無需覆蓋常規測試檔。
+在本分支根目錄執行。將 POSTGRES_TEST_CONTAINER 指向已啟動且只綁定本機連接埠的拋棄式 PostgreSQL 17 測試容器。測試框架為每次執行建立獨立臨時資料庫，完成後清理該庫。此基線預期退出碼為 1。從標準輸入執行以沿用原相對路徑，無需覆蓋常規測試檔。
 
 ```bash
 npm ci --prefix MemberWebsocket-dev/tests/integration --ignore-scripts --no-audit --no-fund
 cd MemberWebsocket-dev/tests/integration/postgres
-container=$(cat /workspace/scratch/pg/docker.id)
+container="${POSTGRES_TEST_CONTAINER:?請指定本機拋棄式 PostgreSQL 17 測試容器}"
 port=$(docker port "$container" 5432/tcp | sed -n 's/^127\.0\.0\.1://p')
 CI=true POSTGRES_TEST_PORT="$port" POSTGRES_TEST_CONTAINER="$container" node - < ../../../../validation/448-normal-reward-red.cjs
 ```
 
 ## 隔離修正試驗
 
-基於本機 `019de06`，選用 `validation/448-owner-minutes-trial.sql`。試驗只在框架新建的 `ci_booking_` 臨時資料庫執行。預設仍重現上面的失敗基線。欲啟用試驗，在上段重現命令的 `node -` 執行前設定 `export AC448_MINUTES_TRIAL=1`。可在子 shell 中執行以免影響後續比對。
+基於 `019de06`，選用 `validation/448-owner-minutes-trial.sql`。試驗只在框架新建的 `ci_booking_` 臨時資料庫執行。預設仍重現上面的失敗基線。欲啟用試驗，在上段重現命令的 `node -` 執行前設定 `export AC448_MINUTES_TRIAL=1`。可在子 shell 中執行以免影響後續比對。
 
 | 情境 | 本人服務分鐘 | 集點 | 邀請人回饋分鐘 |
 |---|---:|---:|---:|
@@ -44,7 +44,7 @@ CI=true POSTGRES_TEST_PORT="$port" POSTGRES_TEST_CONTAINER="$container" node - <
 | 確認後移除實際技師 | 30 | 0 | 0 |
 | 送出完成前恢復為第二順位 | 30 | 1 | 3 |
 
-本機 PG17 的 8 個子測試均通過，含父測試為 9／9。另將隔離輸入的資格 SQL 換成 `58bcf204` 分支在 `validation/448-owner-merge/` 下的同名檔案，確認保留獨立核銷的資格變更和這組結算案例相容。這組測試只驗證預約完成交易，沒有另做獨立核銷。
+啟用試驗後，本機 PG17 的 8 個子測試均通過，含父測試為 9／9。另將隔離輸入的資格 SQL 換成 `58bcf204` 分支在 `validation/448-owner-merge/` 下的同名檔案，確認保留獨立核銷的資格變更和這組結算案例相容。這組測試只驗證預約完成交易，沒有另做獨立核銷。
 
 - 既有結算鎖及受益人判定完成後，會員本人預約若不適用專屬優惠，僅依第一位的合格項目計入基本服務分鐘。沿用現有帳本及請求識別，原集點規則無法把此筆計入專屬集點。
 - 原始結算即寫入僅計基本服務的標記，好友、同行與階級加贈各自略過。更正沿用此判定，不會因日後技師名單改變而追補或追回已結算獎勵。
