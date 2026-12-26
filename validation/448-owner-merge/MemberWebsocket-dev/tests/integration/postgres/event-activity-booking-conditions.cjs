@@ -428,7 +428,8 @@ test('PG17 AC-PARTY-001..008: real booking eligibility, tenant isolation, defaul
     });
     await scopeTest.test('AC448-013 actual booking edit and completion revalidate formerly eligible held ticket without consuming it',async()=>{
       const held='Q-'+uuid().slice(0,12);
-      await h.db.query('insert into '+s+".event_ticket_claims(claim_id,event_ticket_id,member_id,ticket_type,ticket_title) values($1,$2,$3,'coupon','QA held before edit')",[held,unrestrictedTicket,member]);
+      const heldEvent=(await get('insert into '+s+".event_tickets(event_ticket_id,title,ticket_type,status,created_by,updated_by) values($1,'QA held before edit','coupon','active','system','system') returning id",['ACT-'+uuid()])).id;
+      await h.db.query('insert into '+s+".event_ticket_claims(claim_id,event_ticket_id,member_id,ticket_type,ticket_title) values($1,$2,$3,'coupon','QA held before edit')",[held,heldEvent,member]);
       assert.equal((await get('select '+s+".booking_ticket_matches_services($1,$2,'event',$3) eligible",[reassign,member,held])).eligible,true);
       await h.db.query('insert into '+s+".booking_benefit_selections(booking_id,member_id,benefit_kind,benefit_ref,title_snapshot,status) values($1,$2,'event',$3,'QA held before edit','pending')",[reassign,member,held]);
       const before=(await get('select updated_at::text v from '+s+'.bookings where id=$1',[reassign])).v;
