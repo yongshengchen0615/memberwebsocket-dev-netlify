@@ -2503,3 +2503,46 @@ for(const mode of ['light','dark'])test('UI-456 frontdesk settings control bound
  await expect(input).toHaveCSS('outline-style','solid');
  expect(await page.evaluate(()=>window.controlAuditCalls.some(a=>/save|update|batch/.test(a)))).toBe(false);
 });
+
+
+test('AC505-083 shared and ordinary frontdesk form accepts alternate B, then requires an explicit compatible choice when last designation removed',async({page})=>{
+ await page.setViewportSize({width:390,height:780});
+ await page.setContent('<dialog open aria-label="修改預約"></dialog>');
+ await page.addScriptTag({path:path.resolve(__dirname,'../../frontdesk-edit-form.js')});
+ await page.evaluate(()=>{
+  const node=(tag,text)=>{const e=document.createElement(tag);if(text)e.textContent=text;return e;};
+  window.frontdeskSlotReads=[];
+  const ui=window.FrontdeskBookingEditForm({node,close:()=>{},feedback:node('p'),
+   options:{bookingId:'demo',bookingDate:'2099-01-02',maxPartySize:3,primaryRequired:true,primaryTechnicianId:'a',primaryTechnicianIds:['a','b'],
+    technicians:[{id:'a',name:'A',gender:'male'},{id:'b',name:'B',gender:'female'},{id:'c',name:'C',gender:'female'}],
+    services:[{id:'ordinary',name:'一般服務',type:'腳底',active:true},{id:'restricted',name:'女客限定服務',type:'指壓',active:true,femaleRequiresFemaleTechnician:true}],
+    participants:[{position:1,gender:'female',technicianId:'c',items:[{serviceId:'ordinary',quantity:1},{serviceId:'restricted',quantity:1}]},
+     {position:2,gender:'female',technicianId:'b',items:[{serviceId:'ordinary',quantity:1}]}]},
+   loadSlots:async(participants)=>{
+    window.frontdeskSlotReads.push(participants);
+    return {bookingId:'demo',bookingDate:'2099-01-02',slots:[{startTime:'19:00',endTime:'20:00',available:true}]};
+   },
+  });
+  document.querySelector('dialog').append(ui.form);
+ });
+ const form=page.getByRole('dialog',{name:'修改預約'}),first=form.locator('[data-edit-person="0"]'),second=form.locator('[data-edit-person="1"]');
+ const lookup=form.getByRole('button',{name:'查看可預約時段'}),choice=first.locator('[data-edit-input="technician"]');
+ await expect(lookup).toBeEnabled();
+ await lookup.click();await form.getByRole('button',{name:'19:00 ～ 20:00'}).click();
+ await second.locator('summary').click();await second.getByRole('button',{name:'移除第 2 位預約人'}).click();
+ await expect(first).toHaveAttribute('open','');
+ await expect(choice).toHaveValue('c');
+ await expect(choice.locator('option[value="b"]')).toContainText('活動專屬技師');
+ await expect(choice.locator('option[value="a"]')).toHaveCount(0);
+ await expect(first.getByText('女客限定服務',{exact:true})).toBeVisible();
+ await expect(lookup).toBeDisabled();
+ await expect(form.getByRole('button',{name:'儲存修改'})).toBeDisabled();
+ await expect(form.getByRole('button',{name:'19:00 ～ 20:00'})).toHaveCount(0);
+ await choice.selectOption('b');
+ await expect(lookup).toBeEnabled();await lookup.click();
+ const reads=await page.evaluate(()=>window.frontdeskSlotReads);
+ expect(reads).toHaveLength(2);
+ expect(reads[0].map(x=>x.technicianId)).toEqual(['c','b']);
+ expect(reads[1].map(x=>x.technicianId)).toEqual(['b']);
+ expect(reads[1][0].items.map(x=>x.serviceId)).toEqual(['ordinary','restricted']);
+});

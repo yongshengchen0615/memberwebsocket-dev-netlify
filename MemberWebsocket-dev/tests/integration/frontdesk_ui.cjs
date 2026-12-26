@@ -779,3 +779,29 @@ test('AC-FRONTDESK-SORT-ROUND3: service groups follow the merchant and available
   assert.equal(foot().querySelector('.service-category-trigger').getAttribute('aria-expanded'),'true');
  }finally{w.close()}
 });
+
+
+test('AC505-084 frontdesk alternate designation B satisfies required group and removing last designation does not silently choose A',()=>{
+ const dom=new JSDOM('<body></body>',{url:'https://desk.test/',runScripts:'outside-only'}),w=dom.window;
+ try{
+  w.HTMLElement.prototype.scrollIntoView=function(){};
+  w.eval(fs.readFileSync(path.join(__dirname,'../../frontdesk-edit-form.js'),'utf8'));
+  const node=(tag,txt)=>{const e=w.document.createElement(tag);if(txt!=null)e.textContent=txt;return e};
+  const {form}=w.FrontdeskBookingEditForm({node,options:{bookingDate:'2099-01-02',maxPartySize:2,primaryRequired:true,primaryTechnicianId:'a',primaryTechnicianIds:['a','b'],
+   technicians:[{id:'a',name:'A',gender:'male'},{id:'b',name:'B',gender:'female'},{id:'c',name:'C',gender:'female'}],
+   services:[{id:'ordinary',name:'一般服務',type:'腳底',active:true},{id:'restricted',name:'女客限定服務',type:'指壓',active:true,femaleRequiresFemaleTechnician:true}],
+   participants:[{position:1,gender:'female',technicianId:'c',items:[{serviceId:'ordinary',quantity:1},{serviceId:'restricted',quantity:1}]},
+    {position:2,gender:'female',technicianId:'b',items:[{serviceId:'ordinary',quantity:1}]}]},feedback:node('p'),close:()=>{},loadSlots:()=>{throw Error('unexpected slot lookup')}});
+  w.document.body.append(form);
+  const lookup=()=>[...form.querySelectorAll('button')].find(e=>e.textContent==='查看可預約時段');
+  const choice=()=>form.querySelector('[data-edit-person="0"] [data-edit-input="technician"]');
+  assert.equal(lookup().disabled,false,'B is a valid designation despite scalar A');
+  [...form.querySelectorAll('[data-edit-person="1"] button')].find(e=>e.textContent.includes('移除第')).click();
+  assert.equal(choice().value,'c','multi must not silently assign A');
+  assert.equal(choice().querySelector('option[value="a"]'),null,'incompatible male A not offered for female restricted service');
+  assert.match(choice().querySelector('option[value="b"]').textContent,/活動專屬技師/);
+  assert.equal(lookup().disabled,true);
+  choice().value='b';choice().dispatchEvent(new w.Event('change',{bubbles:true}));
+  assert.equal(lookup().disabled,false);
+ }finally{w.close();}
+});
