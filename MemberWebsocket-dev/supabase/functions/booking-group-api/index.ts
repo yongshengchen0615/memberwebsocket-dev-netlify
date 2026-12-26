@@ -1,4 +1,4 @@
-import { memberTechnicianIds, memberGroupTechnicianAllowed, memberGuestOnsiteOptionsAllowed, filterMemberTechnicians, memberBookingPrimarySettings } from '../_shared/member-booking-technician-policy.mjs';
+import { memberTechnicianIds, memberGroupTechnicianAllowed, memberGuestOnsiteOptionsAllowed, filterMemberTechnicians, memberBookingPrimarySettings, activityExclusiveTechnicianIds, hasActivityExclusiveTechnicianList } from '../_shared/member-booking-technician-policy.mjs';
 import { latestBookingDate as bookingHorizonEnd } from "../_shared/booking-date-horizon.mjs";
 import { normalizeBookingReminder, bookingReminderMatches } from "../_shared/booking-reminder-preference.mjs";
 import { createClient as createControlClient } from 'npm:@supabase/supabase-js@2.57.0';
@@ -400,7 +400,9 @@ async function memberBootstrap(s: SupabaseClient, m: any, body:Json = {}) {
   ]);
   if (br?.error) throw mapDbError(br.error);
   if (friends.error) throw mapDbError(friends.error);
-  const cfg=typeof m?.booking_require_primary_technician==='boolean'?memberBookingPrimarySettings(merchantCfg,m):merchantCfg;
+  const modernDesignation=hasActivityExclusiveTechnicianList(merchantCfg);
+  const cfg=modernDesignation || typeof m?.booking_require_primary_technician==='boolean'?memberBookingPrimarySettings(merchantCfg,m):merchantCfg;
+  const designatedIds=activityExclusiveTechnicianIds(cfg);
   let primaryTechnicianName="";
   if(cfg.member_primary_optional===true && cfg.primary_technician_id){
     let designated=unfilteredTechs.find((tech:any)=>String(tech.id)===String(cfg.primary_technician_id));
@@ -415,9 +417,9 @@ async function memberBootstrap(s: SupabaseClient, m: any, body:Json = {}) {
   }
   const allowed = m?.booking_allowed_technician_ids == null ? null : memberTechnicianIds(m);
   const techs = allowed === null ? unfilteredTechs : filterMemberTechnicians(unfilteredTechs,allowed);
-  const onsiteAllowed=memberGuestOnsiteOptionsAllowed(allowed,cfg) && (allowed===null || techs.some((tech:any)=>String(tech.id)===String(cfg.primary_technician_id)));
+  const onsiteAllowed=memberGuestOnsiteOptionsAllowed(allowed,cfg) && (allowed===null || techs.some((tech:any)=>designatedIds.includes(String(tech.id).toLowerCase())));
   const ids=(br?.data||[]).map((x:any)=>x.id), groups=await groupData(s,ids,friends.data||[]);
-  return { settings:{ maxPartySize:Number(cfg.max_party_size||1), requirePrimaryTechnician:cfg.require_primary_technician !== false,primaryTechnicianId:cfg.primary_technician_id||"", ...(cfg.member_primary_optional===true?{memberPrimaryOptional:true,primaryTechnicianName}:{}), memberTechnicianRestricted:allowed!==null,allowMemberOnsiteFemale:onsiteAllowed?cfg.allow_member_onsite_female:false,allowMemberOnsiteGeneral:onsiteAllowed?cfg.allow_member_onsite_general:false, updatedAt:cfg.updated_at }, technicians:techs.map(techClient), companionFriends:friends.data||[], bookingGroups:Object.fromEntries([...groups.entries()]), ...(settingsOnly ? {historyMode:"settings-only"} : {}) };
+  return { settings:{ maxPartySize:Number(cfg.max_party_size||1), requirePrimaryTechnician:cfg.require_primary_technician !== false,primaryTechnicianId:modernDesignation?(designatedIds[0]||""):(cfg.primary_technician_id||""), ...(modernDesignation?{primaryTechnicianIds:designatedIds}:{}), ...(cfg.member_primary_optional===true?{memberPrimaryOptional:true,primaryTechnicianName}:{}), memberTechnicianRestricted:allowed!==null,allowMemberOnsiteFemale:onsiteAllowed?cfg.allow_member_onsite_female:false,allowMemberOnsiteGeneral:onsiteAllowed?cfg.allow_member_onsite_general:false, updatedAt:cfg.updated_at }, technicians:techs.map(techClient), companionFriends:friends.data||[], bookingGroups:Object.fromEntries([...groups.entries()]), ...(settingsOnly ? {historyMode:"settings-only"} : {}) };
 }
 
 async function slots(s: SupabaseClient, m: any, body: Json) {

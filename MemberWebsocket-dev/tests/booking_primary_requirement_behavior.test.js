@@ -12,8 +12,8 @@ for(const slug of ['booking-group-api','booking-group-slots-api']) {
  const handlers=vm.runInNewContext(code+'\n({normalizeGroup, slots, '+(slug==='booking-group-api'?'createBooking, updateBooking, memberBootstrap':'')+'})',{Deno:{env:{get:()=>''},serve(){}},TextEncoder,AbortSignal,bookingTechnicianViolation,memberOnsiteViolation,businessContext:()=>null,...memberTechnicianPolicy});
  const actual=handlers.normalizeGroup;
  const normalize=(client,body)=>slug==='booking-group-api'?actual(client,{id:'member-verified'},body):actual(client,body);
- function db(required=true,primaryId=primary,allowOnsite=undefined,restricted=false) {
-  const cfg={max_party_size:2,primary_technician_id:primaryId,require_primary_technician:required,...(allowOnsite===undefined?{}:{allow_member_onsite_female:allowOnsite,technician_hours_enabled:true})};
+ function db(required=true,primaryId=primary,allowOnsite=undefined,restricted=false,multi=undefined) {
+  const cfg={max_party_size:2,primary_technician_id:primaryId,require_primary_technician:required,...(multi===undefined?{}:{primary_technician_ids:multi}),...(allowOnsite===undefined?{}:{allow_member_onsite_female:allowOnsite,technician_hours_enabled:true})};
   return {async rpc(name,args){
     if(name==='booking_companion_friends'){assert.equal(args.p_owner,'member-verified');return {data:[],error:null};}
     assert.equal(name,'member_booking_tier_privileges');
@@ -89,6 +89,22 @@ for(const slug of ['booking-group-api','booking-group-slots-api']) {
   assert.equal(result.settings.primaryTechnicianName,'10');
   assert.deepEqual(Array.from(result.technicians,t=>t.technicianId),[other]);
   assert.equal(result.settings.memberTechnicianRestricted,true);
+ });
+ if(slug==='booking-group-api')test('AC505-051 group bootstrap projects merchant-owned list and retains Member360 exception without widening roster',async()=>{
+  const member={id:'member-verified',booking_allowed_technician_ids:[other],booking_require_primary_technician:false};
+  const modern=await handlers.memberBootstrap(db(true,primary,true,false,[primary,other]),member,{view:'date-first',requirePrimaryTechnician:true,primaryTechnicianIds:[]});
+  assert.deepEqual(Array.from(modern.settings.primaryTechnicianIds),[primary,other]);
+  assert.equal(modern.settings.requirePrimaryTechnician,false);
+  assert.deepEqual(Array.from(modern.technicians,t=>t.technicianId),[other]);
+  const required=await handlers.memberBootstrap(db(true,primary,true,false,[primary,other]),{...member,booking_require_primary_technician:null},{view:'date-first'});
+  assert.equal(required.settings.requirePrimaryTechnician,true);
+  assert.equal(required.settings.allowMemberOnsiteFemale,true);
+  assert.deepEqual(Array.from(required.settings.primaryTechnicianIds),[primary,other]);
+  const legacy=await handlers.memberBootstrap(db(true,primary),member,{view:'date-first'});
+  assert.equal(Object.hasOwn(legacy.settings,'primaryTechnicianIds'),false,'legacy absence stays legacy');
+  const cleared=await handlers.memberBootstrap(db(true,primary,true,false,[]),member,{view:'date-first'});
+  assert.deepEqual(Array.from(cleared.settings.primaryTechnicianIds),[]);
+  assert.equal(cleared.settings.requirePrimaryTechnician,false);
  });
  test(slug+' enforces merchant onsite policy, item and participant gender regardless of supplied flags',async()=>{
   const onsite={...body(null).participants[0],gender:'female'};
