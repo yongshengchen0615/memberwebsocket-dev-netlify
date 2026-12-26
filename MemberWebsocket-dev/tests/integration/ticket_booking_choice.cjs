@@ -149,3 +149,56 @@ test('AC-008: same reward snapshot receipts are counted once and keep their own 
     assert.equal(seen[0].pendingSnapshots[1].ticketId,'PT-C');
   } finally {dom.window.close();}
 });
+
+test('AC447-004: direct redemption shares the daily allowance, clears stale confirmations, and recovers after release',async()=>{
+  const {dom,w,calls}=await pointFixture([booking('no-booking')]);
+  try {
+    const doc=w.document, overview=w.PointCardTicketOverview;
+    const summary=doc.createElement('span');
+    summary.id='ticketSummary';
+    doc.body.append(summary);
+    const card={cardId:'CARD',title:'Card',status:'active',stamps:20,
+      rewards:[{thresholdStamps:5},{thresholdStamps:6}]};
+    const tickets=card.rewards.map(({thresholdStamps},i)=>({ticketId:'T-'+i,thresholdStamps,
+      ticketTitle:'QA '+i,status:'available',eligibleBookings:[booking('no-booking')]}));
+    overview.renderSnapshot({cards:[card],cardDetails:{CARD:{card,tickets}}});
+    const choice=i=>doc.querySelector('[data-ticket-select="T-'+i+'"]');
+    const result=(remaining,cap=2)=>({ok:true,json:async()=>({ok:true,data:{
+      maxTicketsPerRedemption:cap,pointTicketRemaining:remaining,
+    }})});
+    let remaining=1;
+    w.fetch=async(url,options)=>{
+      const payload=JSON.parse(options.body);
+      calls.push(payload);
+      assert.equal(payload.operation,'member.settings.get');
+      return result(remaining);
+    };
+    await overview.refreshSettings();
+    assert.match(summary.textContent,/每日上限 2 張.*今日剩餘 1 張/);
+    choice(0).click();
+    assert.equal(choice(1).disabled,true);
+    doc.querySelector('.ticket-overview-use').click();
+    assert.equal(doc.querySelector('#ticketBatchModal').classList.contains('hidden'),false);
+    remaining=0;
+    await overview.refreshSettings();
+    assert.equal(doc.querySelector('#ticketBatchModal').classList.contains('hidden'),true);
+    assert.equal(choice(0).checked,false);
+    assert.equal(choice(0).disabled,true);
+    assert.equal(doc.querySelector('.ticket-overview-use').disabled,true);
+    assert.match(summary.textContent,/今日剩餘 0 張/);
+    let release;
+    w.fetch=()=>new Promise(resolve=>{release=resolve;});
+    const older=overview.refreshSettings();
+    w.fetch=async()=>result(2);
+    await overview.refreshSettings();
+    release(result(0));
+    await older;
+    assert.match(summary.textContent,/今日剩餘 2 張/);
+    choice(0).click();
+    assert.equal(choice(1).disabled,false);
+    w.fetch=async()=>result(null,0);
+    await overview.refreshSettings();
+    assert.match(summary.textContent,/不限張數/);
+    assert.equal(calls.some(c=>c.operation==='member.redeem'),false);
+  } finally {dom.window.close();}
+});
