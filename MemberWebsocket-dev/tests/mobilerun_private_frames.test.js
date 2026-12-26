@@ -1,0 +1,111 @@
+// Offline synthetic pixels only. All provenance, redaction regions and access
+// snapshots here represent independent trusted inputs, never a client payload.
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const storage=import('../../validation/952-private-frames.mjs');
+const evidence=import('../../validation/952-dual-shot-prototype.mjs');
+function frame(kind,id,seq,scope) {
+  return {...scope,id,kind,sequence:seq,capturedAt:100+seq*2,captureAttested:true,
+    raster:{width:4,height:2,rgb:new Uint8Array([1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24])},
+    redaction:{verified:true,frameId:id,operationId:scope.operationId,kind,
+      crop:{x:1,y:0,w:2,h:2},sensitive:[{x:2,y:1,w:2,h:1}]}};
+}
+async function fixture() {
+  const {createPrivateFrameFixture,redactFrame}=await storage;
+  const operation={id:'op',tenantId:'shop-a',roomKey:'room-a',deviceId:'device',leaseId:'lease',
+    captureSource:'trusted-native-collector',roomVerified:true,authorizedAtCapture:true,
+    authorizationVersion:'v1',leaseValidAtCapture:true};
+  const {id:operationId,tenantId,roomKey,deviceId,leaseId,authorizationVersion}=operation;
+  const scope={operationId,tenantId,roomKey,deviceId,leaseId};
+  const first={...frame('incoming_quote','one',1,scope),incoming:true,nativeQuote:true,nativeQuoteKey:'question'};
+  const second={...frame('jumped_original','two',2,scope),outgoing:true,nativeOriginalKey:'original'};
+  second.raster.rgb[3]=99;
+  for(const f of [first,second]) f.sha256=redactFrame(f).sha256;
+  const nativeJump={...scope,kind:'native_quote',eventId:'tap',sourceQuoteKey:'question',targetMessageKey:'original',
+    fromCaptureId:'one',toCaptureId:'two',independentlyVerified:true,usedSearch:false,roomStayedVerified:true,
+    sourceDirection:'incoming',originalDirection:'outgoing',performedAt:103};
+  const pair={operation,first,second,nativeJump};
+  const server={time:110,access:{role:'root',active:true,tenantId,roomKey,authorizationVersion,enabled:true}};
+  const store=createPrivateFrameFixture({retentionMs:100,now:()=>server.time,currentAccess:()=>server.access});
+  return {server,store,pair};
+}
+test('AC952 privacy: crop to approved pixels, black out sensitive overlap and discard unrelated data',async()=>{
+  const {pair,store}=await fixture();
+  const {canReleaseDevice}=await evidence;
+  const ack=store.save(pair);
+  assert.notEqual(ack.first.id,ack.second.id);
+  assert.equal(JSON.stringify(ack).includes('rgb'),false);
+  const {first,second}=store.read('op');
+  assert.deepEqual(Object.keys(first).sort(),['height','rgb','width']);
+  assert.deepEqual([...first.rgb],[4,5,6,7,8,9,16,17,18,0,0,0]);
+  assert.equal(second.rgb[0],99);
+  first.rgb.fill(0);pair.first.raster.rgb.fill(0);
+  assert.equal(store.read('op').first.rgb[0],4);
+  const cycle={managed:true,leaseValid:true,deviceId:'device',leaseId:'lease',workRechecked:true,
+    relayPending:0,otherPending:0,pairs:[pair]};
+  assert.equal(canReleaseDevice(cycle),false);
+  pair.first.receipt=ack.first;
+  assert.equal(canReleaseDevice(cycle),false);
+  pair.second.receipt=ack.second;
+  assert.equal(canReleaseDevice(cycle),true);
+});
+test('AC952 privacy: incomplete, mismatched or unverified pairs leave no partial object',async()=>{
+  const {pair,store}=await fixture();
+  for(const change of [
+    p=>delete p.first, p=>delete p.second.raster, p=>p.second.roomKey='other',
+    p=>p.nativeJump.independentlyVerified=false, p=>p.first.redaction.verified=false,
+    p=>p.second.redaction.frameId='one', p=>p.second.redaction.operationId='another',
+    p=>p.second.redaction.crop={x:0,y:0,w:4,h:2},p=>p.first.redaction.crop.x=-1,
+    p=>p.first.redaction.crop.h=2.1,p=>p.first.redaction.sensitive=null,
+    p=>p.first.redaction.sensitive=[{x:0,y:0,w:4,h:2}],p=>p.second.raster.rgb[3]++,
+    p=>p.second.raster.rgb=new Uint8Array(7),p=>p.second.raster.width=Infinity,
+  ]){
+    const p=structuredClone(pair);
+    change(p);
+    assert.equal(store.save(p),null);
+    assert.equal(store.read('op'),null);
+  }
+});
+test('AC952 privacy: authorization, shop, room and route revision rechecked on every read',async()=>{
+  const {pair,server,store}=await fixture();
+  const current=server.access;
+  const ack=store.save(pair);
+  for(const patch of [{role:'admin'},{active:false},{tenantId:'other'},{roomKey:'other'},
+    {enabled:false},{authorizationVersion:'v2'}]){
+    server.access={...current,...patch};
+    assert.equal(store.read('op'),null);
+  }
+  server.access=current;
+  assert.deepEqual(store.save(pair),ack);
+  const altered=structuredClone(pair);altered.operation.tenantId='shop-b';
+  assert.equal(store.save(altered),null);
+  assert.equal(store.read('missing'),null);
+  assert.equal(store.read('op').second.rgb[0],99);
+});
+test('AC952 privacy: replay cannot extend retention from acquisition, explicit cleanup removes expired pairs',async()=>{
+  const {pair,server,store}=await fixture();
+  const ack=store.save(pair);
+  server.time=201;
+  assert.deepEqual(store.save(pair),ack);
+  assert.ok(store.read('op'));
+  server.time=202;
+  assert.equal(store.purge(),1);
+  assert.equal(store.purge(),0);
+  assert.equal(store.read('op'),null);
+  assert.equal(store.save(pair),null);
+  const next=await fixture();next.store.save(next.pair);next.server.time=202;
+  assert.equal(next.store.read('op'),null);
+});
+test('AC952 privacy: changes after capture block storage, and stale acknowledgements cannot be reused for another quote',async()=>{
+  const {pair,store,server}=await fixture();
+  const current=server.access;
+  for(const patch of [{enabled:false},{tenantId:'other'},{roomKey:'other'},{authorizationVersion:'v2'}]){
+    server.access={...current,...patch};
+    assert.equal(store.save(pair),null);
+  }
+  server.access=current;
+  assert.equal(store.read('op'),null);
+  assert.ok(store.save(pair));
+  pair.first.nativeQuoteKey=pair.nativeJump.sourceQuoteKey='otherQuote';
+  assert.equal(store.save(pair),null);
+});
