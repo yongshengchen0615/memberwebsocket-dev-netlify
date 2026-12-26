@@ -9,6 +9,7 @@ test('AC505-071 PG17 administrative nonmember phone registration accepts actual 
  const one=async(sql,args=[]) => (await q(sql,args))[0];
  try{
   await db.exec(migration('20261226031000_booking_activity_exclusive_settings.sql'));
+  await db.exec(migration('20261204204600_booking_roster_internal_base_writers.sql').split('create function platform_private.install_booking_roster_internal_base_writers')[0]);
   const c=(await one("insert into S.booking_technicians(name,gender) values('Ordinary QA C','male') returning id")).id;
   await q("insert into platform_private.technician_schedules(tenant_id,technician_id,work_start_time,work_end_time) values($1,$2,'18:00','23:00')",[t.id,c]);
   await q('update S.booking_settings set primary_technician_ids=array[$1,$2]::uuid[] where id=1',[tech,b]);
