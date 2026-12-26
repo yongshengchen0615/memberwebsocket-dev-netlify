@@ -415,6 +415,7 @@ jobs:
           MemberWebsocket-dev/tests/integration/postgres/booking-activity-exclusive-member-guard.cjs
           MemberWebsocket-dev/tests/integration/postgres/booking-activity-exclusive-slot-plan.cjs
           MemberWebsocket-dev/tests/integration/postgres/booking-activity-exclusive-writers.cjs
+          MemberWebsocket-dev/tests/integration/postgres/booking-activity-exclusive-member-management.cjs
           MemberWebsocket-dev/tests/integration/postgres/feature-dependencies.cjs
           MemberWebsocket-dev/tests/integration/postgres/booking-phone.cjs
           MemberWebsocket-dev/tests/integration/postgres/booking-roster-contention.cjs
