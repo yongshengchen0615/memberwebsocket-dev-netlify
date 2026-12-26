@@ -1719,6 +1719,13 @@ test('date width '+width+' frontdesk edits a confirmed booking, preserving the s
  await expect(serviceArea.getByRole('region',{name:'腳底服務'}).locator('.service-category-trigger')).toHaveAttribute('aria-expanded','false');
  await openCategory(serviceArea,'腳底');
  await expect(serviceArea.getByRole('button',{name:/^(增加|移除) 腳底按摩$/})).toBeVisible();
+ // The responsive picker positions the heading on the next animation frame.
+ // Finish that motion before measuring and exercising a single real wheel gesture.
+ const serviceHeading=serviceArea.getByRole('region',{name:'腳底服務'}).locator('.service-category-trigger');
+ await expect.poll(()=>serviceHeading.evaluate(trigger=>{
+  const offset=trigger.getBoundingClientRect().top-trigger.closest('.frontdesk-edit-fields').getBoundingClientRect().top;
+  return offset>=0 && offset<=9;
+ })).toBe(true);
  await body.evaluate(el=>{
   const section=el.querySelector('[data-edit-person="1"] [data-edit-required="service"]');
   el.scrollTop=Math.max(0,el.scrollTop+section.getBoundingClientRect().top-el.getBoundingClientRect().top-22);
