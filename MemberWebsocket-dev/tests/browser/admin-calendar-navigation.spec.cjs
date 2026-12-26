@@ -357,7 +357,9 @@ for (const width of [320, 1280]) test('AC505 booking month and day show only thi
   // A confirmed suspension updates the same month without requiring tab navigation.
   active=[a[1]];
   const before=reads.length;
-  await page.evaluate(()=>window.calendarChanged({reasons:['realtime'],eventTypes:['booking.technician.availability.changed']}));
+  await page.evaluate(context=>window.calendarChanged(context), width===320
+    ? {clientType:'admin',reasons:['revision-changed'],eventTypes:[]}
+    : {clientType:'admin',reasons:['realtime'],eventTypes:['booking.technician.availability.changed']});
   await expect(markers).toHaveText(['活動專屬技師休假 · 37號技師']);
   expect(reads).toHaveLength(before+1);
   // Reuse the same month and DOM so a cache keyed only by date cannot pass.

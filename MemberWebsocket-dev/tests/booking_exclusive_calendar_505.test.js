@@ -34,7 +34,7 @@ function fixture() {
       app.slice(app.indexOf('  function primaryLeaveCalendarRows('), app.indexOf('  function renderBookingOverviewCalendar(')) +
       '\n({rows: primaryLeaveCalendarRows, update: handleAdminRealtimeUpdate})',
     { window, state, document: { getElementById: () => panel },
-      isBackgroundE2ERunner: () => false, refreshOpenMemberRecords: async () => {}, refreshMemberPresence: async () => {},
+      isBackgroundE2ERunner: () => false, refreshData: async () => {}, refreshOpenMemberRecords: async () => {}, refreshMemberPresence: async () => {},
       calendarMonthDates: () => ['2026-12-01', '2026-12-31'], renderBookingOverviewCalendar: () => { renders++; rows('2026-12'); } });
   return { window, state, panel, pending, update, rows: (reload = false) => structuredClone(rows('2026-12', reload)), renders: () => renders };
 }
@@ -103,12 +103,13 @@ test('AC505-CAL-UI-03 changing store, generation, session, visibility or technic
 });
 
 test('AC505-CAL-UI-05 same-store roster changes supersede an in-flight calendar, unrelated booking writes do not', async () => {
-  for (const event of ['booking.technician.availability.changed', 'booking.db.booking_settings.update', 'booking.db.booking_technicians.update']) {
+  for (const event of [null, 'booking.technician.availability.changed', 'booking.db.booking_settings.update', 'booking.db.booking_technicians.update']) {
     const f = fixture();
     f.rows();
     await f.update({ reasons: ['realtime'], eventTypes: ['booking.db.bookings.insert'] });
     assert.equal(f.pending.length, 1);
-    await f.update({ reasons: ['realtime'], eventTypes: [event, event] });
+    await f.update(event ? { reasons: ['realtime'], eventTypes: [event, event] }
+      : {clientType:'admin', reasons:['revision-changed'], eventTypes:[]});
     assert.equal(f.pending.length, 2);
     f.pending[1].resolve({...exclusive, technicianIds:[other], technicianLeaves:[leave(other,'37')]});
     await flush();

@@ -735,6 +735,11 @@
     if (isBackgroundE2ERunner()) return;
     const eventTypes = Array.isArray(context.eventTypes) ? context.eventTypes.map(String) : [];
     const reasons = Array.isArray(context.reasons) ? context.reasons.map(String) : [];
+    // Merchant revision probes do not include individual event types.
+    if (reasons.includes('revision-changed') || eventTypes.some(type =>
+      type === 'booking.technician.availability.changed' || type === 'admin.booking.resources.settings.save' ||
+      type.startsWith('booking.db.booking_settings.') || type.startsWith('booking.db.booking_technicians.')))
+      invalidateBookingLeaves();
     const realtimeOnly = reasons.length > 0 && reasons.every((reason) => reason === 'realtime');
     const bookingRealtimeOnly = eventTypes.length > 0
       && eventTypes.every((type) => type.startsWith('booking.'))
@@ -939,7 +944,9 @@
     applyAdminEntitlementControls();
     syncOfferRuleControls('events');syncOfferRuleControls('calendar');
     if(result.authorization==='platform-root') {
+      const previousRevision = nativeSyncRevision;
       nativeSyncRevision = typeof result.syncRevision === 'string' ? result.syncRevision : '';
+      if (nativeSyncRevision !== previousRevision) invalidateBookingLeaves();
       setNativeBookingBadge(result.features?.booking===true?result.bookingSummary:undefined);
       window.NativeBookingRelayRooms?.setRevision(state.config.business,window.BusinessContext?.generation,result.relayDeliveryRevision);
       if(!state.writeConfirmationRequired) {
@@ -4138,6 +4145,13 @@
       else discardObsolete();
     });
     return [];
+  }
+
+  function invalidateBookingLeaves() {
+    if (!primaryLeaveCalendarRequest) return;
+    // A pending read may predate the change. Supersede it even in the same month.
+    primaryLeaveCalendarRequest = null;
+    renderBookingOverviewCalendar();
   }
 
   function bookingLeaveProjection(data, startDate, endDate) {
