@@ -3,7 +3,7 @@ const fs=require('./helpers/edge-test-fs.cjs');const path=require('node:path');c
 const {stripTypeScriptTypes}=require('node:module');
 const memberTechnicianPolicy=require('../supabase/functions/_shared/member-booking-technician-policy.mjs');
 const primary='10000000-0000-4000-8000-000000000001',other='10000000-0000-4000-8000-000000000002',service='20000000-0000-4000-8000-000000000001';
-const store='00000000-0000-4000-8000-000000000010';
+const store='00000000-0000-4000-8000-000000000010',ordinary='10000000-0000-4000-8000-000000000003';
 for(const slug of ['booking-group-api','booking-group-slots-api']) {
  const source=fs.readFileSync(path.join(__dirname,'../supabase/functions',slug,'index.ts'),'utf8');
  const code=stripTypeScriptTypes(source.replace(/^import .*;\r?\n/gm,''));
@@ -20,13 +20,31 @@ for(const slug of ['booking-group-api','booking-group-slots-api']) {
     assert.equal(args.p_member_id,'member-verified');
     return {data:{minOnlineBookingDays:null,maxOnlineBookingDays:0},error:null};
   },from(table){
-   const value=table==='booking_settings'?cfg:table==='booking_technicians'?[{id:primary,name:'10',is_active:true,gender:'male',allowed_service_ids:null},{id:other,name:'37',is_active:true,gender:'female',allowed_service_ids:null}]:table==='booking_service_types'?[]:[
+   const value=table==='booking_settings'?cfg:table==='booking_technicians'?[{id:primary,name:'10',is_active:true,gender:'male',allowed_service_ids:null},{id:other,name:'37',is_active:true,gender:'female',allowed_service_ids:null},...(multi===undefined?[]:[{id:ordinary,name:'55',is_active:true,gender:'female',allowed_service_ids:null}])]:table==='booking_service_types'?[]:[
     {id:service,is_active:true,duration_minutes:30,price_amount:100,female_requires_female_technician:restricted},{id:store,is_active:true,duration_minutes:10,price_amount:0}
    ];
    const q={select(){return q;},eq(){return q;},order(){return q;},in(){return q;},single(){return q;},then(resolve,reject){return Promise.resolve({data:value,error:null}).then(resolve,reject);}};return q;
   }};
  }
  const body=technicianId=>({requirePrimaryTechnician:false,participants:[{technicianId,gender:'male',items:[{serviceId:service,quantity:1}]}]});
+ test(slug+' AC505-056 required multi designation checks first member only and preserves authorized roster and gender',async()=>{
+  const member={id:'member-verified',booking_allowed_technician_ids:[other,ordinary],booking_require_primary_technician:null};
+  const standard={id:'member-verified'};
+  const invoke=(m,p,genderRule=false)=>slug==='booking-group-api'?actual(db(true,primary,true,genderRule,[primary,other]),m,{participants:p}):actual(db(true,primary,true,genderRule,[primary,other]),{participants:p},'',false,memberTechnicianPolicy.memberTechnicianIds(m),m);
+  const item=(id,gender='male')=>({...body(id).participants[0],gender});
+  const result=await invoke(member,[item(other)]);
+  assert.equal(result.primaryId,other,'the actual selected exclusive controls the member slot');
+  await invoke(standard,[item(primary)]);
+  await invoke(member,[item(other),item(ordinary)]);
+  await assert.rejects(invoke(member,[item(ordinary),item(other)]),{code:'BOOKING_PRIMARY_TECHNICIAN_REQUIRED'});
+  await assert.rejects(invoke(member,[item(other),item(primary)]),{code:'MEMBER_TECHNICIAN_RESTRICTED'});
+  await invoke(member,[item(other),item(null,'female')],true);
+  await invoke(standard,[item(other,'female')],true);
+  await assert.rejects(invoke(standard,[item(primary,'female')],true),{code:'BOOKING_FEMALE_TECHNICIAN_REQUIRED'});
+  const exempt={...member,booking_require_primary_technician:false};
+  await invoke(exempt,[item(ordinary)]);
+  await assert.rejects(invoke(exempt,[item(primary)]),{code:'MEMBER_TECHNICIAN_RESTRICTED'});
+ });
  test(slug+' reads required rule from server, ignores a forged override and validates all selected technicians',async()=>{
   const verifiedFemale = [{technicianId:other,gender:'',items:[{serviceId:service,quantity:1}]}];
   const forgedFemale = [{technicianId:other,gender:'male',items:[{serviceId:service,quantity:1}]}];
