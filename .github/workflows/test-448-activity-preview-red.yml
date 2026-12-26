@@ -1,8 +1,8 @@
-name: Validate 448 owner rewards quote and true activity settlement
+name: Validate 448 companion preview RED
 on:
   push:
     branches: ['codex/448-activity-preview-red-20261226']
-    paths: ['.github/workflows/test-448-activity-preview-red.yml','validation/448-activity-preview/**']
+    paths: ['.github/workflows/test-448-activity-preview-red.yml','validation/448-companion-preview-red.cjs']
 permissions:
   contents: read
 jobs:
@@ -38,31 +38,5 @@ jobs:
           cp -a validation/448-owner-merge/MemberWebsocket-dev/. MemberWebsocket-dev/
           cp -a validation/448-friend-preview/MemberWebsocket-dev/. MemberWebsocket-dev/
           cp -a validation/448-activity-preview/MemberWebsocket-dev/. MemberWebsocket-dev/
-          node --test --test-concurrency=1 MemberWebsocket-dev/tests/integration/postgres/event-activity-booking-conditions.cjs MemberWebsocket-dev/tests/integration/postgres/booking-activity-exclusive-normal-recipient.cjs
-  owner-quote-ui:
-    runs-on: ubuntu-latest
-    container:
-      image: mcr.microsoft.com/playwright:v1.56.1-noble@sha256:42f02d323c310069b4d54c94bd91a608966a486c3492c48ae0b1cea747ec5ca2
-      options: --user 1001 --shm-size=1g
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: MemberWebsocket-dev/tests/browser/package-lock.json
-      - run: |
-          npm ci --ignore-scripts --no-audit --no-fund --prefix MemberWebsocket-dev/tests/browser
-          npm ci --ignore-scripts --no-audit --no-fund --prefix MemberWebsocket-dev/tests/integration
-      - name: Existing owner-scoped quote and synthetic private preview read tests
-        run: |
-          cp -a validation/448-owner-merge/MemberWebsocket-dev/. MemberWebsocket-dev/
-          cp -a validation/448-points-preview/MemberWebsocket-dev/. MemberWebsocket-dev/
-          cp -a validation/448-friend-preview/MemberWebsocket-dev/. MemberWebsocket-dev/
-          cp -a validation/448-activity-preview/MemberWebsocket-dev/. MemberWebsocket-dev/
-          node --test --test-concurrency=1 MemberWebsocket-dev/tests/booking-service-reward-visual.test.js MemberWebsocket-dev/tests/booking-owner-friend-preview.test.js MemberWebsocket-dev/tests/integration/booking_group_guidance.cjs MemberWebsocket-dev/tests/integration/booking_benefits.cjs MemberWebsocket-dev/tests/integration/feature_dependencies.cjs
-      - name: Chromium owner reward, first slot and existing ordinary and eligible booking behavior
-        if: always()
-        run: npm test -- booking-early-date-preview.spec.cjs --grep 'AC448-FRIEND-UI-02|AC448-POINT-06|first available batch|optional primary benefit review'
-        working-directory: MemberWebsocket-dev/tests/browser
+          cp validation/448-companion-preview-red.cjs MemberWebsocket-dev/tests/integration/postgres/booking-activity-exclusive-normal-recipient.cjs
+          node --test --test-concurrency=1 MemberWebsocket-dev/tests/integration/postgres/booking-activity-exclusive-normal-recipient.cjs
