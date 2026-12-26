@@ -5,24 +5,46 @@ const path = require('node:path');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const workflow = fs.readFileSync(path.join(ROOT, '.github/workflows/test-memberwebsocket-dev.yml'), 'utf8');
+const integration = workflow.split('\n  integration:')[1].split('\n  browser-e2e:')[0];
+const commandsText = integration.replace(/\\\r?\n\s*/g, ' ');
+const expected = JSON.parse(fs.readFileSync(path.join(ROOT, 'scripts/fixtures/integration-ci-baseline.json'), 'utf8'));
+const suites = [
+  'core', 'frontdesk-access', 'frontdesk-api', 'frontdesk-ui', 'frontdesk-login',
+  'technician-portal', 'extended', 'extended-human',
+];
 
 test('DOM integration partitions preserve every established command within the existing time limit', () => {
-  const integration = workflow.split('\n  integration:')[1].split('\n  browser-e2e:')[0];
-  assert.match(integration, /timeout-minutes: 8\n/);
+  assert.deepEqual([...integration.matchAll(/^\s*timeout-minutes: (.+)$/gm)].map(match => match[1]), ['8']);
   assert.match(integration, /fail-fast: false\n/);
-  assert.match(integration, /suite: \[core, frontdesk-access, frontdesk-api, frontdesk-ui, frontdesk-login, technician-portal, extended\]/);
-  for (const suite of ['core','frontdesk-access','frontdesk-api','frontdesk-ui','frontdesk-login','technician-portal','extended']) {
+  assert.deepEqual(integration.match(/^        suite: \[([^\]]+)\]$/m)[1].split(', '), suites);
+  for (const suite of suites) {
     assert.ok(integration.includes(`if: matrix.suite == '${suite}'`), `${suite} must execute its own complete partition`);
   }
   for (const file of ['frontdesk_access.cjs','frontdesk_api.cjs','frontdesk_legacy.cjs','frontdesk_race.cjs','frontdesk_ui.cjs','frontdesk_fresh_login.cjs']) {
     const source = `MemberWebsocket-dev/tests/integration/${file}`;
     assert.equal(integration.split(source).length - 1, 1, `${file} must execute exactly once`);
   }
-  const actual = integration.replace(/\\\r?\n\s*/g, ' ').split(/\r?\n/)
+  const actual = commandsText.split(/\r?\n/)
     .map(line => line.trim()).filter(line => line.startsWith('node ')).map(line => line.split(/\s+/));
-  const expected = JSON.parse(fs.readFileSync(path.join(ROOT, 'scripts/fixtures/integration-ci-baseline.json'), 'utf8'));
   assert.deepEqual(actual, expected, 'Partitioning cannot remove, duplicate, reorder or weaken an established command');
-  assert.doesNotMatch(integration, /continue-on-error|--retries/);
+  assert.doesNotMatch(integration, /continue-on-error|--retries|ADMIN_JOURNEY_FILTER|--test-name-pattern|--test-skip-pattern/);
+});
+
+test('AC-455-001: run admin journeys alone and keep all other extended commands in their original lane', () => {
+  const steps = commandsText.split(/^      - name: /m);
+  const commands = suite => steps
+    .filter(step => step.includes(`        if: matrix.suite == '${suite}'\n`))
+    .flatMap(step => [...step.matchAll(/^\s*(?:run: )?(node .+)$/gm)].map(match => match[1].split(/\s+/)));
+  const admin = 'MemberWebsocket-dev/tests/integration/admin_human_journeys.cjs';
+  const index = expected.findIndex(command => command.includes(admin));
+  assert.ok(index >= 0);
+  assert.deepEqual(commands('extended-human'), [expected[index]]);
+  assert.deepEqual(commands('extended'), expected.slice(index + 1));
+  // Include inline run commands, which the historical block-command fixture omits.
+  const inputs = integration.match(/MemberWebsocket-dev\/tests\/integration\/[\w/-]+\.cjs/g);
+  const dispatched = suites.flatMap(commands).flat().filter(file => file.endsWith('.cjs'));
+  assert.deepEqual(dispatched.sort(), inputs.sort(), 'Each test must be dispatched by its matrix suite');
+  assert.equal(new Set(inputs).size, inputs.length, 'Each DOM test file must run exactly once');
 });
 
 test('MemberWebsocket CI cancels stale runs within the same event and branch or PR', () => {
@@ -38,6 +60,9 @@ test('MemberWebsocket CI separates expensive test lanes and preserves aggregate 
     assert.ok(workflow.includes('\n  ' + lane), lane + ' lane must exist');
   }
   assert.match(workflow, /needs: \[regression, integration, postgres-integration, browser-e2e, browser-syntax, edge-functions, wiring, dependency-audit\]/);
+  const validate = workflow.split('\n  validate:')[1];
+  assert.ok(validate.includes('INTEGRATION: ${{ needs.integration.result }}'));
+  assert.ok(validate.includes('test "$INTEGRATION" = success'));
   assert.match(workflow, /POSTGRES_INTEGRATION: \$\{\{ needs\.postgres-integration\.result \}\}/);
   assert.match(workflow, /test "\$POSTGRES_INTEGRATION" = success/);
   assert.match(workflow, /test "\$BROWSER_E2E" = success/);

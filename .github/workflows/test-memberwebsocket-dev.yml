@@ -69,7 +69,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [core, frontdesk-access, frontdesk-api, frontdesk-ui, frontdesk-login, technician-portal, extended]
+        suite: [core, frontdesk-access, frontdesk-api, frontdesk-ui, frontdesk-login, technician-portal, extended, extended-human]
     services:
       postgres:
         image: ${{ matrix.suite == 'extended' && 'postgres:17' || '' }}
@@ -215,10 +215,16 @@ jobs:
         # Each PGlite fixture gets a separate process; run one at a time
         # to bound the WebAssembly memory of merchant provisioning tests.
         run: node --test --test-concurrency=1 MemberWebsocket-dev/tests/integration/technician_portal_sql.cjs MemberWebsocket-dev/tests/integration/technician_review_provisioning_sql.cjs MemberWebsocket-dev/tests/integration/admin_technician_availability_sql.cjs MemberWebsocket-dev/tests/integration/technician_booking_notices.cjs MemberWebsocket-dev/tests/integration/technician_leave_calendar.cjs MemberWebsocket-dev/tests/integration/booking_roster_matching_sql.cjs MemberWebsocket-dev/tests/integration/root_native_booking_completion.cjs MemberWebsocket-dev/tests/integration/root_native_receipt_dismiss.cjs MemberWebsocket-dev/tests/integration/root_native_snapshot_register.cjs MemberWebsocket-dev/tests/integration/root_native_booking_no_show.cjs MemberWebsocket-dev/tests/integration/root_native_booking_benefits.cjs MemberWebsocket-dev/tests/integration/root_native_completed_booking_correct.cjs MemberWebsocket-dev/tests/integration/root_native_member_grant_notification.cjs
-      - name: Check extended DOM, SQL and human journeys
-        if: matrix.suite == 'extended'
+      # Isolate the measured long-running DOM journeys; no PostgreSQL service
+      # is required by this synthetic browser fixture. Keep the original
+      # command, timeout and aggregate gate unchanged.
+      - name: Check extended admin human journeys
+        if: matrix.suite == 'extended-human'
         run: |
           node --max-old-space-size=1024 --test MemberWebsocket-dev/tests/integration/admin_human_journeys.cjs
+      - name: Check extended DOM and SQL
+        if: matrix.suite == 'extended'
+        run: |
           node --test MemberWebsocket-dev/tests/integration/ongoing_release_20261014.cjs MemberWebsocket-dev/tests/integration/ongoing_release_ui.cjs
       - name: Check isolated merchant reminder and provisioning transactions
         if: matrix.suite == 'extended'
