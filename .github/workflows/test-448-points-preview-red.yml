@@ -1,0 +1,19 @@
+name: Validate 448 per-service reward preview RED
+on:
+  push:
+    branches: ['codex/448-points-preview-red-20261226']
+    paths: ['.github/workflows/test-448-points-preview-red.yml','validation/448-points-preview-red.test.js']
+permissions:
+  contents: read
+jobs:
+  synthetic-display:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: |
+          cp validation/448-points-preview-red.test.js MemberWebsocket-dev/tests/booking-service-reward-visual.test.js
+          node --test MemberWebsocket-dev/tests/booking-service-reward-visual.test.js
