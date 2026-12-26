@@ -62,12 +62,15 @@ test('AC505-068 actual root settlement attributes normal reward to the owner sel
   const friendItem={...firstItem,friendMemberId:b};
   const aOwn=await create('10:00',[firstItem]);
   const bOwn=await create('12:00',[ordinaryItem,firstItem]);
+  const companion=await create('14:00',[firstItem,ordinaryItem]);
   await db.exec(migration('20261205164550_booking_primary_selection_policy.sql'));
   await db.exec(migration('20261226031000_booking_activity_exclusive_settings.sql'));
   await q("update S.booking_settings set primary_technician_ids=$1 where id=1",['{'+[tech,second].join(',')+'}']);
   await q('update S.members set booking_require_primary_technician=false where id=$1',[m]);
   await db.query('select platform_private.persist_booking_companions($1,$2,$3,$4::jsonb,false)',[s,bOwn,m,JSON.stringify([ordinaryItem,friendItem])]);
-  try{await db.exec(migration('20261226040400_booking_activity_exclusive_normal_recipient.sql'));}catch(e){if(e.code!=='ENOENT')throw e;}
+  await db.exec(migration('20261226040400_booking_activity_exclusive_normal_recipient.sql'));
+  try{await db.exec(migration('20261226040500_booking_activity_exclusive_companion_bonus.sql'));}catch(e){if(e.code!=='ENOENT')throw e;}
+  await db.query('select platform_private.persist_booking_companions($1,$2,$3,$4::jsonb,false)',[s,companion,m,JSON.stringify([firstItem,{...ordinaryItem,friendMemberId:b}])]);
   const token='a'.repeat(64);
   await db.query(`insert into platform_private.root_native_workbench_sessions(session_hash,actor,issued_at,tenant_id,surface,expires_at)
     values($1,$2,clock_timestamp(),$3,'admin',clock_timestamp()+interval '5 minutes')`,[token,root,t.id]);
@@ -107,6 +110,18 @@ test('AC505-068 actual root settlement attributes normal reward to the owner sel
    assert.equal(settlement.correction_context.companionRewardParticipantId,participant.id);
    await assert.rejects(complete(bOwn,version),/BOOKING_CONFLICT/);
    assert.deepEqual(await ledger(bOwn),{minutes:[{member_id:b,minutes:30}],points:[{member_id:b,amount:1}],friend:[]});
+  });
+  await tests.test('A selected configured second freezes A actual technician and grants A tier companion bonus only',async()=>{
+   const marker=await one('select companion_reserved_primary_id,companion_reserved_owner_participant_id from S.bookings where id=$1',[companion]);
+   const first=await one('select id from S.booking_participants where booking_id=$1 and position=1',[companion]);
+   assert.equal(marker.companion_reserved_primary_id,second);
+   assert.equal(marker.companion_reserved_owner_participant_id,first.id);
+   const version=await confirm(companion);await complete(companion,version);
+   assert.deepEqual(await q('select member_id,minutes from S.service_time_entries where request_id=$1',[`companion-service:${companion}`]),[{member_id:m,minutes:3}]);
+   const credit=await one('select owner_member_id,primary_technician_id,bonus_percent,credited_minutes from S.companion_booking_service_credits where booking_id=$1',[companion]);
+   assert.deepEqual(credit,{owner_member_id:m,primary_technician_id:second,bonus_percent:10,credited_minutes:3});
+   await assert.rejects(complete(companion,version),/BOOKING_CONFLICT/);
+   assert.deepEqual(await q('select member_id,minutes from S.service_time_entries where request_id=$1',[`companion-service:${companion}`]),[{member_id:m,minutes:3}]);
   });
  }finally{await db.close();}
 });
