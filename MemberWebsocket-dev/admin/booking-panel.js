@@ -22,7 +22,10 @@
       browserAsset.searchParams.set('root-status-parity', '20261221-1');
       browserAsset.searchParams.set('root-record-detail', '20261221-1');
       browserAsset.searchParams.set('root-calendar-parity', '20261221-1');
-      if (name === 'booking-cancellation-sync.js') browserAsset.searchParams.set('native-cancel-sync', '20261222-1');
+      if (name === 'booking-cancellation-sync.js') {
+        browserAsset.searchParams.set('native-cancel-sync', '20261222-1');
+        browserAsset.searchParams.set('cancelled-history-time', '20261226-1');
+      }
       if (name === 'booking-panel-core.js') {
         browserAsset.searchParams.set('root-booking-benefits', '20261221-1');
         browserAsset.searchParams.set('party-gender-gate', '20261223-1');

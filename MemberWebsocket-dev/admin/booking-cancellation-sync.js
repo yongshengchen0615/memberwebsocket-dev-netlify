@@ -127,7 +127,9 @@
   function clientError(code, message) { const error = new Error(message); error.code = code; return error; }
 
   async function requestFunction(functionName, action, payload = {}) {
+    const generation = window.BusinessContext?.generation;
     const ctx = await context();
+    if (generation !== window.BusinessContext?.generation) throw clientError('AUTH_REQUIRED', '商家已切換，請重新讀取。');
     const endpoint = `${String(ctx.config.supabaseUrl || '').replace(/\/$/, '')}/functions/v1/${functionName}`;
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), 20000);
@@ -382,22 +384,30 @@
     }
     if (document.visibilityState === 'hidden' && !isBackgroundE2ERunner()) return false;
     loading = true;
+    const generation = window.BusinessContext?.generation;
+    const sameScope = () => generation === window.BusinessContext?.generation;
     const errors = [];
     try {
       if (includeBookings) {
         try {
-          const data = await bookingRequest('admin.booking.bootstrap');
+          const data = await bookingRequest('admin.booking.bootstrap', { historyView: 'cancelled' });
+          if (!sameScope()) return false;
           const cancelled = (Array.isArray(data.bookings) ? data.bookings : []).filter((booking) => booking.status === 'cancelled');
           const bookingIds = cancelled.map((booking) => String(booking.bookingId || '')).filter(Boolean);
           let contacts = [];
           let groups = {};
-          if (bookingIds.length) {
+          for (let start = 0; start < bookingIds.length; start += 100) {
+            if (!sameScope()) return false;
+            const batch = bookingIds.slice(start, start + 100);
             const [contactData, groupData] = await Promise.all([
-              contactRequest('admin.booking.contacts', { bookingIds }),
-              groupDetailsRequest('admin.booking.group.details', { bookingIds }),
+              contactRequest('admin.booking.contacts', { bookingIds: batch }),
+              groupDetailsRequest('admin.booking.group.details', { bookingIds: batch }),
             ]);
-            contacts = Array.isArray(contactData?.contacts) ? contactData.contacts : [];
-            groups = groupData?.bookingGroups && typeof groupData.bookingGroups === 'object' ? groupData.bookingGroups : {};
+            if (!sameScope()) return false;
+            contacts.push(...(Array.isArray(contactData?.contacts) ? contactData.contacts : []));
+            if (groupData?.bookingGroups && typeof groupData.bookingGroups === 'object') {
+              groups = { ...groups, ...groupData.bookingGroups };
+            }
           }
           const contactsById = new Map(contacts.map((contact) => [String(contact.bookingId || ''), contact]));
           cancelledRows = cancelled.map((booking) => {
@@ -406,6 +416,7 @@
             return {
               ...booking,
               ...(contactsById.get(id) || {}),
+              cancelledAt: booking.cancelledAt,
               partySize: Math.max(1, Number(group?.partySize || 1)),
               participants: Array.isArray(group?.participants) && group.participants.length
                 ? group.participants
@@ -417,6 +428,7 @@
         }
       }
 
+      if (!sameScope()) return false;
       updateFilterLabels();
       if (activeMode !== MODE_CORE) renderActiveMode();
       if (errors.length) showMessage(errors.join(' '), 'error');
@@ -442,14 +454,28 @@
   }
 
   function timestampValue(value) {
-    const parsed = Date.parse(String(value || ''));
-    return Number.isFinite(parsed) ? parsed : 0;
+    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value)) return null;
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : null;
   }
 
   function compareCancelledNewestFirst(a, b) {
-    const timestampDiff = timestampValue(b?.cancelledAt || b?.updatedAt || b?.createdAt) - timestampValue(a?.cancelledAt || a?.updatedAt || a?.createdAt);
-    if (timestampDiff) return timestampDiff;
-    return String(b?.bookingId || '').localeCompare(String(a?.bookingId || ''));
+    const first = timestampValue(a?.cancelledAt), second = timestampValue(b?.cancelledAt);
+    if (first === null && second !== null) return 1;
+    if (first !== null && second === null) return -1;
+    if (first !== null && second !== null && first !== second) return second - first;
+    return String(b?.bookingDate || '').localeCompare(String(a?.bookingDate || '')) ||
+      String(b?.bookingId || '').localeCompare(String(a?.bookingId || ''));
+  }
+
+  function formatCancellationTime(value) {
+    const stamp = timestampValue(value);
+    if (stamp === null) return '';
+    const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
+      timeZone:'Asia/Taipei', year:'numeric', month:'2-digit', day:'2-digit',
+      hour:'2-digit', minute:'2-digit', hourCycle:'h23'
+    }).formatToParts(stamp).map(part => [part.type, part.value]));
+    return `${parts.year}/${parts.month}/${parts.day} ${parts.hour}:${parts.minute}`;
   }
 
   function renderActiveMode() {
@@ -611,6 +637,13 @@
     };
     const quickCopy=makeCopyButton();
     if (quickCopy) { quickCopy.classList.add('booking-compact-copy-button'); compact.append(quickCopy); }
+    const cancelledTime = formatCancellationTime(row.cancelledAt);
+    if (row.status === 'cancelled' && cancelledTime) {
+      const stamp = document.createElement('span');
+      stamp.className = 'booking-cancelled-time';
+      stamp.textContent = `取消時間：${cancelledTime}`;
+      compact.append(stamp);
+    }
     const expandedCopy=makeCopyButton();
     if (expandedCopy) summary.append(expandedCopy);
     article.appendChild(summary);
