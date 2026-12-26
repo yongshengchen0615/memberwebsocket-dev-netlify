@@ -115,5 +115,32 @@ test('AC505-063 actual PG17 root workbench saves ordered settings with existing 
   await assert.rejects(read(b.slug,token),/WORKBENCH_SESSION_INVALID/);
   for(const role of ['anon','authenticated'])assert.equal((await one("select has_function_privilege($1,'public.platform_root_native_booking_edit_list(text,text,date)','execute') allowed",[role])).allowed,false);
  });
+
+ await t.test('AC505-094 actual legacy root direct settings route saves an ordered multi list under prior root authority',async()=>{
+  const get=()=>h.call({action:'platform.root.merchant-entry.booking-resources.get',business:a.slug});
+  const before=(await get()).body.data;
+  assert.deepEqual(before.primaryTechnicianIds,[first,second]);
+  const request={action:'platform.root.merchant-entry.booking-resources.save',business:a.slug,
+   expectedUpdatedAt:before.updatedAt,maxPartySize:4,primaryTechnicianIds:[second,first]};
+  const result=await h.call(request);
+  assert.equal(result.status,200);
+  const after=(await get()).body.data;
+  assert.equal(after.maxPartySize,4);assert.equal(after.primaryTechnicianId,second);assert.deepEqual(after.primaryTechnicianIds,[second,first]);
+  assert.equal(after.requirePrimaryTechnician,true);
+  assert.equal((await h.call(request)).status,409);
+  assert.equal((await h.call({...request,expectedUpdatedAt:after.updatedAt,primaryTechnicianIds:[foreign]})).status,400);
+  assert.equal((await h.call({...request,expectedUpdatedAt:after.updatedAt,primaryTechnicianIds:[second,second]})).status,400);
+  assert.equal((await h.call({...request,expectedUpdatedAt:after.updatedAt},'manager')).status,403);
+  assert.deepEqual((await get()).body.data.primaryTechnicianIds,[second,first]);
+  const legacy={action:request.action,business:a.slug,expectedUpdatedAt:after.updatedAt,maxPartySize:5,primaryTechnicianId:second};
+  assert.equal((await h.call(legacy)).status,200);
+  const same=(await get()).body.data;
+  assert.equal(same.maxPartySize,5);assert.deepEqual(same.primaryTechnicianIds,[second,first]);
+  assert.equal((await h.call({...request,expectedUpdatedAt:same.updatedAt,primaryTechnicianIds:[]})).status,200);
+  const clear=(await get()).body.data;
+  assert.deepEqual(clear.primaryTechnicianIds,[]);assert.equal(clear.requirePrimaryTechnician,false);
+  assert.deepEqual((await one(`select primary_technician_ids from ${B}.booking_settings`)).primary_technician_ids,[foreign]);
+ });
+
  }finally{await h.db.close();}
 });

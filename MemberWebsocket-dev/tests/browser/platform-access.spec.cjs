@@ -1280,6 +1280,47 @@ test('root catalog, snapshot policy and technician scheduling remain merchant sc
   await h.db.query(`insert into ${schema(first)}.booking_service_price_publications(service_id,price_amount,publish_at,publish_mode,request_id,actor_line_user_id)
       values($1,810,'2030-12-06T05:00:00Z','scheduled','merchant-price',$2)`,[id,other]);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+
+  // AC505-095: only after all historical root catalog/roster/price journeys,
+  // install the exact current ordered configuration contract in this
+  // disposable fixture. Read/save via the real existing root UI and handler.
+  await h.db.exec('truncate public.api_rate_limits');
+  for(const target of ['public',schema(first),schema(second)])
+    await h.db.exec(`alter table ${target}.booking_settings add column if not exists allow_member_onsite_female boolean not null default false,
+       add column if not exists allow_member_onsite_general boolean not null default false;
+      alter table ${target}.booking_technicians add column if not exists removed_at timestamptz,add column if not exists gender text,
+       add column if not exists allowed_service_ids uuid[]`);
+  for(const name of ['20261205164550_booking_primary_selection_policy.sql','20261226031000_booking_activity_exclusive_settings.sql'])
+   await h.db.exec(migration(name));
+  await h.db.exec(migration('20261204204600_booking_roster_internal_base_writers.sql').match(/create function platform_private\.booking_roster_replace_once\([\s\S]+?\$fn\$;/)[0]);
+  for(const name of ['20261205164533_root_native_member_onsite_settings.sql','20261205164538_root_native_member_onsite_general_settings.sql','20261226040100_booking_activity_exclusive_root_resources.sql'])
+   await h.db.exec(migration(name));
+  const alternate=(await h.db.query(`insert into ${schema(first)}.booking_technicians(name,is_active,sort_order,gender,allowed_service_ids,created_by)
+   values('總管專屬B',true,90000,'female',array[$1]::uuid[],$2) returning id`,[id,h.root])).rows[0].id;
+  await h.db.query(`update ${schema(first)}.booking_settings set primary_technician_ids=array[$1,$2]::uuid[] where id=1`,[tech,alternate]);
+  await page.locator('#rootMerchantLoadBookingResources').click();
+  const modern=page.locator('#rootMerchantBookingResourcesForm');
+  const aCheck=modern.locator('input[data-root-exclusive-technician][value="'+tech+'"]');
+  const bCheck=modern.locator('input[data-root-exclusive-technician][value="'+alternate+'"]');
+  await expect(aCheck).toBeChecked();
+  await expect(bCheck).toBeChecked();
+  await expect(modern.getByLabel('每筆預約最多人數')).toHaveValue('3');
+  await modern.getByLabel('每筆預約最多人數').fill('4');
+  await aCheck.uncheck();await aCheck.check();
+  await modern.locator('button[type="submit"]').click();
+  await expect(status).toHaveText('已儲存此商家的設定。');
+  let multi=(await resourceRead()).body.data;
+  expect(multi).toMatchObject({maxPartySize:4,primaryTechnicianId:alternate,primaryTechnicianIds:[alternate,tech],requirePrimaryTechnician:true});
+  const multiSave=requests.filter(r=>r.action.endsWith('booking-resources.save')).at(-1);
+  expect(multiSave.primaryTechnicianIds).toEqual([alternate,tech]);
+  await page.locator('#rootMerchantLoadBookingResources').click();
+  await expect(aCheck).toBeChecked();await expect(bCheck).toBeChecked();
+  await aCheck.uncheck();await bCheck.uncheck();
+  await modern.locator('button[type="submit"]').click();
+  await expect(status).toHaveText('已儲存此商家的設定。');
+  multi=(await resourceRead()).body.data;
+  expect(multi).toMatchObject({maxPartySize:4,primaryTechnicianId:null,primaryTechnicianIds:[],requirePrimaryTechnician:false});
+  expect((await h.db.query(`select primary_technician_ids from ${schema(second)}.booking_settings`)).rows[0].primary_technician_ids).toEqual([]);
   await h.db.query('update platform_private.super_admins set enabled=false where line_user_id=$1',[h.root]);
   const prices=(await h.db.query(`select price_amount,cancellation_reason from ${schema(first)}.booking_service_price_publications
     where price_amount in (600,800,810) order by price_amount`)).rows;
