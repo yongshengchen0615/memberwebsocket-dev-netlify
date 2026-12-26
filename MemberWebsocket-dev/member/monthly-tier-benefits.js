@@ -31,7 +31,67 @@
     return '依活動公告';
   }
 
-  function tierSection(tier, currentTier) {
+  function configuredMinutes(value) {
+    return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
+  }
+
+  function thresholdLabel(tier) {
+    const minutes = configuredMinutes(tier?.requiredServiceMinutes);
+    return minutes === null ? '' : '門檻 ' + minutes + ' 分鐘';
+  }
+
+  // Use the member's existing, authoritative progress. Never infer a rank
+  // or recompute a member's difference from the public catalogue.
+  function ownProgressLabel(profile, tiers) {
+    const raw = profile?.tierProgress;
+    if (!raw || typeof raw !== 'object') return '';
+    const currentKey = String(profile?.tierKey || '');
+    const current = tiers.find(tier => tier?.key === currentKey);
+    const currentThreshold = configuredMinutes(current?.requiredServiceMinutes);
+    const knownCurrent = configuredMinutes(raw.currentRequiredServiceMinutes);
+    if (currentThreshold !== null && knownCurrent !== null && currentThreshold !== knownCurrent) return '';
+    if (raw.isHighestTier === true) {
+      return !raw.nextTierKey && !raw.nextTierLabel && (currentThreshold !== null || currentKey === 'platinum')
+        ? '已達最高階級' : '';
+    }
+    const next = tiers.find(tier => tier?.key === raw.nextTierKey);
+    const nextThreshold = configuredMinutes(next?.requiredServiceMinutes);
+    const knownNext = configuredMinutes(raw.nextRequiredServiceMinutes);
+    const remaining = configuredMinutes(raw.remainingServiceMinutes);
+    const nextName = String(raw.nextTierLabel || '').trim();
+    // A refreshed merchant catalogue can be newer than the member profile.
+    // Hide a contradictory estimate until the profile itself is refreshed.
+    if (!nextName || knownNext === null || remaining === null ||
+        (nextThreshold !== null && nextThreshold !== knownNext)) return '';
+    return remaining === 0 ? '已達 ' + nextName + ' 門檻，請重新整理確認'
+      : '距 ' + nextName + ' 還差 ' + remaining + ' 分鐘';
+  }
+
+  function updateProgressNode(node, label) {
+    node.textContent = label;
+    node.hidden = !label;
+    const button = node.parentElement;
+    if (button?.tagName === 'BUTTON' && button.dataset.monthlyAriaBase) {
+      button.setAttribute('aria-label', button.dataset.monthlyAriaBase + (label ? '，' + label : ''));
+    }
+  }
+
+  function ownProgressNode(className, label) {
+    const node = element('span', className);
+    node.dataset.memberMonthlyOwnProgress = '';
+    updateProgressNode(node, label);
+    return node;
+  }
+
+  function updateOwnProgress(root, state) {
+    const tiers = Array.isArray(state.data?.tiers) ? state.data.tiers : [];
+    const label = ownProgressLabel(state.profile, tiers);
+    for (const node of Array.from(root.querySelectorAll?.('[data-member-monthly-own-progress]') || [])) {
+      updateProgressNode(node, label);
+    }
+  }
+
+  function tierSection(tier, currentTier, ownProgress) {
     const section = element('section', 'member-monthly-tier');
     section.dataset.tierKey = String(tier.key || '');
     section.dataset.membershipTierStyle = cardStyle(tier.styleKey);
@@ -39,6 +99,9 @@
     const heading = element('div', 'member-monthly-tier-heading');
     heading.append(element('h4', '', tier.label || '會員階級'));
     if (tier.key === currentTier) heading.append(element('span', 'member-monthly-current-tag', '目前階級'));
+    const threshold = thresholdLabel(tier);
+    if (threshold) heading.append(element('span', 'member-monthly-tier-threshold', threshold));
+    if (tier.key === currentTier) heading.append(ownProgressNode('member-monthly-tier-progress', ownProgress));
     section.append(heading);
     if (tier.privileges && typeof tier.privileges === 'object') {
       // An unset (0) privilege is not a benefit to advertise.
@@ -144,6 +207,7 @@
     const teaser = root.querySelector('[data-member-monthly-tier-teaser]');
     if (teaser) teaser.textContent = root.open ? '收合內容' : '展開查看';
     const currentTier = String(state.profile.tierKey || 'general');
+    const ownProgress = ownProgressLabel(state.profile, tiers);
     updateHeadingTier(root, state.profile, tiers);
     if (!tiers.some(tier => tier.key === state.selected)) state.selected = currentTier;
     if (!tiers.some(tier => tier.key === state.selected)) state.selected = tiers[0] && tiers[0].key || 'general';
@@ -158,9 +222,17 @@
         button.dataset.tierKey = String(tier.key || '');
         button.dataset.membershipTierStyle = cardStyle(tier.styleKey);
         button.setAttribute('aria-pressed', String(tier.key === state.selected));
-        button.setAttribute('aria-label', fullLabel + '，' + count + ' 項優惠' + (tier.key === currentTier ? '，目前會員階級' : ''));
+        const threshold = thresholdLabel(tier);
+        button.dataset.monthlyAriaBase = fullLabel + '，' + count + ' 項優惠' + (tier.key === currentTier ? '，目前會員階級' : '') + (threshold ? '，' + threshold : '');
+        button.setAttribute('aria-label', button.dataset.monthlyAriaBase);
         if (tier.key === currentTier) button.classList.add('is-current');
         button.append(element('span', 'member-monthly-tab-label', shortLabel), element('span', 'member-monthly-tab-count', count));
+        if (threshold) button.append(element('span', 'member-monthly-tab-threshold', threshold));
+        if (tier.key === currentTier) {
+          const progress = ownProgressNode('member-monthly-tab-progress', ownProgress);
+          button.append(progress);
+          updateProgressNode(progress, ownProgress);
+        }
         button.onclick = () => {
           state.selected = String(tier.key || '');
           render(root, state);
@@ -171,7 +243,7 @@
     }
     const target = root.querySelector('[data-member-monthly-tier-overview]');
     const selected = tiers.find(tier => tier.key === state.selected);
-    if (target) target.replaceChildren(...(selected ? [tierSection(selected, currentTier)] : []));
+    if (target) target.replaceChildren(...(selected ? [tierSection(selected, currentTier, ownProgress)] : []));
     const status = root.querySelector('[data-member-monthly-tier-status]');
     if (status) status.textContent = tiers.length ? '本月優惠不受加入活動日曆設定影響；各階級內容僅供預覽，領取或使用仍須符合資格；選擇階級切換' : '本月尚無階級優惠資料';
   }
@@ -226,6 +298,7 @@
     state.config = config;
     state.idToken = idToken;
     state.profile = profile;
+    if (permitted && state.data) updateOwnProgress(root, state);
     updateHeadingTier(root, permitted ? profile : null, permitted ? state.data?.tiers : null);
     state.clientType = clientType;
     state.business = business;

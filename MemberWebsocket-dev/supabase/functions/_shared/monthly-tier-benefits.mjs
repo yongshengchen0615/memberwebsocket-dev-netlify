@@ -95,6 +95,9 @@ export function buildMonthlyTierOverview({
       ...tier,
       label: name || tier.label,
       styleKey: VALID_CARD_STYLES.has(style) ? style : 'forest',
+      requiredServiceMinutes: typeof setting?.required_service_minutes === 'number'
+        && Number.isSafeInteger(setting.required_service_minutes) && setting.required_service_minutes >= 0
+        ? setting.required_service_minutes : null,
       // Presentation is per merchant/tier. Never change booking or reward enforcement.
       privileges: setting?.show_monthly_privileges === false ? null : {
         pointTicketsPerUse: privilegeNumber(setting?.point_tickets_per_use, 50),

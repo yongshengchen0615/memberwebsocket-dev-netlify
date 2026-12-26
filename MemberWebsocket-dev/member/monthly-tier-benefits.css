@@ -509,3 +509,64 @@ html[data-theme="dark"] .member-monthly-benefits {
 .member-monthly-privilege-explanation summary:focus-visible{outline:2px solid currentColor;outline-offset:2px;border-radius:4px}
 .member-monthly-privilege-explanation p{margin:0 0 6px;line-height:1.6}
 @media (max-width:390px){.member-monthly-privilege-grid{grid-template-columns:minmax(0,1fr)}}
+
+/* Thresholds and the member's own next-tier progress: use the same card
+   palette, preserve the compact closed disclosure, and never clip a label. */
+.member-monthly-benefits-tabs button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-content: start;
+  justify-items: start;
+  text-align: start;
+}
+.member-monthly-benefits-tabs button .member-monthly-tab-label {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: anywhere;
+  text-overflow: unset;
+  min-width: 0;
+}
+.member-monthly-tab-count { justify-self: end; }
+.member-monthly-tab-threshold,
+.member-monthly-tab-progress {
+  grid-column: 1 / -1;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.member-monthly-tab-progress {
+  color: #fff;
+  border-top: 1px solid rgba(255,255,255,.25);
+  padding-top: 4px;
+}
+.member-monthly-tab-progress[hidden],
+.member-monthly-tier-progress[hidden] { display: none !important; }
+.member-monthly-tier-heading { flex-wrap: wrap; }
+.member-monthly-tier-threshold,
+.member-monthly-tier-progress {
+  min-width: 0;
+  max-width: 100%;
+  color: var(--monthly-card-soft, var(--monthly-text));
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.member-monthly-tier-progress {
+  flex: 1 1 100%;
+  color: #fff;
+  border-top: 1px solid rgba(255,255,255,.24);
+  padding-top: 5px;
+}
+@media (max-width: 480px) {
+  .member-monthly-benefits-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .member-monthly-benefits-tabs button { min-height: 44px; padding: 7px 6px; }
+}
