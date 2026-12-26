@@ -3,7 +3,8 @@ const {test,expect}=require('playwright/test');
 const fs=require('node:fs'),path=require('node:path'),http=require('node:http');
 const root=path.join(__dirname,'../..');
 const fragment=fs.readFileSync(path.join(root,'member/index.html'),'utf8').match(/<details class="member-monthly-benefits" data-member-monthly-tier-widget[\s\S]*?<\/details>/)[0];
-const row=(key,label,requiredServiceMinutes,styleKey)=>({key,label,requiredServiceMinutes,styleKey,offers:[{kind:'ticket',title:'模擬優惠券'}]});
+const perks={pointTicketsPerUse:2,eventTicketsPerDay:1,maxOnlineBookingDays:30,minOnlineBookingDays:0,activityBonusPercent:20,friendBookingBonusPercent:17,companionBookingBonusPercent:17,activityBonusPoints:1};
+const row=(key,label,requiredServiceMinutes,styleKey)=>({key,label,requiredServiceMinutes,styleKey,privileges:perks,offers:[{kind:'ticket',title:'模擬優惠券'}]});
 const tiers=[row('general','銅級會員（非常長的商家自訂階級名稱）',0,'forest'),row('silver','銀級會員（可跨行的完整階級名稱）',600,'ocean'),row('gold','金級會員（專屬服務會員）',1800,'gold'),row('platinum','白金會員（最高階完整名稱）',3600,'platinum')];
 const profile={lineUserId:'synthetic-446',status:'active',tierKey:'general',tier:'銅級會員',profileComplete:true,membershipRequired:false,tierProgress:{serviceMinutesTotal:480,currentRequiredServiceMinutes:0,nextTierKey:'silver',nextTierLabel:tiers[1].label,nextRequiredServiceMinutes:600,remainingServiceMinutes:120,isHighestTier:false}};
 const routes={'/month.css':'member/monthly-tier-benefits.css','/month.js':'member/monthly-tier-benefits.js','/theme.css':'theme.css'};
@@ -46,6 +47,24 @@ for(const [width,theme]of [[320,'light'],[390,'dark'],[1024,'light'],[1024,'dark
  await expect(widget.locator('.member-monthly-tab-threshold')).toHaveText(['門檻 0 分鐘','門檻 600 分鐘','門檻 1800 分鐘','門檻 3600 分鐘']);
  await expect(widget.locator('.member-monthly-tab-progress')).toHaveText(/還差 120 分鐘/);
  await expect(widget.locator('.member-monthly-tier-progress')).toHaveText(/還差 120 分鐘/);
+ const privilegeItems=widget.locator('.member-monthly-privilege-item');
+ await expect(privilegeItems).toHaveCount(8);
+ await expect(widget.locator('.member-monthly-privilege-examples')).toHaveCount(8);
+ for(let index=0;index<8;index++){
+  const item=privilegeItems.nth(index);
+  const disclosure=item.locator('summary');
+  await disclosure.focus();await page.keyboard.press('Enter');
+  await expect(item.locator('.member-monthly-privilege-examples')).toBeVisible();
+  const fitsExample=await item.locator('.member-monthly-privilege-examples').evaluate(node=>
+   node.scrollWidth<=node.clientWidth+1&&Array.from(node.querySelectorAll('.member-monthly-privilege-example')).every(row=>row.scrollWidth<=row.clientWidth+1));
+  expect(fitsExample).toBe(true);
+ }
+ await expect(privilegeItems.nth(4).locator('.member-monthly-privilege-example')).toHaveCount(3);
+ await expect(privilegeItems.nth(4)).toContainText('階級累積 144 分鐘');
+ await expect(privilegeItems.nth(5)).toContainText('推薦人額外累積 10 分鐘');
+ await expect(privilegeItems.nth(6)).toContainText('本人額外累積 10 分鐘');
+ await expect(privilegeItems.nth(7)).toContainText('未設定活動專屬技師時不發放');
+
  const fits=await tabs.evaluateAll(nodes=>nodes.every(node=>{
   const label=node.querySelector('.member-monthly-tab-label');
   const threshold=node.querySelector('.member-monthly-tab-threshold');

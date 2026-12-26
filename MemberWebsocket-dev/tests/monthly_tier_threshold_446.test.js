@@ -92,3 +92,38 @@ test('AC446-004: keyboard-friendly current tab data and disabled member rules re
   await h.bind(own({membershipTierEnabled:false}),surface);assert.equal(h.root.hidden,true);assert.equal(h.tabList().length,0);assert.equal(h.requests.length,1);
  }
 });
+
+test('AC446-005: every configured tier privilege has a short example computed from its actual configured number',async()=>{
+ const perks={pointTicketsPerUse:2,eventTicketsPerDay:1,maxOnlineBookingDays:30,minOnlineBookingDays:0,
+  activityBonusPercent:20,friendBookingBonusPercent:17,companionBookingBonusPercent:17,activityBonusPoints:1};
+ const data={month:'2026-11',tiers:tiers.map(t=>({...t,privileges:perks}))};const h=harness(data);await h.bind(own());
+ const rows=h.query('.member-monthly-privilege-item');
+ const allText=n=>[n.textContent,...n.children.flatMap(allText)].filter(Boolean).join(' ');
+ assert.equal(rows.length,8);assert.equal(h.query('.member-monthly-privilege-examples').length,8);
+ const text=rows.map(allText);
+ assert.match(text[0],/持有 3 張.*本次最多 2 張/);
+ assert.match(text[1],/今天已使用 1 張.*今天不能再使用/);
+ assert.match(text[2],/最遠 30 天後/);assert.match(text[3],/最早今天/);
+ assert.match(text[4],/設定值 \+20%.*60 分鐘服務.*階級累積 72 分鐘.*90 分鐘服務.*階級累積 108 分鐘.*120 分鐘服務.*階級累積 144 分鐘/);
+ assert.match(text[5],/^回饋好友時數.*設定值 \+17%.*推薦人額外累積 10 分鐘/);
+ assert.match(text[6],/^好友同行加贈時數.*設定值 \+17%.*本人額外累積 10 分鐘/);
+ assert.match(text[7],/^會員活動額外獎勵點數.*設定值 \+1 點.*符合資格的集點卡 \+1 點/);
+ for(const x of text.slice(4))assert.match(x,/未設定活動專屬技師時不發放/);
+ assert.match(text[4],/階級累積分鐘/);
+ assert.match(text[5],/受邀好友自行預約活動專屬技師/);
+ assert.match(text[6],/第一位本人完成活動專屬技師服務.*非好友、爽約和取消不計/);
+ assert.equal(h.requests.length,1,'no additional read is made for examples');
+});
+test('AC446-006: absent setup is not presented as current entitlement; zero and hidden tier rules are unchanged',async()=>{
+ const perks={pointTicketsPerUse:0,eventTicketsPerDay:0,maxOnlineBookingDays:0,minOnlineBookingDays:0,
+  activityBonusPercent:0,friendBookingBonusPercent:10,companionBookingBonusPercent:10,activityBonusPoints:0};
+ const data={month:'2026-11',tiers:tiers.map(t=>({...t,privileges:perks}))};const h=harness(data);await h.bind(own());
+ assert.equal(h.query('.member-monthly-privilege-item').length,3);
+ assert.deepEqual(h.query('.member-monthly-privilege-value').map(n=>n.textContent),['0 天','設定值 +10%','設定值 +10%']);
+ const descriptions=h.query('.member-monthly-privilege-description');
+ assert.equal(descriptions.length,3);
+ assert.ok(descriptions.slice(1).every(n=>n.children[0].children[1].textContent.includes('未設定活動專屬技師時不發放')));
+ assert.ok(descriptions.slice(1).every(n=>!n.children[0].children[1].textContent.includes('目前已符合')));
+ const hidden=harness({month:'2026-11',tiers:tiers.map(t=>({...t,privileges:null}))});await hidden.bind(own());
+ assert.equal(hidden.query('.member-monthly-privilege-group').length,0);
+});

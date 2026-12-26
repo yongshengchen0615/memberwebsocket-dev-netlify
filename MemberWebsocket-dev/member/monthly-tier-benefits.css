@@ -570,3 +570,12 @@ html[data-theme="dark"] .member-monthly-benefits {
   .member-monthly-benefits-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .member-monthly-benefits-tabs button { min-height: 44px; padding: 7px 6px; }
 }
+
+/* Each existing tier privilege has a short, read-only example using its
+   actual configured number. Native disclosure and existing card colors remain. */
+.member-monthly-privilege-example-label { display: block; font-size: 11px; color: var(--monthly-muted); margin-bottom: 5px; }
+.member-monthly-privilege-examples { min-width: 0; border: 1px solid var(--monthly-divider); border-radius: 8px; padding: 7px; margin-top: 7px; background: var(--monthly-panel); }
+.member-monthly-privilege-example { display: grid; grid-template-columns: minmax(0,1fr) auto minmax(0,1fr); align-items: center; gap: 4px; font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+.member-monthly-privilege-example + .member-monthly-privilege-example { margin-top: 5px; padding-top: 5px; border-top: 1px solid var(--monthly-divider); }
+.member-monthly-privilege-example-arrow { color: var(--monthly-muted); }
+.member-monthly-privilege-example strong { color: var(--monthly-text); font-weight: 750; }
