@@ -1094,8 +1094,12 @@
 
   async function requestFunction(name, action, payload = {}, write = false, expectedScope) {
     const { config, idToken } = await context();
-    if (expectedScope && (window.NativeAdminWorkbench || window.BusinessContext?.generation !== expectedScope.generation ||
+    if (expectedScope && ((window.NativeAdminWorkbench || null) !== (expectedScope.native || null) ||
+      window.BusinessContext?.generation !== expectedScope.generation ||
       config.business !== expectedScope.business || idToken !== expectedScope.idToken ||
+      (action === 'admin.booking.technician-leave.calendar' && (
+        (window.BusinessContext?.slug && config.business !== window.BusinessContext.slug) ||
+        window.BusinessWorkspace?.allowsTechnicianCalendar?.(config.business) !== true)) ||
       window.BusinessWorkspace?.allows('booking') === false)) {
       throw clientError('BUSINESS_FORBIDDEN', '登入商家或預約權限已變更，請重新讀取。',403);
     }
@@ -1169,11 +1173,17 @@
   window.MemberAdminBookingTechnicianLeave = Object.freeze({
     async load({ business, startDate, endDate, scope }) {
       if (window.BusinessWorkspace?.allows?.('booking') === false) throw clientError('FEATURE_DISABLED', '預約功能未開啟。');
-      const session = await window.MemberAdminSession?.wait?.();
-      if (!business || business !== session?.config?.business ||
+      if (scope !== undefined && scope !== 'primary' && scope !== 'activity-exclusive')
+        throw clientError('INVALID_TECHNICIAN_LEAVE_SCOPE', '無法確認技師休假範圍。');
+      const generation = window.BusinessContext?.generation;
+      const native = window.NativeAdminWorkbench;
+      const session = window.MemberAdminSession?.get?.() || await window.MemberAdminSession?.wait?.();
+      if (!business || !session?.idToken || business !== session.config?.business ||
           (window.BusinessContext?.slug && business !== window.BusinessContext.slug))
         throw clientError('BUSINESS_FORBIDDEN', '已切換商家，請重新載入。');
-      return manageRequest('admin.booking.technician-leave.calendar', { business, startDate, endDate, ...(scope === 'primary' ? {scope} : {}) });
+      return requestFunction('booking-admin-api', 'admin.booking.technician-leave.calendar',
+        { business, startDate, endDate, ...(scope ? {scope} : {}) }, false,
+        { generation, native, business, idToken: session.idToken });
     },
   });
   function clientError(code, message, status) { const error = new Error(message); error.code = code; if(Number.isInteger(status))error.status=status; return error; }

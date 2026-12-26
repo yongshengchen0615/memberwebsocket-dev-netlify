@@ -360,6 +360,8 @@
     if (focusedMiniDate) miniDates.find(date => date.dataset?.calendarMiniDate === focusedMiniDate)?.focus({preventScroll:true});
     updateDayCopy(ui);
     if (isDay) renderDay(ui);
+    // Month view can outlive the previous merchant's permissions or session.
+    else if (ui.scope === 'booking' || ui.scope === 'technician') ui.dayBody.replaceChildren();
   }
 
   const dayCopyStatuses = {
@@ -546,7 +548,7 @@
     }
     if (leavesByTechnician.size) {
       const section = node('div', 'calendar-all-day calendar-technician-leave-day');
-      section.append(node('span', 'calendar-time-label', ui.scope === 'booking' ? '主要技師休假' : '技師休假'));
+      section.append(node('span', 'calendar-time-label', ui.scope === 'booking' ? '活動專屬技師休假' : '技師休假'));
       const entries = node('ul', 'calendar-technician-leave-names');
       for (const leave of leavesByTechnician.values()) entries.append(node('li', '', leave.displayName));
       section.append(entries);

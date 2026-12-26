@@ -3984,7 +3984,7 @@
         const names = [...leaves.values()];
         names.slice(0, 2).forEach(name => {
           const label = document.createElement('span');
-          label.textContent = (kind === 'booking' ? '主要技師休假 · ' : '技師休假 · ') + name;
+          label.textContent = (kind === 'booking' ? '活動專屬技師休假 · ' : '技師休假 · ') + name;
           list.append(label);
         });
         if (names.length > 2) {
@@ -4128,18 +4128,9 @@
     const discardObsolete = () => {
       if (primaryLeaveCalendarRequest === request) primaryLeaveCalendarRequest = null;
     };
-    void loader({ business, startDate, endDate, scope: 'primary' }).then(data => {
+    void loader({ business, startDate, endDate, scope: 'activity-exclusive' }).then(data => {
       if (!current()) { discardObsolete(); return; }
-      // An older server may ignore scope and return the entire roster. Never
-      // render that response in the booking workspace.
-      const rows = data?.scope === 'primary' && Array.isArray(data.technicianLeaves) ? data.technicianLeaves : [];
-      const valid = window.MemberAdminCalendarScopes.validIsoDate;
-      if (new Set(rows.map(row => row?.technicianId)).size <= 1) request.rows = rows.filter(row =>
-        row?.technicianId && row.displayName && valid(row.startDate) && valid(row.endDate) &&
-        row.startDate <= row.endDate && row.startDate <= endDate && row.endDate >= startDate).map(row => ({
-          technicianId: String(row.technicianId), displayName: String(row.displayName),
-          startsOn: row.startDate, endsOn: row.endDate,
-        }));
+      request.rows = bookingLeaveProjection(data, startDate, endDate);
       request.loading = false;
       renderBookingOverviewCalendar();
     }).catch(() => {
@@ -4147,6 +4138,37 @@
       else discardObsolete();
     });
     return [];
+  }
+
+  function bookingLeaveProjection(data, startDate, endDate) {
+    const rows = data?.technicianLeaves;
+    if (!Array.isArray(rows)) return [];
+    const valid = window.MemberAdminCalendarScopes.validIsoDate;
+    const validLeave = row => typeof row?.technicianId === 'string' && row.technicianId.trim() &&
+      typeof row.displayName === 'string' && row.displayName.trim() &&
+      typeof row.startDate === 'string' && typeof row.endDate === 'string' &&
+      valid(row.startDate) && valid(row.endDate) && row.startDate <= row.endDate;
+    const project = row => ({ technicianId: row.technicianId, displayName: row.displayName,
+      startsOn: row.startDate, endsOn: row.endDate });
+    // Older services may ignore a new scope and send the unrestricted roster.
+    // Only the explicitly marked single-person contract is backwards compatible.
+    if (data?.scope === 'primary') {
+      if (new Set(rows.map(row => row?.technicianId)).size > 1) return [];
+      return rows.filter(row => validLeave(row) && row.startDate <= endDate && row.endDate >= startDate).map(project);
+    }
+    const ids = data.technicianIds;
+    if (data.scope !== 'activity-exclusive' || Object.keys(data).length !== 3 || !Array.isArray(ids)) return [];
+    const byId = new Map();
+    for (const id of ids) {
+      if (typeof id !== 'string' || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(id) || byId.has(id)) return [];
+      byId.set(id, []);
+    }
+    for (const row of rows) {
+      if (!validLeave(row) || Object.keys(row).length !== 4 || row.startDate < startDate || row.endDate > endDate ||
+          !byId.has(row.technicianId)) return [];
+      byId.get(row.technicianId).push(project(row));
+    }
+    return Array.from(byId.values()).flat();
   }
 
   function renderBookingOverviewCalendar(options = {}) {

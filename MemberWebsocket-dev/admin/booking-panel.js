@@ -49,6 +49,7 @@
     }
     if (name === 'booking-panel-core.js') {
       const browserAsset = new URL(script.src);
+      browserAsset.searchParams.set('activity-exclusive-calendar', '20261226-1');
       browserAsset.searchParams.set('line-copy-link', '20261212-1');
       browserAsset.searchParams.set('root-booking-confirm', '20261213-2');
       browserAsset.searchParams.set('root-booking-reject', '20261213-3');
