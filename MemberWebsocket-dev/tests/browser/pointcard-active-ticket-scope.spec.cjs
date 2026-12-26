@@ -159,3 +159,46 @@ test('R3 original point reservation disclosures simulate individual ordinary and
  await expect(standard).toBeVisible();await expect(snap).toBeVisible();
  expect(await page.evaluate(()=>qaCancelRequests.length)).toBe(0);
 });
+
+test('R3 point redemption restores the original booking draft on Escape and discards it on a member switch',async({page})=>{
+ const writes=[];
+ page.on('request',req=>{if(req.url().includes('/pointcard-extension-api')&&req.postDataJSON()?.operation==='member.redeem')writes.push(req.postDataJSON());});
+ await page.addInitScript(()=>window.NativePointRedeemTutorialEnabled=true);
+ await setup(page);
+ await page.evaluate(()=>{
+   qaSnapshot.cardDetails['card-a'].tickets[0].eligibleBookings.push({bookingId:'booking-b',bookingDate:'2099-01-01',startTime:'10:30'});
+   PointCardTicketOverview.renderSnapshot(qaSnapshot);
+ });
+ const checkbox=page.locator('[data-ticket-select="ticket-a"]'),use=page.locator('.ticket-overview-use');
+ const choice=page.locator('[data-ticket-booking-choice] select'),confirm=page.locator('.ticket-batch-confirm');
+ await checkbox.check();
+ await use.click();
+ await choice.selectOption('booking-a');
+ await page.locator('.ticket-batch-cancel').click();
+ expect(await page.evaluate(()=>NativePointRedeemPractice.start(()=>true))).toBe(true);
+ await checkbox.check();
+ await use.click();
+ expect(await choice.inputValue()).toBe('');
+ await expect(confirm).toBeDisabled();
+ await choice.selectOption('booking-b');
+ await page.keyboard.press('Escape');
+ await expect(checkbox).toBeChecked();
+ await use.click();
+ await expect(choice).toHaveValue('booking-a');
+ await page.locator('.ticket-batch-cancel').click();
+ expect(await page.evaluate(()=>NativePointRedeemPractice.start(()=>true))).toBe(true);
+ await checkbox.check();
+ await use.click();
+ await choice.selectOption('booking-b');
+ await page.evaluate(async()=>{
+   await PointCardTicketOverview.initialize({config:{supabaseUrl:location.origin,supabasePublishableKey:'qa'},idToken:'another-member'});
+   PointCardTicketOverview.renderSnapshot(qaSnapshot);
+ });
+ await expect(page.locator('#ticketBatchModal')).toBeHidden();
+ await expect(checkbox).not.toBeChecked();
+ await checkbox.check();
+ await use.click();
+ await expect(choice).toHaveValue('');
+ await expect(confirm).toBeDisabled();
+ expect(writes).toEqual([]);
+});

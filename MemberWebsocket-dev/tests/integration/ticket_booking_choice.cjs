@@ -206,3 +206,62 @@ test('R3 native event transfer uses original modal and stale practice launcher c
   assert.equal(offer.claim.status,'available');
  }finally{dom.window.close();}
 });
+
+test('R3 booking choice keeps practice and real drafts separate and rechecks availability on return', () => {
+ const {dom,choice,api}=fixture();
+ try {
+  let changes=0;
+  const mount=(ids=['A','B'])=>api.mount(choice,ids.map(id=>booking(id)),()=>changes++);
+  mount();
+  const original=choice.querySelector('select');
+  original.value='A';
+  api.beginPractice(choice);
+  mount();
+  assert.equal(api.selected(choice),'');
+  const rehearsal=choice.querySelector('select');
+  rehearsal.value='B';
+  api.beginPractice(choice);
+  mount();
+  assert.equal(api.selected(choice),'B','rerender in the same practice keeps its own choice');
+  api.endPractice(choice,true);
+  assert.equal(choice.childElementCount,0);
+  assert.equal(api.selected(choice),'','a new selection is unavailable before revalidation');
+  mount();
+  assert.equal(api.selected(choice),'A');
+  original.dispatchEvent(new dom.window.Event('change'));
+  rehearsal.dispatchEvent(new dom.window.Event('change'));
+  assert.equal(changes,0);
+  api.beginPractice(choice);
+  mount();
+  api.endPractice(choice,true);
+  mount(['B','C']);
+  assert.equal(api.selected(choice),'','removed booking A cannot be restored');
+  choice.querySelector('select').value='C';
+  api.beginPractice(choice);
+  mount();
+  api.endPractice(choice,false);
+  mount(['B','C']);
+  assert.equal(api.selected(choice),'','discard drafts when the member or business changes');
+ } finally {dom.window.close();}
+});
+
+test('R3 point practice with two bookings never preselects a rehearsal choice for a real redemption',async()=>{
+ const {dom,w,calls}=await pointFixture([booking('A'),booking('B')],true);
+ try {
+  const find=selector=>w.document.querySelector(selector);
+  find('[data-ticket-select]').click();
+  assert.equal(w.NativePointRedeemPractice.start(()=>true),true);
+  find('[data-ticket-select]').click();
+  find('.ticket-overview-use').click();
+  const choice=find('[data-ticket-booking-choice] select');
+  choice.value='B';
+  choice.dispatchEvent(new w.Event('change'));
+  find('.ticket-batch-confirm').click();
+  assert.equal(find('[data-batch-title]').textContent,'模擬使用完成');
+  find('.ticket-batch-confirm').click();
+  find('.ticket-overview-use').click();
+  assert.equal(find('[data-ticket-booking-choice] select').value,'');
+  assert.equal(find('.ticket-batch-confirm').disabled,true);
+  assert.equal(calls.filter(c=>c.operation==='member.redeem').length,0);
+ } finally {dom.window.close();}
+});

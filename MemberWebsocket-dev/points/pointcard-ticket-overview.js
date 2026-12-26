@@ -25,9 +25,10 @@
   let locationTracker = null;
 
   let practice=null;
-  const practiceScope=()=>JSON.stringify([state.idToken,state.config?.business||'',window.BusinessContext?.slug||'',window.BusinessContext?.generation||0,state.activeCardId]);
+  const practiceScope=()=>JSON.stringify([state.idToken,window.MemberSystem?.getSession?.('points')?.idToken||'',state.config?.business||'',window.BusinessContext?.slug||'',window.BusinessContext?.generation||0,state.activeCardId]);
+  const practiceAccess=()=>hasMemberAuth() && window.BusinessContext?.allows?.('points')!==false && !document.body.hasAttribute('data-member-idle-locked');
   const practicePolicy=()=>JSON.stringify([state.maxTicketsPerRedemption,allOffers().filter(t=>t.cardId===String(state.activeCardId||state.snapshot?.cards?.[0]?.cardId||'')).map(t=>[t.ticketId,t.baseCanUse,t.cardStamps,t.thresholdStamps,t.requiresLocation,t.redemptionLocations,t.eligibleBookings,t.bookingSelections,t.pendingSnapshots])]);
-  const practiceValid=()=>Boolean(practice&&practice.scope===practiceScope()&&practice.policy===practicePolicy()&&practice.scopeValid()&&hasMemberAuth()&&!document.body.hasAttribute('data-member-idle-locked'));
+  const practiceValid=()=>Boolean(practice&&practice.scope===practiceScope()&&practice.policy===practicePolicy()&&practice.scopeValid()&&practiceAccess());
   const reservationKey=(kind,context,offer)=>JSON.stringify([kind,String(kind==='booking'?context?.bookingId:context?.receiptId||''),String(context?.ticketId||offer.ticketId||'')]);
   function canPracticeCancellation(kind,context,offer){
     const ticketId=String(context?.ticketId||offer.ticketId||'');
@@ -48,7 +49,8 @@
     overviewError('');render();
   }
   function startPractice(scopeValid){
-    if(practice||!state.initialized||!state.snapshot||state.busy||state.usageAttempt||!hasMemberAuth()||typeof scopeValid!=='function'||!scopeValid()||document.body.hasAttribute('data-member-idle-locked'))return false;
+    if(practice||!state.initialized||!state.snapshot||state.busy||state.usageAttempt||!practiceAccess()||typeof scopeValid!=='function'||!scopeValid())return false;
+    if(!window.TicketBookingChoice?.beginPractice || !window.TicketBookingChoice.endPractice)return false;
     const modal=document.getElementById('ticketBatchModal');
     if(modal&&!modal.classList.contains('hidden'))return false;
     const cardId=String(state.activeCardId||state.snapshot.cards?.[0]?.cardId||'');
@@ -58,10 +60,14 @@
   }
   function stopPractice(restore=true){
     if(!practice)return;
-    const previous=practice;practice=null;stopLiveLocation();
-    document.getElementById('ticketBatchModal')?.classList.add('hidden');
+    const previous=practice;
+    const restoreDraft=restore && previous.scope===practiceScope() && practiceAccess() && previous.scopeValid();
+    practice=null;stopLiveLocation();
+    const modal=document.getElementById('ticketBatchModal');
+    modal?.classList.add('hidden');
+    window.TicketBookingChoice.endPractice(modal?.querySelector('[data-ticket-booking-choice]'),restoreDraft);
     state.selected=new Set();expandedReservationTickets.clear();
-    if(restore&&previous.scope===practiceScope()){state.selected=new Set(previous.selected);for(const key of previous.expanded)expandedReservationTickets.add(key);}
+    if(restoreDraft){state.selected=new Set(previous.selected);for(const key of previous.expanded)expandedReservationTickets.add(key);}
     overviewError('');if(restore)render();
   }
   const invalidPractice=()=>{if(practice&&!practiceValid()){stopPractice(practice.scope===practiceScope());return true;}return false;};
@@ -830,6 +836,7 @@
 
     let bookingChoice = modal.querySelector('[data-ticket-booking-choice]');
     if (!bookingChoice) { bookingChoice = document.createElement('div'); bookingChoice.dataset.ticketBookingChoice = ''; modal.querySelector('[data-batch-list]').before(bookingChoice); }
+    if (practice) window.TicketBookingChoice.beginPractice(bookingChoice);
     bookingChoice.hidden = false;
     const eligibleBookings = window.TicketBookingChoice?.common(tickets) || [];
     window.TicketBookingChoice?.mount(bookingChoice, eligibleBookings, () => { modal.querySelector('.ticket-batch-confirm').disabled = !window.TicketBookingChoice?.selected(bookingChoice); applyLiveLocationState(); });
