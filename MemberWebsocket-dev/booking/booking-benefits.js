@@ -89,9 +89,9 @@
     if (!hint) return;
     const parts = [];
     if (categoryLimitsReady && allowed({kind:'points'}) && pointTicketMaxPerRedemption > 0)
-      parts.push(`集點卡每日最多 ${pointTicketMaxPerRedemption} 張，當日還可選 ${Math.max(0, (pointSelectionLimit() ?? 0) - selectedPointCount())} 張集點卡券`);
+      parts.push(`集點卡每日最多 ${pointTicketMaxPerRedemption} 張${pointTicketRemaining===null?'':`，當日還可選 ${Math.max(0, (pointSelectionLimit() ?? 0) - selectedPointCount())} 張集點卡券`}`);
     if (categoryLimitsReady && allowed({kind:'event'}) && eventTicketMaxPerDay > 0)
-      parts.push(`活動票卷每日最多 ${eventTicketMaxPerDay} 張，當日還可選 ${Math.max(0, (eventSelectionLimit() ?? 0) - selectedEventCount())} 張活動票卷`);
+      parts.push(`活動票卷每日最多 ${eventTicketMaxPerDay} 張${eventTicketRemaining===null?'':`，當日還可選 ${Math.max(0, (eventSelectionLimit() ?? 0) - selectedEventCount())} 張活動票卷`}`);
     hint.hidden = !parts.length;
     const copy = parts.join('；');
     if (hint.textContent !== copy) hint.textContent = copy;

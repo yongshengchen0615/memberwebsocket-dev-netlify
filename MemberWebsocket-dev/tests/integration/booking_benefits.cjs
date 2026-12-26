@@ -634,3 +634,23 @@ test('AC447-002: a second booking sees the remaining point tickets; a competing 
     assert.deepEqual(Array.from(ui.selectionPayload(),s=>s.id),['E','A','B']);
   } finally {h.close();}
 });
+
+test('AC447: daily caps remain visible while only confirmed remaining counts are shown for each category', async () => {
+  let counts = { eventTicketRemaining: 1 };
+  const h = fixture(async () => ({ items, pointTicketMaxPerRedemption: 3, eventTicketMaxPerDay: 2, ...counts }));
+  try {
+    const ui = h.w.BookingBenefits;
+    const hint = () => h.el('bookingBenefitLimits').textContent;
+    h.start();
+    await nextTurn();
+    assert.equal(hint(), '集點卡每日最多 3 張；活動票卷每日最多 2 張，當日還可選 1 張活動票卷');
+    counts = { pointTicketRemaining: 0, eventTicketRemaining: null };
+    ui.syncNow();
+    await nextTurn();
+    assert.equal(hint(), '集點卡每日最多 3 張，當日還可選 0 張集點卡券；活動票卷每日最多 2 張');
+    counts = { pointTicketRemaining: null, eventTicketRemaining: null };
+    ui.syncNow();
+    await nextTurn();
+    assert.equal(hint(), '集點卡每日最多 3 張；活動票卷每日最多 2 張');
+  } finally { h.close(); }
+});
