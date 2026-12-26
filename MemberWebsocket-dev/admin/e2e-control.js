@@ -5103,10 +5103,10 @@
     const bookingId = String(booking?.bookingId || '');
     const beforeDetails = await detectedBookingGroupDetails(bookingId);
     const participants = Array.isArray(beforeDetails.group?.participants) ? beforeDetails.group.participants : [];
-    if (participants.length < 2) throw new Error('修改技師 E2E 需要至少兩位預約人，避免移除唯一主要技師。');
+    if (participants.length < 2) throw new Error('修改技師 E2E 需要至少兩位預約人，避免移除唯一活動專屬技師。');
 
     const targetIndex = participants.findIndex((participant) => participant?.isPrimaryTechnician !== true);
-    if (targetIndex < 0) throw new Error('找不到可安全修改的非主要技師預約人。');
+    if (targetIndex < 0) throw new Error('找不到可安全修改的非活動專屬技師預約人。');
     const targetBefore = participants[targetIndex];
     const targetPosition = Number(targetBefore?.position || targetIndex + 1);
     const currentTechnicianId = String(targetBefore?.technicianId || '');
@@ -7867,7 +7867,7 @@
       Boolean(primaryTechnicianId) &&
       maxPartySize >= 2;
     if (!ready) {
-      const error = new Error('管理端高複雜度 E2E 前置資料建立不完整（包含主要技師／多人預約設定），已禁止用戶端開始測試。');
+      const error = new Error('管理端高複雜度 E2E 前置資料建立不完整（包含活動專屬技師／多人預約設定），已禁止用戶端開始測試。');
       error.code = 'E2E_FIXTURE_INCOMPLETE';
       error.fixture = fixture;
       throw error;

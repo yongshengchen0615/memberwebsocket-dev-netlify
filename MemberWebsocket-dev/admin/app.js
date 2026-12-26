@@ -2012,7 +2012,7 @@
         const modern=Array.isArray(result.primaryTechnicianIds);
         const primaryIds=(modern?result.primaryTechnicianIds:[result.primaryTechnicianId]).filter((id,index,all)=>typeof id==='string'&&all.indexOf(id)===index&&result.technicians.some(t=>t?.technicianId===id));
         const primaryId=primaryIds[0]||'';
-        const designationName=modern?'活動專屬技師':'主要技師';
+        const designationName='活動專屬技師';
         const primaryPreference=document.createElement('label');primaryPreference.className='member-technician-enable';
         const requirePrimary=document.createElement('input');requirePrimary.type='checkbox';
         requirePrimary.checked=Boolean(primaryId)&&record.requirePrimaryTechnician!==false;

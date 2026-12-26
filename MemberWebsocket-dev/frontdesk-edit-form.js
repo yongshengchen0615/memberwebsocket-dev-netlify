@@ -70,7 +70,7 @@
   function missingField(p,index){
    if(!p.existing&&!p.gender)return ['gender','性別'];
    if(index===0&&options.primaryRequired&&!primarySelected())
-    return ['technician','技師',multiplePrimary?'這筆預約至少需要一位安排活動專屬技師。':'這筆預約至少需要一位安排活動專屬技師。'];
+    return ['technician','技師','這筆預約至少需要一位安排活動專屬技師。'];
    if(!p.items.size)return ['service','服務項目'];
    const issue=serviceIssue(selectedServices(p));
    return issue?['service','服務項目',issue]:null;
@@ -265,10 +265,10 @@
      (!multiplePrimary||!primaryIds.has(tech.id)||selectedServices(p).every(service=>fitsTechnician(service,tech,p)))&&
      !people.some(other=>other!==p&&other.technicianId===tech.id)).map(tech=>[tech.id,
       multiplePrimary&&primaryIds.has(tech.id)?tech.name+'（活動專屬技師）':tech.name]);
-    const choiceRows=requiringPrimary?[['',multiplePrimary?
-      (techChoices.length?'請選擇活動專屬技師':'活動專屬技師目前無法預約'):
-      (techChoices.length?'請選擇活動專屬技師':'活動專屬技師目前無法預約')],...techChoices]:
-     [['','現場安排'],...techChoices];
+    const placeholder=requiringPrimary
+     ? (techChoices.length?'請選擇活動專屬技師':'活動專屬技師目前無法預約')
+     : '現場安排';
+    const choiceRows=[['',placeholder],...techChoices];
     // Keep the original assignment visible even when it no longer appears among eligible choices.
     // It must not become a selectable alternative or silently reset to onsite.
     if(p.technicianId&&!choiceRows.some(([id])=>id===p.technicianId)){

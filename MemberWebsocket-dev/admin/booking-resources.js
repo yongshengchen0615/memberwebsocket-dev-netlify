@@ -1371,7 +1371,7 @@
     const rows = state.technicianTab === 'disabled' ? disabledRows : activeRows;
     const designationSettings=draft?draft.settings:state.data?.settings;
     const primaryIds=configuredExclusiveIds(designationSettings);
-    const designationName=Array.isArray(designationSettings?.primaryTechnicianIds)?'活動專屬技師':'活動專屬技師';
+    const designationName='活動專屬技師';
     const manager = lifecycleManager();
     const bindings = manager?.business === state.applicantsScope
       ? new Map(state.applicants.filter(a => a.technicianId).map(a => [a.technicianId, a]))
@@ -1781,7 +1781,7 @@
       editor.serviceIds=technicianServiceIds();
       syncDetailServiceAccess(editor);
     }
-    document.getElementById(ids.technicianTitle).textContent = configuredExclusiveIds(state.data?.settings).includes(technician.technicianId) ? (Array.isArray(state.data?.settings?.primaryTechnicianIds)?'修改活動專屬技師':'修改活動專屬技師') : '修改技師';
+    document.getElementById(ids.technicianTitle).textContent = configuredExclusiveIds(state.data?.settings).includes(technician.technicianId) ? '修改活動專屬技師' : '修改技師';
     document.getElementById(ids.technicianSave).textContent = draftRoster?'預存技師設定'
       : rosterOnly && editor.roster && (editor.profile || editor.services) ? '儲存班表與 LINE' : '儲存修改';
     showTechnicianModal(opener);

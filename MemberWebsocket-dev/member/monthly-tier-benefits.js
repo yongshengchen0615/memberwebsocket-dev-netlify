@@ -53,7 +53,7 @@
         ['好友預約服務時數加成', Number(perks.friendBookingBonusPercent), '%', '+',
           '好友在成為好友後，自行線上預約並完成符合條件的服務，推薦人才會獲得時數加成。以好友結算時計入的服務分鐘數乘上推薦人的階級比例，不滿一分鐘的部分不計。'],
         ['好友同行服務時數加成', Number(perks.companionBookingBonusPercent), '%', '+',
-          '本人預約並完成主要技師服務，且同行好友實際完成符合條件的服務，依本人當時階級比例計算加成。'],
+          '本人預約並完成活動專屬技師服務，且同行好友實際完成符合條件的服務，依本人當時階級比例計算加成。'],
         ['會員活動額外獎勵點數', Number(perks.activityBonusPoints), ' 點', '+']
       ].filter(([label, value]) => Number.isInteger(value) && (value > 0 || label === '最少提前預約'));
       if (rows.length > 0) {

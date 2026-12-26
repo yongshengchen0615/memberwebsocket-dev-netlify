@@ -12,6 +12,7 @@
     }
     if (name === 'booking-panel-core.js' || name === 'booking-cancellation-sync.js') {
       const browserAsset = new URL(script.src);
+      browserAsset.searchParams.set('exclusive-labels', '20261226-1');
       browserAsset.searchParams.set('frontdesk-copy-link', '20261216-2');
       browserAsset.searchParams.set('copy-preference','20261224-2');
       browserAsset.searchParams.set('reply-member-notice','20261225-1');
@@ -78,6 +79,7 @@
     }
     if (name === 'booking-resources.js') {
       const browserAsset = new URL(script.src);
+      browserAsset.searchParams.set('exclusive-labels', '20261226-1');
       browserAsset.searchParams.set('operator-roster', '20261214-1');
       browserAsset.searchParams.set('technician-scheduling-access', '20261214-1');
       browserAsset.searchParams.set('technician-shared-editor', '20261216-2');

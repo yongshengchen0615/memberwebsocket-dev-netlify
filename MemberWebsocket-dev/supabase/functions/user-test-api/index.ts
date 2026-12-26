@@ -581,7 +581,7 @@ async function bookingGroupWrite(s: any, identity: any, token: string): Promise<
       return skipped(key, "目前多人預約上限為 1 人，依設定略過多人成功寫入測試。", expected, { maxPartySize, cleanup: true });
     }
     if (!normal || !primaryId || !technicians.some((item: any) => item.technicianId === primaryId && item.isActive !== false)) {
-      return failed(key, "多人預約已開啟，但主要技師或可測試項目設定不完整。", expected, { maxPartySize, primaryTechnicianConfigured: Boolean(primaryId), normalServiceAvailable: Boolean(normal), cleanup: true });
+      return failed(key, "多人預約已開啟，但活動專屬技師或可測試項目設定不完整。", expected, { maxPartySize, primaryTechnicianConfigured: Boolean(primaryId), normalServiceAvailable: Boolean(normal), cleanup: true });
     }
 
     const participants = [

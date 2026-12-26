@@ -733,7 +733,7 @@
             toggles.append(check('需要設定衝突時間並登記現場預約', 'requiresConflictTime'),
               check('有休假技師（櫃檯端可勾選已設定的技師）', 'hasVacationTechnicians'));
             card.append(toggles);
-            card.append(node('small', '勾選「有休假技師」後，會員端說明會自動改為「目前預約時間：日期 時間，勾選技師 技師休假。」；原本填寫的說明保留，但不會附加於休假訊息。櫃檯端僅可勾選本筆預約已指派、且非主要技師的人員。'));
+            card.append(node('small', '勾選「有休假技師」後，會員端說明會自動改為「目前預約時間：日期 時間，勾選技師 技師休假。」；原本填寫的說明保留，但不會附加於休假訊息。櫃檯端僅可勾選本筆預約已指派、且非活動專屬技師的人員。'));
             const controls = node('div', '', 'frontdesk-rejection-order');
             for (const [direction, caption] of [[-1, '上移'], [1, '下移']]) {
               const move = node('button', caption, 'button button-outline');

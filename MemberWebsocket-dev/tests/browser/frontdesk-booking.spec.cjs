@@ -2358,7 +2358,7 @@ test('shared edit form permits the primary on guest two, then reassigns and focu
  await second.getByRole('button',{name:'移除第 2 位預約人'}).click();
  await expect(first).toHaveAttribute('open','');
  await expect(first.locator('summary')).toContainText('主要技師');
- await expect(first.getByRole('status').filter({hasText:'已改為主要技師'})).toBeFocused();
+ await expect(first.getByRole('status').filter({hasText:'已改為活動專屬技師'})).toBeFocused();
  await expect(first.getByText('限定服務',{exact:true})).toHaveCount(0);
  await expect(first.getByText('一般服務',{exact:true})).toBeVisible();
  await expect(form.getByRole('button',{name:'儲存修改'})).toBeDisabled();

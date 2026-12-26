@@ -131,7 +131,7 @@ test('MEMBER_PRIMARY_OPTION — individual opt-out is editable, saved and reopen
   await p.setViewportSize?.({width:320,height:740});await openMember360(p);
   const button=p.getByRole('button',{name:'可預約技師',exact:true});await button.click();
   const panel=p.getByRole('region',{name:'指定會員可預約技師'});
-  const required=panel.locator('form > label').filter({hasText:'必須預約主要技師'}).locator('input');
+  const required=panel.locator('form > label').filter({hasText:'必須預約活動專屬技師'}).locator('input');
   const first=panel.locator('fieldset input[value="tech-1"]');const second=panel.locator('fieldset input[value="tech-2"]');
   await expect(required).toBeChecked();await expect(first).toBeDisabled();
   await required.uncheck();await expect(first).toBeEnabled();await first.uncheck();await expect(second).toBeChecked();
@@ -707,7 +707,7 @@ test('AC-ADMIN-REGISTER-007 — waits for technician configuration before openin
     await register.click();
     const first=p.locator('[data-phone-participant="1"] [data-phone-technician]');
     await expect(first).toHaveValue('tech-2');
-    await expect(first.locator('option:checked')).toContainText('主要技師');
+    await expect(first.locator('option:checked')).toContainText('活動專屬技師');
     await first.selectOption('tech-1');
     await expect(first).toHaveValue('tech-1');
     expect(calls(info.fixture,'admin.booking.phone.create')).toHaveLength(0);
@@ -1312,14 +1312,14 @@ test('BOOKING_RESOURCE_SETTINGS — primary technician and party size save and r
   await click(p,'bookingAdminResourceRefreshButton');await expect(refresh).toBeEnabled();
   await expect(primary).toHaveValue('tech-2');await expect(p.locator('#bookingAdminMaxPartySize')).toHaveValue('3');
   await select(p,'bookingAdminPrimaryTechnician','');
-  await expect(hint).toContainText('不必預約主要技師');
+  await expect(hint).toContainText('不必預約活動專屬技師');
   let releaseSettings;info.fixture.hold={action:'admin.booking.resources.settings.save',wait:new Promise(resolve=>{releaseSettings=resolve;})};
   await click(p,'bookingAdminSavePartySizeButton');
   try{await expect(refresh).toBeDisabled();}finally{releaseSettings();}
   await expect(refresh).toBeEnabled();await expect.poll(()=>info.fixture.settings.primaryTechnicianId).toBe('');
   await expect.poll(()=>info.fixture.settings.requirePrimaryTechnician).toBe(false);
   await click(p,'bookingAdminResourceRefreshButton');await expect(refresh).toBeEnabled();
-  await expect(primary).toHaveValue('');await expect(hint).toContainText('不必預約主要技師');
+  await expect(primary).toHaveValue('');await expect(hint).toContainText('不必預約活動專屬技師');
   await select(p,'bookingAdminPrimaryTechnician','tech-1');await click(p,'bookingAdminSavePartySizeButton');
   await expect.poll(()=>info.fixture.settings.requirePrimaryTechnician).toBe(true);
 });
@@ -1905,7 +1905,7 @@ test('BOOKING_PARTICIPANTS — per-person items and technician edits with duplic
   expect(info.fixture.groups['booking-1'].participants[0].items).toHaveLength(1);
   expect(info.fixture.groups['booking-1'].participants[0].items[0].quantity).toBe(1);
   await p.locator('#bookingAdminQueue').getByRole('button',{name:'修改此位技師'}).nth(1).click();await p.locator('[data-participant-technician]').selectOption('tech-1');await p.locator('#bookingAdminCrudModal button[type="submit"]').click();await expect(p.locator('[data-modal-message]')).toContainText('不可重複');await p.locator('[data-participant-technician]').selectOption('');await p.locator('#bookingAdminCrudModal button[type="submit"]').click();await expect(p.locator('#bookingAdminCrudModal')).toBeHidden();expect(info.fixture.groups['booking-1'].participants[1].technicianId).toBe('');
-  await p.locator('#bookingAdminQueue').getByRole('button',{name:'修改此位技師'}).first().click();await p.locator('[data-participant-technician]').selectOption('');await p.locator('#bookingAdminCrudModal button[type="submit"]').click();await expect(p.locator('[data-modal-message]')).toContainText('主要技師');
+  await p.locator('#bookingAdminQueue').getByRole('button',{name:'修改此位技師'}).first().click();await p.locator('[data-participant-technician]').selectOption('');await p.locator('#bookingAdminCrudModal button[type="submit"]').click();await expect(p.locator('[data-modal-message]')).toContainText('活動專屬技師');
 });
 test('BOOKING_PARTICIPANTS_SOLO — required primary is the only single booking assignment',async({page:p},info)=>{
   seedBooking(info.fixture,'confirmed');
@@ -2756,7 +2756,7 @@ for (const multi of [false,true]) test(`AC-ADMIN-REGISTER-${multi?'011':'009'} �
   await expect(first.locator('[data-phone-selected-list]')).toContainText('QA second service');
   await second.getByRole('button',{name:'移除第 2 位預約人',exact:true}).click();
   await expect(staff).toHaveValue('tech-1');
-  await expect(first.getByRole('status').filter({hasText:'已改為主要技師'})).toBeVisible({timeout:1500});
+  await expect(first.getByRole('status').filter({hasText:'已改為活動專屬技師'})).toBeVisible({timeout:1500});
   await expect(first.locator('[data-phone-selected-list]')).not.toContainText('QA second service');
   await expect(first.locator('[data-phone-selected-list]')).toContainText('QA service');
   if(!multi) await expect(available.getByRole('button',{name:'增加 QA second service',exact:true})).toHaveCount(0);

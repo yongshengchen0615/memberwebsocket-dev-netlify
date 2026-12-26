@@ -425,7 +425,7 @@
   function snapshotDesignationIds(options) {
     return [...new Set((Array.isArray(options.primaryTechnicianIds) ? options.primaryTechnicianIds : [options.primaryTechnicianId]).map(value=>String(value||'')).filter(Boolean))];
   }
-  function snapshotDesignationLabel(options) { return Array.isArray(options.primaryTechnicianIds) ? '活動專屬技師' : '活動專屬技師'; }
+  const snapshotDesignationLabel = '活動專屬技師';
 
   const snapshotParticipantLabels = ['第一','第二','第三','第四','第五','第六','第七','第八','第九','第十'];
   function collectSnapshotParticipants() {
@@ -451,7 +451,6 @@
     const limit = snapshotPartyLimit();
     if (!Number.isInteger(count) || count < 1 || count > limit) return;
     const designations = snapshotDesignationIds(options);
-    const designationLabel = snapshotDesignationLabel(options);
     // Only add/remove the final card; existing editor DOM, drafts and controls
     // remain untouched, including partially entered numeric values.
     while (root.children.length > count) root.lastElementChild.remove();
@@ -478,7 +477,7 @@
       tech.append(new Option('現場安排', ''));
       (options.technicians || []).forEach(item => {
         const id = String(item.technicianId || '');
-        if (id) tech.append(new Option(String(item.name || '技師') + (designations.includes(id) ? '（'+designationLabel+'）' : ''), id));
+        if (id) tech.append(new Option(String(item.name || '技師') + (designations.includes(id) ? '（'+snapshotDesignationLabel+'）' : ''), id));
       });
       // Legacy single selection is unchanged; multiple designations require an
       // explicit choice and manual review may designate any participant.
@@ -859,11 +858,11 @@
       renderBenefits();
       el('accessibleAdminDate').value = new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
       el('accessibleAdminSubmit').disabled = false; el('accessibleAdminDismiss').disabled = false;
-      if(options.requirePrimaryTechnician !== false && !options.primaryTechnicianConfigured)message('尚未設定'+snapshotDesignationLabel(options)+'；請先至一般預約設定新增'+snapshotDesignationLabel(options)+'。',true);
+      if(options.requirePrimaryTechnician !== false && !options.primaryTechnicianConfigured)message('尚未設定'+snapshotDesignationLabel+'；請先至一般預約設定新增'+snapshotDesignationLabel+'。',true);
       else {
         message(options.requirePrimaryTechnician !== false && snapshotDesignationIds(options).length > 1 ? '請至少選擇一位活動專屬技師，並核對收據與實際服務。' : '請核對收據與實際服務後完成審核。');
         const help=document.createElement('span');help.dataset.businessRequires='booking membership points';
-        help.textContent=options.requirePrimaryTechnician === false && !options.primaryTechnicianConfigured ? '目前不必預約'+snapshotDesignationLabel(options)+'也能成立預約；此收據可登記為現場安排，依現有規則不新增'+snapshotDesignationLabel(options)+'集點與會員服務時間。' : options.rewardRules?.length ? '請依序核對收據、實際服務、票券與點數後完成審核。' : '目前未設定服務集點規則，這次只記錄服務時間；請先在服務類型設定集點卡與每點分鐘數，才會自動發點。';
+        help.textContent=options.requirePrimaryTechnician === false && !options.primaryTechnicianConfigured ? '目前不必預約'+snapshotDesignationLabel+'也能成立預約；此收據可登記為現場安排，依現有規則不新增'+snapshotDesignationLabel+'集點與會員服務時間。' : options.rewardRules?.length ? '請依序核對收據、實際服務、票券與點數後完成審核。' : '目前未設定服務集點規則，這次只記錄服務時間；請先在服務類型設定集點卡與每點分鐘數，才會自動發點。';
         el('accessibleAdminMessage').append(help);
       }
     } catch (error) { if (generation === state.generation) message(error.message || '目前無法載入登記選項。',true); }
@@ -931,7 +930,7 @@
     }
     if (state.options.requirePrimaryTechnician !== false &&
         !snapshotDesignationIds(state.options).some(id=>techIds.includes(id))) {
-      message('每筆預約至少需要一位指定'+snapshotDesignationLabel(state.options)+'。', true); return;
+      message('每筆預約至少需要一位指定'+snapshotDesignationLabel+'。', true); return;
     }
     for (const kind of ['points','event']) {
       if (excessBenefitChecks(kind).length) return showBenefitLimit(kind);

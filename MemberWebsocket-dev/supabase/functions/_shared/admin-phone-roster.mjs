@@ -61,7 +61,7 @@ export function normalizeAdminPhoneRosterPeople(value, {primary, primaryIds, req
     participants.push({gender:person.gender,technicianId,items});
   }
   const configured = configuredDesignations(primary, primaryIds);
-  const designation = Array.isArray(primaryIds) ? '活動專屬技師' : '活動專屬技師';
+  const designation = '活動專屬技師';
   if (required && !configured.length) return failure('BOOKING_PRIMARY_TECHNICIAN_MISSING','商家尚未設定'+designation+'。');
   if (required && !configured.some(id => staff.has(id))) {
     return failure('BOOKING_PRIMARY_TECHNICIAN_REQUIRED','每筆預約至少要有一位選擇'+designation+'。');

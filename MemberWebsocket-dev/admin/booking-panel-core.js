@@ -117,7 +117,7 @@
       <section id="bookingOverviewCalendarWorkspace" class="admin-calendar" aria-labelledby="bookingOverviewCalendarMonthTitle">
         <div class="admin-calendar-toolbar">
           <button id="bookingOverviewCalendarPreviousMonthButton" class="admin-calendar-month-button" type="button" aria-label="預約日曆上一個月">‹</button>
-          <div><h3 id="bookingOverviewCalendarMonthTitle">預約日曆</h3><p id="bookingOverviewCalendarSummary" class="booking-calendar-summary">顯示預約與已配對的主要技師休假。</p><button id="bookingOverviewCalendarTodayButton" class="text-button admin-calendar-today-button" type="button">回到本月</button></div>
+          <div><h3 id="bookingOverviewCalendarMonthTitle">預約日曆</h3><p id="bookingOverviewCalendarSummary" class="booking-calendar-summary">顯示預約與活動專屬技師休假。</p><button id="bookingOverviewCalendarTodayButton" class="text-button admin-calendar-today-button" type="button">回到本月</button></div>
           <button id="bookingOverviewCalendarNextMonthButton" class="admin-calendar-month-button" type="button" aria-label="預約日曆下一個月">›</button>
         </div>
         <div class="admin-calendar-weekdays" aria-hidden="true"><span>日</span><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span></div>
@@ -1629,7 +1629,7 @@
   function renderHoursPreview() {
     if (state.booking.settings?.technicianHoursEnabled === true) {
       const hours=state.booking.settings.rosterHours;
-      const source=hours?.source==='primary'?'主要技師班表':'所有可服務技師班表';
+      const source=hours?.source==='primary'?'活動專屬技師班表':'所有可服務技師班表';
       const range=hours?.startTime&&hours?.endTime
         ? `${hours.startTime}～${hours.endsNextDay?'隔日 ':''}${hours.endTime}`
         : '尚未設定可預約班表';
@@ -2874,7 +2874,7 @@
     const designationIds = modernDesignation
       ? [...new Set(settings.primaryTechnicianIds.filter(id => typeof id === 'string' && id))]
       : [primaryId].filter(Boolean);
-    const designationLabel = modernDesignation ? '活動專屬技師' : '主要技師';
+    const designationLabel = '活動專屬技師';
     const maxPeople = Math.min(10, Math.max(1, Number(settings.maxPartySize) || 1));
     const technicians = (state.booking.technicians || []).filter(tech => tech.isActive !== false);
     const minDate = addDays(today, Number(settings.minAdvanceDays || 0));
@@ -3248,7 +3248,7 @@
         }
         if (exhausted) {
           const anyEligible = services.some(service => serviceAllowedForPerson(person, service));
-          exhausted.textContent = anyEligible ? '可選項目已全部加入目前選擇' : '主要技師目前沒有符合預約人條件的服務。';
+          exhausted.textContent = anyEligible ? '可選項目已全部加入目前選擇' : '活動專屬技師目前沒有符合預約人條件的服務。';
           exhausted.hidden = catalogGroups.some(({ section }) => !section.hidden);
         }
       };
@@ -4268,7 +4268,7 @@
       const items = document.createElement('p');
       items.textContent = `預約項目：${participantItemsLabel(participant.items)}`;
       const tech = document.createElement('p');
-      const techName = String(participant.technicianName || '現場安排').replace(/（主要技師）/g, '').trim() || '現場安排';
+      const techName = String(participant.technicianName || '現場安排').replace(/（(?:主要|活動專屬)技師）/g, '').trim() || '現場安排';
       tech.textContent = `預約技師：${techName}`;
       const gender = document.createElement('p');
       gender.className = 'booking-participant-gender';
@@ -4351,7 +4351,7 @@
     const primaryIds=[...new Set((modern?configured:[primaryId]).map(id=>String(id||'')).filter(Boolean))];
     return {
       required:settings?.requirePrimaryTechnician!==false, primaryId, primaryIds, modern,
-      designationLabel:modern?'活動專屬技師':'主要技師',
+      designationLabel:'活動專屬技師',
     };
   }
 
@@ -4466,7 +4466,7 @@
     const soloPrimary=people.length===1&&required&&primaryIds.length>0;
     const multiple=modern&&primaryIds.length>1;
     const lockedToPrimary=soloPrimary&&!multiple;
-    const requiredNotice=modern?'每筆預約至少一位服務對象須預約活動專屬技師，才能成立預約。':'每筆預約至少一位服務對象須預約主要技師，才能成立預約。';
+    const requiredNotice='每筆預約至少一位服務對象須預約活動專屬技師，才能成立預約。';
     const positions=groupEdit ? people.map((_,index)=>index) : [participantIndex];
     if (!positions.length || positions.some(index=>!people[index])) return;
 
@@ -5302,7 +5302,7 @@
     }
     if (!bookedVacationTechnicians.length) {
       const empty = document.createElement('p');
-      empty.textContent = '本筆預約沒有可選擇的非主要技師；請先確認預約技師分配。';
+      empty.textContent = '本筆預約沒有可選擇的非活動專屬技師；請先確認預約技師分配。';
       vacationList.append(empty);
     }
     const validChoice = (select) => Array.from(select.options).some(option=>option.value===select.value);
