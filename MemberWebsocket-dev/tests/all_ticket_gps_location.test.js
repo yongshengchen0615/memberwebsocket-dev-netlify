@@ -64,3 +64,12 @@ test('server-side APIs enforce GPS for point tickets and accept location rules f
   assert.match(pointUi, /currentRedemptionLocation/);
   assert.match(pointUi, /\.\.\.\(location \? \{ location \} : \{\}\)/);
 });
+
+test('R3 native point redemption locally simulates GPS and result before external redemption',()=>{
+ const s=read('points/pointcard-ticket-overview.js');
+ assert.match(s,/window\.NativePointRedeemPractice\s*=/);
+ const redeem=s.slice(s.indexOf('async function redeemSelected()'),s.indexOf('async function refreshSettings()'));
+ assert.ok(redeem.indexOf('finishPracticeRedemption')>=0&&redeem.indexOf('finishPracticeRedemption')<redeem.indexOf("extensionRequest('member.redeem'"));
+ const gps=s.slice(s.indexOf('async function refreshLiveLocation()'),s.indexOf('function hasMemberAuth()'));
+ assert.ok(gps.indexOf('simulatePracticeLocation')>=0&&gps.indexOf('simulatePracticeLocation')<gps.indexOf('liveLocation().read()'));
+});

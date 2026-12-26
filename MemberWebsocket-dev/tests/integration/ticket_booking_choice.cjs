@@ -7,8 +7,9 @@ test('batch choices require one booking eligible for every ticket',()=>{const {d
 test('several eligible bookings require an explicit choice and busy selector is locked',()=>{const {dom,choice,api}=fixture();try{let changes=0;api.mount(choice,[booking('A'),booking('B')],()=>changes++);assert.equal(api.selected(choice),'');const select=choice.querySelector('select');select.value='B';select.dispatchEvent(new dom.window.Event('change'));assert.equal(changes,1);assert.equal(api.selected(choice),'B');api.lock(choice,true);assert.equal(select.disabled,true);api.lock(choice,false);assert.equal(select.disabled,false);}finally{dom.window.close();}});
 test('refresh preserves a valid choice and removes an outdated booking',()=>{const {dom,choice,api}=fixture();try{api.mount(choice,[booking('A')]);assert.equal(api.selected(choice),'A');api.mount(choice,[booking('A'),booking('B')]);assert.equal(api.selected(choice),'A');api.mount(choice,[]);assert.equal(api.selected(choice),'');assert.match(choice.textContent,/沒有符合條件/);}finally{dom.window.close();}});
 test('booking titles render as text without injecting markup',()=>{const {dom,choice,api}=fixture();try{api.mount(choice,[booking('A','<img src=x onerror="alert(1)">')]);assert.equal(choice.querySelectorAll('img').length,0);assert.match(choice.textContent,/<img/);assert.equal(choice.querySelector('select').getAttribute('aria-label'),'本次使用的預約');}finally{dom.window.close();}});
-async function pointFixture(eligibleBookings){
+async function pointFixture(eligibleBookings,practice=false){
  const dom=new JSDOM('<main id="ticketList"></main>',{runScripts:'outside-only',url:'https://qa.local/'}),w=dom.window,calls=[];
+ if(practice)w.NativePointRedeemTutorialEnabled=true;
  w.eval(fs.readFileSync(path.join(__dirname,'../../ui-components.js'),'utf8'));w.eval(source);w.eval(fs.readFileSync(path.join(__dirname,'../../points/pointcard-ticket-overview.js'),'utf8'));
  w.fetch=async(_url,options)=>{const payload=JSON.parse(options.body);calls.push(payload);return {ok:payload.operation==='member.settings.get',json:async()=>payload.operation==='member.settings.get'?{ok:true,data:{maxTicketsPerRedemption:0}}:{ok:false,error:{code:'API_RESPONSE_UNCERTAIN',message:'QA uncertain'}}};};
  await w.PointCardTicketOverview.initialize({config:{supabaseUrl:'https://fixture.supabase.co',supabasePublishableKey:'fixture'},idToken:'fixture'});
@@ -148,4 +149,20 @@ test('AC-008: same reward snapshot receipts are counted once and keep their own 
     assert.deepEqual(Array.from(seen[0].pendingSnapshots,x=>x.receiptId),['RCPT-1','RCPT-2']);
     assert.equal(seen[0].pendingSnapshots[1].ticketId,'PT-C');
   } finally {dom.window.close();}
+});
+
+test('R3 native point ticket redemption simulates original confirmed booking flow and restores selection',async()=>{
+ const {dom,w,calls}=await pointFixture([booking('A'),booking('B')],true);try{
+  const doc=w.document,selectTicket=()=>doc.querySelector('[data-ticket-select]');
+  selectTicket().checked=true;selectTicket().dispatchEvent(new w.Event('change',{bubbles:true}));
+  assert.equal(w.NativePointRedeemPractice.start(()=>true),true);assert.equal(selectTicket().checked,false);
+  selectTicket().checked=true;selectTicket().dispatchEvent(new w.Event('change',{bubbles:true}));
+  doc.querySelector('.ticket-overview-use').click();
+  const button=doc.querySelector('.ticket-batch-confirm'),select=doc.querySelector('[data-ticket-booking-choice] select');
+  assert.equal(button.disabled,true);select.value='B';select.dispatchEvent(new w.Event('change'));
+  button.click();assert.match(doc.querySelector('[data-batch-title]').textContent,/模擬使用完成/);
+  assert.equal(calls.filter(c=>c.operation==='member.redeem').length,0);
+  button.click();assert.equal(doc.getElementById('ticketBatchModal').classList.contains('hidden'),true);assert.equal(selectTicket().checked,true);
+  assert.equal(calls.filter(c=>c.operation==='member.redeem').length,0);
+ }finally{dom.window.close();}
 });

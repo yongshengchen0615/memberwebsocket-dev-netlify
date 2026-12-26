@@ -12,12 +12,15 @@ test.beforeAll(async () => {
     const url = new URL(req.url, 'http://localhost');
     if (url.pathname === '/pointcard-ticket-scope-fixture') {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end('<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><span id="ticketSummary"></span><div id="ticketList"></div><script src="/points/pointcard-ticket-overview.js"></script></html>');
+      res.end('<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><span id="ticketSummary"></span><div id="ticketList"></div><script src="/ticket-booking-choice.js"></script><script src="/ticket-live-location.js"></script><script src="/points/pointcard-ticket-overview.js"></script></html>');
       return;
     }
     if (url.pathname === '/functions/v1/pointcard-extension-api') {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: true, data: { maxTicketsPerRedemption: 2 } }));
+      let body='';req.on('data',chunk=>body+=chunk);req.on('end',()=>{
+        const operation=JSON.parse(body||'{}').operation;
+        res.writeHead(200,{'Content-Type':'application/json'});
+        res.end(JSON.stringify(operation==='member.redeem'?{ok:false,error:{message:'隔離正常核銷測試',code:'QA_REDEEM'}}:{ok:true,data:{maxTicketsPerRedemption:2}}));
+      });
       return;
     }
     const file = path.resolve(root, '.' + url.pathname);
@@ -106,4 +109,33 @@ test('AC-004: active card without rewards stays empty instead of showing another
   await expect(page.locator('.ticket-overview-group')).toHaveCount(0);
   await expect(page.locator('#ticketSummary')).toContainText('尚未設定票券節點');
   await expect(page.locator('#ticketList')).not.toContainText('足部集點卡');
+});
+
+test('R3 native points redemption uses the original ticket, confirmed-booking selector and simulated GPS, never a real redeem',async({page})=>{
+ const writes=[];page.on('request',request=>{if(request.url().includes('/pointcard-extension-api')&&request.postDataJSON()?.operation==='member.redeem')writes.push(request.postDataJSON());});
+ await page.addInitScript(()=>{window.NativePointRedeemTutorialEnabled=true;window.qaGpsRequests=0;Object.defineProperty(navigator,'geolocation',{value:{watchPosition(){window.qaGpsRequests++;throw Error('No device GPS during practice');},getCurrentPosition(){window.qaGpsRequests++;throw Error('No device GPS during practice');}}});});
+ page.on('dialog',dialog=>dialog.accept());
+ await setup(page);
+ await page.evaluate(()=>{const t=qaSnapshot.cardDetails['card-a'].tickets[0];t.eligibleBookings.push({bookingId:'booking-b',bookingDate:'2099-01-01',startTime:'10:30'});t.requiresLocation=true;t.redemptionLocations=[{name:'練習地點',latitude:22,longitude:120,radiusMeters:100}];PointCardTicketOverview.renderSnapshot(qaSnapshot);});
+ const checkbox=page.locator('[data-ticket-select="ticket-a"]');await checkbox.check();
+ expect(await page.evaluate(()=>window.NativePointRedeemPractice.start(()=>true))).toBe(true);await expect(checkbox).not.toBeChecked();
+ await checkbox.check();await page.locator('.ticket-overview-use').click();
+ const confirm=page.locator('.ticket-batch-confirm'),booking=page.locator('[data-ticket-booking-choice] select');
+ await expect(confirm).toBeDisabled();await booking.selectOption('booking-a');await expect(confirm).toBeDisabled();
+ await expect(page.locator('[data-live-location-status]')).toContainText('教學');
+ await page.locator('[data-live-location-button]').click();await expect(confirm).toBeEnabled();
+ await confirm.click();await expect(page.locator('[data-batch-title]')).toContainText('模擬使用完成');
+ expect(await page.evaluate(()=>window.qaGpsRequests)).toBe(0);expect(writes).toEqual([]);
+ await confirm.click();await expect(page.locator('#ticketBatchModal')).toBeHidden();await expect(checkbox).toBeChecked();
+ await page.evaluate(()=>{qaSnapshot.cardDetails['card-a'].tickets[0].requiresLocation=false;PointCardTicketOverview.renderSnapshot(qaSnapshot);});
+ await page.locator('.ticket-overview-use').click();await booking.selectOption('booking-a');await confirm.click();
+ await expect(page.locator('[data-batch-message]')).toContainText('隔離正常核銷測試');expect(writes).toHaveLength(1);
+});
+test('R3 native point redemption closes when live booking eligibility disappears',async({page})=>{
+ await page.addInitScript(()=>window.NativePointRedeemTutorialEnabled=true);await setup(page);
+ expect(await page.evaluate(()=>window.NativePointRedeemPractice.start(()=>true))).toBe(true);
+ await page.locator('[data-ticket-select="ticket-a"]').check();await page.locator('.ticket-overview-use').click();
+ await expect(page.locator('#ticketBatchModal')).toBeVisible();
+ await page.evaluate(()=>{qaSnapshot.cardDetails['card-a'].tickets[0].eligibleBookings=[];PointCardTicketOverview.renderSnapshot(qaSnapshot);});
+ await expect(page.locator('#ticketBatchModal')).toBeHidden();await expect(page.locator('[data-ticket-select="ticket-a"]')).toBeDisabled();
 });

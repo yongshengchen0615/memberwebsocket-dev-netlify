@@ -24,6 +24,57 @@
   const expandedReservationTickets = new Set();
   let locationTracker = null;
 
+  let practice=null;
+  const practiceScope=()=>JSON.stringify([state.idToken,state.config?.business||'',window.BusinessContext?.slug||'',window.BusinessContext?.generation||0,state.activeCardId]);
+  const practicePolicy=()=>JSON.stringify([state.maxTicketsPerRedemption,allOffers().filter(t=>t.cardId===String(state.activeCardId||state.snapshot?.cards?.[0]?.cardId||'')).map(t=>[t.ticketId,t.baseCanUse,t.cardStamps,t.thresholdStamps,t.requiresLocation,t.redemptionLocations,t.eligibleBookings])]);
+  const practiceValid=()=>Boolean(practice&&practice.scope===practiceScope()&&practice.policy===practicePolicy()&&practice.scopeValid()&&hasMemberAuth()&&!document.body.hasAttribute('data-member-idle-locked'));
+  function startPractice(scopeValid){
+    if(practice||!state.initialized||!state.snapshot||state.busy||state.usageAttempt||!hasMemberAuth()||typeof scopeValid!=='function'||!scopeValid()||document.body.hasAttribute('data-member-idle-locked'))return false;
+    const modal=document.getElementById('ticketBatchModal');
+    if(modal&&!modal.classList.contains('hidden'))return false;
+    const cardId=String(state.activeCardId||state.snapshot.cards?.[0]?.cardId||'');
+    if(!allOffers().some(t=>t.cardId===cardId&&t.baseCanUse))return false;
+    practice={scope:practiceScope(),policy:practicePolicy(),scopeValid,selected:[...state.selected],expanded:[...expandedReservationTickets],fix:null,completed:false};
+    state.selected.clear();stopLiveLocation();render();overviewError('教學模式・選擇票券及本次使用的預約，不會扣除真實點數。');return true;
+  }
+  function stopPractice(restore=true){
+    if(!practice)return;
+    const previous=practice;practice=null;stopLiveLocation();
+    document.getElementById('ticketBatchModal')?.classList.add('hidden');
+    state.selected=new Set();expandedReservationTickets.clear();
+    if(restore&&previous.scope===practiceScope()){state.selected=new Set(previous.selected);for(const key of previous.expanded)expandedReservationTickets.add(key);}
+    overviewError('');if(restore)render();
+  }
+  const invalidPractice=()=>{if(practice&&!practiceValid()){stopPractice(practice.scope===practiceScope());return true;}return false;};
+  function simulatePracticeLocation(){
+    if(invalidPractice()||!practice||practice.completed)return;
+    const tickets=selectedTickets();
+    practice.fix=null;
+    for(const center of tickets.flatMap(t=>t.requiresLocation?t.redemptionLocations:[])){
+      const fix={latitude:Number(center.latitude),longitude:Number(center.longitude),accuracy:1,observedAt:new Date().toISOString()};
+      if(locationChecks(fix,tickets).every(entry=>entry.check.allowed)){practice.fix=fix;break;}
+    }
+    applyLiveLocationState();
+    if(!practice.fix)liveLocationStatus('教學：目前無法模擬符合所有票券的指定地點，請重新選擇；未取得實際GPS。');
+  }
+  function finishPracticeRedemption(tickets,bookingId,modal){
+    if(invalidPractice()||!practice||practice.completed)return;
+    if(!window.TicketBookingChoice?.common(tickets).some(b=>b.bookingId===bookingId))return overviewError('請選擇這些票券共同符合的已確認預約。');
+    if(tickets.some(t=>t.requiresLocation)){
+      if(!practice.fix||locationChecks(practice.fix,tickets).some(entry=>!entry.check.allowed)){
+        liveLocationStatus('教學：請按原本的重新檢查按鈕完成模擬定位。');applyLiveLocationState();return;
+      }
+      if(!window.confirm('教學模式：確定模擬使用這些票券？不會扣除真實點數。'))return;
+      if(invalidPractice())return;
+    }
+    practice.completed=true;
+    modal.querySelector('[data-ticket-booking-choice]').hidden=true;
+    modal.querySelector('[data-batch-title]').textContent='模擬使用完成';
+    modal.querySelector('[data-batch-message]').textContent='沒有扣除真實點數、核銷或抽出真實獎品。練習結果：'+spendSummaryText(tickets);
+    modal.querySelector('.ticket-batch-cancel').hidden=true;
+    const confirm=modal.querySelector('.ticket-batch-confirm');confirm.dataset.mode='close';confirm.disabled=false;confirm.textContent='關閉';
+    stopLiveLocation();
+  }
   function extensionUrl() {
     return `${String(state.config && state.config.supabaseUrl || '').replace(/\/$/, '')}/functions/v1/pointcard-extension-api`;
   }
@@ -93,7 +144,7 @@
     const modal = document.getElementById('ticketBatchModal');
     if (!modal || modal.classList.contains('hidden') || !window.TicketLiveLocation) return;
     const tickets = selectedTickets();
-    const checks = locationChecks(locationTracker?.latest(), tickets);
+    const checks = locationChecks(practice ? practice.fix : locationTracker?.latest(), tickets);
     const pending = checks.find((entry) => !entry.check.allowed);
     const locations = permittedPlaces(tickets);
     const status = !checks.length ? '' : pending
@@ -104,7 +155,7 @@
           : '目前不在所有指定可使用範圍內，請前往上述地點後再使用。'
       : `目前 GPS 符合：${checks.map((entry) =>
           `${entry.ticket.ticketTitle} →「${entry.check.matched.name}」`).join('；')}。`;
-    if (checks.length) liveLocationStatus(`管理端可使用地點：${locations}。 ${status}`);
+    if (checks.length) liveLocationStatus(`${practice?'教學模擬定位（不取得實際GPS）・':''}管理端可使用地點：${locations}。 ${status}`);
     const bookingChoice = modal.querySelector('[data-ticket-booking-choice]');
     const confirm = modal.querySelector('.ticket-batch-confirm');
     if (confirm && confirm.dataset.mode !== 'close') {
@@ -131,7 +182,8 @@
 
   async function refreshLiveLocation() {
     const modal = document.getElementById('ticketBatchModal');
-    if (!modal || modal.classList.contains('hidden')) return;
+    if (!modal || modal.classList.contains('hidden') || invalidPractice()) return;
+    if(practice){simulatePracticeLocation();return;}
     applyLiveLocationState();
     try {
       await liveLocation().read();
@@ -152,6 +204,7 @@
   }
 
   async function extensionRequest(operation, payload = {}) {
+    if(practice&&operation!=='member.settings.get')throw Error('教學模式不會送出票券操作。');
     if (!state.config || !hasMemberAuth()) {
       const error = new Error('票券登入狀態尚未完成。');
       error.code = 'AUTH_NOT_READY';
@@ -376,7 +429,8 @@
 
   function handleSelectionChange(event) {
     const input = event.target instanceof HTMLInputElement ? event.target.closest('[data-ticket-select]') : null;
-    if (!input) return;
+    if (!input || invalidPractice() || practice?.completed) return;
+    if(practice)practice.fix=null;
     const ticketId = String(input.dataset.ticketSelect || '');
     if (!ticketId) return;
     overviewError('');
@@ -591,6 +645,7 @@
             else expandedReservationTickets.delete(disclosureKey);
           },
           onCancelBooking: async (context) => {
+            if(practice){overviewError('目前正在練習票券使用，不會取消真實預約。');return;}
             if (state.busy) return;
             state.busy = true;
             try {
@@ -603,6 +658,7 @@
             }
           },
           onCancelSnapshot: async (snapshot) => {
+            if(practice){overviewError('目前正在練習票券使用，不會取消真實快照。');return;}
             if (state.busy) return;
             if (!window.confirm(`確定取消「${offer.ticketTitle}」於這筆快照的票券使用意願？收據與其他待審核票券仍會保留。`)) return;
             state.busy = true;
@@ -678,14 +734,17 @@
     document.body.append(modal);
 
     modal.querySelector('.ticket-batch-cancel').addEventListener('click', () => {
+      if(practice){stopPractice();return;}
       if (!state.busy) { stopLiveLocation(); modal.classList.add('hidden'); }
     });
     modal.addEventListener('click', (event) => {
+      if(event.target===modal&&practice){stopPractice();return;}
       if (event.target === modal && !state.busy) { stopLiveLocation(); modal.classList.add('hidden'); }
     });
     modal.querySelector('.ticket-batch-confirm').addEventListener('click', () => {
       const confirm = modal.querySelector('.ticket-batch-confirm');
       if (confirm.dataset.mode === 'close') {
+        if(practice){stopPractice();return;}
         stopLiveLocation();
         modal.classList.add('hidden');
         return;
@@ -696,6 +755,8 @@
   }
 
   function openConfirmModal() {
+    if(invalidPractice()||practice?.completed)return;
+    if(practice)practice.fix=null;
     const tickets = selectedTickets();
     if (!tickets.length) return;
     if (hasRedemptionLimit() && tickets.length > state.maxTicketsPerRedemption) {
@@ -740,6 +801,7 @@
     modal.querySelector('[data-batch-message]').textContent = needsLocation
       ? '須位於管理端設定的可使用地點範圍內才能使用；系統會即時判斷，不會以手機附近地名代替指定地點。'
       : '送出後將立即完成扣點與票券核銷，此操作無法取消或復原。';
+    if(practice)modal.querySelector('[data-batch-message]').textContent='教學模式・請完成原本的預約與定位（如需）操作，不會實際扣點。';
 
     let bookingChoice = modal.querySelector('[data-ticket-booking-choice]');
     if (!bookingChoice) { bookingChoice = document.createElement('div'); bookingChoice.dataset.ticketBookingChoice = ''; modal.querySelector('[data-batch-list]').before(bookingChoice); }
@@ -787,12 +849,12 @@
     confirm.textContent = '確認使用';
     modal.classList.remove('hidden');
     applyLiveLocationState();
-    if (needsLocation) void refreshLiveLocation();
+    if (needsLocation && !practice) void refreshLiveLocation();
     confirm.focus();
   }
 
   async function redeemSelected() {
-    if (state.busy) return;
+    if (state.busy || invalidPractice() || practice?.completed || document.getElementById('ticketBatchModal')?.classList.contains('hidden')) return;
     const tickets = selectedTickets();
     if (!tickets.length || (hasRedemptionLimit() && tickets.length > state.maxTicketsPerRedemption)) return;
 
@@ -808,6 +870,7 @@
     const bookingChoice = modal.querySelector('[data-ticket-booking-choice]');
     const bookingId = window.TicketBookingChoice?.selected(bookingChoice);
     if (!bookingId) { overviewError('請選擇這些票券共同符合的已確認預約。'); return; }
+    if(practice){finishPracticeRedemption(tickets,bookingId,modal);return;}
     const confirm = modal.querySelector('.ticket-batch-confirm');
     const message = modal.querySelector('[data-batch-message]');
     const cancel = modal.querySelector('.ticket-batch-cancel');
@@ -940,11 +1003,13 @@
     }
     const setting = await extensionRequest('member.settings.get');
     state.maxTicketsPerRedemption = normalizeLimit(setting.maxTicketsPerRedemption);
+    if(invalidPractice())return state.maxTicketsPerRedemption;
     if (state.initialized) render();
     return state.maxTicketsPerRedemption;
   }
 
   async function initialize({ config, idToken, refreshData } = {}) {
+    if(practice)stopPractice(false);
     state.config = config && typeof config === 'object' ? config : null;
     state.idToken = String(idToken || '');
     state.refreshData = typeof refreshData === 'function' ? refreshData : null;
@@ -969,6 +1034,7 @@
     const wasOpen = Boolean(modal && !modal.classList.contains('hidden') && !state.busy && modal.querySelector('.ticket-batch-confirm')?.dataset.mode !== 'close');
     const beforeRules = wasOpen ? selectedLocationSignature() : '';
     state.snapshot = snapshot && typeof snapshot === 'object' ? snapshot : { cards: [], cardDetails: {} };
+    if(practice&&!practiceValid()){const same=practice.scope===practiceScope();stopPractice(same);if(!same)render();return;}
     render();
     if (wasOpen && beforeRules !== selectedLocationSignature()) {
       stopLiveLocation();
@@ -984,6 +1050,7 @@
   window.addEventListener('pointcard:active-changed', (event) => {
     const nextCardId = String(event?.detail?.cardId || '');
     if (state.activeCardId === nextCardId) return;
+    if(practice)stopPractice();
     state.activeCardId = nextCardId;
     // Do not invalidate the source ticket IDs halfway through a submitted redemption.
     if (!state.initialized || !state.snapshot || state.busy) return;
@@ -997,9 +1064,14 @@
     render();
   });
 
+  if(window.NativePointRedeemTutorialEnabled===true){
+    window.NativePointRedeemPractice=Object.freeze({start:startPractice,stop:stopPractice});
+    for(const name of ['member:access-ended','business:features-changed','pagehide'])window.addEventListener(name,()=>stopPractice(false));
+    window.addEventListener('keydown',event=>{if(practice&&event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();stopPractice();}},true);
+  }
   window.addEventListener('pagehide', stopLiveLocation);
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') stopLiveLocation();
+    if (document.visibilityState === 'hidden') {if(practice)stopPractice();else stopLiveLocation();}
   });
   window.PointCardTicketOverview = Object.freeze({ initialize, refreshSettings, renderSnapshot });
 })();
