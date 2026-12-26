@@ -573,8 +573,12 @@ async function requireJoinedMember(supabase: SupabaseClient, identity: { lineUse
   return member;
 }
 
-async function tierSettings(supabase: SupabaseClient): Promise<any[]> {
-  const { data, error } = await supabase.from("membership_tier_settings").select("*").order("required_service_minutes",{ ascending: true });
+async function tierSettings(supabase: SupabaseClient, view: "full" | "profile" = "full"): Promise<any[]> {
+  const tiers = supabase.from("membership_tier_settings");
+  const query = view === "profile"
+    ? tiers.select("tier_key,tier_label,required_service_minutes,style_key")
+    : tiers.select("*");
+  const { data, error } = await query.order("required_service_minutes",{ ascending: true });
   if (error) throw mapDatabaseError(error);
   return data || [];
 }
@@ -649,9 +653,9 @@ function profileFrom(member: any, settings: any[], serviceMinutesTotal: number):
   };
 }
 
-async function profileFor(supabase: SupabaseClient, member: any): Promise<Json> {
+async function profileFor(supabase: SupabaseClient, member: any, sharedSettings?: Promise<any[]>): Promise<Json> {
   const [settings,totals] = await Promise.all([
-    tierSettings(supabase),
+    sharedSettings ?? tierSettings(supabase),
     serviceMinutesForMembers(supabase,[member.id]),
   ]);
   return {...profileFrom(member,settings,totals.get(member.id) || 0),
@@ -1404,8 +1408,10 @@ async function eventBootstrap(supabase: SupabaseClient, member: any): Promise<Js
   // Reconcile a late tier upgrade before loading claims; the RPC is member-scoped and idempotent.
   const issued = await supabase.rpc("issue_member_tier_event_tickets", { p_member_id: member.id });
   if (issued.error) throw mapDatabaseError(issued.error);
+  // The member profile and all ticket palettes use one post-issuance snapshot per request.
+  const settings = tierSettings(supabase,"profile");
   const [profile,{ data: eventRows, error },allHistoryRes,pendingSelectionsRes,bookingOptions,bookingSelections,snapshotReceipts,transferHistoryRes,receivedGiftRes,friendCouponSourcesRes] = await Promise.all([
-    profileFor(supabase,member),
+    profileFor(supabase,member,settings),
     supabase.from("event_tickets").select("*").eq("status","active").is("deleted_at",null).order("created_at",{ ascending:false }),
     supabase.from("event_ticket_claims").select("*,event_tickets(*)").eq("member_id",member.id).eq("status","used").order("used_at",{ ascending:false }),
     supabase.from("booking_benefit_selections").select("benefit_ref")
@@ -1463,9 +1469,7 @@ async function eventBootstrap(supabase: SupabaseClient, member: any): Promise<Js
   const ids = (eventRows || []).map((row:any) => row.id);
   if (allHistoryRes.error) throw mapDatabaseError(allHistoryRes.error);
   if (pendingSelectionsRes.error) throw mapDatabaseError(pendingSelectionsRes.error);
-  const accentRows = [...(eventRows || []), ...(allHistoryRes.data || []).map((row:any) => row.event_tickets),
-    ...(transferHistoryRes.data || []).map((row:any) => row.event_tickets)];
-  const accentTierSettings = accentRows.some(Boolean) ? await tierSettings(supabase) : [];
+  const accentTierSettings = await settings;
   const reservedEventClaimIds = new Set((pendingSelectionsRes.data || []).map((row:any) => String(row.benefit_ref || "")).filter(Boolean));
   const [claimsRes,countRes,usedRes] = ids.length
     ? await Promise.all([
