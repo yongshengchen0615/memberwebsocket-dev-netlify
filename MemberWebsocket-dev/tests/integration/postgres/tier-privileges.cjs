@@ -414,5 +414,38 @@ test('AC447 PG17 daily point-ticket quota shares a Taipei date across bookings a
     assert.equal((await one(`select count(*)::int n from ${s}.event_ticket_claims where claim_id in ('E-1','E-2') and status='claimed'`)).n,1);
     assert.equal(await usage(today),6);
   });
+  await t.test('AC447-12 reprovisioning an existing merchant keeps the daily limits and settlement guards',async()=>{
+    await one(`select public.platform_provision_business(id) from platform_private.tenants where runtime_schema=$1`,[s]);
+    assert.equal((await one(`select count(*)::int n from pg_trigger where tgrelid=$1::regclass and tgname='point_daily_selection_quota'`,[s+'.booking_benefit_selections'])).n,1);
+    assert.equal(await usage(today),6);
+    await assert.rejects(redeem([17],'DAILY-AFTER-REPROVISION'),limit);
+  });
+  await t.test('AC447-13 retrospective receipt checks actual Taipei redemption day after a lower limit',async()=>{
+    const who=(await one(`insert into ${s}.members(line_user_id,member_code,status,membership_status,is_test_account)
+      values($1,'BACKDATED-DAILY','active','active',true) returning id`,['U'+'7'.repeat(32)])).id;
+    await one(`insert into ${s}.point_balances(member_id,point_card_id,stamps) values($1,$2,20)`,[who,card]);
+    await one(`insert into ${s}.point_tickets(ticket_id,member_id,point_card_id,threshold_stamps,ticket_type,ticket_title)
+      select 'BACK-'||i,$1,$2,2,'coupon','Backdated' from generate_series(1,4) i`,[who,card]);
+    const used=async date=>(await one(`select ${s}.booking_point_ticket_daily_usage($1,$2,null) n`,[who,date])).n;
+    await cap(2);
+    await one(`update ${s}.point_tickets set status='used',used_at=($1::date::timestamp at time zone 'Asia/Taipei')
+      where ticket_id in ('BACK-1','BACK-2')`,[day(-1)]);
+    await cap(1);
+    await db.exec(`update ${s}.booking_settings set require_primary_technician=false`);
+    const register=async n=>{
+      const id='BR-BACKDATED-'+n;
+      await one(`insert into ${s}.booking_receipts(receipt_id,member_id,request_id,object_path,declared_mime_type,declared_size_bytes,status,submission_mode)
+        values($1,$2,$3,$4,'image/jpeg',100,'awaiting_review','accessible')`,[id,who,'REQUEST-DAY-'+n,'tmp/back-'+n]);
+      return one(`select ${s}.register_snapshot_receipt_v2(receipt_id,updated_at,$1,null,$2,'10:00',$3,$4,'') r
+        from ${s}.booking_receipts where receipt_id=$5`,['U'+'2'.repeat(32),day(-1),
+          JSON.stringify([{serviceId:service,minutes:30,quantity:1}]),JSON.stringify([{kind:'points',id:'BACK-'+n}]),id]);
+    };
+    assert.equal(await used(today),0);
+    await register(3);
+    assert.equal(await used(day(-1)),2);
+    assert.equal(await used(today),1);
+    await assert.rejects(register(4),limit);
+    assert.equal((await one(`select stamps from ${s}.point_balances where member_id=$1 and point_card_id=$2`,[who,card])).stamps,18);
+  });
  }finally{await db.close();}
 });

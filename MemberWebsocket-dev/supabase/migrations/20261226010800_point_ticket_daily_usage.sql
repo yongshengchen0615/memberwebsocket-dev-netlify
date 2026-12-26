@@ -10,6 +10,21 @@ BEGIN
    AND p_schema=('business_'||replace(t.id::text,'-',''))))
  THEN RAISE EXCEPTION 'PLATFORM_INVALID_BUSINESS_SCHEMA'; END IF;
 
+ -- The original provisioner must still run on retries, including all its
+ -- tenant checks. Only skip our atomic installation when it is already intact.
+ IF to_regprocedure(format('%I.booking_point_ticket_daily_usage(uuid,date,uuid)',p_schema)) IS NOT NULL THEN
+  IF EXISTS (
+    SELECT FROM (VALUES ('booking_benefit_selections','point_ticket_reservation_settlement'),
+      ('booking_benefit_selections','point_daily_selection_quota'),('bookings','point_daily_reschedule_quota'),
+      ('point_tickets','point_daily_redemption_quota')) expected(rel,trg)
+    WHERE NOT EXISTS (SELECT FROM pg_trigger t WHERE t.tgname=expected.trg
+      AND t.tgrelid=to_regclass(format('%I.%I',p_schema,expected.rel)) AND t.tgenabled IN ('O','A'))
+  ) OR strpos(pg_get_functiondef(format('%I.validate_snapshot_ticket_selection(uuid,uuid,jsonb,text)',p_schema)::regprocedure),
+     'booking_point_ticket_daily_usage(p_member,v_today,p_booking)')=0
+  THEN RAISE EXCEPTION 'POINT_DAILY_INCOMPLETE_INSTALLATION'; END IF;
+  RETURN;
+ END IF;
+
  EXECUTE format($ddl$
   CREATE OR REPLACE FUNCTION %1$I.booking_point_ticket_daily_usage(
    p_member_id uuid,p_booking_date date,p_exclude_booking_id uuid DEFAULT NULL
@@ -73,6 +88,8 @@ BEGIN
          AND s.settled_point_reservation_date=v_date
          AND s.settled_point_reservation_xid=pg_current_xact_id())
     THEN RETURN NULL; END IF;
+   -- A retrospective receipt can create and settle a selection together.
+   -- On a different service date only the actual-use trigger checks quota.
    ELSIF TG_TABLE_NAME='booking_benefit_selections' THEN
     IF TG_OP='UPDATE' AND OLD.status='pending'
       AND (OLD.benefit_kind,OLD.booking_id,OLD.member_id,OLD.benefit_ref)
@@ -84,7 +101,10 @@ BEGIN
       WHERE s.id=NEW.id AND s.benefit_kind='points'
         AND ((s.status='pending' AND b.status IN ('pending','confirmed') AND b.completed_at IS NULL)
          OR (s.status IN ('redeemed','applied') AND s.settled_point_reservation_date=b.booking_date
-            AND s.settled_point_reservation_xid=pg_current_xact_id()));
+            AND s.settled_point_reservation_xid=pg_current_xact_id()
+            AND EXISTS (SELECT 1 FROM %1$I.point_tickets pt
+              WHERE pt.member_id=s.member_id AND pt.ticket_id=s.benefit_ref AND pt.status='used'
+                AND (pt.used_at AT TIME ZONE 'Asia/Taipei')::date=b.booking_date)));
    ELSE
     SELECT b.member_id,b.booking_date INTO v_member,v_date FROM %1$I.bookings b
      WHERE b.id=NEW.id AND b.booking_date IS DISTINCT FROM OLD.booking_date
@@ -92,7 +112,10 @@ BEGIN
        WHERE s.booking_id=b.id AND s.member_id=b.member_id AND s.benefit_kind='points'
          AND ((s.status='pending' AND b.status IN ('pending','confirmed') AND b.completed_at IS NULL)
           OR (s.status IN ('redeemed','applied') AND s.settled_point_reservation_date=b.booking_date
-            AND s.settled_point_reservation_xid=pg_current_xact_id())));
+            AND s.settled_point_reservation_xid=pg_current_xact_id()
+            AND EXISTS (SELECT 1 FROM %1$I.point_tickets pt
+              WHERE pt.member_id=s.member_id AND pt.ticket_id=s.benefit_ref AND pt.status='used'
+                AND (pt.used_at AT TIME ZONE 'Asia/Taipei')::date=b.booking_date))));
    END IF;
    IF v_member IS NULL OR v_date IS NULL THEN RETURN NULL; END IF;
    PERFORM pg_advisory_xact_lock(hashtextextended('ticket-daily-quota:'||%2$L||':'||v_member::text,0));
