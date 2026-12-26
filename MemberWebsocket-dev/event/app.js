@@ -22,12 +22,18 @@
     if(!state.offers.length&&!state.usedTickets.length)return false;
     const notice=document.getElementById('syncNotice');
     practice={scope:eventPracticeScope(),policy:eventPracticePolicy(),scopeValid,expanded:[...expandedReservationTickets],notice:notice?{text:notice.textContent,className:notice.className}:null,fix:null,completed:false,cancelled:new Set()};
+    // TicketBookingChoice remembers selections by container. A practice
+    // selection must never replace the member's original booking draft.
+    practice.originalChoice=els.ticketModal.querySelector('[data-ticket-booking-choice]');
+    practice.originalChoice?.remove();
     stopLiveLocation();renderOffers();setInlineStatus('教學模式・可練習活動票卷操作，不會領取、轉贈、取消或核銷真實票券。');return true;
   }
   function stopEventPractice(restore=true){
     if(!practice)return;
     const previous=practice;practice=null;closeTicketModal();expandedReservationTickets.clear();
+    els.ticketModal.querySelector('[data-ticket-booking-choice]')?.remove();
     if(restore&&previous.scope===eventPracticeScope()){
+      if(previous.originalChoice)els.ticketModalStatus.before(previous.originalChoice);
       for(const key of previous.expanded)expandedReservationTickets.add(key);
       renderOffers();const notice=document.getElementById('syncNotice');if(notice&&previous.notice){notice.textContent=previous.notice.text;notice.className=previous.notice.className;}
     }

@@ -1393,8 +1393,11 @@ test('R3 genuine booking practice restores original opened monthly tier choice w
  }finally{h.hold.release();}
 });
 
-test('R3+AC447 native snapshot respects zero remaining ticket allowance while receipt-only practice stays available',async({page})=>{
- await page.setViewportSize({width:390,height:844});
+for(const [width,theme] of [[390,'light'],[390,'dark'],[1280,'light'],[1280,'dark']])
+test('R3+AC447 native snapshot respects zero remaining ticket allowance while receipt-only practice stays available '+width+' '+theme,async({page})=>{
+ await page.setViewportSize({width,height:844});
+ await page.emulateMedia({colorScheme:theme});
+ await page.addInitScript(theme=>document.addEventListener('DOMContentLoaded',()=>document.documentElement.dataset.theme=theme),theme);
  const h=await fixture(page,{nativeSnapshot:{required:false,dailyCaps:true},snapshotGrant:true,benefitGrant:true,optionalPrimary:true});
  const writes=()=>h.requests.filter(x=>/user\.booking\.receipt\.(?:prepare|finalize|cancel)|user\.booking\.(?:group\.)?(?:create|update|cancel)/.test(x.action));
  try{
@@ -1406,6 +1409,16 @@ test('R3+AC447 native snapshot respects zero remaining ticket allowance while re
   await expect(modal.locator('[data-snapshot-id="fixture-daily-event"]')).toBeDisabled();
   await expect(modal.locator('#snapshotTicketSelectionSummary')).toContainText('剩餘 0 張');
   await page.locator('#bookingReceiptCapture').click();await expect(page.locator('#bookingReceiptFileMeta')).toContainText('教學範例收據.png');
+  // Recheck the last catalog at submit if a stale selection was restored
+  // by the browser after a quota change. Neither type can bypass zero.
+  for(const id of ['fixture-snapshot-points','fixture-daily-event']){
+   const stale=modal.locator('[data-snapshot-id="'+id+'"]');
+   await stale.evaluate(input=>{input.checked=true;input.dispatchEvent(new Event('change',{bubbles:true}));});
+   await page.locator('#bookingReceiptSubmit').click();
+   await expect(page.locator('#bookingReceiptMessage')).toContainText('請重新確認目前可使用的票券');
+   await expect(stale).not.toBeChecked();await expect(stale).toBeDisabled();
+   expect(writes()).toEqual([]);
+  }
   await page.locator('#bookingReceiptSubmit').click();await expect(page.locator('#bookingReceiptMessage')).toContainText('模擬送出審核完成');
   expect(writes()).toEqual([]);expect(await page.evaluate(()=>qaPracticeDeviceCalls)).toEqual({gps:0,camera:0});expect(h.sdkRequests).toEqual([]);
   await page.keyboard.press('Escape');await expect(modal).toBeHidden();expect(writes()).toEqual([]);

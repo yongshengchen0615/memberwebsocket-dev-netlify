@@ -268,12 +268,16 @@ test('R3 genuine points 使用教學 entry stays simulated after closing transfe
  expect(await page.evaluate(()=>qaTransfer.calls.filter(c=>c.action==='points.transfer.create').length)).toBe(1);
 });
 
-test('R3+AC447 shared daily quota revokes native point redemption but preserves eligible cancellation and restores on release',async({page})=>{
- let remaining=1;const mutations=[];
+for(const [width,theme] of [[390,'light'],[390,'dark'],[1280,'light'],[1280,'dark']])
+test('R3+AC447 shared daily quota revokes native point redemption but preserves eligible cancellation and restores on release '+width+' '+theme,async({page})=>{
+ await page.setViewportSize({width,height:844});
+ await page.emulateMedia({colorScheme:theme});
+ await page.addInitScript(theme=>document.addEventListener('DOMContentLoaded',()=>document.documentElement.dataset.theme=theme),theme);
+ let remaining=1,limit=2;const mutations=[];
  await page.route(base+'/functions/v1/pointcard-extension-api',async route=>{
   const operation=route.request().postDataJSON()?.operation;
   if(operation!=='member.settings.get')mutations.push(operation);
-  await route.fulfill({json:{ok:true,data:{maxTicketsPerRedemption:2,pointTicketRemaining:remaining}}});
+  await route.fulfill({json:{ok:true,data:{maxTicketsPerRedemption:limit,pointTicketRemaining:remaining}}});
  });
  await page.goto(base+'/points/?nativeEntry');await expect(page.locator('#pointTransferButton')).toBeEnabled();
  await page.evaluate(async()=>{
@@ -291,12 +295,27 @@ test('R3+AC447 shared daily quota revokes native point redemption but preserves 
  await checkbox.check();await page.locator('.ticket-overview-use').click();await expect(page.locator('#ticketBatchModal')).toBeVisible();
  remaining=0;await page.evaluate(()=>PointCardTicketOverview.refreshSettings());
  await expect(page.locator('#ticketBatchModal')).toBeHidden();await expect(checkbox).toBeDisabled();await expect(notice).toBeVisible();
+ await expect(checkbox).not.toBeChecked();
+ await expect(page.locator('[data-ticket-error]')).toContainText('今日剩餘張數已變更');
+ // A concurrent tier change can update both the cap and the remaining count.
+ remaining=1;await page.evaluate(()=>PointCardTicketOverview.refreshSettings());
+ await checkbox.check();await page.locator('.ticket-overview-use').click();
+ await page.locator('[data-ticket-booking-choice] select').selectOption('qa-confirmed');
+ limit=1;remaining=0;await page.evaluate(()=>PointCardTicketOverview.refreshSettings());
+ await expect(page.locator('#ticketBatchModal')).toBeHidden();
+ await expect(checkbox).toBeDisabled();await expect(checkbox).not.toBeChecked();
+ await expect(page.locator('[data-ticket-error]')).toContainText('今日剩餘張數已變更');
+ await page.evaluate(()=>document.querySelector('.ticket-batch-confirm').click());
+ await expect(page.locator('[data-batch-title]')).not.toContainText('模擬使用完成');
  const details=page.locator('.ticket-reservation-disclosure');await details.locator('summary').click();
  const cancel=details.getByRole('button',{name:/一般預約票券/});await expect(cancel).toBeEnabled();await cancel.click();
  await expect(cancel).toHaveCount(0);expect(await page.evaluate(()=>qaQuotaSnapshot.cardDetails['QA-CARD'].tickets[1].bookingSelections.length)).toBe(1);
  expect(mutations).toEqual([]);expect(await page.evaluate(()=>qaTransfer.calls.filter(c=>c.action!=='points.transfer.options'))).toEqual([]);
- remaining=1;await page.evaluate(()=>PointCardTicketOverview.refreshSettings());
+ limit=2;remaining=1;await page.evaluate(()=>PointCardTicketOverview.refreshSettings());
+ await expect(cancel).toHaveCount(0);
  await expect(checkbox).toBeEnabled();await checkbox.check();await page.locator('.ticket-overview-use').click();
+ await expect(page.locator('[data-ticket-booking-choice] select')).toHaveValue('');
+ await expect(page.locator('.ticket-batch-confirm')).toBeDisabled();
  await page.locator('[data-ticket-booking-choice] select').selectOption('qa-confirmed');await page.locator('.ticket-batch-confirm').click();
  await expect(page.locator('[data-batch-title]')).toContainText('模擬使用完成');
  await page.keyboard.press('Escape');await expect(notice).toHaveCount(0);await expect(page.locator('#ticketBatchModal')).toBeHidden();

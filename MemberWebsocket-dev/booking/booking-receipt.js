@@ -30,6 +30,7 @@
     ticketsLoading: false,
     busy: false,
     practiceGeneration: 0,
+    validatePracticeTickets: null,
     listReads: new Map(),
     listGeneration: 0,
     listMemberId: '',
@@ -256,6 +257,7 @@
     state.cameraReady = false;
     state.snapshotAuthorizing = false;
     if (!preserveSnapshotAuthorization) {
+      state.validatePracticeTickets = null;
       state.snapshotReady = false;
       state.location = null;
     }
@@ -447,7 +449,8 @@
   }
 
   async function loadSnapshotTickets() {
-    const generation = state.ticketGeneration;
+    const generation = ++state.ticketGeneration;
+    state.validatePracticeTickets = null;
     state.ticketsLoading = true;
     const fields = document.getElementById('snapshotTicketFields');
     fields.classList.remove('hidden'); fields.disabled = true;
@@ -624,29 +627,36 @@
             : '尚未選擇票券；可只送出收據，無需事先預約。' + limits + '。';
         }
       }
-      // A reloaded catalog may lower the limit while prior choices remain checked.
-      // Do not silently keep an over-budget, over-limit selection.
-      for (const checkbox of [...choices.querySelectorAll('[data-snapshot-id]:checked')]) {
-        const picked = [...choices.querySelectorAll('[data-snapshot-id]:checked')];
-        const pointPicks = picked.filter(input => input.dataset.snapshotKind === 'points');
-        const eventPicks = picked.filter(input => input.dataset.snapshotKind === 'event');
-        const pointSum = new Map();
-        for (const input of pointPicks) {
-          const ticket = itemByKey.get('points:' + input.dataset.snapshotId);
-          const key = String(ticket?.cardId || ticket?.cardTitle || ticket?.selectionId);
-          pointSum.set(key, (pointSum.get(key) || 0) + Math.max(0, Number(ticket?.pointCost) || 0));
+      // The same budget and daily limits apply after a catalog refresh and
+      // at practice submit, even if the browser restored an old selection.
+      function reconcileSelections() {
+        let valid = true;
+        for (const checkbox of [...choices.querySelectorAll('[data-snapshot-id]:checked')]) {
+          const picked = [...choices.querySelectorAll('[data-snapshot-id]:checked')];
+          const pointPicks = picked.filter(input => input.dataset.snapshotKind === 'points');
+          const eventPicks = picked.filter(input => input.dataset.snapshotKind === 'event');
+          const pointSum = new Map();
+          for (const input of pointPicks) {
+            const ticket = itemByKey.get('points:' + input.dataset.snapshotId);
+            const key = String(ticket?.cardId || ticket?.cardTitle || ticket?.selectionId);
+            pointSum.set(key, (pointSum.get(key) || 0) + Math.max(0, Number(ticket?.pointCost) || 0));
+          }
+          const item = itemByKey.get(String(checkbox.dataset.snapshotKind) + ':' + checkbox.dataset.snapshotId);
+          const cardKey = String(item?.cardId || item?.cardTitle || item?.selectionId);
+          const overBudget = checkbox.dataset.snapshotKind === 'points' &&
+            (pointSum.get(cardKey) || 0) > Math.max(0, Number(item?.pointBalance) || 0);
+          if (item?.selectable !== true || overBudget || (checkbox.dataset.snapshotKind === 'points' && pointLimit > 0 && pointPicks.length > pointRemaining) ||
+              (checkbox.dataset.snapshotKind === 'event' && eventLimit > 0 && usedEventsToday + eventPicks.length > eventLimit)) {
+            valid = false;
+            checkbox.checked = false;
+            resetTicketRequest();
+          }
         }
-        const item = itemByKey.get(String(checkbox.dataset.snapshotKind) + ':' + checkbox.dataset.snapshotId);
-        const cardKey = String(item?.cardId || item?.cardTitle || item?.selectionId);
-        const overBudget = checkbox.dataset.snapshotKind === 'points' &&
-          (pointSum.get(cardKey) || 0) > Math.max(0, Number(item?.pointBalance) || 0);
-        if (overBudget || (checkbox.dataset.snapshotKind === 'points' && pointLimit > 0 && pointPicks.length > pointRemaining) ||
-            (checkbox.dataset.snapshotKind === 'event' && eventLimit > 0 && usedEventsToday + eventPicks.length > eventLimit)) {
-          checkbox.checked = false;
-          resetTicketRequest();
-        }
+        renderBookings();
+        return valid;
       }
-      renderBookings();
+      if (state.practiceGeneration) state.validatePracticeTickets = reconcileSelections;
+      reconcileSelections();
     } catch (error) {
       if (generation === state.ticketGeneration) {
         choices.textContent = error?.message || '無法讀取票券，可只送收據或關閉後重試。';
@@ -935,7 +945,20 @@
     if (state.accessible && state.ticketsLoading) { setMessage('票券仍在讀取中，請稍候。', true); return; }
     const currentSession = session();
     if (!currentSession) return setMessage('登入狀態已失效，請重新整理後再試。', true);
-    if(state.practiceGeneration){if(!validReceiptPractice()||(state.accessible&&!practiceModeReady))return;if([...document.querySelectorAll('[data-snapshot-id]:checked')].some(check=>check.disabled||window.BusinessContext?.allowsBenefit?.(check.dataset.snapshotKind)===false))return setMessage('請重新確認目前可使用的票券。',true);state.photoCanSubmit=false;document.getElementById('bookingReceiptSubmit').disabled=true;const message='模擬送出審核完成。未上傳收據、扣除點數、使用票券或發送通知。';setMessage(message);if(state.accessible)window.BookingAccessibility?.showNativePracticeResult?.(message);return;}
+    if (state.practiceGeneration) {
+      if (!validReceiptPractice() || (state.accessible && !practiceModeReady)) return;
+      const selected = [...document.querySelectorAll('[data-snapshot-id]:checked')];
+      if (selected.length && (!state.validatePracticeTickets?.() || selected.some(check =>
+        check.disabled || window.BusinessContext?.allowsBenefit?.(check.dataset.snapshotKind) === false))) {
+        return setMessage('請重新確認目前可使用的票券。', true);
+      }
+      state.photoCanSubmit = false;
+      document.getElementById('bookingReceiptSubmit').disabled = true;
+      const message = '模擬送出審核完成。未上傳收據、扣除點數、使用票券或發送通知。';
+      setMessage(message);
+      if (state.accessible) window.BookingAccessibility?.showNativePracticeResult?.(message);
+      return;
+    }
 
     state.busy = true;
     const finishFeedback = window.AsyncActionFeedback?.begin('正在安全上傳收據並更新資料…');

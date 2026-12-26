@@ -216,6 +216,9 @@ test('R3 native point ticket redemption simulates original confirmed booking flo
   button.click();assert.match(doc.querySelector('[data-batch-title]').textContent,/模擬使用完成/);
   assert.equal(calls.filter(c=>c.operation==='member.redeem').length,0);
   button.click();assert.equal(doc.getElementById('ticketBatchModal').classList.contains('hidden'),true);assert.equal(selectTicket().checked,true);
+  doc.querySelector('.ticket-overview-use').click();
+  assert.equal(doc.querySelector('[data-ticket-booking-choice] select').value,'','practice must not preselect a real booking');
+  assert.equal(button.disabled,true);
   assert.equal(calls.filter(c=>c.operation==='member.redeem').length,0);
  }finally{dom.window.close();}
 });

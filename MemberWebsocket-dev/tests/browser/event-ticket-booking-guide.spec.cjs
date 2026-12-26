@@ -254,3 +254,22 @@ test('R3 genuine event practice restores original monthly tier disclosure and se
  await expect(widget).toHaveJSProperty('open',false);await expect(general).toHaveAttribute('aria-pressed','true');
  await expect(launch).toBeFocused();expect(await page.evaluate(()=>[window.__nativeCalls,window.__gpsCalls])).toEqual([[],0]);
 });
+
+test('R3 genuine event booking choice remains separate from the original draft after leaving practice',async({page})=>{
+ await page.goto(base+'/event/?nativePractice=1&nativeEntry');
+ await expect(page.locator('#eventView')).toBeVisible();
+ const original='f4b9e063-28dc-4e84-8a83-4e41781344c1',practice='f4b9e063-28dc-4e84-8a83-4e41781344c2';
+ await page.evaluate(async bookingId=>{
+  qaNativeOffers[2].eligibleBookings.push({bookingId,bookingDate:'2099-01-02',startTime:'11:00'});
+  await qaNativeRefresh();
+ },practice);
+ const bind=page.locator('#eventList .event-ticket').filter({hasText:'教學綁定券'}).locator('[data-ticket-action="bind-booking"]');
+ const choice=page.locator('[data-ticket-booking-choice] select');
+ await bind.click();await choice.selectOption(original);await page.locator('#closeTicketModal').click();
+ await page.locator('#openMemberTour').click();await expect(page.locator('#nativePagePracticeNotice')).toBeVisible();
+ await bind.click();await expect(choice).toHaveValue('');await expect(page.locator('#ticketModalAction')).toBeDisabled();
+ await choice.selectOption(practice);await expect(page.locator('#ticketModalAction')).toBeEnabled();
+ await page.keyboard.press('Escape');await expect(page.locator('#nativePagePracticeNotice')).toHaveCount(0);
+ await bind.click();await expect(choice).toHaveValue(original);
+ expect(await page.evaluate(()=>[window.__nativeCalls,window.__gpsCalls])).toEqual([[],0]);
+});

@@ -28,7 +28,9 @@
 
   let practice=null;
   const practiceScope=()=>JSON.stringify([state.idToken,state.config?.business||'',window.BusinessContext?.slug||'',window.BusinessContext?.generation||0,state.activeCardId]);
-  const practicePolicy=()=>JSON.stringify([state.maxTicketsPerRedemption,allOffers().filter(t=>t.cardId===String(state.activeCardId||state.snapshot?.cards?.[0]?.cardId||'')).map(t=>[t.ticketId,t.baseCanUse,t.cardStamps,t.thresholdStamps,t.requiresLocation,t.redemptionLocations,t.eligibleBookings,t.bookingSelections,t.pendingSnapshots])]);
+  // Daily quotas are checked on render and submit. A quota refresh must not
+  // discard an independent simulated cancellation or restart the tutorial.
+  const practicePolicy=()=>JSON.stringify([allOffers().filter(t=>t.cardId===String(state.activeCardId||state.snapshot?.cards?.[0]?.cardId||'')).map(t=>[t.ticketId,t.baseCanUse,t.cardStamps,t.thresholdStamps,t.requiresLocation,t.redemptionLocations,t.eligibleBookings,t.bookingSelections,t.pendingSnapshots])]);
   const practiceValid=()=>Boolean(practice&&practice.scope===practiceScope()&&practice.policy===practicePolicy()&&practice.scopeValid()&&hasMemberAuth()&&!document.body.hasAttribute('data-member-idle-locked'));
   const reservationKey=(kind,context,offer)=>JSON.stringify([kind,String(kind==='booking'?context?.bookingId:context?.receiptId||''),String(context?.ticketId||offer.ticketId||'')]);
   function canPracticeCancellation(kind,context,offer){
@@ -56,14 +58,24 @@
     const cardId=String(state.activeCardId||state.snapshot.cards?.[0]?.cardId||'');
     if(!allOffers().some(t=>t.cardId===cardId&&(t.baseCanUse||t.bookingSelections.some(row=>canPracticeCancellation('booking',row,t))||t.pendingSnapshots.some(row=>canPracticeCancellation('snapshot',row,t)))))return false;
     practice={scope:practiceScope(),policy:practicePolicy(),scopeValid,selected:[...state.selected],expanded:[...expandedReservationTickets],fix:null,completed:false,cancelled:new Set(),result:''};
+    // TicketBookingChoice remembers the selection by container. Keep a real
+    // draft separate from the controls mounted during practice.
+    practice.originalChoice=modal?.querySelector('[data-ticket-booking-choice]');
+    practice.originalChoice?.remove();
     state.selected.clear();stopLiveLocation();render();overviewError('教學模式・可練習使用或取消預約票券，不會扣點或取消真實票券。');return true;
   }
   function stopPractice(restore=true){
     if(!practice)return;
     const previous=practice;practice=null;stopLiveLocation();
-    document.getElementById('ticketBatchModal')?.classList.add('hidden');
+    const modal=document.getElementById('ticketBatchModal');
+    modal?.classList.add('hidden');
+    modal?.querySelector('[data-ticket-booking-choice]')?.remove();
     state.selected=new Set();expandedReservationTickets.clear();
-    if(restore&&previous.scope===practiceScope()){state.selected=new Set(previous.selected);for(const key of previous.expanded)expandedReservationTickets.add(key);}
+    if(restore&&previous.scope===practiceScope()){
+      if(previous.originalChoice)modal?.querySelector('[data-batch-list]')?.before(previous.originalChoice);
+      state.selected=new Set(previous.selected);
+      for(const key of previous.expanded)expandedReservationTickets.add(key);
+    }
     overviewError('');if(restore)render();window.NativePagePractice?.refresh?.();
   }
   const invalidPractice=()=>{if(practice&&!practiceValid()){stopPractice(practice.scope===practiceScope());return true;}return false;};
@@ -553,7 +565,13 @@
     if (state.selected.size > dailyAllowance() && !state.busy) {
       state.selected.clear();
       stopLiveLocation();
-      document.getElementById('ticketBatchModal')?.classList.add('hidden');
+      const modal = document.getElementById('ticketBatchModal');
+      modal?.classList.add('hidden');
+      if (practice) {
+        practice.fix = null;
+        practice.result = '';
+        modal?.querySelector('[data-ticket-booking-choice]')?.remove();
+      }
       overviewError('今日剩餘張數已變更，請重新選擇票券。');
     }
 
