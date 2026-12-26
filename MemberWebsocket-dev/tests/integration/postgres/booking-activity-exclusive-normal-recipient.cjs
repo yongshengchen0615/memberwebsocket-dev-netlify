@@ -63,6 +63,7 @@ test('AC505-068 actual root settlement attributes normal reward to the owner sel
   const aOwn=await create('10:00',[firstItem]);
   const bOwn=await create('12:00',[ordinaryItem,firstItem]);
   const companion=await create('14:00',[firstItem,ordinaryItem]);
+  const activityCompanion=await create('16:00',[firstItem,ordinaryItem]);
   await db.exec(migration('20261205164550_booking_primary_selection_policy.sql'));
   await db.exec(migration('20261226031000_booking_activity_exclusive_settings.sql'));
   await q("update S.booking_settings set primary_technician_ids=$1 where id=1",['{'+[tech,second].join(',')+'}']);
@@ -71,6 +72,7 @@ test('AC505-068 actual root settlement attributes normal reward to the owner sel
   await db.exec(migration('20261226040400_booking_activity_exclusive_normal_recipient.sql'));
   try{await db.exec(migration('20261226040500_booking_activity_exclusive_companion_bonus.sql'));}catch(e){if(e.code!=='ENOENT')throw e;}
   await db.query('select platform_private.persist_booking_companions($1,$2,$3,$4::jsonb,false)',[s,companion,m,JSON.stringify([firstItem,{...ordinaryItem,friendMemberId:b}])]);
+  await db.query('select platform_private.persist_booking_companions($1,$2,$3,$4::jsonb,false)',[s,activityCompanion,m,JSON.stringify([firstItem,{...ordinaryItem,friendMemberId:b}])]);
   const token='a'.repeat(64);
   await db.query(`insert into platform_private.root_native_workbench_sessions(session_hash,actor,issued_at,tenant_id,surface,expires_at)
     values($1,$2,clock_timestamp(),$3,'admin',clock_timestamp()+interval '5 minutes')`,[token,root,t.id]);
@@ -122,6 +124,53 @@ test('AC505-068 actual root settlement attributes normal reward to the owner sel
    assert.deepEqual(credit,{owner_member_id:m,primary_technician_id:second,bonus_percent:10,credited_minutes:3});
    await assert.rejects(complete(companion,version),/BOOKING_CONFLICT/);
    assert.deepEqual(await q('select member_id,minutes from S.service_time_entries where request_id=$1',[`companion-service:${companion}`]),[{member_id:m,minutes:3}]);
+  });
+  await tests.test('A second designation earns correct activity card, pre-settlement tier companion bonus and frozen correction',async()=>{
+   // Mirror the existing actual #957 activity fixture and preserve its tests.
+   await db.exec(migration('20261030050000_ticket_booking_service_groups.sql'));
+   const activityRules=migration('20261127180000_event_and_activity_booking_usage_rules.sql')
+    .split('CREATE OR REPLACE FUNCTION public.booking_ticket_matches_services')[0];
+   await db.exec(activityRules);
+   await db.exec(activityRules.replaceAll('public.',s+'.'));
+   await db.exec(migration('20261129102000_tier_privileges.sql'));
+   try{await db.exec(migration('20261226040600_booking_activity_exclusive_tier_activity.sql'));}catch(e){if(e.code!=='ENOENT')throw e;}
+   const sum=async id=>(await one('select coalesce(sum(minutes),0)::int n from S.service_time_entries where member_id=$1',[id])).n;
+   const before=await sum(m);
+   assert.equal(before,63,'A prior normal 30 + separate normal 30 + companion 3');
+   await q("insert into S.service_time_entries(entry_id,member_id,minutes,note,created_by) values('SE-EXCLUSIVE-PRIOR',$1,$2,'Synthetic earlier service',$3)",[m,590-before-20,owner]);
+   await q("insert into S.service_time_entries(entry_id,member_id,minutes,note,created_by,request_id) values('SE-EXCLUSIVE-ACTIVITY-PRIOR',$1,20,'Synthetic earlier activity',$2,'booking-tier-activity:prior-exclusive-booking')",[m,owner]);
+   assert.equal(await sum(m),590);
+   await q("update S.membership_tier_settings set companion_booking_bonus_percent=case when tier_key='general' then 10 else 30 end,activity_bonus_percent=case when tier_key='general' then 20 else 0 end,activity_bonus_points=case when tier_key='general' then 1 else 0 end");
+   assert.equal((await one('select S.current_tier_key($1) k',[m])).k,'general');
+   const day=(await one('select booking_date::text d from S.bookings where id=$1',[activityCompanion])).d;
+   await q("insert into S.calendar_items(calendar_item_id,title,item_type,status,starts_on,ends_on,allowed_tier_keys,created_by,updated_by) values('QA-EXCLUSIVE-ACTIVITY','Synthetic activity','event','active',$1,$1,ARRAY['general'],$2,$2)",[day,owner]);
+   const version=await confirm(activityCompanion);await complete(activityCompanion,version);
+   assert.equal((await one('select minutes from S.service_time_entries where member_id=$1 and request_id=$2',[m,'booking-tier-activity:'+activityCompanion])).minutes,6);
+   assert.deepEqual(await q('select member_id,point_card_id,amount from S.point_entries where request_id=$1',['booking-tier-activity:'+activityCompanion]),[{member_id:m,point_card_id:card,amount:1}]);
+   const award=await one('select owner_member_id,primary_technician_id,bonus_percent,credited_minutes from S.companion_booking_service_credits where booking_id=$1',[activityCompanion]);
+   assert.deepEqual(award,{owner_member_id:m,primary_technician_id:second,bonus_percent:10,credited_minutes:3});
+   assert.equal(await sum(m),629);
+   assert.equal((await one('select S.current_tier_key($1) k',[m])).k,'silver');
+   await q("update S.membership_tier_settings set companion_booking_bonus_percent=99 where tier_key='general'");
+   const readVersion=async()=>(await one('select updated_at::text from S.bookings where id=$1',[activityCompanion])).updated_at;
+   const config=async()=>(await one('select version from platform_private.tenants where id=$1',[t.id])).version;
+   const parts=[{position:1,items:[{serviceId:svc,quantity:1,minutes:30}]},{position:2,items:[]}];
+   const expectedVersion=await readVersion();
+   const correct=async(apply=false,expected=null)=>{
+    const expectedConfig=await config();
+    return db.transaction(async tx=>{
+    await tx.exec('set local role service_role');
+    return (await tx.query('select public.platform_root_native_completed_booking_correct($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) result',
+      [t.slug,token,activityCompanion,expectedVersion,'QA-EXCLUSIVE-COMPANION-CORRECT','QA correction',JSON.stringify(parts),apply,expected&&JSON.stringify(expected),expectedConfig])).rows[0].result;
+   });};
+   const beforeCorrection=(await correct()).adjustment;
+   assert.equal(beforeCorrection.companionBookingBonusMinutesDelta,-3);
+   assert.equal(await sum(m),629);
+   await q("update platform_private.tenants set features=jsonb_set(features,'{membership}','false') where id=$1",[t.id]);
+   await assert.rejects(correct(true,beforeCorrection),/FEATURE_DISABLED/);assert.equal(await sum(m),629);
+   await q("update platform_private.tenants set features=jsonb_set(features,'{membership}','true') where id=$1",[t.id]);
+   await correct(true,beforeCorrection);assert.equal(await sum(m),626);
+   assert.equal((await correct(true,beforeCorrection)).adjustment.alreadyApplied,true);assert.equal(await sum(m),626);
   });
  }finally{await db.close();}
 });
