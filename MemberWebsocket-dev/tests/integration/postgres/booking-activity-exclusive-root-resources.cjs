@@ -8,7 +8,7 @@ test('AC505-063 actual PG17 root workbench saves ordered settings with existing 
  const a=await h.approve('U'+'2'.repeat(32),'exclusive-root-a'),b=await h.approve('U'+'3'.repeat(32),'exclusive-root-b'),A=a.runtime_schema,B=b.runtime_schema;
  const query=(sql,args=[])=>h.db.query(sql,args),one=async(sql,args=[]) => (await query(sql,args)).rows[0];
  const seed=async(s,name)=>(await one(`insert into ${s}.booking_technicians(name) values($1) returning id`,[name])).id;
- const first=await seed(A,'A-one'),second=await seed(A,'A-two'),foreign=await seed(B,'B-one');
+ const first=await seed(A,'A-one'),second=await seed(A,'A-two'),ordinary=await seed(A,'A-ordinary'),foreign=await seed(B,'B-one');
  for(const s of ['public',A,B]){
   await h.db.exec(`alter table ${s}.booking_settings add column if not exists allow_member_onsite_female boolean not null default false, add column if not exists allow_member_onsite_general boolean not null default false;
   alter table ${s}.booking_technicians add column if not exists removed_at timestamptz,add column if not exists gender text,add column if not exists allowed_service_ids uuid[]`);
@@ -21,8 +21,9 @@ test('AC505-063 actual PG17 root workbench saves ordered settings with existing 
  await h.db.exec(migration('20261205164000_root_merchant_settings_authority.sql').split('-- Use the established narrow root summary')[0]);
  await h.db.exec(migration('20261105044538_booking_item_price_publishing.sql').match(/create or replace function platform_private\.booking_price_authority_lock\(\)[\s\S]+?\$locks\$;/)[0]);
  await h.db.exec(migration('20261204204600_booking_roster_internal_base_writers.sql').match(/create function platform_private\.booking_roster_replace_once\([\s\S]+?\$fn\$;/)[0]);
- for(const n of ['20261205164120_root_merchant_booking_resources.sql','20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql','20261205164280_root_native_booking_settings.sql','20261205164505_root_preconfigure_booking_basics.sql','20261205164533_root_native_member_onsite_settings.sql','20261205164538_root_native_member_onsite_general_settings.sql'])await h.db.exec(migration(n));
+ for(const n of ['20261205164120_root_merchant_booking_resources.sql','20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql','20261205164280_root_native_booking_settings.sql','20261205164505_root_preconfigure_booking_basics.sql','20261205164533_root_native_member_onsite_settings.sql','20261205164538_root_native_member_onsite_general_settings.sql','20261205164100_root_merchant_technician_roster.sql','20261205164380_root_native_roster_profile.sql','20261205164517_root_preconfigure_technician_roster.sql'])await h.db.exec(migration(n));
  try{await h.db.exec(migration(target));}catch(e){if(e.code!=='ENOENT')throw e;}
+ try{await h.db.exec(migration('20261226040200_booking_activity_exclusive_root_draft_guard.sql'));}catch(e){if(e.code!=='ENOENT')throw e;}
  const token='a'.repeat(64);
  await query(`insert into platform_private.root_native_workbench_sessions(session_hash,actor,issued_at,tenant_id,surface,expires_at) values($1,$2,clock_timestamp(),$3,'admin',clock_timestamp()+interval '5 minutes')`,[token,h.root,a.id]);
  const call=(action,input={},slug=a.slug,hash=token)=>h.db.transaction(async tx=>{
@@ -45,6 +46,41 @@ test('AC505-063 actual PG17 root workbench saves ordered settings with existing 
   await assert.rejects(call('admin.booking.resources.bootstrap',{},b.slug),/WORKBENCH_SESSION_INVALID/);
   await assert.rejects(call('admin.booking.resources.bootstrap',{},a.slug,'b'.repeat(64)),/WORKBENCH_SESSION_INVALID/);
   const clear=await save(before.updatedAt,{primaryTechnicianIds:[]});assert.deepEqual(clear.primaryTechnicianIds,[]);assert.equal(clear.requirePrimaryTechnician,false);
+  assert.deepEqual((await one(`select primary_technician_ids from ${B}.booking_settings`)).primary_technician_ids,[foreign]);
+ });
+
+ await t.test('AC505-066 closed-feature verified root draft refuses configured second while allowing ordinary draft and atomic activation',async()=>{
+  const current=await boot();await save(current.updatedAt,{primaryTechnicianIds:[first,second]});
+  await query("update platform_private.tenants set features=jsonb_set(features,'{technician}','false'::jsonb,true) where id=$1",[a.id]);
+  const closedToken='c'.repeat(64);
+  await query(`insert into platform_private.root_native_workbench_sessions(session_hash,actor,issued_at,tenant_id,surface,expires_at) values($1,$2,clock_timestamp(),$3,'admin',clock_timestamp()+interval '5 minutes')`,[closedToken,h.root,a.id]);
+  const physical=async id=>one(`select name,is_active,updated_at::text from ${A}.booking_technicians where id=$1`,[id]);
+  const drafts=async()=> (await query('select technician_id,active from platform_private.root_technician_roster_drafts where tenant_id=$1 order by technician_id',[a.id])).rows;
+  const profile=async(id,slug=a.slug,hash=closedToken)=>{
+   const row=await physical(id);
+   const input={technicianId:id,expectedUpdatedAt:row.updated_at,requestId:crypto.randomUUID(),hash:'d'.repeat(64),isActive:false,
+    profile:{name:row.name,sortOrder:5,gender:'male',active:false,serviceIds:[]}};
+   return h.db.transaction(async tx=>{
+    await tx.exec('set local role service_role');
+    return (await tx.query('select public.platform_root_native_roster_profile($1,$2,$3) result',[slug,hash,JSON.stringify(input)])).rows[0].result;
+   });
+  };
+  await assert.rejects(profile(second,b.slug),/WORKBENCH_SESSION_INVALID/);
+  await assert.rejects(profile(second,a.slug,'e'.repeat(64)),/WORKBENCH_SESSION_INVALID/);
+  await assert.rejects(profile(second),/BOOKING_PRIMARY_TECHNICIAN_DISABLED/);
+  assert.deepEqual(await drafts(),[]);assert.equal((await physical(second)).is_active,true);
+  const staged=await profile(ordinary);assert.equal(staged.technician.pendingActivation,true);
+  assert.deepEqual(await drafts(),[{technician_id:ordinary,active:false}]);assert.equal((await physical(ordinary)).is_active,true);
+  // A legitimate future configuration may make the draft technician designated.
+  // Activation must remain atomic, preserving the draft and live active state.
+  const dormant=await call('admin.booking.resources.bootstrap',{},a.slug,closedToken).then(r=>r.settings);
+  await call('admin.booking.resources.settings.save',{expectedUpdatedAt:dormant.updatedAt,maxPartySize:3,requirePrimaryTechnician:true,primaryTechnicianIds:[first,second,ordinary]},a.slug,closedToken);
+  const activate=()=>query("update platform_private.tenants set features=jsonb_set(features,'{technician}','true'::jsonb,true) where id=$1",[a.id]);
+  await assert.rejects(activate(),/BOOKING_PRIMARY_TECHNICIAN_DISABLED/);
+  assert.equal((await physical(ordinary)).is_active,true);assert.deepEqual(await drafts(),[{technician_id:ordinary,active:false}]);
+  const stillDormant=await call('admin.booking.resources.bootstrap',{},a.slug,closedToken).then(r=>r.settings);
+  await call('admin.booking.resources.settings.save',{expectedUpdatedAt:stillDormant.updatedAt,maxPartySize:3,requirePrimaryTechnician:true,primaryTechnicianIds:[first,second]},a.slug,closedToken);
+  await activate();assert.equal((await physical(ordinary)).is_active,false);assert.deepEqual(await drafts(),[]);
   assert.deepEqual((await one(`select primary_technician_ids from ${B}.booking_settings`)).primary_technician_ids,[foreign]);
  });
  }finally{await h.db.close();}
