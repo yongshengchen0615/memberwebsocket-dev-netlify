@@ -268,6 +268,22 @@ input, select, textarea, button { min-width: 0; max-width: 100%; }
 .style-preview-copy small, .style-preview-copy strong { min-width: 0; overflow-wrap: anywhere; }
 .style-preview-copy small { color: var(--muted); font-size: 9px; font-weight: 700; }
 .style-preview-copy strong { color: var(--ink); font-size: 12px; }
+/* The theme owns the caption surface. Only the miniature uses the card palette. */
+html[data-theme="dark"] [data-tier-style-preview] {
+  background: var(--theme-surface-muted);
+  border-color: var(--md-sys-color-outline);
+}
+html[data-theme] #tierSettingsForm [data-tier-style-select]:not(:focus) {
+  border-color: var(--md-sys-color-outline);
+}
+html[data-theme] #tierSettingsForm [data-tier-style-select]:disabled {
+  opacity: 1;
+  color: var(--theme-text-muted);
+  -webkit-text-fill-color: currentColor;
+  background-color: var(--theme-surface-muted);
+  border-style: dashed;
+  cursor: not-allowed;
+}
 .style-preview[data-style="forest"] { --tier-preview-background: #17352e; --tier-preview-accent: #df6b4d; --tier-preview-soft: #f3c9ab; }
 .style-preview[data-style="midnight"] { --tier-preview-background: #1a2340; --tier-preview-accent: #78a8f7; --tier-preview-soft: #dae6ff; }
 .style-preview[data-style="ocean"] { --tier-preview-background: #0d3b4c; --tier-preview-accent: #3dc4c5; --tier-preview-soft: #c9f0ea; }

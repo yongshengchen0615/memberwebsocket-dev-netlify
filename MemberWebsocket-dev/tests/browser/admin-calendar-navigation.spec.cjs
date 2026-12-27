@@ -622,6 +622,37 @@ test('AC-DAY-COPY-003: an open day discards stale copied text when booking data 
  expect(reads).toBe(3);
 });
 
+test('AC456-TONE booking calendar keeps pending color and label per item in month and day views', async({page}, info)=>{
+  const {setTheme}=require('./booking-tone.cjs');
+  await open(page,info,'bookingTab');
+  const bookings=['pending','confirmed'].map((status,i)=>({
+    bookingId:'tone-'+status,bookingDate:'2027-01-01',startTime:(10+i)+':00',endTime:(11+i)+':00',
+    memberDisplayName:'同日會員',status
+  }));
+  await page.evaluate(bookings=>window.dispatchEvent(new CustomEvent('member-admin:booking-snapshot',{detail:{bookings}})),bookings);
+  const workspace=page.locator('#bookingOverviewCalendarWorkspace');
+  await workspace.locator('[data-calendar-month-picker]').fill('2027-01');
+  for(const view of ['month','day']){
+    if(view==='day') await workspace.locator('button[data-booking-calendar-date="2027-01-01"]').click();
+    const key=view==='day'?'data-calendar-entry':'data-booking-calendar-id';
+    const pending=workspace.locator('['+key+'="tone-pending"]');
+    const confirmed=workspace.locator('['+key+'="tone-confirmed"]');
+    await expect(pending).toBeVisible();
+    await expect(pending).toContainText('待確認');
+    await expect(pending).toHaveAccessibleName(/待確認/);
+    await expect(confirmed).not.toHaveAttribute('data-booking-tone',/.+/);
+    for(const [theme,color] of [['dark','rgb(43, 38, 23)'],['light','rgb(255, 244, 217)']]){
+      await setTheme(page,theme);
+      for(const width of [320,390,768,1280]){
+        await page.setViewportSize({width,height:900});
+        await expect(pending).toHaveCSS('background-color',color);
+        await expect(confirmed).not.toHaveCSS('background-color',color);
+        await expect(workspace.locator('.admin-calendar-day[data-booking-tone]')).toHaveCount(0);
+      }
+    }
+  }
+});
+
 test('retired cancellation application preserves the original active booking, not a cancellation marker or cancelled slot', async ({page}, info) => {
   await open(page, info, 'bookingTab');
   const rows = [

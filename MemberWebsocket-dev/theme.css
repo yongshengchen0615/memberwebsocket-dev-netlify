@@ -4117,3 +4117,43 @@ html[data-theme] :where(
     font-size: 13px;
   }
 }
+
+/* The rendered record owns the tone. Never infer it from an action,
+   a ticket status, a workload counter or a date containing several rows. */
+[data-booking-tone="pending"] {
+  --booking-tone-bg: var(--theme-warning-soft);
+  --booking-tone-ink: var(--theme-warning-text);
+  --booking-tone-border: #a07923;
+}
+[data-booking-tone="no_show"] {
+  --booking-tone-bg: var(--theme-danger-soft);
+  --booking-tone-ink: var(--theme-danger-text);
+  --booking-tone-border: #b45444;
+}
+html[data-theme="dark"] [data-booking-tone="pending"] { --booking-tone-border: #bd9c48; }
+html[data-theme="dark"] [data-booking-tone="no_show"] { --booking-tone-border: #d27969; }
+
+html[data-theme] [data-booking-tone],
+html[data-theme] #bookingDayModal .booking-item[data-booking-tone],
+html[data-theme] #bookingAdminQueue .booking-admin-booking[data-booking-tone],
+html[data-theme] #memberRecordsList .member-record-item[data-booking-tone],
+html[data-theme] :is(#calendarPanel,#bookingPanel) .calendar-navigation :is(.admin-calendar-booking,.calendar-day-entry)[data-booking-tone] {
+  background-color: var(--booking-tone-bg);
+  border-color: var(--booking-tone-border);
+  color: var(--booking-tone-ink);
+}
+html[data-theme] #memberRecordsList [data-booking-tone] :is(.member-record-category,.member-record-subcategory),
+html[data-theme] .calendar-day-entry[data-booking-tone] small,
+html[data-theme] :is(#bookingAdminQueue,#bookingDayModal) [data-booking-tone]
+  :is(.booking-queue-tone-label,.booking-admin-booking-heading .booking-admin-status:last-child,.booking-item-top .status-badge) {
+  background-color: var(--booking-tone-bg);
+  color: var(--booking-tone-ink);
+  font-weight: 800;
+}
+#bookingAdminQueue .booking-admin-booking[data-booking-tone][open] > summary .booking-queue-tone-label {
+  display: none;
+}
+html[data-theme] :is(#bookingAdminQueue,#bookingDayModal) [data-booking-tone] summary:focus-visible {
+  outline: 2px solid var(--booking-tone-ink);
+  outline-offset: 2px;
+}

@@ -54,6 +54,7 @@
       browserAsset.searchParams.set('activity-exclusive-calendar', '20261226-1');
       browserAsset.searchParams.set('companion-correction', '20261227-1');
       browserAsset.searchParams.set('line-copy-link', '20261212-1');
+      browserAsset.searchParams.set('booking-tone', '20261227-1');
       browserAsset.searchParams.set('root-booking-confirm', '20261213-2');
       browserAsset.searchParams.set('root-booking-reject', '20261213-3');
       browserAsset.searchParams.set('booking-setting-access', '20261214-2');

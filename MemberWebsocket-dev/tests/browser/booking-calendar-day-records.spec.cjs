@@ -8,6 +8,7 @@ if(action==='user.booking.bootstrap'&&payload?.view==='day-history'&&payload.noS
 if(action==='user.booking.no-show-history'){if(window.fixtureHistoryFailOnce){window.fixtureHistoryFailOnce=false;await new Promise((_resolve,reject)=>{window.fixtureRejectHistory=reject;});}return {noShowHistory:{records:window.fixtureMoreRows||[],more:false,nextCursor:null}};}
 if(action==='user.booking.bootstrap')return {noShowHistory:window.fixtureNoShowHistory,serverNow:window.fixtureServerNow||'2026-10-30T00:00:00Z',today:'2026-10-30',bookingRestriction:window.fixtureNoShowPolicy||{restricted:false},settings:{minAdvanceDays:0,maxAdvanceDays:3,bookingNotice:'商家測試預約說明'},services:[],bookings:[
 {bookingId:'today',bookingDate:'2026-10-30',status:'confirmed',startTime:'15:00',endTime:'16:00',startAt:'2026-10-30T15:00:00+08:00',endAt:'2026-10-30T16:00:00+08:00',items:[]},
+...(window.fixtureMixedTones?[{bookingId:'waiting',bookingDate:'2026-10-30',status:'pending',startTime:'17:00',endTime:'17:30',startAt:'2026-10-30T17:00:00+08:00',items:[]}]:[]),
 {bookingId:'tomorrow',bookingDate:'2026-10-31',status:'pending',startTime:'11:00',endTime:'12:00',items:[]},
 ...(window.fixtureNoShowRecords?[{bookingId:'elapsed',bookingDate:'2026-10-30',status:'confirmed',startTime:'07:00',endTime:'07:30',startAt:'2026-10-30T07:00:00+08:00',items:[]},{bookingId:'missed',bookingDate:'2026-10-30',status:window.fixtureRestored?'confirmed':'no_show',noShowAt:'2026-10-30T07:00:00+08:00',adminNote:'內部測試備註',startTime:'06:00',endTime:'06:30',startAt:'2026-10-30T06:00:00+08:00',items:[]}]:[]),
 {bookingId:'old',bookingDate:'2026-09-02',status:'completed',startTime:'11:00',endTime:'12:00',items:[]},
@@ -428,4 +429,36 @@ test('no-show pagination can be retried after browser visibility replaces the pe
  await page.evaluate(()=>window.fixtureRejectHistory(new Error('synthetic disconnected')));
  await expect(page.locator('#bookingNoShowHistoryStatus')).toContainText('請再試一次');await expect(more).toBeEnabled();
  await more.click();await expect(page.locator('[data-no-show-date="2026-09-01"]')).toBeVisible();
+});
+
+test('AC456-TONE member calendar separates each booking, including an unreviewed overdue record',async({page})=>{
+ const {checkTone,setTheme}=require('./booking-tone.cjs');
+ await page.addInitScript(()=>{
+  window.fixtureMixedTones=true;
+  window.fixtureNoShowRecords=true;
+  window.fixtureNoShowPolicy={restricted:false,policy:{enabled:true,thresholdCount:3,lookbackDays:90,durationCount:1,durationUnit:'months',graceMinutes:15}};
+ });
+ await page.goto(base+'/booking/');
+ const day=page.locator('[data-date="2026-10-30"]');
+ await expect(day.locator('.calendar-booking-times small')).toHaveCount(4);
+ await expect(day).not.toHaveAttribute('data-booking-tone',/.+/);
+ await day.click();
+ const row=id=>page.locator('#bookingDayModal [data-booking-id="'+id+'"]');
+ const badge='.booking-item-top .status-badge';
+ await expect(row('elapsed').locator(badge)).toHaveText('無法取消預約');
+ for(const id of ['today','elapsed'])await expect(row(id)).not.toHaveAttribute('data-booking-tone',/.+/);
+ for(const theme of ['light','dark']){
+  await setTheme(page,theme);
+  for(const width of [320,390,768,1280]){
+   await page.setViewportSize({width,height:900});
+   for(const [id,tone] of [['waiting','pending'],['missed','no_show']]){
+    const card=row(id);
+    await checkTone(card,tone,badge,theme,width);
+    await card.locator('.booking-item-top').click();
+    await expect(card.locator('details.booking-history-native')).toHaveAttribute('open','');
+    await checkTone(card,tone,badge,theme,width);
+    await card.locator('.booking-item-top').click();
+   }
+  }
+ }
 });

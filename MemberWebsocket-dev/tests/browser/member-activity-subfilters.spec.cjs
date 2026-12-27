@@ -102,6 +102,28 @@ for (const [device, viewport] of [['desktop',{width:1440,height:1000}],['mobile'
       await info.attach('activity-'+device,{body:await page.screenshot({fullPage:true}),contentType:'image/png'});
     });
 
+    test('AC456-TONE member records follow booking subtype after refresh, independent of cancellation and other records',async({page},info)=>{
+      const {checkTone,setTheme}=require('./booking-tone.cjs');
+      info.activityRows.bookings.push({status:'no_show',title:'過去未到服務',occurredAt:'2026-11-18T08:00:00Z'});
+      await page.evaluate(()=>window.activityRefresh());
+      const records=page.locator('#memberRecordsList');
+      await expect(records.locator('article')).toHaveCount(13);
+      await expect(records.locator('article[data-booking-tone]')).toHaveCount(2);
+      const calls=info.historyCalls.length;
+      await page.locator('[data-record-filter="bookings"]').click();
+      for (const width of (device==='desktop'?[768,1280]:[320,390])) {
+        await page.setViewportSize({width,height:900});
+        for(const theme of ['light','dark']){
+          await setTheme(page,theme);
+          for(const [tone,title] of [['pending','待確認服務'],['no_show','過去未到服務']]){
+            await checkTone(records.locator('article').filter({hasText:title}),tone,'.member-record-subcategory',theme,width);
+          }
+          await expect(records.locator('article:not([data-booking-tone])')).toHaveCount(2);
+        }
+      }
+      expect(info.historyCalls).toHaveLength(calls);
+    });
+
     test('withdrawn application remains original booking; actual cancellation stays administrator history',async({page},info)=>{
       info.activityRows.bookings=[
         {status:'confirmed',cancellationRequestedAt:null,cancellationReviewedAt:'2026-11-17T15:00:00Z',title:'撤回舊申請的預約',occurredAt:'2026-11-17T15:00:00Z'},
