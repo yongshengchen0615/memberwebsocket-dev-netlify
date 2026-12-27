@@ -1899,3 +1899,29 @@ test('PostgreSQL 17 AC-952-OA-PREARM exact member request binds in the enqueue t
  assert.equal(await q(a,"select count(*)::int v from platform_private.mobilerun_booking_relay_jobs where status='queued' and submission_binding is null"),5);
  assert.equal(await q(a,`select count(*)::int v from ${schema}.notice_outbox`),0);
 });
+
+test('PostgreSQL 17 AC-952-PLAN-DB ordinary schedule cannot borrow the retired switch, sent payload or trial binding',async t=>{
+ const {a,q,jobs,untouched}=await supervisedOaFixture(t,4);
+ // A trial comparison may be present immediately after a supervised submission.
+ // It is not an ordinary capture entitlement, even before the retention cutoff.
+ const facts=()=>q(a,`select jsonb_agg(jsonb_build_array(status,event_payload is not null,submission_binding is not null)
+   order by array_position($1::uuid[],id)) v from platform_private.mobilerun_booking_relay_jobs
+   where id=any($1::uuid[])`,[jobs]);
+ assert.deepEqual(await facts(),jobs.map(()=>['sent',false,true]));
+ const disabled=async()=>{
+  assert.equal(await q(a,'select platform_private.mobilerun_reply_settings_write($1,true,60,null,null) v',[tenant]),null);
+  assert.equal(await q(a,'select platform_private.mobilerun_reply_plan_due() v'),0);
+  assert.equal(await q(a,'select platform_private.mobilerun_reply_plan_warm() v'),false);
+  assert.equal(await q(a,'select platform_private.mobilerun_reply_next_due_tenant() v'),null);
+  assert.equal(await q(a,'select count(*)::int v from platform_private.mobilerun_reply_settings where enabled'),0);
+  assert.equal(await q(a,'select count(*)::int v from platform_private.mobilerun_reply_scans'),0);
+  await untouched();
+ };
+ await disabled();
+ for(const [i,n] of [30,32,60,120].entries()){
+  await a.query("update platform_private.mobilerun_booking_relay_jobs set updated_at=clock_timestamp()-make_interval(mins=>$2) where id=$1",[jobs[i],n]);
+ }
+ await a.query('select platform_private.mobilerun_oa_prune()');
+ assert.deepEqual(await facts(),jobs.map((_,i)=>['sent',false,i===0]));
+ await disabled();
+});
