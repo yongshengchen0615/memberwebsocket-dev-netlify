@@ -29,7 +29,7 @@ function harness() {
     setAttribute(name,value){this[name]=value;}
   }
   const els={bookingDateTechnicianFilter:new Element('fieldset'),
-    bookingDateTechnicianChoices:new Element('div'),bookingDateTechnicianLimit:new Element('p'),
+    bookingDateTechnicianChoices:new Element('div'),bookingDateLegacyBenefitNote:new Element('p'),bookingDateTechnicianLimit:new Element('p'),
     bookingDateTechnicianClear:new Element('button')};
   const first = source.indexOf('  function updateDateFilterRoster(');
   const last = source.indexOf('  function renderCalendar()', first);
@@ -200,6 +200,42 @@ test('AC505-HINT: grant state controls benefit note without replacing technician
   h.update({primaryTechnicianIds:[],requirePrimaryTechnician:false});
   h.api.renderDateFilter();
   assert.equal(note(),null,'no configured technician must not show benefit note');
+});
+
+test('AC505-HINT legacy scalar applies the note without restructuring the checkbox track',()=>{
+  const h=harness();
+  const choices=h.els.bookingDateTechnicianChoices;
+  const note=h.els.bookingDateLegacyBenefitNote;
+  h.update({primaryTechnicianId:'a',requirePrimaryTechnician:true});
+  h.window.BusinessContext={allows:()=>true};
+  h.api.renderDateFilter();
+  const original=choices.querySelector('input');
+  assert.equal(original.checked,true);
+  assert.equal(original.disabled,true);
+  assert.equal(note.hidden,false);
+  assert.equal(note.textContent,'須預約活動專屬技師，才可使用活動優惠、票券及集點權益。');
+  assert.equal(choices.children[0].tagName,'label');
+  h.update({primaryTechnicianId:'a',requirePrimaryTechnician:false});
+  h.api.renderDateFilter();
+  assert.equal(choices.querySelector('input'),original);
+  assert.equal(original.checked,false);
+  assert.equal(original.disabled,false);
+  h.state.dateFilterSelected.add('c');
+  h.window.BusinessContext={allows:()=>undefined};
+  h.api.renderDateFilter();
+  assert.equal(note.hidden,true);
+  assert.equal(note.textContent,'');
+  assert.equal(choices.querySelectorAll('input').find(x=>x.value==='c').checked,true);
+  h.window.BusinessContext={allows:()=>false};
+  h.api.renderDateFilter();
+  assert.equal(note.hidden,true);
+  h.window.BusinessContext={allows:()=>true};
+  h.update({primaryTechnicianId:'',requirePrimaryTechnician:false});
+  h.api.renderDateFilter();
+  assert.equal(note.hidden,true);
+  h.update({primaryTechnicianId:'a',requirePrimaryTechnician:true},[h.technicians[2]]);
+  h.api.renderDateFilter();
+  assert.equal(note.hidden,true);
 });
 
 const normalService='20000000-0000-4000-8000-000000000011';

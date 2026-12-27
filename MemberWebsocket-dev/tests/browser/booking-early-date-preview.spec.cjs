@@ -1254,6 +1254,7 @@ for (const [width,optional,mode] of [[320,false,'all'],[1280,true,'all'],[390,fa
     const choices=page.locator('#bookingDateTechnicianChoices');
     await expect(choices.locator('input[value="tech-foot"]')).toBeVisible();
     const note=choices.locator('.booking-date-technician-benefit-note');
+    await expect(page.locator('#bookingDateLegacyBenefitNote')).toBeHidden();
     if(mode==='none'||mode==='unconfigured') await expect(note).toHaveCount(0);
     else {
       const activity=choices.locator('[data-date-staff-group="activity"]');
@@ -1320,6 +1321,44 @@ test('AC505-HINT: missing and refreshed merchant grants never show unauthorized 
    await expect(other).toBeChecked();
    await expect(other).toHaveAttribute('data-hint-fixture-identity','original');
  }finally{h.contextHold.release();h.hold.release();}
+});
+
+for(const [width,optional,granted] of [[320,false,true],[1280,true,true],[390,false,false]]) test('AC505-HINT legacy scalar '+width+' '+optional+' '+granted,async({page})=>{
+ await page.setViewportSize({width,height:844});
+ const h=await fixture(page,{technicianFilter:true,primaryDateStaffFilter:true,optionalPrimary:optional,pointsPreview:granted,benefitGrant:granted,activityPreview:granted});
+ try{
+  h.hold.release();
+  const filter=page.locator('#bookingDateTechnicianFilter');
+  const choices=filter.locator('#bookingDateTechnicianChoices');
+  const note=filter.locator('#bookingDateLegacyBenefitNote');
+  const primary=choices.locator('input[value="tech-foot"]');
+  await expect(primary).toBeVisible();
+  await expect(choices.locator('[data-date-staff-group="activity"]')).toHaveCount(0);
+  await expect(primary.locator('..')).toContainText('活動專屬技師');
+  if(optional){await expect(primary).toBeEnabled();await expect(primary).not.toBeChecked();}
+  else{await expect(primary).toBeDisabled();await expect(primary).toBeChecked();}
+  if(granted){
+    await expect(note).toHaveText('須預約活動專屬技師，才可使用活動優惠、票券及集點權益。');
+    for(const colorScheme of ['light','dark']){
+      await page.emulateMedia({colorScheme});
+      await expect(page.locator('html')).toHaveAttribute('data-theme',colorScheme);
+      await expect(note).toBeVisible();
+      expect(await note.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+    }
+  }else await expect(note).toBeHidden();
+  if(optional){
+   const other=choices.locator('input[value="tech-body"]');
+   await other.check();
+   await expect(other).toBeChecked();
+   await page.locator('#calendarGrid [data-date="'+h.open+'"]').click();
+   await page.locator('#startDayBookingButton').click();
+   const first=page.locator('.participant-card[data-participant-index="0"] .participant-technician-field select');
+   await expect(first).toBeEnabled();
+   await first.selectOption('tech-body');
+   await expect(first).toHaveValue('tech-body');
+  }
+  expect(h.requests.filter(x=>/user\.booking\.(?:group\.)?(?:create|update|cancel)|user\.booking\.receipt\.(?:prepare|finalize|cancel)/.test(x.action))).toHaveLength(0);
+ }finally{h.hold.release();}
 });
 
 test('AC448-POINT-06 real mobile item badges and separately positioned preview follow actual designated technician',async({page})=>{
