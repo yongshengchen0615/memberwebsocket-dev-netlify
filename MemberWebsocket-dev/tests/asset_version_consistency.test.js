@@ -41,6 +41,7 @@ test('shared membership assets use one cache version across every client entry',
   const userTourPages = ['member/index.html', 'points/index.html', 'event/index.html', 'calendar/index.html', 'booking/index.html'];
   for (const relativePath of userTourPages) {
     const html = read(relativePath);
+    assert.match(html,/user-tour\.js[^"]+tier-disclosure=20261227-1/,relativePath+' nested tier practice cache');
     assert.match(html,/user-tour\.js[^"]+exclusive-practice=20261227-1/,relativePath+' exclusive tour cache');
     assert.match(html,/user-practice\.js[^"]+exclusive-practice=20261227-1/,relativePath+' exclusive practice cache');
     if (relativePath === 'booking/index.html') {
