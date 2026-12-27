@@ -1,3 +1,6 @@
+import {relayHeading,relayTextSha256} from './display-reference.mjs';
+import {validRelayDestination} from '../_shared/mobilerun-route-input.mjs';
+
 // Native authenticated AndroidState, not generated task output. No screen
 // contents or member data leave these helpers.
 const LINE='jp.naver.line.android';
@@ -105,7 +108,7 @@ function readScreen(state,chat,onInvalid){
     if([...quotes,...texts].some(n=>viewports.get(n)?.unknown))return reject('viewport_unknown');
     const direction=rowDirection(bounds,quotes,texts,screen);
     if(!direction){unknownDirections++;continue;}
-    rows.push({bounds,direction,quotes,texts});
+    rows.push({node,bounds,direction,quotes,texts});
   }
   return {...view,rows,nativeRows,unknownDirections,quoteHits:visibleQuoteHits,nodes};
 }
@@ -255,3 +258,110 @@ export function nativeQuoteOriginal(state,chat,ref,target){
 
 // A same-room queue exception must use a freshly read native header, not a model echo.
 export const nativeRoomMatches=(state,chat)=>readScreen(state,chat)!==null;
+
+// The OA description can be clipped even when its native child contains
+// the full text. Neither the preview nor its display name identifies a room.
+function oaQuotePreview(quote,reply,anchor,original){
+  if(quote.children?.length!==1||quote.children[0]!==anchor||
+     (quote.text!=null&&quote.text!=='')||
+     quote.className!=='android.widget.LinearLayout'||anchor.className!=='android.widget.TextView'||
+     reply.className!=='android.widget.TextView'||quote.contentDescription!==reply.contentDescription||
+     /…|\.\.\./u.test(original)||!/\n預約項目：[^\n]+\n預約技師：[^\n]+$/u.test(original))return false;
+  const description=Array.from('回覆預約通知用的訊息。預約通知用的原始訊息：'+original);
+  return description.length>120&&quote.contentDescription===description.slice(0,119).join('')+'…';
+}
+
+// A structural filter, never a receipt or an authorization. The caller must
+// supply the actual sent originals from a trusted source, NOT rebuild them
+// from today's profile or from the UI. Nothing here taps, sends or wakes.
+// The retired recognition worker has no path to consume these hints.
+export function nativeQuoteSourceHints(state,chat,sources){
+  return readQuoteRows(state,chat,sources,false).map(row=>row.reference);
+}
+
+// For a sent job the original is already cleared. Collect an untrusted
+// observation from the native tree, never from a reconstructed booking.
+// A digest only becomes comparable in the private SQL check against the
+// original submission, route and task. Never log or persist this output.
+export async function nativeSubmissionDigests(state,chat,references){
+  if(!Array.isArray(references)||references.length>20)return [];
+  const rows=readQuoteRows(state,chat,references.map(reference=>({reference})),true);
+  return Promise.all(rows.map(async ({reference,original})=>({
+    reference,messageSha256:await relayTextSha256(original),
+  })));
+}
+
+function readQuoteRows(state,chat,sources,observe){
+  if(!validRelayDestination(chat)||!Array.isArray(sources)||!sources.length||sources.length>20)return [];
+  const view=readScreen(state,chat);
+  if(!view)return [];
+  const possible=view.nodes.filter(n=>potentiallyVisible(view,n));
+  if(possible.filter(n=>resource(n,'header_title')).length!==1)return [];
+  const quotes=possible.filter(n=>resource(n,'chat_ui_replied_original'));
+  const quoteParts=new Map(quotes.map(node=>[node,descendants(node)]));
+  // A second copy of the only full text invalidates an OA preview even
+  // when the duplicate is detached from a visible quote or clipped out.
+  const contents=view.nodes.filter(n=>resource(n,'chat_ui_content_text'));
+  const bodies=possible.filter(n=>resource(n,'chat_ui_message_text'));
+  const rows=possible.filter(n=>resource(n,'chat_ui_row_text_message'));
+  const inside=(node,parent)=>{
+    const bounds=bounded(node,view.screen);
+    return bounds&&contained(bounds,parent)&&withinViewport(view,node,bounds);
+  };
+  const obstacles=[...rows,...quotes,...bodies];
+  const byHeading=new Map();
+  for(const source of sources){
+    const {reference,original}=source??{};
+    const heading=relayHeading({eventKind:'created',replyReference:reference});
+    if(!heading)return [];
+    const code=heading.slice('預約識別碼：'.length,-2);
+    // A duplicate or malformed source must not make another one appear unique.
+    if(byHeading.has(code))byHeading.set(code,null);
+    else byHeading.set(code,{reference,original,heading});
+  }
+  const matches=[];
+  for(const [code,source] of byHeading){
+    if(!source)continue;
+    const {heading,reference}=source;
+    // Count ambiguous, clipped and contradictory observations before
+    // evaluating reply wording. An adjacent ordinary message cannot qualify.
+    const cites=text=>typeof text==='string'&&text.includes(code);
+    const hits=quotes.filter(q=>quoteParts.get(q)?.some(n=>cites(n.text)||cites(n.contentDescription)));
+    const described=bodies.filter(n=>cites(n.contentDescription));
+    if(hits.length!==1||described.length!==1)continue;
+    const quote=hits[0],reply=described[0];
+    const owners=view.rows.filter(row=>row.quotes.includes(quote)||row.texts.includes(reply));
+    if(owners.length!==1)continue;
+    const [row]=owners;
+    if(row.direction!=='incoming'||row.quotes.length!==1||row.quotes[0]!==quote||
+      row.texts.length!==1||row.texts[0]!==reply||!withinViewport(view,row.node,row.bounds)||
+      !inside(quote,row.bounds)||!inside(reply,row.bounds)||quote.boundsInScreen.bottom>reply.boundsInScreen.top)continue;
+    if(aligned(quote.boundsInScreen,view.screen)!=='incoming'||
+       aligned(reply.boundsInScreen,view.screen)!=='incoming'||
+       !['確認預約','預約成功'].includes(reply.text))continue;
+    // Accept only a single complete dedicated source. No inferred prefix,
+    // substring classification, extra forwarding label or other visible text.
+    const content=quoteParts.get(quote).filter(n=>resource(n,'chat_ui_content_text'));
+    if(content.length>1)continue;
+    const anchor=content[0]??quote;
+    if(observe&&!content.length)continue;
+    const original=observe?anchor.text:source.original;
+    if(!exactLine(original,code)||!original.isWellFormed()||!original.startsWith(heading+'預約日期：')||
+       anchor.text!==original||!inside(anchor,quote.boundsInScreen))continue;
+    const clipped=reply.contentDescription!==original;
+    if(clipped&&(!oaQuotePreview(quote,reply,anchor,original)||
+      contents.some(n=>n!==anchor&&(cites(n.text)||cites(n.contentDescription)))))continue;
+    if(descendants(row.node).some(n=>(n!==anchor&&n!==reply&&n.text)||
+      (n!==reply&&!(clipped&&n===quote)&&n.contentDescription)))continue;
+    // An obscured unrelated quote with known, disjoint bounds does not
+    // invalidate every other row. Unknown geometry is never proof of separation.
+    if(obstacles.some(n=>{
+      if(n===row.node||n===quote||n===reply)return false;
+      const b=n.boundsInScreen;
+      return !b||![b.left,b.top,b.right,b.bottom].every(Number.isSafeInteger)||
+        !validArea(b)||intersects(b,row.bounds);
+    }))continue;
+    matches.push({reference,original});
+  }
+  return matches;
+}
