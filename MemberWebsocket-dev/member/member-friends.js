@@ -31,6 +31,39 @@
   let generation = 0;
   let pending = '';
   let busy = false;
+  let practice = null;
+  let suppressPracticeCloseFocus = false;
+  const practiceValid = () => Boolean(practice&&active&&practice.scope===active.scope&&practice.scope===scope(session())&&practice.scopeValid()&&!document.body.hasAttribute('data-member-idle-locked'));
+  function startPractice(scopeValid){
+    if(practice||dialog.open||busy||trigger.hidden||!validSession()||typeof scopeValid!=='function'||!scopeValid()||document.body.hasAttribute('data-member-idle-locked'))return false;
+    practice={scope:active.scope,scopeValid,rows:[
+      {memberCode:'PRACTICE-IN',displayName:'練習好友（收到邀請）',status:'pending',incoming:true},
+      {memberCode:'PRACTICE-EXISTING',displayName:'練習好友（已加入）',status:'accepted'}
+    ]};return true;
+  }
+  function stopPractice(){if(!practice)return;
+    // The native dialog emits close asynchronously. A whole-page tutorial
+    // exit restores the tutorial opener, not the child dialog's opener.
+    if(dialog.open&&window.NativePagePractice?.active?.())suppressPracticeCloseFocus=true;
+    practice=null;hide();window.NativePagePractice?.refresh?.();}
+  function practiceRequest(operation,code){
+    if(!practiceValid()){stopPractice();throw Error('教學已結束。');}
+    if(operation==='list')return {friends:practice.rows.map(row=>({...row}))};
+    const existing=practice.rows.find(row=>row.memberCode===code);
+    if(operation==='lookup'){
+      if(code!=='PRACTICE-NEW')throw Error('找不到這位會員。請使用練習會員編號 PRACTICE-NEW。');
+      return {memberCode:code,displayName:'練習好友'};
+    }
+    if(operation==='request'&&code==='PRACTICE-NEW'){
+      if(!existing)practice.rows.push({memberCode:code,displayName:'練習好友',status:'pending',incoming:false});
+      return {status:existing?.status||'pending',alreadyApplied:Boolean(existing)};
+    }
+    if(!existing)throw Error('目前沒有這筆練習好友資料。');
+    if(operation==='accept'&&existing.status==='pending'&&existing.incoming===true){existing.status='accepted';existing.incoming=false;return {status:'accepted'};}
+    if(operation==='block'&&existing.status!=='blocked'){existing.status='blocked';existing.incoming=false;return {status:'blocked'};}
+    if(operation==='remove'){practice.rows=practice.rows.filter(row=>row!==existing);return {status:'removed'};}
+    throw Error('目前不能執行這項練習操作。');
+  }
   const session = () => window.MemberSystem?.getSession?.('member');
   const scope = s => JSON.stringify([s?.idToken || '',s?.config?.business || '',
     window.BusinessContext?.slug || '',window.BusinessContext?.generation || 0]);
@@ -58,10 +91,11 @@
   }
   function validSession() {
     const s = session();
-    if (!active || !s?.idToken || scope(s) !== active.scope) return null;
+    if (!active || !s?.idToken || scope(s) !== active.scope || practice&&!practiceValid()) return null;
     return s;
   }
   async function request(s, operation, code) {
+    if(practice)return practiceRequest(operation,code);
     return await window.MemberSystem.request(s.config,'member',s.idToken,'member.friend.'+operation,
       code ? {memberCode:code} : undefined);
   }
@@ -107,7 +141,7 @@
       items.push(item);
     }
     list.replaceChildren(...items);
-    listStatus.textContent = items.length ? '' : '目前沒有好友或待處理的邀請。';
+    listStatus.textContent = practice?'教學模式・練習會員編號：PRACTICE-NEW。所有好友操作皆為模擬。':items.length ? '' : '目前沒有好友或待處理的邀請。';
   }
   async function refresh(s, current) {
     if (retry) retry.hidden = true;
@@ -124,6 +158,7 @@
   }
   async function perform(work) {
     if (busy || !dialog.open) return;
+    if(practice&&!practiceValid()){stopPractice();return;}
     const s = validSession();
     if (!s) { hide(); trigger.hidden=true; return; }
     const run = generation;
@@ -181,6 +216,7 @@
     if (button) void mutate(button.dataset.operation,button.dataset.memberCode);
   });
   trigger.addEventListener('click',()=>{
+    if(practice&&!practiceValid()){stopPractice();return;}
     if (trigger.hidden || dialog.open || !validSession()) return;
     window.MemberReferral?.close();
     clear();
@@ -189,9 +225,10 @@
     void perform(refresh);
   });
   dialog.addEventListener('close',()=>{
+    const suppressFocus=suppressPracticeCloseFocus;suppressPracticeCloseFocus=false;
     if (dialog.open) return;
-    clear();
-    if (!trigger.hidden && validSession()) trigger.focus();
+    practice=null;clear();window.NativePagePractice?.refresh?.();
+    if (!suppressFocus&&!trigger.hidden && validSession()) trigger.focus();
   });
   window.addEventListener('member-profile-ready',event=>{
     const profile = event.detail?.profile;
@@ -201,12 +238,16 @@
       && (!profile.status || profile.status==='active'));
     const next = ready ? {person:profile.lineUserId,scope:scope(s),
       ownCodes:[codeFor(profile.memberCode),codeFor(profile.inviteCode)]} : null;
-    if (active?.person!==next?.person || active?.scope!==next?.scope) hide();
+    if (active?.person!==next?.person || active?.scope!==next?.scope){practice=null;hide();}
     active = next;
     if (rewardHint) rewardHint.hidden = !ready || profile.referralRewardsEnabled === false ||
       window.BusinessContext?.allows?.('events') === false;
     trigger.classList.toggle('hidden',!ready);
     trigger.hidden = !ready;
   });
-  window.addEventListener('pagehide',hide);
+  window.addEventListener('pagehide',()=>{practice=null;hide();});
+  {
+     window.MemberNativeFriendsPractice=Object.freeze({start:startPractice,stop:stopPractice,active:()=>Boolean(practice),canEnter:()=>!busy&&!dialog.open});
+    for(const event of ['member:access-ended','business:features-changed'])window.addEventListener(event,stopPractice);
+  }
 })();

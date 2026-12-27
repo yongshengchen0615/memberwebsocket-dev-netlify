@@ -82,6 +82,7 @@
       setExpanded(section, getOpen() === category);
 
       trigger.addEventListener('click', () => {
+        if(trigger.isConnected===false)return;
         const next = getOpen() === category ? '' : category;
         setOpen(next);
         sections.forEach((item) => setExpanded(item, item.dataset.serviceCategory === next));
@@ -198,5 +199,8 @@
     render();
   }
 
-  window.BookingServiceCategoryPicker = { enhance, scrollToStart, mountEditableRows };
+  window.BookingServiceCategoryPicker = { enhance, scrollToStart, mountEditableRows,
+    capturePracticeView:()=>[...openByParticipant.entries()],
+    restorePracticeView:(entries=[])=>{scrollSequence++;openByParticipant.clear();for(const [key,value] of entries)openByParticipant.set(key,value);}
+  };
 })();

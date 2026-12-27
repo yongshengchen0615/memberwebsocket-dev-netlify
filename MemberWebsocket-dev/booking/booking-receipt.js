@@ -29,6 +29,8 @@
     featureGeneration: 0,
     ticketsLoading: false,
     busy: false,
+    practiceGeneration: 0,
+    validatePracticeTickets: null,
     listReads: new Map(),
     listGeneration: 0,
     listMemberId: '',
@@ -41,6 +43,10 @@
   let modeLocationGeneration = 0;
   let modeLocationPending = null;
   let snapshotModeActive = false;
+  let practiceModeReady=false;
+  const currentPracticeGeneration=()=>window.NativeBookingPractice?.generation?.()||0;
+  const validReceiptPractice=()=>Boolean(state.practiceGeneration&&state.practiceGeneration===currentPracticeGeneration()&&window.NativeBookingPractice?.valid?.());
+  const receiptVisible=()=>{const modal=document.getElementById('bookingReceiptModal');return Boolean(modal&&!modal.classList.contains('hidden'));};
 
   function freshModeLocation() {
     const fix = modeLocation;
@@ -69,6 +75,7 @@
   }
 
   function beginSnapshotMode({ includeHistory = false } = {}) {
+    if(window.NativeBookingPractice?.active?.())return beginNativeSnapshotMode(includeHistory);
     if (includeHistory) {
       snapshotModeActive = true;
       state.listReads.delete('linked-snapshot');
@@ -109,7 +116,23 @@
     return pending;
   }
 
+  async function beginNativeSnapshotMode(includeHistory){
+    const practice=currentPracticeGeneration();if(!practice||!window.NativeBookingPractice?.valid?.())return null;
+    const generation=++modeLocationGeneration;practiceModeReady=false;modeLocation=null;modeLocationRequired=null;
+    if(includeHistory){snapshotModeActive=true;state.listReads.delete('linked-snapshot');}
+    reportModeLocation('checking');
+    try{
+      const policy=await loadSnapshotPolicy(includeHistory);
+      if(practice!==currentPracticeGeneration()||!window.NativeBookingPractice?.valid?.()||generation!==modeLocationGeneration)return null;
+      if(!policy)throw new Error('目前無法確認店家的快照設定。');
+      modeLocationRequired=policy.snapshotLocationRequired===true;
+      if(modeLocationRequired&&includeHistory){reportModeLocation('error','教學模式・請按重新定位練習，不會讀取實際位置。');return null;}
+      practiceModeReady=true;reportModeLocation(modeLocationRequired?'ready':'optional');return null;
+    }catch(error){if(practice===currentPracticeGeneration()&&generation===modeLocationGeneration)reportModeLocation('error',error?.message||'目前無法確認快照定位設定。');throw error;}
+  }
+
   function endSnapshotMode() {
+    practiceModeReady=false;
     ++modeLocationGeneration;
     modeLocation = null;
     modeLocationRequired = null;
@@ -189,10 +212,12 @@
       if (!state.busy) showAcceptedPhoto('已恢復原照片，確認清楚後可送出。');
     });
     modal.querySelector('#bookingReceiptDiscard').addEventListener('click', discardPhoto);
+    modal.querySelector('#bookingReceiptFile').addEventListener('click',event=>{if(state.practiceGeneration){event.preventDefault();if(validReceiptPractice())capturePracticeReceipt();}});
     modal.querySelector('#bookingReceiptFile').addEventListener('change', event => {
       const file = event.target.files?.[0];
       event.target.value = '';
-      if (state.busy || !file) return;
+      if(state.practiceGeneration){if(validReceiptPractice())capturePracticeReceipt();return;}
+      if (!receiptVisible()||state.busy || !file) return;
       stopCamera();
       acceptFile(file);
     });
@@ -232,6 +257,7 @@
     state.cameraReady = false;
     state.snapshotAuthorizing = false;
     if (!preserveSnapshotAuthorization) {
+      state.validatePracticeTickets = null;
       state.snapshotReady = false;
       state.location = null;
     }
@@ -285,13 +311,16 @@
     if (opener?.isConnected && opener.getClientRects().length) opener.focus({ preventScroll: true });
     state.selectedBookingId = '';
     state.selectedExpectedUpdatedAt = '';
+    state.practiceGeneration=0;
   }
 
   function openModal(bookingId, expectedUpdatedAt, accessible = false, options = {}) {
+    if(window.NativeBookingPractice?.active?.()&&!window.NativeBookingPractice?.valid?.())return;
     const modal = ensureModal();
     window.dispatchEvent(new Event('booking:receipt-dialog-opening'));
     state.opener = document.activeElement;
     resetModalState();
+    state.practiceGeneration=currentPracticeGeneration();
     state.accessible = accessible;
     state.ticketGeneration += 1;
     state.ticketsLoading = false;
@@ -310,7 +339,7 @@
       shell.inert = true;
     }
     if (options?.skipCamera !== true) {
-      void window.BookingSystem.ensureBookingStorageSdk?.().catch(() => {});
+      if(!state.practiceGeneration)void window.BookingSystem.ensureBookingStorageSdk?.().catch(() => {});
       void startCamera();
     }
   }
@@ -380,6 +409,7 @@
   }
 
   async function authorizeSnapshot(start = true) {
+    if(state.practiceGeneration){if(!validReceiptPractice()||!practiceModeReady)return false;state.location=null;state.snapshotReady=true;const input=document.getElementById('bookingReceiptFile');if(input)input.disabled=false;if(start)void startCamera();return true;}
     if (state.snapshotAuthorizing) return false;
     state.snapshotAuthorizing = true;
     const generation = state.photoGeneration;
@@ -409,6 +439,7 @@
   }
 
   function openAccessible() {
+    if(window.NativeBookingPractice?.active?.()&&!window.NativeBookingPractice?.valid?.())return Promise.resolve(false);
     if (!snapshotModeAllowed()) return Promise.resolve(false);
     openModal('', '', true, { skipCamera: true });
     return authorizeSnapshot().then(ready => {
@@ -418,7 +449,8 @@
   }
 
   async function loadSnapshotTickets() {
-    const generation = state.ticketGeneration;
+    const generation = ++state.ticketGeneration;
+    state.validatePracticeTickets = null;
     state.ticketsLoading = true;
     const fields = document.getElementById('snapshotTicketFields');
     fields.classList.remove('hidden'); fields.disabled = true;
@@ -595,29 +627,36 @@
             : '尚未選擇票券；可只送出收據，無需事先預約。' + limits + '。';
         }
       }
-      // A reloaded catalog may lower the limit while prior choices remain checked.
-      // Do not silently keep an over-budget, over-limit selection.
-      for (const checkbox of [...choices.querySelectorAll('[data-snapshot-id]:checked')]) {
-        const picked = [...choices.querySelectorAll('[data-snapshot-id]:checked')];
-        const pointPicks = picked.filter(input => input.dataset.snapshotKind === 'points');
-        const eventPicks = picked.filter(input => input.dataset.snapshotKind === 'event');
-        const pointSum = new Map();
-        for (const input of pointPicks) {
-          const ticket = itemByKey.get('points:' + input.dataset.snapshotId);
-          const key = String(ticket?.cardId || ticket?.cardTitle || ticket?.selectionId);
-          pointSum.set(key, (pointSum.get(key) || 0) + Math.max(0, Number(ticket?.pointCost) || 0));
+      // The same budget and daily limits apply after a catalog refresh and
+      // at practice submit, even if the browser restored an old selection.
+      function reconcileSelections() {
+        let valid = true;
+        for (const checkbox of [...choices.querySelectorAll('[data-snapshot-id]:checked')]) {
+          const picked = [...choices.querySelectorAll('[data-snapshot-id]:checked')];
+          const pointPicks = picked.filter(input => input.dataset.snapshotKind === 'points');
+          const eventPicks = picked.filter(input => input.dataset.snapshotKind === 'event');
+          const pointSum = new Map();
+          for (const input of pointPicks) {
+            const ticket = itemByKey.get('points:' + input.dataset.snapshotId);
+            const key = String(ticket?.cardId || ticket?.cardTitle || ticket?.selectionId);
+            pointSum.set(key, (pointSum.get(key) || 0) + Math.max(0, Number(ticket?.pointCost) || 0));
+          }
+          const item = itemByKey.get(String(checkbox.dataset.snapshotKind) + ':' + checkbox.dataset.snapshotId);
+          const cardKey = String(item?.cardId || item?.cardTitle || item?.selectionId);
+          const overBudget = checkbox.dataset.snapshotKind === 'points' &&
+            (pointSum.get(cardKey) || 0) > Math.max(0, Number(item?.pointBalance) || 0);
+          if (item?.selectable !== true || overBudget || (checkbox.dataset.snapshotKind === 'points' && pointLimit > 0 && pointPicks.length > pointRemaining) ||
+              (checkbox.dataset.snapshotKind === 'event' && eventLimit > 0 && usedEventsToday + eventPicks.length > eventLimit)) {
+            valid = false;
+            checkbox.checked = false;
+            resetTicketRequest();
+          }
         }
-        const item = itemByKey.get(String(checkbox.dataset.snapshotKind) + ':' + checkbox.dataset.snapshotId);
-        const cardKey = String(item?.cardId || item?.cardTitle || item?.selectionId);
-        const overBudget = checkbox.dataset.snapshotKind === 'points' &&
-          (pointSum.get(cardKey) || 0) > Math.max(0, Number(item?.pointBalance) || 0);
-        if (overBudget || (checkbox.dataset.snapshotKind === 'points' && pointLimit > 0 && pointPicks.length > pointRemaining) ||
-            (checkbox.dataset.snapshotKind === 'event' && eventLimit > 0 && usedEventsToday + eventPicks.length > eventLimit)) {
-          checkbox.checked = false;
-          resetTicketRequest();
-        }
+        renderBookings();
+        return valid;
       }
-      renderBookings();
+      if (state.practiceGeneration) state.validatePracticeTickets = reconcileSelections;
+      reconcileSelections();
     } catch (error) {
       if (generation === state.ticketGeneration) {
         choices.textContent = error?.message || '無法讀取票券，可只送收據或關閉後重試。';
@@ -637,6 +676,7 @@
   }
 
   async function openAccessibleE2ESnapshot(blob) {
+    if(window.NativeBookingPractice?.active?.())throw new Error('教學模式不會上傳真實收據。');
     const testSessionToken = window.TestModeClient?.getSessionToken?.();
     if (!testSessionToken) throw Object.assign(new Error('只有有效測試 Session 可以使用 E2E 收據快照。'), { code: 'TEST_SESSION_REQUIRED' });
     if (!(blob instanceof Blob)) throw Object.assign(new Error('E2E 收據快照格式不正確。'), { code: 'E2E_RECEIPT_SNAPSHOT_REQUIRED' });
@@ -654,7 +694,9 @@
   }
 
   async function startCamera() {
+    if(!receiptVisible())return;
     stopCamera();
+    if(state.practiceGeneration){if(!validReceiptPractice())return;const capture=document.getElementById('bookingReceiptCapture');setCameraVisible(false);state.cameraReady=true;if(capture){capture.disabled=false;capture.textContent='拍攝收據';}setMessage('教學模式・按拍攝收據或選擇圖片會顯示範例收據，不會開啟相機或讀取相片。');return;}
     const generation = state.cameraGeneration;
     const video = document.getElementById('bookingReceiptCamera');
     const capture = document.getElementById('bookingReceiptCapture');
@@ -772,7 +814,17 @@
     reader.readAsDataURL(file);
   }
 
+  function capturePracticeReceipt(){
+    if(!validReceiptPractice()||!receiptVisible()||(state.accessible&&!state.snapshotReady))return;
+    const canvas=document.createElement('canvas');canvas.width=320;canvas.height=420;const ctx=canvas.getContext('2d');if(!ctx){setMessage('目前無法顯示範例收據，請稍後再試。',true);return;}
+    ctx.fillStyle='#fff';ctx.fillRect(0,0,320,420);ctx.fillStyle='#111';ctx.font='bold 24px sans-serif';ctx.fillText('教學範例收據',45,60);ctx.font='18px sans-serif';ctx.fillText('僅供練習，不會送出',35,110);ctx.fillText('服務項目：範例',35,160);ctx.fillText('金額 NT$ 800',35,210);
+    const generation=++state.photoGeneration,practice=state.practiceGeneration;
+    canvas.toBlob(blob=>{if(!blob||generation!==state.photoGeneration||practice!==state.practiceGeneration||!validReceiptPractice()||!receiptVisible())return;acceptFile(new File([blob],'教學範例收據.png',{type:'image/png'}));},'image/png');
+  }
+
   function captureFrame() {
+    if(!receiptVisible())return;
+    if(state.practiceGeneration){if(!validReceiptPractice())return;if(!state.cameraReady){void startCamera();return;}capturePracticeReceipt();return;}
     if (state.busy) return;
     if (state.accessible && !state.snapshotReady) { void authorizeSnapshot(); return; }
     if (!state.cameraReady) {
@@ -886,11 +938,27 @@
   }
 
   async function submitReceipt() {
+    if(!receiptVisible())return;
+    if(window.NativeBookingPractice?.active?.()&&!validReceiptPractice())return;
     if (state.accessible && !snapshotModeAllowed()) return;
     if (state.busy || !state.photoCanSubmit || !state.selectedFile || (!state.selectedBookingId && !state.accessible)) return;
     if (state.accessible && state.ticketsLoading) { setMessage('票券仍在讀取中，請稍候。', true); return; }
     const currentSession = session();
     if (!currentSession) return setMessage('登入狀態已失效，請重新整理後再試。', true);
+    if (state.practiceGeneration) {
+      if (!validReceiptPractice() || (state.accessible && !practiceModeReady)) return;
+      const selected = [...document.querySelectorAll('[data-snapshot-id]:checked')];
+      if (selected.length && (!state.validatePracticeTickets?.() || selected.some(check =>
+        check.disabled || window.BusinessContext?.allowsBenefit?.(check.dataset.snapshotKind) === false))) {
+        return setMessage('請重新確認目前可使用的票券。', true);
+      }
+      state.photoCanSubmit = false;
+      document.getElementById('bookingReceiptSubmit').disabled = true;
+      const message = '模擬送出審核完成。未上傳收據、扣除點數、使用票券或發送通知。';
+      setMessage(message);
+      if (state.accessible) window.BookingAccessibility?.showNativePracticeResult?.(message);
+      return;
+    }
 
     state.busy = true;
     const finishFeedback = window.AsyncActionFeedback?.begin('正在安全上傳收據並更新資料…');
@@ -1141,6 +1209,7 @@
     endSnapshotMode,
     openAccessibleE2ESnapshot,
     openBooking: openModal,
+    stopNativePractice:()=>{if(state.practiceGeneration)closeModal();if(snapshotModeActive||practiceModeReady||modeLocationRequired!==null)endSnapshotMode();},
     refresh: refreshListAndDecorate,
   });
   document.addEventListener('keydown', (event) => {

@@ -221,3 +221,16 @@
 .member-practice-picker button,.member-practice-field .date-picker-trigger{min-height:44px;white-space:normal;overflow-wrap:anywhere;}
 .member-practice-field .date-picker-trigger{width:100%;}
 @media(max-width:480px){.member-tour-dialog.member-tour-practice{padding:16px;}}
+
+/* Native read-only teaching hint in the original document flow. */
+.member-tour-dialog.member-native-inline { position: relative; inset: auto; width: 100%; max-height: none; box-sizing: border-box; margin: 12px 0; overflow: visible; box-shadow: none; }
+
+/* Inline practice notices sit in the ordinary page flow, never above the
+   original feature dialogs (event, member or point-card confirmation). */
+#nativePagePracticeNotice.member-tour-dialog.member-native-inline {
+  z-index: auto;
+  max-width: 100%;
+}
+#nativePagePracticeNotice.member-tour-dialog::before { display:none; }
+#nativePagePracticeNotice ol { margin: 0 0 12px; padding-inline-start: 1.3em; line-height: 1.55; }
+#nativePagePracticeNotice li + li { margin-block-start: 5px; }

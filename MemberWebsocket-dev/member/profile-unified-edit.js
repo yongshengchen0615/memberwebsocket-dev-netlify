@@ -9,6 +9,41 @@
     return system.request(session.config, 'member', session.idToken, action, payload);
   };
   let profile = null, saving = false, uncertain = false, sentPhone = '', sending = false, opener = null;
+  let practice = null;
+  const workingProfile = () => practice?.sample || profile;
+  // Only the editable fields are synthetic. SMS rules follow the live profile.
+  const smsPolicyKey = () => {
+    const codes = profile?.phoneVerificationCountryCodes;
+    return JSON.stringify([profile?.phoneVerificationRequired === true, Array.isArray(codes) ? [...new Set(codes)].sort() : null]);
+  };
+  const markSmsRegions = () => window.MemberPhone?.markSmsRegions?.($('allProfileCountryCode'),
+    profile?.phoneVerificationRequired, profile?.phoneVerificationCountryCodes);
+  const scopeKey = () => {
+    const session = window.MemberSystem?.getSession?.('member');
+    return JSON.stringify([session?.idToken || '',session?.config?.business || '',window.BusinessContext?.slug || '',window.BusinessContext?.generation || 0,profile?.lineUserId || '']);
+  };
+  const practiceValid = () => Boolean(practice && practice.scope === scopeKey() && practice.scopeValid() && profile?.profileComplete && !locked(profile) && !document.body.hasAttribute('data-member-idle-locked'));
+  function startPractice(scopeValid, onComplete) {
+    if(practice || !window.MemberSystem?.getSession?.('member')?.idToken || document.body.hasAttribute('data-member-idle-locked') || typeof scopeValid !== 'function' || !scopeValid() || !profile?.profileComplete || locked(profile) || saving || uncertain || sending || !$('allProfileEditModal').classList.contains('hidden')) return false;
+    const fields = [...$('allProfileEditForm').querySelectorAll('input,select,textarea,button')].map(el=>({el,value:el.value,disabled:el.disabled,text:el.tagName==='BUTTON'?el.textContent:null}));
+    const messages = ['allProfileEditMessage','allProfileOtpMessage','allProfileVerification'].map(id=>({el:$(id),text:id==='allProfileVerification'?null:$(id).textContent,className:$(id).className}));
+    practice={scope:scopeKey(),scopeValid,onComplete,fields,messages,completed:false,otpSentTo:'',
+      sample:{surname:'示例',salutation:'mr',birthday:'1990-01-01',phone:'+886912000000'}};
+    return true;
+  }
+  function stopPractice(restore=true) {
+    const previous=practice;if(!previous)return;
+    practice=null;
+    const same=previous.scope===scopeKey();
+    $('allProfileEditModal').classList.add('hidden');document.body.classList.remove('profile-modal-open');
+    if(same){for(const {el,value,disabled,text} of previous.fields){el.value=value;el.disabled=disabled;if(text!==null)el.textContent=text;}
+      for(const {el,text,className} of previous.messages){if(text!==null)el.textContent=text;el.className=className;}}
+    else{for(const {el,disabled,text} of previous.fields){if(el.tagName!=='BUTTON')el.value='';else if(text!==null)el.textContent=text;el.disabled=disabled;}message('');$('allProfileOtpMessage').textContent='';$('allProfileVerification').classList.add('hidden');}
+    if (same) window.MemberPhone?.renderSmsCooldownButton?.($('allProfileSendCodeButton'),
+      sentPhone ? '重新發送驗證碼' : '發送新電話驗證碼');
+    if(restore&&same&&opener instanceof HTMLElement&&document.contains(opener))opener.focus();opener=null;status();window.NativePagePractice?.refresh?.();
+  }
+  const invalidPractice = () => { if(practice&&!practiceValid()){stopPractice(false);return true;}return false; };
   const normalize = phone => window.MemberPhone?.normalizeStored?.(phone) || String(phone || '').trim();
   const phoneValue = () => window.MemberPhone?.compose?.(val('allProfileCountryCode'), val('allProfilePhone')) || '';
   const editAt = p => p?.profileNextEditableAt || '';
@@ -38,8 +73,38 @@
     $('saveAllProfileEditButton').textContent = on ? '確認中…' : uncertain ? '請重新整理確認' : '確認全部修改';
     status();
   }
+  function clearPracticeCode() {
+    practice.otpSentTo = '';
+    $('allProfileOtpCode').value = '';
+    $('allProfileOtpMessage').textContent = '';
+  }
+  function updateProfile(event) {
+    profile = event?.detail?.profile;
+    if (practice && !practiceValid()) return stopPractice(false);
+    if (practice && !$('allProfileEditModal').classList.contains('hidden')) {
+      const policy = smsPolicyKey();
+      if (practice.smsPolicy !== policy) {
+        practice.smsPolicy = policy;
+        clearPracticeCode();
+        markSmsRegions();
+        if (!practice.completed) message('教學模式・簡訊驗證設定已更新，請確認新號碼的驗證要求。');
+        refreshPhone();
+      }
+    }
+    status();
+  }
   function refreshPhone() {
     const next = phoneValue();
+    if(practice){
+      if(invalidPractice())return;
+      if(practice.otpSentTo!==next)clearPracticeCode();
+      const changed=Boolean(next&&next!==normalize(practice.sample.phone));
+      $('allProfileVerification').classList.toggle('hidden',!(changed&&profile.phoneVerificationRequired===true));
+      window.MemberPhone?.pauseSmsCountdown?.($('allProfileSendCodeButton'));
+      $('allProfileSendCodeButton').disabled=practice.completed;
+      $('allProfileSendCodeButton').textContent=practice.otpSentTo?'重新發送驗證碼':'發送新電話驗證碼';
+      return;
+    }
     if (sentPhone !== next) {
       sentPhone = ''; $('allProfileOtpCode').value = '';
       $('allProfileOtpMessage').textContent = '';
@@ -54,18 +119,26 @@
     $('allProfileSalutation').value = String(p.salutation || '');
     $('allProfileBirthday').value = String(p.birthday || '');
     const parts = window.MemberPhone?.split?.(p.phone) || { countryCode: '+886', localNumber: p.phone || '' };
-    window.MemberPhone?.markSmsRegions?.($('allProfileCountryCode'), p.phoneVerificationRequired, p.phoneVerificationCountryCodes);
+    markSmsRegions();
     $('allProfileCountryCode').value = parts.countryCode;
     $('allProfilePhone').value = parts.localNumber;
     $('allProfileReason').value = '';
-    sentPhone = ''; $('allProfileOtpCode').value = '';
+    if (practice) {
+      practice.smsPolicy = smsPolicyKey();
+      clearPracticeCode();
+    } else {
+      sentPhone = '';
+      $('allProfileOtpCode').value = '';
+    }
     refreshPhone();
   }
   async function open(event) {
     if (saving || uncertain || locked(profile)) return;
+    if(invalidPractice()) return;
     opener = event.currentTarget;
     $('allProfileEditModal').classList.remove('hidden');
     document.body.classList.add('profile-modal-open');
+    if(practice){fill(practice.sample);message('教學模式・請修改示例資料，完成原因及需要的驗證，再確認修改，不會改動真實資料。');$('allProfileSurname').focus();return;}
     busy(true);
     message('正在確認最新會員資料…');
     try {
@@ -80,6 +153,7 @@
     finally { busy(false); }
   }
   function close() {
+    if(practice){stopPractice();return;}
     if (saving || $('allProfileEditModal').classList.contains('hidden')) return;
     $('allProfileEditModal').classList.add('hidden');
     document.body.classList.remove('profile-modal-open');
@@ -88,11 +162,20 @@
     opener = null;
   }
   async function sendCode() {
-    if (saving || sending || locked(profile) || (window.MemberPhone?.smsCooldownRemaining?.() || 0) > 0) return;
+    if(invalidPractice()||$('allProfileEditModal').classList.contains('hidden')||saving||sending||locked(profile)||(!practice&&(window.MemberPhone?.smsCooldownRemaining?.()||0)>0))return;
     const next = phoneValue();
-    if (!next || next === normalize(profile?.phone)) return message('請先填寫需要變更的新電話號碼。');
+    if (!next || next === normalize(workingProfile()?.phone)) return message('請先填寫需要變更的新電話號碼。');
+    if (practice && (practice.completed || profile.phoneVerificationRequired !== true)) return;
     const smsError = window.MemberPhone?.smsValidationMessage?.(next, profile?.phoneVerificationCountryCodes);
     if (smsError) return message(smsError);
+    if (practice) {
+      practice.otpSentTo = next;
+      $('allProfileOtpCode').value = '';
+      $('allProfileOtpMessage').textContent = '教學：練習驗證碼 123456（未發送真簡訊）。';
+      message('');
+      refreshPhone();
+      return;
+    }
     sending = true; message('');
     $('allProfileSendCodeButton').disabled = true;
     const finish = window.AsyncActionFeedback?.begin?.('正在發送新電話驗證碼…');
@@ -111,21 +194,28 @@
   }
   async function save(event) {
     event.preventDefault();
-    if (saving || uncertain || !profile || locked(profile)) return;
+    if (invalidPractice()||$('allProfileEditModal').classList.contains('hidden')||saving||uncertain||!profile||locked(profile)||practice?.completed) return;
+    const working=workingProfile();
     const surname = val('allProfileSurname'), salutation = val('allProfileSalutation');
     const birthday = val('allProfileBirthday'), phone = phoneValue(), reason = val('allProfileReason');
     if (!surname || surname.length > 40 || !['mr','ms'].includes(salutation)) return message('請填寫正確的姓氏與性別。');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(birthday) || birthday < '1900-01-01' || birthday > taipeiToday()) return message('生日格式錯誤。');
     if (!phone) return message('電話格式錯誤。');
-    const phoneChanged = phone !== normalize(profile.phone);
-    if (surname === String(profile.surname || '').trim() && salutation === String(profile.salutation || '')
-      && birthday === String(profile.birthday || '') && !phoneChanged) return message('資料沒有變更，不必重新確認。');
+    const phoneChanged = phone !== normalize(working.phone);
+    if (surname === String(working.surname || '').trim() && salutation === String(working.salutation || '')
+      && birthday === String(working.birthday || '') && !phoneChanged) return message('資料沒有變更，不必重新確認。');
     if (reason.length < 5 || reason.length > 500) return message('請填寫 5～500 字的再次修改原因。');
     const otpCode = val('allProfileOtpCode');
-    const smsError = phoneChanged && profile.phoneVerificationRequired === true && window.MemberPhone?.smsValidationMessage?.(phone, profile.phoneVerificationCountryCodes);
+    const needsCode = phoneChanged && profile.phoneVerificationRequired === true;
+    const smsError = needsCode && window.MemberPhone?.smsValidationMessage?.(phone, profile.phoneVerificationCountryCodes);
     if (smsError) return message(smsError);
-    if (phoneChanged && profile.phoneVerificationRequired === true && (sentPhone !== phone || !/^\d{6}$/.test(otpCode))) {
+    if (needsCode && ((practice?practice.otpSentTo:sentPhone) !== phone || !/^\d{6}$/.test(otpCode))) {
       return message('更換電話必須先完成新號碼的簡訊驗證。');
+    }
+    if(practice){
+      if(needsCode&&otpCode!=='123456')return message('教學：請輸入正確練習驗證碼 123456。');
+      practice.completed=true;message('模擬修改完成。沒有更新會員資料、操作紀錄或14天限制。請關閉結束。');
+      $('saveAllProfileEditButton').disabled=true;$('allProfileSendCodeButton').disabled=true;practice.onComplete?.();return;
     }
     message(''); busy(true);
     const finish = window.AsyncActionFeedback?.begin?.('正在確認會員資料修改…');
@@ -160,8 +250,12 @@
     $('allProfileCountryCode').addEventListener('change', refreshPhone);
     $('allProfileEditModal').addEventListener('click', event => { if (event.target === $('allProfileEditModal')) close(); });
     document.addEventListener('keydown', event => { if (event.key === 'Escape') close(); });
-    window.addEventListener('member-profile-ready', e => { profile = e?.detail?.profile; status(); });
-    window.addEventListener('member-profile-updated', e => { profile = e?.detail?.profile; status(); });
+    window.addEventListener('member-profile-ready', updateProfile);
+    window.addEventListener('member-profile-updated', updateProfile);
+    {
+       window.MemberNativeProfilePractice=Object.freeze({start:startPractice,stop:stopPractice,active:()=>Boolean(practice),canEnter:()=>!saving&&!uncertain&&!sending&&$('allProfileEditModal').classList.contains('hidden')});
+      for(const type of ['member:access-ended','business:features-changed','pagehide'])window.addEventListener(type,()=>stopPractice(false));
+    }
     window.addEventListener('focus', status);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) status(); });
     status();

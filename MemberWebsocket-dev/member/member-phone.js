@@ -117,11 +117,16 @@
   function smsCooldownRemaining() {
     return Math.max(0, Math.ceil((cooldownUntil - Date.now()) / 1000));
   }
-  function renderSmsCooldownButton(button, normalLabel = '重新發送驗證碼') {
-    if (!button) return;
+  // A native tutorial temporarily owns the same button. Stop only its UI
+  // timer. The actual deadline remains shared and continues to elapse.
+  function pauseSmsCountdown(button) {
     const oldTimer = buttonTimers.get(button);
     if (oldTimer !== undefined) window.clearTimeout(oldTimer);
     buttonTimers.delete(button);
+  }
+  function renderSmsCooldownButton(button, normalLabel = '重新發送驗證碼') {
+    if (!button) return;
+    pauseSmsCountdown(button);
     const left = smsCooldownRemaining();
     button.disabled = left > 0;
     button.textContent = left > 0
@@ -140,6 +145,6 @@
 
   window.MemberPhone = Object.freeze({
     COUNTRY_CODES, compose, split, normalizeStored, isValidE164, isValidPhone, smsValidationMessage, markSmsRegions,
-    rememberSmsCooldown, smsCooldownRemaining, renderSmsCooldownButton,
+    rememberSmsCooldown, smsCooldownRemaining, renderSmsCooldownButton, pauseSmsCountdown,
   });
 })();

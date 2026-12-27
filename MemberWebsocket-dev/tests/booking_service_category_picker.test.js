@@ -47,7 +47,7 @@ function fixture() {
     });
     return container;
   }
-  return { enhance: context.window.BookingServiceCategoryPicker.enhance, picker };
+  return { ...context.window.BookingServiceCategoryPicker, picker };
 }
 const button = (section) => section.children.find((item) => item.classList.contains('service-category-trigger'));
 
@@ -118,4 +118,21 @@ test('AC-005: catalog-only enhancement is wired to both booking renderers with m
   assert.ok(helperAt >= 0 && helperAt < html.indexOf('group-booking.js?v='));
   assert.ok(helperAt < html.indexOf('./app.js?v='));
   assert.match(html, /service-category-picker\.css\?v=/);
+});
+
+test('R3: practice restore retains independent original categories and detached practice clicks cannot reopen one',()=>{
+ const {enhance,picker,capturePracticeView,restorePracticeView}=fixture();
+ const original=picker(['腳底','身體指壓']);enhance(original,0);
+ button(original.children[1]).isConnected=true;button(original.children[1]).fire('click');
+ const prior=capturePracticeView();
+ const practice=picker(['腳底','身體指壓']);enhance(practice,0);
+ const oldTrigger=button(practice.children[0]);oldTrigger.isConnected=true;oldTrigger.fire('click');
+ const guest=picker(['腳底','身體指壓']);enhance(guest,1);button(guest.children[0]).fire('click');
+ restorePracticeView(prior);
+ oldTrigger.isConnected=false;oldTrigger.fire('click');
+ const reopened=picker(['腳底','身體指壓']);enhance(reopened,0);
+ assert.equal(button(reopened.children[1]).getAttribute('aria-expanded'),'true');
+ assert.equal(button(reopened.children[0]).getAttribute('aria-expanded'),'false');
+ const normalGuest=picker(['腳底','身體指壓']);enhance(normalGuest,1);
+ assert.equal(button(normalGuest.children[0]).getAttribute('aria-expanded'),'false');
 });

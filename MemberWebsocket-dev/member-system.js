@@ -502,6 +502,7 @@
     if (clientType === 'admin' && window.NativeAdminWorkbench) return window.NativeAdminWorkbench.request(action, payload);
     if ((clientType !== 'admin'||idlePage) && !idleAllowsRequest()) return Promise.reject(idleExpiredError());
     const isWrite = isWriteAction(action);
+    if (isWrite && clientType !== 'admin' && (window.MemberNativeSignupTutorial?.active?.()||window.NativePagePractice?.active?.())) return Promise.reject(clientError('PRACTICE_ONLY', '教學期間不會送出真實資料。'));
     if (isWrite) {
       pendingReads.clear();
       return sendRequest(config, clientType, idToken, action, payload).finally(() => pendingReads.clear());

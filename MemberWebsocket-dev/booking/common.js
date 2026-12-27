@@ -548,6 +548,7 @@
     // Unknown actions are mutations until explicitly established as safe reads.
     options = { ...options, write: options.write === true ||
       (!SHARED_READ_ACTIONS.has(body.action) && !UNSHARED_READ_ACTIONS.has(body.action)) };
+    if (options.write && body.clientType !== 'admin' && window.NativeBookingPractice?.active?.()) return Promise.reject(clientError('PRACTICE_ONLY', '教學期間不會送出真實資料。'));
     if (options.write) {
       pendingReads.clear();
       return sendJson(endpoint, config, body, serviceLabel, options).finally(() => pendingReads.clear());

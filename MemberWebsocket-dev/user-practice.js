@@ -19,6 +19,17 @@
     date.setUTCDate(date.getUTCDate()+Math.max(1,minimum));
     return canModifyOnline({status:'confirmed',bookingDate:date.toISOString().slice(0,10),startTime:'10:00'},settings,today,now)===true;
   }
+  // Keep only the shape of the public booking rule. No live names, IDs or
+  // rosters enter a practice journey, including after an explicit clear.
+  function bookingTechnicianCapabilities(settings){
+    const ids=Array.isArray(settings?.primaryTechnicianIds)?settings.primaryTechnicianIds:[settings?.primaryTechnicianId];
+    const count=new Set(ids.filter(id=>typeof id==='string'&&id.trim())).size;
+    return {
+      primaryConfigured:count>0,
+      primarySingle:count===1,
+      primaryRequired:count>0&&settings.requirePrimaryTechnician!==false&&settings.memberPrimaryOptional!==true
+    };
+  }
   function buildPracticeJourney(surface,enabled=()=>false){
     const out=[],add=(...steps)=>out.push(...steps),has=key=>enabled(key);
     const monthly=()=>{if(has('tiers'))add(act('monthly','本月階級優惠','查看示例中的活動時間、階級與適用服務。','展開查看說明',{details:'示例：完成60分鐘服務，可加贈12分鐘。符合活動條件才有優惠。'}));};
@@ -30,10 +41,19 @@
       input('phone','聯絡電話（練習）','例如：0912000000',{inputMode:'tel',maxLength:24,pattern:/^[0-9+() -]{6,24}$/})
     ];
     const person=(id,title)=>{
-      const primary=has('primaryRequired')&&id==='booking-person';
-      return fields(id,title,'先選性別、技師，再從服務類型加入項目。',[
+      const mandatory=has('primaryRequired');
+      const required=mandatory&&id!=='booking-companion';
+      const configured=has('primaryConfigured')||mandatory;
+      const exclusive=configured?[['ten','活動專屬技師10（男）']]:[];
+      if(configured&&!has('primarySingle'))exclusive.push(['twelve','活動專屬技師12（女）']);
+      const options=required?exclusive:[['onsite','現場安排'],['woman','現場安排女技師'],
+        configured?['sixteen','16（男）']:['ten','10（男）'],...exclusive];
+      const keys=options.map(([key])=>key);
+      const fixed=required&&keys.length===1?keys[0]:'';
+      const description=fixed?'本例已固定一位活動專屬技師，請選性別及服務項目。':'先選性別、技師，再從服務類型加入項目。';
+      return fields(id,title,description,[
         choice('gender','預約人性別',[['male','男性'],['female','女性']]),
-        choice('technician','預約技師',primary?[['ten','活動專屬技師10（男）'],['twelve','活動專屬技師12（女）']]:[['onsite','現場安排'],['woman','現場安排女技師'],['ten','10（男）']],{depends:'gender',filter:primary?{male:['ten','twelve'],female:['ten','twelve']}:{male:['onsite','woman','ten'],female:['onsite','woman','ten']}}),
+        choice('technician','預約技師',options,{depends:'gender',filter:{male:keys,female:keys},fixed}),
         choice('category','項目類型',[['foot','腳底按摩'],['body','身體指壓']],{requiresPrior:'gender'}),
         choice('service','可選預約項目',[['40','腳底40分鐘　NT 800　增加'],['60','全身60分鐘　NT 1100　增加'],['female','女客女技師60分鐘　NT 1100　增加']],{depends:'category',filter:{foot:['40'],body:['60','female']},service:true}),
         input('note','備註（選填）','練習備註',{required:false,maxLength:500})
@@ -96,7 +116,12 @@
     }
     return out;
   }
-  function validatePracticeStep(step,values){
+  function allowedChoice(field,key,values,ownerTechnician){
+    if(field.depends&&!field.filter[values[field.depends]]?.includes(key))return false;
+    if(field.key==='technician'&&key===ownerTechnician&&!['onsite','woman'].includes(key))return false;
+    return !field.service||key!=='female'||(values.gender==='female'&&['woman','twelve'].includes(values.technician));
+  }
+  function validatePracticeStep(step,values,ownerTechnician){
     if(!step)return false;if(step.sendCode&&values.sent!==true)return false;
     if(step.details&&step.fields&&values.read!==true)return false;
     return (step.fields||[]).every(field=>{
@@ -105,8 +130,7 @@
       if(field.type==='date'||field.type==='birthday-picker'){const actual=new Date(value+'T00:00:00Z');if(!Number.isFinite(actual.getTime())||actual.toISOString().slice(0,10)!==value)return false;}
       if(field.options){
         if(!field.options.some(([k])=>k===value)||field.disabledValues?.includes(value))return false;
-        if(field.depends&&!field.filter[values[field.depends]]?.includes(value))return false;
-        if(field.service&&value==='female'&&(values.gender!=='female'||!['woman','twelve'].includes(values.technician)))return false;
+        if(!allowedChoice(field,value,values,ownerTechnician))return false;
       }
       return (!field.pattern||field.pattern.test(value))&&(!field.minLength||String(value).length>=field.minLength)&&(!field.maxLength||String(value).length<=field.maxLength);
     });
@@ -116,6 +140,7 @@
     const make=(tag,label,cls)=>{const el=doc.createElement(tag);if(label)el.textContent=label;if(cls)el.className=cls;return el;};
     function render(){
       const step=journey[position],values=records[position];if(!step){onExit();return;}
+      const ownerTechnician=step.id==='booking-companion'?records[journey.findIndex(s=>s.id==='booking-person')]?.technician:null;
       container.replaceChildren();container.dataset.step=step.id;onStep(step,position+1,journey.length);
       function set(key,value){
         if(values[key]!==value){
@@ -182,8 +207,10 @@
         for(const f of step.fields||[])if(f.options&&f.type==='choice'){
           const group=body.querySelector('[data-field="'+f.key+'"]');
           group.hidden=!!(f.requiresPrior&&!values[f.requiresPrior]||f.depends&&!values[f.depends]);
+          if(f.fixed&&values[f.depends])set(f.key,f.fixed);
           for(const b of group.querySelectorAll('button[data-value]')){
-            b.hidden=!!(f.depends&&!f.filter[values[f.depends]]?.includes(b.dataset.value)||f.service&&b.dataset.value==='female'&&(values.gender!=='female'||!['woman','twelve'].includes(values.technician)));
+            b.hidden=!allowedChoice(f,b.dataset.value,values,ownerTechnician);
+            if(f.key==='technician')b.disabled=Boolean(f.fixed)||b.hidden;
             b.setAttribute('aria-pressed',String(values[f.key]===b.dataset.value));
           }
           if(f.service){const selected=f.options.find(([key])=>key===values[f.key]);group.querySelector('[data-selected-service]').textContent=selected?'目前選擇：'+selected[1].replace('　增加',''):'尚未選擇預約項目';group.querySelector('[data-remove-service]').hidden=!selected;}
@@ -197,11 +224,11 @@
         if(body.querySelector('[data-practice-birthday-picker]:not([hidden]),[data-practice-recipient-picker]:not([hidden])')){error.textContent='請先完成目前選擇，或點取消返回。';return;}
         if(body.querySelector('details[open]'))set('read',true);
         if(step.details&&!step.fields&&!values.read){body.querySelector('details').open=true;set('read',true);return;}
-        if(!validatePracticeStep(step,values)){error.textContent='請先完成本步驟的必要操作，並確認練習資料正確。';body.querySelector('input:not(:disabled),select:not(:disabled),button:not([hidden])')?.focus({preventScroll:true});return;}
+        if(!validatePracticeStep(step,values,ownerTechnician)){error.textContent='請先完成本步驟的必要操作，並確認練習資料正確。';body.querySelector('input:not(:disabled),select:not(:disabled),button:not([hidden])')?.focus({preventScroll:true});return;}
         if(position===journey.length-1){onExit();return;}position++;render();
       });actions.append(primaryAction);refreshChoices();container.append(body,actions);
     }
     render();return()=>{records=[];container.replaceChildren();delete container.dataset.step;};
   }
-  return {buildPracticeJourney,validatePracticeStep,canPracticeOnlineEdit,mount};
+  return {buildPracticeJourney,validatePracticeStep,canPracticeOnlineEdit,bookingTechnicianCapabilities,mount};
 });

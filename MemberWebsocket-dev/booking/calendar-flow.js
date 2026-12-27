@@ -651,8 +651,13 @@
       state.bookableTechniciansByDate.clear();
     }
     state.dateFilterRosterKnown=true;
+    restoreDateFilter(state.dateFilterSelected,seen);
+  }
+
+  function restoreDateFilter(ids,allowed) {
+    const primary=state.dateFilterPrimaryId;
     const maxExtras=state.dateFilterLimit-(primary?1:0);
-    const selection = [...state.dateFilterSelected].filter(id => seen.has(id)&&id!==primary).slice(0,maxExtras);
+    const selection = [...ids].filter(id => allowed.has(id)&&id!==primary).slice(0,maxExtras);
     state.dateFilterSelected = state.dateFilterAvailable?new Set(selection):new Set();
   }
 
@@ -1609,6 +1614,33 @@
     }
     if (els.selectedDateSummary) els.selectedDateSummary.textContent = `${formatDate(actualDate)}｜請選擇預約項目與時間`;
   }
+
+  window.BookingCalendarPractice=Object.freeze({
+    capture:()=>state.selectedDate||!els.appointmentPanel?.classList.contains('hidden')||!els.bookingDayModal?.classList.contains('hidden')?null:{month:state.month,historyDate:state.historyDate,filter:[...state.dateFilterSelected]},
+    restore(draft,sameScope) {
+      closeAppointmentModal(false);
+      closeDayModal(false);
+      closeHolidayNotice(false);
+      clearSelectedDate();
+      state.lastDateTrigger=null;
+      state.returnToDayAfterAppointment=false;
+      if (!sameScope || !draft) return;
+
+      // The practice month can replace the only scoped roster. Never restore
+      // cached eligibility or reselect technicians removed during practice.
+      const previousMonth=state.month;
+      const first=state.minimumDate.slice(0,7);
+      const last=state.maximumDate?.slice(0,7);
+      state.month=draft.month<first || (last && draft.month>last) ? first : draft.month;
+      state.historyDate=draft.historyDate;
+      restoreDateFilter(draft.filter,new Set(state.dateFilterRoster.map(t=>t.technicianId)));
+      renderCalendar();
+      if (!state.pendingBookingGate?.blocked && (previousMonth!==state.month ||
+          (state.dateFilterSelected.size && state.technicianLeaveMonth!==state.month))) {
+        void loadMonthOccupancy();
+      }
+    }
+  });
 
   function formatDate(date) {
     if (window.BookingSystem?.formatDate) return window.BookingSystem.formatDate(date);

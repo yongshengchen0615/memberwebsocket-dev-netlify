@@ -107,3 +107,15 @@ test('standalone reservation selector stays on points but is absent on event tic
   assert.equal(pointsHost.children.length, 1, 'points page must retain its reservation editor');
   assert.equal(pointsHost.children[0].id, 'bookingSelectionPanel');
 });
+
+test('R3 event native practice uses local simulation guards before real transfer, binding, redeem and cancellation operations',()=>{
+ const s=read('event/app.js');
+ assert.match(s,/window\.NativeEventTicketPractice\s*=/);
+ for(const [start,end,marker,mutation] of [
+  ['async function transferTicketToFriend()','async function handleTicketAction()','finishEventPractice','user.event.ticket.transfer'],
+  ['async function bindTicketToExistingBooking','async function redeemTicket','finishEventPractice','TicketBookingSelections.bindEventTicket'],
+  ['async function redeemTicket','function currentRedemptionLocation','finishEventPractice','user.event.ticket.redeem'],
+  ['onCancelBooking: async','onCancelSnapshot: async','simulateEventPracticeCancellation','TicketBookingSelections.cancelTicket'],
+  ['onCancelSnapshot: async','if (reservationDetails) item.append','simulateEventPracticeCancellation','user.event.snapshot-ticket.cancel'],
+ ]){const part=s.slice(s.indexOf(start),s.indexOf(end));assert.ok(part.indexOf(marker)>=0&&part.indexOf(marker)<part.indexOf(mutation));}
+});

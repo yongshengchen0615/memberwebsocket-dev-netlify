@@ -102,7 +102,16 @@ test('uncertain transfer double-click locks recipients and reuses the same reque
   get('pointTransferButton').click();fill('pointTransferAmount','2');fill('pointTransferMemberCode','BBBB');get('pointTransferLookup').click();await tick();
   q.uncertain=true;get('pointTransferSubmit').click();get('pointTransferSubmit').click();await tick();
   assert.match(get('pointTransferMessage').textContent,/結果尚未確認/);assert.equal(get('pointTransferMemberCode').disabled,true);
-  get('pointTransferClose').click();get('pointTransferButton').click();get('pointTransferSubmit').click();await tick();
+  get('pointTransferClose').click();
+  assert.equal(get('pointTransferModal').classList.contains('hidden'),true);
+  assert.equal(get('pointTransferButton').disabled,true,'ordinary transfer cannot reopen an uncertain transaction');
+  get('pointTransferForm').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));await tick();
+  assert.equal(q.calls.filter(call=>call.action==='points.transfer.create').length,1,'hidden direct submit cannot dispatch');
+  assert.equal(get('pointTransferPendingButton').disabled,false);
+  get('pointTransferPendingButton').click();
+  assert.equal(get('pointTransferModal').classList.contains('hidden'),false);
+  assert.equal(get('pointTransferMemberCode').value,'BBBB');
+  get('pointTransferSubmit').click();await tick();
   const writes=q.calls.filter(call=>call.action==='points.transfer.create');assert.equal(writes.length,2);assert.equal(writes[0].payload.requestId,writes[1].payload.requestId);
   assert.deepEqual([q.sender,q.receiver],[3,2]);assert.equal(q.results.size,1);
  }finally{w.close();}

@@ -4,6 +4,8 @@
   const keyPrefix = 'booking-mode:v2:';
   const el = id => document.getElementById(id);
   let enabled = false;
+  let practiceSnapshotResult='';
+  const practiceGeneration=()=>window.NativeBookingPractice?.generation?.()||0;
   let memberId = '';
   let lastChatFeedback = null;
   const SNAPSHOT_HISTORY_GROUPS = [
@@ -36,7 +38,10 @@
       return '目前不是從 LINE 官方帳號聊天內開啟，未自動傳送聊天訊息；可回到官方帳號聊天告知管理員。';
     return 'LINE 聊天訊息未成功傳送，請回到官方帳號聊天告知管理員；快照送審不受影響。';
   }
-  window.BookingAccessibility = Object.freeze({ getPreferenceKey: () => memberId ? keyPrefix + memberId : '', snapshotModeAllowed });
+  window.BookingAccessibility = Object.freeze({ getPreferenceKey: () => memberId ? keyPrefix + memberId : '', snapshotModeAllowed,
+    exitNativePractice:()=>{practiceSnapshotResult='';if(enabled)setMode(false);},
+    showNativePracticeResult:message=>{if(practiceGeneration()&&window.NativeBookingPractice?.valid?.()){practiceSnapshotResult=message;const status=el('bookingAccessibleStatus');if(status)status.textContent=message;}}
+  });
   function renderLocationState({ status = 'idle', message = '' } = {}) {
     lastLocationState={status,message};
     const statusLabel = el('bookingSnapshotLocationStatus');
@@ -46,7 +51,7 @@
     if (retry) retry.classList.toggle('hidden', status !== 'error');
     if (!statusLabel) return;
     statusLabel.textContent = status === 'ready'
-      ? 'GPS 已定位，可以拍攝快照收據。送出時會再次確認定位有效性。'
+      ? (practiceGeneration()?'教學模式・模擬定位已完成，可以練習拍攝範例收據。':'GPS 已定位，可以拍攝快照收據。送出時會再次確認定位有效性。')
       : status === 'optional' ? '管理端未要求快照定位，可直接拍攝收據。'+(ticketFeaturesEnabled()?'部分票券仍有獨立的定位限制。':'')
       : status === 'checking' ? '正在確認管理端的快照定位設定…'
       : status === 'requesting' ? '正在取得 GPS 定位，請允許裝置提供位置…'
@@ -56,6 +61,7 @@
   }
 
   function setMode(value) {
+    if(value&&window.NativeBookingPractice?.active?.()&&!window.NativeBookingPractice?.valid?.())return;
     enabled = Boolean(value) && snapshotModeAllowed();
     syncSnapshotModeAvailability();
     historyDate = '';
@@ -340,6 +346,7 @@
     renderSnapshotHistory(submissions);
     const status = el('bookingAccessibleStatus');
     if (!status) return;
+    if(practiceGeneration()&&practiceSnapshotResult){status.textContent=practiceSnapshotResult;return;}
     const latest = (Array.isArray(submissions) ? submissions : []).find(r => ['awaiting_review','bound'].includes(r.status) || r.dismissed || r.cancelled);
     if (!latest) { status.textContent = '尚未送出收據。'; return; }
     if (latest.status === 'awaiting_review') {
@@ -347,7 +354,10 @@
       const benefits=(latest.requestedBenefits||[]).filter(item=>window.BusinessContext?.allowsBenefit?.(item.kind)!==false);
       if (benefits.length) status.textContent += ` 登記票券：${benefits.map(item => item.title || item.id).join('、')}。`;
       const cancel = document.createElement('button'); cancel.type='button'; cancel.className='button button-outline'; cancel.textContent='撤回登記';
+      const practiceAtRender=practiceGeneration();
       cancel.addEventListener('click', async () => {
+        if(practiceAtRender){if(practiceAtRender!==practiceGeneration()||!window.NativeBookingPractice?.valid?.()||!cancel.isConnected)return;if(window.confirm('教學模式・練習撤回這次收據登記？不會撤回真實資料。')&&practiceAtRender===practiceGeneration()&&window.NativeBookingPractice?.valid?.())window.BookingAccessibility.showNativePracticeResult('模擬撤回收據登記完成，真實收據及票券均保留。');return;}
+        if(window.NativeBookingPractice?.active?.())return;
         if (!window.confirm(ticketFeaturesEnabled()?'撤回這次收據與票券登記？尚未核准的票券不會核銷。':'撤回這次收據登記？')) return;
         cancel.disabled=true;
         try { const session=window.BookingSystem.getSession(); await window.BookingSystem.request(session.config,'booking',session.idToken,'user.booking.receipt.cancel',{receiptId:latest.receiptId,expectedUpdatedAt:latest.updatedAt}); await window.BookingReceipts.refresh({afterWrite:true}); }
@@ -380,7 +390,7 @@
     window.addEventListener('booking:snapshot-location-state', event => {
       if (enabled) renderLocationState(event.detail);
     });
-    el('bookingAccessibleUpload')?.addEventListener('click', () => window.BookingReceipts?.openAccessible?.());
+    el('bookingAccessibleUpload')?.addEventListener('click', () => {if(enabled)window.BookingReceipts?.openAccessible?.();});
     el('bookingAccessibleRefresh')?.addEventListener('click', () => {
       el('bookingAccessibleStatus').textContent = '正在更新登記狀態…';
       window.BookingBenefits?.syncNow?.(); void window.BookingReceipts?.refresh?.();

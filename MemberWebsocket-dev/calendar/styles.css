@@ -160,3 +160,11 @@ button { line-height: 1.35; }
 .calendar-ongoing-list .calendar-detail-item.is-tier-style { background: var(--tier-card-background); border-color: var(--tier-card-accent); }
 
 @media (max-width: 430px) { .calendar-item.is-tier-style { background: transparent; } }
+
+/* Native date tutorial hint shares the real modal's scroll flow and never covers
+   its original close button; the same hint returns to the page after closing. */
+#calendarDetailModal .member-tour-dialog.calendar-native-inline {
+  position: static; inset: auto; width: 100%; max-height: none; overflow: visible;
+  box-sizing: border-box; margin: 12px 0 0; padding: 12px; border-radius: 12px; box-shadow: none;
+}
+#calendarDetailModal .member-tour-dialog.calendar-native-inline::before { display: none; }

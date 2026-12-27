@@ -15,7 +15,7 @@ const scenarioGraph = require(path.join(root, 'e2e-scenario-graph.js'));
 const profile = (id = 'LINE_TEST_A') => ({ lineUserId: id, profileComplete: true, membershipRequired: false });
 const tick = () => new Promise((resolve) => setTimeout(resolve, 40));
 
-async function page({ surface = 'member', saved = {}, now = '2026-09-27T15:59:00Z', missing = '', testSession = false, query = 'qaPair=integration-tour', cryptoImpl = webcrypto.subtle, virtualConsole } = {}) {
+async function page({ surface = 'member', saved = {}, now = '2026-09-27T15:59:00Z', missing = '', testSession = false, query = 'qaPair=integration-tour', cryptoImpl = webcrypto.subtle, virtualConsole, nativeRelease=false } = {}) {
   const html = fs.readFileSync(path.join(root, surface, 'index.html'), 'utf8');
   const suffix = query ? `?${String(query).replace(/^\?/, '')}` : '';
   const dom = new JSDOM(html, { runScripts: 'outside-only', pretendToBeVisual: true, url: `https://example.test/${surface}/${suffix}`, virtualConsole });
@@ -30,6 +30,9 @@ async function page({ surface = 'member', saved = {}, now = '2026-09-27T15:59:00
   if (testSession) w.TestModeClient = { getSessionToken: () => 'test-session' };
   w.HTMLElement.prototype.scrollIntoView = function () {};
   const view = w.document.querySelector('main[data-user-tour]');
+  // This harness deliberately executes only the retired presentation modules.
+  // Native release cases keep the marker and exercise actual adapters elsewhere.
+  if(!nativeRelease)view.removeAttribute('data-native-tutorial');
   view.classList.remove('hidden');
   if (missing) w.document.querySelector(missing)?.remove();
   for (const [key, value] of Object.entries(saved)) w.localStorage.setItem(key, value);
@@ -674,6 +677,129 @@ test('R2 booking full workflow with enabled options and isolated real modal, man
   for(const id of ['appointmentPanel','bookingAccessiblePanel','bookingDayModal'])assert.equal(d.getElementById(id).classList.contains('hidden'),true);
  }finally{current.dom.window.close();}
 });
+test('AC505-practice: the same exclusive choices apply to creation and edits, with gender and companion constraints',async()=>{
+ const current=await page({surface:'booking',query:''});
+ try{
+  await current.ready();
+  const {w}=current,d=w.document;let requests=0;
+  w.fetch=()=>{requests++;throw Error('Unexpected request during practice');};
+  const settings={maxPartySize:2,primaryTechnicianId:'private-a',primaryTechnicianIds:['private-a','private-b'],requirePrimaryTechnician:true};
+  w.dispatchEvent(new w.CustomEvent('booking:settings-updated',{detail:{settings,practiceCapabilities:{modifyBooking:true}}}));
+  d.getElementById('openMemberTour').click();
+  const visited=completePractice(current,(id,p)=>{
+   const pick=(field,key)=>p.querySelector('[data-field="'+field+'"] [data-value="'+key+'"]');
+   const tech=key=>pick('technician',key);
+   if(id==='booking-person'||id==='booking-edit-person'){
+    pick('gender','female').click();
+    assert.equal(tech('onsite'),null,id);
+    assert.match(tech('ten').textContent,/活動專屬技師10/);
+    assert.match(tech('twelve').textContent,/活動專屬技師12/);
+    assert.equal(tech('ten').getAttribute('aria-pressed'),'false');
+    tech('twelve').click();pick('category','body').click();
+    assert.equal(pick('service','female').hidden,false);
+    pick('service','female').click();tech('ten').click();
+    assert.equal(pick('service','female').hidden,true);
+    assert.equal(pick('service','female').getAttribute('aria-pressed'),'false');
+   }
+   if(id==='booking-companion'){
+    pick('gender','male').click();
+    assert.equal(tech('ten').hidden,true,'the first participant already selected 10');
+    assert.equal(tech('twelve').hidden,false);
+    assert.equal(tech('onsite').hidden,false);
+   }
+   if(id==='booking-review'||id==='booking-edit-review'){
+    assert.match(p.textContent,/活動專屬技師10/);
+    assert.doesNotMatch(p.innerHTML,/private-[ab]/);
+   }
+  });
+  assert.ok(visited.includes('booking-edit-review')&&visited.includes('booking-review'));
+  assert.equal(requests,0);
+ }finally{current.dom.window.close();}
+});
+
+test('AC505-practice: a single designation stays fixed, an individual exception and an explicit clear produce different examples',async()=>{
+ const current=await page({surface:'booking',query:''});
+ try{
+  await current.ready();
+  const {w,dialog}=current,d=w.document;
+  const update=settings=>w.dispatchEvent(new w.CustomEvent('booking:settings-updated',{detail:{settings,practiceCapabilities:{modifyBooking:true}}}));
+  const singleton={primaryTechnicianId:'private-a',requirePrimaryTechnician:true};
+  update(singleton);
+  d.getElementById('openMemberTour').click();
+  completePractice(current,(id,p)=>{
+   if(!['booking-person','booking-edit-person'].includes(id))return;
+   p.querySelector('[data-field="gender"] [data-value="female"]').click();
+   const buttons=p.querySelectorAll('[data-field="technician"] button');
+   assert.equal(buttons.length,1);
+   assert.equal(buttons[0].disabled,true);
+   assert.equal(buttons[0].getAttribute('aria-pressed'),'true');
+   assert.match(buttons[0].textContent,/活動專屬技師10/);
+  });
+  d.getElementById('openMemberTour').click();
+  update({...singleton,primaryTechnicianIds:['private-a','private-b']});
+  assert.equal(dialog.classList.contains('hidden'),true,'discard stale fixed choice when a second designation is added');
+  const optional={...singleton,memberPrimaryOptional:true,requirePrimaryTechnician:false};
+  update(optional);
+  d.getElementById('openMemberTour').click();
+  completePractice(current,(id,p)=>{
+   if(!['booking-person','booking-edit-person'].includes(id))return;
+   assert.ok(p.querySelector('[data-field="technician"] [data-value="onsite"]'));
+   assert.match(p.textContent,/活動專屬技師10/);
+   assert.doesNotMatch(p.textContent,/活動專屬技師12/);
+  });
+  d.getElementById('openMemberTour').click();
+  update({...singleton,primaryTechnicianIds:[]});
+  assert.equal(dialog.classList.contains('hidden'),true,'the old scalar cannot resurrect a cleared designation');
+  d.getElementById('openMemberTour').click();
+  completePractice(current,(id,p)=>{
+   if(!['booking-person','booking-edit-person'].includes(id))return;
+   assert.doesNotMatch(p.textContent,/活動專屬技師/);
+   assert.ok(p.querySelector('[data-field="technician"] [data-value="onsite"]'));
+  });
+ }finally{current.dom.window.close();}
+});
+
+test('AC505-practice: edits validate female services and required choices even outside the rendered controls',()=>{
+ const {buildPracticeJourney,validatePracticeStep}=require('../../user-practice.js');
+ const journey=buildPracticeJourney('booking',key=>['groupBooking','modifyBooking','primaryRequired'].includes(key));
+ const edit=journey.find(step=>step.id==='booking-edit-person');
+ const draft={gender:'female',technician:'twelve',category:'body',service:'female'};
+ assert.equal(validatePracticeStep(edit,draft),true);
+ assert.equal(validatePracticeStep(edit,{...draft,technician:'onsite',service:'60'}),false);
+ assert.equal(validatePracticeStep(edit,{...draft,technician:'ten'}),false);
+ assert.equal(validatePracticeStep(edit,{...draft,gender:'male'}),false);
+ const companion=journey.find(step=>step.id==='booking-companion');
+ assert.equal(validatePracticeStep(companion,draft,'twelve'),false);
+ assert.equal(validatePracticeStep(companion,draft,'ten'),true);
+ assert.equal(validatePracticeStep(companion,{...draft,technician:'woman'},'woman'),true);
+});
+
+test('AC505-practice: the booking settings projection passes only rule flags to the initial and refreshed journey',async()=>{
+ const current=await page({surface:'booking',query:''});
+ try{
+  await current.ready();
+  const {w,dialog}=current,d=w.document;
+  const project=w.MemberPractice.bookingTechnicianCapabilities;
+  const settings={primaryTechnicianIds:['private-a','private-a',null,''],primaryTechnicianName:'Private Name'};
+  const flags=project(settings);
+  assert.deepEqual({...flags},{primaryConfigured:true,primarySingle:true,primaryRequired:true});
+  assert.deepEqual({...project({...settings,memberPrimaryOptional:true})},{...flags,primaryRequired:false});
+  assert.deepEqual({...project({primaryTechnicianIds:[],primaryTechnicianId:'private-a'})},
+    {primaryConfigured:false,primarySingle:false,primaryRequired:false});
+  w.dispatchEvent(new w.CustomEvent('user-tour:ready',{detail:{surface:'booking',profile:profile(),practiceCapabilities:{groupBooking:false,...flags}}}));
+  d.getElementById('openMemberTour').click();
+  assert.equal(dialog.classList.contains('hidden'),false);
+  const refresh=next=>w.dispatchEvent(new w.CustomEvent('booking:settings-updated',{detail:{
+   settings:next,practiceCapabilities:{groupBooking:false,...project(next)}
+  }}));
+  refresh(settings);
+  assert.equal(dialog.classList.contains('hidden'),false,'same rule preserves the synthetic draft');
+  refresh({...settings,memberPrimaryOptional:true});
+  assert.equal(dialog.classList.contains('hidden'),true);
+  assert.equal(d.getElementById('memberPractice').children.length,0);
+ }finally{current.dom.window.close();}
+});
+
 test('R2 disabled features are not practiced and new real modal closes practice',async()=>{
  const current=await page({surface:'booking',query:''});const {w,dialog}=current,d=w.document;
  try{await current.ready();d.getElementById('openMemberTour').click();const visited=completePractice(current);for(const id of ['booking-companion','booking-edit-submit','booking-cancel-submit','booking-snapshot-submit'])assert.ok(!visited.includes(id),id);d.getElementById('openMemberTour').click();d.getElementById('bookingNoticeModal').classList.remove('hidden');await tick();assert.equal(dialog.classList.contains('hidden'),true);}
@@ -792,5 +918,30 @@ test('R2 actual points transfer qualification changes invalidate practice in bot
   launcher.click();assert.ok(!completePractice(current).includes('points-transfer-result'));
   launcher.click();assert.equal(dialog.classList.contains('hidden'),false);await change(4);assert.equal(button.disabled,false,'real newly funded transfer is eligible');assert.equal(dialog.classList.contains('hidden'),true,'newly available operation invalidates older practice');assert.equal(practice.children.length,0);
   const beforeReplay=reads;launcher.click();assert.ok(completePractice(current).includes('points-transfer-result'));assert.equal(reads,beforeReplay,'practice alone adds no real option reads');assert.equal(writes,0);assert.equal(d.getElementById('pointTransferModal').classList.contains('hidden'),true);
+ }finally{current.dom.window.close();}
+});
+
+test('R3 release native anchor never opens retired imitation if the real adapter is unavailable',async()=>{
+ const current=await page({surface:'booking',query:'',nativeRelease:true});
+ try{await current.ready();let messages=[];current.w.alert=message=>messages.push(message);
+ current.w.document.getElementById('openMemberTour').click();
+ assert.equal(current.dialog.classList.contains('hidden'),true);
+ assert.equal(current.w.document.getElementById('memberPractice').children.length,0);
+ assert.match(messages[0],/尚未載入完成/);
+ }finally{current.dom.window.close();}
+});
+
+test('R3 page-wide native lifetime re-arms closed child only in same verified scope and never after access ends',async()=>{
+ const current=await page({surface:'points',query:'',nativeRelease:true});
+ try{
+  await current.ready();const {w}=current,d=w.document;let active=[false,false],starts=[0,0],stops=[0,0];
+  function adapter(index){return {canEnter:()=>true,active:()=>active[index],start(valid){assert.equal(valid(),true);active[index]=true;starts[index]++;return true;},stop(){active[index]=false;stops[index]++;w.NativePagePractice.refresh();}};}
+  w.NativePointTransferPractice=adapter(0);w.NativePointRedeemPractice=adapter(1);
+  d.getElementById('openMemberTour').click();
+  assert.equal(w.NativePagePractice.active(),true);assert.deepEqual(active,[true,true]);assert.equal(d.getElementById('memberPractice').children.length,0);
+  w.NativePointTransferPractice.stop();await tick();assert.deepEqual(active,[true,true]);assert.deepEqual(starts,[2,1]);
+  w.dispatchEvent(new w.CustomEvent('member:access-ended',{detail:{code:'MEMBER_IDLE_EXPIRED'}}));await tick();
+  assert.equal(w.NativePagePractice.active(),false);assert.deepEqual(active,[false,false]);assert.deepEqual(starts,[2,1]);assert.equal(d.getElementById('nativePagePracticeNotice'),null);
+  d.getElementById('openMemberTour').click();await tick();assert.deepEqual(starts,[2,1]);
  }finally{current.dom.window.close();}
 });

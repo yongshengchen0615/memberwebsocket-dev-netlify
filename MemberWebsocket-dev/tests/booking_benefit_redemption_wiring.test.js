@@ -29,7 +29,9 @@ test('AC-002/003: selected benefits and explicit no-benefit intent use distinct 
   assert.match(app, /bookingWriteFingerprint\(items, bookingDate, startTime, benefits\)/);
   assert.match(app, /requestId,[\s\S]*?benefits,\s*\}\);/);
   assert.match(app, /if \(state\.submitting \|\| els\.bookingBenefitModal\.classList\.contains\('hidden'\)\) return;/);
-  assert.match(app, /const hasSelectedBenefits = [\s\S]*?els\.useBookingBenefitsButton\.disabled = state\.submitting \|\| !dayReady \|\| !hasSelectedBenefits/);
+  assert.ok(app.includes('const locked = state.submitting || Boolean(state.nativePractice?.completed || state.nativePractice?.checkingEdit);'));
+  assert.match(app, /const hasSelectedBenefits = selectedCount > 0;[\s\S]*?els\.useBookingBenefitsButton\.disabled = locked \|\| !dayReady \|\| !hasSelectedBenefits;/);
+  assert.ok(app.includes('els.skipBookingBenefitsButton.disabled = locked;'));
 });
 
 test('AC-004: benefit modal is dismissible and keyboard focus remains inside active dialog', () => {
