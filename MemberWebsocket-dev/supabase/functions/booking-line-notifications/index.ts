@@ -453,6 +453,51 @@ serveBusiness('booking-line-notifications',async (request: Request) => {
             return;
           }
         }
+        // A quoted reply and a manual confirmation use the same member outbox.
+        // Revalidate after enrichment on every attempt, including LINE retries.
+        // Never retarget an existing retry key to a replacement LINE account.
+        if (job.channel === 'member' && String(job.event_key || '').includes(':confirmed:')) {
+          if (!job.booking_id || !job.event_key.startsWith(job.booking_id + ':confirmed:')) {
+            failed++;
+            return;
+          }
+          // Read the claim, booking and owner in one tenant-scoped snapshot.
+          const claimNow = await db.from('notice_outbox')
+            .select(`
+              booking_id,event_key,channel,recipient,next_attempt_at,accepted_at,
+              bookings(
+                status,cancellation_requested_at,cancellation_reviewed_at,member_id,
+                members!bookings_member_id_fkey(id,line_user_id,status,is_test_account)
+              )
+            `)
+            .eq('id',job.id).eq('status','sending').eq('attempt_count',job.attempt_count).maybeSingle();
+          const row = claimNow.data;
+          const single = <T,>(value: T | T[] | null) =>
+            Array.isArray(value) ? (value.length === 1 ? value[0] : null) : value;
+          const booking = single(row?.bookings);
+          // Failed reads and superseded leases cannot authorize a send or a
+          // terminal update. Leave recovery to the existing outbox protocol.
+          if (claimNow.error || !booking || !row ||
+              row.booking_id !== job.booking_id || row.event_key !== job.event_key ||
+              row.channel !== 'member' || row.recipient !== job.recipient || row.accepted_at !== null ||
+              !(Date.parse(row.next_attempt_at) > Date.now())) {
+            failed++;
+            return;
+          }
+          const owner = single(booking.members);
+          const confirmed = booking.status === 'confirmed' &&
+            !(booking.cancellation_requested_at && !booking.cancellation_reviewed_at);
+          if (!confirmed || !owner || owner.id !== booking.member_id || owner.status !== 'active' ||
+              owner.is_test_account !== false || owner.line_user_id !== job.recipient) {
+            const skippedRow = await db.from('notice_outbox')
+              .update({status:'skipped',last_error:confirmed ? 'BOOKING_RECIPIENT_UNAUTHORIZED' : 'BOOKING_NO_LONGER_CONFIRMED'})
+              .eq('id',job.id).eq('status','sending').eq('attempt_count',job.attempt_count)
+              .gt('next_attempt_at',new Date().toISOString()).select('id');
+            if (skippedRow.error || skippedRow.data?.length !== 1) failed++;
+            else skipped++;
+            return;
+          }
+        }
         const result = await deliver(verifiedAdminRecipient
           ? {...deliveryJob,recipient:verifiedAdminRecipient}
           : deliveryJob, token || '');
