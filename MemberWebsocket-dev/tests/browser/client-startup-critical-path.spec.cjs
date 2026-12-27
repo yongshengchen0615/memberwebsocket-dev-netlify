@@ -136,7 +136,7 @@ for(const surface of ['member','points','event','calendar'])for(const denyClaim 
 });
 
 test('admin: paint the login prompt while merchant context is still loading',async({page})=>{
- const context=gate(),started=gate(),calls=[];
+ const context=gate(),started=gate(),missingMerchant=gate(),calls=[];
  await page.setViewportSize({width:390,height:844});
  await page.route('**/*',async route=>{
   const req=route.request(),url=new URL(req.url());
@@ -149,7 +149,10 @@ test('admin: paint the login prompt while merchant context is still loading',asy
    return route.fulfill({contentType:file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'text/html',body:fs.readFileSync(file)});
   }
   if(url.origin===api&&req.method()==='POST'){
-   calls.push(req.postDataJSON());
+   const input=req.postDataJSON();
+   calls.push(input);
+   // Inspect the scoped lookup before its 404 can start the shared login.
+   if(input.action==='platform.business.public')await missingMerchant.wait;
    return route.fulfill({status:404,json:{ok:false,error:{code:'BUSINESS_NOT_FOUND',message:'找不到測試商家'}}});
   }
   return route.abort();
@@ -163,9 +166,18 @@ test('admin: paint the login prompt while merchant context is still loading',asy
   expect(calls).toEqual([]);
   context.open();
   await expect.poll(()=>calls.map(x=>[x.action,x.business])).toEqual([['platform.business.public','synthetic-shop']]);
-  await expect(page.locator('#errorView')).toBeVisible();
   await expect(page.locator('#adminView')).toBeHidden();
- }finally{context.open();}
+  await expect(page.locator('#productizedAdmin')).toBeHidden();
+  missingMerchant.open();
+  await expect(page).toHaveURL(base+'/admin/');
+  await expect(page.locator('#errorView')).toBeVisible();
+  await expect(page.locator('#errorMessage')).toHaveText('無法確認共用管理端 LIFF 登入設定，請稍後重新開啟。');
+  expect(calls.map(x=>[x.action,x.business])).toEqual([
+   ['platform.business.public','synthetic-shop'],['platform.admin-login.public',undefined],
+  ]);
+  await expect(page.locator('#adminView')).toBeHidden();
+  await expect(page.locator('#productizedAdmin')).toBeHidden();
+ }finally{context.open();missingMerchant.open();}
 });
 
 
