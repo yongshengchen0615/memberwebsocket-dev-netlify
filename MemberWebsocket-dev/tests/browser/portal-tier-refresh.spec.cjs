@@ -63,7 +63,10 @@ async function isolate(page, calls, release) {
     if (request.method() !== 'POST') return route.fulfill({status:204});
     const input = request.postDataJSON(), action = input.action || input.operation;
     calls.push(action);
-    if (action === tierRead && calls.filter(value=>value===tierRead).length === 2) await release;
+    if (action === tierRead && calls.filter(value=>value===tierRead).length === 2) {
+      const status = await release;
+      if (status === 503) return route.fulfill({status,json:{ok:false,error:{code:'API_UNAVAILABLE',message:'fixture'}}});
+    }
     return route.fulfill({json:{ok:true,data:dataFor(action,input)}});
   });
 }
@@ -80,9 +83,19 @@ function active(page, surface) {
 }
 
 for (const surface of ['booking','member','points','event']) {
-  test('AC-961 original '+surface+' adapters exit while tier refresh is pending', async({page})=>{
-    const calls = [], errors = [];
+  test('AC-961 original '+surface+' adapters exit while tier refresh is pending', async({page})=>checkExit(page,'success'));
+  test('AC-961 503 '+surface+' manual retry restores only the original tier', async({page})=>checkExit(page,'retry'));
+  test('AC-961 503 '+surface+' restarting practice before retry discards the old selection', async({page})=>checkExit(page,'restart'));
+
+  async function checkExit(page, scenario) {
+    const calls = [], errors = [], tierResponses = [];
     page.on('pageerror',error=>errors.push(error.message));
+    page.on('response',response=>{
+      const request = response.request();
+      if (request.method() !== 'POST' || new URL(response.url()).origin !== api) return;
+      const input = request.postDataJSON();
+      if ((input.action || input.operation) === tierRead) tierResponses.push(response.status());
+    });
     let finish;
     const release = new Promise(resolve=>{finish=resolve;});
     await isolate(page,calls,release);
@@ -97,9 +110,12 @@ for (const surface of ['booking','member','points','event']) {
     const silver = widget.locator('button[data-tier-key="silver"]');
     const details = widget.locator('details.member-monthly-privilege-explanation');
     const overview = widget.locator('[data-member-monthly-tier-overview]');
+    const reload = widget.locator('[data-member-monthly-tier-reload]');
+    const tabs = widget.locator('[data-member-monthly-tier-tabs] button');
     const opened = ()=>details.evaluateAll(nodes=>nodes.map(node=>node.open));
     await widget.locator(':scope > summary').click();
     await silver.click();
+    await expect(silver).toHaveAttribute('aria-pressed','true');
     for (const i of [0,2]) await details.nth(i).locator('summary').click();
     expect(await opened()).toEqual([true,false,true]);
     const start = calls.length;
@@ -107,23 +123,64 @@ for (const surface of ['booking','member','points','event']) {
     await expect(notice).toBeVisible();
     const expected = surface==='booking'?[true,true,true,false]:surface==='event'?[true,true]:[true,true,true];
     expect(await active(page,surface)).toEqual(expected);
-    await widget.locator('button[data-tier-key="general"]').click();
+    const general = widget.locator('button[data-tier-key="general"]');
+    await general.click();
+    await expect(general).toHaveAttribute('aria-pressed','true');
     await details.nth(1).locator('summary').click();
     expect(await opened()).toEqual([false,true,false]);
     try {
-      await widget.locator('[data-member-monthly-tier-reload]').click();
+      await reload.click();
       await expect.poll(()=>calls.filter(value=>value===tierRead).length).toBe(2);
       await expect(overview).toHaveAttribute('aria-busy','true');
+      await expect(reload).toBeDisabled();
+      await expect(tabs).toHaveCount(0);
       await notice.getByRole('button',{name:'結束教學'}).click();
       await expect(notice).toHaveCount(0);
       expect(await active(page,surface)).toEqual(expected.map(()=>false));
       await expect(overview).toHaveAttribute('aria-busy','true');
-    } finally { finish(); }
+    } finally { finish(scenario==='success'?200:503); }
     await expect(overview).toHaveAttribute('aria-busy','false');
-    await expect(silver).toHaveAttribute('aria-pressed','true');
-    expect(await opened()).toEqual([true,false,true]);
     await expect(launch).toBeFocused();
     expect(calls.slice(start)).toEqual([tierRead]);
+    if (scenario==='success') {
+      await expect(silver).toHaveAttribute('aria-pressed','true');
+      expect(await opened()).toEqual([true,false,true]);
+      expect(tierResponses).toEqual([200,200]);
+      expect(errors).toEqual([]);
+      return;
+    }
+
+    // An HTTP error has reached the widget. There are no live tabs to pick
+    // until a user explicitly requests fresh data, including on re-entry.
+    expect(tierResponses).toEqual([200,503]);
+    await expect(widget.locator('[data-member-monthly-tier-status]')).toContainText('重試');
+    await expect(tabs).toHaveCount(0);
+    await expect(details).toHaveCount(0);
+    await expect(reload).toBeEnabled();
+    if (scenario==='restart') {
+      await launch.click();
+      await expect(notice).toBeVisible();
+      expect(await active(page,surface)).toEqual(expected);
+      await expect(tabs).toHaveCount(0);
+    }
+    expect(calls.slice(start)).toEqual([tierRead]);
+    await reload.click();
+    await expect(silver).toBeVisible();
+    await expect(overview).toHaveAttribute('aria-busy','false');
+    const expectedTier = scenario==='restart'?'general':'silver';
+    const current = widget.locator('[data-member-monthly-tier-tabs] button[aria-pressed="true"]');
+    expect(tierResponses).toEqual([200,503,200]);
+    expect(await current.getAttribute('data-tier-key')).toBe(expectedTier);
+    expect(await opened()).toEqual([false,false,false]);
+    if (scenario==='restart') {
+      await notice.getByRole('button',{name:'結束教學'}).click();
+      await expect(notice).toHaveCount(0);
+      await expect(launch).toBeFocused();
+      expect(await current.getAttribute('data-tier-key')).toBe('general');
+      expect(await opened()).toEqual([false,false,false]);
+    }
+    expect(await active(page,surface)).toEqual(expected.map(()=>false));
+    expect(calls.slice(start)).toEqual([tierRead,tierRead]);
     expect(errors).toEqual([]);
-  });
+  }
 }

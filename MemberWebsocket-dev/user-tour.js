@@ -123,6 +123,16 @@
       if(detail&&entry.explanations.has(label))detail.open=entry.explanations.get(label);
     }
   }
+  // Keep only the selection key and this lifetime check for a manual retry.
+  // Do not capture the practice session, member data or disclosure snapshots.
+  function tierRestoreGuard(node) {
+    const view=tierViewGeneration,identity=identityGeneration,scope=currentScope();
+    return ()=>{
+      if(view!==tierViewGeneration||identity!==identityGeneration||scope!==currentScope()||accessEnded)return false;
+      if(!verifiedIdentity||verifiedScope!==scope||window.BusinessContext?.allows?.(currentTourGrant())===false)return false;
+      return node.isConnected&&!node.hidden&&!ui.view?.classList.contains('hidden')&&!document.body?.hasAttribute('data-member-idle-locked');
+    };
+  }
   function restoreNativeTierView(entries) {
     for(const entry of entries||[]){
       if(!entry.node.isConnected||entry.node.hidden)continue;
@@ -131,13 +141,10 @@
       restoreTierSelection(entry);
       // Refresh temporarily empties both tabs and explanations. Never wait to
       // close practice, steal focus or reopen a panel the user has since closed.
-      const view=tierViewGeneration,identity=identityGeneration,scope=currentScope();
+      const valid=tierRestoreGuard(entry.node);
       window.MemberMonthlyTierBenefits?.afterPendingRender?.(entry.node,()=>{
-        if(view!==tierViewGeneration||identity!==identityGeneration||scope!==currentScope()||accessEnded)return;
-        if(!verifiedIdentity||verifiedScope!==scope||window.BusinessContext?.allows?.(currentTourGrant())===false)return;
-        if(!entry.node.isConnected||entry.node.hidden||ui.view?.classList.contains('hidden')||document.body?.hasAttribute('data-member-idle-locked'))return;
-        restoreTierSelection(entry);
-      });
+        if(valid())restoreTierSelection(entry);
+      },{key:entry.key,valid});
     }
   }
 

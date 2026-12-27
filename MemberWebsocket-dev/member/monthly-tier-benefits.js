@@ -162,6 +162,7 @@
         if (tier.key === currentTier) button.classList.add('is-current');
         button.append(element('span', 'member-monthly-tab-label', shortLabel), element('span', 'member-monthly-tab-count', count));
         button.onclick = () => {
+          state.tourRetry = null;
           state.selected = String(tier.key || '');
           render(root, state);
         };
@@ -192,7 +193,7 @@
         });
       }
       const button = root.querySelector('[data-member-monthly-tier-reload]');
-      if (button) button.onclick = () => { if (state.ready) void load(root, state); };
+      if (button) button.onclick = () => { if (state.ready) void load(root, state, true); };
     }
     const clientType = String(surface || 'member');
     const permitted = surfaces.has(clientType) && Boolean(config && idToken && profile && profile.lineUserId)
@@ -204,6 +205,8 @@
     const key = permitted ? JSON.stringify([config.supabaseUrl, business, idToken, profile.lineUserId, profile.tierKey, clientType, currentMonth]) : '';
     if (state.key !== key || !permitted) {
       state.generation += 1;
+      state.tourRetry = null;
+      state.failedRefresh = false;
       state.key = key;
       state.data = null;
       state.loadedKey = '';
@@ -234,9 +237,14 @@
     return state;
   }
 
-  function load(root, state) {
+  function load(root, state, manual = false) {
     if (!state || !state.ready) return Promise.resolve();
     if (state.pendingKey === state.key && state.pendingPromise) return state.pendingPromise;
+    // Only the next explicit update may restore the pre-practice tab. A second
+    // failure, an automatic refresh or a different binding consumes the intent.
+    const retry = manual && state.tourRetry?.valid() ? state.tourRetry : null;
+    state.tourRetry = null;
+    state.failedRefresh = false;
     const request = ++state.generation;
     const status = root.querySelector('[data-member-monthly-tier-status]');
     const target = root.querySelector('[data-member-monthly-tier-overview]');
@@ -261,9 +269,14 @@
       state.data = data;
       state.loadedKey = key;
       state.loadedAt = Date.now();
+      if (retry?.valid() && data.tiers.some(tier => tier.key === retry.key)) state.selected = retry.key;
       render(root, state);
     }).catch(error => {
       if (request !== state.generation) return;
+      // Booking reports the API code without the HTTP status. Do not retain
+      // intent on a denied read or when the widget never had a valid tier list.
+      state.failedRefresh = state.loadedKey === key && (error?.status === 503 ||
+        ['API_UNAVAILABLE', 'SERVICE_UNAVAILABLE', 'NETWORK_ERROR', 'API_TIMEOUT', 'SERVICE_TIMEOUT'].includes(error?.code));
       state.data = null;
       state.loadedKey = '';
       if (status) status.textContent = error?.code === 'FEATURE_DISABLED'
@@ -295,13 +308,19 @@
     return load(root, context(root, config, idToken, profile, surface));
   }
 
-  // Observe only the in-flight render. Never reload or replay after a rebind.
-  function afterPendingRender(root, callback) {
+  // Never retain the full view callback (including expanded details) for a retry.
+  function afterPendingRender(root, callback, retry) {
     const state = states.get(root);
-    if (!state?.ready || !state.pendingPromise) return;
+    if (!state?.ready) return;
     const generation = state.generation;
+    const rememberRetry = () => {
+      if (state.failedRefresh && retry?.valid()) state.tourRetry = retry;
+    };
+    if (!state.pendingPromise) return rememberRetry();
     state.pendingPromise.then(() => {
-      if (state.generation === generation && state.ready && state.loadedKey === state.key) callback();
+      if (state.generation !== generation || !state.ready) return;
+      if (state.loadedKey === state.key) callback();
+      else rememberRetry();
     });
   }
 
