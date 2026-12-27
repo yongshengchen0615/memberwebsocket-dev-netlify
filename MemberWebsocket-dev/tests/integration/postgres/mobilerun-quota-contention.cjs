@@ -1899,3 +1899,101 @@ test('PostgreSQL 17 AC-952-OA-PREARM exact member request binds in the enqueue t
  assert.equal(await q(a,"select count(*)::int v from platform_private.mobilerun_booking_relay_jobs where status='queued' and submission_binding is null"),5);
  assert.equal(await q(a,`select count(*)::int v from ${schema}.notice_outbox`),0);
 });
+
+test('PostgreSQL 17 AC-952-PAIR-READ only a live root may read one masked jump pair from a completed observation',async t=>{
+ const {fixture:{db},a,b,q,device,recipient,observed,witness,approve,begin,finish,untouched}=await supervisedOaFixture(t,1);
+ await db.exec(migrate('20261227142400_mobilerun_oa_pair_review.sql'));
+ const table='platform_private.mobilerun_oa_review_pairs',rpc='public.mobilerun_private_reply_evidence';
+ for(const role of ['anon','authenticated','service_role']){
+  assert.equal(await q(a,"select has_table_privilege($1,$2,'select,insert,update,delete') v",[role,table]),false);
+  assert.equal(await q(a,"select has_function_privilege($1,$2,'execute') v",[role,rpc+'(text,uuid,text,uuid)']),role==='service_role');
+ }
+ const operation=crypto.randomUUID();
+ const read=(op=null,shop=tenant,actor=root,action='read',c=b)=>q(c,'select '+rpc+'($1,$2,$3,$4) v',[action,shop,actor,op]);
+ const permit=await witness();
+ assert.ok(permit);
+ assert.equal(await q(a,"select platform_private.mobilerun_oa_allow_jump($1,$2,'@synthetic') v",[root,permit]),true);
+ const {lease}=await begin(permit);
+ assert.ok(await q(b,'select public.mobilerun_oa_trial_jump($1,$2,$3,$4) v',[permit,device,lease,JSON.stringify(observed[0])])>0);
+ assert.deepEqual(await finish(b,permit,lease),{matched:1,confirmed:0});
+ assert.deepEqual((await read()).items,[]);
+ // Synthetic crops exist ONLY in this disposable owner fixture. No uploader.
+ const first={width:1,height:1,rgb:'AQID'},second={width:1,height:1,rgb:'BAUG'};
+ const seed=(x,y,missing=null)=>a.query(`insert into ${table}
+  (operation_id,device,observation_lease,reply_reference,first_at,jumped_at,second_at,first_crop,second_crop,missing)
+  select $1,device,lease,matched[1],witnessed_at,witnessed_at+(finished_at-witnessed_at)/2,finished_at,$2,$3,$4
+  from platform_private.mobilerun_oa_trials where device=$5`,[operation,x,y,missing,device]);
+ await assert.rejects(seed({...first,url:'forbidden'},second),{code:'23514'});
+ await assert.rejects(seed({...first,width:2},second),{code:'23514'});
+ await assert.rejects(seed(first,null),{code:'23514'});
+ await assert.rejects(seed(first,null,'second'),{code:'23514'});
+ await seed(null,null,'second');
+ const partial=await read(operation);
+ assert.equal(partial.missing,'second');assert.equal(partial.first,null);assert.equal(partial.second,null);
+ await a.query('delete from '+table);
+ await seed(first,second);
+ await assert.rejects(seed(first,second),{code:'23505'});
+ const index=await read(),detail=await read(operation);
+ assert.equal(index.items.length,1);
+ assert.equal(index.items[0].operationId,operation);assert.equal(index.items[0].roomNumber,1);
+ assert.equal(detail.expiresAt-detail.capturedAt,120000);
+ const {relayEvidenceResponse}=await import('../../../supabase/functions/_shared/relay-evidence-response.mjs');
+ const {createPrivateRelayEvidenceReader}=await import('../../../supabase/functions/_shared/relay-evidence-reader.mjs');
+ const projectUrl='https://bmwhojszsnxliekkhrka.supabase.co';
+ const reader=createPrivateRelayEvidenceReader({enabled:true,projectUrl,publicSupabaseUrl:projectUrl,
+  db:{rpc:async (name,args)=>{
+   assert.equal(name,'mobilerun_private_reply_evidence');
+   assert.equal(args.p_action,'read');
+   return {data:await read(args.p_operation,args.p_tenant,args.p_actor,args.p_action)};
+  }}});
+ for(const operationId of [null,operation]){
+  const res=await reader({actor:root,tenantId:tenant,operationId});
+  assert.deepEqual(relayEvidenceResponse(res,tenant,operationId),operationId?detail:index);
+ }
+ assert.deepEqual(detail,{tenantId:tenant,roomKey:index.roomKey,authorizationVersion:index.authorizationVersion,...index.items[0],first,second});
+ for(const secret of [device,recipient,lease,permit,observed[0].reference,observed[0].messageSha256,root,'AQID','BAUG'])
+  assert.ok(!JSON.stringify(index).includes(secret));
+ assert.equal(await read(crypto.randomUUID()),null);
+ assert.equal(await read(operation,crypto.randomUUID()),null);
+ assert.equal(await read(operation,tenant,root,'write'),null);
+ await assert.rejects(read(operation,tenant,recipient),/PLATFORM_ADMIN_REQUIRED/);
+ const deny=async(sql,args=[])=>{
+  await a.query('begin');
+  try{
+   await a.query(sql,args);
+   await a.query('set local role service_role');
+   assert.equal(await read(operation,tenant,root,'read',a),null);
+  }finally{await a.query('rollback');}
+ };
+ // Skip a busy lane or a locked pair instead of stalling ordinary forwarding.
+ for(const lock of ['select pg_advisory_xact_lock(1936588913,1)','select device from '+table+' for update']){
+  await a.query('begin');
+  try{await a.query(lock);assert.equal(await read(operation),null);}
+  finally{await a.query('rollback');}
+ }
+ await deny('update '+table+' set observation_lease=gen_random_uuid()');
+ await deny('update '+table+' set reply_reference=gen_random_uuid()');
+ await deny("update "+table+" set first_at=first_at-interval '1 second'");
+ await deny('update platform_private.mobilerun_oa_trials set jump_permit=null,jump_attempt=null');
+ await deny('update platform_private.mobilerun_oa_trials set expires_at=clock_timestamp()');
+ await deny('delete from platform_private.mobilerun_contact_grants where tenant_id=$1',[tenant]);
+ await deny('update platform_private.tenants set access_revoked_before=clock_timestamp()');
+ await deny("update "+schema+".members set status='inactive'");
+ await deny("update "+schema+".bookings set updated_at=updated_at+interval '1 second'");
+ await deny('update platform_private.mobilerun_booking_relay_lanes set enabled=false');
+ await a.query('begin');
+ try{
+  const next=await approve(permit);
+  assert.ok(next);assert.equal(await read(operation,tenant,root,'read',a),null);
+ }finally{await a.query('rollback');}
+ await a.query('begin');
+ try{
+  await a.query('update platform_private.mobilerun_oa_trials set expires_at=clock_timestamp()');
+  await a.query('select platform_private.mobilerun_oa_prune()');
+  assert.equal(await q(a,'select count(*)::int v from '+table),0);
+ }finally{await a.query('rollback');}
+ assert.equal(await q(a,'select platform_private.mobilerun_oa_revoke($1,$2,$3) v',[root,permit,device]),true);
+ assert.equal(await q(a,'select count(*)::int v from '+table),0);
+ assert.equal(await read(operation),null);
+ await untouched();
+});

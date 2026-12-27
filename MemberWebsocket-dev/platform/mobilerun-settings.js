@@ -27,12 +27,15 @@
   function clear() {
     if(!view)return;
     const {panel}=view;
+    view.clearReview();
     view=null;
     panel.oncancel=null;
     if(panel.open)panel.close();
     panel.replaceChildren();
   }
-  function open(panel,request,tenant) {
+  const mayReview=(tenant,enabled)=>enabled===true&&tenant.status==='active'&&
+    tenant.expired===false&&tenant.features?.booking===true;
+  function open(panel,request,tenant,reviewAllowed=false) {
     if(!panel||!tenant?.id||!tenant.name||view?.busy)return;
     clear();
     const tenantId=tenant.id;
@@ -88,6 +91,58 @@
     panel.setAttribute('aria-labelledby',heading.id);
     const state={panel,tenantId,heading,current:null,fetchSequence:0,busy:false,switchTouched:false,quota:null,routeUnconfirmed:false,pendingDraft:null};
     state.force=null;state.forceUnconfirmed=false;
+    state.reviewAllowed=mayReview(tenant,reviewAllowed);
+    state.tenantVersion=tenant.version;
+    state.clearReview=()=>{};
+    function prepareReview(data){
+      if(!state.reviewAllowed||!hasRouteVersion(data)||data.names.length!==1||data.activation.state!=='active'||
+         data.activation.contactAuthorizationRequired===true)return;
+      const section=node('section');section.className='mobilerun-section mobilerun-evidence';
+      const title=node('h3','預約引用紀錄');title.id='rootMerchantRelayReviewTitle';
+      section.setAttribute('aria-labelledby',title.id);
+      const hint=node('p','僅供短期人工核對。截圖無法證明 LINE 訊息已送達或確認回覆者身分。檢視不會變更預約或發送通知。');
+      hint.id='rootMerchantRelayReviewHint';hint.className='hint';
+      section.append(title,hint);
+      const action=button(section,'檢視預約引用紀錄');
+      action.setAttribute('aria-describedby',hint.id);
+      const content=node('div');content.setAttribute('aria-live','polite');
+      section.append(content);
+      panel.insertBefore(section,footer);
+      const events=new AbortController();
+      let viewer,generation=0;
+      function erase(){
+        generation++;
+        viewer?.clear();viewer=null;
+        content.replaceChildren();action.disabled=false;
+      }
+      state.clearReview=()=>{
+        events.abort();erase();section.remove();state.clearReview=()=>{};
+      };
+      panel.addEventListener('close',()=>{if(!panel.open)state.clearReview();},{signal:events.signal});
+      window.addEventListener('pagehide',erase,{signal:events.signal});
+      document.addEventListener('visibilitychange',erase,{signal:events.signal});
+      action.addEventListener('click',async()=>{
+        if(action.disabled||!panel.open||document.hidden)return;
+        erase();
+        const started=generation;
+        const current=()=>started===generation&&view===state&&state.reviewAllowed&&
+          panel.open&&section.isConnected&&!document.hidden;
+        const unavailable=()=>{
+          if(!current())return;
+          erase();
+          content.textContent='無法確認檢視權限或紀錄已到期，請重新讀取。';
+        };
+        action.disabled=true;
+        content.textContent='正在讀取引用紀錄…';
+        try{
+          const {createPrivateReview}=await import('./relay-evidence-review.js?v=20261227-3');
+          if(!current())return;
+          viewer=createPrivateReview(content,request,tenantId,current,unavailable);
+          await viewer.show();
+        }catch{unavailable();}
+        finally{if(current())action.disabled=false;}
+      },{signal:events.signal});
+    }
     view=state;
     const current=(seq)=>view===state&&seq===state.fetchSequence;
 
@@ -105,6 +160,7 @@
       });
     }
     function changed() {
+      state.clearReview();
       info.textContent='';
     }
     let roomId=0;
@@ -299,6 +355,7 @@
       info.textContent='';
     }
     async function load() {
+      state.clearReview();
       const seq=++state.fetchSequence;
       if((state.routeUnconfirmed||state.forceUnconfirmed)&&state.current)state.pendingDraft={names:draft(),enabled:enabled.checked};
       const preserve=state.pendingDraft;
@@ -312,6 +369,7 @@
         if(current(seq)){
           if(preserve&&!hasRouteVersion(data))throw Error('無法確認目前轉傳設定，已保留輸入；請重新讀取。');
           apply(data);
+          if(!preserve)prepareReview(data);
           if(preserve){
             rooms.replaceChildren();for(const name of preserve.names)addRoom(name);
             enabled.checked=preserve.enabled;state.switchTouched=true;updateRoomControls();
@@ -383,10 +441,14 @@
     void load();
   }
   window.RootMobilerunSettings={
-    sync(tenants,allowed){
+    sync(tenants,allowed,reviewAllowed=false){
       if(!view)return;
       const tenant=allowed&&tenants.find(item=>item.id===view.tenantId);
       if(!tenant){clear();return;}
+      if(!mayReview(tenant,reviewAllowed)||tenant.version!==view.tenantVersion){
+        view.reviewAllowed=false;
+        view.clearReview();
+      }
       const title='LINE 預約轉傳設定｜'+tenant.name;
       if(view.heading.textContent!==title)view.heading.textContent=title;
     },

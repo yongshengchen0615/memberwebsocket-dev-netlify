@@ -379,3 +379,15 @@ html[data-workspace="merchant"] input::placeholder,html[data-workspace="merchant
 #rootMerchantActivityExclusiveChoices input{width:18px;height:18px;min-height:18px;margin:0;flex:none;accent-color:var(--platform-primary,#1e5941)}
 #rootMerchantActivityExclusiveChoices label span{min-width:0;overflow-wrap:anywhere;flex:1}
 #rootMerchantActivityExclusiveChoices small{flex:none;font-size:12px}
+
+.root-mobilerun-settings .mobilerun-evidence>div{min-width:0}
+.mobilerun-evidence select{width:100%;min-height:44px;padding:8px;border:1px solid var(--platform-border-strong,#bfcdbf);border-radius:8px;background:var(--platform-surface-raised,#fff);color:inherit;font:inherit}
+.mobilerun-evidence time{display:block;margin-block:12px;font-size:.9rem}
+.mobilerun-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.mobilerun-pair figure{margin:0;min-width:0}
+.mobilerun-pair figcaption{font-weight:700}
+.mobilerun-pair button{min-height:44px;margin-block:8px;max-width:100%}
+.mobilerun-pair figure>div{overflow:auto;border-radius:6px}
+.mobilerun-pair canvas{display:block;max-width:100%}
+.mobilerun-pair canvas.enlarged{max-width:none}
+@media(max-width:600px){.mobilerun-pair{grid-template-columns:minmax(0,1fr)}}

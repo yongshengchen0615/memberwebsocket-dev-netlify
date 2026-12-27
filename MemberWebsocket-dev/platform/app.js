@@ -54,7 +54,7 @@
   const form = el('tenantForm'), dialog = el('tenantDialog');
   const fields = form.elements;
   const lineKeys = ['adminChannelId','memberChannelId','messagingChannelId','adminLiffId','memberLiffId','pointsLiffId','eventLiffId','calendarLiffId','bookingLiffId'];
-  const state = {config:null,idToken:'',features:{},tenants:[],applications:[],current:null,pending:null,busy:false,approval:null,merchant:null,merchantPending:null,qualification:null,qualifications:[],ownerApplications:[],adminLineAssignments:[],adminLineEndpoints:[],adminNoticeLogins:[],adminLineAssignment:null};
+  const state = {config:null,idToken:'',canReviewMobilerunEvidence:false,features:{},tenants:[],applications:[],current:null,pending:null,busy:false,approval:null,merchant:null,merchantPending:null,qualification:null,qualifications:[],ownerApplications:[],adminLineAssignments:[],adminLineEndpoints:[],adminNoticeLogins:[],adminLineAssignment:null};
   const LOGIN_RETURN_KEY=merchantEntry?'admin-line-login-return-v1':'platform-line-login-return-v1';
   const LOGIN_RETURN_TTL_MS=180_000;
   const AUTO_LOGIN_ATTEMPT_KEY=merchantEntry?'admin-line-auto-attempt-v1':'platform-line-auto-attempt-v1';
@@ -111,7 +111,7 @@
     state.idToken='';
     rootBrowseReady=false;clearRootMerchantEntry();
     window.RootSharedFrontdeskSettings?.clear();
-    rootCanManageRelay=false;window.RootMobilerunSettings?.clear();
+    state.canReviewMobilerunEvidence=false;rootCanManageRelay=false;window.RootMobilerunSettings?.clear();
     sharedFrontdeskCapability=undefined;
     if(el('rootSharedFrontdeskAccess'))el('rootSharedFrontdeskAccess').hidden=true;
     clearRootDesk();
@@ -2375,6 +2375,13 @@
           ['platform.qualification.review','platform.qualification.remove','platform.merchant.review'].includes(action)
           || ['PLATFORM_DATABASE_UNAVAILABLE','PLATFORM_UNAVAILABLE'].includes(body.error?.code)
         )) throw uncertainError();
+        if(!merchantEntry&&state.canReviewMobilerunEvidence&&(
+          (response.status===403&&body.error?.code==='PLATFORM_ROOT_REQUIRED')||
+          (action.startsWith('platform.root.mobilerun.')&&[401,403,404].includes(response.status)&&body.error?.code!=='EVIDENCE_UNAVAILABLE')
+        )){
+          state.canReviewMobilerunEvidence=false;
+          window.RootMobilerunSettings?.sync(state.tenants,rootCanManageRelay,false);
+        }
         if(response.status===403 && body.error?.code==='PLATFORM_ADMIN_REQUIRED'&&!merchantEntry)showAuthorizationDenied();
         if(response.status===403 && body.error?.code==='PLATFORM_ROOT_REQUIRED'
            && !merchantEntry && action.startsWith('platform.root.frontdesk-shared.')) {
@@ -2390,7 +2397,7 @@
         throw Object.assign(new Error(body.error?.message || '操作未完成。'),{code:body.error?.code,status:response.status});
       }
       // A completed root write makes any older in-flight background snapshot obsolete.
-      if(!merchantEntry&&!['platform.bootstrap','platform.qualification.list','platform.root.mobilerun.settings.read','platform.root.mobilerun.reports'].includes(action))rootRevision++;
+      if(!merchantEntry&&!['platform.bootstrap','platform.qualification.list','platform.root.mobilerun.settings.read','platform.root.mobilerun.reports','platform.root.mobilerun.evidence'].includes(action))rootRevision++;
       return body.data;
     } finally { clearTimeout(timer); finishFeedback?.(); }
   }
@@ -3299,7 +3306,7 @@
         relay.addEventListener('click',()=>{
           if(!rootCanManageRelay||!workspaceAlive())return;
           const current=state.tenants.find(row=>row.id===tenant.id);
-          if(current)window.RootMobilerunSettings.open(el('rootMerchantRelayDialog'),request,current);
+          if(current)window.RootMobilerunSettings.open(el('rootMerchantRelayDialog'),request,current,state.canReviewMobilerunEvidence);
         });
         settings.append(relay);
       }
@@ -4170,6 +4177,7 @@
     if(background&&(state.busy||reviewBusy||reviewPending||document.hidden||rootDialogOpen()))return null;
     rootCanEnterMerchant=data.canManageSharedFrontdesk===true;
     rootCanManageRelay=!merchantEntry&&data.canManageMobilerunRelay===true;
+    state.canReviewMobilerunEvidence=rootCanManageRelay&&data.canReviewMobilerunEvidence===true;
     const snapshot=JSON.stringify([data.tenants||[],data.applications||[],data.features||{},qualifications,rootCanEnterMerchant,rootCanManageRelay]);
     const changed=snapshot!==rootSnapshot;
     // Preserve existing list nodes and focus when a manual or scheduled read is unchanged.
@@ -4181,7 +4189,7 @@
     }
     rootSnapshot=snapshot;
     syncSharedFrontdeskCapability(data.canManageSharedFrontdesk,data.profile?.displayName);
-    window.RootMobilerunSettings?.sync(state.tenants,rootCanManageRelay);
+    window.RootMobilerunSettings?.sync(state.tenants,rootCanManageRelay,state.canReviewMobilerunEvidence);
     return {...data,changed};
   }
   function rootCanRefresh(){
