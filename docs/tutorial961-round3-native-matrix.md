@@ -35,3 +35,13 @@
 ## Acceptance boundaries
 
 Native controls have no duplicate fake equivalent. Read-only existing controller action can operate on current authorised page; no additional data source. Native mutation handler must branch after original required validation and before its first real transaction or external capability, not merely mark a button disabled or monkey-patch global fetch. Also enforce fail-closed practice state at the existing central request gateways (`MemberSystem.request`, `BookingSystem.request`) and dedicated raw fetch/upload/GPS/clipboard paths where those controllers bypass gateways; existing real session/presence/security handling remains intact. On mode exit/dismiss/restart/switch/expiry, generation invalidates delayed practice outcomes, restores previously valid draft and visible state, never re-applies previous tenant data. Record actual tests per path (keyboard and direct submit, cross-tenant/role, weak network, duplicate, actual source controls, normal mode regression). Only completed original native workflows may be claimed as complete; read-only slice never substitutes for a transaction exercise.
+
+## PR #1021 第二次修正（#961 與 #505 共同候選）
+
+在 `85043f7628a7433cea25b30094e2a1dddd33140c` 上重現兩項 P2。每次測試使用合成帳戶、攔截的 API 及模擬 LIFF。沒有真實註冊、改約或發送。
+
+- [註冊練習](https://github.com/yongshengchen0615/memberwebsocket-dev-netlify/pull/1021#discussion_r5063499856) 原生表單在捕捉階段寫入完成通知旗標。正常退出、撤權後再次送出表單及模擬完成後撤權三案，晚到的會員同步均誤呼叫一次模擬發送器。捕捉時檢查練習狀態與原註冊按鈕是否停用。練習不設旗標、不清除先前正常註冊的待送旗標。修後晚到事件為零發送，隨後正常註冊一次，再同步不重送。
+- [改約練習](https://github.com/yongshengchen0615/memberwebsocket-dev-netlify/pull/1021#discussion_r5063499859) 暫停原預約讀取，分別清空時段、自動復選同時間、改選或令時段到期，舊版四案均誤報成功。確認畫面保留原編輯對象、日期、時段物件、載入序號及參與者的當次草稿。讀取後重新核對當前練習、畫面、草稿、時段有效期、原預約、提醒及優惠。過期或重載需重選，重開確認後合法時段可完成。退出後捨棄回應。未改正式送單路徑。
+- 本機 Node 會員註冊 8、通知流程 1、改約 6。Chromium 可用 `member-join-routing.spec.cjs -g native_practice`（7）與 `booking-early-date-preview.spec.cjs -g 'R3 original booking history|AC961-505'`（15）重現。包含單位、多位及可選技師。跨裝置以晚到事件模擬，真機、真 LINE、TEST 發布後的驗證仍交 Dot。
+- 兩支入口保留原快取參數，加上 `tour-review=20261227-1`。相對上述版本，member-growth.js 與 booking/app.js 原始大小各增加 303、2493 bytes，gzip -9n 各增加 138、513 bytes。未增請求、定時器或持久儲存。清冊 62 項原始碼指紋維持不變。
+- 回退只撤這次修正與對應資產版號和測試，保留原共同候選。若重現任一問題，停止該候選發布。

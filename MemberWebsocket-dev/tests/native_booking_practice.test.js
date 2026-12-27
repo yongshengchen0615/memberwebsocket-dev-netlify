@@ -48,3 +48,22 @@ test('R3 native receipt location and photo preparation contain no physical devic
  assert.ok(submit.indexOf('模擬送出審核完成')<submit.indexOf('uploadSigned('));
  assert.ok(submit.indexOf('模擬送出審核完成')<submit.indexOf('user.booking.receipt.finalize'));
 });
+test('R3 practice edit uses the actual overnight slot date and rejects a stale review or elapsed time',()=>{
+ const app=read('booking/app.js'),fn=(name,next)=>app.slice(app.indexOf('function '+name+'('),app.indexOf('function '+next+'('));
+ const slot={startAt:'2031-03-02T00:30:00+08:00',startTime:'00:30'};
+ const state={editing:{},selectedSlot:slot,slotRequestSequence:7},els={bookingDate:{value:'2031-03-01'}};
+ const review={editing:state.editing,date:els.bookingDate.value,slot,sequence:7};
+ let now=Date.parse(slot.startAt)-1;
+ const current=require('node:vm').runInNewContext(
+  fn('reminderStart','legacyReminderDue')+fn('currentPracticeEditSlot','finishNativePractice')+';currentPracticeEditSlot',
+  {state,els,currentServerTimeMs:()=>now}
+ );
+ assert.equal(current(review),true);
+ assert.equal(current({...review,slot:{...slot}}),false);
+ assert.equal(current({...review,date:'2031-03-02'}),false);
+ assert.equal(current({...review,sequence:6}),false);
+ assert.equal(current({...review,editing:{}}),false);
+ assert.equal(current(review,slot.startAt),false);
+ now+=1;
+ assert.equal(current(review,'2031-03-01T23:59:59+08:00'),false);
+});

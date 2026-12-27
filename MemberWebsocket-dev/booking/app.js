@@ -87,9 +87,21 @@
     for(const button of p.exits)button.remove();p.notice.remove();document.body.removeAttribute('data-native-booking-practice');state.nativePractice=null;
     if(sameScope){window.NativePagePractice?.restoreTierView?.(p.tierView);if(p.opener?.isConnected)p.opener.focus({preventScroll:true});}
   }
+  // A refreshed slot with the same clock time still needs a new review.
+  function currentPracticeEditSlot(review,serverNow){
+    const now=Date.parse(serverNow);
+    return review?.slot && review.editing===state.editing && review.date===els.bookingDate.value &&
+      review.sequence===state.slotRequestSequence && review.slot===state.selectedSlot &&
+      reminderStart()>Math.max(currentServerTimeMs(),Number.isFinite(now)?now:0);
+  }
   function finishNativePractice(items){
     if(!practiceValid()||state.nativePractice.completed)return;
-    try{window.BookingGroupUI.validatePracticeDraft(items);}catch(error){showConfirmMessage(error?.message||'請完整選擇必要資料。','error');return;}
+    try{
+      if(state.editing)items=selectedItems();
+      const participants=window.BookingGroupUI.validatePracticeDraft(items);
+      if(state.editing && JSON.stringify(participants)!==state.nativePractice.editReview?.participants)
+        return showConfirmMessage('預約內容已變更，請返回重新確認。','error');
+    }catch(error){showConfirmMessage(error?.message||'請完整選擇必要資料。','error');return;}
     state.nativePractice.completed=true;
     showConfirmMessage(state.editing?'模擬修改預約完成。原預約、時段、優惠與通知都沒有變更。':'模擬預約送出完成。沒有建立預約、保留時段、使用優惠或發送通知。','success');
     els.confirmBookingButton.disabled=true;els.useBookingBenefitsButton.disabled=true;els.skipBookingBenefitsButton.disabled=true;
@@ -1339,6 +1351,15 @@
     els.bookingReminderConfirmSummary.textContent = !reminderEnabled ? 'LINE 提醒：不提醒'
       : reminderTime ? `LINE 提醒：前一天 ${reminderTime}（台北時間）`
       : `LINE 提醒：預約前 ${reminderLeadHours} 小時`;
+    if(state.nativePractice)state.nativePractice.editReview=null;
+    if(state.nativePractice && state.editing){
+      try{
+        state.nativePractice.editReview={
+          editing:state.editing, date:els.bookingDate.value, slot:state.selectedSlot, sequence:state.slotRequestSequence,
+          participants:JSON.stringify(window.BookingGroupUI.validatePracticeDraft(selectedItems())),
+        };
+      }catch(error){return showFormMessage(error?.message||'請完整選擇必要資料。','error');}
+    }
     renderConfirmation(items);
     updateConfirmationAction();
     clearConfirmMessage();
@@ -1424,12 +1445,16 @@
     if (state.submitting || els.bookingConfirmModal.classList.contains('hidden')) return;
     const practiceAtEntry=state.nativePractice;
     if(practiceAtEntry&&(!practiceValid()||practiceAtEntry.completed))return;
+    const editReview=practiceAtEntry?.editReview;
     // Realtime may refresh availability after the review was rendered.
     // Wait for that same request rather than mistaking its temporary empty
     // selectedSlot for a user edit or starting another slots request.
     if (!state.selectedSlot && state.loadingSlots && state.slotRefreshPromise) await state.slotRefreshPromise;
     if (state.submitting || els.bookingConfirmModal.classList.contains('hidden')) return;
     if(practiceAtEntry!==state.nativePractice||(practiceAtEntry&&!practiceValid()))return;
+    if(editReview!==practiceAtEntry?.editReview || (editReview && editReview.editing!==state.editing))return;
+    if(editReview && !currentPracticeEditSlot(editReview))
+      return showConfirmMessage('原預約時段已變更，請返回重新選擇時間。','error');
     if (!state.selectedSlot && state.loadingSlots) return showConfirmMessage('正在重新確認可預約時段，請稍後再繼續。', 'error');
     if (pendingBookingLimitReached()) return showConfirmMessage(pendingBookingLimitMessage(), 'error');
     if (bookingRestricted()) return showConfirmMessage('目前暫停新的線上預約，請聯絡店家。', 'error');
@@ -1502,11 +1527,15 @@
   async function confirmBooking(useBenefits, direct = false) {
     const practiceAtEntry=state.nativePractice;
     if(practiceAtEntry&&(!practiceValid()||practiceAtEntry.completed))return;
+    const editReview=practiceAtEntry?.editReview;
     const modal = direct ? els.bookingConfirmModal : els.bookingBenefitModal;
     if (state.submitting || modal.classList.contains('hidden')) return;
     if (!state.selectedSlot && state.loadingSlots && state.slotRefreshPromise) await state.slotRefreshPromise;
     if (state.submitting || modal.classList.contains('hidden')) return;
     if(practiceAtEntry!==state.nativePractice||(practiceAtEntry&&!practiceValid()))return;
+    if(editReview!==practiceAtEntry?.editReview || (editReview && editReview.editing!==state.editing))return;
+    if(editReview && !currentPracticeEditSlot(editReview))
+      return showConfirmMessage('原預約時段已變更，請返回重新選擇時間。','error');
     if ((direct && !skipsBenefitReview()) || (useBenefits && skipsBenefitReview()))
       return showConfirmMessage('預約內容已變更，請返回重新確認優惠資格。', 'error');
     if (useBenefits && window.BookingBenefits?.isBookingDateReady?.() === false)
@@ -1547,7 +1576,12 @@
         updateBenefitSubmitButtons();
         try{
           const latest=await window.BookingSystem.request(state.config,'member',state.idToken,'user.booking.bootstrap',{view:'day-history',bookingDate:editing.originalDate});
-          if(practiceAtEntry!==state.nativePractice||!practiceValid()||state.editing!==editing||modal.classList.contains('hidden'))return;
+          if(practiceAtEntry!==state.nativePractice||!practiceValid()||state.editing!==editing||practiceAtEntry.editReview!==editReview||modal.classList.contains('hidden'))return;
+          if(!currentPracticeEditSlot(editReview,latest?.serverNow))
+            return showConfirmMessage('原預約時段已變更，請返回重新選擇時間。','error');
+          if(reminderReviewChanged()||reminderError()||pendingBookingLimitReached()||bookingRestricted()||
+             (direct && !skipsBenefitReview())||(useBenefits && skipsBenefitReview()))
+            return showConfirmMessage('預約內容已變更，請返回重新確認。','error');
           const row=(latest?.bookings||[]).find(booking=>booking.bookingId===editing.bookingId&&String(booking.updatedAt||'')===String(editing.updatedAt||'')&&booking.status===editing.originalStatus&&booking.bookingDate===editing.originalDate&&booking.startTime===editing.originalStartTime);
           if(!row||!canEditOnline(row))return showConfirmMessage('原預約資料已變更，請返回重新確認。','error');
           // A quota or eligibility refresh can remove the selected tickets during the history read.
@@ -1558,7 +1592,8 @@
               return showConfirmMessage('優惠已變更，請重新選擇，或選擇不使用優惠送出。','error');
           }
         }catch(_){
-          if(practiceAtEntry===state.nativePractice&&practiceValid())showConfirmMessage('目前無法確認原預約，請返回重新查看。','error');
+          if(practiceAtEntry===state.nativePractice&&practiceValid()&&state.editing===editing&&practiceAtEntry.editReview===editReview&&!modal.classList.contains('hidden'))
+            showConfirmMessage('目前無法確認原預約，請返回重新查看。','error');
           return;
         }finally{
           practiceAtEntry.checkingEdit=false;

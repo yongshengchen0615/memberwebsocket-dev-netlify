@@ -112,6 +112,7 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
   if(practiceTicket?.pending&&input.action==='user.booking.bootstrap'&&input.view==='day-history'){
    practiceTicket.requested.release();
    await practiceTicket.pending.wait;
+   if(practiceTicket.serverNow)data.serverNow=practiceTicket.serverNow;
   }
   if(input.action==='user.booking.benefits'&&holdBenefits) await benefitsHold.wait;
   if(slotStreaming&&input.action==='user.booking.group.bootstrap'&&input.view!=='day-history') data={settings:{maxPartySize:1,requirePrimaryTechnician:false},technicians:[]};
@@ -1285,7 +1286,7 @@ for(const group of [false,true])test('R3 native original booking '+(group?'group
  }finally{h.hold.release();}
 });
 
-for(const operation of ['cancel','edit','edit-expired','edit-valid'])test('R3 original booking history '+operation+' is simulated without mutating the reservation',async({page})=>{
+for(const operation of ['cancel','edit','edit-expired','edit-valid','edit-slot-reload','edit-slot-restored','edit-slot-changed','edit-slot-expired','edit-draft-changed','edit-exit'])test('R3 original booking history '+operation+' is simulated without mutating the reservation',async({page})=>{
  await page.setViewportSize({width:390,height:844});
  const practiceTicket=operation.startsWith('edit-')?{remaining:1,requested:gate()}:null;
  const h=await fixture(page,{nativePractice:true,nativeHistory:true,lazyHistory:true,slotStreaming:true,optionalPrimary:true,benefitGrant:true,practiceTicket});
@@ -1329,7 +1330,52 @@ for(const operation of ['cancel','edit','edit-expired','edit-valid'])test('R3 or
      await expect(page.locator('#bookingBenefitsStatus')).toContainText('已取消勾選');
      await expect(use).toBeDisabled();
     }
+    if(operation==='edit-slot-reload'||operation==='edit-slot-restored'){
+     const before=await page.evaluate(()=>fixtureSlotStreams.length);
+     await page.evaluate(()=>{window.qaRefresh=MemberClientQaHooks.refresh();});
+     await expect.poll(()=>page.evaluate(()=>fixtureSlotStreams.length)).toBeGreaterThan(before);
+     await expect(page.locator('#slotGrid .selected')).toHaveCount(0);
+     if(operation==='edit-slot-restored'){
+      await page.evaluate(date=>{const stream=fixtureSlotStreams.at(-1);stream.push({type:'batch',slots:[{startTime:'14:00',endTime:'14:40',startAt:date+'T14:00',endAt:date+'T14:40',available:true}]});stream.finish({totalDurationMinutes:40});return window.qaRefresh;},h.open);
+      await expect(page.locator('#slotGrid .selected')).toHaveText('14:00–14:40');
+     }
+    }
+    if(operation==='edit-slot-changed')await page.locator('#slotGrid .slot-button').first().evaluate(button=>button.click());
+    if(operation==='edit-slot-expired')practiceTicket.serverNow=h.open+'T14:00:00+08:00';
+    if(operation==='edit-exit'){
+     const response=page.waitForResponse(r=>r.request().method()==='POST'&&r.request().postDataJSON()?.view==='day-history');
+     await page.keyboard.press('Escape');
+     await expect(page.locator('#nativeBookingPracticeNotice')).toHaveCount(0);
+     practiceTicket.pending.release();
+     await (await response).finished();
+     await expect(page.locator('#bookingBenefitModal')).toBeHidden();
+     await expect(result).not.toContainText('模擬修改預約完成');
+     expect(writes()).toEqual([]);
+     return;
+    }
+    const note=page.locator('[data-participant-note="0"]');
+    if(operation==='edit-draft-changed')await note.evaluate(el=>{el.value='新版草稿';el.dispatchEvent(new Event('input',{bubbles:true}));});
     practiceTicket.pending.release();
+    if(operation==='edit-draft-changed'){
+     await expect(result).toContainText('預約內容已變更');
+     await expect(note).toHaveValue('新版草稿');
+     expect(writes()).toEqual([]);
+     return;
+    }
+    if(operation.startsWith('edit-slot-')){
+     await expect(result).toContainText('重新選擇時間');
+     await expect(result).not.toContainText('模擬修改預約完成');
+     await expect(note).toHaveValue('只改教學備註');
+     if(operation==='edit-slot-changed'){
+      await expect(page.locator('#slotGrid .selected')).toHaveText('13:00–13:40');
+      await page.locator('#backToBookingReviewButton').click();await page.locator('#closeBookingConfirmButton').click();
+      await page.locator('#slotGrid .slot-button').first().click();
+      await page.locator('#submitBookingButton').click();await page.locator('#confirmBookingButton').click();
+      await skip.click();await expect(result).toContainText('模擬修改預約完成');
+     }
+     expect(writes()).toEqual([]);
+     return;
+    }
     if(operation==='edit-expired'){
      await expect(result).toContainText('優惠已變更');
      await expect(result).not.toContainText('模擬修改預約完成');
