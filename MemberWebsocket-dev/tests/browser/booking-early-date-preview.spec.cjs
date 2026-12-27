@@ -1248,7 +1248,7 @@ for (const width of [320,1280]) test('AC505-031: multi-activity technician date 
 for (const [width,optional,mode] of [[320,false,'all'],[1280,true,'all'],[390,false,'points'],[768,false,'none'],[390,true,'unconfigured']]) test('AC505-HINT: qualification notice '+width+' '+mode+(optional?' optional':''),async({page})=>{
   await page.setViewportSize({width,height:844});
   const all=mode==='all'||mode==='unconfigured',points=mode==='points';
-  const h=await fixture(page,{technicianFilter:true,multiPrimaryDateStaff:mode!=='unconfigured',noDesignation:mode==='unconfigured',optionalPrimary:optional,pointsPreview:all||points,benefitGrant:all,activityPreview:all});
+  const h=await fixture(page,{technicianFilter:true,multiPrimaryDateStaff:mode!=='unconfigured',dateStaffFilter:mode==='unconfigured',noDesignation:mode==='unconfigured',optionalPrimary:optional,pointsPreview:all||points,benefitGrant:all,activityPreview:all});
   try{
     h.hold.release();
     const choices=page.locator('#bookingDateTechnicianChoices');
@@ -1271,7 +1271,12 @@ for (const [width,optional,mode] of [[320,false,'all'],[1280,true,'all'],[390,fa
       const other=choices.locator('input[value="tech-all"]');
       await other.check();
       await expect(other).toBeChecked();
-      await page.locator('#calendarGrid [data-date="'+h.open+'"]').click();
+      // The unconfigured fixture's selected ordinary technician works only
+      // on secondOpen. Assert the filter excludes open before opening the day.
+      const selectedDay=mode==='unconfigured'?h.secondOpen:h.open;
+      if(mode==='unconfigured') await expect(page.locator('#calendarGrid [data-date="'+h.open+'"]')).toHaveCount(0);
+      await expect(page.locator('#calendarGrid [data-date="'+selectedDay+'"]')).toBeVisible();
+      await page.locator('#calendarGrid [data-date="'+selectedDay+'"]').click();
       await page.locator('#startDayBookingButton').click();
       const first=page.locator('.participant-card[data-participant-index="0"] .participant-technician-field select');
       await expect(first).toBeEnabled();

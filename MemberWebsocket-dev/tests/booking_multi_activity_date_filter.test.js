@@ -13,13 +13,18 @@ function harness() {
   // runner has no browser; the separate Chromium case checks real semantics.
   class Element {
     constructor(tagName){this.tagName=tagName;this.children=[];this.dataset={};this.classList={toggle(){}};}
-    append(...nodes){this.children.push(...nodes);}
-    replaceChildren(...nodes){this.children=nodes;}
+    append(...nodes){nodes.forEach(node=>{node.parent=this;this.children.push(node);});}
+    replaceChildren(...nodes){this.children=[];this.append(...nodes);}
+    insertBefore(node,before){node.parent=this;const index=this.children.indexOf(before);this.children.splice(index<0?this.children.length:index,0,node);}
+    remove(){this.parent.children.splice(this.parent.children.indexOf(this),1);}
     querySelectorAll(selector){
       const found=[];
-      const add=node=>{if(node.tagName===selector)found.push(node);node.children.forEach(add);};
+      const match=node=>selector.startsWith('.')?node.className===selector.slice(1)
+        :selector==='[data-date-staff-group="activity"]'?node.dataset.dateStaffGroup==='activity':node.tagName===selector;
+      const add=node=>{if(match(node))found.push(node);node.children.forEach(add);};
       this.children.forEach(add);return found;
     }
+    querySelector(selector){return this.querySelectorAll(selector)[0]||null;}
     addEventListener(){}
     setAttribute(name,value){this[name]=value;}
   }
@@ -37,9 +42,10 @@ function harness() {
     workingTechnicianIdsByDate: null, selectableTechniciansByDate: null,
     bookableTechniciansByDate: new Map(),
   };
+  const window = {};
   const api = vm.runInNewContext(source.slice(first,last) +
     '\n({updateDateFilterRoster,selectedFilterIds,namedFilterIds,visibleDateFilterRoster,dateMatchesTechnicians,renderDateFilter})',
-    {state,els,document:{createElement:tag=>new Element(tag)},bookingBlockReason: () => '', isRosterOnlyDate: () => false});
+    {state,els,window,document:{createElement:tag=>new Element(tag)},bookingBlockReason: () => '', isRosterOnlyDate: () => false});
   const technicians = [{technicianId:'a',name:'10號',isActive:true},
     {technicianId:'b',name:'37號',isActive:true},
     {technicianId:'c',name:'50號',isActive:true},
@@ -56,7 +62,7 @@ function harness() {
     state.workingTechnicianIdsByDate = working;
     state.selectableTechniciansByDate = working;
   };
-  return {state,api,els,technicians,day,update};
+  return {state,api,els,technicians,day,update,window};
 }
 
 test('AC505-024: required multi-designation is an OR for the default calendar, not a fixed first technician', () => {
@@ -165,6 +171,35 @@ test('AC505-033: activity and other technician names are rendered in separate la
   assert.equal(groups[1].children[0].textContent,'其他可預約技師');
   assert.deepEqual(Array.from(groups[0].querySelectorAll('input'),x=>[x.value,x.checked,x.disabled]),[['a',false,false],['b',false,false]]);
   assert.deepEqual(Array.from(groups[1].querySelectorAll('input'),x=>[x.value,x.checked,x.disabled]),[['c',false,false]]);
+});
+
+test('AC505-HINT: grant state controls benefit note without replacing technician checkboxes',()=>{
+  const h=harness();
+  h.update({primaryTechnicianIds:['a','b'],requirePrimaryTechnician:false});
+  const choices=h.els.bookingDateTechnicianChoices;
+  const note=()=>choices.querySelector('.booking-date-technician-benefit-note');
+  h.api.renderDateFilter();
+  assert.equal(note(),null,'missing merchant context must not imply grants');
+  const original=choices.querySelector('input');
+  h.window.BusinessContext={allows:()=>undefined};
+  h.api.renderDateFilter();
+  assert.equal(note(),null,'unknown grants are not enabled');
+  h.window.BusinessContext={allows:()=>true};
+  h.api.renderDateFilter();
+  assert.equal(note().textContent,'須預約活動專屬技師，才可使用活動優惠、票券及集點權益。');
+  h.state.dateFilterSelected.add('c');
+  h.window.BusinessContext={allows:feature=>feature==='points'};
+  h.api.renderDateFilter();
+  assert.equal(note().textContent,'須預約活動專屬技師，才可使用集點權益。');
+  assert.equal(choices.querySelector('input'),original);
+  assert.equal(choices.querySelectorAll('input').find(input=>input.value==='c').checked,true);
+  h.window.BusinessContext={allows:()=>false};
+  h.api.renderDateFilter();
+  assert.equal(note(),null);
+  h.window.BusinessContext={allows:()=>true};
+  h.update({primaryTechnicianIds:[],requirePrimaryTechnician:false});
+  h.api.renderDateFilter();
+  assert.equal(note(),null,'no configured technician must not show benefit note');
 });
 
 const normalService='20000000-0000-4000-8000-000000000011';
