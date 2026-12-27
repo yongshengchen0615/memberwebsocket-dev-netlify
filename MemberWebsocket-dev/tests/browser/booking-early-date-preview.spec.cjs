@@ -1247,7 +1247,7 @@ for (const width of [320,1280]) test('AC505-031: multi-activity technician date 
 
 for (const [width,optional,mode] of [[320,false,'all'],[1280,true,'all'],[390,false,'points'],[768,false,'none'],[390,true,'unconfigured']]) test('AC505-HINT: qualification notice '+width+' '+mode+(optional?' optional':''),async({page})=>{
   await page.setViewportSize({width,height:844});
-  const all=mode==='all',points=mode==='points';
+  const all=mode==='all'||mode==='unconfigured',points=mode==='points';
   const h=await fixture(page,{technicianFilter:true,multiPrimaryDateStaff:mode!=='unconfigured',noDesignation:mode==='unconfigured',optionalPrimary:optional,pointsPreview:all||points,benefitGrant:all,activityPreview:all});
   try{
     h.hold.release();
