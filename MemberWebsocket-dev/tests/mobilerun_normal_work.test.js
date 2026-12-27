@@ -172,7 +172,12 @@ test('AC-952-WIRE-07 cross-store, stale lease and mismatched route never reach t
   for(const patch of [{tenantId:id()},{leaseId:id()},{leaseUntil:view.leaseUntil+1},{authorityVersion:id()},
     {deviceId:id()},{settingsVersion:id()},{routeEpoch:id()},{destinationId:id()},{grantCoversCreation:false}]){
     const changed={...view,rooms:[{...room,jobs:[{...job,...patch}]}]};
-    assert.equal(firstJob(await project(changed,auth)).origin,null);
+    const projected=await project(changed,auth);
+    if('tenantId' in patch||'destinationId' in patch||'routeEpoch' in patch){
+      assert.equal(projected.complete,false);
+      assert.equal(projected.stopBlocked,true);
+      assert.deepEqual(projected.rooms,[]);
+    }else assert.equal(firstJob(projected).origin,null);
   }
   const other=await project({...view,leaseTenant:id()},auth);
   assert.equal(other.stopBlocked,true);
@@ -301,5 +306,53 @@ test('AC-952-WIRE-16 a rotated lease, task or merchant is rejected before resolv
     calls.length=0;
     assert.equal(prepared.take({...row,...patch},time+1),null);
     assert.deepEqual(calls,[]);
+  }
+});
+
+test('AC-952-WIRE-17 mixed tenant, destination or route invalidates the whole inventory before opening a valid sibling',async()=>{
+  for(const warm of [false,true]){
+    const {view,room,job,auth,calls}=await ready(warm);
+    for(const key of ['tenantId','destinationId','routeEpoch']){
+      const foreign={...job,jobId:id(),bookingId:id(),reference:id(),[key]:id(),binding:null};
+      const mixed={...view,rooms:[{...room,jobs:[job,foreign]}]};
+      const snapshot=await project(mixed,auth);
+      assert.equal(snapshot.complete,false,key);
+      assert.equal(snapshot.stopBlocked,true);
+      assert.deepEqual(snapshot.rooms,[]);
+      assert.deepEqual(calls,[]);
+      const {prepareSourceCycle}=await load();
+      assert.equal(prepareSourceCycle(planner(),mixed,auth,due).action,'wait');
+    }
+  }
+});
+test('AC-952-WIRE-18 a misplaced row with no readable work is never permission to stop',async()=>{
+  const {view,room,job,auth,calls}=await ready(true);
+  for(const key of ['tenantId','destinationId','routeEpoch']){
+    for(const value of [id(),undefined]){
+      const foreign={...job,[key]:value,cancelled:true,binding:null};
+      const mixed={...view,rooms:[{...room,jobs:[foreign]}]};
+      const snapshot=await project(mixed,auth);
+      assert.equal(snapshot.stopBlocked,true,key);
+      assert.equal(snapshot.complete,false);
+      assert.deepEqual(snapshot.rooms,[]);
+      assert.deepEqual(calls,[]);
+    }
+  }
+});
+test('AC-952-WIRE-19 reject a scope change on the second locked read without losing valid multi-room work',async()=>{
+  const {prepareSourceCycle}=await load();
+  for(const warm of [false,true]){
+    const {view,room,job,auth}=await ready(warm);
+    const destinationId=id();
+    const sibling={...job,jobId:id(),bookingId:id(),reference:id(),destinationId,binding:null,cancelled:true};
+    view.rooms.push({...room,destinationId,authority:{...room.authority,destinationId},jobs:[sibling]});
+    assert.equal((await project(view,auth)).complete,true);
+    for(const key of ['tenantId','destinationId','routeEpoch']){
+      const proposal=prepareSourceCycle(planner(),view,auth,due);
+      assert.equal(proposal.action,warm?'plan-read':'plan-wake');
+      const changed=structuredClone(view);
+      changed.rooms[1].jobs[0][key]=id();
+      assert.equal(proposal.take(changed,due+1,id()),null,key);
+    }
   }
 });

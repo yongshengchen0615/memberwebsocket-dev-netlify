@@ -124,9 +124,11 @@ export function normalWorkSnapshot(engine,v,auth,at){
     // The global dispatcher owns tenant handoff. No proof is opened under a
     // foreign lease, and an incomplete snapshot can never suggest shutdown.
     for(const r of v.rooms){
-      if(r.tenantId!==v.leaseTenant||!Array.isArray(r.jobs))return safe;
+      if(r.tenantId!==v.leaseTenant||!uuid(r.destinationId)||!uuid(r.routeEpoch)||!Array.isArray(r.jobs))return safe;
+      // Validate the entire inventory before opening ANY proof. Nulling
+      // one origin would still permit another read, a wake or an idle stop.
       for(const j of r.jobs){
-        if(j.attempt!=='none'||!activeWake(v,r,j))return safe;
+        if(!agrees(j,r,scope)||j.attempt!=='none'||!activeWake(v,r,j))return safe;
       }
     }
     return {...safe,complete:true,stopBlocked:v.stopBlocked!==false,
