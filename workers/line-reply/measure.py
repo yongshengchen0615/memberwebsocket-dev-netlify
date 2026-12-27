@@ -48,7 +48,7 @@ def child(args):
     import httpx
     import cv2
     import numpy as np
-    from processor import application, BASE, RECEIPT, DEVICE
+    from processor import application, BASE, RECEIPT, DEVICE, origin_key
     from line_reply import Reader
     from line_vision import FILES as MODEL
     from test_line_reply import Synthetic, scope
@@ -107,7 +107,9 @@ def child(args):
         fixture_obj=fixture(permit)
         app=application(reader_key=key, api_key='offline',reader=reader,source=fixture_obj)
         uid=str(uuid4())
-        raw=json.dumps({'id':uid,'action':'observe','scope':permit,
+        claim={k:permit[k] for k in BASE|{'operationId','expiresAt'}}
+        claim['originKey']=origin_key(permit)
+        raw=json.dumps({'id':uid,'action':'observe','scope':claim,
                         'issued':int(time.time()*1000)},separators=(',',':')).encode()
         env={'REQUEST_METHOD':'POST','PATH_INFO':'/internal/line-reply',
              'CONTENT_LENGTH':str(len(raw)),'CONTENT_TYPE':'application/json',
@@ -129,6 +131,7 @@ def child(args):
         if observed:
             assert out['replyText']==fixture_obj.reply and out['reference']==permit['reference']
             assert out['replyReference']==permit['replyReference']
+            assert 'originKey' not in out and all(out[k]==permit[k] for k in RECEIPT)
             assert all(out[k]==proof for k,proof in fixture_obj.proofs.items()) and len(fixture_obj.proofs)==2
             assert out['operationId']==permit['operationId'] and out['replyId']==fixture_obj.reply_id
             assert fixture_obj.taps==1 and fixture_obj.reads==4 and len(lines)==3

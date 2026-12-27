@@ -1,6 +1,7 @@
 // AC-952-SCHEDULE. Two synthetic shops, real local booking/relay transactions.
 // Move only the private deadlines to model early opportunities and missed ticks.
 const assert=require('node:assert/strict');
+const {createHash}=require('node:crypto');
 const {readFileSync}=require('node:fs');
 const {resolve}=require('node:path');
 const setup=require('./recognition-setup.cjs');
@@ -9,6 +10,23 @@ const lanes='platform_private.mobilerun_booking_relay_lanes';
 const settings='platform_private.mobilerun_recognition_settings';
 const runtime='platform_private.mobilerun_reply_runtime';
 const origins='platform_private.mobilerun_recognition_origins';
+
+async function confirmation({db,one},scope,receipt){
+ await db.query(`update ${origins} set last_check=clock_timestamp()-interval '5 ms'
+  where job_id=$1 and operation=$2`,[scope.jobId,scope.operationId]);
+ const [firstAt,jumpAt,secondAt]=await one(`select jsonb_build_array(clock_timestamp()-interval '2 ms',
+  clock_timestamp()-interval '1 ms',clock_timestamp()) v`);
+ const replyId=crypto.randomUUID();
+ const frame=(role,value)=>{
+  const pixels=Buffer.alloc(100*50*3,value);
+  return {
+   [role+'Image']:{width:100,height:50,rgb:pixels.toString('base64')},
+   [role+'Proof']:{role,frameId:crypto.randomUUID(),operationId:scope.operationId,replyReference:scope.replyReference,
+    replyId,sha256:createHash('sha256').update(pixels).digest('hex')}
+  };
+ };
+ return {...scope,...receipt,firstAt,jumpAt,secondAt,replyId,result:'confirmed',...frame('quote',8),...frame('original',9)};
+}
 
 async function secondShop({approve,owner,one,db,root}){
  const {id,runtime_schema:s}=await approve(owner,'other-recognition-schedule');
@@ -34,10 +52,11 @@ async function secondShop({approve,owner,one,db,root}){
 
 module.exports=async function schedule(){
  const h=await setup();
- const {db,one,s,booking,memberLine}=h;
+ const {db,one,s,booking,memberLine,m}=h;
  try{
   await db.exec(readFileSync(resolve(__dirname,'../../../supabase/migrations/20261227145100_mobilerun_recognition_worker.sql'),'utf8'));
   const a=h.t.id,b=await secondShop(h);
+  const receipts=new Map();
   let lease=crypto.randomUUID();
   const worker=(id,action,job=null,data=null)=>one('select public.mobilerun_recognition_worker($1,$2,$3,$4,$5) v',[id,lease,action,job,data]);
   const next=warm=>one('select (platform_private.mobilerun_recognition_next($1)).tenant_id v',[warm]);
@@ -50,6 +69,12 @@ module.exports=async function schedule(){
    await db.exec('begin');
    try{await fn();}finally{await db.exec('rollback');}
   };
+  const otherLine='U'+'9'.repeat(32);
+  const rebind=line=>db.query(`update ${s}.members set line_user_id=$2 where id=$1`,[m,line]);
+  const originalAudit=`target_type='booking' and target_id=$1 and actor_role='member' and action='BOOKING_REQUESTED'`;
+  const unchanged=()=>one(`select b.updated_at=j.booking_version and b.status='pending'
+   and not exists(select 1 from ${s}.notice_outbox where booking_id=b.id and channel='member' and event_key like '%:confirmed:%') v
+   from ${s}.bookings b join ${jobs} j on j.booking_id=b.id where b.id=$1`,[booking]);
   await db.exec(`update ${runtime} set recognition_until=clock_timestamp()+interval '4 hours'`);
   for(const id of [a,b]){
    await reserve(id,'starting');
@@ -59,14 +84,56 @@ module.exports=async function schedule(){
    const replyReference=await one("select reply_reference v from platform_private.mobilerun_dispatch_events where tenant_id=$1 and event_kind='created'",[id]);
    const sentAt=await one('select clock_timestamp()::text v');
    const taskId=crypto.randomUUID(),messageSha256='a'.repeat(64);
+   // Neither a missing original request nor a later matching audit can
+   // substitute for the actual requesting member. Preserve ordinary relay.
+   if(id===a)for(const change of [
+    ()=>rebind(otherLine),
+    ()=>db.query(`delete from ${s}.booking_audit_events where ${originalAudit}`,[booking]),
+    async()=>{
+     await db.query(`update ${s}.booking_audit_events set actor_line_user_id=$2 where ${originalAudit}`,[booking,otherLine]);
+     await db.query(`insert into ${s}.booking_audit_events(actor_line_user_id,actor_role,action,target_type,target_id,result,metadata)
+      values($1,'member','BOOKING_REQUESTED','booking',$2,'success','{}')`,[memberLine,booking]);
+    }
+   ])await rollback(async()=>{
+    await change();
+    assert.equal(await unchanged(),true);
+    assert.equal(await worker(id,'record',job,{replyReference,taskId,messageSha256}),true);
+    assert.equal(await one(`select count(*)::int v from ${origins} where job_id=$1`,[job]),0,'no trusted recipient');
+   });
    assert.equal(await worker(id,'record',job,{replyReference,taskId,messageSha256}),true);
+   if(id===a){
+    const source=await one(`select to_jsonb(x) v from ${origins} x where job_id=$1`,[job]);
+    assert.match(source.recipient_key,/^\\x[0-9a-f]{64}$/);
+    for(const raw of [m,memberLine])assert.ok(!JSON.stringify(source).includes(raw));
+   }
    assert.equal(await one("select public.mobilerun_relay_record_outcome($1,$2,$3,'sent',null) v",[id,lease,job]),true);
    const scope=await worker(id,'origin',job);
    assert.equal(scope.replyReference,replyReference);
-   assert.equal(await worker(id,'seal',job,{...scope,sentAt,messageSha256,direction:'outgoing',
-    receiptId:crypto.randomUUID(),nativeId:crypto.randomUUID(),roomId:crypto.randomUUID(),accountId:'account'}),true);
+   receipts.set(id,{receiptId:crypto.randomUUID(),nativeId:crypto.randomUUID(),roomId:crypto.randomUUID(),accountId:'account'});
+   assert.equal(await worker(id,'seal',job,{...scope,sentAt,messageSha256,direction:'outgoing',...receipts.get(id)}),true);
   }
   assert.equal(await next(false),null,'both first checks are still ahead');
+  await rollback(async()=>{
+   await reserve(a,'owned');
+   await db.query(`update ${settings} set next_check_at=clock_timestamp()-interval '1 minute' where tenant_id=$1`,[a]);
+   const scope=await worker(a,'claim');
+   assert.equal(scope.tenantId,a);
+   assert.ok(!('recipientKey' in scope));
+   const data=await confirmation(h,scope,receipts.get(a));
+   const finish=()=>worker(a,'finish',scope.jobId,data);
+   // First prove this exact observation would confirm and enqueue once.
+   await db.exec('savepoint eligible');
+   assert.equal(await finish(),true);
+   assert.equal(await one(`select count(*)::int v from ${s}.notice_outbox
+    where booking_id=$1 and channel='member' and recipient=$2 and event_key like '%:confirmed:%'`,[booking,memberLine]),1);
+   await db.exec('rollback to savepoint eligible');
+   for(const line of [otherLine,memberLine]){
+    await rebind(line);
+    assert.equal(await unchanged(),true,'rebinding alone does not invalidate the booking version');
+    assert.equal(await finish(),null,'rebind invalidates the operation even after restoring LINE');
+    assert.equal(await unchanged(),true);
+   }
+  });
   // One early warm pass in A, a very late check in B. B advances on
   // its own original 90-minute grid. No immediate catch-up pass.
   assert.equal(await one(`select bool_and(next_check_at=updated_at+make_interval(mins=>interval_minutes)) v from ${settings}`),true);
@@ -79,6 +146,21 @@ module.exports=async function schedule(){
    assert.equal(await worker(id,'finish',scope.jobId,{...scope,result:'failed'}),true);
   };
   assert.equal(await next(true),b);
+  await rollback(async()=>{
+   const lost=await worker(b,'claim');
+   assert.equal(lost.tenantId,b);
+   assert.equal(await anchor(b),future);
+   assert.equal(await worker(b,'claim'),null);
+   assert.equal(await worker(b,'stop'),false);
+   assert.equal(await next(false),null);
+   await db.query(`update ${origins} set deadline=clock_timestamp()-interval '1 second' where job_id=$1`,[lost.jobId]);
+   assert.equal(await worker(b,'finish',lost.jobId,{...lost,result:'failed'}),null);
+   assert.equal(await worker(b,'claim'),null,'no retry on the same boot after a lost operation');
+   assert.equal(await next(false),null,'no catch-up cold start');
+   assert.equal(await anchor(b),future,'lost check leaves the next original boundary in place');
+   await db.query(`update ${settings} set next_check_at=clock_timestamp()-interval '1 minute' where tenant_id=$1`,[b]);
+   assert.equal(await next(false),b,'next boundary remains eligible');
+  });
   await read(b);
   assert.equal(await anchor(b),future);
   assert.equal(await next(true),a);
@@ -116,11 +198,19 @@ module.exports=async function schedule(){
    "update platform_private.tenants set expires_at=clock_timestamp()+interval '30 seconds'",
    "update platform_private.mobilerun_contact_grants set expires_at=clock_timestamp()+interval '30 seconds'",
    `update ${settings} set enabled=false`,
-   `update ${origins} set receipt_id=null`
+   `update ${origins} set origin_key=null`,
+   `update ${origins} set recipient_key=null`
   ])await rollback(async()=>{
    await db.exec(query);
    assert.equal(await next(false),null,query);
    assert.equal(await worker(a,'start'),false,query);
+  });
+  await rollback(async()=>{
+   await rebind(otherLine);
+   await rebind(memberLine);
+   assert.equal(await unchanged(),true);
+   assert.equal(await next(false),null);
+   assert.equal(await worker(a,'start'),false,'no wake after rebind and restoration');
   });
   await rollback(async()=>{
    await db.query(`update ${s}.bookings set cancellation_requested_at=now(),cancellation_requested_by=$2,cancellation_source_status=status where id=$1`,[booking,memberLine]);

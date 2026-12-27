@@ -461,14 +461,60 @@ test('AC952-012 expanded booking tail only displays source-bound member notice h
     reload();await advance();
     assert.match(hint(),/本店辨識已關閉/);
   });
+  test('AC952-NEW-05 a route-only save refreshes the shop preference, readiness and revision without a second request',async t=>{
+    const {enabled,interval,route,save,find,calls,panel}=await editor(t,{recognition:{...initial,enabled:true,revision:version,ready:true}});
+    const next={...initial,enabled:true,revision:'90000000-0000-4000-8000-000000000010',intervalMinutes:90};
+    route.recognition=next;
+    find('.mobilerun-room input').value='乙櫃檯';
+    save();await advance();
+    assert.deepEqual(calls.map(c=>c[0]),['settings.read','settings.saveEnabled']);
+    assert.match(find('#rootMerchantRecognitionHint').textContent,/平台辨識時段尚未開放/);
+    assert.equal(enabled.checked,true);
+    assert.equal(interval.value,'90');
+    assert.equal(panel.querySelectorAll('.mobilerun-evidence').length,1);
+    interval.value='120';
+    save();await advance();
+    assert.deepEqual(calls.slice(2),[['recognition.save',{tenantId:project.id,revision:next.revision,enabled:true,intervalMinutes:120}]]);
+  });
+  test('AC952-NEW-06 missing or foreign route readback invalidates the previous private view until a reread',async t=>{
+    for(const bad of [undefined,null,{...initial,tenantId:'shop-b'},{...initial,ready:'yes'}]){
+      const {enabled,interval,route,save,reload,find,calls}=await editor(t,{recognition:{...initial,enabled:true,revision:version,ready:true}});
+      route.recognition=bad;
+      find('.mobilerun-room input').value='乙櫃檯';
+      save();await advance();
+      assert.match(find('#rootMerchantRecognitionHint').textContent,/無法確認辨識設定.*重新讀取/);
+      assert.equal(enabled.disabled,true);
+      assert.equal(interval.value,'');
+      assert.equal(find('.mobilerun-evidence'),null);
+      save();await advance();
+      assert.deepEqual(calls.map(c=>c[0]),['settings.read','settings.saveEnabled']);
+      route.recognition=initial;
+      reload();await advance();
+      assert.equal(enabled.disabled,false);
+      assert.equal(enabled.checked,false);
+      assert.equal(interval.value,'60');
+    }
+    const {enabled,find,responses,save,status}=await editor(t,{recognition:{...initial,enabled:true,revision:version,ready:true}});
+    responses.set('settings.saveEnabled',()=>{throw Error('lost response');});
+    find('.mobilerun-room input').value='乙櫃檯';
+    save();await advance();
+    assert.match(status(),/重新讀取/);
+    assert.match(find('#rootMerchantRecognitionHint').textContent,/無法確認辨識設定.*重新讀取/);
+    assert.equal(enabled.disabled,true);
+    assert.equal(find('.mobilerun-evidence'),null);
+  });
   test('AC952-NEW-02 a mixed save retains the unsuccessful draft and reads back before a retry, without a second route write',async t=>{
-    const {enabled,interval,save,reload,calls,status,find,responses}=await editor(t);
+    const {enabled,interval,save,reload,calls,status,find,responses,route}=await editor(t);
     assert.ok(enabled && interval);
     enabled.checked=true;interval.value='30';
     find('.mobilerun-room input').value='乙櫃檯';
+    route.recognition={...initial,revision:'90000000-0000-4000-8000-000000000010',intervalMinutes:90};
     responses.set('recognition.save',()=>{throw Error('private context');});
     save();await advance();
     assert.deepEqual(calls.map(c=>c[0]),['settings.read','settings.saveEnabled','recognition.save']);
+    assert.equal(calls[2][1].revision,null);
+    assert.equal(enabled.checked,true);
+    assert.equal(interval.value,'30');
     assert.match(status(),/轉傳.*已儲存.*辨識.*重新讀取/);
     assert.doesNotMatch(status(),/private context/);
     save();await advance();
@@ -479,6 +525,7 @@ test('AC952-012 expanded booking tail only displays source-bound member notice h
     responses.delete('recognition.save');
     save();await advance();
     assert.deepEqual(calls.slice(3).map(c=>c[0]),['settings.read','recognition.save']);
+    assert.equal(calls[4][1].revision,route.recognition.revision);
   });
   test('AC952-NEW-03 disabled, missing or wrong-shop recognition cannot mutate or expose a private record',async t=>{
     for(const recognition of [null,{...initial,tenantId:'shop-b'},{...initial,enabled:true},{...initial,intervalMinutes:0}]){

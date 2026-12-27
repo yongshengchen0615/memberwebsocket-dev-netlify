@@ -5,6 +5,7 @@ key and the derived binary reader key, never a Supabase credential. One Reader
 and a single execution slot per process. Cross-process exclusion and revocation
 are the source's responsibility, including atomic begin and reserve operations.
 """
+import hashlib
 import hmac
 import json
 import re
@@ -13,12 +14,20 @@ import time
 from datetime import UTC, datetime
 from uuid import UUID
 
-from line_reply import cloud_device, run, IDS, OPAQUE, valid_reference
+from line_reply import cloud_device, run, OPAQUE, valid_reference
 
 DEVICE = 'aa76b478-5d29-4ef0-81da-f5a2ec2f5dc2'
 BASE = {'tenantId', 'jobId', 'destinationId', 'routeEpoch', 'deviceId', 'taskId', 'replyReference', 'reference'}
 RECEIPT = {'nativeId', 'accountId', 'receiptId', 'roomId'}
+CLAIM = BASE | {'operationId', 'expiresAt', 'originKey'}
 DENIED = {'status': 'blocked', 'reason': 'origin_unavailable'}
+
+
+def origin_key(receipt):
+    """Comparator for a validated ledger entry. Never a source or an authorization."""
+    fields = ('normal-line-origin/v1', receipt['replyReference'], receipt['accountId'],
+              receipt['roomId'], receipt['nativeId'], receipt['receiptId'])
+    return hashlib.sha256('\n'.join(fields).encode('utf-8')).hexdigest()
 
 
 def _process(action, scope, source, api_key, reader):
@@ -27,14 +36,21 @@ def _process(action, scope, source, api_key, reader):
     if action == 'ready' and set(scope) == {'deviceId'}:
         # The source checks its private capabilities without reading a phone.
         return {'deviceId': DEVICE, 'available': source.available(DEVICE) is True}
+    if action == 'observe' and (set(scope) != CLAIM or type(scope['originKey']) is not str
+                                or not re.fullmatch('[a-f0-9]{64}', scope['originKey'])
+                                or type(scope['operationId']) is not str or not OPAQUE.fullmatch(scope['operationId'])):
+        return DENIED
     if not all(type(scope.get(k)) is str and OPAQUE.fullmatch(scope[k]) for k in BASE):
         return DENIED
     if not valid_reference(scope) or source.available(DEVICE) is not True:
         return DENIED
     # Resolve from a pre-existing, immutable send-time source by task alone.
     # The caller cannot supply a receipt or direct navigation to a chat.
-    receipt = source.lookup(scope['taskId'])
-    if (type(receipt) is not dict or any(scope[k] != receipt.get(k) for k in BASE)
+    entry = source.lookup(scope['taskId'])
+    if type(entry) is not dict:
+        return DENIED
+    receipt = entry.copy()
+    if (any(scope[k] != receipt.get(k) for k in BASE)
             or receipt.get('direction') != 'outgoing'
             or not all(type(receipt.get(k)) is str and OPAQUE.fullmatch(receipt[k]) for k in RECEIPT)
             or receipt['nativeId'] == receipt['receiptId']
@@ -43,13 +59,16 @@ def _process(action, scope, source, api_key, reader):
         return DENIED
     if action == 'receipt' and set(scope) == BASE:
         return {k: receipt[k] for k in BASE | RECEIPT | {'direction', 'messageSha256', 'sentAt'}}
-    if (action != 'observe' or set(scope) != set(IDS) | {'reference', 'expiresAt'}
-            or any(scope[k] != receipt[k] for k in RECEIPT)
-            or not 0 < (datetime.fromisoformat(scope['expiresAt'])-datetime.now(UTC)).total_seconds() <= 18
-            or source.begin(scope.copy()) is not True):
+    if (action != 'observe' or not hmac.compare_digest(origin_key(receipt), scope['originKey'])
+            or not 0 < (datetime.fromisoformat(scope['expiresAt'])-datetime.now(UTC)).total_seconds() <= 18):
+        return DENIED
+    # Restore native identifiers only from the independently resolved receipt.
+    permit = {k: v for k, v in scope.items() if k != 'originKey'}
+    permit.update({k: receipt[k] for k in RECEIPT})
+    if source.begin(permit.copy()) is not True:
         return DENIED
     with cloud_device(api_key, DEVICE) as device:
-        return run(scope, device, source, reader)
+        return run(permit, device, source, reader)
 
 
 def application(*, reader_key: bytes, api_key: str, reader, source=None):

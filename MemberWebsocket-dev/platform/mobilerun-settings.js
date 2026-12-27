@@ -494,7 +494,14 @@
               JSON.stringify(data.names)!==JSON.stringify(list))
                 throw Error('無法確認轉傳設定，已保留輸入；請重新讀取。');
             apply(data);
-            showRecognitionHint();
+            // A route-only save returns a fresh preference. A mixed save must
+            // keep the operator's draft and the revision they actually edited.
+            if(update){
+              recognitionHint.textContent='辨識設定尚未確認，請核對儲存結果。';
+            }else if(state.recognitionAllowed&&!state.pendingRecognition){
+              const latest=data.recognition;
+              applyRecognition(latest===undefined&&recognitionSection.isConnected?null:latest);
+            }
             const activation=data.activation;
             const ready=activation?.state==='active'||
               (activation?.state==='legacy'&&activation.enabled===true&&activation.contactAuthorizationRequired===false);
@@ -504,7 +511,11 @@
           }catch(error){
             if(!current(seq))return;
             const refused=error?.status===400&&error?.code==='RELAY_ROUTE_INVALID';
-            if(!refused)state.routeUnconfirmed=true;
+            if(!refused){
+              state.routeUnconfirmed=true;
+              if(update)recognitionHint.textContent='辨識設定尚未確認，請重新讀取。';
+              else if(recognitionSection.isConnected)applyRecognition(null);
+            }
             info.textContent=errorText(error,'無法確認是否已儲存，請重新讀取再檢查。')+(refused?'':' 已保留輸入，請重新讀取。');
             if(update&&!refused)state.pendingRecognition=update;
             if(update)info.textContent+=' 辨識設定尚未儲存。';
@@ -515,7 +526,7 @@
             return;
           }
         }
-        if(!update){prepareReview();return;}
+        if(!update)return;
         const routeStatus=saveRoute?'轉傳設定已儲存。':'';
         info.textContent=routeStatus+'正在儲存辨識設定…';
         try{

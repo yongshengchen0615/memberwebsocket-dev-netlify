@@ -57,18 +57,26 @@ async function frameProof(ids,replyId,role,proof,image){
 
 export async function evidence(scope,result){
   const {expiresAt,...ids}=scope;
+  const {originKey,...required}=ids;
   const fail={...ids,result:'failed'};
   if(typeof ids.replyReference!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/u.test(ids.replyReference)
     ||ids.reference!==ids.replyReference.replaceAll('-','').slice(0,10)
-    ||result?.status!=='observed'||!bound(ids,result)||!opaque(result.replyId)||result.replyId===ids.nativeId
+    ||result?.status!=='observed'||!bound(required,result)||!opaque(result.replyId)
     ||!crop(result.quoteImage)||!crop(result.originalImage))return fail;
-  const {firstAt,jumpAt,secondAt,replyId,quoteImage,originalImage,quoteProof,originalProof}=result;
+  const {firstAt,jumpAt,secondAt,replyId,quoteImage,originalImage,quoteProof,originalProof,
+    accountId,roomId,nativeId,receiptId}=result;
+  if(![accountId,roomId,nativeId,receiptId].every(opaque)||nativeId===receiptId||result.replyId===nativeId)return fail;
+  // These four identifiers come from a fresh independent receipt lookup.
+  // The SQL claim carries only a comparator, never stored raw provider IDs.
+  const raw=utf8.encode(['normal-line-origin/v1',ids.replyReference,accountId,roomId,nativeId,receiptId].join('\n'));
+  try{if(hex(await crypto.subtle.digest('SHA-256',raw))!==originKey)return fail;}
+  finally{raw.fill(0);}
   if(quoteProof?.frameId===originalProof?.frameId||quoteProof?.sha256===originalProof?.sha256
     ||!await frameProof(ids,replyId,'quote',quoteProof,quoteImage)
     ||!await frameProof(ids,replyId,'original',originalProof,originalImage))return fail;
   const [a,b,c]=[firstAt,jumpAt,secondAt].map(Date.parse);
   if(!(a<b&&b<c&&c-a<=15000&&c<Date.parse(expiresAt)))return fail;
-  return {...ids,replyId,firstAt,jumpAt,secondAt,quoteImage,originalImage,quoteProof,originalProof,
+  return {...ids,accountId,roomId,nativeId,receiptId,replyId,firstAt,jumpAt,secondAt,quoteImage,originalImage,quoteProof,originalProof,
     result:isOaConfirmation(result.replyText)?'confirmed':'review'};
 }
 
