@@ -1,0 +1,99 @@
+Revision b74308b154eb8789979682e227c6ad6f6f529b4f
+Sun Dec 27 15:02:23 UTC 2026
+Python 3.12.14
+v24.22.3
+Linux 6.18.64 x86_64 GNU/Linux
+Version: ImageMagick 7.1.1-43 Q16 x86_64 22550 https://imagemagick.org
+400000 100000
+{'numpy': '2.2.6', 'opencv-python-headless': '5.1.0.95', 'mobilerun-core': '2.0.0', 'mobilerun-sdk': '6.8.2'}
+requirements.lock: OK
+line_reply.py: OK
+line_vision.py: OK
+measure.py: OK
+processor.py: OK
+test_line_reply.py: OK
+test_processor.py: OK
+test_transport.cjs: OK
+../../MemberWebsocket-dev/supabase/functions/mobilerun-booking-relay/recognition.mjs: OK
+../../MemberWebsocket-dev/supabase/functions/mobilerun-booking-relay/oa-confirmation.mjs: OK
+../../MemberWebsocket-dev/supabase/migrations/20261227145000_mobilerun_recognition.sql: OK
+../../MemberWebsocket-dev/supabase/migrations/20261227145100_mobilerun_recognition_worker.sql: OK
+da72dc72ca4dc220df0dfde68c1dedc31c58d3e76a25871122e5056227d50092  /workspace/scratch/assets/inference.onnx
+6df1587ae056f0b987125fc894b17f62ae3a12644fa2488d108f19377da9c1a8  /workspace/scratch/assets/config.json
+unittest-1
+test_origin_comparator_requires_independent_matching_receipt (test_processor.LedgerTest.test_origin_comparator_requires_independent_matching_receipt) ... ok
+test_origin_key_wire_format (test_processor.LedgerTest.test_origin_key_wire_format) ... ok
+test_same_prefix_different_ledger_uuid (test_processor.LedgerTest.test_same_prefix_different_ledger_uuid) ... ok
+test_unavailable_source_and_masking (test_processor.LedgerTest.test_unavailable_source_and_masking) ... ok
+
+----------------------------------------------------------------------
+Ran 30 tests in 9.905s
+
+OK
+Sun Dec 27 15:02:37 UTC 2026
+Exit code 0
+bridge-1
+✔ AC-952-BRIDGE protected adapter, SDK boundary, inference and Edge classification (26042.411659ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 26260.295743
+Sun Dec 27 15:03:03 UTC 2026
+Exit code 0
+unittest-2
+test_origin_comparator_requires_independent_matching_receipt (test_processor.LedgerTest.test_origin_comparator_requires_independent_matching_receipt) ... ok
+test_origin_key_wire_format (test_processor.LedgerTest.test_origin_key_wire_format) ... ok
+test_same_prefix_different_ledger_uuid (test_processor.LedgerTest.test_same_prefix_different_ledger_uuid) ... ok
+test_unavailable_source_and_masking (test_processor.LedgerTest.test_unavailable_source_and_masking) ... ok
+
+----------------------------------------------------------------------
+Ran 30 tests in 6.843s
+
+OK
+Sun Dec 27 15:03:13 UTC 2026
+Exit code 0
+bridge-2
+✔ AC-952-BRIDGE protected adapter, SDK boundary, inference and Edge classification (18638.975693ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 18785.221731
+Sun Dec 27 15:03:32 UTC 2026
+Exit code 0
+unittest-3
+test_origin_comparator_requires_independent_matching_receipt (test_processor.LedgerTest.test_origin_comparator_requires_independent_matching_receipt) ... ok
+test_origin_key_wire_format (test_processor.LedgerTest.test_origin_key_wire_format) ... ok
+test_same_prefix_different_ledger_uuid (test_processor.LedgerTest.test_same_prefix_different_ledger_uuid) ... ok
+test_unavailable_source_and_masking (test_processor.LedgerTest.test_unavailable_source_and_masking) ... ok
+
+----------------------------------------------------------------------
+Ran 30 tests in 6.494s
+
+OK
+Sun Dec 27 15:03:42 UTC 2026
+Exit code 0
+bridge-3
+✔ AC-952-BRIDGE protected adapter, SDK boundary, inference and Edge classification (22011.33588ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 22861.994892
+Sun Dec 27 15:04:04 UTC 2026
+Exit code 0
+MATCH base fields ['destinationId', 'deviceId', 'jobId', 'reference', 'replyReference', 'routeEpoch', 'taskId', 'tenantId']
+MATCH observation claim fields ['destinationId', 'deviceId', 'expiresAt', 'jobId', 'operationId', 'originKey', 'reference', 'replyReference', 'routeEpoch', 'taskId', 'tenantId']
+MATCH hydrated permit fields ['accountId', 'destinationId', 'deviceId', 'expiresAt', 'jobId', 'nativeId', 'operationId', 'receiptId', 'reference', 'replyReference', 'roomId', 'routeEpoch', 'taskId', 'tenantId']
+MATCH SQL comparator and Edge comparator order, no raw source ID columns in the recognition worker migration
+Size estimate for SQL identifier limits + 2 x 160000 pixels: 1282747 bytes. Headroom: 1349 bytes.

@@ -1,0 +1,16 @@
+b74308b154eb8789979682e227c6ad6f6f529b4f
+2026-12-27T15:12:45+00:00
+env ROOM=CABB node --liftoff-only --test /workspace/952-b74308b-evidence/three.cjs
+v24.22.3
+{"sha":"b74308b154eb8789979682e227c6ad6f6f529b4f","events":[["receipt",4,0],["receipt",7,0],["receipt",6,0],["observe",891,1],["observe",16,0],["observe",329,1]],"attempts":["recognition","recognition","reserve_stop"],"verdicts":["confirmed","failed","confirmed"],"distinctRecipients":2,"outbox":[1,0,1],"room":"CABB","targets":["A","C"],"replaysAccepted":0,"externalHTTP":0,"stops":1}
+✔ same viewport with native quotes in CABB order with reverse receipt binding, real SQL + signed WSGI + OpenCV/PaddleOCR and synthetic source (16683.187742ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 17640.055587
+exit_code=0
+2026-12-27T15:13:02+00:00

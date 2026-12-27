@@ -1,0 +1,19 @@
+b74308b154eb8789979682e227c6ad6f6f529b4f
+2026-12-27T15:12:48+00:00
+env DELAYED=1 node --liftoff-only --test /workspace/952-b74308b-evidence/dispatch.cjs
+v24.22.3
+(node:77053) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+{"sha":"b74308b154eb8789979682e227c6ad6f6f529b4f","stats":{"resume":2,"stop":2,"submitted":3,"contacts":3,"sealed":3,"observed":3,"confirmed":3,"ready":1},"timeline":["resume","submit","inspect","receipt","submit","inspect","receipt","submit","inspect","receipt","observe","observe","observe","stop","ready","resume","observe","observe","observe","stop"],"phone":"stopped","misses":3}
+one pending confirmation per distinct member, no remaining work, no real phone, no delivery
+✔ ordinary queued requests through worker and transaction, no external IO (16951.506994ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 18288.487896
+exit_code=0
+2026-12-27T15:13:06+00:00

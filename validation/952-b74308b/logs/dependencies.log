@@ -1,0 +1,27 @@
+b74308b154eb8789979682e227c6ad6f6f529b4f
+2026-12-27T15:00:44+00:00
+/workspace/scratch/line-v5/bin/python -B /workspace/952-b74308b-evidence/verify_dependencies.py
+v24.22.3
+2026-12-27T15:00:44.585064+00:00 b74308b154eb8789979682e227c6ad6f6f529b4f
+https://pypi.org/pypi/mobilerun-core/2.0.0/json mobilerun_core-2.0.0-py3-none-any.whl pinned hash OK, not yanked
+https://pypi.org/pypi/mobilerun-sdk/6.8.2/json mobilerun_sdk-6.8.2-py3-none-any.whl pinned hash OK, not yanked
+https://pypi.org/pypi/numpy/2.2.6/json numpy-2.2.6-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl pinned hash OK, not yanked
+https://pypi.org/pypi/anyio/4.16.0/json anyio-4.16.0-py3-none-any.whl pinned hash OK, not yanked
+https://pypi.org/pypi/distro/1.9.0/json distro-1.9.0-py3-none-any.whl pinned hash OK, not yanked
+https://pypi.org/pypi/httpx/0.29.0/json httpx-0.29.0-py3-none-any.whl pinned hash OK, not yanked
+https://pypi.org/pypi/httpcore/1.0.9/json httpcore-1.0.9-py3-none-any.whl pinned hash OK, not yanked
+https://pypi.org/pypi/pydantic/2.14.4/json pydantic-2.14.4-py3-none-any.whl pinned hash OK, not yanked
+https://pypi.org/pypi/pydantic_core/2.50.5/json pydantic_core-2.50.5-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl pinned hash OK, not yanked
+https://pypi.org/pypi/typing_extensions/4.16.0/json typing_extensions-4.16.0-py3-none-any.whl pinned hash OK, not yanked
+https://pypi.org/pypi/sniffio/1.3.1/json sniffio-1.3.1-py3-none-any.whl pinned hash OK, not yanked
+https://pypi.org/pypi/annotated-types/0.8.0/json annotated_types-0.8.0-py3-none-any.whl pinned hash OK, not yanked
+https://pypi.org/pypi/idna/3.22/json idna-3.22-py3-none-any.whl pinned hash OK, not yanked
+https://pypi.org/pypi/typing-inspection/0.4.5/json typing_inspection-0.4.5-py3-none-any.whl pinned hash OK, not yanked
+https://pypi.org/pypi/certifi/2026.11.20/json certifi-2026.11.20-py3-none-any.whl pinned hash OK, not yanked
+https://pypi.org/pypi/h11/0.16.0/json h11-0.16.0-py3-none-any.whl pinned hash OK, not yanked
+https://pypi.org/pypi/opencv-python-headless/5.1.0.95/json opencv_python_headless-5.1.0.95-cp37-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl pinned hash OK, not yanked
+config.json 352253 6df1587ae056f0b987125fc894b17f62ae3a12644fa2488d108f19377da9c1a8
+inference.onnx 16534782 da72dc72ca4dc220df0dfde68c1dedc31c58d3e76a25871122e5056227d50092
+exit_code=0
+2026-12-27T15:00:46+00:00
+No broken requirements found.

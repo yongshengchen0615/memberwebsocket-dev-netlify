@@ -1,0 +1,8 @@
+b74308b154eb8789979682e227c6ad6f6f529b4f
+2026-12-27T15:00:46+00:00
+node scripts/runtime-quality.mjs --base ab313b1fc15ed9144e4bc1502621e8e4cb457f16
+v24.22.3
+REVIEWED EXCEPTION MemberWebsocket-dev/platform/relay-evidence-review.js:105 setTimeout:expiryTimer=setTimeout(unavailable,deadline-now);
+Timer design gate: 1 new/changed sites, 0 missing purpose/cleanup/test evidence.
+exit_code=0
+2026-12-27T15:00:51+00:00

@@ -1,0 +1,54 @@
+b74308b154eb8789979682e227c6ad6f6f529b4f
+2026-12-27T15:00:51+00:00
+node --test scripts/governance-workflow.test.mjs scripts/runtime-quality.test.mjs scripts/ci-test-inventory.test.mjs scripts/supabase-release.test.mjs
+v24.22.3
+✔ AC-001: every script and SQL/DOM test is connected to a test workflow (25.597494ms)
+✔ AC-002: wiring recognizes inline, literal, folded and continued Node commands (1.066357ms)
+✔ AC-002: comments, echo and step names cannot conceal missing test wiring (0.775637ms)
+✔ invitation settlement runs both SQL behavior and physical PostgreSQL concurrency in required lanes (2.747232ms)
+✔ every pull request triggers the entire regression workflow, regardless of changed paths (2.830166ms)
+✔ all eight test lanes and the aggregate validation job remain present (6.026993ms)
+✔ project status vocabulary stays synchronized with the current Project board (0.597694ms)
+✔ perpetual development rules require code quality and reproducible before/after performance evidence (0.455694ms)
+✔ YAGNI: development guidance and PR template prohibit unnecessary complexity (0.498598ms)
+✔ V2 R01-R10 daily rules are present and preserve security and evidence requirements (1.827323ms)
+✔ Scrumban rules preserve DoR, DoD, all required statuses and deployment gates (1.128869ms)
+✔ the extended reminder suite uses an isolated PostgreSQL service and still runs in the full database lane (0.950676ms)
+✔ AC-003: unchanged legacy sites and removal pass, newly introduced arbitrary waits fail (711.411072ms)
+✔ AC-003: new files, duplicate sites and timer aliases cannot silently expand the baseline (442.168818ms)
+✔ AC-003: a changed deadline requires purpose, cleanup and a regression test at that site (781.279402ms)
+✔ AC-003: unknown base is a failing gate, never an empty successful inventory (523.872941ms)
+✔ AC-003: test-only timer fixtures and comment-only mentions are excluded (297.238086ms)
+✔ AC-003: a named timer after a block comment remains executable and must be reviewed (316.758353ms)
+✔ AC-001 rejects untrusted/case-confused branches and selects only its own project (2.979867ms)
+✔ AC-002 only new migrations enter the deployment plan (15.675882ms)
+✔ AC-002 rejects changed/deleted historical files, backdated and duplicate versions (31.661763ms)
+✔ AC-006 transaction escapes in new SQL are rejected but function bodies and comments are valid (7.251614ms)
+✔ AC-008 never selects preview, retired, reset or missing Edge implementations (6.252848ms)
+✔ AC-006 missing credentials stop before any provider request (4.717357ms)
+✔ AC-006 SQL failure/unknown POST result never deploys Edge and provider bodies remain private (76.172238ms)
+✔ AC-006 backend completes only after verified project, committed SQL and every explicit Edge function (4.279229ms)
+✔ AC-009 testing API must prove commit and failure rollback in its own synthetic schema before deployment (13.129166ms)
+✔ AC-009 transaction probe refuses wrong rollback state or unrelated API errors before migrations (38.399608ms)
+✔ AC-006 failed Edge deployment does not produce a backend-ready result (8.691814ms)
+✔ AC-006 missing committed ledger or inactive Edge status prevents release readiness (14.924762ms)
+✔ AC-001 wrong project identity prevents every write (4.30095ms)
+✔ migration SQL refuses invalid release identities (0.447422ms)
+✔ AC-BN-006: missing or ambiguous testing transport health refuses all Edge deploys (13.893396ms)
+✔ AC-CALENDAR-RELEASE-001: visibility migrations follow the already-published frontdesk migration (298.812335ms)
+✔ AC-TIER-RELEASE-001: tier privilege migration sorts after the testing ledger head (394.963753ms)
+✔ AC-MEMBER-JOIN-RELEASE-001: append all unpublished member join migrations after the applied TEST ledger (211.779451ms)
+✔ AC-SORT-RELEASE-002: existing-ledger release still sends one committed schema cache reload (4.44303ms)
+✔ testing sends only new migration bodies after an exact read-only ledger match (11.097201ms)
+✔ Mobilerun relay is not in the protected production release plan (326.068392ms)
+✔ native root settlement and snapshot dismissal migrations are restricted to the protected TEST release plan (461.178651ms)
+ℹ tests 40
+ℹ suites 0
+ℹ pass 40
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 3208.886399
+exit_code=0
+2026-12-27T15:00:54+00:00

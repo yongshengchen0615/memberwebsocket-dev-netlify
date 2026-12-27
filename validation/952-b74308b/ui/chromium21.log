@@ -1,0 +1,32 @@
+
+Running 21 tests using 1 worker
+
+(node:69484) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:69484) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓   1 mobilerun-legacy-contact.spec.cjs:7:2 › legacy relay uses one explicit save to start forwarding full contact (1.8s)
+  ✓   2 mobilerun-legacy-contact.spec.cjs:7:2 › route_required relay uses one explicit save to start forwarding full contact (892ms)
+  ✓   3 mobilerun-legacy-contact.spec.cjs:7:2 › authorization_required relay uses one explicit save to start forwarding full contact (1.6s)
+  ✓   4 mobilerun-legacy-contact.spec.cjs:49:1 › relay settings no longer load or display recent delivery records (1.5s)
+  ✓   5 mobilerun-legacy-contact.spec.cjs:68:1 › AC-RELAY-SWITCH-002 explicit merchant switch preserves room names and does not write until save (2.1s)
+  ✓   6 mobilerun-legacy-contact.spec.cjs:101:1 › AC-RELAY-QUOTA-002 root adjusts one amount and toggles unlimited without overwriting finite balance (3.4s)
+  ✓   7 mobilerun-legacy-contact.spec.cjs:152:1 › quota uncertain result requires reread and revoked merchant clears late response (2.1s)
+  ✓   8 mobilerun-legacy-contact.spec.cjs:204:1 › AC-895-R4-08 force preference persists independently, keeps room and quota drafts, and survives a single eligible target (4.3s)
+  ✓   9 mobilerun-legacy-contact.spec.cjs:235:1 › AC-895-R4-09 reject uncertain acknowledgement, retain draft on reload and ignore late response after revocation (3.1s)
+  ✓  10 platform-access.spec.cjs:2552:1 › AC-RELAY-ROOT-ROOMS-003: root compact records retain successful history after forwarding stops; authorization loss clears labels (11.6s)
+  ✓  11 platform-access.spec.cjs:2610:1 › AC-RELAY-ROOT-ROOMS-004: each root historical status and date summary reuses the successful-event room projection (7.0s)
+  ✓  12 platform-access.spec.cjs:3281:1 › native confirmed history preserves bookings and refreshes without the retired recognition label (12.5s)
+  ✓  13 platform-access.spec.cjs:8282:1 › AC-895-001 root relay editor edits only the opened merchant without querying records (1.9s)
+PLATFORM_LINE_NAME_SYNC_UNAVAILABLE
+PLATFORM_LINE_NAME_SYNC_UNAVAILABLE
+  ✓  14 platform-access.spec.cjs:8332:1 › AC-895-002 platform renders the relay editor only inside each authorized merchant setting group (10.7s)
+  ✓  15 platform-access.spec.cjs:8397:1 › AC-895-003 relay editor clears an in-flight result when the merchant is no longer authorized (612ms)
+  ✓  16 platform-access.spec.cjs:8414:1 › AC-895-004 saving a chat does not indicate forwarding for an unsupported merchant (1.1s)
+  ✓  17 platform-access.spec.cjs:8441:1 › AC-RELAY-MULTI-008 root uses the same save action to enable or clear routing (1.6s)
+  ✓  18 platform-access.spec.cjs:8476:1 › AC-RELAY-LIST-001 edits individual chat rows locally, saves once, and lets a failed save be corrected (1.5s)
+  ✓  19 platform-access.spec.cjs:9409:1 › AC-895-ROUND2 existing chat names cancel back to the prior value and the single save sits below quota (2.3s)
+  ✓  20 platform-access.spec.cjs:9474:1 › AC-952-UI-001 root settings retain forwarding only, even with historical reply configuration (989ms)
+  ✓  21 platform-access.spec.cjs:9497:1 › AC-952-SHARED-SETTINGS browser: ordinary forwarding retains room edit, reread and independent switch (2.2s)
+
+  21 passed (1.4m)

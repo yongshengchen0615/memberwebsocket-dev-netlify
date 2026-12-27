@@ -1,0 +1,44 @@
+✔ each audited admin workflow maps to executable browser tests without orphan cases (6.037018ms)
+✔ UI changes require reviewing the feature inventory and its browser journeys (14.825664ms)
+✔ AC-001: stale preview config cannot redirect booking, receipts, benefits, claims or member data (9.619426ms)
+✔ AC-001: online presence and page-exit beacon ignore stale preview config (2.422503ms)
+✔ AC-002: group bootstrap, slots, create and update use canonical endpoints with no write replay (6.58612ms)
+✔ AC-003: admin transport keeps canonical API routing and authorization errors (10.367242ms)
+✔ admin booking transport distinguishes aborted reads from uncertain writes without replaying (6.765746ms)
+▶ admin human journeys — DOM integration, not Chromium evidence
+  ✔ AC952-LINE-DELIVERY — confirmed booking details show verified acceptance times only and forget them on sign-out (6081.544026ms)
+  ✔ BOOKING_LINE_REPLY_MEMBER_NOTICE — retired LINE reply notice is not shown even with stale historical fields (3616.293768ms)
+✔ admin human journeys — DOM integration, not Chromium evidence (9729.316452ms)
+✔ admin: real copy button uses participant format exactly once (3955.481044ms)
+✔ legacy booking admin entry redirects to current admin booking workspace (2.343205ms)
+✔ AC-FR-010 DOM: audited counter booking has no phantom contact (326.340307ms)
+✔ AC-FR-010 DOM: ordinary phone booking keeps contact (251.247544ms)
+✔ technician editor retains draft choices when the catalog updates before an older resource response (154.878323ms)
+✔ reservation shared settings show the copy URL option only for an enabled frontdesk and round-trip it (333.432295ms)
+✔ management summary: LINE confirmation uses only the confirmed record flag and keeps copy/forwarding disclosures untouched (25.952011ms)
+✔ management summary sync: same-scope revision coalesces a held read, discards stale flags, and defers hidden views (18.858831ms)
+✔ AC952-012 expanded booking tail only displays source-bound member notice history, not normal notices (17.264903ms)
+✔ AC952-NEW-01 root recognition uses the existing footer, validates integers and never rewrites forwarding for a recognition change (57.686774ms)
+✔ AC952-NEW-04 a platform window is not evidence that a shop can run recognition (38.136211ms)
+✔ AC952-NEW-05 a route-only save refreshes the shop preference, readiness and revision without a second request (30.905647ms)
+✔ AC952-NEW-06 missing or foreign route readback invalidates the previous private view until a reread (204.990144ms)
+✔ AC952-NEW-02 a mixed save retains the unsuccessful draft and reads back before a retry, without a second route write (68.957593ms)
+✔ AC952-NEW-03 disabled, missing or wrong-shop recognition cannot mutate or expose a private record (113.203248ms)
+✔ AC952-WITHDRAW-001: merchant and platform settings expose no retired recognition controls or receipt actions (4.711899ms)
+✔ AC952-WITHDRAW-002: stale recognition calls cannot reach the retired settings and label RPCs (3.318228ms)
+(node:68580) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ native status history accepts only a listed read and verifies selected merchant access before and after it (165.500497ms)
+✔ status records retain the ordinary date windows, avoid duplicate bookings and hydrate only bounded matching rows (65.19233ms)
+✔ retired recognition no longer queries history or returns a UI label; ordinary booking records remain (5.144137ms)
+✔ AC952-TIME-05 only current confirmed LINE rows in authorized admin batches receive exact verified times (21.126437ms)
+✔ AC952-TIME-06 recheck ordinary administrator rights before returning verified timestamps (5.07507ms)
+✔ AC-RELAY-ROOT-ROOMS-002: Edge authorizes native admin session, bounds batches, publishes revision only to root (157.995821ms)
+ℹ tests 33
+ℹ suites 0
+ℹ pass 33
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 18914.081358

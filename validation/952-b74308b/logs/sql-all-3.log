@@ -1,0 +1,19 @@
+sha=b74308b154eb8789979682e227c6ad6f6f529b4f
+location=/workspace/scratch/gate-review-b74308b154eb8789979682e227c6ad6f6f529b4f/tree/MemberWebsocket-dev
+node=v24.22.3
+node_path=/workspace/lab/MemberWebsocket-dev/tests/integration/node_modules
+start_utc=2026-12-27T15:02:03Z
+node --liftoff-only --test --test-name-pattern='AC-952-SCHEDULE|AC-952-CYCLE|AC952-RECOGNITION-DB' tests/integration/mobilerun_booking_relay_sql.cjs
+✔ AC952-RECOGNITION-DB current root, paired crops, cancellation and exactly one atomic member notice (9909.709103ms)
+✔ AC-952-CYCLE native receipt to scheduled retry, reservation, confirmation and stop (10610.929375ms)
+✔ AC-952-SCHEDULE merchant cadence, cold-start budgets and external ownership (19853.737353ms)
+ℹ tests 3
+ℹ suites 0
+ℹ pass 3
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 41204.742383
+finish_utc=2026-12-27T15:02:44Z
+exit_code=0

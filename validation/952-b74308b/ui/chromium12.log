@@ -1,0 +1,21 @@
+
+Running 12 tests using 1 worker
+
+(node:68623) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:68623) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓   1 admin-human.spec.cjs:2834:1 › AC952-LINE-DELIVERY — confirmed booking details show verified acceptance times only and forget them on sign-out (10.3s)
+  ✓   2 admin-human.spec.cjs:2870:1 › BOOKING_LINE_REPLY_MEMBER_NOTICE — retired LINE reply notice is not shown even with stale historical fields (4.7s)
+  ✓   3 mobilerun-private-pair.spec.cjs:61:35 › AC952-UI-01 paired review is private, responsive and read only at 320 (3.9s)
+  ✓   4 mobilerun-private-pair.spec.cjs:61:35 › AC952-UI-01 paired review is private, responsive and read only at 768 (3.8s)
+  ✓   5 mobilerun-private-pair.spec.cjs:61:35 › AC952-UI-01 paired review is private, responsive and read only at 1280 (2.3s)
+  ✓   6 mobilerun-private-pair.spec.cjs:112:1 › AC952-UI-02 fail closed for another tenant, missing evidence or mismatched operation (4.3s)
+  ✓   7 mobilerun-private-pair.spec.cjs:139:1 › AC952-UI-06 reject overlong and oversized crops even if one image is valid (2.1s)
+  ✓   8 mobilerun-private-pair.spec.cjs:151:1 › AC952-UI-03 erase on page hide, permission loss, close and a pending shop change (4.6s)
+  ✓   9 mobilerun-private-pair.spec.cjs:185:1 › AC952-UI-04 stale selections cannot restore an old pair or outlive the list (2.7s)
+  ✓  10 mobilerun-private-pair.spec.cjs:209:1 › AC952-UI-07 settings-only changes keep the original rooms and do not start a scan or request a screenshot (3.5s)
+  ✓  11 mobilerun-private-pair.spec.cjs:236:1 › AC952-UI-05 root editor loads one private operation on demand only after the server grants review (11.6s)
+  ✓  12 mobilerun-private-pair.spec.cjs:391:1 › AC952-UI-08 expired images cannot be fetched from seven-day status history (2.0s)
+
+  12 passed (59.9s)

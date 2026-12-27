@@ -1,0 +1,46 @@
++ cd /workspace/line
++ ref=b74308b154eb8789979682e227c6ad6f6f529b4f
++ git rev-parse b74308b154eb8789979682e227c6ad6f6f529b4f
+b74308b154eb8789979682e227c6ad6f6f529b4f
++ mkdir -p /workspace/scratch/b74308b1-ui/source
++ tar xf - -C /workspace/scratch/b74308b1-ui/source
++ git archive b74308b154eb8789979682e227c6ad6f6f529b4f
++ cd /workspace/scratch/b74308b1-ui/source
++ ln -sfn /workspace/line/MemberWebsocket-dev/tests/browser/node_modules MemberWebsocket-dev/tests/browser/node_modules
++ export NODE_PATH=/workspace/lab/MemberWebsocket-dev/tests/integration/node_modules
++ NODE_PATH=/workspace/lab/MemberWebsocket-dev/tests/integration/node_modules
++ dir=/workspace/scratch/b74308b1-ui
++ ADMIN_JOURNEY_FILTER='AC952-LINE-DELIVERY|BOOKING_LINE_REPLY_MEMBER_NOTICE'
++ node --test --test-concurrency=1 MemberWebsocket-dev/tests/mobilerun_reply_withdrawal.test.js MemberWebsocket-dev/tests/admin_human_inventory.test.js MemberWebsocket-dev/tests/native_root_booking_status_records.test.js MemberWebsocket-dev/tests/native_root_relay_sent_rooms.test.js MemberWebsocket-dev/tests/canonical_development_api.test.js MemberWebsocket-dev/tests/integration/booking_copy.cjs MemberWebsocket-dev/tests/integration/admin_human_journeys.cjs
++ tail -9 /workspace/scratch/b74308b1-ui/node.log
+✔ AC-RELAY-ROOT-ROOMS-002: Edge authorizes native admin session, bounds batches, publishes revision only to root (157.995821ms)
+ℹ tests 33
+ℹ suites 0
+ℹ pass 33
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 18914.081358
++ cd MemberWebsocket-dev/tests/browser
++ ./node_modules/.bin/playwright test --config=/workspace/scratch/b74308b1-ui/isolated.cjs --workers=1 mobilerun-private-pair.spec.cjs admin-human.spec.cjs:2834 admin-human.spec.cjs:2870
++ tail -3 /workspace/scratch/b74308b1-ui/chromium12.log
+  ✓  12 mobilerun-private-pair.spec.cjs:391:1 › AC952-UI-08 expired images cannot be fetched from seven-day status history (2.0s)
+
+  12 passed (59.9s)
++ ./node_modules/.bin/playwright test --config=/workspace/scratch/b74308b1-ui/isolated.cjs --workers=1 mobilerun-legacy-contact.spec.cjs platform-access.spec.cjs:2552 platform-access.spec.cjs:2610 platform-access.spec.cjs:3281 platform-access.spec.cjs:8282 platform-access.spec.cjs:8332 platform-access.spec.cjs:8397 platform-access.spec.cjs:8414 platform-access.spec.cjs:8441 platform-access.spec.cjs:8476 platform-access.spec.cjs:9409 platform-access.spec.cjs:9474 platform-access.spec.cjs:9497
++ tail -3 /workspace/scratch/b74308b1-ui/chromium21.log
+  ✓  21 platform-access.spec.cjs:9497:1 › AC-952-SHARED-SETTINGS browser: ordinary forwarding retains room edit, reread and independent switch (2.2s)
+
+  21 passed (1.4m)
++ cd /workspace/scratch/b74308b1-ui
++ bash contracts.sh
++ tail -8 contracts.log
+ℹ tests 17
+ℹ suites 0
+ℹ pass 17
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2051.503886

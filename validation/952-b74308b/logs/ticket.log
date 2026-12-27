@@ -1,0 +1,30 @@
+b74308b154eb8789979682e227c6ad6f6f529b4f
+2026-12-27T15:06:19+00:00
+MemberWebsocket-dev/tests/browser/node_modules/.bin/playwright test --config=/workspace/scratch/952-ticket.cjs ticket-policy-settings.spec.cjs settings-layout.spec.cjs ticket-selection.spec.cjs
+v24.22.3
+
+Running 15 tests using 1 worker
+
+(node:75225) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:75225) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓   1 MemberWebsocket-dev/tests/browser/settings-layout.spec.cjs:22:3 › settings layout desktop light (19.0s)
+  ✓   2 MemberWebsocket-dev/tests/browser/settings-layout.spec.cjs:22:3 › settings layout desktop dark (17.4s)
+  ✓   3 MemberWebsocket-dev/tests/browser/settings-layout.spec.cjs:22:3 › settings layout mobile light (20.0s)
+  ✓   4 MemberWebsocket-dev/tests/browser/settings-layout.spec.cjs:22:3 › settings layout mobile dark (16.2s)
+  ✓   5 MemberWebsocket-dev/tests/browser/settings-layout.spec.cjs:226:1 › unified membership tier editor retains correct columns after ui-polish.css (5.4s)
+  ✓   6 MemberWebsocket-dev/tests/browser/settings-layout.spec.cjs:252:1 › roster mode hides obsolete shop hours and retains slot settings (4.9s)
+  ✓   7 MemberWebsocket-dev/tests/browser/settings-layout.spec.cjs:282:1 › AC-STORE-NAME-005: shared settings renames the included service without changing minutes (5.9s)
+  ✓   8 MemberWebsocket-dev/tests/browser/ticket-policy-settings.spec.cjs:15:3 › global ticket settings load, preview, validate and save at 1280px (8.0s)
+  ✓   9 MemberWebsocket-dev/tests/browser/ticket-policy-settings.spec.cjs:15:3 › global ticket settings load, preview, validate and save at 320px (5.2s)
+  ✓  10 MemberWebsocket-dev/tests/browser/ticket-policy-settings.spec.cjs:77:1 › tier preview updates only after saving and preserves server visibility policy (4.3s)
+  ✓  11 MemberWebsocket-dev/tests/browser/ticket-selection.spec.cjs:15:1 › canonical selected ticket, point budget and save synchronize without GPS or redemption (1.4s)
+  ✓  12 MemberWebsocket-dev/tests/browser/ticket-selection.spec.cjs:20:1 › lost response retains draft and replay key; realtime version conflict prevents stale submit (1.7s)
+  ✓  13 MemberWebsocket-dev/tests/browser/ticket-selection.spec.cjs:24:35 › selection controls fit viewport 320 (879ms)
+  ✓  14 MemberWebsocket-dev/tests/browser/ticket-selection.spec.cjs:24:35 › selection controls fit viewport 390 (961ms)
+  ✓  15 MemberWebsocket-dev/tests/browser/ticket-selection.spec.cjs:24:35 › selection controls fit viewport 1280 (1.1s)
+
+  15 passed (1.9m)
+exit_code=0
+2026-12-27T15:08:15+00:00

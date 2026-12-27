@@ -1,0 +1,51 @@
+sha=b74308b154eb8789979682e227c6ad6f6f529b4f
+start_utc=2026-12-27T15:02:44Z
+node=v24.22.3
+node_path=/workspace/lab/MemberWebsocket-dev/tests/integration/node_modules
+node --test --test-concurrency=1 tests/mobilerun_recognition_cycle.test.js tests/mobilerun_recognition_admin.test.js tests/line_reply_member_notice_records.test.js tests/platform_root_admin_line.test.js tests/mobilerun_reply_withdrawal.test.js tests/native_root_booking_status_records.test.js
+✔ AC952-012 read only the exact LINE reply transaction member confirmation receipt (17.757845ms)
+✔ AC952-TIME-01 uses the booking clock, and only a valid member acceptance reports a notification time (14.616257ms)
+✔ AC952-TIME-02 rejects historical ambiguity, actor or delivery mismatch and one-microsecond drift (3.426218ms)
+✔ AC952-TIME-03 uses bounded tenant reads, minimal fields and no fallback on partial or unavailable history (12.208206ms)
+✔ AC952-SETTINGS-01 only the current TEST root can save a versioned preference or inspect evidence (218.158175ms)
+✔ AC952-SETTINGS-02 never mix images, expose private metadata or serve stale, foreign or ambiguous evidence (42.951627ms)
+✔ AC-952-NORMAL independent statement semantics and strict operation binding (175.849218ms)
+✔ AC-952-NORMAL missing deployment, invalid receipt, untrusted result and lost read never confirm (8.286095ms)
+✔ AC952-WITHDRAW-001: merchant and platform settings expose no retired recognition controls or receipt actions (4.69942ms)
+✔ AC952-WITHDRAW-002: stale recognition calls cannot reach the retired settings and label RPCs (3.013217ms)
+(node:70267) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ native status history accepts only a listed read and verifies selected merchant access before and after it (354.387128ms)
+✔ status records retain the ordinary date windows, avoid duplicate bookings and hydrate only bounded matching rows (148.155031ms)
+✔ retired recognition no longer queries history or returns a UI label; ordinary booking records remain (10.136843ms)
+✔ AC952-TIME-05 only current confirmed LINE rows in authorized admin batches receive exact verified times (48.125364ms)
+✔ AC952-TIME-06 recheck ordinary administrator rights before returning verified timestamps (6.732619ms)
+✔ AC-001: anonymous/non-root cannot list root-managed LINE assignments (149.790721ms)
+✔ AC-003: root can read sanitized assignment summary (7.13963ms)
+✔ AC-004: malformed root setup rejected before credential or data access (7.796481ms)
+✔ AC-005: merchant cannot submit any staged admin LIFF configuration, even valid-shaped values (9.324762ms)
+✔ AC-006: root management does not require or change merchant LINE identity at bootstrap (3.33301ms)
+✔ AC-003/006: real AES-GCM envelope is sent only to root RPC, while staged Channel leaves the live Login unchanged (9.028514ms)
+✔ AC-003 negative: LINE token for another Messaging Channel never reaches a privileged write (2.362484ms)
+✔ AC-002: canonical LIFF Endpoints use only pinned test/production deployment origins (2.031325ms)
+✔ AC-885-008 relay settings RPCs are TEST-only and require the current platform root (95.154952ms)
+✔ AC-IDLE-FLP-ADMIN-002: platform ordinary merchant role marker requires real authority; verified root API remains exempt (12.425869ms)
+✔ AC-IDLE-FLP-ADMIN-003: implicit single owner uses same configured idle gate as selected merchant (52.207446ms)
+✔ AC-IDLE-FLP-IDENTITY-007: ordinary platform idle claim exposes only verified same-scope conflict after current operator authorization (12.993323ms)
+✔ AC-895-R4-01 independent root save carries no route or quota writes (2.680415ms)
+✔ AC-895-R4-02 non-root is denied before settings writes (4.643377ms)
+✔ AC-895-R4-03 non-TEST environment stays disabled (3.090511ms)
+✔ AC-895-R4-04 require explicit boolean, tenant and valid revision (10.274487ms)
+✔ AC-895-R4-05 explicitly disabling preserves the expected revision and uses one write (4.927748ms)
+✔ AC-895-R4-06 mismatched or incomplete save acknowledgement requires reread (33.969432ms)
+✔ AC-895-R4-10 older DB can still return quota without inventing a switch state (4.141786ms)
+ℹ tests 34
+ℹ suites 0
+ℹ pass 34
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2517.086621
+exit_code=0
+finish_utc=2026-12-27T15:02:47Z

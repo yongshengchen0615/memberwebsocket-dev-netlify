@@ -1,0 +1,5 @@
+MATCH base fields ['destinationId', 'deviceId', 'jobId', 'reference', 'replyReference', 'routeEpoch', 'taskId', 'tenantId']
+MATCH observation claim fields ['destinationId', 'deviceId', 'expiresAt', 'jobId', 'operationId', 'originKey', 'reference', 'replyReference', 'routeEpoch', 'taskId', 'tenantId']
+MATCH hydrated permit fields ['accountId', 'destinationId', 'deviceId', 'expiresAt', 'jobId', 'nativeId', 'operationId', 'receiptId', 'reference', 'replyReference', 'roomId', 'routeEpoch', 'taskId', 'tenantId']
+MATCH SQL comparator and Edge comparator order, no raw source ID columns in the recognition worker migration
+Size estimate for SQL identifier limits + 2 x 160000 pixels: 1282747 bytes. Headroom: 1349 bytes.

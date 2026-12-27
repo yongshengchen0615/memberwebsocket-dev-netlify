@@ -1,0 +1,40 @@
+Revision b74308b154eb8789979682e227c6ad6f6f529b4f
+Sun Dec 27 15:03:03 UTC 2026
+Command /workspace/scratch/line-v5/bin/python -B -m unittest -v
+test_boolean_pair_insufficient (test_line_reply.WorkerTest.test_boolean_pair_insufficient) ... ok
+test_busy_device_and_unverified_reply_id (test_line_reply.WorkerTest.test_busy_device_and_unverified_reply_id) ... ok
+test_display_code_alone_is_not_a_permit (test_line_reply.WorkerTest.test_display_code_alone_is_not_a_permit) ... ok
+test_identical_rgb_even_with_distinct_frames (test_line_reply.WorkerTest.test_identical_rgb_even_with_distinct_frames) ... ok
+test_incorrect_pair_receipts_fail_before_ocr (test_line_reply.WorkerTest.test_incorrect_pair_receipts_fail_before_ocr) ... ok
+test_independent_target_with_same_reply_and_other_messages (test_line_reply.WorkerTest.test_independent_target_with_same_reply_and_other_messages) ... ok
+test_invalid_or_drifted_event_uuid (test_line_reply.WorkerTest.test_invalid_or_drifted_event_uuid) ... ok
+test_invalid_reference (test_line_reply.WorkerTest.test_invalid_reference) ... ok
+test_missing_or_wrong_origin (test_line_reply.WorkerTest.test_missing_or_wrong_origin) ... ok
+test_negative_text_is_never_classified_here (test_line_reply.WorkerTest.test_negative_text_is_never_classified_here) ... ok
+test_no_tap_without_unique_locked_reservation (test_line_reply.WorkerTest.test_no_tap_without_unique_locked_reservation) ... ok
+test_one_changed_pixel_after_capture (test_line_reply.WorkerTest.test_one_changed_pixel_after_capture) ... ok
+test_ordinary_self_duplicate_clipped_and_wrong_landing (test_line_reply.WorkerTest.test_ordinary_self_duplicate_clipped_and_wrong_landing) ... ok
+test_origin_required_before_sdk (test_line_reply.WorkerTest.test_origin_required_before_sdk) ... ok
+test_pair_unverified_no_output (test_line_reply.WorkerTest.test_pair_unverified_no_output) ... ok
+test_real_sdk_tap_and_real_ocr (test_line_reply.WorkerTest.test_real_sdk_tap_and_real_ocr) ... ok
+test_recheck_room_before_tap (test_line_reply.WorkerTest.test_recheck_room_before_tap) ... ok
+test_scope_expiry_or_unavailable_navigation (test_line_reply.WorkerTest.test_scope_expiry_or_unavailable_navigation) ... ok
+test_sdk_empty_active_task (test_line_reply.WorkerTest.test_sdk_empty_active_task) ... ok
+test_stale_lease_after_first_image (test_line_reply.WorkerTest.test_stale_lease_after_first_image) ... ok
+test_swapped_pair_and_reply (test_line_reply.WorkerTest.test_swapped_pair_and_reply) ... ok
+test_tap_timeout_no_retry (test_line_reply.WorkerTest.test_tap_timeout_no_retry) ... ok
+test_truncated_ocr_rejected_and_images_erased (test_line_reply.WorkerTest.test_truncated_ocr_rejected_and_images_erased) ... ok
+test_invalid_origin_key_no_device (test_processor.LedgerTest.test_invalid_origin_key_no_device) ... ok
+test_observe_rejects_plaintext_even_with_valid_key (test_processor.LedgerTest.test_observe_rejects_plaintext_even_with_valid_key) ... ok
+test_operation_reserved_once_at_source (test_processor.LedgerTest.test_operation_reserved_once_at_source) ... ok
+test_origin_comparator_requires_independent_matching_receipt (test_processor.LedgerTest.test_origin_comparator_requires_independent_matching_receipt) ... ok
+test_origin_key_wire_format (test_processor.LedgerTest.test_origin_key_wire_format) ... ok
+test_same_prefix_different_ledger_uuid (test_processor.LedgerTest.test_same_prefix_different_ledger_uuid) ... ok
+test_unavailable_source_and_masking (test_processor.LedgerTest.test_unavailable_source_and_masking) ... ok
+
+----------------------------------------------------------------------
+Ran 30 tests in 6.843s
+
+OK
+Sun Dec 27 15:03:13 UTC 2026
+Exit code 0

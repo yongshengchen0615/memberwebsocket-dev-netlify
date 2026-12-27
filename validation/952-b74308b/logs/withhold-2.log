@@ -1,0 +1,16 @@
+b74308b154eb8789979682e227c6ad6f6f529b4f
+2026-12-27T15:12:15+00:00
+env WITHHOLD=1 node --liftoff-only --test /workspace/952-b74308b-evidence/three.cjs
+v24.22.3
+{"sha":"b74308b154eb8789979682e227c6ad6f6f529b4f","events":[["receipt",3,0],["receipt",2,0],["receipt",5,0],["observe",738,1],["observe",119,1],["observe",274,1]],"attempts":["recognition","recognition","reserve_stop"],"verdicts":["review","failed","cancelled"],"distinctRecipients":0,"outbox":[0,0,0],"targets":[],"replaysAccepted":0,"externalHTTP":0,"stops":1}
+✔ withhold on negation, mismatched image and cancellation with reverse receipt binding, real SQL + signed WSGI + OpenCV/PaddleOCR and synthetic source (13738.500643ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 14591.84866
+exit_code=0
+2026-12-27T15:12:29+00:00

@@ -1,0 +1,14 @@
+Revision b74308b154eb8789979682e227c6ad6f6f529b4f
+Sun Dec 27 15:03:42 UTC 2026
+Command node --test test_transport.cjs
+✔ AC-952-BRIDGE protected adapter, SDK boundary, inference and Edge classification (22011.33588ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 22861.994892
+Sun Dec 27 15:04:04 UTC 2026
+Exit code 0

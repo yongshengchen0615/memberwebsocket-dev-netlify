@@ -1,0 +1,27 @@
+(node:70897) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ AC-952-OA-01 exact submitted text, full reference and scope use a single task write (75.042336ms)
+✔ AC-952-OA-02 cancellations, legacy and non-dedicated jobs retain record_task (27.169191ms)
+✔ AC-952-OA-03 no fallback submission after missing authority, malformed reference or ambiguous write (19.854804ms)
+✔ AC-952-OA-04 byte-exact matching does not merge spelling, newlines or replacement characters (2.512385ms)
+✔ AC-952-OA-05 only an explicit trial opt-in records submission evidence for a dedicated relay (26.991768ms)
+✔ AC-952-OA-06 unavailable or malformed capture permit never fingerprints or changes ordinary forwarding (70.900186ms)
+✔ AC-952-OA-07 one worker and one chat cannot carry a permit to the next claimed booking (8.941674ms)
+✔ AC-952-NORMAL ordinary submissions only bind comparators during a protected reader window (21.084342ms)
+✔ AC952-SETTINGS-01 only the current TEST root can save a versioned preference or inspect evidence (202.487016ms)
+✔ AC952-SETTINGS-02 never mix images, expose private metadata or serve stale, foreign or ambiguous evidence (69.182114ms)
+✔ AC-952-NORMAL independent statement semantics and strict operation binding (742.798331ms)
+✔ AC-952-NORMAL missing deployment, invalid receipt, untrusted result and lost read never confirm (5.241732ms)
+✔ snapshot review removes existing booking linking and uses per-person editors (2.602604ms)
+✔ snapshot review obtains active technician catalog and preserves primary requirement (1.304339ms)
+✔ snapshot review sends participant services to canonical benefit eligibility (1.704801ms)
+✔ snapshot registration blocks link-to-existing and creates participant-owned rows atomically (2.7956ms)
+✔ AC505-077 snapshot review receives the configured ordered technician list and invalidates both shared administration assets (1.760714ms)
+ℹ tests 17
+ℹ suites 0
+ℹ pass 17
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2051.503886

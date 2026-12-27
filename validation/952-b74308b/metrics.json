@@ -1,0 +1,3270 @@
+{
+  "revision": "b74308b154eb8789979682e227c6ad6f6f529b4f",
+  "utc": "2026-12-27T15:04:49.339121+00:00",
+  "python": "3.12.14",
+  "machine": "x86_64",
+  "cpu_model": "AMD EPYC 9V74 80-Core Processor",
+  "cpu_quota": "400000 100000",
+  "units": "wall/cpu in ms, RSS in MiB. CPU and RSS exclude ImageMagick children.",
+  "method": "12 fresh serial processes, OS page cache retained. Nearest-rank quantiles. Integration spans one signed WSGI operation to signed result with SDK HTTP transport mocked; fixture capture generation subtracted. No network or real DATA. Each item is one isolated claim in the same simulated room. No true phone navigation, DB, Edge or notification.",
+  "script_sha": "ff710e31da7dfa5b68164b0c005a1ef33a7c87b66f9eefdfc0ad467f57c99b91",
+  "files": {
+    "processor.py": "fd6490e75a8879db0680d545c647428abae3d998e4b310a0d0b38ed22576d096",
+    "line_reply.py": "acc52219612d1a1d6f84bd731aaadf8b3da58b8e8e63098bc252396355be2dee",
+    "line_vision.py": "dd2b4bb740145be778ee48ffe3aced9a46b12c7433cb1fc67a82d3956fa1e6dc",
+    "test_line_reply.py": "48e1fc6c2651cb10fda3a678bcb683ccc13cf0d229bb73c87a2c6ae06f8cf51b",
+    "requirements.lock": "2db381962219d9ecc3b87db4d75de8b975fd836b5434f0ccb02421efd90f0adc"
+  },
+  "runs": [
+    {
+      "count": 1,
+      "round": 1,
+      "cold_to_ready_wall": 2469.345,
+      "ready_process_cpu": 2458.001,
+      "imports": {
+        "wall": 2125.427,
+        "cpu": 2119.773
+      },
+      "load_model": {
+        "wall": 151.503,
+        "cpu": 151.483
+      },
+      "interpreter_start_wall": 30.448,
+      "ready_rss_MiB": 152.539,
+      "versions": {
+        "numpy": "2.2.6",
+        "opencv-python-headless": "5.1.0.95",
+        "mobilerun-core": "2.0.0",
+        "mobilerun-sdk": "6.8.2"
+      },
+      "cv_threads": 1,
+      "model_bytes": {
+        "config.json": 352253,
+        "inference.onnx": 16534782
+      },
+      "assets": {
+        "config.json": "6df1587ae056f0b987125fc894b17f62ae3a12644fa2488d108f19377da9c1a8",
+        "inference.onnx": "da72dc72ca4dc220df0dfde68c1dedc31c58d3e76a25871122e5056227d50092"
+      },
+      "items": [
+        {
+          "index": 1,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 91.547,
+              "cpu": 91.55
+            },
+            {
+              "wall": 375.036,
+              "cpu": 359.414
+            },
+            {
+              "wall": 55.726,
+              "cpu": 55.73
+            }
+          ],
+          "inference": {
+            "wall": 522.309,
+            "cpu": 506.694
+          },
+          "fixture": {
+            "wall": 77.277,
+            "cpu": 2.333
+          },
+          "integration": {
+            "wall": 726.368,
+            "cpu": 708.057
+          },
+          "inclusive": {
+            "wall": 803.645,
+            "cpu": 710.39
+          },
+          "peak_rss_MiB": 181.648
+        }
+      ],
+      "totals": {
+        "integration": {
+          "wall": 726.368,
+          "cpu": 708.057
+        },
+        "inference": {
+          "wall": 522.309,
+          "cpu": 506.694
+        },
+        "fixture": {
+          "wall": 77.277,
+          "cpu": 2.333
+        },
+        "inclusive": {
+          "wall": 803.645,
+          "cpu": 710.39
+        }
+      },
+      "integration_peak_rss_MiB": 181.648,
+      "observed": 1,
+      "first_forward": {
+        "wall": 91.547,
+        "cpu": 91.55
+      },
+      "warm_inference": {
+        "wall": 180.11,
+        "cpu": 179.794
+      },
+      "peak_rss_MiB": 181.648
+    },
+    {
+      "count": 3,
+      "round": 1,
+      "cold_to_ready_wall": 2493.088,
+      "ready_process_cpu": 2491.449,
+      "imports": {
+        "wall": 2200.409,
+        "cpu": 2199.035
+      },
+      "load_model": {
+        "wall": 215.92,
+        "cpu": 215.884
+      },
+      "interpreter_start_wall": 18.531,
+      "ready_rss_MiB": 155.148,
+      "versions": {
+        "numpy": "2.2.6",
+        "opencv-python-headless": "5.1.0.95",
+        "mobilerun-core": "2.0.0",
+        "mobilerun-sdk": "6.8.2"
+      },
+      "cv_threads": 1,
+      "model_bytes": {
+        "config.json": 352253,
+        "inference.onnx": 16534782
+      },
+      "assets": {
+        "config.json": "6df1587ae056f0b987125fc894b17f62ae3a12644fa2488d108f19377da9c1a8",
+        "inference.onnx": "da72dc72ca4dc220df0dfde68c1dedc31c58d3e76a25871122e5056227d50092"
+      },
+      "items": [
+        {
+          "index": 1,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 97.086,
+              "cpu": 96.845
+            },
+            {
+              "wall": 88.812,
+              "cpu": 88.54
+            },
+            {
+              "wall": 88.182,
+              "cpu": 88.053
+            }
+          ],
+          "inference": {
+            "wall": 274.08,
+            "cpu": 273.438
+          },
+          "fixture": {
+            "wall": 113.266,
+            "cpu": 3.784
+          },
+          "integration": {
+            "wall": 547.966,
+            "cpu": 544.127
+          },
+          "inclusive": {
+            "wall": 661.232,
+            "cpu": 547.911
+          },
+          "peak_rss_MiB": 183.0
+        },
+        {
+          "index": 2,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 310.748,
+              "cpu": 302.318
+            },
+            {
+              "wall": 64.364,
+              "cpu": 64.374
+            },
+            {
+              "wall": 55.642,
+              "cpu": 55.652
+            }
+          ],
+          "inference": {
+            "wall": 430.754,
+            "cpu": 422.344
+          },
+          "fixture": {
+            "wall": 76.973,
+            "cpu": 4.444
+          },
+          "integration": {
+            "wall": 469.01,
+            "cpu": 460.561
+          },
+          "inclusive": {
+            "wall": 545.983,
+            "cpu": 465.005
+          },
+          "peak_rss_MiB": 183.125
+        },
+        {
+          "index": 3,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 75.365,
+              "cpu": 75.368
+            },
+            {
+              "wall": 68.817,
+              "cpu": 68.824
+            },
+            {
+              "wall": 47.63,
+              "cpu": 47.631
+            }
+          ],
+          "inference": {
+            "wall": 191.812,
+            "cpu": 191.823
+          },
+          "fixture": {
+            "wall": 94.444,
+            "cpu": 2.201
+          },
+          "integration": {
+            "wall": 216.496,
+            "cpu": 216.494
+          },
+          "inclusive": {
+            "wall": 310.94,
+            "cpu": 218.695
+          },
+          "peak_rss_MiB": 183.125
+        }
+      ],
+      "totals": {
+        "integration": {
+          "wall": 1233.472,
+          "cpu": 1221.182
+        },
+        "inference": {
+          "wall": 896.646,
+          "cpu": 887.605
+        },
+        "fixture": {
+          "wall": 284.683,
+          "cpu": 10.429
+        },
+        "inclusive": {
+          "wall": 1518.155,
+          "cpu": 1231.611
+        }
+      },
+      "integration_peak_rss_MiB": 183.125,
+      "observed": 3,
+      "first_forward": {
+        "wall": 97.086,
+        "cpu": 96.845
+      },
+      "warm_inference": {
+        "wall": 213.729,
+        "cpu": 213.74
+      },
+      "peak_rss_MiB": 183.125
+    },
+    {
+      "count": 5,
+      "round": 1,
+      "cold_to_ready_wall": 1895.963,
+      "ready_process_cpu": 1883.556,
+      "imports": {
+        "wall": 1682.21,
+        "cpu": 1670.075
+      },
+      "load_model": {
+        "wall": 123.261,
+        "cpu": 123.243
+      },
+      "interpreter_start_wall": 31.26,
+      "ready_rss_MiB": 153.902,
+      "versions": {
+        "numpy": "2.2.6",
+        "opencv-python-headless": "5.1.0.95",
+        "mobilerun-core": "2.0.0",
+        "mobilerun-sdk": "6.8.2"
+      },
+      "cv_threads": 1,
+      "model_bytes": {
+        "config.json": 352253,
+        "inference.onnx": 16534782
+      },
+      "assets": {
+        "config.json": "6df1587ae056f0b987125fc894b17f62ae3a12644fa2488d108f19377da9c1a8",
+        "inference.onnx": "da72dc72ca4dc220df0dfde68c1dedc31c58d3e76a25871122e5056227d50092"
+      },
+      "items": [
+        {
+          "index": 1,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 71.419,
+              "cpu": 71.42
+            },
+            {
+              "wall": 70.645,
+              "cpu": 70.642
+            },
+            {
+              "wall": 95.113,
+              "cpu": 95.119
+            }
+          ],
+          "inference": {
+            "wall": 237.177,
+            "cpu": 237.181
+          },
+          "fixture": {
+            "wall": 75.987,
+            "cpu": 3.134
+          },
+          "integration": {
+            "wall": 391.253,
+            "cpu": 389.71
+          },
+          "inclusive": {
+            "wall": 467.24,
+            "cpu": 392.844
+          },
+          "peak_rss_MiB": 181.832
+        },
+        {
+          "index": 2,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 74.193,
+              "cpu": 74.198
+            },
+            {
+              "wall": 57.213,
+              "cpu": 57.211
+            },
+            {
+              "wall": 66.142,
+              "cpu": 66.141
+            }
+          ],
+          "inference": {
+            "wall": 197.548,
+            "cpu": 197.55
+          },
+          "fixture": {
+            "wall": 88.058,
+            "cpu": 3.967
+          },
+          "integration": {
+            "wall": 224.518,
+            "cpu": 224.5
+          },
+          "inclusive": {
+            "wall": 312.576,
+            "cpu": 228.467
+          },
+          "peak_rss_MiB": 181.957
+        },
+        {
+          "index": 3,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 86.944,
+              "cpu": 86.701
+            },
+            {
+              "wall": 55.597,
+              "cpu": 55.605
+            },
+            {
+              "wall": 47.835,
+              "cpu": 47.844
+            }
+          ],
+          "inference": {
+            "wall": 190.376,
+            "cpu": 190.15
+          },
+          "fixture": {
+            "wall": 95.806,
+            "cpu": 10.247
+          },
+          "integration": {
+            "wall": 425.781,
+            "cpu": 425.246
+          },
+          "inclusive": {
+            "wall": 521.587,
+            "cpu": 435.493
+          },
+          "peak_rss_MiB": 182.082
+        },
+        {
+          "index": 4,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 67.53,
+              "cpu": 67.533
+            },
+            {
+              "wall": 58.72,
+              "cpu": 58.729
+            },
+            {
+              "wall": 58.72,
+              "cpu": 58.725
+            }
+          ],
+          "inference": {
+            "wall": 184.97,
+            "cpu": 184.987
+          },
+          "fixture": {
+            "wall": 64.312,
+            "cpu": 4.393
+          },
+          "integration": {
+            "wall": 207.133,
+            "cpu": 207.136
+          },
+          "inclusive": {
+            "wall": 271.445,
+            "cpu": 211.529
+          },
+          "peak_rss_MiB": 182.082
+        },
+        {
+          "index": 5,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 68.742,
+              "cpu": 68.723
+            },
+            {
+              "wall": 81.301,
+              "cpu": 81.307
+            },
+            {
+              "wall": 53.807,
+              "cpu": 53.816
+            }
+          ],
+          "inference": {
+            "wall": 203.85,
+            "cpu": 203.846
+          },
+          "fixture": {
+            "wall": 68.701,
+            "cpu": 1.853
+          },
+          "integration": {
+            "wall": 228.071,
+            "cpu": 228.056
+          },
+          "inclusive": {
+            "wall": 296.772,
+            "cpu": 229.909
+          },
+          "peak_rss_MiB": 184.082
+        }
+      ],
+      "totals": {
+        "integration": {
+          "wall": 1476.756,
+          "cpu": 1474.648
+        },
+        "inference": {
+          "wall": 1013.921,
+          "cpu": 1013.714
+        },
+        "fixture": {
+          "wall": 392.864,
+          "cpu": 23.594
+        },
+        "inclusive": {
+          "wall": 1869.62,
+          "cpu": 1498.242
+        }
+      },
+      "integration_peak_rss_MiB": 184.082,
+      "observed": 5,
+      "first_forward": {
+        "wall": 71.419,
+        "cpu": 71.42
+      },
+      "warm_inference": {
+        "wall": 198.527,
+        "cpu": 198.521
+      },
+      "peak_rss_MiB": 184.082
+    },
+    {
+      "count": 10,
+      "round": 1,
+      "cold_to_ready_wall": 2286.367,
+      "ready_process_cpu": 2276.497,
+      "imports": {
+        "wall": 1678.104,
+        "cpu": 1674.304
+      },
+      "load_model": {
+        "wall": 189.792,
+        "cpu": 189.763
+      },
+      "interpreter_start_wall": 30.328,
+      "ready_rss_MiB": 153.566,
+      "versions": {
+        "numpy": "2.2.6",
+        "opencv-python-headless": "5.1.0.95",
+        "mobilerun-core": "2.0.0",
+        "mobilerun-sdk": "6.8.2"
+      },
+      "cv_threads": 1,
+      "model_bytes": {
+        "config.json": 352253,
+        "inference.onnx": 16534782
+      },
+      "assets": {
+        "config.json": "6df1587ae056f0b987125fc894b17f62ae3a12644fa2488d108f19377da9c1a8",
+        "inference.onnx": "da72dc72ca4dc220df0dfde68c1dedc31c58d3e76a25871122e5056227d50092"
+      },
+      "items": [
+        {
+          "index": 1,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 85.771,
+              "cpu": 85.751
+            },
+            {
+              "wall": 63.485,
+              "cpu": 63.493
+            },
+            {
+              "wall": 50.543,
+              "cpu": 50.548
+            }
+          ],
+          "inference": {
+            "wall": 199.799,
+            "cpu": 199.792
+          },
+          "fixture": {
+            "wall": 98.501,
+            "cpu": 2.914
+          },
+          "integration": {
+            "wall": 601.927,
+            "cpu": 591.932
+          },
+          "inclusive": {
+            "wall": 700.428,
+            "cpu": 594.846
+          },
+          "peak_rss_MiB": 181.695
+        },
+        {
+          "index": 2,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 61.288,
+              "cpu": 60.958
+            },
+            {
+              "wall": 63.401,
+              "cpu": 63.405
+            },
+            {
+              "wall": 52.264,
+              "cpu": 52.272
+            }
+          ],
+          "inference": {
+            "wall": 176.953,
+            "cpu": 176.635
+          },
+          "fixture": {
+            "wall": 87.659,
+            "cpu": 2.212
+          },
+          "integration": {
+            "wall": 197.136,
+            "cpu": 196.805
+          },
+          "inclusive": {
+            "wall": 284.795,
+            "cpu": 199.017
+          },
+          "peak_rss_MiB": 181.82
+        },
+        {
+          "index": 3,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 70.852,
+              "cpu": 70.856
+            },
+            {
+              "wall": 54.553,
+              "cpu": 54.559
+            },
+            {
+              "wall": 51.072,
+              "cpu": 51.065
+            }
+          ],
+          "inference": {
+            "wall": 176.477,
+            "cpu": 176.48
+          },
+          "fixture": {
+            "wall": 89.781,
+            "cpu": 2.511
+          },
+          "integration": {
+            "wall": 204.737,
+            "cpu": 204.727
+          },
+          "inclusive": {
+            "wall": 294.518,
+            "cpu": 207.238
+          },
+          "peak_rss_MiB": 181.945
+        },
+        {
+          "index": 4,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 54.308,
+              "cpu": 54.312
+            },
+            {
+              "wall": 47.69,
+              "cpu": 47.682
+            },
+            {
+              "wall": 53.481,
+              "cpu": 53.492
+            }
+          ],
+          "inference": {
+            "wall": 155.479,
+            "cpu": 155.486
+          },
+          "fixture": {
+            "wall": 56.59,
+            "cpu": 1.52
+          },
+          "integration": {
+            "wall": 175.416,
+            "cpu": 175.4
+          },
+          "inclusive": {
+            "wall": 232.006,
+            "cpu": 176.92
+          },
+          "peak_rss_MiB": 182.07
+        },
+        {
+          "index": 5,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 64.331,
+              "cpu": 64.333
+            },
+            {
+              "wall": 56.41,
+              "cpu": 56.437
+            },
+            {
+              "wall": 44.99,
+              "cpu": 44.996
+            }
+          ],
+          "inference": {
+            "wall": 165.731,
+            "cpu": 165.766
+          },
+          "fixture": {
+            "wall": 92.305,
+            "cpu": 3.171
+          },
+          "integration": {
+            "wall": 193.301,
+            "cpu": 193.304
+          },
+          "inclusive": {
+            "wall": 285.606,
+            "cpu": 196.475
+          },
+          "peak_rss_MiB": 183.945
+        },
+        {
+          "index": 6,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 62.837,
+              "cpu": 62.824
+            },
+            {
+              "wall": 54.697,
+              "cpu": 54.707
+            },
+            {
+              "wall": 57.818,
+              "cpu": 57.825
+            }
+          ],
+          "inference": {
+            "wall": 175.352,
+            "cpu": 175.356
+          },
+          "fixture": {
+            "wall": 61.759,
+            "cpu": 2.298
+          },
+          "integration": {
+            "wall": 200.578,
+            "cpu": 200.565
+          },
+          "inclusive": {
+            "wall": 262.337,
+            "cpu": 202.863
+          },
+          "peak_rss_MiB": 184.07
+        },
+        {
+          "index": 7,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 287.227,
+              "cpu": 274.796
+            },
+            {
+              "wall": 92.857,
+              "cpu": 92.865
+            },
+            {
+              "wall": 51.476,
+              "cpu": 51.47
+            }
+          ],
+          "inference": {
+            "wall": 431.56,
+            "cpu": 419.131
+          },
+          "fixture": {
+            "wall": 67.489,
+            "cpu": 2.37
+          },
+          "integration": {
+            "wall": 460.778,
+            "cpu": 448.338
+          },
+          "inclusive": {
+            "wall": 528.267,
+            "cpu": 450.708
+          },
+          "peak_rss_MiB": 184.945
+        },
+        {
+          "index": 8,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 62.732,
+              "cpu": 62.737
+            },
+            {
+              "wall": 60.046,
+              "cpu": 59.41
+            },
+            {
+              "wall": 67.236,
+              "cpu": 65.158
+            }
+          ],
+          "inference": {
+            "wall": 190.014,
+            "cpu": 187.305
+          },
+          "fixture": {
+            "wall": 86.902,
+            "cpu": 1.978
+          },
+          "integration": {
+            "wall": 220.411,
+            "cpu": 217.55
+          },
+          "inclusive": {
+            "wall": 307.313,
+            "cpu": 219.528
+          },
+          "peak_rss_MiB": 186.07
+        },
+        {
+          "index": 9,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 49.343,
+              "cpu": 49.184
+            },
+            {
+              "wall": 56.839,
+              "cpu": 56.809
+            },
+            {
+              "wall": 48.035,
+              "cpu": 47.926
+            }
+          ],
+          "inference": {
+            "wall": 154.217,
+            "cpu": 153.919
+          },
+          "fixture": {
+            "wall": 61.059,
+            "cpu": 2.315
+          },
+          "integration": {
+            "wall": 187.68,
+            "cpu": 187.234
+          },
+          "inclusive": {
+            "wall": 248.739,
+            "cpu": 189.549
+          },
+          "peak_rss_MiB": 186.07
+        },
+        {
+          "index": 10,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 77.62,
+              "cpu": 77.259
+            },
+            {
+              "wall": 52.21,
+              "cpu": 51.848
+            },
+            {
+              "wall": 43.88,
+              "cpu": 43.849
+            }
+          ],
+          "inference": {
+            "wall": 173.71,
+            "cpu": 172.956
+          },
+          "fixture": {
+            "wall": 54.849,
+            "cpu": 1.778
+          },
+          "integration": {
+            "wall": 195.782,
+            "cpu": 195.009
+          },
+          "inclusive": {
+            "wall": 250.631,
+            "cpu": 196.787
+          },
+          "peak_rss_MiB": 186.07
+        }
+      ],
+      "totals": {
+        "integration": {
+          "wall": 2637.746,
+          "cpu": 2610.864
+        },
+        "inference": {
+          "wall": 1999.292,
+          "cpu": 1982.826
+        },
+        "fixture": {
+          "wall": 756.894,
+          "cpu": 23.067
+        },
+        "inclusive": {
+          "wall": 3394.64,
+          "cpu": 2633.931
+        }
+      },
+      "integration_peak_rss_MiB": 186.07,
+      "observed": 10,
+      "first_forward": {
+        "wall": 85.771,
+        "cpu": 85.751
+      },
+      "warm_inference": {
+        "wall": 197.247,
+        "cpu": 196.958
+      },
+      "peak_rss_MiB": 186.07
+    },
+    {
+      "count": 1,
+      "round": 2,
+      "cold_to_ready_wall": 2260.226,
+      "ready_process_cpu": 2248.619,
+      "imports": {
+        "wall": 2015.436,
+        "cpu": 2008.562
+      },
+      "load_model": {
+        "wall": 170.666,
+        "cpu": 166.963
+      },
+      "interpreter_start_wall": 27.529,
+      "ready_rss_MiB": 152.586,
+      "versions": {
+        "numpy": "2.2.6",
+        "opencv-python-headless": "5.1.0.95",
+        "mobilerun-core": "2.0.0",
+        "mobilerun-sdk": "6.8.2"
+      },
+      "cv_threads": 1,
+      "model_bytes": {
+        "config.json": 352253,
+        "inference.onnx": 16534782
+      },
+      "assets": {
+        "config.json": "6df1587ae056f0b987125fc894b17f62ae3a12644fa2488d108f19377da9c1a8",
+        "inference.onnx": "da72dc72ca4dc220df0dfde68c1dedc31c58d3e76a25871122e5056227d50092"
+      },
+      "items": [
+        {
+          "index": 1,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 129.991,
+              "cpu": 129.981
+            },
+            {
+              "wall": 67.948,
+              "cpu": 67.943
+            },
+            {
+              "wall": 61.437,
+              "cpu": 61.444
+            }
+          ],
+          "inference": {
+            "wall": 259.376,
+            "cpu": 259.368
+          },
+          "fixture": {
+            "wall": 127.218,
+            "cpu": 10.271
+          },
+          "integration": {
+            "wall": 801.926,
+            "cpu": 790.044
+          },
+          "inclusive": {
+            "wall": 929.144,
+            "cpu": 800.315
+          },
+          "peak_rss_MiB": 181.523
+        }
+      ],
+      "totals": {
+        "integration": {
+          "wall": 801.926,
+          "cpu": 790.044
+        },
+        "inference": {
+          "wall": 259.376,
+          "cpu": 259.368
+        },
+        "fixture": {
+          "wall": 127.218,
+          "cpu": 10.271
+        },
+        "inclusive": {
+          "wall": 929.144,
+          "cpu": 800.315
+        }
+      },
+      "integration_peak_rss_MiB": 181.523,
+      "observed": 1,
+      "first_forward": {
+        "wall": 129.991,
+        "cpu": 129.981
+      },
+      "warm_inference": {
+        "wall": 213.111,
+        "cpu": 213.105
+      },
+      "peak_rss_MiB": 181.523
+    },
+    {
+      "count": 3,
+      "round": 2,
+      "cold_to_ready_wall": 1919.709,
+      "ready_process_cpu": 1907.795,
+      "imports": {
+        "wall": 1743.587,
+        "cpu": 1732.4
+      },
+      "load_model": {
+        "wall": 124.334,
+        "cpu": 124.341
+      },
+      "interpreter_start_wall": 17.883,
+      "ready_rss_MiB": 155.074,
+      "versions": {
+        "numpy": "2.2.6",
+        "opencv-python-headless": "5.1.0.95",
+        "mobilerun-core": "2.0.0",
+        "mobilerun-sdk": "6.8.2"
+      },
+      "cv_threads": 1,
+      "model_bytes": {
+        "config.json": 352253,
+        "inference.onnx": 16534782
+      },
+      "assets": {
+        "config.json": "6df1587ae056f0b987125fc894b17f62ae3a12644fa2488d108f19377da9c1a8",
+        "inference.onnx": "da72dc72ca4dc220df0dfde68c1dedc31c58d3e76a25871122e5056227d50092"
+      },
+      "items": [
+        {
+          "index": 1,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 122.292,
+              "cpu": 122.285
+            },
+            {
+              "wall": 57.202,
+              "cpu": 57.202
+            },
+            {
+              "wall": 57.647,
+              "cpu": 57.654
+            }
+          ],
+          "inference": {
+            "wall": 237.141,
+            "cpu": 237.141
+          },
+          "fixture": {
+            "wall": 64.975,
+            "cpu": 5.119
+          },
+          "integration": {
+            "wall": 384.654,
+            "cpu": 381.135
+          },
+          "inclusive": {
+            "wall": 449.629,
+            "cpu": 386.254
+          },
+          "peak_rss_MiB": 182.926
+        },
+        {
+          "index": 2,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 47.532,
+              "cpu": 47.539
+            },
+            {
+              "wall": 58.923,
+              "cpu": 58.929
+            },
+            {
+              "wall": 72.231,
+              "cpu": 72.239
+            }
+          ],
+          "inference": {
+            "wall": 178.686,
+            "cpu": 178.707
+          },
+          "fixture": {
+            "wall": 61.647,
+            "cpu": 1.771
+          },
+          "integration": {
+            "wall": 195.342,
+            "cpu": 195.345
+          },
+          "inclusive": {
+            "wall": 256.989,
+            "cpu": 197.116
+          },
+          "peak_rss_MiB": 183.051
+        },
+        {
+          "index": 3,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 52.386,
+              "cpu": 52.317
+            },
+            {
+              "wall": 50.505,
+              "cpu": 50.502
+            },
+            {
+              "wall": 48.156,
+              "cpu": 48.161
+            }
+          ],
+          "inference": {
+            "wall": 151.047,
+            "cpu": 150.98
+          },
+          "fixture": {
+            "wall": 72.875,
+            "cpu": 2.201
+          },
+          "integration": {
+            "wall": 169.057,
+            "cpu": 168.975
+          },
+          "inclusive": {
+            "wall": 241.932,
+            "cpu": 171.176
+          },
+          "peak_rss_MiB": 183.176
+        }
+      ],
+      "totals": {
+        "integration": {
+          "wall": 749.053,
+          "cpu": 745.455
+        },
+        "inference": {
+          "wall": 566.874,
+          "cpu": 566.828
+        },
+        "fixture": {
+          "wall": 199.497,
+          "cpu": 9.091
+        },
+        "inclusive": {
+          "wall": 948.55,
+          "cpu": 754.546
+        }
+      },
+      "integration_peak_rss_MiB": 183.176,
+      "observed": 3,
+      "first_forward": {
+        "wall": 122.292,
+        "cpu": 122.285
+      },
+      "warm_inference": {
+        "wall": 436.369,
+        "cpu": 418.819
+      },
+      "peak_rss_MiB": 183.176
+    },
+    {
+      "count": 5,
+      "round": 2,
+      "cold_to_ready_wall": 1847.523,
+      "ready_process_cpu": 1841.468,
+      "imports": {
+        "wall": 1661.824,
+        "cpu": 1656.041
+      },
+      "load_model": {
+        "wall": 127.872,
+        "cpu": 127.877
+      },
+      "interpreter_start_wall": 27.558,
+      "ready_rss_MiB": 152.461,
+      "versions": {
+        "numpy": "2.2.6",
+        "opencv-python-headless": "5.1.0.95",
+        "mobilerun-core": "2.0.0",
+        "mobilerun-sdk": "6.8.2"
+      },
+      "cv_threads": 1,
+      "model_bytes": {
+        "config.json": 352253,
+        "inference.onnx": 16534782
+      },
+      "assets": {
+        "config.json": "6df1587ae056f0b987125fc894b17f62ae3a12644fa2488d108f19377da9c1a8",
+        "inference.onnx": "da72dc72ca4dc220df0dfde68c1dedc31c58d3e76a25871122e5056227d50092"
+      },
+      "items": [
+        {
+          "index": 1,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 71.839,
+              "cpu": 71.815
+            },
+            {
+              "wall": 64.857,
+              "cpu": 64.866
+            },
+            {
+              "wall": 64.55,
+              "cpu": 64.556
+            }
+          ],
+          "inference": {
+            "wall": 201.246,
+            "cpu": 201.237
+          },
+          "fixture": {
+            "wall": 76.15,
+            "cpu": 2.454
+          },
+          "integration": {
+            "wall": 383.149,
+            "cpu": 380.391
+          },
+          "inclusive": {
+            "wall": 459.299,
+            "cpu": 382.845
+          },
+          "peak_rss_MiB": 181.445
+        },
+        {
+          "index": 2,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 58.284,
+              "cpu": 58.285
+            },
+            {
+              "wall": 66.856,
+              "cpu": 66.831
+            },
+            {
+              "wall": 46.67,
+              "cpu": 46.679
+            }
+          ],
+          "inference": {
+            "wall": 171.81,
+            "cpu": 171.795
+          },
+          "fixture": {
+            "wall": 58.8,
+            "cpu": 2.784
+          },
+          "integration": {
+            "wall": 195.784,
+            "cpu": 195.753
+          },
+          "inclusive": {
+            "wall": 254.584,
+            "cpu": 198.537
+          },
+          "peak_rss_MiB": 181.57
+        },
+        {
+          "index": 3,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 64.892,
+              "cpu": 64.877
+            },
+            {
+              "wall": 63.591,
+              "cpu": 63.604
+            },
+            {
+              "wall": 53.309,
+              "cpu": 53.318
+            }
+          ],
+          "inference": {
+            "wall": 181.792,
+            "cpu": 181.799
+          },
+          "fixture": {
+            "wall": 64.929,
+            "cpu": 2.016
+          },
+          "integration": {
+            "wall": 202.703,
+            "cpu": 202.685
+          },
+          "inclusive": {
+            "wall": 267.632,
+            "cpu": 204.701
+          },
+          "peak_rss_MiB": 181.82
+        },
+        {
+          "index": 4,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 74.942,
+              "cpu": 74.947
+            },
+            {
+              "wall": 62.83,
+              "cpu": 62.827
+            },
+            {
+              "wall": 39.413,
+              "cpu": 39.418
+            }
+          ],
+          "inference": {
+            "wall": 177.185,
+            "cpu": 177.192
+          },
+          "fixture": {
+            "wall": 59.814,
+            "cpu": 1.975
+          },
+          "integration": {
+            "wall": 202.051,
+            "cpu": 202.046
+          },
+          "inclusive": {
+            "wall": 261.865,
+            "cpu": 204.021
+          },
+          "peak_rss_MiB": 181.945
+        },
+        {
+          "index": 5,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 52.423,
+              "cpu": 52.427
+            },
+            {
+              "wall": 51.353,
+              "cpu": 51.363
+            },
+            {
+              "wall": 41.332,
+              "cpu": 41.337
+            }
+          ],
+          "inference": {
+            "wall": 145.108,
+            "cpu": 145.127
+          },
+          "fixture": {
+            "wall": 65.528,
+            "cpu": 1.753
+          },
+          "integration": {
+            "wall": 167.665,
+            "cpu": 167.668
+          },
+          "inclusive": {
+            "wall": 233.193,
+            "cpu": 169.421
+          },
+          "peak_rss_MiB": 183.945
+        }
+      ],
+      "totals": {
+        "integration": {
+          "wall": 1151.352,
+          "cpu": 1148.543
+        },
+        "inference": {
+          "wall": 877.141,
+          "cpu": 877.15
+        },
+        "fixture": {
+          "wall": 325.221,
+          "cpu": 10.982
+        },
+        "inclusive": {
+          "wall": 1476.573,
+          "cpu": 1159.525
+        }
+      },
+      "integration_peak_rss_MiB": 183.945,
+      "observed": 5,
+      "first_forward": {
+        "wall": 71.839,
+        "cpu": 71.815
+      },
+      "warm_inference": {
+        "wall": 251.42,
+        "cpu": 249.103
+      },
+      "peak_rss_MiB": 183.945
+    },
+    {
+      "count": 10,
+      "round": 2,
+      "cold_to_ready_wall": 2100.82,
+      "ready_process_cpu": 2073.559,
+      "imports": {
+        "wall": 1912.326,
+        "cpu": 1885.476
+      },
+      "load_model": {
+        "wall": 126.838,
+        "cpu": 126.829
+      },
+      "interpreter_start_wall": 20.4,
+      "ready_rss_MiB": 155.016,
+      "versions": {
+        "numpy": "2.2.6",
+        "opencv-python-headless": "5.1.0.95",
+        "mobilerun-core": "2.0.0",
+        "mobilerun-sdk": "6.8.2"
+      },
+      "cv_threads": 1,
+      "model_bytes": {
+        "config.json": 352253,
+        "inference.onnx": 16534782
+      },
+      "assets": {
+        "config.json": "6df1587ae056f0b987125fc894b17f62ae3a12644fa2488d108f19377da9c1a8",
+        "inference.onnx": "da72dc72ca4dc220df0dfde68c1dedc31c58d3e76a25871122e5056227d50092"
+      },
+      "items": [
+        {
+          "index": 1,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 128.188,
+              "cpu": 128.107
+            },
+            {
+              "wall": 64.594,
+              "cpu": 64.599
+            },
+            {
+              "wall": 48.701,
+              "cpu": 48.706
+            }
+          ],
+          "inference": {
+            "wall": 241.483,
+            "cpu": 241.412
+          },
+          "fixture": {
+            "wall": 102.941,
+            "cpu": 4.942
+          },
+          "integration": {
+            "wall": 387.835,
+            "cpu": 386.424
+          },
+          "inclusive": {
+            "wall": 490.776,
+            "cpu": 391.366
+          },
+          "peak_rss_MiB": 182.805
+        },
+        {
+          "index": 2,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 50.004,
+              "cpu": 50.008
+            },
+            {
+              "wall": 52.052,
+              "cpu": 52.058
+            },
+            {
+              "wall": 41.187,
+              "cpu": 41.194
+            }
+          ],
+          "inference": {
+            "wall": 143.243,
+            "cpu": 143.26
+          },
+          "fixture": {
+            "wall": 52.409,
+            "cpu": 1.694
+          },
+          "integration": {
+            "wall": 163.488,
+            "cpu": 163.49
+          },
+          "inclusive": {
+            "wall": 215.897,
+            "cpu": 165.184
+          },
+          "peak_rss_MiB": 182.93
+        },
+        {
+          "index": 3,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 53.748,
+              "cpu": 53.752
+            },
+            {
+              "wall": 57.96,
+              "cpu": 57.968
+            },
+            {
+              "wall": 53.417,
+              "cpu": 53.423
+            }
+          ],
+          "inference": {
+            "wall": 165.125,
+            "cpu": 165.143
+          },
+          "fixture": {
+            "wall": 67.779,
+            "cpu": 1.732
+          },
+          "integration": {
+            "wall": 188.625,
+            "cpu": 188.63
+          },
+          "inclusive": {
+            "wall": 256.404,
+            "cpu": 190.362
+          },
+          "peak_rss_MiB": 183.055
+        },
+        {
+          "index": 4,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 71.504,
+              "cpu": 71.538
+            },
+            {
+              "wall": 56.288,
+              "cpu": 56.296
+            },
+            {
+              "wall": 48.593,
+              "cpu": 48.601
+            }
+          ],
+          "inference": {
+            "wall": 176.385,
+            "cpu": 176.435
+          },
+          "fixture": {
+            "wall": 82.031,
+            "cpu": 2.371
+          },
+          "integration": {
+            "wall": 199.552,
+            "cpu": 199.573
+          },
+          "inclusive": {
+            "wall": 281.583,
+            "cpu": 201.944
+          },
+          "peak_rss_MiB": 183.18
+        },
+        {
+          "index": 5,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 74.688,
+              "cpu": 73.791
+            },
+            {
+              "wall": 56.748,
+              "cpu": 56.649
+            },
+            {
+              "wall": 47.35,
+              "cpu": 47.358
+            }
+          ],
+          "inference": {
+            "wall": 178.786,
+            "cpu": 177.798
+          },
+          "fixture": {
+            "wall": 64.477,
+            "cpu": 1.712
+          },
+          "integration": {
+            "wall": 209.506,
+            "cpu": 208.498
+          },
+          "inclusive": {
+            "wall": 273.983,
+            "cpu": 210.21
+          },
+          "peak_rss_MiB": 185.055
+        },
+        {
+          "index": 6,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 57.251,
+              "cpu": 57.256
+            },
+            {
+              "wall": 150.436,
+              "cpu": 136.383
+            },
+            {
+              "wall": 73.018,
+              "cpu": 72.166
+            }
+          ],
+          "inference": {
+            "wall": 280.705,
+            "cpu": 265.805
+          },
+          "fixture": {
+            "wall": 61.418,
+            "cpu": 2.5
+          },
+          "integration": {
+            "wall": 304.555,
+            "cpu": 289.575
+          },
+          "inclusive": {
+            "wall": 365.973,
+            "cpu": 292.075
+          },
+          "peak_rss_MiB": 185.18
+        },
+        {
+          "index": 7,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 63.963,
+              "cpu": 63.967
+            },
+            {
+              "wall": 58.013,
+              "cpu": 57.794
+            },
+            {
+              "wall": 56.268,
+              "cpu": 56.219
+            }
+          ],
+          "inference": {
+            "wall": 178.244,
+            "cpu": 177.98
+          },
+          "fixture": {
+            "wall": 88.329,
+            "cpu": 5.763
+          },
+          "integration": {
+            "wall": 205.339,
+            "cpu": 205.055
+          },
+          "inclusive": {
+            "wall": 293.668,
+            "cpu": 210.818
+          },
+          "peak_rss_MiB": 185.93
+        },
+        {
+          "index": 8,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 60.358,
+              "cpu": 60.326
+            },
+            {
+              "wall": 61.052,
+              "cpu": 61.02
+            },
+            {
+              "wall": 61.172,
+              "cpu": 61.18
+            }
+          ],
+          "inference": {
+            "wall": 182.582,
+            "cpu": 182.526
+          },
+          "fixture": {
+            "wall": 72.461,
+            "cpu": 1.868
+          },
+          "integration": {
+            "wall": 211.84,
+            "cpu": 211.766
+          },
+          "inclusive": {
+            "wall": 284.301,
+            "cpu": 213.634
+          },
+          "peak_rss_MiB": 187.18
+        },
+        {
+          "index": 9,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 54.799,
+              "cpu": 54.786
+            },
+            {
+              "wall": 55.629,
+              "cpu": 55.638
+            },
+            {
+              "wall": 48.657,
+              "cpu": 48.646
+            }
+          ],
+          "inference": {
+            "wall": 159.085,
+            "cpu": 159.07
+          },
+          "fixture": {
+            "wall": 84.57,
+            "cpu": 2.684
+          },
+          "integration": {
+            "wall": 202.613,
+            "cpu": 202.582
+          },
+          "inclusive": {
+            "wall": 287.183,
+            "cpu": 205.266
+          },
+          "peak_rss_MiB": 187.18
+        },
+        {
+          "index": 10,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 58.26,
+              "cpu": 58.265
+            },
+            {
+              "wall": 66.839,
+              "cpu": 66.85
+            },
+            {
+              "wall": 46.586,
+              "cpu": 46.583
+            }
+          ],
+          "inference": {
+            "wall": 171.685,
+            "cpu": 171.698
+          },
+          "fixture": {
+            "wall": 77.83,
+            "cpu": 4.8
+          },
+          "integration": {
+            "wall": 198.595,
+            "cpu": 198.592
+          },
+          "inclusive": {
+            "wall": 276.425,
+            "cpu": 203.392
+          },
+          "peak_rss_MiB": 187.18
+        }
+      ],
+      "totals": {
+        "integration": {
+          "wall": 2271.948,
+          "cpu": 2254.185
+        },
+        "inference": {
+          "wall": 1877.323,
+          "cpu": 1861.127
+        },
+        "fixture": {
+          "wall": 754.245,
+          "cpu": 30.066
+        },
+        "inclusive": {
+          "wall": 3026.193,
+          "cpu": 2284.251
+        }
+      },
+      "integration_peak_rss_MiB": 187.18,
+      "observed": 10,
+      "first_forward": {
+        "wall": 128.188,
+        "cpu": 128.107
+      },
+      "warm_inference": {
+        "wall": 161.514,
+        "cpu": 161.625
+      },
+      "peak_rss_MiB": 187.18
+    },
+    {
+      "count": 1,
+      "round": 3,
+      "cold_to_ready_wall": 2155.356,
+      "ready_process_cpu": 2146.74,
+      "imports": {
+        "wall": 1687.424,
+        "cpu": 1685.865
+      },
+      "load_model": {
+        "wall": 380.809,
+        "cpu": 376.392
+      },
+      "interpreter_start_wall": 25.251,
+      "ready_rss_MiB": 152.398,
+      "versions": {
+        "numpy": "2.2.6",
+        "opencv-python-headless": "5.1.0.95",
+        "mobilerun-core": "2.0.0",
+        "mobilerun-sdk": "6.8.2"
+      },
+      "cv_threads": 1,
+      "model_bytes": {
+        "config.json": 352253,
+        "inference.onnx": 16534782
+      },
+      "assets": {
+        "config.json": "6df1587ae056f0b987125fc894b17f62ae3a12644fa2488d108f19377da9c1a8",
+        "inference.onnx": "da72dc72ca4dc220df0dfde68c1dedc31c58d3e76a25871122e5056227d50092"
+      },
+      "items": [
+        {
+          "index": 1,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 71.751,
+              "cpu": 71.754
+            },
+            {
+              "wall": 68.652,
+              "cpu": 68.573
+            },
+            {
+              "wall": 56.06,
+              "cpu": 56.057
+            }
+          ],
+          "inference": {
+            "wall": 196.463,
+            "cpu": 196.384
+          },
+          "fixture": {
+            "wall": 98.827,
+            "cpu": 3.4
+          },
+          "integration": {
+            "wall": 349.689,
+            "cpu": 347.462
+          },
+          "inclusive": {
+            "wall": 448.516,
+            "cpu": 350.862
+          },
+          "peak_rss_MiB": 181.57
+        }
+      ],
+      "totals": {
+        "integration": {
+          "wall": 349.689,
+          "cpu": 347.462
+        },
+        "inference": {
+          "wall": 196.463,
+          "cpu": 196.384
+        },
+        "fixture": {
+          "wall": 98.827,
+          "cpu": 3.4
+        },
+        "inclusive": {
+          "wall": 448.516,
+          "cpu": 350.862
+        }
+      },
+      "integration_peak_rss_MiB": 181.57,
+      "observed": 1,
+      "first_forward": {
+        "wall": 71.751,
+        "cpu": 71.754
+      },
+      "warm_inference": {
+        "wall": 213.375,
+        "cpu": 213.396
+      },
+      "peak_rss_MiB": 181.57
+    },
+    {
+      "count": 3,
+      "round": 3,
+      "cold_to_ready_wall": 1839.763,
+      "ready_process_cpu": 1833.818,
+      "imports": {
+        "wall": 1590.75,
+        "cpu": 1585.098
+      },
+      "load_model": {
+        "wall": 177.77,
+        "cpu": 177.777
+      },
+      "interpreter_start_wall": 30.239,
+      "ready_rss_MiB": 155.062,
+      "versions": {
+        "numpy": "2.2.6",
+        "opencv-python-headless": "5.1.0.95",
+        "mobilerun-core": "2.0.0",
+        "mobilerun-sdk": "6.8.2"
+      },
+      "cv_threads": 1,
+      "model_bytes": {
+        "config.json": 352253,
+        "inference.onnx": 16534782
+      },
+      "assets": {
+        "config.json": "6df1587ae056f0b987125fc894b17f62ae3a12644fa2488d108f19377da9c1a8",
+        "inference.onnx": "da72dc72ca4dc220df0dfde68c1dedc31c58d3e76a25871122e5056227d50092"
+      },
+      "items": [
+        {
+          "index": 1,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 192.881,
+              "cpu": 192.863
+            },
+            {
+              "wall": 62.926,
+              "cpu": 62.934
+            },
+            {
+              "wall": 52.345,
+              "cpu": 52.339
+            }
+          ],
+          "inference": {
+            "wall": 308.152,
+            "cpu": 308.136
+          },
+          "fixture": {
+            "wall": 91.312,
+            "cpu": 3.065
+          },
+          "integration": {
+            "wall": 508.134,
+            "cpu": 505.246
+          },
+          "inclusive": {
+            "wall": 599.446,
+            "cpu": 508.311
+          },
+          "peak_rss_MiB": 182.977
+        },
+        {
+          "index": 2,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 66.424,
+              "cpu": 66.313
+            },
+            {
+              "wall": 123.111,
+              "cpu": 123.108
+            },
+            {
+              "wall": 226.286,
+              "cpu": 207.459
+            }
+          ],
+          "inference": {
+            "wall": 415.821,
+            "cpu": 396.88
+          },
+          "fixture": {
+            "wall": 88.517,
+            "cpu": 3.642
+          },
+          "integration": {
+            "wall": 442.566,
+            "cpu": 423.323
+          },
+          "inclusive": {
+            "wall": 531.083,
+            "cpu": 426.965
+          },
+          "peak_rss_MiB": 183.102
+        },
+        {
+          "index": 3,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 75.837,
+              "cpu": 75.783
+            },
+            {
+              "wall": 64.788,
+              "cpu": 64.745
+            },
+            {
+              "wall": 52.847,
+              "cpu": 52.852
+            }
+          ],
+          "inference": {
+            "wall": 193.472,
+            "cpu": 193.38
+          },
+          "fixture": {
+            "wall": 116.596,
+            "cpu": 7.127
+          },
+          "integration": {
+            "wall": 239.086,
+            "cpu": 238.679
+          },
+          "inclusive": {
+            "wall": 355.682,
+            "cpu": 245.806
+          },
+          "peak_rss_MiB": 183.227
+        }
+      ],
+      "totals": {
+        "integration": {
+          "wall": 1189.786,
+          "cpu": 1167.248
+        },
+        "inference": {
+          "wall": 917.445,
+          "cpu": 898.396
+        },
+        "fixture": {
+          "wall": 296.425,
+          "cpu": 13.834
+        },
+        "inclusive": {
+          "wall": 1486.211,
+          "cpu": 1181.082
+        }
+      },
+      "integration_peak_rss_MiB": 183.227,
+      "observed": 3,
+      "first_forward": {
+        "wall": 192.881,
+        "cpu": 192.863
+      },
+      "warm_inference": {
+        "wall": 168.306,
+        "cpu": 167.148
+      },
+      "peak_rss_MiB": 183.227
+    },
+    {
+      "count": 5,
+      "round": 3,
+      "cold_to_ready_wall": 1798.23,
+      "ready_process_cpu": 1784.666,
+      "imports": {
+        "wall": 1620.556,
+        "cpu": 1607.37
+      },
+      "load_model": {
+        "wall": 117.303,
+        "cpu": 117.178
+      },
+      "interpreter_start_wall": 20.613,
+      "ready_rss_MiB": 152.949,
+      "versions": {
+        "numpy": "2.2.6",
+        "opencv-python-headless": "5.1.0.95",
+        "mobilerun-core": "2.0.0",
+        "mobilerun-sdk": "6.8.2"
+      },
+      "cv_threads": 1,
+      "model_bytes": {
+        "config.json": 352253,
+        "inference.onnx": 16534782
+      },
+      "assets": {
+        "config.json": "6df1587ae056f0b987125fc894b17f62ae3a12644fa2488d108f19377da9c1a8",
+        "inference.onnx": "da72dc72ca4dc220df0dfde68c1dedc31c58d3e76a25871122e5056227d50092"
+      },
+      "items": [
+        {
+          "index": 1,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 84.439,
+              "cpu": 84.43
+            },
+            {
+              "wall": 56.602,
+              "cpu": 56.61
+            },
+            {
+              "wall": 57.217,
+              "cpu": 57.192
+            }
+          ],
+          "inference": {
+            "wall": 198.258,
+            "cpu": 198.232
+          },
+          "fixture": {
+            "wall": 90.866,
+            "cpu": 6.067
+          },
+          "integration": {
+            "wall": 378.637,
+            "cpu": 374.196
+          },
+          "inclusive": {
+            "wall": 469.503,
+            "cpu": 380.263
+          },
+          "peak_rss_MiB": 180.879
+        },
+        {
+          "index": 2,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 67.85,
+              "cpu": 67.494
+            },
+            {
+              "wall": 62.69,
+              "cpu": 62.7
+            },
+            {
+              "wall": 55.709,
+              "cpu": 55.716
+            }
+          ],
+          "inference": {
+            "wall": 186.249,
+            "cpu": 185.91
+          },
+          "fixture": {
+            "wall": 68.54,
+            "cpu": 1.542
+          },
+          "integration": {
+            "wall": 206.916,
+            "cpu": 206.558
+          },
+          "inclusive": {
+            "wall": 275.456,
+            "cpu": 208.1
+          },
+          "peak_rss_MiB": 181.004
+        },
+        {
+          "index": 3,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 142.383,
+              "cpu": 142.166
+            },
+            {
+              "wall": 73.089,
+              "cpu": 73.099
+            },
+            {
+              "wall": 41.424,
+              "cpu": 41.431
+            }
+          ],
+          "inference": {
+            "wall": 256.896,
+            "cpu": 256.696
+          },
+          "fixture": {
+            "wall": 104.185,
+            "cpu": 2.581
+          },
+          "integration": {
+            "wall": 292.052,
+            "cpu": 291.837
+          },
+          "inclusive": {
+            "wall": 396.237,
+            "cpu": 294.418
+          },
+          "peak_rss_MiB": 181.129
+        },
+        {
+          "index": 4,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 58.264,
+              "cpu": 58.257
+            },
+            {
+              "wall": 58.035,
+              "cpu": 58.031
+            },
+            {
+              "wall": 54.599,
+              "cpu": 54.609
+            }
+          ],
+          "inference": {
+            "wall": 170.898,
+            "cpu": 170.897
+          },
+          "fixture": {
+            "wall": 65.195,
+            "cpu": 2.034
+          },
+          "integration": {
+            "wall": 201.679,
+            "cpu": 198.082
+          },
+          "inclusive": {
+            "wall": 266.874,
+            "cpu": 200.116
+          },
+          "peak_rss_MiB": 181.254
+        },
+        {
+          "index": 5,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 72.066,
+              "cpu": 72.069
+            },
+            {
+              "wall": 67.32,
+              "cpu": 67.324
+            },
+            {
+              "wall": 46.094,
+              "cpu": 46.1
+            }
+          ],
+          "inference": {
+            "wall": 185.48,
+            "cpu": 185.493
+          },
+          "fixture": {
+            "wall": 72.644,
+            "cpu": 2.071
+          },
+          "integration": {
+            "wall": 223.414,
+            "cpu": 223.079
+          },
+          "inclusive": {
+            "wall": 296.058,
+            "cpu": 225.15
+          },
+          "peak_rss_MiB": 183.129
+        }
+      ],
+      "totals": {
+        "integration": {
+          "wall": 1302.698,
+          "cpu": 1293.752
+        },
+        "inference": {
+          "wall": 997.781,
+          "cpu": 997.228
+        },
+        "fixture": {
+          "wall": 401.43,
+          "cpu": 14.295
+        },
+        "inclusive": {
+          "wall": 1704.128,
+          "cpu": 1308.047
+        }
+      },
+      "integration_peak_rss_MiB": 183.129,
+      "observed": 5,
+      "first_forward": {
+        "wall": 84.439,
+        "cpu": 84.43
+      },
+      "warm_inference": {
+        "wall": 165.193,
+        "cpu": 165.138
+      },
+      "peak_rss_MiB": 183.129
+    },
+    {
+      "count": 10,
+      "round": 3,
+      "cold_to_ready_wall": 1745.6,
+      "ready_process_cpu": 1735.222,
+      "imports": {
+        "wall": 1440.215,
+        "cpu": 1430.045
+      },
+      "load_model": {
+        "wall": 225.214,
+        "cpu": 225.204
+      },
+      "interpreter_start_wall": 23.078,
+      "ready_rss_MiB": 154.84,
+      "versions": {
+        "numpy": "2.2.6",
+        "opencv-python-headless": "5.1.0.95",
+        "mobilerun-core": "2.0.0",
+        "mobilerun-sdk": "6.8.2"
+      },
+      "cv_threads": 1,
+      "model_bytes": {
+        "config.json": 352253,
+        "inference.onnx": 16534782
+      },
+      "assets": {
+        "config.json": "6df1587ae056f0b987125fc894b17f62ae3a12644fa2488d108f19377da9c1a8",
+        "inference.onnx": "da72dc72ca4dc220df0dfde68c1dedc31c58d3e76a25871122e5056227d50092"
+      },
+      "items": [
+        {
+          "index": 1,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 133.85,
+              "cpu": 133.841
+            },
+            {
+              "wall": 57.822,
+              "cpu": 57.826
+            },
+            {
+              "wall": 42.517,
+              "cpu": 42.471
+            }
+          ],
+          "inference": {
+            "wall": 234.189,
+            "cpu": 234.138
+          },
+          "fixture": {
+            "wall": 88.53,
+            "cpu": 4.306
+          },
+          "integration": {
+            "wall": 401.303,
+            "cpu": 399.981
+          },
+          "inclusive": {
+            "wall": 489.833,
+            "cpu": 404.287
+          },
+          "peak_rss_MiB": 183.945
+        },
+        {
+          "index": 2,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 87.058,
+              "cpu": 86.708
+            },
+            {
+              "wall": 122.386,
+              "cpu": 119.105
+            },
+            {
+              "wall": 52.477,
+              "cpu": 52.482
+            }
+          ],
+          "inference": {
+            "wall": 261.921,
+            "cpu": 258.295
+          },
+          "fixture": {
+            "wall": 85.738,
+            "cpu": 2.003
+          },
+          "integration": {
+            "wall": 288.929,
+            "cpu": 285.232
+          },
+          "inclusive": {
+            "wall": 374.667,
+            "cpu": 287.235
+          },
+          "peak_rss_MiB": 184.07
+        },
+        {
+          "index": 3,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 85.871,
+              "cpu": 85.877
+            },
+            {
+              "wall": 70.467,
+              "cpu": 70.23
+            },
+            {
+              "wall": 47.392,
+              "cpu": 47.397
+            }
+          ],
+          "inference": {
+            "wall": 203.73,
+            "cpu": 203.504
+          },
+          "fixture": {
+            "wall": 119.312,
+            "cpu": 5.798
+          },
+          "integration": {
+            "wall": 252.209,
+            "cpu": 251.883
+          },
+          "inclusive": {
+            "wall": 371.521,
+            "cpu": 257.681
+          },
+          "peak_rss_MiB": 184.07
+        },
+        {
+          "index": 4,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 97.472,
+              "cpu": 97.456
+            },
+            {
+              "wall": 57.353,
+              "cpu": 57.374
+            },
+            {
+              "wall": 53.768,
+              "cpu": 53.746
+            }
+          ],
+          "inference": {
+            "wall": 208.593,
+            "cpu": 208.576
+          },
+          "fixture": {
+            "wall": 78.045,
+            "cpu": 2.46
+          },
+          "integration": {
+            "wall": 238.003,
+            "cpu": 237.96
+          },
+          "inclusive": {
+            "wall": 316.048,
+            "cpu": 240.42
+          },
+          "peak_rss_MiB": 184.195
+        },
+        {
+          "index": 5,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 141.683,
+              "cpu": 141.199
+            },
+            {
+              "wall": 88.965,
+              "cpu": 88.973
+            },
+            {
+              "wall": 71.964,
+              "cpu": 71.742
+            }
+          ],
+          "inference": {
+            "wall": 302.612,
+            "cpu": 301.914
+          },
+          "fixture": {
+            "wall": 148.099,
+            "cpu": 2.927
+          },
+          "integration": {
+            "wall": 332.968,
+            "cpu": 332.187
+          },
+          "inclusive": {
+            "wall": 481.067,
+            "cpu": 335.114
+          },
+          "peak_rss_MiB": 186.195
+        },
+        {
+          "index": 6,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 81.582,
+              "cpu": 81.585
+            },
+            {
+              "wall": 99.014,
+              "cpu": 98.635
+            },
+            {
+              "wall": 78.364,
+              "cpu": 78.372
+            }
+          ],
+          "inference": {
+            "wall": 258.96,
+            "cpu": 258.592
+          },
+          "fixture": {
+            "wall": 115.181,
+            "cpu": 4.109
+          },
+          "integration": {
+            "wall": 292.543,
+            "cpu": 292.146
+          },
+          "inclusive": {
+            "wall": 407.724,
+            "cpu": 296.255
+          },
+          "peak_rss_MiB": 186.32
+        },
+        {
+          "index": 7,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 69.524,
+              "cpu": 69.53
+            },
+            {
+              "wall": 55.777,
+              "cpu": 55.727
+            },
+            {
+              "wall": 183.659,
+              "cpu": 180.605
+            }
+          ],
+          "inference": {
+            "wall": 308.96,
+            "cpu": 305.862
+          },
+          "fixture": {
+            "wall": 95.414,
+            "cpu": 2.017
+          },
+          "integration": {
+            "wall": 353.189,
+            "cpu": 350.563
+          },
+          "inclusive": {
+            "wall": 448.603,
+            "cpu": 352.58
+          },
+          "peak_rss_MiB": 187.195
+        },
+        {
+          "index": 8,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 56.784,
+              "cpu": 56.632
+            },
+            {
+              "wall": 52.974,
+              "cpu": 52.181
+            },
+            {
+              "wall": 61.942,
+              "cpu": 61.845
+            }
+          ],
+          "inference": {
+            "wall": 171.7,
+            "cpu": 170.658
+          },
+          "fixture": {
+            "wall": 83.131,
+            "cpu": 2.674
+          },
+          "integration": {
+            "wall": 220.982,
+            "cpu": 218.841
+          },
+          "inclusive": {
+            "wall": 304.113,
+            "cpu": 221.515
+          },
+          "peak_rss_MiB": 188.195
+        },
+        {
+          "index": 9,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 69.802,
+              "cpu": 69.709
+            },
+            {
+              "wall": 58.639,
+              "cpu": 58.614
+            },
+            {
+              "wall": 54.246,
+              "cpu": 54.189
+            }
+          ],
+          "inference": {
+            "wall": 182.687,
+            "cpu": 182.512
+          },
+          "fixture": {
+            "wall": 73.626,
+            "cpu": 3.669
+          },
+          "integration": {
+            "wall": 213.985,
+            "cpu": 213.793
+          },
+          "inclusive": {
+            "wall": 287.611,
+            "cpu": 217.462
+          },
+          "peak_rss_MiB": 188.195
+        },
+        {
+          "index": 10,
+          "result": "observed",
+          "requests": 11,
+          "tap": 1,
+          "ui": 4,
+          "response_bytes": 514594,
+          "lines": [
+            {
+              "wall": 58.223,
+              "cpu": 58.188
+            },
+            {
+              "wall": 54.977,
+              "cpu": 54.906
+            },
+            {
+              "wall": 46.34,
+              "cpu": 45.95
+            }
+          ],
+          "inference": {
+            "wall": 159.54,
+            "cpu": 159.044
+          },
+          "fixture": {
+            "wall": 60.98,
+            "cpu": 1.74
+          },
+          "integration": {
+            "wall": 180.367,
+            "cpu": 179.81
+          },
+          "inclusive": {
+            "wall": 241.347,
+            "cpu": 181.55
+          },
+          "peak_rss_MiB": 188.195
+        }
+      ],
+      "totals": {
+        "integration": {
+          "wall": 2774.478,
+          "cpu": 2762.396
+        },
+        "inference": {
+          "wall": 2292.892,
+          "cpu": 2283.095
+        },
+        "fixture": {
+          "wall": 948.056,
+          "cpu": 31.703
+        },
+        "inclusive": {
+          "wall": 3722.534,
+          "cpu": 2794.099
+        }
+      },
+      "integration_peak_rss_MiB": 188.195,
+      "observed": 10,
+      "first_forward": {
+        "wall": 133.85,
+        "cpu": 133.841
+      },
+      "warm_inference": {
+        "wall": 220.992,
+        "cpu": 220.954
+      },
+      "peak_rss_MiB": 188.195
+    }
+  ],
+  "summary": {
+    "n": 57,
+    "observed": 57,
+    "calls": 627,
+    "lines": 171,
+    "cold_to_ready_wall": {
+      "min": 1745.6,
+      "p50": 1919.709,
+      "p95": 2493.088,
+      "max": 2493.088
+    },
+    "ready_process_cpu": {
+      "min": 1735.222,
+      "p50": 1907.795,
+      "p95": 2491.449,
+      "max": 2491.449
+    },
+    "integration_peak_rss_MiB": {
+      "min": 181.523,
+      "p50": 183.176,
+      "p95": 188.195,
+      "max": 188.195
+    },
+    "peak_rss_MiB": {
+      "min": 181.523,
+      "p50": 183.176,
+      "p95": 188.195,
+      "max": 188.195
+    },
+    "load_model": {
+      "wall": {
+        "min": 117.303,
+        "p50": 151.503,
+        "p95": 380.809,
+        "max": 380.809
+      },
+      "cpu": {
+        "min": 117.178,
+        "p50": 151.483,
+        "p95": 376.392,
+        "max": 376.392
+      }
+    },
+    "imports": {
+      "wall": {
+        "min": 1440.215,
+        "p50": 1682.21,
+        "p95": 2200.409,
+        "max": 2200.409
+      },
+      "cpu": {
+        "min": 1430.045,
+        "p50": 1674.304,
+        "p95": 2199.035,
+        "max": 2199.035
+      }
+    },
+    "first_forward": {
+      "wall": {
+        "min": 71.419,
+        "p50": 91.547,
+        "p95": 192.881,
+        "max": 192.881
+      },
+      "cpu": {
+        "min": 71.42,
+        "p50": 91.55,
+        "p95": 192.863,
+        "max": 192.863
+      }
+    },
+    "warm_inference": {
+      "wall": {
+        "min": 161.514,
+        "p50": 198.527,
+        "p95": 436.369,
+        "max": 436.369
+      },
+      "cpu": {
+        "min": 161.625,
+        "p50": 198.521,
+        "p95": 418.819,
+        "max": 418.819
+      }
+    },
+    "inference": {
+      "wall": {
+        "min": 143.243,
+        "p50": 190.014,
+        "p95": 430.754,
+        "max": 522.309
+      },
+      "cpu": {
+        "min": 143.26,
+        "p50": 187.305,
+        "p95": 419.131,
+        "max": 506.694
+      }
+    },
+    "integration": {
+      "wall": {
+        "min": 163.488,
+        "p50": 220.982,
+        "p95": 601.927,
+        "max": 801.926
+      },
+      "cpu": {
+        "min": 163.49,
+        "p50": 218.841,
+        "p95": 591.932,
+        "max": 790.044
+      }
+    },
+    "fixture": {
+      "wall": {
+        "min": 52.409,
+        "p50": 77.83,
+        "p95": 119.312,
+        "max": 148.099
+      },
+      "cpu": {
+        "min": 1.52,
+        "p50": 2.5,
+        "p95": 7.127,
+        "max": 10.271
+      }
+    },
+    "inclusive": {
+      "wall": {
+        "min": 215.897,
+        "p50": 304.113,
+        "p95": 700.428,
+        "max": 929.144
+      },
+      "cpu": {
+        "min": 165.184,
+        "p50": 221.515,
+        "p95": 594.846,
+        "max": 800.315
+      }
+    },
+    "line": {
+      "wall": {
+        "min": 39.413,
+        "p50": 60.358,
+        "p95": 141.683,
+        "max": 375.036
+      },
+      "cpu": {
+        "min": 39.418,
+        "p50": 60.326,
+        "p95": 136.383,
+        "max": 359.414
+      }
+    },
+    "batches": {
+      "1": {
+        "inference": {
+          "wall": [
+            522.309,
+            259.376,
+            196.463
+          ],
+          "cpu": [
+            506.694,
+            259.368,
+            196.384
+          ]
+        },
+        "integration": {
+          "wall": [
+            726.368,
+            801.926,
+            349.689
+          ],
+          "cpu": [
+            708.057,
+            790.044,
+            347.462
+          ]
+        },
+        "rss": [
+          181.648,
+          181.523,
+          181.57
+        ]
+      },
+      "3": {
+        "inference": {
+          "wall": [
+            896.646,
+            566.874,
+            917.445
+          ],
+          "cpu": [
+            887.605,
+            566.828,
+            898.396
+          ]
+        },
+        "integration": {
+          "wall": [
+            1233.472,
+            749.053,
+            1189.786
+          ],
+          "cpu": [
+            1221.182,
+            745.455,
+            1167.248
+          ]
+        },
+        "rss": [
+          183.125,
+          183.176,
+          183.227
+        ]
+      },
+      "5": {
+        "inference": {
+          "wall": [
+            1013.921,
+            877.141,
+            997.781
+          ],
+          "cpu": [
+            1013.714,
+            877.15,
+            997.228
+          ]
+        },
+        "integration": {
+          "wall": [
+            1476.756,
+            1151.352,
+            1302.698
+          ],
+          "cpu": [
+            1474.648,
+            1148.543,
+            1293.752
+          ]
+        },
+        "rss": [
+          184.082,
+          183.945,
+          183.129
+        ]
+      },
+      "10": {
+        "inference": {
+          "wall": [
+            1999.292,
+            1877.323,
+            2292.892
+          ],
+          "cpu": [
+            1982.826,
+            1861.127,
+            2283.095
+          ]
+        },
+        "integration": {
+          "wall": [
+            2637.746,
+            2271.948,
+            2774.478
+          ],
+          "cpu": [
+            2610.864,
+            2254.185,
+            2762.396
+          ]
+        },
+        "rss": [
+          186.07,
+          187.18,
+          188.195
+        ]
+      }
+    }
+  },
+  "finished": "2026-12-27T15:05:46.993909+00:00"
+}
