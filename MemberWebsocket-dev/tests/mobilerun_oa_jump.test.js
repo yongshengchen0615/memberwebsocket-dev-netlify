@@ -147,3 +147,75 @@ test('AC-952-OA-JUMP-05: pair and jump require the same completed wording on the
     assert.deepEqual(await nativeOaPairDigests(c,structuredClone(c),room,[proof.reference]),valid?[proof]:[],wording);
   }
 });
+
+// A crowded conversation is still a single-job operation. All bookings have
+// identical details and share the first nine digits of their display code.
+for(const size of [5,10])test('AC-952-OA-JUMP-06: one scoped quote among '+size+' shuffled replies and originals',async()=>{
+  const {nativeOaJumpTarget:aim,nativeOaJumpDigests:read}=await import('../supabase/functions/mobilerun-booking-relay/native-reply.mjs');
+  const {sources,row}=await nativeBatch(size,room);
+  const order=sources.map((_,position)=>(3*position+1)%size);
+  const before=()=>screen(order.map((index,position)=>{
+    const incoming=row(index,position,position%2?'預約已確認':'已經為您安排好了');
+    if(position%2===0){
+      const [quote,reply]=incoming.children;
+      quote.className='android.widget.LinearLayout';
+      quote.contentDescription=reply.contentDescription=Array.from(prefix+sources[index].original).slice(0,119).join('')+'…';
+    }
+    return incoming;
+  }),room);
+  const after=(skip=-1)=>screen(sources.map(({original},index)=>{
+    const top=200+205*index;
+    return native('chat_ui_row_text_message','',[380,top,1060,top+190],[
+      native('chat_ui_message_text',original,[400,top+2,1040,top+188])],{contentDescription:original});
+  }).filter((_,index)=>index!==skip),room);
+  const refs=sources.map(s=>s.reference);
+  assert.equal(await aim(before(),before(),room,refs),null);
+  assert.deepEqual(await read(before(),before(),after(),after(),room,refs),[]);
+  for(const [position,index] of order.entries()){
+    const {reference,original}=sources[index],scope=[reference];
+    const proof={reference,messageSha256:createHash('sha256').update(original).digest('hex')};
+    const a=before(),b=before();
+    assert.deepEqual(await aim(a,b,room,scope),{point:{x:340,y:257+205*position},...proof});
+    assert.deepEqual(await read(a,b,after(),after(),room,scope),[proof]);
+    // Even if every other original is present, none can replace this one.
+    assert.deepEqual(await read(a,b,after(index),after(index),room,scope),[]);
+  }
+
+  const question=before(),position=2;
+  const scoped=[refs[order[position]]],neighbor=[refs[order[position+1]]];
+  question.a11y_tree.children[position+1].children[1].text='已經為您安排好了嗎？';
+  const reread=structuredClone(question);
+  assert.equal(await aim(question,reread,room,scoped),null);
+  assert.deepEqual(await read(question,reread,after(),after(),room,scoped),[]);
+  // The adjacent confirmed quote retains its own independent eligibility.
+  assert.equal((await aim(question,reread,room,neighbor))?.reference,neighbor[0]);
+  assert.deepEqual((await read(question,reread,after(),after(),room,neighbor)).map(r=>r.reference),neighbor);
+
+  // A native row containing the other quote's description cannot join the
+  // question and the adjacent answer just because both nodes are visible.
+  const [asked,answered]=question.a11y_tree.children.slice(position+1,position+3).map(r=>r.children[1]);
+  [asked.contentDescription,answered.contentDescription]=[answered.contentDescription,asked.contentDescription];
+  for(const scope of [scoped,neighbor]){
+    assert.equal(await aim(question,structuredClone(question),room,scope),null);
+    assert.deepEqual(await read(question,structuredClone(question),after(),after(),room,scope),[]);
+  }
+});
+
+test('AC-952-OA-JUMP-07: a changed room on any read or a noncanonical ten-character header never proves a jump',async()=>{
+  const {before,after,aim,read,proof,original}=await fixture();
+  for(const index of [0,1,2,3]){
+    const pages=[before(),before(),after(),after()];
+    pages[index].a11y_tree.children[0].text='合成櫃檯乙';
+    if(index<2)assert.equal(await aim(pages[0],pages[1]),null);
+    assert.deepEqual(await read(...pages),[]);
+  }
+  const code=proof.reference.replaceAll('-','').slice(0,10);
+  for(const altered of [code.toUpperCase(),code.slice(0,9),code.slice(0,9)+'f',code+' ',proof.reference.replaceAll('-','')]){
+    // Even when both pages agree byte-for-byte, the original job controls
+    // the expected ten-character header. Never truncate a legacy header.
+    const text=original.replace(code,altered);
+    const a=before({text}),b=before({text});
+    assert.equal(await aim(a,b),null,altered);
+    assert.deepEqual(await read(a,b,after(text),after(text)),[],altered);
+  }
+});
