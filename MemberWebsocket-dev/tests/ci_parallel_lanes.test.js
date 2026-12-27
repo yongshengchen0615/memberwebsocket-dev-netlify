@@ -79,16 +79,32 @@ test('main CI executes Edge unit tests and receipt refresh race regressions', ()
   assert.match(workflow, /MemberWebsocket-dev\/tests\/integration\/receipt_refresh_state\.cjs/);
 });
 
-test('browser baseline is sharded without filtering cases or increasing its time budget', () => {
+test('browser baseline is partitioned by whole file without filtering cases or increasing its time budget', () => {
   const browser = workflow.split('\n  browser-e2e:')[1].split('\n  browser-syntax:')[0];
-  assert.match(browser, /timeout-minutes: 15\n/);
+  assert.deepEqual([...browser.matchAll(/^\s*timeout-minutes: (.+)$/gm)].map(m=>m[1]), ['15']);
   assert.match(browser, /fail-fast: false\n/);
-  assert.match(browser, /shard: \[1, 2, 3, 4, 5, 6\]/);
-  const commands = [...browser.matchAll(/^        run: (.+)$/gm)].map(match => match[1]);
-  assert.deepEqual(commands.filter(command => command.startsWith('npm test')), [
-    'npm test -- --shard=${{ matrix.shard }}/6',
-  ], 'Each shard must run the complete unfiltered suite exactly once');
-  assert.doesNotMatch(browser, /continue-on-error|--grep|--retries|--max-failures/);
+  assert.deepEqual([...browser.matchAll(/^\s*- \{lane: ([\w-]+), shard: (\d+)\}$/gm)]
+    .map(m=>[m[1],Number(m[2])]), [
+      ['admin-human',0], ['remaining',1], ['remaining',2], ['remaining',3],
+      ['remaining',4], ['remaining',5], ['remaining',6],
+    ], 'Exactly one dedicated whole-file lane plus six remaining shards');
+  assert.match(browser, /if: matrix\.lane == 'admin-human'\n\s+run: node verify-file-partition\.cjs/);
+  assert.match(browser, /BROWSER_FILE_LANE: \$\{\{ matrix\.lane \}\}/);
+  const commands = [...browser.matchAll(/^\s*(npm test(?: .*)?)$/gm)].map(m=>m[1]);
+  assert.deepEqual(commands, ['npm test','npm test -- --shard=${{ matrix.shard }}/6']);
+  assert.ok(browser.includes('if [ "$BROWSER_FILE_LANE" = admin-human ]; then\n            npm test\n          else\n            npm test -- --shard=${{ matrix.shard }}/6\n          fi'));
+  assert.doesNotMatch(browser, /continue-on-error|--grep|--retries|--max-failures|--workers|--timeout/);
+  const config = fs.readFileSync(path.join(ROOT,'MemberWebsocket-dev/tests/browser/playwright.config.cjs'),'utf8');
+  assert.match(config,/testMatch:'\*\.spec\.cjs',timeout:20000,workers:1,fullyParallel:false,\.\.\.partition/);
+  assert.match(config,/const adminHuman='\*\*\/admin-human\.spec\.cjs'/);
+  assert.match(config,/lane==='admin-human'\?\{testMatch:adminHuman\}:lane==='remaining'\?\{testIgnore:adminHuman\}:\{\}/);
+  const verify = fs.readFileSync(path.join(ROOT,'MemberWebsocket-dev/tests/browser/verify-file-partition.cjs'),'utf8');
+  assert.match(verify,/'test','--list','--reporter=json'/);
+  assert.match(verify,/baseline=listing\('',0\)/);
+  assert.match(verify,/dedicated=listing\('admin-human',0\)/);
+  assert.match(verify,/listing\('remaining',i\+1\)/);
+  assert.match(verify,/new Set\(all\.map\(e=>e\.key\)\)\.size,all\.length/);
+  assert.match(verify,/all\.map\(e=>e\.key\)\.sort\(\),baseline\.map\(e=>e\.key\)\.sort\(\)/);
 });
 
 test('each browser shard retains separate diagnostics and all shards gate validation', () => {
