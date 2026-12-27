@@ -1,0 +1,31 @@
+Verified disposable PG 170012
+source 126b61bce8c93752013f7692cdc18d6d174ad5b6
+paired template sha256 8254d49ec4079ce56ae67b487ebe0deed208255943a27f36bd7bfc5fdcc2c51d
+PASS 495→500 with paired snapshot, guard identical, replay approved
+tiers [
+  {
+    tier_key: 'general',
+    required_service_minutes: 0,
+    companion_booking_bonus_percent: 10
+  },
+  {
+    tier_key: 'silver',
+    required_service_minutes: 600,
+    companion_booking_bonus_percent: 30
+  },
+  {
+    tier_key: 'gold',
+    required_service_minutes: 1800,
+    companion_booking_bonus_percent: 30
+  },
+  {
+    tier_key: 'platinum',
+    required_service_minutes: 3600,
+    companion_booking_bonus_percent: 30
+  }
+]
+tier keys [ 'general', 'silver', 'gold' ]
+(node:258275) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+PASS full500 new tenant PG to Edge stream final only {"same4":{"friendRewards":[{"minutes":4,"names":["合成甲"]},{"minutes":4,"names":["合成乙"]}]},"plus15":{"companionRate":10,"companionMinutesByPosition":[60,90]},"plus6":{"companionRate":10,"companionMinutesByPosition":[60]},"ordinary":null}
+PASS 40 minute order, submitted twice; no credit before completion; 4 each, completed version replay no second grant

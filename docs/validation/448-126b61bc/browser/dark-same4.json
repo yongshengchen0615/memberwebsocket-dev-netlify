@@ -1,0 +1,83 @@
+{
+  "business": "fixture-shop",
+  "window": [
+    320,
+    740
+  ],
+  "documentWidth": 320,
+  "palette": "dark",
+  "background": "rgb(37, 43, 39)",
+  "summary": "本次預約可獲得獎勵回饋好友時數每人 +4 分鐘（合成甲）每人 +4 分鐘（合成乙）預計獲得，依完成服務當時資格發放。",
+  "rows": [
+    {
+      "tag": "STRONG",
+      "text": "本次預約可獲得獎勵",
+      "left": 28,
+      "right": 277,
+      "top": 294.078125,
+      "bottom": 317.875,
+      "color": "rgb(225, 233, 228)"
+    },
+    {
+      "tag": "B",
+      "text": "回饋好友時數",
+      "left": 28,
+      "right": 277,
+      "top": 335.875,
+      "bottom": 357.96875,
+      "color": "rgb(225, 233, 228)"
+    },
+    {
+      "tag": "STRONG",
+      "text": "每人 +4 分鐘",
+      "left": 28,
+      "right": 277,
+      "top": 360.96875,
+      "bottom": 383.0625,
+      "color": "rgb(139, 215, 173)"
+    },
+    {
+      "tag": "SPAN",
+      "text": "（合成甲）",
+      "left": 28,
+      "right": 277,
+      "top": 386.0625,
+      "bottom": 406.453125,
+      "color": "rgb(192, 201, 195)"
+    },
+    {
+      "tag": "STRONG",
+      "text": "每人 +4 分鐘",
+      "left": 28,
+      "right": 277,
+      "top": 409.453125,
+      "bottom": 431.546875,
+      "color": "rgb(139, 215, 173)"
+    },
+    {
+      "tag": "SPAN",
+      "text": "（合成乙）",
+      "left": 28,
+      "right": 277,
+      "top": 434.546875,
+      "bottom": 454.9375,
+      "color": "rgb(192, 201, 195)"
+    },
+    {
+      "tag": "SMALL",
+      "text": "預計獲得，依完成服務當時資格發放。",
+      "left": 28,
+      "right": 277,
+      "top": 463.9375,
+      "bottom": 481.9375,
+      "color": "rgb(192, 201, 195)"
+    }
+  ],
+  "participantNames": [
+    "第一位預約（本人）\n已選 1 項 · 金額 NT 800 · 專屬技師二（男）（活動專屬技師）\n⌄"
+  ],
+  "chosenStaff": [
+    "tech-2"
+  ],
+  "canBook": true
+}

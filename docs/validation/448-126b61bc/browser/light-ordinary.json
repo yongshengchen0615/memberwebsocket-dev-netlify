@@ -1,0 +1,21 @@
+{
+  "business": "fixture-shop",
+  "window": [
+    320,
+    740
+  ],
+  "documentWidth": 320,
+  "palette": "light",
+  "background": "rgb(212, 232, 221)",
+  "summary": "",
+  "rows": [],
+  "participantNames": [
+    "第一位預約（本人）\n已選 1 項 · 金額 NT 600 · 一般技師四（男）\n⌄",
+    "第二位預約 · 好友B\n已選 1 項 · 金額 NT 1,200 · 專屬技師一（男）（活動專屬技師）\n⌄"
+  ],
+  "chosenStaff": [
+    "tech-4",
+    "tech-1"
+  ],
+  "canBook": true
+}

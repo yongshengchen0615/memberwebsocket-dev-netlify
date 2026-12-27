@@ -1,0 +1,38 @@
+{
+  "sha": "126b61bce8c93752013f7692cdc18d6d174ad5b6",
+  "images": 14,
+  "tests": 6,
+  "slotCount": 12,
+  "anyHasFriendId": false,
+  "errors": [],
+  "writes": [],
+  "blockedOrigins": [],
+  "light": {
+    "docs": 6,
+    "docWidths": [
+      320,
+      320,
+      320,
+      320,
+      320,
+      320
+    ],
+    "rows": 13,
+    "allRowsFitViewport": true,
+    "minTextContrast": 5.124
+  },
+  "dark": {
+    "docs": 6,
+    "docWidths": [
+      320,
+      320,
+      320,
+      320,
+      320,
+      320
+    ],
+    "rows": 13,
+    "allRowsFitViewport": true,
+    "minTextContrast": 8.52
+  }
+}

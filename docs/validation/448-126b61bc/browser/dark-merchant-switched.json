@@ -1,0 +1,19 @@
+{
+  "business": "fixture-next",
+  "window": [
+    320,
+    740
+  ],
+  "documentWidth": 320,
+  "palette": "dark",
+  "background": "rgb(37, 43, 39)",
+  "summary": "",
+  "rows": [],
+  "participantNames": [
+    "第一位預約（本人）\n已選 1 項 · 金額 NT 800 · 專屬技師二（男）（活動專屬技師）\n⌄"
+  ],
+  "chosenStaff": [
+    "tech-2"
+  ],
+  "canBook": true
+}

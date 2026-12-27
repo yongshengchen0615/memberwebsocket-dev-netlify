@@ -1,0 +1,28 @@
+{
+  "durations": [
+    40
+  ],
+  "totalDurationMinutes": 50,
+  "business": "fixture-shop",
+  "techIds": [
+    "tech-2"
+  ],
+  "hasFriendId": false,
+  "ownerRewardPreview": {
+    "friendRewards": [
+      {
+        "minutes": 4,
+        "names": [
+          "合成甲"
+        ]
+      },
+      {
+        "minutes": 4,
+        "names": [
+          "合成乙"
+        ]
+      }
+    ]
+  },
+  "endTime": "10:50"
+}

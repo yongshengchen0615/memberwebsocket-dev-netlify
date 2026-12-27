@@ -1,0 +1,20 @@
+{
+  "durations": [
+    30,
+    60
+  ],
+  "totalDurationMinutes": 70,
+  "business": "fixture-shop",
+  "techIds": [
+    "tech-2",
+    "tech-1"
+  ],
+  "hasFriendId": false,
+  "ownerRewardPreview": {
+    "companionRate": 10,
+    "companionMinutesByPosition": [
+      60
+    ]
+  },
+  "endTime": "11:10"
+}

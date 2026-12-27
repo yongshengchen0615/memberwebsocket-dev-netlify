@@ -1,0 +1,235 @@
+// Run from the repository root with the existing disposable PG17 CI service
+// and local Git history including c81e073b. No tokens, URLs or deployment API.
+'use strict';
+const assert = require('node:assert/strict');
+const {execFileSync} = require('node:child_process');
+const {createHash, randomUUID} = require('node:crypto');
+const {readFileSync, readdirSync} = require('node:fs');
+const path = require('node:path');
+const {pathToFileURL} = require('node:url');
+const root = process.cwd();
+const tests = path.join(root, 'MemberWebsocket-dev/tests/integration');
+const database = require(path.join(tests, 'postgres/database.cjs'));
+const fixture = require(path.join(tests, 'business-runtime-fixture.cjs'));
+const migrations = 'MemberWebsocket-dev/supabase/migrations';
+const dir = path.join(root, migrations);
+const sql = file => readFileSync(path.join(dir, file), 'utf8');
+const git = (...args) => execFileSync('git', args, {
+  encoding:'utf8', env:{...process.env, GIT_NO_LAZY_FETCH:'1', GIT_TERMINAL_PROMPT:'0'}
+});
+const sha256 = s => createHash('sha256').update(s).digest('hex');
+const original = 'c81e073bd8a3628ff31c2a9fcf2c5bc1cad359ae';
+const baseline = '6c93921590221ef1a6ea30a3ab5fd82acebd6d69';
+const through = '20261226010800', end = '20261226041500';
+const anchor = "if party>least(cfg.max_party_size,10) then raise exception 'INVALID_PARTY_SIZE';end if;";
+const manifest = rows => rows.map(({filename, version, checksum}) => ({filename, version, checksum}));
+
+async function prepareHistory(db) {
+  // The October fixture supplies the merchant snapshot, roles and empty
+  // cron tables. Use inert local function signatures for managed extensions.
+  await db.exec(`
+    create schema if not exists maintenance;
+    alter table cron.job add column if not exists command text;
+    insert into cron.job(jobid,jobname,active,schedule,command)
+      values (1,'platform-business-runtime',false,'* * * * *','select platform_tick_businesses()');
+    create schema if not exists net;
+    create function net.http_post(url text,body jsonb default '{}',params jsonb default '{}',headers jsonb default '{}',
+      timeout_milliseconds int default 5000) returns bigint language sql as $$select 1::bigint$$;
+    create function cron.schedule(text,text,text) returns bigint language sql as $$select 1::bigint$$;
+    create function cron.unschedule(text) returns boolean language sql as $$select true$$;
+    create function cron.unschedule(bigint) returns boolean language sql as $$select true$$;
+    create function cron.alter_job(job_id bigint,schedule text default null,command text default null,
+      database text default null,username text default null,active boolean default null) returns void language sql as $$select$$;`);
+  const notices = sql('20260914065445_booking_line_notifications.sql');
+  const boundary = notices.indexOf('-- Internal function only');
+  assert.ok(boundary > 0);
+  await db.exec(notices.slice(0, boundary));
+  const enqueue = sql('20261003160000_phone_quality_and_member_sent_booking_chat.sql')
+    .match(/CREATE OR REPLACE FUNCTION booking_notifications\.enqueue\(\)[\s\S]*?\$function\$[\s\S]*?\$function\$\s*;/);
+  assert.ok(enqueue);
+  await db.exec(enqueue[0]);
+  await db.exec(sql('20261013031302_fix_snapshot_line_member_duration.sql'));
+  // Omit the obsolete sandbox reset and the two risk repairs already in the fixture.
+  const skip = ['20261024093000','20261025125207','20261029125700'];
+  const history = readdirSync(dir).sort().filter(file => {
+    const version = file.slice(0, 14);
+    return file.endsWith('.sql') && version >= '20261023121931' && version <= '20261111134000' && !skip.includes(version);
+  });
+  assert.equal(history.length, 38);
+  for (const name of history) await db.exec(sql(name));
+}
+async function main(){
+ console.log("source",process.env.SYNTHETIC_CANDIDATE);
+ const {loadReleasePlan,migrationSQL}=await import(pathToFileURL(path.join(root,'scripts/supabase-release.mjs')));
+ const plan=loadReleasePlan(root,'testing');
+ const h=await fixture({...await database(),beforeVisibility:true}),{db}=h;
+ try{
+  const actor='U'+'2'.repeat(32);
+  const tenant=await h.approve(actor,'synthetic-only'), other=await h.approve('U'+'9'.repeat(32),'qa-alt');
+  await prepareHistory(db);
+  const q=async (s,v)=>(await db.query(s,v)).rows;
+  const one=async(s,v)=>(await q(s,v))[0];
+  const fn=async name=>(await one('select pg_get_functiondef($1::regprocedure) d',[name])).d;
+  const svc=async(sql,args)=>db.transaction(async tx=>{await tx.exec('set local role service_role');return (await tx.query(sql,args)).rows[0].result});
+  const flags=Object.fromEntries(['membership','points','events','calendar','integrations','booking','testing','usage'].map(k=>[k,['membership','booking','calendar','points','events'].includes(k)]));
+  const submit=(slug)=>svc("select public.platform_submit_merchant_application($1,$2,$3,$4,null,null) result",[actor,'Future '+slug,slug,randomUUID()]);
+  const approve=(app,request,root=h.root)=>svc("select public.platform_review_merchant_application($1,$2,$3,'approved','',$4,$5) result",[root,app.id,app.version,flags,request]);
+  const template=async()=>(await one("select snapshot from platform_private.business_templates where version='business-v1-20261019'")).snapshot;
+  const notice=t=>t.functions.find(f=>f.name==='notice_enqueue').definition;
+  const dump=(path,data)=>require('node:fs').writeFileSync(__dirname+'/'+path,data);
+  const baselineMigrations=plan.migrations.filter(m=>m.version<='20261226203500');
+  const base={migrations:baselineMigrations};
+  const early={migrations:baselineMigrations.filter(m=>m.version<'20261201133000')};
+  await db.exec(migrationSQL(early,'6'.repeat(40)));
+  const snap=await template();
+  const noticeF=snap.functions.find(f=>f.name==='notice_enqueue');
+  const admin='platform_private.admin_paired_walkin_source(TG_TABLE_SCHEMA,to_jsonb(NEW)) is not null';
+  const phone='platform_private.frontdesk_paired_phone_source(TG_TABLE_SCHEMA,to_jsonb(NEW)) is not null';
+  assert.equal(noticeF.definition.split(admin).length,2);
+  noticeF.definition=noticeF.definition.replace(admin,'('+phone+' or '+admin+')');
+  await db.query("update platform_private.business_templates set snapshot=$1 where version='business-v1-20261019'",[snap]);
+  await db.exec(migrationSQL(base,'7'.repeat(40),{verifiedThrough:early.migrations.at(-1).version}));
+  const history=notice(await template());
+  const guard=await fn("public.platform_provision_business_base_20261021(uuid)");
+  assert.ok(history.includes(phone));
+  console.log('paired template sha256',sha256(history));
+  const app=await submit('next-merchant'),id=randomUUID();
+  await assert.rejects(()=>approve(app,id),/UNSCOPED_BUSINESS_FUNCTION: notice_enqueue/);
+  const joint=plan;
+  assert.equal(joint.migrations.length,500);
+  await db.exec(migrationSQL(joint,process.env.SYNTHETIC_CANDIDATE,{verifiedThrough:base.migrations.at(-1).version}));
+  assert.equal(guard,await fn('public.platform_provision_business_base_20261021(uuid)'));
+  const v=await approve(app,id);
+  assert.deepEqual(await approve(app,id),v);
+  assert.equal(v.status,'approved');
+  const next=await one("select id,slug,runtime_schema,status,isolation_verified_at is not null as verified from platform_private.tenants where slug='next-merchant'");
+  assert.equal(next.status,'active');assert(next.verified);
+  console.log('PASS 495→500 with paired snapshot, guard identical, replay approved');
+  const ctx={h,db,tenant:next,other,actor,assert,randomUUID};
+  await verify(ctx);
+ }finally{await db.close();}
+}
+main().catch(e=>{console.error(e.name,e.code,e.message.slice(0,325),e.where?.slice(0,380));console.error(e.stack?.split('\n').filter(l=>l.includes(path.basename(__filename))).join('\n'));process.exitCode=1;});
+
+const vm=require('node:vm');const fs=require('node:fs');
+const {stripTypeScriptTypes}=require('node:module');
+
+
+
+async function setup(){
+ const api=fs.readFileSync(path.join(root,'MemberWebsocket-dev/supabase/functions/booking-group-slots-api/index.ts'),'utf8');
+ const readFn=(start,end)=>{const pos=api.indexOf(start),last=api.indexOf(end,pos);assert.ok(pos>=0&&last>pos);return api.slice(pos,last);};
+ const {activityExclusiveTechnicianIds}=await import(pathToFileURL(path.join(root,'MemberWebsocket-dev/supabase/functions/_shared/member-booking-technician-policy.mjs')));
+ let contextValue={features:{membership:true,booking:true},entitlements:{}};
+ const context={activityExclusiveTechnicianIds,businessContext:()=>contextValue,
+  AbortController,TextEncoder,ReadableStream,Response,cors:()=>({}),setTimeout,clearTimeout};
+ vm.createContext(context);
+ vm.runInContext(stripTypeScriptTypes(readFn('async function readOwnerRewardPreview(','serveBusiness('),{mode:'strip'}),context);
+ return {context,setContext:value=>{contextValue=value;}};
+}
+
+async function verify(ctx){
+ const {db,tenant:t,h,actor:owner,assert}=ctx, s=t.runtime_schema;
+ const q=async (stmt,args=[]) => (await db.query(stmt.replaceAll('S.',s+'.'),args)).rows;
+ const one=async(...args)=>(await q(...args))[0];
+ await db.exec('begin');
+ const makeTech=async label=>(await one("insert into S.booking_technicians(name,gender,created_by) values($1,'male',$2) returning id",[label,owner])).id;
+ const tech=await makeTech('First'),second=await makeTech('Second'),ordinary=await makeTech('Ordinary'),guest=await makeTech('Guest');
+ for(const id of [tech,second,ordinary,guest])await q("insert into platform_private.technician_schedules(tenant_id,technician_id,work_start_time,work_end_time) values($1,$2,'18:00','23:00')",[t.id,id]);
+ await q("update S.booking_settings set technician_hours_enabled=true,primary_technician_ids=array[$1,$2]::uuid[],require_primary_technician=false,max_party_size=3,slot_interval_minutes=30,work_start_time='18:00',work_end_time='23:00' where id=1",[tech,second]);
+ await q("insert into S.booking_service_types(name) values('QA')");
+ const svc=(await one("insert into S.booking_services(title,duration_minutes,price_amount,service_type,created_by,counts_toward_membership) values('QA',30,100,'QA',$1,true) returning id",[owner])).id;
+ const terms=(await one("select id,version from S.membership_terms where status='active' order by activated_at desc limit 1"))||await one("insert into S.membership_terms(version,title,body,status,activated_at,created_by,updated_by) values('v1','QA terms','Consent','active',now(),$1,$1) returning id,version",[owner]);
+ const member=async i=>{
+  const uid='U'+i.repeat(32),name='QA member '+i;
+  const id=(await one("insert into S.members(line_user_id,member_code,display_name) values($1,$2,$3) returning id",[uid,'QA-448-'+i,name])).id;
+  await one("select S.accept_membership_terms($1,$2,$3,true,'1990-01-01',$4,$5,'mr') joined",[uid,terms.id,terms.version,'+88691234567'+i,name]);
+  assert.equal((await one("select S.has_current_membership_terms_consent($1) ok",[id])).ok,true);
+  return id;
+ };
+ const m=await member('4'),b=await member('5'),c=await member('6');
+ for(const link of [b,c])await q("insert into S.member_friendships(member_a,member_b,requested_by,status) values(least($1::uuid,$2::uuid),greatest($1::uuid,$2::uuid),$1,'accepted')",[m,link]);
+ await q("update S.members set booking_require_primary_technician=false where id=$1",[m]);
+ await q("update S.membership_tier_settings set companion_booking_bonus_percent=case when tier_key='general' then 10 else 30 end");
+ const day=(await one("select ((now() at time zone 'Asia/Taipei')::date+3)::text d")).d;
+ const items=[await one("select id service_id,price_amount unit_price,duration_minutes,coalesce(service_type,'') service_type,counts_toward_membership,1 quantity from S.booking_services where id=$1",[svc])];
+ const makeSvc=async minutes=>(await one("insert into S.booking_services(title,duration_minutes,price_amount,service_type,created_by,counts_toward_membership) values($1,$2,200,'QA',$3,true) returning id",['QA'+minutes,minutes,owner])).id;
+ const svcB=await makeSvc(60),svcC=await makeSvc(90);
+ const levels=await q("select tier_key,required_service_minutes,companion_booking_bonus_percent from S.membership_tier_settings order by required_service_minutes");
+ console.log('tiers',levels);
+ for(const [member,i] of [[b,1],[c,2]])await q("insert into S.service_time_entries(entry_id,member_id,minutes,note,created_by) values($1,$2,$3,'Synthetic prior service',$4)",['SE-PRIOR-'+i,member,levels[i].required_service_minutes,owner]);
+ const card=(await one("insert into S.point_cards(card_id,title,status,expiry_mode,created_by,updated_by) values('EXCLUSIVE-NORMAL-CARD','QA normal reward','active','unlimited',$1,$1) returning id",[owner])).id;
+ await q("insert into S.booking_service_type_rewards(service_type_id,point_card_id,minutes_per_point) select id,$1,30 from S.booking_service_types where name='QA'",[card]);
+ const token='c'.repeat(64);
+ await q("insert into platform_private.root_native_workbench_sessions(session_hash,actor,issued_at,tenant_id,surface,expires_at) values($1,$2,clock_timestamp(),$3,'admin',clock_timestamp()+interval '5 minutes')",[token,h.root,t.id]);
+ await db.exec('commit');
+ const service=async(sql,args)=>db.transaction(async tx=>{
+  await tx.exec('set local role service_role');
+  return (await tx.query(sql.replaceAll('S.',s+'.'),args)).rows[0];
+ });
+ const each=async fn=>{const rows=[];for(const id of [m,b,c])rows.push(await fn(id));return rows};
+ const levelsNow=()=>each(async member=>(await one("select S.current_tier_key($1) t",[member])).t);
+ console.log('tier keys',await levelsNow());
+ assert.deepEqual(await levelsNow(),levels.slice(0,3).map(l=>l.tier_key));
+ const preview=async(staff,id)=> (await service('select S.booking_owner_rewards_preview($1,$2,$3,3,$4,30,$5) result',[m,staff,day,JSON.stringify(items),id])).result;
+ const part=(technicianId,serviceId,friendMemberId)=>({gender:'male',technicianId,items:[{serviceId,quantity:1}],...(friendMemberId?{friendMemberId}:{})});
+ const create=async (key,time,first=second,other=tech)=>service("select b.id,b.technician_id,b.status from S.create_group_booking_with_benefits_reminder_v2($1,$2,$3,$4,$5,'','member',null,null,null,'[]',false,'18:00',null) b",['BOOK-'+key,m,day,time,JSON.stringify([part(first,svc),part(other,svcB,b),part(guest,svcC,c)])]);
+ const confirm=async id=>(await one("update S.bookings set status='confirmed' where id=$1 returning updated_at::text",[id])).updated_at;
+ const complete=async(id,version,slug=t.slug)=>(await service('select public.platform_root_native_booking_complete($1,$2,$3,$4,$5,$6) result',[slug,token,id,version,'QA complete',false])).result;
+ const d=await member('7');
+ const svcD=await makeSvc(40);
+ for(const inviter of [m,b])await q("insert into S.member_friendships(member_a,member_b,requested_by,status) values(least($1::uuid,$2::uuid),greatest($1::uuid,$2::uuid),$1,'accepted')",[inviter,d]);
+ await q("update S.members set display_name=case when id=$1 then '合成甲' else '合成乙' end where id in ($1,$2)",[m,b]);
+ await q("update S.membership_tier_settings set friend_booking_bonus_percent=case tier_key when 'general' then 10 when 'silver' then 11 else 0 end");
+ const person=async(technicianId,serviceId)=>({...part(technicianId,serviceId),services:await q('select id,is_active,duration_minutes,price_amount,service_type,counts_toward_membership from S.booking_services where id=$1',[serviceId])});
+ const {context,setContext}=await setup();
+ const actualStream=async(id,staffParticipants,schema=s)=>{
+   const group={settings:{primary_technician_id:tech,primary_technician_ids:[tech,second]},participants:staffParticipants.map(()=>({})),staffParticipants};
+   const api={rpc:(key,args)=>{
+    assert.equal(key,'booking_owner_rewards_preview');
+    assert.equal(args.p_owner,id);
+    assert.equal(args.p_service_minutes,id===d?40:30);
+    return {abortSignal:async signal=>{
+     const row=await service('select '+schema+'.booking_owner_rewards_preview($1,$2,$3,$4,$5,$6,$7) result',[args.p_owner,args.p_technician,args.p_date,args.p_party,JSON.stringify(args.p_items),args.p_service_minutes,args.p_booking]);
+     assert.equal(signal.aborted,false);
+     return {data:row.result};
+    }};
+   }};
+   const p=context.readOwnerRewardPreview(api,{id},group,day,'',true);
+   const res=await context.bookingSlotWithOwnerPreview({slotStream:1},'https://fixture.test',{},[{available:true}].values(),p);
+   const items=(await res.text()).trim().split('\n').map(x=>JSON.parse(x));
+   assert.equal(items[0].type,'batch');assert.equal(items[0].data?.ownerRewardPreview,undefined);
+   assert.equal(items.at(-1).type,'done');
+   return items.at(-1).data.ownerRewardPreview;
+ };
+ const staff=[await person(second,svc),await person(tech,svcB),await person(guest,svcC)];
+ const hist=async()=>q("select count(*)::int n,coalesce(sum(minutes),0)::int total from S.service_time_entries");
+ const before=await hist();
+ const expected={friendRewards:[{minutes:4,names:['合成甲']},{minutes:4,names:['合成乙']}]};
+ const invite=[await person(second,svcD)];
+ const views={same4:await actualStream(d,invite),plus15:await actualStream(m,staff),plus6:await actualStream(m,staff.slice(0,2)),ordinary:await actualStream(m,[await person(ordinary,svc),staff[1]])||null};
+ assert.deepEqual(views.same4,expected);
+ assert.deepEqual(views.plus15,{companionRate:10,companionMinutesByPosition:[60,90]});
+ assert.deepEqual(views.plus6,{companionRate:10,companionMinutesByPosition:[60]});
+ assert.equal(views.ordinary,null);
+ assert.equal(await actualStream(d,invite,ctx.other.runtime_schema),undefined);
+ assert.equal(await actualStream(m,invite),undefined);
+ setContext({features:{booking:true,membership:false},entitlements:{}});
+ assert.equal(await actualStream(d,invite),undefined);
+ assert.deepEqual(await hist(),before);
+ console.log('PASS full500 new tenant PG to Edge stream final only',JSON.stringify(views));
+ const createD=()=>service("select b.id,b.status from S.create_group_booking_with_benefits_reminder_v2($1,$2,$3,$4,$5,'','member',null,null,null,'[]',false,'18:00',null) b",['BOOK-448-SAME-D',d,day,'20:00',JSON.stringify([part(second,svcD)])]);
+ const first=await createD();
+ assert.deepEqual(await createD(),first);
+ assert.equal(first.status,'pending');
+ const changes=()=>q("select case when member_id=$1 then 'inviter-1' when member_id=$2 then 'inviter-2' else 'other' end who,minutes from S.service_time_entries where request_id like 'friend-service:%' order by who",[m,b]);
+ assert.deepEqual(await changes(),[]);
+ const version=await confirm(first.id);
+ assert.deepEqual(await changes(),[]);
+ await complete(first.id,version);
+ const credits=[{who:'inviter-1',minutes:4},{who:'inviter-2',minutes:4}];
+ assert.deepEqual(await changes(),credits);
+ await assert.rejects(complete(first.id,version),/BOOKING_CONFLICT/);
+ assert.deepEqual(await changes(),credits);
+ console.log('PASS 40 minute order, submitted twice; no credit before completion; 4 each, completed version replay no second grant');
+}

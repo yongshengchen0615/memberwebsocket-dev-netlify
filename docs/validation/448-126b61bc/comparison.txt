@@ -1,0 +1,9 @@
+PASS light same4 PG17→Edge vs browser data [40]
+PASS light plus15 PG17→Edge vs browser data [30, 60, 90]
+PASS light plus6 PG17→Edge vs browser data [30, 60]
+PASS light ordinary PG17→Edge vs browser data [30, 60]
+PASS dark same4 PG17→Edge vs browser data [40]
+PASS dark plus15 PG17→Edge vs browser data [30, 60, 90]
+PASS dark plus6 PG17→Edge vs browser data [30, 60]
+PASS dark ordinary PG17→Edge vs browser data [30, 60]
+PASS browser data 8/8. 6/6 flows no write or exception

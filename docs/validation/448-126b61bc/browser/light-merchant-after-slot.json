@@ -1,0 +1,12 @@
+{
+  "durations": [
+    40
+  ],
+  "totalDurationMinutes": 50,
+  "business": "fixture-next",
+  "techIds": [
+    "tech-2"
+  ],
+  "hasFriendId": false,
+  "endTime": "10:50"
+}

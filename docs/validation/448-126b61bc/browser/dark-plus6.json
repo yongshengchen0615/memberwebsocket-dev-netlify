@@ -1,0 +1,49 @@
+{
+  "business": "fixture-shop",
+  "window": [
+    320,
+    740
+  ],
+  "documentWidth": 320,
+  "palette": "dark",
+  "background": "rgb(37, 43, 39)",
+  "summary": "本次預約可獲得獎勵好友同行加贈時數 +6 分鐘（本人）預計獲得，依完成服務當時資格發放。",
+  "rows": [
+    {
+      "tag": "STRONG",
+      "text": "本次預約可獲得獎勵",
+      "left": 28,
+      "right": 277,
+      "top": 342.46875,
+      "bottom": 366.265625,
+      "color": "rgb(225, 233, 228)"
+    },
+    {
+      "tag": "STRONG",
+      "text": "好友同行加贈時數 +6 分鐘（本人）",
+      "left": 28,
+      "right": 277,
+      "top": 384.265625,
+      "bottom": 406.359375,
+      "color": "rgb(139, 215, 173)"
+    },
+    {
+      "tag": "SMALL",
+      "text": "預計獲得，依完成服務當時資格發放。",
+      "left": 28,
+      "right": 277,
+      "top": 415.359375,
+      "bottom": 433.359375,
+      "color": "rgb(192, 201, 195)"
+    }
+  ],
+  "participantNames": [
+    "第一位預約（本人）\n已選 1 項 · 金額 NT 600 · 專屬技師二（男）（活動專屬技師）\n⌄",
+    "第二位預約 · 好友B\n已選 1 項 · 金額 NT 1,200 · 專屬技師一（男）（活動專屬技師）\n⌄"
+  ],
+  "chosenStaff": [
+    "tech-2",
+    "tech-1"
+  ],
+  "canBook": true
+}

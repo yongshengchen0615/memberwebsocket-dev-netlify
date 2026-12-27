@@ -1,0 +1,22 @@
+Verified disposable PG 170012
+▶ AC505-068 actual root settlement attributes normal reward to the owner selected second or the linked eligible companion
+  ✔ A selected configured second receives only A actual normal minutes and points (186.378022ms)
+  ✔ A ordinary exception plus linked B configured second credits B own normal only, no A normal or bonus (200.48672ms)
+  ✔ A selected configured second freezes A actual technician and grants A tier companion bonus only (108.508518ms)
+  ✔ A second designation earns correct activity card, pre-settlement tier companion bonus and frozen correction (485.523127ms)
+(node:256105) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+PROOF-448-FRIEND [{"minutes":4,"names":["合成甲"]},{"minutes":4,"names":["合成乙"]}] real 40 at 10/11 percent; no tier, id, disabled, different member or cross-shop disclosure
+PROOF-448-OWNER {"legs":[60,90],"rate":10,"estimate":15}
+PROOF-448-OWNER {"legs":[60],"rate":10,"estimate":6}
+PROOF-448-ELIGIBILITY ordinary owner receives no preview even with qualifying guest; zero service time changes
+  ✔ AC448-FRIEND-PREVIEW only actual eligible inviter names and minutes, never private tiers or ids (378.866217ms)
+✔ AC505-068 actual root settlement attributes normal reward to the owner selected second or the linked eligible companion (4805.996162ms)
+ℹ tests 6
+ℹ suites 0
+ℹ pass 6
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 4908.746892

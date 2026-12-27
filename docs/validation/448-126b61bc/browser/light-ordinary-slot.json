@@ -1,0 +1,14 @@
+{
+  "durations": [
+    30,
+    60
+  ],
+  "totalDurationMinutes": 70,
+  "business": "fixture-shop",
+  "techIds": [
+    "tech-4",
+    "tech-1"
+  ],
+  "hasFriendId": false,
+  "endTime": "11:10"
+}

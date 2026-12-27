@@ -1,0 +1,19 @@
+{
+  "business": "fixture-shop",
+  "window": [
+    320,
+    740
+  ],
+  "documentWidth": 320,
+  "palette": "light",
+  "background": "rgb(212, 232, 221)",
+  "summary": "",
+  "rows": [],
+  "participantNames": [
+    "第一位預約（本人）還未選擇預約項目已選 1 項 · 金額 NT 800 · 現場安排⌄"
+  ],
+  "chosenStaff": [
+    ""
+  ],
+  "canBook": true
+}

@@ -1,0 +1,17 @@
+{
+  "errors": [],
+  "blockedOrigins": [],
+  "writes": [],
+  "calls": [
+    "platform.business.public",
+    "user.booking.session.claim",
+    "user.booking.calendar",
+    "user.booking.bootstrap",
+    "user.booking.group.bootstrap",
+    "user.member.bootstrap",
+    "user.booking.calendar",
+    "user.booking.receipt.list",
+    "user.booking.presence.online",
+    "user.booking.sync.status"
+  ]
+}

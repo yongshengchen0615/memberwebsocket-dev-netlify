@@ -1,0 +1,15 @@
+
+Running 6 tests using 1 worker
+
+(node:256891) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:256891) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓  1 MemberWebsocket-dev/tests/browser/friend448-local-evidence.spec.cjs:320:2 › friend448 320 light distinct equal rounded invitation rewards and identity replacement (3.1s)
+  ✓  2 MemberWebsocket-dev/tests/browser/friend448-local-evidence.spec.cjs:337:2 › friend448 320 light owner as second designated tech, B60+C90, remove C, owner ordinary and B exclusive (6.1s)
+  ✓  3 MemberWebsocket-dev/tests/browser/friend448-local-evidence.spec.cjs:320:2 › friend448 320 dark distinct equal rounded invitation rewards and identity replacement (3.2s)
+  ✓  4 MemberWebsocket-dev/tests/browser/friend448-local-evidence.spec.cjs:337:2 › friend448 320 dark owner as second designated tech, B60+C90, remove C, owner ordinary and B exclusive (7.2s)
+  ✓  5 MemberWebsocket-dev/tests/browser/friend448-local-evidence.spec.cjs:365:37 › friend448 320 light merchant change does not reveal prior names at any point (4.4s)
+  ✓  6 MemberWebsocket-dev/tests/browser/friend448-local-evidence.spec.cjs:365:37 › friend448 320 dark merchant change does not reveal prior names at any point (4.3s)
+
+  6 passed (29.4s)
