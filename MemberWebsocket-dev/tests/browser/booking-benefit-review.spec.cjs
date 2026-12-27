@@ -624,6 +624,7 @@ async function preparationFixture(page,query,{site=preparationSite,direct=false}
     state.config.business='synthetic-shop';
     state.idToken='fixture-token';
     state.profile={lineUserId:'synthetic-member'};
+    window.BookingGroupUI={techniciansSnapshot:()=>['synthetic-technician']};
     window.BookingSystem.getSession=()=>({config:state.config,idToken:state.idToken});
     window.BookingSystem.requestGuard=()=>{
       const shop=state.config.business;
@@ -741,4 +742,62 @@ test('AC-952-PREP-04 an uncertain result never retransmits automatically or repl
   await expect(page.locator('#bookingConfirmMessage')).toContainText('目前無法確認');
   expect((await submit()).message).toContain(first.value);
   expect(await page.evaluate(()=>window.__writes.map(w=>w.payload.requestId))).toEqual([first.value]);
+});
+
+test('AC-952-PREP-05 changing the technician at the same time requires a new TEST approval (320px)',async({page})=>{
+  const submit=await preparationFixture(page,'?oaCapturePreparation=1',{direct:true});
+  // Keep the real participant picker, create adapter and modal. Only the transport is synthetic.
+  await page.evaluate(()=>{
+    document.body.insertAdjacentHTML('afterbegin','<div id="participantCardList"></div>');
+    window.__selected=[];
+    const capture=window.BookingSystem.request;
+    window.BookingSystem.request=async(config,role,token,action,payload)=>{
+      if(action==='user.booking.bootstrap')return {services:[{serviceId:'S-TEST',isActive:true,title:'測試服務',durationMinutes:30}]};
+      if(action==='user.booking.group.bootstrap')return {
+        settings:{requirePrimaryTechnician:false},
+        technicians:['first','second'].map(technicianId=>({technicianId,name:technicianId,isActive:true})),
+      };
+      return capture(config,role,token,action,payload);
+    };
+  });
+  await page.addScriptTag({path:path.join(root,'booking/group-booking.js')});
+  await page.evaluate(async()=>{
+    const {state}=window.__bookingBenefitFlowTest;
+    await window.BookingSystem.request(state.config,'member',state.idToken,'user.booking.bootstrap');
+    window.dispatchEvent(new CustomEvent('booking:selection-changed',{detail:{items:state.selections}}));
+  });
+  const choose=async id=>{
+    const review=page.locator('#bookingConfirmModal');
+    await review.evaluate(el=>el.classList.add('hidden'));
+    if(id==='first')await page.locator('.participant-gender-field select').selectOption('male');
+    const technician=page.locator('.participant-technician-field select');
+    await technician.selectOption(id);
+    await expect(technician).toHaveValue(id);
+    await review.evaluate(el=>el.classList.remove('hidden'));
+  };
+  await choose('first');
+  const original=await submit('default');
+  expect(original.value).toMatch(requestPattern);
+  await choose('second');
+  const changed=await submit('已核准送出');
+  expect(await page.evaluate(id=>window.__writes.map(({action,payload})=>({
+    action,technician:payload.participants[0].technicianId,reused:payload.requestId===id,
+  })),original.value)).toEqual([]);
+  expect(changed.value).toMatch(requestPattern);
+  expect(changed.value).not.toBe(original.value);
+  expect((await submit('default')).value).toBe(changed.value);
+  await submit('已核准送出');
+  const writes=await page.evaluate(()=>window.__writes);
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).toMatchObject({action:'user.booking.group.create',payload:{
+    requestId:changed.value,participants:[{technicianId:'second'}],
+  }});
+});
+
+test('AC-952-PREP-06 a stale picker without technician snapshots cannot prepare or submit a TEST booking',async({page})=>{
+  const submit=await preparationFixture(page,'?oaCapturePreparation=1',{direct:true});
+  await page.evaluate(()=>{window.BookingGroupUI={primaryTechnicianSelected:()=>true};});
+  expect(await submit('default')).toBeUndefined();
+  await expect(page.locator('#bookingConfirmMessage')).toContainText('無法核對預約技師');
+  expect(await page.evaluate(()=>window.__writes)).toEqual([]);
 });

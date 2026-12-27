@@ -1892,6 +1892,7 @@
     notesSnapshot: () => state.participantNotes.slice(0, state.partySize),
     friendsSnapshot: () => state.participantFriends.slice(0, state.partySize),
     gendersSnapshot: () => state.participantGenders.slice(0, state.partySize),
+    techniciansSnapshot: () => state.participantTechnicians.slice(0, state.partySize),
     primaryMemberNote: () => String(state.participantNotes[0] || '').trim(),
   });
   window.addEventListener('business:features-changed', () => {

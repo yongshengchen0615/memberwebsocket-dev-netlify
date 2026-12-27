@@ -1540,7 +1540,7 @@
     } catch (_) { return unavailable(); }
   }
 
-  function bookingWriteFingerprint(items, bookingDate, startTime, benefits) {
+  function bookingWriteFingerprint(items, bookingDate, startTime, benefits, participantTechnicians) {
     return JSON.stringify({
       bookingId: state.editing?.bookingId || '',
       expectedUpdatedAt: state.editing?.updatedAt || '',
@@ -1551,6 +1551,7 @@
       participantNotes: window.BookingGroupUI?.notesSnapshot?.() || [],
       participantFriends: window.BookingGroupUI?.friendsSnapshot?.() || [],
       participantGenders: window.BookingGroupUI?.gendersSnapshot?.() || [],
+      participantTechnicians,
       ...reminderPreference(),
       benefits,
     });
@@ -1648,12 +1649,20 @@
       finishNativePractice(items);return;
     }
     const modifying = Boolean(state.editing);
-    const fingerprint = bookingWriteFingerprint(items, bookingDate, startTime, benefits);
+    const preparing = !modifying && prepareOaCapture;
+    // Include the same ordered assignments as group.create only for the TEST approval.
+    // An older picker cannot prove which technicians the operator reviewed.
+    const technicians = preparing ? window.BookingGroupUI?.techniciansSnapshot?.() : undefined;
+    if (preparing && (!Array.isArray(technicians) || !technicians.length)) {
+      state.pendingBookingWrite = null;
+      return showConfirmMessage('TEST 無法核對預約技師，本次未送出。請重新開啟測試入口。', 'error');
+    }
+    const fingerprint = bookingWriteFingerprint(items, bookingDate, startTime, benefits, technicians);
     if (!state.pendingBookingWrite || state.pendingBookingWrite.fingerprint !== fingerprint) {
       state.pendingBookingWrite = { fingerprint, requestId: `BOOK-${crypto.randomUUID()}` };
     }
     const requestId = state.pendingBookingWrite.requestId;
-    if (!modifying && prepareOaCapture && confirmPreparedBooking(state.pendingBookingWrite) !== true) return;
+    if (preparing && confirmPreparedBooking(state.pendingBookingWrite) !== true) return;
     state.submitting = true;
     const finishFeedback = window.AsyncActionFeedback?.begin(modifying ? '正在送出修改預約申請…' : '正在送出預約並更新資料…');
     els.confirmBookingButton.disabled = true;
