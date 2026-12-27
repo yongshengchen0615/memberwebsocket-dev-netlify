@@ -1,3 +1,7 @@
+import {relayHeading,relayTextSha256} from './display-reference.mjs';
+import {isOaConfirmation} from './oa-confirmation.mjs';
+import {validRelayDestination} from '../_shared/mobilerun-route-input.mjs';
+
 // Native authenticated AndroidState, not generated task output. No screen
 // contents or member data leave these helpers.
 const LINE='jp.naver.line.android';
@@ -105,7 +109,7 @@ function readScreen(state,chat,onInvalid){
     if([...quotes,...texts].some(n=>viewports.get(n)?.unknown))return reject('viewport_unknown');
     const direction=rowDirection(bounds,quotes,texts,screen);
     if(!direction){unknownDirections++;continue;}
-    rows.push({bounds,direction,quotes,texts});
+    rows.push({node,bounds,direction,quotes,texts});
   }
   return {...view,rows,nativeRows,unknownDirections,quoteHits:visibleQuoteHits,nodes};
 }
@@ -255,3 +259,262 @@ export function nativeQuoteOriginal(state,chat,ref,target){
 
 // A same-room queue exception must use a freshly read native header, not a model echo.
 export const nativeRoomMatches=(state,chat)=>readScreen(state,chat)!==null;
+
+// The OA description can be clipped even when its native child contains
+// the full text. Neither the preview nor its display name identifies a room.
+const completeOaText=text=>!/…|\.\.\./u.test(text)&&/\n預約項目：[^\n]+\n預約技師：[^\n]+$/u.test(text);
+function oaQuotePreview(quote,reply,anchor,original){
+  if(quote.children?.length!==1||quote.children[0]!==anchor||
+     (quote.text!=null&&quote.text!=='')||
+     quote.className!=='android.widget.LinearLayout'||anchor.className!=='android.widget.TextView'||
+     reply.className!=='android.widget.TextView'||quote.contentDescription!==reply.contentDescription||
+     !completeOaText(original))return false;
+  const description=Array.from('回覆預約通知用的訊息。預約通知用的原始訊息：'+original);
+  return description.length>120&&quote.contentDescription===description.slice(0,119).join('')+'…';
+}
+
+// A structural filter, never a receipt or an authorization. The caller must
+// supply the actual sent originals from a trusted source, NOT rebuild them
+// from today's profile or from the UI. Nothing here taps, sends or wakes.
+// The retired recognition worker has no path to consume these hints.
+export function nativeQuoteSourceHints(state,chat,sources){
+  return readQuoteRows(state,chat,sources,false).map(row=>row.reference);
+}
+
+// For a sent job the original is already cleared. Collect an untrusted
+// observation from the native tree, never from a reconstructed booking.
+// A digest only becomes comparable in the private SQL check against the
+// original submission, route and task. Never log or persist this output.
+export async function nativeSubmissionDigests(state,chat,references){
+  if(!Array.isArray(references)||references.length>20)return [];
+  const rows=readQuoteRows(state,chat,references.map(reference=>({reference})),true);
+  return digestRows(rows);
+}
+function digestRows(rows){
+  return Promise.all(rows.map(async ({reference,original})=>({
+    reference,messageSha256:await relayTextSha256(original),
+  })));
+}
+
+// Two independently fetched AndroidStates must each contain the pair. The
+// title and bubble geometry cannot establish the OA's identity or distinguish
+// an identical replacement. Check room authority and the sent binding outside
+// this parser. Never persist the observations or use them to drive a tap.
+export async function nativeOaPairDigests(first,second,chat,references){
+  if(!Array.isArray(references)||references.length>20||first===second)return [];
+  return digestRows(stableOaRows(first,second,chat,references,{seen:new WeakSet()}));
+}
+
+function stableOaRows(first,second,chat,references,checks){
+  const sources=references.map(reference=>({reference}));
+  const before=readQuoteRows(first,chat,sources,true,checks);
+  if(!before.length)return [];
+  const after=readQuoteRows(second,chat,sources,true,checks);
+  return before.filter(a=>after.some(b=>a.reference===b.reference&&a.original===b.original&&
+    a.reply===b.reply&&a.clipped===b.clipped&&a.location===b.location));
+}
+
+function jumpQuote(first,second,chat,references,seen){
+  if(!Array.isArray(references)||references.length!==1)return null;
+  return stableOaRows(first,second,chat,references,{seen,quoteOnly:true})[0]??null;
+}
+
+// A single candidate for an independently supervised navigation. This point
+// is derived from the actual native quote, never supplied by an observer.
+// No authority to navigate, device interaction or confirmation is implied.
+export async function nativeOaJumpTarget(first,second,chat,references){
+  const target=jumpQuote(first,second,chat,references,new WeakSet());
+  if(!target)return null;
+  return {point:target.point,reference:target.reference,messageSha256:await relayTextSha256(target.original)};
+}
+
+// Recheck the pre-jump observations instead of accepting a supplied point,
+// hash or success flag. An original already present before, or missing after,
+// cannot establish a transition. Only the normal sent-binding input leaves.
+export async function nativeOaJumpDigests(first,second,after1,after2,chat,references){
+  const seen=new WeakSet();
+  const target=jumpQuote(first,second,chat,references,seen);
+  if(!target)return [];
+  const landed=stableOaRows(after1,after2,chat,references,{seen,target});
+  return digestRows(landed.filter(r=>r.frame===target.frame&&r.original===target.original&&
+    (r.reply===undefined||(r.reply===target.reply&&r.clipped===target.clipped))));
+}
+
+function pairParents(state,view,seen){
+  if(state.truncated||state.hasMore||state.nodes!=null)return null;
+  const parents=new Map();
+  for(const n of view.nodes){
+    // JSON trees have neither shared subtrees nor back edges. A second
+    // wrapper around the same observations cannot stand in for a reread.
+    if(seen.has(n)||n.truncated||n.hasMore||
+       [n.resourceId,n.className,n.text,n.contentDescription].some(v=>v!=null&&typeof v!=='string'))return null;
+    seen.add(n);
+    for(const child of n.children??[])parents.set(child,n);
+    if(/(?:error|fail|sending|pending|progress|retry|resend|unsent)/i.test(n.resourceId)||
+      [n.text,n.contentDescription].some(t=>typeof t==='string'&&
+        /(?:傳送|發送|送出)(?:中|失敗)|(?:未|無法|重新)(?:傳送|發送|送出)|\b(?:sending|failed|unsent|retry|resend)\b/i.test(t)))return null;
+  }
+  return parents;
+}
+
+function oaOriginal(view,code,original){
+  const outgoing=originals(view,code);
+  if(outgoing.length!==1)return null;
+  const [sent]=outgoing,body=sent.texts[0];
+  if(aligned(body.boundsInScreen,view.screen)!=='outgoing'||body.text!==original||
+     body.className!=='android.widget.TextView'||body.children?.length||body.contentDescription||
+     sent.node.text||(sent.node.contentDescription&&sent.node.contentDescription!==body.text)||
+     descendants(sent.node).some(n=>n!==body&&n!==sent.node&&(n.text||n.contentDescription)))return null;
+  return sent;
+}
+
+function oaList(node,parents){
+  for(let p=parents.get(node);p;p=parents.get(p)){
+    if(p.isScrollable===true||resource(p,'chat_ui_message_list'))return p;
+  }
+  return parents.get(node);
+}
+
+function oaEvidence(view,parents,code,original,citation,quoteOnly=false){
+  const {row,quote,anchor,reply}=citation??{};
+  const sent=quoteOnly?null:oaOriginal(view,code,original);
+  if(!completeOaText(original)||(!quoteOnly&&!sent))return null;
+  if(row&&(quote.children?.length!==1||quote.children[0]!==anchor||
+     !['android.widget.LinearLayout','android.widget.TextView'].includes(quote.className)||
+     [anchor,reply].some(n=>n.className!=='android.widget.TextView'||n.children?.length)))return null;
+  const headers=view.nodes.filter(n=>resource(n,'header_title'));
+  const first=sent??row;
+  if(!first||headers.length!==1||headers[0].boundsInScreen.bottom>first.bounds.top)return null;
+  const list=oaList(first.node,parents);
+  if(!list||
+     (sent&&row&&(sent.bounds.bottom>row.bounds.top||list!==oaList(row.node,parents))))return null;
+
+  // Even clipped or hidden duplicates make the original ambiguous. On the
+  // pre-jump page this also excludes a matching outgoing body anywhere.
+  const body=sent?.texts[0],evidence=new Set([sent?.node,body,quote,anchor,reply]);
+  if(view.nodes.some(n=>!evidence.has(n)&&[n.text,n.contentDescription].some(t=>
+    typeof t==='string'&&t.includes(code))))return null;
+  const path=new Set(),location=[view.screen.width,view.screen.height];
+  let frame;
+  for(const leaf of [headers[0],list,body,anchor,reply]){
+    if(!leaf)continue;
+    let child=leaf.boundsInScreen;
+    for(let n=leaf;n;n=parents.get(n)){
+      // AndroidState may have a synthetic root containing only children.
+      if(!parents.has(n)&&Object.keys(n).length===1&&Array.isArray(n.children))break;
+      const b=bounded(n,view.screen);
+      if(n.packageName!==LINE||n.isEditable||!b||!withinViewport(view,n,b)||!contained(child,b))return null;
+      if(n!==headers[0]&&!evidence.has(n)&&(n.text||n.contentDescription))return null;
+      child=b;
+      path.add(n);
+      location.push(n.resourceId,n.className,n.isScrollable,b.left,b.top,b.right,b.bottom);
+    }
+    // Header and native viewport must stay put across navigation. Message
+    // rows may move only between the two independently stable pages.
+    if(leaf===list)frame=JSON.stringify(location);
+  }
+  for(const n of view.nodes){
+    if(path.has(n)||!parents.has(n)||!potentiallyVisible(view,n))continue;
+    const b=n.boundsInScreen;
+    if(!b||![b.left,b.top,b.right,b.bottom].every(Number.isSafeInteger)||!validArea(b)||
+      intersects(b,headers[0].boundsInScreen)||(sent&&intersects(b,sent.bounds))||(row&&intersects(b,row.bounds)))return null;
+  }
+  location.push(Boolean(sent?.node.contentDescription));
+  const result={frame,location:JSON.stringify(location)};
+  if(quoteOnly){
+    if(quote.isClickable!==true)return null;
+    const q=quote.boundsInScreen,c=anchor.boundsInScreen;
+    const x=Math.round((q.left+q.right)/2),y=Math.round((q.top+q.bottom)/2);
+    if(x<=c.left||x>=c.right||y<=c.top||y>=c.bottom)return null;
+    result.point={x,y};
+  }
+  return result;
+}
+
+function readQuoteRows(state,chat,sources,observe,pairReads){
+  if(!validRelayDestination(chat)||!Array.isArray(sources)||!sources.length||sources.length>20)return [];
+  const view=readScreen(state,chat);
+  if(!view)return [];
+  const parents=pairReads&&pairParents(state,view,pairReads.seen);
+  if(pairReads&&!parents)return [];
+  const possible=view.nodes.filter(n=>potentiallyVisible(view,n));
+  if(possible.filter(n=>resource(n,'header_title')).length!==1)return [];
+  const quotes=possible.filter(n=>resource(n,'chat_ui_replied_original'));
+  const quoteParts=new Map(quotes.map(node=>[node,descendants(node)]));
+  // A second copy of the only full text invalidates an OA preview even
+  // when the duplicate is detached from a visible quote or clipped out.
+  const contents=view.nodes.filter(n=>resource(n,'chat_ui_content_text'));
+  const bodies=possible.filter(n=>resource(n,'chat_ui_message_text'));
+  const rows=possible.filter(n=>resource(n,'chat_ui_row_text_message'));
+  const inside=(node,parent)=>{
+    const bounds=bounded(node,view.screen);
+    return bounds&&contained(bounds,parent)&&withinViewport(view,node,bounds);
+  };
+  const obstacles=[...rows,...quotes,...bodies];
+  const byHeading=new Map();
+  for(const source of sources){
+    const {reference,original}=source??{};
+    const heading=relayHeading({eventKind:'created',replyReference:reference});
+    if(!heading)return [];
+    const code=heading.slice('預約識別碼：'.length,-2);
+    // A duplicate or malformed source must not make another one appear unique.
+    if(byHeading.has(code))byHeading.set(code,null);
+    else byHeading.set(code,{reference,original,heading});
+  }
+  const matches=[];
+  for(const [code,source] of byHeading){
+    if(!source)continue;
+    const {heading,reference}=source;
+    // Count ambiguous, clipped and contradictory observations before
+    // evaluating reply wording. An adjacent ordinary message cannot qualify.
+    const cites=text=>typeof text==='string'&&text.includes(code);
+    const hits=quotes.filter(q=>quoteParts.get(q)?.some(n=>cites(n.text)||cites(n.contentDescription)));
+    const described=bodies.filter(n=>cites(n.contentDescription));
+    if(pairReads?.target&&!hits.length&&!described.length){
+      // The quote has left the viewport. A hidden or detached copy still
+      // disqualifies this landing in oaEvidence's duplicate check.
+      const {original}=pairReads.target;
+      const proof=oaEvidence(view,parents,code,original,null);
+      if(proof)matches.push({reference,original,...proof});
+      continue;
+    }
+    if(hits.length!==1||described.length!==1)continue;
+    const quote=hits[0],reply=described[0];
+    const owners=view.rows.filter(row=>row.quotes.includes(quote)||row.texts.includes(reply));
+    if(owners.length!==1)continue;
+    const [row]=owners;
+    if(row.direction!=='incoming'||row.quotes.length!==1||row.quotes[0]!==quote||
+      row.texts.length!==1||row.texts[0]!==reply||!withinViewport(view,row.node,row.bounds)||
+      !inside(quote,row.bounds)||!inside(reply,row.bounds)||quote.boundsInScreen.bottom>reply.boundsInScreen.top)continue;
+    if(aligned(quote.boundsInScreen,view.screen)!=='incoming'||
+       aligned(reply.boundsInScreen,view.screen)!=='incoming'||
+       !(parents?isOaConfirmation(reply.text):['確認預約','預約成功'].includes(reply.text)))continue;
+    // Accept only a single complete dedicated source. No inferred prefix,
+    // substring classification, extra forwarding label or other visible text.
+    const content=quoteParts.get(quote).filter(n=>resource(n,'chat_ui_content_text'));
+    if(content.length>1)continue;
+    const anchor=content[0]??quote;
+    if(observe&&!content.length)continue;
+    const original=observe?anchor.text:source.original;
+    if(!exactLine(original,code)||!original.isWellFormed()||!original.startsWith(heading+'預約日期：')||
+       anchor.text!==original||!inside(anchor,quote.boundsInScreen))continue;
+    const clipped=reply.contentDescription!==original;
+    if(clipped&&(!oaQuotePreview(quote,reply,anchor,original)||
+      contents.some(n=>n!==anchor&&(cites(n.text)||cites(n.contentDescription)))))continue;
+    if(descendants(row.node).some(n=>(n!==anchor&&n!==reply&&n.text)||
+      (n!==reply&&!(clipped&&n===quote)&&n.contentDescription)))continue;
+    // An obscured unrelated quote with known, disjoint bounds does not
+    // invalidate every other row. Unknown geometry is never proof of separation.
+    if(obstacles.some(n=>{
+      if(n===row.node||n===quote||n===reply)return false;
+      const b=n.boundsInScreen;
+      return !b||![b.left,b.top,b.right,b.bottom].every(Number.isSafeInteger)||
+        !validArea(b)||intersects(b,row.bounds);
+    }))continue;
+    if(parents){
+      const proof=oaEvidence(view,parents,code,original,{row,quote,anchor,reply},pairReads.quoteOnly);
+      if(proof)matches.push({reference,original,reply:reply.text,clipped,...proof});
+    }else matches.push({reference,original});
+  }
+  return matches;
+}

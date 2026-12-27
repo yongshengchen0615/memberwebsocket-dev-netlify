@@ -253,12 +253,8 @@ test('reply metrics emit only after a durable terminal record, bounded and witho
  receipt=result;assert.equal(await replyWorkerTick({...args,onTaskMetrics:()=>{throw Error('logger unavailable');}}),'reply_finished');assert.equal(inspects,5);
 });
 
-// Documented AndroidState tree, synthetic content only. Compact live UI
-// matched these native LINE resource IDs during the authorized 09:09 test.
-const PKG='jp.naver.line.android';
-const screen=(children,chat=scope.chat)=>({phone_state:{packageName:PKG,keyboardVisible:false,isEditable:false},device_context:{screen_bounds:{width:1080,height:2400}},a11y_tree:{children:[
- native('header_title',chat,[100,75,900,170]),...children]}});
-function native(id,text,bounds,children=[],extra={}){return {packageName:PKG,resourceId:PKG+':id/'+id,text,className:'android.widget.TextView',boundsInScreen:{left:bounds[0],top:bounds[1],right:bounds[2],bottom:bounds[3]},isVisibleToUser:true,isEnabled:true,isClickable:true,children,...extra};}
+const {native,screen:lineScreen,nativeBatch,PKG}=require('./fixtures/mobilerun-native-quote.cjs');
+const screen=(children,chat=scope.chat)=>lineScreen(children,chat);
 const msg=(ref=a)=>'預約日期：2026-12-25\n預約時間：09:00\n預約識別碼：'+ref;
 const incoming=(ref=a,reply='幫您安排好了',text=msg(ref))=>native('chat_ui_row_text_message','',[110,600,565,930],[
  native('chat_ui_replied_original','',[140,630,530,810],[native('chat_ui_content_text',text,[150,640,515,800])]),
@@ -1198,3 +1194,74 @@ for(const mode of ['native_quote_ready','native_quote']){
   assert.deepEqual(results,[]);
  });
 }
+
+for(const size of [5,10])test('AC952-QUOTE-01: native interleaved '+size+' originals map in server order without exposing chat data',async()=>{
+ const {sources,row,read}=await nativeBatch(size,scope.chat);
+ const rows=sources.map((_,i)=>row((i*3+1)%size,i,i%2?'確認預約':'預約成功'));
+ const ids=sources.map(s=>s.reference);
+ assert.deepEqual(read(rows),ids);
+ rows[2].children.shift(); // ordinary affirmative text alone
+ const excluded=(2*3+1)%size;
+ assert.deepEqual(read(rows),ids.filter((_,i)=>i!==excluded));
+ assert.deepEqual(read(rows,[],scope.chat),[]);
+ assert.deepEqual(read(rows,sources,'別店'),[]);
+});
+test('AC952-QUOTE-02: only the dedicated quote and independent exact reply description may agree',async()=>{
+ const {row,read,sources,match}=await nativeBatch(2,scope.chat);
+ const id=sources[0].reference;
+ const direct=row(0);direct.children[0].children=[];direct.children[0].text=sources[0].original;
+ assert.deepEqual(read([direct]),[id]);
+ for(const mutate of [
+  (q,t)=>delete t.contentDescription,
+  (q,t)=>t.contentDescription=sources[1].original,
+  (q,t)=>t.contentDescription='轉寄 '+sources[0].original,
+  q=>q.children[0].text=q.children[0].text.split('\n')[0],
+  q=>q.children[0].text+='…',
+  q=>q.children[0].text='-----取消預約-----\n'+sources[0].original,
+  q=>q.children[0].text=sources[0].original.replace('12:20','12:21'),
+  q=>q.children[0].text+='\n預約識別碼：c7b8801d10',
+  q=>q.text=sources[1].original,
+  q=>q.children.push(structuredClone(q.children[0])),
+  q=>q.isVisibleToUser=false,
+  q=>q.boundsInScreen.bottom+=30,
+  (q,t)=>t.text='預約成功？',
+  (q,t)=>t.text='確認預約\u200b',
+  (q,t)=>t.packageName='other',
+  (q,t,r)=>r.children.push(structuredClone(t)),
+  (q,t,r)=>r.children.push(structuredClone(q)),
+  (q,t,r)=>r.children.push(native('metadata','轉寄',[20,205,80,230])),
+ ]){
+  const r=row(0);mutate(...r.children,r);
+  assert.deepEqual(read([r]),[],String(mutate));
+ }
+ const uncertain=screen([row(0)]);uncertain.phone_state.keyboardVisible=true;
+ assert.deepEqual(match(uncertain,scope.chat,sources),[]);
+ const clipped=native('viewport','',[0,240,1080,2300],[row(0)],{isScrollable:true});
+ assert.deepEqual(read([clipped]),[]);
+ const own=row(0);
+ for(const n of [own,...own.children,own.children[0].children[0]]){
+  n.boundsInScreen.left+=390;n.boundsInScreen.right+=390;
+ }
+ assert.deepEqual(read([own]),[]);
+ const foreign=screen([row(0)]);foreign.phone_state.packageName='other';
+ assert.deepEqual(match(foreign,scope.chat,sources),[]);
+ const other=screen([row(0)]);other.a11y_tree.children.push(structuredClone(other.a11y_tree.children[0]));
+ assert.deepEqual(match(other,scope.chat,sources),[]);
+ assert.deepEqual(read([row(0)],[{reference:'c7b8801d10',original:sources[0].original}]),[]);
+ assert.deepEqual(read([row(0)],[{reference:id,original:sources[0].original.split('\n')[0]}]),[]);
+});
+test('AC952-QUOTE-03: conflicting or duplicate replies veto only the affected booking, including partial copies',async()=>{
+ const {row,read,sources}=await nativeBatch(2,scope.chat);
+ const other=sources[1].reference;
+ for(const reply of ['確認預約','預約成功','取消','還沒確認']){
+  const rows=[row(0),row(1,1),row(0,2,reply)];
+  assert.deepEqual(read(rows),[other]);
+  rows[2].children[0].isVisibleToUser=false;
+  assert.deepEqual(read(rows),[other]);
+ }
+ const collision={...sources[0],reference:sources[0].reference.replace('1070','1071')};
+ assert.deepEqual(read([row(0),row(1,1)],[...sources,collision]),[other]);
+ assert.deepEqual(read([row(0),row(1,0)]),[]);
+ const cross=row(0);cross.children[1].contentDescription=sources[1].original;
+ assert.deepEqual(read([cross,row(1,1)]),[]);
+});

@@ -1,6 +1,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.57.0';
 import { relayTick } from './queue.mjs';
 import { mobilerunPhone } from './phone.mjs';
+import { runOaTrial } from './oa-trial.mjs';
 import { handleRelayWebhook } from './webhook.mjs';
 
 const deviceId='aa76b478-5d29-4ef0-81da-f5a2ec2f5dc2';
@@ -22,8 +23,11 @@ Deno.serve(async request => {
   if (request.method !== 'POST') return respond(405);
   const workerHeader = request.headers.get('x-relay-worker');
   const diagnosticHeader = request.headers.get('x-relay-native-proof');
+  const trialHeader=request.headers.get('x-oa-trial-permit');
+  if (trialHeader!==null&&workerHeader===null) return respond(401);
   if (diagnosticHeader!==null&&workerHeader===null) return respond(401);
   if (workerHeader !== null && !await equal(Deno.env.get('MOBILERUN_RELAY_WORKER_SECRET')??'',workerHeader)) return respond(401);
+  const trialEnabled = Deno.env.get('MOBILERUN_OA_TRIAL_ENABLED') === 'true';
   const db = createClient(url,key,{auth:{persistSession:false,autoRefreshToken:false}});
   const rpc = async (name: string,args: Record<string,unknown> = {}) => {
     const {data,error} = await db.rpc(name,args);
@@ -74,7 +78,11 @@ Deno.serve(async request => {
       reserveResume: (l: string) => deviceHint?Promise.resolve(false):call('resume',l),
       claim: (l: string)=>claimEntry(l),
       claimWarm: (l: string,finished:string)=>claimEntry(l,finished),
-      recordTask: (l: string,j: string,task: string) => call('record_task',l,j,task),
+      capturePermit: trialEnabled ? (l: string,j: string) =>
+        rpc('mobilerun_relay_capture_permit',{p_tenant:id,p_lease:l,p_job:j}) : null,
+      recordTask: (l: string,j: string,task: string,submission?: Record<string,string>) =>
+        trialEnabled && submission ? rpc('mobilerun_relay_record_submission',{p_tenant:id,p_lease:l,p_job:j,p_task:task,p_submission:submission})
+          : call('record_task',l,j,task),
       finish: (l: string,j: string,status: string,reason: string|null=null) =>
         rpc('mobilerun_relay_record_outcome',{p_tenant:id,p_lease:l,p_job:j,p_status:status,
           p_reason:reason??(status==='review'?'uncertain':null)}),
@@ -99,6 +107,15 @@ Deno.serve(async request => {
   }
   try{
     if(diagnosticHeader!==null)return respond(410);
+    if(trialHeader!==null){
+      if(!trialEnabled)return respond(404);
+      if(request.headers.has('x-mobilerun-signature')||request.headers.has('x-mobilerun-timestamp'))return respond(400);
+      const counts=await runOaTrial({permit:trialHeader,deviceId,rpc,
+        allowConfirm:Deno.env.get('MOBILERUN_OA_TRIAL_CONFIRM_ENABLED')==='true',
+        allowJump:Deno.env.get('MOBILERUN_OA_TRIAL_JUMP_ENABLED')==='true',
+        phoneFactory:()=>mobilerunPhone({key:Deno.env.get('MOBILERUN_API_KEY'),deviceId})});
+      return counts?Response.json(counts,{headers:{'cache-control':'no-store'}}):respond(409);
+    }
     if (workerHeader!==null){await run();return respond(204);}
     function wakeWorker(deviceHint=false,readyHint=false) {
       const pending=run(deviceHint,readyHint).catch(()=>console.error('Mobilerun relay callback reconciliation deferred.'));

@@ -25,9 +25,9 @@ const hook = '\n  window.__bookingBenefitFlowTest = { state, els, openBenefitSte
 if (!application.trimEnd().endsWith('})();')) throw Error('Unable to install read-only booking-flow test hooks');
 const instrumented = application.trimEnd().slice(0, -5) + hook;
 
-async function setup(page, width = 390) {
+async function setup(page, width = 390, url = origin) {
   await page.setViewportSize({ width, height: 780 });
-  await page.goto(origin);
+  await page.goto(url);
   await page.setContent(`<!doctype html><html lang="zh-Hant"><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <input id="bookingDate" type="date" value="2026-12-12">
@@ -609,4 +609,136 @@ test('AC-REMINDER-REVIEW: expiry during benefits review blocks the write until e
  await page.locator('#skipBookingBenefitsButton').click();
  await expect(page.locator('#bookingBenefitSubmitMessage')).toContainText('提醒時間已更新');
  expect(await page.evaluate(()=>window.__writes.length)).toBe(0);
+});
+
+const preparationSite='https://integrated-marketing-platform--memberwebsocket-dev-netlify.netlify.app';
+const requestPattern=/^BOOK-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+async function preparationFixture(page,query,{site=preparationSite,direct=false}={}){
+  // Serve only a local document under the requested origin. All writes stay in setup's in-memory fixture.
+  const url=site+'/booking/'+query;
+  await page.route('**/*',route=>route.request().url()===url&&route.request().isNavigationRequest()
+    ?route.fulfill({contentType:'text/html',body:'<!doctype html><html></html>'}):route.abort());
+  await setup(page,320,url);
+  await page.evaluate(direct=>{
+    const {state}=window.__bookingBenefitFlowTest;
+    state.config.business='synthetic-shop';
+    state.idToken='fixture-token';
+    state.profile={lineUserId:'synthetic-member'};
+    window.BookingSystem.getSession=()=>({config:state.config,idToken:state.idToken});
+    window.BookingSystem.requestGuard=()=>{
+      const shop=state.config.business;
+      return ()=>{if(shop!==state.config.business)throw Error('REQUEST_SCOPE_CHANGED')};
+    };
+    if(direct){
+      window.BusinessContext={allowsBenefit:()=>false};
+      window.dispatchEvent(new Event('business:features-changed'));
+    }
+  },direct);
+  if(!direct)await page.locator('#confirmBookingButton').click();
+  const button=page.locator(direct?'#confirmBookingButton':'#useBookingBenefitsButton');
+  return async(answer=null)=>{
+    const dialogs=[];
+    const handler=async dialog=>{
+      dialogs.push({type:dialog.type(),message:dialog.message(),value:dialog.defaultValue()});
+      if(answer===null)await dialog.dismiss();
+      else await dialog.accept(answer==='default'?dialog.defaultValue():answer);
+    };
+    page.on('dialog',handler);
+    try{await button.click();}finally{page.off('dialog',handler);}
+    expect(dialogs.length).toBeLessThanOrEqual(1);
+    expect(JSON.stringify(dialogs)).not.toMatch(/fixture-token|synthetic-member|synthetic-shop/);
+    return dialogs[0];
+  };
+}
+
+test('AC-952-PREP-01 opt-in prepares locally first and sends the identical reviewed ID only on explicit confirmation',async({page})=>{
+  const injected='BOOK-11111111-1111-4111-8111-111111111111';
+  const submit=await preparationFixture(page,'?oaCapturePreparation=1&requestId='+injected);
+  const first=await submit('default');
+  expect(first?.type).toBe('prompt');
+  expect(first.value).toMatch(requestPattern);
+  expect(first.value).not.toBe(injected);
+  expect(first.message).toContain('TEST');
+  expect(first.message).toContain('私下');
+  const second=await submit();
+  expect(second.message).toContain(first.value);
+  expect(second.message).toContain('過期');
+  expect(second.value).toBe('');
+  await submit('default');
+  expect(await page.evaluate(()=>window.__writes)).toEqual([]);
+  expect(await page.evaluate(()=>[localStorage.length,sessionStorage.length])).toEqual([0,0]);
+  await page.evaluate(()=>{
+    window.BookingSystem.request=(_config,_role,_token,action,payload)=>{
+      window.__writes.push({action,payload});
+      return new Promise(()=>{});
+    };
+  });
+  await submit('已核准送出');
+  await page.evaluate(()=>window.__bookingBenefitFlowTest.confirmBooking(true));
+  const writes=await page.evaluate(()=>window.__writes);
+  expect(writes).toHaveLength(1);
+  expect(writes[0].action).toBe('user.booking.create');
+  expect(writes[0].payload.requestId).toBe(first.value);
+  expect(writes[0].payload.benefits).toEqual([{kind:'event',id:'E-TEST'}]);
+  expect(JSON.stringify(writes[0])).not.toMatch(/oaCapture|已核准|fixture-token|synthetic-member/);
+});
+
+test('AC-952-PREP-02 same-origin LIFF direct booking requires a new preparation after edits and rejects stale scope',async({page})=>{
+  const submit=await preparationFixture(page,'?liff.state='+encodeURIComponent('/booking/?oaCapturePreparation=1'),{direct:true});
+  const first=await submit('已核准送出');
+  expect(first?.value).toMatch(requestPattern);
+  expect(await page.evaluate(()=>window.__writes)).toEqual([]);
+  expect((await submit('default')).value).toBe(first.value);
+  await page.locator('#memberNote').fill('調整合成項目');
+  const changed=await submit('default');
+  expect(changed.value).toMatch(requestPattern);
+  expect(changed.value).not.toBe(first.value);
+  await page.evaluate(()=>{window.__bookingBenefitFlowTest.state.idToken='';});
+  expect(await submit('已核准送出')).toBeUndefined();
+  await page.evaluate(()=>{window.__bookingBenefitFlowTest.state.idToken='fixture-token';});
+  await page.evaluate(()=>{window.__bookingBenefitFlowTest.state.profile.lineUserId='other-member';});
+  expect(await submit('已核准送出')).toBeUndefined();
+  await page.evaluate(()=>{
+    const {state}=window.__bookingBenefitFlowTest;
+    state.profile.lineUserId='synthetic-member';state.config.business='other-shop';
+  });
+  expect(await submit('已核准送出')).toBeUndefined();
+  expect(await page.evaluate(()=>window.__writes)).toEqual([]);
+});
+
+test('AC-952-PREP-03 normal submissions ignore missing, foreign or ambiguous opt-ins and editing never prepares',async({page})=>{
+  for(const [query,site,edit] of [
+    ['',preparationSite],['?oaCapturePreparation=1','https://member-fixture.test'],
+    ['?oaCapturePreparation=1',preparationSite+':4443'],
+    ['?oaCapturePreparation=1&oaCapturePreparation=0',preparationSite],
+    ['?liff.state='+encodeURIComponent('https://other.invalid/?oaCapturePreparation=1'),preparationSite],
+    ['?oaCapturePreparation=1',preparationSite,true],
+  ]){
+    const submit=await preparationFixture(page,query,{site});
+    if(edit)await page.evaluate(()=>{
+      window.BookingOnsiteEditPolicy={canModifyOnline:()=>true};
+      window.__bookingBenefitFlowTest.state.editing={bookingId:'fixture-booking'};
+    });
+    expect(await submit()).toBeUndefined();
+    const writes=await page.evaluate(()=>window.__writes);
+    expect(writes).toHaveLength(1);
+    expect(writes[0].action).toBe(edit?'user.booking.update':'user.booking.create');
+  }
+});
+
+test('AC-952-PREP-04 an uncertain result never retransmits automatically or replaces the original request ID',async({page})=>{
+  const submit=await preparationFixture(page,'?oaCapturePreparation=1',{direct:true});
+  await page.evaluate(()=>{
+    window.BookingSystem.request=async(_config,_role,_token,action,payload)=>{
+      if(action==='user.booking.bootstrap')throw Error('offline');
+      window.__writes.push({action,payload});
+      throw Object.assign(Error('unknown'),{code:'API_RESPONSE_UNCERTAIN'});
+    };
+  });
+  const first=await submit('default');
+  expect(first?.value).toMatch(requestPattern);
+  await submit('已核准送出');
+  await expect(page.locator('#bookingConfirmMessage')).toContainText('目前無法確認');
+  expect((await submit()).message).toContain(first.value);
+  expect(await page.evaluate(()=>window.__writes.map(w=>w.payload.requestId))).toEqual([first.value]);
 });
