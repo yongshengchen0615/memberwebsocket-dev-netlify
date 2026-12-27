@@ -162,7 +162,8 @@ function run(root,file,originFile){
   return {source,scope:'synthetic-origin-proposals-only',cases:cases.length,misses,proposals,
     negativeChecks:Object.values(blocked).reduce((sum,n)=>sum+n,0),blocked,bookingWrites:0,notifications:0};
 }
-try{console.log(JSON.stringify(run(process.argv[2],process.argv[3],process.argv[4]),null,2));}
+module.exports={modules,fixture,now};
+if(require.main===module)try{console.log(JSON.stringify(run(process.argv[2],process.argv[3],process.argv[4]),null,2));}
 catch(error){
   const reason=/^[a-zA-Z_]+$/.test(error.message)?error.message:'invalid_input_or_runtime';
   console.error(JSON.stringify({error:reason}));

@@ -58,3 +58,20 @@ node gate.cjs runs/origin runs/probe/results.json runs/probe/origins.json > runs
 - `reader.py` 固定 [PaddleOCR 公開模型](https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_rec/tree/682f20538d8c086cb2128e5cfac775e6c4904e85) 的版本和三份檔案雜湊，Apache-2.0。OpenCV headless 4.12.0.88 與 PaddlePaddle 3.2.2 採 Apache-2.0。17 個 wheel 的 PyPI 版本、授權資訊、來源、雜湊及相容性已核對。Pillow 13.0.0 的 GHSA-rr9w-vmjp-9cg9 涉及 ImageMath，本試驗只產生 RGB 合成圖，不使用 ImageMath 或載入外來圖檔。不可沿用實驗套件至產品。Noto Sans CJK 常規、粗體檔案路徑和 SHA256 見 `fixtures.py`。本次 FreeType 2.14.3、libraqm 0.11.0。字型、套件、模型和測試輸入不得用真實個資替換。
 
 本機相關回歸在開發專案根目錄執行 `node --test MemberWebsocket-dev/tests/*.test.js`、`node --test scripts/governance-workflow.test.mjs scripts/runtime-quality.test.mjs`、`node --test MemberWebsocket-dev/tests/mobilerun*.test.js`。原件分支另執行 `node --test MemberWebsocket-dev/tests/mobilerun_normal_{origin,work}.test.js`。
+
+## AC-007　漏接後的人工處理與重讀
+
+依 [21:43 補充](https://trello.com/c/VvUBp4jq)，漏接維持待確認，保留原管理員權限和人工通知。新增 `manual.cjs`，沿用專案內 AC-ADMIN-CONFIRM 的拋棄式 PGlite 商家環境。判讀版與盲測不變。只有 `gate.cjs` 將測試資料建構函式提供給新腳本共用，重跑 988 項輸出一致。
+
+- V04–V06 各對應一筆獨立合成預約，判讀均拒絕。通知入列前為零。一般會員嘗試確認被拒。管理員透過原 `platform_admin_confirm_booking` 各成功一次，每筆只有 1 筆管理員稽核與 1 筆正確會員的待送通知，重複確認 3 次均被拒。
+- 另以取消情境重跑一次，維持取消，沒有確認通知。四例都在人工動作前先取得後續合成合法引用提案。人工動作後，從資料庫重讀狀態及通知，舊提案第二次核對和全新讀取均被拒。三次模擬已送狀態也拒絕。三輪均符合 [紀錄](recorded/manual.json)。
+- PGlite 只用來驗證既有管理員交易及通知入列。第二次查核按順序模擬，不代表同時持鎖的實機競態。另有原專案的 AC-REPLY-CONFIRM 合成 SQL 回歸，驗證成功引用一次入列、重讀不重複及 5／10 筆。此回歸與本次影像辨識未在產品接線。無實際發送或會員實收。
+
+在本分支完整 checkout 的 `validation/952-ocr` 執行以下指令。建議使用全新隔離 checkout，npm ci 只在既有測試目錄安裝專案已固定的測試套件。第一條可單獨生成八組合成雙圖查核頁。
+
+```sh
+.venv/bin/python review.py runs/probe runs/952-review.html
+(cd ../../MemberWebsocket-dev/tests/integration && npm ci --ignore-scripts --no-audit --no-fund)
+node --liftoff-only manual.cjs runs/origin runs/probe
+(cd ../../MemberWebsocket-dev/tests/integration && node --liftoff-only --test --test-name-pattern='AC-ADMIN-CONFIRM|AC-REPLY-CONFIRM' booking_notification_events.cjs mobilerun_booking_relay_sql.cjs)
+```

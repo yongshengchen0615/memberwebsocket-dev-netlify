@@ -1,0 +1,1 @@
+{"database":"ephemeral PGlite","manualCases":3,"manualOutboxRows":3,"cancelledCases":1,"cancelledConfirmationRows":0,"memberDenied":4,"duplicateManualDenied":3,"staleReadDenied":4,"freshReadDenied":4,"simulatedSentDenied":3,"externalSends":0}
