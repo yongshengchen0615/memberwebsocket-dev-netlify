@@ -68,7 +68,7 @@
       'bookingView', 'bookingDateListTitle', 'calendarMonthLabel', 'calendarGrid', 'previousMonthButton', 'nextMonthButton',
       'bookingDateList', 'bookingDateInstructions', 'bookingDatePreviewStatus', 'bookingPendingLimitNotice', 'bookingPendingLimitTitle',
       'bookingPendingLimitRecords', 'bookingPendingLimitMore', 'bookingPendingLimitRefreshStatus',
-      'bookingDateTechnicianFilter', 'bookingDateTechnicianChoices', 'bookingDateTechnicianLimit', 'bookingDateTechnicianClear',
+      'bookingDateTechnicianFilter', 'bookingDateTechnicianChoices', 'bookingDateLegacyBenefitNote', 'bookingDateTechnicianLimit', 'bookingDateTechnicianClear',
       'bookingDateCount', 'bookingDateListStatus', 'bookingTechnicianLeaveStatus', 'retryBookingDateListButton', 'bookingDateListPhone',
       'appointmentPanel', 'appointmentModalTitle', 'selectedDateSummary', 'closeAppointmentButton',
       'bookingDate', 'servicePicker', 'selectedServiceList', 'bookingList', 'bookingConfirmModal',
@@ -131,6 +131,7 @@
       closeAppointmentModal(true);
     });
 
+    window.addEventListener('business:features-changed',renderDateFilter);
     window.addEventListener('booking:restriction-changed',event=>{
       if(event.detail?.restricted&&!event.detail?.editing){
         const focus=document.activeElement;
@@ -717,6 +718,37 @@
     return [...roster.filter(t=>t.technicianId===primary),...roster.filter(t=>t.technicianId!==primary)];
   }
 
+  function renderDateStaffBenefitNote(choices) {
+    const group = choices.querySelector('[data-date-staff-group="activity"]');
+    // Older group bootstrap responses provide only the scalar designation.
+    // Keep their flat checkbox track and place the explanation outside it.
+    const legacy = !group && state.dateFilterAvailable && state.dateFilterDesignatedIds===null &&
+      Boolean(state.dateFilterDesignatedId) && [...choices.querySelectorAll('input')].some(input=>
+        input.dataset.primary==='true' && input.dataset.displayOnly!=='true');
+    const labels = [['calendar','活動優惠'],['events','票券'],['points','集點權益']]
+      .filter(([feature])=>window.BusinessContext?.allows?.(feature)===true)
+      .map(([,label])=>label);
+    const benefitNames = labels.length>1 ? labels.slice(0,-1).join('、')+'及'+labels.at(-1) : labels[0];
+    // The note explains existing benefit eligibility; it does not change the
+    // selected technicians or the member's optional-primary booking policy.
+    const text = benefitNames ? '須預約活動專屬技師，才可使用'+benefitNames+'。' : '';
+    const legacyNote = els.bookingDateLegacyBenefitNote;
+    if (legacyNote) {
+      const copy = legacy ? text : '';
+      legacyNote.hidden = !copy;
+      if (legacyNote.textContent!==copy) legacyNote.textContent=copy;
+    }
+    if (!group) return;
+    let note = group.querySelector('.booking-date-technician-benefit-note');
+    if (!text) { note?.remove(); return; }
+    if (!note) {
+      note = document.createElement('p');
+      note.className = 'booking-date-technician-benefit-note';
+      group.insertBefore(note, group.querySelector('.booking-date-technician-track'));
+    }
+    if (note.textContent!==text) note.textContent=text;
+  }
+
   function renderDateFilter() {
     if (!els.bookingDateTechnicianFilter || !els.bookingDateTechnicianChoices) return;
     const roster=visibleDateFilterRoster();
@@ -724,6 +756,7 @@
     els.bookingDateTechnicianFilter.hidden = !shown;
     if (!shown) {
       els.bookingDateTechnicianChoices.replaceChildren();
+      renderDateStaffBenefitNote(els.bookingDateTechnicianChoices);
       return;
     }
     const primary=state.dateFilterPrimaryId,designated=state.dateFilterDesignatedId;
@@ -777,6 +810,7 @@
         choices.replaceChildren(...sections);
       }else choices.replaceChildren(...roster.map(makeLabel));
     }
+    renderDateStaffBenefitNote(choices);
     for (const input of els.bookingDateTechnicianChoices.querySelectorAll('input')) {
       const displayOnly=input.dataset.displayOnly==='true';
       input.checked = !displayOnly&&(input.value===primary||state.dateFilterSelected.has(input.value));

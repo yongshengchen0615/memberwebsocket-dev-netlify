@@ -282,6 +282,7 @@ html[data-theme="dark"] .booking-day-footer .booking-day-out-of-range-notice {
 }
 .booking-date-technician-group { min-inline-size:0;max-inline-size:100%; }
 .booking-date-technician-group h4 { font-size:.88rem;margin:0 0 .25rem;color:var(--theme-text); }
+.booking-date-technician-benefit-note { margin:0 0 .35rem;min-inline-size:0;max-inline-size:100%;overflow-wrap:anywhere;font-size:.88rem;line-height:1.55;color:var(--theme-text); }
 .booking-date-technician-track { display:flex;flex-wrap:wrap;gap:.45rem;min-inline-size:0;max-inline-size:100%; }
 @media (max-width:520px){
   .booking-date-technician-track {
