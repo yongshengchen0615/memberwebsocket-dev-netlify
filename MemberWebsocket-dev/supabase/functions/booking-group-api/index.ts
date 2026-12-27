@@ -29,6 +29,8 @@ const READ_LIMIT = 90;
 const WRITE_LIMIT = 30;
 const WRITE_ACTIONS = new Set([
   "user.booking.group.create",
+  "user.booking.group.prepareOne",
+  "user.booking.group.createPrepared",
   "user.booking.group.update",
   "admin.booking.resources.settings.save",
   "admin.booking.resources.technician.save",
@@ -532,6 +534,46 @@ async function createBooking(s: SupabaseClient, i: Identity, m: any, body: Json)
   const g=await normalizeGroup(s,m,body,m.salutation || "");
   assertBookingDateWindow(g.cfg,bookingDate);
   const benefits=await validateBookingBenefitSelectionLimit(s,body.benefits);
+  // A distinct action keeps an older server from silently creating an
+  // ordinary booking. No prepared action can fall back to the split audit.
+  if (body.action==="user.booking.group.prepareOne" || body.action==="user.booking.group.createPrepared") {
+    const tenant=businessContext(), url=env("SUPABASE_URL");
+    const preview=body.action==="user.booking.group.prepareOne";
+    const stop=()=>new ApiError(409,"OA_BOOKING_NOT_BOUND","TEST 無法核對本次授權或預約內容，請停止送件並聯絡總管核對原單。");
+    const oa=env("MOBILERUN_OA_SINGLE_ACCOUNT");
+    const reminder=reminderInput(body);
+    if (url!=="https://bmwhojszsnxliekkhrka.supabase.co" || (env("SUPABASE_PUBLIC_URL")||url)!==url ||
+        env("MOBILERUN_OA_SINGLE_ENABLED")!=="true" || env("MOBILERUN_RELAY_ENABLED")!=="true" ||
+        env("MOBILERUN_OA_TRIAL_ENABLED")!=="true" || env("MOBILERUN_OA_TRIAL_CONFIRM_ENABLED")==="true" ||
+        !/^@[a-z0-9._-]{4,18}$/.test(oa) || !tenant?.id || tenant.features?.booking!==true ||
+        !tenant.isolation_verified_at || tenant.runtime_schema!=="business_"+tenant.id.replaceAll("-","") ||
+        m.line_user_id!==i.lineUserId || m.is_test_account!==false || body.testSessionToken ||
+        body.requestId!==requestId || body.reminderEnabled!==false || reminder.p_reminder_time!=="18:00:00" ||
+        g.participants.length!==1 || !g.participants[0].technicianId || g.participants[0].friendMemberId!==null ||
+        body.bookingId || benefits.length!==0 || body.contactSource && body.contactSource!=="member") throw stop();
+    const options=JSON.stringify({requestId,bookingDate,startTime:timeValue(body.startTime),
+      participants:g.participants,memberNote:asText(body.memberNote,500),benefits,
+      expectedPrices:body.expectedPrices??[],reminderEnabled:false});
+    // Use the original request's price headers for the same checks inside
+    // the tenant procedure. Never accept a tenant or actor from the body.
+    const control=createControlClient(url,env("SUPABASE_SERVICE_ROLE_KEY"),{
+      auth:{persistSession:false,autoRefreshToken:false},...bookingPriceOptions(body),
+    });
+    const args={p_tenant:tenant.id,p_actor:i.lineUserId,p_member:m.id,p_options:options};
+    if (preview) {
+      const result=await control.rpc("platform_mobilerun_oa_prepare",{...args,p_oa:oa});
+      if (result.error || result.data?.stage!=="prepared") throw stop();
+      return {stage:"prepared"};
+    }
+    const result=await control.rpc("platform_mobilerun_oa_create",{...args,p_metadata:{
+      partySize:1,requirePrimaryTechnician:g.cfg.require_primary_technician!==false,
+      primaryTechnicianId:g.primaryId,participantTechnicians:[g.participants[0].technicianId],
+    }});
+    if (result.error || !result.data?.id) throw stop();
+    const booking=await fullBooking(s,result.data.id);
+    if (booking.memberId!==m.id || booking.requestId!==requestId) throw stop();
+    return {booking};
+  }
   const r=await s.rpc("create_group_booking_with_benefits_reminder_v2", { p_member_id:m.id, p_request_id:requestId, p_booking_date:bookingDate, p_start_time:`${timeValue(body.startTime)}:00`, p_participants:g.participants, p_member_note:asText(body.memberNote,500), p_contact_source:c.source, p_contact_surname:c.surname, p_contact_salutation:c.salutation, p_contact_phone:c.phone, p_benefits:benefits, ...reminderInput(body) });
   if (r.error) throw mapDbError(r.error); const row=Array.isArray(r.data)?r.data[0]:r.data, booking=await fullBooking(s,row.id);
   await audit(s,i,"member","BOOKING_GROUP_REQUESTED","booking",row.id,{partySize:g.participants.length,requirePrimaryTechnician:g.cfg.require_primary_technician !== false,primaryTechnicianId:g.primaryId,participantTechnicians:g.participants.map((p:any)=>p.technicianId||null)});
@@ -728,6 +770,10 @@ async function route(s: SupabaseClient, i: Identity, clientType: ClientType, act
       return body.view === "day-history" ? memberDayHistory(s,m,body) : memberBootstrap(s,m,body);
     }
     if (action==="user.booking.group.slots") return slots(s,m,body);
+    if (action==="user.booking.group.prepareOne" || action==="user.booking.group.createPrepared") {
+      if (action!==body.action) throw new ApiError(400,"INVALID_INPUT","操作格式不正確。");
+      return createBooking(s,i,m,body);
+    }
     if (action==="user.booking.group.create" || action==="user.booking.group.update") {
       const updating=action==="user.booking.group.update";
       try {
@@ -786,6 +832,11 @@ serveBusiness('booking-group-api',async (req: Request) => {
     if (!action || !["member","admin"].includes(clientType)) throw new ApiError(400,"INVALID_INPUT","請求格式不正確。");
     if (clientType==="member" && !action.startsWith("user.booking.group.")) throw new ApiError(403,"CLIENT_ACTION_MISMATCH","操作端與功能不相符。");
     if (clientType==="admin" && !action.startsWith("admin.booking.resources.")) throw new ApiError(403,"CLIENT_ACTION_MISMATCH","操作端與功能不相符。");
+    if ((action==="user.booking.group.prepareOne" || action==="user.booking.group.createPrepared") &&
+        (origin!=="https://integrated-marketing-platform--memberwebsocket-dev-netlify.netlify.app" ||
+         body.testSessionToken || !asText(body.idToken,5000))) {
+      throw new ApiError(403,"OA_BOOKING_UNAVAILABLE","TEST 單筆預約未開放。");
+    }
     const supabase = db(body);
     let identity: Identity;
     if (clientType === "member") {

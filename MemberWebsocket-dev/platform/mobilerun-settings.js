@@ -27,6 +27,7 @@
   function clear() {
     if(!view)return;
     const {panel}=view;
+    view.disposeCheck?.();
     view=null;
     panel.oncancel=null;
     if(panel.open)panel.close();
@@ -98,8 +99,14 @@
     if(window.location?.origin==='https://integrated-marketing-platform--memberwebsocket-dev-netlify.netlify.app'){
       const box=node('details'),summary=node('summary','單筆預約測試前核對');
       box.className='mobilerun-section';
-      box.append(summary,node('p','僅比對已儲存的轉傳設定與點數。這裡無法驗證部署版本，也不會啟動測試。'));
+      box.append(summary,node('p','核對只會讀取已儲存的設定與點數，無法驗證部署版本，不會啟動測試。'));
       const check=button(box,'核對轉傳設定'),result=live(box);
+      const trial=node('section');
+      trial.append(node('h3','單筆測試｜僅限原總管'),node('p','取得本人逐筆授權並核對 TEST 版本後，請等本人在會員頁準備完成。無須傳送編號。關閉視窗不會撤銷授權。'));
+      const read=button(trial,'讀取本人準備編號');
+      const arm=button(trial,'啟動單筆測試'),observe=button(trial,'只觀察引用');
+      const confirm=button(trial,'確認並通知會員'),revoke=button(trial,'撤銷單筆測試');
+      box.append(trial);
       panel.insertBefore(box,form);
       let generation=0,reading=false,scopeChanged=false;
       const uuid=value=>typeof value==='string'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(value);
@@ -112,12 +119,33 @@
         names().some(field=>!field.readOnly)||enabled.checked!==routeEnabled(state.current)||
         JSON.stringify(draft())!==JSON.stringify(state.current.names);
       const stop=reason=>{result.textContent='停止核對。'+reason;};
-      const refresh=()=>{check.disabled=reading||state.busy||!state.current||scopeChanged;};
-      const invalidate=()=>{
-        generation++;refresh();
-        if(scopeChanged)stop('商家版本或授權已改變，請關閉後重新選擇商家。');
-        else result.textContent='';
+      // This dialog never receives a device permit. Bind the first attempt
+      // to one request; only a fresh positive response advances the sequence.
+      let next='',prepared='',attempted=false,pending=false;
+      const validCode=value=>typeof value==='string'&&/^BOOK-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value);
+      const refresh=()=>{
+        const busy=reading||state.busy||pending;
+        check.disabled=busy||!state.current||scopeChanged||attempted;
+        read.disabled=busy||scopeChanged||attempted||!!prepared;
+        const blocked=busy||scopeChanged||!prepared||!state.current;
+        arm.disabled=blocked||next!=='arm';
+        observe.disabled=blocked||next!=='observe';
+        confirm.disabled=blocked||next!=='confirm';
+        revoke.disabled=busy||!prepared;
       };
+      const halted='已停止。請先核對預約及通知紀錄，勿重送。';
+      const invalidate=()=>{
+        generation++;
+        next='';
+        if(prepared)attempted=true;
+        refresh();
+        if(scopeChanged)stop('商家版本或授權已改變，請關閉後重新選擇商家。');
+        else result.textContent=prepared&&box.open?halted:'';
+      };
+      const navigation=new AbortController();
+      for(const event of ['pagehide','popstate','hashchange'])
+        window.addEventListener(event,clear,{signal:navigation.signal});
+      state.disposeCheck=()=>{navigation.abort();prepared='';};
       state.syncCheck=t=>{
         if(!validShop(t)){scopeChanged=true;invalidate();}
       };
@@ -139,6 +167,7 @@
       }
       check.addEventListener('click',async()=>{
         if(check.disabled||!box.open)return;
+        next='';refresh();
         if(!validShop(tenant)||state.routeUnconfirmed||state.forceUnconfirmed)
           return stop('無法確認商家或設定版本，請重新讀取。');
         if(dirty())return stop('仍有未儲存的輸入，已保留草稿。');
@@ -151,11 +180,69 @@
           if(!liveRead())return;
           if(!validShop(tenant)||dirty()||!before||snapshot(data)!==before)
             return stop('請重新讀取，確認設定版本、單一專用聊天室及授權，且有可用點數、無保留點數。');
+          next='arm';
           const balance=data.quota.unlimited?'不限點數':'可用 '+data.quota.available+' 點';
           result.textContent='設定版本一致。1 個專用聊天室已獲授權，'+balance+'，保留 0 點。尚未核准，仍須逐筆許可並核對原件。';
         }catch{if(liveRead())stop('無法確認最新設定或授權，已保留原有輸入。');}
         finally{reading=false;refresh();}
       });
+
+      const stepScope=(seq=state.fetchSequence,turn=generation)=>()=>
+        current(seq)&&panel.open&&box.open&&turn===generation;
+      read.onclick=async()=>{
+        const active=stepScope();
+        if(read.disabled||!active())return;
+        pending=true;refresh();result.textContent='正在讀取本次準備…';
+        try{
+          const data=await request('platform.mobilerun.oa.step',{tenantId,step:'pending'},active);
+          if(!active())return;
+          if(!validCode(data?.requestId)||Object.keys(data).length!==2||
+             !['approved','armed','bound','observe','confirm'].includes(data.stage))throw Error();
+          prepared=data.requestId;
+          if(data.stage!=='approved'||!validShop(tenant)){
+            attempted=true;next='';result.textContent='僅可撤銷。'+halted;return;
+          }
+          result.textContent='已讀取本人唯一準備編號。'+(next==='arm'?'尚未啟動。':'啟動前須先核對轉傳設定。');
+        }catch{
+          if(active()){
+            attempted=true;next='';
+            result.textContent='無法核實本人準備，已停止。請由核准者查核及撤銷，勿重送。';
+          }
+        }finally{pending=false;refresh();}
+      };
+      async function runStep(step,control,question,expected,following,message){
+        const requestId=prepared,active=stepScope();
+        const ready=()=>active()&&!control.disabled&&requestId&&requestId===prepared&&
+          (step==='revoke'||(next===step&&validShop(tenant)&&!dirty()));
+        if(!ready()||!window.confirm(question)||!ready())return;
+        attempted=true;pending=true;next='';refresh();
+        result.textContent='正在處理，請勿重送。';
+        try{
+          const data=await request('platform.mobilerun.oa.step',{tenantId,requestId,step},active);
+          if(!active())return;
+          if(!data||Object.keys(data).length!==Object.keys(expected).length||
+             !Object.entries(expected).every(([key,value])=>data[key]===value)||
+             (step!=='revoke'&&(!validShop(tenant)||dirty()))){
+            result.textContent=halted;return;
+          }
+          next=following;
+          if(step==='revoke')prepared='';
+          result.textContent=message;
+        }catch{if(active())result.textContent=halted;}
+        finally{pending=false;refresh();}
+      }
+      arm.onclick=()=>runStep('arm',arm,
+        '已核對同一商家、指定會員、裝置、官方帳號與本次準備，且已取得單筆授權？只在會員送出前啟動。',
+        {stage:'armed'},'observe','已啟動。請等會員送出這一筆，親自核對原件與櫃檯的原生引用回覆。');
+      observe.onclick=()=>runStep('observe',observe,
+        '已在指定裝置和官方帳號全程核對同一筆預約原件及原生引用，沒有其他人介入？此次只觀察，不確認或通知。',
+        {stage:'observe',matched:1,confirmed:0},'confirm','觀察配對 1 筆，確認 0 筆。先核對仍待確認且沒有新增通知。');
+      confirm.onclick=()=>runStep('confirm',confirm,
+        '已複核同一原件、仍待確認且未新增通知，並已另行取得本人同意確認此筆預約及通知指定會員？此操作無法撤回。',
+        {stage:'confirm',matched:1,confirmed:1},'','已確認 1 筆。請另查通知受理紀錄及會員實收，再撤銷測試。');
+      revoke.onclick=()=>runStep('revoke',revoke,
+        '撤銷本次測試授權？已完成的預約操作或已送出的通知無法撤回。',
+        {stage:'revoked'},'','已撤銷本次測試授權，請核對紀錄。');
     }
     function updateRoomControls() {
       const locked=state.busy||!state.current;

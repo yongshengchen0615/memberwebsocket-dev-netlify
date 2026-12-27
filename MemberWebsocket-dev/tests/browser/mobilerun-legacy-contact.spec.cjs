@@ -268,7 +268,7 @@ async function preflightFixture(page,site=protectedSite){
   const f=window.fixture={tenant,data,calls:[],next:{}};
   f.open=()=>window.RootMobilerunSettings.open(document.querySelector('#relay'),async(action,body)=>{
    f.calls.push({action,body});
-   const response=structuredClone({...f.data,...f.next});
+   const response=structuredClone(action==='platform.mobilerun.oa.step'?f.steps[body.step]:{...f.data,...f.next});
    if(f.hold)await new Promise(resolve=>{f.release=resolve;});
    if(f.fail)throw Error('private synthetic detail');
    return response;
@@ -378,4 +378,141 @@ test('AC-952-ROOT-04 a previous shop cannot populate a new check, including defa
  expect(ids[2]).not.toBe(ids[0]);
  await box.locator('summary').click();
  await expect(box.getByRole('status',{includeHidden:true})).toBeEmpty();
+});
+
+async function trialFixture(page){
+ const {box,check,status}=await preflightFixture(page);
+ const requestId=await page.evaluate(()=>{
+  const requestId='BOOK-'+crypto.randomUUID();
+  fixture.steps={pending:{requestId,stage:'approved'},arm:{stage:'armed'},observe:{stage:'observe',matched:1,confirmed:0},
+   confirm:{stage:'confirm',matched:1,confirmed:1},revoke:{stage:'revoked'}};
+  return requestId;
+ });
+ await box.locator('summary').click();
+ const action=name=>box.getByRole('button',{name,exact:true});
+ const read=action('讀取本人準備編號');
+ const calls=()=>page.evaluate(()=>fixture.calls.filter(c=>c.action==='platform.mobilerun.oa.step'));
+ return {box,check,status,read,requestId,calls,arm:action('啟動單筆測試'),observe:action('只觀察引用'),
+  confirm:action('確認並通知會員'),revoke:action('撤銷單筆測試')};
+}
+
+test('AC-952-ROOT-05 require manual steps and exactly one observed match before confirming the same request',async({page})=>{
+ const {box,check,status,read,requestId,calls,arm,observe,confirm,revoke}=await trialFixture(page);
+ await expect(box.getByRole('textbox')).toHaveCount(0);
+ await expect(arm).toBeDisabled();
+ await check.click();
+ await expect(arm).toBeDisabled();
+ expect(await calls()).toHaveLength(0);
+ await read.click();
+ await expect(read).toBeDisabled();
+ const tenantId=await page.evaluate(()=>fixture.tenant.id);
+ const pending={action:'platform.mobilerun.oa.step',body:{tenantId,step:'pending'}};
+ await expect(observe).toBeDisabled();
+ await expect(confirm).toBeDisabled();
+ let agree=false;
+ const prompts=[];
+ page.on('dialog',d=>{prompts.push(d.message());return agree?d.accept():d.dismiss()});
+ await arm.click();
+ expect(await calls()).toEqual([pending]);
+ agree=true;
+ await arm.click();
+ await expect(arm).toBeDisabled();
+ await expect(read).toBeDisabled();
+ await expect(confirm).toBeDisabled();
+ agree=false;
+ await observe.click();
+ expect(prompts.at(-1)).toMatch(/原件/);
+ expect(await calls()).toHaveLength(2);
+ agree=true;
+ await observe.click();
+ await expect(status).toContainText('確認 0 筆');
+ await expect(observe).toBeDisabled();
+ agree=false;
+ await confirm.click();
+ expect(prompts.at(-1)).toMatch(/另行.*通知/);
+ expect(await calls()).toHaveLength(3);
+ agree=true;
+ await confirm.click();
+ await expect(status).toContainText('確認 1 筆');
+ await expect(status).toContainText('實收');
+ await expect(confirm).toBeDisabled();
+ await expect(check).toBeDisabled();
+ await expect(box).not.toContainText(requestId);
+ expect(await box.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+ await revoke.click();
+ await expect(status).toContainText('已撤銷');
+ await expect(revoke).toBeDisabled();
+ await expect(read).toBeDisabled();
+ expect(await calls()).toEqual([pending,...['arm','observe','confirm','revoke'].map(step=>({
+  action:'platform.mobilerun.oa.step',body:{tenantId,requestId,step}
+ }))]);
+ expect(await page.evaluate(()=>[localStorage.length,sessionStorage.length])).toEqual([0,0]);
+});
+
+test('AC-952-ROOT-06 revoke after failed preflight and stop on unmatched, malformed or uncertain observation',async({page})=>{
+ page.on('dialog',d=>d.accept());
+ const first=await trialFixture(page);
+ await page.evaluate(()=>fixture.next={mode:'shared'});
+ await first.check.click();
+ await first.read.click();
+ await expect(first.arm).toBeDisabled();
+ await first.revoke.click();
+ expect((await first.calls()).map(c=>c.body.step)).toEqual(['pending','revoke']);
+ for(const failure of [{matched:0},{matched:2},{confirmed:1},{stage:'confirm'},{permit:'never-display'},null]){
+  const {check,status,read,requestId,calls,arm,observe,confirm,revoke,box}=await trialFixture(page);
+  await check.click();
+  await read.click();
+  await arm.click();
+  await page.evaluate(patch=>{
+   if(patch)Object.assign(fixture.steps.observe,patch);
+   else fixture.fail=true;
+  },failure);
+  await observe.click();
+  await expect(status).toContainText('勿重送');
+  await expect(box).not.toContainText(/private|never-display/);
+  for(const blocked of [check,read,arm,observe,confirm])await expect(blocked).toBeDisabled();
+  await expect(revoke).toBeEnabled();
+  expect((await calls()).map(c=>c.body.step)).toEqual(['pending','arm','observe']);
+ }
+});
+
+test('AC-952-ROOT-07 discard delayed responses on edit, shop change, lost access and navigation',async({page})=>{
+ page.on('dialog',d=>d.accept());
+ for(const change of ['edit','shop','access','navigation']){
+  const {box,check,read,calls,arm,observe,confirm,revoke}=await trialFixture(page);
+  await check.click();
+  await read.click();
+  await page.evaluate(()=>{fixture.hold=true});
+  await arm.click();
+  for(const blocked of [check,read,arm,observe,confirm,revoke])await expect(blocked).toBeDisabled();
+  if(change==='edit')await page.getByRole('spinbutton').fill('5');
+  await page.evaluate(change=>{
+   if(change==='shop')RootMobilerunSettings.sync([{...fixture.tenant,id:crypto.randomUUID()}],true);
+   if(change==='access')RootMobilerunSettings.sync([fixture.tenant],false);
+   if(change==='navigation')window.dispatchEvent(new PageTransitionEvent('pagehide'));
+   fixture.release();
+  },change);
+  if(change==='edit'){
+   await expect(revoke).toBeEnabled();
+   for(const blocked of [arm,observe,confirm])await expect(blocked).toBeDisabled();
+  }else await expect(box).toHaveCount(0);
+  expect((await calls()).map(c=>c.body.step)).toEqual(['pending','arm']);
+ }
+});
+
+test('AC-952-ROOT-08 no manual identifiers, no resumed action on a previous stage or unknown pending response',async({page})=>{
+ for(const patch of [{stage:'armed'},{stage:'observe'},{stage:'confirm'},{stage:'revoked'},{stage:['approved']},
+  {requestId:'BOOK-1234567890'},{requestId:'BOOK-A0000000-0000-4000-8000-000000000000'},
+  {requestId:'BOOK-00000000-0000-1000-8000-000000000000'},{permit:'private-never-display'}]){
+  const {box,check,read,requestId,calls,arm,observe,confirm,revoke}=await trialFixture(page);
+  await check.click();
+  await page.evaluate(p=>Object.assign(fixture.steps.pending,p),patch);
+  await read.click();
+  await expect(box).not.toContainText(requestId);
+  await expect(box).not.toContainText('private-never-display');
+  for(const blocked of [check,read,arm,observe,confirm])await expect(blocked).toBeDisabled();
+  if(['armed','observe','confirm'].includes(patch.stage))await expect(revoke).toBeEnabled();
+  else await expect(revoke).toBeDisabled();
+  expect((await calls()).map(c=>c.body.step)).toEqual(['pending']);
+ }
 });

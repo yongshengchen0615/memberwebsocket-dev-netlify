@@ -11,7 +11,7 @@ const base={p_permit:permit,p_device:device},scope={...base,p_lease:lease};
 
 // Real handler, phone, raw AndroidState parser, and worker-secret comparison.
 // Only the database and HTTP transport are replaced with synthetic peers.
-async function invoke({mode='observe',write,headers={},anonymous=false,env={},claim={},deviceChange,
+async function invoke({mode='observe',write,headers={},anonymous=false,env={},claim={},deviceChange,trialPermit=permit,nativeScreen,
   deny=0,fail=0,changed=false,finish,method='POST',cross=false,budget=null,elapsed={},landing,tapResult}={}){
   const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
   const {runOaTrial}=await import('../supabase/functions/mobilerun-booking-relay/oa-trial.mjs');
@@ -50,6 +50,7 @@ async function invoke({mode='observe',write,headers={},anonymous=false,env={},cl
     if(reads.length===fail)throw Error(original);
     if(tap)return tapResult===undefined?new Response(null,{status:204}):Response.json(tapResult);
     if(!ui)return Response.json({id:device,platform:'android',state:'ready',activeTaskId:null,...deviceChange?.(reads.length)});
+    if(nativeScreen)return Response.json(nativeScreen());
     if(cross){
       if(reads.length<=4||landing==='unchanged')return Response.json(screen([row(0,2)],changed&&reads.length===4?'其他櫃檯':chat));
       const text=landing==='mismatch'?original+'乙':original;
@@ -68,7 +69,7 @@ async function invoke({mode='observe',write,headers={},anonymous=false,env={},cl
     handleRelayWebhook:()=>{log('webhook');return new Response();},
   });
   const req=new Request('https://fixture.invalid/relay?mode=confirm',{method,headers:{
-    ...(anonymous?{}:{'x-relay-worker':'synthetic-worker'}),'x-oa-trial-permit':permit,...headers},
+    ...(anonymous?{}:{'x-relay-worker':'synthetic-worker'}),'x-oa-trial-permit':trialPermit,...headers},
     ...(method==='POST'?{body:JSON.stringify({mode:'confirm',jump:true,point:{x:1,y:2},p_allow_confirm:true,p_observed:[{reference}],deviceId:randomUUID()})}:{})});
   const response=await handle(req),body=await response.text();
   assert.deepEqual(logs,[]);
@@ -208,4 +209,90 @@ test('AC-952-OA-EDGE-10 no repeat or positive proof after uncertain tap, revocat
     assert.equal(calls.filter(([name])=>name.endsWith('_jump')).length,1);
     assert.deepEqual(calls.filter(([name])=>name.endsWith('_finish')),[['mobilerun_oa_trial_finish',{...scope,p_observed:[]}]]);
   }
+});
+
+for (const [first,unanswered,title] of [
+  [1,2,'AC-952-OA-EDGE-11 interleaved A/B/C: native replies B then A never select latest C or a plain confirmation'],
+  [2,1,'AC-952-OA-EDGE-12 interleaved A/B/C: C then A then repeated C, leave B pending'],
+]) test(title,async()=>{
+  const {deliver}=await import('../supabase/functions/booking-line-notifications/delivery.ts');
+  // Same visible contact, time and service. Only the tenth display digit differs.
+  const {sources,row}=await nativeBatch(3,chat);
+  const jobs=sources.map(({reference,original},i)=>({
+    proof:{reference,messageSha256:createHash('sha256').update(original).digest('hex')},
+    recipient:'U'+'abc'[i].repeat(32),noticeId:randomUUID(),status:'pending',
+  }));
+  const text=(position,value,sent=false)=>{
+    const x=sent?380:10,y=200+position*205;
+    return native('chat_ui_row_text_message','',[x,y,x+670,y+198],[
+      native('chat_ui_message_text',value,[x+10,y+4,x+650,y+190])]);
+  };
+  const page=stage=>()=>{
+    const unrelated=row(0,7,'已安排好');
+    unrelated.children[0].children[0].text=unrelated.children[1].contentDescription='請問有停車位嗎？';
+    return screen([
+      text(0,sources[0].original,true),text(1,'今天有營業嗎？'),
+      text(2,sources[1].original,true),text(3,'請稍候'),
+      text(4,sources[2].original,true),text(5,first===2?'預約成功':'確認預約'),
+      ...(stage>=1?[row(first,6,'已幫您登記')]:[]),unrelated,
+      ...(stage>=2?[row(0,8,'預約成功')]:[]),stage===3?row(first,9,'預約成功'):text(9,'已經確認'),
+    ],chat);
+  };
+
+  // Each member has a separate scope. The real handler reads two fresh trees;
+  // RPC grants, consumed-permit responses and the notification outbox are
+  // test doubles. Assert exact observations before modeling a member dispatch.
+  const sent=[];
+  const statuses=()=>jobs.map(job=>job.status);
+  async function phase(stage,index,mode,expected){
+    const trialPermit=randomUUID(),claim={lease:randomUUID(),references:[jobs[index].proof.reference]};
+    const options={mode,trialPermit,claim,nativeScreen:page(stage),write:mode==='confirm'?'true':undefined};
+    const {calls,reads,status,body}=await invoke(options);
+    assert.equal(status,200);
+    assert.equal(reads.filter(r=>r.url.endsWith('/ui-state')).length,2);
+    assert.ok(reads.every(r=>r.method==='GET'));
+    assert.deepEqual(calls.filter(([name])=>name.endsWith('_finish')),[
+      ['mobilerun_oa_trial_finish',{p_permit:trialPermit,p_device:device,p_lease:claim.lease,p_observed:expected}],
+    ]);
+    assert.deepEqual(JSON.parse(body),{matched:expected.length,confirmed:mode==='confirm'?expected.length:0});
+    if(mode!=='confirm')return;
+    const replay=await invoke({...options,claim:null});
+    assert.equal(replay.status,409);
+    assert.deepEqual(replay.reads,[]);
+    assert.deepEqual(replay.calls,[calls[0]]);
+    const [proof]=calls.at(-1)[1].p_observed;
+    const job=jobs.find(j=>j.proof.reference===proof.reference);
+    assert.equal(job.status,'pending');
+    job.status='confirmed';
+    const result=await deliver({id:job.noticeId,channel:'member',recipient:job.recipient,attempt_count:1,
+      message_text:'【預約確認】\n預約日期：2030-01-20\n預約時間：12:20'},'synthetic',async(_,opts)=>{
+      const {to,messages}=JSON.parse(opts.body);
+      sent.push({to,count:messages.length,key:new Headers(opts.headers).get('X-Line-Retry-Key')});
+      return Response.json({});
+    });
+    assert.equal(result.accepted,true);
+    return options;
+  }
+  for(const i of [0,1,2])await phase(0,i,'observe',[]);
+  await phase(1,0,'observe',[]);
+  await phase(1,unanswered,'observe',[]);
+  await phase(1,first,'observe',[jobs[first].proof]);
+  assert.deepEqual(sent,[]);
+  assert.deepEqual(statuses(),['pending','pending','pending']);
+  const consumed=await phase(1,first,'confirm',[jobs[first].proof]);
+  assert.deepEqual(statuses(),first===1?['pending','confirmed','pending']:['pending','pending','confirmed']);
+  await phase(2,unanswered,'observe',[]);
+  await phase(2,0,'observe',[jobs[0].proof]);
+  await phase(2,0,'confirm',[jobs[0].proof]);
+  if(first===2){
+    // A fresh scan for B sees the duplicate native quote of C. A spent
+    // authorization for C must fail even if the screen has changed.
+    await phase(3,unanswered,'observe',[]);
+    const duplicate=await invoke({...consumed,nativeScreen:page(3),claim:null});
+    assert.equal(duplicate.status,409);
+    assert.deepEqual(duplicate.reads,[]);
+    assert.equal(duplicate.calls.length,1);
+  }
+  assert.deepEqual(statuses(),first===1?['confirmed','confirmed','pending']:['confirmed','pending','confirmed']);
+  assert.deepEqual(sent,[first,0].map(i=>({to:jobs[i].recipient,count:1,key:jobs[i].noticeId})));
 });

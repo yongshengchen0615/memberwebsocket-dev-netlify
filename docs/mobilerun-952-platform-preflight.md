@@ -1,4 +1,5 @@
 # #952 單筆測試前核對與實際操作缺口
+> 此為 0f5e2cb 的歷史核對紀錄。後續 TEST 限定候選請見 [單筆操作及停止條件](mobilerun-952-one-test.md)，不需使用者私下傳送編號或摘要。
 
 [原卡](https://trello.com/c/VvUBp4jq) · [508 基準](https://github.com/yongshengchen0615/memberwebsocket-dev-netlify/commit/00db782b7d51683f6566b221d36e4719baf478bb) · [已發布版本證據](https://github.com/yongshengchen0615/memberwebsocket-dev-netlify/actions/runs/52063114692)
 

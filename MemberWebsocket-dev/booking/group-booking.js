@@ -56,7 +56,7 @@
   };
 
   system.request = async function groupBookingRequest(config, clientType, idToken, action, payload = {}, options) {
-    if(window.NativeBookingPractice?.active?.()&&['user.booking.group.create','user.booking.group.update','user.booking.receipt.prepare','user.booking.receipt.finalize','user.booking.receipt.cancel'].includes(action))throw clientError('PRACTICE_WRITE_DISABLED','教學模式不會送出真實資料。');
+    if(window.NativeBookingPractice?.active?.()&&['user.booking.group.prepareOne','user.booking.group.createPrepared','user.booking.group.create','user.booking.group.update','user.booking.receipt.prepare','user.booking.receipt.finalize','user.booking.receipt.cancel'].includes(action))throw clientError('PRACTICE_WRITE_DISABLED','教學模式不會送出真實資料。');
     if (clientType !== 'member') return originalRequest(config, clientType, idToken, action, payload, options);
     state.config = config;
     state.idToken = idToken;
@@ -178,11 +178,14 @@
       return result;
     }
 
-    if (action === 'user.booking.create' || action === 'user.booking.update') {
+    if (action === 'user.booking.prepareOne' || action === 'user.booking.createPrepared' || action === 'user.booking.create' || action === 'user.booking.update') {
       if(window.NativeBookingPractice?.active?.())throw clientError('PRACTICE_WRITE_DISABLED','教學模式不會送出真實預約。');
       ensureEditingGroup(payload.bookingId);
       const participants = buildParticipants(payload.items, true);
-      const result = await groupRequest(action === 'user.booking.create' ? 'user.booking.group.create' : 'user.booking.group.update', {
+      const groupAction = action === 'user.booking.prepareOne' ? 'user.booking.group.prepareOne'
+        : action === 'user.booking.createPrepared' ? 'user.booking.group.createPrepared'
+        : action === 'user.booking.create' ? 'user.booking.group.create' : 'user.booking.group.update';
+      const result = await groupRequest(groupAction, {
         ...payload,
         items: undefined,
         participants,
@@ -335,7 +338,7 @@
     // single-person base form quote forwarded by app.js.
     const { expectedPrices: baseQuote, ...groupPayload } = payload;
     const pricePayload = state.config?.pricePublishing === true ? window.BookingPricePublishing.payload(state.config,groupPayload,state.services) : payload;
-    const isWrite = action === 'user.booking.group.create' || action === 'user.booking.group.update';
+    const isWrite = action === 'user.booking.group.prepareOne' || action === 'user.booking.group.createPrepared' || action === 'user.booking.group.create' || action === 'user.booking.group.update';
     if (isWrite && state.config?.pricePublishing === true) pricePayload.expectedPrices = state.confirmationPrices || [];
     // One transport owns scoped read sharing, write invalidation, uncertain
     // responses and revoked sessions for both single and group bookings.

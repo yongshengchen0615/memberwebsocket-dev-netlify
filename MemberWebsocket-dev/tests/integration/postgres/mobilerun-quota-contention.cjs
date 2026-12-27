@@ -1899,3 +1899,210 @@ test('PostgreSQL 17 AC-952-OA-PREARM exact member request binds in the enqueue t
  assert.equal(await q(a,"select count(*)::int v from platform_private.mobilerun_booking_relay_jobs where status='queued' and submission_binding is null"),5);
  assert.equal(await q(a,`select count(*)::int v from ${schema}.notice_outbox`),0);
 });
+
+// Isolated tenant: replace only the scheduling/catalog RPC. Keep the shipped
+// deferred audit trigger, quota, capture and scope transitions in this test.
+async function singleOaFixture(t){
+ const {a,b,peer,q,recipient,fixture:{db,other,quota}}=await supervisedOaFixture(t,0);
+ const technicianId=crypto.randomUUID(),serviceId=crypto.randomUUID(),requestId='BOOK-'+crypto.randomUUID();
+ const member=await q(a,`select id v from ${schema}.members where line_user_id=$1`,[recipient]);
+ const options={requestId,bookingDate:'2030-01-20',startTime:'19:00',participants:[{technicianId,gender:'male',
+   items:[{serviceId,quantity:1}],memberNote:'',friendMemberId:null}],memberNote:'',benefits:[],expectedPrices:[],reminderEnabled:false};
+ const metadata={partySize:1,primaryTechnicianId:technicianId,participantTechnicians:[technicianId],requirePrimaryTechnician:true};
+ await db.exec(`alter table ${schema}.members add column is_test_account boolean default false, add column salutation text default 'mr';
+  alter table ${schema}.bookings add column created_at timestamptz default clock_timestamp(),add column party_size int default 1,
+    add column service_recipient_member_id uuid,add column technician_id uuid,add column booking_date date,
+    add column member_note text,add unique(request_id);
+  alter table ${schema}.booking_audit_events alter column result set default 'success';
+  create table ${schema}.booking_technicians(id uuid,name text);
+  create table ${schema}.booking_participants(id uuid,booking_id uuid,position int,gender text,technician_id uuid);
+  create table ${schema}.booking_participant_items(id uuid,participant_id uuid,created_at timestamptz,service_title text,quantity int,service_id uuid);
+  create table ${schema}.booking_items(id uuid,booking_id uuid,created_at timestamptz,service_title text,quantity int,service_id uuid);
+  create function ${schema}.create_group_booking_with_benefits_reminder_v2(
+    text,uuid,date,time,jsonb,text,text,text,text,text,jsonb,boolean,time
+  ) returns ${schema}.bookings language plpgsql as $$
+  declare row ${schema}.bookings;
+  begin
+   insert into ${schema}.bookings(id,status,request_id,member_id,booking_date,start_at,technician_id,
+    member_note,contact_source,reminder_enabled,reminder_time,reminder_lead_hours)
+    values(gen_random_uuid(),'pending',$1,$2,$3,$3+$4,($5#>>'{0,technicianId}')::uuid,$6,$7,$12,$13,null)
+    returning * into row;
+   insert into ${schema}.booking_items values(gen_random_uuid(),row.id,now(),'合成服務',1,($5#>>'{0,items,0,serviceId}')::uuid);
+   return row;
+  end $$;`);
+ await db.exec(migrate('20261227160100_mobilerun_oa_one_scope.sql'));
+ await db.exec(migrate('20261227160200_mobilerun_oa_one_booking.sql'));
+ await db.exec(migrate('20261227160300_mobilerun_oa_one_preparation.sql'));
+ const route=(await a.query('select * from platform_private.mobilerun_destination_targets($1)',[tenant])).rows[0];
+ const device='aa76b478-5d29-4ef0-81da-f5a2ec2f5dc2';
+ const oa='@synthetic',digest=value=>require('node:crypto').createHash('sha256').update(value).digest('hex');
+ const binding=digest(['oa-one-v1','bmwhojszsnxliekkhrka',tenant,root,recipient,device,route.destination_id,route.route_epoch,oa].join('|'));
+ const pin=(minutes=15)=>q(a,`select platform_private.mobilerun_oa_one_pin($1,clock_timestamp()+make_interval(mins=>$2)) v`,[binding,minutes]);
+ const allow=(phone=device)=>q(a,'select platform_private.mobilerun_oa_one_allow($1,$2,$3,$4,$5,$6,$7,$8,$9) v',
+  [root,tenant,route.destination_id,route.route_epoch,recipient,phone,oa,requestId,digest(JSON.stringify(options))]);
+ const prepare=({shop=tenant,actor=recipient,id=member,patch={},account=oa}={})=>
+  q(b,'select public.platform_mobilerun_oa_prepare($1,$2,$3,$4,$5) v',[shop,actor,id,JSON.stringify({...options,...patch}),account]);
+ const pending=(actor=root,shop=tenant)=>q(b,'select public.platform_mobilerun_oa_pending($1,$2) v',[actor,shop]);
+ const ready=async()=>{
+  assert.equal(await pin(),true);
+  assert.deepEqual(await prepare(),{stage:'prepared'});
+  assert.deepEqual(await pending(),{requestId,stage:'approved'});
+ };
+ const step=(name,actor=root,shop=tenant,key=requestId)=>q(b,'select public.platform_mobilerun_oa_step($1,$2,$3,$4) v',[actor,shop,key,name]);
+ const create=({client=b,shop=tenant,actor=recipient,id=member,patch={}}={})=>
+  q(client,'select public.platform_mobilerun_oa_create($1,$2,$3,$4,$5) v',[shop,actor,id,JSON.stringify({...options,...patch}),metadata]);
+ return {a,b,peer,q,other,quota,member,recipient,options,metadata,pin,allow,prepare,pending,ready,step,create};
+}
+
+test('PostgreSQL 17 AC-952-ONE-DB owner scope cannot be minted by service, reused, transferred or extended after revocation',async t=>{
+ const {a,q,other,recipient,options,pin,allow,prepare,pending,step,create}=await singleOaFixture(t);
+ for(const role of ['anon','authenticated','service_role']){
+  for(const fn of ['platform_private.mobilerun_oa_one_allow(text,uuid,uuid,uuid,text,uuid,text,text,text)',
+   'platform_private.mobilerun_oa_one_pin(text,timestamptz)','platform_private.mobilerun_oa_one_unpin()',
+   'platform_private.mobilerun_oa_one_revoke()','platform_private.mobilerun_oa_one_prune()',
+   'platform_private.mobilerun_oa_one_guard(text)','platform_private.mobilerun_oa_one_reserve()'])
+   assert.equal(await q(a,"select has_function_privilege($1,$2,'execute') v",[role,fn]),false);
+  for(const fn of ['public.platform_mobilerun_oa_prepare(uuid,text,uuid,text,text)','public.platform_mobilerun_oa_pending(text,uuid)',
+   'public.platform_mobilerun_oa_step(text,uuid,text,text)','public.platform_mobilerun_oa_create(uuid,text,uuid,text,jsonb)'])
+   assert.equal(await q(a,"select has_function_privilege($1,$2,'execute') v",[role,fn]),role==='service_role');
+  for(const table of ['platform_private.mobilerun_oa_one_scope','platform_private.mobilerun_oa_one_preparation'])
+   assert.equal(await q(a,"select has_table_privilege($1,$2,'select,insert,update,delete') v",[role,table]),false);
+ }
+ assert.equal(await step('arm'),null);
+ assert.equal(await allow(),false);
+ assert.equal(await prepare(),null);
+ assert.equal(await pin(31),false);
+ assert.equal(await pin(),true);
+ assert.equal(await pin(20),false);
+ assert.equal(await allow(crypto.randomUUID()),false);
+ for(const input of [{actor:root},{shop:other},{id:crypto.randomUUID()},{account:'@other'},
+  {patch:{requestId:'BOOK-manual'}},{patch:{reminderEnabled:true}},{patch:{benefits:[{}]}},
+  {patch:{participants:[...options.participants,...options.participants]}},
+  {patch:{participants:[{...options.participants[0],friendMemberId:crypto.randomUUID()}]}}])
+  assert.equal(await prepare(input),null);
+ assert.equal(await pending(),null);
+ assert.deepEqual(await prepare(),{stage:'prepared'});
+ assert.equal(await prepare(),null);
+ assert.equal(await pending(recipient),null);
+ assert.equal(await pending(root,other),null);
+ assert.deepEqual(await pending(),{requestId:options.requestId,stage:'approved'});
+ for(const args of [['arm',recipient],['arm',root,other],['arm',root,tenant,'BOOK-'+crypto.randomUUID()],['confirm'],['observe'],['jump']])
+  assert.equal(await step(...args),null);
+ await a.query('update platform_private.super_admins set enabled=false');
+ assert.equal(await pending(),null);
+ assert.equal(await step('arm'),null);
+ await a.query('update platform_private.super_admins set enabled=true');
+ assert.deepEqual(await step('arm'),{stage:'armed'});
+ assert.deepEqual(await pending(),{requestId:options.requestId,stage:'armed'});
+ assert.equal(await step('arm'),null);
+ assert.equal(await step('revoke',recipient),null);
+ assert.deepEqual(await step('revoke'),{stage:'revoked'});
+ assert.equal(await pending(),null);
+ assert.equal(await prepare(),null);
+ assert.equal(await pin(),false);
+ assert.equal(await allow(),false);
+ assert.equal(await step('arm'),null);
+ await assert.rejects(create(),{code:'P0001',message:'OA_BOOKING_NOT_BOUND'});
+ assert.equal(await q(a,`select stage='revoked' and actor is null and member_id is null and recipient is null
+  and handle is null and request_id is null and options_hash is null and not exists(select from platform_private.mobilerun_oa_capture)
+  and not exists(select from ${schema}.bookings) v from platform_private.mobilerun_oa_one_scope`),true);
+});
+
+test('PostgreSQL 17 AC-952-ONE-DB owner cancellation before preparation blocks delayed member requests',async t=>{
+ const {a,q,pin,prepare,pending,step}=await singleOaFixture(t);
+ assert.equal(await pin(),true);
+ assert.equal(await q(a,'select platform_private.mobilerun_oa_one_unpin() v'),true);
+ assert.equal(await prepare(),null);
+ assert.equal(await pending(),null);
+ assert.equal(await step('arm'),null);
+ assert.equal(await pin(),false);
+ assert.equal(await q(a,'select count(*)::int v from platform_private.mobilerun_oa_one_scope'),0);
+});
+
+test('PostgreSQL 17 AC-952-ONE-DB exact member and reviewed options bind one booking, audit and reserved job atomically',async t=>{
+ const {a,b,peer,q,other,quota,member,recipient,options,metadata,ready,pending,step,create}=await singleOaFixture(t);
+ const denied={code:'P0001',message:'OA_BOOKING_NOT_BOUND'};
+ await ready();
+ await assert.rejects(create(),denied);
+ assert.deepEqual(await step('arm'),{stage:'armed'});
+ for(const input of [{shop:other},{actor:root},{id:crypto.randomUUID()},{patch:{startTime:'19:15'}},
+  {patch:{participants:[{...options.participants[0],technicianId:crypto.randomUUID()}]}},
+  {patch:{requestId:'BOOK-'+crypto.randomUUID()}},{patch:{reminderEnabled:true}}])await assert.rejects(create(input),denied);
+ await a.query('update platform_private.super_admins set enabled=false');
+ await assert.rejects(create(),denied);
+ await a.query('update platform_private.super_admins set enabled=true');
+ const empty=await quota(a,'unlimited-off',0);
+ assert.equal(empty.available,0);
+ await assert.rejects(create(),denied);
+ assert.equal(await q(a,`select stage='armed' and not exists(select from ${schema}.bookings)
+  and not exists(select from ${schema}.booking_audit_events) and not exists(select from platform_private.mobilerun_booking_relay_jobs)
+  and exists(select from platform_private.mobilerun_oa_capture where permit=handle and job_id is null) v
+  from platform_private.mobilerun_oa_one_scope`),true);
+ await quota(a,'increase',1,empty.revision);
+
+ // An unrelated shop's pending constraint must stay deferred. This trigger
+ // raises if the RPC accidentally uses SET CONSTRAINTS ALL IMMEDIATE.
+ const second='business_'+other.replaceAll('-','');
+ await a.query(`create function ${second}.unexpected_flush() returns trigger language plpgsql as $$
+   begin raise exception 'OTHER_TENANT_FLUSHED'; end $$;
+  create constraint trigger mobilerun_relay_member_creation after insert on ${second}.bookings
+   deferrable initially deferred for each row execute function ${second}.unexpected_flush()`);
+ await a.query('begin');
+ try{
+  await a.query(`insert into ${second}.bookings values(gen_random_uuid(),'pending')`);
+  await a.query('set local role service_role');
+  assert.ok((await create({client:a})).id);
+ }finally{await a.query('rollback');}
+ assert.equal(await q(a,`select count(*)::int v from ${schema}.bookings`),0);
+ const attempts=await Promise.allSettled([create({client:b}),create({client:peer})]);
+ assert.equal(attempts.filter(x=>x.status==='fulfilled').length,1);
+ const lost=attempts.find(x=>x.status==='rejected').reason;
+ assert.equal(lost.message,denied.message);
+ const winner=attempts.find(x=>x.status==='fulfilled').value;
+ assert.deepEqual(Object.keys(winner),['id']);
+ assert.deepEqual(await pending(),{requestId:options.requestId,stage:'bound'});
+ await assert.rejects(create(),denied);
+ assert.equal(await step('observe'),null);
+ assert.equal(await step('confirm'),null);
+ assert.equal(await q(a,`select count(*)::int v from ${schema}.bookings`),1);
+ assert.equal(await q(a,`select count(*)::int v from platform_private.mobilerun_booking_relay_jobs`),1);
+ assert.equal(await q(a,`select count(*)::int v from ${schema}.booking_audit_events`),1);
+ assert.equal(await q(a,`select s.stage='bound' and s.handle=c.permit and b.status='pending' and b.reminder_enabled is false
+   and b.member_id=$1 and b.request_id=$2 and b.technician_id=$3 and b.start_at=$4 and b.id=$5
+   and j.tenant_id=$6 and j.booking_version=b.updated_at and j.status='queued' and c.request_binding is null
+   and e.action='BOOKING_GROUP_REQUESTED' and e.actor_role='member' and e.actor_line_user_id=$7 and e.metadata=$8 v
+  from platform_private.mobilerun_oa_one_scope s join ${schema}.bookings b on b.id=s.booking_id
+  join platform_private.mobilerun_oa_capture c on c.booking_id=b.id and c.job_id=s.job_id
+  join platform_private.mobilerun_booking_relay_jobs j on j.booking_id=b.id and j.id=c.job_id
+  join ${schema}.booking_audit_events e on e.target_id=b.id::text`,
+  [member,options.requestId,metadata.primaryTechnicianId,options.bookingDate+' '+options.startTime,winner.id,tenant,recipient,metadata]),true);
+ assert.equal((await quota(a)).reserved,1);
+ assert.deepEqual(await step('revoke'),{stage:'revoked'});
+ assert.equal(await q(a,`select count(*)::int v from platform_private.mobilerun_booking_relay_jobs where status='queued'`),1);
+ assert.equal(await q(a,`select count(*)::int v from ${schema}.notice_outbox`),0);
+});
+
+for(const cleanup of ['expiry','revocation'])
+test('PostgreSQL 17 AC-952-ONE-DB a stale ordinary client cannot consume the reserved request after '+cleanup,async t=>{
+ const {a,q,member,options,ready,step,create}=await singleOaFixture(t);
+ const ordinary=key=>q(a,`select id v from ${schema}.create_group_booking_with_benefits_reminder_v2(
+  $1,$2,$3,$4,$5,'','member',null,null,null,'[]',false,'18:00')`,
+  [key,member,options.bookingDate,options.startTime,JSON.stringify(options.participants)]);
+ const denied={code:'P0001',message:'OA_BOOKING_NOT_BOUND'};
+ await ready();
+ await assert.rejects(ordinary(options.requestId),denied);
+ assert.deepEqual(await step('arm'),{stage:'armed'});
+ await assert.rejects(ordinary(options.requestId),denied);
+ assert.ok(await ordinary('BOOK-'+crypto.randomUUID()));
+ if(cleanup==='expiry'){
+  await a.query('update platform_private.mobilerun_oa_one_scope set expires_at=clock_timestamp()');
+  await assert.rejects(create(),denied);
+  assert.equal(await q(a,'select platform_private.mobilerun_oa_one_prune() v'),true);
+ }else assert.deepEqual(await step('revoke'),{stage:'revoked'});
+ assert.equal(await step('arm'),null);
+ await assert.rejects(create(),denied);
+ await assert.rejects(ordinary(options.requestId),denied);
+ assert.ok(await ordinary('BOOK-'+crypto.randomUUID()));
+ assert.equal(await q(a,`select count(*)::int v from ${schema}.bookings`),2);
+ assert.equal(await q(a,'select count(*)::int v from platform_private.mobilerun_oa_capture'),0);
+});

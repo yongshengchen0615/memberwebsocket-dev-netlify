@@ -625,6 +625,15 @@ async function preparationFixture(page,query,{site=preparationSite,direct=false}
     state.idToken='fixture-token';
     state.profile={lineUserId:'synthetic-member'};
     window.BookingGroupUI={techniciansSnapshot:()=>['synthetic-technician']};
+    window.__drafts=[];
+    const capture=window.BookingSystem.request;
+    window.BookingSystem.request=async(...args)=>{
+      if(['user.booking.prepareOne','user.booking.group.prepareOne'].includes(args[3])){
+        window.__drafts.push({action:args[3],payload:args[4]});
+        return {stage:'prepared'};
+      }
+      return capture(...args);
+    };
     window.BookingSystem.getSession=()=>({config:state.config,idToken:state.idToken});
     window.BookingSystem.requestGuard=()=>{
       const shop=state.config.business;
@@ -646,21 +655,22 @@ async function preparationFixture(page,query,{site=preparationSite,direct=false}
     };
     page.on('dialog',handler);
     try{await button.click();}finally{page.off('dialog',handler);}
+    await page.waitForFunction(()=>!window.__bookingBenefitFlowTest.state.pendingBookingWrite?.preparation?.computing);
     expect(dialogs.length).toBeLessThanOrEqual(1);
     expect(JSON.stringify(dialogs)).not.toMatch(/fixture-token|synthetic-member|synthetic-shop/);
     return dialogs[0];
   };
 }
 
-test('AC-952-PREP-01 opt-in prepares locally first and sends the identical reviewed ID only on explicit confirmation',async({page})=>{
+test('AC-952-PREP-01 opt-in prepares a single authenticated draft first and sends the identical reviewed ID only on explicit confirmation',async({page})=>{
   const injected='BOOK-11111111-1111-4111-8111-111111111111';
-  const submit=await preparationFixture(page,'?oaCapturePreparation=1&requestId='+injected);
+  const submit=await preparationFixture(page,'?oaCapturePreparation=1&requestId='+injected,{direct:true});
   const first=await submit('default');
   expect(first?.type).toBe('prompt');
   expect(first.value).toMatch(requestPattern);
   expect(first.value).not.toBe(injected);
   expect(first.message).toContain('TEST');
-  expect(first.message).toContain('私下');
+  expect(first.message).toContain('不必複製');
   const second=await submit();
   expect(second.message).toContain(first.value);
   expect(second.message).toContain('過期');
@@ -678,9 +688,9 @@ test('AC-952-PREP-01 opt-in prepares locally first and sends the identical revie
   await page.evaluate(()=>window.__bookingBenefitFlowTest.confirmBooking(true));
   const writes=await page.evaluate(()=>window.__writes);
   expect(writes).toHaveLength(1);
-  expect(writes[0].action).toBe('user.booking.create');
+  expect(writes[0].action).toBe('user.booking.createPrepared');
   expect(writes[0].payload.requestId).toBe(first.value);
-  expect(writes[0].payload.benefits).toEqual([{kind:'event',id:'E-TEST'}]);
+  expect(writes[0].payload.benefits).toEqual([]);
   expect(JSON.stringify(writes[0])).not.toMatch(/oaCapture|已核准|fixture-token|synthetic-member/);
 });
 
@@ -689,7 +699,7 @@ test('AC-952-PREP-02 same-origin LIFF direct booking requires a new preparation 
   const first=await submit('已核准送出');
   expect(first?.value).toMatch(requestPattern);
   expect(await page.evaluate(()=>window.__writes)).toEqual([]);
-  expect((await submit('default')).value).toBe(first.value);
+  expect((await submit()).value).toBe(first.value);
   await page.locator('#memberNote').fill('調整合成項目');
   const changed=await submit('default');
   expect(changed.value).toMatch(requestPattern);
@@ -731,6 +741,7 @@ test('AC-952-PREP-04 an uncertain result never retransmits automatically or repl
   const submit=await preparationFixture(page,'?oaCapturePreparation=1',{direct:true});
   await page.evaluate(()=>{
     window.BookingSystem.request=async(_config,_role,_token,action,payload)=>{
+      if(action==='user.booking.prepareOne')return {stage:'prepared'};
       if(action==='user.booking.bootstrap')throw Error('offline');
       window.__writes.push({action,payload});
       throw Object.assign(Error('unknown'),{code:'API_RESPONSE_UNCERTAIN'});
@@ -776,7 +787,7 @@ test('AC-952-PREP-05 changing the technician at the same time requires a new TES
     await review.evaluate(el=>el.classList.remove('hidden'));
   };
   await choose('first');
-  const original=await submit('default');
+  const original=await submit();
   expect(original.value).toMatch(requestPattern);
   await choose('second');
   const changed=await submit('已核准送出');
@@ -789,7 +800,9 @@ test('AC-952-PREP-05 changing the technician at the same time requires a new TES
   await submit('已核准送出');
   const writes=await page.evaluate(()=>window.__writes);
   expect(writes).toHaveLength(1);
-  expect(writes[0]).toMatchObject({action:'user.booking.group.create',payload:{
+  const drafts=await page.evaluate(()=>window.__drafts);
+  expect(drafts).toEqual([{action:'user.booking.group.prepareOne',payload:writes[0].payload}]);
+  expect(writes[0]).toMatchObject({action:'user.booking.group.createPrepared',payload:{
     requestId:changed.value,participants:[{technicianId:'second'}],
   }});
 });
@@ -832,6 +845,12 @@ test('AC-952-PREP-07 elapsed time includes both prompts and clock rollback canno
 test('AC-952-PREP-08 changes at the final prompt stop submission even with the expected answer',async({page})=>{
   for(const reason of ['technician','idle','date','note','login','pagehide','hashchange','reminder','benefits','price']){
     const submit=await preparationFixture(page,'?oaCapturePreparation=1',{direct:reason!=='benefits'});
+    if(reason==='benefits'){
+      expect(await submit('default')).toBeUndefined();
+      await expect(page.locator('#bookingBenefitSubmitMessage')).toContainText('不使用優惠');
+      expect(await page.evaluate(()=>[window.__drafts.length,window.__writes.length])).toEqual([0,0]);
+      continue;
+    }
     if(reason==='price')await page.evaluate(()=>{
       const {state}=window.__bookingBenefitFlowTest;
       state.config.pricePublishing=true;
@@ -849,7 +868,6 @@ test('AC-952-PREP-08 changes at the final prompt stop submission even with the e
         if(reason==='login')state.idToken='different';
         if(['pagehide','hashchange'].includes(reason))window.dispatchEvent(new Event(reason));
         if(reason==='reminder')els.bookingReminderLeadHours.value='1';
-        if(reason==='benefits')window.__selected=[{kind:'event',id:'E-OTHER'}];
         if(reason==='price')state.confirmationPrices[0].price++;
         return '已核准送出';
       };
@@ -865,6 +883,7 @@ test('AC-952-PREP-09 lost acknowledgement cannot be resubmitted explicitly, even
     await page.evaluate(code=>{
       window.__reads=0;
       window.BookingSystem.request=async(_cfg,_role,_token,action,payload)=>{
+        if(action==='user.booking.prepareOne')return {stage:'prepared'};
         if(action==='user.booking.bootstrap'){window.__reads++;throw Error('offline');}
         window.__writes.push({action,payload});
         throw Object.assign(Error('unknown'),{code});
@@ -905,4 +924,41 @@ test('AC-952-PREP-10 only the single technician selection can proceed and dismis
   expect(await submit('已核准送出')).toBeUndefined();
   await expect(page.locator('#bookingConfirmMessage')).toContainText('逾時');
   expect(await page.evaluate(()=>window.__writes)).toEqual([]);
+});
+
+test('AC-952-ONCE-01 private approval binds the draft and an older API cannot mistake submission for a normal create',async({page})=>{
+  const submit=await preparationFixture(page,'?oaCapturePreparation=1',{direct:true});
+  const first=await submit('default');
+  expect(await page.evaluate(()=>window.__drafts)).toEqual([{action:'user.booking.prepareOne',
+    payload:expect.objectContaining({requestId:first.value,reminderEnabled:false})}]);
+  await expect(page.locator('#bookingConfirmMessage')).toContainText('已提交草稿');
+  await expect(page.locator('#bookingConfirmMessage')).not.toContainText(first.value);
+  expect(await page.evaluate(()=>window.__writes)).toEqual([]);
+  await submit('已核准送出');
+  const writes=await page.evaluate(()=>window.__writes);
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).toMatchObject({action:'user.booking.createPrepared',payload:{requestId:first.value}});
+  expect(JSON.stringify(writes)).not.toMatch(/permit|optionsHash|idToken/);
+});
+
+test('AC-952-ONCE-02 ambiguous or malformed preparation cannot be repeated or fall back after edits',async({page})=>{
+  for (const failure of ['lost','wrong','extra','edited']) {
+    const submit=await preparationFixture(page,'?oaCapturePreparation=1',{direct:true});
+    await page.evaluate(failure=>{
+      window.BookingSystem.request=async(_config,_role,_token,action,payload)=>{
+        if(action!=='user.booking.prepareOne')return window.__writes.push({action,payload});
+        window.__drafts.push({action,payload});
+        if(failure==='lost')throw Error('offline');
+        if(failure==='extra')return {stage:'prepared',permit:'must-not-display'};
+        return {stage:failure==='wrong'?'confirmed':'prepared'};
+      };
+    },failure);
+    await submit('default');
+    if(failure!=='edited')await submit('已核准送出');
+    await page.locator('#memberNote').fill('草稿已變動');
+    await submit('default');
+    await submit('已核准送出');
+    expect(await page.evaluate(()=>[window.__drafts.length,window.__writes.length])).toEqual([1,0]);
+    await expect(page.locator('#bookingConfirmMessage')).not.toContainText('must-not-display');
+  }
 });

@@ -415,7 +415,10 @@
     "20261227102200_mobilerun_oa_native_jump.sql",
     "20261227115700_mobilerun_oa_retention.sql",
     "20261227121600_mobilerun_oa_capture_scope.sql",
-    "20261227123300_mobilerun_oa_prearm.sql"],
+    "20261227123300_mobilerun_oa_prearm.sql",
+    "20261227160100_mobilerun_oa_one_scope.sql",
+    "20261227160200_mobilerun_oa_one_booking.sql",
+    "20261227160300_mobilerun_oa_one_preparation.sql"],
   "testingOnlyFunctions": ["mobilerun-booking-relay"],
   "functions": [
     "api",

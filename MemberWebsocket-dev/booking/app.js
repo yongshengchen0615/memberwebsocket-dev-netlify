@@ -1513,7 +1513,7 @@
 
   // Keep one attempted TEST submission in this document only. A failed
   // acknowledgement must never turn an edit or a second click into a retry.
-  let attemptedPreparation = null;
+  let attemptedPreparation = null, submittedDraft = null;
   let preparationPageActive = true;
   if (prepareOaCapture) {
     for (const event of ['pagehide', 'popstate', 'hashchange']) {
@@ -1534,12 +1534,12 @@
       if (attemptedPreparation) {
         attemptedPreparation.checkScope();
         if (attemptedPreparation.member !== member) return unavailable();
-        window.prompt(`TEST 已嘗試送出，原編號僅供私下對帳，請勿重新送出。\n${attemptedPreparation.requestId}`, '');
+        window.prompt(`TEST 已嘗試送出，原編號僅供對帳，請勿分享或重新送出。\n${attemptedPreparation.requestId}`, '');
         return showConfirmMessage('TEST 請以原編號對帳，本頁不會再次送出。', 'error');
       }
       if (reminderPreference().reminderEnabled)
         return showConfirmMessage('TEST 僅限不提醒的單筆預約，本次未送出。', 'error');
-      // Start before revealing the ID. Returning from either blocking prompt
+      // Start before submitting the draft. Returning from either blocking prompt
       // must recheck both clocks. This local limit can only shorten the 120 s
       // server window, leaving 30 s for transport. It does not prove a
       // permit exists or is still valid.
@@ -1560,16 +1560,40 @@
       };
       if (!current()) return unavailable();
       if (!timely()) return expired();
+      if (preparation.computing) return;
+      if (submittedDraft && (submittedDraft !== preparation || !preparation.requestId))
+        return showConfirmMessage('TEST 已提交過準備資料，本次未送出預約。請停止重試並請總管核對或撤回。', 'error');
       if (preparation.requestId !== pending.requestId) {
-        const copied = window.prompt('僅供 TEST 測試會員使用。請複製本次編號，保留原值按確定，私下交給核准者。這一步不會送出預約。準備限時 90 秒。', pending.requestId);
+        const reviewed = window.prompt('TEST 僅限本人。按確定會提交這筆草稿供總管核對，尚不建立預約。不必複製或分享編號。準備限時 90 秒。', pending.requestId);
         if (!current()) return unavailable();
         if (!timely()) return expired();
-        if (copied !== pending.requestId) return showConfirmMessage('TEST 尚未完成準備，本次未送出。請保留原編號再確認。', '');
-        preparation.requestId = pending.requestId;
-        return showConfirmMessage('TEST 已準備，尚未送出。請等候同一編號核准後，再按送出確認。', '');
+        if (reviewed !== pending.requestId) return showConfirmMessage('TEST 尚未完成準備，本次未送出。請保留原編號再確認。', '');
+        const draft = JSON.parse(pending.fingerprint);
+        const modal = els.bookingBenefitModal.classList.contains('hidden') ? els.bookingConfirmModal : els.bookingBenefitModal;
+        // Reserve this draft before the first await. An ambiguous response
+        // requires reconciliation, never another preparation or normal write.
+        submittedDraft = preparation;
+        preparation.computing = true;
+        showConfirmMessage('TEST 正在核對草稿，尚未送出預約。', '');
+        system.request(state.config, 'member', token, 'user.booking.prepareOne', {
+          requestId:pending.requestId, bookingDate:draft.bookingDate, startTime:draft.startTime,
+          items:draft.items, memberNote:draft.memberNote, benefits:draft.benefits,
+          ...(draft.reviewedPrices ? {pricePublishing:true,expectedPrices:draft.reviewedPrices} : {}),
+          reminderEnabled:false,
+        }).then(result => {
+          if (!current() || modal.classList.contains('hidden')) return unavailable();
+          if (!timely()) return expired();
+          if (result?.stage !== 'prepared' || Object.keys(result).length !== 1) throw Error();
+          preparation.requestId = pending.requestId;
+          showConfirmMessage('TEST 已提交草稿，尚未送出預約。請等候總管核准後，再按送出確認。', '');
+        }).catch(() => {
+          if (sameSession() && !modal.classList.contains('hidden'))
+            showConfirmMessage('TEST 無法確認草稿，本次未送出預約。請停止重試並請總管核對或撤回。', 'error');
+        }).finally(() => { preparation.computing = false; });
+        return;
       }
       const answer = window.prompt(`TEST 本次編號\n${pending.requestId}\n請核對編號。未核准或已過期請取消。確認核准仍有效，請輸入「已核准送出」才會送出預約。`, '');
-      if (!current() || preparation.requestId !== pending.requestId) return unavailable();
+      if (!current() || submittedDraft !== preparation || preparation.requestId !== pending.requestId) return unavailable();
       if (!timely()) return expired();
       if (answer !== '已核准送出') return showConfirmMessage('TEST 本次未送出。請確認核准仍有效。', '');
       attemptedPreparation = preparation;
@@ -1689,6 +1713,8 @@
     const modifying = Boolean(state.editing);
     const preparing = !modifying && prepareOaCapture;
     if (preparing && attemptedPreparation) return confirmPreparedBooking(null, useBenefits);
+    if (preparing && benefits.length)
+      return showConfirmMessage('TEST 單筆預約不使用優惠。本次未送出，請選擇不使用優惠。', 'error');
     // Include the same ordered assignments as group.create only for the TEST approval.
     // An older picker cannot prove which technicians the operator reviewed.
     const technicians = preparing ? window.BookingGroupUI?.techniciansSnapshot?.() : undefined;
@@ -1711,7 +1737,7 @@
     els.submitBookingButton.disabled = true;
     clearConfirmMessage();
     try {
-      const result = await window.BookingSystem.request(state.config, 'member', state.idToken, state.editing ? 'user.booking.update' : 'user.booking.create', {
+      const result = await window.BookingSystem.request(state.config, 'member', state.idToken, state.editing ? 'user.booking.update' : preparing ? 'user.booking.createPrepared' : 'user.booking.create', {
         bookingId: state.editing?.bookingId,
         expectedUpdatedAt: state.editing?.updatedAt,
         requestId,
