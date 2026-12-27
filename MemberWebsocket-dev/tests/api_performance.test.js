@@ -205,6 +205,77 @@ test('empty active cards skip identity lookup and issuance', async () => {
   assert.equal(db.calls.filter(c => c.table === 'point_cards').length, 1);
   assert.equal(db.calls.filter(c => c.table === 'issue_eligible_point_tickets_for_member').length, 0);
 });
+test('AC-455-POINT-01: one point-card read supplies active issuance IDs, balances and history without leaking row IDs', async () => {
+  const second = { ...card, id:'row-B', card_id:'SECOND', title:'Second' };
+  const rows = {
+    point_cards: [second, { ...card, id:'row-draft', card_id:'DRAFT', status:'draft' }, card],
+    point_balances: [...fixture.point_balances, {member_id:member.id, point_card_id:second.id, stamps:14}],
+    point_tickets: [...fixture.point_tickets,
+      {member_id:member.id, point_card_id:second.id, ticket_id:'HISTORY-B', status:'used'},
+      {member_id:member.id, point_card_id:'row-draft', ticket_id:'DRAFT-ONLY', status:'used'},
+      {member_id:'other', point_card_id:second.id, ticket_id:'OTHER-MEMBER', status:'available'}],
+  };
+  const db = database({rows});
+  const result = await api().handleAction(db,identity,'user.pointcard.bootstrap',{memberId:'other'});
+  const issued = db.calls.filter(c => c.table === 'issue_eligible_point_tickets_for_member');
+  assert.equal(issued.length,1);
+  assert.equal(issued[0].args.p_member_id,member.id);
+  assert.deepEqual(Array.from(issued[0].args.p_point_card_ids),[second.id,card.id]);
+  assert.deepEqual(Array.from(result.cards, c => [c.cardId,c.stamps]),[['SECOND',14],['CARD',5]]);
+  assert.equal(result.cardDetails.CARD.tickets[0].ticketId,'AVAILABLE');
+  assert.equal(result.cardDetails.SECOND.tickets.length,0);
+  assert.deepEqual(Array.from(result.history, t => [t.ticketId,t.cardTitle]),[['USED','Card'],['HISTORY-B','Second']]);
+  assert.doesNotMatch(JSON.stringify(result),/card-uuid|row-B|row-draft|DRAFT-ONLY|OTHER-MEMBER/);
+  assert.equal(db.calls.filter(c => c.table === 'point_cards').length,1);
+});
+test('AC-455-POINT-02: detail keeps the original card identity for this read and reloads it on the next request', async () => {
+  const context = api(),cards = [card];
+  const rows = {point_cards:cards, point_balances:[...fixture.point_balances,
+    {member_id:member.id,point_card_id:'replacement',stamps:32}]};
+  const fetched = Promise.withResolvers();
+  const db = database({rows,hold:(table,columns) => {
+    if (table !== 'point_cards' || columns !== '*') return false;
+    fetched.resolve();
+    return true;
+  }});
+  const detail = client => context.handleAction(client,identity,'user.pointcard.detail',{cardId:'CARD'});
+  const first = detail(db);
+  await fetched.promise;
+  cards.splice(0,1,{...card,id:'replacement',title:'Replacement'});
+  db.releases.shift()();
+  const a = await first,b = await detail(database({rows}));
+  assert.deepEqual([a.detail.card.title,a.detail.card.stamps],['Card',5]);
+  assert.deepEqual([b.detail.card.title,b.detail.card.stamps],['Replacement',32]);
+  assert.equal(db.calls.filter(c => c.table === 'point_cards').length,1);
+});
+test('AC-455-POINT-03: same public code stays local to each concurrent shop and admin still sees drafts', async () => {
+  const context = api(),shops = ['east','west'].map((id,i) => database({rows:{
+    point_cards:[{...card,id,title:id},{...card,id:id+'-draft',card_id:'HIDDEN',status:'draft'}],
+    point_balances:[{member_id:member.id,point_card_id:id,stamps:i+1}],
+  }}));
+  const results = await Promise.all(shops.map(db => context.pointBootstrap(db,member)));
+  for (const [i,db] of shops.entries()) {
+    const issued = db.calls.find(c => c.table === 'issue_eligible_point_tickets_for_member');
+    assert.deepEqual(Array.from(issued.args.p_point_card_ids),[i===0?'east':'west']);
+    assert.equal(results[i].cardDetails.CARD.card.stamps,i+1);
+    assert.equal(results[i].cards.length,1);
+    const settings = await context.adminCards(db);
+    assert.deepEqual(Object.keys(settings).sort(),['cards','tickets']);
+    assert.deepEqual(Array.from(settings.cards,c=>c.status),['active','draft']);
+    assert.equal(db.calls.filter(c => c.table === 'point_cards').length,2);
+  }
+});
+test('AC-455-POINT-04: no issuance after a failed settings read or a disabled detail request',async()=>{
+  const context = api();
+  for (const errorTable of ['point_cards','point_card_rewards','ticket_templates']){
+    const db = database({errorTable});
+    await assert.rejects(context.pointBootstrap(db,member),{code:'DATABASE_ERROR'});
+    assert.equal(db.calls.some(c=>c.table==='issue_eligible_point_tickets_for_member'),false);
+  }
+  const db=database({rows:{members:[{...member,status:'disabled'}]}});
+  await assert.rejects(context.handleAction(db,identity,'user.pointcard.detail',{cardId:'CARD'}),{code:'MEMBER_DISABLED'});
+  assert.ok(db.calls.every(c=>c.table==='members'));
+});
 test('AC-455-EVENT-01: one projected tier read covers the member, owned, used and transferred tickets', async () => {
   const tiers = [
     {tier_key:'general',tier_label:'一般',required_service_minutes:0,style_key:'rose',event_tickets_per_day:4},
