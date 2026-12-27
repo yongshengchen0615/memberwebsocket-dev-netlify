@@ -149,7 +149,8 @@ declare
 begin
  -- A failed attempt may carry no pixels at all. In that case this is an
  -- attempt timestamp only. Do not expose a successful capture or quote.
- if p_result='failed' and p_first is null and p_second is null and p_jump_at is null and p_second_at is null then
+ if p_result='failed' then
+  if p_first is not null or p_second is not null or p_jump_at is not null or p_second_at is not null then return false;end if;
   p_first_at:=coalesce(p_first_at,clock_timestamp());
  elsif not platform_private.mobilerun_recognition_crop(p_first) then return false;end if;
  if p_operation is null or p_result is null or p_result not in ('confirmed','review','failed')
@@ -288,7 +289,7 @@ begin
    history:=history||item;
    continue;
   end if;
-  item:=item||jsonb_build_object('missing',case when e.incomplete then 'second' end,
+  item:=item||jsonb_build_object('missing',case when e.result='failed' then 'first' when e.incomplete then 'second' end,
    'expiresAt',floor(extract(epoch from e.deadline)*1000)::bigint);
   if p_operation is not null then
    return jsonb_build_object('tenantId',p_tenant)||item||

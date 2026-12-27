@@ -59,6 +59,8 @@ class TrustedSource(Protocol):
     Requires independent native identifiers, direction, same-frame attestation and
     pre-export masking of both UI and pixels. Stock SDK cannot supply these.
     """
+    def lookup(self, task_id: str) -> dict | None: ...
+    def begin(self, permit) -> bool: ...
     def origin(self, permit) -> Origin | None: ...
     def masked_access(self, permit) -> bool: ...
     def current(self, permit) -> bool: ...
@@ -95,7 +97,7 @@ class _Device:
         data = response.json()
         _check(response.status_code == 200 and data.get('id') == self.id and
                data.get('platform') == 'android' and data.get('state') == 'ready' and
-               'activeTaskId' in data and data['activeTaskId'] is None, 'not_idle')
+               'activeTaskId' in data and data['activeTaskId'] in (None, ''), 'not_idle')
 
     async def _tree(self, *, filter):
         response = self.sdk.devices.state.with_raw_response.ui(self.id, filter=filter)

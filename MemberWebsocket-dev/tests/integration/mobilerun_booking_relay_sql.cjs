@@ -3049,13 +3049,24 @@ test('AC952-RECOGNITION-DB current root, paired crops, cancellation and exactly 
   assert.equal(await complete(),false);
   await db.query("update platform_private.mobilerun_booking_relay_lanes set lease_until=clock_timestamp()+interval '45 seconds' where tenant_id=$1",[t.id]);
   const failed=crypto.randomUUID(),missing=crypto.randomUUID(),op=crypto.randomUUID();
+  assert.equal(await complete({operation:failed,result:'failed'}),false,'an unverified read must not include pixels');
   assert.equal(await complete({operation:failed,result:'failed',a:null,b:null}),true);
+  const unavailable=await evidence(failed);
+  assert.deepEqual([unavailable.missing,unavailable.first,unavailable.second,unavailable.noticeStatus],['first',null,null,null]);
   assert.equal(await complete({operation:missing,result:'review',b:null}),true);
   assert.equal(await complete({operation:missing}),false);
   const partial=await evidence(missing);
   assert.deepEqual([partial.missing,partial.first,partial.second,partial.noticeStatus],['second',null,null,null]);
   assert.equal((await h.state(booking)).status,'pending');
   assert.deepEqual(await memberNotices(),[]);
+  await db.exec('begin');
+  try{
+   await db.exec(`alter table ${s}.bookings disable trigger bookings_enqueue_line_notification`);
+   assert.equal(await complete({operation:op}),false,'missing canonical member notice rolls back the booking and audit');
+   assert.equal((await h.state(booking)).status,'pending');
+   assert.deepEqual(await memberNotices(),[]);
+   assert.equal(await evidence(op),null);
+  }finally{await db.exec('rollback');}
   assert.equal(await complete({operation:op}),true);
   assert.equal(await complete({operation:op}),false);
   assert.equal(await complete(),false);

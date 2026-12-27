@@ -22,7 +22,7 @@ async function editor(page){
    const image=n=>({width:480,height:120,rgb:btoa(String.fromCharCode(n).repeat(480*120*3))});
    const items=[null,'second',null,'first'].map((missing,i)=>({
      operationId:'70000000-0000-4000-8000-00000000000'+i,missing,
-     result:i===0?'confirmed':i===2?'failed':'review',noticeStatus:i===0?'accepted':null,
+     result:i===0?'confirmed':i===3?'failed':'review',noticeStatus:i===0?'accepted':null,
      notifiedAt:i===0?'2026-12-26T13:00:10Z':null,capturedAt:Date.UTC(2026,11,26,13,0)-1000*i,
      expiresAt:Date.now()+60000
    }));
@@ -98,7 +98,7 @@ for(const width of [320,768,1280])test('AC952-UI-01 paired review is private, re
  await picker.selectOption('2');
  await expect(pixels).toHaveCount(2);
  expect(await values()).toEqual([120,160]);
- await expect(section.locator('.mobilerun-recognition-result')).toHaveText(/未能確認.*無通知紀錄/);
+ await expect(section.locator('.mobilerun-recognition-result')).toHaveText(/待確認.*無通知紀錄/);
  expect((await calls()).slice(1).map(c=>c.params.operationId)).toEqual([undefined,operation(0),operation(1),operation(3),operation(2)]);
  expect(await page.evaluate(()=>[localStorage.length,sessionStorage.length])).toEqual([0,0]);
  await pixels.first().evaluate(c=>{window.oldCrop=c;});

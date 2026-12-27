@@ -66,7 +66,7 @@ Deno.serve(async request => {
     const recognitionCall=(p_lease:string,p_action:string,p_job:string|null=null,p_data:Record<string,unknown>|null=null)=>
       rpc('mobilerun_recognition_worker',{p_tenant:id,p_lease,p_action,p_job,p_data});
     const endpoint=Deno.env.get('MOBILERUN_TEST_READER_URL');
-    const recognition=trialEnabled||!endpoint?null:recognitionWorker({
+    const recognition=trialEnabled||!endpoint||work.readerRequired!==true?null:recognitionWorker({
       deviceHint,worker:recognitionCall,
       request:recognitionTransport(endpoint,Deno.env.get('MOBILERUN_RELAY_WORKER_SECRET')),
     });

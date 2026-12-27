@@ -89,9 +89,11 @@ test('AC952-SETTINGS-02 never mix images, expose private metadata or serve stale
   assert.equal(res.status,404);
   assert.doesNotMatch(JSON.stringify(res.payload),/AQID|BwQD|rgb/);
  }
- const marker={tenantId,...item,result:'failed',missing:'second',noticeStatus:null,first:null,second:null};
- const missing=await send('evidence',{operationId},{result:{...marker,first,second}});
- assert.deepEqual(missing.payload,{ok:true,data:marker});
+ for(const [result,missing] of [['failed','first'],['review','second']]){
+  const marker={tenantId,...item,result,missing,noticeStatus:null,first:null,second:null};
+  const response=await send('evidence',{operationId},{result:{...marker,first,second}});
+  assert.deepEqual(response.payload,{ok:true,data:marker});
+ }
  for(const result of [{tenantId,items:[item,item],history:[]},{tenantId,items:[item],history:[item]},
    {tenantId,items:[],history:[{...historical,capturedAt:Date.now()-8*86400000}]}]){
   assert.equal((await send('evidence',{},{result})).status,404);

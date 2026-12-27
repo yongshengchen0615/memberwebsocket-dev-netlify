@@ -281,6 +281,18 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(self.observe()['reason'], 'navigation_unavailable')
         self.assertEqual(self.fake.reads, 0)
 
+    def test_sdk_empty_active_task(self):
+        original_send = self.fake.send
+
+        def idle(client, request, *args, **kw):
+            response = original_send(client, request, *args, **kw)
+            if request.url.path.endswith(self.scope['deviceId']):
+                return httpx.Response(200, json={**response.json(), 'activeTaskId': ''}, request=request)
+            return response
+
+        self.fake.send = idle
+        self.assertEqual(self.observe()['status'], 'observed')
+
     def test_busy_device_and_unverified_reply_id(self):
         original_send = self.fake.send
         def busy(client, request, *args, **kw):

@@ -26,7 +26,7 @@ function metadata(row,now,history=false){
   const {operationId,capturedAt,expiresAt,result,missing,noticeStatus,notifiedAt}=row;
   if(!Number.isSafeInteger(capturedAt)||capturedAt<=0||capturedAt>now||
     (history?now-capturedAt>=7*86400000:!Number.isSafeInteger(expiresAt)||expiresAt<=now||expiresAt-capturedAt>120000)||
-    (!history&&(![null,'second'].includes(missing)||(result==='confirmed'&&missing!==null)))||
+    (!history&&!(result==='failed'?missing==='first':missing===null||result==='review'&&missing==='second'))||
     !['confirmed','review','failed'].includes(result)||
     ![null,'pending','sending','failed','skipped','accepted'].includes(noticeStatus)||
     (result!=='confirmed'&&noticeStatus!==null))return null;

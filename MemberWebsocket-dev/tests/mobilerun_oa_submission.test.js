@@ -8,6 +8,7 @@ const permit='62538ccb-c582-4128-9da8-32845b6df982';
 // Exercise the real Edge adapter and phone formatter. All RPCs and device I/O
 // end inside this fixture. An HTTP acknowledgement is not a delivery receipt.
 async function dispatch({kind='created',ref=reference,frontdesk=true,contact=true,scenario='ok',flags={},capture=permit}={}){
+  const {recognitionWorker,recognitionTransport}=await import('../supabase/functions/mobilerun-booking-relay/recognition.mjs');
   const {relayTick}=await import('../supabase/functions/mobilerun-booking-relay/queue.mjs');
   const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
   const env={SUPABASE_URL:'https://bmwhojszsnxliekkhrka.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'mock',
@@ -19,7 +20,7 @@ async function dispatch({kind='created',ref=reference,frontdesk=true,contact=tru
   let lease=randomUUID();
   const tenant=randomUUID(),tasks=[],writes=[],logs=[],checks=[],forwarded=[];
   const db={rpc:async(name,args)=>{
-    if(name==='mobilerun_relay_next_work')return {data:{tenantId:tenant}};
+    if(name==='mobilerun_relay_next_work')return {data:{tenantId:tenant,readerRequired:scenario==='reader'}};
     if(name==='mobilerun_relay_acquire_work')return {data:{lease}};
     if(name==='mobilerun_relay_worker'&&args.p_action==='snapshot')return {data:{phase:'owned',queued:1}};
     if(name==='mobilerun_relay_worker'&&args.p_action==='claim')return {data:job};
@@ -40,7 +41,7 @@ async function dispatch({kind='created',ref=reference,frontdesk=true,contact=tru
   let handle;
   require('node:vm').runInNewContext(script,{
     Deno:{env:{get:k=>env[k]},serve:fn=>{handle=fn;}},Response,crypto,TextEncoder,console:{info:line=>logs.push(line)},
-    createClient:()=>db,relayTick,mobilerunPhone:options=>mobilerunPhone({...options,fetchImpl:async(url,opts)=>{
+    createClient:()=>db,recognitionWorker,recognitionTransport,relayTick,mobilerunPhone:options=>mobilerunPhone({...options,fetchImpl:async(url,opts)=>{
       if(opts.method==='GET')return Response.json({id:options.deviceId,platform:'android',state:'ready',activeTaskId:null});
       forwarded.push(opts.body);
       tasks.push(JSON.parse(opts.body).task);
@@ -158,4 +159,23 @@ test('AC-952-OA-07 one worker and one chat cannot carry a permit to the next cla
   assert.deepEqual(second.writes,[['mobilerun_relay_worker',{p_tenant:second.tenant,p_action:'record_task',
     p_lease:second.lease,p_job:second.job.id,p_value:'fixture-task'}]]);
   assert.equal(digest.mock.callCount(),1);
+});
+
+test('AC-952-NORMAL ordinary submissions only bind comparators during a protected reader window',async()=>{
+ const flags={MOBILERUN_TEST_READER_URL:'https://test.invalid/internal/line-reply',MOBILERUN_RELAY_WORKER_SECRET:'fixture-'.repeat(5)};
+ const {writes,tasks,checks}=await dispatch({flags,scenario:'reader'});
+ assert.deepEqual(checks,[]);
+ assert.equal(tasks.length,1);
+ assert.equal(writes.length,1);
+ assert.equal(writes[0][0],'mobilerun_recognition_worker');
+ const {p_action,p_data}=writes[0][1];
+ assert.equal(p_action,'record');
+ assert.equal(p_data.replyReference,reference);
+ assert.equal(p_data.taskId,'fixture-task');
+ assert.match(p_data.messageSha256,/^[0-9a-f]{64}$/);
+ assert.doesNotMatch(JSON.stringify(writes),/合成會員|0900000000|測試項目|合成官方櫃檯/);
+ for(const opts of [{},{kind:'cancelled',scenario:'reader'}]){
+   const ordinary=await dispatch({flags,...opts});
+   assert.equal(ordinary.writes[0][1].p_action,'record_task');
+ }
 });
