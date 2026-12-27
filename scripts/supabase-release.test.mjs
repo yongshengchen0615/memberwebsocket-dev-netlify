@@ -76,7 +76,8 @@ test('AC-006 SQL failure/unknown POST result never deploys Edge and provider bod
       if (options.method === 'GET') return Response.json({ id: 'dbuquirnaskrwcamdxki', status: 'ACTIVE_HEALTHY' });
       writes.push(url); return fail();
     };
-    await assert.rejects(deployBackend({ root: f.root, branch: 'master', sha, token: 'secret-token', fetchImpl, deployFunction: async name => edge.push(name) }), error => !/SECRET/.test(error.message) && /DATABASE/.test(error.message));
+    await assert.rejects(deployBackend({ root: f.root, branch: 'master', sha, token: 'secret-token',
+    beforeProductionWrite: async () => {}, fetchImpl, deployFunction: async name => edge.push(name) }), error => !/SECRET/.test(error.message) && /DATABASE/.test(error.message));
     assert.equal(writes.length, 1, 'a mutation with unknown outcome must not be retried');
     assert.deepEqual(edge, []);
   }
@@ -93,8 +94,10 @@ test('AC-006 backend completes only after verified project, committed SQL and ev
     assert.match(JSON.parse(options.body).query, /pg_advisory_xact_lock/);
     return Response.json([]);
   };
-  const result = await deployBackend({ root: f.root, branch: 'master', sha, token: 'private', fetchImpl, deployFunction: async name => order.push(name) });
-  assert.deepEqual(order, ['GET', 'POST', 'POST', 'api', 'GET']);
+  const result = await deployBackend({ root: f.root, branch: 'master', sha, token: 'private',
+    beforeProductionWrite: async commit => { assert.equal(commit, sha); order.push('guard'); },
+    fetchImpl, deployFunction: async name => order.push(name) });
+  assert.deepEqual(order, ['GET', 'guard', 'POST', 'POST', 'guard', 'api', 'GET']);
   assert.equal(result.sha, sha);
   assert.equal(result.status, 'backend-ready');
   assert.doesNotMatch(JSON.stringify(result), /private/);
@@ -143,6 +146,7 @@ test('AC-006 failed Edge deployment does not produce a backend-ready result', as
   const f = fixture(t);
   let functionsRead = false;
   await assert.rejects(deployBackend({ root: f.root, branch: 'master', sha, token: 'token',
+    beforeProductionWrite: async () => {},
     fetchImpl: async (url, options) => {
       if (url.endsWith('/functions')) { functionsRead = true; return Response.json([]); }
       return options.method === 'GET' ? Response.json({ id: 'dbuquirnaskrwcamdxki', status: 'ACTIVE_HEALTHY' }) : Response.json([]);
@@ -158,6 +162,7 @@ test('AC-006 missing committed ledger or inactive Edge status prevents release r
     const planned = loadReleasePlan(f.root).migrations;
     let deploys = 0;
     await assert.rejects(deployBackend({ root: f.root, branch: 'master', sha, token: 'token',
+      beforeProductionWrite: async () => {},
       fetchImpl: async (url, options) => {
         if (url.endsWith('/functions')) return Response.json([{ slug: 'api', version: 2, status: 'INACTIVE', verify_jwt: false }]);
         if (options.method === 'GET') return Response.json({ id: 'dbuquirnaskrwcamdxki', status: 'ACTIVE_HEALTHY' });
@@ -177,4 +182,21 @@ test('AC-001 wrong project identity prevents every write', async t => {
 
 test('migration SQL refuses invalid release identities', () => {
   assert.throws(() => migrationSQL({ migrations: [] }, 'bad'), /COMMIT/);
+});
+
+test('production stops at the first changed proof, before SQL or the next Edge write', async t => {
+  const f = fixture(t);
+  for (const stopAt of [1, 2]) {
+    let checks = 0;
+    const writes = [];
+    await assert.rejects(deployBackend({ root: f.root, branch: 'master', sha, token: 'fixture',
+      beforeProductionWrite: async () => { if (++checks === stopAt) throw new Error('RELEASE_STOP_DEPLOY_CHANGED'); },
+      fetchImpl: async (url, options) => {
+        if (options.method === 'GET') return Response.json({ id: 'dbuquirnaskrwcamdxki', status: 'ACTIVE_HEALTHY' });
+        if (!JSON.parse(options.body).read_only) writes.push('sql');
+        return Response.json([]);
+      }, deployFunction: async () => writes.push('edge'),
+    }), /RELEASE_STOP_DEPLOY_CHANGED/);
+    assert.deepEqual(writes, stopAt === 1 ? [] : ['sql']);
+  }
 });

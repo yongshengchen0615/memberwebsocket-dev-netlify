@@ -28,17 +28,36 @@ jobs:
   recovery_ticket:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master'
     uses: ./.github/workflows/test-memberwebsocket-ticket-policy.yml
+  production_gate:
+    if: github.ref == 'refs/heads/master' && github.run_attempt == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      environment_id: ${{ steps.protection.outputs.environment_id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - id: protection
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/production-release-guard.mjs preflight
   publish:
-    needs: [recovery_member, recovery_netlify, recovery_ticket]
+    environment: production
+    needs: [recovery_member, recovery_netlify, recovery_ticket, production_gate]
     if: >-
       ${{ !cancelled() && github.ref == 'refs/heads/master' &&
+          github.run_attempt == '1' && needs.production_gate.result == 'success' &&
           (github.event_name != 'workflow_dispatch' ||
            (needs.recovery_member.result == 'success' && needs.recovery_netlify.result == 'success' && needs.recovery_ticket.result == 'success')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
+      REVIEW_ENVIRONMENT_ID: ${{ needs.production_gate.outputs.environment_id }}
       NETLIFY_SITE_ID: 196e1d2c-8216-4ba8-aeb9-1706660adc2b
-      NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
@@ -55,6 +74,7 @@ jobs:
           version: 2.122.1
       - name: Require backend and frontend release credentials before any mutation
         env:
+          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN_PRODUCTION }}
         shell: bash
         run: |
@@ -87,10 +107,12 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - name: Require authorized Netlify deployment credentials
+        env:
+          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
         shell: bash
         run: |
           if [ -z "${NETLIFY_AUTH_TOKEN:-}" ]; then
-            echo '::error::NETLIFY_AUTH_TOKEN is unavailable. Configure it as a GitHub Repository Actions Secret (not a GitHub variable or a Netlify site environment variable). If set after an earlier run, start a new workflow run. The site bundle artifact is ready but production was not published.'
+            echo '::error::NETLIFY_AUTH_TOKEN is unavailable. Stop and verify independently approved production Environment credentials. Do not rerun. The site bundle artifact is ready but production was not published.'
             exit 1
           fi
       - name: Wait for all established CI on this exact master commit
@@ -108,10 +130,15 @@ jobs:
           done
           echo '::error::Required CI did not finish; master was not published'
           exit 1
+      - name: Verify independent review, exact release and previous deploy
+        env:
+          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+        run: node scripts/production-release-guard.mjs before
       - name: Verify the five retired endpoints before mutating production
         run: node scripts/verify-retired-endpoints.mjs --production
       - name: Deploy exact-SHA production database and explicit Edge Functions
         env:
+          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN_PRODUCTION }}
         shell: bash
         run: |
@@ -120,13 +147,19 @@ jobs:
           test "$current" = "$GITHUB_SHA"
           node scripts/supabase-release.mjs --deploy
       - name: Publish the verified bundle to the existing Netlify production site
+        env:
+          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
           current=$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/master" --jq ' .object.sha')
           test "$current" = "$GITHUB_SHA"
-          npx --yes netlify-cli@23.11.0 deploy --prod --no-build --dir=dist --site="$NETLIFY_SITE_ID" --message="verified-master-$GITHUB_SHA"
+          node scripts/production-release-guard.mjs before
+          npx --yes netlify-cli@23.11.0 deploy --prod --no-build --dir=dist --site="$NETLIFY_SITE_ID" --message="verified-master-$GITHUB_SHA" --json < /dev/null > "$RUNNER_TEMP/production-deploy.json"
+          node scripts/production-release-guard.mjs after "$RUNNER_TEMP/production-deploy.json"
       - name: Confirm published page and JS contain the same fix
+        env:
+          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
@@ -145,6 +178,7 @@ jobs:
               if grep -Fq 'bookingById' /tmp/verified-overview.js; then js_ok=1; fi
             fi
             if [[ "$html_ok" == 1 && "$js_ok" == 1 && "$version_ok" == 1 ]]; then
+              node scripts/production-release-guard.mjs after "$RUNNER_TEMP/production-deploy.json"
               echo "Published production site matches master $GITHUB_SHA (attempt $attempt)"
               exit 0
             fi

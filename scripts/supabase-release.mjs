@@ -144,7 +144,14 @@ END`, 'release_apply') + ';').join('\n')}
 COMMIT;`;
 }
 
-export async function deployBackend({ root = process.cwd(), branch, sha, token, fetchImpl = fetch, deployFunction }) {
+async function checkProduction(sha) {
+  if (sha !== process.env.GITHUB_SHA) fail('RELEASE_STOP_COMMIT');
+  const { guardProduction } = await import('./production-release-guard.mjs');
+  await guardProduction('before');
+}
+
+export async function deployBackend({ root = process.cwd(), branch, sha, token, fetchImpl = fetch, deployFunction,
+  beforeProductionWrite = checkProduction }) {
   const target = releaseTarget(branch);
   if (!/^[a-f0-9]{40}$/.test(sha || '')) fail('EXACT_COMMIT_REQUIRED');
   const plan = loadReleasePlan(root);
@@ -200,6 +207,7 @@ export async function deployBackend({ root = process.cwd(), branch, sha, token, 
     catch { fail('TRANSACTION_PROBE_CLEANUP_INCOMPLETE'); }
     if (probeError) throw probeError;
   }
+  if (target.environment === 'production') await beforeProductionWrite(sha);
   await request('POST', '/database/query', { query: migrationSQL(plan, sha) });
   const ledger = await request('POST', '/database/query', {
     query: 'SELECT version, filename, checksum FROM deployment_private.schema_releases ORDER BY version;', read_only: true,
@@ -207,6 +215,7 @@ export async function deployBackend({ root = process.cwd(), branch, sha, token, 
   if (!Array.isArray(ledger) || ledger.length !== plan.migrations.length || plan.migrations.some(m =>
     !ledger.some(row => row.version === m.version && row.filename === m.filename && row.checksum === m.checksum))) fail('DATABASE_LEDGER_NOT_COMMITTED');
   for (const name of plan.functions) {
+    if (target.environment === 'production') await beforeProductionWrite(sha);
     if (deployFunction) await deployFunction(name, target);
     else {
       // Explicit names only. Preserve the existing verify_jwt=false contract:

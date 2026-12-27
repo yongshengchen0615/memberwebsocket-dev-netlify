@@ -256,6 +256,9 @@ test('retired endpoint code, manifest and deployment checks require release revi
     'MemberWebsocket-dev/supabase/retirement/retired-test-endpoint.ts',
     'MemberWebsocket-dev/supabase/retirement/retired-endpoints.json',
     'scripts/deploy.test.mjs',
+    'scripts/production-release-guard.mjs',
+    'scripts/production-release-guard.test.mjs',
+    'scripts/supabase-release.mjs',
     'scripts/verify-retired-endpoints.mjs',
   ]) assert.equal(classifyChangeSet([filename]).tier, 'L3', filename);
 });

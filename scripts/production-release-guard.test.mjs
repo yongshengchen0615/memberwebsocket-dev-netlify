@@ -1,0 +1,115 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { guardProduction } from './production-release-guard.mjs';
+
+const repo = 'yongshengchen0615/memberwebsocket-dev-netlify';
+const path = '.github/workflows/publish-netlify.yml';
+const site = '196e1d2c-8216-4ba8-aeb9-1706660adc2b';
+const sha = 'a'.repeat(40), old = 'b'.repeat(24), fresh = 'c'.repeat(24);
+const created = '2026-01-01T00:00:00Z';
+
+function fixture(event = 'push', live = old) {
+  const env = { GITHUB_RUN_ID: '42', GITHUB_RUN_ATTEMPT: '1', GITHUB_SHA: sha, GITHUB_REPOSITORY: repo,
+    GITHUB_REF: 'refs/heads/master', GITHUB_EVENT_NAME: event, GH_TOKEN: 'github-fixture',
+    GITHUB_WORKFLOW_REF: repo + '/' + path + '@refs/heads/master', REVIEW_ENVIRONMENT_ID: '3',
+    NETLIFY_SITE_ID: site, NETLIFY_AUTH_TOKEN: 'netlify-fixture' };
+  const rule = { type: 'required_reviewers', prevent_self_review: true, reviewers: [{ type: 'User', reviewer: { id: 2 } }] };
+  const policy = { id: 3, name: 'production', protection_rules: [rule],
+    deployment_branch_policy: { protected_branches: false, custom_branch_policies: true } };
+  const branches = { total_count: 1, branch_policies: [{ name: 'master', type: 'branch' }] };
+  const run = { id: 42, event, status: 'in_progress', run_attempt: 1, path, actor: { id: 1 }, triggering_actor: { id: 1 },
+    head_repository: { full_name: repo }, head_sha: sha, head_branch: 'master', created_at: created };
+  const ref = { object: { sha } };
+  const review = { state: 'approved', user: { id: 2 }, comment: 'release 42 ' + sha + ' ' + old,
+    environments: [{ id: 3, name: 'production' }] };
+  const approvals = [review];
+  const deploy = { id: live, site_id: site, locked: false, state: 'ready', context: 'production', branch: 'master',
+    title: live === fresh ? 'verified-master-' + sha : 'previous' };
+  const project = { id: site, build_settings: { stop_builds: true, repo_branch: 'master' },
+    published_deploy: { id: live, locked: false } };
+  const github = 'https://api.github.com/repos/' + repo;
+  const netlify = 'https://api.netlify.com/api/v1';
+  const responses = new Map([
+    [github + '/actions/runs/42', run], [github + '/git/ref/heads/master', ref],
+    [github + '/environments/production', policy],
+    [github + '/environments/production/deployment-branch-policies', branches],
+    [github + '/actions/runs/42/approvals', approvals],
+    [netlify + '/sites/' + site, project], [netlify + '/deploys/' + live, deploy],
+  ]);
+  const calls = [];
+  const options = { env, now: Date.parse(created) + 300000, receipt: { site_id: site, deploy_id: fresh },
+    fetchImpl: async (url, request) => {
+      calls.push(url);
+      assert.equal(request.method, 'GET');
+      assert.equal(request.redirect, 'error');
+      assert.equal(request.headers.Authorization, url.startsWith(github) ? 'Bearer github-fixture' : 'Bearer netlify-fixture');
+      assert.ok(responses.has(url));
+      return Response.json(responses.get(url));
+    } };
+  return { options, env, run, ref, policy, rule, branches, approvals, review, project, deploy, calls };
+}
+
+for (const event of ['push', 'workflow_dispatch']) {
+  test(event + ' requires first attempt, protected environment, independent approval and exact release receipt', async () => {
+    const check = fixture(event);
+    assert.equal(await guardProduction('preflight', check.options), 3);
+    assert.equal(check.calls.length, 4);
+    assert.ok(check.calls.every(url => url.startsWith('https://api.github.com/')));
+    assert.equal(await guardProduction('before', check.options), old);
+    assert.equal(await guardProduction('after', fixture(event, fresh).options), fresh);
+    check.env.GITHUB_RUN_ATTEMPT = '2';
+    for (const step of ['preflight', 'before', 'after']) await assert.rejects(guardProduction(step, check.options), /STOP_SOURCE/);
+  });
+}
+
+for (const [name, code, mutate] of [
+  ['other branch', 'SOURCE', f => f.env.GITHUB_REF = 'refs/heads/main'],
+  ['other trigger', 'SOURCE', f => f.env.GITHUB_EVENT_NAME = 'pull_request'],
+  ['queued SHA replaced', 'STALE_RUN', f => f.ref.object.sha = 'e'.repeat(40)],
+  ['cancelled', 'STALE_RUN', f => f.run.status = 'completed'],
+  ['same SHA rerun', 'STALE_RUN', f => f.run.run_attempt = 2],
+  ['stale queue', 'EXPIRED', f => f.options.now = Date.parse(created) + 3600000],
+  ['no protection', 'PROTECTION', f => f.policy.protection_rules = []],
+  ['self review allowed', 'PROTECTION', f => f.rule.prevent_self_review = false],
+  ['no named reviewer', 'PROTECTION', f => f.rule.reviewers = []],
+  ['master tag', 'PROTECTION', f => f.branches.branch_policies[0].type = 'tag'],
+  ['unknown ref type', 'PROTECTION', f => delete f.branches.branch_policies[0].type],
+  ['extra branch policy', 'PROTECTION', f => f.branches.total_count++],
+  ['deleted and recreated', 'TARGET', f => f.policy.id++],
+  ['approval omitted', 'REVIEW', f => f.approvals.pop()],
+  ['rejected', 'REVIEW', f => f.review.state = 'rejected'],
+  ['wrong environment', 'REVIEW', f => f.review.environments[0].id++],
+  ['unlisted reviewer', 'REVIEW', f => f.review.user.id++],
+  ['self approval', 'REVIEW', f => { f.run.actor.id = 2; f.run.triggering_actor.id = 2; }],
+  ['other run', 'BINDING', f => f.review.comment = f.review.comment.replace('42', '43')],
+  ['different approved SHA', 'BINDING', f => f.review.comment = f.review.comment.replace(sha, 'd'.repeat(40))],
+  ['deploy replaced during wait', 'DEPLOY_CHANGED', f => f.project.published_deploy.id = fresh],
+  ['wrong site', 'DEPLOY_CHANGED', f => f.deploy.site_id = 'other'],
+  ['locked for rollback', 'PUBLISH_CONTROLS', f => f.deploy.locked = true],
+  ['unknown lock', 'PUBLISH_CONTROLS', f => f.deploy.locked = null],
+  ['missing site lock', 'PUBLISH_CONTROLS', f => delete f.project.published_deploy.locked],
+  ['automatic builds active', 'PUBLISH_CONTROLS', f => f.project.build_settings.stop_builds = false],
+  ['already published commit', 'VERSION', f => f.deploy.title = 'verified-master-' + sha],
+  ['API unavailable', 'READBACK', f => f.options.fetchImpl = async () => { throw new Error('provider-private'); }],
+  ['no environment', 'READBACK', f => f.options.fetchImpl = async () => new Response('provider-private', { status: 404 })],
+]) {
+  test('fail closed / ' + name, async () => {
+    const check = fixture();
+    mutate(check);
+    await assert.rejects(guardProduction('before', check.options), { message: 'RELEASE_STOP_' + code });
+    if (['PROTECTION', 'READBACK'].includes(code)) {
+      await assert.rejects(guardProduction('preflight', check.options), { message: 'RELEASE_STOP_' + code });
+    }
+  });
+}
+
+test('post-publish needs CLI receipt, exact site, new deploy and matching live title even after CDN checks', async () => {
+  for (const receipt of [undefined, { site_id: site, deploy_id: old }, { site_id: 'wrong', deploy_id: fresh }]) {
+    await assert.rejects(guardProduction('after', { ...fixture('push', fresh).options, receipt }), /STOP_RECEIPT/);
+  }
+  const f = fixture('push', fresh);
+  f.deploy.title = 'other';
+  await assert.rejects(guardProduction('after', f.options), /STOP_VERSION/);
+  f.project.published_deploy.id = old;
+  await assert.rejects(guardProduction('after', f.options), /STOP_DEPLOY_CHANGED/);
+});
