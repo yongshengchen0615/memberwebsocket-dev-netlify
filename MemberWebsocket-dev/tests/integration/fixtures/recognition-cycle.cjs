@@ -54,14 +54,32 @@ module.exports=async function cycle(){
    if(action==='receipt')return receipt;
    seen.push(p);
    if(seen.length===1)return {status:'blocked'};
-   // Simulate a complete pair, and use the database clock for UTC ordering.
+   // Model 5ms of capture latency in this isolated fixture so the first
+   // frame follows the claim even on a sub-millisecond in-process DB.
+   await db.query(`update ${origins} set last_check=clock_timestamp()-interval '5 ms'
+    where job_id=$1 and operation=$2`,[job,p.operationId]);
    const [firstAt,jumpAt,secondAt]=await one(`select jsonb_build_array(clock_timestamp()-interval '2 ms',
     clock_timestamp()-interval '1 ms',clock_timestamp()) v`);
    const image={width:100,height:50,rgb:'A'.repeat(20000)};
-   const observation={...p,status:'observed',firstAt,jumpAt,secondAt,quoteImage:image,originalImage:image,
+   const original={width:100,height:25,rgb:'B'.repeat(10000)};
+   const proof=(role,img)=>({role,operationId:p.operationId,replyReference:p.replyReference,
+    replyId:'incoming',frameId:crypto.randomUUID(),
+    sha256:require('node:crypto').createHash('sha256').update(Buffer.from(img.rgb,'base64')).digest('hex')});
+   const observation={...p,status:'observed',firstAt,jumpAt,secondAt,quoteImage:image,originalImage:original,
+    quoteProof:proof('quote',image),originalProof:proof('original',original),
     replyText:'已幫你訂好',replyId:'incoming'};
    assert.equal(await worker(queue.lease,'finish',job,{...observation,roomId:'another',result:'confirmed'}),null);
    assert.equal(await worker(lease,'finish',job,{...observation,result:'confirmed'}),null);
+   for(const invalid of [
+    {firstAt:new Date(Date.parse(firstAt)-1000).toISOString()},
+    {originalImage:image,originalProof:proof('original',image)},
+    {quoteProof:proof('original',image)},
+    {originalProof:{...observation.originalProof,operationId:crypto.randomUUID()}},
+    {originalProof:{...observation.originalProof,frameId:observation.quoteProof.frameId}},
+    {originalProof:{...observation.originalProof,sha256:'a'.repeat(64)}},
+    {replyReference:p.replyReference.slice(0,11)+crypto.randomUUID().slice(11)}]){
+    assert.equal(await worker(queue.lease,'finish',job,{...observation,...invalid,result:'confirmed'}),null);
+   }
    if(cancelDuringRead){
     await db.query(`update ${s}.bookings set cancellation_requested_at=now(),cancellation_requested_by=$2,cancellation_source_status=status where id=$1`,[booking,memberLine]);
     assert.equal(await worker(queue.lease,'stop',job,{operationId:crypto.randomUUID()}),false);
@@ -86,12 +104,14 @@ module.exports=async function cycle(){
   assert.equal((await h.state(booking)).status,'pending');
   assert.equal(await tick(),'reconciled');
   assert.equal(await next(),null);
-  await db.exec(`update ${origins} set last_check=clock_timestamp()-interval '31 minutes'`);
+  await db.exec(`update platform_private.mobilerun_recognition_settings set next_check_at=clock_timestamp()-interval '1 minute' where tenant_id='${t.id}'`);
   assert.equal(await next(),t.id);
   assert.equal((await one('select public.mobilerun_relay_next_work() v')).readerRequired,true);
   await db.exec('begin');
   await db.query('update platform_private.tenants set access_revoked_before=clock_timestamp() where id=$1',[t.id]);
   assert.equal(await next(),null,'tenant access revoked before scheduling');
+  await db.exec('select platform_private.mobilerun_recognition_clear()');
+  assert.equal(await one(`select count(*)::int v from ${origins} where account_id is not null or room_id is not null`),0);
   await db.exec('rollback');
   await db.exec('begin');
   await db.exec("update platform_private.mobilerun_reply_runtime set recognition_until=null");
@@ -100,6 +120,8 @@ module.exports=async function cycle(){
   await db.exec('begin');
   await db.query(`update ${s}.bookings set cancellation_requested_at=now(),cancellation_requested_by=$2,cancellation_source_status=status where id=$1`,[booking,memberLine]);
   assert.equal(await next(),null,'cancellation before start prevents recognition boot');
+  await db.exec('select platform_private.mobilerun_recognition_clear()');
+  assert.equal(await one(`select count(*)::int v from ${origins} where receipt_id is not null or native_id is not null`),0);
   await db.exec('rollback');
   await db.exec('begin');
   ready=false;
@@ -123,6 +145,8 @@ module.exports=async function cycle(){
   assert.equal(await tick(),'reserve_stop');
   assert.equal(await notices(),1);
   assert.equal((await h.state(booking)).status,'confirmed');
+  assert.equal(await one(`select count(*)::int v from ${origins} where receipt_id is null and account_id is null
+   and native_id is null and ref is null and task_id is null and reply_key is not null and native_key is not null`),1);
   assert.deepEqual(actions,['stop','start','stop']);
   assert.notEqual(seen[0].operationId,seen[1].operationId);
   assert.equal(await tick(),'reconciled');

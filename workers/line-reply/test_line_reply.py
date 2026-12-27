@@ -1,4 +1,6 @@
 """Offline SDK + OCR integration. No real keys, phones, screenshots or notifications."""
+import base64
+import hashlib
 import os
 import unittest
 from pathlib import Path
@@ -17,10 +19,14 @@ def now():
     return datetime.now(UTC)
 
 
-def scope():
+def reference_uuid(code):
+    return code[:8]+'-'+code[8:]+str(uuid4())[11:]
+
+
+def scope(code='abc1234567'):
     fields = ('operationId tenantId destinationId jobId deviceId roomId nativeId receiptId '
               'accountId taskId routeEpoch').split()
-    return {**{k: str(uuid4()) for k in fields}, 'reference': 'abc1234567',
+    return {**{k: str(uuid4()) for k in fields}, 'reference': code, 'replyReference': reference_uuid(code),
             'expiresAt': (now()+timedelta(seconds=17)).isoformat()}
 
 
@@ -58,7 +64,11 @@ class Synthetic:
         self.edit = lambda raw, count: None
         self.tap_status = 204
         self.frames = []
+        self.proofs = {}
         self.valid = self.masked = self.pair = True
+
+    def available(self, device):
+        return device == self.scope['deviceId'] and self.valid and self.masked
 
     def send(self, client, request, *args, **kwargs):
         self.calls += 1
@@ -89,16 +99,28 @@ class Synthetic:
     def current(self, permit):
         return self.valid
 
-    def capture(self, permit, side, observation, target):
+    def render(self, side):
         values = [self.header] + ([self.reply] if side == 'quote' else [])
         command = ['magick', '-size', f'570x{len(values)*75}', 'xc:white',
                    '-fill', '#131313', '-font', 'Noto-Sans-CJK-TC', '-pointsize', '36']
         for i, value in enumerate(values):
             command += ['-annotate', f'+10+{48+i*75}', value]
         data = subprocess.check_output(command + ['-depth', '8', 'rgb:-'])
-        img = np.frombuffer(data, np.uint8).reshape(-1, 570, 3)
+        return np.frombuffer(data, np.uint8).reshape(-1, 570, 3).copy()
+
+    def capture(self, permit, side, observation, target):
+        img = self.render(side)
         frame = Frame(self.scope.copy(), side, observation.observation_id, self.reply_id,
-                      str(uuid4()), now(), np.array(img), 75)
+                      str(uuid4()), now(), img, 75)
+        return self.record(frame)
+
+    def record(self, frame):
+        # Synthetic stand-in for a pre-export ledger. Never reconstruct a
+        # missing proof from the pixels handed back to verify_pair().
+        self.proofs[frame.side+'Proof'] = {
+            'operationId': self.scope['operationId'], 'replyReference': self.scope['replyReference'],
+            'replyId': self.reply_id, 'role': frame.side, 'frameId': frame.frame_id,
+            'sha256': hashlib.sha256(frame.rgb.tobytes()).hexdigest()}
         self.frames.append(frame)
         return frame
 
@@ -106,7 +128,7 @@ class Synthetic:
         return True
 
     def verify_pair(self, permit, first, tap, second):
-        return self.pair
+        return self.proofs if self.pair else None
 
 
 class WorkerTest(unittest.TestCase):
@@ -137,6 +159,12 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(result['status'], 'observed', result.get('reason'))
         self.assertEqual(result['replyText'], self.fake.reply)
         self.assertEqual(result['reference'], self.scope['reference'])
+        self.assertEqual(result['replyReference'], self.scope['replyReference'])
+        for side, frame in zip(('quote', 'original'), self.fake.frames, strict=True):
+            image = base64.b64decode(result[side+'Image']['rgb'], validate=True)
+            self.assertEqual(result[side+'Proof'], {
+                'role': side, 'operationId': result['operationId'], 'replyReference': result['replyReference'],
+                'replyId': result['replyId'], 'frameId': frame.frame_id, 'sha256': hashlib.sha256(image).hexdigest()})
         self.assertEqual(self.fake.taps, 1)
         self.assertEqual(self.fake.reads, 4)
         self.assertTrue(all(not frame.rgb.any() for frame in self.fake.frames))
@@ -167,6 +195,74 @@ class WorkerTest(unittest.TestCase):
         result = self.observe()
         self.assertEqual(result['status'], 'blocked')
         self.assertEqual(set(result), {'status', 'reason'})
+
+    def test_boolean_pair_insufficient(self):
+        self.fake.verify_pair = lambda *args: True
+        self.assertEqual(self.observe().get('reason'), 'unverified_pair')
+
+    def test_display_code_alone_is_not_a_permit(self):
+        self.scope.pop('replyReference', None)
+        self.fake = Synthetic(self.scope)
+        self.assertEqual(self.observe().get('reason'), 'invalid_permit')
+        self.assertEqual(self.fake.calls, 0)
+
+    def test_invalid_or_drifted_event_uuid(self):
+        ref = self.scope['replyReference']
+        for value in (ref.upper(), ref.replace('-', ''), ref[:14]+'3'+ref[15:], reference_uuid('abc1234568')):
+            with self.subTest(value=value):
+                self.scope['replyReference'] = value
+                self.fake = Synthetic(self.scope)
+                self.assertEqual(self.observe().get('reason'), 'invalid_permit')
+                self.assertEqual(self.fake.calls, 0)
+        self.scope['replyReference'] = ref
+        self.fake = Synthetic(self.scope)
+        self.fake.scope['replyReference'] = reference_uuid(self.scope['reference'])
+        self.assertEqual(self.observe().get('reason'), 'origin_unavailable')
+        self.assertEqual(self.fake.calls, 0)
+
+    def test_incorrect_pair_receipts_fail_before_ocr(self):
+        for role in ('quote', 'original'):
+            other = 'original' if role == 'quote' else 'quote'
+            for field in ('operationId', 'replyReference', 'replyId', 'role', 'sha256', 'frameId', 'missing', 'extra'):
+                with self.subTest(role=role, field=field):
+                    self.fake = Synthetic(self.scope)
+                    def wrong_pair(*args):
+                        pair = self.fake.proofs
+                        if field == 'missing':
+                            del pair[role+'Proof']
+                        else:
+                            pair[role+'Proof'][field] = {
+                                'role': other, 'replyReference': reference_uuid(self.scope['reference']),
+                                'sha256': pair[other+'Proof']['sha256'],
+                                'frameId': pair[other+'Proof']['frameId']}.get(field, str(uuid4()))
+                        return pair
+                    self.fake.verify_pair = wrong_pair
+                    with patch.object(self.reader, 'read') as read:
+                        result = self.observe()
+                        read.assert_not_called()
+                    self.assertEqual(result.get('reason'), 'unverified_pair')
+                    self.assertEqual(set(result), {'status', 'reason'})
+                    self.assertTrue(all(not f.rgb.any() for f in self.fake.frames))
+
+    def test_identical_rgb_even_with_distinct_frames(self):
+        render = self.fake.render
+        # Same raw bytes in two otherwise valid, differently shaped images.
+        sample = render('quote')
+        self.fake.render = lambda role: sample.copy() if role == 'quote' else sample.reshape(75, 1140, 3).copy()
+        with patch.object(self.reader, 'read') as read:
+            self.assertEqual(self.observe().get('reason'), 'identical_images')
+            read.assert_not_called()
+        self.assertEqual(len({f.frame_id for f in self.fake.frames}), 2)
+
+    def test_one_changed_pixel_after_capture(self):
+        capture = self.fake.capture
+        def change(*args):
+            frame = capture(*args)
+            if frame.side == 'quote':
+                frame.rgb[0, 0, 0] ^= 1
+            return frame
+        self.fake.capture = change
+        self.assertEqual(self.observe().get('reason'), 'unverified_pair')
 
     def test_independent_target_with_same_reply_and_other_messages(self):
         def move(row, dy):
@@ -231,13 +327,13 @@ class WorkerTest(unittest.TestCase):
             self.assertEqual(self.fake.calls, 0)
 
     def test_truncated_ocr_rejected_and_images_erased(self):
-        capture = self.fake.capture
-        def cut(*args):
-            frame = capture(*args)
-            if frame.side == 'original':
-                frame.rgb[:, 254:] = 255
-            return frame
-        self.fake.capture = cut
+        render = self.fake.render
+        def cut(side):
+            img = render(side)
+            if side == 'original':
+                img[:, 254:] = 255
+            return img
+        self.fake.render = cut
         result = self.observe()
         self.assertEqual(result['reason'], 'ocr_mismatch')
         self.assertTrue(all(not frame.rgb.any() for frame in self.fake.frames))

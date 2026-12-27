@@ -47,15 +47,28 @@ function crop(image){
 
 // Only bound observations can enter semantic classification. Do not forward
 // arbitrary result keys, reply text, OCR input or unpaired images to Postgres.
-export function evidence(scope,result){
+async function frameProof(ids,replyId,role,proof,image){
+  if(!opaque(proof?.frameId)||Object.keys(proof).length!==6||proof.operationId!==ids.operationId||
+    proof.replyReference!==ids.replyReference||proof.replyId!==replyId||proof.role!==role)return false;
+  const bytes=Uint8Array.from(atob(image.rgb),ch=>ch.charCodeAt(0));
+  try{return proof.sha256===hex(await crypto.subtle.digest('SHA-256',bytes));}
+  finally{bytes.fill(0);}
+}
+
+export async function evidence(scope,result){
   const {expiresAt,...ids}=scope;
   const fail={...ids,result:'failed'};
-  if(result?.status!=='observed'||!bound(ids,result)||!opaque(result.replyId)||result.replyId===ids.nativeId
+  if(typeof ids.replyReference!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/u.test(ids.replyReference)
+    ||ids.reference!==ids.replyReference.replaceAll('-','').slice(0,10)
+    ||result?.status!=='observed'||!bound(ids,result)||!opaque(result.replyId)||result.replyId===ids.nativeId
     ||!crop(result.quoteImage)||!crop(result.originalImage))return fail;
-  const {firstAt,jumpAt,secondAt,replyId,quoteImage,originalImage}=result;
+  const {firstAt,jumpAt,secondAt,replyId,quoteImage,originalImage,quoteProof,originalProof}=result;
+  if(quoteProof?.frameId===originalProof?.frameId||quoteProof?.sha256===originalProof?.sha256
+    ||!await frameProof(ids,replyId,'quote',quoteProof,quoteImage)
+    ||!await frameProof(ids,replyId,'original',originalProof,originalImage))return fail;
   const [a,b,c]=[firstAt,jumpAt,secondAt].map(Date.parse);
   if(!(a<b&&b<c&&c-a<=15000&&c<Date.parse(expiresAt)))return fail;
-  return {...ids,replyId,firstAt,jumpAt,secondAt,quoteImage,originalImage,
+  return {...ids,replyId,firstAt,jumpAt,secondAt,quoteImage,originalImage,quoteProof,originalProof,
     result:isOaConfirmation(result.replyText)?'confirmed':'review'};
 }
 
@@ -108,7 +121,7 @@ export function recognitionWorker({request,worker,deviceId,deviceHint=false}){
       // If the response was lost the remote device may still be in use.
       // SQL fences the entire device until this operation's short deadline.
       if(!['observed','blocked'].includes(response?.status))return 'recognition_unresolved';
-      try{await worker(lease,'finish',scope.jobId,evidence(scope,response));}catch{/* no retry */}
+      try{await worker(lease,'finish',scope.jobId,await evidence(scope,response));}catch{/* no retry */}
       const device=await phone.status();
       if(device?.state==='ready'&&device.busy===false&&
         await worker(lease,'stop',scope.jobId,{operationId:scope.operationId})===true){

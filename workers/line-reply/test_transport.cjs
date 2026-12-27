@@ -7,7 +7,7 @@ test('AC-952-BRIDGE protected adapter, SDK boundary, inference and Edge classifi
  const {recognitionTransport,evidence}=await import('../../MemberWebsocket-dev/supabase/functions/mobilerun-booking-relay/recognition.mjs');
  const uuid=()=>crypto.randomUUID();
  const base={deviceId:'aa76b478-5d29-4ef0-81da-f5a2ec2f5dc2',tenantId:uuid(),routeEpoch:uuid(),jobId:uuid(),destinationId:uuid(),
-   taskId:uuid(),reference:'abc1234567'};
+   taskId:uuid(),reference:'abc1234567',replyReference:'abc12345-67fa-4111-8222-012345678901'};
  const origin={...base,accountId:uuid(),nativeId:uuid(),roomId:uuid(),receiptId:uuid()};
  const ledger={...origin,direction:'outgoing',sentAt:new Date().toISOString(),messageSha256:'a'.repeat(64)};
  const permit={...origin,operationId:uuid(),expiresAt:new Date(Date.now()+17900).toISOString()};
@@ -28,9 +28,36 @@ test('AC-952-BRIDGE protected adapter, SDK boundary, inference and Edge classifi
  permit.expiresAt=new Date(Date.now()+17900).toISOString();
  const result=await request('observe',permit,16000);
  assert.equal(result?.status,'observed',result?.reason);
- assert.equal(evidence(permit,result).result,'confirmed');
+ const evidenceResult=await evidence(permit,result);
+ assert.equal(evidenceResult.result,'confirmed');
+ assert.equal(evidenceResult.replyReference,base.replyReference);
+ for(const role of ['quote','original']){
+   const proof=evidenceResult[role+'Proof'];
+   assert.equal(proof.role,role);
+   assert.equal(proof.replyReference,base.replyReference);
+   assert.equal(proof.replyId,result.replyId);
+   assert.equal(proof.operationId,permit.operationId);
+ }
+ const other='abc12345-67fa-4111-8222-012345678902';
+ const {quoteProof,originalProof,quoteImage,originalImage}=result;
+ for(const patch of [
+   {replyReference:other},
+   {originalProof:{...originalProof,replyReference:other}},
+   {quoteProof:{...quoteProof,role:'original'}},
+   {quoteProof:{...quoteProof,frameId:originalProof.frameId}},
+   {originalProof:{...originalProof,operationId:uuid()}},
+   {originalProof:{...originalProof,replyId:uuid()}},
+   {originalProof:null},
+   {quoteImage:originalImage,originalImage:quoteImage},
+   {quoteImage:originalImage,quoteProof:{...quoteProof,sha256:originalProof.sha256}}
+ ]){
+   const rejected=await evidence(permit,{...result,...patch});
+   assert.equal(rejected.result,'failed');
+   assert(!('quoteImage' in rejected||'originalImage' in rejected||'replyText' in rejected));
+ }
  for(tamper of ['request','response'])assert.equal(await request('receipt',base,2000),null);
  tamper=false;
+ assert.equal((await request('receipt',{...base,replyReference:other},2000)).status,'blocked');
  assert.equal((await request('observe',{...permit,nativeId:uuid()},16000)).status,'blocked');
  assert.equal(taps,1);
 });

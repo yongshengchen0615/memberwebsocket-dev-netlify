@@ -3,46 +3,84 @@
 create table platform_private.mobilerun_recognition_origins(
  job_id uuid primary key references platform_private.mobilerun_booking_relay_jobs(id) on delete cascade,
  tenant_id uuid not null references platform_private.mobilerun_recognition_settings(tenant_id) on delete cascade,
- destination_id uuid not null, epoch uuid not null, ref uuid not null, revision uuid not null,
- task_id text not null unique, binding bytea check(octet_length(binding)=32),
+ destination_id uuid not null, epoch uuid, ref uuid, revision uuid not null,
+ task_id text unique, binding bytea check(octet_length(binding)=32),
  started_at timestamptz not null, expires_at timestamptz not null,
- receipt_id text unique, account_id text, room_id text, native_id text,
- unique(account_id,room_id,native_id),
+ receipt_id text, account_id text, room_id text, native_id text,
+ receipt_key bytea unique, native_key bytea unique,
  last_check timestamptz, cycle uuid, operation uuid unique, lease uuid, deadline timestamptz,
- reply_id text, unique(account_id,room_id,reply_id)
+ reply_key bytea unique
 );
 create index mobilerun_recognition_expiry on platform_private.mobilerun_recognition_origins(expires_at);
 create index mobilerun_recognition_due on platform_private.mobilerun_recognition_origins(tenant_id,last_check);
 alter table platform_private.mobilerun_recognition_origins enable row level security;
 revoke all on platform_private.mobilerun_recognition_origins from public,anon,authenticated,service_role;
 
-create function platform_private.mobilerun_recognition_valid(o platform_private.mobilerun_recognition_origins)
+-- Separate namespace from all diagnostic/trial evidence. The comparator
+-- covers the full event and immutable submission facts. Authentication
+-- still requires an independent original-send witness at seal and read.
+create function platform_private.mobilerun_recognition_binding(
+ j platform_private.mobilerun_booking_relay_jobs,ref uuid,task text,body_hash text
+) returns bytea language sql stable strict set search_path='' as $$
+ select case when body_hash ~ '^[0-9a-f]{64}$' then sha256(convert_to(jsonb_build_array(
+  'normal-line-reply/v1',j.tenant_id,j.id,j.booking_id,extract(epoch from j.booking_version),
+  j.event_kind,j.destination_id,j.route_epoch,j.chat_name,ref,task,body_hash)::text,'UTF8')) end
+$$;
+revoke all on function platform_private.mobilerun_recognition_binding(platform_private.mobilerun_booking_relay_jobs,uuid,text,text)
+ from public,anon,authenticated,service_role;
+
+create function platform_private.mobilerun_recognition_valid(
+ o platform_private.mobilerun_recognition_origins,budget interval default interval '0',reserve boolean default false)
 returns boolean language plpgsql volatile set search_path='' as $$
-declare shop text; booking uuid; valid boolean;
+declare shop text; booking uuid; version_at timestamptz; until_at timestamptz; book_until timestamptz;
 begin
- if not platform_private.mobilerun_recognition_ready() or o.expires_at<=clock_timestamp() then return false;end if;
- select t.runtime_schema,j.booking_id into shop,booking from platform_private.mobilerun_booking_relay_jobs j
+ if o.expires_at<=clock_timestamp()+budget then return false;end if;
+ -- Lock the specific original and its live grants only on a reservation.
+ -- A read-only planning pass or the retention job must never lock a booking.
+ if reserve then
+  perform 1 from platform_private.mobilerun_recognition_origins x
+   join platform_private.mobilerun_booking_relay_jobs j on j.id=x.job_id
+   join platform_private.tenants t on t.id=x.tenant_id
+   join platform_private.mobilerun_contact_grants g on g.tenant_id=t.id
+    and g.destination_id=x.destination_id and g.route_epoch=x.epoch
+   where x.job_id=o.job_id and x.task_id=o.task_id and x.receipt_id=o.receipt_id
+    and x.expires_at=o.expires_at and x.reply_key is null
+   for share of x,j,t,g nowait;
+  if not found then return false;end if;
+ end if;
+ select t.runtime_schema,j.booking_id,j.booking_version,least(t.expires_at,g.expires_at,r.recognition_until,o.expires_at)
+  into shop,booking,version_at,until_at from platform_private.mobilerun_booking_relay_jobs j
   join platform_private.mobilerun_recognition_settings s using(tenant_id)
   join platform_private.tenants t on t.id=s.tenant_id
+  join platform_private.mobilerun_contact_grants g on g.tenant_id=t.id
+   and g.destination_id=j.destination_id and g.route_epoch=j.route_epoch
+  join platform_private.mobilerun_reply_runtime r on r.singleton and r.recognition_until>clock_timestamp()+budget
   where j.id=o.job_id and j.tenant_id=o.tenant_id and j.provider_task_id=o.task_id
    and j.destination_id=o.destination_id and j.route_epoch=o.epoch
    and s.enabled and s.revision=o.revision and (t.access_revoked_before is null or t.access_revoked_before<s.updated_at)
    and platform_private.mobilerun_quote_source_matches(o.ref,o.tenant_id,j.booking_id,
     o.destination_id,o.epoch,j.chat_name,j.booking_version);
- if not found then return false;end if;
+ if not found or until_at<=clock_timestamp()+budget then return false;end if;
  -- quote_source_matches has already verified the derived merchant schema.
  execute format($member$
-  select exists(select 1 from %1$I.bookings b join %1$I.members m on m.id=b.member_id
-    where b.id=$1 and m.status='active' and m.line_user_id ~ '^U[0-9a-f]{32}$')
- $member$,shop) into valid using booking;
- return valid is true;
+  select b.start_at at time zone 'Asia/Taipei'
+   from %1$I.bookings b join %1$I.members m on m.id=b.member_id
+   where b.id=$1 and b.updated_at=$2 and b.status='pending' and b.confirmed_at is null and b.start_at is not null
+    and (b.cancellation_requested_at is null or b.cancellation_reviewed_at is not null)
+    and m.status='active' and m.line_user_id ~ '^U[0-9a-f]{32}$' %2$s
+ $member$,shop,case when reserve then 'for share of b,m nowait' else '' end) into book_until using booking,version_at;
+ return book_until is not null and least(book_until,until_at)>clock_timestamp()+budget;
+exception when lock_not_available then return false;
 end $$;
 
 -- The existing managed cycle is shared across shop handoffs. A checked
 -- original cannot come around again on that boot, even on a lost response.
-create function platform_private.mobilerun_recognition_next(warm boolean)
+create function platform_private.mobilerun_recognition_next(warm boolean,reserve boolean default false)
 returns platform_private.mobilerun_recognition_origins language plpgsql set search_path='' as $$
 declare c uuid; o platform_private.mobilerun_recognition_origins;
+ -- Allow two normal 45 s lease windows for startup and the first check.
+ -- A warm reader needs its 18 s operation plus the 7 s commit margin.
+ budget interval:=case when warm then interval '25 seconds' else interval '90 seconds' end;
 begin
  if not platform_private.mobilerun_recognition_ready() then return null;end if;
  if warm then
@@ -51,21 +89,61 @@ begin
  end if;
  for o in select x.* from platform_private.mobilerun_recognition_origins x
   join platform_private.mobilerun_recognition_settings s using(tenant_id)
-  where s.enabled and x.revision=s.revision and x.receipt_id is not null and x.reply_id is null
-  and x.expires_at>clock_timestamp()
+  where s.enabled and x.revision=s.revision and x.receipt_id is not null and x.reply_key is null
+  and x.expires_at>clock_timestamp()+budget
   and case when warm then x.cycle is distinct from c
    and (select count(*) from platform_private.mobilerun_recognition_origins r
     where r.cycle=c and r.tenant_id=x.tenant_id and r.destination_id=x.destination_id)<20
-   else coalesce(x.last_check,x.started_at)+make_interval(mins=>s.interval_minutes)<=clock_timestamp() end
-  order by x.last_check nulls first,x.started_at,x.job_id
+   else s.next_check_at<=clock_timestamp() end
+  order by s.next_check_at,x.tenant_id,x.last_check nulls first,x.started_at,x.job_id
  loop
-  if platform_private.mobilerun_recognition_valid(o) then return o;end if;
+  if platform_private.mobilerun_recognition_valid(o,budget,reserve) then return o;end if;
  end loop;
  return null;
 end $$;
-revoke all on function platform_private.mobilerun_recognition_next(boolean),
- platform_private.mobilerun_recognition_valid(platform_private.mobilerun_recognition_origins)
+revoke all on function platform_private.mobilerun_recognition_next(boolean,boolean),
+ platform_private.mobilerun_recognition_valid(platform_private.mobilerun_recognition_origins,interval,boolean)
  from public,anon,authenticated,service_role;
+
+-- Keep replay protection and the phone-cycle fence, but discard source
+-- identifiers as soon as this original can no longer be read. The normal
+-- maintenance tick also covers off-device cancellations and route changes.
+create function platform_private.mobilerun_recognition_clear(p_shop uuid default null)
+returns void language plpgsql set search_path='' as $$
+begin
+ with obsolete as (
+  select x.job_id from platform_private.mobilerun_recognition_origins x
+   join platform_private.mobilerun_booking_relay_jobs j on j.id=x.job_id
+   join platform_private.mobilerun_recognition_settings s on s.tenant_id=x.tenant_id
+   where x.task_id is not null and (p_shop is null or x.tenant_id=p_shop)
+    and (not s.enabled or s.revision<>x.revision or not platform_private.mobilerun_recognition_ready()
+     or x.reply_key is not null or not platform_private.mobilerun_pair_route_current(j)
+     or j.status not in ('running','sent')
+     or (j.status='sent' and not platform_private.mobilerun_recognition_valid(x)))
+    for update of x skip locked
+ )
+ update platform_private.mobilerun_recognition_origins x
+  set account_id=null,room_id=null,native_id=null,receipt_id=null,task_id=null,binding=null,ref=null,epoch=null
+  from obsolete b where b.job_id=x.job_id;
+ delete from platform_private.mobilerun_recognition_origins
+  where expires_at<=clock_timestamp() and (deadline is null or deadline<=clock_timestamp());
+end $$;
+revoke all on function platform_private.mobilerun_recognition_clear(uuid) from public,anon,authenticated,service_role;
+
+-- Independently recompute both pixel digests, bind each side to the
+-- complete event, single operation and reply, and reject copied evidence.
+create function platform_private.mobilerun_recognition_frame(data jsonb,side text)
+returns boolean language plpgsql immutable set search_path='' as $$
+declare proof jsonb:=data->(side||'Proof'); img jsonb:=data->(side||'Image');
+begin
+ if side not in ('quote','original') or not platform_private.mobilerun_recognition_crop(img) then return false;end if;
+ return (proof->>'frameId' ~ '^[A-Za-z0-9_-]{1,128}$'
+  and jsonb_typeof(proof->'frameId')='string'
+  and proof=jsonb_build_object('role',side,'frameId',proof->'frameId','operationId',data->'operationId',
+   'replyReference',data->'replyReference','replyId',data->'replyId',
+   'sha256',encode(sha256(decode(img->>'rgb','base64')),'hex'))) is true;
+end $$;
+revoke all on function platform_private.mobilerun_recognition_frame(jsonb,text) from public,anon,authenticated,service_role;
 
 -- Preserve ordinary priority, phase safety and the original lease protocol.
 -- Fail the migration on schema drift instead of replacing unrelated clauses.
@@ -80,7 +158,21 @@ begin
  d:=pg_get_functiondef('platform_private.mobilerun_relay_next_tenant_normal()'::regprocedure);
  m:='return coalesce(candidate,owners[1]);';
  if array_length(string_to_array(d,m),1)<>2 then raise exception 'RECOGNITION_NEXT_DRIFT';end if;
- execute replace(d,m,'return coalesce(candidate,(platform_private.mobilerun_recognition_next(owners[1] is not null)).tenant_id,owners[1]);');
+ -- Only the external cycle's own live lane may reconcile its stop. Never
+ -- transfer read or power rights to the shop that happens to be due.
+ execute replace(d,m,$next$
+  if candidate is not null then return candidate;end if;
+  candidate:=(platform_private.mobilerun_recognition_next(owners[1] is not null)).tenant_id;
+  if owners[1] is null and candidate is not null then
+   return (select case when r.phone_cycle is null or r.cycle_managed then candidate
+     when l.enabled and t.status='active' and (t.expires_at is null or t.expires_at>clock_timestamp())
+      then r.cycle_tenant end
+    from platform_private.mobilerun_reply_runtime r
+    left join platform_private.mobilerun_booking_relay_lanes l on l.tenant_id=r.cycle_tenant
+    left join platform_private.tenants t on t.id=l.tenant_id where r.singleton);
+  end if;
+  return coalesce(candidate,owners[1]);
+ $next$);
  d:=pg_get_functiondef('platform_private.mobilerun_relay_acquire(uuid)'::regprocedure);
  m:='if exists(select 1 from platform_private.mobilerun_booking_relay_lanes where lease_until>clock_timestamp())';
  if array_length(string_to_array(d,m),1)<>2 then raise exception 'RECOGNITION_DEADLINE_DRIFT';end if;
@@ -96,7 +188,7 @@ begin
  d:=pg_get_functiondef('platform_private.mobilerun_relay_tick_when_needed()'::regprocedure);
  m:='perform platform_private.mobilerun_oa_prune();';
  if array_length(string_to_array(d,m),1)<>2 then raise exception 'RECOGNITION_CLEANUP_DRIFT';end if;
- execute replace(d,m,m||' delete from platform_private.mobilerun_recognition_origins where expires_at<=clock_timestamp();');
+ execute replace(d,m,m||' perform platform_private.mobilerun_recognition_clear();');
 end $migration$;
 
 create function public.mobilerun_recognition_worker(
@@ -118,6 +210,7 @@ begin
  -- phone behind remaining observations. This path can only disable access.
  if p_action='suspend' then
   update platform_private.mobilerun_reply_runtime set recognition_until=null where singleton;
+  perform platform_private.mobilerun_recognition_clear();
   return 'true';
  end if;
  if p_action='record' then
@@ -131,7 +224,7 @@ begin
    insert into platform_private.mobilerun_recognition_origins(
     job_id,tenant_id,destination_id,epoch,ref,revision,task_id,binding,started_at,expires_at)
    select j.id,p_tenant,j.destination_id,j.route_epoch,e.reply_reference,c.revision,p_data->>'taskId',
-    platform_private.mobilerun_submission_binding(j,e.reply_reference,p_data->>'taskId',p_data->>'messageSha256'),
+    platform_private.mobilerun_recognition_binding(j,e.reply_reference,p_data->>'taskId',p_data->>'messageSha256'),
     j.updated_at,least(r.recognition_until,clock_timestamp()+interval '10 minutes')
    from platform_private.mobilerun_dispatch_events e
     join platform_private.mobilerun_recognition_settings c using(tenant_id)
@@ -158,6 +251,7 @@ begin
     where job_id=p_job and tenant_id=p_tenant and cycle=cyc and lease=p_lease
      and operation::text=p_data->>'operationId';
   end if;
+  perform platform_private.mobilerun_recognition_clear(p_tenant);
   if l.phase<>'owned' or cyc is null or not exists(select 1 from platform_private.mobilerun_recognition_origins where cycle=cyc)
    or platform_private.mobilerun_relay_stop_blocked() then return 'false';end if;
   update platform_private.mobilerun_booking_relay_lanes set phase='stopping' where tenant_id=p_tenant;
@@ -165,10 +259,16 @@ begin
  end if;
  if not l.enabled or not platform_private.mobilerun_recognition_ready() then return null;end if;
  if p_action='start' then
-  if l.phase<>'off' or exists(select 1 from platform_private.mobilerun_booking_relay_lanes where phase<>'off')
+  -- An external owner is released only by the existing stopped observation.
+  -- A stopped managed cycle may leave its identifier until the next boot.
+  perform 1 from platform_private.mobilerun_reply_runtime
+   where singleton and (phone_cycle is null or cycle_managed) for share nowait;
+  if not found or l.phase<>'off' or exists(select 1 from platform_private.mobilerun_booking_relay_lanes where phase<>'off')
    or platform_private.mobilerun_relay_ordinary_candidate() is not null
    or exists(select 1 from platform_private.mobilerun_booking_relay_jobs where status in ('submitting','running'))
-   or (platform_private.mobilerun_recognition_next(false)).tenant_id is distinct from p_tenant then return 'false';end if;
+   or exists(select 1 from platform_private.mobilerun_recognition_origins where deadline>clock_timestamp())
+   or (platform_private.mobilerun_recognition_next(false,true)).tenant_id is distinct from p_tenant
+   or l.lease_until<=clock_timestamp()+interval '20 seconds' then return 'false';end if;
   update platform_private.mobilerun_booking_relay_lanes set phase='starting',idle_since=null where tenant_id=p_tenant;
   return 'true';
  end if;
@@ -178,11 +278,17 @@ begin
   if platform_private.mobilerun_relay_ordinary_candidate() is not null
    or exists(select 1 from platform_private.mobilerun_booking_relay_jobs where status in ('submitting','running'))
    then return null;end if;
-  o:=platform_private.mobilerun_recognition_next(true);
+  o:=platform_private.mobilerun_recognition_next(true,true);
   if o.tenant_id is distinct from p_tenant then return null;end if;
   started:=clock_timestamp();
   expiry:=least(expiry,o.expires_at,l.lease_until-interval '7 seconds',started+interval '18 seconds');
-  if expiry<started+interval '8 seconds' then return null;end if;
+  if expiry<started+interval '18 seconds' then return null;end if;
+  -- Advance only this shop on a due claim. Keep the fixed interval grid
+  -- across delayed runs and never postpone it for an opportunistic check.
+  update platform_private.mobilerun_recognition_settings
+   set next_check_at=date_bin(make_interval(mins=>interval_minutes),started,next_check_at)
+    +make_interval(mins=>interval_minutes)
+   where tenant_id=p_tenant and revision=o.revision and next_check_at<=started;
   update platform_private.mobilerun_recognition_origins set cycle=cyc,operation=gen_random_uuid(),
     lease=p_lease,deadline=expiry,last_check=started where job_id=o.job_id returning * into o;
  else
@@ -191,7 +297,7 @@ begin
   if not found or not platform_private.mobilerun_recognition_valid(o) then return null;end if;
  end if;
  identity_fields:=jsonb_build_object('tenantId',p_tenant,'jobId',o.job_id,'taskId',o.task_id,'deviceId',device,
-  'destinationId',o.destination_id,'routeEpoch',o.epoch,'reference',left(replace(o.ref::text,'-',''),10));
+  'destinationId',o.destination_id,'routeEpoch',o.epoch,'replyReference',o.ref,'reference',left(replace(o.ref::text,'-',''),10));
  if p_action in ('origin','seal','unbound') then
   if o.receipt_id is not null or o.binding is null then return null;end if;
   select * into j from platform_private.mobilerun_booking_relay_jobs where id=o.job_id;
@@ -206,7 +312,7 @@ begin
    and p_data->>'receiptId' ~ '^[a-zA-Z0-9_-]{1,128}$' and p_data->>'accountId' ~ '^[a-zA-Z0-9_-]{1,128}$'
    and p_data->>'roomId' ~ '^[a-zA-Z0-9_-]{1,128}$' and p_data->>'nativeId' ~ '^[a-zA-Z0-9_-]{1,128}$'
    and (p_data->>'sentAt')::timestamptz between o.started_at and j.updated_at
-   and o.binding=platform_private.mobilerun_submission_binding(j,o.ref,o.task_id,p_data->>'messageSha256') then
+   and o.binding=platform_private.mobilerun_recognition_binding(j,o.ref,o.task_id,p_data->>'messageSha256') then
    -- A 1440-minute interval needs room for the first scheduled scan.
    -- Discard the body comparator now, never extend the existing grant.
    select least(expiry,g.expires_at,t.expires_at) into expiry
@@ -215,6 +321,8 @@ begin
      and g.granted_at<=j.created_at and g.expires_at>clock_timestamp() for share of g,t nowait;
    if not found then return 'false';end if;
    update platform_private.mobilerun_recognition_origins set binding=null,receipt_id=p_data->>'receiptId',
+    receipt_key=sha256(convert_to(p_data->>'receiptId','UTF8')),
+    native_key=sha256(convert_to(jsonb_build_array(p_data->>'accountId',p_data->>'roomId',p_data->>'nativeId')::text,'UTF8')),
     account_id=p_data->>'accountId',room_id=p_data->>'roomId',native_id=p_data->>'nativeId',
     expires_at=least(expiry,clock_timestamp()+interval '25 hours') where job_id=o.job_id;
    return 'true';
@@ -229,16 +337,22 @@ begin
   or (p_data @> identity_fields) is not true then return null;end if;
  outcome:=p_data->>'result';
  if outcome in ('confirmed','review') then
+  if (platform_private.mobilerun_recognition_frame(p_data,'quote')
+   and platform_private.mobilerun_recognition_frame(p_data,'original')
+   and p_data#>>'{quoteProof,frameId}'<>p_data#>>'{originalProof,frameId}'
+   and p_data#>>'{quoteProof,sha256}'<>p_data#>>'{originalProof,sha256}') is not true then return null;end if;
   if (p_data->>'replyId' ~ '^[a-zA-Z0-9_-]{1,128}$' and p_data->>'replyId'<>o.native_id
    and (p_data->>'firstAt')::timestamptz>=o.last_check and (p_data->>'secondAt')::timestamptz<=clock_timestamp()) is not true
    then return null;end if;
  elsif outcome is distinct from 'failed' then return null;end if;
  update platform_private.mobilerun_recognition_origins set operation=null,lease=null,deadline=null,
-  reply_id=case when outcome='confirmed' then p_data->>'replyId' end where job_id=o.job_id;
+  reply_key=case when outcome='confirmed' then
+    sha256(convert_to(jsonb_build_array(o.account_id,o.room_id,p_data->>'replyId')::text,'UTF8')) end where job_id=o.job_id;
  ok:=platform_private.mobilerun_recognition_finish(p_tenant,p_lease,o.revision,o.job_id,o.ref,o.operation,outcome,
   (p_data->>'firstAt')::timestamptz,(p_data->>'jumpAt')::timestamptz,(p_data->>'secondAt')::timestamptz,
   p_data->'quoteImage',p_data->'originalImage');
  if ok is not true or o.deadline<=clock_timestamp() then raise exception 'RECOGNITION_COMMIT_DECLINED';end if;
+ if outcome='confirmed' then perform platform_private.mobilerun_recognition_clear(p_tenant);end if;
  return 'true';
 end $$;
 revoke all on function public.mobilerun_recognition_worker(uuid,uuid,text,uuid,jsonb) from public,anon,authenticated,service_role;

@@ -117,6 +117,23 @@
         Number.isInteger(value.intervalMinutes)&&value.intervalMinutes>=1&&value.intervalMinutes<=1440&&
         (revisionId(value.revision)||value.revision===null&&value.enabled===false&&value.intervalMinutes===60);
     }
+    function recognitionStatus(value){
+      const data=state.current;
+      const reason=!value.enabled?'本店辨識已關閉':
+        data?.activation?.state==='authorization_required'||data?.activation?.contactAuthorizationRequired?'本店聊天室授權不足':
+        !hasRouteVersion(data)||data.mode!=='dedicated'||!data.testDispatchAvailable||
+          !data.activation.enabled||!data.names.length?'本店未開通專用聊天室轉傳':
+        !value.ready?'平台辨識時段尚未開放':'';
+      return reason?reason+'，尚未啟用自動確認。':'平台辨識時段已開放，仍須逐次核對本店的執行條件。';
+    }
+    function showRecognitionHint(){
+      const value=state.recognition;
+      if(!value)return;
+      recognitionHint.textContent=(value.enabled?'已儲存啟用偏好。':'')+recognitionStatus(value)+
+        '檢查間隔為 1 至 1440 分鐘。商家、專用聊天室、裝置與原送件來源的授權都須在有效期內。'+
+        '辨識關閉、授權不足、未設定執行位置或服務不可用時，不會因辨識定時開機或通知會員。'+
+        '只處理明確成功且可核對原預約的 LINE 引用回覆。';
+    }
     function applyRecognition(value){
       state.clearReview();
       state.recognition=validRecognition(value)?value:null;
@@ -129,9 +146,7 @@
         recognitionHint.textContent='無法確認辨識設定，請重新讀取。原轉傳設定仍可使用。';
         return;
       }
-      recognitionHint.textContent='每 1 至 1440 分鐘檢查一次，沿用這間商家現行有效的轉傳聊天室。'+
-        (value.ready?'只處理明確成功且可核對原預約的 LINE 引用回覆。':
-          '目前僅能儲存設定，尚未啟用自動確認，不會因辨識開機或通知會員。');
+      showRecognitionHint();
       if(state.pendingRecognition){
         recognize.checked=state.pendingRecognition.enabled;
         interval.value=String(state.pendingRecognition.intervalMinutes);
@@ -479,6 +494,7 @@
               JSON.stringify(data.names)!==JSON.stringify(list))
                 throw Error('無法確認轉傳設定，已保留輸入；請重新讀取。');
             apply(data);
+            showRecognitionHint();
             const activation=data.activation;
             const ready=activation?.state==='active'||
               (activation?.state==='legacy'&&activation.enabled===true&&activation.contactAuthorizationRequired===false);
@@ -509,7 +525,7 @@
              saved.enabled!==update.enabled||saved.intervalMinutes!==update.intervalMinutes)
             throw Error('Unconfirmed recognition revision');
           applyRecognition(saved);
-          info.textContent=routeStatus+'辨識設定已儲存。'+(saved.ready?'':'目前尚未啟用自動確認。');
+          info.textContent=routeStatus+'辨識設定已儲存。'+recognitionStatus(saved);
         }catch{
           if(!current(seq))return;
           state.pendingRecognition=update;

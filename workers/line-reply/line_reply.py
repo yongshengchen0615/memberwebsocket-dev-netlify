@@ -1,6 +1,7 @@
 """#952 TEST worker. No direct messaging, device lifecycle or booking writes."""
 import asyncio
 import base64
+import hashlib
 import os
 import re
 import time
@@ -20,10 +21,18 @@ from line_vision import Reader
 
 LINE = 'jp.naver.line.android'
 IDS = ('operationId tenantId destinationId jobId deviceId roomId nativeId '
-       'receiptId accountId taskId routeEpoch').split()
+       'receiptId accountId taskId routeEpoch replyReference').split()
 OPAQUE = re.compile(r'[a-zA-Z0-9_-]{1,128}')
+REFERENCE = re.compile(r'[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}')
 HEADING = '預約識別碼：'
 TIMEOUT = 3.0
+
+
+def valid_reference(scope):
+    """The immutable event UUID authorizes the job. Its prefix is display-only."""
+    ref = scope.get('replyReference')
+    return (type(ref) is str and REFERENCE.fullmatch(ref) is not None
+            and type(scope.get('reference')) is str and scope['reference'] == ref.replace('-', '')[:10])
 
 
 @dataclass(frozen=True, repr=False)
@@ -68,7 +77,14 @@ class TrustedSource(Protocol):
     def position(self, permit) -> bool: ...
     def capture(self, permit, side, observation, target: Target) -> Frame | None: ...
     def reserve(self, permit, first: Frame, observation, target: Target) -> bool: ...
-    def verify_pair(self, permit, first: Frame, tap: datetime, second: Frame) -> bool: ...
+    def verify_pair(self, permit, first: Frame, tap: datetime, second: Frame) -> dict | None:
+        """Return quoteProof and originalProof from independent native capture records.
+
+        The source must verify the jump, both directions, and the original send,
+        and bind each digest to the event and role at capture, before export.
+        Neither the caller's pixels nor its transport signature is a receipt.
+        """
+        ...
 
 
 class _Blocked(Exception):
@@ -217,6 +233,22 @@ def _encode(img):
     return {'height': img.shape[0], 'width': img.shape[1], 'rgb': base64.b64encode(img).decode('ascii')}
 
 
+def _verified_proofs(pair, permit, first, second, quoted, landed):
+    _check(type(pair) is dict and pair.keys() == {'quoteProof', 'originalProof'}, 'unverified_pair')
+    proofs = {}
+    for role, frame, rgb in (('quote', first, quoted), ('original', second, landed)):
+        key = role+'Proof'
+        proof = pair[key]
+        _check(type(proof) is dict and all(type(v) is str for v in proof.values()), 'unverified_pair')
+        proof = proof.copy()
+        _check(proof == {'operationId': permit['operationId'], 'replyReference': permit['replyReference'],
+                         'replyId': frame.reply_id, 'role': role, 'frameId': frame.frame_id,
+                         'sha256': hashlib.sha256(rgb).hexdigest()}, 'unverified_pair')
+        proofs[key] = proof
+    _check(proofs['quoteProof']['sha256'] != proofs['originalProof']['sha256'], 'identical_images')
+    return proofs
+
+
 def _utc(t):
     return t.astimezone(UTC).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
 
@@ -224,11 +256,12 @@ def _utc(t):
 def run(permit, device, source: TrustedSource | None, reader: Reader):
     """Process exactly one authorized work item. A returned observation grants no write authority."""
     frames = []
+    snapshots = []
     try:
         _check(source is not None, 'origin_unavailable')
         _check(type(permit) is dict and set(permit) == set(IDS+['reference', 'expiresAt'])
                and all(isinstance(permit[k], str) and OPAQUE.fullmatch(permit[k]) for k in IDS)
-               and re.fullmatch('[0-9a-f]{10}', permit['reference']) and device.id == permit['deviceId']
+               and valid_reference(permit) and device.id == permit['deviceId']
                and permit['receiptId'] != permit['nativeId'], 'invalid_permit')
         p = MappingProxyType(permit.copy())
         expiry = datetime.fromisoformat(p['expiresAt'])
@@ -260,7 +293,10 @@ def run(permit, device, source: TrustedSource | None, reader: Reader):
         obs, target = read(True)
         first = source.capture(p, 'quote', obs, target)
         frames.append(first)
-        quoted = _image(first, p, obs, 'quote')
+        # Verify, OCR, and encode the same private crop even if the source
+        # later reuses its capture buffer. Wipe both copies on every exit.
+        quoted = _image(first, p, obs, 'quote').copy()
+        snapshots.append(quoted)
         started = time.monotonic()
         again, verified = read(True)
         _check(again.observation_id != obs.observation_id and verified == target, 'unstable_quote')
@@ -277,7 +313,8 @@ def run(permit, device, source: TrustedSource | None, reader: Reader):
         _check(original.viewport == target.viewport, 'viewport_changed')
         second = source.capture(p, 'original', obs2, original)
         frames.append(second)
-        landed = _image(second, p, obs2, 'original')
+        landed = _image(second, p, obs2, 'original').copy()
+        snapshots.append(landed)
         final, stable = read(False)
         _check(first.scope == p and second.scope == p and original == stable
                and len({o.observation_id for o in (obs, again, obs2, final)}) == 4
@@ -286,9 +323,12 @@ def run(permit, device, source: TrustedSource | None, reader: Reader):
                and (second.captured-first.captured).total_seconds() <= 15
                and _utc(first.captured) < _utc(tap) < _utc(second.captured), 'unverified_transition')
         check()
-        quoted.setflags(write=False)
-        landed.setflags(write=False)
-        _check(source.verify_pair(p, first, tap, second) is True, 'unverified_pair')
+        for frame in frames:
+            frame.rgb.setflags(write=False)
+        for rgb in snapshots:
+            rgb.setflags(write=False)
+        pair = source.verify_pair(p, first, tap, second)
+        proofs = _verified_proofs(pair, p, first, second, quoted, landed)
         header = HEADING+p['reference']
         _check(reader.read(quoted[:first.header_height]) == header and reader.read(landed) == header
                and reader.read(quoted[first.header_height:]) == target.reply, 'ocr_mismatch')
@@ -296,12 +336,15 @@ def run(permit, device, source: TrustedSource | None, reader: Reader):
         return {**{k: p[k] for k in IDS}, 'status': 'observed', 'reference': p['reference'],
                 'replyId': first.reply_id, 'replyText': target.reply,
                 'firstAt': _utc(first.captured), 'jumpAt': _utc(tap), 'secondAt': _utc(second.captured),
-                'quoteImage': _encode(quoted), 'originalImage': _encode(landed)}
+                'quoteImage': _encode(quoted), 'originalImage': _encode(landed), **proofs}
     except _Blocked as exc:
         return {'status': 'blocked', 'reason': str(exc)}
     except Exception:
         return {'status': 'blocked', 'reason': 'observation_unavailable'}
     finally:
+        for rgb in snapshots:
+            rgb.setflags(write=True)
+            rgb.fill(0)
         for frame in frames:
             if isinstance(frame, Frame) and type(frame.rgb) is np.ndarray and frame.rgb.flags.owndata:
                 frame.rgb.setflags(write=True)

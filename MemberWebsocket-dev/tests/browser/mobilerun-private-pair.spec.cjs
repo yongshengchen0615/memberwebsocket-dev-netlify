@@ -218,6 +218,7 @@ test('AC952-UI-07 settings-only changes keep the original rooms and do not start
  await minutes.fill('120');
  await panel.getByRole('button',{name:'儲存',exact:true}).click();
  await expect(panel.locator('footer')).toContainText('尚未啟用自動確認');
+ await expect(panel.locator('#rootMerchantRecognitionHint')).toContainText('本店辨識已關閉');
  await expect(checkbox).not.toBeChecked();
  await expect(panel.getByLabel('啟用 LINE 預約轉傳')).toBeChecked();
  await expect(panel.locator('.mobilerun-room input')).toHaveCount(2);
@@ -349,6 +350,8 @@ test('AC952-UI-05 root editor loads one private operation on demand only after t
  await interval.fill('30');
  await panel.getByRole('button',{name:'儲存',exact:true}).click();
  await expect(panel.locator('footer')).toContainText('辨識設定已儲存');
+ await expect(panel.locator('#rootMerchantRecognitionHint')).toContainText('已儲存啟用偏好。平台辨識時段已開放，仍須逐次核對本店的執行條件。');
+ await expect(panel.locator('footer')).toContainText('仍須逐次核對本店的執行條件');
  expect(saves).toEqual([{p_actor:actor,p_tenant:tenants[0].id,p_action:'save',p_enabled:true,p_interval:30,p_revision:null}]);
  expect(reads).toEqual([]);
  expect(loaded).toEqual([]);

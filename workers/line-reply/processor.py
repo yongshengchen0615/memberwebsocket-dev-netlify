@@ -13,10 +13,10 @@ import time
 from datetime import UTC, datetime
 from uuid import UUID
 
-from line_reply import cloud_device, run, IDS, OPAQUE
+from line_reply import cloud_device, run, IDS, OPAQUE, valid_reference
 
 DEVICE = 'aa76b478-5d29-4ef0-81da-f5a2ec2f5dc2'
-BASE = {'tenantId', 'jobId', 'destinationId', 'routeEpoch', 'deviceId', 'taskId', 'reference'}
+BASE = {'tenantId', 'jobId', 'destinationId', 'routeEpoch', 'deviceId', 'taskId', 'replyReference', 'reference'}
 RECEIPT = {'nativeId', 'accountId', 'receiptId', 'roomId'}
 DENIED = {'status': 'blocked', 'reason': 'origin_unavailable'}
 
@@ -29,7 +29,7 @@ def _process(action, scope, source, api_key, reader):
         return {'deviceId': DEVICE, 'available': source.available(DEVICE) is True}
     if not all(type(scope.get(k)) is str and OPAQUE.fullmatch(scope[k]) for k in BASE):
         return DENIED
-    if not re.fullmatch('[a-f0-9]{10}', scope['reference']):
+    if not valid_reference(scope) or source.available(DEVICE) is not True:
         return DENIED
     # Resolve from a pre-existing, immutable send-time source by task alone.
     # The caller cannot supply a receipt or direct navigation to a chat.

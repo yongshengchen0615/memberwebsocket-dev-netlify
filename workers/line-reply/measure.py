@@ -100,10 +100,10 @@ def child(args):
     items=[]
     shared=scope()
     for j in range(args.n):
-        permit=scope()
+        permit=scope('abc1234567' if j==0 else f'123456789{j}')
         for k in ('tenantId','accountId','roomId','destinationId','routeEpoch'):
             permit[k]=shared[k]
-        permit.update(deviceId=DEVICE, reference='abc1234567' if j==0 else f'123456789{j}')
+        permit.update(deviceId=DEVICE)
         fixture_obj=fixture(permit)
         app=application(reader_key=key, api_key='offline',reader=reader,source=fixture_obj)
         uid=str(uuid4())
@@ -128,6 +128,8 @@ def child(args):
         observed=out['status']=='observed'
         if observed:
             assert out['replyText']==fixture_obj.reply and out['reference']==permit['reference']
+            assert out['replyReference']==permit['replyReference']
+            assert all(out[k]==proof for k,proof in fixture_obj.proofs.items()) and len(fixture_obj.proofs)==2
             assert out['operationId']==permit['operationId'] and out['replyId']==fixture_obj.reply_id
             assert fixture_obj.taps==1 and fixture_obj.reads==4 and len(lines)==3
         assert all(not x.rgb.any() for x in fixture_obj.frames)

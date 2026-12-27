@@ -426,6 +426,7 @@ test('AC952-012 expanded booking tail only displays source-bound member notice h
     const {panel,enabled,interval,save,calls,status}=await editor(t);
     assert.ok(enabled && interval);
     assert.match(panel.textContent,/尚未啟用自動確認/);
+    assert.match(panel.textContent,/本店辨識已關閉/);
     assert.equal(enabled.checked,false);
     assert.equal(interval.value,'60');
     save();await advance();
@@ -438,9 +439,27 @@ test('AC952-012 expanded booking tail only displays source-bound member notice h
     save();save();await advance();
     assert.deepEqual(calls.slice(1),[['recognition.save',{tenantId:'shop-a',revision:null,enabled:true,intervalMinutes:120}]]);
     assert.match(status(),/已儲存/);
+    assert.match(panel.textContent,/已儲存啟用偏好。平台辨識時段尚未開放/);
     assert.match(panel.textContent,/尚未啟用自動確認/);
     save();await advance();
     assert.equal(calls.length,2);
+  });
+  test('AC952-NEW-04 a platform window is not evidence that a shop can run recognition',async t=>{
+    const {find,route,reload}=await editor(t,{recognition:{...initial,enabled:true,revision:version,ready:true}});
+    const hint=()=>find('#rootMerchantRecognitionHint').textContent;
+    assert.match(hint(),/已儲存啟用偏好。平台辨識時段已開放，仍須逐次核對本店的執行條件/);
+    assert.match(hint(),/裝置.*原送件來源.*有效期.*未設定執行位置.*服務不可用.*不會因辨識定時開機或通知會員/);
+    route.activation={state:'authorization_required',enabled:true};
+    route.testDispatchAvailable=false;
+    reload();await advance();
+    assert.match(hint(),/聊天室授權不足.*尚未啟用自動確認/);
+    route.activation={state:'inactive',enabled:false};
+    route.mode='off';
+    reload();await advance();
+    assert.match(hint(),/未開通專用聊天室轉傳.*尚未啟用自動確認/);
+    route.recognition.enabled=false;
+    reload();await advance();
+    assert.match(hint(),/本店辨識已關閉/);
   });
   test('AC952-NEW-02 a mixed save retains the unsuccessful draft and reads back before a retry, without a second route write',async t=>{
     const {enabled,interval,save,reload,calls,status,find,responses}=await editor(t);

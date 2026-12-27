@@ -75,7 +75,7 @@ Deno.serve(async request => {
       acquire: async () => (await rpc('mobilerun_relay_acquire_work',{p_tenant:id}))?.lease??null,
       release: (l: string) => call('release',l),
       adoptReady:(l:string)=>replyCall('adopt_ready',l),
-      observeExternalStop:(l:string)=>deviceHint&&!readyHint?replyCall('observe_external_stop',l):Promise.resolve(false),
+      observeExternalStop:(l:string)=>(deviceHint&&!readyHint)||(!deviceHint&&recognition)?replyCall('observe_external_stop',l):Promise.resolve(false),
       releaseExternalIdle:(l:string)=>replyCall('release_external_idle',l),
       snapshot: async (l: string) => {
         if(!recognition&&work.readerRequired===true)await recognitionCall(l,'suspend');

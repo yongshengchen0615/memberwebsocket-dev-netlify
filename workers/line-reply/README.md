@@ -21,7 +21,7 @@ curl --fail --location --proto '=https' --proto-redir '=https' \
 curl --fail --location --proto '=https' --proto-redir '=https' \
   'https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_rec/resolve/682f20538d8c086cb2128e5cfac775e6c4904e85/config.json' \
   -o "$LINE_OCR_MODEL/config.json"
-"$py" -B -m unittest -v test_line_reply
+"$py" -B -m unittest -v
 ```
 
 `Reader(pathlib.Path(model_dir))` 載入前核對兩檔雜湊。以 OpenCV 5.1.0.95 DNN 在 CPU 執行 PaddleOCR 官方 [PP-OCRv5_mobile_rec ONNX](https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_rec_onnx/tree/ed152b8b495f84de93cda5709d768548a9127622)（Apache-2.0）。已比對其 `inference.yml` 的 PostProcess 與 [原模型字典](https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_rec/tree/682f20538d8c086cb2128e5cfac775e6c4904e85) 一致。OpenCV 4.12 解析這份模型的 Reshape 失敗。改用 5.1 後無需安裝其他推論執行器或 Pillow，避開 [GHSA-rr9w-vmjp-9cg9](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9) 所列 Pillow ≤13.0.0。模型、圖檔與第三方套件不放進產品目錄。
@@ -39,7 +39,7 @@ curl --fail --location --proto '=https' --proto-redir '=https' \
 | position | 在已授權的同一房定位本筆原生引用。跨房或上次點擊後需重新取得合法位置。禁止靠盲按返回、捲動猜測、姓名或搜尋識別碼配對。 |
 | capture | 獨立驗證此節點對應同一裝置、房間與原生事件上的同幀影像。只交付單筆已遮蔽 RGB24 裁圖，第一張兩行（第一行完整識別碼、第二行回覆），第二張只含原件第一行。不可傳全圖到執行器才裁切。每張最多 160000 像素。 |
 | reserve | 核對原生引用確實來自他人且指向本筆，原子保留單次點擊，重讀不得再次保留。 |
-| verify_pair | 獨立核對實際點擊與原生跳轉紀錄、原件內容、方向、無矛盾回覆、兩張圖的事件與時間、回覆 ID 和收到的圖片位元組。兩圖同碼與 tap 的 HTTP 204 不足以通過。 |
+| verify_pair | 獨立核對實際點擊與原生跳轉紀錄、原件內容、方向、無矛盾回覆、兩張圖的事件與時間、回覆 ID 和收到的圖片位元組。從獨立紀錄回傳 quoteProof、originalProof，兩者各含 operationId、完整 replyReference、replyId、role、frameId 和 RGB 原始位元組的 sha256。Python、Edge、SQL 逐層核對，角色、畫面或位元相同一律拒絕。兩圖同碼與 tap 的 HTTP 204 不足以通過。 |
 
 OpenCV 只在已遮蔽的單行內取字，PaddleOCR 以完整字典 CTC 解碼。平均信心低於 0.98、任一字低於 0.90、原生文字與辨識不完全一致、切字、模糊、非單行中文或影像超出支援範圍，一律拒絕。兩側都需第一行完整「預約識別碼：」與十位小寫十六進位；沒有字型比對、修字或成功片語白名單。即使回覆是「尚未預約成功」，完整觀察仍可回傳給後端判斷語意，不能將 observed 當作成功。失敗只回固定原因。影像和回覆不得進日誌或共享快取。
 
@@ -52,10 +52,16 @@ OpenCV 只在已遮蔽的單行內取字，PaddleOCR 以完整字典 CTC 解碼�
 1. 現有 TEST 轉傳 worker 依原排程讀取 `mobilerun_relay_next_work`。預約與取消優先。只有在商家設定、平台短期授權、當前有效授權房和執行點都具備時，才會為新增預約保留核對值。原文不進入新資料表。先用任務號獨立查核正式送件時的不可變回執，核對送件時間、內容摘要、路由和真實原件。一般轉傳的任務結果沒有這些欄位，舊資料不回填。
 2. 每次因辨識單獨冷開機之前，`source.available(device_id)` 須於不觸碰裝置、不取用商家資料的條件下證明服務、可信帳本與遮蔽能力就緒。預檢失敗會撤銷平台時段，保留原轉傳。
 
-   `source.lookup(task_id)` 必須從**原始送件當下**的受信來源讀得 tenantId、jobId、taskId、deviceId、destinationId、routeEpoch、reference、accountId、roomId、nativeId、receiptId、direction、sentAt 與完整原文 messageSha256。來源不得從待確認畫面推回送件證明。每筆操作須由 `source.begin` 以 operationId 原子去重，確認未過期且同一裝置無其他操作。重讀時經 `current` 重核，點擊前再經 `reserve`。資料格式與請求參見 processor.py。任何一項缺漏均不核准。每個預約、每次開機至多嘗試一次，每房一輪最多 20 筆，未檢查優先。
+   `source.lookup(task_id)` 必須從**原始送件當下**的受信來源讀得 tenantId、jobId、taskId、deviceId、destinationId、routeEpoch、replyReference（完整 v4 UUID）、reference（展示十碼）、accountId、roomId、nativeId、receiptId、direction、sentAt 與完整原文 messageSha256。來源不得從待確認畫面推回送件證明。每筆操作須由 `source.begin` 以 operationId 原子去重，確認未過期且同一裝置無其他操作。重讀時經 `current` 重核，點擊前再經 `reserve`。資料格式與請求參見 processor.py。任何一項缺漏均不核准。每個聊天室的每個已送達原件任務、每次開機至多嘗試一次，每房一輪最多 20 筆，未檢查優先。
 3. 只允許預先核准的私有 HTTPS 位址 `MOBILERUN_TEST_READER_URL`，固定路徑 `/internal/line-reply`。禁止公開暴露、重導、記錄 request/response body、跨環境共用資料或將 Supabase 金鑰交給 reader。服務須具備既有 TEST 裝置 SDK 權限與私有、限定用途的 32-byte reader key。由原 worker secret 作為 HMAC-SHA256 的 key，UTF-8 的 `bmwhojszsnxliekkhrka/952/v1` 作為訊息，僅將所得二進位值提供給受保護的 handler。此處未取得或寫入任何金鑰。
-4. SQL `recognition_until` 預設空白，無瀏覽器啟用權。Dot 先審查 TEST 執行點、來源、隔離、費用和同版完整測試，再依既有授權程序決定是否開放有期限的實測。任何必要的新資源或授權須另核准。資料處理僅限 TEST 同店有效路由，授權內保留未核實的內容核對值最長 10 分鐘，核實即清除。原件代碼最多保留 25 小時以容納最長 1440 分鐘間隔，受執行窗口及既有授權期限限制。雙圖僅原始總管理員可按需檢視，2 分鐘失效，純狀態紀錄最近 7 天最多 20 筆。清理由原有排程觸發。一般管理端只顯示已確認且 LINE 已受理通知的兩個時間。受理不表示已讀。
+4. SQL `recognition_until` 預設空白，無瀏覽器啟用權。Dot 先審查 TEST 執行點、來源、隔離、費用和同版完整測試，再依既有授權程序決定是否開放有期限的實測。任何必要的新資源或授權須另核准。資料處理僅限 TEST 同店有效路由，不使用原試行流程的提交憑證或身分。授權內保留未核實的內容核對值最長 10 分鐘，核實即清除。原件代碼最多保留 25 小時以容納最長 1440 分鐘間隔，受執行窗口及既有授權期限限制。確認後立即清除來源識別；取消、變更授權或路由由結束檢查及既有維護排程清除。保留最小去重摘要與當輪狀態至期限。雙圖僅原始總管理員可按需檢視，2 分鐘失效，純狀態紀錄最近 7 天最多 20 筆。清理由原有排程觸發。一般管理端只顯示已確認且 LINE 已受理通知的兩個時間。受理不表示已讀。
 5. 撤回先停用私有平台執行窗口和商家辨識，待既有操作到期或結束，查核轉傳與手機狀態。再撤回 reader 路由及 Edge／前端版本，保留既有確認、通知與稽核。SQL 如需撤回，由 Dot 用前向遷移還原排程鉤子及設定投影，停用新 RPC，切勿重放通知或重送歷史訂單。無正式發布授權。
+
+### 電源及權限邊界
+
+早於固定檢查時間的轉傳／取消開機可以先檢查，不挪動商家的固定間隔。錯過多個間隔時只處理當下工作。每次檢查先確認原授權、期限、預約、裝置及剩餘處理時間。正常系統持有的手機在全部事件完成、全域佇列與裝置空閒重核後立即預約關機。若簽驗結果遺失，裝置可能仍在執行操作，會等短期操作截止後由既有排程安全重檢，不重點或重送。已收到簽驗的明確終止回應時，即使遇到取消而無法提交，也可釋放該次操作並重核停機。
+
+外部擁有者已開機的裝置仍依原有權限處理轉傳。已開機或普通轉傳授權並不授予取圖權，此版本缺少可獨立驗證的外部讀取與點擊租約，因而不讀取、不接管關機。若無正當授權，請保持原擁有者控制。
 
 ## 同版驗證
 

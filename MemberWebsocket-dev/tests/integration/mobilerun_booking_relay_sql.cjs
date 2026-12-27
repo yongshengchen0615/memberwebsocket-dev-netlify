@@ -3102,3 +3102,5 @@ test('AC952-RECOGNITION-DB current root, paired crops, cancellation and exactly 
 });
 
 test('AC-952-CYCLE native receipt to scheduled retry, reservation, confirmation and stop',require('./fixtures/recognition-cycle.cjs'));
+
+test('AC-952-SCHEDULE merchant cadence, cold-start budgets and external ownership',require('./fixtures/recognition-schedule.cjs'));

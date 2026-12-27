@@ -14,6 +14,7 @@ create table platform_private.mobilerun_recognition_settings(
  tenant_id uuid primary key references platform_private.tenants(id) on delete cascade,
  enabled boolean not null default false,
  interval_minutes integer not null default 60 check(interval_minutes between 1 and 1440),
+ next_check_at timestamptz not null check(isfinite(next_check_at)),
  revision uuid not null default gen_random_uuid(),
  updated_at timestamptz not null default clock_timestamp()
 );
@@ -23,7 +24,7 @@ revoke all on platform_private.mobilerun_recognition_settings from public,anon,a
 create function public.platform_mobilerun_recognition(
  p_actor text,p_tenant uuid,p_action text,p_enabled boolean,p_interval integer,p_revision uuid
 ) returns jsonb language plpgsql security definer set search_path='' as $$
-declare s platform_private.mobilerun_recognition_settings;
+declare s platform_private.mobilerun_recognition_settings; anchor_at timestamptz;
 begin
  perform platform_private.mobilerun_require_platform_root(p_actor);
  perform 1 from platform_private.tenants where id=p_tenant and status='active'
@@ -32,12 +33,15 @@ begin
  if p_action='save' then
   if p_enabled is null or p_interval is null or p_interval not between 1 and 1440 then return null;end if;
   perform pg_advisory_xact_lock(1936588913,1);
+  anchor_at:=clock_timestamp();
   if p_revision is null then
-   insert into platform_private.mobilerun_recognition_settings(tenant_id,enabled,interval_minutes)
-    values(p_tenant,p_enabled,p_interval) on conflict(tenant_id) do nothing returning * into s;
+   insert into platform_private.mobilerun_recognition_settings(tenant_id,enabled,interval_minutes,updated_at,next_check_at)
+    values(p_tenant,p_enabled,p_interval,anchor_at,anchor_at+make_interval(mins=>p_interval))
+    on conflict(tenant_id) do nothing returning * into s;
   else
    update platform_private.mobilerun_recognition_settings
-    set enabled=p_enabled,interval_minutes=p_interval,revision=gen_random_uuid(),updated_at=clock_timestamp()
+    set enabled=p_enabled,interval_minutes=p_interval,revision=gen_random_uuid(),updated_at=anchor_at,
+     next_check_at=anchor_at+make_interval(mins=>p_interval)
     where tenant_id=p_tenant and revision=p_revision returning * into s;
   end if;
   if not found then return null;end if;
