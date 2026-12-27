@@ -82,12 +82,28 @@ export function oneTrial({client,authorize,post,actor,tenantId,destination,epoch
   }),
   // Last local pre-submit check; this does not pause the clock or submit.
   check:()=>transition('prepared','check','ready-to-submit',async()=>{
-   const r=await query(`/* valid */ select armed_at::text armed from platform_private.mobilerun_oa_capture
-    where permit=$1 and tenant_id=$2 and destination_id=$3 and epoch=$4 and expires_at>clock_timestamp()
-     and request_binding=sha256(convert_to(salt::text||$5,'UTF8'))
-     and recipient=sha256(convert_to(salt::text||$6,'UTF8'))
-     and principal=sha256(convert_to(salt::text||$7,'UTF8'))`,
-    [capture,tenantId,destination,epoch,requestId,recipient,actor]);
+   // Recheck the same live permissions at the last decision. A valid
+   // capture alone outlives a paused lane or a changed membership.
+   const r=await query(`/* valid */ select max(c.armed_at)::text armed
+    from platform_private.mobilerun_oa_capture c
+    join platform_private.tenants t on t.id=c.tenant_id
+    join platform_private.mobilerun_booking_relay_lanes l on l.tenant_id=t.id
+    where c.permit=$1 and c.tenant_id=$2 and c.destination_id=$3 and c.epoch=$4
+     and c.expires_at>clock_timestamp() and c.request_binding=sha256(convert_to(c.salt::text||$5,'UTF8'))
+     and c.recipient=sha256(convert_to(c.salt::text||$6,'UTF8'))
+     and c.principal=sha256(convert_to(c.salt::text||$7,'UTF8'))
+     and t.runtime_schema=$8 and t.status='active' and t.features->'booking'='true'::jsonb and l.enabled
+     and (t.access_revoked_before is null or t.access_revoked_before<c.armed_at)
+     and (t.expires_at is null or t.expires_at>clock_timestamp())
+     and (select count(*) from platform_private.mobilerun_destination_targets(t.id))=1
+     and exists(select 1 from platform_private.mobilerun_destination_targets(t.id) d
+       where d.destination_id=c.destination_id and d.route_epoch=c.epoch and d.route_mode='dedicated'
+       and not exists(select 1 from platform_private.mobilerun_destination_bindings other
+         where other.active and other.id<>d.destination_id and other.chat_name=d.chat_name))
+     and platform_private.mobilerun_current_contact_grant(t.id,c.destination_id,c.epoch,null,clock_timestamp())
+     and exists(select 1 from ${shop}.members where line_user_id=$6 and status='active' and is_test_account is false)
+     and not exists(select 1 from ${shop}.bookings where request_id=$5)`,
+    [capture,tenantId,destination,epoch,requestId,recipient,actor,shop]);
    armed=r.armed;
    return typeof armed==='string'&&armed.length>0;
   }),

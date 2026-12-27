@@ -1899,3 +1899,165 @@ test('PostgreSQL 17 AC-952-OA-PREARM exact member request binds in the enqueue t
  assert.equal(await q(a,"select count(*)::int v from platform_private.mobilerun_booking_relay_jobs where status='queued' and submission_binding is null"),5);
  assert.equal(await q(a,`select count(*)::int v from ${schema}.notice_outbox`),0);
 });
+
+// The browser submit and LINE device are synthetic. SQL issues and consumes every
+// permit, relayTick fingerprints the actual submitted body, and only the native
+// tree reader can supply matched observations to the confirmation transaction.
+test('PostgreSQL 17 AC-952-SUPERVISED-DB one supervised request, one matching member notification and cleanup',async t=>{
+ const {generateKeyPairSync,sign,createHash}=require('node:crypto');
+ const {isDeepStrictEqual}=require('node:util');
+ const {supervisedSession}=await import('../../../../validation/952-supervised-session.mjs');
+ const {nativeBatch,native,screen}=require('../../fixtures/mobilerun-native-quote.cjs');
+ const {relayTick}=await import('../../../supabase/functions/mobilerun-booking-relay/queue.mjs');
+ const {mobilerunPhone}=await import('../../../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const {runOaTrial}=await import('../../../supabase/functions/mobilerun-booking-relay/oa-trial.mjs');
+ const {a,b,q,room,device,recipient,fixture}=await supervisedOaFixture(t,0);
+ const {db,worker}=fixture;
+ const project='bmwhojszsnxliekkhrka',release='00db782b7d51683f6566b221d36e4719baf478bb';
+ await db.exec(`alter table ${schema}.members add column is_test_account boolean not null default false;
+  alter table ${schema}.bookings add column created_at timestamptz default clock_timestamp(),
+    add column contact_surname text default '合成會員',add column contact_salutation text,add column contact_phone text default '0900000000';
+  create schema deployment_private;
+  create table deployment_private.schema_releases(version text primary key,source_sha text);
+  insert into deployment_private.schema_releases select lpad(i::text,14,'0'),'synthetic' from generate_series(1,507) i;`);
+ await a.query("insert into deployment_private.schema_releases values('20261227123300',$1)",[release]);
+ const route=(await a.query('select * from platform_private.mobilerun_destination_targets($1)',[tenant])).rows[0];
+ const scope={actor:root,tenantId:tenant,destination:route.destination_id,epoch:route.route_epoch,
+  deviceId:device,recipient,oa:'@synthetic',requestId:'BOOK-'+crypto.randomUUID()};
+ const host=generateKeyPairSync('ed25519'),operator=generateKeyPairSync('ed25519');
+ const challenges=new Set(),results=[];
+ let expected,challenge,sessionId,submitted,tree,reads=0;
+ const active=()=>q(a,`select exists(select 1 from platform_private.super_admins s join public.admins a on a.id=s.admin_id
+  where s.singleton and s.enabled and s.line_user_id=a.line_user_id and a.line_user_id=$1 and a.role='admin' and a.status='active')
+  and exists(select 1 from ${schema}.members where line_user_id=$2 and status='active' and not is_test_account) v`,[root,recipient]);
+ const approve=async(bytes,purpose,key)=>{
+  const c=JSON.parse(bytes.toString('utf8'));
+  if(!Buffer.isBuffer(bytes)||c.purpose!==purpose||c.stage!==expected||c.project!==project||c.release!==release||
+   c.ledger!==508||c.relayVersion!==35||!c.sessionId||!c.challengeId||!c.requirements?.length||
+   c.issuedAt>Date.now()||c.expiresAt<=Date.now()||!await active())return null;
+  const binding=createHash('sha256').update(JSON.stringify([c.sessionId,c.challengeId,...Object.values(scope)])).digest('hex');
+  if(c.scopeBinding!==binding)return null;
+  if(purpose==='host'){
+   if('scope' in c||challenges.has(c.challengeId)||(sessionId&&sessionId!==c.sessionId))return null;
+   if(!c.requirements.includes('no-jump')||!c.requirements.includes(
+    expected==='confirm'?'confirm-only-with-permit':'confirm-disabled'))return null;
+   sessionId=c.sessionId;challenge=c.challengeId;challenges.add(challenge);
+  }else{
+   if(c.challengeId!==challenge||!isDeepStrictEqual(c.scope,scope))return null;
+   challenge=null;
+  }
+  if(expected==='observe'&&!tree)return null;
+  if(expected==='confirm'&&!isDeepStrictEqual(results,[{matched:1,confirmed:0}]))return null;
+  return sign(null,bytes,key);
+ };
+ const post=async(url,init)=>{
+  assert.equal(url,'https://'+project+'.supabase.co/functions/v1/mobilerun-booking-relay');
+  assert.equal(init.method,'POST');assert.equal(init.body,undefined);
+  assert.deepEqual(Object.keys(init.headers),['x-oa-trial-permit']);
+  assert.equal(expected,results.length===0?'observe':'confirm');
+  const fetchImpl=async(endpoint,options)=>{
+   assert.equal(options.method,'GET');reads++;
+   return Response.json(endpoint.endsWith('/ui-state')?tree:{id:device,platform:'android',state:'ready',activeTaskId:null});
+  };
+  const result=await runOaTrial({permit:init.headers['x-oa-trial-permit'],deviceId:device,allowConfirm:expected==='confirm',
+   phoneFactory:()=>mobilerunPhone({key:'synthetic',deviceId:device,fetchImpl}),
+   rpc:(name,args)=>{
+    assert.match(name,/^mobilerun_oa_trial_(begin|live|finish)$/);
+    const values=Object.values(args).map(v=>Array.isArray(v)?JSON.stringify(v):v);
+    return q(b,'select public.'+name+'('+values.map((_,i)=>'$'+(i+1)).join(',')+') v',values);
+   }});
+  results.push(result);
+  return Response.json(result);
+ };
+ const options={client:a,post,scope,hostKey:host.publicKey,operatorKey:operator.publicKey,
+  attest:bytes=>approve(bytes,'host',host.privateKey),decide:bytes=>approve(bytes,'operator',operator.privateKey)};
+ const empty=async()=>{
+  assert.equal(await q(a,'select count(*)::int v from platform_private.mobilerun_oa_capture'),0);
+  assert.equal(await q(a,'select count(*)::int v from platform_private.mobilerun_oa_trials'),0);
+ };
+ const denied=await supervisedSession({...options,attest:()=>true,decide:()=>true});
+ assert.deepEqual(await denied.prepare(),{state:'stopped'});
+ await empty();
+ // The dedicated lane may be withdrawn between a successful prepare and
+ // the last check. A previous decision must never present it as ready.
+ const interrupted=supervisedSession(options);
+ expected='prepare';
+ assert.deepEqual(await interrupted.prepare(),{state:'prepared'});
+ await a.query("update platform_private.mobilerun_booking_relay_lanes set enabled=false where tenant_id=$1",[tenant]);
+ expected='check';
+ assert.deepEqual(await interrupted.check(),{state:'stopped'});
+ expected='close';
+ assert.deepEqual(await interrupted.close(),{state:'closed'});
+ await empty();
+ assert.equal(await q(a,`select count(*)::int v from ${schema}.bookings`),0);
+ assert.equal(results.length,0);
+ await a.query("update platform_private.mobilerun_booking_relay_lanes set enabled=true where tenant_id=$1",[tenant]);
+ sessionId=null;
+ const previousChallenges=challenges.size;
+ const session=supervisedSession(options);
+ const step=async(stage,state,extra={})=>{
+  expected=stage;
+  assert.deepEqual(await session[stage](),{state,...extra});
+  expected=null;
+ };
+ await step('prepare','prepared');
+ await step('check','ready-to-submit');
+ assert.equal(await q(a,`select count(*)::int v from ${schema}.bookings`),0);
+ const bookingId=crypto.randomUUID();
+ const facts={bookingDate:'2030-01-20',startTime:'12:20',partySize:1,
+  participants:[{position:1,items:[{serviceTitle:'測試項目',quantity:1}]}]};
+ await db.transaction(async tx=>{
+  const version=await q(tx,`insert into ${schema}.bookings(id,status,member_id,request_id,reminder_enabled,start_at)
+   select $1,'pending',id,$2,false,'2030-01-20 12:20' from ${schema}.members where line_user_id=$3 returning updated_at v`,
+   [bookingId,scope.requestId,recipient]);
+  assert.equal(await q(tx,"select platform_private.mobilerun_relay_enqueue_snapshot($1,$2,$3,'created',$4,false) v",
+   [tenant,bookingId,version,facts]),true);
+ });
+ const sender=await orderedWorker(fixture,bookingId);
+ const queue={
+  acquire:async()=>sender.lease,release:l=>worker(a,'release',l),snapshot:l=>worker(a,'snapshot',l),
+  claim:async l=>{
+   const job=await sender.next();
+   assert.ok(job.bookingId===bookingId&&job.destination===room);
+   const source=await q(b,'select public.mobilerun_relay_claimed_payload($1,$2,$3) v',[tenant,l,job.id]);
+   const {contact,frontdeskContact,...data}=source;
+   const reference='TEST-'+job.id.replaceAll('-','').slice(0,16).toUpperCase();
+   return {...job,reference,booking:{...data,...contact,reference,eventKind:job.eventKind},dispatchLease:l,
+    ordinaryFormat:!!contact,frontdeskFormat:frontdeskContact,allowContact:true};
+  },
+  capturePermit:(l,j)=>q(b,'select public.mobilerun_relay_capture_permit($1,$2,$3) v',[tenant,l,j]),
+  recordTask:(l,j,task,input)=>q(b,'select public.mobilerun_relay_record_submission($1,$2,$3,$4,$5) v',[tenant,l,j,task,input])
+ };
+ const phone={status:async()=>({state:'ready',busy:false}),submit:async(entry,body)=>{
+  assert.ok(!submitted&&await q(b,'select public.mobilerun_relay_authorize_dispatch($1,$2,$3,$4,true) v',
+   [tenant,entry.dispatchLease,entry.id,room]));
+  submitted={body,reference:entry.booking.replyReference,id:entry.id};
+  return 'synthetic-'+entry.id;
+ }};
+ assert.equal(await relayTick({queue,phone}),'claim');
+ const {sources,row}=await nativeBatch(1,room,[submitted.reference]);
+ assert.ok(submitted.body===sources[0].original);
+ const receiptLease=await worker(a,'acquire');
+ assert.equal(await q(b,"select public.mobilerun_relay_record_outcome($1,$2,$3,'sent',null) v",
+  [tenant,receiptLease,submitted.id]),true);
+ assert.equal(await worker(a,'release',receiptLease),true);
+ tree=screen([native('chat_ui_row_text_message','',[380,180,1060,565],[
+  native('chat_ui_message_text',submitted.body,[400,182,1040,562])],{contentDescription:submitted.body}),row(0,2)],room);
+ await step('observe','observed');
+ assert.deepEqual(results,[{matched:1,confirmed:0}]);
+ assert.equal(await q(a,`select count(*)::int v from ${schema}.notice_outbox`),0);
+ assert.equal(await q(a,`select status v from ${schema}.bookings where id=$1`,[bookingId]),'pending');
+ await step('confirm','confirmed');
+ await step('confirm','stopped');
+ await step('reconcile','confirmed',{accepted:false});
+ await step('close','closed');
+ await step('close','stopped');
+ await empty();
+ assert.equal(challenges.size-previousChallenges,6);assert.equal(reads,10);
+ assert.deepEqual(results,[{matched:1,confirmed:0},{matched:1,confirmed:1}]);
+ assert.equal(await q(a,`select count(*)=1 and bool_and(booking_id=$1 and channel='member' and recipient=$2
+  and event_key like booking_id::text||':confirmed:%' and status='pending' and accepted_at is null) v
+  from ${schema}.notice_outbox`,[bookingId,recipient]),true);
+ assert.equal(await q(a,`select count(*)=1 and bool_and(target_id=$1 and actor_role='system' and result='success'
+  and metadata->>'source'='line-quoted-reply') v from ${schema}.booking_audit_events where action='BOOKING_CONFIRMED'`,[bookingId]),true);
+});
