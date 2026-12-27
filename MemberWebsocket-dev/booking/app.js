@@ -765,6 +765,8 @@
     const meta = document.createElement('small');
     meta.textContent = `服務 ${Number(service.durationMinutes || 0)} 分鐘 · ${formatMoney(service.priceAmount)}${service.requiresCompanionService ? ' · 加購／需搭配一般項目' : ''}`;
     text.append(title, meta);
+    const rewardBadge = primaryBookingItemReward(service);
+    if (rewardBadge) text.append(rewardBadge);
     main.appendChild(text);
 
     const addButton = document.createElement('button');
@@ -805,6 +807,8 @@
     const meta = document.createElement('small');
     meta.textContent = `服務 ${Number(item.service.durationMinutes || 0)} 分鐘 · ${formatMoney(item.service.priceAmount)}${item.service.requiresCompanionService ? ' · 加購／需搭配一般項目' : ''}`;
     text.append(title, meta);
+    const rewardBadge = primaryBookingItemReward(item.service);
+    if (rewardBadge) text.append(rewardBadge);
 
     const removeButton = document.createElement('button');
     removeButton.type = 'button';
@@ -850,7 +854,6 @@
 
       const heading = document.createElement('strong');
       heading.textContent = `${group.label}（${group.entries.length}）`;
-      const reward = window.BookingSystem?.createServiceTypeReward?.(serviceTypeRewardOf(group.label));
       const list = document.createElement('div');
       list.className = listClass;
       const priceSorter = window.BookingServicePriceSort?.sortEntriesByPrice;
@@ -859,7 +862,6 @@
         : group.entries;
       visibleEntries.forEach((entry) => list.appendChild(createRow(entry)));
       section.append(heading);
-      if (reward) section.append(reward);
       section.append(list);
       container.appendChild(section);
     }
@@ -990,9 +992,9 @@
     return String(value || '').trim().toLocaleLowerCase('zh-Hant-TW');
   }
 
-  function serviceTypeRewardOf(label) {
-    const key = serviceTypeKey(label);
-    return (state.data.settings?.serviceTypeRewards || []).find((reward) => serviceTypeKey(reward?.serviceType) === key) || null;
+  function primaryBookingItemReward(service) {
+    const eligible = window.BookingGroupUI?.bookingItemRewardEligible?.(0,service.serviceId) === true;
+    return window.BookingSystem?.createBookingItemReward?.(service,state.data?.settings?.serviceTypeRewards,eligible,els.bookingDate?.value);
   }
 
   function duplicateTypeGroups(rows = selectedServiceRows()) {
