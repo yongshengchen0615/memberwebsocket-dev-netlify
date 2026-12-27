@@ -1090,7 +1090,7 @@ function taipeiDate(): string {
   return `${parts.year}-${parts.month}-${parts.day}`;
 }
 
-async function adminCards(supabase: SupabaseClient): Promise<{ cards: any[]; tickets: any[] }> {
+async function loadPointSettings(supabase: SupabaseClient) {
   const [cardsRes,rewardsRes,templatesRes] = await Promise.all([
     supabase.from("point_cards").select("*").order("sort_order",{ ascending:true }).order("created_at",{ ascending:true }),
     supabase.from("point_card_rewards").select("*").order("threshold_stamps",{ ascending:true }),
@@ -1099,7 +1099,11 @@ async function adminCards(supabase: SupabaseClient): Promise<{ cards: any[]; tic
   if (cardsRes.error) throw mapDatabaseError(cardsRes.error);
   if (rewardsRes.error) throw mapDatabaseError(rewardsRes.error);
   if (templatesRes.error) throw mapDatabaseError(templatesRes.error);
-  return adminPointSettingsClient({cardRows:cardsRes.data || [],rewardRows:rewardsRes.data || [],templateRows:templatesRes.data || []});
+  return {cardRows:cardsRes.data || [],rewardRows:rewardsRes.data || [],templateRows:templatesRes.data || []};
+}
+
+async function adminCards(supabase: SupabaseClient): Promise<{ cards: any[]; tickets: any[] }> {
+  return adminPointSettingsClient(await loadPointSettings(supabase));
 }
 
 function pointTicketClient(row: any, cardId = "", reservedForBooking = false): Json {
@@ -1127,9 +1131,9 @@ function pointTicketClient(row: any, cardId = "", reservedForBooking = false): J
 }
 
 async function pointBootstrap(supabase: SupabaseClient, member: any): Promise<Json> {
-  const [profile,{ cards: adminCardRows },bookingSelections,snapshotReceipts] = await Promise.all([
+  const [profile,settings,bookingSelections,snapshotReceipts] = await Promise.all([
     profileFor(supabase,member),
-    adminCards(supabase),
+    loadPointSettings(supabase),
     loadMemberBookingSelections(supabase, String(member.id)),
     supabase.from("booking_receipts")
       .select("receipt_id,created_at,updated_at,requested_benefits")
@@ -1148,7 +1152,10 @@ async function pointBootstrap(supabase: SupabaseClient, member: any): Promise<Js
       snapshotByPointTicket.set(ref,snapshots);
     }
   }
-  const activeCards = adminCardRows.filter((card:any) => card.status === "active");
+  // Keep the public card and its database identity from the same tenant read.
+  // A second lookup by card_id can pair an older title with a replacement row.
+  const activeRows = settings.cardRows.filter((row:any) => row.status === "active");
+  const {cards:activeCards} = adminPointSettingsClient({...settings,cardRows:activeRows});
   // Point-card booking rules belong to each reward node, not its shared ticket template.
   // Resolve only referenced service titles so unrestricted cards add no database request.
   const pointRequiredServiceIds = [...new Set(activeCards.flatMap((card:any) =>
@@ -1174,11 +1181,7 @@ async function pointBootstrap(supabase: SupabaseClient, member: any): Promise<Js
       },pointServiceTitles);
     }
   }
-  const rawCards = activeCards.length
-    ? await supabase.from("point_cards").select("id,card_id").in("card_id",activeCards.map((card:any) => card.cardId))
-    : { data:[], error:null };
-  if (rawCards.error) throw mapDatabaseError(rawCards.error);
-  const idByCard = new Map((rawCards.data || []).map((row:any) => [row.card_id,row.id]));
+  const idByCard = new Map<string,string>(activeRows.map((row:any) => [row.card_id,row.id]));
   const pointCardIds = [...idByCard.values()];
   if (pointCardIds.length) {
     const issued = await supabase.rpc("issue_eligible_point_tickets_for_member", {
@@ -1227,7 +1230,7 @@ async function pointBootstrap(supabase: SupabaseClient, member: any): Promise<Js
     snapshotReservedStampsByCard.set(pointCardId,
       Number(snapshotReservedStampsByCard.get(pointCardId) || 0) + amount);
   }
-  const cardIdByUuid = new Map((rawCards.data || []).map((row:any) => [row.id,row.card_id]));
+  const cardIdByUuid = new Map<string,string>(activeRows.map((row:any) => [row.id,row.card_id]));
   const ticketByCard = new Map<string,any[]>();
   for (const ticket of availableTickets) {
     const cardId = cardIdByUuid.get(ticket.point_card_id) || "";
@@ -1258,8 +1261,7 @@ async function pointBootstrap(supabase: SupabaseClient, member: any): Promise<Js
   const cardDetails: Json = {};
   for (const card of cards) cardDetails[card.cardId] = { card, tickets: ticketByCard.get(card.cardId) || [] };
 
-  const titleByCardId = new Map(activeCards.map((card:any) => [card.cardId,card.title]));
-  const cardTitleByUuid = new Map((rawCards.data || []).map((row:any) => [row.id,titleByCardId.get(row.card_id) || "集點卡"]));
+  const cardTitleByUuid = new Map<string,string>(activeRows.map((row:any) => [row.id,row.title]));
   const history = usedTickets.map((row:any) => ({
     activityId: "point-ticket:" + row.ticket_id,
     referenceId: row.ticket_id,
