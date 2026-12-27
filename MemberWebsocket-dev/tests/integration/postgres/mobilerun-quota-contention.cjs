@@ -1041,3 +1041,78 @@ test('PostgreSQL 17 AC-952-QUOTE-SOURCE only a unique, current sent original pas
  assert.equal(await q(b,'select count(*)::int v from platform_private.mobilerun_reply_scans'),0);
  assert.equal(await q(b,`select count(*)::int v from ${schema}.notice_outbox`),0);
 });
+
+// Control for #952 only. The normal, authorized merchant transaction owns
+// confirmation and the outbox. No recognition path or transport runs here.
+test('PostgreSQL 17 AC-952-QUOTE-CONTROL one member confirmation, separate late reminder and no replay',async t=>{
+ const physical=await database(),{db}=physical;
+ t.after(()=>db.close());
+ const h=await require('../fixtures/booking-event-setup.cjs')({...physical,fullPlatform:true});
+ await db.exec(migrate('20261205164205_admin_confirmation_both_notices.sql').split('-- Retain existing event keys')[0]);
+ await db.exec(migrate('20261213001500_root_native_booking_confirmation.sql'));
+ await db.exec(`create schema booking_notifications;
+  create table booking_notifications.config(like public.notice_config including all);
+  create table booking_notifications.outbox(like public.notice_outbox including all);
+  alter table public.booking_settings add column if not exists reminder_enabled boolean not null default false,
+   add column if not exists reminder_time time not null default '18:00';`);
+ await db.exec(migrate('20261031090000_member_booking_reminder_choice.sql'));
+ await db.exec(migrate('20261031095500_business_booking_reminder_rollout.sql').split('-- Isolated booking-only tick:')[0]);
+ await db.exec(migrate('20261205164553_booking_reminder_lead_hours.sql'));
+ await db.exec(migrate('20261224004900_booking_reminder_late_confirmation.sql'));
+ assert.equal((await db.query("select count(*)::int n from pg_extension where extname='pg_net'")).rows[0].n,0);
+ const issued=(await db.query('select clock_timestamp() issued')).rows[0].issued;
+ const left=await db.connect(),right=await db.connect();
+ for(const c of [left,right])await c.query('set role service_role');
+ const notice=id=>h.q(`select event_key,recipient,status,attempt_count,accepted_at from S.notice_outbox
+  where booking_id=$1 and channel='member' order by event_key`,[id]);
+ const confirm=(c,id,version,actor=h.owner)=>c.query(
+  "select public.platform_admin_confirm_booking($1,$2,$3,$4,$5,'') result",[h.t.id,actor,issued,id,version]);
+ const late=await h.make();
+ // Model time passing on a synthetic pending booking. Start is still in
+ // the future, but the three-hour reminder point has already passed.
+ await h.q(`with slot as (select date_trunc('hour',now() at time zone 'Asia/Taipei')+interval '2 hours' as at)
+  update S.bookings set booking_date=slot.at::date,start_time=slot.at::time,end_time=(slot.at+make_interval(mins=>total_duration_minutes))::time,
+   reminder_enabled=true,reminder_lead_hours=3 from slot where id=$1`,[late]);
+ const future=await h.make();
+ await h.q('update S.bookings set booking_date=booking_date+1,reminder_enabled=true,reminder_lead_hours=3 where id=$1',[future]);
+ const off=await h.make();
+ assert.equal((await h.state(off)).reminder_enabled,false);
+ for(const id of [late,future,off]){
+  const version=(await h.state(id)).updated_at;
+  const attempt=c=>confirm(c,id,version);
+  await assert.rejects(confirm(left,id,version,h.memberLine),/BUSINESS_FORBIDDEN|ADMIN_REQUIRED/);
+  await assert.rejects(confirm(left,id,'2001-01-01'),/BOOKING_CONFLICT/);
+  for(const change of ["expires_at=now()","access_revoked_before=clock_timestamp()"]){
+   await assert.rejects(db.transaction(async tx=>{
+    await tx.query('update platform_private.tenants set '+change+' where id=$1',[h.t.id]);
+    await tx.exec('set local role service_role');
+    await attempt(tx);
+   }),/BUSINESS_FORBIDDEN/);
+  }
+  await assert.rejects(db.transaction(async tx=>{
+   await tx.exec('set local role service_role');
+   await attempt(tx);
+   await tx.exec('reset role');
+   const immediate=await tx.query(`select event_key from ${h.s}.notice_outbox where booking_id=$1 and channel='member'`,[id]);
+   assert.deepEqual(immediate.rows,id===late?[{event_key:id+':reminder:day_before'}]:[],'confirmation waits for commit');
+   throw Error('ROLLBACK_CONTROL');
+  }),/ROLLBACK_CONTROL/);
+  assert.equal((await h.state(id)).status,'pending');
+  assert.deepEqual(await notice(id),[]);
+  const results=await Promise.allSettled([attempt(left),attempt(right)]);
+  assert.deepEqual(results.map(r=>r.value?.rows[0].result??r.reason.message).sort(),['BOOKING_CONFLICT',id].sort());
+  await assert.rejects(attempt(right),/BOOKING_CONFLICT/);
+  const committed=await h.state(id);
+  assert.equal(committed.status,'confirmed');
+  await assert.rejects(confirm(left,id,committed.updated_at),/BOOKING_CONFLICT/);
+  const audit=await h.q("select actor_role,action from S.booking_audit_events where target_id=$1 and action='BOOKING_CONFIRMED'",[id]);
+  assert.deepEqual(audit,[{actor_role:'admin',action:'BOOKING_CONFIRMED'}]);
+  const rows=await notice(id);
+  assert.equal(rows.length,id===late?2:1);
+  assert.ok(rows[0].event_key.startsWith(id+':confirmed:'));
+  if(id===late)assert.equal(rows[1].event_key,id+':reminder:day_before');
+  for(const n of rows)assert.deepEqual([n.recipient,n.status,n.attempt_count,n.accepted_at],[h.memberLine,'pending',0,null]);
+  await h.q('select S.notice_sync_day_before_reminders()');
+  assert.deepEqual(await notice(id),rows);
+ }
+});
