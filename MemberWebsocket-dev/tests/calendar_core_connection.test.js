@@ -10,10 +10,11 @@ function coreSlice({denied=false}={}){
  const begin=s.indexOf('  if (action.startsWith("user.calendar.")) {');
  const end=s.indexOf('  if (!action.startsWith("admin."))',begin);
  assert.ok(begin>=0&&end>begin);
- const calls=[];
+ const calls=[],settings=Promise.resolve([]);
  const implementation=vm.runInNewContext(stripTypeScriptTypes('async function calendar(supabase,identity,action,body) {\n'+s.slice(begin,end)+'}\ncalendar'),{
   requireJoinedMember(_db,id){calls.push('authorize');assert.equal(id.lineUserId,profile.lineUserId);if(denied)throw Object.assign(Error('terms required'),{code:'TERMS_RECONSENT_REQUIRED'});return {id:'fixture-member'};},
-  profileFor(){calls.push('profile');return profile;},calendarItems(){calls.push('items');return [{itemType:'holiday',startsOn:'2026-12-03'}];},
+  tierSettings(_db,view){calls.push('tiers');assert.equal(view,'profile');return settings;},
+  profileFor(_db,_member,shared){calls.push('profile');assert.equal(shared,settings);return profile;},calendarItems(_db,activeOnly,_id,shared){calls.push('items');assert.equal(activeOnly,true);assert.equal(shared,settings);return [{itemType:'holiday',startsOn:'2026-12-03'}];},
   loadVisibilityPolicy(){calls.push('policy');return 'eligible_only';},tierVisibility:()=>({visible:true}),asText:v=>String(v||''),
  });
  return {calls,run:(action,body)=>implementation({},profile,action,body)};
@@ -49,13 +50,13 @@ const flags={view:'member-profile-only'};
 test('calendar core profile view keeps membership and terms gate but avoids duplicate item and policy lookups',async()=>{
  const optimized=coreSlice();
  const v=await optimized.run(a,flags);
- assert.deepEqual(optimized.calls,['authorize','profile']);
+ assert.deepEqual(optimized.calls,['authorize','tiers','profile']);
  assert.equal(v.profile,profile);
  assert.equal(v.items,undefined);
  const legacy=coreSlice();
  const full=await legacy.run(a,{});
  assert.equal(full.items.length,1);
- assert.deepEqual(legacy.calls,['authorize','profile','items','policy']);
+ assert.deepEqual(legacy.calls,['authorize','tiers','profile','items','policy']);
  const denied=coreSlice({denied:true});
  await assert.rejects(denied.run(a,flags),{code:'TERMS_RECONSENT_REQUIRED'});
  assert.deepEqual(denied.calls,['authorize']);
