@@ -93,6 +93,70 @@
 
     const names=()=>Array.from(rooms.querySelectorAll('input'));
     const draft=()=>names().map(field=>field.value);
+    // The existing read API supplies route/list revisions, not a deployment
+    // version or an OA trial permit. Never apply this second read to the form.
+    if(window.location?.origin==='https://integrated-marketing-platform--memberwebsocket-dev-netlify.netlify.app'){
+      const box=node('details'),summary=node('summary','單筆預約測試前核對');
+      box.className='mobilerun-section';
+      box.append(summary,node('p','僅比對已儲存的轉傳設定與點數。這裡無法驗證部署版本，也不會啟動測試。'));
+      const check=button(box,'核對轉傳設定'),result=live(box);
+      panel.insertBefore(box,form);
+      let generation=0,reading=false,scopeChanged=false;
+      const uuid=value=>typeof value==='string'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(value);
+      const scope=t=>JSON.stringify([t.id,t.version,t.accessRevokedBefore,t.expiresAt]);
+      const originalScope=scope(tenant);
+      const validShop=t=>uuid(t.id)&&Number.isSafeInteger(t.version)&&t.version>0&&t.status==='active'&&
+        t.expired===false&&(t.expiresAt===null||Date.parse(t.expiresAt)>Date.now())&&t.features?.booking===true&&
+        t.capabilities?.dataPlaneVerified===true&&scope(t)===originalScope;
+      const dirty=()=>state.pendingDraft||state.switchTouched||amount.value!==''||amount.validity.badInput||
+        names().some(field=>!field.readOnly)||enabled.checked!==routeEnabled(state.current)||
+        JSON.stringify(draft())!==JSON.stringify(state.current.names);
+      const stop=reason=>{result.textContent='停止核對。'+reason;};
+      const refresh=()=>{check.disabled=reading||state.busy||!state.current||scopeChanged;};
+      const invalidate=()=>{
+        generation++;refresh();
+        if(scopeChanged)stop('商家版本或授權已改變，請關閉後重新選擇商家。');
+        else result.textContent='';
+      };
+      state.syncCheck=t=>{
+        if(!validShop(t)){scopeChanged=true;invalidate();}
+      };
+      state.resetCheck=invalidate;
+      state.refreshCheck=refresh;
+      amount.addEventListener('input',invalidate);
+      box.addEventListener('toggle',()=>{if(!box.open)invalidate();});
+      function snapshot(data){
+        const a=data?.activation,q=data?.quota,f=forceValue(data?.forceAllRooms);
+        if(!hasRouteVersion(data)||!data.configured||data.mode!=='dedicated'||
+           !uuid(data.epoch)||!uuid(data.revision)||('tenantId' in data&&data.tenantId!==tenantId)||
+           data.names.length!==1||data.names[0]!==data.names[0].trim()||
+           /[\p{Cc}\u2028\u2029\u202A-\u202E\u2066-\u2069]/u.test(data.names[0])||
+           a.state!=='active'||!a.enabled||('contactAuthorizationRequired' in a&&a.contactAuthorizationRequired!==false)||
+           f?.eligibleRooms!==1||(f.revision!==null&&!uuid(f.revision)))return null;
+        if(q?.reserved!==0||!(q.unlimited===true&&q.available===null&&q.remaining===null&&(q.revision===null||uuid(q.revision))||
+           q.unlimited===false&&uuid(q.revision)&&Number.isSafeInteger(q.available)&&q.available>=1&&q.available<=2147483647&&q.remaining===q.available))return null;
+        return JSON.stringify([data.epoch,data.revision,data.names[0],f.enabled,f.revision,q.revision,q.unlimited,q.available]);
+      }
+      check.addEventListener('click',async()=>{
+        if(check.disabled||!box.open)return;
+        if(!validShop(tenant)||state.routeUnconfirmed||state.forceUnconfirmed)
+          return stop('無法確認商家或設定版本，請重新讀取。');
+        if(dirty())return stop('仍有未儲存的輸入，已保留草稿。');
+        const seq=state.fetchSequence,turn=++generation;
+        const liveRead=()=>current(seq)&&panel.open&&box.open&&turn===generation;
+        const before=snapshot({...state.current,quota:state.quota,forceAllRooms:state.force});
+        reading=true;refresh();result.textContent='正在核對已儲存的設定…';
+        try{
+          const data=await request(prefix+'settings.read',{tenantId,includeQuota:true},liveRead);
+          if(!liveRead())return;
+          if(!validShop(tenant)||dirty()||!before||snapshot(data)!==before)
+            return stop('請重新讀取，確認設定版本、單一專用聊天室及授權，且有可用點數、無保留點數。');
+          const balance=data.quota.unlimited?'不限點數':'可用 '+data.quota.available+' 點';
+          result.textContent='設定版本一致。1 個專用聊天室已獲授權，'+balance+'，保留 0 點。尚未核准，仍須逐筆許可並核對原件。';
+        }catch{if(liveRead())stop('無法確認最新設定或授權，已保留原有輸入。');}
+        finally{reading=false;refresh();}
+      });
+    }
     function updateRoomControls() {
       const locked=state.busy||!state.current;
       empty.hidden=rooms.children.length!==0||locked;
@@ -105,6 +169,7 @@
       });
     }
     function changed() {
+      state.resetCheck?.();
       info.textContent='';
     }
     let roomId=0;
@@ -123,7 +188,7 @@
       }
       row.addEventListener('input',changed);
       edit.addEventListener('click',()=>{
-        if(field.readOnly){original=field.value;setEditing(true);field.focus();}
+        if(field.readOnly){state.resetCheck?.();original=field.value;setEditing(true);field.focus();}
         else{newRow=false;setEditing(false);edit.focus();changed();}
       });
       cancel.addEventListener('click',()=>{
@@ -150,6 +215,7 @@
     enabled.addEventListener('change',()=>{state.switchTouched=true;changed();});
     function lock(busy) {
       state.busy=busy;
+      if(busy)state.resetCheck?.();else state.refreshCheck?.();
       save.disabled=enabled.disabled=busy||!state.current;
       updateRoomControls();
       reload.disabled=close.disabled=busy;
@@ -387,6 +453,7 @@
       if(!view)return;
       const tenant=allowed&&tenants.find(item=>item.id===view.tenantId);
       if(!tenant){clear();return;}
+      view.syncCheck?.(tenant);
       const title='LINE 預約轉傳設定｜'+tenant.name;
       if(view.heading.textContent!==title)view.heading.textContent=title;
     },

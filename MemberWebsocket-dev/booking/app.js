@@ -1511,36 +1511,73 @@
     } catch (_) { return false; }
   })();
 
-  function confirmPreparedBooking(pending) {
+  // Keep one attempted TEST submission in this document only. A failed
+  // acknowledgement must never turn an edit or a second click into a retry.
+  let attemptedPreparation = null;
+  let preparationPageActive = true;
+  if (prepareOaCapture) {
+    for (const event of ['pagehide', 'popstate', 'hashchange']) {
+      window.addEventListener(event, () => { preparationPageActive = false; }, {once:true});
+    }
+  }
+
+  function confirmPreparedBooking(pending, useBenefits) {
     const member = state.profile?.lineUserId;
+    const token = state.idToken;
     const system = window.BookingSystem;
-    const unavailable = () => showConfirmMessage('TEST 無法核對登入狀態或編號，本次未送出。', 'error');
-    // The first action only reveals this member's local idempotency key. No
-    // network request or credential is needed to wait for the operator.
+    const unavailable = () => showConfirmMessage('TEST 頁面、登入或預約內容已變動，本次未送出。請先撤回原核准。', 'error');
+    const expired = () => showConfirmMessage('TEST 準備已逾時，本次未送出。請先撤回原核准並核對原單。', 'error');
+    const sameSession = () => preparationPageActive && !document.body.hasAttribute('data-member-idle-locked') &&
+      member && member === state.profile?.lineUserId && token && state.idToken === token && system.getSession()?.idToken === token;
     try {
-      if (!member || !state.idToken || system.getSession()?.idToken !== state.idToken) return unavailable();
-      pending.preparation ??= {member, checkScope: system.requestGuard(state.config)};
+      if (!sameSession()) return unavailable();
+      if (attemptedPreparation) {
+        attemptedPreparation.checkScope();
+        if (attemptedPreparation.member !== member) return unavailable();
+        window.prompt(`TEST 已嘗試送出，原編號僅供私下對帳，請勿重新送出。\n${attemptedPreparation.requestId}`, '');
+        return showConfirmMessage('TEST 請以原編號對帳，本頁不會再次送出。', 'error');
+      }
+      if (reminderPreference().reminderEnabled)
+        return showConfirmMessage('TEST 僅限不提醒的單筆預約，本次未送出。', 'error');
+      // Start before revealing the ID. Returning from either blocking prompt
+      // must recheck both clocks. This local limit can only shorten the 120 s
+      // server window, leaving 30 s for transport. It does not prove a
+      // permit exists or is still valid.
+      pending.preparation ??= {member, checkScope:system.requestGuard(state.config), wall:Date.now(), start:performance.now()};
       const preparation = pending.preparation;
-      preparation.checkScope();
-      if (preparation.member !== member) return unavailable();
+      const current = () => {
+        preparation.checkScope();
+        if (!sameSession() || preparation.member !== member || state.pendingBookingWrite !== pending ||
+            state.editing || reminderPreference().reminderEnabled) return false;
+        const benefits = useBenefits ? window.BookingBenefits?.selectionPayload?.() || [] : [];
+        return pending.fingerprint === bookingWriteFingerprint(selectedItems(), els.bookingDate.value,
+          state.selectedSlot?.startTime, benefits, window.BookingGroupUI?.techniciansSnapshot?.());
+      };
+      const timely = () => {
+        const wall = Date.now() - preparation.wall, elapsed = performance.now() - preparation.start;
+        if (!(wall >= 0 && elapsed >= 0 && Math.max(wall, elapsed) < 90000)) preparation.expired = true;
+        return !preparation.expired;
+      };
+      if (!current()) return unavailable();
+      if (!timely()) return expired();
       if (preparation.requestId !== pending.requestId) {
-        const copied = window.prompt('僅供 TEST 測試會員使用。請複製本次編號，保留原值按確定，私下交給核准者。這一步不會送出預約。', pending.requestId);
+        const copied = window.prompt('僅供 TEST 測試會員使用。請複製本次編號，保留原值按確定，私下交給核准者。這一步不會送出預約。準備限時 90 秒。', pending.requestId);
+        if (!current()) return unavailable();
+        if (!timely()) return expired();
         if (copied !== pending.requestId) return showConfirmMessage('TEST 尚未完成準備，本次未送出。請保留原編號再確認。', '');
         preparation.requestId = pending.requestId;
         return showConfirmMessage('TEST 已準備，尚未送出。請等候同一編號核准後，再按送出確認。', '');
       }
-      // This acknowledgement does not grant capture. The server independently
-      // checks the one-time approval and expiry against the created booking.
       const answer = window.prompt(`TEST 本次編號\n${pending.requestId}\n請核對編號。未核准或已過期請取消。確認核准仍有效，請輸入「已核准送出」才會送出預約。`, '');
-      preparation.checkScope();
-      if (state.pendingBookingWrite !== pending || preparation.requestId !== pending.requestId ||
-          state.profile?.lineUserId !== member) return unavailable();
+      if (!current() || preparation.requestId !== pending.requestId) return unavailable();
+      if (!timely()) return expired();
       if (answer !== '已核准送出') return showConfirmMessage('TEST 本次未送出。請確認核准仍有效。', '');
+      attemptedPreparation = preparation;
       return true;
     } catch (_) { return unavailable(); }
   }
 
-  function bookingWriteFingerprint(items, bookingDate, startTime, benefits) {
+  function bookingWriteFingerprint(items, bookingDate, startTime, benefits, participantTechnicians) {
     return JSON.stringify({
       bookingId: state.editing?.bookingId || '',
       expectedUpdatedAt: state.editing?.updatedAt || '',
@@ -1551,6 +1588,8 @@
       participantNotes: window.BookingGroupUI?.notesSnapshot?.() || [],
       participantFriends: window.BookingGroupUI?.friendsSnapshot?.() || [],
       participantGenders: window.BookingGroupUI?.gendersSnapshot?.() || [],
+      participantTechnicians,
+      reviewedPrices: participantTechnicians && state.config.pricePublishing === true ? state.confirmationPrices || [] : undefined,
       ...reminderPreference(),
       benefits,
     });
@@ -1648,12 +1687,21 @@
       finishNativePractice(items);return;
     }
     const modifying = Boolean(state.editing);
-    const fingerprint = bookingWriteFingerprint(items, bookingDate, startTime, benefits);
+    const preparing = !modifying && prepareOaCapture;
+    if (preparing && attemptedPreparation) return confirmPreparedBooking(null, useBenefits);
+    // Include the same ordered assignments as group.create only for the TEST approval.
+    // An older picker cannot prove which technicians the operator reviewed.
+    const technicians = preparing ? window.BookingGroupUI?.techniciansSnapshot?.() : undefined;
+    if (preparing && (!Array.isArray(technicians) || technicians.length !== 1 || !technicians[0])) {
+      state.pendingBookingWrite = null;
+      return showConfirmMessage('TEST 無法核對預約技師，本次未送出。請確認為本人單人預約且已選定技師。', 'error');
+    }
+    const fingerprint = bookingWriteFingerprint(items, bookingDate, startTime, benefits, technicians);
     if (!state.pendingBookingWrite || state.pendingBookingWrite.fingerprint !== fingerprint) {
       state.pendingBookingWrite = { fingerprint, requestId: `BOOK-${crypto.randomUUID()}` };
     }
     const requestId = state.pendingBookingWrite.requestId;
-    if (!modifying && prepareOaCapture && confirmPreparedBooking(state.pendingBookingWrite) !== true) return;
+    if (preparing && confirmPreparedBooking(state.pendingBookingWrite, useBenefits) !== true) return;
     state.submitting = true;
     const finishFeedback = window.AsyncActionFeedback?.begin(modifying ? '正在送出修改預約申請…' : '正在送出預約並更新資料…');
     els.confirmBookingButton.disabled = true;
@@ -1717,6 +1765,7 @@
           window.dispatchEvent(new CustomEvent('booking:created', { detail: { booking: recovered } }));
           return;
         }
+        if (preparing) return showConfirmMessage('TEST 目前無法確認送出結果。請只對帳原單，勿重複送出。', 'error');
         showConfirmMessage('目前無法確認送出結果。請先重新整理確認；若保持相同內容再次按確認，系統會沿用同一操作識別，不會重複建立預約。', 'error');
         return;
       }

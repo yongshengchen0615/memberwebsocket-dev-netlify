@@ -249,3 +249,133 @@ test('AC-895-R4-09 reject uncertain acknowledgement, retain draft on reload and 
  await expect(page.locator('#relay')).toBeHidden();await expect(page.locator('#relay')).toBeEmpty();
  expect(await page.evaluate(()=>window.writes.length)).toBe(2);
 });
+
+const protectedSite='https://integrated-marketing-platform--memberwebsocket-dev-netlify.netlify.app';
+async function preflightFixture(page,site=protectedSite){
+ await page.setViewportSize({width:320,height:780});
+ await page.route('**/*',r=>r.request().isNavigationRequest()
+  ?r.fulfill({contentType:'text/html',body:'<!doctype html><meta charset="utf-8"><dialog id="relay" class="root-mobilerun-settings"></dialog>'}):r.abort());
+ await page.goto(site+'/platform/');
+ await page.addStyleTag({path:path.join(root,'platform/platform.css')});
+ await page.addScriptTag({path:path.join(root,'platform/mobilerun-settings.js')});
+ await page.evaluate(()=>{
+  const tenant={id:crypto.randomUUID(),name:'測試商家',version:1,status:'active',expired:false,expiresAt:null,
+   features:{booking:true},capabilities:{dataPlaneVerified:true}};
+  const data={mode:'dedicated',configured:true,names:['合成專用房'],epoch:crypto.randomUUID(),revision:crypto.randomUUID(),
+   testDispatchAvailable:true,activation:{state:'active',enabled:true},
+   quota:{unlimited:false,remaining:2,reserved:0,available:2,revision:crypto.randomUUID()},
+   forceAllRooms:{enabled:false,eligibleRooms:1,revision:null}};
+  const f=window.fixture={tenant,data,calls:[],next:{}};
+  f.open=()=>window.RootMobilerunSettings.open(document.querySelector('#relay'),async(action,body)=>{
+   f.calls.push({action,body});
+   const response=structuredClone({...f.data,...f.next});
+   if(f.hold)await new Promise(resolve=>{f.release=resolve;});
+   if(f.fail)throw Error('private synthetic detail');
+   return response;
+  },f.tenant);
+  f.open();
+ });
+ const box=page.locator('#relay details').filter({hasText:'單筆預約測試前核對'});
+ return {box,check:box.getByRole('button',{name:'核對轉傳設定'}),status:box.getByRole('status')};
+}
+
+test('AC-952-ROOT-01 TEST only, manual repeat read with no approval, sensitive details or mutations',async({page})=>{
+ const {box,check,status}=await preflightFixture(page);
+ await expect(box).toBeVisible();
+ await expect(check).toBeHidden();
+ await box.locator('summary').click();
+ expect(await page.evaluate(()=>fixture.calls.length)).toBe(1);
+ await check.click();
+ await expect(status).toContainText('設定版本一致');
+ await expect(status).toContainText('可用 2 點');
+ await expect(box).toContainText('仍須逐筆許可');
+ await expect(box).toContainText('核對原件');
+ await expect(box).not.toContainText(/合成專用房|可送出|已核准|[a-f0-9]{8}-/);
+ expect(await box.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+ const {calls,tenant}=await page.evaluate(()=>fixture);
+ expect(calls).toEqual(Array(2).fill({action:'platform.root.mobilerun.settings.read',body:{tenantId:tenant.id,includeQuota:true}}));
+ await page.getByRole('spinbutton').fill('5');
+ await expect(status).not.toContainText('設定版本一致');
+ await check.click();
+ await expect(status).toContainText('未儲存');
+ await expect(page.getByRole('spinbutton')).toHaveValue('5');
+ expect(await page.evaluate(()=>fixture.calls.length)).toBe(2);
+ const foreign=await preflightFixture(page,'https://other.invalid');
+ await expect(foreign.box).toHaveCount(0);
+});
+
+test('AC-952-ROOT-02 changed authorization, versions, route, room or balance stop the check',async({page})=>{
+ const {box,check,status}=await preflightFixture(page);
+ await box.locator('summary').click();
+ const {data}=await page.evaluate(()=>fixture);
+ const q=data.quota;
+ for(const next of [
+  {mode:'shared'},{activation:{state:'legacy',enabled:true,contactAuthorizationRequired:false}},
+  {activation:{state:'authorization_required',enabled:true}},{testDispatchAvailable:false},
+  {names:['其他房']},{names:['合成專用房','其他房']},{configured:false},
+  {revision:data.epoch},{epoch:data.revision},{tenantId:data.epoch},
+  {forceAllRooms:null},{forceAllRooms:{...data.forceAllRooms,eligibleRooms:0}},
+  {forceAllRooms:{...data.forceAllRooms,revision:data.epoch}},
+  {activation:{state:'active',enabled:true,contactAuthorizationRequired:true}},{epoch:null},
+  {quota:{unlimited:true,reserved:0,revision:null}},
+  {quota:null},{quota:{...q,revision:data.epoch}},{quota:{...q,remaining:0,available:0}},
+  {quota:{...q,reserved:1,available:1}},{quota:{...q,available:9}},
+ ]){
+  await page.evaluate(next=>{fixture.next=next},next);
+  await check.click();
+  await expect(status).toContainText('停止核對');
+  await expect(status).not.toContainText('設定版本一致');
+ }
+ await page.evaluate(()=>{fixture.fail=true});
+ await check.click();
+ await expect(status).toContainText('停止核對');
+ await expect(status).not.toContainText('private');
+ expect(await page.evaluate(()=>fixture.calls.every(c=>c.action==='platform.root.mobilerun.settings.read'))).toBe(true);
+});
+
+test('AC-952-ROOT-03 keep drafts and discard a pending read on edit, tenant change or loss of access',async({page})=>{
+ const {box,check,status}=await preflightFixture(page);
+ await box.locator('summary').click();
+ await page.evaluate(()=>{fixture.hold=true});
+ await check.click();await expect(check).toBeDisabled();
+ await page.getByRole('button',{name:'修改',exact:true}).click();
+ const field=page.getByRole('textbox',{name:'聊天室 1'});
+ await field.fill('保留我的草稿');
+ await page.evaluate(()=>{fixture.hold=false;fixture.release()});
+ await check.click();
+ await expect(field).toHaveValue('保留我的草稿');
+ await expect(status).toContainText('未儲存');
+ expect(await page.evaluate(()=>fixture.calls.length)).toBe(2);
+ await page.getByRole('button',{name:'取消修改'}).click();
+ await page.evaluate(()=>{fixture.hold=true});
+ await check.click();
+ await page.evaluate(()=>{RootMobilerunSettings.sync([{...fixture.tenant,version:2}],true);fixture.release()});
+ await expect(status).toContainText('停止核對');
+ await page.evaluate(()=>RootMobilerunSettings.sync([fixture.tenant],false));
+ await expect(box).toHaveCount(0);
+});
+
+test('AC-952-ROOT-04 a previous shop cannot populate a new check, including default unlimited quota',async({page})=>{
+ const {box,check,status}=await preflightFixture(page);
+ await box.locator('summary').click();
+ await page.evaluate(()=>{fixture.hold=true});
+ await check.click();
+ await page.evaluate(()=>{
+  const f=fixture;
+  f.hold=false;
+  f.tenant={...f.tenant,id:crypto.randomUUID(),name:'測試商家二'};
+  f.data.quota={unlimited:true,available:null,remaining:null,reserved:0,revision:null};
+  RootMobilerunSettings.sync([f.tenant],true);
+  f.open();
+  f.release();
+ });
+ await box.locator('summary').click();
+ await expect(status).toBeEmpty();
+ await check.click();
+ await expect(status).toContainText('不限點數');
+ const ids=await page.evaluate(()=>fixture.calls.map(c=>c.body.tenantId));
+ expect(ids).toEqual([ids[0],ids[0],ids[2],ids[2]]);
+ expect(ids[2]).not.toBe(ids[0]);
+ await box.locator('summary').click();
+ await expect(box.getByRole('status',{includeHidden:true})).toBeEmpty();
+});

@@ -26,7 +26,7 @@ test('AC-002/003: selected benefits and explicit no-benefit intent use distinct 
   assert.match(app, /useBookingBenefitsButton\.addEventListener\('click', \(\) => confirmBooking\(true\)\)/);
   assert.match(app, /skipBookingBenefitsButton\.addEventListener\('click', \(\) => confirmBooking\(false\)\)/);
   assert.match(app, /const benefits = useBenefits \? \(window\.BookingBenefits\?\.selectionPayload\?\.\(\) \|\| \[\]\) : \[\];/);
-  assert.match(app, /bookingWriteFingerprint\(items, bookingDate, startTime, benefits\)/);
+  assert.match(app, /const fingerprint = bookingWriteFingerprint\(items, bookingDate, startTime, benefits, technicians\)/);
   assert.match(app, /requestId,[\s\S]*?benefits,\s*\}\);/);
   assert.match(app, /if \(state\.submitting \|\| els\.bookingBenefitModal\.classList\.contains\('hidden'\)\) return;/);
   assert.ok(app.includes('const locked = state.submitting || Boolean(state.nativePractice?.completed || state.nativePractice?.checkingEdit);'));
@@ -53,7 +53,7 @@ test('member create/update paths persist exact benefit intent', () => {
   const groupApi = read('supabase/functions/booking-group-api/index.ts');
   assert.match(app, /BookingBenefits\?\.selectionPayload/);
   assert.match(app, /const benefits = useBenefits \? \(window\.BookingBenefits\?\.selectionPayload\?\.\(\) \|\| \[\]\) : \[\];/);
-  assert.match(app, /bookingWriteFingerprint\(items, bookingDate, startTime, benefits\)/);
+  assert.match(app, /const fingerprint = bookingWriteFingerprint\(items, bookingDate, startTime, benefits, technicians\)/);
   assert.match(app, /benefits,\s*\}\);/);
   assert.match(app, /setSelection\?\.\(booking\.benefits/);
   const reminderAdapter = read('supabase/migrations/20261031090000_member_booking_reminder_choice.sql');
