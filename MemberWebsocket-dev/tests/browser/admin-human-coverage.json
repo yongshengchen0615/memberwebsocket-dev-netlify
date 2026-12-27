@@ -1,5 +1,6 @@
 {
   "version": 1,
+  "platformLoginShellReview": "2026-12-27 #455 總管理端先顯示原有登入提示。僅移動相同的同步腳本，仍先於延後執行的登入程式。platform-startup.spec.cjs 在載入中核對零 API 請求、工作區隱藏，並分別驗總管通過及一般帳號拒絕。",
   "bookingEndOverrunReview": "2026-11-08 PR #271：審閱既有 booking.34 管理員工作時間、booking.phone-conflict 電話佔用與相鄰多人預約；新增預設關閉的服務晚結束開關。原有測試案例保留，並加入 PostgreSQL 租戶隔離、Node 時段、管理員草稿與手機瀏覽器測試。後續以同 SHA CI、PG、Edge、部署 Preview 實際結果驗收。 2026-11-08 PR #273：取消管理員開關，改成 0–1439 分鐘上限，0 禁止超時；已逐項審查 booking.34 工作時段／跨夜、booking.phone-conflict、多人預約與版本衝突，沿用原 BOOKING_SHARED_SETTINGS/PHONE 案例，增補 PostgreSQL 多租戶、新商家佈建、時段上界、Node 與 320/390/1280px 實際瀏覽器測試，通過同 SHA CI 才能合併；不更動 LINE 或其他管理模組。",
   "merchantAppearanceReview": "2026-11-05 PR #252: Reviewed general-admin My Merchants list, merchant overview, LINE settings and forms in both light/dark modes. Reuses the shared theme controller, retains no-theme merchant fallback, existing permissions, approved feature journeys and business-scoped URLs. New merchant-workspace-theme.spec.cjs covers actual browser theme persistence, cross-tab synchronization and mobile; existing merchant-workspace-v2.spec.cjs, line-settings-theme.spec.cjs and human inventory remain required. No LINE credentials, API, tenant DB, membership or auth changes. Full same-SHA CI and live deployment smoke still required. 2026-11-05 root-entry correction: /admin/ imports the merchant workspace body after theme.js attached its only toggle to hidden #app. Reused the same event-bound toggle in the visible #productizedAdmin account menu, restored it to legacy on mount failure and kept it on remount. Productized merchant navigation now uses semantic light/dark tokens; /admin/ actual Chromium AC-006/007 and static AC-005 cover desktop, 390px, persistence, control uniqueness and failure path. No API, LINE credentials, tenant data, database or permission changes; full same-SHA release CI and live deploy remain required. DOM integration AC-MEXP-003 found that an earlier expiry loader asset identifier was overwritten; corrected to an additive cache suffix rather than weakening the preexisting test, and rerunning all CI.",
   "scope": "Six admin workspaces (member, points, event, calendar, integration and booking); standalone operation-audit workspace removed, test-control workspace excluded",
@@ -45,7 +46,7 @@
     "business-context.js": "70838aa7d8e6a02afaabd23d92c888986682c06b185516cfedcdf7871129d57c",
     "admin/business-line-settings.js": "18466944a9897cc4b81954b8effa41f3324142a8b8bd559010baee992bac4fd2",
     "admin/booking-risk.js": "76f61965b64eaa761b8e60074daf893551bc1bdafce7792d951159adac501a97",
-    "platform/index.html": "efaa6d9b7220ae7d7ee1f9e23e67d3e2aaf251fc64bb7aa49d25a0504c959a03",
+    "platform/index.html": "4ac008c41e020e84a2d1312427b1409ba8c8d9d195f4c0330fc93103899f5c4b",
     "admin/productized-workspace.js": "f9a9809c7a5448f8de3ec46be1a0af2ca4e340038b7d2605dc50368eae39c2c3",
     "platform/platform.css": "6b9332f7b0c242709a7c998779536bb0742b6a5fbecb264334d2b52ad5ed70ac",
     "admin/business-line-settings.css": "7657f293d3208adbbbbc67c27f128d6e74cc3b103ad6228fc8c03638f4f5df70",

@@ -250,3 +250,12 @@ test('governance documents must never be classified L0', () => {
     assert.equal(evaluateEvidence(risk, '').passed, false, filename);
   }
 });
+
+test('retired endpoint code, manifest and deployment checks require release review', () => {
+  for (const filename of [
+    'MemberWebsocket-dev/supabase/retirement/retired-test-endpoint.ts',
+    'MemberWebsocket-dev/supabase/retirement/retired-endpoints.json',
+    'scripts/deploy.test.mjs',
+    'scripts/verify-retired-endpoints.mjs',
+  ]) assert.equal(classifyChangeSet([filename]).tier, 'L3', filename);
+});

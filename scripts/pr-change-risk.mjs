@@ -19,6 +19,8 @@ const isBackendRisk = (name) => /(?:^|\/)supabase\/(?:migrations|functions)\//.t
   || /(?:^|\/)(?:auth|permissions|claims|rls|security|roles|admin-session)(?:[.\/-]|$)/i.test(name)
   || /(^|\/)\.env(?:\.|$)/.test(name);
 const isDeployRisk = (name) => name === 'netlify.toml'
+  || /^MemberWebsocket-dev\/supabase\/retirement\//.test(name)
+  || /^scripts\/(?:deploy|verify-retired-endpoints)(?:\.test)?\.mjs$/.test(name)
   || /^\.github\/(?:workflows\/|PULL_REQUEST_TEMPLATE\.md$)/i.test(name)
   || /^scripts\/(?:build-site|netlify-preview-source|verify-preview|check-preview-ci|netlify-native-ci-gate|verify-platform-preview|pr-change-risk(?:\.test)?)\.mjs$/.test(name);
 const isShared = (name) => /(?:^|\/)(?:shared|common|api)(?:\/|[.-])/i.test(name)
