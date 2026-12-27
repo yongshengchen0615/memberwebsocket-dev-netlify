@@ -35,7 +35,7 @@ test('AC-952-BRIDGE protected adapter, SDK boundary, inference and Edge classifi
  assert(!('originKey' in result));
  const sourceFields=['accountId','roomId','nativeId','receiptId'];
  for(const field of sourceFields)assert.equal(result[field],origin[field]);
- const evidenceResult=await evidence(claim,result);
+ const evidenceResult=await evidence(claim,result,async text=>{assert.equal(text,result.replyText);return {result:'confirmed'};});
  assert.equal(evidenceResult.result,'confirmed');
  assert.equal(evidenceResult.replyReference,base.replyReference);
  assert.equal(evidenceResult.originKey,claim.originKey);

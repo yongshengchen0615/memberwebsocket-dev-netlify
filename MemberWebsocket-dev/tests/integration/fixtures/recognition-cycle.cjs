@@ -91,7 +91,7 @@ module.exports=async function cycle(){
    }
    return observation;
   };
-  const recognition=recognitionWorker({request,worker,deviceId:scope.deviceId});
+  const recognition=recognitionWorker({request,worker,deviceId:scope.deviceId,classify:async text=>{assert.equal(text,'已幫你訂好');return {result:'confirmed'};}});
   await recognition.receipt(lease,job,taskId);
   assert.equal(await worker(lease,'seal',job,receipt),null);
   assert.equal(await one(`select count(*)::int v from information_schema.columns

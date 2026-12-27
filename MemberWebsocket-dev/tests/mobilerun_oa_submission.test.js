@@ -8,7 +8,7 @@ const permit='62538ccb-c582-4128-9da8-32845b6df982';
 // Exercise the real Edge adapter and phone formatter. All RPCs and device I/O
 // end inside this fixture. An HTTP acknowledgement is not a delivery receipt.
 async function dispatch({kind='created',ref=reference,frontdesk=true,contact=true,scenario='ok',flags={},capture=permit}={}){
-  const {recognitionWorker,recognitionTransport}=await import('../supabase/functions/mobilerun-booking-relay/recognition.mjs');
+  const {openaiReplyClassifier,recognitionWorker,recognitionTransport}=await import('../supabase/functions/mobilerun-booking-relay/recognition.mjs');
   const {relayTick}=await import('../supabase/functions/mobilerun-booking-relay/queue.mjs');
   const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
   const env={SUPABASE_URL:'https://bmwhojszsnxliekkhrka.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'mock',
@@ -41,7 +41,7 @@ async function dispatch({kind='created',ref=reference,frontdesk=true,contact=tru
   let handle;
   require('node:vm').runInNewContext(script,{
     Deno:{env:{get:k=>env[k]},serve:fn=>{handle=fn;}},Response,crypto,TextEncoder,console:{info:line=>logs.push(line)},
-    createClient:()=>db,recognitionWorker,recognitionTransport,relayTick,mobilerunPhone:options=>mobilerunPhone({...options,fetchImpl:async(url,opts)=>{
+    createClient:()=>db,openaiReplyClassifier,recognitionWorker,recognitionTransport,relayTick,mobilerunPhone:options=>mobilerunPhone({...options,fetchImpl:async(url,opts)=>{
       if(opts.method==='GET')return Response.json({id:options.deviceId,platform:'android',state:'ready',activeTaskId:null});
       forwarded.push(opts.body);
       tasks.push(JSON.parse(opts.body).task);
@@ -162,7 +162,7 @@ test('AC-952-OA-07 one worker and one chat cannot carry a permit to the next cla
 });
 
 test('AC-952-NORMAL ordinary submissions only bind comparators during a protected reader window',async()=>{
- const flags={MOBILERUN_TEST_READER_URL:'https://test.invalid/internal/line-reply',MOBILERUN_RELAY_WORKER_SECRET:'fixture-'.repeat(5)};
+ const flags={MOBILERUN_TEST_READER_URL:'https://test.invalid/internal/line-reply',MOBILERUN_RELAY_WORKER_SECRET:'fixture-'.repeat(5),MOBILERUN_TEST_LLM_ENABLED:'true',MOBILERUN_TEST_LLM_MODEL:'fixture-model',MOBILERUN_TEST_LLM_API_KEY:'fixture-only'};
  const {writes,tasks,checks}=await dispatch({flags,scenario:'reader'});
  assert.deepEqual(checks,[]);
  assert.equal(tasks.length,1);

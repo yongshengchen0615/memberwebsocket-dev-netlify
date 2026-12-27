@@ -775,6 +775,7 @@ test('AC-895-R4-16 a new lease may serve a second shop after quarantine and only
 
 test('AC-895-R4-16 the Edge worker binds quarantine to its own lease and never rewrites a lost RPC response',async()=>{
  const {relayTick}=await load();
+ const {openaiReplyClassifier}=await import('../supabase/functions/mobilerun-booking-relay/recognition.mjs');
  const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
  const source=require('node:fs').readFileSync(require('node:path').join(__dirname,'../supabase/functions/mobilerun-booking-relay/index.ts'),'utf8');
  const script=require('node:module').stripTypeScriptTypes(source.replace(/^import .*$/gm,''));
@@ -792,7 +793,7 @@ test('AC-895-R4-16 the Edge worker binds quarantine to its own lease and never r
  let handle;
  require('node:vm').runInNewContext(script,{
   Deno:{env:{get:key=>env[key]},serve:fn=>{handle=fn;}},Response,crypto,TextEncoder,
-  createClient:()=>db,relayTick,mobilerunPhone:options=>mobilerunPhone({...options,fetchImpl:async(url,opts)=>{
+  createClient:()=>db,openaiReplyClassifier,relayTick,mobilerunPhone:options=>mobilerunPhone({...options,fetchImpl:async(url,opts)=>{
    assert.equal(opts.method,'GET');
    return url.endsWith('/tasks/bound-task')
     ?Response.json({task:{id:'bound-task',deviceId:options.deviceId,terminal:true,status:'failed'}})

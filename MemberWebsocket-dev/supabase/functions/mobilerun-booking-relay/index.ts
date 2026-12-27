@@ -1,5 +1,5 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.57.0';
-import { recognitionTransport, recognitionWorker } from './recognition.mjs';
+import { openaiReplyClassifier, recognitionTransport, recognitionWorker } from './recognition.mjs';
 import { relayTick } from './queue.mjs';
 import { mobilerunPhone } from './phone.mjs';
 import { runOaTrial } from './oa-trial.mjs';
@@ -66,8 +66,10 @@ Deno.serve(async request => {
     const recognitionCall=(p_lease:string,p_action:string,p_job:string|null=null,p_data:Record<string,unknown>|null=null)=>
       rpc('mobilerun_recognition_worker',{p_tenant:id,p_lease,p_action,p_job,p_data});
     const endpoint=Deno.env.get('MOBILERUN_TEST_READER_URL');
-    const recognition=trialEnabled||!endpoint||work.readerRequired!==true?null:recognitionWorker({
-      deviceId,deviceHint,worker:recognitionCall,
+    const classify=openaiReplyClassifier({enabled:Deno.env.get('MOBILERUN_TEST_LLM_ENABLED')==='true',
+      model:Deno.env.get('MOBILERUN_TEST_LLM_MODEL'),key:Deno.env.get('MOBILERUN_TEST_LLM_API_KEY')});
+    const recognition=trialEnabled||!endpoint||!classify||work.readerRequired!==true?null:recognitionWorker({
+      deviceId,deviceHint,worker:recognitionCall,classify,
       request:recognitionTransport(endpoint,Deno.env.get('MOBILERUN_RELAY_WORKER_SECRET')),
     });
     const queue = {

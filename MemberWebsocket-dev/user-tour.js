@@ -78,23 +78,73 @@
 
 
 
+  // Picking a tier rebuilds the entire panel. Only carry open/closed state
+  // across the redraw, never old DOM or privilege data. A label must be unique
+  // in both renders of the same tier, even when privileges have been reordered.
+  function tierExplanations(node,key) {
+    const byLabel=new Map();
+    if(!key)return byLabel;
+    for(const detail of node.querySelectorAll('[data-member-monthly-tier-overview] details.member-monthly-privilege-explanation')){
+      if(detail.closest('[data-tier-key]')?.dataset.tierKey!==key)continue;
+      const label=detail.querySelector(':scope > summary')?.getAttribute('aria-label')?.trim();
+      if(label)byLabel.set(label,byLabel.has(label)?null:detail);
+    }
+    return byLabel;
+  }
+  function rememberTierSelection(entry) {
+    if(entry&&!entry.key)entry.key=entry.node.querySelector('[data-member-monthly-tier-tabs] button[aria-pressed="true"]')?.dataset.tierKey||'';
+    if(!entry?.key||entry.explanations)return;
+    entry.explanations=new Map();
+    for(const [label,detail] of tierExplanations(entry.node,entry.key)){
+      if(detail)entry.explanations.set(label,detail.open);
+    }
+  }
+  const currentTourGrant=()=>({member:'membership',memberSetup:'membership',memberTerms:'membership',points:'points',event:'events',calendar:'calendar',booking:'booking'}[activeSurface]);
+  let tierViewGeneration=0;
   function captureNativeTierView(root) {
-    return [...root.querySelectorAll('[data-member-monthly-tier-widget]')].map(node=>({
-      node,open:node.open,key:node.querySelector('[data-member-monthly-tier-tabs] button[aria-pressed="true"]')?.dataset.tierKey||'',
-    }));
+    tierViewGeneration++;
+    return [...root.querySelectorAll('[data-member-monthly-tier-widget]')].map(node=>{
+      const entry={node,open:node.open};
+      rememberTierSelection(entry);
+      return entry;
+    });
   }
   function trackNativeTierView(entries,target) {
-    const tab=target?.closest?.('[data-member-monthly-tier-tabs] button');
-    if(!tab)return;
-    const entry=entries?.find(item=>item.node.contains(tab));
-    if(entry&&!entry.key)entry.key=entry.node.querySelector('[data-member-monthly-tier-tabs] button[aria-pressed="true"]')?.dataset.tierKey||'';
+    // A collapsed lazy widget may not have had tabs at practice entry.
+    const control=target?.closest?.('[data-member-monthly-tier-tabs] button, details.member-monthly-privilege-explanation > summary');
+    if(!control)return;
+    const entry=entries?.find(item=>item.node.contains(control));
+    rememberTierSelection(entry);
+  }
+  function restoreTierSelection(entry) {
+    const tab=[...entry.node.querySelectorAll('[data-member-monthly-tier-tabs] button')].find(button=>button.dataset.tierKey===entry.key);
+    if(tab&&tab.getAttribute('aria-pressed')!=='true')tab.click();
+    for(const [label,detail] of tierExplanations(entry.node,entry.key)){
+      if(detail&&entry.explanations.has(label))detail.open=entry.explanations.get(label);
+    }
+  }
+  // Keep only the selection key and this lifetime check for a manual retry.
+  // Do not capture the practice session, member data or disclosure snapshots.
+  function tierRestoreGuard(node) {
+    const view=tierViewGeneration,identity=identityGeneration,scope=currentScope();
+    return ()=>{
+      if(view!==tierViewGeneration||identity!==identityGeneration||scope!==currentScope()||accessEnded)return false;
+      if(!verifiedIdentity||verifiedScope!==scope||window.BusinessContext?.allows?.(currentTourGrant())===false)return false;
+      return node.isConnected&&!node.hidden&&!ui.view?.classList.contains('hidden')&&!document.body?.hasAttribute('data-member-idle-locked');
+    };
   }
   function restoreNativeTierView(entries) {
     for(const entry of entries||[]){
       if(!entry.node.isConnected||entry.node.hidden)continue;
-      const tab=[...entry.node.querySelectorAll('[data-member-monthly-tier-tabs] button')].find(button=>button.dataset.tierKey===entry.key);
-      if(tab&&tab.getAttribute('aria-pressed')!=='true')tab.click();
       entry.node.open=entry.open;
+      if(!entry.key)continue;
+      restoreTierSelection(entry);
+      // Refresh temporarily empties both tabs and explanations. Never wait to
+      // close practice, steal focus or reopen a panel the user has since closed.
+      const valid=tierRestoreGuard(entry.node);
+      window.MemberMonthlyTierBenefits?.afterPendingRender?.(entry.node,()=>{
+        if(valid())restoreTierSelection(entry);
+      },{key:entry.key,valid});
     }
   }
 
@@ -247,7 +297,7 @@
     window.visualViewport?.addEventListener('scroll',queuePositionFocus);
     window.addEventListener('scroll', queuePositionFocus, true);
     window.addEventListener('pagehide', () => { identityGeneration += 1; close('dismiss'); });
-    window.addEventListener('business:features-changed', () => { if(active) close('switch'); });
+    window.addEventListener('business:features-changed', () => { tierViewGeneration++; if(active) close('switch'); });
     window.addEventListener('booking:settings-updated', event=>{
       if(surface!=='booking')return;
       const settings=event.detail?.settings;if(!settings)return;
@@ -526,7 +576,7 @@
     if(!window.document?.body||accessEnded||document.body.hasAttribute('data-member-idle-locked'))return false;
     if(window.BusinessContext?.slug&&(!verifiedIdentity||verifiedScope!==currentScope()))return false;
     if(ui.view.classList.contains('hidden')||otherDialogOpen())return false;
-    const grant={member:'membership',memberSetup:'membership',memberTerms:'membership',points:'points',event:'events',calendar:'calendar',booking:'booking'}[activeSurface];
+    const grant=currentTourGrant();
     if(trigger&&window.BusinessContext?.allows&&grant&&window.BusinessContext.allows(grant)===false)return false;
     if(trigger&&activeSurface==='calendar'&&window.CalendarNativeTutorial)return window.CalendarNativeTutorial.open(trigger);
     if(trigger&&activeSurface==='booking'&&window.NativeBookingPractice){

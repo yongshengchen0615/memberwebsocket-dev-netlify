@@ -48,6 +48,12 @@ OpenCV 只在已遮蔽的單行內取字，PaddleOCR 以完整字典 CTC 解碼�
 
 自動測試以 HTTP 層替身模擬既有裝置，使用真實 SDK、Core、OpenCV 與模型。可重跑同文亂序、重複、裁切、過期、撤權、跨單換圖、換房、錯落點、逾時防重與非成功原文案例。測試替身提供的定位、回執與遮蔽不構成現場證據。
 
+## 新版語意分類（Jasper 2026-12-27 23:49–53 核定）
+
+可信原生引用、原始送件、雙圖及 OCR 的要求完全不變。只有 Edge 已驗證的有效、最小化／遮蔽回覆文字才可進入可選 GPT API 分類。模型僅回傳 `confirmed` / `not_confirmed` / `waiting` / `uncertain` 的結構化單欄位；不提供圖片、完整預約、會員或路由識別、工具或通知權限。原 `oa-confirmation.mjs` 保留舊試驗流程，不作為新版的備援確認。模型未配置、逾時、拒答、未完成、格式錯誤均保留待確認，SQL 維持原交易核對和一次確認通知。
+
+本候選只加入可選 OpenAI Responses API 介面與隔離測試，不建立 API 金鑰、不選定實際模型、不啟用外送、不發通知。僅在 Jasper 另行核准模型、必要外送範圍、私有來源可保證遮蔽及成本後，於隔離 TEST 設定專用 `MOBILERUN_TEST_LLM_ENABLED`、`MOBILERUN_TEST_LLM_MODEL`、`MOBILERUN_TEST_LLM_API_KEY`。不共用正式／其他用途憑證。請求不儲存對話（不等同供應商零保留）、不重試、不使用工具；在既有有效操作截止時間內執行，缺時間就不確認。尚待真模型代表性測試、實際時間與費用、可信來源真機及會員實收；不能把模擬模型回傳當真實分類準確率。
+
 ## 送件回執與觀察請求
 
 `ready` 只收 `deviceId`。`receipt` 的範圍固定為 tenantId、jobId、taskId、deviceId、destinationId、routeEpoch、replyReference 和 reference。完整的 `replyReference` 是送件事件 UUID，`reference` 只用於比對畫面上的十碼。
