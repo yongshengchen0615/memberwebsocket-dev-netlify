@@ -337,6 +337,8 @@ test('Mobilerun relay is not in the protected production release plan', () => {
   assert.equal(hasScopedContact(testPlan),true);
   const relayMigrations=testPlan.migrations.filter(m=>/_mobilerun_.*[.]sql$/.test(m.filename));
   assert.ok(relayMigrations.some(m=>m.filename==='20261219004500_mobilerun_self_serve_activation.sql'),'self-service activation must remain publishable to TEST');
+  assert.equal(relayMigrations.filter(m=>m.filename==='20261227081500_mobilerun_quote_source_check.sql').length,1,
+    'AC952-QUOTE-04: private source check occurs only once in TEST');
   const ordered='20261226203500_mobilerun_ordered_forwarding.sql';
   assert.equal(relayMigrations.filter(m=>m.filename===ordered).length,1,'AC-895-R4-11: ordered forwarding once in TEST');
   assert.ok(!prod.migrations.some(m=>m.filename===ordered),'AC-895-R4-11: ordered forwarding remains TEST-only');
