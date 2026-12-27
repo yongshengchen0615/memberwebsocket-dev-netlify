@@ -722,7 +722,7 @@
     const group = choices.querySelector('[data-date-staff-group="activity"]');
     if (!group) return;
     const labels = [['calendar','活動優惠'],['events','票券'],['points','集點權益']]
-      .filter(([feature])=>window.BusinessContext?.allows?.(feature)!==false)
+      .filter(([feature])=>window.BusinessContext?.allows?.(feature)===true)
       .map(([,label])=>label);
     const benefitNames = labels.length>1 ? labels.slice(0,-1).join('、')+'及'+labels.at(-1) : labels[0];
     let note = group.querySelector('.booking-date-technician-benefit-note');

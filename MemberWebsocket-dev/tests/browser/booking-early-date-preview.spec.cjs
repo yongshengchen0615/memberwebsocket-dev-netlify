@@ -16,7 +16,7 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
  const pendingDate=nextMonth+'-02',otherMonthConfirmed=nextMonth+'-03';
  const monthEnd=new Date(Date.UTC(Number(nextMonth.slice(0,4)),Number(nextMonth.slice(5)),0)).toISOString().slice(0,10);
  const extraStaff=manyDateStaff?Array.from({length:11},(_,i)=>({technicianId:'tech-extra-'+i,name:i===10?'50號｜完整長名稱的合成測試技師':String(10+i)+'號技師',isActive:true,allowedServiceIds:null})):[];
- let syncRevision=0,calendarUnavailable=false,sharedCoworker=true;
+ let syncRevision=0,calendarUnavailable=false,sharedCoworker=true,featureOverride={};
  let pendingBookingGate=pendingLimitFixture?{blocked:true,limit:2,recordDates:[pendingDate,open,otherMonthConfirmed],records:[
   {date:pendingDate,status:'pending',startTime:'10:00',endTime:'11:00'},
   {date:pendingDate,status:'pending',startTime:'12:00',endTime:'13:00'},
@@ -71,7 +71,7 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
   if(r.request().method()!=='POST')return r.fulfill({status:204});
   const input=r.request().postDataJSON();calls.push(input.action);requests.push(input);
   let data={};
-  if(input.action==='platform.business.public')data={business:'fixture-shop',name:'測試店',features:{booking:true,membership:true,...((snapshotGrant||pointsPreview||activityPreview)?{points:true}:{}),...(benefitGrant?{events:true}:{}),...(activityPreview?{calendar:true}:{})},line};
+  if(input.action==='platform.business.public')data={business:'fixture-shop',name:'測試店',features:{booking:true,membership:true,...((snapshotGrant||pointsPreview||activityPreview)?{points:true}:{}),...(benefitGrant?{events:true}:{}),...(activityPreview?{calendar:true}:{}),...featureOverride},line};
   if((input.action==='user.booking.bootstrap'&&input.view!=='day-history')||input.action==='user.member.bootstrap')await hold.wait;
   if(input.action==='user.booking.bootstrap'){
     if(input.view==='day-history'){
@@ -205,7 +205,7 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
   return r.fulfill({json:{ok:true,data}});
  });
  await page.goto(fixtureSite+'/booking/?business=fixture-shop'+querySuffix,{waitUntil:'commit'});
- return {contextRequested,contextHold,hold,historyHold,sdkHold,snapshotHold,benefitsHold,sdkRequests,calls,requests,closed,open,secondOpen,pendingDate,otherMonthConfirmed,monthEnd,nextMonth,setPendingGate(gate){pendingBookingGate=gate;syncRevision++;},setCalendarUnavailable(value){calendarUnavailable=value;},setSharedCoworker(value){sharedCoworker=value;}};
+ return {contextRequested,contextHold,hold,historyHold,sdkHold,snapshotHold,benefitsHold,sdkRequests,calls,requests,closed,open,secondOpen,pendingDate,otherMonthConfirmed,monthEnd,nextMonth,setPendingGate(gate){pendingBookingGate=gate;syncRevision++;},setCalendarUnavailable(value){calendarUnavailable=value;},setSharedCoworker(value){sharedCoworker=value;},setFeatureGrants(value){featureOverride=value;}};
 }
 test('booking shows its loading shell while the merchant context script is still downloading',async({page})=>{
  await page.setViewportSize({width:390,height:840});
@@ -1280,6 +1280,41 @@ for (const [width,optional,mode] of [[320,false,'all'],[1280,true,'all'],[390,fa
     }
     expect(h.requests.filter(x=>/user\.booking\.(?:group\.)?(?:create|update|cancel)|user\.booking\.receipt\.(?:prepare|finalize|cancel)/.test(x.action))).toHaveLength(0);
   }finally{h.hold.release();}
+});
+
+test('AC505-HINT: missing and refreshed merchant grants never show unauthorized benefit copy',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ const h=await fixture(page,{technicianFilter:true,multiPrimaryDateStaff:true,optionalPrimary:true,pointsPreview:true,benefitGrant:true,activityPreview:true,holdBusinessContext:true});
+ const choices=page.locator('#bookingDateTechnicianChoices');
+ const note=choices.locator('.booking-date-technician-benefit-note');
+ try{
+   await h.contextRequested.wait;
+   await expect(page.locator('#loadingView')).toBeVisible();
+   await expect(note).toHaveCount(0);
+   h.contextHold.release();
+   h.hold.release();
+   await expect(note).toHaveText('須預約活動專屬技師，才可使用活動優惠、票券及集點權益。');
+   const other=choices.locator('input[value="tech-all"]');
+   await other.check();
+   await other.focus();
+   await other.evaluate(el=>{el.dataset.hintFixtureIdentity='original';});
+   const refresh=async features=>{
+     h.setFeatureGrants(features);
+     await page.evaluate(cfg=>window.BusinessContext.refresh(cfg),config);
+   };
+   await refresh({points:true,events:false,calendar:undefined});
+   await expect(note).toHaveText('須預約活動專屬技師，才可使用集點權益。');
+   await expect(other).toBeChecked();
+   await expect(other).toBeFocused();
+   await expect(other).toHaveAttribute('data-hint-fixture-identity','original');
+   await refresh({points:undefined,events:false,calendar:undefined});
+   await expect(note).toHaveCount(0);
+   await expect(other).toBeChecked();
+   await refresh({points:true,events:true,calendar:true});
+   await expect(note).toHaveText('須預約活動專屬技師，才可使用活動優惠、票券及集點權益。');
+   await expect(other).toBeChecked();
+   await expect(other).toHaveAttribute('data-hint-fixture-identity','original');
+ }finally{h.contextHold.release();h.hold.release();}
 });
 
 test('AC448-POINT-06 real mobile item badges and separately positioned preview follow actual designated technician',async({page})=>{
