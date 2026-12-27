@@ -257,6 +257,8 @@ test('retired endpoint code, manifest and deployment checks require release revi
     'MemberWebsocket-dev/supabase/retirement/retired-endpoints.json',
     'scripts/deploy.test.mjs',
     'scripts/production-release-guard.mjs',
+    'scripts/verify-production-entry.mjs',
+    'scripts/verify-production-entry.test.mjs',
     'scripts/production-release-guard.test.mjs',
     'scripts/supabase-release.mjs',
     'scripts/verify-retired-endpoints.mjs',

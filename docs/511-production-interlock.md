@@ -17,3 +17,9 @@
 4. 任一段失敗或結果不明，停止後續動作，保持停寫與停送，核對資料庫 ledger、已完成或在途的服務和原始設定、站台、受理及實收證據。由 Dot 按實際差異評估回退，核准後才可逐項恢復。保留切換後新預約、收據及受理結果，不整庫倒回，不重發未知結果。隔離驗證每個租戶、通知通道與既有任務後才評估復服。移除本變更會一併移除保護，不能作為線上解鎖方式。
 
 [環境規則](https://docs.github.com/en/rest/deployments/environments#get-an-environment) · [分支規則](https://docs.github.com/en/rest/deployments/branch-policies#list-deployment-branch-policies) · [審批紀錄](https://docs.github.com/en/rest/actions/workflow-runs#get-the-review-history-for-a-workflow-run) · [Netlify API](https://github.com/netlify/open-api/blob/master/swagger.yml)
+
+## 正式首頁與公開設定
+
+- 確認 checkout 等於完整 GITHUB_SHA 後才建置。保留成品前驗首頁標題、正式服務提示、七個入口順序、版本與測試字樣。兩份公開設定必須逐位元組符合這個提交的正式設定產生結果。將首頁和兩份設定的摘要與完整 SHA 一起綁定。執行線上檢查及上傳前各重核一次。
+- 每次 CDN 驗證須在同一輪取得既有點數頁、JS 及版本，以及固定正式網址的 /、/config/config.json 和 /config.json。後三者只接受正確內容型別、HTTP 200、無重新導向且解壓後位元組與已保留的檔案完全相同。不能只看短 SHA 或兩份 JSON 彼此相同。最後再核實際部署 ID。未通過不得再觸發發布。CDN 若改寫內容也會停止，需核實原因。
+- 離線測試使用 node --test scripts/verify-production-entry.test.mjs scripts/netlify-publish-workflow.test.mjs 。不觸發實際站台讀回。分支規則仍要求明確的 branch 型別，不以缺失欄位推斷平台能力。

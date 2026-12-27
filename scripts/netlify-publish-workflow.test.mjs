@@ -260,3 +260,18 @@ test('AC-NATIVE-ENV-001: native recovery verifies persisted branch markers befor
   assert.ok(recovery.indexOf('node scripts/netlify-release-marker.mjs PLATFORM_CI_VERIFIED_SHA')<recovery.indexOf('--request POST'));
   assert.doesNotMatch(preview,/netlify-cli@23[.]11[.]0 env:set/);
 });
+
+test('production binds retained landing and both configs to the same build before writing and on the final CDN attempt', () => {
+  const cmd = 'node scripts/verify-production-entry.mjs ';
+  let at = -1;
+  for (const token of ['node scripts/build-site.mjs', cmd + 'seal', 'uses: actions/upload-artifact@v4',
+    'node scripts/check-preview-ci.mjs', cmd + 'check', 'verify-retired-endpoints.mjs --production',
+    'supabase-release.mjs --deploy', cmd + 'check', 'netlify-cli@23.11.0 deploy --prod', 'for attempt in $(seq 1 30)',
+    'version_ok=0', 'if [[ "$html_ok" == 1 && "$js_ok" == 1 && "$version_ok" == 1 ]] && ' + cmd + 'readback; then',
+    'production-release-guard.mjs after', 'Published production site matches master', 'exit 0']) {
+    at = flow.indexOf(token, at + 1);
+    assert.ok(at >= 0, token);
+  }
+  assert.equal(flow.split(cmd + 'readback').length, 2);
+  assert.ok(!(preview + build).includes(cmd + 'readback'));
+});

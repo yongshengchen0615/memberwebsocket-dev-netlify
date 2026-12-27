@@ -94,7 +94,9 @@ jobs:
           set -euo pipefail
           # Deploy tests deliberately rebuild dist with synthetic release IDs.
           # Only this final build may enter the retained and published bundle.
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           node scripts/build-site.mjs
+          node scripts/verify-production-entry.mjs seal
           short_sha="${COMMIT_REF:0:7}"
           for page in dist/index.html dist/{admin,platform,member,points,event,calendar,booking}/index.html dist/admin/workspace.html dist/booking/admin/index.html; do
             grep -Fq "data-commit=\"$short_sha\"" "$page"
@@ -133,7 +135,10 @@ jobs:
       - name: Verify independent review, exact release and previous deploy
         env:
           NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
-        run: node scripts/production-release-guard.mjs before
+        run: |
+          set -euo pipefail
+          node scripts/verify-production-entry.mjs check
+          node scripts/production-release-guard.mjs before
       - name: Verify the five retired endpoints before mutating production
         run: node scripts/verify-retired-endpoints.mjs --production
       - name: Deploy exact-SHA production database and explicit Edge Functions
@@ -154,6 +159,7 @@ jobs:
           set -euo pipefail
           current=$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/master" --jq ' .object.sha')
           test "$current" = "$GITHUB_SHA"
+          node scripts/verify-production-entry.mjs check
           node scripts/production-release-guard.mjs before
           npx --yes netlify-cli@23.11.0 deploy --prod --no-build --dir=dist --site="$NETLIFY_SITE_ID" --message="verified-master-$GITHUB_SHA" --json < /dev/null > "$RUNNER_TEMP/production-deploy.json"
           node scripts/production-release-guard.mjs after "$RUNNER_TEMP/production-deploy.json"
@@ -165,7 +171,7 @@ jobs:
           set -euo pipefail
           short_sha="${GITHUB_SHA:0:7}"
           # Netlify deployment is atomic, but its public CDN aliases can lag the
-          # deploy API. Retry all three real public-file assertions as one gate.
+          # deploy API. Require all current points and entry files on the same attempt.
           for attempt in $(seq 1 30); do
             html_ok=0
             js_ok=0
@@ -177,7 +183,7 @@ jobs:
             if curl -fsSL --max-time 20 --retry 2 --retry-delay 1 https://memberwebsocket-dev-netlify.netlify.app/points/pointcard-ticket-overview.js -o /tmp/verified-overview.js; then
               if grep -Fq 'bookingById' /tmp/verified-overview.js; then js_ok=1; fi
             fi
-            if [[ "$html_ok" == 1 && "$js_ok" == 1 && "$version_ok" == 1 ]]; then
+            if [[ "$html_ok" == 1 && "$js_ok" == 1 && "$version_ok" == 1 ]] && node scripts/verify-production-entry.mjs readback; then
               node scripts/production-release-guard.mjs after "$RUNNER_TEMP/production-deploy.json"
               echo "Published production site matches master $GITHUB_SHA (attempt $attempt)"
               exit 0
@@ -185,7 +191,7 @@ jobs:
             echo "Production CDN verification $attempt/30: html=$html_ok js=$js_ok commit=$version_ok"
             if (( attempt < 30 )); then sleep 5; fi
           done
-          echo "::error::Published production files did not match the exact commit and point-card fix after 30 checks"
+          echo "::error::Published production files did not match the exact commit, point-card fix, landing page and settings after 30 checks"
           exit 1
       - name: Retain backend release identity and failure diagnostics
         if: always()
