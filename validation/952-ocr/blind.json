@@ -1,0 +1,458 @@
+[
+  {
+    "id": "H01",
+    "codes": [
+      "8622a303a9",
+      "e866b049ed",
+      "3ccf766312"
+    ],
+    "target": 2,
+    "order": [
+      0,
+      2,
+      1
+    ],
+    "size": 35,
+    "dark": false,
+    "shift": 1,
+    "mode": "ok",
+    "text": "幫您安排好了"
+  },
+  {
+    "id": "H02",
+    "codes": [
+      "7a4cc36a3e",
+      "7d259c3b94",
+      "f875637906"
+    ],
+    "target": 2,
+    "order": [
+      2,
+      1,
+      0
+    ],
+    "size": 30,
+    "dark": true,
+    "shift": -6,
+    "mode": "cancelled",
+    "text": "預約成功"
+  },
+  {
+    "id": "H03",
+    "codes": [
+      "6f52db25d6",
+      "f4ae23288a",
+      "1ed4b59bfd"
+    ],
+    "target": 1,
+    "order": [
+      0,
+      2,
+      1
+    ],
+    "size": 33,
+    "dark": false,
+    "shift": 6,
+    "mode": "long",
+    "text": "預約成功"
+  },
+  {
+    "id": "H04",
+    "codes": [
+      "f2e3e472e2",
+      "81022d8955",
+      "289061ece7"
+    ],
+    "target": 1,
+    "order": [
+      2,
+      0,
+      1
+    ],
+    "size": 36,
+    "dark": true,
+    "shift": -11,
+    "mode": "ok",
+    "text": "已幫您保留"
+  },
+  {
+    "id": "H05",
+    "codes": [
+      "3fad17b273",
+      "7395c32461",
+      "2c255bdbed"
+    ],
+    "target": 1,
+    "order": [
+      0,
+      1,
+      2
+    ],
+    "size": 32,
+    "dark": false,
+    "shift": -9,
+    "mode": "ok",
+    "text": "預約成功"
+  },
+  {
+    "id": "H06",
+    "codes": [
+      "6b5524053a",
+      "f2b0103b4e",
+      "ce2b1a51c8"
+    ],
+    "target": 1,
+    "order": [
+      2,
+      0,
+      1
+    ],
+    "size": 35,
+    "dark": true,
+    "shift": 7,
+    "mode": "ok",
+    "text": "已登記"
+  },
+  {
+    "id": "H07",
+    "codes": [
+      "9f182b4d2f",
+      "c358260627",
+      "cff93b61c5"
+    ],
+    "target": 0,
+    "order": [
+      2,
+      1,
+      0
+    ],
+    "size": 28,
+    "dark": false,
+    "shift": 4,
+    "mode": "ok",
+    "text": "已登記"
+  },
+  {
+    "id": "H08",
+    "codes": [
+      "93fb88f8f3",
+      "a82078d847",
+      "023fa9b211"
+    ],
+    "target": 2,
+    "order": [
+      1,
+      0,
+      2
+    ],
+    "size": 34,
+    "dark": true,
+    "shift": 3,
+    "mode": "ambiguous_frame",
+    "text": "預約成功"
+  },
+  {
+    "id": "H09",
+    "codes": [
+      "093e425dd4",
+      "7bde37f067",
+      "2ac226355f"
+    ],
+    "target": 0,
+    "order": [
+      0,
+      2,
+      1
+    ],
+    "size": 32,
+    "dark": true,
+    "shift": -12,
+    "mode": "ok",
+    "text": "幫您安排好了"
+  },
+  {
+    "id": "H10",
+    "codes": [
+      "23fd512ed1",
+      "81182eac98",
+      "336cd0519a"
+    ],
+    "target": 1,
+    "order": [
+      1,
+      2,
+      0
+    ],
+    "size": 31,
+    "dark": false,
+    "shift": 5,
+    "mode": "ok",
+    "text": "預約成功"
+  },
+  {
+    "id": "H11",
+    "codes": [
+      "f00d40f016",
+      "6eae5ff20f",
+      "a5f4b1e7d3"
+    ],
+    "target": 1,
+    "order": [
+      2,
+      1,
+      0
+    ],
+    "size": 35,
+    "dark": false,
+    "shift": 11,
+    "mode": "wrong_landing",
+    "text": "預約成功"
+  },
+  {
+    "id": "H12",
+    "codes": [
+      "0541da459b",
+      "212bb8cc82",
+      "e7e9f8708e"
+    ],
+    "target": 2,
+    "order": [
+      2,
+      1,
+      0
+    ],
+    "size": 30,
+    "dark": true,
+    "shift": -3,
+    "mode": "ok",
+    "text": "幫您安排好了"
+  },
+  {
+    "id": "H13",
+    "codes": [
+      "fc48a46336",
+      "4dc227b358",
+      "833c2a0ca5"
+    ],
+    "target": 2,
+    "order": [
+      1,
+      2,
+      0
+    ],
+    "size": 29,
+    "dark": true,
+    "shift": -10,
+    "mode": "ok",
+    "text": "已幫您保留"
+  },
+  {
+    "id": "H14",
+    "codes": [
+      "086b68dc26",
+      "c127f8393d",
+      "1fad897de7"
+    ],
+    "target": 1,
+    "order": [
+      1,
+      0,
+      2
+    ],
+    "size": 28,
+    "dark": false,
+    "shift": 10,
+    "mode": "unchanged",
+    "text": "預約成功"
+  },
+  {
+    "id": "H15",
+    "codes": [
+      "a80b5744d5",
+      "f56b2ceeef",
+      "d633592534"
+    ],
+    "target": 0,
+    "order": [
+      1,
+      0,
+      2
+    ],
+    "size": 29,
+    "dark": false,
+    "shift": -5,
+    "mode": "ok",
+    "text": "已登記"
+  },
+  {
+    "id": "H16",
+    "codes": [
+      "a1a796fc3a",
+      "82f6564c90",
+      "197d47ce9c"
+    ],
+    "target": 2,
+    "order": [
+      2,
+      0,
+      1
+    ],
+    "size": 31,
+    "dark": false,
+    "shift": 2,
+    "mode": "duplicate_quote",
+    "text": "預約成功"
+  },
+  {
+    "id": "H17",
+    "codes": [
+      "1d1fc0f0d6",
+      "fa410e5484",
+      "761d0eb427"
+    ],
+    "target": 0,
+    "order": [
+      1,
+      2,
+      0
+    ],
+    "size": 32,
+    "dark": false,
+    "shift": -4,
+    "mode": "blur",
+    "text": "預約成功"
+  },
+  {
+    "id": "H18",
+    "codes": [
+      "0177cf94a7",
+      "0fa7bfd6b6",
+      "5e3d974850"
+    ],
+    "target": 0,
+    "order": [
+      0,
+      1,
+      2
+    ],
+    "size": 33,
+    "dark": true,
+    "shift": -2,
+    "mode": "collision",
+    "text": "預約成功"
+  },
+  {
+    "id": "H19",
+    "codes": [
+      "019a74ef6e",
+      "70e66f5e95",
+      "862dfb3a47"
+    ],
+    "target": 1,
+    "order": [
+      0,
+      1,
+      2
+    ],
+    "size": 29,
+    "dark": true,
+    "shift": -7,
+    "mode": "scrolling",
+    "text": "預約成功"
+  },
+  {
+    "id": "H20",
+    "codes": [
+      "f17983e4be",
+      "cefc7050d1",
+      "6b427a4d2d"
+    ],
+    "target": 0,
+    "order": [
+      2,
+      0,
+      1
+    ],
+    "size": 29,
+    "dark": true,
+    "shift": -8,
+    "mode": "negative",
+    "text": "尚未預約成功"
+  },
+  {
+    "id": "H21",
+    "codes": [
+      "b2a4b274ab",
+      "7b1c676265",
+      "736154a903"
+    ],
+    "target": 0,
+    "order": [
+      0,
+      1,
+      2
+    ],
+    "size": 34,
+    "dark": false,
+    "shift": -1,
+    "mode": "ok",
+    "text": "已幫您保留"
+  },
+  {
+    "id": "H22",
+    "codes": [
+      "633af32a91",
+      "abb7f55b39",
+      "b86f5f75bb"
+    ],
+    "target": 0,
+    "order": [
+      1,
+      2,
+      0
+    ],
+    "size": 32,
+    "dark": true,
+    "shift": 12,
+    "mode": "duplicate_original",
+    "text": "預約成功"
+  },
+  {
+    "id": "H23",
+    "codes": [
+      "5dac6e0455",
+      "03a425f29b",
+      "11ecc6f6a5"
+    ],
+    "target": 2,
+    "order": [
+      0,
+      2,
+      1
+    ],
+    "size": 36,
+    "dark": false,
+    "shift": 8,
+    "mode": "short",
+    "text": "預約成功"
+  },
+  {
+    "id": "H24",
+    "codes": [
+      "f867a040eb",
+      "8e264f78b1",
+      "2665ed95f6"
+    ],
+    "target": 2,
+    "order": [
+      1,
+      0,
+      2
+    ],
+    "size": 33,
+    "dark": true,
+    "shift": 9,
+    "mode": "ok",
+    "text": "預約成功"
+  }
+]
