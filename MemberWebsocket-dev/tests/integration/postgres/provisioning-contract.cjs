@@ -191,4 +191,82 @@ test('PG17 AC448-SHOP: real approval rejects stale template, then provisions iso
       }
     }
   });
+
+  await t.test('AC455-RETENTION-508: current tenant retention stays local and keeps its seven-day boundary', async () => {
+    // Exercise the actual installer and the existing cleanup trigger only in
+    // database.cjs's disposable synthetic PostgreSQL service. Do not change
+    // the trigger, scope, grants, clock condition or scheduled cleanup.
+    const through508 = migrations.filter(m => m.version <= '20261227123300');
+    assert.equal(through508.length,508);
+    assert.deepEqual(through508.slice(500).map(m=>m.version),[
+      '20261227081500','20261227092000','20261227100500','20261227102000',
+      '20261227102200','20261227115700','20261227121600','20261227123300'
+    ]);
+    assert.equal((await one('select count(*)::int n from deployment_private.schema_releases')).n,500);
+    const shops = [existing.runtime_schema,schema];
+    const retentionState = async shop => ({
+      definition: await definition(shop+'.prune_realtime_events()'),
+      acl: await one('select proacl::text acl from pg_proc where oid=$1::regprocedure',
+        [shop+'.prune_realtime_events()']),
+      index: await one('select pg_get_indexdef($1::regclass) definition',
+        [shop+'.realtime_events_created_idx']),
+      trigger: await one('select pg_get_triggerdef(oid) definition,tgenabled from pg_trigger where tgrelid=$1::regclass and tgname=$2',
+        [shop+'.realtime_events','realtime_events_prune_after_insert'])
+    });
+    const templateRetention = async () => {
+      const snapshot = (await one(template)).snapshot;
+      return {
+        functions: snapshot.functions.filter(f=>f.name==='prune_realtime_events'),
+        indexes: snapshot.indexes.filter(i=>i.table==='realtime_events'),
+        triggers: snapshot.triggers.filter(i=>i.table==='realtime_events')
+      };
+    };
+    const priorTemplate = await templateRetention();
+    const priorStates = await Promise.all(shops.map(retentionState));
+    assert.equal(priorTemplate.functions.length,1);
+    for (const state of priorStates) {
+      assert.match(state.definition,/created_at\s*<\s*clock_timestamp\(\)\s*-\s*interval\s*'7 days'/i);
+      assert.match(state.index.definition,/created_at/i);
+      assert.equal(state.trigger.tgenabled,'O');
+    }
+    await db.exec(migrationSQL({migrations:through508},'4'.repeat(40),{verifiedThrough:'20261227062300'}));
+    assert.equal((await one('select count(*)::int n from deployment_private.schema_releases')).n,508);
+    assert.deepEqual(await templateRetention(),priorTemplate);
+    assert.deepEqual(await Promise.all(shops.map(retentionState)),priorStates);
+    assert.equal(await definition(scope),guard);
+
+    // Insert two fresh events, then age them with UPDATE. This is deliberate:
+    // inserting already-aged rows triggers the very behavior under test.
+    // No production data, clocks, trigger definitions or permissions are edited.
+    for (const shop of shops) {
+      assert.match(shop,/^business_[0-9a-f]{32}$/);
+      await db.query(`insert into ${shop}.realtime_events(scope,event_type)
+        values ('all','AC455-retention-old'),('all','AC455-retention-recent')`);
+      await db.query(`update ${shop}.realtime_events set created_at=clock_timestamp()-
+        case event_type when 'AC455-retention-old' then interval '8 days' else interval '6 days' end
+        where event_type in ('AC455-retention-old','AC455-retention-recent')`);
+    }
+    const markers = async shop => (await db.query(`select event_type from ${shop}.realtime_events
+      where event_type like 'AC455-retention-%' order by event_type`)).rows.map(r=>r.event_type);
+    const initial = ['AC455-retention-old','AC455-retention-recent'];
+    assert.deepEqual(await markers(shops[0]),initial);
+    assert.deepEqual(await markers(shops[1]),initial);
+    const triggerLocal = (tx,shop) => tx.query(`insert into ${shop}.realtime_events(scope,event_type)
+      values('all','AC455-retention-trigger')`);
+    const forcedRollback = new Error('AC455 synthetic rollback');
+    await assert.rejects(db.transaction(async tx=>{
+      await triggerLocal(tx,shops[0]);
+      const rows = (await tx.query(`select event_type from ${shops[0]}.realtime_events
+        where event_type like 'AC455-retention-%' order by event_type`)).rows.map(r=>r.event_type);
+      assert.deepEqual(rows,['AC455-retention-recent','AC455-retention-trigger']);
+      throw forcedRollback;
+    }), error=>error===forcedRollback);
+    assert.deepEqual(await markers(shops[0]),initial);
+    assert.deepEqual(await markers(shops[1]),initial);
+    await triggerLocal(db,shops[0]);
+    assert.deepEqual(await markers(shops[0]),['AC455-retention-recent','AC455-retention-trigger']);
+    assert.deepEqual(await markers(shops[1]),initial);
+    await triggerLocal(db,shops[1]);
+    assert.deepEqual(await markers(shops[1]),['AC455-retention-recent','AC455-retention-trigger']);
+  });
 });
