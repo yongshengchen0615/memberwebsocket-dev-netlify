@@ -273,3 +273,55 @@ test('R3 genuine event booking choice remains separate from the original draft a
  await bind.click();await expect(choice).toHaveValue(original);
  expect(await page.evaluate(()=>[window.__nativeCalls,window.__gpsCalls])).toEqual([[],0]);
 });
+
+for(const change of ['none','revoke','business','member','restart','features','identity-cleared','denied']){
+ test('AC-961 delayed tier refresh after genuine event tutorial exit / '+change,async({page})=>{
+  await page.goto(base+'/event/?nativePractice=1&nativeEntry');
+  const panel=page.locator('[data-member-monthly-tier-widget]');
+  const launch=page.locator('#openMemberTour'),notice=page.locator('#nativePagePracticeNotice');
+  const silver=panel.locator('button[data-tier-key="silver"]');
+  const details=panel.locator('details.member-monthly-privilege-explanation');
+  const overview=panel.locator('[data-member-monthly-tier-overview]');
+  await expect(launch).toBeVisible();
+  await page.evaluate(()=>{
+   const request=MemberSystem.request;
+   window.qaTierReads=0;
+   MemberSystem.request=async(...args)=>{
+    const response=await request(...args);
+    if(args[3]==='user.member.monthly-tier-benefits'){
+     if(++window.qaTierReads===2)await new Promise(resolve=>{window.qaReleaseTier=resolve;});
+     for(const tier of response.tiers)tier.privileges={activityBonusPercent:10,friendBookingBonusPercent:5,companionBookingBonusPercent:2};
+    }
+    return response;
+   };
+  });
+  await panel.locator(':scope > summary').click();
+  await silver.click();
+  await expect(details).toHaveCount(3);
+  for(const index of [0,2])await details.nth(index).locator('summary').click();
+  await launch.click();
+  await panel.locator('button[data-tier-key="general"]').click();
+  await panel.locator('[data-member-monthly-tier-reload]').click();
+  await expect(overview).toHaveAttribute('aria-busy','true');
+  await notice.getByRole('button',{name:'結束教學'}).click();
+  await expect(notice).toHaveCount(0);
+  await expect(launch).toBeFocused();
+  if(change==='restart')await launch.click();
+  await page.evaluate(async change=>{
+   if(change==='revoke')window.dispatchEvent(new Event('member:access-ended'));
+   if(change==='identity-cleared')window.dispatchEvent(new CustomEvent('member-profile-ready',{detail:{profile:null}}));
+   if(change==='denied')window.BusinessContext.allows=()=>false;
+   if(change==='features')window.dispatchEvent(new Event('business:features-changed'));
+   if(change==='business')window.BusinessContext.generation=1;
+   if(change==='member'){
+    await MemberMonthlyTierBenefits.bind(document.querySelector('[data-member-monthly-tier-widget]'),{},'qa-other',
+     {lineUserId:'qa-other',tierKey:'general',status:'active',profileComplete:true},'event');
+   }
+   window.qaReleaseTier();
+  },change);
+  await expect(overview).toHaveAttribute('aria-busy','false');
+  await expect(silver).toHaveAttribute('aria-pressed',String(change==='none'),{timeout:1500});
+  expect(await details.evaluateAll(rows=>rows.map(row=>row.open))).toEqual(change==='none'?[true,false,true]:[false,false,false]);
+  expect(await page.evaluate(()=>[window.qaTierReads,window.__nativeCalls,window.__gpsCalls])).toEqual([change==='member'?3:2,[],0]);
+ });
+}
