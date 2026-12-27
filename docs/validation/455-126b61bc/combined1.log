@@ -1,0 +1,19 @@
+Verified disposable PG 170012
+paired template sha256 8254d49ec4079ce56ae67b487ebe0deed208255943a27f36bd7bfc5fdcc2c51d
+PASS 495→500 with paired snapshot, guard identical, replay approved
+PASS 500 template drift rejected & rolled back
+PASS 500 index missing rejected & rolled back
+PASS 500 disabled trigger rejected & rolled back
+PASS 500 function ACL drift rejected & rolled back
+PASS 500 merchant source drift rejected & rolled back
+PASS guarded definition and ACL change 3 90 ms including fixture checks
+PASS guarded definition and ACL change 3 63 ms including fixture checks
+PASS 500 forward, reverse & rollback, no cron changes
+PASS 1s bounded table lock rejected; unchanged template and definitions 1029 ms
+PASS guarded definition and ACL change 4 96 ms including fixture checks
+PASS already provisioning: first approval committed then included in update; replay unchanged
+PASS guarded definition and ACL change 4 110 ms including fixture checks
+PASS guarded definition and ACL change 4 97 ms including fixture checks
+PASS update first: approval waited, new tenant inherited the updated template, replay unchanged
+PASS guarded definition and ACL change 5 58 ms including fixture checks
+PASS restored original template, all 5 shop definitions, unchanged cron

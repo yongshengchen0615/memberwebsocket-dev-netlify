@@ -1,0 +1,22 @@
+Non-overlap writes: 416. Same-slot pairs: 8, one confirmed per pair.
+batch variant history scenario n writer_ms(p50/p95) deferred_ms(p50/p95) commit_ms(p50/p95) overhead_ms(p50/p95)
+01 control 200 across-shops 40 81.524/189.601 28.254/56.014 1.228/7.219 6.939/17.799
+01 control 200 same-shop 40 151.036/330.001 26.088/57.140 1.171/7.949 7.040/17.460
+02 indexedclock 200 across-shops 40 35.093/89.081 4.030/12.343 1.409/6.257 5.845/12.491
+02 indexedclock 200 same-shop 40 48.893/141.620 2.895/14.659 0.938/4.112 4.429/9.650
+03 indexedclock 200 across-shops 40 28.140/61.394 3.522/10.193 0.758/7.886 4.615/9.278
+03 indexedclock 200 same-shop 40 43.541/123.308 3.000/12.494 0.916/5.866 4.105/10.324
+04 control 200 across-shops 40 64.161/137.888 25.237/48.541 1.180/5.611 7.067/12.344
+04 control 200 same-shop 40 145.380/302.925 24.950/33.003 1.057/4.873 5.574/14.403
+initial control 200 across-shops 12 42.757/120.776 17.867/46.363 0.600/4.091 4.233/12.497
+initial control 200 same-shop 12 100.220/208.589 16.576/22.322 0.584/1.307 3.870/5.563
+initial control 2000 across-shops 12 269.374/632.646 150.959/230.025 1.123/7.281 4.255/7.736
+initial control 2000 same-shop 12 498.168/1236.039 118.144/197.181 1.110/5.391 3.999/12.458
+initial indexedclock 200 across-shops 12 37.439/89.253 4.106/18.527 0.709/5.493 5.141/7.280
+initial indexedclock 200 same-shop 12 56.912/199.916 3.075/15.061 0.543/2.945 3.725/5.381
+initial indexedclock 2000 across-shops 12 23.790/59.048 3.833/8.246 0.665/5.292 4.065/5.993
+initial indexedclock 2000 same-shop 12 52.605/191.624 2.779/16.396 0.647/5.663 3.368/6.007
+pooled control 200 across-shops 80 79.010/155.059 26.981/51.929 1.228/7.219 7.067/15.706
+pooled control 200 same-shop 80 151.036/329.231 26.029/45.427 1.069/7.454 6.309/17.116
+pooled indexedclock 200 across-shops 80 31.085/65.053 3.792/12.343 1.127/7.826 4.831/12.149
+pooled indexedclock 200 same-shop 80 48.273/141.620 2.993/14.659 0.937/4.364 4.265/10.157

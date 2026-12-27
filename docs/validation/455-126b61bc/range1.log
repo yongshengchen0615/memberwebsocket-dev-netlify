@@ -1,0 +1,14 @@
+Verified disposable PG 170012
+paired template sha256 8254d49ec4079ce56ae67b487ebe0deed208255943a27f36bd7bfc5fdcc2c51d
+PASS 495→500 with paired snapshot, guard identical, replay approved
+PASS guarded definition and ACL change 3 110 ms including fixture checks
+PASS indexed-clock blocked and crossed while deleting, ms to threshold 435
+after first INSERT indexed-clock [ 'fixture-recent' ]
+PASS indexed-clock next INSERT clears crossed row, retains newer; rollback restores history, ACL, OID
+PASS guarded definition and ACL change 3 106 ms including fixture checks
+PASS forced-fallback blocked and crossed while deleting, ms to threshold 436
+after first INSERT forced-fallback [ 'fixture-recent' ]
+PASS forced-fallback next INSERT clears crossed row, retains newer; rollback restores history, ACL, OID
+PASS 60000 rows plus one in lookahead (old,new) [[["Seq Scan",501,12.402],["Index Scan",3,0.043]],[["Seq Scan",501,10.443],["Index Scan",3,0.019]],[["Seq Scan",501,12.661],["Index Scan",3,0.184]]]
+PASS guarded definition and ACL change 3 74 ms including fixture checks
+PASS all probes rolled back, no change to original registry, template, cron

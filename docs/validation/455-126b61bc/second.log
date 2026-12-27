@@ -1,0 +1,18 @@
+Verified disposable PG 170012
+paired template sha256 8254d49ec4079ce56ae67b487ebe0deed208255943a27f36bd7bfc5fdcc2c51d
+PASS 495→500 with paired snapshot, guard identical, replay approved
+PASS legacy blocked and crossed while deleting, ms to threshold 435
+after first INSERT legacy [ 'fixture-recent' ]
+PASS legacy next INSERT clears crossed row, retains newer; rollback restores history, ACL, OID
+PASS guarded definition and ACL change 3 117 ms including fixture checks
+PASS fixed blocked and crossed while deleting, ms to threshold 437
+after first INSERT fixed [ 'fixture-cross', 'fixture-recent' ]
+PASS fixed next INSERT clears crossed row, retains newer; rollback restores history, ACL, OID
+PASS 1s bounded table lock rejected; unchanged template and definitions 1130 ms
+PASS guarded definition and ACL change 4 191 ms including fixture checks
+PASS already provisioning: first approval committed then included in update; replay unchanged
+PASS guarded definition and ACL change 4 98 ms including fixture checks
+PASS guarded definition and ACL change 4 94 ms including fixture checks
+PASS update first: approval waited, new tenant inherited the updated template, replay unchanged
+PASS guarded definition and ACL change 5 185 ms including fixture checks
+PASS restored original template, all 5 shop definitions, unchanged cron

@@ -1,0 +1,16 @@
+Verified disposable PG 170012
+MODERN_ROSTER_COMPLETE {"status":"passed","rounds":7,"physicalPids":4,"nonOverlapBookings":24,"expectedRejected":1,"source":"126b61bc"}
+200 same-shop {'writer': [100.22, 208.589], 'deferred': [16.576, 22.322], 'overhead': [3.87, 5.563], 'commit': [0.584, 1.307], 'observedWrite': [16.666, 34.346]}
+200 across-shops {'writer': [42.757, 120.776], 'deferred': [17.867, 46.363], 'overhead': [4.233, 12.497], 'commit': [0.6, 4.091], 'observedWrite': [20.976, 41.522]}
+Verified disposable PG 170012
+MODERN_ROSTER_COMPLETE {"status":"passed","rounds":7,"physicalPids":4,"nonOverlapBookings":24,"expectedRejected":1,"source":"126b61bc"}
+200 same-shop {'writer': [56.912, 199.916], 'deferred': [3.075, 15.061], 'overhead': [3.725, 5.381], 'commit': [0.543, 2.945], 'observedWrite': [8.474, 36.447]}
+200 across-shops {'writer': [37.439, 89.253], 'deferred': [4.106, 18.527], 'overhead': [5.141, 7.28], 'commit': [0.709, 5.493], 'observedWrite': [13.343, 27.253]}
+Verified disposable PG 170012
+MODERN_ROSTER_COMPLETE {"status":"passed","rounds":7,"physicalPids":4,"nonOverlapBookings":24,"expectedRejected":1,"source":"126b61bc"}
+2000 same-shop {'writer': [498.168, 1236.039], 'deferred': [118.144, 197.181], 'overhead': [3.999, 12.458], 'commit': [1.11, 5.391], 'observedWrite': [103.212, 190.969]}
+2000 across-shops {'writer': [269.374, 632.646], 'deferred': [150.959, 230.025], 'overhead': [4.255, 7.736], 'commit': [1.123, 7.281], 'observedWrite': [132.771, 250.179]}
+Verified disposable PG 170012
+MODERN_ROSTER_COMPLETE {"status":"passed","rounds":7,"physicalPids":4,"nonOverlapBookings":24,"expectedRejected":1,"source":"126b61bc"}
+2000 same-shop {'writer': [52.605, 191.624], 'deferred': [2.779, 16.396], 'overhead': [3.368, 6.007], 'commit': [0.647, 5.663], 'observedWrite': [10.012, 30.209]}
+2000 across-shops {'writer': [23.79, 59.048], 'deferred': [3.833, 8.246], 'overhead': [4.065, 5.993], 'commit': [0.665, 5.292], 'observedWrite': [7.703, 19.114]}
