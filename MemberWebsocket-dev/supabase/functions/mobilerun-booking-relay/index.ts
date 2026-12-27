@@ -27,6 +27,7 @@ Deno.serve(async request => {
   if (trialHeader!==null&&workerHeader===null) return respond(401);
   if (diagnosticHeader!==null&&workerHeader===null) return respond(401);
   if (workerHeader !== null && !await equal(Deno.env.get('MOBILERUN_RELAY_WORKER_SECRET')??'',workerHeader)) return respond(401);
+  const trialEnabled = Deno.env.get('MOBILERUN_OA_TRIAL_ENABLED') === 'true';
   const db = createClient(url,key,{auth:{persistSession:false,autoRefreshToken:false}});
   const rpc = async (name: string,args: Record<string,unknown> = {}) => {
     const {data,error} = await db.rpc(name,args);
@@ -78,7 +79,7 @@ Deno.serve(async request => {
       claim: (l: string)=>claimEntry(l),
       claimWarm: (l: string,finished:string)=>claimEntry(l,finished),
       recordTask: (l: string,j: string,task: string,submission?: Record<string,string>) =>
-        submission ? rpc('mobilerun_relay_record_submission',{p_tenant:id,p_lease:l,p_job:j,p_task:task,p_submission:submission})
+        trialEnabled && submission ? rpc('mobilerun_relay_record_submission',{p_tenant:id,p_lease:l,p_job:j,p_task:task,p_submission:submission})
           : call('record_task',l,j,task),
       finish: (l: string,j: string,status: string,reason: string|null=null) =>
         rpc('mobilerun_relay_record_outcome',{p_tenant:id,p_lease:l,p_job:j,p_status:status,
@@ -105,7 +106,7 @@ Deno.serve(async request => {
   try{
     if(diagnosticHeader!==null)return respond(410);
     if(trialHeader!==null){
-      if(Deno.env.get('MOBILERUN_OA_TRIAL_ENABLED')!=='true')return respond(404);
+      if(!trialEnabled)return respond(404);
       if(request.headers.has('x-mobilerun-signature')||request.headers.has('x-mobilerun-timestamp'))return respond(400);
       const counts=await runOaTrial({permit:trialHeader,deviceId,rpc,
         allowConfirm:Deno.env.get('MOBILERUN_OA_TRIAL_CONFIRM_ENABLED')==='true',

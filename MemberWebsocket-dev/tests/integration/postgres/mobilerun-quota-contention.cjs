@@ -1270,6 +1270,7 @@ async function supervisedOaFixture(t,size,reminders){
  await db.exec(migrate('20261227100500_mobilerun_oa_supervised_trial.sql'));
  await db.exec(migrate('20261227102000_mobilerun_oa_preserve_reminders.sql'));
  await db.exec(migrate('20261227102200_mobilerun_oa_native_jump.sql'));
+ await db.exec(migrate('20261227115700_mobilerun_oa_retention.sql'));
  if(reminders)await installOaReminderFixture(db);
  await a.query(`insert into ${schema}.members(id,line_user_id) values($1,$2)`,[member,recipient]);
  const {nativeBatch}=require('../../fixtures/mobilerun-native-quote.cjs');
@@ -1600,5 +1601,111 @@ test('PostgreSQL 17 AC-952-OA-JUMP a fresh owner decision for each one-shot nati
  assert.equal(await jump(b,write,confirm.lease),null);
  assert.equal(await authorize(write),false,'cannot grant navigation after claiming');
  assert.deepEqual(await finish(b,write,confirm.lease,[]),{matched:0,confirmed:0});
+ await untouched();
+});
+
+test('PostgreSQL 17 AC-952-OA-RETENTION idle tick removes stale comparison data and expired dry receipts without another witness',async t=>{
+ const {a,b,q,jobs,observed,witness,begin,finish,approve,untouched}=await supervisedOaFixture(t,3);
+ const tick=()=>a.query('select platform_private.mobilerun_relay_tick_when_needed()');
+ const kept=async()=>q(a,`select array_agg(submission_binding is not null order by array_position($1::uuid[],id)) v
+    from platform_private.mobilerun_booking_relay_jobs where id=any($1::uuid[])`,[jobs]);
+ const counts=()=>q(a,'select count(*)::int v from platform_private.mobilerun_oa_trials');
+ const state=async()=>{
+  const snapshots=[];
+  for(const sql of [
+   "select to_jsonb(j)-'submission_binding' v from platform_private.mobilerun_booking_relay_jobs j order by id",
+   'select * from platform_private.mobilerun_dispatch_events order by booking_id',
+   'select * from platform_private.mobilerun_merchant_quotas order by tenant_id',
+   'select * from platform_private.mobilerun_merchant_quota_changes order by tenant_id,id',
+   'select * from platform_private.mobilerun_booking_relay_lanes order by tenant_id'
+  ])snapshots.push((await a.query(sql)).rows);
+  return snapshots;
+ };
+ const age=(id,minutes)=>a.query("update platform_private.mobilerun_booking_relay_jobs set updated_at=clock_timestamp()-make_interval(mins=>$2) where id=$1",[id,minutes]);
+ await age(jobs[0],29);
+ const dry=await witness(root,[jobs[0]]);
+ assert.ok(dry);
+ const {lease}=await begin(dry);
+ assert.deepEqual(await finish(b,dry,lease,[observed[0]]),{matched:1,confirmed:0});
+ assert.equal(await q(a,"select expires_at-witnessed_at=interval '2 minutes' and finished_at is not null and cardinality(matched)=1 v from platform_private.mobilerun_oa_trials"),true);
+ await age(jobs[1],31);
+ await age(jobs[2],33);
+ const before=await state();
+ await tick();
+ assert.deepEqual(await kept(),[true,true,false]);
+ assert.equal(await counts(),1);
+ assert.deepEqual(await state(),before);
+ await a.query('update platform_private.mobilerun_oa_trials set expires_at=clock_timestamp() where permit=$1',[dry]);
+ assert.equal(await approve(dry),null);
+ await tick();
+ assert.equal(await counts(),0);
+ await tick();
+ assert.deepEqual(await state(),before);
+ assert.deepEqual(await kept(),[true,true,false]);
+ assert.equal(await witness(root,[jobs[2]]),null);
+ assert.equal(await q(a,'select count(*)::int v from net.calls'),0);
+ await untouched();
+});
+
+test('PostgreSQL 17 AC-952-OA-RETENTION exact owner revocation cannot release a live lane or affect a rotated permit',async t=>{
+ const {a,b,q,recipient,device,witness,approve,begin,finish,live,untouched}=await supervisedOaFixture(t,1);
+ for(const role of ['anon','authenticated','service_role']){
+  for(const fn of ['mobilerun_oa_prune()','mobilerun_oa_revoke(text,uuid,uuid)'])
+   assert.equal(await q(a,"select has_function_privilege($1,$2,'execute') v",[role,'platform_private.'+fn]),false);
+ }
+ const revoke=(p,d=device,actor=root)=>q(a,'select platform_private.mobilerun_oa_revoke($1,$2,$3) v',[actor,p,d]);
+ const dry=await witness();
+ const reading=await begin(dry);
+ assert.deepEqual(await finish(b,dry,reading.lease),{matched:1,confirmed:0});
+ const next=await approve(dry);
+ assert.ok(next);
+ assert.equal(await q(a,"select expires_at<=clock_timestamp()+interval '45 seconds' v from platform_private.mobilerun_oa_trials"),true);
+ assert.equal(await revoke(dry),false);
+ assert.equal(await revoke(next,crypto.randomUUID()),false);
+ await assert.rejects(revoke(next,device,recipient),/PLATFORM_ADMIN_REQUIRED/);
+ const {lease}=await begin(next,true);
+ assert.equal(await live(next,lease),true);
+ const lane=()=>q(a,'select to_jsonb(l) v from platform_private.mobilerun_booking_relay_lanes l where tenant_id=$1',[tenant]);
+ const captured=await lane();
+ assert.equal(captured.lease_id,lease);
+ assert.equal(await revoke(next),true);
+ assert.equal(await revoke(next),false);
+ assert.equal(await live(next,lease),false);
+ assert.equal(await begin(next,true),null);
+ assert.equal(await finish(b,next,lease),null);
+ assert.deepEqual(await lane(),captured);
+ assert.equal(await q(a,'select count(*)::int v from platform_private.mobilerun_oa_trials'),0);
+ assert.equal(await q(a,'select count(*)::int v from net.calls'),0);
+ await untouched();
+});
+
+test('PostgreSQL 17 AC-952-OA-RETENTION stalled observation and locked stale jobs can be swept without scheduling or network access',async t=>{
+ const {a,b,peer,q,jobs,witness,begin,live,finish,untouched}=await supervisedOaFixture(t,2);
+ const permit=await witness(root,[jobs[0]]);
+ const {lease}=await begin(permit);
+ const prune=()=>a.query('select platform_private.mobilerun_oa_prune()');
+ const check=()=>q(a,'select count(*)::int v from platform_private.mobilerun_booking_relay_jobs where submission_binding is not null');
+ await a.query("update platform_private.mobilerun_booking_relay_jobs set updated_at=clock_timestamp()-interval '33 minutes' where id=$1",[jobs[1]]);
+ // An unrelated writer must not hold up the relay tick or be overwritten.
+ await peer.query('reset role');
+ await peer.query('begin');
+ try{
+  await peer.query('select id from platform_private.mobilerun_booking_relay_jobs where id=$1 for update',[jobs[1]]);
+  await a.query("set lock_timeout='1s'");
+  await prune();
+  assert.equal(await check(),2);
+  assert.equal(await live(permit,lease),true);
+ }finally{
+  await peer.query('rollback');await peer.query('set role service_role');
+  await a.query('reset lock_timeout');
+ }
+ await a.query('update platform_private.mobilerun_oa_trials set expires_at=clock_timestamp()');
+ assert.equal(await live(permit,lease),false);
+ await prune();
+ assert.equal(await check(),1);
+ assert.equal(await q(a,'select count(*)::int v from platform_private.mobilerun_oa_trials'),0);
+ assert.equal(await finish(b,permit,lease),null);
+ assert.equal(await q(a,'select lease_id v from platform_private.mobilerun_booking_relay_lanes where tenant_id=$1',[tenant]),lease);
+ assert.equal(await q(a,'select count(*)::int v from net.calls'),0);
  await untouched();
 });

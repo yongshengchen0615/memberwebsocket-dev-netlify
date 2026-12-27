@@ -412,7 +412,8 @@
     "20261227092000_mobilerun_oa_submission.sql",
     "20261227100500_mobilerun_oa_supervised_trial.sql",
     "20261227102000_mobilerun_oa_preserve_reminders.sql",
-    "20261227102200_mobilerun_oa_native_jump.sql"],
+    "20261227102200_mobilerun_oa_native_jump.sql",
+    "20261227115700_mobilerun_oa_retention.sql"],
   "testingOnlyFunctions": ["mobilerun-booking-relay"],
   "functions": [
     "api",
