@@ -1,4 +1,5 @@
 {
+  "tutorial961TierExitReview": "2026-12-27 #961 會員五頁更新共用教學快取，退出時依原階級及唯一標籤復原說明展開狀態。管理端路徑、寫入與權限不變，保留原旅程，另由 native-tier-restore.spec.cjs 驗證共用元件。",
   "bookingRewards448Review": "2026-12-27 #448 會員預約以既有項目資料預覽集點，保留舊版選單格式函式。優惠及獎勵預覽不寫入，管理端核銷與結算仍依原授權。覆核 AC448-POINT-07、AC448-FRIEND-READ-01 至 04、AC505-068 及 320px 服務類別舊版選單。",
   "activityExclusiveCorrection505Review": "#505 商家與平台更正預覽依結算快照配對同行服務時間及點數，拒絕不符配對，沿用權限、確認與原補正交易。只有系統預約集點舊註記在明細顯示新稱。會員五頁更新教學快取，沿用合成練習。",
   "activityExclusiveLabels505Review": "#505 保留舊版單一設定及會員個別免強制，管理、櫃檯、總管、會員端依實際技師名單使用活動專屬技師標示。核對會員360、管理端電話新增／修改、取消及快照、櫃檯改單和休假提示，歷史姓名與備註不回寫。對應 MEMBER_PRIMARY_OPTION、BOOKING_RESOURCE_SETTINGS、AC-ADMIN-REGISTER-007、AC505-064～065、072、076、078～080、083、092～093 與日曆旅程。",
@@ -253,7 +254,7 @@
     "admin/frontdesk-settings/frontdesk-settings-page.js": "05b93c07dd5ad8279edf2ebc13c5dae9e903636bddc782a1d185132c9e666ab4",
     "admin/frontdesk-settings/frontdesk-settings-page.css": "a7ab53c049696b81d03a7f16875061450def8419f92978be5f9dcbb5dab21772",
     "admin/calendar-scope-rules.js": "ccc0f6ae94860582563fe1e053a3a6e93856cd822cc7fe7c394b76d73f0d9513",
-    "calendar/index.html": "524ecff75c3bacf2275f6db9bece32c5115f0a7b6a1443b03f14a5096e4ad879",
+    "calendar/index.html": "841256e9c4bdb864acb303ba9a92af581a0d74c04fd49c3998159c87c728be5a",
     "calendar/app.js": "6f389428b8527f37a5fada1c2498c84d60bf0ac21c9ebce7e4f9b88864d3b320",
     "supabase/functions/member-calendar-api/index.ts": "8da26c98d3bbbebf53d3b2594990c19f6ad6618b6d878724b56d55f6352dd659",
     "admin/calendar-navigation.js": "1363b1d5b69e4d8df8a759f84198c24999ce04ba93cc71abc1217114ff6a6866",

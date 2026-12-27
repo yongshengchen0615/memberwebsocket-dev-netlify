@@ -78,22 +78,49 @@
 
 
 
+  // Picking a tier rebuilds the entire panel. Only carry open/closed state
+  // across the redraw, never old DOM or privilege data. A label must be unique
+  // in both renders of the same tier, even when privileges have been reordered.
+  function tierExplanations(node,key) {
+    const byLabel=new Map();
+    if(!key)return byLabel;
+    for(const detail of node.querySelectorAll('[data-member-monthly-tier-overview] details.member-monthly-privilege-explanation')){
+      if(detail.closest('[data-tier-key]')?.dataset.tierKey!==key)continue;
+      const label=detail.querySelector(':scope > summary')?.getAttribute('aria-label')?.trim();
+      if(label)byLabel.set(label,byLabel.has(label)?null:detail);
+    }
+    return byLabel;
+  }
+  function rememberTierSelection(entry) {
+    if(entry&&!entry.key)entry.key=entry.node.querySelector('[data-member-monthly-tier-tabs] button[aria-pressed="true"]')?.dataset.tierKey||'';
+    if(!entry?.key||entry.explanations)return;
+    entry.explanations=new Map();
+    for(const [label,detail] of tierExplanations(entry.node,entry.key)){
+      if(detail)entry.explanations.set(label,detail.open);
+    }
+  }
   function captureNativeTierView(root) {
-    return [...root.querySelectorAll('[data-member-monthly-tier-widget]')].map(node=>({
-      node,open:node.open,key:node.querySelector('[data-member-monthly-tier-tabs] button[aria-pressed="true"]')?.dataset.tierKey||'',
-    }));
+    return [...root.querySelectorAll('[data-member-monthly-tier-widget]')].map(node=>{
+      const entry={node,open:node.open};
+      rememberTierSelection(entry);
+      return entry;
+    });
   }
   function trackNativeTierView(entries,target) {
-    const tab=target?.closest?.('[data-member-monthly-tier-tabs] button');
-    if(!tab)return;
-    const entry=entries?.find(item=>item.node.contains(tab));
-    if(entry&&!entry.key)entry.key=entry.node.querySelector('[data-member-monthly-tier-tabs] button[aria-pressed="true"]')?.dataset.tierKey||'';
+    // A collapsed lazy widget may not have had tabs at practice entry.
+    const control=target?.closest?.('[data-member-monthly-tier-tabs] button, details.member-monthly-privilege-explanation > summary');
+    if(!control)return;
+    const entry=entries?.find(item=>item.node.contains(control));
+    rememberTierSelection(entry);
   }
   function restoreNativeTierView(entries) {
     for(const entry of entries||[]){
       if(!entry.node.isConnected||entry.node.hidden)continue;
       const tab=[...entry.node.querySelectorAll('[data-member-monthly-tier-tabs] button')].find(button=>button.dataset.tierKey===entry.key);
       if(tab&&tab.getAttribute('aria-pressed')!=='true')tab.click();
+      for(const [label,detail] of tierExplanations(entry.node,entry.key)){
+        if(detail&&entry.explanations.has(label))detail.open=entry.explanations.get(label);
+      }
       entry.node.open=entry.open;
     }
   }
