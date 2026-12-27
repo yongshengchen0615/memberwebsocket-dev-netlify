@@ -27,11 +27,14 @@
   function clear() {
     if(!view)return;
     const {panel}=view;
+    view.clearReview();
     view=null;
     panel.oncancel=null;
     if(panel.open)panel.close();
     panel.replaceChildren();
   }
+  const mayReadRecognition=tenant=>tenant.status==='active'&&tenant.expired===false&&tenant.features?.booking===true;
+  const revisionId=value=>typeof value==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[1-5][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(value);
   function open(panel,request,tenant) {
     if(!panel||!tenant?.id||!tenant.name||view?.busy)return;
     clear();
@@ -88,6 +91,104 @@
     panel.setAttribute('aria-labelledby',heading.id);
     const state={panel,tenantId,heading,current:null,fetchSequence:0,busy:false,switchTouched:false,quota:null,routeUnconfirmed:false,pendingDraft:null};
     state.force=null;state.forceUnconfirmed=false;
+    state.tenantVersion=tenant.version;
+    state.recognitionAllowed=mayReadRecognition(tenant);
+    state.accessVersion=tenant.accessRevokedBefore;
+    state.recognition=null;state.pendingRecognition=null;
+    state.clearReview=()=>{};
+    const recognitionSection=node('section');
+    recognitionSection.className='mobilerun-section mobilerun-recognition';
+    const recognitionTitle=node('h3','LINE 預約回覆辨識');
+    recognitionTitle.id='rootMerchantRecognitionTitle';
+    recognitionSection.setAttribute('aria-labelledby',recognitionTitle.id);
+    recognitionSection.append(recognitionTitle);
+    const recognize=input(recognitionSection,'啟用回覆辨識','input',{type:'checkbox',disabled:true});
+    recognize.parentElement.className='mobilerun-confirm';
+    const interval=input(recognitionSection,'檢查間隔（分鐘）','input',{type:'number',min:1,max:1440,step:1,
+      inputMode:'numeric',required:true,disabled:true});
+    const recognitionHint=node('p');recognitionHint.className='hint';
+    recognitionHint.id='rootMerchantRecognitionHint';
+    recognize.setAttribute('aria-describedby',recognitionHint.id);
+    interval.setAttribute('aria-describedby',recognitionHint.id);
+    recognitionSection.append(recognitionHint);
+    recognitionSection.addEventListener('input',changed);
+    function validRecognition(value){
+      return value?.tenantId===tenantId&&typeof value.enabled==='boolean'&&typeof value.ready==='boolean'&&
+        Number.isInteger(value.intervalMinutes)&&value.intervalMinutes>=1&&value.intervalMinutes<=1440&&
+        (revisionId(value.revision)||value.revision===null&&value.enabled===false&&value.intervalMinutes===60);
+    }
+    function applyRecognition(value){
+      state.clearReview();
+      state.recognition=validRecognition(value)?value:null;
+      recognize.indeterminate=!state.recognition;
+      recognize.checked=state.recognition?.enabled===true;
+      interval.value=state.recognition?String(value.intervalMinutes):'';
+      if(value===undefined&&!state.pendingRecognition){recognitionSection.remove();return;}
+      panel.insertBefore(recognitionSection,forceSection);
+      if(!state.recognition){
+        recognitionHint.textContent='無法確認辨識設定，請重新讀取。原轉傳設定仍可使用。';
+        return;
+      }
+      recognitionHint.textContent='每 1 至 1440 分鐘檢查一次，沿用這間商家現行有效的轉傳聊天室。'+
+        (value.ready?'只處理明確成功且可核對原預約的 LINE 引用回覆。':
+          '目前僅能儲存設定，尚未啟用自動確認，不會因辨識開機或通知會員。');
+      if(state.pendingRecognition){
+        recognize.checked=state.pendingRecognition.enabled;
+        interval.value=String(state.pendingRecognition.intervalMinutes);
+        state.pendingRecognition=null;
+        info.textContent='已重新讀取，保留未確認的辨識輸入。請核對後再儲存。';
+      }
+      prepareReview();
+    }
+    function prepareReview(){
+      const data=state.current;
+      if(!state.recognition||!hasRouteVersion(data)||data.mode!=='dedicated'||!data.testDispatchAvailable||
+         !data.activation.enabled||data.activation.contactAuthorizationRequired===true||!data.names.length)return;
+      const section=node('section');section.className='mobilerun-section mobilerun-evidence';
+      const title=node('h3','辨識紀錄');title.id='rootMerchantRelayReviewTitle';
+      section.setAttribute('aria-labelledby',title.id);
+      const hint=node('p','可查看本店近 7 天的辨識與通知結果。遮蔽截圖僅供 2 分鐘內檢視，查看不會變更預約或發送通知。');
+      hint.className='hint';hint.id='rootMerchantRelayReviewHint';section.append(title,hint);
+      const action=button(section,'檢視辨識紀錄');
+      action.setAttribute('aria-describedby',hint.id);
+      const content=node('div');content.setAttribute('aria-live','polite');
+      section.append(content);
+      panel.insertBefore(section,footer);
+      const events=new AbortController();
+      let viewer,generation=0;
+      function erase(){
+        generation++;
+        viewer?.clear();viewer=null;
+        content.replaceChildren();action.disabled=false;
+      }
+      state.clearReview=()=>{
+        events.abort();erase();section.remove();state.clearReview=()=>{};
+      };
+      panel.addEventListener('close',()=>{if(!panel.open)state.clearReview();},{signal:events.signal});
+      window.addEventListener('pagehide',erase,{signal:events.signal});
+      window.addEventListener('offline',erase,{signal:events.signal});
+      document.addEventListener('visibilitychange',erase,{signal:events.signal});
+      action.addEventListener('click',async()=>{
+        if(action.disabled||state.busy||!panel.open||document.hidden)return;
+        erase();
+        const started=generation;
+        const active=()=>started===generation&&view===state&&panel.open&&section.isConnected&&!document.hidden;
+        const unavailable=()=>{
+          if(!active())return;
+          erase();
+          content.textContent='無法確認檢視權限或紀錄已到期，請重新讀取。';
+        };
+        action.disabled=true;
+        content.textContent='正在讀取辨識紀錄…';
+        try{
+          const {createPrivateReview}=await import('./relay-evidence-review.js?v=20261227-4');
+          if(!active())return;
+          viewer=createPrivateReview(content,request,tenantId,active,unavailable);
+          await viewer.show();
+        }catch{unavailable();}
+        finally{if(active())action.disabled=false;}
+      },{signal:events.signal});
+    }
     view=state;
     const current=(seq)=>view===state&&seq===state.fetchSequence;
 
@@ -105,6 +206,7 @@
       });
     }
     function changed() {
+      state.clearReview();
       info.textContent='';
     }
     let roomId=0;
@@ -150,6 +252,7 @@
     enabled.addEventListener('change',()=>{state.switchTouched=true;changed();});
     function lock(busy) {
       state.busy=busy;
+      recognize.disabled=interval.disabled=busy||!state.recognition||Boolean(state.pendingRecognition);
       save.disabled=enabled.disabled=busy||!state.current;
       updateRoomControls();
       reload.disabled=close.disabled=busy;
@@ -299,7 +402,9 @@
       info.textContent='';
     }
     async function load() {
+      state.clearReview();
       const seq=++state.fetchSequence;
+      state.recognition=null;recognitionSection.remove();
       if((state.routeUnconfirmed||state.forceUnconfirmed)&&state.current)state.pendingDraft={names:draft(),enabled:enabled.checked};
       const preserve=state.pendingDraft;
       state.current=null;state.routeUnconfirmed=Boolean(preserve);enabled.checked=false;state.switchTouched=false;state.quota=null;quotaSummary.textContent='額度讀取中';delete quotaSummary.dataset.exhausted;quotaInfo.textContent='';amount.value='';
@@ -312,6 +417,7 @@
         if(current(seq)){
           if(preserve&&!hasRouteVersion(data))throw Error('無法確認目前轉傳設定，已保留輸入；請重新讀取。');
           apply(data);
+          if(state.recognitionAllowed)applyRecognition(data.recognition);
           if(preserve){
             rooms.replaceChildren();for(const name of preserve.names)addRoom(name);
             enabled.checked=preserve.enabled;state.switchTouched=true;updateRoomControls();
@@ -329,6 +435,15 @@
     async function submit(event) {
       event.preventDefault();if(state.busy||!state.current)return;
       if(state.routeUnconfirmed){info.textContent='轉傳設定尚未確認，已保留輸入；請重新讀取再儲存。';return;}
+      if(state.pendingRecognition&&state.recognition){
+        info.textContent='辨識設定尚未確認，請重新讀取再儲存。';return;
+      }
+      const preference=state.recognition;
+      const minutes=Number(interval.value);
+      if(preference&&(!/^[1-9][0-9]{0,3}$/.test(interval.value)||minutes>1440)){
+        info.textContent='檢查間隔請輸入 1 至 1440 的整數。';interval.focus();return;
+      }
+      const recognitionEdited=preference&&(recognize.checked!==preference.enabled||minutes!==preference.intervalMinutes);
       const list=draft().map(name=>name.trim());
       const blank=list.indexOf('');
       if(blank!==-1){
@@ -346,31 +461,59 @@
       const forwarding=enabled.checked;
       if(forwarding&&!list.length){info.textContent='啟用轉傳前，請至少新增一個聊天室，或關閉轉傳。';add.focus();return;}
       const routeEdited=forwarding!==routeEnabled(state.current)||JSON.stringify(list)!==JSON.stringify(state.current.names||[]);
-      if(!routeEdited&&!(forwarding&&list.length>0&&needsActivation(state.current))){
-        info.textContent='沒有需要儲存的變更。';return;
-      }
+      // A settings-only update must not activate or rewrite an existing route.
+      const saveRoute=routeEdited||(!recognitionEdited&&forwarding&&list.length>0&&needsActivation(state.current));
+      if(!saveRoute&&!recognitionEdited){info.textContent='沒有需要儲存的變更。';return;}
       const seq=++state.fetchSequence;
-      lock(true);info.textContent='正在儲存聊天室設定…';
+      const update=recognitionEdited?{tenantId,revision:preference.revision,enabled:recognize.checked,intervalMinutes:minutes}:null;
+      state.clearReview();
+      lock(true);
       try{
-        const data=await request(prefix+'settings.saveEnabled',{tenantId,
-          epoch:state.current.epoch??null,revision:state.current.revision??null,names:list,enabled:forwarding,includeQuota:true});
-        if(current(seq)){
-          if(!hasRouteVersion(data)||!data.configured||data.mode!==(forwarding?'dedicated':'off')||
-            JSON.stringify(data.names)!==JSON.stringify(list))
-              throw Error('無法確認轉傳設定，已保留輸入；請重新讀取。');
-          apply(data);
-          const activation=data.activation;
-          const ready=activation?.state==='active'||
-            (activation?.state==='legacy'&&activation.enabled===true&&activation.contactAuthorizationRequired===false);
-          state.routeUnconfirmed=forwarding&&!ready;
-          info.textContent=!forwarding?'已儲存，這間商家不會轉傳新的預約通知。'
-            :ready?'已儲存並啟用轉傳；不會補送既有預約。':'無法確認轉傳已啟用，請重新讀取設定。';
+        if(saveRoute){
+          info.textContent='正在儲存聊天室設定…';
+          try{
+            const data=await request(prefix+'settings.saveEnabled',{tenantId,
+              epoch:state.current.epoch??null,revision:state.current.revision??null,names:list,enabled:forwarding,includeQuota:true});
+            if(!current(seq))return;
+            if(!hasRouteVersion(data)||!data.configured||data.mode!==(forwarding?'dedicated':'off')||
+              JSON.stringify(data.names)!==JSON.stringify(list))
+                throw Error('無法確認轉傳設定，已保留輸入；請重新讀取。');
+            apply(data);
+            const activation=data.activation;
+            const ready=activation?.state==='active'||
+              (activation?.state==='legacy'&&activation.enabled===true&&activation.contactAuthorizationRequired===false);
+            state.routeUnconfirmed=forwarding&&!ready;
+            info.textContent=!forwarding?'已儲存，這間商家不會轉傳新的預約通知。'
+              :ready?'已儲存並啟用轉傳；不會補送既有預約。':'無法確認轉傳已啟用，請重新讀取設定。';
+          }catch(error){
+            if(!current(seq))return;
+            const refused=error?.status===400&&error?.code==='RELAY_ROUTE_INVALID';
+            if(!refused)state.routeUnconfirmed=true;
+            info.textContent=errorText(error,'無法確認是否已儲存，請重新讀取再檢查。')+(refused?'':' 已保留輸入，請重新讀取。');
+            if(update&&!refused)state.pendingRecognition=update;
+            if(update)info.textContent+=' 辨識設定尚未儲存。';
+            return;
+          }
+          if(state.routeUnconfirmed){
+            if(update){state.pendingRecognition=update;info.textContent+=' 辨識設定尚未儲存。';}
+            return;
+          }
         }
-      }catch(error){
-        if(current(seq)){
-          const refused=error?.status===400&&error?.code==='RELAY_ROUTE_INVALID';
-          if(!refused)state.routeUnconfirmed=true;
-          info.textContent=errorText(error,'無法確認是否已儲存，請重新讀取再檢查。')+(refused?'':' 已保留輸入，請重新讀取。');
+        if(!update){prepareReview();return;}
+        const routeStatus=saveRoute?'轉傳設定已儲存。':'';
+        info.textContent=routeStatus+'正在儲存辨識設定…';
+        try{
+          const saved=await request(prefix+'recognition.save',update,()=>current(seq));
+          if(!current(seq))return;
+          if(!validRecognition(saved)||!saved.revision||saved.revision===update.revision||
+             saved.enabled!==update.enabled||saved.intervalMinutes!==update.intervalMinutes)
+            throw Error('Unconfirmed recognition revision');
+          applyRecognition(saved);
+          info.textContent=routeStatus+'辨識設定已儲存。'+(saved.ready?'':'目前尚未啟用自動確認。');
+        }catch{
+          if(!current(seq))return;
+          state.pendingRecognition=update;
+          info.textContent=routeStatus+'無法確認辨識設定是否儲存，已保留輸入。請重新讀取再核對。';
         }
       }finally{if(current(seq))lock(false);}
     }
@@ -386,7 +529,10 @@
     sync(tenants,allowed){
       if(!view)return;
       const tenant=allowed&&tenants.find(item=>item.id===view.tenantId);
-      if(!tenant){clear();return;}
+      if(!tenant||view.tenantVersion!==tenant.version||view.accessVersion!==tenant.accessRevokedBefore||
+         (view.recognitionAllowed&&!mayReadRecognition(tenant))){
+        clear();return;
+      }
       const title='LINE 預約轉傳設定｜'+tenant.name;
       if(view.heading.textContent!==title)view.heading.textContent=title;
     },

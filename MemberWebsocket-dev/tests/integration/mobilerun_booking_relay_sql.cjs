@@ -2989,3 +2989,105 @@ test('AC-REPLY-SHARED-UNKNOWN-ROUTE and RECEIPT: uncertain route cannot be chang
   }finally{w.close();}
  }
 });
+
+test('AC952-RECOGNITION-DB current root, paired crops, cancellation and exactly one atomic member notice',async()=>{
+ const h=await require('./fixtures/recognition-setup.cjs')();
+ const {db,one,t,job,reference,booking,lease,settings,root,owner,memberLine,s}=h;
+ let {revision}=h;
+ try{
+  const first={width:2,height:1,rgb:'AQIDBAUG'},second={width:1,height:2,rgb:'BwQDBAUH'};
+  const complete=({tenant=t.id,token=lease,rev=revision,original=job,ref=reference,operation=crypto.randomUUID(),
+   result='confirmed',a=first,b=second,offset=0}={})=>
+   one(`select platform_private.mobilerun_recognition_finish($1,$2,$3,$4,$5,$6,$7,
+    case when $8::jsonb is not null then now()-interval '3ms'-make_interval(secs=>$10) end,
+    case when $9::jsonb is not null then now()-interval '2ms' end,
+    case when $9::jsonb is not null then now()-interval '1ms' end,$8,$9) v`,
+    [tenant,token,rev,original,ref,operation,result,a,b,offset]);
+  const evidence=(op=null,actor=root,tenant=t.id)=>one('select public.platform_mobilerun_recognition_evidence($1,$2,$3) v',[actor,tenant,op]);
+  const memberNotices=()=>h.q("select recipient,status from S.notice_outbox where booking_id=$1 and channel='member' and event_key like '%:confirmed:%'",[booking]);
+  const authorize=()=>db.exec("update platform_private.mobilerun_reply_runtime set recognition_until=clock_timestamp()+interval '5 minutes'");
+  const nil=crypto.randomUUID();
+  for(const role of ['anon','authenticated','service_role']){
+   for(const table of ['mobilerun_recognition_settings','mobilerun_recognition_records','mobilerun_recognition_pairs','mobilerun_reply_runtime']){
+    assert.equal(await one(`select has_table_privilege($1,$2,'SELECT,INSERT,UPDATE,DELETE') v`,[role,'platform_private.'+table]),false);
+   }
+   assert.equal(await one(`select has_function_privilege($1,'platform_private.mobilerun_recognition_finish(uuid,uuid,uuid,uuid,uuid,uuid,text,timestamptz,timestamptz,timestamptz,jsonb,jsonb)','EXECUTE') v`,[role]),false);
+   for(const fn of ['platform_mobilerun_recognition(text,uuid,text,boolean,integer,uuid)','platform_mobilerun_recognition_evidence(text,uuid,uuid)']){
+    assert.equal(await one("select has_function_privilege($1,$2,'EXECUTE') v",[role,'public.'+fn]),role==='service_role');
+   }
+  }
+  assert.equal(await complete(),false,'the preference is not runtime authority');
+  assert.deepEqual(await evidence(),{tenantId:t.id,items:[],history:[]});
+  assert.equal(await settings('save',false,60,null),null);
+  assert.equal(await settings('save',true,0,revision),null);
+  assert.equal(await settings('save',true,1441,revision),null);
+  await assert.rejects(settings('save',true,10,revision,owner),/PLATFORM_ADMIN_REQUIRED/);
+  await assert.rejects(evidence(null,owner),/PLATFORM_ADMIN_REQUIRED/);
+  const controls=await one('select public.platform_mobilerun_delivery_controls($1,$2) v',[root,t.id]);
+  assert.deepEqual(controls.recognition,await settings());
+  assert.ok(controls.quota&&controls.forceAllRooms);
+  await authorize();
+  assert.equal((await settings()).ready,true);
+  const disabled=await settings('save',false,1,revision);
+  assert.equal(await complete({rev:disabled.revision}),false);
+  const resumed=await settings('save',true,1440,disabled.revision);
+  assert.equal(await complete(),false,'a stale claim cannot outlive disable and re-enable');
+  revision=resumed.revision;
+  for(const patch of [{tenant:nil},{token:nil},{original:nil},{ref:nil},{rev:nil},{result:'unknown'},
+    {b:null},{a:null},{a:{...first,rgb:'BAD'}},{b:{...second,raw:'unmasked'}},{offset:121},{offset:-60}]){
+   assert.equal(await complete(patch),false,JSON.stringify(patch));
+  }
+  await db.exec('begin');
+  try{
+   await db.query(`update ${s}.bookings set cancellation_requested_at=now(),cancellation_requested_by=$2,cancellation_source_status=status where id=$1`,[booking,memberLine]);
+   assert.equal(await complete(),false);
+  }finally{await db.exec('rollback');}
+  await db.exec('update platform_private.mobilerun_reply_runtime set recognition_until=now()');
+  assert.equal(await complete(),false);
+  await authorize();
+  await db.query("update platform_private.mobilerun_booking_relay_lanes set lease_until=now() where tenant_id=$1",[t.id]);
+  assert.equal(await complete(),false);
+  await db.query("update platform_private.mobilerun_booking_relay_lanes set lease_until=clock_timestamp()+interval '45 seconds' where tenant_id=$1",[t.id]);
+  const failed=crypto.randomUUID(),missing=crypto.randomUUID(),op=crypto.randomUUID();
+  assert.equal(await complete({operation:failed,result:'failed',a:null,b:null}),true);
+  assert.equal(await complete({operation:missing,result:'review',b:null}),true);
+  assert.equal(await complete({operation:missing}),false);
+  const partial=await evidence(missing);
+  assert.deepEqual([partial.missing,partial.first,partial.second,partial.noticeStatus],['second',null,null,null]);
+  assert.equal((await h.state(booking)).status,'pending');
+  assert.deepEqual(await memberNotices(),[]);
+  assert.equal(await complete({operation:op}),true);
+  assert.equal(await complete({operation:op}),false);
+  assert.equal(await complete(),false);
+  assert.equal((await h.state(booking)).confirmed_by,'system:line-quoted-reply');
+  assert.deepEqual(await memberNotices(),[{recipient:memberLine,status:'pending'}]);
+  const index=await evidence();
+  assert.equal(index.items.length,3);
+  assert.ok(index.items.every(row=>!Object.hasOwn(row,'first')&&!Object.hasOwn(row,'second')));
+  const detail=await evidence(op);
+  assert.deepEqual([detail.first,detail.second,detail.result,detail.noticeStatus,detail.notifiedAt],
+    [first,second,'confirmed','pending',null]);
+  for(const privateValue of [job,reference,booking,memberLine,h.room])assert.equal(JSON.stringify(detail).includes(privateValue),false);
+  assert.equal(await evidence(op,root,nil),null);
+  assert.equal(await evidence(nil),null);
+  await h.q("update S.notice_outbox set status='accepted',accepted_at=clock_timestamp() where booking_id=$1 and channel='member'",[booking]);
+  const delivered=await evidence(op);
+  assert.equal(delivered.noticeStatus,'accepted');
+  assert.ok(Number.isFinite(Date.parse(delivered.notifiedAt)));
+  await settings('save',false,30,revision);
+  assert.equal(await evidence(op),null);
+  await db.exec("update platform_private.mobilerun_recognition_pairs set captured_at=now()-interval '3 minutes',expires_at=now()-interval '1 minute';select platform_private.mobilerun_recognition_prune()");
+  assert.equal(await one('select count(*)::int v from platform_private.mobilerun_recognition_pairs'),0);
+  const trace=await evidence();
+  assert.equal(trace.items.length,0);
+  assert.equal(trace.history.length,3);
+  const prior=trace.history.find(r=>r.operationId===op);
+  assert.deepEqual(prior,{operationId:op,result:'confirmed',capturedAt:delivered.capturedAt,noticeStatus:'accepted',notifiedAt:delivered.notifiedAt});
+  await db.exec("update platform_private.mobilerun_recognition_records set captured_at=now()-interval '8 days';select platform_private.mobilerun_recognition_prune()");
+  assert.equal(await one('select count(*)::int v from platform_private.mobilerun_recognition_records'),0);
+  assert.equal((await memberNotices()).length,1);
+  assert.equal(await one('select count(*)::int v from net.calls'),0);
+ }finally{await db.close();}
+});
+
+test('AC-952-CYCLE native receipt to scheduled retry, reservation, confirmation and stop',require('./fixtures/recognition-cycle.cjs'));

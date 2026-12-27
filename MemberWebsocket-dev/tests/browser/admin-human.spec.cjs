@@ -2831,6 +2831,42 @@ test('BOOKING_NO_SHOW_GRACE_LIVE — elapsed appointment prompts manual review w
  expect(b.status).toBe('confirmed');
 });
 
+test('AC952-LINE-DELIVERY — confirmed booking details show verified acceptance times only and forget them on sign-out',async({page:p},info)=>{
+ seedBooking(info.fixture,'confirmed');
+ const original=info.fixture.bookings[0];
+ const record={noticeStatus:'accepted',confirmedAt:'2026-12-27T13:02:00.123456Z',notifiedAt:'2026-12-27T13:03:04.123456Z'};
+ original.lineReplyTimes=record;
+ const others=[null,{...record,noticeStatus:'pending',notifiedAt:null},{...record,noticeStatus:'failed'},
+   {...record,notifiedAt:'2026-12-27T13:02:00.123455Z'},{...record,confirmedAt:'2026-02-30T09:00:00Z'}];
+ info.fixture.bookings.push(...others.map((lineReplyTimes,i)=>({...original,bookingId:'manual-'+i,lineReplyTimes})));
+ await booking(p,'bookingAdminQueueSubtab');
+ await p.locator('[data-booking-filter="confirmed"]').click();
+ const queue=p.locator('#bookingAdminQueue'),row=queue.locator('[data-booking-id="booking-1"]');
+ const times=row.locator(':scope > .booking-line-reply-times');
+ await expect(queue.locator('.booking-line-reply-times')).toHaveCount(1);
+ await expect(times).toBeHidden();
+ await expect(row.locator('summary .booking-line-reply-times')).toHaveCount(0);
+ await row.locator('summary').click();
+ await expect(times).toBeVisible();
+ await expect(times.locator('time')).toHaveCount(2);
+ await expect(times.locator('time').nth(0)).toHaveText('2026-12-27 21:02:00');
+ await expect(times.locator('time').nth(1)).toHaveText('2026-12-27 21:03:04');
+ await expect(times).toContainText('會員通知已送出');
+ await expect(times.locator('img,canvas,button,input')).toHaveCount(0);
+ expect(await times.evaluate(el=>el===el.parentElement.lastElementChild)).toBe(true);
+ if(typeof p.setViewportSize==='function'){
+   for(const width of [320,768,1280]){
+     await p.setViewportSize({width,height:800});
+     expect(await row.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+   }
+ }
+ await row.locator('summary').click();
+ await expect(times).toBeHidden();
+ expect(calls(info.fixture,'admin.booking.status.update')).toHaveLength(0);
+ await p.evaluate(()=>window.dispatchEvent(new Event('member-admin-session-cleared')));
+ await expect(times).toHaveCount(0);
+});
+
 test('BOOKING_LINE_REPLY_MEMBER_NOTICE — retired LINE reply notice is not shown even with stale historical fields',async({page:p},info)=>{
  if(typeof p.setViewportSize==='function')await p.setViewportSize({width:390,height:900});
  seedBooking(info.fixture,'confirmed');

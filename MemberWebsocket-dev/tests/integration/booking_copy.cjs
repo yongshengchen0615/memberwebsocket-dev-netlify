@@ -384,3 +384,6 @@ test('AC952-012 expanded booking tail only displays source-bound member notice h
   assert.equal(card.querySelector('.booking-line-reply-member-notice img'),null);
  }finally{w.close();}
 });
+
+// Keep the relay UI checks in the established booking DOM test lane.
+require('./mobilerun_recognition_ui.cjs');

@@ -1,0 +1,111 @@
+// AC-952-CYCLE. SQL and relay code are real, only provider IO is simulated.
+const {readFileSync}=require('node:fs');
+const {resolve}=require('node:path');
+const assert=require('node:assert/strict');
+const jobs='platform_private.mobilerun_booking_relay_jobs';
+const lanes='platform_private.mobilerun_booking_relay_lanes';
+const origins='platform_private.mobilerun_recognition_origins';
+const setup=require('./recognition-setup.cjs');
+
+module.exports=async function cycle(){
+ const {relayTick}=await import('../../../supabase/functions/mobilerun-booking-relay/queue.mjs');
+ const {recognitionWorker}=await import('../../../supabase/functions/mobilerun-booking-relay/recognition.mjs');
+ const h=await setup();
+ const {db,s,t,one,reference,job,booking,memberLine,lease}=h;
+ try{
+  await db.exec(readFileSync(resolve(__dirname,'../../../supabase/migrations/20261227145100_mobilerun_recognition_worker.sql'),'utf8'));
+  const worker=(l,a,id=null,p=null)=>one('select public.mobilerun_recognition_worker($1,$2,$3,$4,$5) v',[t.id,l,a,id,p]);
+  const normal=(l,a)=>one('select public.mobilerun_relay_worker($1,$2,$3) v',[t.id,a,l]);
+  const next=()=>one('select public.mobilerun_relay_next_tenant() v');
+  const notices=()=>one(`select count(*)::int v from ${s}.notice_outbox where booking_id=$1 and channel='member' and event_key like '%:confirmed:%'`,[booking]);
+  const rpc='public.mobilerun_recognition_worker(uuid,uuid,text,uuid,jsonb)';
+  for(const role of ['anon','authenticated','service_role']){
+   assert.equal(await one("select has_function_privilege($1,$2,'EXECUTE') v",[role,rpc]),role==='service_role');
+   assert.equal(await one("select has_table_privilege($1,$2,'SELECT') v",[role,origins]),false);
+  }
+  const taskId=crypto.randomUUID(),messageSha256='a'.repeat(64);
+  const record={taskId,messageSha256,replyReference:reference};
+  const prepare=()=>db.exec(`update ${lanes} set phase='starting';update ${lanes} set phase='owned';
+   update ${jobs} set status='submitting',provider_task_id=null,updated_at=clock_timestamp() where id='${job}'`);
+  await db.exec('begin');
+  await prepare();
+  assert.equal(await worker(lease,'record',job,record),true);
+  assert.equal(await one(`select count(*)::int v from ${origins}`),0);
+  await db.exec('rollback');
+  await db.exec("update platform_private.mobilerun_reply_runtime set recognition_until=clock_timestamp()+interval '2 hours'");
+  assert.equal(await worker(lease,'origin',job),null,'no backfill');
+  await prepare();
+  const sentAt=await one("select clock_timestamp()::text v");
+  assert.equal(await worker(lease,'record',job,record),true);
+  assert.equal(await worker(lease,'record',job,record),false);
+  assert.equal(await worker(lease,'origin',job),null,'a task is not a receipt');
+  assert.equal(await one("select public.mobilerun_relay_record_outcome($1,$2,$3,'sent',null) v",[t.id,lease,job]),true);
+  const scope=await worker(lease,'origin',job);
+  assert.equal(scope.reference,reference.replaceAll('-','').slice(0,10));
+  const receipt={...scope,sentAt,messageSha256,direction:'outgoing',receiptId:'receipt',nativeId:'original',roomId:'room',accountId:'account'};
+  for(const bad of [{messageSha256:'b'.repeat(64)},{taskId:crypto.randomUUID()},{sentAt:'2000-01-01'},{direction:'incoming'},
+    {reference:'abc1234567'},{tenantId:crypto.randomUUID()},{routeEpoch:crypto.randomUUID()}]){
+   assert.equal(await worker(lease,'seal',job,{...receipt,...bad}),false);
+  }
+  const seen=[];
+  const request=async(action,p)=>{
+   if(action==='receipt')return receipt;
+   seen.push(p);
+   if(seen.length===1)return {status:'blocked'};
+   // Simulate a complete pair, and use the database clock for UTC ordering.
+   const [firstAt,jumpAt,secondAt]=await one(`select jsonb_build_array(clock_timestamp()-interval '2 ms',
+    clock_timestamp()-interval '1 ms',clock_timestamp()) v`);
+   const image={width:100,height:50,rgb:'A'.repeat(20000)};
+   const observation={...p,status:'observed',firstAt,jumpAt,secondAt,quoteImage:image,originalImage:image,
+    replyText:'已幫你訂好',replyId:'incoming'};
+   assert.equal(await worker(queue.lease,'finish',job,{...observation,roomId:'another',result:'confirmed'}),null);
+   assert.equal(await worker(lease,'finish',job,{...observation,result:'confirmed'}),null);
+   return observation;
+  };
+  const recognition=recognitionWorker({request,worker});
+  await recognition.receipt(lease,job,taskId);
+  assert.equal(await worker(lease,'seal',job,receipt),null);
+  assert.equal(await one('select platform_private.mobilerun_relay_stop_blocked() v'),true);
+  const actions=[];
+  const phone={state:'ready',status:async()=>({state:phone.state,busy:false}),
+   resume:async()=>{actions.push('start');phone.state='ready';},stop:async()=>{actions.push('stop');phone.state='stopped';}};
+  const queue={recognition,lease,acquire:async()=>queue.lease??(queue.lease=(await one('select public.mobilerun_relay_acquire_work($1) v',[t.id])).lease),
+   release:async l=>{await normal(l,'release');queue.lease=null;},snapshot:l=>normal(l,'snapshot'),
+   reconcileDevice:l=>one("select public.mobilerun_relay_worker($1,'reconcile',$2,null,'stopped_observed') v",[t.id,l]),
+   reconcileReady:l=>one("select public.mobilerun_relay_worker($1,'reconcile_start',$2,null,'ready_observed') v",[t.id,l])};
+  const tick=()=>relayTick({queue,phone});
+  assert.equal(await tick(),'reserve_stop');
+  assert.equal(await notices(),0);
+  assert.equal((await h.state(booking)).status,'pending');
+  assert.equal(await tick(),'reconciled');
+  assert.equal(await next(),null);
+  await db.exec(`update ${origins} set last_check=clock_timestamp()-interval '31 minutes'`);
+  assert.equal(await next(),t.id);
+  assert.equal((await one('select public.mobilerun_relay_next_work() v')).readerRequired,true);
+  await db.exec('begin');
+  await db.query('update platform_private.tenants set access_revoked_before=clock_timestamp() where id=$1',[t.id]);
+  assert.equal(await next(),null,'tenant access revoked before scheduling');
+  await db.exec('rollback');
+  await db.exec('begin');
+  await db.exec("update platform_private.mobilerun_reply_runtime set recognition_until=null");
+  assert.equal(await next(),null,'no recognition-only wakeups without runtime authorization');
+  await db.exec('rollback');
+  await db.exec('begin');
+  await db.query(`update ${s}.bookings set cancellation_requested_at=now(),cancellation_requested_by=$2,cancellation_source_status=status where id=$1`,[booking,memberLine]);
+  assert.equal(await next(),null,'cancellation before start prevents recognition boot');
+  await db.exec('rollback');
+  assert.equal(await tick(),'resume');
+  assert.equal(await tick(),'reserve_stop');
+  assert.equal(await notices(),1);
+  assert.equal((await h.state(booking)).status,'confirmed');
+  assert.deepEqual(actions,['stop','start','stop']);
+  assert.notEqual(seen[0].operationId,seen[1].operationId);
+  assert.equal(await tick(),'reconciled');
+  assert.equal(await next(),null);
+  assert.equal(await notices(),1);
+  assert.equal(await worker(await queue.acquire(),'suspend'),true);
+  assert.equal((await h.settings()).ready,false);
+  await queue.release(queue.lease);
+  assert.equal(await one('select count(*)::int v from net.calls'),0);
+ }finally{await db.close();}
+};

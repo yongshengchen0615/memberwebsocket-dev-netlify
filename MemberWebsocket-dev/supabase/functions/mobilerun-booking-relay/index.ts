@@ -1,4 +1,5 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.57.0';
+import { recognitionTransport, recognitionWorker } from './recognition.mjs';
 import { relayTick } from './queue.mjs';
 import { mobilerunPhone } from './phone.mjs';
 import { runOaTrial } from './oa-trial.mjs';
@@ -62,13 +63,22 @@ Deno.serve(async request => {
     const replyCall = (p_action:string,p_lease:string,p_scan:string|null=null,p_task:string|null=null,
       p_outcome:string|null=null,p_chat:string|null=null,p_refs:string[]|null=null) =>
       rpc('mobilerun_reply_worker',{p_tenant:id,p_lease,p_action,p_scan,p_task,p_outcome,p_chat,p_refs});
+    const recognitionCall=(p_lease:string,p_action:string,p_job:string|null=null,p_data:Record<string,unknown>|null=null)=>
+      rpc('mobilerun_recognition_worker',{p_tenant:id,p_lease,p_action,p_job,p_data});
+    const endpoint=Deno.env.get('MOBILERUN_TEST_READER_URL');
+    const recognition=trialEnabled||!endpoint?null:recognitionWorker({
+      deviceHint,worker:recognitionCall,
+      request:recognitionTransport(endpoint,Deno.env.get('MOBILERUN_RELAY_WORKER_SECRET')),
+    });
     const queue = {
+      recognition,
       acquire: async () => (await rpc('mobilerun_relay_acquire_work',{p_tenant:id}))?.lease??null,
       release: (l: string) => call('release',l),
       adoptReady:(l:string)=>replyCall('adopt_ready',l),
       observeExternalStop:(l:string)=>deviceHint&&!readyHint?replyCall('observe_external_stop',l):Promise.resolve(false),
       releaseExternalIdle:(l:string)=>replyCall('release_external_idle',l),
       snapshot: async (l: string) => {
+        if(!recognition&&work.readerRequired===true)await recognitionCall(l,'suspend');
         const state=await call('snapshot',l);
         if (!state) throw Error('RELAY_LEASE_EXPIRED');
         if (state.active) Object.assign(state.active,{reference:refOf(state.active.id)});

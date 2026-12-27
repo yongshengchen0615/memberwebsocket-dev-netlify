@@ -2375,6 +2375,8 @@
           ['platform.qualification.review','platform.qualification.remove','platform.merchant.review'].includes(action)
           || ['PLATFORM_DATABASE_UNAVAILABLE','PLATFORM_UNAVAILABLE'].includes(body.error?.code)
         )) throw uncertainError();
+        if(!merchantEntry&&response.status===403&&body.error?.code==='PLATFORM_ROOT_REQUIRED'&&typeof window!=='undefined')
+          window.RootMobilerunSettings?.clear();
         if(response.status===403 && body.error?.code==='PLATFORM_ADMIN_REQUIRED'&&!merchantEntry)showAuthorizationDenied();
         if(response.status===403 && body.error?.code==='PLATFORM_ROOT_REQUIRED'
            && !merchantEntry && action.startsWith('platform.root.frontdesk-shared.')) {
@@ -2390,7 +2392,7 @@
         throw Object.assign(new Error(body.error?.message || '操作未完成。'),{code:body.error?.code,status:response.status});
       }
       // A completed root write makes any older in-flight background snapshot obsolete.
-      if(!merchantEntry&&!['platform.bootstrap','platform.qualification.list','platform.root.mobilerun.settings.read','platform.root.mobilerun.reports'].includes(action))rootRevision++;
+      if(!merchantEntry&&!['platform.bootstrap','platform.qualification.list','platform.root.mobilerun.settings.read','platform.root.mobilerun.reports','platform.root.mobilerun.evidence'].includes(action))rootRevision++;
       return body.data;
     } finally { clearTimeout(timer); finishFeedback?.(); }
   }

@@ -124,9 +124,13 @@ export async function relayTick({queue,phone,onReceiptDiagnostic,onQueueWait,onW
       // Missing optional evidence must not break ordinary forwarding. Never
       // retry the task write or attach a digest after an uncertain outcome.
       const submission=await submissionFingerprint(entry,body,queue,lease).catch(()=>null);
+      const digest=queue.recognition && !submission && entry.frontdeskFormat===true &&
+        entry.dispatchLease===lease && entry.eventKind==='created' && entry.booking.replyReference
+        ? await relayTextSha256(body).catch(()=>null) : null;
       const taskId=await phone.submit(entry,body);
       if(!taskId)throw Error('RELAY_UNKNOWN_SUBMISSION');
-      const recorded=submission?await queue.recordTask(lease,entry.id,taskId,submission)
+      const recorded=digest?await queue.recognition.record(lease,entry.id,taskId,entry.booking.replyReference,digest)
+        :submission?await queue.recordTask(lease,entry.id,taskId,submission)
         :await queue.recordTask(lease,entry.id,taskId);
       if(!recorded)throw Error('RELAY_TASK_NOT_RECORDED');
     }catch(error){
@@ -170,7 +174,7 @@ export async function relayTick({queue,phone,onReceiptDiagnostic,onQueueWait,onW
       // Re-read under this lease; never claim using the pre-transition queue state.
       // This removes a scheduler interval when this worker sees our phone become ready.
       snapshot=await queue.snapshot(lease);
-      if(snapshot?.phase!=='owned'||snapshot.enabled!==true||snapshot.active||snapshot.queued<=0)return 'reconciled';
+      if(snapshot?.phase!=='owned'||snapshot.enabled!==true||snapshot.active||(!queue.recognition&&snapshot.queued<=0))return 'reconciled';
     }
     const phase=snapshot.phase;
     if(device.busy===false&&device.state==='stopped'&&
@@ -182,6 +186,12 @@ export async function relayTick({queue,phone,onReceiptDiagnostic,onQueueWait,onW
     }
     if(phase==='starting'||phase==='stopping'||phase==='review')return 'wait';
     if(phase!=='off'&&phase!=='owned')return 'wait';
+    if(queue.recognition&&snapshot.enabled===true&&snapshot.queued===0&&!snapshot.active&&
+      !snapshot.externalReadyOwner&&device.busy===false&&
+      ((phase==='off'&&device.state==='stopped')||(phase==='owned'&&device.state==='ready'))){
+      const result=await queue.recognition.idle(lease,phase,phone);
+      if(result)return result;
+    }
     const action=nextRelayAction({...snapshot,ownsDevice:phase==='owned',device});
     if(action==='wait'&&phase==='owned'&&device.state==='ready'&&device.busy===false&&
       snapshot.queued===0&&!snapshot.active){
@@ -214,6 +224,10 @@ export async function relayTick({queue,phone,onReceiptDiagnostic,onQueueWait,onW
         }
         if(finished===true&&next==='sent'&&phase==='owned'&&device.state==='ready'){
           const finishedAt=now();
+          if(queue.recognition&&task.verifiedTaskId===snapshot.active.taskId){
+            try{await queue.recognition.receipt(lease,snapshot.active.id,task.verifiedTaskId);}
+            catch{/* A missing receipt leaves ordinary delivery intact. */}
+          }
           // An isolated, terminal success may stop immediately, but only
           // after a fresh ready/nonbusy check and the server's atomic global
           // queue reservation. Unknown outcomes keep the old idle path.

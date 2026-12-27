@@ -1,0 +1,106 @@
+import {isOaConfirmation} from './oa-confirmation.mjs';
+
+// This is an outgoing adapter only. The protected host receives a derived
+// purpose-specific key, never a worker bearer, service key, callback or URL.
+const utf8=new TextEncoder();
+const keyOf=raw=>crypto.subtle.importKey('raw',raw,{name:'HMAC',hash:'SHA-256'},false,['sign','verify']);
+const sign=(key,text)=>crypto.subtle.sign('HMAC',key,utf8.encode(text));
+const hex=raw=>Array.from(new Uint8Array(raw),n=>n.toString(16).padStart(2,'0')).join('');
+async function limited(response){
+  const reader=response.body.getReader(),decoder=new TextDecoder('utf-8',{fatal:true});
+  let bytes=0,content='';
+  try{
+    for(;;){
+      const {done,value}=await reader.read();
+      if(done)return content+decoder.decode();
+      if((bytes+=value.byteLength)>1284096)throw Error('RECOGNITION_SIZE');
+      content+=decoder.decode(value,{stream:true});
+    }
+  }finally{await reader.cancel();}
+}
+
+export function recognitionTransport(endpoint,secret,send=fetch){
+  if(typeof endpoint!=='string'||!/^https:\/\/[a-z0-9.-]+\.([a-z]{2,})\/internal\/line-reply$/u.test(endpoint)
+    ||typeof secret!=='string'||secret.length<32)return null;
+  return async (action,scope,timeout)=>{
+    const key=await keyOf(await sign(await keyOf(utf8.encode(secret)),'bmwhojszsnxliekkhrka/952/v1'));
+    const id=crypto.randomUUID(),body=JSON.stringify({id,issued:Date.now(),action,scope});
+    const response=await send(endpoint,{method:'POST',redirect:'error',cache:'no-store',credentials:'omit',
+      headers:{'content-type':'application/json','x-line-proof':hex(await sign(key,'request\n'+body))},
+      body,signal:AbortSignal.timeout(timeout)});
+    const proof=response.headers.get('x-line-proof');
+    if(response.status!==200||!proof||!/^[a-f0-9]{64}$/u.test(proof))return null;
+    const data=await limited(response);
+    if(!await crypto.subtle.verify('HMAC',key,Uint8Array.from(proof.match(/../g),v=>parseInt(v,16)),
+      utf8.encode('response\n'+id+'\n'+data)))return null;
+    return JSON.parse(data);
+  };
+}
+
+const bound=(scope,result)=>result&&Object.entries(scope).every(([k,v])=>result[k]===v);
+const opaque=id=>typeof id==='string'&&/^[a-zA-Z0-9_-]{1,128}$/u.test(id);
+function crop(image){
+  const {width:w,height:h,rgb}=image??{};
+  return Number.isInteger(w)&&Number.isInteger(h)&&w>=100&&w<=1280&&h>=24&&h<=256&&w*h<=160000
+    &&typeof rgb==='string'&&rgb.length===4*w*h&&/^[a-zA-Z0-9+/]+$/u.test(rgb);
+}
+
+// Only bound observations can enter semantic classification. Do not forward
+// arbitrary result keys, reply text, OCR input or unpaired images to Postgres.
+export function evidence(scope,result){
+  const {expiresAt,...ids}=scope;
+  const fail={...ids,result:'failed'};
+  if(result?.status!=='observed'||!bound(ids,result)||!opaque(result.replyId)||result.replyId===ids.nativeId
+    ||!crop(result.quoteImage)||!crop(result.originalImage))return fail;
+  const {firstAt,jumpAt,secondAt,replyId,quoteImage,originalImage}=result;
+  const [a,b,c]=[firstAt,jumpAt,secondAt].map(Date.parse);
+  if(!(a<b&&b<c&&c-a<=15000&&c<Date.parse(expiresAt)))return fail;
+  return {...ids,replyId,firstAt,jumpAt,secondAt,quoteImage,originalImage,
+    result:isOaConfirmation(result.replyText)?'confirmed':'review'};
+}
+
+export function recognitionWorker({request,worker,deviceHint=false}){
+  if(typeof request!=='function')return null;
+  return {
+    record:(lease,jobId,taskId,replyReference,messageSha256)=>
+      worker(lease,'record',jobId,{taskId,replyReference,messageSha256}),
+    async receipt(lease,jobId,taskId){
+      const scope=await worker(lease,'origin',jobId);
+      if(!scope||scope.taskId!==taskId||scope.jobId!==jobId)return;
+      const receipt=await request('receipt',scope,2500).catch(()=>null);
+      if(!bound(scope,receipt)||receipt.direction!=='outgoing'
+        ||![receipt.accountId,receipt.roomId,receipt.nativeId,receipt.receiptId].every(opaque)
+        ||receipt.nativeId===receipt.receiptId||!Number.isFinite(Date.parse(receipt.sentAt))
+        ||!/^[0-9a-f]{64}$/u.test(receipt.messageSha256))return worker(lease,'unbound',jobId);
+      const {accountId,roomId,nativeId,receiptId,sentAt,messageSha256}=receipt;
+      const sealed=await worker(lease,'seal',jobId,{...scope,accountId,roomId,nativeId,receiptId,sentAt,messageSha256,direction:'outgoing'});
+      if(sealed===false)await worker(lease,'unbound',jobId);
+    },
+    async idle(lease,phase,phone){
+      if(phase==='off'){
+        if(deviceHint||await worker(lease,'start')!==true)return null;
+        await phone.resume();
+        return 'resume';
+      }
+      // One operation per lease. The existing dispatcher selects the next
+      // eligible tenant. A timeout never repeats a tap or starts a second one.
+      const scope=await worker(lease,'claim');
+      if(!scope)return null;
+      const remaining=Math.min(16500,Date.parse(scope.expiresAt)-Date.now()-1000);
+      let response=null;
+      if(remaining>0){
+        try{response=await request('observe',scope,remaining);}catch{/* fail closed */}
+      }
+      // If the response was lost the remote device may still be in use.
+      // SQL fences the entire device until this operation's short deadline.
+      if(!response)return 'recognition_unresolved';
+      try{await worker(lease,'finish',scope.jobId,evidence(scope,response));}catch{/* no retry */}
+      const device=await phone.status();
+      if(device?.state==='ready'&&device.busy===false&&await worker(lease,'stop')===true){
+        await phone.stop();
+        return 'reserve_stop';
+      }
+      return 'recognition';
+    },
+  };
+}

@@ -345,7 +345,8 @@ test('Mobilerun relay is not in the protected production release plan', () => {
     'AC-952-OA-TRIAL: supervised trial is TEST-only');
   for(const file of ['20261227102000_mobilerun_oa_preserve_reminders.sql','20261227102200_mobilerun_oa_native_jump.sql',
   '20261227115700_mobilerun_oa_retention.sql','20261227121600_mobilerun_oa_capture_scope.sql',
-  '20261227123300_mobilerun_oa_prearm.sql'])
+  '20261227123300_mobilerun_oa_prearm.sql',
+  '20261227145000_mobilerun_recognition.sql','20261227145100_mobilerun_recognition_worker.sql'])
     assert.equal(relayMigrations.filter(m=>m.filename===file).length,1,'AC-952-OA: reminder, jump, retention, capture and preapproval guards once in TEST');
   const ordered='20261226203500_mobilerun_ordered_forwarding.sql';
   assert.equal(relayMigrations.filter(m=>m.filename===ordered).length,1,'AC-895-R4-11: ordered forwarding once in TEST');

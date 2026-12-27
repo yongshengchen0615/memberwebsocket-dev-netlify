@@ -415,7 +415,9 @@
     "20261227102200_mobilerun_oa_native_jump.sql",
     "20261227115700_mobilerun_oa_retention.sql",
     "20261227121600_mobilerun_oa_capture_scope.sql",
-    "20261227123300_mobilerun_oa_prearm.sql"],
+    "20261227123300_mobilerun_oa_prearm.sql",
+    "20261227145000_mobilerun_recognition.sql",
+    "20261227145100_mobilerun_recognition_worker.sql"],
   "testingOnlyFunctions": ["mobilerun-booking-relay"],
   "functions": [
     "api",

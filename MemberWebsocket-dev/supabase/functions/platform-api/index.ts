@@ -44,7 +44,7 @@ function taipeiDay() {
 }
 
 export const handler = createPlatformHandler({
-  db, allowedOrigins, publicSupabaseUrl:env('SUPABASE_PUBLIC_URL') || env('SUPABASE_URL'),
+  db, allowedOrigins, recognitionProjectUrl:env('SUPABASE_URL'), publicSupabaseUrl:env('SUPABASE_PUBLIC_URL') || env('SUPABASE_URL'),
   encryptionKey:() => resolvePlatformEncryptionKey({configuredKey:env('PLATFORM_CREDENTIAL_ENCRYPTION_KEY'),db}),
   renderTechnicianReviewNotice,
   readNativeBookingSummary: (tenant,includeSnapshots) => loadAdminBookingBadgeCounts(
