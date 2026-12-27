@@ -1497,6 +1497,49 @@
     els.submitBookingButton.focus();
   }
 
+  // Read the entry flag before LIFF cleans the URL. It never supplies an ID or permission.
+  const prepareOaCapture = (() => {
+    const origin = window.location?.origin;
+    if (origin !== 'https://integrated-marketing-platform--memberwebsocket-dev-netlify.netlify.app') return false;
+    const params = new URLSearchParams(window.location.search);
+    const optIn = query => query.getAll('oaCapturePreparation').length === 1 && query.get('oaCapturePreparation') === '1';
+    if (params.has('oaCapturePreparation')) return optIn(params);
+    if (params.getAll('liff.state').length !== 1) return false;
+    try {
+      const nested = new URL(params.get('liff.state'), origin);
+      return nested.origin === origin && optIn(nested.searchParams);
+    } catch (_) { return false; }
+  })();
+
+  function confirmPreparedBooking(pending) {
+    const member = state.profile?.lineUserId;
+    const system = window.BookingSystem;
+    const unavailable = () => showConfirmMessage('TEST 無法核對登入狀態或編號，本次未送出。', 'error');
+    // The first action only reveals this member's local idempotency key. No
+    // network request or credential is needed to wait for the operator.
+    try {
+      if (!member || !state.idToken || system.getSession()?.idToken !== state.idToken) return unavailable();
+      pending.preparation ??= {member, checkScope: system.requestGuard(state.config)};
+      const preparation = pending.preparation;
+      preparation.checkScope();
+      if (preparation.member !== member) return unavailable();
+      if (preparation.requestId !== pending.requestId) {
+        const copied = window.prompt('僅供 TEST 測試會員使用。請複製本次編號，保留原值按確定，私下交給核准者。這一步不會送出預約。', pending.requestId);
+        if (copied !== pending.requestId) return showConfirmMessage('TEST 尚未完成準備，本次未送出。請保留原編號再確認。', '');
+        preparation.requestId = pending.requestId;
+        return showConfirmMessage('TEST 已準備，尚未送出。請等候同一編號核准後，再按送出確認。', '');
+      }
+      // This acknowledgement does not grant capture. The server independently
+      // checks the one-time approval and expiry against the created booking.
+      const answer = window.prompt(`TEST 本次編號\n${pending.requestId}\n請核對編號。未核准或已過期請取消。確認核准仍有效，請輸入「已核准送出」才會送出預約。`, '');
+      preparation.checkScope();
+      if (state.pendingBookingWrite !== pending || preparation.requestId !== pending.requestId ||
+          state.profile?.lineUserId !== member) return unavailable();
+      if (answer !== '已核准送出') return showConfirmMessage('TEST 本次未送出。請確認核准仍有效。', '');
+      return true;
+    } catch (_) { return unavailable(); }
+  }
+
   function bookingWriteFingerprint(items, bookingDate, startTime, benefits) {
     return JSON.stringify({
       bookingId: state.editing?.bookingId || '',
@@ -1610,6 +1653,7 @@
       state.pendingBookingWrite = { fingerprint, requestId: `BOOK-${crypto.randomUUID()}` };
     }
     const requestId = state.pendingBookingWrite.requestId;
+    if (!modifying && prepareOaCapture && confirmPreparedBooking(state.pendingBookingWrite) !== true) return;
     state.submitting = true;
     const finishFeedback = window.AsyncActionFeedback?.begin(modifying ? '正在送出修改預約申請…' : '正在送出預約並更新資料…');
     els.confirmBookingButton.disabled = true;

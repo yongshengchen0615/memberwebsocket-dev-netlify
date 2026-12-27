@@ -1272,6 +1272,7 @@ async function supervisedOaFixture(t,size,reminders){
  await db.exec(migrate('20261227102200_mobilerun_oa_native_jump.sql'));
  await db.exec(migrate('20261227115700_mobilerun_oa_retention.sql'));
  await db.exec(migrate('20261227121600_mobilerun_oa_capture_scope.sql'));
+ await db.exec(migrate('20261227123300_mobilerun_oa_prearm.sql'));
  if(reminders)await installOaReminderFixture(db);
  await a.query(`insert into ${schema}.members(id,line_user_id) values($1,$2)`,[member,recipient]);
  const {nativeBatch}=require('../../fixtures/mobilerun-native-quote.cjs');
@@ -1819,4 +1820,82 @@ test('PostgreSQL 17 AC-952-OA-CAPTURE test-member outbox suppression rolls the e
  assert.deepEqual(await finish(b,permit,lease),{matched:0,confirmed:0});
  await untouched();
  assert.equal(await q(a,'select count(*)::int v from net.calls'),0);
+});
+
+test('PostgreSQL 17 AC-952-OA-PREARM exact member request binds in the enqueue transaction before any claim',async t=>{
+ const {a,b,q,recipient,fixture:{db}}=await supervisedOaFixture(t,0);
+ await b.query('reset role');
+ await db.exec(`alter table ${schema}.members add column is_test_account boolean not null default false;
+  alter table ${schema}.bookings add column created_at timestamptz default clock_timestamp();`);
+ const arm='platform_private.mobilerun_oa_prepare_capture',table='platform_private.mobilerun_oa_capture';
+ const route=(await a.query('select * from platform_private.mobilerun_destination_targets($1)',[tenant])).rows[0];
+ const request=()=> 'BOOK-'+crypto.randomUUID();
+ const key=request(),wrong=request();
+ const member=await q(a,`select id v from ${schema}.members where line_user_id=$1`,[recipient]);
+ const extra=crypto.randomUUID();
+ await a.query(`insert into ${schema}.members(id,line_user_id) values($1,$2)`,[extra,'U'+'f'.repeat(32)]);
+ const prepare=(code=key,to=recipient,epoch=route.route_epoch)=>q(a,`select ${arm}($1,$2,$3,$4,$5,$6) v`,
+  [root,tenant,route.destination_id,epoch,code,to]);
+ const pending=()=>q(a,`select count(*)::int v from ${table} where job_id is null`);
+ const create=async(code,owner=member)=>{
+  const id=crypto.randomUUID();
+  const version=await q(a,`insert into ${schema}.bookings(id,status,member_id,request_id) values($1,'pending',$2,$3) returning updated_at v`,[id,owner,code]);
+  assert.equal(await q(a,"select platform_private.mobilerun_relay_enqueue_snapshot($1,$2,$3,'created',$4,false) v",
+   [tenant,id,version,{bookingDate:'2030-01-20',startTime:'12:20'}]),true);
+  return q(a,'select id v from platform_private.mobilerun_booking_relay_jobs where booking_id=$1',[id]);
+ };
+ for(const role of ['anon','authenticated','service_role']){
+  for(const fn of [arm+'(text,uuid,uuid,uuid,text,text)','platform_private.mobilerun_oa_bind_prepared()'])
+   assert.equal(await q(a,"select has_function_privilege($1,$2,'execute') v",[role,fn]),false);
+ }
+ assert.equal(await prepare('BOOK-manual'),null);
+ assert.equal(await prepare(key,recipient,crypto.randomUUID()),null);
+ assert.equal(await prepare(key,'U'+'9'.repeat(32)),null);
+ await a.query(`update ${schema}.members set is_test_account=true where id=$1`,[extra]);
+ assert.equal(await prepare(key,'U'+'f'.repeat(32)),null);
+ const until=await prepare();
+ assert.ok(until);
+ assert.equal(await prepare(wrong),null);
+ assert.equal(await pending(),1);
+ assert.equal(await q(a,`select position($1 in row_to_json(c)::text)=0 and position($2 in row_to_json(c)::text)=0 v from ${table} c`,[key,recipient]),true);
+ const normal=await create(wrong);
+ assert.equal(await pending(),1);
+ await a.query('begin');
+ const job=await create(key);
+ assert.notEqual(job,normal);
+ assert.equal(await q(a,`select job_id v from ${table}`),job);
+ assert.equal(await q(b,'select pg_try_advisory_xact_lock(1936588913,1) v'),false);
+ // The separate worker sees neither a claimable job nor an uncommitted permit.
+ assert.equal(await q(b,'select count(*)::int v from platform_private.mobilerun_booking_relay_jobs where id=$1',[job]),0);
+ await a.query('rollback');
+ assert.equal(await pending(),1);
+ await a.query('begin');
+ const committed=await create(key);
+ const fresh=await q(a,`select permit v from ${table} where job_id=$1`,[committed]);
+ assert.ok(fresh);assert.notEqual(fresh,until);
+ await a.query('commit');
+ assert.equal(await q(b,`select j.id v from ${table} c join platform_private.mobilerun_booking_relay_jobs j
+  on j.id=c.job_id where j.status='queued' and c.request_binding is null`),committed);
+ assert.equal(await q(a,'select platform_private.mobilerun_oa_disarm_capture($1,$2) v',[root,until]),false);
+ assert.equal(await q(a,'select platform_private.mobilerun_oa_disarm_capture($1,$2) v',[root,fresh]),true);
+ assert.equal(await prepare(),null);
+ assert.equal(await prepare(wrong),null);
+ const expired=request();
+ assert.ok(await prepare(expired));
+ await a.query(`update ${table} set expires_at=clock_timestamp()`);
+ await create(expired);
+ assert.equal(await pending(),1);
+ await a.query('select platform_private.mobilerun_oa_prune()');
+ const revoked=request();
+ const before=await prepare(revoked);
+ assert.ok(before);
+ assert.equal(await q(a,'select platform_private.mobilerun_oa_disarm_capture($1,$2) v',[root,before]),true);
+ await create(revoked);
+ assert.equal(await q(a,`select count(*)::int v from ${table}`),0);
+ const different=request();
+ assert.ok(await prepare(different));
+ await create(different,extra);
+ assert.equal(await pending(),1);
+ assert.equal(await q(a,"select count(*)::int v from platform_private.mobilerun_booking_relay_jobs where status='queued' and submission_binding is null"),5);
+ assert.equal(await q(a,`select count(*)::int v from ${schema}.notice_outbox`),0);
 });
