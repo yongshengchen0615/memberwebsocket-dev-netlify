@@ -17,7 +17,7 @@ const code = batchSource.replace(/^export\s+/gm, '') + '\n' + joinSource.replace
   stripTypeScriptTypes(source.replace(/^import .*;\r?\n/gm, ''));
 const row = { id: '11111111-1111-4111-8111-111111111111', member_id: 'fixture-member', line_user_id: 'fixture-line', request_id: 'FIXED-fixture', schedule_id: 'fixture', message_text: '固定票券', attempt_count: 1 };
 
-function fixture({ url = '', status = 200, acceptedId = '', testMember = false, rows = [row], delivery = {action:'send'}, deliveryError = false, context = null, member = {}, claim = null, joinJobs = [], joinProof = null, joinQueueError = false } = {}) {
+function fixture({ url = '', status = 200, acceptedId = '', testMember = false, rows = [row], delivery = {action:'send'}, deliveryError = false, context = null, member = {}, claim = null, joinJobs = [], joinProof = null, joinQueueError = false, claimError = false } = {}) {
   const calls = [];
   const updates = [];
   const modules = [];
@@ -27,7 +27,7 @@ function fixture({ url = '', status = 200, acceptedId = '', testMember = false, 
   const db = {
     async rpc(name, form) {
       if (name === 'fixed_ticket_notification_delivery') return { data:delivery, error:deliveryError ? new Error('fixture failure') : null };
-      if (name === 'claim_due_grant_messages') { claims.push(JSON.parse(JSON.stringify(form))); return { data: rows, error: null }; }
+      if (name === 'claim_due_grant_messages') { claims.push(JSON.parse(JSON.stringify(form))); return claimError ? {data:null,error:{code:"PGRST202"}} : { data: rows, error: null }; }
       if (name.startsWith('platform_')&&name.includes('member_join_admin_notice')) {
         joinCalls.push({name,form});
         if(name==='platform_queue_member_join_admin_notices')return {data:joinJobs.length,error:joinQueueError?Error('fixture'):null};
@@ -252,4 +252,29 @@ test('AC444-007 existing authenticated worker drains join-admin notices even wit
  assert.equal(normal.sent,1,'join outage must not block the existing grant worker');
  assert.equal(normal.memberJoinNotices.failed,1);
  assert.equal(separate.calls[0].token,'Bearer fixture-channel-token');
+});
+
+test('AC449-CLAIM public uses the installed legacy signature, merchants keep both opt-ins',async()=>{
+  const globalJob=fixture({rows:[]});
+  assert.equal((await globalJob.dispatch()).status,200);
+  assert.deepEqual(globalJob.claims,[{p_limit:20}]);
+  assert.equal(globalJob.calls.length,0);
+  const merchant=fixture({context:{features:{events:true}},rows:[]});
+  assert.equal((await merchant.dispatch()).status,200);
+  assert.deepEqual(merchant.claims,[{p_limit:20,p_include_friend_coupon:true,p_include_direct_event_award:true}]);
+  assert.equal(merchant.calls.length,0);
+});
+
+test('AC449-CLAIM claim errors never fall back to a different scope or signature',async()=>{
+  for(const context of [null,{features:{events:true}}]){
+    const mock=fixture({context,claimError:true});
+    const result=await mock.dispatch();
+    assert.equal(result.status,500);
+    assert.equal((await result.json()).error,'CLAIM_FAILED');
+    assert.deepEqual(mock.claims,context
+      ? [{p_limit:20,p_include_friend_coupon:true,p_include_direct_event_award:true}]
+      : [{p_limit:20}]);
+    assert.equal(mock.calls.length,0);
+    assert.equal(mock.updates.length,0);
+  }
 });

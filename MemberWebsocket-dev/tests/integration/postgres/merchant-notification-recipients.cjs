@@ -103,3 +103,37 @@ test('PostgreSQL 17 AC-RECIPIENT-PROGRESS-001..005: proof progress is private, f
  const roles=(await h.db.query("select has_function_privilege('anon','public.platform_notification_recipient_progress(text,uuid,timestamptz,text)','EXECUTE') anon,has_function_privilege('authenticated','public.platform_notification_recipient_progress(text,uuid,timestamptz,text)','EXECUTE') authenticated,has_function_privilege('service_role','public.platform_notification_recipient_progress(text,uuid,timestamptz,text)','EXECUTE') service")).rows[0];
  assert.deepEqual(roles,{anon:false,authenticated:false,service:true});
 });
+
+test('AC449-CLAIM public grants use one argument, preserve delivery state and remain service-only',async t=>{
+ const {db}=await database();
+ t.after(()=>db.close());
+ const source=fs.readFileSync(path.join(__dirname,'../../../supabase/migrations/20260910_add_grant_notification_schedule_calendar_bonus.sql'),'utf8');
+ const schema=source.indexOf('create table if not exists public.scheduled_grant_messages');
+ const end=source.indexOf('create or replace function public.save_calendar_item_with_bonus');
+ const claim=source.indexOf('create or replace function public.claim_due_grant_messages');
+ assert.ok(schema>=0&&end>schema&&claim>end);
+ await db.exec('create table public.members(id uuid primary key)');
+ await db.exec(source.slice(schema,end));
+ await db.exec(source.slice(claim));
+ const id=crypto.randomUUID();
+ await db.query('insert into public.members(id) values($1)',[id]);
+ await db.query(`insert into public.scheduled_grant_messages
+   (schedule_id,request_id,member_id,line_user_id,scheduled_for,message_text,created_by)
+   values($1,$2,$3,$4,now(),'Synthetic grant',$5)`,
+   ['SGM-'+crypto.randomUUID().replaceAll('-',''),crypto.randomUUID(),id,'U'+'6'.repeat(32),owner]);
+ const stmt='select status,attempt_count from public.claim_due_grant_messages(p_limit=>20)';
+ const execute=(role,sql)=>db.transaction(async tx=>{
+   await tx.exec('set local role '+role);
+   return (await tx.query(sql)).rows;
+ });
+ for(const role of ['anon','authenticated']){
+   await assert.rejects(execute(role,stmt),{code:'42501'});
+ }
+ await assert.rejects(execute('service_role',
+   'select * from public.claim_due_grant_messages(p_limit=>20,p_include_friend_coupon=>true)'),{code:'42883'});
+ assert.deepEqual((await db.query('select status,attempt_count from public.scheduled_grant_messages')).rows,
+   [{status:'pending',attempt_count:0}]);
+ const results=await Promise.all([execute('service_role',stmt),execute('service_role',stmt)]);
+ assert.deepEqual(results.flat(),[{status:'sending',attempt_count:1}]);
+ assert.deepEqual(await execute('service_role',stmt),[]);
+});

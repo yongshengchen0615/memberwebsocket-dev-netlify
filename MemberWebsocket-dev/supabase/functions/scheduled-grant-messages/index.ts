@@ -248,9 +248,12 @@ serveBusiness('scheduled-grant-messages',async (request: Request) => {
     return memberJoinNotices ? {...body,memberJoinNotices} : body;
   };
 
-  // The SQL-first rollout leaves legacy dispatchers on the one-argument RPC.
-  const claim = await supabase.rpc("claim_due_grant_messages",{ p_limit:20,p_include_friend_coupon:true,
-    ...(businessContext()?{p_include_direct_event_award:true}:{}) });
+  // The public scheduler runs before merchant fan-out. Only tenant schemas
+  // install the coupon and direct-award overloads. Never retry a claim with
+  // a different scope or signature after a dispatch error.
+  const claim = await supabase.rpc("claim_due_grant_messages",joinContext
+    ? {p_limit:20,p_include_friend_coupon:true,p_include_direct_event_award:true}
+    : {p_limit:20});
   if (claim.error) return new Response(JSON.stringify(await withJoinResult({ ok:false,error:"CLAIM_FAILED" })),{ status:500,headers:{ "Content-Type":"application/json" } });
   const rows:any[] = Array.isArray(claim.data) ? claim.data : [];
   if (!rows.length) return new Response(JSON.stringify(await withJoinResult({ ok:true,claimed:0,sent:0,failed:0 })),{ status:200,headers:{ "Content-Type":"application/json","Cache-Control":"no-store" } });
