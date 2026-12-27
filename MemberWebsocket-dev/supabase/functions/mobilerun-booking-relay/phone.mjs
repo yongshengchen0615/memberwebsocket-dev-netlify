@@ -1,6 +1,6 @@
 import {relayHeading} from './display-reference.mjs';
 import { replyScanSpec, pendingNativeJump, verifiedReplyDecisions, nativeReviewCandidates, nativeReplyReview } from './reply.mjs';
-import { nativeQuoteProof, nativeJumpProof, nativeRoomMatches, nativeDiagnosticTarget, nativeDiagnosticOriginal } from './native-reply.mjs';
+import { nativeOaPairDigests, nativeOaJumpTarget, nativeOaJumpDigests, nativeQuoteProof, nativeJumpProof, nativeRoomMatches, nativeDiagnosticTarget, nativeDiagnosticOriginal } from './native-reply.mjs';
 import { validRelayDestination } from '../_shared/mobilerun-route-input.mjs';
 
 const HOST='https://api.mobilerun.ai/v1';
@@ -92,6 +92,57 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
     },result=>result.terminal);
   }
   return {
+    // Default to two GET-only checks in the foreground chat. Never search,
+    // scroll, post a message, start a task or change the device lifecycle.
+    async observeOaPair(chat,references,authorize,reserveJump=null){
+      // One tap and five further reads fit the existing 45s lease only if
+      // the database still allows 6 x 3s, plus a 5s finalization margin.
+      const jumpTimeout=3000,jumpBudget=6*jumpTimeout+bindReceiptMarginMs;
+      let deadline=null;
+      const get=async path=>{
+        if(await authorize()!==true)throw Error('TRIAL_SCOPE_INACTIVE');
+        if(deadline!==null&&!(deadline-now()>=jumpTimeout+bindReceiptMarginMs))throw Error('TRIAL_TIME_EXPIRED');
+        return call(path,'GET',undefined,deadline===null?priorityReadTimeoutMs:jumpTimeout);
+      };
+      const idle=async()=>{
+        const d=await get(route);
+        if(d?.id!==deviceId||d.platform!=='android'||d.state!=='ready'||
+          !Object.hasOwn(d,'activeTaskId')||d.activeTaskId!==null)throw Error('TRIAL_DEVICE_NOT_IDLE');
+      };
+      await idle();
+      const first=await get(route+'/ui-state');
+      await idle();
+      const started=now();
+      const second=await get(route+'/ui-state');
+      await idle();
+      const direct=await nativeOaPairDigests(first,second,chat,references);
+      if(direct.length||typeof reserveJump!=='function'||references.length!==1)return direct;
+
+      // Only a stable, uniquely clickable quote may be tapped, once. Age
+      // includes the second read, idle checks and database round trips.
+      const target=await nativeOaJumpTarget(first,second,chat,references);
+      if(!target)return [];
+      const {point,reference,messageSha256}=target;
+      const requested=now();
+      if(!(started<=requested&&requested-started<2000))return [];
+      const budget=await reserveJump({reference,messageSha256});
+      if(!Number.isSafeInteger(budget)||budget<jumpBudget||budget>45000)return [];
+      if(await authorize()!==true)throw Error('TRIAL_SCOPE_INACTIVE');
+      const current=now();
+      deadline=requested+budget;
+      if(!(requested<=current&&current-started<2000&&deadline-current>=jumpBudget))return [];
+      const ack=await call(route+'/tap','POST',{x:point.x,y:point.y},jumpTimeout);
+      if(ack!==null&&(typeof ack!=='object'||Array.isArray(ack)||ack.error||
+        ('success' in ack&&ack.success!==true)||('ok' in ack&&ack.ok!==true)))throw Error('TRIAL_TAP_UNCERTAIN');
+      await idle();
+      const after=await get(route+'/ui-state');
+      await idle();
+      const again=await get(route+'/ui-state');
+      await idle();
+      const landed=await nativeOaJumpDigests(first,second,after,again,chat,references);
+      if(!(deadline-now()>=bindReceiptMarginMs))throw Error('TRIAL_TIME_EXPIRED');
+      return landed;
+    },
     // Only invoked by the signed one-time diagnostic worker with a private
     // permit. Never construct a provider AI task, resume or stop the phone.
     async nativeQuoteDiagnostic(scope,authorize){

@@ -407,7 +407,12 @@
     "20261225002400_mobilerun_reply_capture_budget.sql",
     "20261226000100_mobilerun_reply_bind_claim_cycle.sql",
     "20261226010300_mobilerun_reply_retired.sql",
-    "20261226203500_mobilerun_ordered_forwarding.sql"],
+    "20261226203500_mobilerun_ordered_forwarding.sql",
+    "20261227081500_mobilerun_quote_source_check.sql",
+    "20261227092000_mobilerun_oa_submission.sql",
+    "20261227100500_mobilerun_oa_supervised_trial.sql",
+    "20261227102000_mobilerun_oa_preserve_reminders.sql",
+    "20261227102200_mobilerun_oa_native_jump.sql"],
   "testingOnlyFunctions": ["mobilerun-booking-relay"],
   "functions": [
     "api",
