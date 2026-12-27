@@ -426,7 +426,7 @@ button, input, select, textarea { line-height: 1.35; }
 .member-record-item.category-calendar .member-record-category { border-color: var(--theme-border); color: var(--theme-link); background: var(--theme-surface-muted); }
 .member-record-item.category-bookings .member-record-category { border-color: var(--theme-border); color: var(--theme-warning-text); background: var(--theme-warning-soft); }
 .member-record-item.category-testAutomation .member-record-category { border-color: var(--theme-border-strong); color: var(--theme-text); background: var(--theme-surface-muted); }
-.member-record-title { color: var(--theme-text, var(--ink)); font-size: 14px; line-height: 1.35; }
+.member-record-title { color: var(--theme-text, var(--ink)); font-size: 14px; line-height: 1.35; overflow-wrap: anywhere; }
 .member-record-summary { margin: 0; color: var(--theme-table-text, var(--theme-text-muted)); font-size: 12px; font-weight: 750; line-height: 1.5; }
 .member-record-details { display: grid; gap: 3px; padding-top: 2px; }
 .member-record-details small { color: var(--theme-text-muted, var(--muted)); font-size: 11px; line-height: 1.55; overflow-wrap: anywhere; }
@@ -541,6 +541,8 @@ button, input, select, textarea { line-height: 1.35; }
   .member-records-overview { padding: 11px; }
   .member-records-overview-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .admin-calendar-booking { padding: 3px 4px; font-size: 8.5px; }
+  /* Let the status use the 2px inline padding of narrow month buttons. */
+  .admin-calendar-booking-status { display: block; margin-inline: -2px; white-space: normal; overflow-wrap: anywhere; text-align: center; }
 }
 
 

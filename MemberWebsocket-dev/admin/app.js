@@ -3996,9 +3996,15 @@
           button.className = 'admin-calendar-booking status-' + String(item.status || '');
           const pending = item.status === 'pending' && !item.cancellationRequestedAt;
           const statusPrefix = pending ? '待確認 ' : '';
-          if (pending) button.dataset.bookingTone = 'pending';
+          if (pending) {
+            button.dataset.bookingTone = 'pending';
+            const status = document.createElement('span');
+            status.className = 'admin-calendar-booking-status';
+            status.textContent = statusPrefix;
+            button.append(status);
+          }
           button.dataset.bookingCalendarId = String(item.bookingId);
-          button.textContent = statusPrefix + (item.startTime || '—') + ' ' + String(item.memberDisplayName || item.memberCode || '會員');
+          button.append((item.startTime || '—') + ' ' + String(item.memberDisplayName || item.memberCode || '會員'));
           button.setAttribute('aria-label', '查看預約：' + statusPrefix + String(item.memberDisplayName || '會員') + ' ' + (item.startTime || ''));
         }
         row.append(button);

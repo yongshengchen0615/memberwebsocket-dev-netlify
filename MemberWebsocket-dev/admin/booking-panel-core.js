@@ -3605,13 +3605,13 @@
     }
   }
 
-  function renderBookingQueueSummary(booking, { allowCopy, historyPreview=false, group }) {
+  function renderBookingQueueSummary(booking, { allowCopy, historyPreview=false, group, tone=bookingQueueTone(booking) }) {
     const summary = document.createElement('summary');
     summary.className = 'booking-general-compact-summary';
-    if (booking.status === 'pending' || booking.status === 'no_show') {
+    if (tone) {
       const label = document.createElement('span');
       label.className = 'booking-queue-tone-label';
-      label.textContent = STATUS_LABELS[booking.status];
+      label.textContent = STATUS_LABELS[tone];
       summary.append(label);
     }
     const replacement = isFrontdeskReplacement(booking);
@@ -3640,6 +3640,14 @@
       summary.append(quickCopy);
     }
     return summary;
+  }
+
+  function bookingQueueTone(booking) {
+    if (booking.status === 'no_show') return 'no_show';
+    if (booking.status !== 'pending') return '';
+    // Day rows can carry cancellation state only on the matching queue revision.
+    const review = booking.rootReview || booking;
+    return review.cancellationRequestedAt && !review.cancellationReviewedAt ? '' : 'pending';
   }
 
   function linkedCancellationCopy(booking, query) {
@@ -3692,7 +3700,8 @@
       const card = document.createElement('details');
       card.className = 'booking-admin-booking booking-summary-normalized booking-general-collapsible';
       card.dataset.bookingId = bookingId;
-      if (booking.status === 'pending' || booking.status === 'no_show') card.dataset.bookingTone = booking.status;
+      const tone = bookingQueueTone(booking);
+      if (tone) card.dataset.bookingTone = tone;
       if (window.NativeAdminWorkbench) card.dataset.relayEventKind = booking.status==='cancelled'?'cancelled':'created';
       if (copyBusiness) card.dataset.bookingCopyBusiness = copyBusiness;
       const query = new URLSearchParams(window.location.search);
@@ -3700,7 +3709,7 @@
       const cancellationCopy = linkedCancellationCopy(booking,query);
       const linkedCopy = linked && (query.get('bookingAction') === 'copy' || cancellationCopy);
       card.open = existingCard?.open ?? linked;
-      card.append(renderBookingQueueSummary(booking, { allowCopy: !window.NativeAdminWorkbench, historyPreview:Boolean(window.NativeAdminWorkbench), group }));
+      card.append(renderBookingQueueSummary(booking, { allowCopy: !window.NativeAdminWorkbench, historyPreview:Boolean(window.NativeAdminWorkbench), group, tone }));
       if (window.NativeAdminWorkbench) {
         attachRootSummaryCopy(card,booking,day);
         card.dataset.bookingMemberName = booking.memberDisplayName || bookingContactName(booking);

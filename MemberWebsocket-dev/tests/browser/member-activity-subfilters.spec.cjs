@@ -124,6 +124,32 @@ for (const [device, viewport] of [['desktop',{width:1440,height:1000}],['mobile'
       expect(info.historyCalls).toHaveLength(calls);
     });
 
+    test('AC456-NARROW long service titles wrap without widening member history', async({page},info)=>{
+      const {setTheme}=require('./booking-tone.cjs');
+      const title='TestChain'.repeat(6);
+      info.activityRows.bookings.push({status:'no_show',title,bookingDate:'2026-11-18',startTime:'16:00',endTime:'17:00',occurredAt:'2026-11-18T08:00:00Z'});
+      await page.evaluate(()=>window.activityRefresh());
+      await page.locator('[data-record-filter="bookings"]').click();
+      const card=page.locator('#memberRecordsList article[data-booking-tone="no_show"]');
+      await expect(card.locator('.member-record-title')).toHaveText(title);
+      const calls=info.historyCalls.length;
+      for(const width of (device==='desktop'?[768,1280]:[320,360,390])){
+        await page.setViewportSize({width,height:900});
+        for(const theme of ['light','dark']){
+          await setTheme(page,theme);
+          const bounds=await card.evaluate(el=>{
+            const title=el.querySelector('.member-record-title');
+            return {page:document.documentElement.scrollWidth,right:el.getBoundingClientRect().right,
+              hidden:title.scrollWidth>title.clientWidth+1||title.scrollHeight>title.clientHeight+1};
+          });
+          expect(bounds.page).toBeLessThanOrEqual(width+1);
+          expect(bounds.right).toBeLessThanOrEqual(width+1);
+          expect(bounds.hidden).toBe(false);
+        }
+      }
+      expect(info.historyCalls).toHaveLength(calls);
+    });
+
     test('withdrawn application remains original booking; actual cancellation stays administrator history',async({page},info)=>{
       info.activityRows.bookings=[
         {status:'confirmed',cancellationRequestedAt:null,cancellationReviewedAt:'2026-11-17T15:00:00Z',title:'撤回舊申請的預約',occurredAt:'2026-11-17T15:00:00Z'},

@@ -643,9 +643,25 @@ test('AC456-TONE booking calendar keeps pending color and label per item in mont
     await expect(confirmed).not.toHaveAttribute('data-booking-tone',/.+/);
     for(const [theme,color] of [['dark','rgb(43, 38, 23)'],['light','rgb(255, 244, 217)']]){
       await setTheme(page,theme);
-      for(const width of [320,390,768,1280]){
+      for(const width of [320,360,390,768,1280]){
         await page.setViewportSize({width,height:900});
         await expect(pending).toHaveCSS('background-color',color);
+        if(view==='month'&&width<=390){
+          // DOM text and aria-label can both be correct while the button shows only 待…
+          const visible=await pending.evaluate(button=>{
+            const label=document.createTreeWalker(button,NodeFilter.SHOW_TEXT).nextNode();
+            if(!label?.data.startsWith('待確認'))return false;
+            const range=document.createRange();
+            range.setStart(label,0);
+            range.setEnd(label,3);
+            const box=button.getBoundingClientRect(), container=label.parentElement;
+            const ellipsis=getComputedStyle(container).textOverflow==='ellipsis'&&container.scrollWidth>container.clientWidth;
+            const lines=[...range.getClientRects()];
+            return !ellipsis&&lines.length>0&&lines.every(r=>r.width>0&&r.left>=box.left-1&&r.right<=box.right+1
+              &&r.top>=box.top-1&&r.bottom<=box.bottom+1);
+          });
+          expect(visible,theme+' '+width+'px should display the complete 待確認 label').toBe(true);
+        }
         await expect(confirmed).not.toHaveCSS('background-color',color);
         await expect(workspace.locator('.admin-calendar-day[data-booking-tone]')).toHaveCount(0);
       }
