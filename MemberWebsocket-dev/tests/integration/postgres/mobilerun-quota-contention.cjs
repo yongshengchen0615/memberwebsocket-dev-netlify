@@ -1241,7 +1241,7 @@ test('PostgreSQL 17 AC-952-OA-BOUND exact submission survives sent cleanup, neve
 // The shared fixture loads the canonical confirmation function, the system
 // audit patch and the retirement fence. Model only the missing tenant columns
 // and the deferred member outbox contract. Nothing in this fixture delivers.
-async function supervisedOaFixture(t,size){
+async function supervisedOaFixture(t,size,reminders){
  const room='合成櫃檯',recipient='U'+'b'.repeat(32),member=crypto.randomUUID();
  const fixture=await sharedRelayFixture(t,[room]);
  const {db,a,b,q,worker}=fixture;
@@ -1268,13 +1268,20 @@ async function supervisedOaFixture(t,size){
    deferrable initially deferred for each row execute function ${schema}.notice_enqueue();`);
  await db.exec(migrate('20261227092000_mobilerun_oa_submission.sql'));
  await db.exec(migrate('20261227100500_mobilerun_oa_supervised_trial.sql'));
+ await db.exec(migrate('20261227102000_mobilerun_oa_preserve_reminders.sql'));
+ await db.exec(migrate('20261227102200_mobilerun_oa_native_jump.sql'));
+ if(reminders)await installOaReminderFixture(db);
  await a.query(`insert into ${schema}.members(id,line_user_id) values($1,$2)`,[member,recipient]);
  const {nativeBatch}=require('../../fixtures/mobilerun-native-quote.cjs');
  const jobs=[],observed=[],bookings=[],facts={bookingDate:'2030-01-20',startTime:'12:20'};
  let sender,destination,epoch;
  for(let i=0;i<size;i++){
   const bookingId=crypto.randomUUID();
-  const version=await q(a,`insert into ${schema}.bookings(id,status,member_id) values($1,'pending',$2) returning updated_at v`,[bookingId,member]);
+  const version=reminders
+   ?await q(a,`insert into ${schema}.bookings(id,status,member_id,start_at,reminder_enabled,reminder_lead_hours)
+     values($1,'pending',$2,timezone('Asia/Taipei',now())+make_interval(hours=>$3),$4::integer is not null,$4)
+     returning updated_at v`,[bookingId,member,reminders[i].startHours,reminders[i].leadHours])
+   :await q(a,`insert into ${schema}.bookings(id,status,member_id) values($1,'pending',$2) returning updated_at v`,[bookingId,member]);
   assert.equal(await q(a,"select platform_private.mobilerun_relay_enqueue_snapshot($1,$2,$3,'created',$4,false) v",
     [tenant,bookingId,version,facts]),true);
   sender??=await orderedWorker(fixture,bookingId);
@@ -1312,6 +1319,68 @@ async function supervisedOaFixture(t,size){
  };
  return {a,b,peer,q,room,device,recipient,jobs,bookings,observed,witness,approve,begin,live,finish,untouched};
 }
+
+// Bind the shipped reminder sync/dispatch guard to this disposable tenant
+// exactly as in the rollout. Use the real lead-hours and late-trigger installers.
+async function installOaReminderFixture(db){
+ const choice=migrate('20261031090000_member_booking_reminder_choice.sql');
+ const relative=migrate('20261205164553_booking_reminder_lead_hours.sql');
+ const late=migrate('20261224004900_booking_reminder_late_confirmation.sql');
+ await db.exec(`alter table ${schema}.members add column is_test_account boolean not null default false;
+  alter table ${schema}.notice_outbox alter column status set default 'pending',
+   add column first_attempt_at timestamptz,add column last_error text,
+   add column next_attempt_at timestamptz,add column reminder_start_at timestamp;
+  create unique index reminder_once on ${schema}.notice_outbox(event_key) where event_key ~ ':reminder:day_before$';
+  create table ${schema}.notice_config(id boolean primary key,enabled boolean);
+  insert into ${schema}.notice_config values(true,true);
+  create function public.platform_dispatch_booking(uuid) returns void language plpgsql as $$begin return;end$$;`);
+ await db.exec(choice.slice(choice.indexOf('create or replace function booking_notifications.sync_day_before_reminders()'))
+  .replaceAll('booking_notifications.',schema+'.notice_').replaceAll('public.',schema+'.'));
+ await db.exec(relative.slice(relative.indexOf('CREATE FUNCTION platform_private.install_booking_reminder_lead_hours('),
+  relative.indexOf('DO $apply$')));
+ await db.exec(late.split('DO $apply$')[0]);
+ await db.exec(`select platform_private.install_booking_reminder_lead_hours('${schema}');
+  select platform_private.install_late_booking_reminder('${schema}');`);
+}
+
+test('PostgreSQL 17 AC-952-OA-REMINDER one confirmation each, with immediate, scheduled and opted-out reminders',async t=>{
+ const {a,b,peer,q,recipient,bookings,witness,approve,begin,finish,untouched}=await supervisedOaFixture(t,3,[
+  {startHours:1,leadHours:3},{startHours:6,leadHours:3},{startHours:1,leadHours:null},
+ ]);
+ const [late,future]=bookings;
+ const dry=await witness();
+ assert.ok(dry);
+ const read=await begin(dry);
+ assert.deepEqual(await finish(b,dry,read.lease),{matched:3,confirmed:0});
+ await untouched();
+ const permit=await approve(dry);
+ const {lease}=await begin(permit,true);
+ assert.deepEqual(await finish(b,permit,lease),{matched:3,confirmed:3});
+ const notices=async()=>(await a.query(`select n.id,n.booking_id,n.event_key,n.status,n.channel,n.recipient,n.attempt_count,n.accepted_at,
+    n.next_attempt_at<=now() due,n.next_attempt_at=platform_private.booking_reminder_due(b.start_at,b.reminder_time,b.reminder_lead_hours) on_schedule
+   from ${schema}.notice_outbox n join ${schema}.bookings b on b.id=n.booking_id order by n.event_key`)).rows;
+ const check=(rows,scheduled)=>{
+  const reminders=rows.filter(r=>r.event_key.endsWith(':reminder:day_before'));
+  const confirmations=rows.filter(r=>r.event_key.startsWith(r.booking_id+':confirmed:'));
+  assert.deepEqual(confirmations.map(r=>r.booking_id).sort(),bookings.toSorted());
+  assert.deepEqual(reminders.map(r=>r.booking_id).sort(),scheduled?[late,future].sort():[late]);
+  assert.equal(rows.length,confirmations.length+reminders.length);
+  for(const r of rows)assert.deepEqual([r.channel,r.recipient,r.status,r.attempt_count,r.accepted_at],['member',recipient,'pending',0,null]);
+  for(const r of reminders)assert.deepEqual([r.event_key,r.due,r.on_schedule],[r.booking_id+':reminder:day_before',r.booking_id===late,true]);
+ };
+ const initial=await notices();
+ check(initial,false);
+ const sync=()=>a.query(`select ${schema}.notice_sync_day_before_reminders()`);
+ await sync();
+ const scheduled=await notices();
+ check(scheduled,true);
+ assert.deepEqual(scheduled.filter(r=>r.event_key!==future+':reminder:day_before'),initial);
+ assert.equal(await finish(peer,permit,lease),null);
+ await sync();
+ assert.deepEqual(await notices(),scheduled);
+ assert.equal(await q(a,`select count(*)::int v from ${schema}.booking_audit_events where action='BOOKING_CONFIRMED'`),3);
+ assert.equal(await q(a,'select count(*)::int v from net.calls'),0);
+});
 
 for(const size of [5,10])test('PostgreSQL 17 AC-952-OA-TRIAL '+size+' witnessed submissions, separate approval and one atomic receipt',async t=>{
  const {a,b,peer,q,room,recipient,jobs,bookings,observed,witness,approve,begin,live,finish,untouched}=await supervisedOaFixture(t,size);
@@ -1495,4 +1564,41 @@ test('PostgreSQL 17 AC-952-OA-TRIAL only B is quoted among A/B/C, expiry and a n
  assert.equal(accepted.size,1);
  assert.deepEqual(attempts,[[notice.id,recipient,1],[notice.id,recipient,1]]);
  assert.equal((await deliver(notice,'mock',async()=>new Response(null,{status:409}))).accepted,false);
+});
+
+test('PostgreSQL 17 AC-952-OA-JUMP a fresh owner decision for each one-shot native jump, never a receipt',async t=>{
+ const {a,b,peer,q,device,observed,witness,approve,begin,finish,untouched}=await supervisedOaFixture(t,1);
+ const permit=await witness();
+ const authorize=(p,oa='@synthetic')=>q(a,'select platform_private.mobilerun_oa_allow_jump($1,$2,$3) v',[root,p,oa]);
+ const jump=(c,p,lease,proof=observed[0])=>q(c,'select public.mobilerun_oa_trial_jump($1,$2,$3,$4) v',
+  [p,device,lease,JSON.stringify(proof)]);
+ for(const role of ['anon','authenticated','service_role']){
+  const can=fn=>q(a,"select has_function_privilege($1,$2,'execute') v",[role,fn]);
+  assert.equal(await can('platform_private.mobilerun_oa_allow_jump(text,uuid,text)'),false);
+  assert.equal(await can('public.mobilerun_oa_trial_jump(uuid,uuid,uuid,jsonb)'),role==='service_role');
+ }
+ assert.equal(await authorize(permit,'@other'),false);
+ assert.equal(await authorize(permit),true);
+ assert.equal(await authorize(permit),false);
+ const {lease}=await begin(permit);
+ assert.equal(await jump(b,permit,crypto.randomUUID()),null);
+ for(const proof of [{...observed[0],point:{x:100,y:222}},
+  {...observed[0],reference:crypto.randomUUID()},{...observed[0],messageSha256:'0'.repeat(64)}]){
+  await a.query('begin');
+  try{
+   assert.equal(await jump(a,permit,lease,proof),null);
+   assert.equal(await jump(a,permit,lease),null);
+  }finally{await a.query('rollback');}
+ }
+ const budgets=await Promise.all([jump(b,permit,lease),jump(peer,permit,lease)]);
+ assert.equal(budgets.filter(v=>v===null).length,1);
+ assert.equal(budgets.filter(v=>Number.isInteger(v)&&v>0&&v<=45000).length,1);
+ await untouched();
+ assert.deepEqual(await finish(b,permit,lease),{matched:1,confirmed:0});
+ const write=await approve(permit);
+ const confirm=await begin(write,true);
+ assert.equal(await jump(b,write,confirm.lease),null);
+ assert.equal(await authorize(write),false,'cannot grant navigation after claiming');
+ assert.deepEqual(await finish(b,write,confirm.lease,[]),{matched:0,confirmed:0});
+ await untouched();
 });

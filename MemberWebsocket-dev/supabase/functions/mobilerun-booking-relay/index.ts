@@ -109,6 +109,7 @@ Deno.serve(async request => {
       if(request.headers.has('x-mobilerun-signature')||request.headers.has('x-mobilerun-timestamp'))return respond(400);
       const counts=await runOaTrial({permit:trialHeader,deviceId,rpc,
         allowConfirm:Deno.env.get('MOBILERUN_OA_TRIAL_CONFIRM_ENABLED')==='true',
+        allowJump:Deno.env.get('MOBILERUN_OA_TRIAL_JUMP_ENABLED')==='true',
         phoneFactory:()=>mobilerunPhone({key:Deno.env.get('MOBILERUN_API_KEY'),deviceId})});
       return counts?Response.json(counts,{headers:{'cache-control':'no-store'}}):respond(409);
     }

@@ -4,7 +4,7 @@ const uuid=value=>typeof value==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3
 
 // The worker can redeem an existing permit only. It cannot select a chat,
 // submit a body, request a mode or supply observations via HTTP.
-export async function runOaTrial({permit,deviceId,allowConfirm,rpc,phoneFactory}){
+export async function runOaTrial({permit,deviceId,allowConfirm,allowJump,rpc,phoneFactory}){
   if(!uuid(permit)||!uuid(deviceId))return null;
   const target={p_permit:permit,p_device:deviceId};
   const grant=await rpc('mobilerun_oa_trial_begin',{...target,p_allow_confirm:allowConfirm===true});
@@ -18,7 +18,11 @@ export async function runOaTrial({permit,deviceId,allowConfirm,rpc,phoneFactory}
     if((mode!=='observe'&&!(mode==='confirm'&&allowConfirm===true))||!validRelayDestination(chat)||
       !Array.isArray(references)||references.length<1||references.length>10||
       !references.every(uuid)||new Set(references).size!==references.length)return null;
-    const observed=await phoneFactory().observeOaPair(chat,references,authorize);
+    // A separate, single-use database grant is required in each phase.
+    // The point stays inside the phone adapter and is never supplied via RPC.
+    const reserveJump=allowJump===true&&references.length===1
+      ?p_source=>rpc('mobilerun_oa_trial_jump',{...scope,p_source}):null;
+    const observed=await phoneFactory().observeOaPair(chat,references,authorize,reserveJump);
     if(await authorize()!==true)throw Error('TRIAL_SCOPE_INACTIVE');
     attempted=true;
     const result=await finish(observed);
