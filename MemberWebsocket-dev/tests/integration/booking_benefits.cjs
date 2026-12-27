@@ -656,15 +656,20 @@ test('AC447: daily caps remain visible while only confirmed remaining counts are
 });
 
 const guestServiceId = '20000000-0000-4000-8000-000000000002';
-for (const { name, primaryTechnicianIds, requirement, retireGuestService } of [
-  {name:'exactly two participants with either designation', primaryTechnicianIds:['A','B'],
+for (const { name, primaryTechnicianIds, requirement, retireGuestService, optional } of [
+  {name:'AC505-046: changing between designations preserves a checked ticket for exactly two participants', primaryTechnicianIds:['A','B'],
     requirement:{minBookingPartySize:2, maxBookingPartySize:2}},
-  {name:'the combined amount without a designation', primaryTechnicianIds:[],
+  {name:'AC505-046: changing between designations preserves a checked ticket for the owner amount', primaryTechnicianIds:['A','B'],
+    requirement:{minBookingAmountMode:'total', minBookingAmount:800, minBookingPartySize:2}},
+  // AC448-012 supersedes the AC505-046 combined-price entitlement without a designation.
+  {name:'AC448-012: a qualifying combined amount without a designation permits booking only', primaryTechnicianIds:[],
     requirement:{minBookingAmountMode:'total', minBookingAmount:1600}},
+  {name:'AC448-012: switching away from a designation clears even unrestricted offers with the first designation on a guest',
+    primaryTechnicianIds:['A','B'], requirement:{}, optional:true},
   {name:'AC505-047: retiring a guest service removes its checked ticket after a realtime catalog refresh',
-    primaryTechnicianIds:[], requirement:{requiredServiceIds:[guestServiceId]}, retireGuestService:true},
+    primaryTechnicianIds:['A','B'], requirement:{requiredServiceIds:[guestServiceId]}, retireGuestService:true},
 ]) {
-  test(retireGuestService ? name : 'AC505-046: changing the first technician preserves a checked ticket for ' + name, async () => {
+  test(name, async () => {
     const read = file => fs.readFileSync(path.join(root, file), 'utf8');
     const { window:w } = new JSDOM(read('booking/index.html'), {
       url:'https://example.test/booking/', runScripts:'outside-only', pretendToBeVisual:true,
@@ -673,6 +678,7 @@ for (const { name, primaryTechnicianIds, requirement, retireGuestService } of [
     const ids = ['A','B','C'];
     const serviceId = '20000000-0000-4000-8000-000000000001';
     const slots = [];
+    const writes = [];
     let refreshCatalog;
     let guestAvailable = retireGuestService;
     let reads = 0;
@@ -688,12 +694,17 @@ for (const { name, primaryTechnicianIds, requirement, retireGuestService } of [
             ...(guestAvailable ? [{serviceId:guestServiceId, title:'同行項目', durationMinutes:10, priceAmount:0, isActive:true}] : [])],
         };
         if (action === 'user.booking.group.bootstrap') return {
-          settings:{maxPartySize:2, primaryTechnicianIds, requirePrimaryTechnician:!!primaryTechnicianIds.length},
+          settings:{maxPartySize:2, primaryTechnicianIds, requirePrimaryTechnician:!!primaryTechnicianIds.length && !optional,
+            memberPrimaryOptional:!!optional},
           technicians:ids.map(technicianId => ({technicianId, name:technicianId, isActive:true})),
         };
         if (action === 'user.booking.group.slots') {
           slots.push(Array.from(payload.participants, p => p.technicianId));
           return {slots:[{startTime:'10:00', endTime:'10:50', startAt:date+'T10:00:00+08:00', available:true}]};
+        }
+        if (action === 'user.booking.group.create') {
+          writes.push(payload);
+          return {booking:{bookingId:'fixture', bookingDate:date, participants:payload.participants}};
         }
         throw Error(action);
       },
@@ -701,6 +712,7 @@ for (const { name, primaryTechnicianIds, requirement, retireGuestService } of [
         reads++;
         return {eventTicketRemaining:1, items:[
           {kind:'event', id:'ticket', selectionId:'EC-1', selectable:true, title:'活動券', ...requirement},
+          ...(optional ? [items[0]] : []),
         ]};
       },
     };
@@ -712,10 +724,13 @@ for (const { name, primaryTechnicianIds, requirement, retireGuestService } of [
       select.value = value;
       select.dispatchEvent(new w.Event('change', {bubbles:true}));
     };
-    const review = async () => {
+    const confirm = () => {
       el('slotGrid').querySelector('button').click();
       el('submitBookingButton').click();
       assert.match(el('bookingConfirmSummary').textContent, /本次預約 2 位/);
+    };
+    const review = async () => {
+      confirm();
       el('confirmBookingButton').click();
       await nextTurn();
       assert.equal(el('bookingBenefitModal').classList.contains('hidden'), false);
@@ -727,7 +742,7 @@ for (const { name, primaryTechnicianIds, requirement, retireGuestService } of [
     const ticket = () => el('bookingBenefitsList').querySelector('[data-booking-benefit-id="EC-1"]');
     const chosen = () => Array.from(w.BookingBenefits.selectionPayload(), item => item.id);
     try {
-      for (const file of ['ui-components.js','booking/service-type-color.js','booking/group-booking.js','booking/booking-benefits.js','booking/app.js'])
+      for (const file of ['ui-components.js','booking/contact-phone.js','booking/service-type-color.js','booking/group-booking.js','booking/booking-benefits.js','booking/app.js'])
         w.eval(read(file));
       await nextTurn();
       assert.equal(reads, 0, 'initial inventory read is deferred');
@@ -743,19 +758,77 @@ for (const { name, primaryTechnicianIds, requirement, retireGuestService } of [
       for (const i of [0, 1]) {
         if (i) w.document.querySelector('.participant-add-button').click();
         field(i, 'gender', 'female');
-        field(i, 'technician', i ? 'C' : 'A');
+        field(i, 'technician', (optional ? ['B','A'] : ['A','C'])[i]);
         if (retireGuestService) {
           const add = title => [...card(i).querySelectorAll('.service-add-button')]
             .find(button => button.getAttribute('aria-label').includes(title)).click();
           add('一般服務');
-          if (i) add('同行項目');
+          add('同行項目'); // The owner must also have the required item under AC448-012.
         } else card(i).querySelector('.service-add-button').click();
       }
       await nextTurn();
-      assert.deepEqual(slots.at(-1), ['A','C']);
+      assert.deepEqual(slots.at(-1), optional ? ['B','A'] : ['A','C']);
+      if (!primaryTechnicianIds.length) {
+        confirm();
+        assert.equal(el('confirmBookingButton').textContent, '確認預約送出');
+        el('confirmBookingButton').click();
+        await nextTurn();
+        assert.equal(reads, 0);
+        assert.equal(writes.length, 1);
+        assert.equal(el('bookingConfirmModal').classList.contains('hidden'), true);
+        assert.deepEqual(Array.from(writes[0].benefits), []);
+        assert.deepEqual(Array.from(writes[0].participants, p => p.technicianId), ['A','C']);
+        return;
+      }
       await review();
       ticket().click();
       assert.deepEqual(chosen(), ['EC-1']);
+      if (optional) {
+        const points = () => el('bookingBenefitsList').querySelector('[data-booking-benefit-id="PT-001"]');
+        points().click();
+        assert.deepEqual(chosen(), ['EC-1','PT-001']);
+        goBack();
+        const roster = technicianIds => w.dispatchEvent(new w.CustomEvent('booking:date-technicians-updated', {
+          detail:{date, technicianIds, selectedTechnicianIds:ids},
+        }));
+        roster(null);
+        assert.deepEqual(chosen(), [], 'a pending roster cannot authorize an offer');
+        roster(ids);
+        await nextTurn();
+        assert.deepEqual(chosen(), ['EC-1','PT-001'], 'reconfirming the same roster preserves valid choices');
+        const stale = ticket();
+        card(0).querySelector('summary').click();
+        field(0, 'technician', 'C');
+        await nextTurn();
+        assert.deepEqual(slots.at(-1), ['C','A']);
+        assert.equal(w.BookingGroupUI.skipsBenefitReview(), true);
+        assert.deepEqual(chosen(), []);
+        assert.equal(w.BookingBenefits.selectionSummary().length, 0);
+        assert.equal(ticket(), null);
+        assert.equal(points(), null);
+        assert.equal(w.BookingBenefits.getItems().length, 2, 'standalone inventory is unchanged');
+        stale.checked = true;
+        stale.dispatchEvent(new w.Event('change', {bubbles:true}));
+        confirm();
+        assert.equal(el('confirmBookingButton').textContent, '確認預約送出');
+        el('cancelBookingConfirmButton').click();
+        field(0, 'technician', 'B');
+        await nextTurn();
+        assert.equal(ticket().checked, false);
+        assert.equal(points().checked, false);
+        assert.deepEqual(chosen(), []);
+        assert.equal(reads, 1, 'a draft-only switch does not fetch the inventory again');
+        // editBooking restores reservations before the target inventory arrives.
+        w.BookingBenefits.setBookingContext('reschedule');
+        w.BookingBenefits.setSelection([{kind:'event',id:'EC-1'}]);
+        assert.deepEqual(chosen(), ['EC-1']);
+        field(0, 'technician', 'C');
+        field(0, 'technician', 'B');
+        await nextTurn();
+        assert.deepEqual(chosen(), [], 'a pending read cannot restore a ticket cleared by an explicit change');
+        assert.equal(ticket().checked, false);
+        return;
+      }
       goBack();
       if (retireGuestService) {
         const guestItems = () => card(1).querySelector('.selected-service-list').textContent;
@@ -792,3 +865,33 @@ for (const { name, primaryTechnicianIds, requirement, retireGuestService } of [
     } finally { w.close(); }
   });
 }
+
+test('AC448-OFFER-CONDITIONS native disclosure reuses actual eligible offer descriptions and remaining count without changing compact choice cards',async()=>{
+ const full={...items[1],id:'full',selectionId:'full-claim',title:'全類型優惠',conditionLabel:'每日最多使用 2 張 · 預約項目限制：需預約「腳底」項目類型',requiredServiceIds:['foot40','foot60'],requiredServiceMatchMode:'any'};
+ const partial={...items[0],id:'partial',selectionId:'partial-claim',title:'指定項目優惠',conditionLabel:'預約項目限制：需預約「腳底40」項目 · 本卡可用 10 點 · 此票券需 5 點',requiredServiceIds:['foot40'],requiredServiceMatchMode:'any'};
+ const unavailable={...items[0],id:'locked',selectionId:'locked-claim',title:'不合格券',conditionLabel:'不應顯示',requiredServiceIds:['body60']};
+ let reads=0,remaining=1;
+ const h=fixture(()=>{reads++;return Promise.resolve({items:[full,partial,unavailable],eventTicketMaxPerDay:2,eventTicketRemaining:remaining,pointTicketMaxPerRedemption:2});});
+ try{
+  h.w.BookingBenefits.setServiceContext(['foot40']);
+  h.start();await nextTurn();
+  const details=h.el('bookingBenefitConditions'),list=h.el('bookingBenefitConditionsList'),choice=h.el('bookingBenefitsList');
+  assert.equal(details.hidden,false);assert.equal(details.open,false);
+  details.querySelector('summary').click();assert.equal(details.open,true);
+  assert.match(list.textContent,/腳底」項目類型/);
+  assert.match(list.textContent,/腳底40」項目/);
+  assert.doesNotMatch(list.textContent,/不合格券|不應顯示/);
+  assert.doesNotMatch(choice.textContent,/預約項目限制/);
+  assert.equal(choice.querySelectorAll('input').length,2);
+  assert.match(h.el('bookingBenefitLimits').textContent,/當日還可選 1 張/);
+  assert.equal(reads,1,'opening existing data does not fetch again');
+  h.w.BookingBenefits.setServiceContext(['foot60']);
+  assert.doesNotMatch(list.textContent,/指定項目優惠|腳底40/);
+  assert.match(list.textContent,/全類型優惠/);
+  remaining=null;h.w.BookingBenefits.syncNow();await nextTurn();
+  assert.doesNotMatch(h.el('bookingBenefitLimits').textContent,/當日還可選/,'unknown remaining is not a fabricated count');
+  assert.match(h.el('bookingBenefitLimits').textContent,/每日最多 2 張/);
+  h.w.BookingBenefits.setServiceContext(['other']);
+  assert.equal(details.hidden,true);assert.equal(list.childElementCount,0);
+ }finally{h.close();}
+});

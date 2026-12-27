@@ -93,11 +93,11 @@ test('AC-013: adding and removing another participant immediately updates amount
   assert.equal(emissions.length,3);
 });
 
-test('eligible amounts exclude other technicians and store time, including when the primary is the second participant',()=>{
+test('AC448-012: a legacy scalar designation on a guest gives the owner no eligible amount',()=>{
   const mixed=state([{serviceId:'A',quantity:2}],[[{serviceId:'B'},{serviceId:'B'}]]);
   mixed.primaryTechnicianId='MAIN';
   mixed.participantTechnicians=['OTHER','MAIN'];
-  assert.deepEqual(generalBookingAmountContext(mixed),{B:400});
+  assert.deepEqual(generalBookingAmountContext(mixed),{});
   mixed.participantTechnicians=['MAIN','OTHER'];
   assert.deepEqual(generalBookingAmountContext(mixed),{A:200});
   mixed.participantTechnicians=['OTHER',''];
@@ -115,7 +115,8 @@ test('AC505-043: offer amounts follow the owner’s chosen designation, never bo
   mixed.participantTechnicians = ['OTHER', 'ALT'];
   assert.deepEqual(generalBookingAmountContext(mixed), {}, 'a new guest designation cannot enable the owner’s ticket');
   mixed.participantTechnicians = ['OTHER', 'MAIN'];
-  assert.deepEqual(generalBookingAmountContext(mixed), {B:200}, 'retain the scalar fallback exercised by SQL AC505-067');
+  // #448 (12/24) supersedes the former AC505-067 first-designation fallback for owner offers.
+  assert.deepEqual(generalBookingAmountContext(mixed), {}, 'the first designation on a guest cannot enable the owner’s ticket');
   mixed.participantTechnicians = ['ALT', ''];
   mixed.primaryTechnicianIds = ['MAIN'];
   assert.deepEqual(generalBookingAmountContext(mixed), {}, 'removed designation cannot retain a stale eligible subtotal');
