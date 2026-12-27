@@ -279,3 +279,46 @@ test('linked primary friend is the normal award recipient; unavailable friend ca
   const zero=calculate({booking,group:disabled,types});
   assert.equal(zero.serviceMinutes,0);assert.equal(zero.totalRewardPoints,0);
 });
+
+function correctionText(quote) {
+  const begin=source.indexOf('  function completedCorrectionPreview(');
+  const end=source.indexOf('\n  function openCompletedBookingModal(',begin);
+  assert.ok(begin>=0&&end>begin,'use the same correction preview as the merchant and native root editor');
+  return vm.runInNewContext('('+source.slice(begin,end).trim()+')',{
+    clientError:(code,message)=>Object.assign(new Error(message),{code})
+  })(quote,'owner');
+}
+
+test('AC505-CORRECTION-01 frozen companion times and points stay together when the preview order changes',()=>{
+  const a={memberId:'hiddenB',participantId:'person2',serviceMinutes:60};
+  const b={memberId:'hiddenC',participantId:'person3',serviceMinutes:0};
+  const quote={before:{serviceMinutes:30,additionalNormalRewards:[a,b]},
+    after:{serviceMinutes:30,additionalNormalRewards:[{...b,serviceMinutes:45},{...a,serviceMinutes:0}]},
+    serviceMinutesDelta:0,companionBookingBonusMinutesDelta:-6,
+    pointDeltas:[{memberId:b.memberId,cardTitle:'另一張',delta:1},{memberId:a.memberId,cardTitle:'合成卡',delta:-2}]};
+  const original=JSON.stringify(quote),text=correctionText(quote);
+  assert.ok(text.includes('服務對象的會員服務時間：30 → 30 分鐘（差額 +0）'));
+  assert.ok(text.includes('同行會員 1 的會員服務時間：60 → 0 分鐘（差額 -60）'));
+  assert.ok(text.includes('同行會員 2 的會員服務時間：0 → 45 分鐘（差額 +45）'));
+  assert.ok(text.includes('同行會員 1 · 合成卡：-2 點'));
+  assert.ok(text.includes('同行會員 2 · 另一張：+1 點'));
+  assert.ok(text.includes('好友同行服務時數加成：-6 分鐘'));
+  assert.doesNotMatch(text,/hiddenB|hiddenC|person2|person3|owner/);
+  assert.equal(JSON.stringify(quote),original,'do not alter the quote submitted for verification');
+});
+
+test('AC505-CORRECTION-02 incomplete, duplicate or mismatched companion rows cannot be confirmed',()=>{
+  const row={memberId:'hiddenB',participantId:'person2',serviceMinutes:60};
+  for(const rows of [null,undefined,{},[],[null],[{...row,memberId:'different'}],[{...row,participantId:'person4'}],
+    [{...row,serviceMinutes:-1}],[{...row,serviceMinutes:'60'}],[row,row],[row,{...row,memberId:'other'}]]){
+    const before=rows?.length===2?[row,{...row,memberId:'other',participantId:'other-person'}]:[row];
+    assert.throws(()=>correctionText({before:{serviceMinutes:30,additionalNormalRewards:before},
+      after:{serviceMinutes:30,additionalNormalRewards:rows},serviceMinutesDelta:0}),{code:'API_RESPONSE_ERROR'});
+  }
+});
+
+test('AC505-CORRECTION-03 older single-recipient adjustments keep the original booking and friend attribution',()=>{
+  const text=correctionText({before:{serviceMinutes:60,friendRewardMinutes:6},after:{serviceMinutes:30,friendRewardMinutes:3},
+    serviceMinutesDelta:-30,friendBookingBonusMinutesDelta:-3,pointDeltas:[{memberId:'owner',cardTitle:'卡片',delta:-1}]});
+  assert.equal(text,'服務對象的會員服務時間：60 → 30 分鐘（差額 -30）\n代預約會員的獎勵時間：6 → 3 分鐘\n預約會員 · 卡片：-1 點\n好友預約服務時數加成：-3 分鐘');
+});

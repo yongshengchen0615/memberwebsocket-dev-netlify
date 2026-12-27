@@ -11,15 +11,17 @@ const fixtureScript = String.raw`
   const profile = {
     surname: '林', salutation: 'mr', birthday: '1991-06-15', phone: '+886912345678',
     profileComplete: true, membershipRequired: false, phoneVerificationRequired: true,
+    lineUserId:'QA-PROFILE-IDENTITY',memberCode:'QA-PROFILE-CODE',status:'active',
     profileNextEditableAt: locked ? new Date(Date.now() + 5 * 86400000).toISOString()
       : '2025-01-01T00:00:00Z'
   };
   if(new URL(location.href).searchParams.has('regions')) profile.phoneVerificationCountryCodes=['+886','+86','+852','+853','+65','+60'];
   window.memberQaCalls = [];
   window.MemberSystem = {
-    getSession: () => ({ config: {}, idToken: 'synthetic-browser-only' }),
+    getSession: () => ({ config: {business:'fixture-shop'}, idToken: 'synthetic-browser-only' }),
     request: async (_config, _client, _token, action, payload = {}) => {
       window.memberQaCalls.push({ action, payload });
+      if(action==='member.friend.list')return {friends:[{memberCode:'QA-FRIEND',displayName:'正常好友',status:'accepted'}]};
       if (action === 'user.member.bootstrap') return { profile: { ...profile } };
       if (action === 'user.member.phone.send') return { sent: true, retryAfterSeconds: 120 };
       if (action === 'user.member.profile.save') {
@@ -43,14 +45,14 @@ const fixtureScript = String.raw`
 
 test.beforeAll(async () => {
   server = http.createServer((req, res) => {
-    const pathname = new URL(req.url, 'http://localhost').pathname;
+    const parsed=new URL(req.url,'http://localhost');const pathname=parsed.pathname;
     if (pathname === '/member/' || pathname === '/member/index.html') {
       let html = fs.readFileSync(path.join(root, 'member/index.html'), 'utf8')
         .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
       html = html.replace('</body>',
         '<script src="/member/member-phone.js"></script>' +
         '<script src="/member/profile-unified-edit.js"></script>' +
-        '<script src="/profile-fixture.js"></script></body>');
+        '<script src="/profile-fixture.js"></script>'+(parsed.searchParams.has('nativeEntry')?'<script src="/member/member-friends.js"></script><script src="/user-practice.js"></script><script src="/user-tour.js"></script>':'')+'</body>');
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       res.end(html);
       return;
@@ -131,6 +133,62 @@ test('AC-PROFILE-UI-003: changed telephone needs OTP but can join other field ed
   });
 });
 
+test('R3 origin profile tutorial validates native fields, simulates OTP and save, restores then normal save works', async ({page})=>{
+  await page.route('https://**',route=>route.abort());
+  await page.addInitScript(()=>{window.MemberNativeProfileTutorialEnabled=true; window.__practiceUpdates=0; window.addEventListener('member-profile-updated',()=>window.__practiceUpdates++);});
+  await page.goto(base+'/member/');
+  const button=page.locator('#editAllProfileButton');await expect(button).toBeEnabled();
+  expect(await page.evaluate(()=>window.MemberNativeProfilePractice.start(()=>true))).toBe(true);
+  await button.click();
+  await expect(page.locator('#allProfileEditModal')).toBeVisible();
+  await expect(page.locator('#allProfileEditMessage')).toContainText('教學');
+  await page.locator('#allProfileSurname').fill('王');
+  await page.locator('#allProfilePhone').fill('0923456789');
+  await page.locator('#allProfileReason').fill('練習修改會員資料');
+  await page.locator('#saveAllProfileEditButton').click();
+  await expect(page.locator('#allProfileEditMessage')).toContainText('簡訊驗證');
+  await page.locator('#allProfileSendCodeButton').click();
+  await expect(page.locator('#allProfileOtpMessage')).toContainText('123456');
+  await page.locator('#allProfileOtpCode').fill('111111');
+  await page.locator('#saveAllProfileEditButton').click();
+  await expect(page.locator('#allProfileEditMessage')).toContainText('練習驗證碼');
+  await page.locator('#allProfileOtpCode').fill('123456');
+  await page.locator('#saveAllProfileEditButton').click();
+  await expect(page.locator('#allProfileEditMessage')).toContainText('模擬修改完成');
+  await page.evaluate(()=>document.getElementById('allProfileEditForm').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));
+  expect(await page.evaluate(()=>window.memberQaCalls)).toEqual([]);
+  expect(await page.evaluate(()=>window.__practiceUpdates)).toBe(0);
+  await page.locator('#cancelAllProfileEditButton').click();
+  await expect(page.locator('#allProfileEditModal')).toBeHidden();await expect(button).toBeEnabled();
+  await button.click();await expect(page.locator('#allProfileSurname')).toHaveValue('林');
+  await page.locator('#allProfileSurname').fill('陳');
+  await page.locator('#allProfileReason').fill('測試正常修改會員資料');
+  await page.locator('#saveAllProfileEditButton').click();
+  await expect(page.locator('#allProfileEditModal')).toBeHidden();await expect(button).toBeDisabled();
+  expect((await page.evaluate(()=>window.memberQaCalls)).map(c=>c.action)).toEqual(['user.member.bootstrap','user.member.profile.save']);
+});
+
+test('R3 origin profile tutorial cannot arm a locked profile',async({page})=>{
+  await page.route('https://**',route=>route.abort());
+  await page.addInitScript(()=>{window.MemberNativeProfileTutorialEnabled=true;});
+  await page.goto(base+'/member/?locked');
+  await expect(page.locator('#editAllProfileButton')).toBeDisabled();
+  expect(await page.evaluate(()=>window.MemberNativeProfilePractice.start(()=>true))).toBe(false);
+  expect(await page.evaluate(()=>window.memberQaCalls)).toEqual([]);
+});
+
+
+test('R3 native profile practice exits on current-scope expiry; direct hidden submit and send cannot mutate',async({page})=>{
+  await page.route('https://**',route=>route.abort());await page.addInitScript(()=>{window.MemberNativeProfileTutorialEnabled=true;});
+  await page.goto(base+'/member/');await expect(page.locator('#editAllProfileButton')).toBeEnabled();
+  await page.evaluate(()=>{window.__profileScope=true;window.MemberNativeProfilePractice.start(()=>window.__profileScope);});
+  await page.locator('#editAllProfileButton').click();await expect(page.locator('#allProfileEditModal')).toBeVisible();
+  await page.locator('#allProfilePhone').fill('0923456789');await page.locator('#allProfileReason').fill('練習修改會員資料');
+  await page.evaluate(()=>{window.__profileScope=false;document.getElementById('allProfileSendCodeButton').click();document.getElementById('allProfileEditForm').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));});
+  await expect(page.locator('#allProfileEditModal')).toBeHidden();expect(await page.evaluate(()=>window.memberQaCalls)).toEqual([]);
+  await page.locator('#editAllProfileButton').click();await expect(page.locator('#allProfileSurname')).toHaveValue('林');
+});
+
 test('AC898-007: unified edit distinguishes supported and unsupported SMS region without altering existing data',async({page})=>{
   await page.route('https://**',route=>route.abort());
   await page.setViewportSize({width:390,height:844});
@@ -154,4 +212,179 @@ test('AC898-007: unified edit distinguishes supported and unsupported SMS region
   await expect(page.locator('#allProfileEditModal')).toBeHidden();
   expect(await page.evaluate(()=>memberQaCalls.filter(x=>x.action==='user.member.phone.send').map(x=>x.payload.phone))).toEqual(['+85261234567']);
   expect(await page.evaluate(()=>memberQaCalls.filter(x=>x.action==='user.member.profile.save').map(x=>x.payload.phone))).toEqual(['+85261234567']);
+});
+
+test('R3-REGION-004: native profile practice labels and validates enabled regions, clears the old OTP and restores normal editing', async ({ page }) => {
+  await page.route('https://**', route => route.abort());
+  await page.addInitScript(() => { window.MemberNativeProfileTutorialEnabled = true; });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(base + '/member/?regions');
+  const edit = page.locator('#editAllProfileButton');
+  await expect(edit).toBeEnabled();
+  expect(await page.evaluate(() => window.MemberNativeProfilePractice.start(() => true))).toBe(true);
+  await edit.click();
+  const country = page.locator('#allProfileCountryCode'), phone = page.locator('#allProfilePhone');
+  const send = page.locator('#allProfileSendCodeButton'), otp = page.locator('#allProfileOtpCode');
+  const message = page.locator('#allProfileEditMessage'), hint = page.locator('#allProfileOtpMessage');
+  await expect(country.locator('option[value="+81"]')).toContainText('未開放簡訊');
+  await page.locator('#allProfileReason').fill('練習更換聯絡電話');
+  for (const [code, number, error] of [['+81', '09012345678', '尚未開放'], ['+852', '21234567', '手機號碼']]) {
+    await country.selectOption(code);
+    await phone.fill(number);
+    await send.click();
+    await expect(message).toContainText(error);
+    await expect(hint).not.toContainText('123456');
+    await page.locator('#saveAllProfileEditButton').click();
+    await expect(message).toContainText(error);
+  }
+  await country.selectOption('+60');
+  await phone.fill('01112345678');
+  await send.click();
+  await expect(hint).toContainText('123456');
+  await otp.fill('123456');
+  await country.selectOption('+852');
+  await phone.fill('61234567');
+  await expect(otp).toHaveValue('');
+  await page.locator('#saveAllProfileEditButton').click();
+  await expect(message).toContainText('簡訊驗證');
+  await send.click();
+  await otp.fill('123456');
+  await page.locator('#saveAllProfileEditButton').click();
+  await expect(message).toContainText('模擬修改完成');
+  await page.locator('#cancelAllProfileEditButton').click();
+  expect(await page.evaluate(() => window.memberQaCalls)).toEqual([]);
+  expect(await page.evaluate(() => window.MemberPhone.smsCooldownRemaining())).toBe(0);
+  await edit.click();
+  await expect(phone).toHaveValue('0912345678');
+  await expect(country).toHaveValue('+886');
+  await expect(country.locator('option[value="+81"]')).toContainText('未開放簡訊');
+  await expect(otp).toHaveValue('');
+  expect(await page.evaluate(() => window.memberQaCalls.map(c => c.action))).toEqual(['user.member.bootstrap']);
+});
+
+test('R3-REGION-006: editing other practice fields keeps an unchanged contact valid when its region is closed', async ({ page }) => {
+  await page.route('https://**', route => route.abort());
+  await page.addInitScript(() => { window.MemberNativeProfileTutorialEnabled = true; });
+  await page.goto(base + '/member/?regions');
+  const edit = page.locator('#editAllProfileButton');
+  await expect(edit).toBeEnabled();
+  await page.evaluate(() => {
+    const profile = { profileComplete: true, phoneVerificationRequired: true, phoneVerificationCountryCodes: ['+852'] };
+    window.dispatchEvent(new CustomEvent('member-profile-ready', { detail: { profile } }));
+  });
+  expect(await page.evaluate(() => window.MemberNativeProfilePractice.start(() => true))).toBe(true);
+  await edit.click();
+  await expect(page.locator('#allProfileCountryCode option[value="+886"]')).toContainText('未開放簡訊');
+  await page.locator('#allProfileSurname').fill('練習');
+  await page.locator('#allProfileReason').fill('只要修改稱謂資料');
+  await expect(page.locator('#allProfileVerification')).toBeHidden();
+  await page.locator('#saveAllProfileEditButton').click();
+  await expect(page.locator('#allProfileEditMessage')).toContainText('模擬修改完成');
+  expect(await page.evaluate(() => window.memberQaCalls)).toEqual([]);
+});
+
+for (const [id, change] of [['007', 'enable'], ['008', 'disable'], ['009', 'regions']]) {
+  test(`R3-REGION-${id}: same-member SMS policy refresh in native profile practice (${change})`, async ({ page }) => {
+    await page.route('https://**', route => route.abort());
+    await page.addInitScript(() => { window.MemberNativeProfileTutorialEnabled = true; });
+    await page.goto(base + '/member/?regions');
+    const edit = page.locator('#editAllProfileButton'), save = page.locator('#saveAllProfileEditButton');
+    const country = page.locator('#allProfileCountryCode'), phone = page.locator('#allProfilePhone');
+    const send = page.locator('#allProfileSendCodeButton'), otp = page.locator('#allProfileOtpCode');
+    const message = page.locator('#allProfileEditMessage'), hint = page.locator('#allProfileOtpMessage');
+    const reason = page.locator('#allProfileReason');
+    const refresh = (required, codes, type = 'member-profile-ready') => page.evaluate(({ required, codes, type }) => {
+      const profile = { lineUserId: 'synthetic-member', profileComplete: true,
+        phoneVerificationRequired: required, phoneVerificationCountryCodes: codes };
+      window.dispatchEvent(new CustomEvent(type, { detail: { profile } }));
+    }, { required, codes, type });
+    await expect(edit).toBeEnabled();
+    await edit.click();
+    await expect(page.locator('#allProfileSurname')).toHaveValue('林');
+    await reason.fill('原本的修改草稿');
+    await page.locator('#cancelAllProfileEditButton').click();
+    await refresh(change !== 'enable', ['+886', '+852']);
+    expect(await page.evaluate(() => {
+      window.practiceCompletions = 0;
+      return window.MemberNativeProfilePractice.start(() => true, () => window.practiceCompletions++);
+    })).toBe(true);
+    await edit.click();
+    await country.selectOption('+852');
+    await phone.fill('61234567');
+    await reason.fill('練習更換聯絡電話');
+    if (change === 'enable') {
+      await expect(send).toBeHidden();
+      await refresh(true, ['+886', '+852']);
+      await save.click();
+      expect(await message.textContent()).toContain('簡訊驗證');
+      await expect(country.locator('option[value="+81"]')).toContainText('未開放簡訊');
+    } else {
+      await send.click();
+      await otp.fill('123456');
+      await refresh(true, ['+852', '+886']);
+      await expect(otp).toHaveValue('123456');
+      if (change === 'disable') {
+        await otp.fill('111111');
+        await refresh(false, ['+886', '+852']);
+        await save.click();
+        expect(await message.textContent()).toContain('模擬修改完成');
+        await expect(send).toBeHidden();
+        await expect(country.locator('option[value="+81"]')).not.toContainText('未開放簡訊');
+      } else {
+        await refresh(true, ['+886'], 'member-profile-updated');
+        expect(await otp.inputValue()).toBe('');
+        await expect(country.locator('option[value="+852"]')).toContainText('未開放簡訊');
+        await send.click();
+        await expect(message).toContainText('尚未開放');
+        await save.click();
+        await expect(message).toContainText('尚未開放');
+        await refresh(true, ['+886', '+852']);
+        await expect(country.locator('option[value="+852"]')).not.toContainText('未開放簡訊');
+        await otp.fill('123456');
+        await save.click();
+        await expect(message).toContainText('簡訊驗證');
+        await otp.clear();
+      }
+      await expect(otp).toHaveValue('');
+      await expect(hint).toHaveText('');
+    }
+    await expect(phone).toHaveValue('61234567');
+    await expect(reason).toHaveValue('練習更換聯絡電話');
+    if (change !== 'disable') {
+      expect(await page.evaluate(() => window.practiceCompletions)).toBe(0);
+      await send.click();
+      await otp.fill('123456');
+      await save.click();
+      await expect(message).toContainText('模擬修改完成');
+    }
+    expect(await page.evaluate(() => window.practiceCompletions)).toBe(1);
+    await page.locator('#cancelAllProfileEditButton').click();
+    await expect(reason).toHaveValue('原本的修改草稿');
+    await expect(country).toHaveValue('+886');
+    await expect(phone).toHaveValue('0912345678');
+    expect(await page.evaluate(() => window.MemberPhone.smsCooldownRemaining())).toBe(0);
+    expect(await page.evaluate(() => window.memberQaCalls.map(c => c.action))).toEqual(['user.member.bootstrap']);
+  });
+}
+
+test('R3 genuine member 使用教學 entry practices profile OTP then friends without waking real operations',async({page})=>{
+ await page.route('https://**',route=>route.abort());await page.goto(base+'/member/?regions&nativeEntry');
+ await expect(page.locator('#editAllProfileButton')).toBeEnabled();await expect(page.locator('#openMemberFriends')).toBeVisible();
+ const launch=page.locator('#openMemberTour');await launch.click();await expect(page.locator('#nativePagePracticeNotice')).toBeVisible();
+ await page.locator('#editAllProfileButton').click();await expect(page.locator('#allProfileEditModal')).toBeVisible();
+ await page.locator('#allProfileSurname').fill('教學');await page.locator('#allProfilePhone').fill('0923456789');
+ await page.locator('#allProfileSendCodeButton').click();await expect(page.locator('#allProfileOtpMessage')).toContainText('123456');
+ await page.locator('#allProfileOtpCode').fill('123456');await page.locator('#allProfileReason').fill('教學練習是否安全');
+ await page.locator('#saveAllProfileEditButton').click();await expect(page.locator('#allProfileEditMessage')).toContainText('模擬修改完成');
+ await page.locator('#closeAllProfileEditButton').click();await expect(page.locator('#nativePagePracticeNotice')).toBeVisible();
+ await page.locator('#openMemberFriends').click();const friends=page.locator('#memberFriendsModal');
+ await expect(friends).toBeVisible();await expect(friends.locator('#memberFriendListStatus')).toContainText('教學');
+ await friends.locator('#friendLookupCode').fill('PRACTICE-NEW');await friends.locator('#friendLookupCode').press('Enter');
+ await friends.locator('#confirmFriendRequest').click();await expect(friends.locator('#friendStatus')).toContainText('邀請已送出');
+ await friends.getByRole('button',{name:'關閉好友中心'}).click();await expect(friends).toBeHidden();
+ await page.locator('#openMemberFriends').click();await expect(friends.locator('#memberFriendListStatus')).toContainText('教學');
+ expect(await page.evaluate(()=>memberQaCalls)).toEqual([]);
+ await page.keyboard.press('Escape');await expect(page.locator('#nativePagePracticeNotice')).toHaveCount(0);await expect(friends).toBeHidden();await expect(launch).toBeFocused();
+ await page.locator('#editAllProfileButton').click();await expect(page.locator('#allProfileSurname')).toHaveValue('林');
+ expect(await page.evaluate(()=>memberQaCalls.map(x=>x.action))).toEqual(['user.member.bootstrap']);
 });

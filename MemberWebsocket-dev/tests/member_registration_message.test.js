@@ -29,6 +29,7 @@ function createFixture({ brandName = '', documentTitle = 'Lumen Club｜會員卡
   listeners.get('DOMContentLoaded')();
   return {
     sent,
+    setPractice: active => { window.MemberNativeSignupTutorial = { active: () => active }; },
     submit: () => formListeners.get('submit')(),
     profileReady: () => listeners.get('member-profile-ready')({ detail: { profile: { lineUserId: 'U-TEST' } } }),
   };
@@ -90,4 +91,21 @@ test('AC-007 removes whitespace injection and handles Unicode title limit safely
   f.submit();
   f.profileReady();
   assert.equal(f.sent[0][0].text, '我已完成 星河 生活館 會員註冊');
+});
+
+test('Practice cannot arm a completion or erase an earlier real join awaiting sync', () => {
+  for (const pending of [false, true]) {
+    const f = createFixture();
+    if (pending) f.submit();
+    f.setPractice(true);
+    f.submit();
+    f.setPractice(false);
+    f.profileReady();
+    f.profileReady();
+    assert.equal(f.sent.length, Number(pending));
+    f.submit();
+    f.profileReady();
+    f.profileReady();
+    assert.equal(f.sent.length, Number(pending) + 1);
+  }
 });

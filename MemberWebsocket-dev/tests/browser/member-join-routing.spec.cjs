@@ -21,13 +21,19 @@ journeys.push({environment:'testing',surface:'booking',fallback:'foreign-config'
               {environment:'testing',surface:'booking',fallback:'conflicting-merchant'},
               ...['booking','points','event','calendar'].map(surface=>({environment:'testing',surface,fallback:'duplicate-merchant'})),
               ...['points','event','calendar'].map(surface=>({environment:'testing',surface,fallback:'no-callback'})));
-for(const {environment,surface,fallback} of journeys)test('MEMBER_JOIN_'+environment+'_'+surface+(fallback?'_'+fallback:'')+' — membership-required recovery discovers the same merchant membership LIFF',async({page})=>{
+journeys.push(...['booking','points','event','calendar'].map(surface=>({environment:'testing',surface,practice:true})));
+journeys.push({environment:'testing',surface:'calendar',practice:true,fallback:'practice-access-ended'},
+              {environment:'testing',surface:'calendar',practice:true,fallback:'practice-revoked-after-submit'},
+              {environment:'testing',surface:'calendar',practice:true,fallback:'expired-join'});
+for(const {environment,surface,fallback,practice} of journeys)test('MEMBER_JOIN_'+environment+'_'+surface+(fallback?'_'+fallback:'')+(practice?'_native_practice_then_real':'')+' — membership-required recovery discovers the same merchant membership LIFF',async({page})=>{
  const profile=JSON.parse(fs.readFileSync(path.join(root,'config',environment,'config.json'),'utf8')),calls=[],errors=[],nativeLaunches=[];
  const native=environment==='testing'&&surface==='booking';
  const features={booking:'booking',points:'points',event:'events',calendar:'calendar'};
  const modules={booking:'bookingLiffId',points:'pointsLiffId',event:'eventLiffId',calendar:'calendarLiffId'};
  const terms={id:'test-only-terms',version:'1',title:'合成條款',body:'合成條款',required:true};
- const active={memberId:'synthetic-member',displayName:'Synthetic',status:'active',profileComplete:true,membershipRequired:false};
+ const practiceIdentity='U'+'3'.repeat(32);
+ const active={memberId:'synthetic-member',displayName:'Synthetic',status:'active',profileComplete:true,membershipRequired:false,...(practice?{lineUserId:practiceIdentity}:{})};
+ // Real release signup tutorial is opened without a test-only flag.
  let joined=false, corruptedReturnLookup=false;
  const noReturn=['expired-join','other-merchant-join','active-no-callback','conflicting-merchant'].includes(fallback);
  const callbackWithoutSource=noReturn||['callback-lost-source','source-after-init','no-callback'].includes(fallback);
@@ -75,7 +81,7 @@ for(const {environment,surface,fallback} of journeys)test('MEMBER_JOIN_'+environ
   if(!joined&&String(body.action).endsWith('.bootstrap')&&!String(body.action).startsWith('user.member.'))return route.fulfill({status:403,headers,json:{ok:false,error:{code:'MEMBERSHIP_REQUIRED',message:'請先加入會員'}}});
   if(body.action==='user.member.profile.save')joined=true;
   if(fallback==='active-no-callback'&&body.action==='user.member.bootstrap')joined=true;
-  return route.fulfill({headers,json:{ok:true,data:{state:'claimed',profile:joined?active:{profileComplete:false,membershipRequired:true},terms}}});
+  return route.fulfill({headers,json:{ok:true,data:{state:'claimed',profile:joined?active:{profileComplete:false,membershipRequired:true,...(practice?{lineUserId:practiceIdentity}:{})},terms}}});
  });
  await page.goto(base+'/'+surface+'/?business=merchant-a');
  await expect(page.locator('#joinMemberButton')).toBeVisible();
@@ -92,6 +98,59 @@ for(const {environment,surface,fallback} of journeys)test('MEMBER_JOIN_'+environ
  }
  await expect(page.locator('#profileSetupView')).toBeVisible();
  expect(calls.filter(c=>c.action==='platform.business.public').map(c=>c.feature)).toEqual([features[surface],'membership']);
+ const lateSync=()=>page.evaluate(profile=>{
+  window.dispatchEvent(new CustomEvent('member-profile-ready',{detail:{profile}}));
+  return window.completions;
+ },active);
+ if(practice){
+  // The real member-growth capture listener must never arm a LINE completion for rehearsal.
+  await expect(page.locator('#profileForm')).toHaveAttribute('data-member-growth-bound','true');
+  await page.evaluate(()=>{
+   window.completions=[];
+   window.liff.getContext=()=>({type:'utou'});
+   window.liff.sendMessages=async messages=>window.completions.push(messages);
+  });
+  const start=page.url(),savedReturn=await page.evaluate(()=>sessionStorage.getItem('member-join-return:v1'));
+  await page.locator('#profileSurname').fill('原草稿');
+  await expect(page.locator('#memberTourDialog')).toHaveAttribute('data-storage-key',/member-setup-tour:/);
+  await page.locator('#profileSetupView [data-user-tour-open]').click();
+  await expect(page.locator('#memberTourDialog')).toHaveAttribute('role','region');
+  await expect(page.locator('#memberPractice')).toBeHidden();
+  await page.locator('#profileSurname').fill('練習');await page.locator('#profileSalutation').selectOption('mr');
+  await page.locator('#profileBirthdayPickerButton').click();await expect(page.locator('#profileBirthdayPickerModal')).toBeVisible();
+  await page.locator('#profileBirthdayYear').selectOption('1991');await page.locator('#profileBirthdayMonth').selectOption('02');await page.locator('#profileBirthdayDay').selectOption('03');
+  await page.locator('#confirmProfileBirthdayPicker').click();await page.locator('#profileCountryCode').selectOption('+886');await page.locator('#profilePhone').fill('0912000000');await page.locator('#joinTermsAccepted').check();
+  if (fallback === 'practice-revoked-after-submit') {
+    await page.locator('#saveProfileButton').click();
+    await expect(page.locator('#memberTourTitle')).toHaveText('模擬加入完成');
+  }
+  if (fallback === 'practice-access-ended' || fallback === 'practice-revoked-after-submit') {
+    await page.evaluate(() => window.dispatchEvent(new Event('member:access-ended')));
+    await expect(page.locator('#memberTourDialog')).toBeHidden();
+    await expect(page.locator('#profileSetupView')).toBeHidden();
+    await expect(page.locator('#errorMessage')).toContainText('重新整理');
+    await expect(page.locator('#profileSurname')).toHaveValue('');
+    await expect(page.locator('#profileBirthday')).toHaveValue('');
+    await expect(page.locator('#profilePhone')).toHaveValue('');
+    await expect(page.locator('#joinTermsAccepted')).not.toBeChecked();
+    await expect(page.locator('#saveProfileButton')).toBeDisabled();
+    expect(await lateSync()).toEqual([]);
+    await page.evaluate(() => document.getElementById('profileForm').requestSubmit());
+    expect(await lateSync()).toEqual([]);
+    await expect(page).toHaveURL(start);
+    expect(calls.filter(c=>['user.member.profile.save','user.member.phone.send','user.member.terms.accept','user.member.card.open'].includes(c.action))).toEqual([]);
+    expect(nativeLaunches).toEqual([]);
+    expect(errors).toEqual([]);
+    return;
+  }
+  await page.locator('#saveProfileButton').click();await expect(page.locator('#memberTourTitle')).toHaveText('模擬加入完成');
+  await page.locator('#saveProfileButton').click();await expect(page).toHaveURL(start);
+  expect(calls.filter(c=>['user.member.profile.save','user.member.phone.send','user.member.terms.accept'].includes(c.action))).toHaveLength(0);
+  expect(nativeLaunches).toEqual([]);expect(await page.evaluate(()=>sessionStorage.getItem('member-join-return:v1'))).toBe(savedReturn);
+  await page.locator('#memberTourDismiss').click();await expect(page.locator('#profileSurname')).toHaveValue('原草稿');await expect(page.locator('#memberTourDialog')).toBeHidden();
+  expect(await lateSync()).toEqual([]);
+ }
+
  await page.locator('#profileSurname').fill('林');
  await page.locator('#profileSalutation').selectOption('ms');
  await page.evaluate(()=>{
@@ -114,6 +173,11 @@ for(const {environment,surface,fallback} of journeys)test('MEMBER_JOIN_'+environ
   await expect(page).toHaveURL(new RegExp('/member/'));
   expect(nativeLaunches).toEqual([]);
   expect(calls.filter(c=>c.action==='user.member.profile.save')).toHaveLength(1);
+  if(practice){
+   const sent=await page.evaluate(()=>window.completions);
+   expect(sent).toEqual([[{type:'text',text:'我已完成 QA 會員註冊'}]]);
+   expect(await lateSync()).toEqual(sent);
+  }
   return;
  }
  const direct=fallback==='foreign-config';

@@ -23,6 +23,9 @@
     if (!form || form.dataset.memberGrowthBound === 'true') return;
     form.dataset.memberGrowthBound = 'true';
     form.addEventListener('submit', () => {
+      // Practice shares this form. A later profile sync must not send a real LINE message,
+      // even if requestSubmit() fires after access ended and disabled the join button.
+      if (window.MemberNativeSignupTutorial?.active?.() || document.getElementById('saveProfileButton')?.disabled) return;
       state.joinSubmitted = true;
     }, true);
   }
