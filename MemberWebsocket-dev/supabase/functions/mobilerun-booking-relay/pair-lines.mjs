@@ -8,18 +8,26 @@ function valid(image,limit){
     && image.rgb.buffer instanceof ArrayBuffer && image.rgb.length===image.width*image.height*3;
 }
 
+// Reject unusable glyphs before requesting a frame, and recheck at use.
+export function patternAnchor(pattern,bounds){
+  if(!valid(pattern,160000)||pattern.rgb.buffer.resizable||
+     pattern.rgb.buffer.byteLength!==pattern.rgb.byteLength||
+     pattern.width<2||pattern.height<2||pattern.width>bounds.right-bounds.left||
+     pattern.height>bounds.bottom-bounds.top)reject();
+  const {rgb}=pattern;
+  for(let i=3;i<rgb.length;i+=3){
+    if(rgb[i]!==rgb[0]||rgb[i+1]!==rgb[1]||rgb[i+2]!==rgb[2])return i;
+  }
+  reject();
+}
+
 function locate(frame,bounds,pattern,budget){
   const {left,top,right,bottom}=bounds??{};
   if(![left,top,right,bottom].every(Number.isInteger)||left<0||top<0||
-     right>frame.width||bottom>frame.height||!valid(pattern,160000)||
-     pattern.rgb.buffer===frame.rgb.buffer||pattern.width<2||pattern.height<2)reject();
+     right>frame.width||bottom>frame.height)reject();
+  const anchor=patternAnchor(pattern,bounds);
   const {width,height,rgb}=pattern;
-  // Probe a contrasting pixel first to avoid comparing long flat spans.
-  let anchor=-1;
-  for(let i=3;i<rgb.length;i+=3){
-    if(rgb[i]!==rgb[0]||rgb[i+1]!==rgb[1]||rgb[i+2]!==rgb[2]){anchor=i;break;}
-  }
-  if(anchor<0)reject();
+  if(rgb.buffer===frame.rgb.buffer)reject();
   const offset=(Math.floor(anchor/(width*3))*frame.width*3)+anchor%(width*3);
   let found=null;
   const pixels=frame.rgb;

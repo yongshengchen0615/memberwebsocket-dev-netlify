@@ -1,6 +1,6 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {randomUUID}=require('node:crypto');
+const {randomUUID,createHash}=require('node:crypto');
 const {nativeBatch,screen,native}=require('./fixtures/mobilerun-native-quote.cjs');
 const load=()=>import('../supabase/functions/mobilerun-booking-relay/pair-collection.mjs');
 
@@ -48,7 +48,7 @@ async function contract(change=()=>{}){
   const {sources,row}=await nativeBatch(2,chat);
   const {reference,original}=sources[0];
   const source={...scope,chat,reference,bookingDate:'2030-01-20',startTime:'12:20',
-    messageSha256:await relayTextSha256(original),displayId:0,roomId:'room',replyId:'reply',originalId:'original',quotedId:'original'};
+    renderProfileId:'profile1',messageSha256:await relayTextSha256(original),displayId:0,roomId:'room',replyId:'reply',originalId:'original',quotedId:'original'};
   const incoming=screen([row(0,2,'預約成功')],chat);
   const landed=screen([native('chat_ui_row_text_message','',[380,180,1060,565],[
     native('chat_ui_message_text',original,[400,182,1040,562])])],chat);
@@ -70,14 +70,17 @@ async function contract(change=()=>{}){
     return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',info),
       chunk('IDAT',deflateSync(raw)),chunk('IEND')]);
   }
-  const result={requests:[],jumps:0,views:0,checks:[],bindings:[],copies:[]};
+  const result={requests:[],jumps:0,views:0,checks:[],bindings:[],copies:[],hashes:[],reads:0};
   const rows=[[[40,620,0],[40,740,1]],[[405,186,0],[405,220,2],[405,265,3]]];
   const worker={
     async begin(){return source;},
     async authorize(){return true;},
-    async observe(_,stage){return {operationId:scope.operationId,roomId:source.roomId,deviceId:scope.deviceId,
+    async authorizeCapture(_,src,readId,stage){
+      return {operationId:scope.operationId,stage,readId,renderProfileId:src.renderProfileId,extent:'entire-frame-in-scope'};
+    },
+    async observe(_,stage){result.reads++;return {renderProfileId:'profile1',operationId:scope.operationId,roomId:source.roomId,deviceId:scope.deviceId,
       displayId:0,readId:randomUUID(),state:structuredClone(stage==='reply'?incoming:landed)};},
-    typeset(_,text){return {width:2,height:2,rgb:glyph(keys.indexOf(text))};},
+    typeset(_,text,renderProfileId){return {renderProfileId,width:2,height:2,rgb:glyph(keys.indexOf(text))};},
     sdk:{baseURL:'https://api.mobilerun.ai/v1',logLevel:'off',devices:{screenshots:{
       capture(id,options,request){
         result.requests.push({id,options,retries:request.maxRetries,redirect:request.fetchOptions.redirect});
@@ -96,11 +99,12 @@ async function contract(change=()=>{}){
       result.views++;
       for(const item of [pair.reply,pair.original]){
         result.checks.push([item.kind,item.rgb.some(x=>x!==0)]);
+        result.hashes.push(createHash('sha256').update(item.rgb).digest('hex'));
         result.copies.push(item.rgb);
       }
     },
   };
-  change({worker,source,rows,result,incoming});
+  change({worker,source,rows,result,incoming,landed});
   result.ok=await collectNativePair(scope,worker);
   return result;
 }
@@ -131,5 +135,173 @@ test('AC-952-PAIR-04 missing source, wrong original, unauthorized or mismatched 
   ]){
     const r=await contract(change);
     assert.equal(r.ok,false);assert.equal(r.views,0);assert.equal(r.requests.length,count);assert.equal(r.jumps,jumps);
+  }
+});
+
+function shift(node,dy){
+  node.boundsInScreen.top+=dy;
+  node.boundsInScreen.bottom+=dy;
+  node.children.forEach(child=>shift(child,dy));
+}
+function together({incoming,landed},dy=30){
+  const original=structuredClone(landed.a11y_tree.children[1]);
+  shift(original,dy);
+  incoming.a11y_tree.children.splice(1,0,original);
+  return original;
+}
+
+function onRead(worker,alter){
+  const observe=worker.observe;
+  let count=0;
+  worker.observe=async(...args)=>{
+    const result=await observe(...args);
+    alter(result,++count);
+    return result;
+  };
+}
+function landing(read,index){
+  if(index>2)read.landing={jumpId:'one',originalId:'original',replyId:'reply',readId:read.readId};
+}
+
+test('AC-952-SHORT-01 an already visible original may move vertically across a verified tap',async()=>{
+  for(const keepReply of [false,true]){
+    const result=await contract(ctx=>{
+      together(ctx);
+      if(keepReply){
+        const reply=structuredClone(ctx.incoming.a11y_tree.children[2]);
+        shift(reply,-30);
+        ctx.landed.a11y_tree.children.push(reply);
+      }
+    });
+    assert.equal(result.ok,true);
+    assert.deepEqual([result.reads,result.requests.length,result.jumps,result.views],[4,2,1,1]);
+    assert.deepEqual(result.point,{x:340,y:667});
+  }
+});
+
+test('AC-952-SHORT-01 a stationary original needs two independent native landing observations tied to this tap',async()=>{
+  const r=await contract(ctx=>{
+    together(ctx,0);
+    ctx.landed.a11y_tree.children.push(structuredClone(ctx.incoming.a11y_tree.children[2]));
+    onRead(ctx.worker,landing);
+  });
+  assert.equal(r.ok,true);
+  assert.deepEqual([r.reads,r.requests.length,r.jumps,r.views],[4,2,1,1]);
+});
+
+test('AC-952-SHORT-02 no proof from disappearing reply, resize, drift or a mismatched landing',async()=>{
+  for(const alter of [
+    ()=>{},
+    a=>a.children[0].boundsInScreen.bottom--,
+    a=>a.children[0].boundsInScreen.left++,
+    (a,w)=>onRead(w,(r,i)=>{if(i===3)landing(r,i);}),
+    (a,w)=>onRead(w,(r,i)=>{landing(r,i);if(i===4)r.landing.readId='previous';}),
+    (a,w)=>onRead(w,(r,i)=>{landing(r,i);if(i===4)r.landing.originalId='other';}),
+    (a,w)=>onRead(w,(r,i)=>{landing(r,i);if(i===3)r.landing.jumpId='stale';}),
+  ]){
+    const r=await contract(ctx=>alter(together(ctx,0),ctx.worker));
+    assert.equal(r.ok,false);
+    assert.equal(r.jumps,1);
+    assert.equal(r.views,0);
+  }
+});
+
+test('AC-952-SHORT-02 only a unique stable full original may accompany a native quote',async()=>{
+  for(const change of [
+    (a,ctx)=>ctx.incoming.a11y_tree.children.push(structuredClone(a)),
+    a=>a.children[0].text=a.children[0].text.replace('12:20','12:30'),
+    a=>a.children[0].isVisibleToUser=false,
+    (a,ctx)=>ctx.incoming.a11y_tree.children.push(native('overlay','',[430,320,510,370])),
+    (a,ctx)=>onRead(ctx.worker,(read,i)=>{if(i===2)shift(read.state.a11y_tree.children[1],1);}),
+    (a,ctx)=>{let saved;onRead(ctx.worker,(read,i)=>{if(i===1)saved=read.state;if(i===2)read.state=saved;});},
+  ]){
+    const r=await contract(ctx=>change(together(ctx),ctx));
+    assert.equal(r.ok,false);
+    assert.equal(r.jumps,0);
+    assert.equal(r.views,0);
+  }
+});
+
+test('AC-952-SHORT-02 motion cannot override conflicting native evidence, changed reply, or revocation',async()=>{
+  for(const change of [
+    ctx=>onRead(ctx.worker,(r,i)=>{landing(r,i);if(i===4)r.landing.replyId='other';}),
+    ctx=>onRead(ctx.worker,(r,i)=>{if(i===3)r.roomId='wrong';}),
+    ctx=>{ctx.worker.authorize=()=>ctx.result.jumps===0;},
+    ctx=>{const q=structuredClone(ctx.incoming.a11y_tree.children[2]);shift(q,-30);
+      q.children[1].text='確認預約';ctx.landed.a11y_tree.children.push(q);},
+    ctx=>onRead(ctx.worker,(r,i)=>{if(i===4)shift(r.state.a11y_tree.children[1],1);}),
+  ]){
+    const r=await contract(ctx=>{together(ctx);change(ctx);});
+    assert.equal(r.ok,false);
+    assert.equal(r.jumps,1);
+    assert.equal(r.views,0);
+  }
+});
+
+test('AC-952-MASK-01 frame bindings cover only the two masked crops even when other pixels change',async()=>{
+  for(const change of [()=>{},({rows})=>{for(const cells of rows)cells.push([920,10,7]);}]){
+    const r=await contract(change);
+    assert.equal(r.ok,true);
+    assert.equal(r.bindings.length,2);
+    for(const [i,b] of r.bindings.entries()){
+      assert.deepEqual(Object.keys(b).sort(),['cropHeight','cropSha256','cropWidth','firstRead','jumpId','secondRead','stage']);
+      assert.equal(b.cropSha256,r.hashes[i]);
+      assert.equal(b.cropHeight*b.cropWidth*3,r.copies[i].length);
+    }
+  }
+});
+
+test('AC-952-MASK-01 no collection without capture scope and a calibrated render profile',async()=>{
+  for(const change of [
+    ctx=>{delete ctx.worker.authorizeCapture;},
+    ctx=>{ctx.worker.authorizeCapture=()=>null;},
+    ctx=>{delete ctx.source.renderProfileId;},
+    ctx=>onRead(ctx.worker,r=>{r.renderProfileId='other';}),
+    ctx=>{ctx.worker.typeset=()=>null;},
+    ctx=>{const f=ctx.worker.typeset;ctx.worker.typeset=(...args)=>({...f(...args),renderProfileId:'stale'});},
+    ctx=>{const f=ctx.worker.authorizeCapture;ctx.worker.authorizeCapture=async(...args)=>({...await f(...args),extent:'crop-only'});},
+    ctx=>{const f=ctx.worker.authorizeCapture;ctx.worker.authorizeCapture=async(...args)=>({...await f(...args),readId:'stale'});},
+  ]){
+    const r=await contract(change);
+    assert.equal(r.ok,false);assert.equal(r.requests.length,0);assert.equal(r.jumps,0);assert.equal(r.views,0);
+  }
+});
+
+test('AC-952-MASK-02 blank, oversized, aliased templates and revocation during preflight prevent even the first capture',async()=>{
+  for(const change of [
+    ({worker})=>{worker.typeset=()=>({renderProfileId:'profile1',width:2,height:2,rgb:new Uint8Array(12)});},
+    ({worker})=>{const rgb=new Uint8Array(640*3*2);rgb[3]=1;
+      worker.typeset=()=>({renderProfileId:'profile1',width:640,height:2,rgb});},
+    ({worker})=>{const rgb=new Uint8Array(20).subarray(2,14);rgb[3]=1;
+      worker.typeset=()=>({renderProfileId:'profile1',width:2,height:2,rgb});},
+    ({worker})=>{const permit=worker.authorizeCapture;
+      worker.authorizeCapture=async(...args)=>{worker.authorize=()=>false;return permit(...args);};},
+  ]){
+    const r=await contract(change);
+    assert.equal(r.requests.length,0);
+    assert.equal(r.ok,false);
+  }
+});
+
+test('AC-952-MASK-02 recheck the scope and profile before the second capture',async()=>{
+  for(const change of [
+    ({worker})=>{const f=worker.authorizeCapture;worker.authorizeCapture=(...args)=>args[3]==='original'?null:f(...args);},
+    ({worker})=>onRead(worker,(r,i)=>{if(i===3)r.renderProfileId='changed';}),
+  ]){
+    const r=await contract(change);
+    assert.equal(r.ok,false);
+    assert.deepEqual([r.requests.length,r.jumps,r.views],[1,1,0]);
+  }
+});
+
+test('AC-952-SHORT-03 contradictory capture, tap or landing scopes never produce a view',async()=>{
+  for(const [change,count] of [
+    [({worker})=>{const f=worker.authorizeCapture;worker.authorizeCapture=async(...args)=>({...await f(...args),displayId:1});},0],
+    [({worker})=>{const f=worker.reserveAndJump;worker.reserveAndJump=async(...args)=>({...await f(...args),deviceId:'other'});},1],
+    [({worker})=>onRead(worker,(r,i)=>{landing(r,i);if(i===3)r.landing.roomId='other';}),1],
+    [({worker})=>onRead(worker,(r,i)=>{landing(r,i);if(i===4)r.landing.operationId='other';}),2],
+  ]){
+    const r=await contract(ctx=>{together(ctx,0);change(ctx);});
+    assert.equal(r.ok,false);assert.equal(r.views,0);assert.equal(r.requests.length,count);
   }
 });

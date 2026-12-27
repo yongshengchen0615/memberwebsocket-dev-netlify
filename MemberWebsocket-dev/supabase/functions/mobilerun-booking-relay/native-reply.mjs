@@ -342,28 +342,33 @@ export async function nativeOaJumpDigests(first,second,after1,after2,chat,refere
 
 // Temporary in-worker text for a comparison to the frozen sent digest.
 // A single screen is never authority to tap, store evidence or confirm.
-export function nativeQuotedBody(state,chat,reference){
+export function nativeQuotedBody(state,chat,reference,trackOriginal=false){
   if(!relayHeading({eventKind:'created',replyReference:reference}))return null;
-  const rows=readQuoteRows(state,chat,[{reference}],true,{seen:new WeakSet(),quoteOnly:true});
+  const rows=readQuoteRows(state,chat,[{reference}],true,{seen:new WeakSet(),quoteOnly:true,trackOriginal});
   return rows.length===1?rows[0].original:null;
 }
 
 // These are *outer* bounds on the text, not approved disclosure regions.
 // Require independent source and jump verification, then restrict the pixels
 // inside each box to verified lines before any display or private handoff.
-export function nativePairRegions(state,chat,reference,original,stage){
+// Only the four-read collector supplies the shared observation set. Keep
+// single-screen calls and the supervised trial on the old strict path.
+export function nativePairRegions(state,chat,reference,original,stage,observedNodes=null){
   if(stage!=='reply'&&stage!=='original')return null;
   const heading=relayHeading({eventKind:'created',replyReference:reference});
   if(!heading||!exactLine(original,heading.slice('預約識別碼：'.length,-2))||
      !original.startsWith(heading+'預約日期：')||!original.isWellFormed())return null;
   const quoteOnly=stage==='reply';
   const rows=readQuoteRows(state,chat,[{reference}],true,{
-    seen:new WeakSet(),quoteOnly,target:quoteOnly?null:{original},projectRegions:true,
+    seen:observedNodes??new WeakSet(),quoteOnly,target:quoteOnly?null:{original},projectRegions:true,
+    trackOriginal:observedNodes!==null,
   });
   if(rows.length!==1||rows[0].original!==original)return null;
-  const {frame,regions,point,reply}=rows[0];
+  const {frame,regions,point,reply,location,geometry,clipped}=rows[0];
   const {width,height}=state.device_context.screen_bounds;
-  return {width,height,frame,regions,point:point??null,...(quoteOnly?{replyText:reply}:{})};
+  const result={width,height,frame,regions,point:point??null,...(quoteOnly?{replyText:reply}:{})};
+  if(observedNodes)result.navigation={location,geometry,reply,clipped};
+  return result;
 }
 
 function pairParents(state,view,seen){
@@ -401,9 +406,9 @@ function oaList(node,parents){
   return parents.get(node);
 }
 
-function oaEvidence(view,parents,code,original,citation,{quoteOnly=false,projectRegions=false}){
+function oaEvidence(view,parents,code,original,citation,{quoteOnly=false,projectRegions=false,trackOriginal=false}){
   const {row,quote,anchor,reply}=citation??{};
-  const sent=quoteOnly?null:oaOriginal(view,code,original);
+  const sent=quoteOnly&&!trackOriginal?null:oaOriginal(view,code,original);
   if(!completeOaText(original)||(!quoteOnly&&!sent))return null;
   if(row&&(quote.children?.length!==1||quote.children[0]!==anchor||
      !['android.widget.LinearLayout','android.widget.TextView'].includes(quote.className)||
@@ -415,8 +420,8 @@ function oaEvidence(view,parents,code,original,citation,{quoteOnly=false,project
   if(!list||
      (sent&&row&&(sent.bounds.bottom>row.bounds.top||list!==oaList(row.node,parents))))return null;
 
-  // Even clipped or hidden duplicates make the original ambiguous. On the
-  // pre-jump page this also excludes a matching outgoing body anywhere.
+  // A co-visible body is exempt only when oaOriginal validated the unique
+  // full outgoing message. All other matches, even hidden copies, veto it.
   const body=sent?.texts[0],evidence=new Set([sent?.node,body,quote,anchor,reply]);
   if(view.nodes.some(n=>!evidence.has(n)&&[n.text,n.contentDescription].some(t=>
     typeof t==='string'&&t.includes(code))))return null;
@@ -448,10 +453,12 @@ function oaEvidence(view,parents,code,original,citation,{quoteOnly=false,project
   location.push(Boolean(sent?.node.contentDescription));
   const result={frame,location:JSON.stringify(location)};
   if(projectRegions){
-    result.regions=(quoteOnly?[anchor,reply]:[body]).map(n=>{
-      const {left,top,right,bottom}=n.boundsInScreen;
-      return {left,top,right,bottom};
-    });
+    const box=({boundsInScreen:{left,top,right,bottom}})=>({left,top,right,bottom});
+    result.regions=(quoteOnly?[anchor,reply]:[body]).map(box);
+    if(trackOriginal)result.geometry={
+      original:sent?[sent.node,body].map(box):null,
+      citation:row?[row.node,quote,anchor,reply].map(box):null,
+    };
   }
   if(quoteOnly){
     if(quote.isClickable!==true)return null;
