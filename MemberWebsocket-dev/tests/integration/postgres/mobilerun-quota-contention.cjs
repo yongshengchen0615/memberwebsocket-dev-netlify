@@ -1611,6 +1611,95 @@ test('PostgreSQL 17 AC-952-OA-JUMP a fresh owner decision for each one-shot nati
  await untouched();
 });
 
+// Transaction design probe only. These session-local rows model the proposed
+// lifecycle, not a deployed migration, trusted capture or delivery evidence.
+test('PostgreSQL 17 AC-952-BIND-DB: the first task binds once and stale evidence stays unreadable across sweep rollback',async t=>{
+ const {db}=await database();t.after(()=>db.close());
+ const a=await db.connect();
+ const rows=async(sql,args=[])=>(await a.query(sql,args)).rows;
+ const ids=async sql=>(await rows(sql)).map(r=>r.job);
+ const visible=()=>ids('select job from pg_temp.bind952_visible where tenant=1 order by job');
+ const stored=()=>ids('select job from pg_temp.bind952_evidence where tenant=1 order by job');
+ await a.query('begin');
+ try{
+  await a.query(`
+   create temp table bind952_jobs(
+    tenant int,job int,booking int,room int,epoch int not null,allowed boolean not null default true,
+    booking_status text not null default 'pending',delivery text not null default 'submitting',
+    check(booking_status in ('pending','confirmed','cancelled')),
+    primary key(tenant,job),unique(tenant,booking,room),
+    check(delivery in ('submitting','running','sent','review'))
+   ) on commit drop;
+   create temp table bind952_evidence(
+    tenant int,job int,epoch int not null,valid_until timestamptz not null,
+    comparison bytea not null check(octet_length(comparison)=32),
+    primary key(tenant,job),foreign key(tenant,job) references bind952_jobs(tenant,job)
+   ) on commit drop;
+   create temp view bind952_visible as
+    select e.tenant,e.job from bind952_evidence e join bind952_jobs j using(tenant,job)
+    where j.delivery='sent' and j.booking_status='pending' and j.allowed and j.epoch=e.epoch
+     and e.valid_until>clock_timestamp();
+   insert into bind952_jobs(tenant,job,booking,room,epoch) values
+    (1,1,11,1,1),(1,2,11,2,1),(2,1,11,1,1),(1,3,12,1,1),
+    (1,4,13,1,1),(1,5,14,1,1),(1,6,15,1,1),(1,7,16,1,1),(1,8,11,3,1);
+   update bind952_jobs set delivery='review' where job=7;`);
+  // A fixed placeholder only checks storage shape. A repeated task update
+  // cannot reinsert an expired binding or renew the original deadline.
+  const receipt=()=>rows(`
+   with submitted as (
+    update pg_temp.bind952_jobs set delivery='running'
+    where delivery='submitting'
+    returning tenant,job,epoch,allowed,booking_status
+   )
+   insert into pg_temp.bind952_evidence(tenant,job,epoch,valid_until,comparison)
+    select tenant,job,epoch,clock_timestamp()+interval '5 minutes',decode(repeat('ab',32),'hex')
+    from submitted where allowed and booking_status='pending' returning tenant,job`);
+  const sweep=()=>ids(`
+   with removed as (
+    delete from pg_temp.bind952_evidence e where not exists(
+     select 1 from pg_temp.bind952_jobs j where j.tenant=e.tenant and j.job=e.job
+      and j.delivery in ('running','sent') and j.booking_status='pending' and j.allowed
+      and j.epoch=e.epoch and e.valid_until>clock_timestamp())
+    returning tenant,job
+   ) select job from removed where tenant=1 order by job`);
+  assert.equal((await receipt()).length,8);
+  assert.deepEqual(await visible(),[]);
+  assert.deepEqual(await sweep(),[]);
+  await a.query("update pg_temp.bind952_jobs set delivery='sent' where delivery='running' and job<>6");
+  assert.deepEqual(await receipt(),[]);
+  assert.deepEqual(await visible(),[1,2,3,4,5,8]);
+  // Revoke one room, rotate another route and expire exactly at the boundary.
+  await a.query(`
+   update pg_temp.bind952_jobs set allowed=false where tenant=1 and room=1 and booking=11;
+   update pg_temp.bind952_jobs set epoch=2 where tenant=1 and job=4;
+   update pg_temp.bind952_evidence set valid_until=clock_timestamp() where tenant=1 and job=5;`);
+  assert.deepEqual(await visible(),[2,3,8]);
+  await a.query('savepoint cleanup');
+  assert.deepEqual(await sweep(),[1,4,5]);
+  await a.query('rollback to savepoint cleanup');
+  assert.deepEqual(await stored(),[1,2,3,4,5,6,8]);
+  assert.deepEqual(await visible(),[2,3,8]);
+  assert.deepEqual(await sweep(),[1,4,5]);
+  // Cancellation and confirmation consume all rooms of the same booking.
+  for(const [booking,status,removed] of [[11,'cancelled',[2,8]],[12,'confirmed',[3]]]){
+   await a.query('update pg_temp.bind952_jobs set booking_status=$2 where tenant=1 and booking=$1',[booking,status]);
+   assert.ok(!(await visible()).some(id=>removed.includes(id)));
+   assert.deepEqual(await sweep(),removed);
+  }
+  assert.deepEqual(await receipt(),[]);
+  assert.deepEqual(await stored(),[6]);
+  assert.deepEqual(await visible(),[]);
+  await a.query("update pg_temp.bind952_jobs set allowed=false where tenant=1 and job=6");
+  assert.deepEqual(await sweep(),[6]);
+  assert.deepEqual(await receipt(),[]);
+  assert.deepEqual(await stored(),[]);
+  assert.deepEqual(await ids('select job from pg_temp.bind952_visible where tenant=2'),[1]);
+  assert.deepEqual(await ids("select job from pg_temp.bind952_jobs where delivery='running'"),[6]);
+  assert.deepEqual(await ids("select job from pg_temp.bind952_jobs where delivery='review'"),[7]);
+  assert.equal((await rows("select job from pg_temp.bind952_jobs where delivery='sent'")).length,7);
+ }finally{await a.query('rollback');}
+});
+
 test('PostgreSQL 17 AC-952-OA-RETENTION idle tick removes stale comparison data and expired dry receipts without another witness',async t=>{
  const {a,b,q,jobs,observed,witness,begin,finish,approve,untouched}=await supervisedOaFixture(t,3);
  const tick=()=>a.query('select platform_private.mobilerun_relay_tick_when_needed()');
