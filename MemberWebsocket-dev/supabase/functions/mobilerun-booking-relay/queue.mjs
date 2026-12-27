@@ -28,16 +28,20 @@ export function formatRelayBooking(booking,{allowContact=false,allowNotes=false,
 
 // Freeze the exact #895 input before handing it to the phone. It identifies
 // submitted content only, never delivery, the native room or a confirmation.
-async function submissionFingerprint(entry,body) {
+async function submissionFingerprint(entry,body,queue,lease) {
   const {booking,bookingId,destination,eventKind}=entry;
-  if(entry.frontdeskFormat!==true||entry.ordinaryFormat!==true||eventKind!=='created'||
+  if(typeof queue.capturePermit!=='function'||entry.dispatchLease!==lease||!entry.id||
+    entry.frontdeskFormat!==true||entry.ordinaryFormat!==true||eventKind!=='created'||
     booking.eventKind!==eventKind||!bookingId||!destination)return null;
   const {replyReference,bookingDate,startTime}=booking;
   const heading=relayHeading(booking);
   const displayCode=heading?.match(/^預約識別碼：([0-9a-f]{10})\n\n$/)?.[1];
   if(!displayCode||!body.startsWith(heading+'預約日期：'+bookingDate+'\n預約時間：'+startTime+'\n'))return null;
+  // Resolve authority per claimed job before hashing. Never attach it to the phone entry.
+  const capturePermit=await queue.capturePermit(lease,entry.id);
+  if(typeof capturePermit!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(capturePermit))return null;
   const messageSha256=await relayTextSha256(body);
-  return {bookingId,destination,eventKind,replyReference,displayCode,bookingDate,startTime,messageSha256};
+  return {bookingId,destination,eventKind,replyReference,displayCode,bookingDate,startTime,messageSha256,capturePermit};
 }
 
 export function classifyRelayTask(job,task) {
@@ -119,7 +123,7 @@ export async function relayTick({queue,phone,onReceiptDiagnostic,onQueueWait,onW
     try{
       // Missing optional evidence must not break ordinary forwarding. Never
       // retry the task write or attach a digest after an uncertain outcome.
-      const submission=await submissionFingerprint(entry,body).catch(()=>null);
+      const submission=await submissionFingerprint(entry,body,queue,lease).catch(()=>null);
       const taskId=await phone.submit(entry,body);
       if(!taskId)throw Error('RELAY_UNKNOWN_SUBMISSION');
       const recorded=submission?await queue.recordTask(lease,entry.id,taskId,submission)

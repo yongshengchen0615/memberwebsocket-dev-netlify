@@ -1271,6 +1271,7 @@ async function supervisedOaFixture(t,size,reminders){
  await db.exec(migrate('20261227102000_mobilerun_oa_preserve_reminders.sql'));
  await db.exec(migrate('20261227102200_mobilerun_oa_native_jump.sql'));
  await db.exec(migrate('20261227115700_mobilerun_oa_retention.sql'));
+ await db.exec(migrate('20261227121600_mobilerun_oa_capture_scope.sql'));
  if(reminders)await installOaReminderFixture(db);
  await a.query(`insert into ${schema}.members(id,line_user_id) values($1,$2)`,[member,recipient]);
  const {nativeBatch}=require('../../fixtures/mobilerun-native-quote.cjs');
@@ -1285,6 +1286,9 @@ async function supervisedOaFixture(t,size,reminders){
    :await q(a,`insert into ${schema}.bookings(id,status,member_id) values($1,'pending',$2) returning updated_at v`,[bookingId,member]);
   assert.equal(await q(a,"select platform_private.mobilerun_relay_enqueue_snapshot($1,$2,$3,'created',$4,false) v",
     [tenant,bookingId,version,facts]),true);
+  const queued=await q(a,"select id v from platform_private.mobilerun_booking_relay_jobs where booking_id=$1 and route_mode='dedicated'",[bookingId]);
+  const permit=await q(a,"select platform_private.mobilerun_oa_arm_capture($1,$2,$3,$4,$5) v",[root,tenant,queued,bookingId,recipient]);
+  assert.ok(permit);
   sender??=await orderedWorker(fixture,bookingId);
   const job=await sender.next();
   assert.equal(job.bookingId,bookingId);
@@ -1295,14 +1299,16 @@ async function supervisedOaFixture(t,size,reminders){
   const reference=row.reply_reference;
   const {sources}=await nativeBatch(1,room,[reference]);
   const messageSha256=require('node:crypto').createHash('sha256').update(sources[0].original).digest('hex');
-  const input={bookingId,destination:room,eventKind:'created',replyReference:reference,
+  const capturePermit=await q(b,"select public.mobilerun_relay_capture_permit($1,$2,$3) v",[tenant,sender.lease,job.id]);
+  assert.equal(capturePermit,permit);
+  const input={capturePermit,bookingId,destination:room,eventKind:'created',replyReference:reference,
     displayCode:reference.replaceAll('-','').slice(0,10),...facts,messageSha256};
   assert.equal(await q(a,'select public.mobilerun_relay_record_submission($1,$2,$3,$4,$5) v',
     [tenant,sender.lease,job.id,'synthetic-'+job.id,input]),true);
   assert.equal(await q(a,"select public.mobilerun_relay_record_outcome($1,$2,$3,'sent',null) v",[tenant,sender.lease,job.id]),true);
   jobs.push(job.id);bookings.push(bookingId);observed.push({reference,messageSha256});
  }
- assert.equal(await worker(a,'release',sender.lease),true);
+ if(sender)assert.equal(await worker(a,'release',sender.lease),true);
  const device=crypto.randomUUID(),oa='@synthetic';
  const witness=(actor=root,ids=jobs)=>q(a,'select platform_private.mobilerun_oa_witness($1,$2,$3,$4,$5,$6,$7,$8) v',
    [actor,device,tenant,destination,epoch,oa,ids,recipient]);
@@ -1318,7 +1324,7 @@ async function supervisedOaFixture(t,size,reminders){
   assert.equal(await q(a,`select count(*)::int v from ${schema}.booking_audit_events where action='BOOKING_CONFIRMED'`),0);
   assert.equal(await q(a,`select count(*)::int v from ${schema}.notice_outbox`),0);
  };
- return {a,b,peer,q,room,device,recipient,jobs,bookings,observed,witness,approve,begin,live,finish,untouched};
+ return {fixture,a,b,peer,q,room,device,recipient,jobs,bookings,observed,witness,approve,begin,live,finish,untouched};
 }
 
 // Bind the shipped reminder sync/dispatch guard to this disposable tenant
@@ -1708,4 +1714,109 @@ test('PostgreSQL 17 AC-952-OA-RETENTION stalled observation and locked stale job
  assert.equal(await q(a,'select lease_id v from platform_private.mobilerun_booking_relay_lanes where tenant_id=$1',[tenant]),lease);
  assert.equal(await q(a,'select count(*)::int v from net.calls'),0);
  await untouched();
+});
+
+test('PostgreSQL 17 AC-952-OA-CAPTURE one approved job only, same tenant, recipient, worker and destination', async t=>{
+ const {a,b,q,room,recipient,fixture}=await supervisedOaFixture(t,0);
+ const scope='platform_private.mobilerun_oa_capture';
+ const arm='platform_private.mobilerun_oa_arm_capture';
+ const revoke='platform_private.mobilerun_oa_disarm_capture';
+ const read='public.mobilerun_relay_capture_permit';
+ const can=(role,fn)=>q(a,"select has_function_privilege($1,$2,'execute') v",[role,fn]);
+ for(const role of ['anon','authenticated','service_role']){
+  assert.equal(await q(a,"select has_table_privilege($1,$2,'select,insert,update,delete') v",[role,scope]),false);
+  for(const fn of [arm+'(text,uuid,uuid,uuid,text)',revoke+'(text,uuid)',
+    'platform_private.mobilerun_oa_capture_valid(platform_private.mobilerun_oa_capture,text)'])
+   assert.equal(await can(role,fn),false);
+  assert.equal(await can(role,read+'(uuid,uuid,uuid)'),role==='service_role');
+ }
+ const member=await q(a,`select id v from ${schema}.members where line_user_id=$1`,[recipient]);
+ const selectJob=async()=>{
+  const booking=crypto.randomUUID(),facts={bookingDate:'2030-01-20',startTime:'12:20'};
+  const version=await q(a,`insert into ${schema}.bookings(id,status,member_id) values($1,'pending',$2) returning updated_at v`,[booking,member]);
+  assert.equal(await q(a,"select platform_private.mobilerun_relay_enqueue_snapshot($1,$2,$3,'created',$4,false) v",
+    [tenant,booking,version,facts]),true);
+  const job=await q(a,'select id v from platform_private.mobilerun_booking_relay_jobs where booking_id=$1 and route_mode=\'dedicated\'',[booking]);
+  const ref=await q(a,'select reply_reference v from platform_private.mobilerun_dispatch_events where booking_id=$1',[booking]);
+  const issue=(to=recipient,bid=booking)=>q(a,`select ${arm}($1,$2,$3,$4,$5) v`,[root,tenant,job,bid,to]);
+  return {job,booking,issue,body:{bookingId:booking,destination:room,eventKind:'created',replyReference:ref,
+    displayCode:ref.replaceAll('-','').slice(0,10),...facts,messageSha256:'1'.repeat(64)}};
+ };
+ const revokeOne=permit=>q(a,`select ${revoke}($1,$2) v`,[root,permit]);
+ const count=()=>q(a,`select count(*)::int v from ${scope}`);
+ const first=await selectJob(),second=await selectJob();
+ assert.equal(await second.issue('U'+'a'.repeat(32)),null);
+ assert.equal(await second.issue(recipient,first.booking),null);
+ const permit=await second.issue();
+ assert.ok(permit);
+ assert.equal(await first.issue(),null);
+ const sender=await orderedWorker(fixture,first.booking);
+ const peek=(entry,lease=sender.lease)=>q(b,`select ${read}($1,$2,$3) v`,[tenant,lease,entry.job]);
+ const claim=async entry=>{
+  assert.equal((await sender.next()).id,entry.job);
+  assert.equal(await q(b,'select public.mobilerun_relay_authorize_dispatch($1,$2,$3,$4,true) v',[tenant,sender.lease,entry.job,room]),true);
+ };
+ const submit=async(entry,grant,expected)=>{
+  const task='synthetic-'+entry.job;
+  const record=()=>q(b,'select public.mobilerun_relay_record_submission($1,$2,$3,$4,$5) v',
+   [tenant,sender.lease,entry.job,task,{...entry.body,capturePermit:grant}]);
+  assert.equal(await record(),true);
+  assert.equal(await q(b,"select public.mobilerun_relay_record_outcome($1,$2,$3,'sent',null) v",[tenant,sender.lease,entry.job]),true);
+  assert.equal(await record(),false);
+  assert.equal(await peek(entry),null);
+  assert.equal(await entry.issue(),null);
+  assert.deepEqual((await a.query('select status,provider_task_id,submission_binding is not null bound from platform_private.mobilerun_booking_relay_jobs where id=$1',[entry.job])).rows[0],
+   {status:'sent',provider_task_id:task,bound:expected});
+ };
+ await claim(first);
+ assert.equal(await peek(first),null);
+ assert.equal(await peek(second),null);
+ await submit(first,permit,false);
+ assert.equal(await count(),1);
+ await claim(second);
+ assert.equal(await peek(second,crypto.randomUUID()),null);
+ assert.equal(await peek(second),permit);
+ await submit(second,permit,true);
+ assert.equal(await count(),0);
+ for(const mode of ['revoke','expire','mismatch','recipient']){
+  const next=await selectJob(),token=await next.issue();
+  assert.ok(token);
+  await claim(next);
+  assert.equal(await peek(next),token);
+  if(mode==='revoke'){
+   assert.equal(await revokeOne(permit),false);
+   assert.equal(await revokeOne(token),true);
+  }
+  if(mode==='expire')await a.query(`update ${scope} set expires_at=clock_timestamp()`);
+  if(mode==='recipient')await a.query(`update ${schema}.members set line_user_id=$1`,['U'+'c'.repeat(32)]);
+  if(mode!=='mismatch')assert.equal(await peek(next),null);
+  await submit(next,mode==='mismatch'?permit:token,false);
+  assert.equal(await count(),0);
+ }
+ await a.query(`update ${schema}.members set line_user_id=$1`,[recipient]);
+ const last=await selectJob();
+ assert.ok(await last.issue());
+ await a.query(`update ${scope} set expires_at=clock_timestamp()`);
+ await a.query('select platform_private.mobilerun_oa_prune()');
+ assert.equal(await count(),0);
+ assert.equal(await q(a,`select count(*)::int v from ${schema}.notice_outbox`),0);
+});
+
+// A designated recipient must also be eligible under the actual notification
+// policy. A valid quote cannot substitute for a suppressed confirmation notice.
+test('PostgreSQL 17 AC-952-OA-CAPTURE test-member outbox suppression rolls the entire confirmation back',async t=>{
+ const {fixture:{db},a,b,q,witness,approve,begin,finish,untouched}=await supervisedOaFixture(t,1);
+ const policy=migrate('20260920161928_test_member_line_notification_boundary.sql');
+ const boundary=policy.indexOf('create or replace function booking_notifications.prevent_test_member_outbox()');
+ assert.ok(boundary>0);
+ await db.exec(`alter table ${schema}.members add column is_test_account boolean not null default true;`);
+ await db.exec(policy.slice(boundary).replaceAll('booking_notifications.',schema+'.notice_').replaceAll('public.',schema+'.'));
+ const dry=await witness();
+ const read=await begin(dry);
+ assert.deepEqual(await finish(b,dry,read.lease),{matched:1,confirmed:0});
+ const permit=await approve(dry);
+ const {lease}=await begin(permit,true);
+ assert.deepEqual(await finish(b,permit,lease),{matched:0,confirmed:0});
+ await untouched();
+ assert.equal(await q(a,'select count(*)::int v from net.calls'),0);
 });
