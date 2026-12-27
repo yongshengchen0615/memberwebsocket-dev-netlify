@@ -131,6 +131,7 @@
       closeAppointmentModal(true);
     });
 
+    window.addEventListener('business:features-changed',renderDateFilter);
     window.addEventListener('booking:restriction-changed',event=>{
       if(event.detail?.restricted&&!event.detail?.editing){
         const focus=document.activeElement;
@@ -717,6 +718,26 @@
     return [...roster.filter(t=>t.technicianId===primary),...roster.filter(t=>t.technicianId!==primary)];
   }
 
+  function renderDateStaffBenefitNote(choices) {
+    const group = choices.querySelector('[data-date-staff-group="activity"]');
+    if (!group) return;
+    const labels = [['calendar','活動優惠'],['events','票券'],['points','集點權益']]
+      .filter(([feature])=>window.BusinessContext?.allows?.(feature)!==false)
+      .map(([,label])=>label);
+    const benefitNames = labels.length>1 ? labels.slice(0,-1).join('、')+'及'+labels.at(-1) : labels[0];
+    let note = group.querySelector('.booking-date-technician-benefit-note');
+    if (!benefitNames) { note?.remove(); return; }
+    // The note explains existing benefit eligibility; it does not change the
+    // selected technicians or the member's optional-primary booking policy.
+    const text = '須預約活動專屬技師，才可使用'+benefitNames+'。';
+    if (!note) {
+      note = document.createElement('p');
+      note.className = 'booking-date-technician-benefit-note';
+      group.insertBefore(note, group.querySelector('.booking-date-technician-track'));
+    }
+    if (note.textContent!==text) note.textContent=text;
+  }
+
   function renderDateFilter() {
     if (!els.bookingDateTechnicianFilter || !els.bookingDateTechnicianChoices) return;
     const roster=visibleDateFilterRoster();
@@ -777,6 +798,7 @@
         choices.replaceChildren(...sections);
       }else choices.replaceChildren(...roster.map(makeLabel));
     }
+    renderDateStaffBenefitNote(choices);
     for (const input of els.bookingDateTechnicianChoices.querySelectorAll('input')) {
       const displayOnly=input.dataset.displayOnly==='true';
       input.checked = !displayOnly&&(input.value===primary||state.dateFilterSelected.has(input.value));
