@@ -59,7 +59,7 @@ export function evidence(scope,result){
     result:isOaConfirmation(result.replyText)?'confirmed':'review'};
 }
 
-export function recognitionWorker({request,worker,deviceHint=false}){
+export function recognitionWorker({request,worker,deviceId,deviceHint=false}){
   if(typeof request!=='function')return null;
   return {
     record:(lease,jobId,taskId,replyReference,messageSha256)=>
@@ -78,14 +78,28 @@ export function recognitionWorker({request,worker,deviceHint=false}){
     },
     async idle(lease,phase,phone){
       if(phase==='off'){
-        if(deviceHint||await worker(lease,'start')!==true)return null;
+        if(deviceHint)return null;
+        // Preflight uses no screen or member data. Even a previously sealed
+        // origin is insufficient to boot after loss of reader capability.
+        const ready=await request('ready',{deviceId},2500).catch(()=>null);
+        if(!deviceId||ready?.deviceId!==deviceId||ready?.available!==true){
+          await worker(lease,'suspend');
+          return null;
+        }
+        if(await worker(lease,'start')!==true)return null;
         await phone.resume();
         return 'resume';
       }
       // One operation per lease. The existing dispatcher selects the next
       // eligible tenant. A timeout never repeats a tap or starts a second one.
       const scope=await worker(lease,'claim');
-      if(!scope)return null;
+      if(!scope){
+        // Reconcile a completed cycle on the first safe tick after an
+        // uncertain read. SQL still excludes any in-flight operation.
+        if(await worker(lease,'stop')!==true)return null;
+        await phone.stop();
+        return 'reserve_stop';
+      }
       const remaining=Math.min(16500,Date.parse(scope.expiresAt)-Date.now()-1000);
       let response=null;
       if(remaining>0){
@@ -93,10 +107,11 @@ export function recognitionWorker({request,worker,deviceHint=false}){
       }
       // If the response was lost the remote device may still be in use.
       // SQL fences the entire device until this operation's short deadline.
-      if(!response)return 'recognition_unresolved';
+      if(!['observed','blocked'].includes(response?.status))return 'recognition_unresolved';
       try{await worker(lease,'finish',scope.jobId,evidence(scope,response));}catch{/* no retry */}
       const device=await phone.status();
-      if(device?.state==='ready'&&device.busy===false&&await worker(lease,'stop')===true){
+      if(device?.state==='ready'&&device.busy===false&&
+        await worker(lease,'stop',scope.jobId,{operationId:scope.operationId})===true){
         await phone.stop();
         return 'reserve_stop';
       }

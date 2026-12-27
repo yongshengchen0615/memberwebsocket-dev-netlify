@@ -47,8 +47,10 @@ module.exports=async function cycle(){
     {reference:'abc1234567'},{tenantId:crypto.randomUUID()},{routeEpoch:crypto.randomUUID()}]){
    assert.equal(await worker(lease,'seal',job,{...receipt,...bad}),false);
   }
+  let cancelDuringRead=false,ready=true;
   const seen=[];
   const request=async(action,p)=>{
+   if(action==='ready')return {deviceId:scope.deviceId,available:ready};
    if(action==='receipt')return receipt;
    seen.push(p);
    if(seen.length===1)return {status:'blocked'};
@@ -60,9 +62,14 @@ module.exports=async function cycle(){
     replyText:'已幫你訂好',replyId:'incoming'};
    assert.equal(await worker(queue.lease,'finish',job,{...observation,roomId:'another',result:'confirmed'}),null);
    assert.equal(await worker(lease,'finish',job,{...observation,result:'confirmed'}),null);
+   if(cancelDuringRead){
+    await db.query(`update ${s}.bookings set cancellation_requested_at=now(),cancellation_requested_by=$2,cancellation_source_status=status where id=$1`,[booking,memberLine]);
+    assert.equal(await worker(queue.lease,'stop',job,{operationId:crypto.randomUUID()}),false);
+    assert.equal(await one(`select count(*)::int v from ${origins} where deadline>clock_timestamp()`),1);
+   }
    return observation;
   };
-  const recognition=recognitionWorker({request,worker});
+  const recognition=recognitionWorker({request,worker,deviceId:scope.deviceId});
   await recognition.receipt(lease,job,taskId);
   assert.equal(await worker(lease,'seal',job,receipt),null);
   assert.equal(await one('select platform_private.mobilerun_relay_stop_blocked() v'),true);
@@ -94,6 +101,24 @@ module.exports=async function cycle(){
   await db.query(`update ${s}.bookings set cancellation_requested_at=now(),cancellation_requested_by=$2,cancellation_source_status=status where id=$1`,[booking,memberLine]);
   assert.equal(await next(),null,'cancellation before start prevents recognition boot');
   await db.exec('rollback');
+  await db.exec('begin');
+  ready=false;
+  assert.equal(await tick(),'wait');
+  assert.equal((await h.settings()).ready,false);
+  assert.deepEqual(actions,['stop']);
+  await db.exec('rollback');
+  ready=true;
+  await db.exec('begin');
+  cancelDuringRead=true;
+  assert.equal(await tick(),'resume');
+  assert.equal(await tick(),'reserve_stop','cancellation after the signed read still permits an immediate safe stop');
+  assert.deepEqual(actions,['stop','start','stop']);
+  assert.equal(await notices(),0);
+  assert.equal((await h.state(booking)).status,'pending');
+  assert.equal(await one(`select count(*)::int v from ${origins} where deadline>clock_timestamp()`),0);
+  await db.exec('rollback');
+  cancelDuringRead=false;
+  actions.splice(1);
   assert.equal(await tick(),'resume');
   assert.equal(await tick(),'reserve_stop');
   assert.equal(await notices(),1);

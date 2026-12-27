@@ -50,7 +50,9 @@ OpenCV 只在已遮蔽的單行內取字，PaddleOCR 以完整字典 CTC 解碼�
 `processor.application` 為可掛到既有受保護 Python 程序的 WSGI handler。此分支沒有建立服務、主機、金鑰、排程、公開網址或外部帳號。沒有找到現有獲准的執行點或可信資料來源，所以預設未接通。請勿先啟用、開機或請會員下單。
 
 1. 現有 TEST 轉傳 worker 依原排程讀取 `mobilerun_relay_next_work`。預約與取消優先。只有在商家設定、平台短期授權、當前有效授權房和執行點都具備時，才會為新增預約保留核對值。原文不進入新資料表。先用任務號獨立查核正式送件時的不可變回執，核對送件時間、內容摘要、路由和真實原件。一般轉傳的任務結果沒有這些欄位，舊資料不回填。
-2. `source.lookup(task_id)` 必須從**原始送件當下**的受信來源讀得 tenantId、jobId、taskId、deviceId、destinationId、routeEpoch、reference、accountId、roomId、nativeId、receiptId、direction、sentAt 與完整原文 messageSha256。來源不得從待確認畫面推回送件證明。每筆操作須由 `source.begin` 以 operationId 原子去重，確認未過期且同一裝置無其他操作。重讀時經 `current` 重核，點擊前再經 `reserve`。資料格式與請求參見 processor.py。任何一項缺漏均不核准。每個預約、每次開機至多嘗試一次，每房一輪最多 20 筆，未檢查優先。
+2. 每次因辨識單獨冷開機之前，`source.available(device_id)` 須於不觸碰裝置、不取用商家資料的條件下證明服務、可信帳本與遮蔽能力就緒。預檢失敗會撤銷平台時段，保留原轉傳。
+
+   `source.lookup(task_id)` 必須從**原始送件當下**的受信來源讀得 tenantId、jobId、taskId、deviceId、destinationId、routeEpoch、reference、accountId、roomId、nativeId、receiptId、direction、sentAt 與完整原文 messageSha256。來源不得從待確認畫面推回送件證明。每筆操作須由 `source.begin` 以 operationId 原子去重，確認未過期且同一裝置無其他操作。重讀時經 `current` 重核，點擊前再經 `reserve`。資料格式與請求參見 processor.py。任何一項缺漏均不核准。每個預約、每次開機至多嘗試一次，每房一輪最多 20 筆，未檢查優先。
 3. 只允許預先核准的私有 HTTPS 位址 `MOBILERUN_TEST_READER_URL`，固定路徑 `/internal/line-reply`。禁止公開暴露、重導、記錄 request/response body、跨環境共用資料或將 Supabase 金鑰交給 reader。服務須具備既有 TEST 裝置 SDK 權限與私有、限定用途的 32-byte reader key。由原 worker secret 作為 HMAC-SHA256 的 key，UTF-8 的 `bmwhojszsnxliekkhrka/952/v1` 作為訊息，僅將所得二進位值提供給受保護的 handler。此處未取得或寫入任何金鑰。
 4. SQL `recognition_until` 預設空白，無瀏覽器啟用權。Dot 先審查 TEST 執行點、來源、隔離、費用和同版完整測試，再依既有授權程序決定是否開放有期限的實測。任何必要的新資源或授權須另核准。資料處理僅限 TEST 同店有效路由，授權內保留未核實的內容核對值最長 10 分鐘，核實即清除。原件代碼最多保留 25 小時以容納最長 1440 分鐘間隔，受執行窗口及既有授權期限限制。雙圖僅原始總管理員可按需檢視，2 分鐘失效，純狀態紀錄最近 7 天最多 20 筆。清理由原有排程觸發。一般管理端只顯示已確認且 LINE 已受理通知的兩個時間。受理不表示已讀。
 5. 撤回先停用私有平台執行窗口和商家辨識，待既有操作到期或結束，查核轉傳與手機狀態。再撤回 reader 路由及 Edge／前端版本，保留既有確認、通知與稽核。SQL 如需撤回，由 Dot 用前向遷移還原排程鉤子及設定投影，停用新 RPC，切勿重放通知或重送歷史訂單。無正式發布授權。

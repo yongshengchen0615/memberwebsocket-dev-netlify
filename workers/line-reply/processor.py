@@ -24,6 +24,9 @@ DENIED = {'status': 'blocked', 'reason': 'origin_unavailable'}
 def _process(action, scope, source, api_key, reader):
     if source is None or type(scope) is not dict or scope.get('deviceId') != DEVICE:
         return DENIED
+    if action == 'ready' and set(scope) == {'deviceId'}:
+        # The source checks its private capabilities without reading a phone.
+        return {'deviceId': DEVICE, 'available': source.available(DEVICE) is True}
     if not all(type(scope.get(k)) is str and OPAQUE.fullmatch(scope[k]) for k in BASE):
         return DENIED
     if not re.fullmatch('[a-f0-9]{10}', scope['reference']):
@@ -69,7 +72,7 @@ def application(*, reader_key: bytes, api_key: str, reader, source=None):
             msg = json.loads(raw)
             if (set(msg) != {'id', 'issued', 'action', 'scope'} or UUID(msg['id']).version != 4
                     or str(UUID(msg['id'])) != msg['id'] or type(msg['issued']) is not int
-                    or abs(time.time()*1000-msg['issued']) > 5000 or msg['action'] not in ('receipt', 'observe')):
+                    or abs(time.time()*1000-msg['issued']) > 5000 or msg['action'] not in ('ready', 'receipt', 'observe')):
                 raise ValueError
         except Exception:
             start_response('403 Forbidden', headers)

@@ -24,6 +24,8 @@ test('AC-952-BRIDGE protected adapter, SDK boundary, inference and Edge classifi
  };
  const request=recognitionTransport('https://test.invalid/internal/line-reply','fixture-'.repeat(5),send);
  assert.deepEqual(await request('receipt',base,2000),ledger);
+ assert.deepEqual(await request('ready',{deviceId:base.deviceId},2500),{deviceId:base.deviceId,available:true});
+ permit.expiresAt=new Date(Date.now()+17900).toISOString();
  const result=await request('observe',permit,16000);
  assert.equal(result?.status,'observed',result?.reason);
  assert.equal(evidence(permit,result).result,'confirmed');

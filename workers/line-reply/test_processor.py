@@ -19,6 +19,7 @@ def main():
     args = payload['input']
     ledger = payload['ledger']
     source = Synthetic(payload['permit'])
+    source.available = lambda device: device == ledger['deviceId']
     source.lookup = lambda task: ledger if task == ledger['taskId'] else None
     source.begin = lambda permit: permit == source.scope
     reader = Reader(Path(os.environ['LINE_OCR_MODEL']))

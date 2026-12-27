@@ -149,6 +149,15 @@ begin
  select recognition_until,phone_cycle into expiry,cyc from platform_private.mobilerun_reply_runtime
   where singleton and cycle_managed for share;
  if p_action='stop' then
+  -- The signed reader finished, even if a cancellation, revocation or
+  -- changed booking correctly denied the business transaction. Release
+  -- only this lease's exact operation. A lost reply never enters this path.
+  if p_job is not null and l.phase='owned' and cyc is not null then
+   update platform_private.mobilerun_recognition_origins
+    set operation=null,lease=null,deadline=null
+    where job_id=p_job and tenant_id=p_tenant and cycle=cyc and lease=p_lease
+     and operation::text=p_data->>'operationId';
+  end if;
   if l.phase<>'owned' or cyc is null or not exists(select 1 from platform_private.mobilerun_recognition_origins where cycle=cyc)
    or platform_private.mobilerun_relay_stop_blocked() then return 'false';end if;
   update platform_private.mobilerun_booking_relay_lanes set phase='stopping' where tenant_id=p_tenant;
