@@ -340,6 +340,32 @@ export async function nativeOaJumpDigests(first,second,after1,after2,chat,refere
     (r.reply===undefined||(r.reply===target.reply&&r.clipped===target.clipped))));
 }
 
+// Temporary in-worker text for a comparison to the frozen sent digest.
+// A single screen is never authority to tap, store evidence or confirm.
+export function nativeQuotedBody(state,chat,reference){
+  if(!relayHeading({eventKind:'created',replyReference:reference}))return null;
+  const rows=readQuoteRows(state,chat,[{reference}],true,{seen:new WeakSet(),quoteOnly:true});
+  return rows.length===1?rows[0].original:null;
+}
+
+// These are *outer* bounds on the text, not approved disclosure regions.
+// Require independent source and jump verification, then restrict the pixels
+// inside each box to verified lines before any display or private handoff.
+export function nativePairRegions(state,chat,reference,original,stage){
+  if(stage!=='reply'&&stage!=='original')return null;
+  const heading=relayHeading({eventKind:'created',replyReference:reference});
+  if(!heading||!exactLine(original,heading.slice('預約識別碼：'.length,-2))||
+     !original.startsWith(heading+'預約日期：')||!original.isWellFormed())return null;
+  const quoteOnly=stage==='reply';
+  const rows=readQuoteRows(state,chat,[{reference}],true,{
+    seen:new WeakSet(),quoteOnly,target:quoteOnly?null:{original},projectRegions:true,
+  });
+  if(rows.length!==1||rows[0].original!==original)return null;
+  const {frame,regions,point,reply}=rows[0];
+  const {width,height}=state.device_context.screen_bounds;
+  return {width,height,frame,regions,point:point??null,...(quoteOnly?{replyText:reply}:{})};
+}
+
 function pairParents(state,view,seen){
   if(state.truncated||state.hasMore||state.nodes!=null)return null;
   const parents=new Map();
@@ -375,7 +401,7 @@ function oaList(node,parents){
   return parents.get(node);
 }
 
-function oaEvidence(view,parents,code,original,citation,quoteOnly=false){
+function oaEvidence(view,parents,code,original,citation,{quoteOnly=false,projectRegions=false}){
   const {row,quote,anchor,reply}=citation??{};
   const sent=quoteOnly?null:oaOriginal(view,code,original);
   if(!completeOaText(original)||(!quoteOnly&&!sent))return null;
@@ -421,6 +447,12 @@ function oaEvidence(view,parents,code,original,citation,quoteOnly=false){
   }
   location.push(Boolean(sent?.node.contentDescription));
   const result={frame,location:JSON.stringify(location)};
+  if(projectRegions){
+    result.regions=(quoteOnly?[anchor,reply]:[body]).map(n=>{
+      const {left,top,right,bottom}=n.boundsInScreen;
+      return {left,top,right,bottom};
+    });
+  }
   if(quoteOnly){
     if(quote.isClickable!==true)return null;
     const q=quote.boundsInScreen,c=anchor.boundsInScreen;
@@ -474,7 +506,7 @@ function readQuoteRows(state,chat,sources,observe,pairReads){
       // The quote has left the viewport. A hidden or detached copy still
       // disqualifies this landing in oaEvidence's duplicate check.
       const {original}=pairReads.target;
-      const proof=oaEvidence(view,parents,code,original,null);
+      const proof=oaEvidence(view,parents,code,original,null,pairReads);
       if(proof)matches.push({reference,original,...proof});
       continue;
     }
@@ -512,7 +544,7 @@ function readQuoteRows(state,chat,sources,observe,pairReads){
         !validArea(b)||intersects(b,row.bounds);
     }))continue;
     if(parents){
-      const proof=oaEvidence(view,parents,code,original,{row,quote,anchor,reply},pairReads.quoteOnly);
+      const proof=oaEvidence(view,parents,code,original,{row,quote,anchor,reply},pairReads);
       if(proof)matches.push({reference,original,reply:reply.text,clipped,...proof});
     }else matches.push({reference,original});
   }
