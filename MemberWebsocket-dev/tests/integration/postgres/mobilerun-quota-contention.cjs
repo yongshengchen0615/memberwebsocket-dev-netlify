@@ -1237,3 +1237,262 @@ test('PostgreSQL 17 AC-952-OA-BOUND exact submission survives sent cleanup, neve
  assert.equal(await q(b,'select platform_private.mobilerun_reply_verified() v'),false);
  assert.equal(await q(b,`select count(*)::int v from ${schema}.notice_outbox`),0);
 });
+
+// The shared fixture loads the canonical confirmation function, the system
+// audit patch and the retirement fence. Model only the missing tenant columns
+// and the deferred member outbox contract. Nothing in this fixture delivers.
+async function supervisedOaFixture(t,size){
+ const room='合成櫃檯',recipient='U'+'b'.repeat(32),member=crypto.randomUUID();
+ const fixture=await sharedRelayFixture(t,[room]);
+ const {db,a,b,q,worker}=fixture;
+ await installForwarding(db);
+ await installSourceCheck(db);
+ await db.exec(`alter table platform_private.tenants add column access_revoked_before timestamptz;
+  create table ${schema}.members(id uuid primary key,line_user_id text unique,status text default 'active');
+  alter table ${schema}.bookings add column admin_note text default '合成備註',add column confirmed_by text;
+  alter table ${schema}.booking_audit_events add column actor_line_user_id text,add column metadata jsonb;
+  alter table ${schema}.notice_outbox add column id uuid default gen_random_uuid(),
+    add column message_text text default '【預約確認】',add column recipient text,add column attempt_count integer default 0,
+    add column accepted_at timestamptz,add unique(event_key,channel,recipient);
+  create function ${schema}.notice_enqueue() returns trigger language plpgsql as $$
+  begin
+   if old.status='pending' and new.status='confirmed' then
+    insert into ${schema}.notice_outbox(booking_id,event_key,channel,recipient,status)
+     select new.id,new.id::text||':confirmed:'||new.updated_at::text,'member',line_user_id,'pending'
+     from ${schema}.members where id=new.member_id and line_user_id ~ '^U[0-9a-f]{32}$'
+     on conflict(event_key,channel,recipient) do nothing;
+   end if;
+   return null;
+  end $$;
+  create constraint trigger bookings_enqueue_line_notification after insert or update on ${schema}.bookings
+   deferrable initially deferred for each row execute function ${schema}.notice_enqueue();`);
+ await db.exec(migrate('20261227092000_mobilerun_oa_submission.sql'));
+ await db.exec(migrate('20261227100500_mobilerun_oa_supervised_trial.sql'));
+ await a.query(`insert into ${schema}.members(id,line_user_id) values($1,$2)`,[member,recipient]);
+ const {nativeBatch}=require('../../fixtures/mobilerun-native-quote.cjs');
+ const jobs=[],observed=[],bookings=[],facts={bookingDate:'2030-01-20',startTime:'12:20'};
+ let sender,destination,epoch;
+ for(let i=0;i<size;i++){
+  const bookingId=crypto.randomUUID();
+  const version=await q(a,`insert into ${schema}.bookings(id,status,member_id) values($1,'pending',$2) returning updated_at v`,[bookingId,member]);
+  assert.equal(await q(a,"select platform_private.mobilerun_relay_enqueue_snapshot($1,$2,$3,'created',$4,false) v",
+    [tenant,bookingId,version,facts]),true);
+  sender??=await orderedWorker(fixture,bookingId);
+  const job=await sender.next();
+  assert.equal(job.bookingId,bookingId);
+  assert.equal(await q(a,'select public.mobilerun_relay_authorize_dispatch($1,$2,$3,$4,true) v',[tenant,sender.lease,job.id,room]),true);
+  const row=(await a.query(`select e.reply_reference,j.destination_id,j.route_epoch from platform_private.mobilerun_booking_relay_jobs j
+    join platform_private.mobilerun_dispatch_events e using(tenant_id,booking_id,event_kind) where j.id=$1`,[job.id])).rows[0];
+  destination??=row.destination_id;epoch??=row.route_epoch;
+  const reference=row.reply_reference;
+  const {sources}=await nativeBatch(1,room,[reference]);
+  const messageSha256=require('node:crypto').createHash('sha256').update(sources[0].original).digest('hex');
+  const input={bookingId,destination:room,eventKind:'created',replyReference:reference,
+    displayCode:reference.replaceAll('-','').slice(0,10),...facts,messageSha256};
+  assert.equal(await q(a,'select public.mobilerun_relay_record_submission($1,$2,$3,$4,$5) v',
+    [tenant,sender.lease,job.id,'synthetic-'+job.id,input]),true);
+  assert.equal(await q(a,"select public.mobilerun_relay_record_outcome($1,$2,$3,'sent',null) v",[tenant,sender.lease,job.id]),true);
+  jobs.push(job.id);bookings.push(bookingId);observed.push({reference,messageSha256});
+ }
+ assert.equal(await worker(a,'release',sender.lease),true);
+ const device=crypto.randomUUID(),oa='@synthetic';
+ const witness=(actor=root,ids=jobs)=>q(a,'select platform_private.mobilerun_oa_witness($1,$2,$3,$4,$5,$6,$7,$8) v',
+   [actor,device,tenant,destination,epoch,oa,ids,recipient]);
+ const approve=(id,account=oa,to=recipient)=>q(a,'select platform_private.mobilerun_oa_approve($1,$2,$3,$4) v',[root,id,account,to]);
+ const begin=(permit,allow=false,phone=device)=>q(b,'select public.mobilerun_oa_trial_begin($1,$2,$3) v',[permit,phone,allow]);
+ const live=(permit,lease)=>q(b,'select public.mobilerun_oa_trial_live($1,$2,$3) v',[permit,device,lease]);
+ const finish=(c,permit,lease,rows=observed)=>q(c,'select public.mobilerun_oa_trial_finish($1,$2,$3,$4) v',
+   [permit,device,lease,JSON.stringify(rows)]);
+ const peer=await db.connect();
+ await b.query('set role service_role');await peer.query('set role service_role');
+ const untouched=async()=>{
+  assert.equal(await q(a,`select count(*)::int v from ${schema}.bookings where status='pending' and confirmed_by is null and confirmed_at is null`),size);
+  assert.equal(await q(a,`select count(*)::int v from ${schema}.booking_audit_events where action='BOOKING_CONFIRMED'`),0);
+  assert.equal(await q(a,`select count(*)::int v from ${schema}.notice_outbox`),0);
+ };
+ return {a,b,peer,q,room,device,recipient,jobs,bookings,observed,witness,approve,begin,live,finish,untouched};
+}
+
+for(const size of [5,10])test('PostgreSQL 17 AC-952-OA-TRIAL '+size+' witnessed submissions, separate approval and one atomic receipt',async t=>{
+ const {a,b,peer,q,room,recipient,jobs,bookings,observed,witness,approve,begin,live,finish,untouched}=await supervisedOaFixture(t,size);
+ for(const role of ['anon','authenticated','service_role']){
+  const can=fn=>q(a,"select has_function_privilege($1,$2,'execute') v",[role,fn]);
+  assert.equal(await q(a,`select has_table_privilege($1,'platform_private.mobilerun_oa_trials','select,insert,update,delete') v`,[role]),false);
+  for(const fn of ['mobilerun_oa_scope(platform_private.mobilerun_oa_trials)',
+    'mobilerun_oa_available(platform_private.mobilerun_oa_trials)','mobilerun_oa_confirm(platform_private.mobilerun_oa_trials,jsonb)',
+    'mobilerun_oa_witness(text,uuid,uuid,uuid,uuid,text,uuid[],text)','mobilerun_oa_approve(text,uuid,text,text)',
+    'confirm_authorized_merchant_booking(text,text,uuid,timestamptz,text,timestamptz)'])
+   assert.equal(await can('platform_private.'+fn),false);
+  for(const fn of ['begin(uuid,uuid,boolean)','live(uuid,uuid,uuid)','finish(uuid,uuid,uuid,jsonb)'])
+   assert.equal(await can('public.mobilerun_oa_trial_'+fn),role==='service_role');
+ }
+ await assert.rejects(witness(recipient),/PLATFORM_ADMIN_REQUIRED/);
+ assert.equal(await witness(root,jobs.with(-1,jobs[0])),null);
+ assert.equal(await witness(root,jobs.with(-1,crypto.randomUUID())),null);
+ const dry=await witness();
+ assert.ok(dry);
+ assert.equal(await witness(),null);
+ assert.equal(await approve(dry),null);
+ assert.equal(await begin(dry,false,crypto.randomUUID()),null);
+ const read=await begin(dry);
+ const refs=observed.map(r=>r.reference).sort();
+ assert.deepEqual(read,{lease:read.lease,mode:'observe',chat:room,references:read.references});
+ assert.deepEqual(read.references.toSorted(),refs);
+ assert.equal(await live(dry,read.lease),true);
+ assert.equal(await begin(dry),null);
+ assert.equal(await finish(peer,dry,crypto.randomUUID()),null);
+ assert.deepEqual(await finish(b,dry,read.lease,observed.toReversed()),{matched:size,confirmed:0});
+ assert.equal(await live(dry,read.lease),false);
+ assert.equal(await finish(peer,dry,read.lease),null);
+ await untouched();
+ assert.equal(await approve(dry,'@other'),null);
+ assert.equal(await approve(dry,'@synthetic','U'+'c'.repeat(32)),null);
+ const permit=await approve(dry);
+ assert.ok(permit);assert.notEqual(permit,dry);
+ assert.equal(await approve(dry),null);
+ assert.equal(await begin(permit,false),null);
+ const claim=await begin(permit,true);
+ assert.deepEqual(claim,{lease:claim.lease,mode:'confirm',chat:room,references:claim.references});
+ assert.deepEqual(claim.references.toSorted(),refs);
+ const {lease}=claim;
+ assert.equal(await live(permit,lease),true);
+
+ // Roll each failure probe back to the same still-unconsumed claim. A late
+ // failure on the final reference must not leave even the first confirmed.
+ const probe=async (rows,change)=>{
+  await a.query('begin');
+  try{
+   if(change)await change();
+   await a.query('set local role service_role');
+   assert.deepEqual(await finish(a,permit,lease,rows),{matched:0,confirmed:0});
+   await a.query('reset role');
+   await untouched();
+  }finally{await a.query('rollback');}
+ };
+ await probe([]);
+ await probe(observed.slice(1));
+ await probe(observed.with(-1,observed[0]));
+ await probe(observed.with(-1,{...observed.at(-1),reference:crypto.randomUUID()}));
+ await probe(observed.with(-1,{...observed.at(-1),messageSha256:observed[0].messageSha256}));
+ await probe(observed,()=>a.query("update platform_private.mobilerun_booking_relay_jobs set provider_task_id='replaced' where id=$1",[jobs.at(-1)]));
+ await probe(observed,()=>a.query('delete from platform_private.mobilerun_contact_grants where tenant_id=$1',[tenant]));
+ await probe(observed,()=>a.query('update platform_private.tenants set access_revoked_before=clock_timestamp() where id=$1',[tenant]));
+ await probe(observed,()=>a.query('update platform_private.super_admins set enabled=false where admin_id=$1',[admin]));
+ await probe(observed,()=>a.query(`update ${schema}.members set line_user_id=$1`,['U'+'c'.repeat(32)]));
+ await probe(observed,()=>a.query(`update ${schema}.bookings set updated_at=updated_at+interval '1 second' where id=$1`,[bookings.at(-1)]));
+ await probe(observed,()=>a.query(`alter table ${schema}.bookings disable trigger bookings_enqueue_line_notification`));
+ // The private confirmation rejects a >500-character note. Fail the last
+ // write in the server's order, after earlier deferred notices were flushed.
+ const last=bookings[observed.findIndex(o=>o.reference===claim.references.at(-1))];
+ await probe(observed,()=>a.query(`update ${schema}.bookings set admin_note=repeat('x',501) where id=$1`,[last]));
+ const success={matched:size,confirmed:size};
+ await b.query('begin');
+ try{
+  assert.deepEqual(await finish(b,permit,lease),success);
+  await untouched();
+ }finally{await b.query('rollback');}
+ await untouched();
+ assert.equal(await live(permit,lease),true);
+ const receipts=await Promise.all([finish(b,permit,lease),finish(peer,permit,lease,observed.toReversed())]);
+ assert.deepEqual(receipts.filter(Boolean),[success]);
+ assert.equal(receipts.filter(v=>v===null).length,1);
+ assert.equal(await finish(b,permit,lease),null);
+ assert.equal(await live(permit,lease),false);
+ assert.equal(await begin(permit,true),null);
+ const ids=bookings.toSorted();
+ const selectIds=async sql=>(await a.query(sql)).rows.map(r=>r.id).sort();
+ assert.deepEqual(await selectIds(`select id from ${schema}.bookings where status='confirmed' and confirmed_at is not null
+  and confirmed_by='system:line-quoted-reply' and admin_note='合成備註'`),ids);
+ assert.deepEqual(await selectIds(`select target_id id from ${schema}.booking_audit_events where actor_role='system'
+  and actor_line_user_id='system:line-quoted-reply' and metadata->>'source'='line-quoted-reply'
+  and action='BOOKING_CONFIRMED' and target_type='booking' and result='success'`),ids);
+ const notices=(await a.query(`select n.booking_id id from ${schema}.notice_outbox n join ${schema}.bookings b on b.id=n.booking_id
+   where n.event_key=b.id::text||':confirmed:'||b.updated_at::text and n.channel='member' and n.recipient=$1
+    and n.status='pending' and n.attempt_count=0 and n.accepted_at is null`,[recipient])).rows;
+ assert.deepEqual(notices.map(r=>r.id).sort(),ids);
+ assert.equal(await q(a,`select count(*)::int v from ${schema}.notice_outbox`),size);
+ assert.equal(await q(a,'select platform_private.mobilerun_reply_verified() v'),false);
+ assert.equal(await q(a,'select count(*)::int v from net.calls'),0);
+});
+
+test('PostgreSQL 17 AC-952-OA-TRIAL only B is quoted among A/B/C, expiry and a new cancellation stop confirmation',async t=>{
+ const {a,b,q,room,device,recipient,bookings,observed,witness,approve,begin,finish,untouched}=await supervisedOaFixture(t,3);
+ const {nativeBatch,native,screen}=require('../../fixtures/mobilerun-native-quote.cjs');
+ const {mobilerunPhone}=await import('../../../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const {runOaTrial}=await import('../../../supabase/functions/mobilerun-booking-relay/oa-trial.mjs');
+ const {sources,row}=await nativeBatch(3,room,observed.map(o=>o.reference));
+ const page=()=>{
+  const messages=sources.map(({original},i)=>{
+   const y=185+i*180;
+   return native('chat_ui_row_text_message','',[380,y,1060,y+175],[
+    native('chat_ui_message_text',original,[400,y+2,1040,y+166])],{contentDescription:original});
+  });
+  messages.push(native('chat_ui_row_text_message','',[10,750,670,820],[
+   native('chat_ui_message_text','確認預約',[20,760,440,800])]),row(1,4));
+  return screen(messages,room);
+ };
+ let reads=0;
+ const fetchImpl=async(url,opts)=>{
+  assert.equal(opts.method,'GET');reads++;
+  return Response.json(url.endsWith('/ui-state')?page():{id:device,platform:'android',state:'ready',activeTaskId:null});
+ };
+ const run=(permit,allowConfirm=false)=>runOaTrial({
+  permit,deviceId:device,allowConfirm,phoneFactory:()=>mobilerunPhone({key:'mock',deviceId:device,fetchImpl}),
+  rpc:(name,args)=>{
+   assert.match(name,/^mobilerun_oa_trial_(begin|live|finish)$/);
+   const values=Object.values(args).map(v=>Array.isArray(v)?JSON.stringify(v):v);
+   return q(b,'select public.'+name+'('+values.map((v,i)=>'$'+(i+1)).join(',')+') v',values);
+  },
+ });
+ const dry=await witness();
+ assert.deepEqual(await run(dry),{matched:1,confirmed:0});
+ await untouched();
+ const permit=await approve(dry);
+ assert.ok(permit);
+ for(const change of [
+  ()=>a.query('update platform_private.mobilerun_oa_trials set expires_at=clock_timestamp()'),
+  ()=>a.query(`update ${schema}.bookings set cancellation_requested_at=clock_timestamp() where id=$1`,[bookings[1]]),
+  ()=>a.query(`update ${schema}.bookings set status='cancelled' where id=$1`,[bookings[1]]),
+  ()=>a.query(`update ${schema}.members set status='inactive'`),
+ ]){
+  await a.query('begin');
+  try{
+   await change();
+   assert.equal(await q(a,'select public.mobilerun_oa_trial_begin($1,$2,true) v',[permit,device]),null);
+  }finally{await a.query('rollback');}
+ }
+ await a.query('begin');
+ try{
+  const grant=await q(a,'select public.mobilerun_oa_trial_begin($1,$2,true) v',[permit,device]);
+  assert.deepEqual(await finish(a,permit,grant.lease,[observed[0]]),{matched:0,confirmed:0});
+ }finally{await a.query('rollback');}
+ await untouched();
+ assert.deepEqual(await run(permit,true),{matched:1,confirmed:1});
+ assert.equal(await begin(permit,true),null);
+ assert.equal(reads,10);
+ assert.deepEqual((await a.query(`select id from ${schema}.bookings where status='confirmed'`)).rows,[{id:bookings[1]}]);
+ assert.deepEqual((await a.query(`select booking_id from ${schema}.notice_outbox`)).rows,[{booking_id:bookings[1]}]);
+ assert.equal(await q(a,`select count(*)::int v from ${schema}.bookings where status='pending'`),2);
+ assert.equal(await q(a,'select count(*)::int v from platform_private.mobilerun_oa_trials'),0);
+
+ // Simulate LINE accepting the push but the client losing the response.
+ // The real delivery adapter must reuse this one outbox row's retry key.
+ const {deliver}=await import('../../../supabase/functions/booking-line-notifications/delivery.ts');
+ const [notice]=(await a.query(`select * from ${schema}.notice_outbox`)).rows;
+ const attempts=[],accepted=new Set();
+ const mockLine=async(url,options)=>{
+  const key=new Headers(options.headers).get('X-Line-Retry-Key');
+  const {to,messages}=JSON.parse(options.body);
+  attempts.push([key,to,messages.length]);
+  if(accepted.has(key))return new Response(null,{status:409,headers:{'x-line-accepted-request-id':'mock-accepted'}});
+  accepted.add(key);
+  throw Error('synthetic lost response');
+ };
+ const first=await deliver({...notice,attempt_count:1},'mock',mockLine);
+ assert.equal(first.accepted,false);assert.equal(first.retryable,true);
+ const second=await deliver({...notice,attempt_count:2},'mock',mockLine);
+ assert.equal(second.accepted,true);assert.equal(second.lineRequestId,'mock-accepted');
+ assert.equal(accepted.size,1);
+ assert.deepEqual(attempts,[[notice.id,recipient,1],[notice.id,recipient,1]]);
+ assert.equal((await deliver(notice,'mock',async()=>new Response(null,{status:409}))).accepted,false);
+});

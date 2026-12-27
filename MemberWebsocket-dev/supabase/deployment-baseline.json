@@ -409,7 +409,8 @@
     "20261226010300_mobilerun_reply_retired.sql",
     "20261226203500_mobilerun_ordered_forwarding.sql",
     "20261227081500_mobilerun_quote_source_check.sql",
-    "20261227092000_mobilerun_oa_submission.sql"],
+    "20261227092000_mobilerun_oa_submission.sql",
+    "20261227100500_mobilerun_oa_supervised_trial.sql"],
   "testingOnlyFunctions": ["mobilerun-booking-relay"],
   "functions": [
     "api",

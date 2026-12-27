@@ -1,6 +1,6 @@
 import {relayHeading} from './display-reference.mjs';
 import { replyScanSpec, pendingNativeJump, verifiedReplyDecisions, nativeReviewCandidates, nativeReplyReview } from './reply.mjs';
-import { nativeQuoteProof, nativeJumpProof, nativeRoomMatches, nativeDiagnosticTarget, nativeDiagnosticOriginal } from './native-reply.mjs';
+import { nativeOaPairDigests, nativeQuoteProof, nativeJumpProof, nativeRoomMatches, nativeDiagnosticTarget, nativeDiagnosticOriginal } from './native-reply.mjs';
 import { validRelayDestination } from '../_shared/mobilerun-route-input.mjs';
 
 const HOST='https://api.mobilerun.ai/v1';
@@ -92,6 +92,25 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
     },result=>result.terminal);
   }
   return {
+    // Read the existing foreground chat only. No AI task, navigation,
+    // lifecycle change, raw UI state or user text crosses this boundary.
+    async observeOaPair(chat,references,authorize){
+      const get=async path=>{
+        if(await authorize()!==true)throw Error('TRIAL_SCOPE_INACTIVE');
+        return call(path,'GET',undefined,priorityReadTimeoutMs);
+      };
+      const idle=async()=>{
+        const d=await get(route);
+        if(d?.id!==deviceId||d.platform!=='android'||d.state!=='ready'||
+          !Object.hasOwn(d,'activeTaskId')||d.activeTaskId!==null)throw Error('TRIAL_DEVICE_NOT_IDLE');
+      };
+      await idle();
+      const first=await get(route+'/ui-state');
+      await idle();
+      const second=await get(route+'/ui-state');
+      await idle();
+      return nativeOaPairDigests(first,second,chat,references);
+    },
     // Only invoked by the signed one-time diagnostic worker with a private
     // permit. Never construct a provider AI task, resume or stop the phone.
     async nativeQuoteDiagnostic(scope,authorize){

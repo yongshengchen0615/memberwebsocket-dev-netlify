@@ -341,6 +341,8 @@ test('Mobilerun relay is not in the protected production release plan', () => {
     'AC952-QUOTE-04: private source check occurs only once in TEST');
   assert.equal(relayMigrations.filter(m=>m.filename==='20261227092000_mobilerun_oa_submission.sql').length,1,
     'AC-952-OA-BOUND: new submission comparison is TEST-only');
+  assert.equal(relayMigrations.filter(m=>m.filename==='20261227100500_mobilerun_oa_supervised_trial.sql').length,1,
+    'AC-952-OA-TRIAL: supervised trial is TEST-only');
   const ordered='20261226203500_mobilerun_ordered_forwarding.sql';
   assert.equal(relayMigrations.filter(m=>m.filename===ordered).length,1,'AC-895-R4-11: ordered forwarding once in TEST');
   assert.ok(!prod.migrations.some(m=>m.filename===ordered),'AC-895-R4-11: ordered forwarding remains TEST-only');

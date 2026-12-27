@@ -261,12 +261,13 @@ export const nativeRoomMatches=(state,chat)=>readScreen(state,chat)!==null;
 
 // The OA description can be clipped even when its native child contains
 // the full text. Neither the preview nor its display name identifies a room.
+const completeOaText=text=>!/…|\.\.\./u.test(text)&&/\n預約項目：[^\n]+\n預約技師：[^\n]+$/u.test(text);
 function oaQuotePreview(quote,reply,anchor,original){
   if(quote.children?.length!==1||quote.children[0]!==anchor||
      (quote.text!=null&&quote.text!=='')||
      quote.className!=='android.widget.LinearLayout'||anchor.className!=='android.widget.TextView'||
      reply.className!=='android.widget.TextView'||quote.contentDescription!==reply.contentDescription||
-     /…|\.\.\./u.test(original)||!/\n預約項目：[^\n]+\n預約技師：[^\n]+$/u.test(original))return false;
+     !completeOaText(original))return false;
   const description=Array.from('回覆預約通知用的訊息。預約通知用的原始訊息：'+original);
   return description.length>120&&quote.contentDescription===description.slice(0,119).join('')+'…';
 }
@@ -286,15 +287,101 @@ export function nativeQuoteSourceHints(state,chat,sources){
 export async function nativeSubmissionDigests(state,chat,references){
   if(!Array.isArray(references)||references.length>20)return [];
   const rows=readQuoteRows(state,chat,references.map(reference=>({reference})),true);
+  return digestRows(rows);
+}
+function digestRows(rows){
   return Promise.all(rows.map(async ({reference,original})=>({
     reference,messageSha256:await relayTextSha256(original),
   })));
 }
 
-function readQuoteRows(state,chat,sources,observe){
+// Two independently fetched AndroidStates must each contain the pair. The
+// title and bubble geometry cannot establish the OA's identity or distinguish
+// an identical replacement. Check room authority and the sent binding outside
+// this parser. Never persist the observations or use them to drive a tap.
+export async function nativeOaPairDigests(first,second,chat,references){
+  if(!Array.isArray(references)||references.length>20||first===second)return [];
+  const sources=references.map(reference=>({reference})),seen=new WeakSet();
+  const before=readQuoteRows(first,chat,sources,true,seen);
+  if(!before.length)return [];
+  const after=readQuoteRows(second,chat,sources,true,seen);
+  return digestRows(before.filter(a=>after.some(b=>a.reference===b.reference&&
+    a.original===b.original&&a.reply===b.reply&&a.location===b.location)));
+}
+
+function pairParents(state,view,seen){
+  if(state.truncated||state.hasMore||state.nodes!=null)return null;
+  const parents=new Map();
+  for(const n of view.nodes){
+    // JSON trees have neither shared subtrees nor back edges. A second
+    // wrapper around the same observations cannot stand in for a reread.
+    if(seen.has(n)||n.truncated||n.hasMore||
+       [n.resourceId,n.className,n.text,n.contentDescription].some(v=>v!=null&&typeof v!=='string'))return null;
+    seen.add(n);
+    for(const child of n.children??[])parents.set(child,n);
+    if(/(?:error|fail|sending|pending|progress|retry|resend|unsent)/i.test(n.resourceId)||
+      [n.text,n.contentDescription].some(t=>typeof t==='string'&&
+        /(?:傳送|發送|送出)(?:中|失敗)|(?:未|無法|重新)(?:傳送|發送|送出)|\b(?:sending|failed|unsent|retry|resend)\b/i.test(t)))return null;
+  }
+  return parents;
+}
+
+function pairLocation(view,parents,code,row,quote,anchor,reply){
+  const outgoing=originals(view,code);
+  if(outgoing.length!==1)return null;
+  const [sent]=outgoing,body=sent.texts[0];
+  const headers=view.nodes.filter(n=>resource(n,'header_title'));
+  const list=node=>{
+    for(let p=parents.get(node);p;p=parents.get(p)){
+      if(p.isScrollable===true||resource(p,'chat_ui_message_list'))return p;
+    }
+    return parents.get(node);
+  };
+  if(headers.length!==1||headers[0].boundsInScreen.bottom>sent.bounds.top||
+     sent.bounds.bottom>row.bounds.top||aligned(body.boundsInScreen,view.screen)!=='outgoing'||
+     list(sent.node)!==list(row.node)||body.text!==anchor.text||body.contentDescription||!completeOaText(body.text)||
+     sent.node.text||(sent.node.contentDescription&&sent.node.contentDescription!==body.text)||
+     descendants(sent.node).some(n=>n!==body&&n!==sent.node&&(n.text||n.contentDescription))||
+     quote.children?.length!==1||quote.children[0]!==anchor||
+     !['android.widget.LinearLayout','android.widget.TextView'].includes(quote.className)||
+     [body,anchor,reply].some(n=>n.className!=='android.widget.TextView'||n.children?.length))return null;
+
+  // Even clipped or hidden duplicates make the original ambiguous. Count
+  // contradictory evidence before excluding any non-visible obstacles.
+  const evidence=new Set([sent.node,body,quote,anchor,reply]);
+  if(view.nodes.some(n=>!evidence.has(n)&&[n.text,n.contentDescription].some(t=>
+    typeof t==='string'&&t.includes(code))))return null;
+  const path=new Set(),location=[view.screen.width,view.screen.height,Boolean(sent.node.contentDescription)];
+  for(const leaf of [headers[0],body,anchor,reply]){
+    let child=leaf.boundsInScreen;
+    for(let n=leaf;n;n=parents.get(n)){
+      // AndroidState may have a synthetic root containing only children.
+      if(!parents.has(n)&&Object.keys(n).length===1&&Array.isArray(n.children))break;
+      const b=bounded(n,view.screen);
+      if(n.packageName!==LINE||n.isEditable||!b||!withinViewport(view,n,b)||!contained(child,b))return null;
+      if(n!==headers[0]&&!evidence.has(n)&&(n.text||n.contentDescription))return null;
+      child=b;
+      path.add(n);
+      location.push(n.resourceId,n.className,n.isScrollable,b.left,b.top,b.right,b.bottom);
+    }
+  }
+  // Reject unrelated overlays on either bubble, including a non-chat node
+  // or an unidentifiable sibling. No inferred hidden area is safe to use.
+  for(const n of view.nodes){
+    if(path.has(n)||!parents.has(n)||!potentiallyVisible(view,n))continue;
+    const b=n.boundsInScreen;
+    if(!b||![b.left,b.top,b.right,b.bottom].every(Number.isSafeInteger)||!validArea(b)||
+      intersects(b,sent.bounds)||intersects(b,row.bounds))return null;
+  }
+  return JSON.stringify(location);
+}
+
+function readQuoteRows(state,chat,sources,observe,pairReads){
   if(!validRelayDestination(chat)||!Array.isArray(sources)||!sources.length||sources.length>20)return [];
   const view=readScreen(state,chat);
   if(!view)return [];
+  const parents=pairReads&&pairParents(state,view,pairReads);
+  if(pairReads&&!parents)return [];
   const possible=view.nodes.filter(n=>potentiallyVisible(view,n));
   if(possible.filter(n=>resource(n,'header_title')).length!==1)return [];
   const quotes=possible.filter(n=>resource(n,'chat_ui_replied_original'));
@@ -361,7 +448,10 @@ function readQuoteRows(state,chat,sources,observe){
       return !b||![b.left,b.top,b.right,b.bottom].every(Number.isSafeInteger)||
         !validArea(b)||intersects(b,row.bounds);
     }))continue;
-    matches.push({reference,original});
+    if(parents){
+      const location=pairLocation(view,parents,code,row,quote,anchor,reply);
+      if(location)matches.push({reference,original,reply:reply.text,location});
+    }else matches.push({reference,original});
   }
   return matches;
 }
