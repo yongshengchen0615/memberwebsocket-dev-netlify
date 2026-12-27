@@ -106,11 +106,13 @@ async function serviceMinutesTotal(supabase: SupabaseClient, memberId: string): 
   if (result.error) throw new ApiError(500, "DATABASE_ERROR", "會員服務時間暫時無法讀取。");
   return Number(result.data?.[0]?.total_minutes || 0);
 }
-function tierPresentations(settings: any[]): Json[] {
+function tierPresentations(settings: any[], includeMonthlyThresholds = false): Json[] {
   return settings.map((row: any) => ({
     tier_key: asText(row.tier_key, 20),
     tier_label: asText(row.tier_label, 40),
     style_key: asText(row.style_key, 24),
+    ...(includeMonthlyThresholds ? { required_service_minutes: Number.isSafeInteger(row.required_service_minutes)
+      && row.required_service_minutes >= 0 ? row.required_service_minutes : null } : {}),
     show_monthly_privileges: row.show_monthly_privileges !== false,
     point_tickets_per_use: Number(row.point_tickets_per_use || 0),
     event_tickets_per_day: Number(row.event_tickets_per_day || 0),
@@ -522,14 +524,34 @@ async function monthlyTierBenefits(supabase: SupabaseClient, member: any): Promi
   // The read-only monthly tier catalogue previews published offers across all
   // tiers. Claim/redemption and other surfaces still enforce tier eligibility;
   // never use this response as authorization to grant or redeem a ticket.
-  return buildMonthlyTierOverview({
+  const overview = buildMonthlyTierOverview({
     month,
     tickets: ticketRows.filter(row => !businessContext()?.entitlements?.disabledEventTicketTypes?.includes(row.ticket_type)),
     activities: activityRows,
     showTickets,
     showActivities,
-    tierSettings: tierPresentations(settings),
+    showBooking: !features || features.booking === true,
+    showPoints: !features || features.points === true,
+    tierSettings: tierPresentations(settings, true),
   });
+  // Only the optional, already-open catalogue needs this fact. #505 keeps
+  // the original scalar in sync with the first designation, also for legacy
+  // shops. Never return a roster, an ID, or an individual eligibility claim.
+  const hasReward = overview.tiers.some(({ privileges: p }) => p && (
+    p.friendBookingBonusPercent || p.companionBookingBonusPercent ||
+    p.activityBonusPercent || p.activityBonusPoints));
+  if (!hasReward) return overview;
+  const setting = await supabase.from("booking_settings")
+    .select("primary_technician_id,max_party_size").eq("id", 1).maybeSingle();
+  // A saved rate can survive switching the shop to single-person bookings.
+  // The inviter benefit remains independent of the maximum party size.
+  if (!setting.error && setting.data?.max_party_size === 1) {
+    for (const {privileges} of overview.tiers) {
+      if (privileges) privileges.companionBookingBonusPercent = 0;
+    }
+  }
+  return { ...overview, exclusiveTechnicianConfigured: setting.error || !setting.data
+    ? null : Boolean(setting.data?.primary_technician_id) };
 }
 
 serveBusiness('member-profile-api',async (request: Request) => {
