@@ -1925,3 +1925,28 @@ test('PostgreSQL 17 AC-952-PLAN-DB ordinary schedule cannot borrow the retired s
  assert.deepEqual(await facts(),jobs.map((_,i)=>['sent',false,i===0]));
  await disabled();
 });
+
+test('PostgreSQL 17 AC-952-ORIGIN-DB one ordinary created reference fans out into two distinct room jobs without trial data',async t=>{
+ const rooms=['合成甲房','合成乙房'];
+ const fixture=await sharedRelayFixture(t,rooms);
+ const {db,a,q,worker}=fixture;
+ await installForwarding(db);
+ await installSourceCheck(db);
+ const booking=crypto.randomUUID();
+ const version=await q(a,`insert into ${schema}.bookings(id,status) values($1,'pending') returning updated_at v`,[booking]);
+ assert.equal(await q(a,"select platform_private.mobilerun_relay_enqueue_snapshot($1,$2,$3,'created','{}',false) v",[tenant,booking,version]),true);
+ const sender=await orderedWorker(fixture,booking);
+ for(const room of rooms)await sender.send(room,'created');
+ assert.equal(await worker(a,'release',sender.lease),true);
+ const rows=(await a.query(`select j.id,j.destination_id,j.provider_task_id,j.route_epoch,e.reply_reference,
+  j.event_payload is null as cleared,platform_private.mobilerun_quote_source_matches(
+    e.reply_reference,j.tenant_id,j.booking_id,j.destination_id,j.route_epoch,j.chat_name,j.booking_version) as eligible
+  from platform_private.mobilerun_booking_relay_jobs j join platform_private.mobilerun_dispatch_events e
+  using(tenant_id,booking_id,event_kind) where j.tenant_id=$1 and j.booking_id=$2 and j.status='sent'`,[tenant,booking])).rows;
+ assert.equal(rows.length,2);
+ for(const key of ['id','destination_id','provider_task_id'])assert.notEqual(rows[0][key],rows[1][key]);
+ for(const key of ['route_epoch','reply_reference'])assert.ok(rows[0][key]&&rows[0][key]===rows[1][key]);
+ assert.ok(rows.every(r=>r.cleared&&r.eligible));
+ assert.equal(await q(a,`select count(*)::int v from ${schema}.notice_outbox`),0);
+ assert.equal(await q(a,`select status v from ${schema}.bookings where id=$1`,[booking]),'pending');
+});

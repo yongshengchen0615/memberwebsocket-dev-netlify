@@ -4,11 +4,15 @@ const {randomUUID:id}=require('node:crypto');
 const load=()=>import('../supabase/functions/mobilerun-booking-relay/normal-cycle.mjs');
 const now=1_800_000_000_000,minute=60_000;
 const identity=()=>({tenantId:id(),destinationId:id(),routeEpoch:id()});
-function pending(scope){
-  return {...scope,jobId:id(),bookingId:id(),reference:id(),bookingVersion:'2026-12-27T06:00:00.000001Z',
+function pending(scope,submittedAt=now-2*minute,expiresAt=now+5*minute){
+  const job={...scope,jobId:id(),bookingId:id(),reference:id(),bookingVersion:'2026-12-27T06:00:00.000001Z',
     eventKind:'created',status:'sent',bookingStatus:'pending',cancelled:false,cancellationPending:false,
-    confirmed:false,notice:'absent',sourceMatches:true,recipientCurrent:true,originalValidUntil:now+5*minute,
+    confirmed:false,notice:'absent',sourceMatches:true,recipientCurrent:true,originalValidUntil:expiresAt,pendingWake:null,
     lastCycle:null,inFlight:false};
+  const {tenantId,destinationId,routeEpoch,jobId,bookingId,reference,bookingVersion}=job;
+  job.origin={tenantId,destinationId,routeEpoch,jobId,bookingId,reference,bookingVersion,
+    version:id(),kind:'normal',submittedAt,expiresAt};
+  return job;
 }
 function room(deviceId){
   const scope=identity(),revision=id();
@@ -125,8 +129,7 @@ test('AC-952-PLAN-05: opportunistic current room first without moving its future
   assert.equal(p.jobs.length,1);
   r.jobs[0].lastCycle=v.phoneCycle;
   assert.equal((await choose(v)).action,'plan-handoff');
-  const late=pending(identity());
-  Object.assign(late,{tenantId:r.tenantId,destinationId:r.destinationId,routeEpoch:r.routeEpoch});
+  const late=pending({tenantId:r.tenantId,destinationId:r.destinationId,routeEpoch:r.routeEpoch});
   r.jobs.push(late);
   assert.deepEqual((await choose(v)).jobs.map(j=>j.jobId),[late.jobId]);
   late.lastCycle=v.phoneCycle;
@@ -286,7 +289,7 @@ test('AC-952-PLAN-15: recheck cannot repeat, revive an expired original or expos
   const v=fixture(true);here(v);
   const j=v.rooms[0].jobs[0];
   j.privateNote='synthetic-private';
-  j.originalValidUntil=now+5;
+  j.origin.expiresAt=j.originalValidUntil=now+5;
   const p=prepareNormalCycle(v,now);
   assert.ok(Object.isFrozen(p.decision)&&Object.isFrozen(p.decision.jobs)&&Object.isFrozen(p.decision.jobs[0]));
   assert.doesNotMatch(JSON.stringify(p.decision),/synthetic-private/);
@@ -362,4 +365,170 @@ test('AC-952-PLAN-20: no schedule for empty room, bounded batch with original or
   assert.deepEqual(q.jobs.map(x=>x.jobId),r.jobs.slice(20).map(x=>x.jobId));
   r.jobs.forEach(j=>j.lastCycle=v.phoneCycle);
   assert.equal((await choose(v)).action,'plan-stop');
+});
+
+function anotherRoom(r){
+  const b=structuredClone(r);
+  b.authority.destinationId=b.destinationId=id();
+  b.authority.version=id();
+  for(const j of b.jobs){
+    j.destinationId=j.origin.destinationId=b.destinationId;
+    j.jobId=j.origin.jobId=id();
+    j.origin.version=id();
+  }
+  return b;
+}
+
+test('AC-952-ORIGIN-01: same created event in two authorized rooms, no reply in one does not consume the other',async()=>{
+  const v=fixture(true),a=v.rooms[0],b=anotherRoom(a);
+  v.rooms.push(b);here(v,b);
+  const first=await choose(v);
+  assert.equal(first.action,'plan-read');
+  assert.equal(first.destinationId,b.destinationId);
+  assert.equal(first.jobs[0].jobId,b.jobs[0].jobId);
+  b.jobs[0].lastCycle=v.phoneCycle;
+  assert.equal((await choose(v)).action,'plan-room');
+  here(v,a);
+  const second=await choose(v);
+  assert.equal(second.action,'plan-read');
+  assert.equal(second.jobs[0].reference,first.jobs[0].reference);
+  assert.notEqual(second.jobs[0].jobId,first.jobs[0].jobId);
+  assert.notEqual(second.jobs[0].originVersion,first.jobs[0].originVersion);
+  a.jobs[0].lastCycle=v.phoneCycle;
+  assert.equal((await choose(v)).action,'plan-stop');
+});
+
+test('AC-952-ORIGIN-02: terminal or uncertain status in either room fences the booking, not other bookings',async()=>{
+  const {prepareNormalCycle}=await load();
+  for(const change of [j=>j.confirmed=true,j=>j.cancelled=true,j=>j.cancellationPending=true,
+    j=>j.notice='sent',j=>j.notice='sending',j=>j.notice='unknown',j=>j.recipientCurrent=false]){
+    const v=fixture(true),a=v.rooms[0],b=anotherRoom(a);
+    v.rooms.push(b);here(v,a);
+    const p=prepareNormalCycle(v,now);
+    assert.equal(p.decision.action,'plan-read');
+    change(b.jobs[0]);
+    assert.equal(p.take(structuredClone(v),now+1),null);
+    assert.equal((await choose(v)).action,'plan-stop');
+    const c=pending({tenantId:a.tenantId,destinationId:a.destinationId,routeEpoch:a.routeEpoch});
+    a.jobs.push(c);
+    assert.deepEqual((await choose(v)).jobs.map(j=>j.jobId),[c.jobId]);
+  }
+});
+
+test('AC-952-ORIGIN-03: reject contradictory duplicate or cross-room binding, never infer a unique original from a prefix',async()=>{
+  for(const change of [
+    (a,b)=>b.jobs[0].reference=id(),(a,b)=>b.jobs[0].bookingVersion='2026-12-27T06:00:00.000002Z',
+    (a,b)=>b.jobs[0].jobId=a.jobs[0].jobId,(a,b)=>b.jobs[0].origin.version=a.jobs[0].origin.version,
+    (a,b)=>b.revision=b.authority.revision=id(),(a,b)=>b.intervalMinutes++,
+    (a,b)=>b.routeEpoch=b.authority.routeEpoch=id(),
+  ]){
+    const v=fixture(),a=v.rooms[0],b=anotherRoom(a);
+    v.rooms.push(b);change(a,b);
+    assert.equal((await choose(v)).action,'wait');
+  }
+  const v=fixture(true),a=v.rooms[0],b=anotherRoom(a);
+  v.rooms.push(b);here(v,b);
+  b.jobs[0].origin=structuredClone(a.jobs[0].origin);
+  assert.notEqual((await choose(v)).action,'plan-read');
+});
+
+test('AC-952-ORIGIN-04: missing, borrowed, future, stale, trial or mismatched binding cannot wake',async()=>{
+  for(const change of [
+    j=>delete j.origin,j=>j.origin.kind='trial',j=>j.origin.submittedAt=now+1,j=>j.origin.expiresAt=now,
+    j=>j.origin.bookingVersion='changed',j=>delete j.pendingWake,
+    ...['tenantId','jobId','destinationId','routeEpoch','reference','bookingId'].map(k=>j=>j.origin[k]=id()),
+  ]){
+    const v=fixture();change(v.rooms[0].jobs[0]);
+    assert.equal((await choose(v)).action,'wait');
+  }
+});
+
+test('AC-952-ORIGIN-05: normal send, first shutdown, full 60/120 minutes, one cold start and fresh room proof',async()=>{
+  const {prepareNormalCycle,bindPlannedWake}=await load();
+  for(const n of [60,120])for(const outcome of ['ok','expired','revoke','cancel','rotation','notice','lost','changed-cycle']){
+    const v=fixture(true),r=v.rooms[0],duration=n*minute,submitted=now-duration+1000;
+    r.intervalMinutes=n;r.anchorAt=now-duration;
+    const j=pending({tenantId:r.tenantId,destinationId:r.destinationId,routeEpoch:r.routeEpoch},
+      submitted,submitted+duration+4000);
+    r.jobs=[j];j.lastCycle=v.phoneCycle;
+    v.leaseUntil=submitted+45000;
+    assert.equal((await choose(v,submitted+1)).action,'plan-stop');
+    v.phase='off';v.managed=false;v.phoneCycle=null;v.device.state='stopped';v.leaseUntil=now+40000;
+    assert.equal((await choose(v,now-1)).action,'wait');
+    const start=prepareNormalCycle(v,now),accepted=start.take(structuredClone(v),now+1);
+    assert.equal(accepted.action,'plan-wake');
+    const cycle=id();
+    [j.pendingWake]=bindPlannedWake(accepted,cycle);
+    assert.equal((await choose(v,now+2)).action,'wait');
+    v.phase='owned';v.managed=true;v.phoneCycle=cycle;v.device.state='ready';
+    if(outcome==='revoke')r.authority.contactAllowed=false;
+    if(outcome==='cancel')j.cancelled=true;
+    if(outcome==='rotation')r.authority.version=id();
+    if(outcome==='notice')j.notice='sent';
+    if(outcome==='lost')j.origin=null;
+    if(outcome==='changed-cycle')v.phoneCycle=id();
+    here(v);
+    const readyAt=now+(outcome==='expired'?5000:4000);
+    const result=await choose(v,readyAt);
+    assert.equal(result.action,outcome==='ok'?'plan-read':'plan-stop',outcome);
+    if(outcome==='ok'){
+      const inRoom=prepareNormalCycle(v,readyAt);
+      assert.equal(inRoom.take(structuredClone(v),now+5000),null,'expires before read');
+    }
+    // An unresolved wake cannot cause another boot, even if the old snapshot
+    // becomes superficially eligible again or the next interval is reached.
+    v.phase='off';v.managed=false;v.phoneCycle=null;v.device.state='stopped';
+    assert.equal((await choose(v,readyAt+1)).action,'wait');
+    assert.equal(j.notice,outcome==='notice'?'sent':'absent');
+    assert.equal(j.confirmed,false);
+  }
+});
+
+test('AC-952-ORIGIN-06: never extend a spent start by changing its original or authority lifetime',async()=>{
+  const {prepareNormalCycle,bindPlannedWake}=await load();
+  for(const field of ['original','authority','submittedAt','originVersion','deviceId','reference']){
+    const v=fixture(),r=v.rooms[0],j=r.jobs[0];
+    const p=prepareNormalCycle(v,now).take(structuredClone(v),now+1);
+    v.phoneCycle=id();v.phase='owned';v.managed=true;v.device.state='ready';
+    [j.pendingWake]=bindPlannedWake(p,v.phoneCycle);
+    if(field==='authority')r.authority.expiresAt+=minute;
+    if(field==='original')j.origin.expiresAt=j.originalValidUntil+=minute;
+    if(field==='submittedAt')j.origin.submittedAt++;
+    if(field==='originVersion')j.origin.version=id();
+    if(field==='deviceId')v.deviceId=r.authority.deviceId=id();
+    if(field==='reference')j.origin.reference=j.reference=id();
+    here(v);
+    assert.equal((await choose(v,now+2)).action,'plan-stop',field);
+  }
+});
+
+test('AC-952-ORIGIN-07: blocked cold attempt never restarts next interval while another legitimate arrival proceeds',async()=>{
+  const {prepareNormalCycle,bindPlannedWake}=await load();
+  const v=fixture(),r=v.rooms[0],j=r.jobs[0];
+  r.authority.expiresAt=j.originalValidUntil=j.origin.expiresAt=now+150*minute;
+  const decision=prepareNormalCycle(v,now).take(structuredClone(v),now+1);
+  [j.pendingWake]=bindPlannedWake(decision,id());
+  r.anchorAt=now;v.leaseId=id();v.leaseUntil=now+60*minute+45000;
+  assert.equal((await choose(v,now+60*minute)).action,'wait');
+  forward(v,r,'cancelled');
+  assert.equal((await choose(v,now+60*minute)).step,'resume');
+});
+
+test('AC-952-ORIGIN-08: local booking UUID alone cannot join independent merchants or leak between their jobs',async()=>{
+  const v=fixture(true),a=v.rooms[0],b=room(v.deviceId);
+  b.jobs[0].origin.bookingId=b.jobs[0].bookingId=a.jobs[0].bookingId;
+  b.jobs[0].confirmed=true;
+  v.rooms.push(b);here(v,a);
+  const p=await choose(v);
+  assert.equal(p.action,'plan-read');
+  assert.equal(p.tenantId,a.tenantId);
+  assert.equal(p.jobs[0].reference,a.jobs[0].reference);
+});
+
+test('AC-952-ORIGIN-09: no message text, weak fallback or raw chat data accepted in the normal binding',async()=>{
+  for(const key of ['body','message','chat','userId','image','url','displayCode','trialPermit']){
+    const v=fixture();
+    v.rooms[0].jobs[0].origin[key]='synthetic';
+    assert.equal((await choose(v)).action,'wait');
+  }
 });

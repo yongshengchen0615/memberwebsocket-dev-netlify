@@ -59,45 +59,111 @@ function validVersion(value){
   const ms=value.slice(0,23)+'Z',t=Date.parse(ms);
   return Number.isFinite(t)&&new Date(t).toISOString()===ms;
 }
-function eligible(j,r,cycle,now){
-  return same(j,r)&&j.eventKind==='created'&&j.status==='sent'&&j.bookingStatus==='pending'&&
-    validVersion(j.bookingVersion)&&
-    j.cancelled===false&&j.cancellationPending===false&&j.confirmed===false&&j.notice==='absent'&&
-    j.recipientCurrent===true&&j.sourceMatches===true&&validTime(j.originalValidUntil)&&
-    j.originalValidUntil>now&&j.inFlight===false&&
-    (j.lastCycle===null||(uuid(j.lastCycle)&&j.lastCycle!==cycle));
+function stillPending(j){
+  return j.bookingStatus==='pending'&&validVersion(j.bookingVersion)&&j.cancelled===false&&
+    j.cancellationPending===false&&j.confirmed===false&&j.notice==='absent'&&j.recipientCurrent===true;
+}
+
+// The protected owner must have verified the binding made at submission.
+// A version identifies that immutable receipt, not a new permission. Never
+// reconstruct a missing binding from current profile or booking data.
+const originFields=['tenantId','destinationId','routeEpoch','jobId','bookingId','reference',
+  'bookingVersion','version','kind','submittedAt','expiresAt'];
+function bound(j,now){
+  const o=j.origin;
+  return o?.kind==='normal'&&Reflect.ownKeys(o).length===originFields.length&&
+    originFields.every(k=>Object.hasOwn(Object.getOwnPropertyDescriptor(o,k)??{},'value'))&&
+    uuid(o.version)&&same(o,j)&&o.jobId===j.jobId&&
+    o.reference===j.reference&&o.bookingId===j.bookingId&&o.bookingVersion===j.bookingVersion&&
+    validTime(o.submittedAt)&&o.submittedAt<=now&&validTime(o.expiresAt)&&
+    o.expiresAt===j.originalValidUntil&&o.expiresAt>now;
+}
+
+// The real start transaction must attach these markers before the device
+// call. An unresolved start is never eligible for another cold start.
+export function bindPlannedWake(plan,phoneCycle){
+  if(plan?.action!=='plan-wake'||!uuid(phoneCycle))return null;
+  return Object.freeze(plan.jobs.map(j=>Object.freeze({
+    ...scope(plan),deviceId:plan.deviceId,phoneCycle,revision:plan.revision,
+    authorityVersion:plan.authorityVersion,authorityExpiresAt:plan.expiresAt,
+    jobId:j.jobId,originVersion:j.originVersion,submittedAt:j.submittedAt,
+    originalValidUntil:j.originalValidUntil,reference:j.reference,bookingId:j.bookingId,bookingVersion:j.bookingVersion,
+  })));
+}
+
+function eligible(j,r,v,now){
+  if(!same(j,r)||j.eventKind!=='created'||j.status!=='sent'||j.sourceMatches!==true||
+     !bound(j,now)||!(j.lastCycle===null||(uuid(j.lastCycle)&&j.lastCycle!==v.phoneCycle)))return false;
+  const w=j.pendingWake;
+  return w===null||Boolean(w&&v.phase==='owned'&&w.phoneCycle===v.phoneCycle&&
+    w.deviceId===v.deviceId&&same(w,r)&&w.revision===r.revision&&w.authorityVersion===r.authority.version&&
+    w.authorityExpiresAt===r.authority.expiresAt&&w.submittedAt===j.origin.submittedAt&&
+    w.originalValidUntil===j.originalValidUntil&&w.reference===j.reference&&
+    w.bookingId===j.bookingId&&w.bookingVersion===j.bookingVersion&&
+    w.jobId===j.jobId&&w.originVersion===j.origin.version);
+}
+
+// A created event (tenant, booking, full reference) fans out to a distinct
+// immutable job per destination. Every room needs its own original. A
+// booking-wide cancellation, claim or notice in ANY room fences them all.
+function indexBookings(rooms,head){
+  const merchants=new Map(),destinations=new Set(),jobs=new Set(),origins=new Set();
+  const events=new Map(),codes=new Map(),blocked=new Set();
+  for(const r of rooms){
+    if(!scoped(r)||destinations.has(r.destinationId)||!Array.isArray(r.jobs))return null;
+    const cfg=merchants.get(r.tenantId);
+    if(cfg&&['routeEpoch','revision','enabled','intervalMinutes','anchorAt'].some(k=>cfg[k]!==r[k]))return null;
+    merchants.set(r.tenantId,r);
+    destinations.add(r.destinationId);
+    const inRoom=new Set();
+    for(const j of r.jobs){
+      if(j.inFlight!==false||j.jobId===head?.jobId||!uuid(j.jobId)||jobs.has(j.jobId)||
+        !uuid(j.bookingId)||!uuid(j.reference)||j.reference[14]!=='4'||!/[89ab]/.test(j.reference[19]))return null;
+      jobs.add(j.jobId);
+      if(j.origin){
+        if(j.origin.bookingId!==j.bookingId||origins.has(j.origin.version))return null;
+        origins.add(j.origin.version);
+      }
+      const key=r.tenantId+'/'+j.bookingId,code=j.reference.replaceAll('-','').slice(0,10);
+      const prior=events.get(key);
+      if(inRoom.has(key)||(codes.has(code)&&codes.get(code)!==key)||
+        (prior&&(prior.reference!==j.reference||prior.bookingVersion!==j.bookingVersion)))return null;
+      inRoom.add(key);
+      events.set(key,j);
+      codes.set(code,key);
+      if(!stillPending(j))blocked.add(key);
+    }
+  }
+  return blocked;
 }
 
 function selectRoom(v,warm,now){
-  const tenants=new Set(),destinations=new Set(),jobs=new Set(),bookings=new Set(),codes=new Set();
+  const blocked=indexBookings(v.rooms,v.head);
+  if(!blocked)return uncertain;
   const candidates=[];
   for(const r of v.rooms){
-    if(!scoped(r)||tenants.has(r.tenantId)||destinations.has(r.destinationId)||
-      !Array.isArray(r.jobs))return uncertain;
-    tenants.add(r.tenantId);
-    destinations.add(r.destinationId);
     const dueAt=nextCheckAt(r.anchorAt,r.intervalMinutes);
     const next=nextCheckAt(r.anchorAt,r.intervalMinutes,now);
+    if(!dueAt||!next||(!warm&&dueAt>now)||!authorized(r,v.deviceId,now))continue;
+    candidates.push({room:r,dueAt,nextCheckAt:next,here:warm&&current(v,r,now)});
+  }
+  // Check ambiguity and booking-wide fences for the WHOLE snapshot first.
+  // In priority order, materialize only the first eligible room's batch.
+  candidates.sort((a,b)=>Number(b.here)-Number(a.here)||a.dueAt-b.dueAt||
+    (a.room.tenantId===b.room.tenantId?0:a.room.tenantId<b.room.tenantId?-1:1));
+  for(const {room:r,dueAt,nextCheckAt,here} of candidates){
     const batch=[];
     for(const j of r.jobs){
-      if(j.inFlight!==false||j.jobId===v.head?.jobId||!uuid(j.jobId)||!uuid(j.bookingId)||!uuid(j.reference)||j.reference[14]!=='4'||
-        !/[89ab]/.test(j.reference[19]))return uncertain;
-      const code=j.reference.replaceAll('-','').slice(0,10);
-      if(jobs.has(j.jobId)||bookings.has(j.bookingId)||codes.has(code))return uncertain;
-      jobs.add(j.jobId);bookings.add(j.bookingId);codes.add(code);
-      if(batch.length<20&&eligible(j,r,v.phoneCycle,now)){
-        const {jobId,bookingId,reference,bookingVersion,originalValidUntil}=j;
-        batch.push(Object.freeze({jobId,bookingId,reference,bookingVersion,originalValidUntil}));
-      }
+      if(blocked.has(r.tenantId+'/'+j.bookingId)||!eligible(j,r,v,now))continue;
+      const {jobId,bookingId,reference,bookingVersion,originalValidUntil}=j;
+      batch.push(Object.freeze({jobId,bookingId,reference,bookingVersion,originalValidUntil,
+        originVersion:j.origin.version,submittedAt:j.origin.submittedAt,wakeCycle:j.pendingWake?.phoneCycle??null}));
+      if(batch.length===20)break;
     }
-    if(!dueAt||!next||(!warm&&dueAt>now)||!batch.length||!authorized(r,v.deviceId,now))continue;
-    candidates.push({...scope(r),revision:r.revision,authorityVersion:r.authority.version,
-      expiresAt:r.authority.expiresAt,dueAt,nextCheckAt:next,here:warm&&current(v,r,now),
-      jobs:Object.freeze(batch)});
+    if(batch.length)return {...scope(r),revision:r.revision,authorityVersion:r.authority.version,
+      expiresAt:r.authority.expiresAt,dueAt,nextCheckAt,here,jobs:Object.freeze(batch)};
   }
-  candidates.sort((a,b)=>Number(b.here)-Number(a.here)||a.dueAt-b.dueAt||
-    (a.tenantId<b.tenantId?-1:1));
-  return candidates[0]??null;
+  return null;
 }
 
 function decide(v,now){
