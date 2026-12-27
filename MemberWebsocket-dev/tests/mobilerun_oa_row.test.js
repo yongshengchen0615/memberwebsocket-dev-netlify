@@ -107,3 +107,64 @@ test('AC-952-OA-READ: only complete native quote bodies are hashed for the indep
  assert.notEqual(changed.at(-1).messageSha256,expected[4].messageSha256);
  assert.doesNotMatch(JSON.stringify(changed),/合成|預約|項目|技師/);
 });
+
+test('AC-952-OA-TEN-01: exactly ten characters in the original first line, never a shortened legacy ID',async()=>{
+ const {nativeSubmissionDigests}=await import('../supabase/functions/mobilerun-booking-relay/native-reply.mjs');
+ const {screen}=require('./fixtures/mobilerun-native-quote.cjs');
+ const {sources,observed}=await batch(1);
+ const {reference,original}=sources[0];
+ const code=reference.replaceAll('-','').slice(0,10);
+ assert.match(code,/^[0-9a-f]{10}$/);
+ const inspect=text=>{
+  const r=observed(0);
+  const [quote,reply]=r.children;
+  quote.children[0].text=text;
+  // Recompute the descriptions for each invalid original. A stale preview
+  // must not be the reason that an incorrect first line is rejected.
+  const description=Array.from(label+text);
+  assert.ok(description.length>120);
+  quote.contentDescription=reply.contentDescription=description.slice(0,119).join('')+'…';
+  return nativeSubmissionDigests(screen([r],room),room,[reference]);
+ };
+ assert.equal((await inspect(original)).length,1);
+ for(const value of [code.slice(0,8),code.slice(0,9),code+'0',reference,reference.replaceAll('-',''),
+  code.slice(0,9)+'…',code+'…',code+' ',code.toUpperCase(),code.slice(0,9)+'g',' '+code]){
+  assert.deepEqual(await inspect(original.replace(code,value)),[],value);
+ }
+ for(const text of ['轉寄\n'+original,'-----取消預約-----\n'+original,original.replace('：',':'),
+  original+'\n預約識別碼：'+code,original.replace('預約識別碼：'+code+'\n\n','')+'\n預約識別碼：'+code])
+  assert.deepEqual(await inspect(text),[]);
+});
+
+test('AC-952-OA-TEN-02: mixed old and new native quotes, wrong room, ordinary post, collision and reread',async()=>{
+ const {nativeSubmissionDigests}=await import('../supabase/functions/mobilerun-booking-relay/native-reply.mjs');
+ const {screen}=require('./fixtures/mobilerun-native-quote.cjs');
+ const {sources,observed}=await batch(10);
+ const refs=sources.map(s=>s.reference);
+ const order=[8,4,7,3,0,6,1,9,5,2];
+ const rows=order.map((i,pos)=>{
+  const r=observed(i,pos,i%2?'確認預約':'預約成功');
+  if(i%2===0)return r;
+  const [q,reply]=r.children;
+  const code=refs[i].replaceAll('-','').slice(0,10);
+  const legacy=[code.slice(0,8),refs[i],code.slice(0,9),code+'b',code.slice(0,9)+'…'][(i-1)/2];
+  const t=sources[i].original.replace(code,legacy);
+  q.children[0].text=t;
+  q.contentDescription=reply.contentDescription=Array.from(label+t).slice(0,119).join('')+'…';
+  return r;
+ });
+ const inspect=async (list,expected,provided=refs)=>(await nativeSubmissionDigests(screen(list,room),expected,provided)).map(r=>r.reference);
+ const valid=refs.filter((_,i)=>i%2===0);
+ const saved=structuredClone(rows);
+ assert.deepEqual(await inspect(rows,room),valid);
+ assert.deepEqual(await inspect(rows,'另一櫃檯'),[]);
+ assert.deepEqual(await inspect(rows,room),valid);
+ assert.deepEqual(rows,saved);
+ const twin=refs[0].slice(0,-1)+'2';
+ assert.notEqual(twin,refs[0]);
+ assert.deepEqual(await inspect(rows,room,[...refs,twin]),valid.slice(1));
+ const post=observed(0);
+ post.children=[native('chat_ui_message_text',sources[0].original,[20,210,660,380])];
+ assert.deepEqual(await inspect([post],room),[]);
+ assert.deepEqual(await inspect([observed(0),observed(0,1)],room),[]);
+});

@@ -1142,7 +1142,15 @@ test('PostgreSQL 17 AC-952-OA-BOUND exact submission survives sent cleanup, neve
  const check=(row,c=a)=>q(c,`select ${verify}($1,$2,$3,$4,$5,$6) v`,row);
  const facts={bookingDate:'2030-01-20',startTime:'12:20'};
  let sender;
- for(let i=0;i<13;i++){
+ // The input uses the real, correct event and digest for each job. An
+ // incorrect display code must preserve task tracking but leave no binding.
+ const malformed=[
+  ({displayCode:c})=>c.slice(0,8),({displayCode:c})=>c.slice(0,9),
+  ({displayCode:c})=>c+'0',({displayCode:c})=>c.slice(0,9)+'…',
+  ({replyReference:r})=>r,({replyReference:r})=>r.replaceAll('-',''),
+ ];
+ const revoked=12+malformed.length;
+ for(let i=0;i<=revoked;i++){
   const bookingId=crypto.randomUUID();
   const version=await q(a,`insert into ${schema}.bookings(id,status) values($1,'pending') returning updated_at v`,[bookingId]);
   assert.equal(await q(a,"select platform_private.mobilerun_relay_enqueue_snapshot($1,$2,$3,'created',$4,false) v",
@@ -1170,7 +1178,8 @@ test('PostgreSQL 17 AC-952-OA-BOUND exact submission survives sent cleanup, neve
    assert.equal(await fixture.worker(a,'record_task',sender.lease,job.id,task),true);
   }else{
    if(i===10)input.replyReference=rows[0][4];
-   if(i===12)await b.query('delete from platform_private.mobilerun_contact_grants where tenant_id=$1',[tenant]);
+   if(i>=12&&i<revoked)input.displayCode=malformed[i-12](input);
+   if(i===revoked)await b.query('delete from platform_private.mobilerun_contact_grants where tenant_id=$1',[tenant]);
    assert.equal(await write(a,task,input),true);
   }
   assert.equal(await check(row),false);
@@ -1180,6 +1189,10 @@ test('PostgreSQL 17 AC-952-OA-BOUND exact submission survives sent cleanup, neve
   assert.deepEqual(kept,{event_payload:null,n:i<10?32:null});
   assert.equal(await check(row,b),i<10);
   if(i<10)rows.push(row);
+  if(i>=12&&i<revoked){
+   assert.equal(await q(b,"select reply_reference v from platform_private.mobilerun_dispatch_events where tenant_id=$1 and booking_id=$2 and event_kind='created'",[tenant,bookingId]),replyReference);
+   assert.equal(await q(b,"select count(*)::int v from platform_private.mobilerun_booking_relay_jobs where tenant_id=$1 and booking_id=$2 and status='sent'",[tenant,bookingId]),1);
+  }
   if(i===9){
    for(const order of [[1,3,2,4,0],[4,8,5,2,9,3,0,6,1,7]]){
     const refs=rows.slice(0,order.length).map(r=>r[4]);
