@@ -295,5 +295,15 @@
     return load(root, context(root, config, idToken, profile, surface));
   }
 
-  window.MemberMonthlyTierBenefits = Object.freeze({bind, refresh});
+  // Observe only the in-flight render. Never reload or replay after a rebind.
+  function afterPendingRender(root, callback) {
+    const state = states.get(root);
+    if (!state?.ready || !state.pendingPromise) return;
+    const generation = state.generation;
+    state.pendingPromise.then(() => {
+      if (state.generation === generation && state.ready && state.loadedKey === state.key) callback();
+    });
+  }
+
+  window.MemberMonthlyTierBenefits = Object.freeze({bind, refresh, afterPendingRender});
 })();
