@@ -1245,6 +1245,43 @@ for (const width of [320,1280]) test('AC505-031: multi-activity technician date 
  }finally{h.hold.release();}
 });
 
+for (const [width,optional,mode] of [[320,false,'all'],[1280,true,'all'],[390,false,'points'],[768,false,'none'],[390,true,'unconfigured']]) test('AC505-HINT: qualification notice '+width+' '+mode+(optional?' optional':''),async({page})=>{
+  await page.setViewportSize({width,height:844});
+  const all=mode==='all',points=mode==='points';
+  const h=await fixture(page,{technicianFilter:true,multiPrimaryDateStaff:mode!=='unconfigured',noDesignation:mode==='unconfigured',optionalPrimary:optional,pointsPreview:all||points,benefitGrant:all,activityPreview:all});
+  try{
+    h.hold.release();
+    const choices=page.locator('#bookingDateTechnicianChoices');
+    await expect(choices.locator('input[value="tech-foot"]')).toBeVisible();
+    const note=choices.locator('.booking-date-technician-benefit-note');
+    if(mode==='none'||mode==='unconfigured') await expect(note).toHaveCount(0);
+    else {
+      const activity=choices.locator('[data-date-staff-group="activity"]');
+      await expect(activity.getByRole('heading',{name:'活動專屬技師',exact:true})).toBeVisible();
+      await expect(activity.locator('.booking-date-technician-benefit-note')).toHaveText(all?'須預約活動專屬技師，才可使用活動優惠、票券及集點權益。':'須預約活動專屬技師，才可使用集點權益。');
+      for (const colorScheme of ['light','dark']) {
+        await page.emulateMedia({colorScheme});
+        await expect(page.locator('html')).toHaveAttribute('data-theme',colorScheme);
+        await expect(note).toBeVisible();
+        expect(await note.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+        expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+      }
+    }
+    if(optional&&all){
+      const other=choices.locator('input[value="tech-all"]');
+      await other.check();
+      await expect(other).toBeChecked();
+      await page.locator('#calendarGrid [data-date="'+h.open+'"]').click();
+      await page.locator('#startDayBookingButton').click();
+      const first=page.locator('.participant-card[data-participant-index="0"] .participant-technician-field select');
+      await expect(first).toBeEnabled();
+      await first.selectOption('tech-all');
+      await expect(first).toHaveValue('tech-all');
+    }
+    expect(h.requests.filter(x=>/user\.booking\.(?:group\.)?(?:create|update|cancel)|user\.booking\.receipt\.(?:prepare|finalize|cancel)/.test(x.action))).toHaveLength(0);
+  }finally{h.hold.release();}
+});
+
 test('AC448-POINT-06 real mobile item badges and separately positioned preview follow actual designated technician',async({page})=>{
  await page.setViewportSize({width:320,height:740});
  const h=await fixture(page,{slotStreaming:true,optionalPrimary:true,pointsPreview:true});
