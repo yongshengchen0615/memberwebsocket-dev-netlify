@@ -72,6 +72,26 @@ const siteVersion = formatBuildVersion(
 const commit = /^[a-f\d]{7,40}$/i.test(process.env.COMMIT_REF || '')
   ? process.env.COMMIT_REF.slice(0, 7).toLowerCase()
   : 'local';
+// Bind the landing page to the validated runtime, including reproducible
+// builds without a branch variable. Never publish a false sandbox guarantee.
+function renderLandingPage(html, runtime) {
+  if (runtime.supabaseUrl !== 'https://dbuquirnaskrwcamdxki.supabase.co') return html;
+  const copy = [
+    ['會員中心 DEV｜Supabase', '會員中心'],
+    ['Lumen Club / Supabase Dev', 'Lumen Club'],
+    ['Supabase 測試站<br>從這裡開始。', '會員中心'],
+    ['這是 MemberWebsocket-dev 測試環境，不影響目前正式會員系統。', '這裡是正式服務。送出預約或變更後，系統會更新實際紀錄。'],
+  ];
+  for (const [before, after] of copy) {
+    if (!html.includes(before)) throw new Error('Review production landing page copy');
+    html = html.replace(before, after);
+  }
+  if (/測試站|測試環境|不影響目前正式|Supabase Dev|會員中心 DEV|MemberWebsocket-dev/i.test(html)) {
+    throw new Error('Test environment label in production landing page');
+  }
+  return html;
+}
+
 const entryPages = [
   'index.html',
   'admin/index.html',
@@ -91,7 +111,8 @@ for (const entry of entryPages) {
   // Receipt images must be allowed from the same project as the built API.
   // A merged config.json can contain the other project's URL. Normalize
   // both known project origins in CSP and receipt HTML to the selected build.
-  const html = (await readFile(page, 'utf8'))
+  const template = await readFile(page, 'utf8');
+  const html = (entry === 'index.html' ? renderLandingPage(template, runtimeConfig) : template)
     .replaceAll(runtimeConfig.supabaseUrl, publishedConfig.supabaseUrl)
     .replace(/https:\/\/(?:dbuquirnaskrwcamdxki|bmwhojszsnxliekkhrka)\.supabase\.co/g, publishedConfig.supabaseUrl);
   if (!html.includes('</head>') || !html.includes('</body>')) {

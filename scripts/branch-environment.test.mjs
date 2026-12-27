@@ -127,6 +127,19 @@ test('AC-001/002: complete bundles contain only their branch project including r
    const config=JSON.parse(readFileSync(path.join(output,'config.json'),'utf8'));
    assert.equal(config.supabaseUrl,'https://'+ref+'.supabase.co');
    assert.equal(config.__environmentNotes,undefined,'authoring notes must not leak to Netlify');
+   const home=readFileSync(path.join(output,'index.html'),'utf8');
+   const template=readFileSync(path.join(fixture,'MemberWebsocket-dev/index.html'),'utf8');
+   const links=html=>Array.from(html.matchAll(/<a href="([^"]+)"/g),m=>m[1]);
+   assert.deepEqual(links(home),links(template),'preserve every member and management entry');
+   if(branch==='master'){
+    assert.doesNotMatch(home,/測試站|測試環境|不影響目前正式|Supabase Dev|會員中心 DEV|MemberWebsocket-dev/i);
+    assert.match(home,/<title>會員中心<\/title>/);
+    assert.match(home,/正式服務/);
+   }else{
+    assert.match(home,/Supabase 測試站/);
+    assert.match(home,/這是 MemberWebsocket-dev 測試環境/);
+    assert.doesNotMatch(home,/正式服務/);
+   }
    for(const [key,value] of Object.entries(expectedLiff(branch)))assert.equal(config[key],value,branch+': LIFF overwritten by merged source: '+key);
    assert.equal(readFileSync(path.join(output,'admin/index.html'),'utf8').includes('https://'+ref+'.supabase.co'),true,'receipt CSP uses the same project');
    for(const file of readdirSync(output,{recursive:true}).filter(f=>/\.(html|js|json|css)$/.test(f)))assert.equal(readFileSync(path.join(output,file),'utf8').includes(forbidden),false,branch+': '+file+' leaks another project');
