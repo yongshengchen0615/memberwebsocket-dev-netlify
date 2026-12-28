@@ -817,14 +817,26 @@ html[data-frontdesk-page] .frontdesk-history-card .frontdesk-history-state {
   color: var(--theme-danger-text);
   font-weight: 650;
 }
-html[data-frontdesk-page] :is(.frontdesk-history-participant,.frontdesk-history-replacement) {
+html[data-frontdesk-page] .frontdesk-history-current {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+html[data-frontdesk-page] .frontdesk-history-card [data-booking-tone] :is(h5,p) {
+  color: var(--booking-tone-ink);
+}
+html[data-frontdesk-page] .frontdesk-history-card [data-booking-tone] .frontdesk-history-participant {
+  background: transparent;
+  border-color: var(--booking-tone-border);
+}
+html[data-frontdesk-page] :is(.frontdesk-history-participant,.frontdesk-history-replacement,.frontdesk-history-current[data-booking-tone]) {
   display: grid;
   gap: 5px;
   padding: 12px;
   margin-top: 6px;
   border-radius: 10px;
-  border: 1px solid var(--theme-border);
-  background: var(--theme-surface-muted);
+  border: 1px solid var(--booking-tone-border, var(--theme-border));
+  background: var(--booking-tone-bg, var(--theme-surface-muted));
 }
 @media (max-width: 520px) {
   html[data-frontdesk-page] .frontdesk-settings-tab {

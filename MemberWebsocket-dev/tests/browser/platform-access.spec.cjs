@@ -3266,6 +3266,14 @@ test('native root uses ordinary confirmed and no-show status filters without eag
  await page.locator('[data-booking-filter=no_show]').click();
  await expect(row).toContainText('合成爽約');
  await expect(row).not.toContainText('合成已確認');
+ const {checkTone,setTheme}=require('./booking-tone.cjs');
+ for(const theme of ['light','dark']){
+  await setTheme(page,theme);
+  for(const width of [320,390,768,1280]){
+   await page.setViewportSize({width,height:900});
+   await checkTone(row,'no_show','summary .booking-queue-tone-label',theme,width);
+  }
+ }
  await row.locator('summary').click();
  await expect(row.locator('.booking-admin-status.status-no_show')).toHaveText('爽約');
  await expect(row).toContainText('合成服務');
@@ -9557,4 +9565,65 @@ for(const mode of ['confirmed','stale','stale-filter','stale-page','stale-page-b
  page.once('dialog',dialog=>dialog.accept());await modal.getByRole('button',{name:'預覽並確認補正'}).click();await expect(modal).toBeHidden();
  expect(calls.filter(x=>x.action==='admin.booking.completed.correct')).toHaveLength(1);expect(calls.filter(x=>x.action==='admin.booking.receipt.register')).toHaveLength(0);
  expect(stored).toBe(true);
+});
+
+test('AC456-TONE root pending queue keeps legible labels without fetching contact',async({page})=>{
+ const {checkTone,setTheme}=require('./booking-tone.cjs');
+ const {queueTab,card,calls}=await openRootPending(page);
+ await queueTab.click();
+ await expect(card).toBeVisible();
+ for(const theme of ['light','dark']){
+  await setTheme(page,theme);
+  for(const width of [320,390,768,1280]){
+   await page.setViewportSize({width,height:900});
+   await checkTone(card,'pending','summary .booking-queue-tone-label',theme,width);
+   await card.locator('summary').press('Enter');
+   await checkTone(card,'pending','.booking-admin-booking-heading .status-pending',theme,width);
+   await card.locator('summary').press('Enter');
+  }
+ }
+ expect(calls.filter(x=>x.action==='admin.booking.record.detail')).toHaveLength(0);
+});
+
+test('AC456-TONE root distinguishes an unreviewed cancellation from a new or reopened pending booking',async({page})=>{
+ const {checkTone,setTheme}=require('./booking-tone.cjs');
+ const awaitingId='70000000-0000-4000-8000-000000000031',reviewedId='70000000-0000-4000-8000-000000000032';
+ const {queueTab,card,calls}=await openRootPending(page,{onRead:({ok,rows})=>{
+  const awaiting={...rows[0],bookingId:awaitingId,cancellationRequestedAt:'2099-01-02T00:00:00Z',cancellationReviewedAt:null};
+  const reviewed={...awaiting,bookingId:reviewedId,cancellationReviewedAt:'2099-01-03T00:00:00Z',cancellationDecision:'rejected'};
+  return ok({bookings:[...rows,awaiting,reviewed]});
+ }});
+ await queueTab.click();
+ const awaiting=page.locator('[data-booking-id="'+awaitingId+'"]');
+ const reviewed=page.locator('[data-booking-id="'+reviewedId+'"]');
+ const label='summary .booking-queue-tone-label';
+ await expect(awaiting).toBeVisible();
+ expect(await awaiting.evaluate((row,selector)=>[row.dataset.bookingTone||'',row.querySelector(selector)?.textContent||''],label)).toEqual(['','']);
+ for(const theme of ['light','dark']){
+  await setTheme(page,theme);
+  for(const pending of [card,reviewed]) await checkTone(pending,'pending',label,theme,320);
+  const fill=row=>row.evaluate(el=>getComputedStyle(el).backgroundColor);
+  expect(await fill(awaiting)).not.toBe(await fill(card));
+ }
+ await awaiting.locator('summary').press('Enter');
+ await expect(awaiting.getByText('預約資料尚未更新，請重新讀取後再操作。',{exact:true})).toBeVisible();
+ await expect(awaiting.getByRole('button',{name:/確認預約|拒絕預約/})).toHaveCount(0);
+ await reviewed.locator('summary').press('Enter');
+ await expect(reviewed.getByRole('button',{name:'確認預約',exact:true})).toBeVisible();
+ expect(calls.filter(x=>['admin.booking.record.detail','admin.booking.status.update'].includes(x.action))).toHaveLength(0);
+});
+
+test('AC456-TONE root day respects an unreviewed cancellation on the matching queue revision',async({page})=>{
+ const {card,calls}=await openRootPending(page,{
+  onRead:({ok,rows})=>ok({bookings:[{...rows[0],cancellationRequestedAt:'2099-01-02T00:00:00Z'}]}),
+  onEditList:({ok,id,updatedAt})=>ok({bookings:[{bookingId:id,updatedAt,status:'pending',bookingDate:'2099-01-15',
+   startTime:'10:00',endTime:'11:00',memberDisplayName:'合成預約人'}],groups:{}}),
+ });
+ await openRootCalendarDate(page,'2099-01-15');
+ await card.locator('summary').click();
+ await expect(card.getByText('預約資料尚未更新，請重新讀取後再操作。',{exact:true})).toBeVisible();
+ await expect(card.getByRole('button',{name:/確認預約|拒絕預約/})).toHaveCount(0);
+ expect(await card.getAttribute('data-booking-tone')).toBeNull();
+ await expect(card.locator('summary .booking-queue-tone-label')).toHaveCount(0);
+ expect(calls.filter(x=>x.action==='admin.booking.status.update')).toHaveLength(0);
 });
