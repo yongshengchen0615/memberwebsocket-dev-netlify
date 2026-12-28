@@ -1066,6 +1066,16 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
               ...(writeBookingReject?{p_reason_id:body.rejectionReason}:{}),
             });
             if(result.error)throw databaseError(result.error);
+            if(writeBookingConfirm){
+              // The existing authenticated transaction has committed and
+              // enqueued its normal member notice. Wake only that tenant's
+              // dispatcher; never select a recipient or send directly here.
+              const committed=result.data?.booking;
+              if(typeof committed?.bookingId!=='string'||committed.bookingId.toLowerCase()!==body.bookingId.toLowerCase()||committed.status!=='confirmed')
+                throw new PlatformError(503,'API_RESPONSE_UNCERTAIN','無法確認預約更新結果，請重新載入。');
+              try{await db.rpc('platform_dispatch_booking',{p_tenant_id:tenant.tenantId});}
+              catch{/* Durable outbox and existing scheduler recover; do not replay confirmation. */}
+            }
             return json({ok:true,data:result.data});
           }
           if(readMembership){
@@ -3475,9 +3485,79 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
       const auth = await db.rpc('platform_is_super_admin',{p_actor:actor});
       if (auth.error) throw databaseError(auth.error);
       if (auth.data !== true) throw new PlatformError(403,'PLATFORM_ADMIN_REQUIRED','僅總管理員可管理商家。');
+      // One-time supervised TEST authorization. The verified root chooses
+      // exact already-sent references; no model output or recipient grants
+      // authority. Subsequent execution uses the existing backend outbox.
+      if(['platform.root.mobilerun.llm-supervised.authorize',
+        'platform.root.mobilerun.llm-supervised.execute'].includes(body.action)){
+        const executeApprovedBatch=body.action==='platform.root.mobilerun.llm-supervised.execute';
+        if(publicSupabaseUrl!=='https://bmwhojszsnxliekkhrka.supabase.co')
+          throw new PlatformError(404,'ACTION_NOT_FOUND','此測試僅在 TEST 開放。');
+        const fields=new Set(['action','idToken','tenantId','business','room','codes']);
+        const {tenantId,business,room,codes}=body;
+        if(Object.keys(body).some(key=>!fields.has(key))||!validId(tenantId)||
+          typeof business!=='string'||business.length<3||business.length>40||!(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/).test(business)||!validRelayDestination(room)||
+          !Array.isArray(codes)||codes.length<1||codes.length>10||new Set(codes).size!==codes.length||
+          codes.some(code=>typeof code!=='string'||!(/^[0-9a-f]{10}$/).test(code)))
+          throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請核對商家、聊天室及完整預約識別碼。');
+        if(!Number.isFinite(identity.issuedAtMs)||!Number.isFinite(identity.expiresAtMs)||identity.expiresAtMs<=Date.now())
+          throw new PlatformError(401,'AUTH_INVALID','LINE 登入已失效，請重新登入。');
+        if(!origin||!allowedOrigins.has(origin))throw new PlatformError(403,'ORIGIN_NOT_ALLOWED','此網站來源未被允許。');
+        // Reuse the real root workbench authentication exchange without
+        // navigating to a management page or exposing a session token.
+        const handoff=issueWorkbenchToken(),session=issueWorkbenchToken();
+        const handoffHash=await payloadHash(['workbench-handoff',origin,handoff]);
+        const sessionHash=await payloadHash(['workbench-session',origin,session]);
+        const prepared=await db.rpc('platform_root_merchant_workbench_handoff',{
+          p_actor:actor,p_slug:business,p_issued_at:new Date(identity.issuedAtMs).toISOString(),
+          p_token_expires_at:new Date(identity.expiresAtMs).toISOString(),p_surface:'admin',p_handoff_hash:handoffHash
+        });
+        if(prepared.error)throw databaseError(prepared.error);
+        const exchanged=await db.rpc('platform_root_merchant_workbench_exchange',{
+          p_slug:business,p_surface:'admin',p_handoff_hash:handoffHash,p_session_hash:sessionHash
+        });
+        if(exchanged.error)throw databaseError(exchanged.error);
+        const result=await db.rpc('platform_mobilerun_llm_supervised_authorize',{
+          p_business:business,p_session_hash:sessionHash,p_tenant:tenantId,p_room:room,p_codes:codes,
+        });
+        if(result.error)throw databaseError(result.error);
+        const data=result.data;
+        if(!validId(data?.grantId)||data.count!==codes.length||typeof data.expiresAt!=='string'||
+          !Number.isFinite(Date.parse(data.expiresAt))||Date.parse(data.expiresAt)<=Date.now()||
+          Date.parse(data.expiresAt)>identity.expiresAtMs)
+          throw new PlatformError(409,'BOOKING_CONFLICT','無法核定本次預約確認授權。');
+        if(!executeApprovedBatch)
+          return json({ok:true,data:{grantId:data.grantId,expiresAt:data.expiresAt,count:data.count}});
+        // Explicit root-approved batch, never a permission supplied by the
+        // model or a client-chosen recipient. The existing server client
+        // runs the short-lived scoped transaction; every code is attempted
+        // at most once. Stop after any uncertain/unsuccessful outcome.
+        const results=[];
+        let stopped=false;
+        for(const code of codes){
+          if(stopped){results.push({code,status:'not_attempted'});continue;}
+          if(Date.parse(data.expiresAt)<=Date.now()){
+            results.push({code,status:'not_attempted'});stopped=true;continue;
+          }
+          try{
+            const receipt=await db.rpc('platform_mobilerun_llm_supervised_confirm',{
+              p_grant:data.grantId,p_code:code,
+            });
+            if(!receipt.error&&receipt.data?.status==='confirmed'&&receipt.data.noticeQueued===true){
+              results.push({code,status:'confirmed',noticeQueued:true});continue;
+            }
+            results.push({code,status:!receipt.error&&receipt.data===null?'not_confirmed':'unknown'});
+          }catch{
+            results.push({code,status:'unknown'});
+          }
+          stopped=true;
+        }
+        return json({ok:true,data:{results}});
+      }
       if (['platform.root.mobilerun.settings.read','platform.root.mobilerun.settings.save',
         'platform.root.mobilerun.reports','platform.root.mobilerun.settings.activation',
         'platform.root.mobilerun.settings.saveEnabled','platform.root.mobilerun.settings.forceAllRooms',
+        'platform.root.mobilerun.settings.hourly',
         'platform.root.mobilerun.quota'].includes(body.action)) {
         if(publicSupabaseUrl!=='https://bmwhojszsnxliekkhrka.supabase.co')
           throw new PlatformError(404,'ACTION_NOT_FOUND','LINE 轉傳設定僅在測試環境開放。');
@@ -3490,6 +3570,18 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
             !(validId(value.revision)||(value.revision===null&&!value.enabled)))return null;
           return {enabled:value.enabled,revision:value.revision,eligibleRooms:value.eligibleRooms};
         };
+        const hourlyView=value=>typeof value?.enabled==='boolean'&&validId(value.revision)&&value.intervalMinutes===60
+          ?{enabled:value.enabled,revision:value.revision,intervalMinutes:60}:null;
+        if(body.action==='platform.root.mobilerun.settings.hourly'){
+          const {enabled,revision}=body;
+          if(!tenantId||typeof enabled!=='boolean'||!validId(revision))throw invalid();
+          const result=await db.rpc('platform_mobilerun_llm_hourly_settings',{
+            p_actor:actor,p_action:'save',p_enabled:enabled,p_revision:revision});
+          if(result.error)throw databaseError(result.error);
+          const saved=hourlyView(result.data);
+          if(!saved||saved.enabled!==enabled)throw new PlatformError(409,'RELAY_ROUTE_CHANGED','無法確認每小時辨識設定，請重新讀取。');
+          return json({ok:true,data:saved});
+        }
         if(body.action==='platform.root.mobilerun.settings.forceAllRooms'){
           const {enabled,revision}=body;
           if(!tenantId||typeof enabled!=='boolean'||(revision!==null&&!validId(revision)))throw invalid();
@@ -3524,7 +3616,8 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
             return {...data,quota:quota.error?null:quota.data,forceAllRooms:null};
           }
           if(controls.error)throw databaseError(controls.error);
-          return {...data,quota:controls.data?.quota??null,forceAllRooms:forceView(controls.data?.forceAllRooms)};
+          return {...data,quota:controls.data?.quota??null,forceAllRooms:forceView(controls.data?.forceAllRooms),
+            ...(hourlyView(controls.data?.llmHourly)?{llmHourly:hourlyView(controls.data.llmHourly)}:{})};
         };
         if(body.action==='platform.root.mobilerun.reports'){
           const chat=body.chat??null,before=body.before??null,beforeId=body.beforeId??null;
