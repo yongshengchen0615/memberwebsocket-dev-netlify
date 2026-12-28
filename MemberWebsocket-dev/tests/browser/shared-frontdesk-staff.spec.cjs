@@ -1042,7 +1042,7 @@ for(const trigger of ['foreground','refresh','slow-bootstrap','slow-roster','cha
  expect(f.requests.some(x=>/\.(update|save|apply)$/.test(x.action))).toBe(false);
 });
 
-test('AC510-SHARED a roster outage cannot switch a returning reviewer to another store',async({page})=>{
+for(const action of ['access','queue','grant-change','entry'])test('AC510-SHARED '+action+' a roster outage cannot switch a returning reviewer to another store',async({page})=>{
  const f=await setup(page);
  f.technicianWorkspace=true;
  f.techRosters=Object.fromEntries(stores.slice(0,2).map(store=>[store.business,
@@ -1051,16 +1051,23 @@ test('AC510-SHARED a roster outage cannot switch a returning reviewer to another
  f.bookings['shop-b'][0].technicianId=vacationTech;
  const list=page.locator('#bookingList'),refresh=page.getByRole('button',{name:'重新整理權限'});
  const requests=()=>f.requests.filter(x=>x.action==='shared-frontdesk.booking.technician.list');
- await page.goto(origin+'/frontdesk-shared/?business=shop-b');
- await expect(list).toContainText('乙客戶');
+ if(action!=='entry'){
+  await page.goto(origin+'/frontdesk-shared/?business=shop-b');
+  await expect(list).toContainText('乙客戶');
+ }
  const before=requests().length;
  f.error={action:'shared-frontdesk.booking.technicians',status:503,business:'shop-b',message:'無法取得技師'};
- await refresh.click();
+ if(action==='grant-change')f.stores[1].canConfirm=true;
+ if(action==='queue')await page.getByRole('button',{name:'更新預約',exact:true}).click();
+ else if(action==='entry')await page.goto(origin+'/frontdesk-shared/?business=shop-b');
+ else await refresh.click();
  await expect(page.locator('#portalStatus')).toContainText('重新整理權限');
  await expect(list).toBeEmpty();
- expect(requests()).toHaveLength(before);
+ const expected=before+Number(action==='queue');
+ expect(requests()).toHaveLength(expected);
+ expect(requests().every(read=>read.business==='shop-b')).toBe(true);
  await refresh.click();
  await expect(list).toContainText('乙客戶');
- expect(requests()).toHaveLength(before+1);
+ expect(requests()).toHaveLength(expected+1);
  expect(requests().at(-1).business).toBe('shop-b');
 });

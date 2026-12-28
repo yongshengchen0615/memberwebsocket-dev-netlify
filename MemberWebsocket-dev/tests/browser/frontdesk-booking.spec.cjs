@@ -1747,7 +1747,7 @@ for(const source of ['revision','permission','retry'])test('AC510-SYNC '+source+
 test.describe('touch-enabled date widths',()=>{
  test.use({hasTouch:true});
 for(const width of [320,390,768]) {
-test('date width '+width+' frontdesk edits a confirmed booking, preserving the same payload after a lost response',async({page})=>{
+test('date width '+width+' frontdesk edits a confirmed booking, preserving the same payload after a lost response',async({page,browserName})=>{
  await page.setViewportSize({width,height:520});
  const id='30000000-0000-4000-8000-000000000001',version='2099-01-01T01:00:00+08:00',calls=[];
  let lose=true;
@@ -1854,6 +1854,7 @@ test('date width '+width+' frontdesk edits a confirmed booking, preserving the s
  await expect(form.getByText('這是加購項目，請先選擇一項一般服務。')).toBeVisible();
  await openCategory(available,'身體');
  await form.getByRole('button',{name:/^(增加|移除) 身體指壓$/}).click();
+ await expect(current.locator('[data-edit-service=service-new]')).toHaveAttribute('aria-pressed','true');
  await openCategory(available,'腳底');
  await form.getByRole('button',{name:/^(增加|移除) 腳底按摩$/}).click();
  await repeated.click();
@@ -1881,13 +1882,25 @@ test('date width '+width+' frontdesk edits a confirmed booking, preserving the s
  await expect(serviceArea.getByRole('region',{name:'腳底服務'}).locator('.service-category-trigger')).toHaveAttribute('aria-expanded','false');
  await openCategory(serviceArea,'腳底');
  await expect(serviceArea.getByRole('button',{name:/^(增加|移除) 腳底按摩$/})).toBeVisible();
- await body.evaluate(el=>{
+ // Firefox caps a wheel event at less than one scrollport. A tall expanded
+ // section cannot be skipped from its top in one event there. Start with its
+ // trailing edge visible and prove that the single wheel actually crosses it.
+ const beforeWheel=await body.evaluate((el,engine)=>{
   const section=el.querySelector('[data-edit-person="1"] [data-edit-required="service"]');
-  el.scrollTop=Math.max(0,el.scrollTop+section.getBoundingClientRect().top-el.getBoundingClientRect().top-22);
- });
+  const edge=el.getBoundingClientRect().top+el.clientTop;
+  if(engine==='firefox')el.scrollTop=Math.max(0,el.scrollTop+section.getBoundingClientRect().bottom-edge-el.clientHeight*.60);
+  else el.scrollTop=Math.max(0,el.scrollTop+section.getBoundingClientRect().top-el.getBoundingClientRect().top-22);
+  const distance=()=>section.getBoundingClientRect().bottom-edge;
+  el.serviceCrossing=[];
+  el.addEventListener('scroll',()=>el.serviceCrossing.push(distance()),{passive:true});
+  return distance();
+ },browserName);
+ expect(beforeWheel).toBeGreaterThan(100);
+ await expect(serviceArea).not.toHaveClass(/booking-required-field-outline/);
  await page.mouse.move(bounds.x+bounds.width/2,bounds.y+bounds.height/2);
  await page.mouse.wheel(0,1200);
  await expect(serviceArea).toHaveClass(/booking-required-field-outline/);
+ expect(await body.evaluate(el=>el.serviceCrossing.some(offset=>offset<=1))).toBe(true);
  expect(calls.filter(x=>x.action==='frontdesk.booking.edit.slots')).toHaveLength(0);
  await extra.getByRole('button',{name:/^(增加|移除) 腳底按摩$/}).click();
  await form.getByRole('button',{name:'查看可預約時段'}).click();

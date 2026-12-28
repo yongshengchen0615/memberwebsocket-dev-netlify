@@ -405,11 +405,13 @@
     rosters=all.filter(x=>x.status==='fulfilled').map(x=>x.value).filter(r=>canRead(stores.get(r?.business)));
     if(selection&&!stores.has(selection))message(portalStatus,'這家商家目前沒有授權，請改選已開放的技師。',true);
     const selectedRoster=rosters.find(r=>r.business===selection);
-    if(preferred&&!selectedRoster){
-      // A temporary outage is not a request to open a different merchant.
-      const result=all[permitted.findIndex(store=>store.business===selection)];
-      if(result?.reason?.denied||[401,403].includes(result?.reason?.status))restoringView=null;
-      tabAlert?.clear();
+    if(!selectedRoster&&canRead(stores.get(selection))&&(!scope||scope.store.business===selection)){
+      // A failed read is not a request to open a different merchant, even when
+      // no prior preference exists (first visit or a change of permission).
+      const reason=all[permitted.findIndex(store=>store.business===selection)]?.reason;
+      const denied=reason?.denied||[401,403].includes(reason?.status);
+      clearScope();
+      restoringView=denied?null:(preferred||{business:selection});
       message(portalStatus,'無法讀取這家商家的技師，請按「重新整理權限」再試。',true);
       paintTechnicians();
       return;
