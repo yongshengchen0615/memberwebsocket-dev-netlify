@@ -518,3 +518,46 @@ function readQuoteRows(state,chat,sources,observe,pairReads){
   }
   return matches;
 }
+
+// #513: read-only semantic candidate input. The preview is not authoritative
+// proof of which original was sent, nor a receipt, lease or authorization.
+// Never use these results to change a booking; a separately authorized
+// backend must establish the original source and current state independently.
+const llmNativeDescriptionPrefix='回覆預約通知用的訊息。預約通知用的原始訊息：';
+export function nativeLlmReplyCandidates(state,chat,references){
+  if(!validRelayDestination(chat)||!Array.isArray(references)||!references.length||references.length>20||
+    new Set(references).size!==references.length)return [];
+  const headings=references.map(reference=>({reference,heading:relayHeading({eventKind:'created',replyReference:reference})}));
+  if(headings.some(x=>!x.heading)||new Set(headings.map(x=>x.heading)).size!==headings.length)return [];
+  const view=readScreen(state,chat);
+  if(!view)return [];
+  const visible=view.nodes.filter(n=>potentiallyVisible(view,n));
+  const quotes=visible.filter(n=>resource(n,'chat_ui_replied_original'));
+  const texts=visible.filter(n=>resource(n,'chat_ui_message_text'));
+  const result=[];
+  for(const {reference,heading} of headings){
+    const code=heading.slice('預約識別碼：'.length,-2);
+    const mentions=n=>[n.text,n.contentDescription].some(t=>typeof t==='string'&&t.includes(code));
+    const hits=quotes.filter(q=>descendants(q)?.some(mentions));
+    const paired=texts.filter(n=>typeof n.contentDescription==='string'&&n.contentDescription.includes(code));
+    if(hits.length!==1||paired.length!==1)continue;
+    const [quote]=hits,[reply]=paired;
+    const [row,...other]=view.rows.filter(r=>r.quotes.includes(quote)||r.texts.includes(reply));
+    if(!row||other.length||row.direction!=='incoming'||row.quotes.length!==1||row.quotes[0]!==quote||
+      row.texts.length!==1||row.texts[0]!==reply||!withinViewport(view,row.node,row.bounds))continue;
+    const qb=bounded(quote,view.screen),rb=bounded(reply,view.screen);
+    if(!qb||!rb||!contained(qb,row.bounds)||!contained(rb,row.bounds)||!withinViewport(view,quote,qb)||
+      !withinViewport(view,reply,rb)||qb.bottom>rb.top||aligned(qb,view.screen)!=='incoming'||aligned(rb,view.screen)!=='incoming')continue;
+    if(typeof quote.contentDescription!=='string'||quote.contentDescription!==reply.contentDescription||
+      !quote.contentDescription.startsWith(llmNativeDescriptionPrefix+heading)||
+      quote.contentDescription.includes('-----取消預約-----'))continue;
+    const contents=descendants(quote)?.filter(n=>resource(n,'chat_ui_content_text'))??[];
+    if(contents.length>1||contents.some(n=>typeof n.text!=='string'||!n.text.startsWith(heading)||n.text.includes('-----取消預約-----')))continue;
+    if(typeof reply.text!=='string'||!reply.text.trim()||reply.text.length>300||!reply.text.isWellFormed()||
+       /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(reply.text))continue;
+    // Deliberately do not classify by fixed success wording; preserve only
+    // the actual reply for a later expressly authorized semantic model call.
+    result.push({reference,replyText:reply.text,source:'native_quote_preview'});
+  }
+  return result;
+}
