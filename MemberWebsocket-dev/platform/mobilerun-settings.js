@@ -84,15 +84,17 @@
     force.setAttribute('aria-describedby',forceHint.id);
     forceSection.append(forceHint);
     const forceInfo=live(forceSection);
-    // One-time scoped TEST approval only. This does not confirm, send or
-    // expose an authentication token. The backend validates the exact
+    // One-time scoped TEST approval and explicit supervised backend batch.
+    // The client never confirms individual bookings or sends notices. The backend validates the exact
     // merchant, room and already-forwarded pending references.
     const supervised=node('section');supervised.className='mobilerun-section';
     supervised.append(node('h3','一次性後端確認授權（TEST）'),
-      node('p','限已核對原生回覆、已轉傳的待確認預約。僅授權所列識別碼，最多 10 筆，10 分鐘內有效；本操作不會確認或發送通知。'));
+      node('p','限已核對原生回覆、已轉傳的待確認預約。僅授權所列識別碼，最多 10 筆，10 分鐘內有效；僅建立授權的操作不會確認或發送通知；另可明確授權後交由後端執行本批次。'));
     const supervisedRoom=input(supervised,'已授權聊天室完整名稱','input',{type:'text',maxLength:120});
     const supervisedCodes=input(supervised,'已核對的 10 碼預約識別碼（空格分隔）','input',{type:'text',maxLength:120,autocomplete:'off',spellcheck:false});
-    const grantButton=button(supervised,'建立一次性授權'),grantInfo=live(supervised);
+    const grantButton=button(supervised,'建立一次性授權');
+    const executeButton=button(supervised,'授權並由後端確認與通知');
+    const grantInfo=live(supervised);
     const grantOutput=node('code');grantOutput.hidden=true;supervised.append(grantOutput);
     panel.replaceChildren(header,introduction,form,forceSection,quotaSection,supervised,footer);
     panel.setAttribute('aria-labelledby',heading.id);
@@ -100,17 +102,22 @@
     state.force=null;state.forceUnconfirmed=false;
     view=state;
     const current=(seq)=>view===state&&seq===state.fetchSequence;
-    grantButton.addEventListener('click',async()=>{
+    const approvedScope=()=>{
       const room=supervisedRoom.value.trim();
       const codes=supervisedCodes.value.trim().split(/\s+/u).map(code=>code.toLowerCase()).filter(Boolean);
       const business=tenant.slug;
       grantOutput.hidden=true;grantOutput.textContent='';
       if(!business||!room||!codes.length||codes.length>10||
         new Set(codes).size!==codes.length||codes.some(code=>!(/^[0-9a-f]{10}$/).test(code))){
-        grantInfo.textContent='請填入聊天室及不重複的完整識別碼。';return;
+        grantInfo.textContent='請填入聊天室及不重複的完整識別碼。';return null;
       }
+      return {tenantId,business,room,codes};
+    };
+    grantButton.addEventListener('click',async()=>{
       if(view!==state||grantButton.disabled)return;
-      grantButton.disabled=true;grantInfo.textContent='正在驗證原轉傳紀錄及授權…';
+      const scope=approvedScope();if(!scope)return;
+      const {business,room,codes}=scope;
+      grantButton.disabled=true;executeButton.disabled=true;grantInfo.textContent='正在驗證原轉傳紀錄及授權…';
       try{
         const result=await request(prefix+'llm-supervised.authorize',{tenantId,business,room,codes});
         if(view!==state)return;
@@ -119,7 +126,28 @@
         grantOutput.textContent=result.grantId;grantOutput.hidden=false;
         grantInfo.textContent='後端授權已建立；尚未確認預約或發送通知。有效至 '+new Date(result.expiresAt).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'});
       }catch(error){if(view===state)grantInfo.textContent=errorText(error,'無法建立授權，預約狀態不變。');}
-      finally{if(view===state)grantButton.disabled=false;}
+      finally{if(view===state){grantButton.disabled=false;executeButton.disabled=false;}}
+    });
+    executeButton.addEventListener('click',async()=>{
+      if(view!==state||executeButton.disabled)return;
+      const scope=approvedScope();if(!scope)return;
+      // One explicit execution per open panel. Never automatically replay,
+      // including after an ambiguous response or navigation.
+      executeButton.disabled=true;grantButton.disabled=true;
+      grantInfo.textContent='後端正在驗證並執行本批次…';
+      try{
+        const result=await request(prefix+'llm-supervised.execute',scope);
+        if(view!==state)return;
+        const rows=result?.results;
+        if(!Array.isArray(rows)||rows.length!==scope.codes.length||rows.some((row,i)=>
+          row?.code!==scope.codes[i]||!['confirmed','not_confirmed','unknown','not_attempted'].includes(row.status)||
+          (row.status==='confirmed'&&row.noticeQueued!==true)))throw Error('結果不明');
+        const confirmed=rows.filter(row=>row.status==='confirmed').length;
+        const details=rows.map(row=>row.code+'：'+({confirmed:'已確認，通知已排入',not_confirmed:'未確認',unknown:'結果不明',not_attempted:'未執行'}[row.status])).join('；');
+        grantInfo.textContent='已確認且通知已排入：'+confirmed+' 筆。'+details+'。先核對實際預約與通知紀錄；不要直接重試。';
+      }catch{
+        if(view===state)grantInfo.textContent='無法確認批次結果。先核對實際預約與通知紀錄；不要直接重試。';
+      }
     });
 
 
