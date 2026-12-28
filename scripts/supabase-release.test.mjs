@@ -347,6 +347,9 @@ test('Mobilerun relay is not in the protected production release plan', () => {
   '20261227115700_mobilerun_oa_retention.sql','20261227121600_mobilerun_oa_capture_scope.sql',
   '20261227123300_mobilerun_oa_prearm.sql'])
     assert.equal(relayMigrations.filter(m=>m.filename===file).length,1,'AC-952-OA: reminder, jump, retention, capture and preapproval guards once in TEST');
+  const supervised='20261228024925_supervised_llm_reply_confirmation.sql';
+  assert.equal(testPlan.migrations.filter(m=>m.filename===supervised).length,1);
+  assert.ok(!prod.migrations.some(m=>m.filename===supervised),'AC-513: supervised confirmation grants remain TEST only');
   const ordered='20261226203500_mobilerun_ordered_forwarding.sql';
   assert.equal(relayMigrations.filter(m=>m.filename===ordered).length,1,'AC-895-R4-11: ordered forwarding once in TEST');
   assert.ok(!prod.migrations.some(m=>m.filename===ordered),'AC-895-R4-11: ordered forwarding remains TEST-only');
