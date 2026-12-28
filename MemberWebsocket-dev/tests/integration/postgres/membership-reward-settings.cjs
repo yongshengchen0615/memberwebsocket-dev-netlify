@@ -300,5 +300,58 @@ test('AC449 PG17 membership reward settings, no fulfillment or dispatch',async t
    await assert.rejects(workbench(invite),/WORKBENCH_SESSION_INVALID/);
    assert.deepEqual(await records(),before);
   });
+  await t.test('AC-011 owner and native root compete for the first revision of the same source',async()=>{
+   const c=(await h.review(await h.submit(owner,'reward-c','Reward C'),'approved',active)).tenant;
+   const hash='e'.repeat(64);
+   await h.call('platform_root_merchant_workbench_handoff',[root,c.slug,issued,new Date(Date.now()+600000).toISOString(),'admin','d'.repeat(64)]);
+   await h.call('platform_root_merchant_workbench_exchange',[c.slug,'admin','d'.repeat(64),hash]);
+   const outside=await admin({},owner,7);
+   const read=()=>admin({},owner,null,c.id);
+   const ownerCall=input=>[manager,[c.id,owner,issued,null,input]];
+   const rootCall=input=>[native,[c.slug,hash,input]];
+   const firstClient=await db.connect(),secondClient=await db.connect();
+   await firstClient.query('set role service_role');
+   await secondClient.query('set role service_role');
+   const execute=async(client,[fn,args])=>(await client.query(
+    'select public.'+fn+'('+args.map((_,i)=>'$'+(i+1)).join(',')+') r',args)).rows[0].r;
+   // Hold the first write uncommitted, then observe the other entry point
+   // actually waiting. Exercise both lock orders on fresh source rows.
+   for(const [source,index,winner,loser,actor] of [[join,0,ownerCall,rootCall,owner],[friend,1,rootCall,ownerCall,root]]){
+    const before=await records();
+    const prior=await read();
+    assert.deepEqual(prior.settings[index],empty.settings[index]);
+    const win=change(source,minutes(31)),otherEdit=change(source,minutes(52));
+    await firstClient.query('begin');
+    try{
+     const result=await execute(firstClient,winner(win));
+     assert.deepEqual(result.settings[index],{...win.setting,version:1});
+     assert.equal(result.alreadyApplied,false);
+     const pending=execute(secondClient,loser(otherEdit)).then(()=>null,e=>e.message);
+     const deadline=Date.now()+5000;
+     while(!(await one('select $2::int=any(pg_blocking_pids($1::int)) blocked',[secondClient.processID,firstClient.processID])).blocked){
+      assert.ok(Date.now()<deadline,'the competing admin must wait for the same tenant');
+      await new Promise(resolve=>setTimeout(resolve,10));
+     }
+     assert.deepEqual(await records(),before);
+     assert.deepEqual(await admin({},owner,7),outside);
+     await firstClient.query('commit');
+     assert.equal(await pending,'PLATFORM_CONFLICT');
+    }finally{await firstClient.query('rollback');}
+    assert.deepEqual(await records(),{requests:before.requests+1,audits:before.audits+1});
+    assert.deepEqual(await one(`select r.actor,r.result->>'source' source
+      from platform_private.requests r join platform_private.audit_events a on a.detail->>'requestId'=r.request_id::text
+      where r.request_id=$1 and a.actor=r.actor and a.tenant_id=$2 and a.action='MEMBERSHIP_REWARD_SETTINGS_SAVED'`,
+      [win.requestId,c.id]),{actor,source});
+    await assert.rejects(execute(secondClient,loser(otherEdit)),/PLATFORM_CONFLICT/);
+    await assert.rejects(execute(secondClient,loser(win)),/PLATFORM_REQUEST_CONFLICT/);
+    const retry=await execute(secondClient,loser({...otherEdit,expectedVersion:1}));
+    assert.deepEqual(retry.settings[index],{...otherEdit.setting,version:2});
+    assert.deepEqual(retry.settings[1-index],prior.settings[1-index]);
+    assert.deepEqual(await execute(firstClient,winner(win)),{...retry,alreadyApplied:true});
+    assert.deepEqual(await read(),retry);
+    assert.deepEqual(await records(),{requests:before.requests+2,audits:before.audits+2});
+   }
+   assert.deepEqual(await admin({},owner,7),outside);
+  });
  }finally{await db.close();}
 });
