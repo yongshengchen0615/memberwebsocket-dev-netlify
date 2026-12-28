@@ -99,6 +99,7 @@ test('member booking history cards collapse to the four-field summary plus allow
   assert.ok(!memberUi.includes("handleBookingHistoryKeydown"), 'native button keyboard activation must not double toggle');
   assert.ok(css.includes('touch-action:manipulation'));
   assert.ok(read('booking/index.html').includes('native-details=20261201-3'));
+  assert.match(read('booking/index.html'), /member-ui\.js\?v=[^"]+&amp;history-summary-name=20261228-1/);
   assert.ok(memberUi.includes("title.textContent = expanded ? '收合預約詳細資料' : '展開預約詳細資料'"));
   assert.ok(css.includes('booking-history-native>summary'), 'native summary follows working participant-card pattern');
   assert.ok(css.includes('booking-history-collapsible:not(.is-expanded)>:not(.booking-item-top):not(.member-booking-format-totals):not(.booking-history-native):not(.booking-actions)'));

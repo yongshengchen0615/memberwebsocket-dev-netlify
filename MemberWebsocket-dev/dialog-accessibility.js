@@ -1,14 +1,20 @@
 (() => {
   'use strict';
   const selector = '[role="dialog"][aria-modal="true"]';
-  const controls = 'button, a[href], input, select, textarea, [tabindex]';
+  const controls = 'button, a[href], input, select, textarea, summary, [tabindex]';
   const openers = new Map();
   let previous = [];
 
   function visible(element) {
-    return element.getClientRects().length > 0 &&
-      !element.closest('[hidden], [inert], [aria-hidden="true"]') &&
-      window.getComputedStyle(element).visibility !== 'hidden';
+    if (!element.getClientRects().length || element.closest('[hidden], [inert], [aria-hidden="true"]') ||
+        window.getComputedStyle(element).visibility === 'hidden') return false;
+    // Closed details may still report layout boxes for their content. Only
+    // the first direct summary and its descendants remain reachable.
+    for (let ancestor = element.parentElement; ancestor; ancestor = ancestor.parentElement) {
+      if (ancestor.localName === 'details' && !ancestor.open &&
+          !ancestor.querySelector(':scope > summary')?.contains(element)) return false;
+    }
+    return true;
   }
 
   function dialogs() {

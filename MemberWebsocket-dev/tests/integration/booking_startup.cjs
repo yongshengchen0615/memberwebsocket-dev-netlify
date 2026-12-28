@@ -288,15 +288,26 @@ async function fixture(mode) {
     assert.equal(disclosure.open, false);
     assert.equal(bookingCard.querySelector('button.booking-history-toggle'), null, 'No synthetic overlay toggle');
     assert.match(summary.textContent, /展開預約詳細資料/);
+    assert.equal(summary.getAttribute('aria-label'), '展開預約詳細資料 2099/1/2（星期五） 09:00');
     bookingHeader.addEventListener('click', event => event.stopPropagation());
     summary.addEventListener('click', event => event.stopPropagation());
     summary.click();
     assert.equal(disclosure.open, true, 'Native summary expands even when propagation is stopped');
     assert.equal(summary.getAttribute('aria-expanded'), 'true');
     assert.match(summary.textContent, /收合預約詳細資料/);
+    assert.equal(summary.getAttribute('aria-label'), '收合預約詳細資料 2099/1/2（星期五） 09:00');
     totalsSurface.addEventListener('click', event => event.stopPropagation());
     totalsSurface.click();
     assert.equal(disclosure.open, false, 'Totals click collapses native details');
+    // AC456-AX-02: a reused card must not announce a stale time or unrelated booking data.
+    const clock = timeRow.querySelector('.member-booking-format-value');
+    clock.textContent = '';
+    w.BookingMemberUI.organizeBookingHistory();
+    assert.equal(summary.hasAttribute('aria-label'), false);
+    assert.equal(summary.querySelector('.booking-history-summary-label').textContent, '展開預約詳細資料');
+    clock.textContent = '09:00';
+    w.BookingMemberUI.organizeBookingHistory();
+    assert.equal(summary.getAttribute('aria-label'), '展開預約詳細資料 2099/1/2（星期五） 09:00');
     const action = w.document.createElement('button');
     disclosure.querySelector('.booking-history-body').appendChild(action);
     action.click();
