@@ -1,0 +1,240 @@
+const { test, expect } = require('playwright/test');
+const { startFixture, fixture, transport } = require('./admin-fixture.cjs');
+const tech = '10000000-0000-4000-8000-000000000010';
+const day = n => '2032-02-' + String(n).padStart(2, '0');
+const cell = (page, n) => page.locator('[data-offer-date="' + day(n) + '"]');
+const toggle = page => page.getByRole('checkbox',{name:'只限指定日期使用'});
+let host;
+test.beforeAll(async () => { host = await startFixture(); });
+test.afterAll(async () => { await host.close(); });
+
+async function openAdmin(page, info, enabled = true) {
+  const shop = fixture();
+  shop.assets = [];
+  page.on('request', r => { if (r.url().includes('/offer-usable-dates.')) shop.assets.push(r.url()); });
+  shop.features = { membership:true, booking:true, technician:true, events:true, calendar:true };
+  shop.daysOff = [3];
+  shop.requests = [];
+  host.sessions.set(info.testId, shop);
+  await page.route(/https?:\/\/(?!127\.0\.0\.1)/, route => route.abort());
+  await page.route(host.base + '/functions/v1/*', async route => {
+    const { action, operation, ...body } = route.request().postDataJSON();
+    const name = action || operation;
+    if (name === 'admin.booking.technician-leave.calendar') {
+      shop.requests.push(body);
+      const data = { scope:'activity-exclusive', technicianIds:[tech], technicianLeaves:shop.daysOff
+        .map(day).filter(date => date >= body.startDate && date <= body.endDate)
+        .map(date => ({technicianId:tech,displayName:'10',startDate:date,endDate:date})) };
+      if (shop.second) {
+        const second = '10000000-0000-4000-8000-000000000037';
+        data.technicianIds.push(second);
+        data.technicianLeaves.push({technicianId:tech,displayName:'10',startDate:day(4),endDate:day(4)},
+          {technicianId:second,displayName:'37',startDate:day(4),endDate:day(4)});
+      }
+      if (shop.none) { data.technicianIds = []; data.technicianLeaves = []; }
+      if (shop.hold) await shop.hold;
+      if (shop.badScope) data.scope = 'wrong';
+      return route.fulfill({json:{ok:true,data}});
+    }
+    const data = await transport(shop, name, body, new URL(route.request().url()).pathname.split('/').at(-1));
+    if (enabled && ['admin.bootstrap','admin.summary','admin.event-tickets.list','admin.calendar-items.list'].includes(name))
+      data.usableDatesEnabled = true;
+    if (shop.dropDates && name === 'admin.calendar-items.save') {
+      if (shop.saveHold) await shop.saveHold;
+      delete data.calendarItem.usableDates;
+    }
+    return route.fulfill({json:{ok:true,data}});
+  });
+  await page.goto(host.base + '/admin/?directAwardScope=1&run=' + info.testId);
+  await expect(page.locator('#adminView')).toBeVisible();
+  return shop;
+}
+
+async function edit(page, kind) {
+  const ticket = kind === 'eventTicket';
+  await page.locator(ticket ? '#eventsTab' : '#calendarTab').click();
+  await page.locator(ticket ? '#newEventTicketButton' : '#newCalendarItemButton').click();
+  const form = page.locator('#' + kind + 'Form');
+  await form.locator('#' + kind + 'Title').fill('測試日期');
+  if (ticket) {
+    for (const field of ['Description','UsageMethod','UsageInstructions'])
+      await form.locator('#eventTicket' + field).fill('活動優惠券');
+  }
+  await form.locator('#' + kind + 'Status').selectOption('draft');
+  await form.locator('#' + kind + 'StartsOn').fill(day(1));
+  await form.locator('#' + kind + 'EndsOn').fill(day(29));
+}
+
+async function drag(page, from, to, touch) {
+  await cell(page, from).scrollIntoViewIfNeeded();
+  const coords = async n => {
+    const box = await cell(page,n).boundingBox();
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  };
+  const a = await coords(from), b = await coords(to);
+  if (touch) {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Input.dispatchTouchEvent', {type:'touchStart',touchPoints:[a]});
+    await cdp.send('Input.dispatchTouchEvent', {type:'touchMove',touchPoints:[b]});
+    await cdp.send('Input.dispatchTouchEvent', {type:'touchEnd',touchPoints:[]});
+    await cdp.detach();
+  } else {
+    await page.mouse.move(a.x,a.y);
+    await page.mouse.down();
+    await page.mouse.move(b.x,b.y);
+    await page.mouse.up();
+  }
+}
+
+for (const width of [320,1280]) test('AC-D449-1 / 2 activity and ticket keep separate selectable dates ' + width, async ({page},info) => {
+  await page.setViewportSize({width,height:800});
+  const shop = await openAdmin(page, info);
+  if (width === 320) await page.emulateMedia({colorScheme:'dark'});
+  await edit(page,'calendarItem');
+  await expect(toggle(page)).toBeVisible();
+  expect(shop.requests).toHaveLength(0);
+  await toggle(page).check();
+  await expect(cell(page,1)).toBeEnabled();
+  await expect(cell(page,3)).toBeDisabled();
+  expect(shop.requests).toHaveLength(1);
+  expect(shop.requests[0]).toMatchObject({scope:'activity-exclusive',startDate:day(1),endDate:day(29)});
+  await drag(page,1,5,width === 320);
+  for (const n of [1,2,4,5]) await expect(cell(page,n)).toHaveAttribute('aria-pressed','true');
+  await expect(cell(page,3)).toHaveAttribute('aria-pressed','false');
+  await drag(page,5,2,width === 320);
+  for (const n of [2,3,4,5]) await expect(cell(page,n)).toHaveAttribute('aria-pressed','false');
+  await cell(page,29).click();
+  await cell(page,29).press('Space');
+  await expect(cell(page,29)).toHaveAttribute('aria-pressed','false');
+  await cell(page,5).click();
+  expect(await page.locator('[data-offer-grid]').evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+  await page.locator('#saveCalendarItemButton').click();
+  await expect(page.locator('#calendarItemId')).not.toHaveValue('');
+  expect(shop.calendarItems[0].usableDates).toEqual([day(1),day(5)]);
+  shop.daysOff = [1,3];
+  await page.reload();
+  await page.locator('#calendarTab').click();
+  await page.locator('#calendarPanel [data-calendar-month-picker]').fill('2032-02');
+  await page.locator('#adminCalendarGrid [data-admin-calendar-item-id]').first().click();
+  await expect(cell(page,1)).toBeDisabled();
+  await expect(cell(page,1)).toHaveAttribute('aria-pressed','true');
+  await expect(cell(page,5)).toHaveAttribute('aria-pressed','true');
+  await expect(page.locator('[data-count]')).toContainText('1 天已排休');
+});
+
+for (const width of [320,1280]) test('AC-D449-2 ticket reload leaves activity unchanged ' + width, async ({page},info) => {
+  await page.setViewportSize({width,height:800});
+  const shop = await openAdmin(page, info);
+  shop.calendarItems.push({calendarItemId:'qa-event', title:'不同日期', itemType:'event', status:'draft',
+    startsOn:day(1),endsOn:day(29),usableDates:[day(1),day(5)]});
+  await edit(page,'eventTicket');
+  await toggle(page).check();
+  await expect(cell(page,1)).toHaveAttribute('aria-pressed','false');
+  await cell(page,29).click();
+  await page.locator('#saveEventTicketButton').click();
+  await expect(page.locator('#eventTicketId')).not.toHaveValue('');
+  expect(shop.eventTickets[0].usableDates).toEqual([day(29)]);
+  expect(shop.calendarItems[0].usableDates).toEqual([day(1),day(5)]);
+  await page.reload();
+  await page.locator('#eventsTab').click();
+  await page.locator('#eventTicketListItems [data-event-ticket-id]').first().click();
+  await expect(toggle(page)).toBeChecked();
+  await expect(cell(page,29)).toHaveAttribute('aria-pressed','true');
+  await expect(cell(page,1)).toHaveAttribute('aria-pressed','false');
+});
+
+test('AC-D449-3 inactive service keeps legacy dates and performs no extra reads', async ({page},info) => {
+  const shop = await openAdmin(page, info, false);
+  await edit(page,'calendarItem');
+  await expect(toggle(page)).toHaveCount(0);
+  await page.locator('#saveCalendarItemButton').click();
+  await expect(page.locator('#calendarItemId')).not.toHaveValue('');
+  expect(Object.hasOwn(shop.calendarItems[0],'usableDates')).toBe(false);
+  expect(shop.requests).toHaveLength(0);
+  expect(shop.assets).toHaveLength(0);
+});
+
+test('AC-D449-4 excludes referral, membership join and fixed tickets; double coverage and no designations stay open', async ({page},info) => {
+  const shop = await openAdmin(page, info);
+  await edit(page,'eventTicket');
+  for (const type of ['referral','membership_join','fixed']) {
+    await page.locator('#eventTicketType').selectOption(type);
+    await expect(toggle(page)).toBeHidden();
+  }
+  expect(shop.requests).toHaveLength(0);
+  await page.locator('#eventTicketType').selectOption('lottery');
+  await page.locator('#eventTicketStartsOn').fill(day(1));
+  shop.second = true;
+  await toggle(page).check();
+  await expect(cell(page,4)).toBeDisabled();
+  await expect(cell(page,3)).toBeEnabled();
+  await cell(page,3).click();
+  await expect(cell(page,3)).toHaveAttribute('aria-pressed','true');
+  shop.none = true;
+  await toggle(page).uncheck();
+  await toggle(page).check();
+  await expect(cell(page,3)).toBeEnabled();
+  await expect(cell(page,3)).toHaveAttribute('aria-pressed','true');
+});
+
+test('AC-D449-5 no silent date loss on leave read failure, obsolete response or stale save acknowledgement', async ({page},info) => {
+  const shop = await openAdmin(page, info);
+  await edit(page,'calendarItem');
+  shop.badScope = true;
+  await toggle(page).check();
+  const retry = page.getByRole('button',{name:'重新讀取排休'});
+  await expect(retry).toBeVisible();
+  await page.locator('#saveCalendarItemButton').click();
+  await expect(page.locator('#calendarItemFormMessage')).toContainText('排休');
+  expect(shop.calendarItems).toHaveLength(0);
+  shop.badScope = false;
+  let resume;
+  shop.hold = new Promise(resolve => { resume = resolve; });
+  await retry.click();
+  await expect.poll(() => shop.requests.length).toBe(2);
+  shop.hold = null;
+  shop.daysOff = [2];
+  await toggle(page).uncheck();
+  await toggle(page).check();
+  await expect(cell(page,2)).toBeDisabled();
+  const late = page.waitForResponse(r => r.url().endsWith('/booking-admin-api') &&
+    r.request().postDataJSON()?.action === 'admin.booking.technician-leave.calendar');
+  resume();
+  await late;
+  await expect(cell(page,3)).toBeEnabled();
+  await cell(page,3).click();
+  shop.dropDates = true;
+  let acknowledge;
+  shop.saveHold = new Promise(resolve => { acknowledge = resolve; });
+  await page.locator('#saveCalendarItemButton').click();
+  try {
+    await expect.poll(() => shop.calendarItems.length).toBe(1);
+    await page.locator('#calendarItemEndsOn').dispatchEvent('change');
+    await expect(cell(page,3)).toHaveAttribute('aria-pressed','true');
+  } finally { acknowledge(); }
+  await expect(toggle(page)).toBeEnabled();
+  await expect(page.locator('#calendarItemFormMessage')).toContainText('未能確認指定日期');
+  await expect(cell(page,3)).toHaveAttribute('aria-pressed','true');
+});
+
+test('AC-D449-6 rejects empty or out-of-range selections and never edits a ticket mirror', async ({page},info) => {
+  const shop = await openAdmin(page, info);
+  await edit(page,'calendarItem');
+  await toggle(page).check();
+  await expect(cell(page,1)).toBeEnabled();
+  const save = page.locator('#saveCalendarItemButton'), message = page.locator('#calendarItemFormMessage');
+  await save.click();
+  await expect(message).toContainText('至少一天');
+  await cell(page,5).click();
+  await page.locator('#calendarItemEndsOn').fill(day(4));
+  await expect(cell(page,5)).toBeDisabled();
+  await save.click();
+  await expect(message).toContainText('超出活動期間');
+  await page.locator('#calendarItemEndsOn').fill(day(5));
+  await expect(cell(page,5)).toHaveAttribute('aria-pressed','true');
+  await page.locator('#calendarItemLinkLabel').fill('同步活動');
+  await page.locator('#calendarItemLinkUrl').fill('https://example.test/?source=event-ticket-calendar');
+  await save.click();
+  await expect(message).toContainText('同步項目');
+  expect(shop.calendarItems).toHaveLength(0);
+});

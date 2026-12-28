@@ -1,4 +1,5 @@
 {
+  "offerDateReview449": "管理端會員活動與活動票券的指定日編輯沿用既有表單和寫入權限，須後端啟用才顯示。AC-D449 以隔離瀏覽器檢查手機滑選、排休、分開儲存與重開。既有 CALENDAR_event、EVENT_coupon／lottery、入會、好友與固定票券旅程保留。此階段不啟用實際核銷或發放。",
   "calendarProfileRead455Review": "#455 會員日曆 profile-only 及 fallback 在既有會員與條款授權後共享單次四欄階級讀取；活動配色、階級資格、管理端完整設定及原有旅程不變。AC-455-CALENDAR-01 至 03、calendar_core_connection 同版核對隔離、失敗與專用日曆入口。",
   "tutorial961DelayedTierExitReview": "2026-12-27 #961 原頁教學結束時如階級優惠仍在更新，僅當同一會員、商家與教學仍有效才於該次繪製後復原階級和說明。event-ticket-booking-guide.spec.cjs 覆核正常、撤權、換店、換會員、再開教學、功能變更、身分清空及權限失效，不影響管理端旅程與授權。 明確更新失敗後，僅同身分同店且仍可用的首次手動更新能恢復原選級，說明依原有更新行為收合。",
   "tutorial961TierExitReview": "2026-12-27 #961 會員五頁更新共用教學快取，退出時依原階級及唯一標籤復原說明展開狀態。管理端路徑、寫入與權限不變，保留原旅程，另由 native-tier-restore.spec.cjs 驗證共用元件。",
@@ -218,8 +219,8 @@
     "merchant-name-editor.css": "3cd520f804df4fd043903a8e61598f3e9f406d3160a70846ecb52424d6c86138",
     "admin/client-title-shortcut.js": "2a8ef462fce72f6204ce22bec1c723eeb5832218be3468a29c8474971f3fd23d",
     "admin/booking-admin-ux.js": "4b08aa93a9f9f0cf0537e07584a294266ff78432979b884100bfd4e2cc7abade",
-    "admin/index.html": "2e50e5838fac06046ffb03df2e6723e9c588e2eb44c0f43e1bb17833c39bc76c",
-    "admin/app.js": "6fa2f7db87481b61c66c399848a079ddf21ebcfacd446ef11cb0b3c41467989a",
+    "admin/index.html": "d7e1c1ec07adb3e4f1329ca310de9dd47fec0fec8cb77ac926a480bebca8ce30",
+    "admin/app.js": "1ef8a9e651e9065c67882627135691916c087d41f6dfa6806f1886e7085e4ef8",
     "admin/member-workspace-tabs.js": "3dfa5e2758a2249c65326ead147a07440e1df2e01c87c828b9cefd8e66aea0a1",
     "admin/terms.js": "428cd037f1daa11ac92212bc918b44c675b943fec4ef3b6f9f4254e15dc8b6d6",
     "admin/grant-automation.js": "097b459e2c5116afed6b31f0cade7bcc82d45e68460927569f4e4a21636b1610",
@@ -267,7 +268,9 @@
     "supabase/functions/_shared/offer-accent.mjs": "803e42777a3076492f265f602cf91655dfb2410cafc53740c7570b9a6bb233ee",
     "admin/booking-panel.css": "dbfa716b679870f02fd23e89722b2cf08598b33984cda2f9b22cf7fa1e2b8f47",
     "admin/booking-line-reply-notice.js": "ebbebc2c7f6eced0d5ccb59fdbbe05dc3e3806090021b5bedeb8b886a6363bff",
-    "admin/booking-resources.css": "ca8e0a9a9e1ec37e995d482b0d9eae8b03726100558a547e18ba8d1a9771cfa4"
+    "admin/booking-resources.css": "ca8e0a9a9e1ec37e995d482b0d9eae8b03726100558a547e18ba8d1a9771cfa4",
+    "admin/offer-usable-dates.js": "54bd5acc40a893837f5bb8d19e675cd3da252a72b0f7868d6b798124e9bfcb74",
+    "admin/offer-usable-dates.css": "9673282ae89827e5ae5d83ce2a052d00e731ff9e053caf46909b3268719a6bdc"
   },
   "features": [
     {
