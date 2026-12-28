@@ -1532,6 +1532,8 @@ async function eventBootstrap(supabase: SupabaseClient, member: any): Promise<Js
   const visibilityPolicy = await loadVisibilityPolicy(supabase);
   const offers = (eventRows || []).flatMap((row:any) => {
     const ownedClaims = claimsByEvent.get(String(row.id)) || [];
+    const outsideUsableDates = row.usable_dates != null && usableDatesEnabled &&
+      (!Array.isArray(row.usable_dates) || !row.usable_dates.includes(today));
     return (ownedClaims.length ? ownedClaims : [null]).flatMap((claimRow:any) => {
     const gift = claimRow ? receivedGiftsByClaim.get(String(claimRow.claim_id)) : null;
     const receivedAsGift = Boolean(gift);
@@ -1560,6 +1562,15 @@ async function eventBootstrap(supabase: SupabaseClient, member: any): Promise<Js
     const soldOut = Number(row.quota || 0) > 0 && (usedCounts.get(row.id)||0) >= Number(row.quota);
     const reservedForBooking = Boolean(claimRow && reservedEventClaimIds.has(String(claimRow.claim_id || "")));
     const pendingSnapshots = claimRow ? pendingSnapshotsByClaim.get(String(claimRow.claim_id || "")) || [] : [];
+    const options = claimRow && !claimExpired ? (bookingOptions.data as any)?.event?.[claimRow.claim_id] : null;
+    const bookingOptionsForClaim = Array.isArray(options) ? options : [];
+    // The RPC appends no-booking only for direct-use tickets. A real booking
+    // can coexist in the list, but cannot stand in for today's direct option.
+    const eligibleBookings = outsideUsableDates
+      ? bookingOptionsForClaim.filter((option:any) => option?.bookingId !== "no-booking")
+      : bookingOptionsForClaim;
+    const directUseDateBlocked = eligibleBookings.length !== bookingOptionsForClaim.length &&
+      claim?.status === "available" && tierEligible && availability === "active" && !reservedForBooking && !pendingSnapshots.length && !soldOut;
     return [{
       ticket,
       claim,
@@ -1568,9 +1579,11 @@ async function eventBootstrap(supabase: SupabaseClient, member: any): Promise<Js
       tierEligible,
       locked:receivedAsGift || administratorIssued ? false : visibility.locked, lockReason:receivedAsGift || administratorIssued ? "" : visibility.lockReason, requiredTierLabels:visibility.requiredTierLabels,
       canClaim: false,
-      canUse: Boolean(claim && claim.status === "available" && tierEligible && availability === "active" && !reservedForBooking && !pendingSnapshots.length && !soldOut && (bookingOptions.data as any)?.event?.[claimRow.claim_id]?.length),
-      eligibleBookings: claimRow && !claimExpired ? (bookingOptions.data as any)?.event?.[claimRow.claim_id] || [] : [],
-      usageDisabledReason: claimExpired ? "這張票券已超過獲得後使用期限。" : soldOut ? "本活動使用名額已額滿；未使用的票券會保留在帳戶中。" : "請先有管理員已確認、尚未完成且符合票券項目條件的預約。",
+      canUse: Boolean(claim && claim.status === "available" && tierEligible && availability === "active" && !reservedForBooking && !pendingSnapshots.length && !soldOut && bookingOptionsForClaim.length && !directUseDateBlocked),
+      eligibleBookings,
+      ...(directUseDateBlocked ? {directUseDateBlocked} : {}),
+      usageDisabledReason: directUseDateBlocked ? "今天非指定使用日，暫時無法直接使用這張票券。"
+        : claimExpired ? "這張票券已超過獲得後使用期限。" : soldOut ? "本活動使用名額已額滿；未使用的票券會保留在帳戶中。" : "請先有管理員已確認、尚未完成且符合票券項目條件的預約。",
       reservedForBooking,
       pendingSnapshot: pendingSnapshots[0] || null,
       pendingSnapshots,

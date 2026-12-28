@@ -742,6 +742,76 @@ test('AC-455-CALENDAR-03: calendar reads remain request-local and deny disabled 
   await assert.rejects(call(bad),{code:'DATABASE_ERROR'});
 });
 
+test('AC449: event list and detail remove direct use outside the Taipei date without changing booking options or issuing extra reads', async () => {
+  const handler = api();
+  const booking = {bookingId:'BOOK-1',bookingDate:'2028-03-02'};
+  const direct = {bookingId:'no-booking'};
+  const dates = ['2028-02-29'];
+  const offers = [
+    {key:'DIRECT', options:[direct]},
+    {key:'BOTH', options:[booking,direct]},
+    {key:'BOOK', options:[booking], ticket:{min_booking_amount_mode:'total',min_booking_amount:200}},
+    {key:'LEGACY', options:[direct], ticket:{usable_dates:null}},
+    {key:'GIFT', options:[direct], ticket:{allowed_tier_keys:['gold'],ticket_type:'lottery'}},
+    {key:'LOCKED', options:[direct], ticket:{allowed_tier_keys:['gold']}},
+    {key:'EXPIRED', options:[direct], claim:{expires_at:'2000-01-01T00:00:00Z'}},
+    {key:'RESERVED', options:[]},
+  ];
+  const rows = {
+    event_tickets:offers.map(({key,ticket})=>({...event,id:key,event_ticket_id:key,ticket_type:'coupon',usable_dates:dates,...ticket})),
+    event_ticket_claims:[...fixture.event_ticket_claims,...offers.map(({key,claim})=>({
+      member_id:member.id,event_ticket_id:key,claim_id:key,status:'claimed',...claim
+    }))],
+    booking_benefit_selections:[{member_id:member.id,benefit_kind:'event',benefit_ref:'RESERVED',status:'pending'}],
+    event_ticket_transfers:[{event_ticket_id:'GIFT',claim_id:'GIFT',receiver_member_id:member.id}],
+    bookingOptions:{points:{},event:Object.fromEntries(offers.map(({key,options})=>[key,options]))},
+  };
+  let now = Date.parse('2028-02-28T15:59:59.999Z');
+  handler.Date = class extends Date { constructor(...args) { super(...(args.length ? args : [now])); } static now(){return now;} };
+  const list = async () => {
+    const db = database({rows});
+    const result = await handler.handleAction(db,identity,'user.event.bootstrap',{today:'2028-02-29',memberId:'other',usableDatesEnabled:true});
+    assert.ok(result.usedTickets.some(t=>t.claim.claimId==='HISTORY' && !t.canUse));
+    assert.deepEqual(db.writes,['members']);
+    assert.deepEqual(db.calls.filter(c=>c.table==='member_ticket_booking_options').map(c=>c.args.p_member_id),[member.id]);
+    assert.ok(result.offers.every(o=>!('usableDates' in o.ticket) && !('usable_dates' in o.ticket)));
+    return {byId:Object.fromEntries(result.offers.map(o=>[o.claim.claimId,o])),calls:db.calls.map(c=>c.table)};
+  };
+  const before = await list();
+  assert.equal(before.byId.DIRECT.canUse,true);
+  assert.ok(!('directUseDateBlocked' in before.byId.DIRECT));
+  handler.usableDatesEnabled = true;
+  const {byId,calls} = await list();
+  assert.deepEqual(calls,before.calls);
+  for(const id of ['DIRECT','BOTH','GIFT']) {
+    assert.equal(byId[id].canUse,false,id);
+    assert.equal(byId[id].availability,'active');
+    assert.equal(byId[id].directUseDateBlocked,true);
+    assert.match(byId[id].usageDisabledReason,/今天.*指定使用日/);
+    assert.ok(!byId[id].eligibleBookings.some(b=>b.bookingId==='no-booking'));
+  }
+  assert.equal(byId.GIFT.receivedAsGift,true);
+  assert.equal(byId.GIFT.tierEligible,true);
+  assert.deepEqual(Array.from(byId.BOTH.eligibleBookings),[booking]);
+  assert.deepEqual(byId.BOOK,before.byId.BOOK);
+  assert.equal(byId.BOOK.canUse,true);
+  assert.deepEqual(byId.LEGACY,before.byId.LEGACY);
+  assert.equal(byId.RESERVED.reservedForBooking,true);
+  assert.equal(byId.EXPIRED.availability,'expired');
+  assert.equal(byId.LOCKED.tierEligible,false);
+  for(const id of ['LOCKED','EXPIRED','RESERVED']) {
+    assert.equal(byId[id].canUse,false);
+    assert.ok(!byId[id].directUseDateBlocked);
+  }
+  const detail = await handler.handleAction(database({rows}),identity,'user.event.ticket.detail',{eventTicketId:'DIRECT'});
+  assert.equal(detail.offer.directUseDateBlocked,true);
+  now++;
+  const allowed = await list();
+  assert.deepEqual(allowed,before);
+  now+=86400000;
+  assert.deepEqual(await list(),{byId,calls});
+});
+
 test('AC449: disabled date selection is rejected before any calendar or ticket mutation, even on batch saves', async () => {
   const item = { itemType:'event', title:'A', startsOn:'2028-02-29', usableDates:['2028-02-29'] };
   for (const [action, payload] of [
