@@ -464,6 +464,7 @@ jobs:
           MemberWebsocket-dev/tests/integration/postgres/event-activity-booking-conditions.cjs
           MemberWebsocket-dev/tests/integration/postgres/offer-usable-dates.cjs
           MemberWebsocket-dev/tests/integration/postgres/offer-use-guard.cjs
+          MemberWebsocket-dev/tests/integration/postgres/offer-batch-use-guard.cjs
           MemberWebsocket-dev/tests/integration/postgres/member-activation.cjs
           MemberWebsocket-dev/tests/integration/postgres/line-capabilities.cjs
           MemberWebsocket-dev/tests/integration/postgres/line-webhook.cjs
