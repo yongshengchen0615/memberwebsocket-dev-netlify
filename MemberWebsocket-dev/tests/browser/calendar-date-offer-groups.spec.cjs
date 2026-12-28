@@ -75,7 +75,7 @@ const actualHtml = file('index.html').toString('utf8');
 // Only the real page's local published styles and the two real controller files
 // are served by the full-page visual fixture; other flows remain synthetic.
 const actualAssets = new Set([...actualHtml.matchAll(/<link[^>]*href="([^"]+\.css)(?:\?[^"]*)?"/g)].map(([,href])=>new URL(href,'https://calendar-test.example/calendar/').pathname));
-actualAssets.add('/theme.js');actualAssets.add('/calendar/app.js');actualAssets.add('/user-practice.js');actualAssets.add('/user-tour.js');
+actualAssets.add('/theme.js');actualAssets.add('/calendar/app.js');actualAssets.add('/user-practice.js');actualAssets.add('/user-tour.js');actualAssets.add('/member/monthly-tier-benefits.js');
 let server, base;
 
 test.beforeAll(async () => {
@@ -498,4 +498,52 @@ test('R3 calendar: refreshing under a different member exits the original detail
   await expect(page.locator('#memberTourDialog')).toBeHidden();
   await expect(page.locator('#calendarGrid [data-calendar-date]')).toHaveCount(0);
   await expectPracticeDetailCleared(page);
+});
+
+// The calendar owns its guide separately from the common page guide. Exercise
+// the actual shared privilege widget inside the shipped calendar DOM.
+for(const width of [320,390,1280]) test('R3 calendar AC961-CAL-TIER: original monthly benefit controls are taught and restored before month practice at '+width+'px',async({page})=>{
+  await page.setViewportSize({width,height:844});
+  await open(page,'mixed',true);
+  await page.locator('#closeCalendarDetailButton').click();
+  await page.addScriptTag({url:secureOrigin+'/member/monthly-tier-benefits.js'});
+  await page.evaluate(()=>{
+    const request=MemberSystem.request;
+    window.__tierReads=0;
+    MemberSystem.request=async(...args)=>{
+      if(args[3]==='user.member.monthly-tier-benefits'){
+        window.__tierReads++;
+        return {month:'2026-12',tiers:[{key:'general',label:'一般會員',offers:[]},{key:'silver',label:'銀級',offers:[]}]};
+      }
+      return request(...args);
+    };
+    MemberMonthlyTierBenefits.bind(document.querySelector('[data-member-monthly-tier-widget]'),{supabaseUrl:'https://fixture.test',business:'merchant-a'},'fixture',{lineUserId:'DEMO-CALENDAR',tierKey:'general',status:'active',membershipRequired:false,profileComplete:true},'calendar');
+  });
+  const widget=page.locator('[data-member-monthly-tier-widget]');
+  const summary=widget.locator(':scope > summary'),silver=widget.locator('button[data-tier-key="silver"]'),general=widget.locator('button[data-tier-key="general"]');
+  await summary.click();await silver.click();await expect(silver).toHaveAttribute('aria-pressed','true');await summary.click();
+  await page.locator('#openMemberTour').click();
+  await expect(page.locator('#memberTourTitle')).toContainText('本月階級優惠');
+  await expect(page.locator('#memberTourNext')).toBeHidden();
+  await summary.click();await expect(widget).toHaveJSProperty('open',true);
+  await general.click();await expect(general).toHaveAttribute('aria-pressed','true');
+  await expect(page.locator('#memberPractice')).toBeHidden();
+  await page.locator('#memberTourNext').click();
+  await expect(page.locator('#memberTourTitle')).toContainText('切換到下個月');
+  await page.locator('#memberTourDismiss').click();
+  await expect(widget).toHaveJSProperty('open',false);
+  await summary.click();await expect(silver).toHaveAttribute('aria-pressed','true');
+  expect(await page.evaluate(()=>window.__tierReads)).toBe(1);
+});
+
+test('R3 calendar AC961-CAL-TIER: disabled monthly benefits are not a mandatory tutorial step',async({page})=>{
+  await open(page,'mixed',true);await page.locator('#closeCalendarDetailButton').click();
+  await page.addScriptTag({url:secureOrigin+'/member/monthly-tier-benefits.js'});
+  await page.evaluate(()=>{
+    MemberMonthlyTierBenefits.bind(document.querySelector('[data-member-monthly-tier-widget]'),{supabaseUrl:'https://fixture.test',business:'merchant-a',membershipTierEnabled:false},'fixture',{lineUserId:'DEMO-CALENDAR',tierKey:'general',status:'active',membershipRequired:false,profileComplete:true},'calendar');
+  });
+  await expect(page.locator('[data-member-monthly-tier-widget]')).toBeHidden();
+  await page.locator('#openMemberTour').click();
+  await expect(page.locator('#memberTourTitle')).toContainText('切換到下個月');
+  await expect(page.locator('#memberTourProgress')).toHaveText('使用教學 1 / 6');
 });

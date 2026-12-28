@@ -426,7 +426,13 @@
     const dialog = byId('memberTourDialog');
     const next = byId('memberTourNext'), back = byId('memberTourBack'), skip = byId('memberTourSkip'), dismiss = byId('memberTourDismiss');
     if (![dialog,next,back,skip,dismiss,byId('memberTourTitle'),byId('memberTourDescription'),byId('memberTourProgress')].every(Boolean) || !dialog.classList.contains('hidden') || !els.calendarDetailModal.classList.contains('hidden')) return false;
-    const practice = {step:0, scope:practiceScope(), month:state.visibleMonth, opener, dialog, dialogParent:dialog.parentNode, dialogNext:dialog.nextSibling, next, back, skip, dismiss, cleanup:[]};
+    const tierWidget = els.calendarView.querySelector('[data-member-monthly-tier-widget]');
+    const tierAvailable = () => Boolean(tierWidget?.isConnected && !tierWidget.hidden &&
+      !tierWidget.closest('.hidden,[hidden]') && typeof window.MemberMonthlyTierBenefits?.afterPendingRender === 'function');
+    const hasTierStep = tierAvailable();
+    const practice = {step:hasTierStep?-1:0, hasTierStep, tierWidget, tierAvailable, tierInteracted:false,
+      tierView:hasTierStep?window.NativePagePractice?.captureTierView?.(els.calendarView):null,
+      scope:practiceScope(), month:state.visibleMonth, opener, dialog, dialogParent:dialog.parentNode, dialogNext:dialog.nextSibling, next, back, skip, dismiss, cleanup:[]};
     calendarPractice = practice;
     state.touchStart = null;
     state.suppressCalendarDayClickUntil = 0;
@@ -439,6 +445,14 @@
       const target=event.target instanceof Element ? event.target : null;
       if(event.type==='submit'||event.type==='auxclick'||!target){block(event);return;}
       if(dialog.contains(target))return;
+      if(practice.step===-1){
+        const control=target.closest('summary,[data-member-monthly-tier-tabs] button,[data-member-monthly-tier-reload]');
+        if(!practice.tierAvailable()||!control||!practice.tierWidget.contains(control)||control.disabled||target.closest('a[href]')){block(event);return;}
+        window.NativePagePractice?.trackTierView?.(practice.tierView,target);
+        practice.tierInteracted=true;
+        renderCalendarPractice();
+        return;
+      }
       const allowed=['#nextMonthButton','#previousMonthButton','#todayButton','#calendarGrid [data-calendar-date]','#closeCalendarDetailButton,#calendarDetailItems a',null][practice.step];
       if(!allowed||!target.closest(allowed))block(event);
     };
@@ -447,12 +461,18 @@
     listen(window,'user-tour:ready',()=>{if(!valid())end();});
     listen(window,'keydown',event=>{if(event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();closeCalendarPractice(true);}},true);
     listen(dismiss,'click',()=>closeCalendarPractice(true));
-    listen(next,'click',()=>{if(practice.step===5)closeCalendarPractice(true);});
+    listen(next,'click',()=>{
+      if(practice.step===5)closeCalendarPractice(true);
+      else if(practice.step===-1&&practice.tierInteracted){practice.step=0;renderCalendarPractice();}
+    });
     // The previous action is itself required; restart the guided sequence using
     // original controls rather than jumping past an unfinished operation.
     back.hidden=true;skip.hidden=true;next.hidden=true;
     dialog.setAttribute('role','region');dialog.removeAttribute('aria-modal');dialog.classList.remove('hidden');
-    const observer=new MutationObserver(()=>{if(!valid())end();});
+    const observer=new MutationObserver(()=>{
+      if(!valid()){end();return;}
+      if(practice.step===-1&&!practice.tierAvailable()){practice.step=0;renderCalendarPractice();}
+    });
     observer.observe(document.body,{subtree:true,attributes:true,attributeFilter:['class','hidden','data-member-idle-locked','data-member-allowed']});
     practice.cleanup.push(()=>observer.disconnect());
     renderCalendarPractice();
@@ -466,14 +486,18 @@
       ['查看日期內容','點選月曆上可開啟日期說明的原日期卡。灰色休假日不能開啟。'],['查看並關閉日期說明','這是原本的日期說明。閱讀後點右上方關閉。活動連結在教學中不會跳到其他頁面。'],['教學完成','你已使用原本月曆操作；沒有送出資料。']
     ];
     const noDates = practice.step === 3 && !els.calendarGrid.querySelector('[data-calendar-date]');
-    const [title,description] = noDates
+    const [title,description] = practice.step===-1
+      ? ['查看本月階級優惠','請使用原本的本月階級優惠區塊，展開或切換階級，確認優惠說明後繼續。沒有適用優惠時可查看實際提示。']
+      : noDates
       ? ['目前沒有可練習的日期', '本月沒有可開啟的日期。請先關閉教學，等有活動或票券時，再點選有標示的日期查看說明。']
       : steps[practice.step];
     document.getElementById('memberTourTitle').textContent=title;
     document.getElementById('memberTourDescription').textContent='教學模式・'+(message||description);
-    document.getElementById('memberTourProgress').textContent='使用教學 '+(practice.step+1)+' / '+steps.length;
-    practice.next.hidden=practice.step!==5;practice.next.textContent='完成';
-    practice.dialog.style.setProperty('--member-tour-progress',Math.round((practice.step+1)/steps.length*100)+'%');
+    const current=practice.step+1+(practice.hasTierStep?1:0),total=steps.length+(practice.hasTierStep?1:0);
+    document.getElementById('memberTourProgress').textContent='使用教學 '+current+' / '+total;
+    practice.next.hidden=practice.step!==5&&!(practice.step===-1&&practice.tierInteracted);
+    practice.next.textContent=practice.step===-1?'繼續':'完成';
+    practice.dialog.style.setProperty('--member-tour-progress',Math.round(current/total*100)+'%');
     // The actual modal may occupy most of a narrow viewport. Put the same
     // guidance element in its normal content flow instead of covering its
     // native close control with a fixed panel.
@@ -515,7 +539,9 @@
     practice.dialog.style.removeProperty('--member-tour-progress');practice.back.hidden=false;practice.skip.hidden=false;practice.next.hidden=false;
     discardCalendarPracticeDetail();
     if(restore&&practice.scope===practiceScope()&&!els.calendarView.classList.contains('hidden')) {
-      state.visibleMonth=practice.month;renderCalendar();practice.opener?.focus({preventScroll:true});
+      state.visibleMonth=practice.month;renderCalendar();
+      window.NativePagePractice?.restoreTierView?.(practice.tierView);
+      practice.opener?.focus({preventScroll:true});
     }
   }
 
