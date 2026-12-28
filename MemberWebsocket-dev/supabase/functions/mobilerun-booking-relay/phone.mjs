@@ -24,6 +24,42 @@ function relayTaskPrompt(destination,reference,message){
   ].join('\n');
 }
 
+// Provider Get Task does not require createdAt or finishedAt in its response;
+// finishedAt can explicitly be null. Malformed present values remain invalid.
+function timestamp(value){
+  const parts=typeof value==='string'?value.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(?:Z|[+-](\d{2}):(\d{2}))$/):null;
+  if(!parts)return NaN;
+  const [year,month,day,hour,minute,second,offsetHour,offsetMinute]=parts.slice(1).map(Number);
+  const leap=year%4===0&&(year%100!==0||year%400===0);
+  const days=[31,leap?29:28,31,30,31,30,31,31,30,31,30,31];
+  if(month<1||month>12||day<1||day>days[month-1]||hour>23||minute>59||second>59||offsetHour>23||offsetMinute>59)return NaN;
+  return Date.parse(value);
+}
+const createdTime=value=>value===undefined?null:timestamp(value);
+const finishedTime=value=>value==null?null:timestamp(value);
+function exactSubmissionBody(task,chat,reference){
+  if(typeof task!=='string'||task.length>16000)return null;
+  const line='Verify the chat header and compose this exact message, then send once only: ';
+  const rows=task.split('\n').filter(row=>row.startsWith(line));
+  if(rows.length!==1)return null;
+  let body;try{body=JSON.parse(rows[0].slice(line.length));}catch{return null;}
+  return typeof body==='string'&&body.length<=4200&&body.isWellFormed()&&relayTaskPrompt(chat,reference,body)===task?body:null;
+}
+async function liveTerminalSource(task,ownerId){
+  const {chat,reference,outcome}=task.output??{};
+  if(typeof ownerId!=='string'||!ownerId.trim()||ownerId.length>200||task.ownerId!==ownerId||task.source!=='api'||
+    task.terminal!==true||task.status!=='completed'||task.succeeded!==true||outcome!=='sent_observed'||
+    !validRelayDestination(chat)||!/^TEST-[A-F0-9]{8,16}$/.test(reference??''))return null;
+  const body=exactSubmissionBody(task.task,chat,reference);
+  const displayCode=body?.match(/^預約識別碼：([a-f0-9]{10})\n\n預約日期：\d{4}-\d{2}-\d{2}\n預約時間：\d{2}:\d{2}\n/)?.[1];
+  const created=createdTime(task.createdAt),finished=finishedTime(task.finishedAt);
+  if(!displayCode||(body.match(/^預約識別碼[：:].*$/gm)??[]).length!==1||body.includes('-----取消預約-----')||
+    (created!==null&&!Number.isFinite(created))||(finished!==null&&!Number.isFinite(finished))||
+    (created!==null&&finished!==null&&finished<created))return null;
+  return {chat,reference,displayCode,messageSha256:await relayTextSha256(body),
+    createdAt:created===null?null:new Date(created).toISOString(),finishedAt:finished===null?null:new Date(finished).toISOString()};
+}
+
 // A bounded navigation request for a previously authorized configuration.
 // The provider's answer is only a navigation result, NEVER source evidence
 // or permission to confirm. Native proof of the original and reply follows.
@@ -57,11 +93,11 @@ function terminalMetrics(task) {
 /** @param {{key:string|undefined,deviceId:string,fetchImpl?:typeof fetch,
  * now?:(()=>number),onObservation?:((event:{stage:string,elapsedMs:number,outcome:'ok'|'error'})=>void),
  * onNativeDiagnostic?:((event:{stage:string,outcome:string,httpStatus?:number})=>void),
- * onSourceDiagnostic?:((event:{stage:string,reason:string})=>void),
+ * onSourceDiagnostic?:((event:{stage:string,reason:string})=>void),sourceOwnerId?:string,
  * authorizeReplyScan?:((entry:{id:string,dispatchLease:string,chat:string,references:string[],taskId?:string})=>boolean|Promise<boolean>)|null,
  * replySubmitBudget?:((entry:{id:string,dispatchLease:string,chat:string,references:string[]})=>number|null|Promise<number|null>)|null,
  * authorizeDestination?:((entry:{id:string,destination:string,dispatchLease:string,ordinaryFormat?:boolean})=>boolean|Promise<boolean>)|null}} options */
-export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestination=null,authorizeReplyScan=null,replySubmitBudget=null,now=()=>performance.now(),onObservation,onNativeDiagnostic,onSourceDiagnostic}) {
+export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestination=null,authorizeReplyScan=null,replySubmitBudget=null,now=()=>performance.now(),onObservation,onNativeDiagnostic,onSourceDiagnostic,sourceOwnerId}) {
   if(typeof key!=='string'||!key||!DEVICE_ID.test(deviceId??''))throw Error('RELAY_PROVIDER_NOT_CONFIGURED');
   // The one-time proof records only closed enums and actual HTTP status.
   // Never emit provider bodies, URLs, device identifiers or error messages.
@@ -117,7 +153,9 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
       const r=await call('/tasks/'+id);
       if(r?.task?.id!==id||r.task.deviceId!==deviceId)throw Error('RELAY_TASK_DEVICE_MISMATCH');
       const metrics=terminalMetrics(r.task);
-      return {verifiedTaskId:id,terminal:r.task.terminal===true,status:r.task.status,output:r.task.output,...(metrics?{metrics}:{})};
+      let terminalSource=null;
+      try{if(sourceOwnerId)terminalSource=await liveTerminalSource(r.task,sourceOwnerId);}catch{/* no proof; ordinary delivery unchanged */}
+      return {verifiedTaskId:id,terminal:r.task.terminal===true,status:r.task.status,output:r.task.output,...(metrics?{metrics}:{}),...(terminalSource?{terminalSource}:{})};
     },result=>result.terminal);
   }
   // One complete backend-owned native read. Check scope before every
@@ -518,13 +556,13 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
       if(!scope||typeof scope!=='object'||Array.isArray(scope))throw Error('RELAY_SUBMISSION_SCOPE_INVALID');
       const fixed=Object.freeze({...scope});
       const {taskId,ownerId,destination,reference,replyReference,bookingDate,startTime,jobCreatedAt,jobSentAt}=fixed;
-      const stamp=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.test(value)?Date.parse(value):NaN;
-      const earliest=stamp(jobCreatedAt),latest=stamp(jobSentAt);
+      const earliest=timestamp(jobCreatedAt),sentAt=timestamp(jobSentAt);
+      const latest=fixed.terminalWitness===true?timestamp(fixed.terminalObservedAt):sentAt;
       const heading=relayHeading({eventKind:'created',replyReference});
       if(!DEVICE_ID.test(taskId??'')||typeof ownerId!=='string'||!ownerId.trim()||ownerId.length>200||
         !validRelayDestination(destination)||!/^TEST-[A-F0-9]{8,16}$/.test(reference??'')||!heading||
         !/^\d{4}-\d{2}-\d{2}$/.test(bookingDate??'')||!/^\d{2}:\d{2}$/.test(startTime??'')||
-        !Number.isFinite(earliest)||!Number.isFinite(latest)||earliest>latest)throw Error('RELAY_SUBMISSION_SCOPE_INVALID');
+        !Number.isFinite(earliest)||!Number.isFinite(sentAt)||!Number.isFinite(latest)||earliest>latest||latest>sentAt)throw Error('RELAY_SUBMISSION_SCOPE_INVALID');
       const permitted=async()=>{
         if(typeof authorize!=='function'||await authorize(fixed)!==true)throw Error('RELAY_SUBMISSION_SCOPE_UNAUTHORIZED');
       };
@@ -536,18 +574,19 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
       try{({task}=await call('/tasks/'+taskId,'GET',undefined,priorityReadTimeoutMs)??{});}
       catch(error){reject('task_read_failed');throw error;}
       await permitted();
-      const began=stamp(task?.createdAt),finished=stamp(task?.finishedAt);
+      const began=createdTime(task?.createdAt),finished=finishedTime(task?.finishedAt);
       if(task?.id!==taskId||task.deviceId!==deviceId||task.ownerId!==ownerId)return reject('task_identity');
       if(task.source!=='api')return reject('task_source');
       if(task.terminal!==true||task.status!=='completed'||task.succeeded!==true)return reject('task_terminal');
-      if(!(began>=earliest&&finished>=began&&finished<=latest))return reject('task_time');
+      // Historical recovery retains the original strict provider time requirement.
+      // Only the DB scope can supply a live, pre-sent immutable witness for this job.
+      if((fixed.terminalWitness!==true&&(began===null||finished===null))||
+        (began!==null&&(!Number.isFinite(began)||began<earliest||began>latest))||
+        (finished!==null&&(!Number.isFinite(finished)||finished<earliest||finished>latest))||
+        (began!==null&&finished!==null&&finished<began))return reject('task_time');
       if(task.output?.outcome!=='sent_observed'||task.output?.reference!==reference||task.output?.chat!==destination)return reject('task_output');
-      if(typeof task.task!=='string'||task.task.length>16000)return reject('task_prompt');
-      const line='Verify the chat header and compose this exact message, then send once only: ';
-      const rows=task.task.split('\n').filter(row=>row.startsWith(line));
-      if(rows.length!==1)return reject('task_prompt');
-      let message;try{message=JSON.parse(rows[0].slice(line.length));}catch{return reject('task_prompt');}
-      if(typeof message!=='string'||message.length>4200||!message.isWellFormed()||relayTaskPrompt(destination,reference,message)!==task.task)return reject('task_prompt');
+      const message=exactSubmissionBody(task.task,destination,reference);
+      if(message===null)return reject('task_prompt');
       if(!message.startsWith(heading+'預約日期：'+bookingDate+'\n預約時間：'+startTime+'\n')||
         (message.match(/^預約識別碼[：:].*$/gm)??[]).length!==1||message.includes('-----取消預約-----'))return reject('message_contract');
       const result={reference:replyReference,messageSha256:await relayTextSha256(message)};

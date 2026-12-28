@@ -488,22 +488,22 @@ test('AC513-NAVIGATION-SCAN: wrong foreground gets one scoped navigation task th
 test('AC513-RECOVERY-01 only a prepared, freshly leased sent task can be checked again, never re-sent or directly confirmed',async()=>{
  const {createLlmPreparedRecovery}=await import('../supabase/functions/mobilerun-booking-relay/source-worker.mjs');
  const f=await fullPair(),jobId='d1234567-1234-4234-8234-123456789012',taskId='b1234567-1234-4234-8234-123456789012';
- const row={jobId,taskId,chat:room,reference:f.reference,remainingMs:44000,transportReference:'TEST-D123456712344234',bookingDate:'2099-01-01',startTime:'09:00',jobCreatedAt:'2026-12-28T17:19:00Z',jobSentAt:'2026-12-28T17:21:09Z'};
- for(const scenario of ['verified','no-prepared','wrong-task','wrong-chat','stale','no-native-proof','digest-mismatch']){
+ const row={jobId,taskId,chat:room,reference:f.reference,remainingMs:44000,terminalWitness:true,terminalObservedAt:'2026-12-28T17:21:08Z',transportReference:'TEST-D123456712344234',bookingDate:'2099-01-01',startTime:'09:00',jobCreatedAt:'2026-12-28T17:19:00Z',jobSentAt:'2026-12-28T17:21:09Z'};
+ for(const scenario of ['verified','no-prepared','wrong-task','wrong-chat','stale','witness-change','no-native-proof','digest-mismatch']){
   const calls=[],diagnostics=[];let provider=0,nativeReads=0;
   const runner=createLlmPreparedRecovery({ownerId:'fixture-owner',onDiagnostic:e=>diagnostics.push(e),call:async(action,lease,job,task,ref,msg,conv)=>{
    calls.push([action,lease,job,task,ref,msg,conv]);
    if(action==='claim')return scenario==='no-prepared'?null:row;
-   if(action==='scope')return scenario==='stale'?null:row;
+   if(action==='scope')return scenario==='stale'?null:scenario==='witness-change'?{...row,terminalWitness:false}:row;
    if(action==='seal')return true;return false;
-  },phone:{readProviderSubmissionCorroboration:async(s,authorize)=>{provider++;assert.equal(s.taskId,taskId);assert.equal(s.ownerId,'fixture-owner');assert.equal(s.destination,room);assert.equal(await authorize(),true);return ['wrong-task','wrong-chat'].includes(scenario)?null:{reference:f.reference,messageSha256:'a'.repeat(64)};},
+  },phone:{readProviderSubmissionCorroboration:async(s,authorize)=>{provider++;assert.equal(s.taskId,taskId);assert.equal(s.ownerId,'fixture-owner');assert.equal(s.destination,room);assert.equal(s.terminalWitness,true);assert.equal(s.terminalObservedAt,row.terminalObservedAt);assert.equal(await authorize(),true);return ['wrong-task','wrong-chat'].includes(scenario)?null:{reference:f.reference,messageSha256:'a'.repeat(64)};},
    verifySentConversationContinuity:async(scope,authorize,reserve)=>{nativeReads++;assert.equal(await authorize(),true);assert.equal(await reserve(),44000);return scenario==='no-native-proof'?null:{reference:f.reference,messageSha256:scenario==='digest-mismatch'?'c'.repeat(64):'a'.repeat(64),conversationSha256:'b'.repeat(64)};}}});
   const result=await runner.tick({lease:'lease',snapshot:{phase:'owned',enabled:true,queued:0},device:{state:'ready',busy:false}});
   assert.equal(result,scenario==='verified'?'llm_source_recovered':null,scenario);
   assert.equal(calls.filter(c=>c[0]==='seal').length,scenario==='verified'?1:0,scenario);
   assert.equal(nativeReads,['verified','no-native-proof','digest-mismatch'].includes(scenario)?1:0,scenario);
   if(scenario==='no-prepared')assert.equal(provider,0);
-  const reason={verified:'sealed','wrong-task':'provider_rejected','wrong-chat':'provider_rejected',stale:'scope_inactive','no-native-proof':'native_rejected','digest-mismatch':'native_rejected'}[scenario];
+  const reason={verified:'sealed','wrong-task':'provider_rejected','wrong-chat':'provider_rejected',stale:'scope_inactive','witness-change':'scope_inactive','no-native-proof':'native_rejected','digest-mismatch':'native_rejected'}[scenario];
   assert.deepEqual(diagnostics,reason?[{stage:'prepared_recovery',reason}]:[],scenario);
  }
 });

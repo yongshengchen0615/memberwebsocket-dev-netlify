@@ -104,7 +104,7 @@ Deno.serve(async request => {
       reconcileDevice: (l: string,state: string) => call('reconcile',l,null,state==='stopped'?'stopped_observed':state),
     };
     const sourceDiagnostic=({stage,reason}:{stage:string,reason:string})=>console.info(JSON.stringify({event:'mobilerun_source_continuity',stage,reason}));
-    const phone=mobilerunPhone({key:Deno.env.get('MOBILERUN_API_KEY'),deviceId,
+    const phone=mobilerunPhone({key:Deno.env.get('MOBILERUN_API_KEY'),deviceId,sourceOwnerId:sourceEnabled?Deno.env.get('MOBILERUN_RELAY_OWNER_ID'):undefined,
       authorizeDestination: async entry=>await authorizeDispatch(entry)===true,
       onObservation: ({stage,elapsedMs,outcome})=>console.info(JSON.stringify({event:'mobilerun_relay_api_timing',stage,elapsedMs,outcome})),
       onSourceDiagnostic:sourceDiagnostic});
@@ -112,7 +112,8 @@ Deno.serve(async request => {
     // requires an authenticated current configured route and native continuity.
     // Source capture cannot turn on booking confirmation or notifications.
     const sourceCapture=sourceEnabled
-      ?createLlmSourceCapture({phone,call:(p_action:string,p_lease:string,p_job:string,p_task:string|null,p_reference:string|null,p_digest:string|null,p_conversation_digest:string|null=null)=>
+      ?createLlmSourceCapture({phone,onDiagnostic:sourceDiagnostic,recordWitness:(p_lease:string,p_job:string,p_task:string,p_reference:string,p_digest:string,p_created:string|null,p_finished:string|null)=>
+        rpc('mobilerun_llm_terminal_witness',{p_tenant:id,p_lease,p_job,p_device:deviceId,p_task,p_reference,p_digest,p_created,p_finished}),call:(p_action:string,p_lease:string,p_job:string,p_task:string|null,p_reference:string|null,p_digest:string|null,p_conversation_digest:string|null=null)=>
         rpc('mobilerun_llm_source_worker',{p_tenant:id,p_lease,p_job,p_device:deviceId,p_action,p_task,p_reference,p_digest,p_conversation_digest})}):{};
     const semanticRunner=scanEnabled?createLlmScanRunner({phone,ownerId:Deno.env.get('MOBILERUN_RELAY_OWNER_ID'),
       call:(p_action:string,p_lease:string,p_scan:string|null,p_task:string|null,p_intent:string|null,p_reply_digest:string|null,p_message_digest:string|null,p_conversation_digest:string|null=null)=>
