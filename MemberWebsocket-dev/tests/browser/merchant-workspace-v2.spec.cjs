@@ -88,6 +88,10 @@ test('AC-SYNC-004 — real browser keeps root review lists current when another 
   expect(manager.errors).toEqual([]);expect(root.errors).toEqual([]);
  }finally{await rootPage.close();await page.close();await h.db.close();}
 });
+async function installOperatorPermissions(h){
+ for(const name of ['20261205162700_merchant_operator_action_grants.sql','20261211092000_merchant_owner_operation_grants.sql','20261221231000_root_merchant_operator_live_snapshot.sql'])
+  await h.db.exec(fs.readFileSync(path.join(root,'supabase/migrations',name),'utf8'));
+}
 for(const trigger of ['reconnect','foreground'])
 test('AC-OP-GRANT-SYNC-001 open root permission editor reconciles a committed change: '+trigger,async({page})=>{
  test.setTimeout(45000);
@@ -95,8 +99,7 @@ test('AC-OP-GRANT-SYNC-001 open root permission editor reconciles a committed ch
  try{
   await h.qualify();
   const {tenant}=await h.review(await h.submit(h.owner,'grant-sync-shop','同步測試商家'));
-  for(const name of ['20261205162700_merchant_operator_action_grants.sql','20261211092000_merchant_owner_operation_grants.sql','20261221231000_root_merchant_operator_live_snapshot.sql'])
-    await h.db.exec(fs.readFileSync(path.join(root,'supabase/migrations',name),'utf8'));
+  await installOperatorPermissions(h);
   await h.db.query(`insert into platform_private.merchant_admin_grants(tenant_id,login_line_user_id,display_name,role,state,version,feature_grants)
     values($1,$2,'同步管理員','operator_admin','active',3,'{"points":true}')`,[tenant.id,h.other]);
   const write=(expectedVersion,memberLineSettings)=>h.platformCall({
@@ -138,8 +141,7 @@ test('AC-OP-GRANT-SYNC-002 open root dialog refreshes the selected operator stat
  try{
   await h.qualify();
   const {tenant}=await h.review(await h.submit(h.owner,'operator-sync-shop','操作同步商家'));
-  for(const name of ['20261205162700_merchant_operator_action_grants.sql','20261211092000_merchant_owner_operation_grants.sql','20261221231000_root_merchant_operator_live_snapshot.sql'])
-    await h.db.exec(fs.readFileSync(path.join(root,'supabase/migrations',name),'utf8'));
+  await installOperatorPermissions(h);
   const editor='U'+'6'.repeat(32);
   await h.db.query(`insert into platform_private.merchant_admin_grants(tenant_id,login_line_user_id,display_name,role,state,version,feature_grants)
     values($1,$2,'甲管理員','operator_admin','active',3,'{"points":true}'),
@@ -173,8 +175,7 @@ test('AC-OP-GRANT-SYNC-003 expanded owner controls reconcile only this merchant 
   await h.qualify();
   const {tenant}=await h.review(await h.submit(h.owner,'owner-sync-shop','原申請同步商家'));
   const {tenant:other}=await h.review(await h.submit(h.owner,'owner-sync-other','另一商家'));
-  for(const name of ['20261205162700_merchant_operator_action_grants.sql','20261211092000_merchant_owner_operation_grants.sql','20261221231000_root_merchant_operator_live_snapshot.sql'])
-    await h.db.exec(fs.readFileSync(path.join(root,'supabase/migrations',name),'utf8'));
+  await installOperatorPermissions(h);
   const request={action:'platform.root.merchant-settings.list',tenantId:tenant.id,live:true,includeOwner:true};
   expect((await h.platformCall(request,'manager')).status).toBe(403);
   const write=(expectedVersion,actionGrants)=>h.platformCall({action:'platform.root.merchant-owner-permissions.save',
@@ -186,7 +187,7 @@ test('AC-OP-GRANT-SYNC-003 expanded owner controls reconcile only this merchant 
   const modal=page.getByRole('dialog',{name:'一般管理員審核與權限'});
   const owner=modal.locator(`[data-merchant-owner-line-user-id="${h.owner}"]`);
   await owner.locator('summary').click();
-  await owner.getByRole('button',{name:'編輯個人功能權限'}).click();
+  await expect(owner.getByRole('button',{name:'編輯個人功能權限'})).toHaveCount(0);
   await expect(owner.locator('input[value="points.grant"]')).toBeChecked();
   expect((await write(1,['points.manage'])).status).toBe(200);
   await page.evaluate(()=>window.dispatchEvent(new Event('online')));
@@ -196,7 +197,7 @@ test('AC-OP-GRANT-SYNC-003 expanded owner controls reconcile only this merchant 
   const priorGlobalReads=browser.calls.filter(c=>c.action==='platform.root.merchant-operator.list').length;
   await page.locator('#tenantList .tenant-card').locator(`[data-merchant-operator-open="${other.id}"]`).click();
   await owner.locator('summary').click();
-  await owner.getByRole('button',{name:'編輯個人功能權限'}).click();
+  await expect(owner.getByRole('button',{name:'編輯個人功能權限'})).toHaveCount(0);
   await expect(owner.locator('input[value="points.manage"]')).not.toBeChecked();
   expect(browser.calls.filter(c=>c.action==='platform.root.merchant-operator.list')).toHaveLength(priorGlobalReads);
   expect(browser.calls.some(c=>c.action===request.action&&c.tenantId===tenant.id&&c.includeOwner===true)).toBe(true);
@@ -204,13 +205,245 @@ test('AC-OP-GRANT-SYNC-003 expanded owner controls reconcile only this merchant 
  }finally{await page.close();await h.db.close();}
 });
 
+test('AC417-DIRECT-01 owner direct editor retries reads, retains unsaved grants and reloads conflicts without overwriting',async({page})=>{
+ test.setTimeout(45000);
+ const h=await setup({origins:[base]});
+ try{
+  await h.qualify();
+  const {tenant}=await h.review(await h.submit(h.owner,'direct-grant-reload','個人權限重新載入'));
+  await installOperatorPermissions(h);
+  const action='platform.root.merchant-owner-permissions.';
+  const write=(expectedVersion,actionGrants)=>h.platformCall({action:action+'save',
+   tenantId:tenant.id,targetLineUserId:h.owner,expectedVersion,featureGrants:{points:true},actionGrants},'root');
+  expect((await write(0,['points.grant'])).status).toBe(200);
+  const browser=await wire(page,h,'root');
+  const attempts={get:0,save:0};
+  await page.route('https://fixture.supabase.co/functions/v1/platform-api',async route=>{
+   const req=route.request(),key=req.method()==='POST'?req.postDataJSON().action:'';
+   if(!key.startsWith(action))return route.fallback();
+   const kind=key.slice(action.length);
+   attempts[kind]++;
+   // Inject the competing write after dispatch, so the live poll cannot win the race.
+   if(kind==='save'&&attempts.save===3)
+    expect((await write(3,['points.manage'])).status).toBe(200);
+   if(kind==='save'&&attempts.save===4)
+    return route.fulfill({status:403,headers:{'access-control-allow-origin':base},
+     json:{ok:false,error:{code:'PLATFORM_ROOT_REQUIRED',message:'已無設定權限'}}});
+   if(attempts[kind]!==1)return route.fallback();
+   return route.fulfill({status:503,headers:{'access-control-allow-origin':base},
+    json:{ok:false,error:{code:'SYNTHETIC_UNAVAILABLE',message:'暫時無法完成操作'}}});
+  });
+  await page.emulateMedia({colorScheme:'dark'});
+  await page.setViewportSize({width:320,height:720});
+  await page.goto(base+'/platform/');
+  await page.locator('#tenantList .tenant-card').locator(`[data-merchant-operator-open="${tenant.id}"]`).click();
+  const modal=page.getByRole('dialog',{name:'一般管理員審核與權限'});
+  const owner=modal.locator('[data-merchant-owner-line-user-id]');
+  const summary=owner.locator('summary');
+  const group=owner.getByRole('group',{name:'個人功能權限',exact:true});
+  const retry=group.getByRole('button',{name:'重新讀取個人功能權限'});
+  const save=group.getByRole('button',{name:'儲存個人功能權限'});
+  const status=group.getByRole('status');
+  const grant=group.locator('input[value="points.grant"]');
+  const manage=group.locator('input[value="points.manage"]');
+  await expect(page.locator('html')).toHaveAttribute('data-theme','dark');
+  await summary.press('Enter');
+  await expect(retry).toBeVisible();
+  await expect(save).toHaveCount(0);
+  await retry.press('Enter');
+  await expect(grant).toBeChecked();
+  await expect(save).toBeFocused();
+  await expect(save).toBeInViewport({ratio:0.9});
+  expect(attempts.get).toBe(2);
+  await manage.check();
+  await expect(status).toContainText('尚未儲存');
+  await summary.press('Enter');
+  await expect(group).toBeHidden();
+  await summary.press('Enter');
+  await expect(manage).toBeChecked();
+  expect(attempts.save).toBe(0);
+  await save.click();
+  await expect(status).toContainText('暫時無法完成操作');
+  await expect(manage).toBeChecked();
+  await expect(save).toBeEnabled();
+  await expect(save).toBeFocused();
+  await expect(save).toBeInViewport({ratio:0.9});
+  await save.press('Enter');
+  await expect(status).toContainText('個人功能權限已儲存');
+  await expect(save).toBeFocused();
+  await expect(save).toBeInViewport({ratio:0.9});
+  expect(attempts.save).toBe(2);
+  await grant.uncheck();
+  expect((await write(2,['points.grant'])).status).toBe(200);
+  await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+  await expect(status).toContainText('保留草稿');
+  await expect(save).toBeDisabled();
+  await expect(grant).not.toBeChecked();
+  await expect(manage).toBeChecked();
+  await retry.click();
+  await expect(grant).toBeChecked();
+  await expect(manage).not.toBeChecked();
+  await expect(save).toBeEnabled();
+  await expect(save).toBeFocused();
+  await expect(save).toBeInViewport({ratio:0.9});
+  expect(attempts.save).toBe(2);
+  expect(attempts.get).toBe(3);
+  // The server can also report a conflict before any live refresh arrives.
+  await manage.check();
+  await save.click();
+  await expect(status).toContainText('保留草稿');
+  await expect(grant).toBeChecked();
+  await expect(save).toBeDisabled();
+  await expect(retry).toBeFocused();
+  await expect(retry).toBeInViewport({ratio:0.9});
+  await retry.press('Enter');
+  await expect(grant).not.toBeChecked();
+  await expect(manage).toBeChecked();
+  await grant.check();
+  await save.click();
+  await expect(status).toContainText('無法調整個人權限');
+  await expect(save).toHaveCount(0);
+  await expect(retry).toHaveCount(0);
+  await expect(grant).toHaveCount(0);
+  expect(attempts.save).toBe(4);
+  expect(await modal.evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
+  expect(browser.errors).toEqual([]);
+ }finally{await page.close();await h.db.close();}
+});
+
+test('AC417-DIRECT-02 late owner reads stay in their merchant and leaving a draft needs confirmation',async({page})=>{
+ test.setTimeout(45000);
+ const h=await setup({origins:[base]});
+ const delayed=Promise.withResolvers();
+ try{
+  await h.qualify();
+  const {tenant:a}=await h.review(await h.submit(h.owner,'owner-delay-a','個人權限甲'));
+  const {tenant:b}=await h.review(await h.submit(h.owner,'owner-delay-b','個人權限乙'));
+  await installOperatorPermissions(h);
+  const action='platform.root.merchant-owner-permissions.';
+  expect((await h.platformCall({action:action+'save',tenantId:a.id,targetLineUserId:h.owner,
+   expectedVersion:0,featureGrants:{points:true},actionGrants:['points.manage']},'root')).status).toBe(200);
+  const browser=await wire(page,h,'root');
+  const isOwnerRead=req=>req.url().endsWith('/platform-api')&&req.method()==='POST'&&req.postDataJSON().action===action+'get';
+  const reads=[];
+  await page.route('https://fixture.supabase.co/functions/v1/platform-api',async route=>{
+   const req=route.request();
+   if(isOwnerRead(req)){
+    const {tenantId}=req.postDataJSON();
+    reads.push(tenantId);
+    if(tenantId===a.id)await delayed.promise;
+   }
+   return route.fallback();
+  });
+  await page.goto(base+'/platform/');
+  const modal=page.getByRole('dialog',{name:'一般管理員審核與權限'});
+  const owner=modal.locator('[data-merchant-owner-line-user-id]');
+  const group=owner.getByRole('group',{name:'個人功能權限',exact:true});
+  const open=async id=>{
+   await page.locator('#tenantList .tenant-card').locator(`[data-merchant-operator-open="${id}"]`).click();
+   await owner.locator('summary').click();
+  };
+  const close=modal.getByRole('button',{name:'關閉一般管理員審核視窗'});
+  await open(a.id);
+  await expect(group).toHaveAttribute('aria-busy','true');
+  await expect.poll(()=>reads).toEqual([a.id]);
+  await close.click();
+  await open(b.id);
+  const points=group.locator('input[value="points"]');
+  await expect(points).toBeChecked();
+  await points.uncheck();
+  await expect(group.getByRole('status')).toContainText('尚未儲存');
+  const late=page.waitForResponse(res=>isOwnerRead(res.request())&&res.request().postDataJSON().tenantId===a.id);
+  delayed.resolve();
+  await (await late).finished();
+  await expect(group).toContainText('沿用整店開通功能');
+  await expect(points).not.toBeChecked();
+  expect(reads).toEqual([a.id,b.id]);
+  const warnings=[];
+  page.removeAllListeners('dialog');
+  page.on('dialog',async dialog=>{warnings.push(dialog.message());await dialog.dismiss();});
+  const filter=modal.locator('#merchantOperatorStatusFilter');
+  await filter.selectOption('pending');
+  await expect(filter).toHaveValue('current');
+  await close.click();
+  await page.keyboard.press('Escape');
+  await expect.poll(()=>warnings.length).toBe(3);
+  expect(warnings.every(text=>text.includes('未儲存'))).toBe(true);
+  await expect(points).not.toBeChecked();
+  page.removeAllListeners('dialog');
+  page.once('dialog',dialog=>dialog.accept());
+  await close.click();
+  await expect(modal).not.toBeVisible();
+  await open(b.id);
+  await expect(points).toBeChecked();
+  expect(reads).toEqual([a.id,b.id,b.id]);
+  expect(browser.calls.filter(call=>call.action.endsWith('.save'))).toHaveLength(0);
+  expect(browser.errors).toEqual([]);
+ }finally{delayed.resolve();await page.close();await h.db.close();}
+});
+
+test('AC417-DIRECT-03 initial and manual operator list responses preserve edits made during the read',async({page})=>{
+ test.setTimeout(45000);
+ const h=await setup({origins:[base]});
+ const holds=[Promise.withResolvers(),Promise.withResolvers()];
+ try{
+  await h.qualify();
+  const {tenant}=await h.review(await h.submit(h.owner,'operator-list-delay','名單讀取延遲'));
+  await installOperatorPermissions(h);
+  const browser=await wire(page,h,'root');
+  let requests=0;
+  await page.route('https://fixture.supabase.co/functions/v1/platform-api',async route=>{
+   const req=route.request();
+   if(req.method()==='POST'&&req.postDataJSON().action==='platform.root.merchant-operator.list')
+    await holds[requests++]?.promise;
+   await route.fallback();
+  });
+  await page.goto(base+'/platform/');
+  await page.locator(`#tenantList [data-merchant-operator-open="${tenant.id}"]`).click();
+  const modal=page.getByRole('dialog',{name:'一般管理員審核與權限'});
+  const owner=modal.locator('[data-merchant-owner-line-user-id]');
+  const points=owner.locator('input[value="points"]');
+  const line=owner.getByLabel('LINE 設定',{exact:true});
+  const reload=modal.getByRole('button',{name:'更新名單'});
+  await owner.locator('summary').click();
+  await expect.poll(()=>requests).toBe(1);
+  await points.uncheck();
+  await owner.getByRole('button',{name:'儲存個人功能權限'}).click();
+  await expect(owner.getByRole('status')).toContainText('請稍後再儲存');
+  holds[0].resolve();
+  await expect(reload).toBeEnabled();
+  await expect(owner).toHaveAttribute('open','');
+  await expect(points).not.toBeChecked();
+  await expect(line).toBeChecked();
+  await points.check();
+  await reload.click();
+  await expect.poll(()=>requests).toBe(2);
+  await points.uncheck();
+  await line.uncheck();
+  const title=owner.getByLabel('網頁抬頭',{exact:true});
+  await expect(title).toBeChecked();
+  expect((await h.platformCall({action:'platform.root.merchant-settings.save',tenantId:tenant.id,
+   targetLineUserId:h.owner,expectedVersion:0,accessVersion:0,memberLineSettings:true,clientPageTitle:false},'root')).status).toBe(200);
+  holds[1].resolve();
+  await expect(reload).toBeEnabled();
+  await expect(title).not.toBeChecked();
+  expect(browser.calls.filter(c=>c.action==='platform.root.merchant-settings.list'&&!c.live)).toHaveLength(2);
+  await expect(owner).toHaveAttribute('open','');
+  await expect(points).not.toBeChecked();
+  await expect(line).not.toBeChecked();
+  await expect(owner.getByRole('status')).toContainText('尚未儲存');
+  expect(browser.calls.filter(c=>c.action==='platform.root.merchant-owner-permissions.get')).toHaveLength(1);
+  expect(browser.calls.filter(c=>c.action.endsWith('.save'))).toHaveLength(0);
+  expect(browser.errors).toEqual([]);
+ }finally{for(const hold of holds)hold.resolve();await page.close();await h.db.close();}
+});
+
 test('AC-SETTINGS-GRANT-003 — LINE and title are grouped within each approved administrator on mobile',async({page})=>{
  test.setTimeout(45000);const h=await setup({origins:[base]});
  try{
   await h.qualify();const {tenant:a}=await h.review(await h.submit(h.owner,'settings-scope-a','設定店家 A'));
   const {tenant:b}=await h.review(await h.submit(h.owner,'settings-scope-b','設定店家 B'));
-  for(const name of ['20261205162700_merchant_operator_action_grants.sql','20261211092000_merchant_owner_operation_grants.sql','20261221231000_root_merchant_operator_live_snapshot.sql'])
-    await h.db.exec(fs.readFileSync(path.join(root,'supabase/migrations',name),'utf8'));
+  await installOperatorPermissions(h);
   const pending='U'+'5'.repeat(32);
   await h.db.query(`insert into platform_private.merchant_admin_grants(tenant_id,login_line_user_id,display_name,role,state,version,feature_grants)
     values($1,$2,'一般管理員甲','operator_admin','active',3,'{"points":true}'),
@@ -219,6 +452,10 @@ test('AC-SETTINGS-GRANT-003 — LINE and title are grouped within each approved 
     expectedVersion:0,accessVersion:3,memberLineSettings:true,clientPageTitle:false},'root').then(result=>expect(result.status).toBe(200));
   const browser=await wire(page,h,'root');
   await page.setViewportSize({width:390,height:844});
+  // Keep the automatic five-second reconciliation separate from foreground reads.
+  const now=Date.now();
+  await page.clock.install({time:now});
+  await page.clock.pauseAt(now+1000);
   await page.goto(base+'/platform/');
   await page.locator('#tenantList .tenant-card').filter({hasText:a.slug}).locator('[data-merchant-operator-open]').click();
   const modal=page.getByRole('dialog',{name:'一般管理員審核與權限'});
@@ -251,9 +488,8 @@ test('AC-SETTINGS-GRANT-003 — LINE and title are grouped within each approved 
   await operator.getByRole('button',{name:'更新核准功能',exact:true}).click();
   await expect(operator.getByRole('status')).toContainText('權限已儲存');
   await owner.locator('summary').click();
-  await expect(permissionGroup(owner).getByRole('button',{name:'編輯個人功能權限'})).toBeVisible();
   await expect(permissionGroup(owner).getByRole('button',{name:'調整已核准功能',exact:true})).toHaveCount(0);
-  await permissionGroup(owner).getByRole('button',{name:'編輯個人功能權限'}).click();
+  await expect(permissionGroup(owner).getByRole('button',{name:'編輯個人功能權限'})).toHaveCount(0);
   await inlineOptions(owner);
   await expect(line(owner)).toBeChecked();await expect(title(owner)).toBeChecked();
   await expect(name(owner)).toBeChecked();
@@ -278,6 +514,10 @@ test('AC-SETTINGS-GRANT-003 — LINE and title are grouped within each approved 
   expect(await access(a.slug)).toEqual({memberLineSettings:false,clientPageTitle:true});
   expect(await access(b.slug)).toEqual({memberLineSettings:true,clientPageTitle:true});
   // A single explicit click persists both changed permission categories, without switching tenants.
+  // Saving this operator must not reset the same merchant's unsaved owner controls.
+  const ownerPoints=operations(owner).locator('input[value="points"]');
+  await ownerPoints.uncheck();
+  await title(owner).uncheck();
   const operationsCount=browser.calls.length;
   const detail=operator.getByRole('group',{name:'操作細項'});
   await detail.getByRole('button',{name:/^會員與集點/}).click();
@@ -290,18 +530,28 @@ test('AC-SETTINGS-GRANT-003 — LINE and title are grouped within each approved 
       expect.objectContaining({action:'platform.root.merchant-settings.save',tenantId:a.id,targetLineUserId:h.other,accessVersion:3,memberLineSettings:false,clientPageTitle:true}),
       expect.objectContaining({action:'platform.root.merchant-operator.review',tenantId:a.id,targetLineUserId:h.other,expectedVersion:3,features:{points:true},actionGrants:['points.grant']}),
     ]);
+  await expect(owner).toHaveAttribute('open','');
+  await expect(ownerPoints).not.toBeChecked();
+  await expect(title(owner)).not.toBeChecked();
+  await expect(owner.getByRole('status')).toContainText('尚未儲存');
   await modal.getByRole('combobox',{name:'篩選此商家的一般管理員審核狀態'}).selectOption('pending');
   await expect(owner).toHaveCount(0);await expect(operator).toHaveCount(0);await expect(line(pendingCard)).toHaveCount(0);
   expect(browser.calls.filter(call=>call.action==='platform.root.merchant-settings.list').map(call=>call.tenantId)).toEqual([a.id,a.id]);
   await modal.getByRole('button',{name:'關閉一般管理員審核視窗'}).click();
   await page.locator('#tenantList .tenant-card').filter({hasText:b.slug}).locator('[data-merchant-operator-open]').click();
   await owner.locator('summary').click();
-  await permissionGroup(owner).getByRole('button',{name:'編輯個人功能權限'}).click();
+  await expect(permissionGroup(owner).getByRole('button',{name:'編輯個人功能權限'})).toHaveCount(0);
   await inlineOptions(owner);
   await expect(line(owner)).toBeChecked();await expect(title(owner)).toBeChecked();
   await expect(name(owner)).toBeChecked();
   await expect(operator).toHaveCount(0);
   expect(browser.calls.filter(call=>call.action==='platform.root.merchant-settings.list').map(call=>call.tenantId)).toEqual([a.id,a.id,b.id]);
+  await page.clock.fastForward(5000);
+  const reads=()=>browser.calls.filter(call=>call.action==='platform.root.merchant-settings.list');
+  await expect.poll(()=>reads().length).toBe(4);
+  expect(reads().map(call=>call.tenantId)).toEqual([a.id,a.id,b.id,b.id]);
+  expect(reads().map(call=>call.live===true)).toEqual([false,false,false,true]);
+  expect(reads().at(-1).includeOwner).toBe(true);
   expect(browser.errors).toEqual([]);
  }finally{await page.close();await h.db.close();}
 });
@@ -709,8 +959,7 @@ test('Root edits only the original owner personal modules and grouped operations
   const {tenant:a}=await h.review(await h.submit(h.owner,'owner-scope-ui-a','原申請設定 A'));
   const {tenant:b}=await h.review(await h.submit(h.owner,'owner-scope-ui-b','原申請設定 B'));
   await h.db.query("update platform_private.tenants set features=features||'{\"membership\":true}'::jsonb where id=any($1::uuid[])",[[a.id,b.id]]);
-  for(const n of ['20261205162700_merchant_operator_action_grants.sql','20261211092000_merchant_owner_operation_grants.sql','20261221231000_root_merchant_operator_live_snapshot.sql'])
-   await h.db.exec(fs.readFileSync(path.join(root,'supabase/migrations',n),'utf8'));
+  await installOperatorPermissions(h);
   const browser=await wire(page,h,'root');
   await page.setViewportSize({width:390,height:844});
   await page.goto(base+'/platform/');
@@ -718,11 +967,15 @@ test('Root edits only the original owner personal modules and grouped operations
   const modal=page.getByRole('dialog',{name:'一般管理員審核與權限'});
   const card=modal.locator('[data-merchant-owner-line-user-id]');
   const personal=card.getByRole('group',{name:'個人功能權限',exact:true});
-  await open(a);await card.locator('summary').click();
+  await open(a);
+  await expect(card.locator('summary')).toBeVisible();
+  const ownerReads=()=>browser.calls.filter(x=>x.action==='platform.root.merchant-owner-permissions.get');
+  expect(ownerReads()).toHaveLength(0);
+  await card.locator('summary').click();
   await expect(card.getByRole('button',{name:'調整已核准功能'})).toBeVisible();
-  expect(browser.calls.filter(x=>x.action==='platform.root.merchant-owner-permissions.get')).toHaveLength(0);
-  await card.getByRole('button',{name:'編輯個人功能權限'}).click({timeout:4000});
+  await expect(card.getByRole('button',{name:'編輯個人功能權限'})).toHaveCount(0);
   await expect(personal).toContainText('沿用整店開通功能');
+  expect(ownerReads()).toHaveLength(1);
   await expect(personal.locator('input[value=membership]')).toBeChecked();
   await expect(personal.getByRole('button',{name:/^會員與集點/})).toContainText('沿用功能授權');
   await personal.locator('input[value=points]').uncheck();
@@ -752,7 +1005,7 @@ test('Root edits only the original owner personal modules and grouped operations
   await page.keyboard.press('Escape');
   await expect(modal).not.toBeVisible();
   await open(b);await card.locator('summary').click();
-  await card.getByRole('button',{name:'編輯個人功能權限'}).click();
+  await expect(card.getByRole('button',{name:'編輯個人功能權限'})).toHaveCount(0);
   await expect(personal).toContainText('沿用整店開通功能');
   await expect(personal.locator('input[value=points]')).toBeChecked();
   expect(browser.errors).toEqual([]);
