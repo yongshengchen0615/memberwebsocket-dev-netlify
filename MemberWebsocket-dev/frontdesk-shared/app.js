@@ -102,17 +102,20 @@
     }
   }
 
-  function beginLineLogin(sdk, liffId) {
+  function beginLineLogin(sdk, liffId, requestedBusiness) {
+    // Only carry the selected slug to the original path. On callback the
+    // normal verifier and fresh staff grants still control all access.
+    const business=validSlug(requestedBusiness)?requestedBusiness:preferredBusiness;
     const target = new URL(location.href);
     target.hash = '';
     target.search = '';
-    if (preferredBusiness) target.searchParams.set('business', preferredBusiness);
+    if (business) target.searchParams.set('business', business);
     let nonce;
     try {
       nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte =>
         byte.toString(16).padStart(2, '0')).join('');
       sessionStorage.setItem(loginStorage, JSON.stringify({
-        nonce, business: preferredBusiness, liffId, pathname: target.pathname, issued: Date.now(),
+        nonce, business, liffId, pathname: target.pathname, issued: Date.now(),
       }));
     } catch {
       throw asError('此瀏覽器不提供安全的工作階段儲存，請改從 LINE 開啟共用櫃檯入口。', { denied: true });
@@ -138,7 +141,7 @@
     throw asError('無法確認這次 LINE 登入，請重新從商家入口開啟。', { denied: true });
   }
 
-  async function signIn(liffId, stillCurrent) {
+  async function signIn(liffId, stillCurrent, requestedBusiness) {
     const sdk = window.liff;
     if (!sdk?.init) throw asError('LINE 登入元件未載入，請重新開啟商家共用櫃檯入口。');
     try { await sdk.init({ liffId }); }
@@ -155,7 +158,7 @@
           if (sdk.isLoggedIn())
             throw asError('無法清除上次 LINE 登入。請重新從商家 LINE 官方帳號開啟。', { denied: true });
         }
-        beginLineLogin(sdk, liffId);
+        beginLineLogin(sdk, liffId, requestedBusiness);
         return '';
       }
     }
@@ -661,7 +664,7 @@
       idleVersion=info.idlePolicyVersion===2?2:1;idleMessage=idleVersion===2?'櫃檯已閒置下線，返回此頁時將自動重新登入。':'櫃檯已閒置 30 分鐘，請重新登入。';
       if ([1,2].includes(info.idlePolicyVersion) && window.FrontdeskBrowserIdle)
         idleSession=window.FrontdeskBrowserIdle.create({liffId:info.liffId,...(idleVersion===2?{scope:config.supabaseUrl+':shared-frontdesk',routed:true}:{})});
-      const verified = await signIn(info.liffId, () => marker === portalEpoch);
+      const verified = await signIn(info.liffId, () => marker === portalEpoch, requestedBusiness);
       if (marker !== portalEpoch || !verified) return;
       idToken = verified;
       const data = await reviewEntry(requestedBusiness);

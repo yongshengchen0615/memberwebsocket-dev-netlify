@@ -233,7 +233,7 @@ test('AC-454-ADMIN-002: legal merchant reconnect performs one fresh qualificatio
  }finally{h.close();}
 });
 
-for(const mode of ['hidden','cached','revoked'])test('AC-IDLE-FLP-SHARED-UI: actual selection uses the target policy without restarting; hidden expiry clears private data and genuine return begins fresh '+mode,async()=>{
+for(const mode of ['hidden','cached','revoked','external'])test('AC-IDLE-FLP-SHARED-UI: actual selection uses the target policy without restarting; hidden expiry clears private data and genuine return begins fresh '+mode,async()=>{
  const clock={now:1700000000000},stores=[{business:'shop-a',name:'甲店',canConfirm:true},{business:'shop-b',name:'乙店',canConfirm:true}];let remaining=1800000,minutes=30;
  const h=portal('frontdesk-shared',b=>{if(b.action==='shared-frontdesk.public')return success({enabled:true,liffId:'2010888888-fixture',idlePolicyVersion:2});
   if(b.action==='shared-frontdesk.bootstrap'){if(b.portalIdle.operation==='begin'){remaining=1800000;minutes=30;}return success({staff:{status:'approved',displayName:'合成櫃檯'},stores,portalIdleState:{minutes,remainingMs:remaining}});}
@@ -242,6 +242,24 @@ for(const mode of ['hidden','cached','revoked'])test('AC-IDLE-FLP-SHARED-UI: act
  try{h.start();await flush();const d=h.w.document;assert.ok(d.body.textContent.includes('合成shop-a'));const start=h.reads.find(b=>b.action==='shared-frontdesk.bootstrap').portalIdle;assert.equal(start.operation,'begin');
   h.advance(120000);remaining=180000;const select=d.getElementById('storePicker');select.value='shop-b';select.dispatchEvent(new h.w.Event('change'));await flush();assert.ok(d.body.textContent.includes('合成shop-b'));assert.ok(!d.body.textContent.includes('合成shop-a'));
   assert.deepEqual(h.reads.filter(b=>b.action==='shared-frontdesk.idle').map(b=>[b.business,b.portalIdle.operation,b.portalIdle.key]),[['shop-a','select',start.key],['shop-b','select',start.key]]);
+  if(mode==='external'){
+   const redirects=[];
+   let loggedIn=true;
+   h.w.liff.isInClient=()=>false;
+   h.w.liff.isLoggedIn=()=>loggedIn;
+   h.w.liff.logout=()=>{loggedIn=false;};
+   h.w.liff.login=options=>redirects.push(new URL(options.redirectUri));
+   h.visibility(true);h.advance(180000);await flush();
+   assert.equal(redirects.length,0);
+   h.visibility(false);await flush();
+   assert.equal(redirects.length,1);
+   assert.equal(redirects[0].origin,h.w.location.origin);
+   assert.equal(redirects[0].pathname,h.w.location.pathname);
+   assert.equal(redirects[0].searchParams.get('business'),'shop-b');
+   assert.deepEqual([...redirects[0].searchParams.keys()],['business','shared_frontdesk_line_reauth']);
+   assert.equal(h.reads.filter(b=>b.action==='shared-frontdesk.bootstrap').length,1);
+   return;
+  }
   if(mode!=='hidden'){
    h.visibility(true);
    h.w.dispatchEvent(new h.w.PageTransitionEvent('pagehide',{persisted:true}));
