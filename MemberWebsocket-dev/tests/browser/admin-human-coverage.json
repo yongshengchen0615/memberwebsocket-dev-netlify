@@ -219,7 +219,7 @@
     "merchant-name-editor.css": "3cd520f804df4fd043903a8e61598f3e9f406d3160a70846ecb52424d6c86138",
     "admin/client-title-shortcut.js": "2a8ef462fce72f6204ce22bec1c723eeb5832218be3468a29c8474971f3fd23d",
     "admin/booking-admin-ux.js": "4b08aa93a9f9f0cf0537e07584a294266ff78432979b884100bfd4e2cc7abade",
-    "admin/index.html": "e3b64a1ba4098e5745f9f3f3b02652581ed67ce17aa9abae7dcb8f31ff7c9e07",
+    "admin/index.html": "26a455ba182e23f1a82a96aeb0a8181b0b32e17052a49b93be69a68b78e75808",
     "admin/app.js": "8a4b17c5aa187e2a0f63b4c2801a06fb08f36df5e3738d3acf00023d1ea6d5b7",
     "admin/member-workspace-tabs.js": "3dfa5e2758a2249c65326ead147a07440e1df2e01c87c828b9cefd8e66aea0a1",
     "admin/terms.js": "428cd037f1daa11ac92212bc918b44c675b943fec4ef3b6f9f4254e15dc8b6d6",
@@ -244,7 +244,7 @@
     "business-context.js": "e37e517fe9dfe6bc499175ce262dd011a8fc5e2fff02edbe1b9c521946b95d57",
     "admin/business-line-settings.js": "649be1195aed12b572222e727c20c7cb1615c7fc256d9fa80144140b512588ba",
     "admin/booking-risk.js": "e38f40ce79efcdda2b67a93e7be135257b6ee036022c70ff318278b663f30741",
-    "platform/index.html": "31d38a34c159f7787b78276d3afbe73a665892689b6b2d316c98ab406f66af03",
+    "platform/index.html": "10e029be60b5ea667f14178ebeab2c53a2c748a888350b84878dfdfc13c841c3",
     "admin/productized-workspace.js": "ecb3c62e9b40e0bcaec13e71f4a4cf27eb58173a7a3dd8ce3835789d19d5c750",
     "platform/mobilerun-settings.js": "b0c611b494d26d2648c91219099311083b3b06cfc65a4a7342870c65c5462f61",
     "platform/platform.css": "1f149de2518c4545050f85f0bed7f3d1f9b15023213c2c0e62b8f2602901e22b",
@@ -258,7 +258,7 @@
     "admin/frontdesk-settings/frontdesk-settings-page.js": "05b93c07dd5ad8279edf2ebc13c5dae9e903636bddc782a1d185132c9e666ab4",
     "admin/frontdesk-settings/frontdesk-settings-page.css": "991bdfd07de138f6aaa782fd83afbab90fd383804146e652f3d98f6a58078b33",
     "admin/calendar-scope-rules.js": "ccc0f6ae94860582563fe1e053a3a6e93856cd822cc7fe7c394b76d73f0d9513",
-    "calendar/index.html": "22ee8624634e49293d8190e30fc9c896a1c5d105029c37b08a3a7dc76917048d",
+    "calendar/index.html": "61fd9d28a122103776c5c8cb1fd0e321714ac85a5440944528622d38e3782cde",
     "calendar/app.js": "6f389428b8527f37a5fada1c2498c84d60bf0ac21c9ebce7e4f9b88864d3b320",
     "supabase/functions/member-calendar-api/index.ts": "8da26c98d3bbbebf53d3b2594990c19f6ad6618b6d878724b56d55f6352dd659",
     "admin/calendar-navigation.js": "52bcc317e75e60289a3194f10bdc192a0d1ed9ca2c88d8374681e717398348b2",
@@ -1238,5 +1238,5 @@
   "pendingReview456Audit": "#456 清單與單日資料以相符版本的未審取消狀態統一判斷摘要及整卡。AC456-TONE 對照新待確認、未審取消、已審回復，保留原本無法操作及不取聯絡資料的限制。",
   "narrowBooking456Review": "#456 會員歷程長服務名換行，管理月曆窄版保留待確認文字。沿用預約按鈕、ARIA、日期與權限。AC456-TONE 和 AC456-NARROW 另核亮暗與可見範圍。",
   "bookingRecordTone456Review": "2026-12-27 #456 只標示個別待確認與已爽約預約。管理端原操作、櫃檯分頁計數和帳號資格不變。BOOKING_RECORD_TONE 驗證收合、展開、亮暗與四種寬度；另有會員、總管及櫃檯的合成瀏覽器案例。AC-456-DESK 核對拒絕預約彈窗內原預約的待確認文字與焦點復歸，拒絕修改預約不套用此標示。",
-  "bookingConditionLabels448Review": "#448 回饋好友時數及好友同行加贈時數沿用各自欄位與受益人。MEMBER_TIERS、BOOKING_COMPLETED_CORRECTION、platform-access 核對角色設定與更正預覽。AC448-CATALOG-05 從一般管理員儲存組合到會員預約檢視，沿用原資格、唯讀活動與勾選規則。"
+  "bookingConditionLabels448Review": "#448 回饋好友時數依同店有效好友各自階級雙向計算。好友同行加贈時數保留原規則。MEMBER_TIERS、BOOKING_COMPLETED_CORRECTION、platform-access 核對角色設定與更正預覽。AC448-CATALOG-05、06 從一般管理員儲存組合到會員預約檢視，沿用原資格、唯讀活動與勾選規則。"
 }

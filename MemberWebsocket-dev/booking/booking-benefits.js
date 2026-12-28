@@ -434,6 +434,11 @@
     const eventLimit = eventSelectionLimit();
     const pointLimit = pointSelectionLimit();
     const slots = remainingBookingSlots();
+    // A dated roster or service repaint can arrive between focus and Space.
+    // Restore only the same still-eligible checkbox, never its row position.
+    const focused = document.activeElement;
+    const previous = focused && list.contains?.(focused) ? focused.dataset : null;
+    let restoreFocus = null;
     list.replaceChildren();
     visibleConditionItems=[];
     // The snapshot flow reads the shared inventory above, independently of the booking draft.
@@ -524,6 +529,8 @@
           input.disabled = refreshStatus === 'error' && !isSelected;
           input.dataset.bookingBenefitKind = kind;
           input.dataset.bookingBenefitId = selectionId;
+          if (!input.disabled && previous?.bookingBenefitKind === kind && previous.bookingBenefitId === selectionId)
+            restoreFocus = input;
           input.setAttribute('aria-label', `本次預約使用${title.textContent}`);
           if (descriptionId) input.setAttribute('aria-describedby', descriptionId);
           choose.append(copy, input);
@@ -540,6 +547,7 @@
     }
     renderBenefitConditions(inventoryReady?visibleConditionItems:[]);
     updateReadyMessage(cardCount);
+    if (restoreFocus && document.activeElement === document.body) restoreFocus.focus({ preventScroll: true });
   }
 
   function setServiceContext(services, partySize = 1) {

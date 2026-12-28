@@ -236,6 +236,12 @@ test('MEMBER_TIERS — edit threshold, style and tier privileges, save and reloa
   await click(p,'memberTierSettingsTab');
   const tierCards=p.locator('#tierSettingsForm .tier-combined-card');
   await expect(tierCards).toHaveCount(4);
+  // AC448-BOTH-UI: the recipient's own rate applies in either direction, independently of companions.
+  const rewardHelp=p.locator('#tierSettingsForm').locator('p').filter({hasText:'回饋好友時數'});
+  await expect(rewardHelp).toBeVisible();
+  await expect(rewardHelp).toContainText(/不論誰邀請誰.*本人預約活動專屬技師.*完成合格服務.*同店所有有效好友.*各自的階級比例.*不足 1 分鐘不計/);
+  await expect(rewardHelp).toContainText(/好友同行加贈時數.*第二位起.*完成服務.*預約人.*設為 0.*不加贈/);
+  await expect(rewardHelp).not.toContainText(/受邀好友|邀請人的階級|推薦人/);
   for(const [tierKey,suffix] of [['general','General'],['silver','Silver'],['gold','Gold'],['platinum','Platinum']]){
     const card=p.locator('#tierSettingsForm .tier-combined-card[data-tier-group="'+tierKey+'"]');
     await expect(card).toHaveCount(1);

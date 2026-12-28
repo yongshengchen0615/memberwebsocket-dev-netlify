@@ -512,6 +512,12 @@ test('root merchant settings use dedicated LINE at both requested routes without
   expect(ticketSettings).toMatchObject({rule:'event-ticket-limit',value:4});
   await page.getByRole('button',{name:'載入會員階級'}).click();
   await expect(page.locator('#rootMerchantSettingsStatus')).toHaveText('已載入會員階級。');
+  // AC448-BOTH-UI: the recipient's own rate applies in either direction, independently of companions.
+  const rewardHelp=page.locator('#rootMerchantTiersForm').locator('p').filter({hasText:'回饋好友時數'});
+  await expect(rewardHelp).toBeVisible();
+  await expect(rewardHelp).toContainText(/不論誰邀請誰.*本人預約活動專屬技師.*完成合格服務.*同店所有有效好友.*各自的階級比例.*不足 1 分鐘不計/);
+  await expect(rewardHelp).toContainText(/好友同行加贈時數.*第二位起.*完成服務.*預約人.*設為 0.*不加贈/);
+  await expect(rewardHelp).not.toContainText(/受邀好友|邀請人的階級|推薦人/);
   const gold=page.locator('#rootMerchantTierRows [data-tier-key="gold"]');
   await gold.getByLabel('卡面樣式').selectOption('ocean');
   await gold.getByLabel('會員活動加成百分比').fill('8');
