@@ -2755,11 +2755,13 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
   if (action.startsWith("user.calendar.")) {
     const member = await requireJoinedMember(supabase,identity);
     // The dedicated calendar Edge already constructs the authorized list.
-    // This optional projection does not change tenant, identity, status or terms gates.
-    if (body.view === "member-profile-only") return { profile: await profileFor(supabase,member) };
+    // Profile and fallback event accents use the same four fields and one
+    // request-scoped read, after the member, tenant and terms gates.
+    const settings = tierSettings(supabase,"profile");
+    if (body.view === "member-profile-only") return { profile: await profileFor(supabase,member,settings) };
     const [profile,items] = await Promise.all([
-      profileFor(supabase,member),
-      calendarItems(supabase,true),
+      profileFor(supabase,member,settings),
+      calendarItems(supabase,true,undefined,settings),
     ]);
     const policy=await loadVisibilityPolicy(supabase);
     const visibleItems=items.flatMap((item:any)=>{const v=tierVisibility(item.allowedTierKeys,profile.tierKey,policy,(typeof businessContext !== 'function' || (typeof businessContext !== 'function' || businessContext()?.entitlements?.membershipTierEnabled !== false)));return item.itemType==='holiday'?[item]:v.visible?[{...item,...v}]:[];});

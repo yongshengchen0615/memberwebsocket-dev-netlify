@@ -691,3 +691,52 @@ test('AC447-05-edge: point ticket retries reach the idempotent RPC after a lower
   }
   assert.equal(calls.length,4);
 });
+
+test('AC-455-CALENDAR-01: profile-only calendar requests read only profile tier fields',async()=>{
+  const tiers=[{tier_key:'general',tier_label:'銅級',required_service_minutes:0,style_key:'forest',event_tickets_per_day:3},
+    {tier_key:'silver',tier_label:'銀級',required_service_minutes:60,style_key:'rose',max_online_booking_days:30}];
+  const db=database({rows:{membership_tier_settings:tiers}});
+  const result=await api().handleAction(db,identity,'user.calendar.bootstrap',{view:'member-profile-only'});
+  const reads=db.calls.filter(c=>c.table==='membership_tier_settings');
+  assert.equal(reads.length,1);
+  assert.equal(reads[0].columns,'tier_key,tier_label,required_service_minutes,style_key');
+  assert.ok(reads[0].returnedBytes<Buffer.byteLength(JSON.stringify(tiers)));
+  assert.equal(result.profile.tier,'銅級');
+  assert.equal(result.profile.tierProgress.nextTierLabel,'銀級');
+  assert.equal(result.profile.tierProgress.remainingServiceMinutes,10);
+  assert.ok(!db.calls.some(c=>c.table==='calendar_items'));
+});
+
+test('AC-455-CALENDAR-02: fallback calendar reuses the projected tier list for eligibility and event accent',async()=>{
+  const db=database({rows:{membership_tier_settings:[{tier_key:'general',tier_label:'銅級',required_service_minutes:0,style_key:'forest'},
+    {tier_key:'silver',tier_label:'銀級',required_service_minutes:60,style_key:'rose',event_tickets_per_day:2}],
+    event_ticket_settings:[{id:1,visibility_policy:'higher_preview'}],
+    calendar_items:[calendarRow('ONLY-SILVER',{item_type:'event',allowed_tier_keys:['silver']}),calendarRow('CLOSED',{status:'draft',item_type:'event',allowed_tier_keys:['general']})]}});
+  const result=await api().handleAction(db,identity,'user.calendar.bootstrap',{});
+  const reads=db.calls.filter(c=>c.table==='membership_tier_settings');
+  assert.equal(reads.length,1);
+  assert.equal(reads[0].columns,'tier_key,tier_label,required_service_minutes,style_key');
+  assert.equal(result.profile.tierStyleKey,'forest');
+  assert.equal(result.items.length,1);
+  assert.equal(result.items[0].calendarItemId,'ONLY-SILVER');
+  assert.equal(result.items[0].tierStyleKey,'rose');
+  assert.equal(result.items[0].locked,true);
+  assert.equal(result.items[0].tierEligible,false);
+});
+
+test('AC-455-CALENDAR-03: calendar reads remain request-local and deny disabled members',async()=>{
+  const context=api();
+  const makeDb=style=>database({rows:{membership_tier_settings:[{tier_key:'general',tier_label:'銅級',required_service_minutes:0,style_key:style}],
+    calendar_items:[calendarRow('EVENT',{item_type:'event',allowed_tier_keys:['general']})]}});
+  const a=makeDb('forest'),b=makeDb('rose');
+  const call=db=>context.handleAction(db,identity,'user.calendar.bootstrap',{});
+  const [first,second]=await Promise.all([call(a),call(b)]);
+  assert.equal(first.profile.tierStyleKey,'forest');assert.equal(first.items[0].tierStyleKey,'forest');
+  assert.equal(second.profile.tierStyleKey,'rose');assert.equal(second.items[0].tierStyleKey,'rose');
+  for(const db of [a,b])assert.equal(db.calls.filter(c=>c.table==='membership_tier_settings').length,1);
+  const denied=database({rows:{members:[{...member,status:'disabled'}]}});
+  await assert.rejects(call(denied),{code:'MEMBER_DISABLED'});
+  assert.ok(denied.calls.every(c=>c.table==='members'));
+  const bad=database({errorTable:'membership_tier_settings'});
+  await assert.rejects(call(bad),{code:'DATABASE_ERROR'});
+});
