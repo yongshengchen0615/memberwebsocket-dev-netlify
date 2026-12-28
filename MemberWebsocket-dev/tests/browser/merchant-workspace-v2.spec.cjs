@@ -311,6 +311,63 @@ test('AC417-DIRECT-01 owner direct editor retries reads, retains unsaved grants 
  }finally{await page.close();await h.db.close();}
 });
 
+test('AC417-FOCUS a fast reply transfers focus and a slow reply respects a different focused control',async({page})=>{
+ test.setTimeout(45000);
+ const h=await setup({origins:[base]});
+ try{
+  await h.qualify();
+  const {tenant}=await h.review(await h.submit(h.owner,'operator-focus','個人權限焦點'),'approved',h.features(['membership','points']));
+  await installOperatorPermissions(h);
+  const action='platform.root.merchant-owner-permissions.';
+  const read=await h.platformCall({action:action+'get',tenantId:tenant.id},'root');
+  expect(read.status).toBe(200);
+  const browser=await wire(page,h,'root');
+  await page.goto(base+'/platform/');
+  await page.locator(`#tenantList [data-merchant-operator-open="${tenant.id}"]`).click();
+  const modal=page.locator('#merchantOperatorReview');
+  const owner=modal.locator('[data-merchant-owner-line-user-id]');
+  const retry=owner.getByRole('button',{name:'重新讀取個人功能權限'});
+  const save=owner.getByRole('button',{name:'儲存個人功能權限'});
+  const close=modal.getByRole('button',{name:'關閉一般管理員審核視窗'});
+  // Resolve before the next paint, while WebKit can still report the disabled button as focused.
+  await page.evaluate(({action,tenantId,body})=>{
+   const original=window.fetch;
+   let reads=0,saves=0;
+   window.fetch=async(url,init)=>{
+    const request=typeof init?.body==='string'&&init.body.includes(action)?JSON.parse(init.body):{};
+    if(request.tenantId===tenantId&&request.action?.startsWith(action)){
+     const get=request.action===action+'get';
+     const attempt=get?++reads:++saves;
+     if(get&&attempt===1)return Response.json({ok:false,error:{code:'SYNTHETIC_UNAVAILABLE'}},{status:503});
+     if(attempt>(get?2:1))await new Promise(resolve=>{window.finishOwnerRequest=resolve;});
+     return get?Response.json(body):Response.json({ok:false,error:{code:'PLATFORM_CONFLICT'}},{status:409});
+    }
+    return original(url,init);
+   };
+  },{action,tenantId:tenant.id,body:read.body});
+  await owner.locator('summary').press('Enter');
+  await retry.press('Enter');
+  await expect(save).toBeFocused();
+  await owner.locator('input[value="points"]').uncheck();
+  await save.press('Enter');
+  await expect(retry).toBeFocused();
+  const moveDuring=async trigger=>{
+   await trigger.press('Enter');
+   await page.waitForFunction(()=>typeof window.finishOwnerRequest==='function');
+   await close.focus();
+   await page.evaluate(()=>{window.finishOwnerRequest();delete window.finishOwnerRequest;});
+  };
+  await moveDuring(retry);
+  await expect(save).toBeEnabled();
+  await expect(close).toBeFocused();
+  await owner.locator('input[value="points"]').uncheck();
+  await moveDuring(save);
+  await expect(retry).toBeVisible();
+  await expect(close).toBeFocused();
+  expect(browser.errors).toEqual([]);
+ }finally{await page.close();await h.db.close();}
+});
+
 test('AC417-DIRECT-02 late owner reads stay in their merchant and leaving a draft needs confirmation',async({page})=>{
  test.setTimeout(45000);
  const h=await setup({origins:[base]});

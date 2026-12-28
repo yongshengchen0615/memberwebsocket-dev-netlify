@@ -2815,6 +2815,9 @@
       const form=document.createElement('div');group.append(status,form,retry);section.append(group);
       const current=()=>section.isConnected&&state.idToken===token&&panel.open
         &&selectedTenantId===tenantId&&selectedOwnerId===ownerId;
+      // WebKit can retain focus on the hidden or disabled trigger until the next paint.
+      const canRestoreFocus=trigger=>current()&&card.open&&
+        (document.activeElement===document.body||document.activeElement===trigger);
       const validate=value=>value?.tenantId===tenantId&&value.ownerLineUserId===ownerId
         &&Number.isSafeInteger(value.version)&&value.version>=0
         &&value.tenantFeatures&&typeof value.tenantFeatures==='object'&&!Array.isArray(value.tenantFeatures)
@@ -2891,7 +2894,7 @@
             }else status.textContent=partial+(error.message||'無法儲存個人功能權限。');
           }finally{
             busy=false;fields.disabled=false;
-            if(focused&&ownerControls&&current()&&card.open&&document.activeElement===document.body){
+            if(focused&&ownerControls&&canRestoreFocus(trigger)){
               const target=ownerControls.conflict?retry:fields.isConnected?trigger:ownerControls.save;
               target.focus();
             }
@@ -2924,7 +2927,7 @@
         }finally{
           if(prior)prior.disabled=false;
           loading=false;retry.disabled=false;group.removeAttribute('aria-busy');
-          if(focused&&current()&&card.open&&document.activeElement===document.body)
+          if(focused&&canRestoreFocus(retry))
             (retry.hidden?ownerControls?.save:retry)?.focus();
         }
       }
