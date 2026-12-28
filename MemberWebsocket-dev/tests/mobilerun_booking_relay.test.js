@@ -846,10 +846,12 @@ test('AC513-PROVIDER-02: mismatched task, organization, device, state, prompt, b
   const diagnostics=[];
   const phone=mobilerunPhone({key:'synthetic',deviceId,onSourceDiagnostic:e=>diagnostics.push(e),fetchImpl:async(_url,opts)=>{assert.equal(opts.method,'GET');return new Response(JSON.stringify({task:{...good,...changed}}));}});
   assert.equal(await phone.readProviderSubmissionCorroboration(scope,async()=>true),null,JSON.stringify(Object.keys(changed)));
-  assert.equal(diagnostics.length,1);
-  assert.equal(diagnostics[0].stage,'provider_corroboration');
-  assert.ok(['task_identity','task_source','task_terminal','task_time','task_output','task_prompt','message_contract'].includes(diagnostics[0].reason));
-  assert.deepEqual(Object.keys(diagnostics[0]).sort(),['reason','stage']);
+  const summary=diagnostics.at(-1);
+  assert.equal(summary.stage,'provider_corroboration');
+  assert.ok(['task_identity','task_source','task_terminal','task_time','task_output','task_prompt','message_contract'].includes(summary.reason));
+  assert.equal(diagnostics.length,summary.reason==='task_time'?2:1);
+  if(summary.reason==='task_time')assert.equal(diagnostics[0].stage,'provider_time_detail');
+  for(const event of diagnostics)assert.deepEqual(Object.keys(event).sort(),['reason','stage']);
  }
  // Missing optional provider times can only use a server-recorded live terminal witness.
  for(const [changed,allowed] of [[{createdAt:undefined,finishedAt:null},true],[{createdAt:'not-a-date'},false],[{finishedAt:'not-a-date'},false],[{createdAt:null},false],[{createdAt:'2029-01-20T00:01:00Z'},false],[{finishedAt:'2030-01-20T00:04:00Z'},false],[{finishedAt:'2030-01-20T00:02:45Z'},false]]){
@@ -860,6 +862,67 @@ test('AC513-PROVIDER-02: mismatched task, organization, device, state, prompt, b
  let valid=true;
  const phone=mobilerunPhone({key:'synthetic',deviceId,fetchImpl:async()=>{valid=false;return new Response(JSON.stringify({task:good}));}});
  await assert.rejects(phone.readProviderSubmissionCorroboration(scope,async()=>valid),/RELAY_SUBMISSION_SCOPE_UNAUTHORIZED/);
+});
+
+test('AC513-PROVIDER-TIME-DIAGNOSTIC: failed source time contract gives closed reason only, without new requests or accepting failed proof',async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const deviceId='10000000-0000-4000-8000-000000000098',taskId='11111111-1111-4111-8111-111111111111',ownerId='synthetic-org';
+ const scope={taskId,ownerId,destination:'合成櫃檯',reference:'TEST-12345678',replyReference:'c7b8801d-5970-4fbe-a53d-77a82d019e61',bookingDate:'2030-01-20',startTime:'09:00',jobCreatedAt:'2030-01-20T00:00:00Z',jobSentAt:'2030-01-20T00:03:00Z'};
+ const good={id:taskId,deviceId,ownerId,source:'api',status:'completed',terminal:true,succeeded:true,createdAt:'2030-01-20T00:01:00Z',finishedAt:'2030-01-20T00:02:00Z'};
+ for(const [changed,reason] of [
+  [{createdAt:undefined},'created_missing'],[{createdAt:null},'created_null'],[{createdAt:123},'created_type'],
+  [{createdAt:'2030-01-20T00:01:00'},'created_no_zone'],[{createdAt:'2030-01-20 00:01:00Z'},'created_space_separator'],
+  [{createdAt:'private malformed time'},'created_invalid'],[{createdAt:'2029-01-20T00:01:00Z'},'created_before_preparation'],
+  [{finishedAt:null},'finished_null'],[{finishedAt:undefined},'finished_missing'],[{finishedAt:'2030-01-20T00:04:00Z'},'finished_after_observation'],
+  [{finishedAt:'2030-01-20T00:00:30Z'},'finished_before_created']
+ ]){
+  const events=[];let calls=0;
+  const phone=mobilerunPhone({key:'synthetic',deviceId,onSourceDiagnostic:e=>events.push(e),fetchImpl:async(_u,opts)=>{assert.equal(opts.method,'GET');calls++;return Response.json({task:{...good,...changed}});}});
+  assert.equal(await phone.readProviderSubmissionCorroboration(scope,async()=>true),null);
+  assert.deepEqual(events,[{stage:'provider_time_detail',reason},{stage:'provider_corroboration',reason:'task_time'}]);
+  assert.equal(calls,1);
+ }
+});
+
+test('AC513-EXHAUSTED-DIAGNOSTIC: scoped completed-task inspection returns closed time reason only, no phone actions',async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const deviceId='10000000-0000-4000-8000-000000000098',taskId='11111111-1111-4111-8111-111111111111',ownerId='synthetic-org';
+ const scope={taskId,jobCreatedAt:'2030-01-20T00:00:00Z',jobSentAt:'2030-01-20T00:03:00Z'};
+ const task={id:taskId,deviceId,ownerId,source:'api',terminal:true,status:'completed',succeeded:true,createdAt:'2030-01-20T00:01:00',finishedAt:null,output:{outcome:'sent_observed',chat:'private chat',reference:'TEST-12345678'},task:'private prompt'};
+ const events=[];let calls=0,read=task,authorized=true;
+ const phone=mobilerunPhone({key:'synthetic',deviceId,onSourceDiagnostic:e=>events.push(e),fetchImpl:async(u,o)=>{assert.equal(o.method,'GET');assert.ok(u.endsWith('/tasks/'+taskId));calls++;return Response.json({task:read});}});
+ assert.equal(await phone.diagnoseCompletedTaskTime(scope,ownerId,async()=>false),false);
+ assert.equal(calls,0);
+ assert.equal(await phone.diagnoseCompletedTaskTime(scope,ownerId,async()=>authorized),true);
+ assert.equal(calls,1);
+ assert.ok(events.some(e=>e.stage==='exhausted_task_time_detail'&&e.reason==='finished_null'));
+ assert.ok(events.some(e=>e.stage==='terminal_source_detail'&&e.reason==='task_prompt'));
+ assert.ok(events.every(e=>Object.keys(e).sort().join(',')==='reason,stage'));
+ events.length=0;read={...task,ownerId:'private-other-owner'};
+ assert.equal(await phone.diagnoseCompletedTaskTime(scope,ownerId,async()=>true),false);
+ assert.deepEqual(events,[{stage:'exhausted_task_time_detail',reason:'task_identity'}]);
+ events.length=0;read=task;let checks=0;
+ assert.equal(await phone.diagnoseCompletedTaskTime(scope,ownerId,async()=>++checks===1),false);
+ assert.deepEqual(events,[]);
+ const failureEvents=[];let errors=0;
+ const unavailable=mobilerunPhone({key:'synthetic',deviceId,onSourceDiagnostic:e=>failureEvents.push(e),fetchImpl:async()=>{errors++;throw Error('private provider error');}});
+ assert.equal(await unavailable.diagnoseCompletedTaskTime(scope,ownerId,async()=>true),false);
+ assert.equal(errors,1);assert.deepEqual(failureEvents,[{stage:'exhausted_task_time_detail',reason:'task_read_failed'}]);
+});
+
+test('AC513-EXHAUSTED-DIAGNOSTIC-WORKER: one authorized claim only, no recovery or notice path',async()=>{
+ const {createLlmExhaustedDiagnostic}=await import('../supabase/functions/mobilerun-booking-relay/source-worker.mjs');
+ const row={jobId:'d1234567-1234-4234-8234-123456789012',claimId:'11111111-1111-4111-8111-111111111111',taskId:'b1234567-1234-4234-8234-123456789012',jobCreatedAt:'2026-12-28T17:19:00Z',jobSentAt:'2026-12-28T17:21:09Z'};
+ for(const mode of ['valid','empty','revoked','changed','invalid-owner']){
+  const calls=[];let reads=0;
+  const worker=createLlmExhaustedDiagnostic({ownerId:mode==='invalid-owner'?null:'fixture-owner',
+   call:async(a,j,c)=>{calls.push([a,j??null,c??null]);return a==='claim'?mode==='empty'?null:row:mode==='changed'?{...row,taskId:'other-task'}:mode==='revoked'?null:row;},
+   phone:{diagnoseCompletedTaskTime:async(s,owner,authorize)=>{assert.equal(owner,'fixture-owner');assert.deepEqual(s,row);if(await authorize(s)!==true)return false;reads++;return await authorize(s);}}});
+  assert.equal(await worker(),mode==='valid');
+  assert.equal(reads,mode==='valid'?1:0);
+  assert.equal(calls.length,mode==='invalid-owner'?0:mode==='empty'?1:mode==='valid'?3:2);
+  assert.ok(calls.every(([a])=>a==='claim'||a==='scope'));
+ }
 });
 
 test('AC513-TERMINAL-WITNESS-01 only the already authenticated terminal GET produces exact body evidence; optional provider times are not fabricated',async()=>{
@@ -881,6 +944,26 @@ test('AC513-TERMINAL-WITNESS-01 only the already authenticated terminal GET prod
  for(const changed of [{ownerId:'other-org'},{source:'dashboard'},{status:'running'},{succeeded:false},{task:'different'},{createdAt:'malformed'}, {finishedAt:'malformed'},{createdAt:'2030-02-30T00:01:00Z'},{finishedAt:'2030-01-01T24:00:00Z'},{output:{...good.output,outcome:'uncertain'}}]){
   read={...good,...changed};assert.equal((await phone.inspect(taskId)).terminalSource,undefined,JSON.stringify(Object.keys(changed)));
  }
+});
+
+test('AC513-LIVE-TIME-DIAGNOSTIC: terminal read exposes only closed source-proof failure categories',async()=>{
+ const {formatRelayBooking}=await load();const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const deviceId='10000000-0000-4000-8000-000000000098',taskId='11111111-1111-4111-8111-111111111111',ownerId='synthetic-org';
+ const booking={...seed,eventKind:'created',replyReference:'c7b8801d-5970-4fbe-a53d-77a82d019e61'};
+ const entry={booking,ordinaryFormat:true,frontdeskFormat:true,destination:'合成櫃檯',reference:seed.reference};
+ const events=[];let submitted,read,calls=0;
+ const phone=mobilerunPhone({key:'synthetic',deviceId,sourceOwnerId:ownerId,authorizeDestination:async()=>true,onSourceDiagnostic:e=>events.push(e),fetchImpl:async(_u,o)=>{
+  calls++;if(o.method==='POST'){submitted=JSON.parse(o.body);return Response.json({id:taskId});}return Response.json({task:read});
+ }});
+ await phone.submit(entry,formatRelayBooking(booking,{allowContact:true,ordinaryFormat:true,frontdeskFormat:true}));
+ const good={id:taskId,deviceId,ownerId,source:'api',status:'completed',terminal:true,succeeded:true,task:submitted.task,output:{chat:entry.destination,reference:entry.reference,outcome:'sent_observed'}};
+ for(const [changed,reason] of [[{createdAt:null},'created_null'],[{finishedAt:'2030-01-20T00:01:00'},'finished_no_zone'],[{createdAt:'2030-01-20T00:02:00Z',finishedAt:'2030-01-20T00:01:00Z'},'finished_before_created'],[{task:'private changed task'},'task_prompt'],[{ownerId:'private other owner'},'task_identity']]){
+  read={...good,...changed};events.length=0;const before=calls;
+  assert.equal((await phone.inspect(taskId)).terminalSource,undefined);
+  assert.deepEqual(events,[{stage:'terminal_source_detail',reason}]);
+  assert.equal(calls,before+1);
+ }
+ events.length=0;read=good;assert.ok((await phone.inspect(taskId)).terminalSource);assert.deepEqual(events,[]);
 });
 
 test('AC513-SOURCE-WORKER-01: ordinary relay prepares future receipt before sending and seals exact verified terminal task before recording sent',async()=>{
@@ -945,6 +1028,18 @@ test('AC513-TERMINAL-WITNESS-02 live bound source writes evidence before native 
    phone:{verifySentConversationContinuity:async()=>{events.push('native');return null;}}});
   assert.equal(await adapter.sealSource('lease',job,'task',proof),false,'no native proof still cannot seal');
   assert.deepEqual(events,expected?['witness','native']:['native']);
+ }
+});
+
+test('AC513-WITNESS-SCOPE-DIAGNOSTIC: unavailable witness distinguishes missing proof from mismatch without disclosing fields',async()=>{
+ const {createLlmSourceCapture}=await import('../supabase/functions/mobilerun-booking-relay/source-worker.mjs');
+ const job='d1234567-1234-4234-8234-123456789012',ref='c7b8801d-1670-4fbe-a53d-77a82d019e61',scope={chat:'合成櫃檯',officialAccountId:null,reference:ref,remainingMs:44000};
+ const valid={chat:scope.chat,reference:'TEST-D123456712344234',displayCode:'c7b8801d16',messageSha256:'a'.repeat(64),createdAt:null,finishedAt:null};
+ for(const [proof,reason] of [[null,'proof_missing'],[{...valid,chat:'private other chat'},'chat_mismatch'],[{...valid,reference:'TEST-OTHER'},'transport_reference_mismatch'],[{...valid,displayCode:'0000000000'},'booking_code_mismatch'],[{...valid,messageSha256:'private invalid hash'},'digest_invalid']]){
+  const events=[];let writes=0;
+  const worker=createLlmSourceCapture({call:async action=>action==='scope'?scope:false,recordWitness:async()=>{writes++;return true;},onDiagnostic:e=>events.push(e),phone:{verifySentConversationContinuity:async()=>null}});
+  assert.equal(await worker.sealSource('lease',job,'task',proof),false);
+  assert.equal(writes,0);assert.deepEqual(events,[{stage:'terminal_scope_detail',reason},{stage:'terminal_witness',reason:'unavailable'}]);
  }
 });
 
@@ -1089,6 +1184,32 @@ test('AC513-HOURLY-EDGE-01 enabled authenticated regular tick can boot only a se
   assert.equal(resumes,enabled?1:0);
   assert.equal(calls.filter(([name])=>name==='mobilerun_llm_hourly_next_work').length,enabled?1:0);
   if(enabled)assert.ok(calls.some(([name,args])=>name==='mobilerun_llm_hourly_worker'&&args.p_action==='reserve'&&args.p_tenant===tenant&&args.p_device===MOBILERUN_TEST_DEVICE_ID&&args.p_lease===lease));
+ }
+});
+
+test('AC513-EXHAUSTED-DIAGNOSTIC-EDGE only authenticated idle TEST tick may inspect one exhausted task without phone lifecycle',async()=>{
+ const {createLlmExhaustedDiagnostic}=await import('../supabase/functions/mobilerun-booking-relay/source-worker.mjs');
+ const {MOBILERUN_TEST_DEVICE_ID}=await import('../supabase/functions/_shared/mobilerun-route-input.mjs');
+ const source=require('node:fs').readFileSync(require('node:path').join(__dirname,'../supabase/functions/mobilerun-booking-relay/index.ts'),'utf8');
+ const script=require('node:module').stripTypeScriptTypes(source.replace(/^import .*$/gm,''));
+ const row={jobId:crypto.randomUUID(),claimId:crypto.randomUUID(),taskId:crypto.randomUUID(),jobCreatedAt:'2026-12-28T17:19:00Z',jobSentAt:'2026-12-28T17:21:09Z'};
+ for(const scenario of ['enabled','disabled','unauthorized']){
+  const env={SUPABASE_URL:'https://bmwhojszsnxliekkhrka.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'mock',
+   MOBILERUN_RELAY_ENABLED:'true',MOBILERUN_RELAY_WORKER_SECRET:'synthetic-worker',MOBILERUN_API_KEY:'mock',
+   MOBILERUN_LLM_SOURCE_CAPTURE_ENABLED:'true',MOBILERUN_LLM_BACKEND_CONFIRM_ENABLED:scenario==='disabled'?'false':'true',MOBILERUN_RELAY_OWNER_ID:'fixture-owner'};
+  let handle,reads=0;const calls=[];
+  const db={rpc:async(name,args)=>{calls.push([name,args]);if(name==='mobilerun_llm_diagnostic_worker')return {data:row};return {data:null};}};
+  require('node:vm').runInNewContext(script,{
+   Deno:{env:{get:key=>env[key]},serve:fn=>{handle=fn;}},Response,crypto,TextEncoder,console:{info:()=>{},warn:()=>{},error:()=>{}},
+   MOBILERUN_TEST_DEVICE_ID,createClient:()=>db,createLlmExhaustedDiagnostic,
+   relayTick:()=>assert.fail('no phone lifecycle'),
+   mobilerunPhone:()=>({diagnoseCompletedTaskTime:async(s,o,authorize)=>{assert.equal(s.taskId,row.taskId);assert.equal(await authorize(s),true);reads++;return await authorize(s);}})
+  });
+  const request=new Request('https://test.invalid/relay',{method:'POST',headers:{'x-relay-worker':scenario==='unauthorized'?'wrong':env.MOBILERUN_RELAY_WORKER_SECRET}});
+  assert.equal((await handle(request)).status,scenario==='unauthorized'?401:204);
+  assert.equal(reads,scenario==='enabled'?1:0);
+  assert.equal(calls.filter(([n])=>n==='mobilerun_llm_diagnostic_worker').length,scenario==='enabled'?3:0);
+  assert.equal(calls.filter(([n])=>n==='platform_dispatch_booking'||n==='mobilerun_llm_recovery_worker').length,0);
  }
 });
 
