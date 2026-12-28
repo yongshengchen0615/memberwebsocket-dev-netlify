@@ -1,6 +1,7 @@
 import {relayHeading} from './display-reference.mjs';
+import {classifyNativeReplyIntents} from './llm-reply-classifier.mjs';
 import { replyScanSpec, pendingNativeJump, verifiedReplyDecisions, nativeReviewCandidates, nativeReplyReview } from './reply.mjs';
-import { nativeOaPairDigests, nativeOaJumpTarget, nativeOaJumpDigests, nativeQuoteProof, nativeJumpProof, nativeRoomMatches, nativeDiagnosticTarget, nativeDiagnosticOriginal } from './native-reply.mjs';
+import { nativeOaPairDigests, nativeOaJumpTarget, nativeOaJumpDigests, nativeQuoteProof, nativeJumpProof, nativeRoomMatches, nativeDiagnosticTarget, nativeDiagnosticOriginal, nativeLlmReplyCandidates } from './native-reply.mjs';
 import { validRelayDestination } from '../_shared/mobilerun-route-input.mjs';
 
 const HOST='https://api.mobilerun.ai/v1';
@@ -92,6 +93,39 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
     },result=>result.terminal);
   }
   return {
+    // #513 internal observation only: no model, write, notification, tap,
+    // lifecycle change or new public endpoint. The future authorized worker
+    // must verify the real source independently; this preview is not proof.
+    async observeLlmReplyCandidates(scope,authorize){
+      const {chat,references}=scope??{};
+      if(!validRelayDestination(chat)||!Array.isArray(references)||!references.length||references.length>20||
+        new Set(references).size!==references.length||references.some(reference=>!relayHeading({eventKind:'created',replyReference:reference})))throw Error('REPLY_OBSERVATION_SCOPE_INVALID');
+      const authorized=async()=>{
+        if(typeof authorize!=='function'||await authorize(scope)!==true)throw Error('REPLY_OBSERVATION_UNAUTHORIZED');
+      };
+      const get=async path=>{await authorized();return call(path,'GET',undefined,priorityReadTimeoutMs);};
+      const idle=async()=>{
+        const d=await get(route);
+        if(d?.id!==deviceId||d.platform!=='android'||d.state!=='ready'||
+          !Object.hasOwn(d,'activeTaskId')||d.activeTaskId!==null)throw Error('REPLY_OBSERVATION_DEVICE_NOT_IDLE');
+      };
+      await idle();
+      const state=await get(route+'/ui-state');
+      await idle();
+      await authorized();
+      return nativeLlmReplyCandidates(state,chat,references);
+    },
+    // Semantic classification is separately authorized and never commits a
+    // booking. No model is configured by default; no new endpoint is exposed.
+    async observeLlmReplyIntents(scope,authorize,authorizeModelEgress,infer){
+      const permitted=async()=>typeof authorizeModelEgress==='function'&&await authorizeModelEgress(scope)===true;
+      if(typeof infer!=='function'||!await permitted())return [];
+      const candidates=await this.observeLlmReplyCandidates(scope,authorize);
+      if(!candidates.length||!await permitted()||await authorize(scope)!==true)return [];
+      const intents=await classifyNativeReplyIntents(candidates,infer);
+      if(!await permitted()||await authorize(scope)!==true)return [];
+      return intents;
+    },
     // Default to two GET-only checks in the foreground chat. Never search,
     // scroll, post a message, start a task or change the device lifecycle.
     async observeOaPair(chat,references,authorize,reserveJump=null){
