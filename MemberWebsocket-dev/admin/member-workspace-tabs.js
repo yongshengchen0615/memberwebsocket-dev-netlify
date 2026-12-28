@@ -89,7 +89,7 @@
       if (window.AdminMembershipRewards) return Promise.resolve();
       if (!loading) loading = new Promise((resolve, reject) => {
         const script = document.createElement('script');
-        script.src = './membership-rewards.js?v=20261228-1';
+        script.src = './membership-rewards.js?v=20261228-2';
         script.onload = () => window.AdminMembershipRewards ? resolve() : reject();
         script.onerror = () => { script.remove(); reject(); };
         document.head.append(script);
@@ -128,7 +128,7 @@
       if (current(scope) && scope.points === access.points && scope.serviceTime === access.serviceTime &&
           scope.business === access.business && scope.platform === access.platform) {
         scope.cards = access.cards;
-        scope.editor?.updateCards();
+        scope.editor?.updateCards(true);
         return;
       }
       clear();
@@ -137,8 +137,19 @@
       tab.dataset.businessAllowed = 'true';
     }
 
+    function refreshVisible() {
+      if (current(scope)) scope.editor?.refreshVisible();
+    }
+    window.addEventListener('member-admin-data-refreshed', () => {
+      if (current(scope)) scope.editor?.refreshVisible(true);
+    });
+    document.addEventListener('visibilitychange', refreshVisible);
+    document.getElementById('membersTab')?.addEventListener('click', () => queueMicrotask(refreshVisible));
     window.addEventListener('member-workspace-selected', event => {
-      if (event.detail?.workspace === 'rewards') void open(scope);
+      if (event.detail?.workspace === 'rewards') {
+        void open(scope);
+        refreshVisible();
+      }
     });
     window.addEventListener('member-admin-session-ready', () => {
       if (pending) activate(pending);

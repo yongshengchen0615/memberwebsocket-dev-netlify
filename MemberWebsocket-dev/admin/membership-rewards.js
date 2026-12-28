@@ -27,7 +27,7 @@
       const row = data.settings.find(entry => entry?.source === source);
       if (!row || typeof row.enabled !== 'boolean' || !Number.isSafeInteger(row.version) || row.version < 0 ||
           (request?.setting.source === source && (row.version <= request.expectedVersion ||
-            (!data.alreadyApplied && !confirms(request, row))))) throw Error();
+            (row.version === request.expectedVersion + 1 ? !confirms(request, row) : !data.alreadyApplied)))) throw Error();
       if (!row.enabled && row.points == null && row.serviceMinutes == null) return row;
       const point = Array.isArray(row.points) && row.points.length === 1 && row.points[0];
       if (point && typeof point.cardId === 'string' && point.cardId && validAmount(point.amount, 100) &&
@@ -41,8 +41,8 @@
     const { config, idToken } = scope.session;
     const template = document.getElementById('memberRewardTemplate');
     const rows = [];
-    const unavailable = new Set();
-    let cards, busy = false;
+    const unavailable = new Map();
+    let cards, busy = false, stale = false;
 
     function populateCards(row, selected) {
       const options = [new Option('請選擇集點卡', '')];
@@ -56,7 +56,16 @@
       row.fields.cardId.value = selected;
     }
 
-    function updateCards() {
+    function updateCards(fresh = false) {
+      // An old snapshot cannot undo a server rejection. A later catalog
+      // must show either deactivation or a newer revision of the card.
+      if (fresh && unavailable.size) {
+        const active = new Map(scope.cards.filter(card => card.status === 'active' && !card.expired)
+          .map(card => [card.cardId, Date.parse(card.updatedAt)]));
+        for (const [id, rejectedAt] of unavailable) {
+          if (!active.has(id) || active.get(id) > rejectedAt) unavailable.delete(id);
+        }
+      }
       cards = new Map(scope.cards.filter(card => card.status === 'active' && !card.expired && !unavailable.has(card.cardId))
         .map(card => [card.cardId, card.title]));
       for (const row of rows) {
@@ -168,7 +177,11 @@
     function failed(target, request, error) {
       const code = error?.code;
       if (denied.has(code) || [401, 403].includes(error?.status)) return clear();
-      if (!target) {
+      if (!target && rows.length) {
+        for (const row of rows) if (!row.pending && !row.conflict && !row.dirty) {
+          row.message = '同步失敗，請重新載入此項。';
+        }
+      } else if (!target) {
         list.textContent = '無法讀取獎勵設定。';
         const retry = document.createElement('button');
         retry.type = 'button';
@@ -181,10 +194,13 @@
       } else if (code === 'MEMBERSHIP_REWARD_CARD_UNAVAILABLE') {
         target.pending = null;
         target.message = '這張集點卡已失效。請改選有效集點卡或停用獎勵。';
-        unavailable.add(request.setting.points?.[0].cardId);
+        const rejected = request.setting.points?.[0].cardId;
+        if (rejected) unavailable.set(rejected, Date.parse(scope.cards.find(card => card.cardId === rejected)?.updatedAt));
         updateCards();
       } else if (code === 'PLATFORM_CONFLICT' || code === 'PLATFORM_REQUEST_CONFLICT' || error?.status === 409) {
         conflict(target);
+      } else if (error?.status === 429 || code === 'RATE_LIMITED') {
+        target.message = '無法確認是否儲存成功。請稍候再重試原請求。';
       } else if (error?.status >= 400 && error.status < 500 && error.status !== 408 && code !== 'API_RESPONSE_UNCERTAIN') {
         target.pending = null;
         target.message = '儲存失敗，請檢查設定後再試。';
@@ -193,13 +209,22 @@
       }
     }
 
+    // Queue at most one reread after a completed same-shop bootstrap.
+    // Do not mount or query an unopened/hidden editor on a revision tick.
+    function refreshVisible(changed = false) {
+      if (changed) stale = true;
+      if (!stale || busy || !rows.length || !current() || document.hidden || !list.getClientRects().length) return;
+      stale = false;
+      void sync();
+    }
+
     // Serialize requests within this editor. Never let a response for one
     // source replace another source's draft, expectedVersion or retry key.
     async function sync(target, request) {
       if (busy || !current()) return;
       busy = true;
-      if (!target) list.textContent = '正在讀取獎勵設定…';
-      else target.message = request ? '正在儲存…' : '正在重新載入…';
+      if (!rows.length) list.textContent = '正在讀取獎勵設定…';
+      else if (target) target.message = request ? '正在儲存…' : '正在重新載入…';
       rows.forEach(render);
       try {
         const action = request ? 'admin.membership-rewards.save' : 'admin.membership-rewards.get';
@@ -221,13 +246,16 @@
         if (current()) failed(target, request, error);
       } finally {
         busy = false;
-        if (current()) rows.forEach(render);
+        if (current()) {
+          rows.forEach(render);
+          refreshVisible();
+        }
       }
     }
 
     updateCards();
     void sync();
-    return { updateCards };
+    return { updateCards, refreshVisible };
   }
 
   window.AdminMembershipRewards = Object.freeze({ mount });

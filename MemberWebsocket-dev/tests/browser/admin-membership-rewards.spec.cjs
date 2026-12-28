@@ -195,15 +195,18 @@ test('#449 lost result retries only the exact request and displays latest settin
   s.onRequest = action => {
     if (action !== save) return;
     if (++count === 1) return reject(503, 'API_RESPONSE_UNCERTAIN');
+    if (count === 6) return reject(429, 'RATE_LIMITED');
     if (count === 2) return response({ settings: [], alreadyApplied: false });
     if (count === 3) return response({ settings: [{ ...empty(join), version: 1 }, empty(referral)], alreadyApplied: false });
+    if (count === 4) return response({ settings: [{ ...empty(join), version: 1 }, empty(referral)], alreadyApplied: true });
+    if (count === 5) return response({ settings: [{ source: join, version: 2, enabled: true, serviceMinutes: 60 }, empty(referral)], alreadyApplied: false });
     return response({ settings: [{ source: join, version: 2, enabled: true, serviceMinutes: 20 }, empty(referral)], alreadyApplied: true });
   };
   await submit(a).click();
   await expect(enabled(a)).toBeDisabled();
   await page.locator('#memberDirectoryTab').click();
   await tab(page).click();
-  for (let i = 1; i <= 3; i++) {
+  for (let i = 1; i <= 6; i++) {
     await expect(status(a)).toContainText('無法確認');
     expect(count).toBe(i);
     await a.getByRole('button', { name: '重試原請求' }).click();
@@ -211,7 +214,7 @@ test('#449 lost result retries only the exact request and displays latest settin
   await expect(status(a)).toContainText('最新');
   await expect(control(a, 'serviceMinutes')).toHaveValue('20');
   const writes = s.rewards.filter(call => call.action === save);
-  expect(writes).toEqual([writes[0], writes[0], writes[0], writes[0]]);
+  expect(writes).toEqual(Array(7).fill(writes[0]));
 });
 
 test('#449 stale responses cannot repopulate another shop or a cleared session', async ({ page }, info) => {
@@ -313,6 +316,18 @@ test('#449 server-rejected point card blocks an edit, allows only pause and surv
   await submit(a).click();
   await expect(status(a)).toContainText('已儲存');
   expect(s.rewards.at(-1)).toMatchObject({ expectedVersion: 7, setting: { source: join, enabled: false } });
+  const selected = control(a, 'cardId').locator('option[value="card-1"]');
+  await apply(page, scope(s));
+  await expect(selected).toHaveJSProperty('disabled', true);
+  s.cards[0].updatedAt = '2026-10-05T00:00:00.000Z';
+  await apply(page, scope(s));
+  await expect(selected).toHaveJSProperty('disabled', false);
+  s.cards[0].status = 'archived';
+  await apply(page, scope(s));
+  await expect(selected).toHaveJSProperty('disabled', true);
+  s.cards[0].status = 'active';
+  await apply(page, scope(s));
+  await expect(selected).toHaveJSProperty('disabled', false);
   const b = form(page, referral);
   await enabled(b).check();
   await b.getByRole('radio', { name: '服務時間' }).check();
@@ -327,4 +342,35 @@ test('#449 server-rejected point card blocks an edit, allows only pause and surv
   await expect(enabled(b)).not.toBeChecked();
   await expect(control(b, 'serviceMinutes')).toHaveValue('');
   expect(s.rewards.map(call => call.action)).toEqual([get, save, save, get]);
+});
+
+test('#449 admin revision refreshes clean rows, retains drafts and defers hidden refreshes', async ({ page }, info) => {
+  const s = await start(page, info);
+  const refresh = () => page.evaluate(() => window.dispatchEvent(new Event('member-admin-data-refreshed')));
+  const a = form(page, join), b = form(page, referral);
+  await refresh();
+  await tab(page).click();
+  await enabled(a).check();
+  await a.getByRole('radio', { name: '服務時間' }).check();
+  await control(a, 'serviceMinutes').fill('45');
+  s.settings[1] = { source: referral, version: 1, enabled: true, serviceMinutes: 30 };
+  await refresh();
+  await expect(control(b, 'serviceMinutes')).toHaveValue('30');
+  await expect(control(a, 'serviceMinutes')).toHaveValue('45');
+  await expect(submit(a)).toBeEnabled();
+  await page.locator('#memberDirectoryTab').click();
+  s.settings[0] = { source: join, version: 1, enabled: true, serviceMinutes: 12 };
+  await refresh();
+  await refresh();
+  await tab(page).click();
+  await expect(status(a)).toContainText('設定已變更');
+  await expect(control(a, 'serviceMinutes')).toHaveValue('45');
+  await expect(submit(a)).toBeDisabled();
+  expect(s.rewards.map(r => r.action)).toEqual([get, get, get]);
+  s.onRequest = () => reject(503, 'PLATFORM_DATABASE_UNAVAILABLE');
+  await refresh();
+  await expect(status(b)).toContainText('同步失敗');
+  await expect(control(b, 'serviceMinutes')).toHaveValue('30');
+  await expect(control(a, 'serviceMinutes')).toHaveValue('45');
+  await expect(status(a)).toContainText('設定已變更');
 });
