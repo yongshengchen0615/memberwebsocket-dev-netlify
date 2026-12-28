@@ -1,0 +1,196 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs'),path=require('node:path');
+const database=require('./database.cjs');
+const template=require('../fixtures/business-template.cjs');
+const read=name=>fs.readFileSync(path.join(__dirname,'../../../supabase/migrations',name+'.sql'),'utf8');
+const migration='20261228032000_offer_usable_dates';
+const tenant=crypto.randomUUID(), second=crypto.randomUUID(), tech=crypto.randomUUID(), alternate=crypto.randomUUID();
+const schema=id=>'business_'+id.replaceAll('-','');
+const s=schema(tenant);
+const selected=['2096-02-29','2096-03-01'];
+const event={title:'Activity',startsOn:'2096-02-28',endsOn:'2096-03-08',itemType:'event',description:'',status:'draft',linkLabel:'',linkUrl:''};
+const rules={allowedTierKeys:['general'],visibilityPolicy:'eligible_only',requiredServiceIds:[],requiredServiceGroups:[],
+ requiredServiceMatchMode:'any',minBookingAmountMode:'none',minBookingAmount:0,minBookingServiceIds:[],minBookingPartySize:0,maxBookingPartySize:0};
+
+async function provision(db,name){
+ if(name!=='public')await db.exec('create schema '+name);
+ for(const target of ['event_tickets','calendar_items']){
+  const cols=template.tables.find(table=>table.name===target).columns.map(c=>c.name+' '+c.type);
+  await db.exec(`create table ${name}.${target}(${cols.join(',')},
+    visibility_policy text,required_service_groups jsonb,min_booking_amount_mode text,min_booking_amount integer,
+    min_booking_service_ids uuid[],min_booking_party_size smallint,max_booking_party_size smallint,
+    ${target==='event_tickets'?'validity_mode text,validity_days integer':'required_service_ids uuid[],required_service_match_mode text'});
+   alter table ${name}.${target} alter column updated_at set default now(),alter column id set default gen_random_uuid();`);
+ }
+ await db.exec(`
+  create table ${name}.booking_settings(id int,primary_technician_ids uuid[]);
+  insert into ${name}.booking_settings values(1,'{}');
+  create table ${name}.booking_technicians(id uuid,name text,is_active bool,removed_at timestamptz);
+  create table ${name}.booking_services(id uuid,title text,service_type text,is_active boolean,created_at timestamptz,deleted_at timestamptz);
+  create table ${name}.realtime_events(scope text,event_type text);
+  create function ${name}.new_public_id(text) returns text language sql as $$select $1||gen_random_uuid()::text$$;
+  create function ${name}.ticket_service_groups_valid(jsonb) returns boolean language sql as $$select $1='[]'::jsonb$$;
+  create function ${name}.event_ticket_claim_counts(uuid[]) returns table(event_ticket_id uuid,claimed_count int) language sql as $$select null::uuid,0 where false$$;
+  create function ${name}.event_ticket_used_counts(uuid[]) returns table(event_ticket_id uuid,used_count int) language sql as $$select null::uuid,0 where false$$;
+ `);
+ const batch=read('20261127180000_event_and_activity_booking_usage_rules').split('CREATE OR REPLACE FUNCTION public.apply_calendar_batch')[1].split('CREATE OR REPLACE FUNCTION')[0];
+ const bonus=read('20260910_add_grant_notification_schedule_calendar_bonus').split('create or replace function public.save_calendar_item_with_bonus')[1].split('create or replace function public.grant_member_benefits')[0];
+ await db.exec(('CREATE FUNCTION public.apply_calendar_batch'+batch+'create function public.save_calendar_item_with_bonus'+bonus)
+   .replaceAll('public.',name+'.').replaceAll("'public'","'"+name+"'"));
+}
+
+async function setup(db){
+ // Only the surrounding root session and ticket presentation helpers are doubles.
+ // Run the real bulk, bonus, root read/save, idempotency and leave functions.
+ await db.exec(`
+  create schema platform_private;
+  create table platform_private.tenants(id uuid primary key,runtime_schema text unique,slug text,status text default 'active',
+   features jsonb default '{"events":true,"calendar":true,"booking":true}',entitlements jsonb default '{}',expires_at timestamptz,owner_line_user_id text default 'owner');
+  create table platform_private.admin_qualifications(applicant_line_user_id text,status text);
+  insert into platform_private.admin_qualifications values('owner','approved');
+  create table platform_private.technician_applications(tenant_id uuid,technician_id uuid,status text,reapply_allowed bool);
+  create table platform_private.technician_vacations(tenant_id uuid,technician_id uuid,start_date date,end_date date,archived_at timestamptz,source text);
+  create table platform_private.requests(request_id uuid primary key,actor text,operation text,payload_hash text,result jsonb);
+  create table platform_private.audit_events(actor text,tenant_id uuid,action text,detail jsonb);
+  create function platform_private.booking_price_authority_lock() returns void language plpgsql as $$begin end$$;
+  create function platform_private.activity_ticket_type_enabled(text,text) returns boolean language sql as $$select true$$;
+  create function platform_private.normalize_root_ticket_definition(jsonb,boolean) returns jsonb language sql as $$select $1$$;
+  create function platform_private.require_root_merchant_settings_target(text,text,timestamptz) returns platform_private.tenants language sql as
+    $$select * from platform_private.tenants where slug=$2 and $1='root'$$;
+  create function public.platform_root_merchant_workbench_session(text,text,text) returns jsonb language sql as
+    $$select jsonb_build_object('tenantId',id,'actor','root','issuedAt',now()) from platform_private.tenants where slug=$1 and $3='fixture'$$;
+  create function platform_private.lock_root_native_workbench_session_target(text,text,text,uuid,text) returns jsonb language sql as
+    $$select public.platform_root_merchant_workbench_session($1,$2,$3)$$;
+ `);
+ await provision(db,'public');
+ await provision(db,s);
+ await db.query("insert into platform_private.tenants(id,runtime_schema,slug)values($1,$2,'shop')",[tenant,s]);
+ await db.exec(read('20261204204600_booking_roster_internal_base_writers').split('create function platform_private.install_')[0]);
+ await db.exec(read('20261226041500_booking_activity_exclusive_leave_calendar').split('DO $native$')[0]);
+ for(const file of ['20261205164150_root_merchant_event_tickets','20261205164160_root_merchant_member_activities','20261205164260_root_native_admin_offers'])await db.exec(read(file));
+ await db.exec(`insert into ${s}.calendar_items(calendar_item_id,item_type,starts_on) values('old','event','2096-02-29')`);
+}
+
+test('AC449 PG17: manual offer date lists remain scoped, atomic and dormant until eligible consumers exist',async t=>{
+ const {db}=await database();
+ try{
+  await setup(db);
+  const list=async(name=s)=>(await db.query('select calendar_item_id,usable_dates,updated_at from '+name+'.calendar_items order by calendar_item_id')).rows;
+  const batch=async(item,expected='',name=s)=>db.query('select '+name+'.apply_calendar_batch($1,$2)', ['admin',[{action:'save',calendarItem:item,expectedUpdatedAt:expected}]]);
+  const root=async(action,args={},session='fixture')=>(await db.query("select public.platform_root_native_admin_offers('shop',$1,$2,$3) v",[session,action,args])).rows[0].v;
+  await db.exec(read(migration));
+  await db.query('select platform_private.install_offer_usable_dates($1)',[s]);
+  await t.test('closed gate keeps every old row and blocks writes even by direct service clients',async()=>{
+   assert.equal((await list())[0].usable_dates,null);
+   await assert.rejects(batch({...event,usableDates:selected}),/PLATFORM_FEATURE_DISABLED/);
+   await assert.rejects(db.query("insert into public.event_tickets(ticket_type,starts_on,usable_dates)values('coupon','2096-01-01',$1)",[selected]),/PLATFORM_FEATURE_DISABLED/);
+   const old=(await list())[0];
+   await batch({...event,calendarItemId:'old',title:'Legacy'},old.updated_at);
+   assert.equal((await list())[0].usable_dates,null);
+   await batch(event,'','public');
+   assert.equal((await list('public'))[0].usable_dates,null);
+   for(const role of ['anon','authenticated','service_role']){
+    assert.equal((await db.query("select has_function_privilege($1,'platform_private.install_offer_usable_dates(text)','execute') allowed",[role])).rows[0].allowed,false);
+   }
+   await assert.rejects(db.exec("select platform_private.install_offer_usable_dates('other')"),/PLATFORM_INVALID_BUSINESS_SCHEMA/);
+  });
+  // This isolated database alone simulates a future rollout.
+  await db.exec("create or replace function platform_private.offer_usable_dates_enabled() returns boolean language sql stable set search_path='' as $$select true$$");
+  await t.test('AC449-01 bulk save and bonus wrapper round-trip. Omission keeps dates and explicit null removes them',async()=>{
+   await batch({...event,usableDates:selected});
+   assert.deepEqual((await db.query("select to_jsonb(c)->'usable_dates' d from "+s+".calendar_items c where title='Activity'")).rows[0].d,selected);
+   const row=(await list()).find(x=>x.calendar_item_id!=='old');
+   const update={...event,calendarItemId:row.calendar_item_id};
+   await batch(update,row.updated_at);
+   await assert.rejects(batch({...update,usableDates:null},row.updated_at),/CONFLICT/);
+   await assert.rejects(batch({...update,usableDates:null}),/CONFLICT/);
+   await assert.rejects(batch({...update,endsOn:''}),/PLATFORM_INVALID_INPUT/);
+   const after=(await list()).find(x=>x.calendar_item_id===row.calendar_item_id);
+   assert.deepEqual(after.usable_dates,selected);
+   await batch({...update,usableDates:null},after.updated_at);
+   assert.equal((await list()).find(x=>x.calendar_item_id===row.calendar_item_id).usable_dates,null);
+   const bonus={...event,endsOn:'',usableDates:[event.startsOn],bonusPointsEnabled:true,bonusPoints:3};
+   await db.query('select '+s+'.save_calendar_item_with_bonus($1,$2,$3)',['admin',bonus,'']);
+   assert.deepEqual((await db.query('select usable_dates from '+s+'.calendar_items where bonus_points_enabled')).rows[0].usable_dates,[event.startsOn]);
+  });
+  await t.test('AC449-02 invalid days, derived records and unrelated types are never stored',async()=>{
+   const before=await list();
+   for(const value of [[],[null],{},'2096-03-01',[false],['0010-02-01'],['2096-02-30'],['2096-3-01'],['2096-03-09'],['2096-02-27'],selected.toReversed(),[...selected,selected[1]]]){
+    await assert.rejects(batch({...event,usableDates:value}),/PLATFORM_INVALID_INPUT/);
+   }
+   for(const extra of [{itemType:'holiday'},{linkUrl:'https://example.invalid/event/?source=event-ticket-calendar&eventTicketId=EVT'},{endsOn:''}]){
+    await assert.rejects(batch({...event,...extra,usableDates:selected}),/PLATFORM_INVALID_INPUT/);
+   }
+   await assert.rejects(db.query(`insert into ${s}.calendar_items(item_type,source_event_ticket_id,starts_on,usable_dates)values('event',gen_random_uuid(),'2096-02-29',$1)`,[[selected[0]]]),/PLATFORM_INVALID_INPUT/);
+   for(const type of ['membership_join','referral']){
+    await assert.rejects(db.query('insert into '+s+'.event_tickets(ticket_type,starts_on,usable_dates)values($1,$2,$3)',[type,event.startsOn,selected]),/PLATFORM_INVALID_INPUT/);
+   }
+   await assert.rejects(db.query('select '+s+'.apply_calendar_batch($1,$2)',['admin',[event,{...event,usableDates:[]}]]),/PLATFORM_INVALID_INPUT/);
+   assert.deepEqual(await list(),before);
+  });
+  await t.test('old mirror links, generated tickets and original role permissions remain protected',async()=>{
+   await db.exec(`insert into ${s}.calendar_items(calendar_item_id,item_type,link_url,starts_on)
+      values('legacyMirror','event','https://example.invalid/event/?source=event-ticket-calendar&eventTicketId=EVT','2096-02-29')`);
+   const mirror=(await list()).find(x=>x.calendar_item_id==='legacyMirror');
+   await assert.rejects(batch({...event,calendarItemId:'legacyMirror',usableDates:selected},mirror.updated_at),/PLATFORM_INVALID_INPUT/);
+   for(const key of ['fixed_ticket_template_id','referral_source_event_ticket_id']){
+    await assert.rejects(db.query(`insert into ${s}.event_tickets(ticket_type,${key},starts_on,usable_dates)
+     values('coupon',gen_random_uuid(),'2096-02-29',$1)`,[selected]),/PLATFORM_INVALID_INPUT/);
+   }
+   for(const role of ['anon','authenticated']){
+    for(const sig of ['public.platform_root_native_admin_offers(text,text,text,jsonb)','public.save_calendar_item_with_bonus(text,jsonb,text)']){
+     assert.equal((await db.query("select has_function_privilege($1,$2,'execute') allowed",[role,sig])).rows[0].allowed,false);
+    }
+   }
+  });
+  await t.test('AC449-03 root editor saves, reads, retries, checks versions and never mixes ticket and calendar selections',async()=>{
+   const ticket={definition:{title:'Ticket',ticketType:'lottery',description:'',usageMethod:'',usageInstructions:'',status:'draft',prizes:[],requiresLocation:false,redemptionLocations:[]},
+    startsOn:event.startsOn,endsOn:'',validityMode:'fixed',validityDays:null,quota:0,rules,usableDates:selected};
+   const args=offer=>({offer,requestId:crypto.randomUUID(),payloadHash:'a'.repeat(64)});
+   const req=args(ticket);
+   const save='admin.event-tickets.save',read='admin.event-tickets.list';
+   await assert.rejects(root(save,req,'invalid'),/query returned no rows/);
+   await assert.rejects(root(save,{...req,draftOnly:true}),/PLATFORM_FEATURE_DISABLED/);
+   const r=await root(save,req);
+   for(const field of ['fixed_ticket_template_id','referral_source_event_ticket_id'])assert.equal(r.offers[0][field],null);
+   assert.deepEqual(r.offers[0].usable_dates,selected);
+   assert.equal((await root(save,req)).savedId,r.savedId);
+   assert.equal((await root(read)).offers.length,1);
+   const change={...args({...ticket,usableDates:['2097-01-01']}),id:r.savedId,expectedUpdatedAt:r.offers[0].updated_at};
+   await root(save,change);
+   await assert.rejects(root(save,{...change,...args(ticket)}),/PLATFORM_CONFLICT/);
+   const {itemType,...activity}=event;
+   const x=await root('admin.calendar-items.save',args({...activity,rules,usableDates:selected}));
+   assert.equal(x.offers[0].source_event_ticket_id,null);
+   assert.deepEqual(x.offers[0].usable_dates,selected);
+   assert.deepEqual((await root('admin.calendar-items.list')).offers.find(i=>i.calendar_item_id===x.savedId).usable_dates,selected);
+   assert.deepEqual((await root(read)).offers[0].usable_dates,['2097-01-01']);
+   assert.deepEqual((await list('public')).map(i=>i.usable_dates),[null]);
+  });
+  await t.test('AC449-04 future tenant, all designated off, late leave and annual windows',async()=>{
+   const other=schema(second);
+   await provision(db,other);
+   await db.query("insert into platform_private.tenants(id,runtime_schema,slug)values($1,$2,'other')",[second,other]);
+   for(const name of [s,other])await db.exec(`update ${name}.booking_settings set primary_technician_ids=array['${tech}','${alternate}']::uuid[];
+     insert into ${name}.booking_technicians values('${tech}','A',true,null),('${alternate}','B',true,null)`);
+   const leave=id=>db.query("insert into platform_private.technician_vacations values($1,$2,'2096-02-29','2096-03-01',null,'admin')",[tenant,id]);
+   await leave(tech);
+   await batch({...event,title:'late',usableDates:[selected[0]]});
+   await leave(alternate);
+   await assert.rejects(batch({...event,usableDates:selected}),/PLATFORM_INVALID_INPUT/);
+   const item=(await db.query(`select * from ${s}.calendar_items where title='late'`)).rows[0];
+   const update={...event,calendarItemId:item.calendar_item_id};
+   await assert.rejects(batch({...update,usableDates:selected},item.updated_at),/PLATFORM_INVALID_INPUT/);
+   await batch({...update,usableDates:[selected[0],'2096-03-02']},item.updated_at);
+   const insert='insert into '+s+'.event_tickets(ticket_type,starts_on,usable_dates)values($1,$2,$3)';
+   await assert.rejects(db.query(insert,['coupon','2094-01-01',['2094-01-01',...selected]]),/PLATFORM_INVALID_INPUT/);
+   await db.query(insert,['coupon','2094-01-01',['2094-01-01','2097-03-01']]);
+   await db.query(insert,['coupon',null,['2097-01-01']]);
+   await batch({...event,usableDates:selected},'',other);
+   assert.deepEqual((await list(other))[0].usable_dates,selected);
+   await db.exec(`update platform_private.tenants set status='suspended' where id='${second}'`);
+   await assert.rejects(batch({...event,usableDates:selected},'',other),/PLATFORM_FEATURE_DISABLED/);
+  });
+ }finally{await db.close();}
+});
