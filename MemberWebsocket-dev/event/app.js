@@ -139,6 +139,8 @@
         } else closeTicketModal();
       }
       appliedOfferVersion=readVersion;
+      window.EventActivityTab?.sync(result,state.config,state.idToken,
+        () => Boolean(practice || state.processing || ticketReservationBusy),closeTicketModal);
       window.dispatchEvent(new CustomEvent('user-tour:capabilities',{detail:{surface:'event',practiceCapabilities:eventPracticeCapabilities()}}));
       if (showBusy) setInlineStatus('票卷已更新。');
     } catch (error) { if(practice)stopEventPractice(false); if (!showBusy) throw error; if (/^(AUTH_|MEMBERSHIP_REQUIRED|MEMBER_)/.test(String(error && error.code || ''))) showError(error); else setInlineStatus('更新失敗，畫面保留上次資料。請重新整理頁面後重試；使用時會重新驗證資格。', true); } finally { finishFeedback?.(); }

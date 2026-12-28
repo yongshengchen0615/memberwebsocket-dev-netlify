@@ -2753,7 +2753,13 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
   }
   if (action.startsWith("user.event.")) {
     const member = await requireJoinedMember(supabase,identity);
-    if (action === "user.event.bootstrap") return await eventBootstrap(supabase,member);
+    if (action === "user.event.bootstrap") {
+      const result = await eventBootstrap(supabase,member);
+      const shop = typeof businessContext === 'function' ? businessContext() : null;
+      if (shop?.slug && body.business === shop.slug && shop.features?.events === true && shop.features?.calendar === true)
+        result.memberActivitiesAvailable = true;
+      return result;
+    }
     if (action === "user.event.ticket.detail") {
       const snapshot:any = await eventBootstrap(supabase,member);
       const eventTicketId = asText(body.eventTicketId,100);

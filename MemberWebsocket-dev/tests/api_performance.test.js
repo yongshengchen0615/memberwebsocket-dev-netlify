@@ -855,3 +855,24 @@ test('AC449-read-04 event activity read keeps joined member and terms checks wit
  await assert.rejects(context.handleAction(rejectDb,identity,action,body),{code:'TERMS_RECONSENT_REQUIRED'});
  assert.ok(!rejectDb.calls.some(c=>c.table==='membership_tier_settings'));
 });
+
+test('AC449-read-05 only a current dual-feature merchant advertises an activity tab without an extra read',async()=>{
+ const command='user.event.bootstrap',business='fixture-shop';
+ const request={business,clientType:'event',features:{events:true,calendar:true}};
+ for (const [scope,available] of [
+   [{slug:business,features:{events:true,calendar:true}},true],
+   [{slug:business,features:{events:true}},false],
+   [{slug:business,features:{calendar:true}},false],
+   [{slug:'other',features:{events:true,calendar:true}},false],
+   [null,false],
+ ]){
+   const db=database();
+   const response=await api(scope).handleAction(db,identity,command,request);
+   assert.equal(response.memberActivitiesAvailable,available?true:undefined);
+   // Merchant snapshots also read the existing friend-coupon sources. Compare
+   // against the same shop's unmodified eventBootstrap, plus its join checks.
+   const base=database();
+   await api(scope).eventBootstrap(base,member);
+   assert.deepEqual(db.calls.map(c=>c.table),['members','members',...base.calls.map(c=>c.table)]);
+ }
+});

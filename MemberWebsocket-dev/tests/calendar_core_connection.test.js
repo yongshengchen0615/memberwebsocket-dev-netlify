@@ -107,7 +107,7 @@ test('AC449-read-01 both merchant grants are mandatory, the event channel stays 
 });
 test('AC449-read-02 activity tab uses one authorized event profile and omits ticket mirrors and history', async()=>{
  const event={...row,item_type:'event',starts_on:'2026-12-04',calendar_item_id:'real',title:'會員活動'};
- const marker={operation:'check',pageId:'test-only'};
+ const marker={operation:'check',key:'a'.repeat(64)};
  const e=await edge({business:{...shop449,portalIdleRequest:{input:marker}},calRows:[row,event,
   {...event,calendar_item_id:'mirror',source_event_ticket_id:'private'},
   {...event,calendar_item_id:'legacy',link_url:'?source=event-ticket-calendar'},

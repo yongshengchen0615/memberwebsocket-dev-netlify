@@ -93,3 +93,17 @@
 @media (forced-colors: active) {
   .offer-entry-tabs button[aria-selected="true"] { border: 2px solid Highlight; }
 }
+
+#eventView:is([data-offer-mode="calendar"], [data-offer-mode="closed"]) > :is(.event-toolbar, #eventList, #emptyView, #usedTicketHistory, .privacy-note, #bookingSelectionPanel) {
+  display: none !important;
+}
+.member-activity-card {
+  padding: 1rem;
+  margin-block: .75rem;
+  border-radius: 16px;
+  background: var(--theme-surface);
+  border: 1px solid var(--theme-border);
+}
+.member-activity-card h3 { margin: 0; font-size: 1.1rem; }
+.member-activity-card p { margin: .5rem 0 0; line-height: 1.6; white-space: pre-wrap; }
+.member-activity-card strong { display: block; margin-top: .5rem; }
