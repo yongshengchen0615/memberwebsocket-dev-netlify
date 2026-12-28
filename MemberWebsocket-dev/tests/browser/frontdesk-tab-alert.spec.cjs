@@ -72,6 +72,9 @@ test.afterAll(async () => {
 test('AC-FD-BROWSER-001: both real pages flash only off-tab; in-page status persists until resolved', async ({context}) => {
  await context.route('https://static.line-scdn.net/**', route => route.fulfill({contentType:'application/javascript',body:''}));
  await context.addInitScript(({project}) => {
+  addEventListener('blur',event=>{
+   if(event.target===window&&window.dropIdleBlur)event.stopImmediatePropagation();
+  },true);
   const originalFetch = window.fetch;
   window.fetch = (url,options) => originalFetch(String(url).startsWith(project+'/functions/v1/')?'/fixture-api':url,options);
   window.liffActivity={init:0,login:0,logout:0,openWindow:0};
@@ -202,6 +205,41 @@ test('AC-FD-BROWSER-001: both real pages flash only off-tab; in-page status pers
  for(const [action,old] of [['frontdesk.bootstrap',secondLocal],['shared-frontdesk.bootstrap',secondShared]]){
   const keys=beginKeys(sent.filter(x=>x.action===action));expect(keys).toHaveLength(old.length+1);expect(keys.slice(0,-1)).toEqual(old);
  }
+ // AC442-DESK: the resumed WebView omitted both visibility and focus.
+ // Simulated input cannot start sign-in. One actual foreground gesture can.
+ await expect.poll(()=>[...streams.values()].reduce((n,sockets)=>n+sockets.size,0)).toBe(2);
+ emit({type:'revoked',status:401,code:'PORTAL_IDLE_EXPIRED'});
+ await expect(local.locator('#refresh')).toBeHidden();await expect(shared.locator('#refreshPortal')).toBeHidden();
+ for(const page of [local,shared]){
+  await page.evaluate(()=>document.body.click());
+  expect(await page.evaluate(()=>window.liffActivity.init)).toBe(3);
+ }
+ await local.locator('#status').click();
+ await shared.keyboard.press('Tab');
+ // start() resets refresh controls before LIFF init. Wait for the same
+ // authenticated begin request as the two visibility-return cases above.
+ for(const action of ['frontdesk.bootstrap','shared-frontdesk.bootstrap'])await expect.poll(()=>beginCount(action)).toBe(4);
+ await expect(local.locator('#refresh')).toBeVisible();await expect(shared.locator('#refreshPortal')).toBeVisible();
+ for(const page of [local,shared])expect(await page.evaluate(()=>window.liffActivity)).toEqual({init:4,login:0,logout:0,openWindow:0});
+ for(const action of ['frontdesk.bootstrap','shared-frontdesk.bootstrap']){
+  expect(beginKeys(sent.filter(x=>x.action===action))).toHaveLength(4);
+ }
+ // An unpaired native window focus must not require the gesture above.
+ await expect.poll(()=>[...streams.values()].reduce((n,sockets)=>n+sockets.size,0)).toBe(2);
+ emit({type:'revoked',status:401,code:'PORTAL_IDLE_EXPIRED'});
+ await expect(local.locator('#refresh')).toBeHidden();await expect(shared.locator('#refreshPortal')).toBeHidden();
+ for(const page of [local,shared]) {
+  await page.evaluate(()=>{
+   window.dropIdleBlur=true;
+   const frame=document.createElement('iframe');document.body.append(frame);frame.contentWindow.focus();
+   dispatchEvent(new Event('online'));dispatchEvent(new Event('focus'));
+  });
+  expect(await page.evaluate(()=>window.liffActivity.init)).toBe(4);
+  await page.evaluate(()=>window.focus());
+ }
+ await expect(local.locator('#refresh')).toBeVisible();await expect(shared.locator('#refreshPortal')).toBeVisible();
+ for(const action of ['frontdesk.bootstrap','shared-frontdesk.bootstrap'])await expect.poll(()=>beginCount(action)).toBe(5);
+ for(const page of [local,shared])expect(await page.evaluate(()=>window.liffActivity)).toEqual({init:5,login:0,logout:0,openWindow:0});
  await local.close();await shared.close();
  await expect.poll(()=>[...streams.values()].reduce((n,sockets)=>n+sockets.size,0)).toBe(0);
 });
