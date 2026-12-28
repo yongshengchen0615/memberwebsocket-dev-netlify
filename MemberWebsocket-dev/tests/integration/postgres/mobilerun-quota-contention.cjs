@@ -1931,6 +1931,10 @@ test('PostgreSQL 17 AC-513-SUPERVISED exact operator grant, scoped sent source, 
   create table public.synthetic_llm_wakes(tenant_id uuid);
   create function public.platform_dispatch_booking(p_tenant_id uuid) returns boolean language plpgsql as $$
   begin insert into public.synthetic_llm_wakes values(p_tenant_id); return true;end $$;`);
+ // This disposable fixture explicitly installs migrations; execute the new
+ // migration after its synthetic workbench and dispatcher dependencies exist.
+ await db.exec(migrate('20261228024925_supervised_llm_reply_confirmation.sql'));
+ assert.ok(await q(a,"select to_regprocedure('public.platform_mobilerun_llm_supervised_authorize(text,text,uuid,text,text[])') v"));
  const authorize=(codes,selectedRoom=room,selectedTenant=tenant,sessionHash=hash)=>q(b,
   'select public.platform_mobilerun_llm_supervised_authorize($1,$2,$3,$4,$5) v',
   ['synthetic',sessionHash,selectedTenant,selectedRoom,codes]);
