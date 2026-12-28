@@ -618,6 +618,65 @@ for(const operation of ['get','save'])test('AC417-DIRECT-07 owner '+operation+' 
  }finally{await page.close();await h.db.close();}
 });
 
+for(const trigger of ['sync','review'])test(`AC417-DIRECT-09 ${trigger} revocation survives another revoked shop and restores only a fresh operator list`,async({page})=>{
+ test.setTimeout(45000);
+ const h=await setup({origins:[base]});
+ try{
+  await h.qualify();
+  const {tenant:a}=await h.review(await h.submit(h.owner,'lost-a-'+trigger,'失效商家甲'));
+  const {tenant:b}=await h.review(await h.submit(h.owner,'lost-b-'+trigger,'失效商家乙'));
+  await installOperatorPermissions(h);
+  await h.db.query(`insert into platform_private.merchant_admin_grants(tenant_id,login_line_user_id,display_name,role,state,version,feature_grants)
+    values($1,$2,'共同管理員','operator_admin','active',3,'{"points":true}')`,[a.id,h.other]);
+  const browser=await wire(page,h,'root');
+  let offline=false;
+  await page.route('https://fixture.supabase.co/functions/v1/platform-api',async route=>{
+   const req=route.request();
+   const body=req.method()==='POST'?req.postDataJSON():{};
+   if(offline&&body.tenantId===a.id&&body.action==='platform.root.merchant-settings.list')
+    return route.fulfill({status:503,headers:{'access-control-allow-origin':base},
+      json:{ok:false,error:{code:'SYNTHETIC_UNAVAILABLE',message:'暫時無法核對甲店'}}});
+   return route.fallback();
+  });
+  await page.goto(base+'/platform/');
+  const open=t=>page.locator(`#tenantList [data-merchant-operator-open="${t.id}"]`).click();
+  const modal=page.locator('#merchantOperatorReview');
+  const close=()=>modal.getByRole('button',{name:'關閉一般管理員審核視窗'}).click();
+  const sync=()=>page.evaluate(()=>window.dispatchEvent(new Event('online')));
+  const list=modal.locator('#merchantOperatorReviewList');
+  const other=list.locator('[data-operator-line-user-id]');
+  const controls=list.locator('input, button');
+  await open(a);
+  await other.locator('summary').click();
+  await expect(other.getByLabel('網頁抬頭',{exact:true})).toBeVisible();
+  await h.db.query("update platform_private.tenants set status='suspended' where id in ($1,$2)",[a.id,b.id]);
+  if(trigger==='review'){
+   offline=true;
+   await other.getByRole('button',{name:'更新核准功能'}).click();
+  }else await sync();
+  await expect(modal).toContainText('授權已停用');
+  await expect(controls).toHaveCount(0);
+  await close();
+  await open(b);
+  await expect(modal).toContainText('授權已停用');
+  await expect(controls).toHaveCount(0);
+  await close();
+  offline=true;
+  await open(a);
+  await expect(modal).toContainText('暫時無法核對甲店');
+  await expect(controls).toHaveCount(0);
+  await close();
+  await h.db.query("update platform_private.tenants set status='active' where id=$1",[a.id]);
+  await h.db.query('delete from platform_private.merchant_admin_grants where tenant_id=$1 and login_line_user_id=$2',[a.id,h.other]);
+  offline=false;
+  await open(a);
+  await expect(list.locator('[data-merchant-owner-line-user-id]')).toHaveCount(1);
+  await expect(other).toHaveCount(0);
+  expect(browser.calls.filter(c=>c.action.endsWith('.review'))).toHaveLength(trigger==='review'?1:0);
+  expect(browser.errors).toEqual([]);
+ }finally{await page.close();await h.db.close();}
+});
+
 test('AC417-DIRECT-05 saving a different operator preserves a draft without submitting it or overriding a new version',async({page})=>{
  test.setTimeout(45000);
  const h=await setup({origins:[base]});

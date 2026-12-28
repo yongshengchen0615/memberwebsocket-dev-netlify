@@ -2509,7 +2509,8 @@
     const staleOperatorRows=new WeakSet();
     let settingsEpoch=0,settingsRead=null;
     const settingsForms=new Map(),settingsMounts=new Map(),operatorCards=new Map();
-    let ownerCard=null,unavailableTenantId='';
+    let ownerCard=null;
+    const unavailableTenants=new Set();
     const permissionHeading='此管理員獨立功能權限';
     function createPermissionGroup(){
       const group=document.createElement('div');group.setAttribute('role','group');
@@ -2579,7 +2580,7 @@
       settingsFeedback.textContent='';
     }
     function clearUnavailableTenant(tenantId){
-      unavailableTenantId=tenantId;counts.textContent='';
+      unavailableTenants.add(tenantId);counts.textContent='';
       clearSettingsForms();render();
     }
     function tenantGone(error,tenantId){
@@ -2596,15 +2597,17 @@
       const read={};settingsRead=read;
       if(!reconcile)settingsFeedback.textContent='正在讀取 LINE 與網頁抬頭權限…';
       try{
+        // A settings-only read cannot restore a tenant's cached operator list.
+        const restored=unavailableTenants.has(tenantId);
+        const fullSnapshot=reconcile||restored;
         const wantOwner=reconcile&&ownerCard?.control.wantsSync()===true;
-        const result=await request('platform.root.merchant-settings.list',reconcile
+        const result=await request('platform.root.merchant-settings.list',fullSnapshot
           ?{tenantId,live:true,...(wantOwner?{includeOwner:true}:{})}:{tenantId});
         if(settingsRead!==read||!current()||(reconcile&&(busy||document.hidden)))return;
-        if(!Array.isArray(result?.administrators)||(reconcile&&(result.tenantId!==tenantId||
+        if(!Array.isArray(result?.administrators)||(fullSnapshot&&(result.tenantId!==tenantId||
           !Array.isArray(result.operators)||result.operators.some(row=>row?.tenantId!==tenantId))))throw uncertainError();
-        const restored=unavailableTenantId===tenantId;
-        if(restored)unavailableTenantId='';
-        if(reconcile){
+        if(fullSnapshot){
+          unavailableTenants.delete(tenantId);
           const previous=operators.filter(row=>row.tenantId===tenantId);
           if(restored||JSON.stringify(previous)!==JSON.stringify(result.operators)){
             operators=operators.filter(row=>row.tenantId!==tenantId).concat(result.operators);
@@ -2612,7 +2615,7 @@
             render({reconcile:true});
           }
           if(wantOwner)ownerCard?.control.applySnapshot(result.ownerPermissions);
-        }else if(restored)render();
+        }
         const available=new Set();
         let hasDraft=false;
         for(const item of result.administrators){
@@ -2990,7 +2993,7 @@
         reconcile=ownerCard?.control.inUse()||operatorCards.size>0;
       }
       if(!reconcile){list.replaceChildren();settingsMounts.clear();operatorCards.clear();ownerCard=null;}
-      if(!selectedTenantId||unavailableTenantId===selectedTenantId)return;
+      if(!selectedTenantId||unavailableTenants.has(selectedTenantId))return;
       const mine=operators.filter(item=>item.tenantId===selectedTenantId&&item.lineUserId!==selectedOwnerId);
       counts.textContent='待審核 '+mine.filter(o=>o.status==='pending').length
         +' · 已核准 '+mine.filter(o=>o.status==='active').length
@@ -3131,11 +3134,12 @@
             for(const input of features.querySelectorAll('input'))input.disabled=true;
             detailFields.disabled=true;
             note.textContent='正在確認權限異動…';
-            let settingsSaved=false;
+            let settingsSaved=false,reviewing=false;
             try{
               if(settingsChanged)settingsSaved=await settings.save();
               if(!panel.open||selectedTenantId!==item.tenantId||!card.isConnected)return;
               if(!saveScope){note.textContent='權限已儲存。';return;}
+              reviewing=true;
               await request('platform.root.merchant-operator.review',{
                 tenantId:item.tenantId,targetLineUserId:item.lineUserId,expectedVersion:item.version,
                 decision,...(decision==='active'?{features:selected,
@@ -3154,7 +3158,15 @@
               if(!panel.open||selectedTenantId!==item.tenantId)return;
               const partial=settingsSaved?(error.status===409?'LINE 與網頁抬頭已儲存，其餘功能未儲存。':'LINE 與網頁抬頭已儲存，其餘功能請重新確認。'):'';
               if(tenantGone(error,item.tenantId))return;
-              if((error.status===403&&error.code==='BUSINESS_FORBIDDEN')||
+              // Only the review RPC reserves BUSINESS_FORBIDDEN for the whole tenant.
+              // Saving settings can return it for one administrator who lost access.
+              const forbidden=error.status===403&&error.code==='BUSINESS_FORBIDDEN';
+              if(reviewing&&forbidden){
+                clearUnavailableTenant(item.tenantId);
+                settingsFeedback.textContent=partial+(error.message||'已無法調整此商家的權限。');
+                return;
+              }
+              if(forbidden||
                  (error.status===404&&error.code==='PLATFORM_APPLICATION_NOT_FOUND')){
                 removeOperatorCard();
                 feedback.textContent=partial+'已無法調整這位管理員，請更新名單。';
