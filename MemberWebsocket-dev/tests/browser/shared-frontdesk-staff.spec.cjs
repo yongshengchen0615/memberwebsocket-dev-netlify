@@ -981,3 +981,86 @@ test('AC-456-DESK shared staff booking tone stays inside each eligible record',a
  await expect(card.locator('.shared-badge')).toHaveText('已確認');
  await checkRecord(card);
 });
+
+for(const trigger of ['foreground','refresh','slow-bootstrap','slow-roster','changed-grants'])test('AC510-SHARED '+trigger+' restores only a freshly authorized technician and status',async({page})=>{
+ const f=await setup(page,{width:trigger==='foreground'?320:768});
+ const tech='20000000-0000-4000-8000-000000000002';
+ const view=trigger==='foreground'?'confirmed':'modification';
+ f.technicianWorkspace=true;
+ f.stores=[{...stores[0],canReject:true}];
+ const roster=[{technicianId:vacationTech,name:'10號',newCount:2,sortOrder:1},
+  {technicianId:tech,name:'11號',newCount:1,confirmedCount:1,modificationCount:1,sortOrder:2}];
+ f.techRosters={'shop-a':{business:'shop-a',storeName:'甲商家',technicians:roster}};
+ f.bookings['shop-a']=[booking(bookingA,'首位預約',{technicianId:vacationTech}),
+  booking(bookingB,'第二位預約',{technicianId:tech,...(view==='confirmed'?{status:'confirmed'}:{reviewKind:'modification'})})];
+ const reload=async()=>{
+  if(trigger==='refresh')await page.getByRole('button',{name:'重新整理權限'}).click();
+  else await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+ };
+ const list=page.locator('#bookingList'),heading=page.locator('#bookingHeading');
+ const requests=()=>f.requests.filter(x=>x.action==='shared-frontdesk.booking.technician.list');
+ await page.goto(origin+'/frontdesk-shared/?business=shop-a');
+ await expect(list).toContainText('首位預約');
+ await page.locator('[data-technician-key="shop-a:'+tech+'"]').click();
+ const tab=page.locator('#sharedStatusTabs [data-view="'+view+'"]');
+ await tab.click();
+ await expect(list).toContainText('第二位預約');
+ const before=requests().length;
+ if(trigger.startsWith('slow-')){
+  const hold={action:'shared-frontdesk.booking.technicians',business:'shop-a',
+   started:Promise.withResolvers(),released:Promise.withResolvers()};
+  if(trigger==='slow-bootstrap')f.bootstrapHold=hold;
+  else f.hold=hold;
+  try{
+   await reload();
+   await hold.started.promise;
+   await page.evaluate(()=>{
+    window.dispatchEvent(new Event('offline'));
+    window.dispatchEvent(new Event('online'));
+   });
+  }finally{hold.released.resolve();}
+ }else await reload();
+ await expect.poll(()=>requests().length).toBe(before+1);
+ expect(requests().at(-1)).toMatchObject({business:'shop-a',technicianId:tech,status:view});
+ await expect(tab).toHaveAttribute('aria-pressed','true');
+ await expect(heading).toContainText('11號');
+ await expect(list).toContainText('第二位預約');
+ // A new grant set or missing technician invalidates both parts of the selection.
+ if(trigger==='changed-grants')f.stores[0].canReject=false;
+ else roster.pop();
+ await reload();
+ await expect(list).toContainText('首位預約');
+ expect(requests()).toHaveLength(before+2);
+ expect(requests().at(-1)).toMatchObject({business:'shop-a',technicianId:vacationTech,status:'new'});
+ await expect(heading).toContainText('10號');
+ await expect(list).not.toContainText('第二位預約');
+ f.stores=[];
+ await reload();
+ await expect(heading).toBeHidden();
+ await expect(list).toBeEmpty();
+ expect(requests()).toHaveLength(before+2);
+ expect(f.requests.some(x=>/\.(update|save|apply)$/.test(x.action))).toBe(false);
+});
+
+test('AC510-SHARED a roster outage cannot switch a returning reviewer to another store',async({page})=>{
+ const f=await setup(page);
+ f.technicianWorkspace=true;
+ f.techRosters=Object.fromEntries(stores.slice(0,2).map(store=>[store.business,
+  {business:store.business,storeName:store.name,technicians:[{technicianId:vacationTech,name:'10號',newCount:1}]}]));
+ f.bookings['shop-a'][0].technicianId=vacationTech;
+ f.bookings['shop-b'][0].technicianId=vacationTech;
+ const list=page.locator('#bookingList'),refresh=page.getByRole('button',{name:'重新整理權限'});
+ const requests=()=>f.requests.filter(x=>x.action==='shared-frontdesk.booking.technician.list');
+ await page.goto(origin+'/frontdesk-shared/?business=shop-b');
+ await expect(list).toContainText('乙客戶');
+ const before=requests().length;
+ f.error={action:'shared-frontdesk.booking.technicians',status:503,business:'shop-b',message:'無法取得技師'};
+ await refresh.click();
+ await expect(page.locator('#portalStatus')).toContainText('重新整理權限');
+ await expect(list).toBeEmpty();
+ expect(requests()).toHaveLength(before);
+ await refresh.click();
+ await expect(list).toContainText('乙客戶');
+ expect(requests()).toHaveLength(before+1);
+ expect(requests().at(-1).business).toBe('shop-b');
+});

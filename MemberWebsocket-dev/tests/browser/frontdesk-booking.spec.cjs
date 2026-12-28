@@ -1583,6 +1583,167 @@ test('FRONTDESK_PENDING_PAGES — merchant LINE queue opens without booking filt
  await expect(page.locator('#frontdeskBookingPages')).toBeHidden();
 });
 
+for(const width of [320,390,768,1280])for(const colorScheme of ['light','dark'])test('AC510-LOAD '+width+' '+colorScheme+' keeps the status picker unavailable until the authorized page is ready',async({page})=>{
+ await page.setViewportSize({width,height:660});
+ await page.emulateMedia({colorScheme});
+ const calls=[],errors=[];
+ page.on('pageerror',e=>errors.push(e.message));
+ await page.route('https://static.line-scdn.net/**',r=>r.fulfill({contentType:'text/javascript',body:
+  "window.liff={init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=> 'verified-staff'};"}));
+ const booking={id:'30000000-0000-4000-8000-000000000001',status:'confirmed',updatedAt:'2099-01-01T01:00:00+08:00',
+  bookingDate:'2099-01-02',startTime:'10:00',endTime:'11:00',name:'測試會員',
+  participants:[{position:1,technician:'技師甲',services:[{title:'腳底按摩',quantity:1}]}]};
+ let release,hold;
+ function pause(action){
+  const waiting=new Promise(resolve=>{release=resolve;});
+  return new Promise(resolve=>{hold={action,started:resolve,waiting};});
+ }
+ const first=pause('frontdesk.bookings');
+ await page.route('https://fixture.supabase.co/**',async route=>{
+  const p=route.request().postDataJSON();
+  calls.push(p.action);
+  if(p.action===hold?.action){
+   const gate=hold;hold=null;gate.started();await gate.waiting;
+  }
+  let data;
+  if(p.action==='frontdesk.public')data={name:'測試店',frontdesk:{enabled:true,liffId:'2010999999-desk'}};
+  else if(p.action==='frontdesk.source.stores')data={stores:[]};
+  else if(p.action==='frontdesk.bootstrap')data={staff:{displayName:'測試櫃檯',status:'approved',permissionMode:'review'}};
+  else if(p.action==='frontdesk.sync.status')data={revision:'1'};
+  else if(p.action==='frontdesk.bookings')data={bookings:[]};
+  else if(p.action==='frontdesk.booking.edit.list')data={bookings:[booking]};
+  else throw Error(p.action);
+  return route.fulfill({json:{ok:true,data}});
+ });
+ const picker=page.getByRole('combobox',{name:'預約清單狀態'});
+ const pending=()=>calls.filter(a=>a==='frontdesk.bookings').length;
+ const confirmed=()=>calls.filter(a=>a==='frontdesk.booking.edit.list').length;
+ try{
+  await page.goto(base+'/frontdesk/?business=shop-a');
+  await first;
+  await expect(picker).toBeVisible();
+  // Exercise the original failure before releasing the response, without racing a timer.
+  if(await picker.isEnabled())await picker.selectOption('confirmed');
+  expect({disabled:await picker.isDisabled(),view:await picker.inputValue(),reads:confirmed()})
+   .toEqual({disabled:true,view:'pending',reads:0});
+  await expect(page.locator('html')).toHaveAttribute('data-theme',colorScheme);
+  const visual=await picker.evaluate(el=>{
+   const style=getComputedStyle(el),box=el.getBoundingClientRect();
+   const luminance=color=>{
+    const [r,g,b]=color.match(/[0-9.]+/g).slice(0,3).map(value=>Number(value)/255)
+     .map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4);
+    return .2126*r+.7152*g+.0722*b;
+   };
+   const fg=luminance(style.color),bg=luminance(style.backgroundColor);
+   return {height:box.height,inView:box.left>=0&&box.right<=innerWidth,
+    contrast:(Math.max(fg,bg)+.05)/(Math.min(fg,bg)+.05),border:style.borderTopStyle,opacity:style.opacity};
+  });
+  expect(visual).toMatchObject({border:'dashed',inView:true,opacity:'1'});
+  expect(visual.height).toBeGreaterThanOrEqual(44);
+  expect(visual.contrast).toBeGreaterThanOrEqual(4.5);
+  release();
+  // Hold the lightweight revision probe, then the actual list read separately.
+  // A probe must allow keyboard focus. Reloading temporarily fences it and returns it.
+  await pause('frontdesk.sync.status');
+  await expect(picker).toBeEnabled();
+  await picker.focus();
+  await expect(picker).toBeFocused();
+  release();
+  await pause('frontdesk.bookings');
+  expect(await picker.isDisabled()).toBe(true);
+  release();
+  await expect(picker).toBeEnabled();
+  await expect(picker).toBeFocused();
+  const loading=pause('frontdesk.booking.edit.list');
+  await picker.selectOption('confirmed');
+  await loading;
+  await expect(picker).toBeDisabled();
+  await expect(picker).toHaveValue('confirmed');
+  // An already dispatched second change cannot replace the in-flight selection.
+  await picker.evaluate(el=>{el.value='pending';el.dispatchEvent(new Event('change',{bubbles:true}));});
+  await expect(picker).toHaveValue('confirmed');
+  expect(confirmed()).toBe(1);
+  const alternate=page.locator('#account summary');
+  if(colorScheme==='dark'){
+   await alternate.focus();
+   await expect(alternate).toBeFocused();
+  }
+  release();
+  await expect(picker).toBeEnabled();
+  await expect(colorScheme==='dark'?alternate:picker).toBeFocused();
+  const modify=page.getByRole('button',{name:'修改預約',exact:true});
+  await expect(modify).toBeEnabled();
+  const pendingBefore=pending();
+  const refresh=pause('frontdesk.booking.edit.list');
+  await page.locator('#refresh').click();
+  await refresh;
+  await expect(picker).toBeDisabled();
+  await expect(picker).toHaveValue('confirmed');
+  release();
+  await expect(picker).toBeEnabled();
+  await expect(modify).toBeEnabled();
+  expect(pending()).toBe(pendingBefore);
+  expect(calls.filter(a=>/\.(save|update)$/.test(a))).toEqual([]);
+  expect(errors).toEqual([]);
+ }finally{release();}
+});
+
+for(const source of ['revision','permission','retry'])test('AC510-SYNC '+source+' reload fences the picker until a fresh page arrives',async({page})=>{
+ let release,loaded,reads=0;
+ const response=new Promise(resolve=>{release=resolve;});
+ const waiting=new Promise(resolve=>{loaded=resolve;});
+ const cursor={id:'10000000-0000-4000-8000-000000000050',startAt:'2099-01-02T10:00:00'};
+ const cursors=[];
+ const flags=()=>({allowConfirmedBookings:source!=='permission'||reads===0,allowModificationReview:true});
+ const calls=[];
+ await page.route('https://static.line-scdn.net/**',r=>r.fulfill({contentType:'text/javascript',body:
+  "window.liff={init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=> 'verified-staff'};"}));
+ await page.route('https://fixture.supabase.co/**',async route=>{
+  const {action}=route.request().postDataJSON();calls.push(action);
+  let data;
+  if(action==='frontdesk.public')data={name:'測試店',frontdesk:{enabled:true,liffId:'2010999999-desk'}};
+  else if(action==='frontdesk.source.stores')data={stores:[]};
+  else if(action==='frontdesk.bootstrap')data={staff:{displayName:'測試櫃檯',status:'approved',permissionMode:'review',...flags()}};
+  else if(action==='frontdesk.sync.status')data={revision:'2',bookingViews:flags()};
+  else if(action==='frontdesk.bookings'){
+   reads++;
+   if(source==='retry'&&reads===1)return route.fulfill({status:503,json:{ok:false,error:{code:'TEMPORARY',message:'清單暫時無法載入'}}});
+   if(reads===2){loaded();await response;}
+   const {cursor:requested}=route.request().postDataJSON();
+   if(requested)cursors.push(requested);
+   data={bookings:[],nextCursor:source==='retry'&&!requested?cursor:null};
+  }else throw Error(action);
+  return route.fulfill({json:{ok:true,data}});
+ });
+ try{
+  await page.goto(base+'/frontdesk/?business=shop-a');
+  const picker=page.locator('#frontdeskBookingView');
+  if(source==='retry'){
+   await expect(page.locator('#status')).toContainText('清單暫時無法載入');
+   expect(await picker.isDisabled()).toBe(true);
+   await expect(page.locator('#status')).toContainText('重新整理');
+   await page.locator('#refresh').click();
+  }
+  await waiting;
+  await expect(picker).toBeVisible();
+  expect(await picker.isDisabled()).toBe(true);
+  release();
+  await expect(picker).toBeEnabled();
+  await expect(picker).toHaveValue('pending');
+  expect(await picker.locator('option[value=confirmed]').evaluate(o=>o.hidden)).toBe(source==='permission');
+  if(source==='retry'){
+   await expect.poll(()=>calls.includes('frontdesk.sync.status')).toBe(true);
+   await page.getByRole('button',{name:'載入更多'}).click();
+   await expect(page.locator('#frontdeskBookingPageNumber')).toHaveText('第 2 頁');
+   expect(cursors).toEqual([cursor]);
+   await page.getByRole('button',{name:'上一頁'}).click();
+   await expect(page.locator('#frontdeskBookingPageNumber')).toHaveText('第 1 頁');
+   await expect(picker).toBeEnabled();
+  }
+  expect(calls.some(a=>/edit\.list|\.(save|update)$/.test(a))).toBe(false);
+ }finally{release();}
+});
+
 test.describe('touch-enabled date widths',()=>{
  test.use({hasTouch:true});
 for(const width of [320,390,768]) {
@@ -2317,9 +2478,12 @@ for(const adopted of [false,true])test(
   await expect(page.locator('#bookings')).not.toContainText('受保護預約',{timeout:2000});
   await expect(tab).toBeHidden();
   await expect.poll(()=>bootstrapCount).toBeGreaterThan(old);
+  // AC510: other visible states cannot be activated until the new grants load.
+  expect(await tabs.locator('[data-view=modification]').isDisabled()).toBe(true);
  }finally{releaseScope?.();}
  await expect(tabs.locator('[data-view=new]')).toHaveAttribute('aria-pressed','true');
  await expect.poll(()=>reads.at(-1)).toEqual([active,'new']);
+ await expect(tabs.locator('[data-view=modification]')).toBeEnabled();
  await expect(page).toHaveURL(/\/frontdesk\/\?business=shop-a/);
  confirmed=true;
  await page.evaluate(()=>window.setDeskScope({allowConfirmedBookings:true,allowModificationReview:true}));
