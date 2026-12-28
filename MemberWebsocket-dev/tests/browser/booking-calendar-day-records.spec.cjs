@@ -481,6 +481,7 @@ test('AC456-KEYBOARD Tab reaches each same-day summary in both directions and re
   const day=page.locator('[data-date="2026-10-30"]');
   await expect(day.locator('.calendar-booking-times small')).toHaveCount(4);
   const modal=page.locator('#bookingDayModal');
+  const records=modal.locator('.booking-day-records');
   const close=modal.locator('#closeBookingDayButton');
   const start=modal.locator('#startDayBookingButton');
   const row=id=>modal.locator('[data-booking-id="'+id+'"]');
@@ -495,6 +496,9 @@ test('AC456-KEYBOARD Tab reaches each same-day summary in both directions and re
     await require('./booking-tone.cjs').setTheme(page,theme);
     await day.click();
     await expect(close).toBeFocused();
+    // Firefox can tab to an overflowing region even when its default tabIndex is -1.
+    expect(await records.evaluate(el=>el.scrollHeight>el.clientHeight)).toBe(true);
+    await expect(records).toHaveAttribute('tabindex','-1');
     for(const control of [...order.slice(1),close]){
       await page.keyboard.press('Tab');
       await expect(control).toBeFocused();
@@ -506,6 +510,7 @@ test('AC456-KEYBOARD Tab reaches each same-day summary in both directions and re
     await page.keyboard.press('Shift+Tab');
     await page.keyboard.press('Shift+Tab');
     const details=row('missed').locator('details.booking-history-native');
+    await expect(details.locator('summary').first()).toBeInViewport();
     await page.keyboard.press('Enter');
     await expect(details).toHaveAttribute('open','');
     await page.keyboard.press('Space');

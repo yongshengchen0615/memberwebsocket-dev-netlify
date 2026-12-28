@@ -21,6 +21,14 @@
 
 在 `MemberWebsocket-dev/tests/browser` 執行 `npm test -- --workers=1 -g 'AC-456-DESK|FRONTDESK_REJECTION_MODAL_|AC-SHARED-STAFF-004|AC-SHARED-STAFF-006|shared workbench keeps technician tabs|FRONTDESK_390 —|FRONTDESK_1280 —' frontdesk-booking.spec.cjs shared-frontdesk-staff.spec.cjs`。合成 Chromium 11 例通過，涵蓋 320、390、768、1280 px 亮暗文字與邊框對比、Escape 返回拒絕按鈕、改單、衝突登記、共用櫃檯及權限。未用真實會員或傳送通知。一般櫃檯 app.js 與 index.html 由 92,390 增至 92,510 bytes，逐檔 gzip 等級 9 合計從 26,838 到 26,863 bytes，沒有新增請求或計時器。
 
+### 交叉瀏覽器複核　當日紀錄的鍵盤焦點
+
+在 `c1cd0418dbb5b9d4d6c00e18ada8116c7e1e0eff` 以同日四筆合成紀錄執行 AC456-KEYBOARD。Firefox 142 在 320 px 按 Tab 先移至可捲動的紀錄區（可見 582 px，內容 1,270 px），再按 Tab 被彈窗導回關閉按鈕，無法到達第一筆「修改預約」。Chromium 141 原有順序正常，新增屬性檢查後可重現紀錄區缺少明確的 `tabindex`。
+
+只在會員預約頁的 `.booking-day-records` 指定 `tabindex="-1"`。原生捲動、子項目焦點、其他對話框、身分檢查和操作權限不變。兩種瀏覽器的 320 px 暗色和 390 px 亮色案例均檢查紀錄區確實可捲動、正反向 Tab、最後一筆摘要可見、Enter 和空白鍵切換、Escape 返回日期，確認未觸發取消預約。瀏覽器以本機模擬視窗執行，未涵蓋真機、LINE 或讀屏。
+
+使用 Playwright 單一 worker 執行 `booking-calendar-day-records.spec.cjs --grep AC456-KEYBOARD`，分別指定 Chromium 與 Firefox。HTML 從 40,588 到 40,602 bytes，gzip 等級 9 從 9,972 到 9,974 bytes。腳本與連結引用均為 58 個，沒有新增網路請求或計時器。可單獨回退此增量，保留其他彈窗的原有鍵盤導覽。
+
 ---
 
 ## 歷史證據
