@@ -85,12 +85,13 @@
     forceSection.append(forceHint);
     const forceInfo=live(forceSection);
     const hourlySection=node('section');hourlySection.className='mobilerun-section mobilerun-hourly-section';hourlySection.hidden=true;
-    hourlySection.append(node('h3','LINE 預約回覆辨識'));
-    const hourly=input(hourlySection,'每小時開機辨識（全站）','input',{type:'checkbox',disabled:true});
+    const hourlyContent=document.createDocumentFragment();
+    hourlyContent.append(node('h3','LINE 預約回覆辨識'));
+    const hourly=input(hourlyContent,'每小時開機辨識（全站）','input',{type:'checkbox',disabled:true});
     hourly.parentElement.className='mobilerun-confirm';
     const hourlyHint=node('p','沿用各商家已設定的聊天室與預約識別碼，不必逐筆授權；啟用後僅有仍待確認的有效轉傳預約時開機，轉傳時也會順便辨識。');
-    hourlyHint.className='hint';hourlySection.append(hourlyHint);
-    const hourlyInfo=live(hourlySection);
+    hourlyHint.className='hint';hourlyContent.append(hourlyHint);
+    const hourlyInfo=live(hourlyContent);
     // One-time scoped TEST approval and explicit supervised backend batch.
     // The client never confirms individual bookings or sends notices. The backend validates the exact
     // merchant, room and already-forwarded pending references.
@@ -103,7 +104,7 @@
     const executeButton=button(supervised,'授權並由後端確認與通知');
     const grantInfo=live(supervised);
     const grantOutput=node('code');grantOutput.hidden=true;supervised.append(grantOutput);
-    panel.replaceChildren(header,introduction,form,forceSection,quotaSection,supervised,footer);
+    panel.replaceChildren(header,introduction,form,forceSection,quotaSection,hourlySection,supervised,footer);
     panel.setAttribute('aria-labelledby',heading.id);
     const state={panel,tenantId,heading,current:null,fetchSequence:0,busy:false,switchTouched:false,quota:null,routeUnconfirmed:false,pendingDraft:null};
     state.force=null;state.forceUnconfirmed=false;state.hourly=null;state.hourlyAvailable=false;
@@ -225,8 +226,8 @@
     }
     function syncHourly(){
       hourly.disabled=state.busy||!state.hourly;hourly.indeterminate=!state.hourly;hourly.checked=state.hourly?.enabled===true;
-      // Historical responses lack the hourly setting. Do not mount its controls until a valid setting arrives.
-      if(state.hourlyAvailable&&hourlySection.parentNode!==panel)panel.insertBefore(hourlySection,supervised);
+      // Keep the existing hidden section contract; mount no controls for historical responses.
+      if(state.hourlyAvailable&&hourlyContent.hasChildNodes())hourlySection.append(hourlyContent);
       hourlySection.hidden=!state.hourlyAvailable;supervised.hidden=state.hourlyAvailable;
     }
     function hourlyValue(value){
