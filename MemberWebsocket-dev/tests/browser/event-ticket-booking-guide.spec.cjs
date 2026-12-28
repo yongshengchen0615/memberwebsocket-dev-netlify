@@ -228,7 +228,7 @@ for (const width of [320,1280]) {
   });
 }
 
-for (const change of ['date','removed','revoked','regranted','member']) {
+for (const change of ['date','removed','revoked','regranted','member','restored','store']) {
 test('AC449: no stale direct redemption or leaked watch during the final GPS check / '+change,async({page})=>{
   await page.goto(base+'/event/?nativePractice=1');
   await expect(page.locator('#eventView')).toBeVisible();
@@ -258,6 +258,16 @@ test('AC449: no stale direct redemption or leaked watch during the final GPS che
       // The campaign remains available, but only to a different physical claim.
       qaNativeOffers[1].claim.claimId='CLAIM-SIBLING';
       await qaNativeRefresh();
+    } else if(change==='restored') {
+      const saved=structuredClone(qaNativeOffers[1]);
+      qaNativeOffers[1].claim.claimId='CLAIM-SIBLING';
+      await qaNativeRefresh();
+      // Eligibility returning later must not resurrect the previous confirmation.
+      qaNativeOffers[1]=saved;
+      await qaNativeRefresh();
+    } else if(change==='store') {
+      window.BusinessContext.generation=2;
+      window.dispatchEvent(new Event('business:features-changed'));
     } else if(change==='member') {
       window.dispatchEvent(new Event('member:access-ended'));
     } else {
@@ -268,9 +278,11 @@ test('AC449: no stale direct redemption or leaked watch during the final GPS che
         window.dispatchEvent(new Event('business:features-changed'));
       }
     }
-    window.gpsFix(0);
+    // No further browser location response may be available.
   },change);
+  expect(await page.evaluate(()=>window.closedWatches)).toEqual([449]);
   await expect(page.locator('#ticketModal')).toHaveAttribute('aria-busy','false');
+  await page.evaluate(()=>window.gpsFix(0));
   expect(await page.evaluate(()=>window.__nativeCalls)).toEqual([]);
   if(change==='date')await expect(page.locator('#ticketModalStatus')).toContainText('今天非指定使用日');
   else await expect(page.locator('#ticketModal')).toBeHidden();

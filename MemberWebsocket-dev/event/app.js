@@ -11,7 +11,7 @@
   let ticketReservationBusy = false;
   const expandedReservationTickets = new Set();
   let transferFriendLoadVersion = 0, offerReadVersion = 0, appliedOfferVersion = 0;
-  let ticketAccessVersion = 0;
+  let ticketAccessVersion = 0, checkDirectLocation = null;
 
   let practice=null;
   const eventOfferScope=()=>JSON.stringify([state.idToken,window.MemberSystem?.getSession?.('event')?.idToken||'',state.config?.business||'',window.BusinessContext?.slug||'',window.BusinessContext?.generation||0,state.profile?.lineUserId||'',state.profile?.memberCode||'']);
@@ -85,6 +85,7 @@
     window.addEventListener('member:access-ended', revokeTicketAccess);
     window.addEventListener('business:features-changed', () => {
       if (!eventOfferAllows()) revokeTicketAccess();
+      else checkDirectLocation?.();
     });
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') stopLiveLocation();
@@ -138,6 +139,7 @@
       // A successful older snapshot must not replace the newer projection.
       if(readVersion<appliedOfferVersion)return;
       applyOfferSnapshot(result);
+      checkDirectLocation?.();
       assertCompleteEventBootstrap();
       invalidEventPractice();renderOffers();
       window.TicketBookingSelections?.render(result.bookingSelections, {surface:'event',config:state.config,idToken:state.idToken,refresh:()=>loadOffers(false)});
@@ -710,13 +712,22 @@
       !eventTicketOfferLocked(current) && !current.reservedForBooking && !current.pendingSnapshot &&
       !bookingRequiredForOffer(current) && current.eligibleBookings?.some(item => item.bookingId === 'no-booking'));
     if (direct && !directAvailable(currentOffer())) return closeTicketModal();
+    // Invalidate this confirmation as soon as a newer snapshot revokes
+    // eligibility. GPS might never deliver another fix, or the same claim
+    // might be reinstated before it does. A committed write is unaffected.
+    let cancelled=false;
+    if (direct && offer.ticket.requiresLocation) checkDirectLocation=()=>{
+      if (directAvailable(currentOffer())) return;
+      cancelled=true;
+      stopLiveLocation();
+    };
     window.TicketBookingChoice.lock(bookingChoice, true);
     state.processing = true; els.ticketModalAction.disabled = true; els.ticketModalAction.textContent = '確認中…'; els.ticketModalProcessingText.textContent = '正在確認核銷條件…'; setProcessing(true); hideMessage();
     let redeemed = false;
     let finishFeedback=null;
     try {
       let location = offer.ticket.requiresLocation ? await currentRedemptionLocation() : null;
-      if (direct && !directAvailable(currentOffer())) return;
+      if (cancelled || (direct && !directAvailable(currentOffer()))) return;
       const check = offer.ticket.requiresLocation ? checkLocation(offer, location) : null;
       if (check && !check.allowed) throw new Error(locationFailureMessage(offer, check));
       const locationMessage = check
@@ -735,7 +746,8 @@
       }
       // A realtime refresh can revoke direct use while the second GPS fix
       // is pending. Check the physical claim, not a sibling in the campaign.
-      if (direct && !directAvailable(currentOffer())) return;
+      if (cancelled || (direct && !directAvailable(currentOffer()))) return;
+      checkDirectLocation=null;
       const usageKey = bookingId + ':' + offer.claim.claimId;
       if (state.usageAttempt?.key !== usageKey) state.usageAttempt = { key: usageKey, requestId: 'EVENT_' + crypto.randomUUID().replaceAll('-', '') };
       const result = await window.MemberSystem.request(state.config, 'event', state.idToken, 'user.event.ticket.redeem', { claimId: offer.claim.claimId, bookingId, requestId: state.usageAttempt.requestId, location });
@@ -751,14 +763,17 @@
         renderOffers();
         window.dispatchEvent(new CustomEvent('event-ticket:redeemed', { detail: { ticket: result.ticket } }));
       }
-    } catch (error) { handleTicketError(error, '使用票券失敗，請稍後再試。'); } finally {
+    } catch (error) {
+      if (!cancelled) handleTicketError(error, '使用票券失敗，請稍後再試。');
+    } finally {
+      checkDirectLocation=null;
       finishFeedback?.();
       window.TicketBookingChoice?.lock(bookingChoice, false);
       setProcessing(false);
       state.processing = false;
       if (!redeemed && !state.actionLocked) {
         const latest = currentOffer();
-        if (!latest) closeTicketModal();
+        if (!latest || (cancelled && directAvailable(latest))) closeTicketModal();
         else {
           if (direct && !directAvailable(latest)) stopLiveLocation();
           renderTicketModal(latest);
