@@ -478,6 +478,78 @@ test('AC449 PG17 private notice isolation, dispatch epochs, immutable retry keys
    assert.deepEqual(await counts(),{cancelled:22,uncertain:3});
    assert.equal((await state({tenantId:a.id,receipt:changed.find(r=>r.n===1).receipt})).status,'sending');
   });
+  await t.test('AC-014 an expired FIFO prefix cannot hide or delay live claims in the same epoch',async t=>{
+   await publish(a);
+   const {epoch}=await one(`select epoch from ${epochs} where tenant_id=$1`,[a.id]);
+   const seed=(user,offset)=>db.query(`with receipts as (
+     insert into platform_private.membership_reward_receipts(tenant_id,source,settings_version,member_id,entry_id,service_minutes)
+      select $1,'membership_join',1,gen_random_uuid(),gen_random_uuid(),10 from generate_series(1,16384)
+      returning tenant_id,receipt
+    ) insert into ${notices}(tenant_id,receipt,line_user_id,channel_id,scheduled_for,retry_until,attempt_count)
+      select tenant_id,receipt,$2,'1234567890',now()+$3::interval,now()+$3::interval+interval '23 hours',
+       (row_number() over ()%3)::smallint from receipts`,[a.id,user,offset]);
+   const expired=line(810);
+   await seed(expired,'-24 hours');
+   // Run the full claim statements in sequence, including the normal
+   // 20-row cleanup, update targets and receipt join. Roll back after EXPLAIN.
+   const migration=sql(target);
+   const bind=q=>q.replaceAll('p_tenant_id','$1').replaceAll('active_epoch','$2').replaceAll('at_time','now()');
+   const cleanup=bind(migration.match(/WITH expired AS \([\s\S]*?;/)[0]);
+   const ready=bind(migration.match(/WITH ready AS \([\s\S]*?;/)[0]).replaceAll('p_limit','4').replace('INTO claims','');
+   const explain=async(expected)=>{
+    await db.exec(`analyze ${notices}; analyze platform_private.membership_reward_receipts`);
+    await db.exec('begin');
+    try{
+     await db.exec("set local time zone 'America/New_York'");
+     assert.equal((await db.query(cleanup,[a.id,epoch])).rowCount,20);
+     const plan=(await one('explain(analyze,buffers,format json) '+ready,[a.id,epoch]))['QUERY PLAN'][0].Plan;
+     const nodes=node=>[node,...(node.Plans||[]).flatMap(nodes)];
+     const scans=nodes(plan).filter(n=>n['Relation Name']&&n['Node Type'].includes('Scan'));
+     const visits=scans.reduce((sum,n)=>sum+n['Actual Rows']*n['Actual Loops'],0);
+     const removed=scans.reduce((sum,n)=>sum+(n['Rows Removed by Filter']||0),0);
+     t.diagnostic(`ready after 20 expired: visited ${visits}, removed ${removed} / 16384, shared blocks ${plan['Shared Hit Blocks']}`);
+     assert.equal(removed,0);
+     assert.ok(!scans.some(n=>n['Node Type'].includes('Seq Scan')));
+     assert.ok(visits<=expected*3,'only selected notices, update targets and receipts should be visited');
+     const {n}=await one(`select count(*)::int n from ${notices} where tenant_id=$1 and epoch_id=$2 and status='sending'`,[a.id,epoch]);
+     assert.equal(n,expected);
+    }finally{await db.exec('rollback');}
+   };
+   await explain(0);
+   // Exercise the recent range before adding older exceptions that have
+   // priority and might consume the entire claim budget on their own.
+   await seed(line(811),'-15 minutes');
+   await explain(4);
+   // A long wait alone cannot expire a live receipt. Include earlier and
+   // later old jobs, the 23-hour boundary, a future retry and recent work.
+   const live=[];
+   for(const [i,hours] of [-27,-26,-25,-24,-23,-4,-3,-2,-1,1].entries()){
+    const m=await issue(a,50+i);
+    const row=await one(`update ${notices} set scheduled_for=now()+$3::int*interval '1 hour',retry_until=now()+interval '2 hours'
+     where tenant_id=$1 and line_user_id=$2 and epoch_id=$4 returning receipt`,[a.id,m.line_user_id,hours,epoch]);
+    live.push(row.receipt);
+   }
+   const future=live.pop();
+   await explain(4);
+   const [left,right]=await Promise.all([take(),take()]);
+   assert.equal(left.length,4);
+   assert.equal(right.length,4);
+   const jobs=[...left,...right];
+   assert.deepEqual(new Set(jobs.map(j=>j.receipt)),new Set(live.slice(0,8)));
+   for(const batch of [left,right]){
+    const order=batch.map(j=>live.indexOf(j.receipt));
+    assert.deepEqual(order,[...order].sort((a,b)=>a-b));
+   }
+   assert.equal((await verify(jobs.find(j=>j.receipt===live[0]))).job.id,live[0]);
+   const latest=await take(a,1);
+   assert.deepEqual(latest.map(j=>j.receipt),live.slice(8));
+   assert.equal((await state({tenantId:a.id,receipt:future})).status,'pending');
+   const counts=await one(`select count(*) filter(where status='pending')::int pending,
+     count(*) filter(where status='sending')::int sending,
+     count(*) filter(where (attempt_count=0 and status='cancelled') or (attempt_count>0 and status='uncertain'))::int closed
+     from ${notices} where tenant_id=$1 and epoch_id=$2 and line_user_id=$3`,[a.id,epoch,expired]);
+   assert.deepEqual(counts,{pending:16384-60,sending:0,closed:60});
+  });
   assert.deepEqual(await legacy(),old);
   const {epoch_id,...unchanged}=await one(`select * from ${notices} where receipt=$1`,[history.receipt]);
   assert.equal(epoch_id,null);
