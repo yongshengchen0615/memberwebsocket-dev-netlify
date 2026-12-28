@@ -1,6 +1,6 @@
 # #442 第一輪回頁重新驗證
 
-[原卡](https://trello.com/c/FLPItg5K) · 開發基準 `Integrated-Marketing-Platform` 的 `f22e5a29e97f4b9671f41840fad03136b1d0cbac` · 延續 `b42f6a09` 的前景操作補救，保留現有教學與其他功能的資產版本。
+[原卡](https://trello.com/c/FLPItg5K) · 開發基準 `Integrated-Marketing-Platform` 的 `f22e5a29e97f4b9671f41840fad03136b1d0cbac` · 延續 `b42f6a09` 的前景操作補救，再整合 #456 的預約配色及鍵盤操作，保留現有教學與其他功能的資產版本。
 
 ## 問題與範圍
 
@@ -28,7 +28,7 @@
 
 ## 成本與重現
 
-同一 Node 24 的 gzipSync 對照基準，會員與管理共用檔增加 866 B，獨立和共用櫃檯各增加 315 B 與 508 B，技師共用及應用檔各增加 246 B 與 346 B。管理、櫃檯設定、平台應用檔各增加 40 B、36 B、173 B。各入口 HTML 增加 7–16 B。兩條預約返回情境各自從停在首次 claim 變為首次加一次按原商家重新登入。沒有額外查詢或效能提速主張。使用合成資料、攔截網路和合成 SDK。
+同一 Node 24 的 gzipSync 對照整合基準 `c439eb47`，會員與管理共用檔增加 866 B，獨立和共用櫃檯各增加 317 B 與 516 B，技師共用及應用檔各增加 246 B 與 346 B。管理、櫃檯設定、平台應用檔各增加 43 B、36 B、173 B。各入口 HTML 增加 7–16 B。兩條預約返回情境各自從停在首次 claim 變為首次加一次按原商家重新登入。沒有額外查詢或效能提速主張。使用合成資料、攔截網路和合成 SDK。
 
 ```sh
 node --test MemberWebsocket-dev/tests/member_surface_idle.test.js MemberWebsocket-dev/tests/portal_browser_idle.test.js MemberWebsocket-dev/tests/frontdesk_sync_lifecycle.test.js
