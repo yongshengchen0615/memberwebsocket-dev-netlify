@@ -1,0 +1,134 @@
+-- #449. No schedule or enablement is installed. No existing work, including
+-- legacy grant notices, may enter this dispatch path. Only a newly inserted
+-- notice inside an explicitly authorized tenant epoch is claimable.
+CREATE TABLE platform_private.membership_reward_dispatch_epochs(
+ tenant_id uuid PRIMARY KEY REFERENCES platform_private.tenants(id) ON DELETE CASCADE,
+ epoch uuid NOT NULL DEFAULT gen_random_uuid()
+);
+ALTER TABLE platform_private.membership_reward_dispatch_epochs ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE platform_private.membership_reward_dispatch_epochs FROM PUBLIC,anon,authenticated,service_role;
+ALTER TABLE platform_private.membership_reward_notices ADD COLUMN epoch_id uuid;
+CREATE FUNCTION platform_private.stamp_membership_reward_notice()
+RETURNS trigger LANGUAGE plpgsql SET search_path='' AS $stamp$
+BEGIN
+ SELECT epoch INTO NEW.epoch_id FROM platform_private.membership_reward_dispatch_epochs
+  WHERE tenant_id=NEW.tenant_id FOR SHARE;
+ IF NEW.epoch_id IS NULL THEN NEW.status:='cancelled'; END IF;
+ RETURN NEW;
+END $stamp$;
+REVOKE ALL ON FUNCTION platform_private.stamp_membership_reward_notice() FROM PUBLIC,anon,authenticated,service_role;
+CREATE TRIGGER membership_reward_notice_epoch BEFORE INSERT ON platform_private.membership_reward_notices
+ FOR EACH ROW EXECUTE FUNCTION platform_private.stamp_membership_reward_notice();
+
+CREATE FUNCTION public.platform_claim_membership_reward_notices(p_tenant_id uuid,p_limit integer)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $claim$
+DECLARE active_epoch uuid; at_time timestamptz; claims jsonb;
+BEGIN
+ IF p_tenant_id IS NULL OR p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 4
+ THEN RAISE EXCEPTION 'INVALID_MEMBERSHIP_REWARD_SCOPE'; END IF;
+ IF NOT platform_private.membership_reward_fulfillment_enabled() THEN RETURN '[]'::jsonb; END IF;
+ SELECT e.epoch INTO active_epoch FROM platform_private.membership_reward_dispatch_epochs e
+  JOIN platform_private.tenants t ON t.id=e.tenant_id
+  WHERE e.tenant_id=p_tenant_id AND t.status='active' AND t.features->'membership'='true'::jsonb
+    AND (t.expires_at IS NULL OR t.expires_at>clock_timestamp())
+    AND t.runtime_schema='business_'||replace(t.id::text,'-','') FOR SHARE OF e,t;
+ IF NOT FOUND THEN RETURN '[]'::jsonb; END IF;
+ at_time:=clock_timestamp();
+ -- An expired lease is not evidence that a provider never received the
+ -- request. Quarantine it. Never re-lease or mutate a previous epoch.
+ WITH expired AS (
+   SELECT j.receipt FROM platform_private.membership_reward_notices j
+    WHERE j.tenant_id=p_tenant_id AND j.epoch_id=active_epoch AND
+      ((j.status='sending' AND (j.lease_until IS NULL OR j.lease_until<=at_time)) OR
+       (j.status='pending' AND (j.attempt_count>=3 OR j.retry_until<=at_time+interval '12 seconds')))
+    ORDER BY j.scheduled_for,j.receipt LIMIT 20 FOR UPDATE SKIP LOCKED
+ )
+ UPDATE platform_private.membership_reward_notices j SET lease_until=NULL,updated_at=at_time,
+  status=CASE WHEN j.attempt_count>0 THEN 'uncertain' ELSE 'cancelled' END
+ FROM expired x WHERE j.tenant_id=p_tenant_id AND j.receipt=x.receipt;
+ WITH ready AS (
+   SELECT j.receipt FROM platform_private.membership_reward_notices j
+    WHERE j.tenant_id=p_tenant_id AND j.epoch_id=active_epoch AND j.status='pending'
+      AND j.scheduled_for<=at_time AND j.retry_until>at_time+interval '12 seconds' AND j.attempt_count<3
+    ORDER BY j.scheduled_for,j.receipt LIMIT p_limit FOR UPDATE SKIP LOCKED
+ ), leased AS (
+   UPDATE platform_private.membership_reward_notices j SET status='sending',attempt_count=j.attempt_count+1,
+      lease_until=at_time+interval '90 seconds',updated_at=at_time
+    FROM ready q WHERE j.tenant_id=p_tenant_id AND j.receipt=q.receipt RETURNING j.*
+ )
+ SELECT jsonb_agg(jsonb_build_object('tenantId',l.tenant_id,'memberId',r.member_id,'lineUserId',l.line_user_id,
+     'channelId',l.channel_id,'receipt',l.receipt,'attempt',l.attempt_count) ORDER BY l.scheduled_for,l.receipt)
+  INTO claims FROM leased l JOIN platform_private.membership_reward_receipts r USING(tenant_id,receipt);
+ RETURN coalesce(claims,'[]'::jsonb);
+END $claim$;
+
+CREATE FUNCTION public.platform_read_membership_reward_notice(p_tenant_id uuid,p_receipt uuid,p_attempt integer)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $read$
+DECLARE t platform_private.tenants; j platform_private.membership_reward_notices;
+ r platform_private.membership_reward_receipts; req text; valid boolean;
+BEGIN
+ IF NOT platform_private.membership_reward_fulfillment_enabled() THEN RETURN NULL; END IF;
+ SELECT * INTO t FROM platform_private.tenants WHERE id=p_tenant_id AND status='active'
+  AND runtime_schema='business_'||replace(p_tenant_id::text,'-','') AND features->'membership'='true'::jsonb
+  AND (expires_at IS NULL OR expires_at>clock_timestamp());
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ SELECT n.* INTO j FROM platform_private.membership_reward_notices n
+  JOIN platform_private.membership_reward_dispatch_epochs e ON e.tenant_id=n.tenant_id AND e.epoch=n.epoch_id
+  WHERE n.tenant_id=t.id AND n.receipt=p_receipt AND n.status='sending' AND n.attempt_count=p_attempt
+   AND n.lease_until>clock_timestamp()+interval '12 seconds' AND n.retry_until>clock_timestamp()+interval '12 seconds';
+ IF NOT FOUND OR platform_private.membership_reward_channel(t) IS DISTINCT FROM j.channel_id THEN RETURN NULL; END IF;
+ SELECT * INTO r FROM platform_private.membership_reward_receipts WHERE tenant_id=t.id AND receipt=j.receipt;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ req:='MEMBERSHIP-REWARD-'||r.receipt;
+ -- Validate the immutable entry against the credited ledger, not against a
+ -- possibly edited campaign, a caller-supplied amount or a current balance.
+ IF r.points IS NOT NULL THEN
+  IF t.features->'points' IS DISTINCT FROM 'true'::jsonb THEN RETURN NULL; END IF;
+  EXECUTE format($points$
+   SELECT EXISTS(SELECT 1 FROM %1$I.point_entries p JOIN %1$I.members m ON m.id=p.member_id
+    WHERE p.id=$1 AND p.request_id=$2 AND p.member_id=$3 AND m.line_user_id=$4
+     AND m.status='active' AND m.membership_status='active' AND m.is_test_account IS FALSE
+     AND p.entry_type='grant' AND p.created_by='membership-reward-automation' AND p.amount=$5 AND p.point_card_id=$6)
+  $points$,t.runtime_schema) INTO valid USING r.entry_id,req,r.member_id,j.line_user_id,r.points,r.point_card_id;
+ ELSE
+  EXECUTE format($time$
+   SELECT EXISTS(SELECT 1 FROM %1$I.service_time_entries p JOIN %1$I.members m ON m.id=p.member_id
+    WHERE p.id=$1 AND p.request_id=$2 AND p.member_id=$3 AND m.line_user_id=$4
+     AND m.status='active' AND m.membership_status='active' AND m.is_test_account IS FALSE
+     AND p.created_by='membership-reward-automation' AND p.minutes=$5)
+  $time$,t.runtime_schema) INTO valid USING r.entry_id,req,r.member_id,j.line_user_id,r.service_minutes;
+ END IF;
+ IF valid IS DISTINCT FROM true THEN RETURN NULL; END IF;
+ RETURN jsonb_build_object(
+  'member',jsonb_build_object('id',r.member_id,'tenant_id',t.id,'status','active','membership_status','active',
+    'is_test_account',false,'line_user_id',j.line_user_id),
+  'job',jsonb_build_object('tenant_id',t.id,'id',j.receipt,'receipt',j.receipt,'request_id',req,'schedule_id',req,
+   'status',j.status,'attempt_count',j.attempt_count,'member_id',r.member_id,'line_user_id',j.line_user_id,
+   'created_by','membership-reward-automation'),
+  'grant',jsonb_build_object('tenant_id',t.id,'member_id',r.member_id,'request_id',req,'source',r.source,
+   'points',r.points,'service_minutes',r.service_minutes,'card_title',r.card_title),
+  'channelId',j.channel_id,'leaseUntil',j.lease_until,'retryUntil',j.retry_until);
+END $read$;
+
+CREATE FUNCTION public.platform_finish_membership_reward_notice(
+ p_tenant_id uuid,p_receipt uuid,p_attempt integer,p_result text
+) RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $finish$
+DECLARE at_time timestamptz:=clock_timestamp();
+BEGIN
+ IF p_result IS NULL OR p_result NOT IN ('sent','retry','uncertain','cancelled','failed') THEN RETURN false; END IF;
+ -- Keep the original cutoff, channel, recipient and provider UUID. Preserve
+ -- the outcome of an in-flight authorized attempt even if future work pauses.
+ UPDATE platform_private.membership_reward_notices j SET lease_until=NULL,updated_at=at_time,
+   status=CASE WHEN p_result<>'retry' THEN p_result
+     WHEN j.attempt_count>=3 OR j.retry_until<=at_time+interval '72 seconds' THEN 'uncertain' ELSE 'pending' END,
+   scheduled_for=CASE WHEN p_result='retry' THEN at_time+interval '1 minute' ELSE scheduled_for END
+ WHERE j.tenant_id=p_tenant_id AND j.receipt=p_receipt AND j.status='sending'
+  AND j.attempt_count=p_attempt AND j.lease_until>at_time AND j.epoch_id IS NOT NULL;
+ RETURN FOUND;
+END $finish$;
+REVOKE ALL ON FUNCTION public.platform_claim_membership_reward_notices(uuid,integer),
+ public.platform_read_membership_reward_notice(uuid,uuid,integer),
+ public.platform_finish_membership_reward_notice(uuid,uuid,integer,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.platform_claim_membership_reward_notices(uuid,integer),
+ public.platform_read_membership_reward_notice(uuid,uuid,integer),
+ public.platform_finish_membership_reward_notice(uuid,uuid,integer,text) TO service_role;
