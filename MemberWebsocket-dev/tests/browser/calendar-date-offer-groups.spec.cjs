@@ -547,3 +547,43 @@ test('R3 calendar AC961-CAL-TIER: disabled monthly benefits are not a mandatory 
   await expect(page.locator('#memberTourTitle')).toContainText('切換到下個月');
   await expect(page.locator('#memberTourProgress')).toHaveText('使用教學 1 / 6');
 });
+
+test('R3 calendar AC961-CAL-TIER: delayed or failed native tier reads cannot advance; empty successful retry can',async({page})=>{
+  await open(page,'mixed',true);await page.locator('#closeCalendarDetailButton').click();
+  await page.addScriptTag({url:secureOrigin+'/member/monthly-tier-benefits.js'});
+  await page.evaluate(()=>{
+    const request=MemberSystem.request;
+    window.__tierReads=0;
+    MemberSystem.request=(...args)=>{
+      if(args[3]!=='user.member.monthly-tier-benefits')return request(...args);
+      window.__tierReads++;
+      return new Promise((resolve,reject)=>{window.__tierResult={resolve,reject};});
+    };
+    MemberMonthlyTierBenefits.bind(document.querySelector('[data-member-monthly-tier-widget]'),{supabaseUrl:'https://fixture.test',business:'merchant-a'},'fixture',{lineUserId:'DEMO-CALENDAR',tierKey:'general',status:'active',membershipRequired:false,profileComplete:true},'calendar');
+  });
+  const widget=page.locator('[data-member-monthly-tier-widget]'),summary=widget.locator(':scope > summary');
+  const status=widget.locator('[data-member-monthly-tier-status]'),next=page.locator('#memberTourNext');
+  await page.locator('#openMemberTour').click();
+  await summary.click();
+  await expect(status).toHaveText('正在載入本月優惠…');
+  await expect(next).toBeHidden();
+  await page.evaluate(()=>window.__tierResult.reject(Object.assign(new Error('fixture offline'),{status:503})));
+  await expect(status).toContainText('載入失敗');
+  await expect(next).toBeHidden();
+  await widget.locator('[data-member-monthly-tier-reload]').click();
+  await expect(status).toHaveText('正在載入本月優惠…');
+  await expect(next).toBeHidden();
+  await page.evaluate(()=>window.__tierResult.resolve({month:'2026-12',tiers:[]}));
+  await expect(status).toHaveText('本月尚無階級優惠資料');
+  await expect(next).toBeVisible();
+  await summary.click();
+  await expect(widget).toHaveJSProperty('open',false);
+  await expect(next).toBeHidden();
+  await summary.click();
+  await expect(next).toBeVisible();
+  await next.click();
+  await expect(page.locator('#memberTourTitle')).toContainText('切換到下個月');
+  await page.locator('#memberTourDismiss').click();
+  await expect(widget).toHaveJSProperty('open',false);
+  expect(await page.evaluate(()=>window.__tierReads)).toBe(2);
+});

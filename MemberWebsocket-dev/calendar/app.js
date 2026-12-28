@@ -430,7 +430,7 @@
     const tierAvailable = () => Boolean(tierWidget?.isConnected && !tierWidget.hidden &&
       !tierWidget.closest('.hidden,[hidden]') && typeof window.MemberMonthlyTierBenefits?.afterPendingRender === 'function');
     const hasTierStep = tierAvailable();
-    const practice = {step:hasTierStep?-1:0, hasTierStep, tierWidget, tierAvailable, tierInteracted:false,
+    const practice = {step:hasTierStep?-1:0, hasTierStep, tierWidget, tierAvailable, tierInteracted:false, tierAwaitToggle:false,
       tierView:hasTierStep?window.NativePagePractice?.captureTierView?.(els.calendarView):null,
       scope:practiceScope(), month:state.visibleMonth, opener, dialog, dialogParent:dialog.parentNode, dialogNext:dialog.nextSibling, next, back, skip, dismiss, cleanup:[]};
     calendarPractice = practice;
@@ -440,6 +440,22 @@
     const end = () => closeCalendarPractice(false);
     const valid = () => calendarPractice === practice && practice.scope === practiceScope() && !els.calendarView.classList.contains('hidden') && !document.body.hasAttribute('data-member-idle-locked') && window.BusinessContext?.allows?.('calendar') !== false;
     const block = event => {if(event.cancelable)event.preventDefault();event.stopImmediatePropagation();};
+    // A native click is only an attempt. The actual widget must be open
+    // and have rendered current content (including its successful empty state).
+    // A failed or pending request never qualifies as a completed operation.
+    practice.tierReady = () => {
+      if(!practice.tierAvailable()||!practice.tierInteracted||practice.tierAwaitToggle||!tierWidget.open)return false;
+      const overview=tierWidget.querySelector('[data-member-monthly-tier-overview]');
+      const status=tierWidget.querySelector('[data-member-monthly-tier-status]');
+      return overview?.getAttribute('aria-busy')==='false'&&
+        (overview.childElementCount>0||status?.textContent==='本月尚無階級優惠資料');
+    };
+    const syncTier = () => {
+      if(valid()&&practice.step===-1){
+        const hide=!practice.tierReady();
+        if(next.hidden!==hide)next.hidden=hide;
+      }
+    };
     const protect = event => {
       if (!valid()) {block(event);end();return;}
       const target=event.target instanceof Element ? event.target : null;
@@ -449,13 +465,28 @@
         const control=target.closest('summary,[data-member-monthly-tier-tabs] button,[data-member-monthly-tier-reload]');
         if(!practice.tierAvailable()||!control||!practice.tierWidget.contains(control)||control.disabled||target.closest('a[href]')){block(event);return;}
         window.NativePagePractice?.trackTierView?.(practice.tierView,target);
-        practice.tierInteracted=true;
-        renderCalendarPractice();
+        // Wait for the native control rather than advancing in capture.
+        practice.tierInteracted=!control.matches('summary');
+        if(control.matches('summary'))practice.tierAwaitToggle=true;
+        next.hidden=true;
         return;
       }
       const allowed=['#nextMonthButton','#previousMonthButton','#todayButton','#calendarGrid [data-calendar-date]','#closeCalendarDetailButton,#calendarDetailItems a',null][practice.step];
       if(!allowed||!target.closest(allowed))block(event);
     };
+    if(hasTierStep){
+      listen(tierWidget,'toggle',()=>{
+        if(practice.tierAwaitToggle){practice.tierAwaitToggle=false;practice.tierInteracted=tierWidget.open;}
+        syncTier();
+      });
+      // A native tab click replaces its own button; use the capture intent
+      // and check the new rendered contents, not the detached event target.
+      listen(tierWidget,'click',syncTier);
+      // Only observe the real widget; do not observe the tutorial's own writes.
+      const tierObserver=new MutationObserver(syncTier);
+      tierObserver.observe(tierWidget,{subtree:true,childList:true,attributes:true,attributeFilter:['aria-busy','open']});
+      practice.cleanup.push(()=>tierObserver.disconnect());
+    }
     listen(window,'click',protect,true);listen(window,'auxclick',protect,true);listen(window,'submit',protect,true);
     listen(window,'member:access-ended',end);listen(window,'business:features-changed',end);listen(window,'pagehide',end);
     listen(window,'user-tour:ready',()=>{if(!valid())end();});
@@ -463,7 +494,7 @@
     listen(dismiss,'click',()=>closeCalendarPractice(true));
     listen(next,'click',()=>{
       if(practice.step===5)closeCalendarPractice(true);
-      else if(practice.step===-1&&practice.tierInteracted){practice.step=0;renderCalendarPractice();}
+      else if(practice.step===-1&&practice.tierReady()){practice.step=0;renderCalendarPractice();}
     });
     // The previous action is itself required; restart the guided sequence using
     // original controls rather than jumping past an unfinished operation.
@@ -495,7 +526,7 @@
     document.getElementById('memberTourDescription').textContent='教學模式・'+(message||description);
     const current=practice.step+1+(practice.hasTierStep?1:0),total=steps.length+(practice.hasTierStep?1:0);
     document.getElementById('memberTourProgress').textContent='使用教學 '+current+' / '+total;
-    practice.next.hidden=practice.step!==5&&!(practice.step===-1&&practice.tierInteracted);
+    practice.next.hidden=practice.step!==5&&!(practice.step===-1&&practice.tierReady());
     practice.next.textContent=practice.step===-1?'繼續':'完成';
     practice.dialog.style.setProperty('--member-tour-progress',Math.round(current/total*100)+'%');
     // The actual modal may occupy most of a narrow viewport. Put the same
