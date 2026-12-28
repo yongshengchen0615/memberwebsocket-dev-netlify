@@ -982,7 +982,7 @@ test('AC-456-DESK shared staff booking tone stays inside each eligible record',a
  await checkRecord(card);
 });
 
-for(const trigger of ['foreground','refresh','slow-bootstrap','slow-roster','changed-grants'])test('AC510-SHARED '+trigger+' restores only a freshly authorized technician and status',async({page})=>{
+for(const trigger of ['foreground','refresh','slow-bootstrap','slow-roster','changed-grants','queue-retry'])test('AC510-SHARED '+trigger+' restores only a freshly authorized technician and status',async({page})=>{
  const f=await setup(page,{width:trigger==='foreground'?320:768});
  const tech='20000000-0000-4000-8000-000000000002';
  const view=trigger==='foreground'?'confirmed':'modification';
@@ -1005,6 +1005,15 @@ for(const trigger of ['foreground','refresh','slow-bootstrap','slow-roster','cha
  const tab=page.locator('#sharedStatusTabs [data-view="'+view+'"]');
  await tab.click();
  await expect(list).toContainText('第二位預約');
+ if(trigger==='queue-retry'){
+  const previous=requests().length;
+  f.error={action:'shared-frontdesk.booking.technicians',status:503,business:'shop-a',message:'無法取得技師'};
+  await page.getByRole('button',{name:'更新預約',exact:true}).click();
+  await expect(page.locator('#portalStatus')).toContainText('重新整理權限');
+  await expect(list).toBeEmpty();
+  expect(requests()).toHaveLength(previous+1);
+  expect(requests().at(-1)).toMatchObject({business:'shop-a',technicianId:tech,status:view});
+ }
  const before=requests().length;
  if(trigger.startsWith('slow-')){
   const hold={action:'shared-frontdesk.booking.technicians',business:'shop-a',

@@ -396,6 +396,15 @@
     }
   }
 
+  function currentViewPreference(selection){
+    return current(scope)&&!scope.writes.size&&canRead(scope.store)&&
+      staff?.status==='approved'&&scope.store.business===selection?{
+        business:selection,technicianWorkspace,technicianId:scope.tech?.technicianId,view:scope.bookingView,
+        canConfirm:scope.store.canConfirm,canReject:scope.store.canReject,canNotify:scope.store.canNotify,
+        staffId:staff.id,staffName:staff.displayName,
+      }:null;
+  }
+
   async function loadTechnicianNav(selection=scope?.store.business||'',preferred=null){
     const generation=++rosterEpoch;
     const token=idToken;
@@ -410,8 +419,9 @@
       // no prior preference exists (first visit or a change of permission).
       const reason=all[permitted.findIndex(store=>store.business===selection)]?.reason;
       const denied=reason?.denied||[401,403].includes(reason?.status);
+      const retry=denied?null:(currentViewPreference(selection)||preferred||{business:selection});
       clearScope();
-      restoringView=denied?null:(preferred||{business:selection});
+      restoringView=retry;
       message(portalStatus,'無法讀取這家商家的技師，請按「重新整理權限」再試。',true);
       paintTechnicians();
       return;
@@ -538,12 +548,7 @@
       if(!reviewBusiness)reviewBusiness=selection;
     }
     const interrupted=!scope&&restoringView?.business===selection?restoringView:null;
-    const preference=!draftScope&&current(scope)&&!scope.writes.size&&canRead(scope.store)&&
-      staff?.status==='approved'&&scope.store.business===selection?{
-        business:selection,technicianWorkspace,technicianId:scope.tech?.technicianId,view:scope.bookingView,
-        canConfirm:scope.store.canConfirm,canReject:scope.store.canReject,canNotify:scope.store.canNotify,
-        staffId:staff.id,staffName:staff.displayName,
-      }:interrupted;
+    const preference=draftScope?null:(currentViewPreference(selection)||interrupted);
     const token=idToken;
     let recheckAfterDenial = false;
     portalBusy = true;
