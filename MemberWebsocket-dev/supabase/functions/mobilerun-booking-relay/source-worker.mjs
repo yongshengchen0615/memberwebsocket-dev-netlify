@@ -32,7 +32,13 @@ export function createLlmSourceCapture({call,phone,recordWitness,onDiagnostic}){
           try{if(await current())observeWitness(await recordWitness(lease,job,task,scope.references[0],terminalSource.messageSha256,
             terminalSource.createdAt,terminalSource.finishedAt)===true?'recorded':'rejected');else observeWitness('scope_inactive');}
           catch{observeWitness('record_failed');}
-        }else observeWitness('unavailable');
+        }else{
+          const reason=!terminalSource?'proof_missing':terminalSource.chat!==scope.chat?'chat_mismatch':
+            terminalSource.reference!=='TEST-'+job.replaceAll('-','').slice(0,16).toUpperCase()?'transport_reference_mismatch':
+            terminalSource.displayCode!==scope.references[0].replaceAll('-','').slice(0,10)?'booking_code_mismatch':'digest_invalid';
+          try{onDiagnostic?.({stage:'terminal_scope_detail',reason});}catch{/* diagnostic delivery cannot change proof */}
+          observeWitness('unavailable');
+        }
       }
       const evidence=await phone.verifySentConversationContinuity(scope,async()=>Boolean(await current()),async()=>(await current())?.remainingMs??null);
       if(evidence?.reference!==scope.references[0]||!validDigest(evidence.messageSha256)||!validDigest(evidence.conversationSha256)||!await current())return false;

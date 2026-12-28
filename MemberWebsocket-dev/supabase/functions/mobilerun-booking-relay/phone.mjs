@@ -37,6 +37,30 @@ function timestamp(value){
 }
 const createdTime=value=>value===undefined?null:timestamp(value);
 const finishedTime=value=>value==null?null:timestamp(value);
+// Diagnostic categories only: do not log actual provider timestamps or raw fields.
+function timeFieldDetail(field,value){
+  if(value===undefined)return field+'_missing';
+  if(value===null)return field+'_null';
+  if(typeof value!=='string')return field+'_type';
+  if(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?$/.test(value))return field+'_no_zone';
+  if(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(value))return field+'_space_separator';
+  return field+'_invalid';
+}
+function recoveryTimeDetail(task,began,finished,earliest,latest,witness){
+  if(!witness&&began===null)return timeFieldDetail('created',task.createdAt);
+  if(!witness&&finished===null)return timeFieldDetail('finished',task.finishedAt);
+  if(began!==null){
+    if(!Number.isFinite(began))return timeFieldDetail('created',task.createdAt);
+    if(began<earliest)return 'created_before_preparation';
+    if(began>latest)return 'created_after_observation';
+  }
+  if(finished!==null){
+    if(!Number.isFinite(finished))return timeFieldDetail('finished',task.finishedAt);
+    if(finished<earliest)return 'finished_before_preparation';
+    if(finished>latest)return 'finished_after_observation';
+  }
+  return 'finished_before_created';
+}
 function exactSubmissionBody(task,chat,reference){
   if(typeof task!=='string'||task.length>16000)return null;
   const line='Verify the chat header and compose this exact message, then send once only: ';
@@ -45,17 +69,21 @@ function exactSubmissionBody(task,chat,reference){
   let body;try{body=JSON.parse(rows[0].slice(line.length));}catch{return null;}
   return typeof body==='string'&&body.length<=4200&&body.isWellFormed()&&relayTaskPrompt(chat,reference,body)===task?body:null;
 }
-async function liveTerminalSource(task,ownerId){
+async function liveTerminalSource(task,ownerId,onDiagnostic){
   const {chat,reference,outcome}=task.output??{};
-  if(typeof ownerId!=='string'||!ownerId.trim()||ownerId.length>200||task.ownerId!==ownerId||task.source!=='api'||
-    task.terminal!==true||task.status!=='completed'||task.succeeded!==true||outcome!=='sent_observed'||
-    !validRelayDestination(chat)||!/^TEST-[A-F0-9]{8,16}$/.test(reference??''))return null;
+  const reject=reason=>{try{if(task.terminal===true&&task.status==='completed'&&outcome==='sent_observed')onDiagnostic?.({stage:'terminal_source_detail',reason});}catch{/* diagnostics never affect proof */}return null;};
+  if(typeof ownerId!=='string'||!ownerId.trim()||ownerId.length>200||task.ownerId!==ownerId)return reject('task_identity');
+  if(task.source!=='api')return reject('task_source');
+  if(task.terminal!==true||task.status!=='completed'||task.succeeded!==true||outcome!=='sent_observed'||
+    !validRelayDestination(chat)||!/^TEST-[A-F0-9]{8,16}$/.test(reference??''))return reject('task_output');
   const body=exactSubmissionBody(task.task,chat,reference);
-  const displayCode=body?.match(/^預約識別碼：([a-f0-9]{10})\n\n預約日期：\d{4}-\d{2}-\d{2}\n預約時間：\d{2}:\d{2}\n/)?.[1];
+  if(body===null)return reject('task_prompt');
+  const displayCode=body.match(/^預約識別碼：([a-f0-9]{10})\n\n預約日期：\d{4}-\d{2}-\d{2}\n預約時間：\d{2}:\d{2}\n/)?.[1];
   const created=createdTime(task.createdAt),finished=finishedTime(task.finishedAt);
-  if(!displayCode||(body.match(/^預約識別碼[：:].*$/gm)??[]).length!==1||body.includes('-----取消預約-----')||
-    (created!==null&&!Number.isFinite(created))||(finished!==null&&!Number.isFinite(finished))||
-    (created!==null&&finished!==null&&finished<created))return null;
+  if(!displayCode||(body.match(/^預約識別碼[：:].*$/gm)??[]).length!==1||body.includes('-----取消預約-----'))return reject('message_contract');
+  if(created!==null&&!Number.isFinite(created))return reject(timeFieldDetail('created',task.createdAt));
+  if(finished!==null&&!Number.isFinite(finished))return reject(timeFieldDetail('finished',task.finishedAt));
+  if(created!==null&&finished!==null&&finished<created)return reject('finished_before_created');
   return {chat,reference,displayCode,messageSha256:await relayTextSha256(body),
     createdAt:created===null?null:new Date(created).toISOString(),finishedAt:finished===null?null:new Date(finished).toISOString()};
 }
@@ -154,7 +182,7 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
       if(r?.task?.id!==id||r.task.deviceId!==deviceId)throw Error('RELAY_TASK_DEVICE_MISMATCH');
       const metrics=terminalMetrics(r.task);
       let terminalSource=null;
-      try{if(sourceOwnerId)terminalSource=await liveTerminalSource(r.task,sourceOwnerId);}catch{/* no proof; ordinary delivery unchanged */}
+      try{if(sourceOwnerId)terminalSource=await liveTerminalSource(r.task,sourceOwnerId,onSourceDiagnostic);}catch{/* no proof; ordinary delivery unchanged */}
       return {verifiedTaskId:id,terminal:r.task.terminal===true,status:r.task.status,output:r.task.output,...(metrics?{metrics}:{}),...(terminalSource?{terminalSource}:{})};
     },result=>result.terminal);
   }
@@ -583,7 +611,10 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
       if((fixed.terminalWitness!==true&&(began===null||finished===null))||
         (began!==null&&(!Number.isFinite(began)||began<earliest||began>latest))||
         (finished!==null&&(!Number.isFinite(finished)||finished<earliest||finished>latest))||
-        (began!==null&&finished!==null&&finished<began))return reject('task_time');
+        (began!==null&&finished!==null&&finished<began)){
+        try{onSourceDiagnostic?.({stage:'provider_time_detail',reason:recoveryTimeDetail(task,began,finished,earliest,latest,fixed.terminalWitness===true)});}catch{/* diagnostics never affect proof */}
+        return reject('task_time');
+      }
       if(task.output?.outcome!=='sent_observed'||task.output?.reference!==reference||task.output?.chat!==destination)return reject('task_output');
       const message=exactSubmissionBody(task.task,destination,reference);
       if(message===null)return reject('task_prompt');
