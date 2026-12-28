@@ -29,9 +29,16 @@ async function harness(slug,options={}){
    }
    let row=table==='members'?member:table==='membership_terms'?terms:table==='test_mode_settings'?{maintenance_enabled:false}:null;
    let columns='*';
+   const filters={};
    assert.ok(['members','membership_terms','membership_consents','membership_tier_settings','test_mode_settings','audit_logs','realtime_events'].includes(table),table);
-   const q={select(fields){columns=fields??'*';return q;},eq(){return q;},order(){return Promise.resolve({data:[],error:null});},
+   const q={select(fields){columns=fields??'*';return q;},eq(field,value){filters[field]=value;return q;},order(){return Promise.resolve({data:[],error:null});},
     maybeSingle(){
+     if(table==='membership_consents'){
+      if(options.consentReadError)return Promise.resolve({data:null,error:{message:'synthetic consent read failure'}});
+      const record=options.existingConsent;
+      const matches=record&&Object.entries(filters).every(([key,value])=>record[key]===value);
+      return Promise.resolve({data:matches?{id:record.id}:null,error:null});
+     }
      if(table!=='membership_terms')return Promise.resolve({data:row,error:null});
      const projected=columns==='*'?row:Object.fromEntries(columns.split(',').filter(k=>Object.hasOwn(row,k)).map(k=>[k,row[k]]));
      termsReads.push({columns,bytes:Buffer.byteLength(JSON.stringify(projected),'utf8')});
@@ -57,7 +64,8 @@ async function harness(slug,options={}){
   ...await import('../supabase/functions/_shared/monthly-tier-benefits.mjs'),
   ...await import('../supabase/functions/_shared/member-oa-registration-gate.mjs'),
   Deno:{env:{get:key=>environment[key]||''},serve(fn){endpoint=fn;}},
-  businessContext:()=>options.wrongTenant?{...tenant,id:'synthetic-shop-b'}:tenant,
+  businessContext:()=>options.wrongTenant?{...tenant,id:'synthetic-shop-b'}:
+   options.tierDisabled?{...tenant,entitlements:{membershipTierEnabled:false}}:tenant,
   businessHandler:(_name,fn)=>fn,createClient:()=>db,readJsonObject:req=>req.json(),
   resolveUserTestIdentity:async()=>null,TestModeAuthError:class extends Error{},
   verifyLineIdTokenContract:async args=>{if(args.idToken!=='synthetic-verified-id')throw args.createError(401,'AUTH_INVALID','Invalid synthetic identity');return{lineUserId:lineUser,displayName:'Synthetic',issuedAtMs:Date.now()};},
@@ -216,13 +224,45 @@ test('AC-455-CATALOGUE-002: consent required and consent read failure stop the c
  for(const [options,status,code] of [
   [{active:true,reconsent:true},403,'TERMS_RECONSENT_REQUIRED'],
   [{active:true,termsErrorAt:1},503,'TERMS_UNAVAILABLE'],
+  [{active:true,reconsent:true,consentReadError:true},503,'TERMS_UNAVAILABLE'],
  ]){
   const h=await harness('member-profile-api',options);
   const result=await h.call({action:'user.member.monthly-tier-benefits',clientType:'calendar'});
   assert.equal(result.status,status,JSON.stringify(result.body));
   assert.equal(result.body.error.code,code);
   assert.equal(result.body.data,undefined);
+  if(options.consentReadError)assert.ok(h.dbReads.includes('membership_consents'));
   assert.ok(!h.dbReads.includes('membership_tier_settings'));
+  assert.equal(h.memberWrites.length,0);
+ }
+});
+
+test('AC-455-CATALOGUE-003: only the current member and current terms consent allow tier reads',async()=>{
+ const record={id:'consent-1',member_id:'member-a',terms_id:'terms-a'};
+ for(const [existingConsent,allowed] of [
+  [{...record,member_id:'member-b'},false],
+  [{...record,terms_id:'terms-old'},false],
+  [record,true],
+ ]){
+  const h=await harness('member-profile-api',{active:true,reconsent:true,existingConsent});
+  const result=await h.call({action:'user.member.monthly-tier-benefits',clientType:'booking'});
+  assert.ok(h.dbReads.includes('membership_consents'));
+  assert.equal(h.dbReads.includes('membership_tier_settings'),allowed);
+  assert.equal(result.status,allowed?200:403,JSON.stringify(result.body));
+  if(allowed)assert.equal(result.body.data.tiers.length,4);
+  else assert.equal(result.body.error.code,'TERMS_RECONSENT_REQUIRED');
+  assert.equal(h.memberWrites.length,0);
+ }
+});
+
+test('AC-455-CATALOGUE-004: inactive membership or disabled tiers stop before terms and catalogue reads',async()=>{
+ for(const [options,code] of [[{},'MEMBERSHIP_REQUIRED'],[{active:true,tierDisabled:true},'FEATURE_DISABLED']]){
+  const h=await harness('member-profile-api',options);
+  const result=await h.call({action:'user.member.monthly-tier-benefits',clientType:'calendar'});
+  assert.equal(result.status,403,JSON.stringify(result.body));
+  assert.equal(result.body.error.code,code);
+  assert.equal(result.body.data,undefined);
+  for(const table of ['membership_terms','membership_consents','membership_tier_settings'])assert.ok(!h.dbReads.includes(table),table);
   assert.equal(h.memberWrites.length,0);
  }
 });
