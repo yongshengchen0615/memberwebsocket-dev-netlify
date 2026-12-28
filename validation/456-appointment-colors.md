@@ -15,6 +15,12 @@
 
 在 `MemberWebsocket-dev/tests/browser` 執行 `npm test -- --workers=1 -g 'AC456|AC-456|native root uses ordinary confirmed|confirmed no-show and unreviewed|AC-QUEUE-CARD|FRONTDESK_SETTINGS_HISTORY|AC505-064|AC505-083|AC505-.*[Hh]int|tier.*503|retired cancellation application|BOOKING_CANCELLATION_RETIRED'`。另跑上列預覽腳本、Node 回歸與對話框及管理摘要 DOM 案例。以候選實際執行結果、同版 CI 和獨立審查為準。真機、LINE 內建瀏覽器、讀屏與受保護 TEST 的正常身分操作仍待驗證。
 
+### 交叉審查補件　一般櫃檯的拒絕預約彈窗
+
+在 `1c89d40fbfc73e7248d48fbfd9cdcb27d7595e5c` 的一般櫃檯開啟拒絕預約，原預約卡有黃底，卻沒有「待確認」文字。先由 FRONTDESK_REJECTION_MODAL_390 及 AC-456-DESK 兩例重現。現在僅在原判定為待確認的卡內加入文字。拒絕修改預約不套用，取消、確認、送出及授權判定不變。獨立回退本增量可還原到上述版本，不涉及任何資料或歷史操作。
+
+在 `MemberWebsocket-dev/tests/browser` 執行 `npm test -- --workers=1 -g 'AC-456-DESK|FRONTDESK_REJECTION_MODAL_|AC-SHARED-STAFF-004|AC-SHARED-STAFF-006|shared workbench keeps technician tabs|FRONTDESK_390 —|FRONTDESK_1280 —' frontdesk-booking.spec.cjs shared-frontdesk-staff.spec.cjs`。合成 Chromium 11 例通過，涵蓋 320、390、768、1280 px 亮暗文字與邊框對比、Escape 返回拒絕按鈕、改單、衝突登記、共用櫃檯及權限。未用真實會員或傳送通知。一般櫃檯 app.js 與 index.html 由 92,390 增至 92,510 bytes，逐檔 gzip 等級 9 合計從 26,838 到 26,863 bytes，沒有新增請求或計時器。
+
 ---
 
 ## 歷史證據

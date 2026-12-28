@@ -733,7 +733,9 @@
   const originalEnd=String(booking.endTime||String(booking.endAt||'').slice(11,16)).slice(0,5);
   const originalDuration=Number(booking.totalDurationMinutes)||Math.round((Date.parse(booking.endAt)-Date.parse(booking.startAt))/60000);
   const original=node('section');original.className='frontdesk-original-booking';markBookingTone(original,booking);
-  original.append(node('h3','原預約資料'),node('p','預約日期：'+(bookingDate||'—')),
+  original.append(node('h3','原預約資料'));
+  if(original.dataset.bookingTone==='pending')original.append(node('strong','狀態：待確認'));
+  original.append(node('p','預約日期：'+(bookingDate||'—')),
     node('p','原預約時間：'+(originalTime||'—')+' – '+(originalEnd||'—')),
     node('p','原預約總時長：'+(Number.isFinite(originalDuration)&&originalDuration>0?originalDuration+' 分鐘':'未提供')));
   const cadenceApi=window.FrontdeskConflictCadence;

@@ -843,6 +843,7 @@ for(const width of [390,1280])test('FRONTDESK_REJECTION_MODAL_'+width+' — on-s
  await expect(phone).toBeVisible();
  await expect(phone.locator('.frontdesk-phone-date')).toContainText('2026-12-12');
   await expect(phone).toContainText('無須等待管理員審核');
+ await expect(modal.locator('.frontdesk-original-booking').getByText('狀態：待確認',{exact:true})).toBeVisible();
  await expect(modal.locator('.frontdesk-original-booking')).toContainText('原預約時間：11:00 – 12:00');
  await expect(modal.locator('.frontdesk-original-booking')).toContainText('原預約總時長：60 分鐘');
  await expect(phone.locator('input[type="date"]')).toHaveCount(0);
@@ -2582,9 +2583,28 @@ for(const deepLink of [false,true])test('AC-456-DESK '+(deepLink?'no-show deep l
  }
  await expect(card.locator('.frontdesk-badge')).toHaveText('待確認');
  await checkRecord(card,'pending',{workload:true});
+ const {checkTone}=require('./booking-tone.cjs');
+ const reject=card.getByRole('button',{name:'拒絕預約',exact:true});
+ await reject.click();
+ const original=page.getByRole('dialog').locator('.frontdesk-original-booking');
+ await expect(original.getByText('狀態：待確認',{exact:true})).toBeVisible();
+ for(const width of [320,390,768,1280]){
+  await page.setViewportSize({width,height:844});
+  for(const theme of ['light','dark']){
+   await page.evaluate(mode=>window.LumenTheme.set(mode),theme);
+   await checkTone(original,'pending','strong',theme,width);
+  }
+ }
+ await page.keyboard.press('Escape');
+ await expect(reject).toBeFocused();
  await page.locator('#frontdeskStatusTabs [data-view="modification"]').click();
  await expect(card.locator('.frontdesk-review-kind')).toHaveText('修改預約');
  await checkRecord(card);
+ await card.getByRole('button',{name:'拒絕修改預約',exact:true}).click();
+ await expect(original).toBeVisible();
+ expect(await original.getAttribute('data-booking-tone')).toBeNull();
+ await expect(original).not.toContainText('狀態：待確認');
+ await page.keyboard.press('Escape');
  await page.locator('#frontdeskStatusTabs [data-view="confirmed"]').click();
  await expect(card.locator('.frontdesk-badge')).toHaveText('已確認');
  await checkRecord(card);
