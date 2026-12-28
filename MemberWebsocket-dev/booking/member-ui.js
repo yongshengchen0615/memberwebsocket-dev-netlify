@@ -137,6 +137,14 @@
       summary.setAttribute('aria-expanded', String(expanded));
       const title = summary.querySelector('.booking-history-summary-label');
       if (title) title.textContent = expanded ? '收合預約詳細資料' : '展開預約詳細資料';
+      // Use only the two displayed header values, including the current weekday format.
+      const [date, time] = Array.from(top?.querySelectorAll(':scope > div > .member-booking-format-row > .member-booking-format-value') || [],
+        value => value.textContent.trim());
+      if (title && date && time && date !== '—' && time !== '—') {
+        summary.setAttribute('aria-label', `${title.textContent} ${date} ${time}`);
+      } else {
+        summary.removeAttribute('aria-label');
+      }
     }
     card.classList.add('booking-history-collapsible');
     card.classList.toggle('is-expanded', expanded);

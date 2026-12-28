@@ -956,3 +956,28 @@ test('shared desk shows clearly why a started booking cannot be edited without h
  await expect(future.getByRole('button',{name:'修改預約',exact:true})).toBeVisible();
  expect(fixture.requests.filter(x=>x.action==='shared-frontdesk.booking.edit.options')).toHaveLength(0);
 });
+
+test('AC-456-DESK shared staff booking tone stays inside each eligible record',async({page})=>{
+ const checkRecord=require('./validation/456-desk.cjs');
+ await page.route('https://**',r=>r.abort());
+ const fixture=await setup(page,{width:320});
+ fixture.technicianWorkspace=true;
+ fixture.techRosters={'shop-a':{business:'shop-a',storeName:'甲商家',technicians:[
+  {technicianId:vacationTech,name:'10號',newCount:1,confirmedCount:1,modificationCount:1}]}};
+ fixture.stores=[{...stores[0],canReject:true}];
+ fixture.bookings['shop-a']=[
+  booking(bookingA,'甲新約',{technicianId:vacationTech,note:'未確認爽約',participants:[{position:1,services:[{title:'合成項目'}]}]}),
+  booking(bookingB,'甲改約',{technicianId:vacationTech,reviewKind:'modification'}),
+  booking('10000000-0000-4000-8000-000000000005','甲已確認',{technicianId:vacationTech,status:'confirmed',note:'無法取消'}),
+ ];
+ await page.goto(origin+'/frontdesk-shared/?business=shop-a');
+ const card=page.locator('#bookingList .booking-card');
+ await expect(card.locator('.shared-badge')).toHaveText('待確認');
+ await checkRecord(card,'pending',{workload:true});
+ await page.locator('.frontdesk-status-tabs [data-view="modification"]').click();
+ await expect(card.locator('.shared-badge')).toHaveText('修改待確認');
+ await checkRecord(card);
+ await page.locator('.frontdesk-status-tabs [data-view="confirmed"]').click();
+ await expect(card.locator('.shared-badge')).toHaveText('已確認');
+ await checkRecord(card);
+});
