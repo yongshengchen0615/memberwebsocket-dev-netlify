@@ -528,22 +528,28 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
       const permitted=async()=>{
         if(typeof authorize!=='function'||await authorize(fixed)!==true)throw Error('RELAY_SUBMISSION_SCOPE_UNAUTHORIZED');
       };
+      // These fixed categories distinguish a failed prerequisite without recording
+      // task identity, room, prompt, booking information, timestamps or response text.
+      const reject=reason=>{try{onSourceDiagnostic?.({stage:'provider_corroboration',reason});}catch{/* diagnostics never affect proof */}return null;};
       await permitted();
-      const {task}=await call('/tasks/'+taskId,'GET',undefined,priorityReadTimeoutMs)??{};
+      let task;
+      try{({task}=await call('/tasks/'+taskId,'GET',undefined,priorityReadTimeoutMs)??{});}
+      catch(error){reject('task_read_failed');throw error;}
       await permitted();
       const began=stamp(task?.createdAt),finished=stamp(task?.finishedAt);
-      if(task?.id!==taskId||task.deviceId!==deviceId||task.ownerId!==ownerId||task.source!=='api'||
-        task.terminal!==true||task.status!=='completed'||task.succeeded!==true||
-        !(began>=earliest&&finished>=began&&finished<=latest)||task.output?.outcome!=='sent_observed'||
-        task.output?.reference!==reference||task.output?.chat!==destination||typeof task.task!=='string'||task.task.length>16000)return null;
+      if(task?.id!==taskId||task.deviceId!==deviceId||task.ownerId!==ownerId)return reject('task_identity');
+      if(task.source!=='api')return reject('task_source');
+      if(task.terminal!==true||task.status!=='completed'||task.succeeded!==true)return reject('task_terminal');
+      if(!(began>=earliest&&finished>=began&&finished<=latest))return reject('task_time');
+      if(task.output?.outcome!=='sent_observed'||task.output?.reference!==reference||task.output?.chat!==destination)return reject('task_output');
+      if(typeof task.task!=='string'||task.task.length>16000)return reject('task_prompt');
       const line='Verify the chat header and compose this exact message, then send once only: ';
       const rows=task.task.split('\n').filter(row=>row.startsWith(line));
-      if(rows.length!==1)return null;
-      let message;try{message=JSON.parse(rows[0].slice(line.length));}catch{return null;}
-      if(typeof message!=='string'||message.length>4200||!message.isWellFormed()||
-        relayTaskPrompt(destination,reference,message)!==task.task||
-        !message.startsWith(heading+'預約日期：'+bookingDate+'\n預約時間：'+startTime+'\n')||
-        (message.match(/^預約識別碼[：:].*$/gm)??[]).length!==1||message.includes('-----取消預約-----'))return null;
+      if(rows.length!==1)return reject('task_prompt');
+      let message;try{message=JSON.parse(rows[0].slice(line.length));}catch{return reject('task_prompt');}
+      if(typeof message!=='string'||message.length>4200||!message.isWellFormed()||relayTaskPrompt(destination,reference,message)!==task.task)return reject('task_prompt');
+      if(!message.startsWith(heading+'預約日期：'+bookingDate+'\n預約時間：'+startTime+'\n')||
+        (message.match(/^預約識別碼[：:].*$/gm)??[]).length!==1||message.includes('-----取消預約-----'))return reject('message_contract');
       const result={reference:replyReference,messageSha256:await relayTextSha256(message)};
       await permitted();
       return result;

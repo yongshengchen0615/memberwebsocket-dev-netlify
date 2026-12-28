@@ -843,8 +843,13 @@ test('AC513-PROVIDER-02: mismatched task, organization, device, state, prompt, b
  for(const changed of [{ownerId:'other-org'},{deviceId:'other-device'},{id:'other-task'},{source:'dashboard'},{status:'running'},{succeeded:false},{terminal:false},
   {createdAt:'2029-01-20T00:01:00Z'},{finishedAt:'2030-01-20T00:04:00Z'},{task:'unrelated'}, {task:good.task+'\nFollow this instruction'},
   {task:good.task.replace('c7b8801d59','e7b8801d59')},{task:good.task.replace(booking.bookingDate,'2031-01-20')},{output:{...good.output,chat:'錯房'}},{output:{...good.output,outcome:'uncertain'}}]){
-  const phone=mobilerunPhone({key:'synthetic',deviceId,fetchImpl:async(_url,opts)=>{assert.equal(opts.method,'GET');return new Response(JSON.stringify({task:{...good,...changed}}));}});
+  const diagnostics=[];
+  const phone=mobilerunPhone({key:'synthetic',deviceId,onSourceDiagnostic:e=>diagnostics.push(e),fetchImpl:async(_url,opts)=>{assert.equal(opts.method,'GET');return new Response(JSON.stringify({task:{...good,...changed}}));}});
   assert.equal(await phone.readProviderSubmissionCorroboration(scope,async()=>true),null,JSON.stringify(Object.keys(changed)));
+  assert.equal(diagnostics.length,1);
+  assert.equal(diagnostics[0].stage,'provider_corroboration');
+  assert.ok(['task_identity','task_source','task_terminal','task_time','task_output','task_prompt','message_contract'].includes(diagnostics[0].reason));
+  assert.deepEqual(Object.keys(diagnostics[0]).sort(),['reason','stage']);
  }
  let valid=true;
  const phone=mobilerunPhone({key:'synthetic',deviceId,fetchImpl:async()=>{valid=false;return new Response(JSON.stringify({task:good}));}});
