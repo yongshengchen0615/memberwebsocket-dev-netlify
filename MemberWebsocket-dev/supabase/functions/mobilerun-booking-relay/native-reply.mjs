@@ -531,35 +531,36 @@ export function nativeConversationIdentity(state,chat){
 // The normal OA chat and details header use different native controls.
 // Only locate a fixed, observed navigation control; callers must establish
 // a current authorized route and independently read identity after opening.
-export function nativeConversationNavTarget(state,chat,action,expectedAccount=null){
-  if(!validRelayDestination(chat)||state?.truncated===true||state?.byteTruncated===true||state?.deadTree===true)return null;
-  const view=readScreen(state,chat);if(!view)return null;
+export function nativeConversationNavTarget(state,chat,action,expectedAccount=null,onInvalid=undefined){
+  const reject=reason=>{onInvalid?.(reason);return null;};
+  if(!validRelayDestination(chat)||state?.truncated===true||state?.byteTruncated===true||state?.deadTree===true)return reject('invalid_scope_or_tree');
+  const view=readScreen(state,chat,onInvalid);if(!view)return null;
   const opening=action==='open';
-  if(!opening&&action!=='close')return null;
+  if(!opening&&action!=='close')return reject('invalid_navigation_action');
   const titles=view.nodes.filter(n=>resource(n,'header_title'));
   const statuses=view.nodes.filter(n=>resource(n,'header_oa_chat_status_bar'));
-  if(titles.length!==1||statuses.length!==1)return null;
+  if(titles.length!==1||statuses.length!==1)return reject('native_header_layout_unavailable');
   const title=titles[0],status=statuses[0];
   if(opening){
-    if(nativeConversationIdentity(state,chat)!==null||status.text!=='此官方帳號正在自動回覆訊息')return null;
-  }else if(!expectedAccount||nativeConversationIdentity(state,chat)!==expectedAccount)return null;
+    if(nativeConversationIdentity(state,chat)!==null||status.text!=='此官方帳號正在自動回覆訊息')return reject('native_oa_status_unrecognized');
+  }else if(!expectedAccount||nativeConversationIdentity(state,chat)!==expectedAccount)return reject('native_identity_mismatch');
   const id=opening?'header_button_layout':'header_up_button_bg';
   const label=opening?'Menu 按鍵':'返回';
   const cls=opening?'android.widget.FrameLayout':'android.widget.LinearLayout';
   const controls=view.nodes.filter(n=>resource(n,id)&&n.contentDescription===label);
-  if(controls.length!==1)return null;
+  if(controls.length!==1)return reject('native_control_missing_or_ambiguous');
   const c=controls[0],cb=bounded(c,view.screen),tb=bounded(title,view.screen),sb=bounded(status,view.screen);
   if(!cb||!tb||!sb||c.className!==cls||c.isClickable!==true||
     !withinViewport(view,c,cb)||!withinViewport(view,status,sb)||cb.bottom>view.screen.height*.25||
-    (opening?cb.left<view.screen.width*.75:cb.right>view.screen.width*.25))return null;
+    (opening?cb.left<view.screen.width*.75:cb.right>view.screen.width*.25))return reject('native_control_geometry_invalid');
   const headers=view.nodes.filter(n=>resource(n,'header_root')&&bounded(n,view.screen)).filter(n=>{
     const b=bounded(n,view.screen),children=descendants(n);
     return b&&withinViewport(view,n,b)&&[cb,tb,sb].every(x=>contained(x,b))&&
       [c,title,status].every(x=>children?.includes(x));
   });
-  if(headers.length!==1)return null;
+  if(headers.length!==1)return reject('native_header_container_invalid');
   const mains=view.nodes.filter(n=>resource(n,'chat_ui_main_header')&&bounded(n,view.screen));
-  if(opening?(mains.length!==1||!descendants(mains[0])?.includes(headers[0])):mains.length!==0)return null;
+  if(opening?(mains.length!==1||!descendants(mains[0])?.includes(headers[0])):mains.length!==0)return reject('native_main_header_invalid');
   return {x:Math.round((cb.left+cb.right)/2),y:Math.round((cb.top+cb.bottom)/2)};
 }
 

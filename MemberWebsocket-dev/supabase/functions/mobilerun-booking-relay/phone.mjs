@@ -57,10 +57,11 @@ function terminalMetrics(task) {
 /** @param {{key:string|undefined,deviceId:string,fetchImpl?:typeof fetch,
  * now?:(()=>number),onObservation?:((event:{stage:string,elapsedMs:number,outcome:'ok'|'error'})=>void),
  * onNativeDiagnostic?:((event:{stage:string,outcome:string,httpStatus?:number})=>void),
+ * onSourceDiagnostic?:((event:{stage:string,reason:string})=>void),
  * authorizeReplyScan?:((entry:{id:string,dispatchLease:string,chat:string,references:string[],taskId?:string})=>boolean|Promise<boolean>)|null,
  * replySubmitBudget?:((entry:{id:string,dispatchLease:string,chat:string,references:string[]})=>number|null|Promise<number|null>)|null,
  * authorizeDestination?:((entry:{id:string,destination:string,dispatchLease:string,ordinaryFormat?:boolean})=>boolean|Promise<boolean>)|null}} options */
-export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestination=null,authorizeReplyScan=null,replySubmitBudget=null,now=()=>performance.now(),onObservation,onNativeDiagnostic}) {
+export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestination=null,authorizeReplyScan=null,replySubmitBudget=null,now=()=>performance.now(),onObservation,onNativeDiagnostic,onSourceDiagnostic}) {
   if(typeof key!=='string'||!key||!DEVICE_ID.test(deviceId??''))throw Error('RELAY_PROVIDER_NOT_CONFIGURED');
   // The one-time proof records only closed enums and actual HTTP status.
   // Never emit provider bodies, URLs, device identifiers or error messages.
@@ -154,9 +155,10 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
       const replyProof=fixed.replyText!=null,observeOnly=fixed.observeOnly===true;
       if(replyProof&&(!/^[0-9a-f]{64}$/.test(fixed.conversationSha256??'')||!nativeSemanticModelTask(fixed.references[0],fixed.replyText)))return null;
       const start=now(),timeout=2000,margin=5000;
+      const emitSource=(stage,reason)=>{try{onSourceDiagnostic?.({stage,reason});}catch{/* diagnostics never affect proof */}};
       try{
         const budget=await reserve(fixed);
-        if(!Number.isSafeInteger(budget)||budget>45000||budget-Math.ceil(now()-start)<17*timeout+margin)return null;
+        if(!Number.isSafeInteger(budget)||budget>45000||budget-Math.ceil(now()-start)<17*timeout+margin){emitSource('lease_budget','insufficient');return null;}
         const deadline=start+budget;
         const request=async(path,method='GET',payload)=>{
           if(await authorize(fixed)!==true||deadline-now()<timeout+margin)throw Error('SOURCE_CONTINUITY_SCOPE_INACTIVE');
@@ -174,7 +176,7 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
             ('success' in ack&&ack.success!==true)||('ok' in ack&&ack.ok!==true)))throw Error('SOURCE_CONTINUITY_ACTION_UNCERTAIN');
         };
         const same=(a,b)=>Boolean(a&&b&&a.x===b.x&&a.y===b.y);
-        const first=await read(),opening=nativeConversationNavTarget(first,fixed.chat,'open');
+        const first=await read(),opening=nativeConversationNavTarget(first,fixed.chat,'open',null,reason=>emitSource('first_native_header',reason));
         if(!opening)return null;
         const second=await read(),secondOpening=nativeConversationNavTarget(second,fixed.chat,'open');
         if(!same(opening,secondOpening))return null;
@@ -231,7 +233,7 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
         const landed=await nativeFutureReplyJumpDigest(returned,again,after1,after2,fixed.chat,reference,fixed.replyText);
         if(!landed||landed.messageSha256!==offscreen.messageSha256||await authorize(fixed)!==true||deadline-now()<margin)return null;
         return {...landed,conversationSha256,...replyFields};
-      }catch{return null;}
+      }catch(error){emitSource('native_read',error?.message==='SOURCE_CONTINUITY_DEVICE_BUSY'?'device_not_idle':error?.message==='SOURCE_CONTINUITY_SCOPE_INACTIVE'?'scope_inactive':error?.message==='SOURCE_CONTINUITY_ACTION_UNCERTAIN'?'action_uncertain':'read_failed');return null;}
     },
     // A final confirmation additionally requires the independently observed
     // same actual reply and original from a previously sealed native source.
