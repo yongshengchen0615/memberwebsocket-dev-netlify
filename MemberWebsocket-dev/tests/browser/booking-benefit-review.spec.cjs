@@ -775,3 +775,116 @@ test('AC-952-PREP-04 an uncertain result never retransmits automatically or repl
   expect((await submit()).message).toContain(first.value);
   expect(await page.evaluate(()=>window.__writes.map(w=>w.payload.requestId))).toEqual([first.value]);
 });
+
+test('AC448-COUNT-07: offline benefit retry gates ticket use but keeps the no-benefits path on mobile',async({page})=>{
+  await setup(page,320);
+  await page.addScriptTag({path:path.join(root,'booking/booking-benefits.js')});
+  await page.evaluate(()=>{
+    window.__offline=false;
+    window.BookingSystem.bookingBenefits=async()=>{
+      if(window.__offline)throw Object.assign(Error('offline'),{code:'NETWORK_ERROR'});
+      return {items:[{kind:'event',id:'EV',selectionId:'A',title:'限定券',conditionLabel:'限指壓 60 分',selectable:true}],
+        eventTicketMaxPerDay:2,eventTicketRemaining:2};
+    };
+    window.BookingBenefits.start({},'fixture',{defer:true});
+  });
+  await page.getByRole('button',{name:'下一步：選擇優惠'}).click();
+  const modal=page.locator('#bookingBenefitModal'), use=modal.locator('#useBookingBenefitsButton');
+  const retry=modal.getByRole('button',{name:'重新載入'}), skip=modal.locator('#skipBookingBenefitsButton');
+  await modal.getByRole('checkbox').press('Space');
+  await expect(use).toBeEnabled();
+  await modal.locator('#bookingBenefitConditions summary').press('Enter');
+  await page.evaluate(()=>{window.__offline=true;window.BookingBenefits.syncNow();});
+  await expect(modal.locator('#bookingBenefitsStatus')).toContainText('重新載入');
+  await expect(modal.locator('#bookingBenefitConditionsList')).toBeVisible();
+  await expect(modal.locator('#bookingBenefitConditionsList')).toContainText('限指壓 60 分');
+  await expect(use).toBeDisabled();await expect(skip).toBeEnabled();
+  await page.evaluate(()=>window.__bookingBenefitFlowTest.confirmBooking(true));
+  expect(await page.evaluate(()=>window.__writes)).toEqual([]);
+  await skip.click();
+  await expect(modal.locator('#bookingBenefitSubmitMessage')).toContainText('fixture:');
+  expect(await page.evaluate(()=>window.__writes.map(w=>w.payload.benefits))).toEqual([[]]);
+  await expect(use).toBeDisabled();
+  await page.evaluate(()=>{
+    window.__offline=false;
+    window.BookingSystem.request=async(_config,_role,_token,action,payload)=>{
+      if(action==='user.booking.bootstrap')throw Error('offline');
+      window.__writes.push({action,payload});
+      throw Object.assign(Error('unknown'),{code:'API_RESPONSE_UNCERTAIN'});
+    };
+  });
+  await retry.press('Enter');
+  await expect(use).toBeEnabled();await expect(retry).toBeHidden();
+  await use.click();
+  await expect(modal.locator('#bookingBenefitSubmitMessage')).toContainText('目前無法確認');
+  expect(await page.evaluate(()=>window.__writes.map(w=>w.payload.benefits))).toEqual([[],[{kind:'event',id:'A'}]]);
+  // Keep the deduplication key of that uncertain write through a pending refresh.
+  const requestId=await page.evaluate(()=>window.__writes[1].payload.requestId);
+  expect(requestId).toBeTruthy();
+  await page.evaluate(()=>{
+    window.__load=window.BookingSystem.bookingBenefits;
+    window.BookingSystem.bookingBenefits=()=>new Promise(resolve=>{window.__release=()=>resolve(window.__load());});
+    window.BookingBenefits.syncNow();
+  });
+  await expect(use).toBeDisabled();
+  await page.evaluate(()=>window.__bookingBenefitFlowTest.confirmBooking(true));
+  expect(await page.evaluate(()=>window.__writes.length)).toBe(2);
+  await page.evaluate(()=>{window.__offline=true;window.__release();});
+  await expect(retry).toBeVisible();
+  await expect(use).toBeDisabled();
+  await page.evaluate(()=>{window.__offline=false;window.BookingSystem.bookingBenefits=window.__load;});
+  await retry.press('Enter');
+  await expect(use).toBeEnabled();
+  await use.click();
+  expect(await page.evaluate(()=>window.__writes[2].payload.requestId)).toBe(requestId);
+});
+
+test('AC448-COUNT-07: recovering the first read preserves a no-ticket retry ID until a real choice changes',async({page})=>{
+  await setup(page,320);
+  await page.addScriptTag({path:path.join(root,'booking/booking-benefits.js')});
+  await page.evaluate(()=>{
+    window.__reads=0;
+    window.BookingSystem.bookingBenefits=async()=>{
+      if(++window.__reads===1)throw Object.assign(Error('offline'),{code:'NETWORK_ERROR'});
+      return {items:['A','B'].map(id=>({kind:'event',id,selectionId:id,title:'活動券'+id,selectable:true})),
+        eventTicketMaxPerDay:1,eventTicketRemaining:1};
+    };
+    window.BookingSystem.request=async(_config,_role,_token,action,payload)=>{
+      if(action==='user.booking.bootstrap')throw Error('offline');
+      window.__writes.push({action,payload});
+      throw Object.assign(Error('unknown'),{code:'API_RESPONSE_UNCERTAIN'});
+    };
+    window.BookingBenefits.start({},'fixture',{defer:true});
+  });
+  await page.getByRole('button',{name:'下一步：選擇優惠'}).click();
+  const modal=page.locator('#bookingBenefitModal');
+  const retry=modal.getByRole('button',{name:'重新載入'});
+  const send=async id=>{
+    await modal.locator('#'+id).click();
+    await expect(modal.locator('#bookingBenefitSubmitMessage')).toContainText('目前無法確認');
+    return page.evaluate(()=>window.__writes.at(-1).payload);
+  };
+  await expect(retry).toBeVisible();
+  await page.evaluate(()=>window.BookingBenefits.setServiceContext(['S-TEST']));
+  await expect(retry).toBeVisible();
+  const first=await send('skipBookingBenefitsButton');
+  expect(first.requestId).toBeTruthy();expect(first.benefits).toEqual([]);
+  await retry.press('Enter');
+  await expect(modal.getByRole('checkbox')).toHaveCount(2);
+  expect(await send('skipBookingBenefitsButton')).toEqual(first);
+  await page.evaluate(()=>window.dispatchEvent(new Event('business:features-changed')));
+  await expect(modal.locator('#bookingBenefitsList')).toHaveAttribute('aria-busy','false');
+  expect(await send('skipBookingBenefitsButton')).toEqual(first);
+  const pick=id=>modal.locator('[data-booking-benefit-id="'+id+'"]').press('Space');
+  await pick('A');
+  const useA=await send('useBookingBenefitsButton');
+  expect(useA.requestId).not.toEqual(first.requestId);
+  expect(useA.benefits).toEqual([{kind:'event',id:'A'}]);
+  await pick('A');
+  await expect(modal.locator('#useBookingBenefitsButton')).toBeDisabled();
+  await pick('B');
+  const useB=await send('useBookingBenefitsButton');
+  expect(useB.requestId).not.toEqual(useA.requestId);
+  expect(useB.benefits).toEqual([{kind:'event',id:'B'}]);
+  expect(await page.evaluate(()=>[window.__reads,window.__writes.length])).toEqual([3,5]);
+});

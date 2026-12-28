@@ -1022,3 +1022,181 @@ test('AC448-COUNT-04: editing a full booking keeps all current choices removable
     assert.equal(find('E0').checked, false);
   } finally { h.close(); }
 });
+
+test('AC448-COUNT-07: a failed refresh keeps the service condition but cannot authorize another ticket or a stale submission', async () => {
+  const { database, member, today } = require('../helpers/booking-benefits-db.cjs');
+  const { loadBookingBenefits } = await import('../../supabase/functions/_shared/booking-benefits.ts');
+  let usage=0, fail=false, reads=0;
+  const h=fixture(async (_config,_token,bookingId,date)=>{
+    reads++;
+    const db=database({
+      point_tickets:[], calendar_items:[], eventDailyUsage:usage,
+      event_ticket_claims:['A','B'].map(claim_id=>({claim_id,member_id:member.id,event_ticket_id:'event',status:'claimed',administrator_issued:true})),
+      event_tickets:[{id:'event',event_ticket_id:'EV',title:'雙券',status:'active',allowed_tier_keys:['silver'],required_service_ids:['s1']}],
+      booking_services:[{id:'s1',title:'指壓 60 分',service_type:'指壓'},{id:'s2',title:'指壓 90 分',service_type:'指壓'}],
+    },fail?'booking_event_ticket_daily_usage':'');
+    // Match the generic database error code exposed by functions/api.
+    try { return await loadBookingBenefits(db,member,'silver',today,bookingId,date); }
+    catch(error) { throw Object.assign(error,{code:'DATABASE_ERROR'}); }
+  });
+  try {
+    const ui=h.w.BookingBenefits, details=h.el('bookingBenefitConditions');
+    const ticket=id=>h.el('bookingBenefitsList').querySelector('[data-booking-benefit-id="'+id+'"]');
+    const retry=h.el('bookingBenefitsRetry'),status=h.el('bookingBenefitsStatus');
+    const selected=()=>Array.from(ui.selectionPayload(),s=>s.id);
+    ui.setBookingDate(today);ui.setServiceContext(['s1']);h.start();await nextTurn();
+    ticket('A').click();details.querySelector('summary').click();
+    assert.match(details.textContent,/已選 1 張，還可選 1 張.*指壓 60 分/);
+    const previous=ticket('B');
+    fail=true;usage=1;ui.syncNow();await nextTurn();
+    assert.match(details.textContent,/指壓 60 分/);
+    assert.equal(details.hidden,false);assert.equal(details.open,true);
+    assert.doesNotMatch(details.textContent,/本次可選|還可選/);
+    assert.equal(h.el('bookingBenefitLimits').hidden,true);
+    assert.match(status.textContent,/重新載入/);
+    assert.equal(retry.classList.contains('hidden'),false);
+    assert.equal(ui.isBookingDateReady(),false);
+    assert.equal(ticket('A').checked,true);
+    assert.equal(ticket('B').disabled,true);
+    previous.checked=true;previous.dispatchEvent(new h.w.Event('change',{bubbles:true}));
+    assert.deepEqual(selected(),['A']);
+    ticket('A').click();
+    assert.deepEqual(selected(),[]);
+    assert.equal(ticket('A').disabled,true);
+    assert.match(status.textContent,/重新載入/);
+    retry.click();retry.click();await nextTurn();
+    assert.equal(reads,3);assert.equal(ui.isBookingDateReady(),false);
+    fail=false;retry.click();await nextTurn();
+    assert.equal(reads,4);assert.equal(ui.isBookingDateReady(),true);
+    assert.equal(retry.classList.contains('hidden'),true);
+    assert.match(details.textContent,/本次可選 1 張/);
+    ticket('B').click();assert.deepEqual(selected(),['B']);
+    assert.equal(ticket('A'),null);
+  }finally{h.close();}
+});
+
+test('AC448-COUNT-07: old conditions do not survive changed services, dates, revoked features or an empty recovery', async () => {
+  const item={...items[1],title:'單項券',requiredServiceIds:['s1'],conditionLabel:'限定指壓'};
+  let result={items:[item],eventTicketMaxPerDay:2,eventTicketRemaining:2}, fail=false;
+  const h=fixture(async()=>{if(fail)throw Object.assign(Error('offline'),{code:'NETWORK_ERROR'});return result;});
+  try{
+    const ui=h.w.BookingBenefits,details=h.el('bookingBenefitConditions'),retry=h.el('bookingBenefitsRetry');
+    const sync=async()=>{ui.syncNow();await nextTurn();};
+    ui.setBookingDate('2026-12-30');ui.setServiceContext(['s1']);h.start();await nextTurn();
+    h.el('bookingBenefitsList').querySelector('input').click();
+    fail=true;await sync();
+    ui.setServiceContext(['s2']);
+    assert.equal(details.hidden,true);assert.equal(ui.selectionPayload().length,0);
+    assert.equal(ui.isBookingDateReady(),false);
+    assert.equal(retry.classList.contains('hidden'),false);
+    ui.setServiceContext(['s1']);ui.setBookingDate('2026-12-31');await sync();
+    assert.doesNotMatch(details.textContent,/限定指壓/);
+    assert.equal(h.el('bookingBenefitsList').querySelector('input'),null);
+    fail=false;await sync();assert.match(details.textContent,/限定指壓/);
+    fail=true;await sync();
+    h.w.BusinessContext={allowsBenefit:kind=>kind!=='event'};
+    h.w.dispatchEvent(new h.w.Event('business:features-changed'));await nextTurn();
+    assert.doesNotMatch(details.textContent,/限定指壓/);
+    h.w.BusinessContext=undefined;fail=false;await sync();
+    assert.match(details.textContent,/限定指壓/);
+    fail=true;await sync();fail=false;result={items:[]};retry.click();await nextTurn();
+    assert.equal(details.hidden,true);assert.doesNotMatch(details.textContent,/限定指壓/);
+    assert.equal(h.el('bookingBenefits').dataset.state,'empty');
+  }finally{h.close();}
+});
+
+test('AC448-COUNT-07: access loss or a changed request scope cannot recover the previous person’s offers', async () => {
+  for(const revoked of [true,false]){
+    let fail=false, current=true;
+    const h=fixture(async()=>{if(fail)throw Object.assign(Error('offline'),{code:'NETWORK_ERROR'});return {items:[items[0]]};});
+    try{
+      h.w.BookingSystem.requestGuard=()=>()=>{if(!current)throw Object.assign(Error('scope'),{code:'REQUEST_SCOPE_CHANGED'});};
+      const ui=h.w.BookingBenefits;
+      ui.setBookingDate('2026-12-30');h.start();await nextTurn();
+      h.el('bookingBenefitsList').querySelector('input').click();
+      fail=true;ui.syncNow();
+      if(revoked)h.w.dispatchEvent(new h.w.Event('member:access-ended'));
+      else current=false;
+      await nextTurn();
+      assert.equal(h.el('bookingBenefitConditions').hidden,true);
+      assert.equal(h.el('bookingBenefitsList').childElementCount,0);
+      assert.equal(ui.selectionPayload().length,0);
+      assert.equal(ui.getItems().length,0);
+    }finally{h.close();}
+  }
+});
+
+test('AC448-COUNT-07: a partial profile does not impersonate a member switch and an explicit denial clears the old data', async () => {
+  for (const switchMember of [true,false]) {
+    let code='';
+    const h=fixture(async()=>{
+      if (code) throw Object.assign(Error('read failed'),{code});
+      return {items:[items[0]],pointTicketMaxPerRedemption:1,pointTicketRemaining:1};
+    });
+    try {
+      const ui=h.w.BookingBenefits;
+      const profile=lineUserId=>h.w.dispatchEvent(new h.w.CustomEvent('booking:member-loaded',{detail:{profile:{lineUserId}}}));
+      profile('first');ui.setBookingDate('2026-12-30');h.start();await nextTurn();
+      h.el('bookingBenefitsList').querySelector('input').click();
+      code='NETWORK_ERROR';ui.syncNow();await nextTurn();
+      profile();profile('first');
+      assert.equal(ui.selectionPayload().length,1);
+      assert.equal(ui.isBookingDateReady(),false);
+      code='';h.el('bookingBenefitsRetry').click();await nextTurn();
+      assert.equal(ui.isBookingDateReady(),true);
+      assert.equal(ui.selectionPayload().length,1);
+      code=switchMember?'NETWORK_ERROR':'BUSINESS_FORBIDDEN';
+      ui.syncNow();
+      if(switchMember)profile('second');
+      await nextTurn();
+      assert.equal(ui.getItems().length,0);
+      assert.equal(ui.selectionPayload().length,0);
+      assert.equal(h.el('bookingBenefitConditions').hidden,true);
+    } finally {h.close();}
+  }
+});
+
+test('AC448-COUNT-07: malformed and unclassified failures cannot retain private conditions', async () => {
+  for (const code of ['API_INVALID_RESPONSE',undefined]) {
+    let failed=false;
+    const h=fixture(async()=>{
+      if(failed)throw Object.assign(Error('unknown'),{code});
+      return {items:[items[0]],pointTicketMaxPerRedemption:1,pointTicketRemaining:1};
+    });
+    try {
+      const ui=h.w.BookingBenefits;
+      ui.setBookingDate('2026-12-30');h.start();await nextTurn();
+      h.el('bookingBenefitsList').querySelector('input').click();
+      failed=true;ui.syncNow();await nextTurn();
+      assert.equal(ui.getItems().length,0);
+      assert.equal(ui.selectionPayload().length,0);
+      assert.equal(h.el('bookingBenefitConditions').hidden,true);
+      assert.equal(ui.isBookingDateReady(),false);
+    }finally{h.close();}
+  }
+});
+
+test('AC448-COUNT-07: a redraw during an outstanding read does not advertise a confirmed balance',async()=>{
+  let finish;
+  const batch={items:[items[1]],eventTicketMaxPerDay:2,eventTicketRemaining:2};
+  const h=fixture(async()=>batch);
+  try{
+    const ui=h.w.BookingBenefits, details=h.el('bookingBenefitConditions');
+    ui.setBookingDate('2026-12-30');h.start();await nextTurn();
+    h.el('bookingBenefitsList').querySelector('input').click();
+    h.w.BookingSystem.bookingBenefits=()=>new Promise(resolve=>{finish=resolve;});
+    ui.syncNow();
+    h.el('bookingBenefitsList').querySelector('input').click();
+    assert.equal(ui.selectionPayload().length,0);
+    assert.match(h.el('bookingBenefitsStatus').textContent,/正在/);
+    assert.equal(h.el('bookingBenefitsList').getAttribute('aria-busy'),'true');
+    assert.equal(ui.isBookingDateReady(),false);
+    assert.equal(h.el('bookingBenefitLimits').hidden,true);
+    assert.ok(details.hidden||!details.textContent.includes('可選'));
+    finish(batch);await nextTurn();
+    assert.equal(ui.isBookingDateReady(),true);
+    assert.equal(h.el('bookingBenefitLimits').hidden,false);
+    assert.match(details.textContent,/可選 1 張/);
+    assert.equal(h.el('bookingBenefitsList').getAttribute('aria-busy'),'false');
+  }finally{h.close();}
+});
