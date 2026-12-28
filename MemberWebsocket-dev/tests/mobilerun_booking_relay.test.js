@@ -904,6 +904,10 @@ test('AC513-EXHAUSTED-DIAGNOSTIC: scoped completed-task inspection returns close
  events.length=0;read=task;let checks=0;
  assert.equal(await phone.diagnoseCompletedTaskTime(scope,ownerId,async()=>++checks===1),false);
  assert.deepEqual(events,[]);
+ const failureEvents=[];let errors=0;
+ const unavailable=mobilerunPhone({key:'synthetic',deviceId,onSourceDiagnostic:e=>failureEvents.push(e),fetchImpl:async()=>{errors++;throw Error('private provider error');}});
+ assert.equal(await unavailable.diagnoseCompletedTaskTime(scope,ownerId,async()=>true),false);
+ assert.equal(errors,1);assert.deepEqual(failureEvents,[{stage:'exhausted_task_time_detail',reason:'task_read_failed'}]);
 });
 
 test('AC513-EXHAUSTED-DIAGNOSTIC-WORKER: one authorized claim only, no recovery or notice path',async()=>{

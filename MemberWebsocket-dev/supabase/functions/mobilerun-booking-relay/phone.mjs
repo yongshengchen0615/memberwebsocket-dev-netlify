@@ -590,7 +590,7 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
       const note=(stage,reason)=>{try{onSourceDiagnostic?.({stage,reason});}catch{/* diagnostic only */}};
       let task;
       try{({task}=await call('/tasks/'+fixed.taskId,'GET',undefined,priorityReadTimeoutMs)??{});}
-      catch{return false;}
+      catch{if(await authorize(fixed)===true)note('exhausted_task_time_detail','task_read_failed');return false;}
       if(await authorize(fixed)!==true)return false;
       if(task?.id!==fixed.taskId||task.deviceId!==deviceId||task.ownerId!==ownerId){note('exhausted_task_time_detail','task_identity');return false;}
       if(task.source!=='api'||task.terminal!==true||task.status!=='completed'||task.succeeded!==true){note('exhausted_task_time_detail','task_terminal');return false;}

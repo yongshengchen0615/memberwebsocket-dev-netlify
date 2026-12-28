@@ -3171,6 +3171,8 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
    assert.equal(await diagnose('claim',device,oldJob),null,'no caller selected task');
    assert.equal(await q('select platform_private.mobilerun_llm_recovery_candidate($1,$2) v',[device,A]),null,'recovery limit unchanged');
    assert.equal(await q('select platform_private.mobilerun_llm_diagnostic_candidate($1) v',[device]),job);
+   assert.equal(await q('select platform_private.mobilerun_llm_diagnostic_dispatch_once($1) v',[device]),true,'one idle wake even if Edge gate is disabled');
+   assert.equal(await q('select platform_private.mobilerun_llm_diagnostic_dispatch_once($1) v',[device]),false,'no repeated wake if disabled/failed before claim');
    const claimed=await diagnose('claim');assert.ok(claimed.claimId);
    assert.equal(claimed.jobId,job);assert.equal(claimed.taskId,taskId);assert.ok(Date.parse(claimed.jobCreatedAt)<=Date.parse(claimed.jobSentAt));
    assert.deepEqual(Object.keys(claimed).sort(),['claimId','jobCreatedAt','jobId','jobSentAt','taskId']);

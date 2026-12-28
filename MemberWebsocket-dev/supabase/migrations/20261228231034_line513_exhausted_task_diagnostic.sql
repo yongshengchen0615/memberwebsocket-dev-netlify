@@ -2,6 +2,7 @@
 -- completed provider task once, without a phone cycle, recovery, or notice.
 -- The marker is diagnostic metadata only; no proof or booking state is made.
 alter table platform_private.mobilerun_llm_backend_original_receipts
+ add column diagnostic_dispatched_at timestamptz,
  add column diagnostic_claim_id uuid,
  add column diagnostic_claimed_at timestamptz,
  add constraint mobilerun_llm_diagnostic_pair check((diagnostic_claim_id is null)=(diagnostic_claimed_at is null));
@@ -21,6 +22,21 @@ returns uuid language sql volatile set search_path='' as $$
  order by r.recovery_attempted_at desc,j.id limit 1
 $$;
 revoke all on function platform_private.mobilerun_llm_diagnostic_candidate(uuid) from public,anon,authenticated,service_role;
+
+-- Reserve one diagnostic-only cron dispatch as well as one claim. If the
+-- Edge gate/provider config is off or the HTTP wake fails, idle cron does not
+-- keep waking the endpoint. The marker is never confirmation/source proof.
+create function platform_private.mobilerun_llm_diagnostic_dispatch_once(p_device uuid)
+returns boolean language plpgsql set search_path='' as $$
+declare target uuid;
+begin
+ target:=platform_private.mobilerun_llm_diagnostic_candidate(p_device);
+ if target is null then return false;end if;
+ update platform_private.mobilerun_llm_backend_original_receipts set diagnostic_dispatched_at=clock_timestamp()
+ where job_id=target and diagnostic_dispatched_at is null and diagnostic_claim_id is null;
+ return found;
+end $$;
+revoke all on function platform_private.mobilerun_llm_diagnostic_dispatch_once(uuid) from public,anon,authenticated,service_role;
 
 create function public.mobilerun_llm_diagnostic_worker(p_device uuid,p_action text,p_job uuid default null,p_claim uuid default null)
 returns jsonb language plpgsql security definer set search_path='' as $$
@@ -64,5 +80,5 @@ declare d text; marker text:='if public.mobilerun_relay_next_tenant() is null an
 begin
  d:=pg_get_functiondef('platform_private.mobilerun_relay_tick_when_needed()'::regprocedure);
  if length(d)-length(replace(d,marker,''))<>length(marker) then raise exception 'LINE513_DIAGNOSTIC_CRON_DRIFT';end if;
- execute replace(d,marker,'if public.mobilerun_relay_next_tenant() is null and platform_private.mobilerun_llm_hourly_due(null,false) is null and platform_private.mobilerun_llm_diagnostic_candidate(null) is null then return;end if;');
+ execute replace(d,marker,'if public.mobilerun_relay_next_tenant() is null and platform_private.mobilerun_llm_hourly_due(null,false) is null then if not platform_private.mobilerun_llm_diagnostic_dispatch_once(null) then return;end if;end if;');
 end $patch$;
