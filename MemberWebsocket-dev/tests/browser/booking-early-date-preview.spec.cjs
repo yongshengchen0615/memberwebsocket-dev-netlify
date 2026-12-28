@@ -1213,6 +1213,36 @@ test('restricted primary-only group does not invent onsite when merchant disable
  }finally{h.hold.release();}
 });
 
+test('R3 restricted primary-only tutorial explains no eligible technician and loading without enabling writes',async({page})=>{
+ const h=await fixture(page,{technicianFilter:true,requiredPrimaryDated:true,requiredEmptyWorking:true,requiredEmptyWorkingScoped:true,restrictedOnsiteDisabled:true,nativePractice:true});
+ try{
+  h.hold.release();
+  await expect.poll(()=>page.evaluate(()=>window.NativeBookingPractice?.start(()=>true))).toBe(true);
+  await page.locator('#calendarGrid [data-date="'+h.open+'"]').click();
+  await page.locator('#startDayBookingButton').click();
+  const first=page.locator('.participant-card[data-participant-index="0"]');
+  await expect(first.locator('.participant-technician-field select')).toHaveValue('tech-foot');
+  const add=first.getByRole('button',{name:'增加 腳底服務',exact:true});
+  if(!await add.isVisible())await first.locator('#servicePicker .service-category-trigger:visible').click();
+  await add.click();
+  await page.getByRole('button',{name:'增加第二位預約人'}).click();
+  const second=page.locator('.participant-card[data-participant-index="1"]');
+  await second.locator('.participant-gender-field select').selectOption('male');
+  await expect(second.locator('.participant-technician-field option[value="onsite"],.participant-technician-field option[value="tech-body"]')).toHaveCount(0);
+  const guide=page.locator('[data-booking-practice-step]');
+  await expect(guide).toContainText('沒有可服務的技師，無法預約');
+  await expect(page.locator('#submitBookingButton')).toBeDisabled();
+  await page.evaluate(date=>window.dispatchEvent(new CustomEvent('booking:date-technicians-updated',{detail:{date,technicianIds:null,selectedTechnicianIds:['tech-foot'],primaryOnlyDefault:true}})),h.open);
+  await expect(guide).toContainText('正在確認當天的技師名單');
+  await expect(page.locator('#submitBookingButton')).toBeDisabled();
+  await page.evaluate(date=>window.dispatchEvent(new CustomEvent('booking:date-technicians-updated',{detail:{date,technicianIds:['tech-foot'],selectedTechnicianIds:['tech-foot'],primaryOnlyDefault:true}})),h.open);
+  await expect(guide).toContainText('沒有可服務的技師，無法預約');
+  await page.keyboard.press('Escape');
+  await expect(guide).toHaveCount(0);
+  expect(h.requests.filter(x=>/user\.booking\.(?:group\.)?(?:create|update|cancel)/.test(x.action))).toEqual([]);
+ }finally{h.hold.release();}
+});
+
 for (const width of [320,1280]) test('AC505-031: multi-activity technician date filters split authorized choices and keep either working day ('+width+')',async({page})=>{
  await page.setViewportSize({width,height:840});
  const h=await fixture(page,{technicianFilter:true,multiPrimaryDateStaff:true});
