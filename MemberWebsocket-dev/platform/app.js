@@ -2575,6 +2575,10 @@
       settingsEpoch++;settingsRead=null;settingsForms.clear();syncSettingsForms();
       settingsFeedback.textContent='';
     }
+    function clearUnavailableTenant(tenantId){
+      unavailableTenantId=tenantId;counts.textContent='';
+      clearSettingsForms();render();
+    }
     async function refreshSettingsGrants(tenantId,{reconcile=false}={}){
       if(reconcile&&(busy||settingsRead||document.hidden||navigator.onLine===false))return;
       if(!tenantId||!panel.open||!state.idToken)return;
@@ -2627,8 +2631,7 @@
         // A suspended or expired tenant rejects the entire snapshot, including the owner.
         if((error.status===403&&error.code==='BUSINESS_FORBIDDEN')||
            (error.status===404&&error.code==='PLATFORM_TENANT_NOT_FOUND')){
-          unavailableTenantId=tenantId;counts.textContent='';
-          clearSettingsForms();render();
+          clearUnavailableTenant(tenantId);
         }
         settingsFeedback.textContent=error.message||'無法讀取 LINE 與網頁抬頭權限。';
       }finally{if(settingsRead===read)settingsRead=null;}
@@ -3085,7 +3088,12 @@
             feedback.textContent='已永久移除此商家的管理員資料。';
           }catch(error){
             if([404,409].includes(error.status)){
-              pendingPurges.delete(key);await refresh(true).catch(()=>{});
+              pendingPurges.delete(key);
+              if(!panel.open||selectedTenantId!==item.tenantId||!card.isConnected)return;
+              if(error.status===404&&error.code==='PLATFORM_APPLICATION_NOT_FOUND')removeOperatorCard();
+              else if(error.status===404&&error.code==='PLATFORM_TENANT_NOT_FOUND')clearUnavailableTenant(item.tenantId);
+              else entry.block();
+              await refresh(true);
               feedback.textContent='名單可能已更新，請重新確認後再操作。';
             }else note.textContent=error.message||'移除結果尚未確認，請重試同一操作。';
           }finally{

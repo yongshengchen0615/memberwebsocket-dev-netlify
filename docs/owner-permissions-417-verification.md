@@ -17,22 +17,23 @@
 | AC417-DIRECT-04 | 保留原申請人與共同管理員的草稿，模擬暫時無法同步、實際停用隔離商家、恢復商家，再模擬商家移除 | 503 保留修改。停用與找不到店時清除控制與草稿，切換篩選不會還原。重新取得授權後讀取最新設定 |
 | AC417-DIRECT-05 | 共同管理員甲未存草稿，拒絕篩選、關閉和 Escape。更新乙，另一視窗更新甲的抬頭，之後在甲送出時改版並停權 | 甲的 LINE 與操作保留，未改的抬頭同步。409 維持唯讀草稿，舊版無法覆寫。停權收回相應欄位 |
 | AC417-DIRECT-06 | 共同管理員更新成功後名單讀取 503 | 鎖定已送出的舊欄位，保留其他人修改。重讀只更新名單和設定，不重送授權。後續若單人遭停權，移除該人失效欄位，其餘草稿保留 |
+| AC417-PURGE | 以合成回應模擬移除版本衝突 409，名單接著 503。另驗單次 503 及 404 | 在 `607230d2` 重現衝突後仍可編輯且停在移除中。現在先鎖該列，保留草稿直到重讀。單次 503 僅由使用者以原請求編號重試。404 確認人員或商家不存在時先收回相應控制，名單重讀失敗也不會復原舊欄位 |
 | AC-637-001..008 | 共同管理員核准、修改與移除 | 只影響該人及該店 |
 
 ## 重現與修正
 
 1. 基準的三組入口均多出一次「編輯個人功能權限」。沿用原生人員展開控制與現有功能欄位。前一輪參考 [Role Table](https://codepen.io/alphardex/pen/ZEGwNVr) 的人員與角色分列，未引入外部資產或元件。
 2. 舊候選在名單讀取完成或另一人儲存後會重建整個視窗，遺失原申請人的草稿。現在保留同店同人且正在編輯的區塊，沿用原設定欄位的版本比對與合併方式。讀取回來需符合登入、店別、版本及當次請求。切換篩選或離開視窗前先確認未儲存內容。撤權與登出仍優先清除控制。
-3. 沿用原同步週期。依 Playwright 時鐘分別核對開啟、更新名單與切店三次前景讀取，再前進五秒核對一次 B 店同步。無新增計時器。用 `gzip -9nc` 量得平台主程式 77,442 → 78,716 bytes，HTML 15,095 → 15,110 bytes。
+3. 沿用原同步週期。依 Playwright 時鐘分別核對開啟、更新名單與切店三次前景讀取，再前進五秒核對一次 B 店同步。無新增計時器。用 `gzip -9nc` 量得平台主程式 77,442 → 78,736 bytes，HTML 15,095 → 15,110 bytes。
 4. 既有 AC-635-018 與 UI-456 空名單隔離測試要求篩選保留本地重繪，名單讀取要獨立於畫面元件。首版遇到 4 項失敗後，將草稿處理移回重繪函式，沿用原名單讀取與登入切換檢查，保留測試原斷言。
-5. 交叉審查基準 `6d2ad171` 中，停用商家的同步已回 403，名單卻保留 25 個按鈕與欄位。儲存另一名共同管理員也會重建尚未送出的草稿。現在只在目前商家的讀取明確回報停用或移除時清除名單，沿用原同步週期重新確認權限。名單更新保留其他人的修改，按狀態、角色及版本判斷是否沿用。複驗另抓到舊版衝突後重新啟用按鈕、切換篩選遺失共同管理員草稿，已納入 AC417-DIRECT-05。定案後的前端 gzip 相較此基準增加 526 bytes，沒有新增 API、重送或輪詢。
+5. 交叉審查基準 `6d2ad171` 中，停用商家的同步已回 403，名單卻保留 25 個按鈕與欄位。儲存另一名共同管理員也會重建尚未送出的草稿。現在只在目前商家的讀取明確回報停用或移除時清除名單，沿用原同步週期重新確認權限。名單更新保留其他人的修改，按狀態、角色及版本判斷是否沿用。複驗另抓到舊版衝突後重新啟用按鈕、切換篩選遺失共同管理員草稿，已納入 AC417-DIRECT-05。定案後的前端 gzip 相較此基準增加 546 bytes，沒有新增 API、重送或輪詢。
 
 ## 重跑與回退
 
 在 `MemberWebsocket-dev/tests/browser` 用專案鎖定的 Playwright 與 Node 22 執行下列測試。合成瀏覽器使用本機 HTTP、測試用 LINE 及隔離資料庫。
 
 ```sh
-./node_modules/.bin/playwright test merchant-workspace-v2.spec.cjs product-platform.spec.cjs --workers=1 -g 'AC-OP-GRANT-SYNC-00[123]|AC-SETTINGS-GRANT-003|Root edits only the original owner|AC417-DIRECT-0[1-6]|AC-637-001'
+./node_modules/.bin/playwright test merchant-workspace-v2.spec.cjs product-platform.spec.cjs platform-permanent-removal.spec.cjs --workers=1 -g 'AC-OP-GRANT-SYNC-00[123]|AC-SETTINGS-GRANT-003|Root edits only the original owner|AC417-DIRECT-0[1-6]|AC417-PURGE|purging one merchant operator|AC-637-001'
 ```
 
 在專案根目錄另執行 `node --test MemberWebsocket-dev/tests/integration/merchant_owner_operation_grants.cjs MemberWebsocket-dev/tests/integration/merchant_workspace_ui.cjs`，搭配完整 CI 與同版獨立審查。實機 LINE、讀屏與受保護 TEST 入口仍須另驗。合流時保留其他卡的版本參數及審閱紀錄，重新計算 platform/app.js 與 platform/index.html 的清冊指紋。回退只撤此次面板、入口版本、清冊、測試與說明的差異，保留已儲存設定。
