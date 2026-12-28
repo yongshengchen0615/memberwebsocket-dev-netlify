@@ -25,6 +25,11 @@
  let rejectionSettings={dropdownTitle:'請選擇拒絕原因',reasons:legacyRejectionReasons};
 
  const bookingReviewKind=booking=>booking?.reviewKind==='modification'?'modification':'new';
+ function markBookingTone(record,booking){
+  if(booking.status==='no_show')record.dataset.bookingTone='no_show';
+  else if(booking.status==='pending'&&!booking.cancellationPending&&bookingReviewKind(booking)==='new')
+   record.dataset.bookingTone='pending';
+ }
  const rejectionSettingsFor=booking=>bookingReviewKind(booking)==='modification'
   ?rejectionSettings.modification||{dropdownTitle:'請選擇拒絕修改原因',reasons:[]}
   :rejectionSettings;
@@ -486,9 +491,9 @@
    empty.append(node('h3',bookingView==='confirmed'?'目前沒有尚未開始的已確認預約':'目前沒有'+(window.FrontdeskTechnicianTabs?.emptyLabel(bookingView)||'待處理')+'的預約'),node('p',bookingView==='confirmed'?'完成預約確認後，可在這裡修改技師和服務項目。':bookingView==='modification'?'會員送出的待審核改單會顯示在這裡。':'新預約送達後會顯示在這裡。'));
    list.append(empty);return;
   }
-  const labels={pending:'待確認',confirmed:'已確認',rejected:'已拒絕',cancelled:'已取消',completed:'已完成'};
+  const labels={pending:'待確認',confirmed:'已確認',rejected:'已拒絕',cancelled:'已取消',completed:'已完成',no_show:'爽約'};
   for(const booking of bookings){
-   const card=node('article');card.className='frontdesk-card';
+   const card=node('article');card.className='frontdesk-card';markBookingTone(card,booking);
    const heading=node('div');heading.className='frontdesk-card-heading';
    const times=node('div');
    const date=String(booking.bookingDate||booking.startAt||'').slice(0,10);
@@ -581,13 +586,14 @@
     const group=node('section');group.className='frontdesk-history-booking';
     group.append(node('h4',label));
     if(!booking){group.append(node('p','預約資料已不存在，請聯絡管理員查看稽核紀錄。'));return group;}
+    markBookingTone(group,booking);
     const date=String(booking.bookingDate||booking.startAt||'').slice(0,10);
     const time=String(booking.startTime||String(booking.startAt||'').slice(11,16)).slice(0,5);
     const end=String(booking.endTime||String(booking.endAt||'').slice(11,16)).slice(0,5);
     const mins=Number(booking.totalDurationMinutes);
     group.append(node('p','預約日期：'+(date||'—')),node('p','預約時間：'+(time||'—')+' – '+(end||'—')));
     if(Number.isInteger(mins)&&mins>0)group.append(node('p','總時長：'+mins+' 分鐘'));
-    group.append(node('p','狀態：'+({pending:'待確認',confirmed:'已確認',rejected:'已拒絕',cancelled:'已取消'}[booking.status]||booking.status||'—')));
+    group.append(node('p','狀態：'+({pending:'待確認',confirmed:'已確認',rejected:'已拒絕',cancelled:'已取消',no_show:'爽約'}[booking.status]||booking.status||'—')));
     if(isReplacement){group.append(node('p','預約人：櫃檯人員預約'),node('p',isAdminReview?'預約來源：管理端（現場／電話預約）':'預約來源：櫃檯人員（現場／電話預約）'));}
     else{
      group.append(node('p','預約人：'+(booking.name||'—')),node('p','電話：'+((window.BookingContactPhone?.format(booking.phone) ?? booking.phone) || '—')),node('p','預約人數：'+(booking.partySize||1)+' 位'));
@@ -726,7 +732,7 @@
   const originalTime=String(booking.startTime||String(booking.startAt||'').slice(11,16)).slice(0,5);
   const originalEnd=String(booking.endTime||String(booking.endAt||'').slice(11,16)).slice(0,5);
   const originalDuration=Number(booking.totalDurationMinutes)||Math.round((Date.parse(booking.endAt)-Date.parse(booking.startAt))/60000);
-  const original=node('section');original.className='frontdesk-original-booking';
+  const original=node('section');original.className='frontdesk-original-booking';markBookingTone(original,booking);
   original.append(node('h3','原預約資料'),node('p','預約日期：'+(bookingDate||'—')),
     node('p','原預約時間：'+(originalTime||'—')+' – '+(originalEnd||'—')),
     node('p','原預約總時長：'+(Number.isFinite(originalDuration)&&originalDuration>0?originalDuration+' 分鐘':'未提供')));

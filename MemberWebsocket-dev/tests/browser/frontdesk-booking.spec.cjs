@@ -2546,3 +2546,103 @@ test('AC505-083 shared and ordinary frontdesk form accepts alternate B, then req
  expect(reads[1].map(x=>x.technicianId)).toEqual(['b']);
  expect(reads[1][0].items.map(x=>x.serviceId)).toEqual(['ordinary','restricted']);
 });
+
+for(const deepLink of [false,true])test('AC-456-DESK '+(deepLink?'no-show deep link':'authorized workspace')+' distinguishes status from instructions',async({page})=>{
+ const checkRecord=require('./validation/456-desk.cjs');
+ const tech='20000000-0000-4000-8000-000000000001',id='10000000-0000-4000-8000-000000000001';
+ const bookingViews={allowConfirmedBookings:true,allowModificationReview:true};
+ const row={id,name:'合成甲',status:'pending',updatedAt:'2099-01-01T09:00:00+08:00',startAt:'2099-01-02T10:00:00',endAt:'2099-01-02T11:00:00',
+  participants:[{position:1,technician:'10號',services:[{title:'合成服務'}],note:'無法取消'}],phone:'0900000000',note:'未確認爽約'};
+ await page.route('https://**',r=>r.abort());
+ await page.route('https://static.line-scdn.net/**',r=>r.fulfill({contentType:'text/javascript',body:
+  "window.liff={init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=> 'synthetic-staff'};"}));
+ await page.route('https://fixture.supabase.co/**',route=>{
+  const input=route.request().postDataJSON();
+  let data;
+  if(input.action==='frontdesk.public')data={name:'合成店',frontdesk:{enabled:true,liffId:'2010999999-desk'}};
+  else if(input.action==='frontdesk.bootstrap')data={staff:{status:'approved',permissionMode:'review',...bookingViews},technicianWorkspace:true,sharedStores:[]};
+  else if(input.action==='frontdesk.booking.technicians')data={business:'shop-a',storeName:'合成店',bookingViews,
+   technicians:[{technicianId:tech,name:'10號',newCount:1,confirmedCount:1,modificationCount:1}]};
+  else if(input.action==='frontdesk.booking.technician.list'){
+   data={bookings:[{...row,status:input.status==='confirmed'?'confirmed':'pending',reviewKind:input.status==='modification'?'modification':'new'}]};
+  }else if(input.action==='frontdesk.bookings'){
+   expect(input.bookingId).toBe(id);data={bookings:[{...row,status:'no_show'}]};
+  }else if(input.action==='frontdesk.sync.status')data={revision:'1',bookingViews};
+  else if(input.action==='frontdesk.history')data={items:[]};
+  else throw Error(input.action);
+  return route.fulfill({json:{ok:true,data}});
+ });
+ await page.goto(base+'/frontdesk/?business=shop-a'+(deepLink?'&bookingId='+id:''));
+ const card=page.locator('#bookings .frontdesk-card');
+ if(deepLink){
+  await checkRecord(card,'no_show');
+  await expect(card.locator('button')).toHaveCount(0);
+  await expect(card.locator('.frontdesk-badge')).toHaveText('爽約');
+  return;
+ }
+ await expect(card.locator('.frontdesk-badge')).toHaveText('待確認');
+ await checkRecord(card,'pending',{workload:true});
+ await page.locator('#frontdeskStatusTabs [data-view="modification"]').click();
+ await expect(card.locator('.frontdesk-review-kind')).toHaveText('修改預約');
+ await checkRecord(card);
+ await page.locator('#frontdeskStatusTabs [data-view="confirmed"]').click();
+ await expect(card.locator('.frontdesk-badge')).toHaveText('已確認');
+ await checkRecord(card);
+});
+
+test('AC-456-DESK history colors current bookings separately from staff actions and replacements',async({page})=>{
+ const {checkTone}=require('./booking-tone.cjs');
+ await page.emulateMedia({reducedMotion:'reduce'});
+ await page.route('https://**',route=>route.abort());
+ await page.route('https://static.line-scdn.net/**',route=>route.fulfill({contentType:'text/javascript',
+  body:'window.liff={init:async()=>{},isLoggedIn:()=>true,isInClient:()=>true,getIDToken:()=>"synthetic-manager"};'}));
+ const booking={name:'合成客人',bookingDate:'2026-11-19',startTime:'09:30',endTime:'10:30',partySize:1,
+  participants:[{position:1,technician:'10號',services:[{title:'合成項目'}]}]};
+ const item=(n,currentStatus,fields={})=>({bookingId:'10000000-0000-4000-8000-00000000000'+n,actorName:'合成櫃檯',
+  actionAt:'2026-11-18T01:30:00Z',currentStatus,booking:{...booking,status:currentStatus,...fields}});
+ const reads=[];
+ await page.route('https://fixture.supabase.co/**',route=>{
+  const {action,status,business}=route.request().postDataJSON();
+  expect(business).toBe('shop-a');
+  let data;
+  if(action==='platform.frontdesk.access')data={application:{status:'approved'},tenant:{name:'合成店',slug:business,
+   status:'active',expired:false,onboarding:{adminReady:true},features:{booking:true,frontdesk:true}}};
+  else if(action==='platform.frontdesk.get')data={version:1,frontdesk:{enabled:true,loginChannelId:'2010999999',
+   liffId:'2010999999-desk',messagingChannelId:'2010888888'},staff:[]};
+  else if(action==='platform.frontdesk.history.list'){
+   reads.push(status);
+   data={status,items:status==='confirmed'?[
+    item(1,'pending'),item(2,'no_show'),item(3,'pending',{reviewKind:'modification'}),
+    item(4,'pending',{cancellationPending:true}),item(5,'confirmed',{note:'未確認爽約'}),
+   ]:['no_show','confirmed'].map((state,i)=>({...item(i+6,'rejected'),rejectionReason:'unrecorded_phone_booking',
+    phoneBooking:{...booking,name:'合成現場預約',status:state}}))};
+  }else throw Error(action);
+  return route.fulfill({json:{ok:true,data}});
+ });
+ await page.goto(base+'/admin/frontdesk-settings/?business=shop-a');
+ const panel=page.locator('#frontdesk-history-panel'),cards=panel.locator('.frontdesk-history-card');
+ await page.getByRole('tab',{name:'確認預約'}).click();
+ await expect(cards).toHaveCount(5);
+ await expect(cards.nth(1)).toContainText('目前狀態：爽約');
+ const verify=async(record,tone)=>{
+  await expect(record).toHaveAttribute('data-booking-tone',tone);
+  for(const width of [320,390,768,1280])for(const theme of ['light','dark']){
+   await page.setViewportSize({width,height:860});
+   await page.evaluate(mode=>window.LumenTheme.set(mode),theme);
+   await checkTone(record,tone,'.frontdesk-history-state',theme,width);
+   const ink=await record.evaluate(el=>getComputedStyle(el).color);
+   await expect(record.locator('.frontdesk-history-participant p').first()).toHaveCSS('color',ink);
+  }
+ };
+ await verify(cards.nth(0).locator('.frontdesk-history-current'),'pending');
+ await verify(cards.nth(1).locator('.frontdesk-history-current'),'no_show');
+ await expect(panel.locator('[data-booking-tone]')).toHaveCount(2);
+ await expect(panel.locator('[data-booking-tone] h4')).toHaveCount(0);
+ await page.getByRole('tab',{name:'拒絕預約'}).click();
+ await expect(cards).toHaveCount(2);
+ await verify(cards.first().locator('.frontdesk-history-replacement'),'no_show');
+ await expect(panel.locator('[data-booking-tone]')).toHaveCount(1);
+ await expect(cards.first().locator('.frontdesk-history-current')).toContainText('合成客人');
+ await expect(cards.first().locator('[data-booking-tone]')).not.toContainText('合成客人');
+ expect(reads).toEqual(['confirmed','rejected']);
+});
