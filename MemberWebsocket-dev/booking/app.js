@@ -84,7 +84,12 @@
         }else if(missing.field==='gender'){
           target=card.querySelector('.participant-gender-field');text=`第2步：選擇${label}性別，才能依資格選擇技師與服務。`;
         }else if(missing.field==='technician'){
-          target=card.querySelector('.participant-technician-field');text=`第3步：選擇${label}可預約的技師，或依店家規則選擇現場安排。`;
+          target=card.querySelector('.participant-technician-field');
+          if(missing.status==='loading'||missing.status==='pending')text=`第3步：${label}：${missing.reason}`;
+          else if(missing.status==='unavailable')text=`第3步：${label}${missing.reason}目前無法繼續此筆預約教學，可調整日期或預約條件。`;
+          else if(missing.namedAvailable&&missing.onsiteAvailable)text=`第3步：選擇${label}可預約的技師，或依店家規則選擇現場安排。`;
+          else if(missing.onsiteAvailable)text=`第3步：依店家規則為${label}選擇現場安排。`;
+          else text=`第3步：選擇${label}可預約的技師。`;
         }else{
           target=card.querySelector('.service-picker-fieldset');text=`第4步：選擇服務，確認${label}的技師後，從原本項目按「增加」。`;
         }

@@ -1877,7 +1877,14 @@
       for(let index=0;index<state.partySize;index++){
         const technicianRequired=hasOnsitePolicy()||multiplePrimary()||(index===0&&requiresPrimaryForSelf());
         if(!['male','female'].includes(state.participantGenders[index]))return {index,field:'gender'};
-        if(technicianRequired&&!state.participantTechnicians[index]&&!state.participantOnsite[index])return {index,field:'technician'};
+        if(technicianRequired&&!state.participantTechnicians[index]&&!state.participantOnsite[index]){
+          const field='technician';
+          if(currentDatedRoster()?.ids===null)return {index,field,status:'loading',reason:'正在確認當天的技師名單，請稍候或重新整理。'};
+          const namedAvailable=hasSelectableTechnician(index),onsiteAvailable=onsiteOptionAllowed(index);
+          if(namedAvailable||onsiteAvailable)return {index,field,status:'available',namedAvailable,onsiteAvailable};
+          if(onsiteChoicePending(index)&&!needsPrimaryBeforeOnsite())return {index,field,status:'pending',reason:'現場安排選項待確認。若原畫面可選擇服務，請先選擇適用服務，再確認技師。'};
+          return {index,field,status:'unavailable',reason:onsiteFemaleForParticipant(index)?'沒有可服務的女性技師，無法預約。':'沒有可服務的技師，無法預約。'};
+        }
         if(!(index===0?state.primaryItems.length:state.extras[index-1]?.length))return {index,field:'service'};
       }
       return null;
