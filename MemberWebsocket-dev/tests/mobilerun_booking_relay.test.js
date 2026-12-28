@@ -884,6 +884,43 @@ test('AC513-PROVIDER-TIME-DIAGNOSTIC: failed source time contract gives closed r
  }
 });
 
+test('AC513-EXHAUSTED-DIAGNOSTIC: scoped completed-task inspection returns closed time reason only, no phone actions',async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const deviceId='10000000-0000-4000-8000-000000000098',taskId='11111111-1111-4111-8111-111111111111',ownerId='synthetic-org';
+ const scope={taskId,jobCreatedAt:'2030-01-20T00:00:00Z',jobSentAt:'2030-01-20T00:03:00Z'};
+ const task={id:taskId,deviceId,ownerId,source:'api',terminal:true,status:'completed',succeeded:true,createdAt:'2030-01-20T00:01:00',finishedAt:null,output:{outcome:'sent_observed',chat:'private chat',reference:'TEST-12345678'},task:'private prompt'};
+ const events=[];let calls=0,read=task,authorized=true;
+ const phone=mobilerunPhone({key:'synthetic',deviceId,onSourceDiagnostic:e=>events.push(e),fetchImpl:async(u,o)=>{assert.equal(o.method,'GET');assert.ok(u.endsWith('/tasks/'+taskId));calls++;return Response.json({task:read});}});
+ assert.equal(await phone.diagnoseCompletedTaskTime(scope,ownerId,async()=>false),false);
+ assert.equal(calls,0);
+ assert.equal(await phone.diagnoseCompletedTaskTime(scope,ownerId,async()=>authorized),true);
+ assert.equal(calls,1);
+ assert.ok(events.some(e=>e.stage==='exhausted_task_time_detail'&&e.reason==='finished_null'));
+ assert.ok(events.some(e=>e.stage==='terminal_source_detail'&&e.reason==='task_prompt'));
+ assert.ok(events.every(e=>Object.keys(e).sort().join(',')==='reason,stage'));
+ events.length=0;read={...task,ownerId:'private-other-owner'};
+ assert.equal(await phone.diagnoseCompletedTaskTime(scope,ownerId,async()=>true),false);
+ assert.deepEqual(events,[{stage:'exhausted_task_time_detail',reason:'task_identity'}]);
+ events.length=0;read=task;let checks=0;
+ assert.equal(await phone.diagnoseCompletedTaskTime(scope,ownerId,async()=>++checks===1),false);
+ assert.deepEqual(events,[]);
+});
+
+test('AC513-EXHAUSTED-DIAGNOSTIC-WORKER: one authorized claim only, no recovery or notice path',async()=>{
+ const {createLlmExhaustedDiagnostic}=await import('../supabase/functions/mobilerun-booking-relay/source-worker.mjs');
+ const row={jobId:'d1234567-1234-4234-8234-123456789012',claimId:'11111111-1111-4111-8111-111111111111',taskId:'b1234567-1234-4234-8234-123456789012',jobCreatedAt:'2026-12-28T17:19:00Z',jobSentAt:'2026-12-28T17:21:09Z'};
+ for(const mode of ['valid','empty','revoked','changed','invalid-owner']){
+  const calls=[];let reads=0;
+  const worker=createLlmExhaustedDiagnostic({ownerId:mode==='invalid-owner'?null:'fixture-owner',
+   call:async(a,j,c)=>{calls.push([a,j??null,c??null]);return a==='claim'?mode==='empty'?null:row:mode==='changed'?{...row,taskId:'other-task'}:mode==='revoked'?null:row;},
+   phone:{diagnoseCompletedTaskTime:async(s,owner,authorize)=>{assert.equal(owner,'fixture-owner');assert.deepEqual(s,row);if(await authorize(s)!==true)return false;reads++;return await authorize(s);}}});
+  assert.equal(await worker(),mode==='valid');
+  assert.equal(reads,mode==='valid'?1:0);
+  assert.equal(calls.length,mode==='invalid-owner'?0:mode==='empty'?1:mode==='valid'?3:2);
+  assert.ok(calls.every(([a])=>a==='claim'||a==='scope'));
+ }
+});
+
 test('AC513-TERMINAL-WITNESS-01 only the already authenticated terminal GET produces exact body evidence; optional provider times are not fabricated',async()=>{
  const {formatRelayBooking}=await load();const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
  const {createHash}=require('node:crypto');
@@ -1143,6 +1180,32 @@ test('AC513-HOURLY-EDGE-01 enabled authenticated regular tick can boot only a se
   assert.equal(resumes,enabled?1:0);
   assert.equal(calls.filter(([name])=>name==='mobilerun_llm_hourly_next_work').length,enabled?1:0);
   if(enabled)assert.ok(calls.some(([name,args])=>name==='mobilerun_llm_hourly_worker'&&args.p_action==='reserve'&&args.p_tenant===tenant&&args.p_device===MOBILERUN_TEST_DEVICE_ID&&args.p_lease===lease));
+ }
+});
+
+test('AC513-EXHAUSTED-DIAGNOSTIC-EDGE only authenticated idle TEST tick may inspect one exhausted task without phone lifecycle',async()=>{
+ const {createLlmExhaustedDiagnostic}=await import('../supabase/functions/mobilerun-booking-relay/source-worker.mjs');
+ const {MOBILERUN_TEST_DEVICE_ID}=await import('../supabase/functions/_shared/mobilerun-route-input.mjs');
+ const source=require('node:fs').readFileSync(require('node:path').join(__dirname,'../supabase/functions/mobilerun-booking-relay/index.ts'),'utf8');
+ const script=require('node:module').stripTypeScriptTypes(source.replace(/^import .*$/gm,''));
+ const row={jobId:crypto.randomUUID(),claimId:crypto.randomUUID(),taskId:crypto.randomUUID(),jobCreatedAt:'2026-12-28T17:19:00Z',jobSentAt:'2026-12-28T17:21:09Z'};
+ for(const scenario of ['enabled','disabled','unauthorized']){
+  const env={SUPABASE_URL:'https://bmwhojszsnxliekkhrka.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'mock',
+   MOBILERUN_RELAY_ENABLED:'true',MOBILERUN_RELAY_WORKER_SECRET:'synthetic-worker',MOBILERUN_API_KEY:'mock',
+   MOBILERUN_LLM_SOURCE_CAPTURE_ENABLED:'true',MOBILERUN_LLM_BACKEND_CONFIRM_ENABLED:scenario==='disabled'?'false':'true',MOBILERUN_RELAY_OWNER_ID:'fixture-owner'};
+  let handle,reads=0;const calls=[];
+  const db={rpc:async(name,args)=>{calls.push([name,args]);if(name==='mobilerun_llm_diagnostic_worker')return {data:row};return {data:null};}};
+  require('node:vm').runInNewContext(script,{
+   Deno:{env:{get:key=>env[key]},serve:fn=>{handle=fn;}},Response,crypto,TextEncoder,console:{info:()=>{},warn:()=>{},error:()=>{}},
+   MOBILERUN_TEST_DEVICE_ID,createClient:()=>db,createLlmExhaustedDiagnostic,
+   relayTick:()=>assert.fail('no phone lifecycle'),
+   mobilerunPhone:()=>({diagnoseCompletedTaskTime:async(s,o,authorize)=>{assert.equal(s.taskId,row.taskId);assert.equal(await authorize(s),true);reads++;return await authorize(s);}})
+  });
+  const request=new Request('https://test.invalid/relay',{method:'POST',headers:{'x-relay-worker':scenario==='unauthorized'?'wrong':env.MOBILERUN_RELAY_WORKER_SECRET}});
+  assert.equal((await handle(request)).status,scenario==='unauthorized'?401:204);
+  assert.equal(reads,scenario==='enabled'?1:0);
+  assert.equal(calls.filter(([n])=>n==='mobilerun_llm_diagnostic_worker').length,scenario==='enabled'?3:0);
+  assert.equal(calls.filter(([n])=>n==='platform_dispatch_booking'||n==='mobilerun_llm_recovery_worker').length,0);
  }
 });
 

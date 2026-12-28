@@ -89,3 +89,26 @@ export function createLlmPreparedRecovery({call,phone,ownerId,onDiagnostic}){
     }
   };
 }
+
+
+// No recovery, UI, or booking action: the idle signed worker may inspect
+// one server-selected already-completed task solely for closed diagnostics.
+const diagnosticFields=['jobId','claimId','taskId','jobCreatedAt','jobSentAt'];
+const diagnosticScope=x=>recoveryUuid(x?.jobId)&&recoveryUuid(x?.claimId)&&
+  typeof x.taskId==='string'&&/^[A-Za-z0-9-]{1,100}$/.test(x.taskId)&&
+  typeof x.jobCreatedAt==='string'&&typeof x.jobSentAt==='string'&&
+  Number.isFinite(Date.parse(x.jobCreatedAt))&&Number.isFinite(Date.parse(x.jobSentAt));
+export function createLlmExhaustedDiagnostic({call,phone,ownerId}){
+  return async()=>{
+    if(typeof ownerId!=='string'||!ownerId.trim()||ownerId.length>200)return false;
+    try{
+      const row=await call('claim');if(!diagnosticScope(row))return false;
+      const fixed=Object.freeze(Object.fromEntries(diagnosticFields.map(key=>[key,row[key]])));
+      const authorize=async()=>{
+        const fresh=await call('scope',fixed.jobId,fixed.claimId);
+        return diagnosticScope(fresh)&&diagnosticFields.every(key=>fresh[key]===fixed[key]);
+      };
+      return await phone.diagnoseCompletedTaskTime(fixed,ownerId,authorize)===true;
+    }catch{return false;}
+  };
+}

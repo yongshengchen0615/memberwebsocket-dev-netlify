@@ -580,6 +580,29 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
     // A future worker must compare independent native evidence and separately
     // validate a current durable binding, consent and lease before any write.
     // Never read arbitrary task IDs, log contact/message data or backfill proof.
+    // A read-only, already authorized inspection of a completed, exhausted
+    // original. The worker receives only a diagnostic boolean; no proof,
+    // raw provider response, or device/UI action leaves this method.
+    async diagnoseCompletedTaskTime(scope,ownerId,authorize){
+      const fixed=Object.freeze({...scope}),earliest=timestamp(fixed.jobCreatedAt),latest=timestamp(fixed.jobSentAt);
+      if(!TASK_ID.test(fixed.taskId??'')||typeof ownerId!=='string'||!ownerId.trim()||ownerId.length>200||
+        !Number.isFinite(earliest)||!Number.isFinite(latest)||earliest>latest||typeof authorize!=='function'||await authorize(fixed)!==true)return false;
+      const note=(stage,reason)=>{try{onSourceDiagnostic?.({stage,reason});}catch{/* diagnostic only */}};
+      let task;
+      try{({task}=await call('/tasks/'+fixed.taskId,'GET',undefined,priorityReadTimeoutMs)??{});}
+      catch{return false;}
+      if(await authorize(fixed)!==true)return false;
+      if(task?.id!==fixed.taskId||task.deviceId!==deviceId||task.ownerId!==ownerId){note('exhausted_task_time_detail','task_identity');return false;}
+      if(task.source!=='api'||task.terminal!==true||task.status!=='completed'||task.succeeded!==true){note('exhausted_task_time_detail','task_terminal');return false;}
+      const began=createdTime(task.createdAt),finished=finishedTime(task.finishedAt);
+      note('exhausted_task_time_field',Number.isFinite(began)?'created_valid':timeFieldDetail('created',task.createdAt));
+      note('exhausted_task_time_field',Number.isFinite(finished)?'finished_valid':timeFieldDetail('finished',task.finishedAt));
+      const valid=Number.isFinite(began)&&Number.isFinite(finished)&&began>=earliest&&began<=latest&&finished>=began&&finished<=latest;
+      note('exhausted_task_time_detail',valid?'time_contract_ok':recoveryTimeDetail(task,began,finished,earliest,latest,false));
+      // Report closed source-contract detail, but deliberately discard proof.
+      try{await liveTerminalSource(task,ownerId,onSourceDiagnostic);}catch{/* diagnostic only */}
+      return true;
+    },
     async readProviderSubmissionCorroboration(scope,authorize){
       if(!scope||typeof scope!=='object'||Array.isArray(scope))throw Error('RELAY_SUBMISSION_SCOPE_INVALID');
       const fixed=Object.freeze({...scope});
