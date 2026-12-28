@@ -496,6 +496,10 @@ test('AC456-KEYBOARD Tab reaches each same-day summary in both directions and re
     await require('./booking-tone.cjs').setTheme(page,theme);
     await day.click();
     await expect(close).toBeFocused();
+    // AC456-AX-02: distinguish the disclosures even without their surrounding article text.
+    for(const [id,time] of [['today','15:00'],['waiting','17:00'],['elapsed','07:00'],['missed','06:00']]){
+      await expect(row(id).locator('details.booking-history-native > summary')).toHaveAccessibleName('展開預約詳細資料 2026-10-30 '+time);
+    }
     // Firefox can tab to an overflowing region even when its default tabIndex is -1.
     expect(await records.evaluate(el=>el.scrollHeight>el.clientHeight)).toBe(true);
     await expect(records).toHaveAttribute('tabindex','-1');
@@ -513,8 +517,10 @@ test('AC456-KEYBOARD Tab reaches each same-day summary in both directions and re
     await expect(details.locator('summary').first()).toBeInViewport();
     await page.keyboard.press('Enter');
     await expect(details).toHaveAttribute('open','');
+    await expect(details.locator('summary').first()).toHaveAccessibleName('收合預約詳細資料 2026-10-30 06:00');
     await page.keyboard.press('Space');
     await expect(details).not.toHaveAttribute('open');
+    await expect(details.locator('summary').first()).toHaveAccessibleName('展開預約詳細資料 2026-10-30 06:00');
     await page.keyboard.press('Escape');
     await expect(day).toBeFocused();
     expect(await page.evaluate(()=>window.cancelCalls)).toBe(0);

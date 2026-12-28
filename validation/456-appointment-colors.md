@@ -29,6 +29,16 @@
 
 使用 Playwright 單一 worker 執行 `booking-calendar-day-records.spec.cjs --grep AC456-KEYBOARD`，分別指定 Chromium 與 Firefox。HTML 從 40,588 到 40,602 bytes，gzip 等級 9 從 9,972 到 9,974 bytes。腳本與連結引用均為 58 個，沒有新增網路請求或計時器。可單獨回退此增量，保留其他彈窗的原有鍵盤導覽。
 
+### AC456-AX-02　單獨辨識同日的預約摘要
+
+基準 `640f7114` 的會員彈窗中，四筆卡片都有正確時間與狀態，但 Chromium 無障礙樹中的四個摘要都叫「展開預約詳細資料」。在原 AC456-KEYBOARD 加入名稱檢查，第一筆即缺少日期及 15:00。整合測例也重現了含星期的日期未納入名稱。
+
+沿用原生摘要，將同張卡已顯示的日期和開始時間接在操作名稱後。畫面原文不變，無須讀取姓名或預約識別碼。若時間缺漏，重繪時移除先前的名稱，回到原文。若兩筆開始時間及日期都相同，無障礙名稱也會相同。
+
+在 `MemberWebsocket-dev/tests/browser` 執行 `npm test -- --workers=1 booking-calendar-day-records.spec.cjs --grep AC456-KEYBOARD`，核對四個時段、展開和收合、鍵盤循環及焦點還原。從 `MemberWebsocket-dev` 執行 `node --test tests/integration/booking_startup.cjs`，另核對含星期日期、時間缺漏及恢復。Chromium 141 的 390 × 844 本機合成頁面修前、修後各 39 次請求，Enter 及空白鍵切換均增加 0 次。此為瀏覽器檢查，未實測真人讀屏。
+
+會員 `booking/member-ui.js` 和 `booking/index.html` 合計由 53,789 增至 54,326 bytes，逐檔 gzip 等級 9 合計由 13,847 增至 14,030 bytes。只有會員入口的 member-ui 快取參數追加版本，管理操作清冊的來源與旅程均未變。沒有新增訂閱、計時器、查詢或資料寫入，授權、取消與通知流程不變。可單獨撤回此增量。
+
 ---
 
 ## 歷史證據
