@@ -1,4 +1,5 @@
 import {relayHeading} from './display-reference.mjs';
+import {classifyNativeReplyIntents} from './llm-reply-classifier.mjs';
 import { replyScanSpec, pendingNativeJump, verifiedReplyDecisions, nativeReviewCandidates, nativeReplyReview } from './reply.mjs';
 import { nativeOaPairDigests, nativeOaJumpTarget, nativeOaJumpDigests, nativeQuoteProof, nativeJumpProof, nativeRoomMatches, nativeDiagnosticTarget, nativeDiagnosticOriginal, nativeLlmReplyCandidates } from './native-reply.mjs';
 import { validRelayDestination } from '../_shared/mobilerun-route-input.mjs';
@@ -113,6 +114,17 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
       await idle();
       await authorized();
       return nativeLlmReplyCandidates(state,chat,references);
+    },
+    // Semantic classification is separately authorized and never commits a
+    // booking. No model is configured by default; no new endpoint is exposed.
+    async observeLlmReplyIntents(scope,authorize,authorizeModelEgress,infer){
+      const permitted=async()=>typeof authorizeModelEgress==='function'&&await authorizeModelEgress(scope)===true;
+      if(typeof infer!=='function'||!await permitted())return [];
+      const candidates=await this.observeLlmReplyCandidates(scope,authorize);
+      if(!candidates.length||!await permitted()||await authorize(scope)!==true)return [];
+      const intents=await classifyNativeReplyIntents(candidates,infer);
+      if(!await permitted()||await authorize(scope)!==true)return [];
+      return intents;
     },
     // Default to two GET-only checks in the foreground chat. Never search,
     // scroll, post a message, start a task or change the device lifecycle.

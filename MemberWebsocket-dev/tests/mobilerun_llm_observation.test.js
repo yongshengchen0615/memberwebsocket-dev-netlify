@@ -57,3 +57,15 @@ test('AC513-OBS-04: device adapter reads ready, idle, authorized phone without t
  await assert.rejects(phone.observeLlmReplyCandidates({chat:room,references:refs},async()=>++granted<3),/REPLY_OBSERVATION_UNAUTHORIZED/);
  assert.deepEqual(calls.map(([url,method])=>[url.endsWith('/ui-state'),method]),[[false,'GET'],[true,'GET']]);
 });
+test('AC513-OBS-05: actual observed replies enter the model only under separate authorization, and remain semantic intent',async()=>{
+ const {refs,preview}=await batch();const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const deviceId='a1234567-1234-4234-8234-123456789012';
+ const fetchImpl=async(url)=>new Response(JSON.stringify(url.endsWith('/ui-state')?screen([preview(0,0,'確認完成')],room):{id:deviceId,platform:'android',state:'ready',activeTaskId:null}));
+ const phone=mobilerunPhone({key:'synthetic-test-key',deviceId,fetchImpl});
+ const scope={chat:room,references:refs};let calls=0;
+ const model=async request=>{calls++;assert.deepEqual(JSON.parse(request.input),{replies:[{index:0,replyText:'確認完成'}]});return {results:[{index:0,intent:'confirmed'}]};};
+ assert.deepEqual(await phone.observeLlmReplyIntents(scope,async()=>true,async()=>false,model),[]);
+ assert.equal(calls,0);
+ assert.deepEqual(await phone.observeLlmReplyIntents(scope,async()=>true,async()=>true,model),[{reference:refs[0],intent:'confirmed'}]);
+ assert.equal(calls,1);
+});
