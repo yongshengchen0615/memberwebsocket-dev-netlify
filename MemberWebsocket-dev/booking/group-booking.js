@@ -1872,6 +1872,16 @@
     capturePracticeDraft:()=>state.editingBookingId||state.partySize!==1||state.primaryItems.length||state.extras.some(items=>items.length)||state.participantNotes.some(Boolean)||state.participantFriends.some(Boolean)||state.firstTechnicianManuallySelected?null:Object.fromEntries(practiceDraftKeys.map(key=>[key,state[key]===undefined?undefined:JSON.parse(JSON.stringify(state[key]))])),
     restorePracticeDraft:(draft,restore)=>{if(restore&&draft){Object.assign(state,draft);renderGroupControls();}else resetGroupSelection();},
     validatePracticeDraft:items=>buildParticipants(items,true),
+    // Read-only guidance; the existing controls remain the only way to change a draft.
+    practiceGuide:()=>{
+      for(let index=0;index<state.partySize;index++){
+        const technicianRequired=hasOnsitePolicy()||multiplePrimary()||(index===0&&requiresPrimaryForSelf());
+        if(!['male','female'].includes(state.participantGenders[index]))return {index,field:'gender'};
+        if(technicianRequired&&!state.participantTechnicians[index]&&!state.participantOnsite[index])return {index,field:'technician'};
+        if(!(index===0?state.primaryItems.length:state.extras[index-1]?.length))return {index,field:'service'};
+      }
+      return null;
+    },
     preparePracticeEdit:bookingId=>{if(window.NativeBookingPractice?.valid?.()){state.editingBookingId=String(bookingId);applyBookingGroup(state.editingBookingId);}},
     missingItemsHint,
     refreshRequiredFields: () => requiredScroll?.refresh(),
