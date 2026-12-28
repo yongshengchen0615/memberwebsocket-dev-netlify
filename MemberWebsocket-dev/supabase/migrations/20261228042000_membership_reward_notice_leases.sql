@@ -8,6 +8,11 @@ CREATE TABLE platform_private.membership_reward_dispatch_epochs(
 ALTER TABLE platform_private.membership_reward_dispatch_epochs ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE platform_private.membership_reward_dispatch_epochs FROM PUBLIC,anon,authenticated,service_role;
 ALTER TABLE platform_private.membership_reward_notices ADD COLUMN epoch_id uuid;
+-- A tenant can retain pending work from old epochs. Limit both lease scans
+-- to the active epoch before sorting by due time and immutable receipt.
+DROP INDEX platform_private.membership_reward_notices_ready;
+CREATE INDEX membership_reward_notices_ready ON platform_private.membership_reward_notices(tenant_id,epoch_id,scheduled_for,receipt)
+ WHERE epoch_id IS NOT NULL AND status IN ('pending','sending');
 CREATE FUNCTION platform_private.stamp_membership_reward_notice()
 RETURNS trigger LANGUAGE plpgsql SET search_path='' AS $stamp$
 BEGIN
@@ -70,7 +75,7 @@ BEGIN
  IF NOT platform_private.membership_reward_fulfillment_enabled() THEN RETURN NULL; END IF;
  SELECT * INTO t FROM platform_private.tenants WHERE id=p_tenant_id AND status='active'
   AND runtime_schema='business_'||replace(p_tenant_id::text,'-','') AND features->'membership'='true'::jsonb
-  AND (expires_at IS NULL OR expires_at>clock_timestamp());
+  AND (expires_at IS NULL OR expires_at>clock_timestamp()+interval '12 seconds');
  IF NOT FOUND THEN RETURN NULL; END IF;
  SELECT n.* INTO j FROM platform_private.membership_reward_notices n
   JOIN platform_private.membership_reward_dispatch_epochs e ON e.tenant_id=n.tenant_id AND e.epoch=n.epoch_id
@@ -98,7 +103,10 @@ BEGIN
      AND p.created_by='membership-reward-automation' AND p.minutes=$5)
   $time$,t.runtime_schema) INTO valid USING r.entry_id,req,r.member_id,j.line_user_id,r.service_minutes;
  END IF;
- IF valid IS DISTINCT FROM true THEN RETURN NULL; END IF;
+ -- The ledger check can wait. Recheck the earliest deadline immediately
+ -- before returning a sendable proof (NULL tenant expiry means unlimited).
+ IF valid IS DISTINCT FROM true OR least(j.lease_until,j.retry_until,t.expires_at)<=clock_timestamp()+interval '12 seconds'
+ THEN RETURN NULL; END IF;
  RETURN jsonb_build_object(
   'member',jsonb_build_object('id',r.member_id,'tenant_id',t.id,'status','active','membership_status','active',
     'is_test_account',false,'line_user_id',j.line_user_id),
@@ -112,19 +120,28 @@ END $read$;
 
 CREATE FUNCTION public.platform_finish_membership_reward_notice(
  p_tenant_id uuid,p_receipt uuid,p_attempt integer,p_result text
-) RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $finish$
-DECLARE at_time timestamptz:=clock_timestamp();
+) RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $finish$
+DECLARE at_time timestamptz; held_until timestamptz; cutoff timestamptz; recorded text;
 BEGIN
- IF p_result IS NULL OR p_result NOT IN ('sent','retry','uncertain','cancelled','failed') THEN RETURN false; END IF;
- -- Keep the original cutoff, channel, recipient and provider UUID. Preserve
- -- the outcome of an in-flight authorized attempt even if future work pauses.
- UPDATE platform_private.membership_reward_notices j SET lease_until=NULL,updated_at=at_time,
-   status=CASE WHEN p_result<>'retry' THEN p_result
-     WHEN j.attempt_count>=3 OR j.retry_until<=at_time+interval '72 seconds' THEN 'uncertain' ELSE 'pending' END,
-   scheduled_for=CASE WHEN p_result='retry' THEN at_time+interval '1 minute' ELSE scheduled_for END
- WHERE j.tenant_id=p_tenant_id AND j.receipt=p_receipt AND j.status='sending'
-  AND j.attempt_count=p_attempt AND j.lease_until>at_time AND j.epoch_id IS NOT NULL;
- RETURN FOUND;
+ IF p_result IS NULL OR p_result NOT IN ('sent','retry','uncertain','cancelled','failed')
+    OR p_attempt IS NULL OR p_attempt NOT BETWEEN 1 AND 3 THEN RETURN NULL; END IF;
+ -- Preserve an authorized in-flight outcome even when future work pauses.
+ -- A waiting finisher must validate the locked attempt against the clock
+ -- after the wait, never against the time at which it started waiting.
+ SELECT j.lease_until,j.retry_until INTO held_until,cutoff FROM platform_private.membership_reward_notices j
+  WHERE j.tenant_id=p_tenant_id AND j.receipt=p_receipt AND j.status='sending'
+    AND j.attempt_count=p_attempt AND j.epoch_id IS NOT NULL FOR UPDATE;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ at_time:=clock_timestamp();
+ IF held_until IS NULL OR held_until<=at_time THEN RETURN NULL; END IF;
+ -- A one-minute retry must still leave the next attempt its 12-second margin.
+ recorded:=CASE WHEN p_result<>'retry' THEN p_result
+   WHEN p_attempt>=3 OR cutoff<=at_time+interval '72 seconds' THEN 'uncertain' ELSE 'pending' END;
+ UPDATE platform_private.membership_reward_notices j SET lease_until=NULL,updated_at=at_time,status=recorded,
+   scheduled_for=CASE WHEN recorded='pending' THEN at_time+interval '1 minute' ELSE j.scheduled_for END
+  WHERE j.tenant_id=p_tenant_id AND j.receipt=p_receipt AND j.status='sending' AND j.attempt_count=p_attempt
+  RETURNING j.status INTO recorded;
+ RETURN CASE WHEN recorded='pending' THEN 'retry' ELSE recorded END;
 END $finish$;
 REVOKE ALL ON FUNCTION public.platform_claim_membership_reward_notices(uuid,integer),
  public.platform_read_membership_reward_notice(uuid,uuid,integer),

@@ -37,7 +37,8 @@ function fixture(jobs = [lease()]) {
   const scoped = { ...source, active_feature: 'membership', credentials_configured: true,
     line_config: { messagingChannelId: channelId }, credentials: { channelAccessToken: token } };
   const snapshots = new Map(jobs.map(item => [item.receipt, proof(item)]));
-  const h = { jobs, source, scoped, current: source, snapshots, calls: [], sends: [], modules: [], order: [], commits: [] };
+  const leases = new Map(jobs.map(j => [j.receipt, { attempt: j.attempt, status: 'sending' }]));
+  const h = { jobs, source, scoped, current: source, snapshots, leases, calls: [], sends: [], modules: [], order: [], commits: [] };
   const db = {
     async rpc(name, args) {
       h.calls.push({ name, args });
@@ -53,7 +54,14 @@ function fixture(jobs = [lease()]) {
       if (name === finish) {
         h.order.push('finish');
         h.commits.push(args);
-        return h.onFinish ? h.onFinish(args) : { data: true, error: null };
+        if (h.onFinish) return h.onFinish(args);
+        const held = leases.get(args.p_receipt);
+        if (held?.status !== 'sending' || held.attempt !== args.p_attempt) return { data: null };
+        const cutoff = Date.parse(snapshots.get(args.p_receipt)?.retryUntil);
+        held.status = args.p_result === 'retry'
+          ? (held.attempt === 3 || cutoff <= now + 72_000 ? 'uncertain' : 'pending')
+          : args.p_result;
+        return { data: held.status === 'pending' ? 'retry' : held.status, error: null };
       }
       throw Error('unexpected RPC');
     },
@@ -185,10 +193,10 @@ test('AC449-WORKER-05 read transport errors retain retry, terminal and explicit 
 test('AC449-WORKER-06 lost finish or stale attempt never resends, never counts success, and leaves other jobs runnable', async () => {
   const h = fixture([lease(1), lease(2), lease(3), lease(4)]);
   h.onFinish = () => {
-    if (h.commits.length === 1) return { data: false };
-    if (h.commits.length === 2) return { data: true, error: { message: token } };
+    if (h.commits.length === 1) return { data: null };
+    if (h.commits.length === 2) return { data: 'sent', error: { message: token } };
     if (h.commits.length === 3) throw Error('lost acknowledgement ' + lineUserId);
-    return { data: true };
+    return { data: 'sent' };
   };
   assert.deepEqual(await h.run(), summary({ claimed: 4, finishErrors: 3, sent: 1 }));
   assert.equal(h.sends.length, 4);
@@ -259,4 +267,31 @@ test('AC449-WORKER-10 a lost read response never confirms cancellation and later
   assert.deepEqual(h.commits.map(entry => entry.p_result), ['retry', 'sent']);
   assert.equal(h.sends[0].body.to, second.lineUserId);
   assert.equal(h.sends[0].headers.get('x-line-retry-key'), second.receipt);
+});
+
+test('AC449-WORKER-11 a 60-second cutoff counts the actual uncertain finish, never an unavailable retry', async () => {
+  const jobs = [lease(1), lease(2), lease(3), lease(4)];
+  const h = fixture(jobs);
+  const remaining = [60_000, 60_000, 72_000, 73_000];
+  jobs.forEach((j, i) => { h.snapshots.get(j.receipt).retryUntil = iso(remaining[i]); });
+  h.onPush = count => {
+    if (count === 2) throw Error('lost response');
+    return new Response(null, { status: 429 });
+  };
+  assert.deepEqual(await h.run(), summary({ claimed: 4, uncertain: 3, retry: 1 }));
+  assert.deepEqual(h.commits.map(c => c.p_result), ['retry', 'retry', 'retry', 'retry']);
+  assert.deepEqual(jobs.map(j => h.leases.get(j.receipt).status), ['uncertain', 'uncertain', 'uncertain', 'pending']);
+  assert.equal(h.sends.length, 4);
+});
+
+test('AC449-WORKER-12 unconfirmed or incompatible finishes cannot report success or override the attempt', async () => {
+  for (const [status, recorded] of [[429, 'sent'], [429, 'failed'], [200, 'retry'], [200, 'uncertain'],
+    [200, 'pending'], [200, true], [200, false], [200, null], [200, {}], [403, 'sent']]) {
+    const h = fixture();
+    h.onPush = () => new Response(null, { status, headers: { 'x-line-request-id': id(501) } });
+    h.onFinish = () => ({ data: recorded });
+    assert.deepEqual(await h.run(), summary({ claimed: 1, finishErrors: 1 }));
+    assert.equal(h.sends.length, 1);
+    assert.equal(h.commits.length, 1);
+  }
 });
