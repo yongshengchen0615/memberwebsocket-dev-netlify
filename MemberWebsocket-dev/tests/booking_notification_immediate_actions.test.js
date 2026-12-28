@@ -40,3 +40,18 @@ test('AC-LINE-003: eligible notifications register asynchronous wake without wai
  complete();
  await Promise.all(pending);
 });
+
+test('AC-513-NOTICE-01: only a trusted newly committed confirmation wakes the existing tenant outbox',async()=>{
+ const {wakeCommittedReplyConfirmation}=await import(modulePath);
+ const calls=[];
+ const context={id:'verified-tenant'};
+ const receipt={tenantId:'verified-tenant',bookingId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',noticeId:'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',status:'confirmed',newlyCommitted:true};
+ const dispatch=async id=>{calls.push(id);return {data:true};};
+ assert.equal(await wakeCommittedReplyConfirmation({context,receipt,dispatch}),true);
+ assert.deepEqual(calls,['verified-tenant']);
+ for(const invalid of [null,{...receipt,status:'pending'},{...receipt,newlyCommitted:false},{...receipt,tenantId:'other'},{...receipt,noticeId:null},{...receipt,recipient:'forged-recipient'}]){
+  assert.equal(await wakeCommittedReplyConfirmation({context,receipt:invalid,dispatch}),false);
+ }
+ assert.deepEqual(calls,['verified-tenant']);
+ assert.equal(await wakeCommittedReplyConfirmation({context,receipt,dispatch:async()=>{throw new Error('offline');}}),false);
+});
