@@ -826,3 +826,32 @@ test('AC449: an updated leave roster or a closed feature is an actionable save e
     await assert.rejects(handler.handleAction(db,identity,'admin.calendar-items.save',{calendarItem}),{code,status});
   }
 });
+
+test('AC449-read-04 event activity read keeps joined member and terms checks without bootstrap issuance',async()=>{
+ const action='user.event.member-activities';
+ const shop={id:'11111111-1111-4111-8111-111111111111',slug:'fixture-shop',status:'active',runtime_schema:'business_'+'1'.repeat(32),features:{events:true,calendar:true}};
+ const body={business:shop.slug,action,view:'member-profile-only',clientType:'event'};
+ const context=api(shop),db=database();
+ assert.equal(context.clientTypeForAction(action),'event');
+ const {profile}=await context.handleAction(db,identity,action,body);
+ assert.equal(profile.lineUserId,identity.lineUserId);
+ assert.deepEqual(Object.keys(profile).sort(),['birthday','lineUserId','tierKey']);
+ assert.deepEqual(db.writes,[]);
+ const unknown=database({rows:{members:[]}});
+ await assert.rejects(context.handleAction(unknown,identity,action,body),{code:'MEMBERSHIP_REQUIRED'});
+ assert.deepEqual(unknown.writes,[]);
+ const inactive=database({rows:{members:[{...member,status:'disabled'}]}});
+ await assert.rejects(context.handleAction(inactive,identity,action,body),{code:'MEMBER_DISABLED'});
+ assert.deepEqual(inactive.writes,[]);
+ assert.equal(db.calls.filter(c=>c.table==='membership_tier_settings').length,1);
+ assert.ok(!db.calls.some(c=>['event_tickets','event_ticket_claims','calendar_items'].includes(c.table)||(c.args&&c.table!=='member_service_minute_totals')));
+ for(const change of [{slug:'other'},{features:{events:true}},{features:{calendar:true}}]){
+   const rejectDb=database();
+   await assert.rejects(api({...shop,...change}).handleAction(rejectDb,identity,action,body),{code:'FEATURE_DISABLED'});
+   assert.equal(rejectDb.calls.length,0);
+ }
+ const rejectDb=database();
+ context.hasCurrentTermsConsent=async()=>false;
+ await assert.rejects(context.handleAction(rejectDb,identity,action,body),{code:'TERMS_RECONSENT_REQUIRED'});
+ assert.ok(!rejectDb.calls.some(c=>c.table==='membership_tier_settings'));
+});

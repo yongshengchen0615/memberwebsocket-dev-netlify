@@ -260,6 +260,10 @@ async function verifyWithCoreApi(
       action: body.action, clientType: body.clientType, business: body.business,
       idToken: body.idToken, testSessionToken: body.testSessionToken, browserKey: body.browserKey,
       view: "member-profile-only",
+      // serveBusiness removes transport metadata from the JSON body.
+      // Core must check the original event page's idle marker on this read.
+      ...(body.action === 'user.event.member-activities'
+        ? {portalIdle:businessContext()?.portalIdleRequest?.input} : {}),
     }),
   });
   const verifiedText = await verifiedResponse.text();
@@ -295,10 +299,18 @@ serveBusiness('member-calendar-api',async (request: Request) => {
     }
 
     const action = asText(body.action, 80);
-    if (!["user.calendar.bootstrap", "user.calendar.date.details"].includes(action)) {
+    const activityTab = action === 'user.event.member-activities';
+    if (!activityTab && !["user.calendar.bootstrap", "user.calendar.date.details"].includes(action)) {
       return reply(origin, { ok:false,status:404,error:{ code:"ACTION_NOT_FOUND",message:"不支援的會員日曆操作。" } }, 404);
     }
-    if (asText(body.clientType, 20) !== "calendar") {
+    if (activityTab) {
+      if (body.action !== action || body.clientType !== 'event')
+        return reply(origin, {ok:false,status:400,error:{code:"CLIENT_TYPE_MISMATCH",message:"請從優惠券入口開啟會員活動。"}},400);
+      const shop = businessContext();
+      if (!shop?.slug || body.business !== shop.slug || shop.features?.events !== true || shop.features?.calendar !== true)
+        return reply(origin, {ok:false,status:403,error:{code:"FEATURE_DISABLED",message:"此商家未開放優惠券與會員活動。"}},403);
+    }
+    if (!activityTab && asText(body.clientType, 20) !== "calendar") {
       return reply(origin, { ok:false,status:400,error:{ code:"CLIENT_TYPE_MISMATCH",message:"此入口無法執行這項操作，請使用正確的入口。" } }, 400);
     }
     if (!asText(body.idToken, 10_000) && !asText(body.testSessionToken, 200)) {
@@ -336,7 +348,7 @@ serveBusiness('member-calendar-api',async (request: Request) => {
         .in("status", ["active", "targeted"])
         .order("starts_on", { ascending:true })
         .order("created_at", { ascending:true }),
-      db.from("event_tickets")
+      activityTab ? {data:[],error:null} : db.from("event_tickets")
         .select("id,event_ticket_id,allowed_tier_keys,visibility_policy")
         .eq("status", "active")
         .is("deleted_at", null)
@@ -352,6 +364,16 @@ serveBusiness('member-calendar-api',async (request: Request) => {
 
     const memberBirthdayMonth = birthdayMonth(profile.birthday);
     const rows = (result.data || []).filter((row:any) => {
+      // Keep holidays until the existing display rules have split the ranges.
+      if (activityTab && row.item_type !== 'holiday') {
+        if (row.item_type !== 'event' || row.source_event_ticket_id) return false;
+        if (row.link_url) {
+          try {
+            const link = new URL(row.link_url, 'https://calendar.invalid/');
+            if (link.searchParams.get('source') === 'event-ticket-calendar') return false;
+          } catch { return false; }
+        }
+      }
       const audienceType = asText(row.audience_type || "all", 30);
       if (row.status === "targeted" && audienceType !== "birthday_month") return false;
       if (audienceType !== "birthday_month") return row.status === "active";
@@ -397,6 +419,7 @@ serveBusiness('member-calendar-api',async (request: Request) => {
     };
     items=items.flatMap(visibility);
     items = applyCalendarDisplayRules(items);
+    if (activityTab) return reply(origin, {ok:true,status:200,data:{items:items.filter(item=>item.itemType === 'event')}},200);
 
     if (action === "user.calendar.date.details") {
       const date = asText(body.date, 10);

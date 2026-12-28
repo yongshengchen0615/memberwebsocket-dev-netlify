@@ -293,6 +293,7 @@ function clientTypeForAction(action: string): ClientType {
   if (presence) return presence.clientType;
   if (action === "user.member.bootstrap" || action === "user.member.profile.save" || action === "user.member.terms.accept") return "member";
   if (action === "user.pointcard.bootstrap" || action === "user.pointcard.detail" || action.startsWith("user.pointcard.ticket.")) return "points";
+  if (action === "user.event.member-activities") return "event";
   if (action === "user.event.bootstrap" || action === "user.event.ticket.detail" || action.startsWith("user.event.ticket.")) return "event";
   if (action === "user.calendar.bootstrap" || action === "user.calendar.date.details") return "calendar";
   if (action === "user.booking.benefits" || action === "user.booking.event-ticket.claim") return "booking";
@@ -568,7 +569,11 @@ async function ensureMember(supabase: SupabaseClient, identity: { lineUserId: st
 
 async function requireJoinedMember(supabase: SupabaseClient, identity: { lineUserId: string; displayName: string; pictureUrl?: string }): Promise<any> {
   const member = await ensureMember(supabase,identity);
-  if (member.membership_status !== "active") throw new ApiError(403,"MEMBERSHIP_REQUIRED","請先完成會員加入後再使用此功能。");
+  return checkedMembership(supabase,member);
+}
+
+async function checkedMembership(supabase: SupabaseClient, member: any): Promise<any> {
+  if (member?.membership_status !== "active") throw new ApiError(403,"MEMBERSHIP_REQUIRED","請先完成會員加入後再使用此功能。");
   if (member.status !== "active") throw new ApiError(403,"MEMBER_DISABLED","此會員目前已停用。");
   if (!(await hasCurrentTermsConsent(supabase, member.id))) throw new ApiError(403, "TERMS_RECONSENT_REQUIRED", "請先至會員卡同意新版條款。");
   return member;
@@ -2732,6 +2737,20 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
     }
   }
 
+  if (action === "user.event.member-activities") {
+    // Only a verified event client can request the profile behind this tab.
+    // Never call eventBootstrap here: it can issue tickets.
+    const shop = businessContext();
+    if (!shop?.slug || body.business !== shop.slug || shop.features?.events !== true || shop.features?.calendar !== true)
+      throw new ApiError(403,"FEATURE_DISABLED","此商家未開放優惠券與會員活動。");
+    // A tab switch must not provision a membership or update login metadata.
+    const {data,error} = await supabase.from("members")
+      .select("id,line_user_id,status,membership_status,birthday").eq("line_user_id",identity.lineUserId).maybeSingle();
+    if (error) throw mapDatabaseError(error);
+    const member = await checkedMembership(supabase,data);
+    const {lineUserId,birthday,tierKey} = await profileFor(supabase,member,tierSettings(supabase,"profile"));
+    return {profile:{lineUserId,birthday,tierKey}};
+  }
   if (action.startsWith("user.event.")) {
     const member = await requireJoinedMember(supabase,identity);
     if (action === "user.event.bootstrap") return await eventBootstrap(supabase,member);
@@ -3386,6 +3405,8 @@ async function handleRequest(request: Request): Promise<Response> {
     const testSessionToken = asText(body.testSessionToken,200);
     if (!action) throw new ApiError(400,"INVALID_ACTION","無法辨識此操作，請重新整理後再試。");
     const clientType = clientTypeForAction(action);
+    if (action === "user.event.member-activities" && (body.action !== action || body.clientType !== "event"))
+      throw new ApiError(400,"CLIENT_TYPE_MISMATCH","請從優惠券入口開啟會員活動。");
     if (requestedClientType && requestedClientType !== clientType) throw new ApiError(400,"CLIENT_TYPE_MISMATCH","此入口無法執行這項操作，請使用正確的入口。");
     if (!idToken && !(testSessionToken && clientType !== "admin")) throw new ApiError(401,"AUTH_REQUIRED","需要 LINE 登入。");
 

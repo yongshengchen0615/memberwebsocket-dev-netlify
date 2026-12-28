@@ -23,7 +23,8 @@ function projectCalendarRows(calendarRows = [], tickets = [], profile = { tierKe
     'result', 'eventTicketsResult', 'bookingServicesResult', 'tierSettingsResult', 'profile', 'birthdayMonth', 'asText',
     'calendarClient', 'decorateTierEligibility', 'activityUsageLabels', 'parseIsoDate', 'URL', 'completeBookingServiceTypes',
     'AUTO_ACCENT', 'resolveOfferAccent', 'offerAccentMode', 'offerTierStyleKey',
-    projection + '\nreturn { items, ongoingTickets };'
+    // This fixture exercises the unchanged native calendar, including mirrors.
+    'const activityTab = false;\n' + projection + '\nreturn { items, ongoingTickets };'
   );
   const asText = (value, max = 1000) => String(value ?? '').trim().slice(0, max);
   const tierSettingsResult = { data: [

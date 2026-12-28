@@ -7,6 +7,9 @@ export const businessFeatures=['membership','points','events','calendar','integr
 const benefitFeature=kind=>({points:'points',event:'events',calendar:'calendar'})[String(kind||'').trim().toLowerCase()];
 const disabled=()=>Object.assign(Error('總管理員尚未核准這項功能，請聯絡總管理員。'),{code:'FEATURE_DISABLED',status:403});
 function primaryFeatures(action,body={}) {
+ // The ticket surface keeps its own login channel. Both grants are required
+ // even for the profile-only verification forwarded by the calendar reader.
+ if(action==='user.event.member-activities')return ['events','calendar'];
  if(directEventAwardActions.has(action))return ['membership','events'];
  if(action==='admin.sync.status')return [];
  const sync=/^user\.(member|points|event|calendar|booking)\.sync\.status$/.exec(action);

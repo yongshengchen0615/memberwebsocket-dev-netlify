@@ -19,7 +19,7 @@ function coreSlice({denied=false}={}){
  });
  return {calls,run:(action,body)=>implementation({},profile,action,body)};
 }
-async function edge({deny=false,holdCalendar=false,calRows=[row],services=[],catalogCount=services.length}={}){
+async function edge({business=null,deny=false,holdCalendar=false,calRows=[row],services=[],catalogCount=services.length}={}){
  let run,release;const dbCalls=[],upstream=[],cols=new Map();
  const pending=new Promise(r=>{release=r;});
  const db={from(table){
@@ -31,7 +31,7 @@ async function edge({deny=false,holdCalendar=false,calRows=[row],services=[],cat
  const {AUTO_ACCENT,offerAccentMode,offerTierStyleKey,resolveOfferAccent}=await import('../supabase/functions/_shared/offer-accent.mjs');
  const {completeBookingServiceTypes,compactBookingConditionNames}=await import('../supabase/functions/_shared/booking-condition-category-labels.mjs');
  const ctx={completeBookingServiceTypes,compactBookingConditionNames,URL,Date,Response,TextEncoder,console,AUTO_ACCENT,offerAccentMode,offerTierStyleKey,resolveOfferAccent,
-  tierVisibility:()=>({visible:true,tierEligible:true}),businessContext:()=>null,
+  tierVisibility:vm.runInNewContext(stripTypeScriptTypes(source('_shared/tier-visibility.ts').replace(/^export /gm,''))+'\ntierVisibility'),businessContext:()=>business,
   businessEnv:key=>({SUPABASE_URL:'https://fixture.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'synthetic-server-only'})[key]||'',
   serveBusiness(_name,fn){run=fn;},createClient(){return db;},
   loadVisibilityPolicy(){dbCalls.push('policy');return 'eligible_only';},
@@ -93,4 +93,58 @@ test('calendar Edge abbreviates complete types but retains individual titles if 
  const incomplete=await (await edge({calRows,services,catalogCount:3})).call();
  assert.equal(incomplete.status,200);
  assert.deepEqual((await incomplete.json()).data.items[0].usageConditionLabels,['需預約所有指定項目：指壓60分、指壓90分']);
+});
+
+const offerRead = 'user.event.member-activities';
+const shop449 = {slug:'fixture-shop',id:'11111111-1111-4111-8111-111111111111',status:'active',
+ runtime_schema:'business_'+'1'.repeat(32),features:{events:true,calendar:true}};
+test('AC449-read-01 both merchant grants are mandatory, the event channel stays primary',()=>{
+ const {actionFeatures,assertBusinessAction}=require('../supabase/functions/_shared/business-policy.mjs');
+ assert.deepEqual(actionFeatures(offerRead),['events','calendar']);
+ for (const features of [{events:true},{calendar:true},{events:true,calendar:'true'},{}])
+  assert.throws(()=>assertBusinessAction({...shop449,features},offerRead,{features:shop449.features}),{code:'FEATURE_DISABLED'});
+ assert.doesNotThrow(()=>assertBusinessAction(shop449,offerRead));
+});
+test('AC449-read-02 activity tab uses one authorized event profile and omits ticket mirrors and history', async()=>{
+ const event={...row,item_type:'event',starts_on:'2026-12-04',calendar_item_id:'real',title:'會員活動'};
+ const marker={operation:'check',pageId:'test-only'};
+ const e=await edge({business:{...shop449,portalIdleRequest:{input:marker}},calRows:[row,event,
+  {...event,calendar_item_id:'mirror',source_event_ticket_id:'private'},
+  {...event,calendar_item_id:'legacy',link_url:'?source=event-ticket-calendar'},
+  {...event,calendar_item_id:'off',starts_on:row.starts_on},
+  {...event,calendar_item_id:'higher',allowed_tier_keys:['platinum']},
+  {...event,calendar_item_id:'preview',allowed_tier_keys:['platinum'],visibility_policy:'higher_preview'},
+  {...event,calendar_item_id:'split',starts_on:'2026-12-01',ends_on:'2026-12-04'},
+  {...event,calendar_item_id:'old-link',link_url:'https://example.test/event/?source=event-ticket-calendar&eventTicketId=t'},
+  {...event,calendar_item_id:'not-birthday',status:'targeted',audience_type:'birthday_month',audience_month:2},
+  {...event,calendar_item_id:'birthday',status:'targeted',audience_type:'birthday_month',audience_month:12}]});
+ const r=await e.call(offerRead,{clientType:'event'});
+ assert.equal(r.status,200);
+ const {data}=await r.json();
+ assert.deepEqual(data.items.map(x=>x.calendarItemId),['real','preview','split','split','birthday']);
+ assert.equal(data.items[1].locked,true);
+ assert.deepEqual(data.items.slice(2,4).map(x=>[x.startsOn,x.endsOn]),[['2026-12-01','2026-12-02'],['2026-12-04','']]);
+ assert.deepEqual(Object.keys(data),['items']);
+ assert.equal(e.upstream.length,1);
+ assert.equal(e.upstream[0].clientType,'event');
+ assert.equal(e.upstream[0].action,offerRead);
+ assert.deepEqual(e.upstream[0].portalIdle,marker);
+ assert.equal(e.upstream[0].view,'member-profile-only');
+ assert.deepEqual(e.dbCalls.sort(),['booking_services','calendar_items','membership_tier_settings','policy']);
+});
+test('AC449-read-03 failed authorization, stale shops and disabled features never load activity data',async()=>{
+ for (const business of [null,{...shop449,slug:'other'},...['events','calendar'].map(key=>({...shop449,features:{...shop449.features,[key]:false}}))]){
+  const e=await edge({business});
+  assert.equal((await e.call(offerRead,{clientType:'event',features:shop449.features})).status,403);
+  assert.deepEqual(e.upstream,[]);
+  assert.deepEqual(e.dbCalls,[]);
+ }
+ const e=await edge({business:shop449,deny:true});
+ for(const clientType of ['calendar','event ','',null])
+  assert.equal((await e.call(offerRead,{clientType})).status,400);
+ assert.equal((await e.call(offerRead+' ',{clientType:'event'})).status,400);
+ assert.equal((await e.call(a,{clientType:'event'})).status,400);
+ assert.equal((await e.call(offerRead,{clientType:'event'})).status,403);
+ assert.equal(e.upstream.length,1);
+ assert.deepEqual(e.dbCalls,[]);
 });

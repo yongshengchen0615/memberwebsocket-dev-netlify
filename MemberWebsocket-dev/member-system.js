@@ -41,7 +41,7 @@
   const READ_ACTIONS = new Set([
     'user.member.bootstrap', 'user.member.monthly-tier-benefits', 'user.member.oa.check',
     'user.pointcard.bootstrap', 'user.pointcard.detail', 'user.pointcard.booking-selections.detail',
-    'user.event.bootstrap', 'user.event.ticket.detail', 'user.event.booking-selections.detail',
+    'user.event.bootstrap', 'user.event.ticket.detail', 'user.event.booking-selections.detail', 'user.event.member-activities',
     'user.calendar.bootstrap', 'user.calendar.date.details', 'user.booking.benefits',
     'admin.bootstrap', 'admin.terms.list', 'admin.members.list', 'admin.members.presence.list',
     'admin.member-records.list', 'admin.pointcards.list', 'admin.event-tickets.list',
@@ -542,7 +542,8 @@
     if (clientType === 'member' && (action === 'user.member.bootstrap' || action === 'user.member.monthly-tier-benefits' || action === 'user.member.profile.save' || action === 'user.member.phone.send' || action === 'user.member.terms.accept' || action === 'user.member.card.open' || action === 'user.member.invitation.claim' || action === 'user.member.oa.check')) {
       return String(config.supabaseUrl || '').replace(/\/$/, '') + '/functions/v1/member-profile-api';
     }
-    if (clientType === 'calendar' && (action === 'user.calendar.bootstrap' || action === 'user.calendar.date.details')) {
+    if ((clientType === 'event' && action === 'user.event.member-activities') ||
+        (clientType === 'calendar' && (action === 'user.calendar.bootstrap' || action === 'user.calendar.date.details'))) {
       return String(config.supabaseUrl || '').replace(/\/$/, '') + '/functions/v1/member-calendar-api';
     }
     return String(config.supabaseFunctionUrl || '').trim();
