@@ -10,6 +10,7 @@
   };
   let profile = null, saving = false, uncertain = false, sentPhone = '', sending = false, opener = null;
   let practice = null;
+  let hasLegacyControls = false;
   const workingProfile = () => practice?.sample || profile;
   // Only the editable fields are synthetic. SMS rules follow the live profile.
   const smsPolicyKey = () => {
@@ -45,7 +46,7 @@
   }
   const invalidPractice = () => { if(practice&&!practiceValid()){stopPractice(false);return true;}return false; };
   const normalize = phone => window.MemberPhone?.normalizeStored?.(phone) || String(phone || '').trim();
-  const phoneValue = () => $('allProfilePhoneFields').classList.contains('hidden')
+  const phoneValue = () => hasLegacyControls && $('allProfilePhoneFields').classList.contains('hidden')
     ? normalize(workingProfile()?.phone)
     : window.MemberPhone?.compose?.(val('allProfileCountryCode'), val('allProfilePhone')) || '';
   const editAt = p => p?.profileNextEditableAt || '';
@@ -83,7 +84,14 @@
   function updateProfile(event) {
     profile = event?.detail?.profile;
     if (practice && !practiceValid()) return stopPractice(false);
-    if (practice && !$('allProfileEditModal').classList.contains('hidden')) {
+    const editing = !$('allProfileEditModal').classList.contains('hidden');
+    if (editing && !practice && !saving && hasLegacyControls && !$('allProfileLegacyContact').classList.contains('hidden')) {
+      // Keep the displayed contact aligned with the latest retained value without discarding unsaved fields.
+      $('allProfileStoredPhone').textContent = normalize(profile?.phone);
+      markSmsRegions();
+      refreshPhone();
+    }
+    if (practice && editing) {
       const policy = smsPolicyKey();
       if (practice.smsPolicy !== policy) {
         practice.smsPolicy = policy;
@@ -130,10 +138,12 @@
     const country = $('allProfileCountryCode');
     const parts = window.MemberPhone?.splitForSelect?.(p.phone, country)
       || window.MemberPhone?.split?.(p.phone) || { countryCode: '+886', localNumber: p.phone || '' };
-    const legacy = !parts.countryCode && Boolean(parts.localNumber);
-    $('allProfileLegacyContact').classList.toggle('hidden', !legacy);
-    $('allProfileStoredPhone').textContent = legacy ? parts.localNumber : '';
-    retainPhone(legacy);
+    const legacy = hasLegacyControls && !parts.countryCode && Boolean(parts.localNumber);
+    if (hasLegacyControls) {
+      $('allProfileLegacyContact').classList.toggle('hidden', !legacy);
+      $('allProfileStoredPhone').textContent = legacy ? parts.localNumber : '';
+      retainPhone(legacy);
+    }
     markSmsRegions();
     country.value = parts.countryCode;
     $('allProfilePhone').value = legacy ? '' : parts.localNumber;
@@ -261,7 +271,9 @@
     $('closeAllProfileEditButton').addEventListener('click', close);
     $('cancelAllProfileEditButton').addEventListener('click', close);
     $('allProfileSendCodeButton').addEventListener('click', sendCode);
-    $('allProfileChangePhone').addEventListener('click', () => {
+    // Cached HTML can still contain the original country/phone pair without the retention UI.
+    hasLegacyControls = ['allProfileLegacyContact','allProfileStoredPhone','allProfilePhoneFields','allProfileChangePhone'].every($);
+    if (hasLegacyControls) $('allProfileChangePhone').addEventListener('click', () => {
       if ($('allProfileLegacyContact').classList.contains('hidden')) return;
       const keep = !$('allProfilePhoneFields').classList.contains('hidden');
       retainPhone(keep);

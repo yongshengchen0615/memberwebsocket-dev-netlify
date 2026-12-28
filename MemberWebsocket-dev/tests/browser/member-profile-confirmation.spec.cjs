@@ -20,7 +20,16 @@ const fixtureScript = String.raw`
   if (new URL(location.href).searchParams.has('legacy')) {
     profile.phone = '+819012345678';
     profile.phoneVerified = true;
+    profile.phoneVerificationRequired = !new URL(location.href).searchParams.has('noOtp');
     profile.phoneVerificationCountryCodes = ['+886'];
+  }
+  if (new URL(location.href).searchParams.has('oldShell')) {
+    // Cached pre-457 markup had the full region list and no legacy-phone controls.
+    document.getElementById('allProfileLegacyContact')?.remove();
+    document.getElementById('allProfilePhoneFields')?.removeAttribute('id');
+    for (const id of ['phoneEditCountryCode','profileCountryCode']) {
+      document.getElementById(id).replaceChildren(...window.MemberPhone.COUNTRY_CODES.map(([code,label]) => new Option(label, code)));
+    }
   }
   window.memberQaCalls = [];
   window.MemberSystem = {
@@ -468,4 +477,104 @@ test('AC457-002: replacing a legacy phone requires an enabled region and a fresh
   expect(calls.map(c=>c.action)).toEqual(['user.member.bootstrap','user.member.phone.send','user.member.profile.save']);
   expect(calls[1].payload.phone).toBe('+886912234567');
   expect(calls[2].payload).toMatchObject({phone:'+886912234567',otpCode:'123456'});
+});
+
+test('AC457-003: cached pre-457 HTML with current scripts retains a Japanese number when editing surname', async ({page}) => {
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.route('https://**', route => route.abort());
+  await page.goto(base + '/member/?legacy&oldShell');
+  expect(errors).toEqual([]);
+  await expect(page.locator('#allProfileChangePhone')).toHaveCount(0);
+  await expect(page.locator('#editAllProfileButton')).toBeEnabled();
+  await page.locator('#editAllProfileButton').click();
+  await expect(page.locator('#allProfileCountryCode')).toHaveValue('+81');
+  await expect(page.locator('#allProfilePhone')).toHaveValue('09012345678');
+  await expect(page.locator('#allProfileVerification')).toBeHidden();
+  await page.locator('#allProfileSurname').fill('王');
+  await page.locator('#allProfileReason').fill('只需要更正姓氏');
+  await page.locator('#saveAllProfileEditButton').click();
+  await expect(page.locator('#allProfileEditModal')).toBeHidden();
+  const calls = await page.evaluate(() => window.memberQaCalls);
+  expect(calls.map(c=>c.action)).toEqual(['user.member.bootstrap','user.member.profile.save']);
+  expect(calls[1].payload.phone).toBe('+819012345678');
+  expect(calls[1].payload.otpCode).toBeUndefined();
+  expect(errors).toEqual([]);
+});
+
+test('AC457-004: a refreshed contact is visible and kept on save after cancelling a replacement', async ({page}) => {
+  await page.route('https://**', route => route.abort());
+  await page.goto(base + '/member/?legacy');
+  await page.locator('#editAllProfileButton').click();
+  await page.locator('#allProfileSurname').fill('王');
+  await page.locator('#allProfileReason').fill('只需要更正姓氏');
+  await page.locator('#allProfileChangePhone').click();
+  await page.locator('#allProfileCountryCode').selectOption('+852');
+  await page.locator('#allProfilePhone').fill('61234567');
+  await page.locator('#allProfileChangePhone').click();
+  await expect(page.locator('#allProfileStoredPhone')).toHaveText('+819012345678');
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('member-profile-ready', {
+    detail:{profile:{profileComplete:true, lineUserId:'QA-PROFILE-IDENTITY', surname:'林',salutation:'mr',
+      birthday:'1991-06-15', phone:'+447700900123', phoneVerified:true, phoneVerificationRequired:true,
+      phoneVerificationCountryCodes:['+886']}}
+  })));
+  await expect(page.locator('#allProfileStoredPhone')).toHaveText('+447700900123');
+  await expect(page.locator('#allProfileVerification')).toBeHidden();
+  await expect(page.locator('#allProfileSurname')).toHaveValue('王');
+  await page.locator('#saveAllProfileEditButton').click();
+  await expect(page.locator('#allProfileEditModal')).toBeHidden();
+  const calls = await page.evaluate(() => window.memberQaCalls);
+  expect(calls.map(c=>c.action)).toEqual(['user.member.bootstrap','user.member.profile.save']);
+  expect(calls[1].payload.phone).toBe('+447700900123');
+  expect(calls[1].payload.otpCode).toBeUndefined();
+});
+
+test('AC457-005: reverting a replacement clears the sent OTP and requires a new send for the same number', async ({page}) => {
+  await page.route('https://**', route => route.abort());
+  await page.goto(base + '/member/?legacy');
+  await page.locator('#editAllProfileButton').click();
+  const toggle = page.locator('#allProfileChangePhone'), phone = page.locator('#allProfilePhone');
+  const otp = page.locator('#allProfileOtpCode'), send = page.locator('#allProfileSendCodeButton');
+  await toggle.click();
+  await phone.fill('0912234567');
+  await send.click();
+  await expect(page.locator('#allProfileOtpMessage')).toContainText('簡訊已發送');
+  await otp.fill('123456');
+  await toggle.click();
+  await expect(otp).toHaveValue('');
+  await expect(page.locator('#allProfileVerification')).toBeHidden();
+  await toggle.click();
+  await phone.fill('0912234567');
+  await expect(otp).toHaveValue('');
+  await expect(send).toBeDisabled();
+  await otp.fill('123456');
+  await page.locator('#allProfileReason').fill('本人更換手機號碼');
+  await page.locator('#saveAllProfileEditButton').click();
+  await expect(page.locator('#allProfileEditMessage')).toContainText('簡訊驗證');
+  expect(await page.evaluate(() => window.memberQaCalls.map(c=>c.action))).toEqual(['user.member.bootstrap','user.member.phone.send']);
+  await toggle.click();
+  await page.locator('#allProfileSurname').fill('王');
+  await page.locator('#saveAllProfileEditButton').click();
+  await expect(page.locator('#allProfileEditModal')).toBeHidden();
+  const calls = await page.evaluate(() => window.memberQaCalls);
+  expect(calls.map(c=>c.action)).toEqual(['user.member.bootstrap','user.member.phone.send','user.member.profile.save']);
+  expect(calls[2].payload.phone).toBe('+819012345678');
+  expect(calls[2].payload.otpCode).toBeUndefined();
+});
+
+test('AC457-006: a merchant with SMS disabled allows a replacement without sending or attaching an OTP', async ({page}) => {
+  await page.route('https://**', route => route.abort());
+  await page.goto(base + '/member/?legacy&noOtp');
+  await page.locator('#editAllProfileButton').click();
+  await page.locator('#allProfileChangePhone').click();
+  await page.locator('#allProfileCountryCode').selectOption('+852');
+  await page.locator('#allProfilePhone').fill('61234567');
+  await expect(page.locator('#allProfileVerification')).toBeHidden();
+  await page.locator('#allProfileReason').fill('本人更換手機號碼');
+  await page.locator('#saveAllProfileEditButton').click();
+  await expect(page.locator('#allProfileEditModal')).toBeHidden();
+  const calls = await page.evaluate(() => window.memberQaCalls);
+  expect(calls.map(c=>c.action)).toEqual(['user.member.bootstrap','user.member.profile.save']);
+  expect(calls[1].payload.phone).toBe('+85261234567');
+  expect(calls[1].payload.otpCode).toBeUndefined();
 });
