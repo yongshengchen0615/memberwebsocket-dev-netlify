@@ -622,6 +622,53 @@ test('AC-DAY-COPY-003: an open day discards stale copied text when booking data 
  expect(reads).toBe(3);
 });
 
+test('AC456-TONE booking calendar keeps pending color and label per item in month and day views', async({page}, info)=>{
+  const {setTheme}=require('./booking-tone.cjs');
+  await open(page,info,'bookingTab');
+  const bookings=['pending','confirmed'].map((status,i)=>({
+    bookingId:'tone-'+status,bookingDate:'2027-01-01',startTime:(10+i)+':00',endTime:(11+i)+':00',
+    memberDisplayName:'同日會員',status
+  }));
+  await page.evaluate(bookings=>window.dispatchEvent(new CustomEvent('member-admin:booking-snapshot',{detail:{bookings}})),bookings);
+  const workspace=page.locator('#bookingOverviewCalendarWorkspace');
+  await workspace.locator('[data-calendar-month-picker]').fill('2027-01');
+  for(const view of ['month','day']){
+    if(view==='day') await workspace.locator('button[data-booking-calendar-date="2027-01-01"]').click();
+    const key=view==='day'?'data-calendar-entry':'data-booking-calendar-id';
+    const pending=workspace.locator('['+key+'="tone-pending"]');
+    const confirmed=workspace.locator('['+key+'="tone-confirmed"]');
+    await expect(pending).toBeVisible();
+    await expect(pending).toContainText('待確認');
+    await expect(pending).toHaveAccessibleName(/待確認/);
+    await expect(confirmed).not.toHaveAttribute('data-booking-tone',/.+/);
+    for(const [theme,color] of [['dark','rgb(43, 38, 23)'],['light','rgb(255, 244, 217)']]){
+      await setTheme(page,theme);
+      for(const width of [320,360,390,768,1280]){
+        await page.setViewportSize({width,height:900});
+        await expect(pending).toHaveCSS('background-color',color);
+        if(view==='month'&&width<=390){
+          // DOM text and aria-label can both be correct while the button shows only 待…
+          const visible=await pending.evaluate(button=>{
+            const label=document.createTreeWalker(button,NodeFilter.SHOW_TEXT).nextNode();
+            if(!label?.data.startsWith('待確認'))return false;
+            const range=document.createRange();
+            range.setStart(label,0);
+            range.setEnd(label,3);
+            const box=button.getBoundingClientRect(), container=label.parentElement;
+            const ellipsis=getComputedStyle(container).textOverflow==='ellipsis'&&container.scrollWidth>container.clientWidth;
+            const lines=[...range.getClientRects()];
+            return !ellipsis&&lines.length>0&&lines.every(r=>r.width>0&&r.left>=box.left-1&&r.right<=box.right+1
+              &&r.top>=box.top-1&&r.bottom<=box.bottom+1);
+          });
+          expect(visible,theme+' '+width+'px should display the complete 待確認 label').toBe(true);
+        }
+        await expect(confirmed).not.toHaveCSS('background-color',color);
+        await expect(workspace.locator('.admin-calendar-day[data-booking-tone]')).toHaveCount(0);
+      }
+    }
+  }
+});
+
 test('retired cancellation application preserves the original active booking, not a cancellation marker or cancelled slot', async ({page}, info) => {
   await open(page, info, 'bookingTab');
   const rows = [
@@ -641,4 +688,33 @@ test('retired cancellation application preserves the original active booking, no
   await expect(day.locator('[data-calendar-entry="restored-confirmed"]')).toContainText('已確認');
   await expect(day).not.toContainText('取消申請');
   await expect(day.locator('[data-calendar-entry="actual-cancelled"]')).toHaveCount(0);
+});
+
+test('AC456-TONE ordinary admin calendar only excludes still-open cancellation requests from pending',async({page},info)=>{
+  const model=require('./admin-fixture.cjs').fixture();
+  host.sessions.set(info.testId,model);
+  const requested='2026-12-19T11:20:00Z',reviewed='2026-12-19T12:00:00Z';
+  model.bookings=['open','reviewed','confirmed'].map((bookingId,i)=>({
+    bookingId,bookingDate:'2027-01-01',startTime:(10+i)+':00',endTime:(11+i)+':00',
+    memberDisplayName:'測試會員',status:i===2?'confirmed':'pending',
+    cancellationRequestedAt:requested,cancellationReviewedAt:i===0?null:reviewed,
+    updatedAt:reviewed,createdAt:requested,items:[],benefits:[],
+  }));
+  await open(page,info,'bookingTab');
+  await page.locator('#bookingAdminQueueSubtab').click();
+  await expect(page.locator('#bookingAdminSyncStatus')).toContainText('已同步');
+  const workspace=page.locator('#bookingOverviewCalendarWorkspace');
+  await workspace.locator('[data-calendar-month-picker]').fill('2027-01');
+  for(const view of ['month','day']){
+    if(view==='day')await workspace.locator('button[data-booking-calendar-date="2027-01-01"]').click();
+    const key=view==='day'?'data-calendar-entry':'data-booking-calendar-id';
+    const row=id=>workspace.locator('['+key+'="'+id+'"]');
+    for(const id of ['open','confirmed']){
+      await expect(row(id)).toBeVisible();
+      await expect(row(id)).not.toHaveAttribute('data-booking-tone',/.+/);
+    }
+    await expect(row('reviewed')).toHaveAttribute('data-booking-tone','pending');
+    await expect(row('reviewed')).toContainText('待確認');
+  }
+  expect(model.calls.filter(c=>['admin.approve','admin.reject','admin.booking.status.update'].includes(c.action))).toHaveLength(0);
 });

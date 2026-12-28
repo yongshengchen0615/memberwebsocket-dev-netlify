@@ -1043,3 +1043,20 @@ test('technician LIFF accepts the same merchant repeated by the endpoint and inv
     {action:'technician.public',business:'shop-a'},
   ]);
 });
+
+test('AC-456-DESK technician no-show option does not recolor a confirmed booking',async({page})=>{
+ const checkRecord=require('./validation/456-desk.cjs');
+ await page.route('https://**',r=>r.abort());
+ const fixture=await mockPortal(page,{width:320});
+ fixture.application={status:'approved',linked:true,displayName:'合成技師'};
+ fixture.bookingRows={confirmed:[{id:'10000000-0000-4000-8000-000000000010',bookingName:'合成甲',canComplete:true,canNoShow:true,
+  updatedAt:'2026-12-01T00:00:00+00:00',assignments:[{items:['測試服務'],startAt:'2026-12-01T14:00:00',endAt:'2026-12-01T14:40:00'}]}],cancelled:[]};
+ await page.goto(origin+'/technician/?business=shop-a');
+ const agenda=page.getByRole('region',{name:'我的預約'});
+ await agenda.getByRole('button',{name:'已確認預約'}).click();
+ const row=agenda.locator('.own-bookings li').filter({hasText:'合成甲'});
+ await expect(row.getByRole('button',{name:'無故未到'})).toBeVisible();
+ await checkRecord(row);
+ await expect(agenda.locator('[data-booking-tone]')).toHaveCount(0);
+ expect(fixture.requests.some(x=>x.action==='technician.booking.no_show')).toBe(false);
+});
