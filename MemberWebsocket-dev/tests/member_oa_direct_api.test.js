@@ -10,7 +10,7 @@ async function harness(slug,options={}){
  const member={id:'member-a',line_user_id:lineUser,member_code:'MA',display_name:'Synthetic',status:'active',membership_status:'pending',created_at:'2026-01-01T00:00:00Z'};
  if(options.active)Object.assign(member,{membership_status:'active',birthday:'1990-01-01',phone:'+886912345678',surname:'林',salutation:'mr'});
  let terms={id:'terms-a',version:'v1',status:'active',scope:'production',required:true,effective_at:'2020-01-01T00:00:00Z',activated_at:options.reconsent?'2026-03-01T00:00:00Z':'2020-01-01T00:00:00Z',reconsent_existing:options.reconsent===true,title:'最新條款',summary:'概要',body:'完整會員條款。'.repeat(1000)};
- let consent=false,endpoint;const calls=[],termsReads=[],memberWrites=[];
+ let consent=false,endpoint;const calls=[],termsReads=[],memberWrites=[],dbReads=[];
  const db={
   async rpc(name,args){
    if(name==='consume_api_rate_limit')return{data:options.rateLimit!==false,error:null};
@@ -22,6 +22,7 @@ async function harness(slug,options={}){
    return{data:true,error:null};
   },
   from(table){
+   dbReads.push(table);
    if(table==='membership_terms'){
     options.onTermsRead?.();
     if(options.replaceTermsOnRead===termsReads.length+1)terms={...terms,id:'terms-b',version:'v2',body:'更新條款完整內容'};
@@ -53,6 +54,7 @@ async function harness(slug,options={}){
  const environment={SUPABASE_URL:'https://example.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'synthetic-only',LINE_MEMBER_CHANNEL_ID:channel,MEMBER_OA_VERIFIED_LINKS_JSON:options.missingBinding?'':bindings};
  const context=vm.createContext({
   ...await import('../supabase/functions/_shared/member-invitations.mjs'),
+  ...await import('../supabase/functions/_shared/monthly-tier-benefits.mjs'),
   ...await import('../supabase/functions/_shared/member-oa-registration-gate.mjs'),
   Deno:{env:{get:key=>environment[key]||''},serve(fn){endpoint=fn;}},
   businessContext:()=>options.wrongTenant?{...tenant,id:'synthetic-shop-b'}:tenant,
@@ -66,7 +68,7 @@ async function harness(slug,options={}){
  if(slug==='api')source=source.replace('export default { fetch:','globalThis.apiExport = { fetch:');
  vm.runInContext(stripTypeScriptTypes(source),context);
  if(slug==='api')endpoint=context.apiExport.fetch;
- return{member,calls,termsReads,memberWrites,hasConsent:()=>consent,async call(patch={}){
+ return{member,calls,termsReads,memberWrites,dbReads,hasConsent:()=>consent,async call(patch={}){
   const response=await endpoint(new Request('https://example.invalid',{method:'POST',headers:{'content-type':'application/json',origin:'https://integrated-marketing-platform--memberwebsocket-dev-netlify.netlify.app'},body:JSON.stringify({action:'user.member.profile.save',clientType:'member',idToken:'synthetic-verified-id',lineAccessToken:'synthetic-access-token',birthday:'1990-01-01',phone:'+886912345678',surname:'林',salutation:'mr',termsId:terms.id,termsVersion:terms.version,accepted:true,...patch})}));
   return{status:response.status,body:await response.json()};
  }};
@@ -190,4 +192,37 @@ test('AC444-009 legacy membership admission preserves the canonical joined times
  assert.equal(result.status,200,JSON.stringify(result.body));
  assert.equal(h.member.joined_at,'2026-12-25T02:00:00.000Z');
  assert.equal(h.memberWrites.filter(patch=>Object.hasOwn(patch,'joined_at')).length,0,'legacy path must read the committed first join instead of rewriting it');
+});
+
+test('AC-455-CATALOGUE-001: every authorized monthly offer entry reads consent metadata without transferring the full terms',async()=>{
+ const h=await harness('member-profile-api',{active:true});
+ const full=await h.call({action:'user.member.bootstrap'});
+ assert.equal(full.status,200);
+ const initialWrites=h.memberWrites.length;
+ for(const clientType of ['member','points','event','calendar','booking']){
+  const result=await h.call({action:'user.member.monthly-tier-benefits',clientType});
+  assert.equal(result.status,200,JSON.stringify(result.body));
+  assert.equal(result.body.data.tiers.length,4);
+  assert.equal(result.body.data.terms,undefined);
+  const read=h.termsReads.at(-1);
+  assert.ok(!read.columns.split(',').includes('body'),'catalogue consent gate must not load unused full terms');
+  assert.ok(h.termsReads[0].bytes-read.bytes>=21000,'transferred projection excludes synthetic 7000-character body');
+ }
+ assert.equal(h.termsReads.length,6);
+ assert.equal(h.memberWrites.length,initialWrites,'catalogue must not add a membership update');
+});
+
+test('AC-455-CATALOGUE-002: consent required and consent read failure stop the catalogue before tier data',async()=>{
+ for(const [options,status,code] of [
+  [{active:true,reconsent:true},403,'TERMS_RECONSENT_REQUIRED'],
+  [{active:true,termsErrorAt:1},503,'TERMS_UNAVAILABLE'],
+ ]){
+  const h=await harness('member-profile-api',options);
+  const result=await h.call({action:'user.member.monthly-tier-benefits',clientType:'calendar'});
+  assert.equal(result.status,status,JSON.stringify(result.body));
+  assert.equal(result.body.error.code,code);
+  assert.equal(result.body.data,undefined);
+  assert.ok(!h.dbReads.includes('membership_tier_settings'));
+  assert.equal(h.memberWrites.length,0);
+ }
 });
