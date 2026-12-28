@@ -223,3 +223,94 @@ test('AC449 PG17: manual offer date lists remain scoped, atomic and dormant unti
   });
  }finally{await db.close();}
 });
+
+// The SQL release applies every still-pending file inside a single transaction.
+// Start at each possible pending version so no migration depends on a lock
+// that only an earlier, already recorded release would have acquired.
+const datesPlan=[migration,'20261228033000_offer_use_guard','20261228034000_offer_batch_use_guard'];
+async function redemptionDefinitions(db,scope){
+ // Only %rowtype declarations are needed to compile the original functions.
+ // The two companion PG17 suites execute these RPCs against the full fixture.
+ for(const table of ['members','bookings','booking_ticket_usage_requests','event_ticket_claims']){
+  await db.exec(`create table ${scope}.${table}(id uuid)`);
+ }
+ for(const fn of template.functions.filter(f=>f.definition.includes(' LANGUAGE plpgsql')
+    && ['count_today_usable_event_tickets','redeem_event_ticket','redeem_member_tickets_for_booking_request'].includes(f.name))){
+  await db.exec(fn.definition.replaceAll('public.',scope+'.').replaceAll("'public'","'"+scope+"'"));
+ }
+}
+
+for(const [start,first] of datesPlan.entries())test('AC449 PG17 provisioning race during release from '+first,async t=>{
+ const {migrationSQL}=await import('../../../../scripts/supabase-release.mjs');
+ const {createHash}=require('node:crypto');
+ const plan=datesPlan.map(name=>({version:name.slice(0,14),filename:name+'.sql',sql:read(name),
+  checksum:createHash('sha256').update(read(name)).digest('hex')}));
+ const release=n=>migrationSQL({migrations:plan.slice(0,n)},'a'.repeat(40));
+ const {db}=await database();
+ try{
+  await setup(db);
+  await db.exec('create table platform_private.super_admins(id int)');
+  for(const scope of ['public',s])await redemptionDefinitions(db,scope);
+  if(start)await db.exec(release(start));
+  const deploy=await db.connect();
+  const id=crypto.randomUUID(),scope=schema(id);
+  // Release first: match CREATE TRIGGER's mode. Reads and SELECT FOR UPDATE
+  // still work. A writer with a short local lock budget must fail cleanly.
+  const rowLock='select id from platform_private.tenants where id=$1 for update';
+  const shortWait="begin;set local lock_timeout='75ms'";
+  await db.exec('begin');
+  await db.exec(plan[start].sql);
+  await deploy.query(shortWait);
+  assert.equal((await deploy.query(rowLock,[tenant])).rowCount,1);
+  await assert.rejects(deploy.query('update platform_private.tenants set slug=slug where id=$1',[tenant]),{code:'55P03'});
+  await deploy.query('rollback');
+  // The stronger precedent would also block readers taking a row lock.
+  await db.exec('lock table platform_private.tenants in exclusive mode');
+  await deploy.query(shortWait);
+  await assert.rejects(deploy.query(rowLock,[tenant]),{code:'55P03'});
+  await deploy.query('rollback');
+  await db.exec('rollback');
+  // Match merchant approval order: INSERT, provisioner transaction lock,
+  // runtime creation and UPDATE. Keep this activation invisible to deployment.
+  await db.exec('begin');
+  await db.query("insert into platform_private.tenants(id,slug) values($1,'activating')",[id]);
+  await db.exec("select pg_advisory_xact_lock(hashtextextended('platform:business-provision',0))");
+  await provision(db,scope);
+  await redemptionDefinitions(db,scope);
+  await db.query('update platform_private.tenants set runtime_schema=$1 where id=$2',[scope,id]);
+
+  // Activation first: a timed-out install must roll back without a partial
+  // rollout. Retry with the unmodified release wrapper and its normal budget.
+  await deploy.query(shortWait);
+  await assert.rejects(deploy.query(plan[start].sql),{code:'55P03'});
+  await deploy.query('rollback');
+  const began=performance.now();
+  let finished=false;
+  const pending=deploy.query(release(plan.length)).then(()=>null,error=>error).finally(()=>{finished=true;});
+  let waiting;
+  while(!finished&&!waiting){
+   waiting=(await db.query(`select mode,round(extract(epoch from clock_timestamp()-waitstart)*1000,1) ms
+     from pg_locks where pid=$1 and relation='platform_private.tenants'::regclass and not granted
+       and pg_backend_pid()=any(pg_blocking_pids($1))`,[deploy.processID])).rows[0];
+   if(performance.now()-began>5000)break;
+   if(!waiting)await new Promise(resolve=>setTimeout(resolve,10));
+  }
+  const commit=performance.now();
+  await db.exec('commit');
+  const error=await pending;
+  t.diagnostic(`lock wait observed ${waiting?.ms} ms; tenant commit through release completion ${(performance.now()-commit).toFixed(1)} ms`);
+  if(error)throw error;
+  const inspect=async name=>(await db.query(`select count(*)::int guarded from pg_proc p
+    join pg_namespace n on n.oid=p.pronamespace where n.nspname=$1
+    and p.proname in ('count_today_usable_event_tickets','redeem_event_ticket','redeem_member_tickets_for_booking_request')
+    and strpos(p.prosrc,'platform_private.offer_usable_on(')>0`,[name])).rows[0].guarded;
+  assert.equal(await inspect(scope),3,'the concurrently activated tenant must have all three guards');
+  assert.equal(waiting?.mode,'ShareRowExclusiveLock','release must wait for the tenant writer before enumeration');
+  assert.equal((await db.query('select count(*)::int n from deployment_private.schema_releases')).rows[0].n,3);
+  const next=crypto.randomUUID();
+  await provision(db,schema(next));
+  await redemptionDefinitions(db,schema(next));
+  await db.query('insert into platform_private.tenants(id,runtime_schema) values($1,$2)',[next,schema(next)]);
+  for(const name of ['public',s,schema(next)])assert.equal(await inspect(name),3);
+ }finally{await db.close();}
+});

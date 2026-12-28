@@ -159,6 +159,9 @@ REVOKE ALL ON FUNCTION platform_private.install_offer_usable_dates(text),
 DO $install$
 DECLARE merchant record;
 BEGIN
+ -- Serialize activation writes before the tenant scan. Match CREATE TRIGGER's
+ -- lock through release commit, without blocking tenant reads or row locks.
+ LOCK TABLE platform_private.tenants IN SHARE ROW EXCLUSIVE MODE;
  PERFORM platform_private.install_offer_usable_dates('public');
  FOR merchant IN SELECT runtime_schema FROM platform_private.tenants WHERE runtime_schema IS NOT NULL ORDER BY runtime_schema LOOP
   PERFORM platform_private.install_offer_usable_dates(merchant.runtime_schema);
