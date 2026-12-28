@@ -178,6 +178,7 @@
       if(nativePage!==session||session.ending)return;
       if(!nativePageValid(session)){stopNativePage(false);return;}
       for(const adapter of session.adapters)if(!adapter.api.active())adapter.api.start(()=>nativePageValid(session));
+      session.syncProfileStep?.();
       session.refreshing=false;
     });
   }
@@ -206,11 +207,23 @@
     const session={surface,grant,identity:verifiedIdentity,scope:verifiedScope,trigger,hint,adapters,refreshing:false,ending:false,tierView:captureNativeTierView(ui.view),originalCard:ui.view.querySelector('#cardTabs button[aria-selected="true"]')?.dataset.cardId,disclosures:[...ui.view.querySelectorAll('details')].map(node=>[node,node.open])};nativePage=session;
     ui.view.prepend(hint);
     for(const adapter of adapters)adapter.api.start(()=>nativePageValid(session));
-    const guard=()=>{
-      if(!nativePageValid(session))stopNativePage(false);
+    const editButton=surface==='member' && ui.view.querySelector('#editAllProfileButton');
+    if(surface==='member'){
+      const [,editStep,friendsStep]=list.children;
+      session.syncProfileStep=()=>{
+        if(!editButton || editButton.disabled || !window.MemberNativeProfilePractice.active())editStep.remove();
+        else if(!editStep.isConnected)friendsStep.before(editStep);
+      };
+      session.syncProfileStep();
+    }
+    const guard=records=>{
+      if(!nativePageValid(session)){stopNativePage(false);return;}
+      if(editButton && records.some(record=>record.target===editButton && record.attributeName==='disabled'))refreshNativePage();
     };
     session.observer=new MutationObserver(guard);
     session.observer.observe(ui.view,{attributes:true,attributeFilter:['class','hidden','data-member-allowed'],subtree:true});
+    // The original button also changes on focus when the edit lock expires.
+    if(editButton)session.observer.observe(editButton,{attributes:true,attributeFilter:['disabled']});
     title.tabIndex=-1;title.focus({preventScroll:true});return true;
   }
   function guardNativePage(event) {

@@ -931,6 +931,90 @@ test('R3 release native anchor never opens retired imitation if the real adapter
  }finally{current.dom.window.close();}
 });
 
+async function lockedMemberTour(t) {
+  const current = await page({query: '', nativeRelease: true});
+  const {w} = current;
+  t.after(() => w.close());
+  const calls = [];
+  w.MemberSystem = {
+    getSession: () => ({config: {business: 'fixture-shop'}, idToken: 'fixture'}),
+    request: async (_, client, token, action) => { calls.push(action); throw Error('Unexpected request'); }
+  };
+  for (const file of ['member-phone.js', 'profile-unified-edit.js', 'member-friends.js']) {
+    w.eval(fs.readFileSync(path.join(root, 'member', file), 'utf8'));
+  }
+  w.dispatchEvent(new w.Event('DOMContentLoaded'));
+  const get = id => w.document.getElementById(id);
+  const update = (locked, id) => w.dispatchEvent(new w.CustomEvent('member-profile-ready', {
+    detail: {profile: {...profile(id), profileNextEditableAt: locked ? '2026-10-01T00:00:00Z' : null}}
+  }));
+  update(true);
+  get('openMemberTour').click();
+  assert.equal(w.NativePagePractice.active(), true);
+  assert.equal(get('editAllProfileButton').disabled, true);
+  const steps = () => [...w.document.querySelectorAll('#nativePagePracticeNotice li')].map(el => el.textContent).join('\n');
+  return {w, get, update, steps, calls};
+}
+
+test('AC-010 locked member omits profile instructions, keeps friends and cancels pending unlock on exit', async t => {
+  const {w, get, update, steps, calls} = await lockedMemberTour(t);
+  assert.doesNotMatch(steps(), /一次修改會員資料/);
+  assert.match(steps(), /好友中心/);
+  assert.equal(w.MemberNativeFriendsPractice.active(), true);
+  assert.equal(get('openMemberFriends').hidden, false);
+  update(false);
+  get('nativePagePracticeNotice').querySelector('button').click();
+  await Promise.resolve();
+  assert.equal(get('nativePagePracticeNotice'), null);
+  assert.equal(w.document.activeElement, get('openMemberTour'));
+  assert.equal(w.MemberNativeProfilePractice.active(), false);
+  assert.equal(w.MemberNativeFriendsPractice.active(), false);
+  assert.deepEqual(calls, []);
+});
+
+test('AC-010 same member unlock opens the original practice editor on first click and relock removes its step', async t => {
+  const {w, get, update, steps, calls} = await lockedMemberTour(t);
+  const edit = get('editAllProfileButton');
+  update(false);
+  await new Promise(resolve => w.queueMicrotask(resolve));
+  assert.equal(edit.disabled, false);
+  edit.click();
+  assert.equal(get('allProfileEditModal').classList.contains('hidden'), false);
+  assert.equal(get('allProfileSurname').value, '示例');
+  assert.match(steps(), /一次修改會員資料[\s\S]*好友中心/);
+  update(true);
+  await new Promise(resolve => w.queueMicrotask(resolve));
+  assert.equal(edit.disabled, true);
+  assert.equal(get('allProfileEditModal').classList.contains('hidden'), true);
+  assert.doesNotMatch(steps(), /一次修改會員資料/);
+  assert.equal(w.MemberNativeFriendsPractice.active(), true);
+  update(false);
+  update(false, 'LINE_TEST_B');
+  await new Promise(resolve => w.queueMicrotask(resolve));
+  assert.equal(get('nativePagePracticeNotice'), null);
+  assert.equal(w.MemberNativeProfilePractice.active(), false);
+  assert.equal(w.MemberNativeFriendsPractice.active(), false);
+  assert.deepEqual(calls, []);
+});
+
+test('AC-010 focus after lock expiry restores a single edit step, but access loss prevents re-entry', async t => {
+  const {w, get, steps, calls} = await lockedMemberTour(t);
+  w.Date.now = () => Date.parse('2026-10-01T00:00:00Z');
+  w.dispatchEvent(new w.Event('focus'));
+  await new Promise(resolve => w.queueMicrotask(resolve));
+  assert.equal(get('editAllProfileButton').disabled, false);
+  assert.equal(w.MemberNativeProfilePractice.active(), true);
+  assert.equal(steps().match(/一次修改會員資料/g)?.length, 1);
+  w.dispatchEvent(new w.Event('member:access-ended'));
+  w.dispatchEvent(new w.Event('focus'));
+  get('openMemberTour').click();
+  await new Promise(resolve => w.queueMicrotask(resolve));
+  assert.equal(get('nativePagePracticeNotice'), null);
+  assert.equal(w.MemberNativeProfilePractice.active(), false);
+  assert.equal(w.MemberNativeFriendsPractice.active(), false);
+  assert.deepEqual(calls, []);
+});
+
 test('R3 page-wide native lifetime re-arms closed child only in same verified scope and never after access ends',async()=>{
  const current=await page({surface:'points',query:'',nativeRelease:true});
  try{
