@@ -121,7 +121,7 @@ Deno.serve(async request => {
       rpc('mobilerun_llm_recovery_worker',{p_tenant:id,p_lease,p_device:deviceId,p_action,p_job,p_task,p_reference,p_digest,p_conversation_digest})}):null;
     const scanRunner=semanticRunner&&recovery?{
       pending:async(l:string)=>await recovery.pending(l)||await semanticRunner.pending(l),
-      tick:async(scope:Parameters<typeof semanticRunner.tick>[0])=>await recovery.tick(scope)??await semanticRunner.tick(scope)
+      tick:async(scope:{lease:string,snapshot:{phase:string,enabled:boolean,queued:number,active:unknown},device:{state:string,busy:boolean}})=>await recovery.tick(scope)??await semanticRunner.tick(scope)
     }:semanticRunner;
     const hourlyCall=(p_action:string,p_lease:string)=>rpc('mobilerun_llm_hourly_worker',{p_tenant:id,p_lease,p_device:deviceId,p_action});
     const hourlyRunner=scanEnabled?{requested:work.llmHourly===true||work.llmExternal===true,
