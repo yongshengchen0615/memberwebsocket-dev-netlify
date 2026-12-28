@@ -741,3 +741,80 @@ test('AC-006: real group completion awards qualified companions once, and correc
     assert.equal((await one("select has_table_privilege($1,$2,'update') v",[role,s+'.companion_booking_service_credits'])).v,false);
  }finally{await db.close();}
 });
+
+test('AC449-LEGACY: omitting the retired activity rate never zeroes a merchant tier or unpublished draft',async t=>{
+  const usePostgres=process.env.CI==='true' && Boolean(process.env.POSTGRES_TEST_PORT);
+  const h=await fixture(usePostgres ? await require('./postgres/database.cjs')() : {});
+  const db=h.db, one=(query,args=[])=>db.query(query,args).then(r=>r.rows[0]);
+  const actor='U'+'2'.repeat(32),issuedAt=new Date().toISOString();
+  const root=async(tenant,rows=null)=>(await one('select public.platform_root_merchant_membership_tiers($1,$2,$3,$4) r',
+    [h.root,tenant.slug,issuedAt,rows&&JSON.stringify(rows)])).r.tiers;
+  const rates=[0,7,16,100];
+  const setup=rows=>input(rows).map((row,i)=>({...row,activityBonusPercent:rates[i]}));
+  const edit=rows=>input(rows).map(({activityBonusPercent,...row})=>({...row,activityBonusPoints:4}));
+  const check=rows=>{
+    assert.deepEqual(rows.map(r=>r.activityBonusPercent),rates);
+    assert.deepEqual(rows.map(r=>r.activityBonusPoints),[4,4,4,4]);
+  };
+  try{
+    const active=await h.approve(actor,'legacy-active');
+    const closed=await h.approve('U'+'3'.repeat(32),'legacy-closed',{membership:false,booking:true,points:true,events:true,calendar:false,integrations:false,testing:false,usage:false});
+    const draft=async(rows=null)=>(await one(`select platform_private.root_closed_member_tiers(t,$2::jsonb,$3::jsonb) r
+      from platform_private.tenants t where id=$1`,[closed.id,JSON.stringify({actor:h.root,issuedAt,
+      sessionExpiresAt:'2099-01-01T00:00:00Z'}),rows&&JSON.stringify({draftOnly:true,tierSettings:rows})])).r.tierSettings;
+    await installTierSettings(db);
+    await db.exec(migration('20261226010700_tier_daily_ticket_settings.sql'));
+    const scope=active.runtime_schema;
+    const member=await one(`insert into ${scope}.members(line_user_id,member_code,status,membership_status,is_test_account)
+      values($1,'OLD-RATE','active','active',true) returning id`,['U'+'9'.repeat(32)]);
+    await one(`insert into ${scope}.service_time_entries(entry_id,member_id,minutes,note,created_by,request_id)
+      values(${scope}.new_public_id('SE'),$1,120,'synthetic','synthetic','booking-tier-activity:legacy-449') returning id`,[member.id]);
+    const ledger=async()=> (await db.query(`select * from ${scope}.service_time_entries where member_id=$1`,[member.id])).rows;
+    const before=await ledger();
+    assert.equal(before.length,1);
+    const existing=await root(active,setup(await root(active)));
+    const uncommitted=await draft(setup(await draft()));
+    await db.exec(migration('20261228043000_preserve_legacy_activity_rates.sql'));
+    assert.deepEqual(await root(active),existing);
+    assert.deepEqual(await draft(),uncommitted);
+    await t.test('AC449-LEGACY-01 native owner retains all four rates and direct browser RPC stays disabled',async()=>{
+      const save=who=>one('select '+active.runtime_schema+'.save_tier_settings_with_privileges($1,$2)',[who,JSON.stringify(edit(existing))]);
+      for(const role of ['anon','authenticated']){
+        assert.equal((await one("select has_function_privilege($1,$2,'EXECUTE') allowed",
+          [role,active.runtime_schema+'.save_tier_settings_with_privileges(text,jsonb)'])).allowed,false);
+      }
+      await save(actor);
+      check(await root(active));
+    });
+    await t.test('AC449-LEGACY-02 root retains rates and optimistic concurrency checks',async()=>{
+      const form=edit(await root(active,setup(await root(active))));
+      check(await root(active,form));
+      await assert.rejects(root(active,form),/PLATFORM_CONFLICT/);
+    });
+    await t.test('AC449-LEGACY-03 draft retains its own unpublished rates through activation',async()=>{
+      check(await draft(edit(uncommitted)));
+      await assert.rejects(draft(edit(uncommitted)),/PLATFORM_CONFLICT/);
+      await one("update platform_private.tenants set features=jsonb_set(features,'{membership}','true') where id=$1",[closed.id]);
+      check(await root(closed));
+    });
+    await t.test('AC449-LEGACY-04 new merchant starts at zero, explicit zero remains distinct from omission',async()=>{
+      const fresh=await h.approve('U'+'4'.repeat(32),'legacy-future');
+      assert.deepEqual((await root(fresh)).map(row=>row.activityBonusPercent),[0,0,0,0]);
+      const saved=await root(fresh,setup(await root(fresh)));
+      const kept=await root(fresh,edit(saved));
+      check(kept);
+      const changed=edit(kept);
+      changed[2].activityBonusPercent=0;
+      assert.deepEqual((await root(fresh,changed)).map(row=>row.activityBonusPercent),[0,7,0,100]);
+      check(await root(active));
+    });
+    await t.test('AC449-LEGACY-05 a provision retry cannot reset rates or rewrite credited minutes',async()=>{
+      await one('select public.platform_provision_business($1)',[active.id]);
+      check(await root(active,edit(await root(active))));
+      assert.deepEqual(await ledger(),before);
+      for(const role of ['anon','authenticated','service_role']){
+        assert.equal((await one("select has_function_privilege($1,'platform_private.install_legacy_activity_rate_compat(text)','EXECUTE') ok",[role])).ok,false);
+      }
+    });
+  }finally{await db.close();}
+});
