@@ -10,6 +10,7 @@ const active={...incomplete,memberCode:'QA-VERIFIED-1',surname:'林',salutation:
 let activeProfile=structuredClone(active);
 if(location.search.includes('regions=1')){
   const codes=['+886','+86','+852','+853','+65','+60'];
+  if(location.search.includes('withoutMacau=1'))codes.splice(codes.indexOf('+853'),1);
   incomplete.phoneVerificationCountryCodes=codes;
   activeProfile.phoneVerificationCountryCodes=codes;
 }
@@ -165,15 +166,18 @@ for(const input of [
 test('AC898-006: new member chooses an enabled region on a narrow screen and cannot reuse another phone code', async ({page}) => {
   await page.setViewportSize({width:320,height:720});
   await page.clock.install({time:new Date('2026-11-30T12:00:00Z')});
-  await page.goto(base+'/member-join?otp=1&regions=1');
+  await page.goto(base+'/member-join?otp=1&regions=1&withoutMacau=1');
   await expect(page.locator('#profileSetupView')).toBeVisible();
   const select=page.locator('#profileCountryCode');
   await expect(select.locator('option[value="+60"]')).toHaveText('馬來西亞 +60');
-  await expect(select.locator('option[value="+81"]')).toContainText('未開放簡訊');
-  await select.selectOption('+81');
-  await page.locator('#profilePhone').fill('09012345678');
-  await page.locator('#profilePhoneSendCodeButton').click();
-  await expect(page.locator('#profilePhoneVerificationMessage')).toContainText('尚未開放');
+  expect(await select.locator('option').evaluateAll(options=>options.map(x=>x.value))).toEqual(['+886','+86','+852','+853','+65','+60']);
+  await expect(select.locator('option[value="+853"]')).toContainText('未開放簡訊');
+  for(const [code,number] of [['+853','61234567'],['+886','+819012345678']]){
+    await select.selectOption(code);
+    await page.locator('#profilePhone').fill(number);
+    await page.locator('#profilePhoneSendCodeButton').click();
+    await expect(page.locator('#profilePhoneVerificationMessage')).toContainText('尚未開放');
+  }
   expect(await page.evaluate(()=>qaJoinCalls.filter(x=>x.action==='user.member.phone.send'))).toHaveLength(0);
   await select.selectOption('+60');
   await page.locator('#profilePhone').fill('01112345678');

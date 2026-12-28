@@ -421,7 +421,7 @@ test('R3 native renewed terms practice exercises original checkbox and confirmat
 test('AC898-008: actual enrollment page prevents an unavailable SMS region, normalizes a legal phone, and preserves cooldown',{timeout:5000},async()=>{
  const completed=Promise.withResolvers();
  const asyncFeedback={begin(label){if(label==='正在發送手機驗證碼…')return ()=>completed.resolve();return ()=>{};}};
- const pending={profileComplete:false,membershipRequired:true,phoneVerificationCountryCodes:['+886','+86','+852','+853','+65','+60']};
+ const pending={profileComplete:false,membershipRequired:true,phoneVerificationCountryCodes:['+886','+86','+852','+65','+60']};
  const {dom,w,calls}=await start(false,{profile:pending,loadProfileExtension:true,
   bootstrapResult:()=>({profile:pending,terms,phoneVerificationRequired:true}),
   phoneSendResult:()=>({sent:true,retryAfterSeconds:120}),asyncFeedback});
@@ -430,8 +430,11 @@ test('AC898-008: actual enrollment page prevents an unavailable SMS region, norm
  const choose=(code,value)=>{get('profileCountryCode').value=code;get('profileCountryCode').dispatchEvent(new w.Event('change',{bubbles:true}));
   get('profilePhone').value=value;get('profilePhone').dispatchEvent(new w.Event('input',{bubbles:true}));};
  try{
-  assert.match(get('profileCountryCode').querySelector('option[value="+81"]').textContent,/未開放簡訊/);
-  choose('+81','09012345678');send.click();
+  assert.deepEqual(Array.from(get('profileCountryCode').options,o=>o.value),['+886','+86','+852','+853','+65','+60']);
+  assert.match(get('profileCountryCode').querySelector('option[value="+853"]').textContent,/未開放簡訊/);
+  choose('+853','61234567');send.click();
+  assert.match(get('profilePhoneVerificationMessage').textContent,/尚未開放/);
+  choose('+886','+819012345678');send.click();
   assert.match(get('profilePhoneVerificationMessage').textContent,/尚未開放/);
   assert.equal(calls.filter(c=>c.action==='user.member.phone.send').length,0);
   choose('+60','011-12345678');send.click();
@@ -532,8 +535,9 @@ test('R3-REGION-001: signup practice only simulates enabled mobile regions and c
     enter('profilePhoneCode', '678901');
     open();
     const send = get('profilePhoneSendCodeButton'), hint = get('profilePhoneVerificationMessage');
-    assert.match(get('profileCountryCode').querySelector('option[value="+81"]').textContent, /未開放簡訊/);
-    for (const [code, number, error] of [['+81', '09012345678', /尚未開放/], ['+886', '0223456789', /手機號碼/]]) {
+    assert.deepEqual(Array.from(get('profileCountryCode').options, o=>o.value), ['+886','+86','+852','+853','+65','+60']);
+    assert.doesNotMatch(get('profileCountryCode').textContent, /未開放簡訊/);
+    for (const [code, number, error] of [['+886', '+819012345678', /尚未開放/], ['+886', '0223456789', /手機號碼/]]) {
       enter('profileCountryCode', code);
       enter('profilePhone', number);
       send.click();
