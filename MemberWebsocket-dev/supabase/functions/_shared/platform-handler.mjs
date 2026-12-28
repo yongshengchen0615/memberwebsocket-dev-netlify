@@ -3557,6 +3557,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
       if (['platform.root.mobilerun.settings.read','platform.root.mobilerun.settings.save',
         'platform.root.mobilerun.reports','platform.root.mobilerun.settings.activation',
         'platform.root.mobilerun.settings.saveEnabled','platform.root.mobilerun.settings.forceAllRooms',
+        'platform.root.mobilerun.settings.hourly',
         'platform.root.mobilerun.quota'].includes(body.action)) {
         if(publicSupabaseUrl!=='https://bmwhojszsnxliekkhrka.supabase.co')
           throw new PlatformError(404,'ACTION_NOT_FOUND','LINE 轉傳設定僅在測試環境開放。');
@@ -3569,6 +3570,18 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
             !(validId(value.revision)||(value.revision===null&&!value.enabled)))return null;
           return {enabled:value.enabled,revision:value.revision,eligibleRooms:value.eligibleRooms};
         };
+        const hourlyView=value=>typeof value?.enabled==='boolean'&&validId(value.revision)&&value.intervalMinutes===60
+          ?{enabled:value.enabled,revision:value.revision,intervalMinutes:60}:null;
+        if(body.action==='platform.root.mobilerun.settings.hourly'){
+          const {enabled,revision}=body;
+          if(!tenantId||typeof enabled!=='boolean'||!validId(revision))throw invalid();
+          const result=await db.rpc('platform_mobilerun_llm_hourly_settings',{
+            p_actor:actor,p_action:'save',p_enabled:enabled,p_revision:revision});
+          if(result.error)throw databaseError(result.error);
+          const saved=hourlyView(result.data);
+          if(!saved||saved.enabled!==enabled)throw new PlatformError(409,'RELAY_ROUTE_CHANGED','無法確認每小時辨識設定，請重新讀取。');
+          return json({ok:true,data:saved});
+        }
         if(body.action==='platform.root.mobilerun.settings.forceAllRooms'){
           const {enabled,revision}=body;
           if(!tenantId||typeof enabled!=='boolean'||(revision!==null&&!validId(revision)))throw invalid();
@@ -3603,7 +3616,8 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
             return {...data,quota:quota.error?null:quota.data,forceAllRooms:null};
           }
           if(controls.error)throw databaseError(controls.error);
-          return {...data,quota:controls.data?.quota??null,forceAllRooms:forceView(controls.data?.forceAllRooms)};
+          return {...data,quota:controls.data?.quota??null,forceAllRooms:forceView(controls.data?.forceAllRooms),
+            ...(hourlyView(controls.data?.llmHourly)?{llmHourly:hourlyView(controls.data.llmHourly)}:{})};
         };
         if(body.action==='platform.root.mobilerun.reports'){
           const chat=body.chat??null,before=body.before??null,beforeId=body.beforeId??null;

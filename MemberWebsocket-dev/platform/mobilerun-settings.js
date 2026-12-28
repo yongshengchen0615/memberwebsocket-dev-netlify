@@ -84,6 +84,13 @@
     force.setAttribute('aria-describedby',forceHint.id);
     forceSection.append(forceHint);
     const forceInfo=live(forceSection);
+    const hourlySection=node('section');hourlySection.className='mobilerun-section mobilerun-hourly-section';hourlySection.hidden=true;
+    hourlySection.append(node('h3','LINE 預約回覆辨識'));
+    const hourly=input(hourlySection,'每小時開機辨識（全站）','input',{type:'checkbox',disabled:true});
+    hourly.parentElement.className='mobilerun-confirm';
+    const hourlyHint=node('p','沿用各商家已設定的聊天室與預約識別碼，不必逐筆授權；啟用後僅有仍待確認的有效轉傳預約時開機，轉傳時也會順便辨識。');
+    hourlyHint.className='hint';hourlySection.append(hourlyHint);
+    const hourlyInfo=live(hourlySection);
     // One-time scoped TEST approval and explicit supervised backend batch.
     // The client never confirms individual bookings or sends notices. The backend validates the exact
     // merchant, room and already-forwarded pending references.
@@ -96,10 +103,10 @@
     const executeButton=button(supervised,'授權並由後端確認與通知');
     const grantInfo=live(supervised);
     const grantOutput=node('code');grantOutput.hidden=true;supervised.append(grantOutput);
-    panel.replaceChildren(header,introduction,form,forceSection,quotaSection,supervised,footer);
+    panel.replaceChildren(header,introduction,form,forceSection,quotaSection,hourlySection,supervised,footer);
     panel.setAttribute('aria-labelledby',heading.id);
     const state={panel,tenantId,heading,current:null,fetchSequence:0,busy:false,switchTouched:false,quota:null,routeUnconfirmed:false,pendingDraft:null};
-    state.force=null;state.forceUnconfirmed=false;
+    state.force=null;state.forceUnconfirmed=false;state.hourly=null;state.hourlyAvailable=false;
     view=state;
     const current=(seq)=>view===state&&seq===state.fetchSequence;
     const approvedScope=()=>{
@@ -214,8 +221,30 @@
       updateRoomControls();
       reload.disabled=close.disabled=busy;
       syncQuotaControls();
-      syncForce();
+      syncForce();syncHourly();
     }
+    function syncHourly(){
+      hourly.disabled=state.busy||!state.hourly;hourly.indeterminate=!state.hourly;hourly.checked=state.hourly?.enabled===true;
+      hourlySection.hidden=!state.hourlyAvailable;supervised.hidden=state.hourlyAvailable;
+    }
+    function hourlyValue(value){
+      return typeof value?.enabled==='boolean'&&typeof value.revision==='string'&&Boolean(value.revision.trim())&&value.intervalMinutes===60?value:null;
+    }
+    function applyHourly(value){
+      state.hourly=hourlyValue(value);if(state.hourly)state.hourlyAvailable=true;syncHourly();
+    }
+    hourly.addEventListener('change',async()=>{
+      if(state.busy||!state.hourly){syncHourly();return;}
+      const enabled=hourly.checked,revision=state.hourly.revision,seq=++state.fetchSequence;
+      lock(true);hourlyInfo.textContent='正在儲存每小時辨識設定…';
+      try{
+        const saved=hourlyValue(await request(prefix+'settings.hourly',{tenantId,enabled,revision}));
+        if(!current(seq))return;
+        if(!saved||saved.enabled!==enabled)throw Error('無法確認每小時辨識設定，請重新讀取。');
+        applyHourly(saved);hourlyInfo.textContent=enabled?'已啟用每小時開機辨識。':'已停用定時開機辨識。';
+      }catch(error){if(current(seq)){applyHourly(null);hourlyInfo.textContent=errorText(error,'結果不明，請重新讀取。');}}
+      finally{if(current(seq))lock(false);}
+    });
     function syncForce(){
       force.disabled=state.busy||!state.force;
       force.indeterminate=!state.force;
@@ -326,7 +355,7 @@
         (data.activation?.state==='legacy'&&data.activation.contactAuthorizationRequired===true);
     }
     function apply(data) {
-      state.current=data;state.switchTouched=false;applyQuota(data.quota);applyForce(data.forceAllRooms);state.forceUnconfirmed=false;
+      state.current=data;state.switchTouched=false;applyQuota(data.quota);applyForce(data.forceAllRooms);state.forceUnconfirmed=false;applyHourly(data.llmHourly);
       enabled.checked=!(data.configured===true&&data.mode==='off')&&
         (typeof data.activation?.enabled==='boolean'?data.activation.enabled:data.mode==='dedicated'&&!!data.names?.length);
       rooms.replaceChildren();
@@ -363,7 +392,7 @@
       if((state.routeUnconfirmed||state.forceUnconfirmed)&&state.current)state.pendingDraft={names:draft(),enabled:enabled.checked};
       const preserve=state.pendingDraft;
       state.current=null;state.routeUnconfirmed=Boolean(preserve);enabled.checked=false;state.switchTouched=false;state.quota=null;quotaSummary.textContent='額度讀取中';delete quotaSummary.dataset.exhausted;quotaInfo.textContent='';amount.value='';
-      state.force=null;forceInfo.textContent='';forceHint.textContent='讀取中';
+      state.force=null;forceInfo.textContent='';forceHint.textContent='讀取中';state.hourly=null;hourlyInfo.textContent='';
       rooms.replaceChildren();listHint.textContent='';
       dispatchValue.textContent='讀取中';delete dispatchValue.dataset.state;
       lock(true);info.textContent='正在讀取聊天室設定…';

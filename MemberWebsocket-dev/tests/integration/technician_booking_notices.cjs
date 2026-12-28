@@ -382,6 +382,49 @@ test('verified desk and admin confirmations, and member cancellations, deliver s
      from ${alias}.booking_audit_events where target_id=$1 and action='BOOKING_CONFIRMED'`,[rootBooking])).rows;
   assert.deepEqual(rootAudit,[{actor_line_user_id:rootActor,source:'management-confirmation'}]);
 
+  // #513: exercise the real internal canonical writer only in this disposable
+  // fixture. An actual backend scan must separately authorize its source.
+  const systemPatch=fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations/20261224091000_mobilerun_reply_confirmation.sql'),'utf8');
+  await db.exec(systemPatch.slice(0,systemPatch.indexOf('-- Only the leased')));
+  await db.exec(fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations/20261228122130_line513_backend_technician_notice_parity.sql'),'utf8'));
+  const systemBooking='40000000-0000-4000-8000-000000000091';
+  await insert(db,alias,systemBooking,1,'pending',person);
+  const [{updated_at:systemVersion}]=(await db.query(`update ${alias}.bookings set request_id='BOOK-'||id where id=$1 returning updated_at`,[systemBooking])).rows;
+  await db.query(`insert into ${alias}.booking_participant_reservations(booking_id,technician_id,is_active,start_at,end_at)
+    values($1,$2,true,$3,$4)`,[systemBooking,tech,start,end]);
+  const systemConfirm=()=>db.query('select platform_private.confirm_authorized_merchant_booking($1,$2,$3,$4,$5,null) id',
+    [alias,'system:line-backend-confirmation',systemBooking,systemVersion,'']);
+  assert.equal((await systemConfirm()).rows[0].id,systemBooking);
+  const systemAudit=(await db.query(`select actor_role,actor_line_user_id,metadata->>'source' source
+    from ${alias}.booking_audit_events where target_id=$1 and action='BOOKING_CONFIRMED'`,[systemBooking])).rows;
+  assert.deepEqual(systemAudit,[{actor_role:'system',actor_line_user_id:'system:line-backend-confirmation',source:'line-backend-confirmation'}]);
+  await assert.rejects(systemConfirm(),/BOOKING_CONFLICT/);
+  const systemJobs=(await queue(db,alias)).filter(x=>x.booking_id===systemBooking);
+  assert.deepEqual(systemJobs.map(x=>x.recipient),[staffA],'#513 verified backend confirmation must notify the eligible assigned technician once');
+  assert.equal((await db.query("select has_function_privilege('service_role','platform_private.confirm_authorized_merchant_booking(text,text,uuid,timestamptz,text,timestamptz)','execute') as permitted")).rows[0].permitted,false,'private writer remains inaccessible from service_role RPC');
+  await claim(db,alias,systemJobs[0].id);
+  const backendCard=(await delivery(db,tenantA,systemJobs[0].id)).card;
+  assert.equal(backendCard.kind,'confirmed');
+  assert.doesNotMatch(JSON.stringify(backendCard),/0900000000|line-backend-confirmation/);
+  // The historical member-only trial must not acquire a new technician side effect.
+  const legacyBooking='40000000-0000-4000-8000-000000000092';
+  await insert(db,alias,legacyBooking,1,'pending',person);
+  const [{updated_at:legacyVersion}]=(await db.query(`update ${alias}.bookings set request_id='BOOK-'||id where id=$1 returning updated_at`,[legacyBooking])).rows;
+  await db.query(`insert into ${alias}.booking_participant_reservations(booking_id,technician_id,is_active,start_at,end_at)
+    values($1,$2,true,$3,$4)`,[legacyBooking,tech,start,end]);
+  assert.equal((await db.query('select platform_private.confirm_authorized_merchant_booking($1,$2,$3,$4,$5,null) id',
+    [alias,'system:line-quoted-reply',legacyBooking,legacyVersion,''])).rows[0].id,legacyBooking);
+  assert.equal((await queue(db,alias)).filter(x=>x.booking_id===legacyBooking).length,0);
+  // Synthetic mismatches in the audit fixture are not matching canonical facts.
+  const mismatchedBooking='40000000-0000-4000-8000-000000000093';
+  await insert(db,alias,mismatchedBooking,1,'confirmed',person);
+  await db.query(`update ${alias}.bookings set request_id='BOOK-'||id,confirmed_by=$1 where id=$2`,[owner,mismatchedBooking]);
+  await db.query(`insert into ${alias}.booking_participant_reservations(booking_id,technician_id,is_active,start_at,end_at)
+    values($1,$2,true,$3,$4)`,[mismatchedBooking,tech,start,end]);
+  await db.query(`insert into ${alias}.booking_audit_events(target_type,target_id,actor_role,actor_line_user_id,action,result,metadata)
+   values('booking',$1,'system','system:line-backend-confirmation','BOOKING_CONFIRMED','success','{"source":"line-backend-confirmation"}')`,[mismatchedBooking]);
+  assert.equal((await queue(db,alias)).filter(x=>x.booking_id===mismatchedBooking).length,0,'no technician notice on inconsistent booking provenance');
+
   await db.exec(`alter table ${alias}.bookings add column if not exists cancelled_by text;
     create function platform_private.merchant_owner_permission_allows(text,uuid,text[],text[])
     returns boolean language sql as $$ select true $$;
