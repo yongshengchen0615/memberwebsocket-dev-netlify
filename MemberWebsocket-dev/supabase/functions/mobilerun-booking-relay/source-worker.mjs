@@ -39,30 +39,34 @@ const recoveryScope=s=>recoveryUuid(s?.jobId)&&typeof s.taskId==='string'&&/^[A-
   Number.isSafeInteger(s.remainingMs)&&s.remainingMs>0&&s.remainingMs<=45000&&
   /^\d{4}-\d{2}-\d{2}$/.test(s.bookingDate??'')&&/^\d{2}:\d{2}$/.test(s.startTime??'')&&
   typeof s.jobCreatedAt==='string'&&typeof s.jobSentAt==='string'&&Number.isFinite(Date.parse(s.jobCreatedAt))&&Number.isFinite(Date.parse(s.jobSentAt));
-export function createLlmPreparedRecovery({call,phone,ownerId}){
+export function createLlmPreparedRecovery({call,phone,ownerId,onDiagnostic}){
+  const note=reason=>{try{onDiagnostic?.({stage:'prepared_recovery',reason});}catch{/* diagnostic delivery cannot change proof */}return null;};
   const configured=typeof ownerId==='string'&&Boolean(ownerId.trim())&&ownerId.length<=200;
   return {
     async pending(lease){try{return configured&&await call('pending',lease)===true;}catch{return false;}},
     async tick({lease,snapshot,device}){
       if(!configured||snapshot?.phase!=='owned'||snapshot.enabled!==true||snapshot.queued!==0||snapshot.active||device?.state!=='ready'||device.busy!==false)return null;
       try{
-        const row=await call('claim',lease);if(!recoveryScope(row))return null;
+        const row=await call('claim',lease);if(row==null)return null;if(!recoveryScope(row))return note('claim_invalid');
         const fixed=Object.freeze({...row});
         const current=async()=>{
           const s=await call('scope',lease,fixed.jobId);
           return recoveryScope(s)&&['jobId','taskId','chat','reference','transportReference','bookingDate','startTime','jobCreatedAt','jobSentAt'].every(k=>s[k]===fixed[k])?s:null;
         };
         const authorize=async()=>Boolean(await current());
-        if(!await authorize())return null;
+        if(!await authorize())return note('scope_inactive');
         const original=await phone.readProviderSubmissionCorroboration({taskId:fixed.taskId,ownerId,destination:fixed.chat,
           reference:fixed.transportReference,replyReference:fixed.reference,bookingDate:fixed.bookingDate,startTime:fixed.startTime,
           jobCreatedAt:fixed.jobCreatedAt,jobSentAt:fixed.jobSentAt},authorize);
-        if(original?.reference!==fixed.reference||!validDigest(original.messageSha256)||!await authorize())return null;
+        if(original?.reference!==fixed.reference||!validDigest(original.messageSha256))return note('provider_rejected');
+        if(!await authorize())return note('scope_inactive');
         const scope=Object.freeze({chat:fixed.chat,references:Object.freeze([fixed.reference])});
         const evidence=await phone.verifySentConversationContinuity(scope,authorize,async()=>(await current())?.remainingMs??null);
-        if(evidence?.reference!==fixed.reference||evidence.messageSha256!==original.messageSha256||!validDigest(evidence.conversationSha256)||!await authorize())return null;
-        return await call('seal',lease,fixed.jobId,fixed.taskId,fixed.reference,evidence.messageSha256,evidence.conversationSha256)===true?'llm_source_recovered':null;
-      }catch{return null;}
+        if(evidence?.reference!==fixed.reference||evidence.messageSha256!==original.messageSha256||!validDigest(evidence.conversationSha256))return note('native_rejected');
+        if(!await authorize())return note('scope_inactive');
+        if(await call('seal',lease,fixed.jobId,fixed.taskId,fixed.reference,evidence.messageSha256,evidence.conversationSha256)!==true)return note('seal_rejected');
+        note('sealed');return 'llm_source_recovered';
+      }catch{return note('worker_failed');}
     }
   };
 }

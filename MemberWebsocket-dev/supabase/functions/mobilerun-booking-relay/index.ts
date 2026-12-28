@@ -103,10 +103,11 @@ Deno.serve(async request => {
       reconcileReady: (l: string) => call('reconcile_start',l,null,'ready_observed'),
       reconcileDevice: (l: string,state: string) => call('reconcile',l,null,state==='stopped'?'stopped_observed':state),
     };
+    const sourceDiagnostic=({stage,reason}:{stage:string,reason:string})=>console.info(JSON.stringify({event:'mobilerun_source_continuity',stage,reason}));
     const phone=mobilerunPhone({key:Deno.env.get('MOBILERUN_API_KEY'),deviceId,
       authorizeDestination: async entry=>await authorizeDispatch(entry)===true,
       onObservation: ({stage,elapsedMs,outcome})=>console.info(JSON.stringify({event:'mobilerun_relay_api_timing',stage,elapsedMs,outcome})),
-      onSourceDiagnostic: ({stage,reason}:{stage:string,reason:string})=>console.info(JSON.stringify({event:'mobilerun_source_continuity',stage,reason}))});
+      onSourceDiagnostic:sourceDiagnostic});
     // A deployment-wide rollout gate, off by default. The database still
     // requires an authenticated current configured route and native continuity.
     // Source capture cannot turn on booking confirmation or notifications.
@@ -117,7 +118,7 @@ Deno.serve(async request => {
       call:(p_action:string,p_lease:string,p_scan:string|null,p_task:string|null,p_intent:string|null,p_reply_digest:string|null,p_message_digest:string|null,p_conversation_digest:string|null=null)=>
         rpc('mobilerun_llm_scan_worker',{p_tenant:id,p_lease,p_device:deviceId,p_action,p_scan,p_task,p_intent,p_reply_digest,p_message_digest,p_conversation_digest}),
       dispatchNotice:()=>rpc('platform_dispatch_booking',{p_tenant_id:id})}):null;
-    const recovery=scanEnabled?createLlmPreparedRecovery({phone,ownerId:Deno.env.get('MOBILERUN_RELAY_OWNER_ID'),call:(p_action:string,p_lease:string,p_job:string|null=null,p_task:string|null=null,p_reference:string|null=null,p_digest:string|null=null,p_conversation_digest:string|null=null)=>
+    const recovery=scanEnabled?createLlmPreparedRecovery({phone,ownerId:Deno.env.get('MOBILERUN_RELAY_OWNER_ID'),onDiagnostic:sourceDiagnostic,call:(p_action:string,p_lease:string,p_job:string|null=null,p_task:string|null=null,p_reference:string|null=null,p_digest:string|null=null,p_conversation_digest:string|null=null)=>
       rpc('mobilerun_llm_recovery_worker',{p_tenant:id,p_lease,p_device:deviceId,p_action,p_job,p_task,p_reference,p_digest,p_conversation_digest})}):null;
     const scanRunner=semanticRunner&&recovery?{
       pending:async(l:string)=>await recovery.pending(l)||await semanticRunner.pending(l),
