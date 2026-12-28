@@ -886,7 +886,7 @@ test('AC513-SOURCE-WORKER-02: unavailable supplemental proof never retries forwa
 });
 
 test('AC513-SOURCE-WORKER-03: source adapter uses DB-owned scope and exact native digest under the authorized worker lease',async()=>{
- const {createLlmSourceCapture}=await import('../supabase/functions/mobilerun-booking-relay/source-worker.mjs');
+ const {createLlmSourceCapture,createLlmPreparedRecovery}=await import('../supabase/functions/mobilerun-booking-relay/source-worker.mjs');
  const ref='c7b8801d-1670-4fbe-a53d-77a82d019e61',digest='a'.repeat(64);
  const scope={chat:'合成櫃檯',officialAccountId:null,reference:ref,remainingMs:44000};
  const calls=[];
@@ -903,7 +903,7 @@ test('AC513-SOURCE-WORKER-03: source adapter uses DB-owned scope and exact nativ
  assert.deepEqual(calls.at(-1),['seal','lease','job','task',ref,digest,'b'.repeat(64)]);
 });
 test('AC513-SOURCE-WORKER-04: missing scope, changed configured room or malformed native evidence never seals',async()=>{
- const {createLlmSourceCapture}=await import('../supabase/functions/mobilerun-booking-relay/source-worker.mjs');
+ const {createLlmSourceCapture,createLlmPreparedRecovery}=await import('../supabase/functions/mobilerun-booking-relay/source-worker.mjs');
  const ref='c7b8801d-1670-4fbe-a53d-77a82d019e61',digest='a'.repeat(64);
  const scope={chat:'合成櫃檯',officialAccountId:null,reference:ref,remainingMs:44000};
  for(const scenario of ['missing','changed','bad-reference','bad-digest']){
@@ -945,7 +945,7 @@ test('AC513-SCAN-QUEUE-02 after ordinary success retain owned phone for eligible
 test('AC513-SCAN-EDGE-01 authenticated enabled Edge worker dispatches existing notice service only after exact scan finish',async()=>{
  const {relayTick}=await load();
  const {createLlmScanRunner}=await import('../supabase/functions/mobilerun-booking-relay/scan-worker.mjs');
- const {createLlmSourceCapture}=await import('../supabase/functions/mobilerun-booking-relay/source-worker.mjs');
+ const {createLlmSourceCapture,createLlmPreparedRecovery}=await import('../supabase/functions/mobilerun-booking-relay/source-worker.mjs');
  const {MOBILERUN_TEST_DEVICE_ID}=await import('../supabase/functions/_shared/mobilerun-route-input.mjs');
  const source=require('node:fs').readFileSync(require('node:path').join(__dirname,'../supabase/functions/mobilerun-booking-relay/index.ts'),'utf8');
  const script=require('node:module').stripTypeScriptTypes(source.replace(/^import .*$/gm,''));
@@ -961,13 +961,14 @@ test('AC513-SCAN-EDGE-01 authenticated enabled Edge worker dispatches existing n
   if(name==='mobilerun_relay_next_work')return {data:{tenantId:tenant}};
   if(name==='mobilerun_relay_acquire_work')return {data:{lease}};
   if(name==='mobilerun_relay_worker'&&args.p_action==='snapshot')return {data:{phase:'owned',enabled:true,queued:0,active:null}};
+  if(name==='mobilerun_llm_recovery_worker')return {data:args.p_action==='pending'?false:null};
   if(name==='mobilerun_llm_scan_worker'&&args.p_action==='scope')return {data:row};
   if(name==='mobilerun_llm_scan_worker'&&args.p_action==='finish')return {data:true};
   return {data:true};
  }};
  require('node:vm').runInNewContext(script,{
   Deno:{env:{get:key=>env[key]},serve:fn=>{handle=fn;}},Response,crypto,TextEncoder,console:{info:()=>{},warn:()=>{}},
-  MOBILERUN_TEST_DEVICE_ID,createClient:()=>db,relayTick,createLlmScanRunner,createLlmSourceCapture,
+  MOBILERUN_TEST_DEVICE_ID,createClient:()=>db,relayTick,createLlmScanRunner,createLlmSourceCapture,createLlmPreparedRecovery,
   mobilerunPhone:()=>({status:async()=>({state:'ready',busy:false}),
    observeConfiguredReplyCandidates:async()=>[{reference,replyText,source:'native_quote_preview'}],
    inspectSemanticModel:async()=>({state:'completed',intent:'confirmed',bookingCode:reference.replaceAll('-','').slice(0,10),replySha256}),
@@ -1015,7 +1016,7 @@ test('AC513-HOURLY-QUEUE-03 externally ready phone is adopted only with live app
 test('AC513-HOURLY-EDGE-01 enabled authenticated regular tick can boot only a server-selected due tenant; default gate never boots',async()=>{
  const {relayTick}=await load();
  const {createLlmScanRunner}=await import('../supabase/functions/mobilerun-booking-relay/scan-worker.mjs');
- const {createLlmSourceCapture}=await import('../supabase/functions/mobilerun-booking-relay/source-worker.mjs');
+ const {createLlmSourceCapture,createLlmPreparedRecovery}=await import('../supabase/functions/mobilerun-booking-relay/source-worker.mjs');
  const {MOBILERUN_TEST_DEVICE_ID}=await import('../supabase/functions/_shared/mobilerun-route-input.mjs');
  const source=require('node:fs').readFileSync(require('node:path').join(__dirname,'../supabase/functions/mobilerun-booking-relay/index.ts'),'utf8');
  const script=require('node:module').stripTypeScriptTypes(source.replace(/^import .*$/gm,''));
@@ -1034,7 +1035,7 @@ test('AC513-HOURLY-EDGE-01 enabled authenticated regular tick can boot only a se
   }};
   require('node:vm').runInNewContext(script,{
    Deno:{env:{get:key=>env[key]},serve:fn=>{handle=fn;}},Response,crypto,TextEncoder,console:{info:()=>{},warn:()=>{}},
-   MOBILERUN_TEST_DEVICE_ID,createClient:()=>db,relayTick,createLlmScanRunner,createLlmSourceCapture,
+   MOBILERUN_TEST_DEVICE_ID,createClient:()=>db,relayTick,createLlmScanRunner,createLlmSourceCapture,createLlmPreparedRecovery,
    mobilerunPhone:()=>({status:async()=>({state:'stopped',busy:false}),resume:async()=>{resumes++;}})
   });
   const request=new Request('https://test.invalid/relay',{method:'POST',headers:{'x-relay-worker':env.MOBILERUN_RELAY_WORKER_SECRET}});
@@ -1046,7 +1047,7 @@ test('AC513-HOURLY-EDGE-01 enabled authenticated regular tick can boot only a se
 });
 
 test('AC513-CONTINUITY-SOURCE-WORKER: original capture requires independently observed conversation binding, never title-only evidence',async()=>{
- const {createLlmSourceCapture}=await import('../supabase/functions/mobilerun-booking-relay/source-worker.mjs');
+ const {createLlmSourceCapture,createLlmPreparedRecovery}=await import('../supabase/functions/mobilerun-booking-relay/source-worker.mjs');
  const ref='c7b8801d-1670-4fbe-a53d-77a82d019e61',digest='a'.repeat(64),binding='b'.repeat(64);
  const scope={chat:'合成櫃檯',officialAccountId:null,reference:ref,remainingMs:44000};
  for(const scenario of ['matched','absent','malformed']){

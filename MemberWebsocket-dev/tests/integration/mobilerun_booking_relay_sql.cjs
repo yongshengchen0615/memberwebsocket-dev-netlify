@@ -3059,6 +3059,7 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
   await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261228135815_line513_backend_confirmation_scan.sql'),'utf8'));
   await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261228141319_line513_leased_scan_worker.sql'),'utf8'));
   await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261228143043_line513_hourly_device_lifecycle.sql'),'utf8'));
+  await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261228173344_line513_prepared_source_recovery.sql'),'utf8'));
   const q=async(sql,args=[]) => (await db.query(sql,args)).rows[0]?.v;
   const conversation='e'.repeat(64);
   const worker=(action,j=job,l=lease,t=null,r=null,h=null,c=null)=>q('select public.mobilerun_llm_source_worker($1,$2,$3,$4,$5,$6,$7,$8,$9) v',[A,l,j,device,action,t,r,h,c]);
@@ -3097,6 +3098,36 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
   assert.equal(await worker('seal',job,lease,taskId,ref,'b'.repeat(64)),false);
   assert.equal(await worker('seal',job,lease,taskId,ref,digest),false,'an exact original without native conversation continuity never qualifies');
   assert.equal(await worker('seal',job,lease,taskId,ref,digest,'invalid'),false);
+  // A new pre-send prepared receipt may safely recover with independent proof on a fresh idle lease.
+  // Keep the isolated rollback independent of the normal running-job seal path.
+  await db.exec('begin');
+  try{
+   await db.query("update platform_private.mobilerun_booking_relay_jobs set status='sent' where id=$1",[job]);
+   const recover=(action,l=lease,d=device,j=null,t=null,r=null,h=null,c=null)=>q('select public.mobilerun_llm_recovery_worker($1,$2,$3,$4,$5,$6,$7,$8,$9) v',[A,l,d,action,j,t,r,h,c]);
+   assert.equal(await q('select platform_private.mobilerun_llm_recovery_candidate($1,$2) v',[device,A]),job);
+   assert.equal(await q('select platform_private.mobilerun_llm_boot_candidate($1,$2) v',[device,A]),A,'prepared original can enter ordinary authorized scheduled cycle');
+   assert.equal(await recover('pending'),true);
+   assert.equal(await recover('claim',B),null);
+   assert.equal(await recover('claim',lease,B),null);
+   assert.equal(await recover('scope',lease,device,oldJob),null,'old sent job without prepared receipt never qualifies');
+   const recovered=await recover('claim');assert.equal(recovered.jobId,job);assert.equal(recovered.taskId,taskId);
+   assert.equal(await recover('claim'),null,'cooldown prevents a second claim');
+   assert.equal(await recover('seal',lease,device,job,'wrong-task',ref,digest,conversation),false);
+   assert.equal(await recover('seal',lease,device,job,taskId,ref,'b'.repeat(64),conversation),false);
+   assert.equal(await recover('seal',lease,device,job,taskId,ref,digest,null),false);
+   await db.query('update platform_private.mobilerun_booking_relay_jobs set authorized=false where id=$1',[job]);
+   assert.equal(await recover('scope',lease,device,job),null,'revoked route loses live scope');
+   await db.query('update platform_private.mobilerun_booking_relay_jobs set authorized=true where id=$1',[job]);
+   await db.query(`update ${shop}.bookings set status='cancelled' where id=$1`,[first]);
+   assert.equal(await recover('scope',lease,device,job),null,'cancelled booking never recovers');
+   await db.query(`update ${shop}.bookings set status='pending' where id=$1`,[first]);
+   assert.equal(await recover('seal',lease,device,job,taskId,ref,digest,conversation),true);
+   assert.equal(await verify(),true);
+   assert.equal(await recover('seal',lease,device,job,taskId,ref,digest,conversation),null,'sealed receipt cannot replay');
+   assert.equal(await q(`select status v from ${shop}.bookings where id=$1`,[first]),'pending','recovery only seals source, never confirms');
+   assert.equal(await q(`select count(*)::int v from ${shop}.notice_outbox where booking_id=$1`,[first]),0);
+   for(const role of ['anon','authenticated'])assert.equal(await q("select has_function_privilege($1,$2,'execute') v",[role,'public.mobilerun_llm_recovery_worker(uuid,uuid,uuid,text,uuid,text,uuid,text,text)']),false);
+  }finally{await db.exec('rollback');}
   assert.equal(await worker('seal',job,lease,taskId,ref,digest,conversation),true);
   assert.equal(await seal(),false,'same receipt cannot be sealed again');
   assert.equal(await worker('scope',job,lease,taskId),null);

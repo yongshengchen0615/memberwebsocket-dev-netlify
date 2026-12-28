@@ -40,9 +40,9 @@ async function dispatch({kind='created',ref=reference,frontdesk=true,contact=tru
   }};
   let handle;
   const {MOBILERUN_TEST_DEVICE_ID}=await import('../supabase/functions/_shared/mobilerun-route-input.mjs');
-  const {createLlmSourceCapture}=await import('../supabase/functions/mobilerun-booking-relay/source-worker.mjs');
+  const {createLlmSourceCapture,createLlmPreparedRecovery}=await import('../supabase/functions/mobilerun-booking-relay/source-worker.mjs');
 require('node:vm').runInNewContext(script,{
-    MOBILERUN_TEST_DEVICE_ID,createLlmSourceCapture,
+    MOBILERUN_TEST_DEVICE_ID,createLlmSourceCapture,createLlmPreparedRecovery,
     Deno:{env:{get:k=>env[k]},serve:fn=>{handle=fn;}},Response,crypto,TextEncoder,console:{info:line=>logs.push(line)},
     createClient:()=>db,relayTick,mobilerunPhone:options=>mobilerunPhone({...options,fetchImpl:async(url,opts)=>{
       if(opts.method==='GET')return Response.json({id:options.deviceId,platform:'android',state:'ready',activeTaskId:null});
