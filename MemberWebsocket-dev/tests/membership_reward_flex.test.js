@@ -26,7 +26,7 @@ const points = {
 const minutes = { ...points, source: 'referral', points: null, card_title: null, service_minutes: 30 };
 const input = { tenant, member, job, grant: points };
 const make = (changes = {}) => notice({ ...input, ...changes });
-const route = mode => ({ ...tenant, module_line: { membership: { notifications: { member: { mode } } } } });
+const route = mode => ({ ...tenant, module_line: { membership: { notifications: { member: { mode, channelId: mode === 'custom' ? '9876543210' : null } } } } });
 
 test('AC449-FLEX-01 the actual credited source and amount populate the existing LINE Flex design', () => {
   for (const [source, label] of [['membership_join', '入會獎勵'], ['referral', '好友邀請獎勵']]) {
@@ -67,6 +67,13 @@ test('AC449-FLEX-03 only the membership member route controls these notices, wit
   assert.ok(expected);
   for (const mode of ['inherit', 'custom']) assert.deepEqual(make({ tenant: route(mode) }), expected);
   for (const mode of ['disabled', 'wrong', '', null, 1]) assert.equal(make({ tenant: route(mode) }), null);
+  for (const notifications of [null, false, [], 'invalid', { member: {} }, { member: { mode: 'custom' } }, { member: { channelId: '1234567890' } },
+    { member: { mode: 'inherit', channelId: '1234567890' } }]) {
+    assert.equal(make({ tenant: { ...tenant, module_line: { membership: { notifications } } } }), null);
+  }
+  for (const module_line of [null, [], 'invalid', { membership: null }, { membership: [] }]) {
+    assert.equal(make({ tenant: { ...tenant, module_line } }), null);
+  }
   const disabled = { mode: 'disabled' };
   const otherRoutes = { membership: { notifications: { admin: disabled } }, points: { notifications: { member: disabled } } };
   assert.deepEqual(make({ tenant: { ...tenant, module_line: otherRoutes } }), expected);

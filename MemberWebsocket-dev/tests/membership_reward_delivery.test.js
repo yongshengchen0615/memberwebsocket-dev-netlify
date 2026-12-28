@@ -306,3 +306,24 @@ test('AC449-DELIVERY-10 malformed explicit routes cannot be mistaken for missing
   assert.equal(await h.run(), 'sent');
   assert.equal(h.sends.length, 1);
 });
+
+test('AC449-DELIVERY-11 ambiguous settings never inherit the tenant channel', async () => {
+  for (const notifications of [null, [], false, 'inherit', { member: {} },
+    { member: { channelId: otherChannel } }, { member: { mode: 'inherit', channelId: otherChannel } }]) {
+    const snapshot = proof();
+    snapshot.tenant.module_line.membership.notifications = notifications;
+    const h = fixture(snapshot);
+    assert.equal(await h.run(), 'cancelled');
+    assert.equal(h.sends.length, 0);
+  }
+});
+
+test('AC449-DELIVERY-12 merchant access must outlive the entire dispatch margin', async () => {
+  for (const duration of [1, 11_999, 12_000, 12_001]) {
+    const snapshot = proof();
+    snapshot.tenant.expires_at = iso(duration);
+    const h = fixture(snapshot);
+    assert.equal(await h.run(), duration > 12_000 ? 'sent' : 'cancelled');
+    assert.equal(h.sends.length, Number(duration > 12_000));
+  }
+});

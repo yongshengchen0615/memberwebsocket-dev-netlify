@@ -178,21 +178,24 @@ test('AC449 PG17 bind receipt, actual ledgers and private notification to a sing
   await t.test('AC-008 disabled notification or incomplete custom route cannot inherit a credential',async()=>{
    const before=await counts();
    const route=async membership=>db.query('update platform_private.tenants set module_line=$2 where id=$1',[id,{membership}]);
-   let i=20;
-   for(const routeConfig of [
+   let i=100;
+   const invalidRoutes=[
+    ...[null,[],false,'inherit',{member:{}},{member:{channelId:'9876543210'}},
+      {member:{mode:'inherit',channelId:'9876543210'}}].map(notifications=>({credentialsConfigured:true,notifications})),
     {notifications:{member:{mode:'disabled'}}},
     {notifications:{member:{mode:'custom',channelId:'9876543210'}}},
     {credentialsConfigured:true,line:{}},
     {credentialsConfigured:true,notifications:{member:{mode:'unknown'}}},
-   ]){
+   ];
+   for(const routeConfig of invalidRoutes){
     await route(routeConfig);
     const m=await pending(i++);
     await join(m);
     assert.equal((await receipt(m)).queued,null);
     assert.deepEqual(await balance(m),initial);
    }
-   assert.deepEqual(await counts(),{credits:before.credits+4,pending:before.pending,legacy:0});
-   await route({credentialsConfigured:true,line:{messagingChannelId:'7654321090'}});
+   assert.deepEqual(await counts(),{credits:before.credits+invalidRoutes.length,pending:before.pending,legacy:0});
+   await route({credentialsConfigured:true,line:{messagingChannelId:'7654321090'},notifications:{member:{mode:'inherit',channelId:null}}});
    const next=await pending(i++);
    await join(next);
    const channel=async m=>(await one(`select channel_id from ${notices} where receipt=$1 and tenant_id=$2`,

@@ -10,7 +10,7 @@ type NoticeInput = {
     site_title?: string;
     name?: string;
     features?: { membership?: boolean; points?: boolean };
-    module_line?: { membership?: { notifications?: { member?: { mode?: string } } } };
+    module_line?: { membership?: { notifications?: { member?: { mode?: string; channelId?: string | null } } } };
   };
   member: {
     id: string;
@@ -61,10 +61,16 @@ export function membershipRewardFlexForDelivery(input: NoticeInput): LineFlexMes
     (typeof tenant.expires_at !== "string" || !tenant.expires_at.trim() || tenantExpired(tenant))
   ) return null;
 
-  // Missing settings inherit the membership channel. A disabled or invalid
-  // route must never fall back to another feature's account.
-  const mode = tenant.module_line?.membership?.notifications?.member?.mode;
-  if (mode !== undefined && mode !== "inherit" && mode !== "custom") return null;
+  // Only an absent member route or an explicit, unambiguous inheritance
+  // setting may use the membership channel. A malformed parent is not absent.
+  const module = tenant.module_line?.membership;
+  const route = module?.notifications?.member;
+  for (const entry of [tenant.module_line, module, module?.notifications, route]) {
+    if (entry !== undefined && (!entry || typeof entry !== "object" || Array.isArray(entry))) return null;
+  }
+  if (route?.mode === "custom") {
+    if (typeof route.channelId !== "string" || !/^\d{5,30}$/.test(route.channelId)) return null;
+  } else if (route !== undefined && (route.mode !== "inherit" || route.channelId != null)) return null;
 
   if (
     typeof member?.id !== "string" || !uuid.test(member.id) || member.status !== "active" ||

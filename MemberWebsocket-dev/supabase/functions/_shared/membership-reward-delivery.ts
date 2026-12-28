@@ -84,17 +84,13 @@ function channelToken(
 ): string | null {
   const module = tenant.module_line?.membership;
   const route = module?.notifications?.member;
-  // Only an absent entry inherits. A malformed or explicit null entry must
-  // not unlock the merchant-wide credential.
-  for (const entry of [module, route]) {
-    if (entry !== undefined && (!entry || typeof entry !== "object" || Array.isArray(entry))) return null;
-  }
+  // membershipRewardFlexForDelivery already checked the complete route shape.
   const hasOverride = Object.hasOwn(tenant.notificationCredentials ?? {}, "member");
   if (route?.mode === "custom") {
     if (route.channelId !== channelId || !(timestamp(route.verifiedAt) <= now)) return null;
     if (!hasOverride) return "";
   } else {
-    if ((route?.mode !== undefined && route.mode !== "inherit") || hasOverride) return null;
+    if (hasOverride) return null;
     const configured = module ? module.credentialsConfigured : tenant.credentials_configured;
     const line = module && Object.hasOwn(module, "line") ? module.line : tenant.line_config;
     if (configured !== true || line?.messagingChannelId !== channelId) return null;
@@ -160,7 +156,7 @@ export async function deliverMembershipReward(
   if (!message) return "cancelled";
   const now = clock(deps);
   if (
-    !Number.isFinite(now) || tenantExpired(current.tenant, now) ||
+    !Number.isFinite(now) || tenantExpired(current.tenant, now + dispatchMargin) ||
     !(timestamp(current.leaseUntil) > now + dispatchMargin)
   ) return "cancelled";
   const cutoff = timestamp(current.retryUntil);

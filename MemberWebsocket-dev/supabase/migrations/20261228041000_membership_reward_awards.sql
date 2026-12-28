@@ -6,13 +6,17 @@ CREATE FUNCTION platform_private.membership_reward_channel(t platform_private.te
 RETURNS text LANGUAGE plpgsql STABLE SET search_path='' AS $route$
 DECLARE m jsonb:=t.module_line->'membership'; n jsonb:=m#>'{notifications,member}'; channel text;
 BEGIN
- IF n->>'mode'='custom' THEN
+ IF jsonb_typeof(t.module_line)<>'object' OR jsonb_typeof(m)<>'object'
+    OR jsonb_typeof(m->'notifications')<>'object' OR jsonb_typeof(n)<>'object' THEN RETURN NULL; END IF;
+ IF n->>'mode'='custom' AND jsonb_typeof(n->'channelId')='string' THEN
   SELECT r.channel_id INTO channel FROM platform_private.module_notification_routes r
    WHERE r.tenant_id=t.id AND r.feature='membership' AND r.purpose='member' AND r.mode='custom'
-     AND r.verified_at IS NOT NULL AND r.channel_id=n->>'channelId';
- ELSIF (n IS NULL OR (jsonb_typeof(n)='object' AND (NOT n?'mode' OR n->>'mode'='inherit')))
+     AND r.verified_at<=now() AND r.channel_id=n->>'channelId';
+ ELSIF (n IS NULL OR (n->>'mode'='inherit' AND coalesce(n->'channelId','null'::jsonb)='null'::jsonb))
    AND (CASE WHEN m IS NULL THEN t.credentials_configured ELSE m->'credentialsConfigured'='true'::jsonb END) THEN
-  channel:=coalesce(m->'line',t.line_config)->>'messagingChannelId';
+  IF jsonb_typeof(coalesce(m->'line',t.line_config)->'messagingChannelId')='string' THEN
+   channel:=coalesce(m->'line',t.line_config)->>'messagingChannelId';
+  END IF;
  END IF;
  IF channel ~ '^[0-9]{5,30}$' THEN RETURN channel; END IF;
  RETURN NULL;
