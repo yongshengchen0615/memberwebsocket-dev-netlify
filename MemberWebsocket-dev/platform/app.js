@@ -2504,6 +2504,9 @@
     el('platformWorkspace')?.append(panel);
     let busy=false,operators=[],operatorsLoadedFor=null,selectedTenantId='',selectedOwnerId='';
     const pendingPurges=new Map();
+    // Filters and reopening can reuse a row after a write but before a successful list read.
+    // Bind the lock to that snapshot only. A fresh response supplies new objects.
+    const staleOperatorRows=new WeakSet();
     let settingsEpoch=0,settingsRead=null;
     const settingsForms=new Map(),settingsMounts=new Map(),operatorCards=new Map();
     let ownerCard=null,unavailableTenantId='';
@@ -2578,6 +2581,12 @@
     function clearUnavailableTenant(tenantId){
       unavailableTenantId=tenantId;counts.textContent='';
       clearSettingsForms();render();
+    }
+    function tenantGone(error,tenantId){
+      if(error.status!==404||error.code!=='PLATFORM_TENANT_NOT_FOUND')return false;
+      clearUnavailableTenant(tenantId);
+      settingsFeedback.textContent=error.message||'找不到商家，請重新確認。';
+      return true;
     }
     async function refreshSettingsGrants(tenantId,{reconcile=false}={}){
       if(reconcile&&(busy||settingsRead||document.hidden||navigator.onLine===false))return;
@@ -2885,6 +2894,7 @@
             status.textContent=useMerchantDefaults?'已改為沿用整店開通功能。':'個人功能權限已儲存。';
           }catch(error){
             if(!current())return;
+            if(tenantGone(error,tenantId))return;
             if(error.status===403||error.status===404){unavailable();return;}
             const partial=settingsSaved?(error.status===409?'LINE 與網頁抬頭已儲存，其餘功能未儲存。':'LINE 與網頁抬頭已儲存，其餘功能請重新確認。'):'';
             if(error.status===409){
@@ -2921,6 +2931,7 @@
           }
         }catch(error){
           if(!current())return;
+          if(tenantGone(error,tenantId))return;
           if(error.status===403||error.status===404){unavailable();return;}
           status.textContent=error.message||'無法讀取個人功能權限，請再試一次。';
           retry.hidden=false;
@@ -3132,7 +3143,7 @@
                     :initialDetailMode?{actionGrants:null}:{})
                 }:{})
               });
-              entry.committed=true;
+              entry.committed=true;staleOperatorRows.add(item);
               await refresh(true);
               if(card.isConnected){
                 functionOperations.disabled=true;
@@ -3142,6 +3153,7 @@
             }catch(error){
               if(!panel.open||selectedTenantId!==item.tenantId)return;
               const partial=settingsSaved?(error.status===409?'LINE 與網頁抬頭已儲存，其餘功能未儲存。':'LINE 與網頁抬頭已儲存，其餘功能請重新確認。'):'';
+              if(tenantGone(error,item.tenantId))return;
               if((error.status===403&&error.code==='BUSINESS_FORBIDDEN')||
                  (error.status===404&&error.code==='PLATFORM_APPLICATION_NOT_FOUND')){
                 removeOperatorCard();
@@ -3182,11 +3194,16 @@
         const entry={card,signature,status:item.status,role:item.role,
           dirty:()=>!entry.committed&&(grantsChanged()||currentSettingsForm(item.lineUserId,item.version)?.changed()===true),
           block(){
+            staleOperatorRows.add(item);
             entry.blocked=true;functionOperations.disabled=true;
             actions.querySelectorAll('button').forEach(button=>{button.disabled=true;});
             note.textContent='這位管理員的權限已變更。保留草稿；請先核對再用「更新名單」。';
           },
         };
+        if(staleOperatorRows.has(item)){
+          entry.block();
+          note.textContent='名單可能已變更。請按「更新名單」後再操作。';
+        }
         operatorCards.set(item.lineUserId,entry);
       }
       for(const [id] of operatorCards){
