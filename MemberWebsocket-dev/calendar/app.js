@@ -465,9 +465,12 @@
         const control=target.closest('summary,[data-member-monthly-tier-tabs] button,[data-member-monthly-tier-reload]');
         if(!practice.tierAvailable()||!control||!practice.tierWidget.contains(control)||control.disabled||target.closest('a[href]')){block(event);return;}
         window.NativePagePractice?.trackTierView?.(practice.tierView,target);
-        // Wait for the native control rather than advancing in capture.
-        practice.tierInteracted=!control.matches('summary');
-        if(control.matches('summary'))practice.tierAwaitToggle=true;
+        // Only the outer details emits the toggle we are waiting for.
+        // Nested privilege explanations have their own non-bubbling toggle;
+        // they are ordinary interactions with the already rendered contents.
+        const outerSummary=control.matches('summary')&&control.parentElement===tierWidget;
+        practice.tierInteracted=!outerSummary;
+        if(outerSummary)practice.tierAwaitToggle=true;
         next.hidden=true;
         return;
       }
