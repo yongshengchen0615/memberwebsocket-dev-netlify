@@ -181,6 +181,7 @@ test('AC-885-008 relay settings RPCs are TEST-only and require the current platf
     if(name==='consume_api_rate_limit')return {data:true};
     if(name==='platform_is_super_admin')return {data:root};
     if(name==='platform_mobilerun_save_enabled_route')return {data:{activation:{state:'active'}}};
+    if(name==='platform_mobilerun_llm_hourly_settings')return {data:{enabled:args.p_enabled,revision:'00000000-0000-4000-8000-000000000222',intervalMinutes:60}};
     if(name==='platform_mobilerun_save_route_switch')return {data:{mode:args.p_enabled?'dedicated':'off',names:args.p_names,activation:{enabled:args.p_enabled}}};
     if(name==='platform_mobilerun_delivery_controls')return {data:{quota:{unlimited:false,remaining:2,reserved:1,available:1,revision:tenant},
      forceAllRooms:{enabled:false,revision:null,eligibleRooms:1}}};
@@ -224,6 +225,18 @@ test('AC-885-008 relay settings RPCs are TEST-only and require the current platf
  assert.equal(disabled.status,200);
  assert.deepEqual(await disabled.json(),{ok:true,data:{mode:'off',names:['驗收櫃檯'],activation:{enabled:false}}});
  assert.deepEqual(calls.at(-1),{name:'platform_mobilerun_save_route_switch',args:{p_actor:actor,p_tenant:tenant,p_epoch:null,p_revision:null,p_names:['驗收櫃檯'],p_enabled:false}});
+ const bind='platform.root.mobilerun.settings.confirmSource';
+ const source={tenantId:tenant,epoch:tenant,revision:tenant,chat:'驗收櫃檯',officialAccountId:'@synthetic123',confirmIdentity:true};
+ assert.equal((await run(testUrl,true,bind,source)).status,404,'no separate source-identity approval action');
+ const hourly='platform.root.mobilerun.settings.hourly';
+ const hourlyInput={tenantId:tenant,enabled:true,revision:tenant};
+ assert.equal((await run(testUrl,false,hourly,hourlyInput)).status,403);
+ assert.equal((await run('https://production.fixture.test',true,hourly,hourlyInput)).status,404);
+ for(const bad of [{...hourlyInput,enabled:'true'},{...hourlyInput,revision:null}]){
+  assert.equal((await run(testUrl,true,hourly,bad)).status,400);
+ }
+ assert.equal((await run(testUrl,true,hourly,hourlyInput)).status,200);
+ assert.deepEqual(calls.at(-1),{name:'platform_mobilerun_llm_hourly_settings',args:{p_actor:actor,p_action:'save',p_enabled:true,p_revision:tenant}});
  const quota='platform.root.mobilerun.quota';
  const topup={tenantId:tenant,operation:'increase',value:2,revision:tenant};
  assert.equal((await run(testUrl,false,quota,topup)).status,403);

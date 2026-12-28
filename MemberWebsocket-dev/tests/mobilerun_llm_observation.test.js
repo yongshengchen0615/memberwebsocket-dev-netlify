@@ -69,3 +69,441 @@ test('AC513-OBS-05: actual observed replies enter the model only under separate 
  assert.deepEqual(await phone.observeLlmReplyIntents(scope,async()=>true,async()=>true,model),[{reference:refs[0],intent:'confirmed'}]);
  assert.equal(calls,1);
 });
+
+async function fullPair(text='已經替您安排妥當'){
+ const {createHash}=require('node:crypto');
+ const {sources,row}=await nativeBatch(1,room);const [{reference,original}]=sources;
+ const page=()=>{
+  const outgoing=native('chat_ui_row_text_message','',[380,180,1060,245],[native('chat_ui_message_text',original,[400,182,1040,242])]);
+  const incoming=row(0,0,text),[quote,reply]=incoming.children;
+  const place=(node,top,bottom)=>Object.assign(node.boundsInScreen,{top,bottom});
+  place(incoming,890,1030);place(quote,892,975);place(quote.children[0],894,965);place(reply,980,1024);
+  quote.className='android.widget.LinearLayout';
+  quote.contentDescription=reply.contentDescription=Array.from(prefix+original).slice(0,119).join('')+'…';
+  return screen([outgoing,incoming],room);
+ };
+ return {reference,text,page,digest:createHash('sha256').update(original).digest('hex')};
+}
+
+test('AC513-OBS-06: the backend worker reads two independently obtained native views around semantic inference; returns only structural evidence',async()=>{
+ const f=await fullPair();const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const deviceId='a1234567-1234-4234-8234-123456789012',calls=[];
+ const ready={id:deviceId,platform:'android',state:'ready',activeTaskId:null};let modelCalls=0,views=0;
+ const phone=mobilerunPhone({key:'synthetic-test-key',deviceId,fetchImpl:async(url,opts)=>{
+  calls.push(opts.method);if(url.endsWith('/ui-state')){views++;return new Response(JSON.stringify(f.page()));}return new Response(JSON.stringify(ready));
+ }});
+ const infer=async input=>{modelCalls++;assert.equal(views,1);assert.deepEqual(JSON.parse(input.input),{replies:[{index:0,replyText:f.text}]});return {results:[{index:0,intent:'confirmed'}]};};
+ const scope={chat:room,references:[f.reference]};
+ assert.deepEqual(await phone.observeLlmReplyEvidence(scope,async()=>true,async()=>true,infer),[{reference:f.reference,messageSha256:f.digest}]);
+ assert.equal(views,2);assert.equal(modelCalls,1);assert.ok(calls.every(method=>method==='GET'));
+});
+
+test('AC513-OBS-07: model success alone cannot produce evidence if original or fresh view is unavailable, altered, revoked or ambiguous',async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');const f=await fullPair();
+ const deviceId='a1234567-1234-4234-8234-123456789012',ready={id:deviceId,platform:'android',state:'ready',activeTaskId:null};
+ const scope={chat:room,references:[f.reference]};
+ for(const scenario of ['changed','missing-original','changed-room','model-uncertain','revoked','egress-revoked','busy']){
+  let reads=0,modelCalls=0,authorized=true,egress=true,methods=[];
+  const phone=mobilerunPhone({key:'synthetic-test-key',deviceId,fetchImpl:async(url,opts)=>{
+   methods.push(opts.method);if(!url.endsWith('/ui-state'))return new Response(JSON.stringify(scenario==='busy'&&modelCalls?{...ready,activeTaskId:'other-work'}:ready));
+   reads++;const p=f.page();if(scenario==='missing-original')p.a11y_tree.children.splice(1,1);
+   if(reads===2&&scenario==='changed')p.a11y_tree.children[2].children[1].text='取消預約';
+   if(reads===2&&scenario==='changed-room')p.a11y_tree.children[0].text='不同房';return new Response(JSON.stringify(p));
+  }});
+  const infer=async()=>{modelCalls++;if(scenario==='revoked')authorized=false;if(scenario==='egress-revoked')egress=false;
+   return {results:[{index:0,intent:scenario==='model-uncertain'?'uncertain':'confirmed'}]};};
+  const run=()=>phone.observeLlmReplyEvidence(scope,async()=>authorized,async()=>egress,infer);
+  if(['revoked','busy'].includes(scenario))await assert.rejects(run(),/REPLY_OBSERVATION_UNAUTHORIZED|REPLY_OBSERVATION_DEVICE_NOT_IDLE/);
+  else assert.deepEqual(await run(),[],scenario);
+  assert.ok(methods.every(method=>method==='GET'));
+  if(['revoked','egress-revoked','busy'].includes(scenario))assert.equal(reads,1);
+ }
+});
+
+// Synthetic native hierarchy based on the TEST phone's independently read
+// header_title and header_oa_chat_status_bar fields, not any actual account ID.
+function officialProfile(id='@100synthetic',chat=room){
+ const title=native('header_title',chat,[120,100,440,157]);
+ const status=native('header_oa_chat_status_bar',id,[120,160,400,210]);
+ const header=native('header_root','',[0,0,1080,225],[title,status],{className:'android.widget.ViewGroup'});
+ const state=screen([],chat);state.a11y_tree.children=[header];return state;
+}
+function officialNavigationPage(details=false,id='@100synthetic'){
+ const p=officialProfile(details?id:'此官方帳號正在自動回覆訊息');
+ const header=p.a11y_tree.children[0];
+ const control=details
+  ? native('header_up_button_bg','',[0,100,120,200],[],{className:'android.widget.LinearLayout',contentDescription:'返回'})
+  : native('header_button_layout','',[950,100,1060,200],[],{className:'android.widget.FrameLayout',contentDescription:'Menu 按鍵'});
+ header.children.push(control);
+ if(!details){
+  header.children.push(native('header_button_layout','',[840,100,940,200],[],{className:'android.widget.FrameLayout',contentDescription:'搜尋 按鍵'}));
+  p.a11y_tree.children=[native('chat_ui_main_header','',[0,0,1080,225],[header],{className:'android.widget.LinearLayout'})];
+ }
+ return {p,control,header};
+}
+async function sentNavigationPage(details=false,mutation=null){
+ const {sources}=await nativeBatch(1,room);const [{reference,original}]=sources;
+ const {p,header}=officialNavigationPage(details);
+ if(!details){
+  const body=native('chat_ui_message_text',original,[400,352,1040,640]);
+  const row=native('chat_ui_row_text_message','',[380,350,1060,645],[body]);
+  const list=native('chat_ui_message_list','',[0,300,1080,2200],[row],{className:'android.widget.FrameLayout',isScrollable:true});
+  p.a11y_tree.children.push(list);
+  if(mutation==='changed')body.text=original.slice(0,-1)+'乙';
+  if(mutation==='duplicate')list.children.push(structuredClone(row));
+  if(mutation==='failure')row.children.push(native('chat_ui_sending','',[400,352,450,405]));
+ }
+ return {p,reference,expected:require('node:crypto').createHash('sha256').update(original).digest('hex')};
+}
+test('AC513-MODEL-PROVIDER-01 existing authenticated provider performs a text-only semantic task, then verifies exact task/device/owner/input',async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const f=await fullPair(),deviceId='a1234567-1234-4234-8234-123456789012',taskId='b1234567-1234-4234-8234-123456789012';
+ const scope={reference:f.reference,replyText:'已幫您安排妥當',ownerId:'fixture-owner',taskId};
+ const code=f.reference.replaceAll('-','').slice(0,10),actions=[];let payload;
+ const phone=mobilerunPhone({key:'fake-test-key',deviceId,fetchImpl:async(url,opts)=>{
+  actions.push([url,opts.method]);
+  if(opts.method==='POST'){payload=JSON.parse(opts.body);return Response.json({id:taskId});}
+  return Response.json({task:{id:taskId,deviceId,ownerId:scope.ownerId,source:'api',terminal:true,status:'completed',succeeded:true,task:payload.task,output:{results:[{index:0,intent:'confirmed',bookingCode:code}]}}});
+ }});
+ assert.equal(await phone.submitSemanticModel(scope,async()=>true,async()=>45000),taskId);
+ assert.match(payload.task,/Never (?:touch|operate) the device/);
+ assert.doesNotMatch(payload.task,/合成會員|0900000000|合成櫃檯/);assert.ok(!payload.task.includes(f.reference));assert.match(payload.task,new RegExp(code));
+ assert.equal(payload.recordingEnabled,false);
+ assert.deepEqual(await phone.inspectSemanticModel(scope,async()=>true),{state:'completed',intent:'confirmed',bookingCode:code,replySha256:require('node:crypto').createHash('sha256').update(scope.replyText).digest('hex')});
+ assert.deepEqual(actions.map(a=>a[1]),['POST','GET']);
+});
+test('AC513-MODEL-PROVIDER-02 expired scope, invalid output, wrong owner/input, or nonterminal task cannot create confirmation evidence',async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs'),f=await fullPair();
+ const deviceId='a1234567-1234-4234-8234-123456789012',taskId='b1234567-1234-4234-8234-123456789012',scope={reference:f.reference,replyText:'收到，稍等',ownerId:'fixture-owner',taskId};
+ for(const scenario of ['no-budget','revoked','wrong-owner','wrong-input','bad-output','wrong-code','running','not-confirmed']){
+  let payload,calls=0;
+  const phone=mobilerunPhone({key:'fake-test-key',deviceId,fetchImpl:async(url,opts)=>{
+   calls++;
+   if(opts.method==='POST'){payload=JSON.parse(opts.body);return Response.json({id:taskId});}
+   return Response.json({task:{id:taskId,deviceId,ownerId:scenario==='wrong-owner'?'other':scope.ownerId,source:'api',
+    terminal:scenario!=='running',status:scenario==='running'?'running':'completed',succeeded:true,
+    task:scenario==='wrong-input'?'other prompt':payload.task,
+    output:{results:[{index:0,intent:scenario==='bad-output'?'approve':scenario==='not-confirmed'?'not_confirmed':'confirmed',bookingCode:scenario==='wrong-code'?'aaaaaaaaaa':f.reference.replaceAll('-','').slice(0,10)}]}}});
+  }});
+  if(scenario==='no-budget'||scenario==='revoked'){
+   await assert.rejects(phone.submitSemanticModel(scope,async()=>scenario!=='revoked',async()=>scenario==='no-budget'?0:45000),/SEMANTIC_MODEL_SCOPE/);
+   assert.equal(calls,0);continue;
+  }
+  await phone.submitSemanticModel(scope,async()=>true,async()=>45000);
+  const result=await phone.inspectSemanticModel(scope,async()=>true);
+  assert.notEqual(result?.intent,'confirmed',scenario);
+  assert.equal(calls,2);
+ }
+});
+async function futureReplyPage(mode='pair',replyText='已幫您安排妥當'){
+ const f=await sentNavigationPage();
+ if(mode==='original')return f;
+ const {row}=await nativeBatch(1,room);
+ const list=f.p.a11y_tree.children[1],incoming=row(0,0,replyText),[quote,reply]=incoming.children;
+ const place=(node,top,bottom)=>Object.assign(node.boundsInScreen,{top,bottom});
+ place(incoming,890,1088);place(quote,894,999);place(quote.children[0],898,990);place(reply,1005,1075);
+ if(mode==='quote')list.children=[];
+ list.children.push(incoming);
+ return f;
+}
+test('AC513-FUTURE-QUOTE-01 model-approved exact natural reply and original require stable native OA chat header and two independent pairs',async()=>{
+ const {nativeFutureReplyPairDigest:read}=await load();
+ const a=await futureReplyPage(),b=await futureReplyPage();
+ assert.deepEqual(await read(a.p,b.p,room,a.reference,'已幫您安排妥當'),{reference:a.reference,messageSha256:a.expected});
+ assert.equal(await read(a.p,b.p,room,a.reference,'取消'),null);
+ assert.equal(await read(a.p,a.p,room,a.reference,'已幫您安排妥當'),null);
+ const changed=await futureReplyPage('pair','取消預約');
+ assert.equal(await read(a.p,changed.p,room,a.reference,'已幫您安排妥當'),null);
+});
+test('AC513-FUTURE-QUOTE-02 unique offscreen native quote can select only the exact original after a separately authorized jump',async()=>{
+ const {nativeFutureReplyJumpTarget:target,nativeFutureReplyJumpDigest:land}=await load();
+ const [a,b,c,d]=await Promise.all([futureReplyPage('quote'),futureReplyPage('quote'),futureReplyPage('original'),futureReplyPage('original')]);
+ const reply='已幫您安排妥當';
+ const expected=await target(a.p,b.p,room,a.reference,reply);
+ assert.ok(expected);assert.ok(Number.isInteger(expected.point.x));
+ assert.deepEqual(await land(a.p,b.p,c.p,d.p,room,a.reference,reply),{reference:a.reference,messageSha256:a.expected});
+ const changed=await sentNavigationPage(false,'changed');
+ assert.equal(await land(a.p,b.p,c.p,changed.p,room,a.reference,reply),null);
+});
+test('AC513-SCAN-RUNNER-01 two worker ticks bind one real semantic task and confirm only after independent native source proof',async()=>{
+ const {createLlmScanRunner}=await import('../supabase/functions/mobilerun-booking-relay/scan-worker.mjs');
+ const f=await fullPair(),scanId='d1234567-1234-4234-8234-123456789012',taskId='b1234567-1234-4234-8234-123456789012';
+ const replyText='已幫您安排妥當',replySha256=require('node:crypto').createHash('sha256').update(replyText).digest('hex');
+ let row=null,events=[];
+ const valid={scanId,chat:room,reference:f.reference,officialAccountId:null,conversationSha256:'b'.repeat(64),status:'claimed',taskId:null,remainingMs:44000,expiresAt:'2099-01-01T00:00:00.000Z'};
+ const runner=createLlmScanRunner({ownerId:'fixture-owner',call:async(action,lease,scan,task,intent,rh,mh,ch)=>{
+  events.push([action,lease]);
+  if(action==='scope')return row;
+  if(action==='claim'){assert.equal(row,null);return row={...valid};}
+  if(action==='bind'){assert.deepEqual([scan,task,rh],[scanId,taskId,replySha256]);row={...row,status:'running',taskId};return true;}
+  if(action==='finish'){assert.deepEqual([scan,task,intent,rh,mh,ch],[scanId,taskId,'confirmed',replySha256,f.digest,'b'.repeat(64)]);row=null;return true;}
+  return false;
+ },phone:{
+  configuredForeground:async()=>true,
+  verifyNativeOfficialAccountRoute:async()=>assert.fail('extra account proof must not be required'),
+  observeConfiguredReplyCandidates:async(s,auth)=>{assert.equal(await auth(s),true);return [{reference:f.reference,replyText,source:'native_quote_preview'}];},
+  submitSemanticModel:async(s,auth)=>{assert.equal(s.replyText,replyText);assert.equal(await auth(s),true);events.push(['submit']);return taskId;},
+  inspectSemanticModel:async(s,auth)=>{assert.equal(await auth(s),true);assert.equal(s.taskId,taskId);return {state:'completed',intent:'confirmed',bookingCode:f.reference.replaceAll('-','').slice(0,10),replySha256};},
+  verifyReplyObservationContinuity:async(s,auth)=>{assert.equal(await auth(s),true);events.push(['native-observe']);return {reference:f.reference,replySha256,conversationSha256:'b'.repeat(64)};},
+  verifyReplyConversationContinuity:async(s,auth)=>{assert.equal(await auth(s),true);events.push(['native']);return {reference:f.reference,messageSha256:f.digest,replySha256,conversationSha256:'b'.repeat(64)};}
+ },dispatchNotice:async()=>events.push(['dispatch'])});
+ const state={snapshot:{phase:'owned',enabled:true,queued:0,active:null},device:{state:'ready',busy:false}};
+ assert.equal(await runner.tick({...state,lease:'lease-a'}),'llm_scan_submitted');
+ assert.equal(await runner.tick({...state,lease:'lease-b'}),'llm_scan_confirmed');
+ assert.deepEqual(events.filter(e=>['submit','bind','native-observe','native','finish','dispatch'].includes(e[0])),[['native-observe'],['submit'],['bind','lease-a'],['native'],['finish','lease-b'],['dispatch']]);
+});
+test('AC513-SCAN-RUNNER-02 source mismatch, uncertain provider, missing scope or active forwarding never invokes confirmation or sends',async()=>{
+ const {createLlmScanRunner}=await import('../supabase/functions/mobilerun-booking-relay/scan-worker.mjs');
+ const f=await fullPair(),scanId='d1234567-1234-4234-8234-123456789012',taskId='b1234567-1234-4234-8234-123456789012';
+ const replyText='已幫您安排妥當',replySha256=require('node:crypto').createHash('sha256').update(replyText).digest('hex');
+ const state={lease:'lease',snapshot:{phase:'owned',enabled:true,queued:0,active:null},device:{state:'ready',busy:false}};
+ for(const scenario of ['queued','busy','no-scope','wrong-native','uncertain','wrong-digest','wrong-reference','wrong-model-code']){
+  let calls=[],row={scanId,chat:room,reference:f.reference,officialAccountId:null,conversationSha256:'b'.repeat(64),status:'running',taskId,remainingMs:44000,expiresAt:'2099-01-01T00:00:00.000Z'};
+  const runner=createLlmScanRunner({ownerId:'fixture-owner',call:async(action,l,scan,task,intent)=>{
+   calls.push([action,intent]);if(action==='scope')return scenario==='no-scope'?null:row;
+   if(action==='claim')return null;
+   if(action==='finish'){assert.notEqual(intent,'confirmed');return false;}
+   return true;
+  },phone:{
+   observeConfiguredReplyCandidates:async()=>[{reference:f.reference,replyText,source:'native_quote_preview'}],
+   inspectSemanticModel:async()=>({state:'completed',intent:scenario==='uncertain'?'uncertain':'confirmed',bookingCode:scenario==='wrong-model-code'?'aaaaaaaaaa':f.reference.replaceAll('-','').slice(0,10),replySha256}),
+   verifyReplyConversationContinuity:async()=>scenario==='wrong-native'?null:{reference:scenario==='wrong-reference'?'other':f.reference,messageSha256:f.digest,replySha256:scenario==='wrong-digest'?'0'.repeat(64):replySha256,conversationSha256:'b'.repeat(64)},
+   submitSemanticModel:async()=>assert.fail('must not submit again')
+  },dispatchNotice:async()=>assert.fail('must not dispatch')});
+  await runner.tick({...state,...(scenario==='queued'?{snapshot:{...state.snapshot,queued:1}}:scenario==='busy'?{device:{state:'ready',busy:true}}:{})});
+  assert.equal(calls.some(e=>e[0]==='finish'&&e[1]==='confirmed'),false,scenario);
+  if(['queued','busy'].includes(scenario))assert.equal(calls.length,0);
+ }
+});
+
+test('AC513-CONFIGURED-SOURCE-01 already configured room reads exact new original and confirmation without opening any OA profile',async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const f=await futureReplyPage(),deviceId='a1234567-1234-4234-8234-123456789012';
+ const scope={chat:room,references:[f.reference],replyText:'已幫您安排妥當'};
+ for(const mode of ['original','pair','quote','wrong-room']){
+  const taps=[];let stage=0;
+  const phone=mobilerunPhone({key:'synthetic-test-key',deviceId,fetchImpl:async(url,opts)=>{
+   if(url.endsWith('/tap')){taps.push(JSON.parse(opts.body));stage++;return Response.json({success:true});}
+   if(url.endsWith('/ui-state')){
+     const x=mode==='original'||stage>0?await sentNavigationPage():await futureReplyPage(mode==='quote'?'quote':'pair');
+     // A configured LINE group need not have any OA status or details.
+     const header=x.p.a11y_tree.children[0].children[0];
+     header.children=header.children.filter(n=>!n.resourceId?.includes('header_oa_chat_status_bar')&&!n.resourceId?.includes('header_button_layout'));
+     if(mode==='wrong-room')header.children[0].text='不同房';
+     return Response.json(x.p);
+   }
+   return Response.json({id:deviceId,platform:'android',state:'ready',activeTaskId:null});
+  }});
+  const expected={reference:f.reference,messageSha256:f.expected};
+  if(mode==='original')assert.deepEqual(await phone.verifyConfiguredSentSource(scope,async()=>true,async()=>45000),expected);
+  else assert.deepEqual(await phone.verifyConfiguredSemanticSource(scope,async()=>true,async()=>45000),
+   mode==='wrong-room'?null:{...expected,replySha256:require('node:crypto').createHash('sha256').update(scope.replyText).digest('hex')},mode);
+  assert.equal(taps.length,mode==='quote'?1:0,mode);
+ }
+});
+
+test('AC513-CONFIGURED-SOURCE-02 a genuine native quote arriving before sealing does not block the already sent original receipt',async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const f=await futureReplyPage(),deviceId='a1234567-1234-4234-8234-123456789012';
+ const scope={chat:room,references:[f.reference]},calls=[];
+ const phone=mobilerunPhone({key:'synthetic-test-key',deviceId,fetchImpl:async(url,opts)=>{
+  calls.push(opts.method);
+  if(url.endsWith('/ui-state'))return Response.json((await futureReplyPage()).p);
+  return Response.json({id:deviceId,platform:'android',state:'ready',activeTaskId:null});
+ }});
+ assert.deepEqual(await phone.verifyConfiguredSentSource(scope,async()=>true,async()=>45000),{reference:f.reference,messageSha256:f.expected});
+ assert.ok(calls.every(m=>m==='GET'),'no extra account or task action');
+});
+
+test('AC513-CONTINUITY-01 native conversation relationship is independent of display title and ignores unsupported or duplicate identifiers',async()=>{
+ const {nativeConversationIdentity:identity,nativeConversationNavTarget:target}=await load();
+ assert.equal(typeof identity,'function');
+ assert.equal(identity(officialProfile('@100synthetic'),room),'@100synthetic');
+ assert.equal(identity(officialProfile('@200synthetic'),room),'@200synthetic');
+ assert.equal(identity(officialProfile('not-an-identifier'),room),null);
+ const duplicate=officialProfile();duplicate.a11y_tree.children[0].children.push(structuredClone(duplicate.a11y_tree.children[0].children[1]));
+ assert.equal(identity(duplicate,room),null);
+ const detached=officialProfile();detached.a11y_tree.children.push(detached.a11y_tree.children[0].children.pop());
+ assert.equal(identity(detached,room),null);
+ assert.equal(identity(officialNavigationPage().p,room),null);
+ assert.deepEqual(target(officialNavigationPage().p,room,'open'),{x:1005,y:150});
+ const reasons=[];assert.equal(target(officialNavigationPage().p,'別的聊天室','open',null,r=>reasons.push(r)),null);assert.deepEqual(reasons,['header_mismatch']);
+ assert.deepEqual(target(officialNavigationPage(true).p,room,'close','@100synthetic'),{x:60,y:150});
+ assert.equal(target(officialNavigationPage(true).p,room,'close','@200synthetic'),null);
+ assert.equal(target(officialNavigationPage(true).p,'別的聊天室','close','@100synthetic'),null);
+});
+
+test('AC513-CONTINUITY-02 observe original plus same native conversation across bounded navigation, without user-supplied account ID',async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const f=await sentNavigationPage(),deviceId='a1234567-1234-4234-8234-123456789012';
+ const scope={chat:room,references:[f.reference]};
+ let expectedBinding;
+ for(const scenario of ['matched','same-title-different-binding','changed-original','unsupported','scope-revoked']){
+  let stage=0,taps=0;
+  const phone=mobilerunPhone({key:'synthetic-test-key',deviceId,fetchImpl:async(url,opts)=>{
+   if(url.endsWith('/tap')){taps++;stage++;return Response.json({success:true});}
+   if(url.endsWith('/ui-state')){
+    const x=await sentNavigationPage(stage===1,scenario==='changed-original'&&stage===2?'changed':null);
+    if(stage===1&&scenario==='same-title-different-binding')x.p.a11y_tree.children[0].children[1].text='@200synthetic';
+    if(stage===0&&scenario==='unsupported')x.p.a11y_tree.children[0].children[0].children=x.p.a11y_tree.children[0].children[0].children.filter(n=>!n.resourceId?.includes('header_oa_chat_status_bar'));
+    return Response.json(x.p);
+   }
+   return Response.json({id:deviceId,platform:'android',state:'ready',activeTaskId:null});
+  }});
+  const actual=await phone.verifySentConversationContinuity({...scope,...(expectedBinding?{conversationSha256:expectedBinding}:{})},
+   async()=>scenario!=='scope-revoked'||stage===0,async()=>45000);
+  if(scenario==='matched'){
+   assert.equal(actual.reference,f.reference);assert.equal(actual.messageSha256,f.expected);
+   assert.match(actual.conversationSha256,/^[0-9a-f]{64}$/);assert.ok(!JSON.stringify(actual).includes('@100synthetic'));
+   expectedBinding=actual.conversationSha256;assert.equal(taps,2);
+  }else{assert.equal(actual,null,scenario);if(scenario==='unsupported')assert.equal(taps,0);}
+ }
+});
+
+test('AC513-CONTINUITY-03 final native reply and original require the same sealed conversation, not just code and model intent',async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const f=await futureReplyPage(),deviceId='a1234567-1234-4234-8234-123456789012',replyText='已幫您安排妥當';
+ const hash=value=>require('node:crypto').createHash('sha256').update(value).digest('hex');
+ const conversationSha256=hash(JSON.stringify(['line-native-conversation-v1',deviceId,f.reference,room,'@100synthetic']));
+ for(const scenario of ['matched','changed-reply','wrong-conversation','missing-conversation','unsupported']){
+  let stage=0,taps=0;
+  const phone=mobilerunPhone({key:'synthetic-test-key',deviceId,fetchImpl:async(url,opts)=>{
+   if(url.endsWith('/tap')){taps++;stage++;return Response.json({success:true});}
+   if(url.endsWith('/ui-state')){
+    if(stage===1)return Response.json(officialNavigationPage(true,scenario==='wrong-conversation'?'@200synthetic':'@100synthetic').p);
+    const x=await futureReplyPage('pair',stage===2&&scenario==='changed-reply'?'取消預約':replyText);
+    if(scenario==='unsupported')x.p.a11y_tree.children[0].children[0].children=x.p.a11y_tree.children[0].children[0].children.filter(n=>!n.resourceId?.includes('header_oa_chat_status_bar'));
+    return Response.json(x.p);
+   }
+   return Response.json({id:deviceId,platform:'android',state:'ready',activeTaskId:null});
+  }});
+  const result=await phone.verifyReplyConversationContinuity({chat:room,references:[f.reference],replyText,
+   conversationSha256:scenario==='missing-conversation'?null:conversationSha256},async()=>true,async()=>45000);
+  assert.deepEqual(result,scenario==='matched'?{reference:f.reference,messageSha256:f.expected,replySha256:hash(replyText),conversationSha256}:null,scenario);
+  if(scenario==='missing-conversation'||scenario==='unsupported')assert.equal(taps,0);
+ }
+});
+
+test('AC513-CONTINUITY-SCAN: final confirmation cannot proceed on absent or different native conversation binding',async()=>{
+ const {createLlmScanRunner}=await import('../supabase/functions/mobilerun-booking-relay/scan-worker.mjs');
+ const f=await fullPair(),scanId='d1234567-1234-4234-8234-123456789012',taskId='b1234567-1234-4234-8234-123456789012';
+ const replyText='已幫您安排妥當',replySha256=require('node:crypto').createHash('sha256').update(replyText).digest('hex'),conversationSha256='b'.repeat(64);
+ for(const scenario of ['matched','missing-scope-binding','wrong-native-binding']){
+  const calls=[];
+  const row={scanId,chat:room,reference:f.reference,officialAccountId:null,status:'running',taskId,remainingMs:44000,expiresAt:'2099-01-01T00:00:00.000Z',conversationSha256:scenario==='missing-scope-binding'?null:conversationSha256};
+  const runner=createLlmScanRunner({ownerId:'fixture-owner',call:async(...args)=>{
+   calls.push(args);if(args[0]==='scope')return row;
+   if(args[0]==='finish')return true;return false;
+  },phone:{
+   observeConfiguredReplyCandidates:async()=>[{reference:f.reference,replyText,source:'native_quote_preview'}],
+   inspectSemanticModel:async()=>({state:'completed',intent:'confirmed',bookingCode:f.reference.replaceAll('-','').slice(0,10),replySha256}),
+   verifyConfiguredSemanticSource:async()=>({reference:f.reference,messageSha256:f.digest,replySha256}),
+   verifyReplyConversationContinuity:async(s)=>{assert.equal(s.conversationSha256,conversationSha256);
+      return {reference:f.reference,messageSha256:f.digest,replySha256,conversationSha256:scenario==='wrong-native-binding'?'c'.repeat(64):conversationSha256};}
+  }});
+  const result=await runner.tick({lease:'lease',snapshot:{phase:'owned',enabled:true,queued:0,active:null},device:{state:'ready',busy:false}});
+  assert.equal(result,scenario==='matched'?'llm_scan_confirmed':null,scenario);
+  assert.deepEqual(calls.find(x=>x[0]==='finish'),scenario==='matched'?['finish','lease',scanId,taskId,'confirmed',replySha256,f.digest,conversationSha256]:undefined);
+ }
+});
+
+test('AC513-CONTINUITY-OFFSCREEN: same verified native conversation permits only one fresh exact quote jump after model interpretation',async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const f=await futureReplyPage('quote'),deviceId='a1234567-1234-4234-8234-123456789012',replyText='已幫您安排妥當';
+ const hash=value=>require('node:crypto').createHash('sha256').update(value).digest('hex');
+ const conversationSha256=hash(JSON.stringify(['line-native-conversation-v1',deviceId,f.reference,room,'@100synthetic']));
+ const scope={chat:room,references:[f.reference],replyText,conversationSha256};
+ for(const scenario of ['observe','confirm','changed-landed','revoked','wrong-binding']){
+  let stage=0,taps=0;
+  const phone=mobilerunPhone({key:'synthetic-test-key',deviceId,fetchImpl:async(url,opts)=>{
+   if(url.endsWith('/tap')){taps++;stage++;return Response.json({success:true});}
+   if(url.endsWith('/ui-state')){
+    if(stage===1)return Response.json(officialNavigationPage(true,scenario==='wrong-binding'?'@200synthetic':'@100synthetic').p);
+    const x=stage===3?await sentNavigationPage(false,scenario==='changed-landed'?'changed':null):await futureReplyPage('quote',replyText);
+    return Response.json(x.p);
+   }
+   return Response.json({id:deviceId,platform:'android',state:'ready',activeTaskId:null});
+  }});
+  const actual=scenario==='observe'
+   ?await phone.verifyReplyObservationContinuity(scope,async()=>true,async()=>45000)
+   :await phone.verifyReplyConversationContinuity(scope,async()=>scenario!=='revoked'||stage<3,async()=>45000);
+  const common={reference:f.reference,replySha256:hash(replyText),conversationSha256};
+  assert.deepEqual(actual,scenario==='observe'?common:scenario==='confirm'?{...common,messageSha256:f.expected}:null,scenario);
+  assert.equal(taps,scenario==='observe'?2:scenario==='wrong-binding'?1:3,scenario);
+ }
+});
+
+test('AC513-NAVIGATION-TASK: authorized configured room-only navigation request and exact provider task receipt, no message action',async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const deviceId='a1234567-1234-4234-8234-123456789012',taskId='b1234567-1234-4234-8234-123456789012',scope={chat:room,ownerId:'fixture-owner',taskId};
+ for(const scenario of ['matched','wrong-task','wrong-owner','wrong-input','ambiguous','queued','revoked']){
+  let payload,posts=0;
+  const phone=mobilerunPhone({key:'synthetic-test-key',deviceId,fetchImpl:async(url,opts)=>{
+   if(opts.method==='POST'){posts++;payload=JSON.parse(opts.body);return Response.json({id:taskId});}
+   return Response.json({task:{id:scenario==='wrong-task'?'other':taskId,deviceId,ownerId:scenario==='wrong-owner'?'other':scope.ownerId,
+    source:'api',terminal:scenario!=='queued',status:scenario==='queued'?'running':'completed',succeeded:true,
+    task:scenario==='wrong-input'?'other':payload.task,output:{outcome:scenario==='ambiguous'?'ambiguous':'ready',chat:room}}});
+  }});
+  if(scenario==='revoked'){
+   await assert.rejects(phone.submitConfiguredNavigation(scope,async()=>false,async()=>45000),/CONFIGURED_NAVIGATION_SCOPE/);
+   assert.equal(posts,0);continue;
+  }
+  assert.equal(await phone.submitConfiguredNavigation(scope,async()=>true,async()=>45000),taskId);
+  assert.equal(posts,1);assert.equal(payload.recordingEnabled,false);
+  assert.match(payload.task,/Do not send messages/);assert.match(payload.task,/unique/);assert.match(payload.task,new RegExp(room));
+  assert.doesNotMatch(payload.task,/預約識別碼|合成會員|0900000000/);
+  const result=await phone.inspectConfiguredNavigation(scope,async()=>true);
+  assert.deepEqual(result,scenario==='matched'?{state:'ready'}:scenario==='queued'?{state:'running'}:null,scenario);
+ }
+});
+
+test('AC513-NAVIGATION-SCAN: wrong foreground gets one scoped navigation task then verified conversation before semantic model',async()=>{
+ const {createLlmScanRunner}=await import('../supabase/functions/mobilerun-booking-relay/scan-worker.mjs');
+ const f=await fullPair(),scanId='d1234567-1234-4234-8234-123456789012',navTaskId='b1234567-1234-4234-8234-123456789012',modelTaskId='c1234567-1234-4234-8234-123456789012';
+ const replyText='已幫您安排妥當',replySha256=require('node:crypto').createHash('sha256').update(replyText).digest('hex'),conversationSha256='b'.repeat(64);
+ const base={scanId,chat:room,reference:f.reference,officialAccountId:null,conversationSha256,status:'claimed',taskId:null,navTaskId:null,remainingMs:44000,expiresAt:'2099-01-01T00:00:00.000Z'};
+ let row=null,foreground=false,events=[];
+ const runner=createLlmScanRunner({ownerId:'fixture-owner',call:async(action,l,s,t)=>{
+  if(action==='scope')return row;
+  if(action==='claim')return row={...base};
+  if(action==='bind_navigation'){assert.equal(t,navTaskId);events.push('nav-bound');return Boolean(row={...row,status:'navigating',navTaskId});}
+  if(action==='complete_navigation'){assert.equal(t,navTaskId);events.push('nav-complete');return row={...row,status:'claimed'};}
+  if(action==='bind'){assert.equal(t,modelTaskId);events.push('model-bound');return Boolean(row={...row,status:'running',taskId:modelTaskId});}
+  if(action==='discard'){events.push('discard');return true;}
+ },phone:{
+  configuredForeground:async()=>foreground,
+  submitConfiguredNavigation:async(s,auth)=>{assert.equal(s.chat,room);assert.equal(await auth(),true);events.push('nav-submit');return navTaskId;},
+  inspectConfiguredNavigation:async(s,auth)=>{assert.equal(s.taskId,navTaskId);assert.equal(await auth(),true);foreground=true;events.push('nav-observed');return {state:'ready'};},
+  observeConfiguredReplyCandidates:async()=>{assert.equal(foreground,true);return [{reference:f.reference,replyText,source:'native_quote_preview'}];},
+  verifyReplyObservationContinuity:async()=>({reference:f.reference,replySha256,conversationSha256}),
+  submitSemanticModel:async()=>{events.push('model-submit');return modelTaskId;}
+ }});
+ const tick={snapshot:{phase:'owned',enabled:true,queued:0,active:null},device:{state:'ready',busy:false}};
+ assert.equal(await runner.tick({lease:'first',...tick}),'llm_navigation_submitted');
+ assert.deepEqual(events,['nav-submit','nav-bound']);
+ assert.equal(await runner.tick({lease:'second',...tick}),'llm_scan_submitted');
+ assert.deepEqual(events,['nav-submit','nav-bound','nav-observed','nav-complete','model-submit','model-bound']);
+});
+
+test('AC513-RECOVERY-01 only a prepared, freshly leased sent task can be checked again, never re-sent or directly confirmed',async()=>{
+ const {createLlmPreparedRecovery}=await import('../supabase/functions/mobilerun-booking-relay/source-worker.mjs');
+ const f=await fullPair(),jobId='d1234567-1234-4234-8234-123456789012',taskId='b1234567-1234-4234-8234-123456789012';
+ const row={jobId,taskId,chat:room,reference:f.reference,remainingMs:44000,terminalWitness:true,terminalObservedAt:'2026-12-28T17:21:08Z',transportReference:'TEST-D123456712344234',bookingDate:'2099-01-01',startTime:'09:00',jobCreatedAt:'2026-12-28T17:19:00Z',jobSentAt:'2026-12-28T17:21:09Z'};
+ for(const scenario of ['verified','no-prepared','wrong-task','wrong-chat','stale','witness-change','no-native-proof','digest-mismatch']){
+  const calls=[],diagnostics=[];let provider=0,nativeReads=0;
+  const runner=createLlmPreparedRecovery({ownerId:'fixture-owner',onDiagnostic:e=>diagnostics.push(e),call:async(action,lease,job,task,ref,msg,conv)=>{
+   calls.push([action,lease,job,task,ref,msg,conv]);
+   if(action==='claim')return scenario==='no-prepared'?null:row;
+   if(action==='scope')return scenario==='stale'?null:scenario==='witness-change'?{...row,terminalWitness:false}:row;
+   if(action==='seal')return true;return false;
+  },phone:{readProviderSubmissionCorroboration:async(s,authorize)=>{provider++;assert.equal(s.taskId,taskId);assert.equal(s.ownerId,'fixture-owner');assert.equal(s.destination,room);assert.equal(s.terminalWitness,true);assert.equal(s.terminalObservedAt,row.terminalObservedAt);assert.equal(await authorize(),true);return ['wrong-task','wrong-chat'].includes(scenario)?null:{reference:f.reference,messageSha256:'a'.repeat(64)};},
+   verifySentConversationContinuity:async(scope,authorize,reserve)=>{nativeReads++;assert.equal(await authorize(),true);assert.equal(await reserve(),44000);return scenario==='no-native-proof'?null:{reference:f.reference,messageSha256:scenario==='digest-mismatch'?'c'.repeat(64):'a'.repeat(64),conversationSha256:'b'.repeat(64)};}}});
+  const result=await runner.tick({lease:'lease',snapshot:{phase:'owned',enabled:true,queued:0},device:{state:'ready',busy:false}});
+  assert.equal(result,scenario==='verified'?'llm_source_recovered':null,scenario);
+  assert.equal(calls.filter(c=>c[0]==='seal').length,scenario==='verified'?1:0,scenario);
+  assert.equal(nativeReads,['verified','no-native-proof','digest-mismatch'].includes(scenario)?1:0,scenario);
+  if(scenario==='no-prepared')assert.equal(provider,0);
+  const reason={verified:'sealed','wrong-task':'provider_rejected','wrong-chat':'provider_rejected',stale:'scope_inactive','witness-change':'scope_inactive','no-native-proof':'native_rejected','digest-mismatch':'native_rejected'}[scenario];
+  assert.deepEqual(diagnostics,reason?[{stage:'prepared_recovery',reason}]:[],scenario);
+ }
+});
