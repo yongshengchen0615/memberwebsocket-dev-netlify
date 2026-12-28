@@ -3,7 +3,7 @@ import { relayTick } from './queue.mjs';
 import { mobilerunPhone } from './phone.mjs';
 import { runOaTrial } from './oa-trial.mjs';
 import { handleRelayWebhook } from './webhook.mjs';
-import { createLlmSourceCapture, createLlmPreparedRecovery } from './source-worker.mjs';
+import { createLlmSourceCapture, createLlmPreparedRecovery, createLlmExhaustedDiagnostic } from './source-worker.mjs';
 import { createLlmScanRunner } from './scan-worker.mjs';
 
 import { MOBILERUN_TEST_DEVICE_ID } from '../_shared/mobilerun-route-input.mjs';
@@ -45,7 +45,18 @@ Deno.serve(async request => {
     const work=ordinaryWork??(scanEnabled&&(!deviceHint||readyHint)
       ?await rpc('mobilerun_llm_hourly_next_work',{p_device:deviceId,p_external:deviceHint}):null);
     const id = work?.tenantId;
-    if (!id) return;
+    const sourceDiagnostic=({stage,reason}:{stage:string,reason:string})=>console.info(JSON.stringify({event:'mobilerun_source_continuity',stage,reason}));
+    if (!id) {
+      // Only idle, authenticated scheduled worker can inspect the server-owned
+      // completed task. This path never requests a phone or recovery lease.
+      if(workerHeader!==null&&scanEnabled&&!deviceHint){
+        const ownerId=Deno.env.get('MOBILERUN_RELAY_OWNER_ID');
+        const phone=mobilerunPhone({key:Deno.env.get('MOBILERUN_API_KEY'),deviceId,onSourceDiagnostic:sourceDiagnostic});
+        await createLlmExhaustedDiagnostic({phone,ownerId,call:(p_action:string,p_job:string|null=null,p_claim:string|null=null)=>
+          rpc('mobilerun_llm_diagnostic_worker',{p_device:deviceId,p_action,p_job,p_claim})})();
+      }
+      return;
+    }
     const call = (p_action: string,p_lease: string|null=null,p_job: string|null=null,p_value: string|null=null) =>
       rpc('mobilerun_relay_worker',{p_tenant:id,p_action,p_lease,p_job,p_value});
     const authorize = (lease: string, job: string, destination: string) =>
@@ -103,7 +114,6 @@ Deno.serve(async request => {
       reconcileReady: (l: string) => call('reconcile_start',l,null,'ready_observed'),
       reconcileDevice: (l: string,state: string) => call('reconcile',l,null,state==='stopped'?'stopped_observed':state),
     };
-    const sourceDiagnostic=({stage,reason}:{stage:string,reason:string})=>console.info(JSON.stringify({event:'mobilerun_source_continuity',stage,reason}));
     const phone=mobilerunPhone({key:Deno.env.get('MOBILERUN_API_KEY'),deviceId,sourceOwnerId:sourceEnabled?Deno.env.get('MOBILERUN_RELAY_OWNER_ID'):undefined,
       authorizeDestination: async entry=>await authorizeDispatch(entry)===true,
       onObservation: ({stage,elapsedMs,outcome})=>console.info(JSON.stringify({event:'mobilerun_relay_api_timing',stage,elapsedMs,outcome})),
