@@ -249,3 +249,29 @@ test('AC-895-R4-09 reject uncertain acknowledgement, retain draft on reload and 
  await expect(page.locator('#relay')).toBeHidden();await expect(page.locator('#relay')).toBeEmpty();
  expect(await page.evaluate(()=>window.writes.length)).toBe(2);
 });
+
+test('AC-513-GRANT-03 one-time TEST authorization uses selected merchant and exact codes, not a confirmation button',async({page})=>{
+ await page.setContent('<dialog id="relay"></dialog>');
+ await page.addScriptTag({content:fs.readFileSync(path.join(root,'platform/mobilerun-settings.js'),'utf8')});
+ await page.evaluate(()=>{
+  window.relayCalls=[];
+  window.RootMobilerunSettings.open(document.querySelector('#relay'),async(action,body)=>{
+   window.relayCalls.push({action,body});
+   if(action.endsWith('.authorize'))return {grantId:'70000000-0000-4000-8000-000000000abc',expiresAt:'2099-01-01T00:00:00Z',count:2};
+   return {mode:'dedicated',configured:true,names:['合成櫃檯'],epoch:'e1',revision:'r1',activation:{state:'active',enabled:true}};
+  },{id:'fixture-selected-shop',slug:'fixture-business',name:'測試商家'});
+ });
+ const button=page.getByRole('button',{name:'建立一次性授權'});
+ await button.click();
+ await expect(page.getByText('請填入聊天室及不重複的完整識別碼。')).toBeVisible();
+ await page.getByLabel('已授權聊天室完整名稱').fill('合成櫃檯');
+ await page.getByLabel('已核對的 10 碼預約識別碼（每行一筆）').fill('0123456789\na123456789');
+ await button.click();
+ await expect(page.getByText('70000000-0000-4000-8000-000000000abc')).toBeVisible();
+ await expect(page.getByText(/尚未確認預約或發送通知/)).toBeVisible();
+ expect(await page.evaluate(()=>window.relayCalls.filter(x=>x.action.endsWith('.authorize')))).toEqual([{
+  action:'platform.root.mobilerun.llm-supervised.authorize',
+  body:{tenantId:'fixture-selected-shop',business:'fixture-business',room:'合成櫃檯',codes:['0123456789','a123456789']}
+ }]);
+ expect(await page.evaluate(()=>window.relayCalls.filter(x=>x.action.includes('confirm')).length)).toBe(0);
+});
