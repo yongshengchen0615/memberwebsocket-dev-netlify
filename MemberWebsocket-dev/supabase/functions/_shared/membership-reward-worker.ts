@@ -148,7 +148,10 @@ export async function dispatchMembershipRewardNotices(
           ...binding,
           p_result: outcome,
         });
-        if (recorded === true) result[outcome]++;
+        // Only SQL can decide whether another attempt still fits after the
+        // lease wait. A finish must never upgrade a non-accepted push to sent.
+        if (recorded === outcome) result[outcome]++;
+        else if (outcome === "retry" && recorded === "uncertain") result.uncertain++;
         else result.finishErrors++;
       } catch {
         result.finishErrors++;

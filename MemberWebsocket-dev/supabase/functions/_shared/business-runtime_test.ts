@@ -634,8 +634,14 @@ Deno.test('AC449-WORKER private reward RPCs bind the verified tenant and project
     const url = new URL(input instanceof Request ? input.url : input);
     assert(url.origin === fixtureUrl && url.pathname.startsWith('/rest/v1/rpc/platform_'));
     const name = url.pathname.split('/').at(-1)!;
-    calls.push({ name, body: JSON.parse(String(init?.body)), profile: new Headers(init?.headers).get('Content-Profile') });
-    return Response.json(name.includes('claim') ? [] : name.includes('finish') ? true : null);
+    const body = JSON.parse(String(init?.body));
+    calls.push({ name, body, profile: new Headers(init?.headers).get('Content-Profile') });
+    if (name.includes('finish')) {
+      const remaining = body.p_tenant_id === a.id ? 60_000 : 120_000;
+      if (body.p_result !== 'retry' || body.p_attempt !== 2) return Response.json(null);
+      return Response.json(remaining <= 72_000 ? 'uncertain' : 'retry');
+    }
+    return Response.json(name.includes('claim') ? [] : null);
   }) as typeof fetch;
   try {
     const claim = 'platform_claim_membership_reward_notices';
@@ -652,7 +658,7 @@ Deno.test('AC449-WORKER private reward RPCs bind the verified tenant and project
       const proof = await withBusinessModule('membership', async () => await db.rpc(read, input));
       assert(!proof.error && proof.data === null);
       const recorded = await db.rpc(finish, input);
-      assert(!recorded.error && recorded.data === true);
+      assert(!recorded.error && recorded.data === (tenant === a ? 'uncertain' : 'retry'));
       let blocked = false;
       try {
         await scope.run(other, async () => await db.rpc(read, input));
@@ -695,7 +701,7 @@ Deno.test('AC449-WORKER private batches use the live membership route and never 
     module_line: { membership: { credentialsConfigured: false, line: {},
       notifications: { member: { mode: 'custom', channelId, verifiedAt: iso(-10_000) } } } },
   };
-  let wrongPurpose = false;
+  let wrongPurpose = false, retryWindow = 23 * 60 * 60 * 1000;
   const operations: string[] = [], results: string[] = [], requests: Headers[] = [];
   Deno.env.get = (name: string) => ({
     SUPABASE_URL: url, SUPABASE_SERVICE_ROLE_KEY: 'fixture', PLATFORM_CREDENTIAL_ENCRYPTION_KEY: key,
@@ -707,7 +713,8 @@ Deno.test('AC449-WORKER private batches use the live membership route and never 
     operations.push(rpc);
     const body = JSON.parse(String(init?.body));
     assert(body.p_tenant_id === a.id);
-    const receipt = wrongPurpose ? '40000000-0000-4000-8000-000000000004' : '50000000-0000-4000-8000-000000000005';
+    const receipt = retryWindow === 60_000 ? '70000000-0000-4000-8000-000000000007'
+      : wrongPurpose ? '40000000-0000-4000-8000-000000000004' : '50000000-0000-4000-8000-000000000005';
     const requestId = 'MEMBERSHIP-REWARD-' + receipt;
     if (rpc === 'platform_claim_membership_reward_notices') {
       assert(body.p_limit === 4);
@@ -724,11 +731,12 @@ Deno.test('AC449-WORKER private batches use the live membership route and never 
         schedule_id: requestId, created_by: 'membership-reward-automation', status: 'sending', attempt_count: 1 },
       grant: { tenant_id: a.id, member_id: memberId, request_id: requestId, source: 'membership_join',
         points: 2, service_minutes: null, card_title: '合成卡' },
-      channelId, leaseUntil: iso(90_000), retryUntil: iso(23 * 60 * 60 * 1000),
+      channelId, leaseUntil: iso(90_000), retryUntil: iso(retryWindow),
     });
     if (rpc === 'platform_finish_membership_reward_notice') {
       results.push(body.p_result);
-      return Response.json(true);
+      const stored = body.p_result === 'retry' && retryWindow <= 72_000 ? 'uncertain' : body.p_result;
+      return Response.json(stored);
     }
     throw Error('unexpected RPC');
   }) as typeof fetch;
@@ -743,11 +751,14 @@ Deno.test('AC449-WORKER private batches use the live membership route and never 
     assert((await run()).sent === 1);
     wrongPurpose = true;
     assert((await run()).retry === 1);
+    retryWindow = 60_000;
+    const short = await run();
+    assert(short.uncertain === 1 && short.retry === 0 && short.finishErrors === 0);
     assert(requests.length === 1 && requests[0].get('authorization') === 'Bearer ' + memberToken);
-    assert(results.join(',') === 'sent,retry');
+    assert(results.join(',') === 'sent,retry,retry');
     const batch = ['platform_claim_membership_reward_notices', 'platform_notification_credentials',
       'platform_read_membership_reward_notice', 'platform_finish_membership_reward_notice'];
-    assert(operations.join(',') === [...batch, ...batch].join(','));
+    assert(operations.join(',') === [...batch, ...batch, ...batch].join(','));
     assert(!businessContext(), 'a private module scope must not outlive its batch');
   } finally {
     Deno.env.get = oldEnv;

@@ -74,7 +74,7 @@ test('AC449 PG17 private notice isolation, dispatch epochs, immutable retry keys
    assert.deepEqual(j,{tenantId:a.id,memberId:m.id,lineUserId:m.line_user_id,channelId:'1234567890',receipt:j.receipt,attempt:1});
    assert.notEqual(j.memberId,first.id);
    assert.equal(await verify(j,b),null);
-   assert.equal(await complete(j,'sent',b),false);
+   assert.equal(await complete(j,'sent',b),null);
    const details=await verify(j);
    assert.deepEqual(Object.keys(details).sort(),['channelId','grant','job','leaseUntil','member','retryUntil']);
    assert.equal(details.grant.service_minutes,10);
@@ -85,8 +85,8 @@ test('AC449 PG17 private notice isolation, dispatch epochs, immutable retry keys
    assert.equal(details.job.attempt_count,1);
    assert.ok(Date.parse(details.leaseUntil)>Date.now()+12000);
    assert.ok(Date.parse(details.retryUntil)>Date.now()+22*3600000);
-   assert.equal(await complete(j,'sent'),true);
-   assert.equal(await complete(j,'retry'),false);
+   assert.equal(await complete(j,'sent'),'sent');
+   assert.equal(await complete(j,'retry'),null);
    assert.equal(await verify(j),null);
    assert.equal((await state(j)).status,'sent');
   });
@@ -97,26 +97,26 @@ test('AC449 PG17 private notice isolation, dispatch epochs, immutable retry keys
    const [retry,lost,...others]=[...x,...y];
    assert.equal(new Set([...x,...y].map(j=>j.receipt)).size,8);
    assert.deepEqual(await take(),[]);
-   for(const j of others)assert.equal(await complete(j,'cancelled'),true);
+   for(const j of others)assert.equal(await complete(j,'cancelled'),'cancelled');
    const initial=await state(retry);
    await db.query(`update ${notices} set lease_until=now()-interval '1 second' where receipt=$1`,[lost.receipt]);
    assert.equal(await verify(lost),null);
-   assert.equal(await complete(lost,'sent'),false);
-   assert.equal(await complete(retry,'retry'),true);
+   assert.equal(await complete(lost,'sent'),null);
+   assert.equal(await complete(retry,'retry'),'retry');
    assert.deepEqual(await take(),[]);
    assert.equal((await state(lost)).status,'uncertain');
    const due=j=>db.query(`update ${notices} set scheduled_for=now()-interval '1 second' where receipt=$1`,[j.receipt]);
    await due(retry);
    const [second]=await take();
    assert.deepEqual(second,{...retry,attempt:2});
-   assert.equal(await complete(retry,'sent'),false);
+   assert.equal(await complete(retry,'sent'),null);
    assert.equal(await verify(retry),null);
-   assert.equal(await complete(second,'retry'),true);
+   assert.equal(await complete(second,'retry'),'retry');
    await due(second);
    const [third]=await take();
    assert.deepEqual(third,{...retry,attempt:3});
    assert.deepEqual((await state(third)).retry_until,initial.retry_until);
-   assert.equal(await complete(third,'retry'),true);
+   assert.equal(await complete(third,'retry'),'uncertain');
    assert.equal((await state(third)).status,'uncertain');
    assert.deepEqual(await take(),[]);
   });
@@ -137,7 +137,7 @@ test('AC449 PG17 private notice isolation, dispatch epochs, immutable retry keys
    assert.equal((await verify(j)).channelId,j.channelId);
    await db.query(`update ${a.s}.service_time_entries set minutes=11 where member_id=$1`,[m.id]);
    assert.equal(await verify(j),null);
-   assert.equal(await complete(j,'cancelled'),true);
+   assert.equal(await complete(j,'cancelled'),'cancelled');
   });
   await t.test('AC-004 disarm, new epoch and cutoff cannot replay old work, including previously leased rows',async()=>{
    await issue(a,13);
@@ -149,13 +149,13 @@ test('AC449 PG17 private notice isolation, dispatch epochs, immutable retry keys
    await issue(a,14);
    await publish(a);
    assert.equal(await verify(j),null);
-   assert.equal(await complete(j,'retry'),true);
+   assert.equal(await complete(j,'retry'),'retry');
    assert.deepEqual(await take(),[]);
    await issue(a,15);
    const [current]=await take();
    await db.query(`update ${notices} set retry_until=now()+interval '2 seconds' where receipt=$1`,[current.receipt]);
    assert.equal(await verify(current),null);
-   assert.equal(await complete(current,'retry'),true);
+   assert.equal(await complete(current,'retry'),'uncertain');
    assert.equal((await state(current)).status,'uncertain');
    const future=await issue(a,16);
    await db.query(`update ${notices} set scheduled_for=now()+interval '1 hour' where tenant_id=$1 and line_user_id=$2`,
@@ -181,7 +181,151 @@ test('AC449 PG17 private notice isolation, dispatch epochs, immutable retry keys
    await toggle(true);
    await db.query(`update ${s}.point_entries set amount=4 where member_id=$1`,[m.id]);
    assert.equal(await verify(j,b),null);
-   assert.equal(await complete(j,'cancelled',b),true);
+   assert.equal(await complete(j,'cancelled',b),'cancelled');
+  });
+  await t.test('AC-006 a live tenant must retain the same 12-second dispatch margin as its lease',async()=>{
+   await issue(a,20);
+   const [j]=await take();
+   const prior=(await one('select expires_at from platform_private.tenants where id=$1',[a.id])).expires_at;
+   await db.query("update platform_private.tenants set expires_at=clock_timestamp()+interval '8 seconds' where id=$1",[a.id]);
+   try{
+    assert.equal(await verify(j),null);
+   }finally{
+    await db.query('update platform_private.tenants set expires_at=$2 where id=$1',[a.id,prior]);
+   }
+   assert.equal((await verify(j)).job.id,j.receipt);
+   assert.equal(await complete(j,'failed'),'failed');
+  });
+  await t.test('AC-007 a retry with 60 seconds left reports the committed uncertainty and cannot be finished twice',async()=>{
+   await issue(a,21);
+   const [j]=await take();
+   await db.query(`update ${notices} set retry_until=clock_timestamp()+interval '60 seconds' where tenant_id=$1 and receipt=$2`,
+    [a.id,j.receipt]);
+   assert.equal((await verify(j)).job.id,j.receipt);
+   const before=await state(j);
+   const result=await complete(j,'retry');
+   const after=await state(j);
+   assert.equal(after.status,'uncertain');
+   assert.equal(result,after.status);
+   assert.equal(after.scheduled_for,before.scheduled_for);
+   assert.equal(after.retry_until,before.retry_until);
+   assert.equal(after.lease_until,null);
+   assert.equal(await complete(j,'sent'),null);
+   assert.deepEqual(await state(j),after);
+   await issue(a,22);
+   const [next]=await take();
+   const untouched=await state(next);
+   for(const attempt of [null,0,2,4])assert.equal(await complete({...next,attempt},'sent'),null);
+   for(const result of [null,'pending','bogus'])assert.equal(await complete(next,result),null);
+   assert.deepEqual(await state(next),untouched);
+   assert.equal(await complete(next,'uncertain'),'uncertain');
+  });
+  await t.test('AC-008 a blocked finish checks the lease and retry cutoff after acquiring the notice row',async()=>{
+   const locker=await db.connect(),finisher=await db.connect();
+   await finisher.query('set role service_role');
+   const race=async(j,result,change)=>{
+    await locker.query('begin');
+    let waiting;
+    try{
+     await locker.query(`select 1 from ${notices} where tenant_id=$1 and receipt=$2 for update`,[a.id,j.receipt]);
+     waiting=finisher.query(`select public.${finish}($1,$2,$3,$4) r`,[a.id,j.receipt,j.attempt,result]);
+     const deadline=Date.now()+5000;
+     while(!(await one('select $2::int=any(pg_blocking_pids($1::int)) blocked',[finisher.processID,locker.processID])).blocked){
+      assert.ok(Date.now()<deadline,'finish did not wait on the authoritative lease');
+     }
+     // Change the deadline only once PG confirms the other transaction is
+     // blocked. This crosses the old clock sample without sleeping.
+     await locker.query(`update ${notices} set ${change} where tenant_id=$1 and receipt=$2`,[a.id,j.receipt]);
+     await locker.query('commit');
+     return (await waiting).rows[0].r;
+    }finally{
+     await locker.query('rollback');
+     await waiting?.catch(()=>{});
+    }
+   };
+   try{
+    await issue(a,23);await issue(a,24);
+    const [late,short]=await take();
+    const stale=await race(late,'sent','lease_until=clock_timestamp()');
+    const retry=await race(short,'retry',"retry_until=clock_timestamp()+interval '72 seconds'");
+    assert.equal((await state(late)).status,'sending','late receipt cannot write a sent outcome');
+    assert.equal(stale,null);
+    assert.equal((await state(short)).status,'uncertain');
+    assert.equal(retry,'uncertain');
+    assert.deepEqual(await take(),[]);
+    assert.equal((await state(late)).status,'uncertain');
+   }finally{await finisher.query('reset role');}
+  });
+  await t.test('AC-009 an old pending backlog does not enter the active epoch index range',async t=>{
+   await publish(a);
+   const historical=line(700);
+   await db.query(`with receipts as (
+     insert into platform_private.membership_reward_receipts(tenant_id,source,settings_version,member_id,entry_id,service_minutes)
+      select $1,'membership_join',1,gen_random_uuid(),gen_random_uuid(),10 from generate_series(1,4096)
+      returning tenant_id,receipt
+    ) insert into ${notices}(tenant_id,receipt,line_user_id,channel_id,scheduled_for)
+      select tenant_id,receipt,$2,'1234567890',now()-interval '1 day' from receipts`,[a.id,historical]);
+   await publish(a);
+   const member=await issue(a,25);
+   const {epoch}=await one(`select epoch from ${epochs} where tenant_id=$1`,[a.id]);
+   await db.exec(`analyze ${notices}`);
+   const explained=await one(`explain(analyze,format json) select j.receipt from ${notices} j
+     where j.tenant_id=$1 and j.epoch_id=$2 and j.status='pending' and j.scheduled_for<=now()
+       and j.retry_until>now()+interval '12 seconds' and j.attempt_count<3
+     order by j.scheduled_for,j.receipt limit 4 for update skip locked`,[a.id,epoch]);
+   const plan=explained['QUERY PLAN'][0].Plan;
+   const nodes=node=>[node,...(node.Plans||[]).flatMap(nodes)];
+   const scan=nodes(plan).find(node=>node['Index Name']==='membership_reward_notices_ready');
+   t.diagnostic('epoch scan rows removed '+(scan?.['Rows Removed by Filter']??'no ready index')+' / 4096');
+   assert.match(scan?.['Index Cond']||'',/epoch_id/);
+   assert.equal(scan['Rows Removed by Filter']||0,0);
+   const [j]=await take();
+   assert.equal(j.memberId,member.id);
+   assert.equal(await complete(j,'sent'),'sent');
+   assert.equal((await one(`select count(*)::int n from ${notices} where tenant_id=$1 and line_user_id=$2
+    and status='pending' and attempt_count=0`,[a.id,historical])).n,4096);
+  });
+  await t.test('AC-010 the private worker counts actual PG finishes after rate limiting and a lost response',async()=>{
+   const {dispatchMembershipRewardNotices}=await import('../../../supabase/functions/_shared/membership-reward-worker.ts');
+   const selected=[await issue(a,26),await issue(a,27)];
+   const rows=(await db.query(`update ${notices} set retry_until=clock_timestamp()+interval '60 seconds'
+    where tenant_id=$1 and line_user_id in ($2,$3) and status='pending' returning receipt`,
+    [a.id,...selected.map(m=>m.line_user_id)])).rows;
+   assert.equal(rows.length,2);
+   const attempts=[],replies=[],requested=[];
+   // Use the real service_role RPCs. The only simulated transport is the
+   // provider response, never a database result or a live LINE call.
+   const client={async rpc(name,input){
+    assert.ok(!Object.hasOwn(input,'p_tenant_id'));
+    if(name===claim)return {data:await run(name,[a.id,input.p_limit])};
+    const binding=[a.id,input.p_receipt,input.p_attempt];
+    if(name===read)return {data:await run(name,binding)};
+    assert.equal(name,finish);
+    requested.push(input.p_result);
+    const data=await run(name,[...binding,input.p_result]);
+    replies.push(data);
+    return {data};
+   }};
+   const tenant=await one('select id,status,features,credentials_configured,line_config from platform_private.tenants where id=$1',[a.id]);
+   let current=tenant;
+   const totals=await dispatchMembershipRewardNotices(client,{
+    context:()=>current,
+    withBusinessModule:async(feature,execute)=>{
+     current={...tenant,active_feature:feature,credentials:{channelAccessToken:'synthetic-tenant-fixture'}};
+     try{return await execute();}finally{current=tenant;}
+    },
+    fetchImpl:async(_url,init)=>{
+     attempts.push(new Headers(init.headers).get('x-line-retry-key'));
+     if(attempts.length===1)return new Response(null,{status:429});
+     throw Error('synthetic response lost');
+    },
+   });
+   assert.deepEqual(new Set(attempts),new Set(rows.map(r=>r.receipt)));
+   assert.equal(attempts.length,2);
+   assert.deepEqual(requested,['retry','retry']);
+   assert.deepEqual(replies,['uncertain','uncertain']);
+   assert.deepEqual(totals,{claimed:2,sent:0,failed:0,retry:0,cancelled:0,uncertain:2,claimErrors:0,finishErrors:0});
+   for(const row of rows)assert.equal((await state({tenantId:a.id,receipt:row.receipt})).status,'uncertain');
   });
   assert.deepEqual(await legacy(),old);
   const {epoch_id,...unchanged}=await one(`select * from ${notices} where receipt=$1`,[history.receipt]);
