@@ -93,6 +93,87 @@ test('calendar is default for every member regardless of old preferences and una
   }finally{blocked.window.close();}
 });
 
+async function snapshotPractice(t) {
+  const {window:w}=new JSDOM(read('booking/index.html'),{url:'https://example.test/booking/',runScripts:'outside-only'});
+  t.after(()=>w.close());
+  const emit=(name,detail)=>w.dispatchEvent(new w.CustomEvent(name,{detail}));
+  const load=lineUserId=>emit('booking:member-loaded',{profile:{lineUserId}});
+  const rows=[{receiptId:'a',status:'awaiting_review'},{receiptId:'b',status:'bound'}];
+  const refresh=(submissions=rows)=>emit('booking:receipts-updated',{submissions});
+  const toggle=w.document.getElementById('bookingAccessibleToggle');
+  const tab=key=>w.document.getElementById('snapshotHistoryTab-'+key);
+  const selected=key=>{
+    assert.equal(w.document.querySelector('[data-snapshot-history-tab][aria-selected="true"]')?.dataset.snapshotHistoryTab,key);
+    assert.equal(w.document.querySelector('#bookingSnapshotHistory [role="tabpanel"]:not([hidden])')?.id,'snapshotHistoryPanel-'+key);
+    assert.equal(tab(key).tabIndex,0);
+  };
+  let serial=0,active=0;
+  w.BusinessContext={slug:'shop-a',generation:1,allows:()=>true};
+  w.NativeBookingPractice={generation:()=>active,active:()=>!!active,valid:()=>!!active};
+  w.BookingReceipts={beginSnapshotMode:async()=>refresh(),endSnapshotMode:()=>refresh([])};
+  w.eval(read('booking/booking-accessible.js'));
+  await new Promise(resolve=>w.addEventListener('DOMContentLoaded',resolve,{once:true}));
+  load('member-a');
+  const enter=()=>{active=++serial;toggle.click();};
+  // As in app.js, the practice is still active while its UI is being dismissed.
+  const exit=()=>{w.BookingAccessibility.exitNativePractice();active=0;};
+  return {w,emit,load,toggle,tab,selected,enter,exit,refresh,rows};
+}
+
+for(const original of ['pending','registered']) {
+  test('AC497-009 snapshot practice isolates clicks and keyboard changes from '+original,async t=>{
+    const {w,toggle,tab,selected,enter,exit,refresh,rows}=await snapshotPractice(t);
+    toggle.click();
+    if(original==='registered')tab(original).click();
+    selected(original);
+    toggle.click();
+    enter();
+    tab('withdrawn').click();
+    refresh();
+    selected('withdrawn');
+    exit();
+    toggle.click();
+    selected(original);
+    toggle.click();
+    enter();
+    selected(original);
+    tab(original).dispatchEvent(new w.KeyboardEvent('keydown',{key:'End',bubbles:true,cancelable:true}));
+    selected('withdrawn');
+    assert.equal(w.document.activeElement,tab('withdrawn'));
+    toggle.click(); // Return to calendar before ending practice.
+    exit();
+    toggle.click();
+    selected(original);
+    refresh([rows[original==='pending'?1:0]]);
+    selected('registered'); // Auto-follow a nonempty tab, but preserve an explicit empty tab.
+  });
+}
+
+for(const change of ['member','shop','access ended','features revoked']) {
+  test('AC497-009 snapshot practice discards prior selections on '+change,async t=>{
+    const {w,emit,load,toggle,tab,selected,enter,exit}=await snapshotPractice(t);
+    toggle.click();
+    tab('registered').click();
+    toggle.click();
+    enter();
+    tab('withdrawn').click();
+    selected('withdrawn');
+    if(change==='member')load('member-b');
+    if(change==='shop'){w.BusinessContext.slug='shop-b';w.BusinessContext.generation++;}
+    if(change==='access ended')emit('member:access-ended');
+    if(change==='features revoked'){
+      w.BusinessContext.allows=()=>false;
+      emit('business:features-changed');
+      assert.equal(toggle.disabled,true);
+    }
+    exit();
+    w.BusinessContext.allows=()=>true;
+    emit('business:features-changed');
+    toggle.click();
+    selected('pending');
+  });
+}
+
 test('admin receipt queue registers actual minutes with one locked submission and exposes missing reward rules',async()=>{
   const dom=new JSDOM('<section id="bookingAdminQueuePanel"></section>',{url:'https://example.test/admin/',runScripts:'outside-only',pretendToBeVisual:true});
   const w=dom.window; const registrations=[]; let resolveRegister; let completedRecord=null;

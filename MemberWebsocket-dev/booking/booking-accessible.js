@@ -14,8 +14,25 @@
     { key: 'attention', label: '需處理', empty: '目前沒有需要處理的快照' },
     { key: 'withdrawn', label: '已撤回', empty: '目前沒有已撤回的快照' },
   ];
-  let activeSnapshotHistoryGroup = 'pending';
-  let snapshotHistoryTabSelected = false;
+  let memberTabs = null;
+  let practiceTabs = null;
+  function resetSnapshotTabs() {
+    memberTabs = null;
+    practiceTabs = null;
+  }
+  function snapshotHistoryTabs() {
+    const business = window.BusinessContext?.slug;
+    const generation = window.BusinessContext?.generation;
+    if (!memberTabs || memberTabs.business !== business || memberTabs.generation !== generation) {
+      memberTabs = { business, generation, group: 'pending', manual: false };
+      practiceTabs = null;
+    }
+    // Practice may borrow the current tab, but must never write back on exit.
+    const practice = practiceGeneration();
+    if (!practice) return memberTabs;
+    if (practiceTabs?.practice !== practice) practiceTabs = { ...memberTabs, practice };
+    return practiceTabs;
+  }
   let lastScrolledSnapshotId = '';
   let historyDate = '';
   let historySubmissions = [];
@@ -39,7 +56,11 @@
     return 'LINE 聊天訊息未成功傳送，請回到官方帳號聊天告知管理員；快照送審不受影響。';
   }
   window.BookingAccessibility = Object.freeze({ getPreferenceKey: () => memberId ? keyPrefix + memberId : '', snapshotModeAllowed,
-    exitNativePractice:()=>{practiceSnapshotResult='';if(enabled)setMode(false);},
+    exitNativePractice:()=>{
+      practiceSnapshotResult = '';
+      if (enabled) setMode(false);
+      practiceTabs = null;
+    },
     showNativePracticeResult:message=>{if(practiceGeneration()&&window.NativeBookingPractice?.valid?.()){practiceSnapshotResult=message;const status=el('bookingAccessibleStatus');if(status)status.textContent=message;}}
   });
   function renderLocationState({ status = 'idle', message = '' } = {}) {
@@ -157,8 +178,6 @@
   }
 
   function activateSnapshotHistoryGroup(host, key, focus = false) {
-    if (!SNAPSHOT_HISTORY_GROUPS.some(group => group.key === key)) return;
-    activeSnapshotHistoryGroup = key;
     SNAPSHOT_HISTORY_GROUPS.forEach(group => {
       const selected = group.key === key;
       const tab = host.querySelector('#snapshotHistoryTab-' + group.key);
@@ -173,14 +192,21 @@
     });
   }
 
+  function selectSnapshotHistoryTab(host, key, focus = false) {
+    if (!SNAPSHOT_HISTORY_GROUPS.some(group => group.key === key)) return;
+    const selection = snapshotHistoryTabs();
+    selection.group = key;
+    selection.manual = true;
+    activateSnapshotHistoryGroup(host, key, focus);
+  }
+
   function installSnapshotHistoryTabs(host) {
     if (host.dataset.snapshotTabsBound === '1') return;
     host.dataset.snapshotTabsBound = '1';
     host.addEventListener('click', event => {
       const tab = event.target?.closest?.('[data-snapshot-history-tab]');
       if (!tab || !host.contains(tab)) return;
-      snapshotHistoryTabSelected = true;
-      activateSnapshotHistoryGroup(host, tab.dataset.snapshotHistoryTab);
+      selectSnapshotHistoryTab(host, tab.dataset.snapshotHistoryTab);
     });
     host.addEventListener('keydown', event => {
       if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
@@ -191,8 +217,7 @@
       event.preventDefault();
       const nextIndex = event.key === 'Home' ? 0 : event.key === 'End' ? SNAPSHOT_HISTORY_GROUPS.length - 1
         : (index + (event.key === 'ArrowRight' ? 1 : -1) + SNAPSHOT_HISTORY_GROUPS.length) % SNAPSHOT_HISTORY_GROUPS.length;
-      snapshotHistoryTabSelected = true;
-      activateSnapshotHistoryGroup(host, SNAPSHOT_HISTORY_GROUPS[nextIndex].key, true);
+      selectSnapshotHistoryTab(host, SNAPSHOT_HISTORY_GROUPS[nextIndex].key, true);
     });
   }
 
@@ -300,13 +325,15 @@
       panels.push(panel);
     });
 
+    const selection = snapshotHistoryTabs();
+    const snapshotHistoryTabSelected = selection.manual;
     if (!snapshotHistoryTabSelected && targetDetails) {
-      activeSnapshotHistoryGroup = snapshotHistoryGroup(rows.find(row => String(row.receiptId || '') === requestedId));
-    } else if (!snapshotHistoryTabSelected && !groups.get(activeSnapshotHistoryGroup).length) {
-      activeSnapshotHistoryGroup = SNAPSHOT_HISTORY_GROUPS.find(group => groups.get(group.key).length)?.key || 'pending';
+      selection.group = snapshotHistoryGroup(rows.find(row => String(row.receiptId || '') === requestedId));
+    } else if (!snapshotHistoryTabSelected && !groups.get(selection.group).length) {
+      selection.group = SNAPSHOT_HISTORY_GROUPS.find(group => groups.get(group.key).length)?.key || 'pending';
     }
     host.append(heading, tabs, ...panels);
-    activateSnapshotHistoryGroup(host, activeSnapshotHistoryGroup);
+    activateSnapshotHistoryGroup(host, selection.group);
     window.dispatchEvent(new CustomEvent('booking:snapshot-history-rendered'));
     const focusTarget = focusedTab
       ? [...tabs.children].find(tab => tab.dataset.snapshotHistoryTab === focusedTab)
@@ -330,7 +357,7 @@
   }
   window.addEventListener('booking:history-date-selected', event => {
     historyDate = String(event.detail?.date || '');
-    snapshotHistoryTabSelected = false;
+    snapshotHistoryTabs().manual = false;
     renderSnapshotHistory(historySubmissions);
   });
   function showChatFeedback(status, message) {
@@ -402,8 +429,7 @@
     const nextId = String(event.detail?.profile?.lineUserId || '');
     if (nextId === memberId) return;
     // Never display the previous member's receipt history while a new identity loads.
-    activeSnapshotHistoryGroup = 'pending';
-    snapshotHistoryTabSelected = false;
+    resetSnapshotTabs();
     lastScrolledSnapshotId = '';
     historyDate = '';
     historySubmissions = [];
@@ -418,11 +444,13 @@
     // Snapshot is an assisted, opt-in workflow. Always show the calendar on entry.
     setMode(false);
   });
-  window.addEventListener('member:access-ended', () => { lastChatFeedback = null; setMode(false); });
+  window.addEventListener('member:access-ended', () => { lastChatFeedback = null; resetSnapshotTabs(); setMode(false); });
   window.addEventListener('pagehide', () => { if (enabled) setMode(false); });
   window.addEventListener('booking:benefits-loaded', event => renderTickets(event.detail?.items));
   window.addEventListener('business:features-changed',()=>{
-    if (enabled && !snapshotModeAllowed()) setMode(false);
+    const allowed = snapshotModeAllowed();
+    if (!allowed || window.BusinessContext?.allows?.('booking') === false) resetSnapshotTabs();
+    if (enabled && !allowed) setMode(false);
     else syncSnapshotModeAvailability();
     renderLocationState(lastLocationState);renderStatus(historySubmissions);
     renderTickets(window.BookingBenefits?.getItems?.()||[]);
