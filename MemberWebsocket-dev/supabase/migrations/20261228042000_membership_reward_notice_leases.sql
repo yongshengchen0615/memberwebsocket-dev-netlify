@@ -32,6 +32,14 @@ REVOKE ALL ON FUNCTION platform_private.stamp_membership_reward_notice() FROM PU
 CREATE TRIGGER membership_reward_notice_epoch BEFORE INSERT ON platform_private.membership_reward_notices
  FOR EACH ROW EXECUTE FUNCTION platform_private.stamp_membership_reward_notice();
 
+-- At or before the 23-hour boundary, a live job must span more than
+-- 23 hours plus the 12-second send margin. Keep only these exceptions
+-- in the older queue index. Timestamp subtraction uses elapsed time across DST.
+CREATE INDEX membership_reward_notices_extended ON platform_private.membership_reward_notices
+ (tenant_id,epoch_id,scheduled_for,receipt,retry_until)
+ WHERE epoch_id IS NOT NULL AND status='pending' AND attempt_count<3
+   AND retry_until - scheduled_for > interval '23 hours 12 seconds';
+
 CREATE FUNCTION public.platform_claim_membership_reward_notices(p_tenant_id uuid,p_limit integer)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $claim$
 DECLARE active_epoch uuid; at_time timestamptz; claims jsonb;
@@ -68,15 +76,28 @@ BEGIN
  -- Probe at most 20 primary keys. A join here can hash-scan the entire
  -- tenant again as soon as even one expired receipt was found.
  WHERE j.tenant_id=p_tenant_id AND j.receipt=ANY(ARRAY(SELECT receipt FROM expired));
+ -- Claim older exceptions first, then use the remaining budget for
+ -- recent work. Both ranges retain FIFO order and the real retry cutoff.
  WITH ready AS (
-   SELECT j.receipt FROM platform_private.membership_reward_notices j
-    WHERE j.tenant_id=p_tenant_id AND j.epoch_id=active_epoch AND j.status='pending'
-      AND j.scheduled_for<=at_time AND j.retry_until>at_time+interval '12 seconds' AND j.attempt_count<3
-    ORDER BY j.scheduled_for,j.receipt LIMIT p_limit FOR UPDATE SKIP LOCKED
+   WITH older AS (
+     SELECT j.receipt FROM platform_private.membership_reward_notices j
+      WHERE j.tenant_id=p_tenant_id AND j.epoch_id=active_epoch AND j.status='pending' AND j.attempt_count<3
+        AND j.scheduled_for<=at_time-interval '23 hours' AND j.retry_until>at_time+interval '12 seconds'
+        AND j.retry_until - j.scheduled_for > interval '23 hours 12 seconds'
+      ORDER BY j.scheduled_for,j.receipt LIMIT p_limit FOR UPDATE SKIP LOCKED
+   ), recent AS (
+     SELECT j.receipt FROM platform_private.membership_reward_notices j
+      WHERE j.tenant_id=p_tenant_id AND j.epoch_id=active_epoch AND j.status='pending' AND j.attempt_count<3
+        AND j.scheduled_for>at_time-interval '23 hours' AND j.scheduled_for<=at_time
+        AND j.retry_until>at_time+interval '12 seconds'
+      ORDER BY j.scheduled_for,j.receipt LIMIT (p_limit-(SELECT count(*) FROM older)) FOR UPDATE SKIP LOCKED
+   )
+   SELECT receipt FROM older UNION ALL SELECT receipt FROM recent
  ), leased AS (
    UPDATE platform_private.membership_reward_notices j SET status='sending',attempt_count=j.attempt_count+1,
       lease_until=at_time+interval '90 seconds',updated_at=at_time
-    FROM ready q WHERE j.tenant_id=p_tenant_id AND j.receipt=q.receipt RETURNING j.*
+    WHERE j.tenant_id=p_tenant_id AND j.receipt=ANY(ARRAY(SELECT receipt FROM ready))
+    RETURNING j.*
  )
  SELECT jsonb_agg(jsonb_build_object('tenantId',l.tenant_id,'memberId',r.member_id,'lineUserId',l.line_user_id,
      'channelId',l.channel_id,'receipt',l.receipt,'attempt',l.attempt_count) ORDER BY l.scheduled_for,l.receipt)
