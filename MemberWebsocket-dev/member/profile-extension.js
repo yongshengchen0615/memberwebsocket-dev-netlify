@@ -164,6 +164,9 @@
   }
 
   function phoneEditCandidate() {
+    if (!valueOf('phoneEditCountryCode') && valueOf('phoneEditInput') === window.MemberPhone?.normalizeStored(currentProfile?.phone)) {
+      return valueOf('phoneEditInput');
+    }
     return window.MemberPhone?.compose(valueOf('phoneEditCountryCode'), valueOf('phoneEditInput')) || '';
   }
 
@@ -387,7 +390,8 @@
   }
 
   function applyPhoneInputs(countryId, numberId, phone) {
-    const parts = window.MemberPhone?.split(phone) || { countryCode: '+886', localNumber: String(phone || '') };
+    const parts = window.MemberPhone?.splitForSelect?.(phone, document.getElementById(countryId))
+      || window.MemberPhone?.split(phone) || { countryCode: '+886', localNumber: String(phone || '') };
     setValue(countryId, parts.countryCode);
     setValue(numberId, parts.localNumber);
   }

@@ -45,7 +45,9 @@
   }
   const invalidPractice = () => { if(practice&&!practiceValid()){stopPractice(false);return true;}return false; };
   const normalize = phone => window.MemberPhone?.normalizeStored?.(phone) || String(phone || '').trim();
-  const phoneValue = () => window.MemberPhone?.compose?.(val('allProfileCountryCode'), val('allProfilePhone')) || '';
+  const phoneValue = () => $('allProfilePhoneFields').classList.contains('hidden')
+    ? normalize(workingProfile()?.phone)
+    : window.MemberPhone?.compose?.(val('allProfileCountryCode'), val('allProfilePhone')) || '';
   const editAt = p => p?.profileNextEditableAt || '';
   const locked = p => Boolean(p?.profileComplete && editAt(p) && Date.parse(editAt(p)) > Date.now());
   const dateLabel = iso => new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei',
@@ -114,14 +116,27 @@
     if (!sending) window.MemberPhone?.renderSmsCooldownButton?.($('allProfileSendCodeButton'),
       sentPhone ? '重新發送驗證碼' : '發送新電話驗證碼');
   }
+  function retainPhone(keep) {
+    $('allProfilePhoneFields').classList.toggle('hidden', keep);
+    $('allProfileCountryCode').required = !keep;
+    $('allProfilePhone').required = !keep;
+    $('allProfileChangePhone').textContent = keep ? '更換電話' : '保留原電話';
+    $('allProfileChangePhone').setAttribute('aria-expanded', String(!keep));
+  }
   function fill(p) {
     $('allProfileSurname').value = String(p.surname || '');
     $('allProfileSalutation').value = String(p.salutation || '');
     $('allProfileBirthday').value = String(p.birthday || '');
-    const parts = window.MemberPhone?.split?.(p.phone) || { countryCode: '+886', localNumber: p.phone || '' };
+    const country = $('allProfileCountryCode');
+    const parts = window.MemberPhone?.splitForSelect?.(p.phone, country)
+      || window.MemberPhone?.split?.(p.phone) || { countryCode: '+886', localNumber: p.phone || '' };
+    const legacy = !parts.countryCode && Boolean(parts.localNumber);
+    $('allProfileLegacyContact').classList.toggle('hidden', !legacy);
+    $('allProfileStoredPhone').textContent = legacy ? parts.localNumber : '';
+    retainPhone(legacy);
     markSmsRegions();
-    $('allProfileCountryCode').value = parts.countryCode;
-    $('allProfilePhone').value = parts.localNumber;
+    country.value = parts.countryCode;
+    $('allProfilePhone').value = legacy ? '' : parts.localNumber;
     $('allProfileReason').value = '';
     if (practice) {
       practice.smsPolicy = smsPolicyKey();
@@ -246,6 +261,16 @@
     $('closeAllProfileEditButton').addEventListener('click', close);
     $('cancelAllProfileEditButton').addEventListener('click', close);
     $('allProfileSendCodeButton').addEventListener('click', sendCode);
+    $('allProfileChangePhone').addEventListener('click', () => {
+      if ($('allProfileLegacyContact').classList.contains('hidden')) return;
+      const keep = !$('allProfilePhoneFields').classList.contains('hidden');
+      retainPhone(keep);
+      $('allProfileCountryCode').value = keep ? '' : '+886';
+      $('allProfilePhone').value = '';
+      refreshPhone();
+      message('');
+      if (!keep) $('allProfileCountryCode').focus();
+    });
     $('allProfilePhone').addEventListener('input', refreshPhone);
     $('allProfileCountryCode').addEventListener('change', refreshPhone);
     $('allProfileEditModal').addEventListener('click', event => { if (event.target === $('allProfileEditModal')) close(); });
