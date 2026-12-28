@@ -1,48 +1,5 @@
 -- #449. No backfill or public operation. Run in the verified consent /
 -- friendship transaction, behind the existing private off-by-default gate.
-CREATE TABLE platform_private.membership_reward_receipts(
- tenant_id uuid NOT NULL,
- event_key text NOT NULL,
- receipt uuid NOT NULL DEFAULT gen_random_uuid(),
- source text NOT NULL CHECK(source IN ('membership_join','referral')),
- settings_version integer NOT NULL CHECK(settings_version>0),
- member_id uuid NOT NULL,
- entry_id uuid NOT NULL,
- point_card_id uuid,
- card_title text,
- points smallint CHECK(points BETWEEN 1 AND 100),
- service_minutes smallint CHECK(service_minutes BETWEEN 1 AND 1440),
- credited_at timestamptz NOT NULL DEFAULT clock_timestamp(),
- PRIMARY KEY(tenant_id,event_key),
- UNIQUE(tenant_id,receipt),
- UNIQUE(tenant_id,entry_id),
- FOREIGN KEY(tenant_id,event_key) REFERENCES platform_private.membership_reward_first_events(tenant_id,event_key) ON DELETE CASCADE,
- CHECK(num_nonnulls(points,service_minutes)=1 AND (points IS NULL)=(point_card_id IS NULL) AND (points IS NULL)=(card_title IS NULL))
-);
-
--- Keep existing grant workers and their historical queues entirely separate.
--- Receipt UUID is also the immutable provider retry key across attempts.
-CREATE TABLE platform_private.membership_reward_notices(
- tenant_id uuid NOT NULL,
- receipt uuid NOT NULL,
- line_user_id text NOT NULL CHECK(line_user_id ~ '^U[0-9a-f]{32}$'),
- channel_id text NOT NULL CHECK(channel_id ~ '^[0-9]{5,30}$'),
- status text NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','sending','sent','cancelled','failed','uncertain')),
- attempt_count smallint NOT NULL DEFAULT 0 CHECK(attempt_count BETWEEN 0 AND 3),
- scheduled_for timestamptz NOT NULL DEFAULT clock_timestamp(),
- lease_until timestamptz,
- retry_until timestamptz NOT NULL DEFAULT clock_timestamp()+interval '23 hours',
- updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
- PRIMARY KEY(tenant_id,receipt),
- FOREIGN KEY(tenant_id,receipt) REFERENCES platform_private.membership_reward_receipts(tenant_id,receipt) ON DELETE CASCADE
-);
-CREATE INDEX membership_reward_notices_ready ON platform_private.membership_reward_notices(tenant_id,scheduled_for,receipt)
- WHERE status IN ('pending','sending');
-ALTER TABLE platform_private.membership_reward_receipts ENABLE ROW LEVEL SECURITY;
-ALTER TABLE platform_private.membership_reward_notices ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON TABLE platform_private.membership_reward_receipts,platform_private.membership_reward_notices
- FROM PUBLIC,anon,authenticated,service_role;
-
 -- Freeze the intended channel at issuance. A later route change or disabled
 -- account must not redirect a retry to a different official account.
 CREATE FUNCTION platform_private.membership_reward_channel(t platform_private.tenants)
@@ -98,7 +55,9 @@ BEGIN
  IF recipient_line IS NULL OR matched<>(CASE WHEN ev.source='membership_join' THEN 1 ELSE 2 END) THEN RETURN; END IF;
  IF setting.point_amount IS NOT NULL THEN
   IF t.features->'points' IS DISTINCT FROM 'true'::jsonb THEN RETURN; END IF;
-  EXECUTE format('SELECT id,title,status,expiry_mode,expires_on FROM %I.point_cards WHERE card_id=$1 FOR UPDATE NOWAIT',t.runtime_schema)
+  -- Allow independent members to earn on the same card concurrently.
+  -- Block changes of status or expiry until this receipt is committed.
+  EXECUTE format('SELECT id,title,status,expiry_mode,expires_on FROM %I.point_cards WHERE card_id=$1 FOR SHARE NOWAIT',t.runtime_schema)
    INTO card USING setting.card_id;
   IF card.status IS DISTINCT FROM 'active' OR (card.expiry_mode='unlimited' OR
      (card.expiry_mode='date' AND isfinite(card.expires_on) AND
@@ -133,10 +92,8 @@ BEGIN
     VALUES(t.id,new_receipt,recipient_line,channel);
   END IF;
  END IF;
- EXECUTE format($events$
-  INSERT INTO %I.realtime_events(scope,event_type) VALUES('admin','membership.reward.granted'),($1,'membership.reward.granted')
- $events$,t.runtime_schema) USING CASE WHEN card_pk IS NULL THEN 'member' ELSE 'points' END;
-EXCEPTION WHEN lock_not_available THEN RAISE EXCEPTION 'PLATFORM_CONFLICT';
+ -- Existing point/time ledger triggers already notify every affected scope.
+ -- Retain SQLSTATE 55P03 for the established bounded friend-accept retry.
 END $apply$;
 REVOKE ALL ON FUNCTION platform_private.apply_membership_reward_first_event(uuid,text,text)
  FROM PUBLIC,anon,authenticated,service_role;

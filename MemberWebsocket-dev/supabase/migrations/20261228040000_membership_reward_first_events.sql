@@ -27,6 +27,54 @@ CREATE INDEX membership_reward_event_recipient ON platform_private.membership_re
 ALTER TABLE platform_private.membership_reward_first_events ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE platform_private.membership_reward_first_events FROM PUBLIC,anon,authenticated,service_role;
 
+-- Deleting the invited member removes the pair key (including the UUID),
+-- not the inviter's own award. Deleting a recipient clears their receipts
+-- and private notices even if a pair was removed earlier.
+CREATE TABLE platform_private.membership_reward_receipts(
+ tenant_id uuid NOT NULL,
+ event_key text,
+ receipt uuid NOT NULL DEFAULT gen_random_uuid(),
+ source text NOT NULL CHECK(source IN ('membership_join','referral')),
+ settings_version integer NOT NULL CHECK(settings_version>0),
+ member_id uuid NOT NULL,
+ entry_id uuid NOT NULL,
+ point_card_id uuid,
+ card_title text,
+ points smallint CHECK(points BETWEEN 1 AND 100),
+ service_minutes smallint CHECK(service_minutes BETWEEN 1 AND 1440),
+ credited_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ PRIMARY KEY(tenant_id,receipt),
+ UNIQUE(tenant_id,event_key),
+ UNIQUE(tenant_id,entry_id),
+ FOREIGN KEY(tenant_id,event_key) REFERENCES platform_private.membership_reward_first_events(tenant_id,event_key) ON DELETE SET NULL (event_key),
+ CHECK(num_nonnulls(points,service_minutes)=1 AND (points IS NULL)=(point_card_id IS NULL) AND (points IS NULL)=(card_title IS NULL))
+);
+
+CREATE INDEX membership_reward_receipts_member ON platform_private.membership_reward_receipts(tenant_id,member_id);
+
+-- Keep existing grant workers and their historical queues entirely separate.
+-- Receipt UUID is also the immutable provider retry key across attempts.
+CREATE TABLE platform_private.membership_reward_notices(
+ tenant_id uuid NOT NULL,
+ receipt uuid NOT NULL,
+ line_user_id text NOT NULL CHECK(line_user_id ~ '^U[0-9a-f]{32}$'),
+ channel_id text NOT NULL CHECK(channel_id ~ '^[0-9]{5,30}$'),
+ status text NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','sending','sent','cancelled','failed','uncertain')),
+ attempt_count smallint NOT NULL DEFAULT 0 CHECK(attempt_count BETWEEN 0 AND 3),
+ scheduled_for timestamptz NOT NULL DEFAULT clock_timestamp(),
+ lease_until timestamptz,
+ retry_until timestamptz NOT NULL DEFAULT clock_timestamp()+interval '23 hours',
+ updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ PRIMARY KEY(tenant_id,receipt),
+ FOREIGN KEY(tenant_id,receipt) REFERENCES platform_private.membership_reward_receipts(tenant_id,receipt) ON DELETE CASCADE
+);
+CREATE INDEX membership_reward_notices_ready ON platform_private.membership_reward_notices(tenant_id,scheduled_for,receipt)
+ WHERE status IN ('pending','sending');
+ALTER TABLE platform_private.membership_reward_receipts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE platform_private.membership_reward_notices ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE platform_private.membership_reward_receipts,platform_private.membership_reward_notices
+ FROM PUBLIC,anon,authenticated,service_role;
+
 CREATE FUNCTION platform_private.membership_reward_fulfillment_enabled()
 RETURNS boolean LANGUAGE sql STABLE SET search_path='' AS $$SELECT false$$;
 -- Future fulfillment must recheck tenant, key, audit, eligible closed state,
@@ -46,6 +94,7 @@ BEGIN
  THEN RAISE EXCEPTION 'PLATFORM_INVALID_BUSINESS_SCHEMA'; END IF;
  IF TG_TABLE_NAME='members' THEN
   IF TG_OP='DELETE' THEN
+   DELETE FROM platform_private.membership_reward_receipts WHERE tenant_id=shop AND member_id=OLD.id;
    DELETE FROM platform_private.membership_reward_first_events
     WHERE tenant_id=shop AND (actor_id=OLD.id OR recipient_id=OLD.id);
    RETURN NULL;

@@ -2,7 +2,7 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const database=require('./database.cjs');
 const fixture=require('../business-runtime-fixture.cjs');
-const {store,key,sql,hook,gate,prepareStores,installStoreRpcs}=require('../fixtures/membership-reward-store.cjs');
+const {store,line,key,sql,hook,gate,prepareStores,installStoreRpcs}=require('../fixtures/membership-reward-store.cjs');
 const target='20261228041000_membership_reward_awards';
 const grants='platform_private.membership_reward_receipts';
 const notices='platform_private.membership_reward_notices';
@@ -206,6 +206,66 @@ test('AC449 PG17 bind receipt, actual ledgers and private notification to a sing
    await join(custom);
    assert.equal(await channel(custom),'9876543210');
    assert.equal((await counts()).pending,before.pending+2);
+  });
+  await t.test('AC-010 distinct concurrent joins share the active point card without a store-wide conflict',async()=>{
+   const x=await pending(50),y=await pending(51);
+   const before=await counts();
+   await db.transaction(async tx=>{
+    await tx.exec('set local role service_role');
+    await tx.query(`select ${s}.accept_membership_terms($1,$2,'fixture-v1',true,'1990-01-01','+886912345678','林','mr')`,
+      [x.line_user_id,shop.terms]);
+    assert.equal(await join(y),true);
+    assert.deepEqual(await balance(y),initial);
+    assert.equal((await counts()).credits,before.credits+1);
+   });
+   assert.deepEqual(await balance(x),initial);
+   assert.deepEqual(await counts(),{credits:before.credits+2,pending:before.pending+2,legacy:0});
+  });
+  await t.test('AC-011 a busy inviter rolls back the acceptance and keeps the official retry signal',async()=>{
+   const x=await pending(52),y=await pending(53);
+   await join(x);await join(y);
+   await action(x,'request',y);
+   const before=await counts();
+   await db.transaction(async tx=>{
+    await tx.query(`select id from ${s}.members where id=$1 for no key update`,[x.id]);
+    await assert.rejects(accept(y,x),{code:'55P03'});
+    assert.equal((await proof(x,y)).phase,'pending');
+    assert.deepEqual(await counts(),before);
+   });
+   await accept(y,x);
+   assert.deepEqual(await balance(x),{...initial,minutes:20});
+   assert.deepEqual(await counts(),{credits:before.credits+1,pending:before.pending+1,legacy:0});
+  });
+  await t.test('AC-012 account removal forgets the departing member but preserves an inviter’s own credit',async()=>{
+   const x=await pending(66),y=await pending(67);
+   const before=await counts();
+   await join(x);await join(y);await action(x,'request',y);await accept(y,x);
+   const saved=await receipt(x,y);
+   const remove=async m=>{
+    const owner=line(501);
+    const job=await one(`select ${s}.begin_member_removal($1,$2,$3) r`,[owner,m.line_user_id,m.member_code]);
+    assert.equal(job.r.state,'deleting');
+    const result=await one(`select ${s}.finish_member_removal($1,$2) r`,[owner,job.r.jobId]);
+    assert.equal(result.r.state,'complete');
+   };
+   await remove(y);
+   assert.equal(await proof(x,y),undefined);
+   assert.deepEqual(await balance(x),{...initial,minutes:20});
+   assert.deepEqual(await one(`select r.event_key,r.member_id,j.line_user_id,j.status from ${grants} r
+    join ${notices} j using(tenant_id,receipt) where r.tenant_id=$1 and r.receipt=$2`,[id,saved.receipt]),
+    {event_key:null,member_id:x.id,line_user_id:x.line_user_id,status:'pending'});
+   assert.deepEqual(await counts(),{credits:before.credits+2,pending:before.pending+2,legacy:0});
+   await remove(x);
+   assert.deepEqual(await counts(),before);
+  });
+  await t.test('AC-013 ledger writes use the default realtime triggers without extra refreshes',async()=>{
+   const scopes=async pattern=>(await db.query(`select distinct scope from ${s}.realtime_events where event_type like $1 order by scope`,[pattern])).rows.map(r=>r.scope);
+   for(const signal of ['data.db.point_entries.insert','data.db.service_time_entries.insert']){
+    const seen=await scopes(signal);
+    assert.ok(seen.includes('admin')&&seen.includes('points'),signal);
+    if(signal.includes('service_time'))assert.ok(seen.includes('member'));
+   }
+   assert.deepEqual(await scopes('membership.reward.granted'),[]);
   });
   await t.test('AC-009 a stale inviter consent cannot earn even if the recipient can accept',async()=>{
    const inviter=await pending(30),other=await pending(31);
