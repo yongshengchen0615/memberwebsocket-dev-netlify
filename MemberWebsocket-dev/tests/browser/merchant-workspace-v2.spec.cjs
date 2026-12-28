@@ -438,6 +438,222 @@ test('AC417-DIRECT-03 initial and manual operator list responses preserve edits 
  }finally{for(const hold of holds)hold.resolve();await page.close();await h.db.close();}
 });
 
+test('AC417-DIRECT-04 a revoked shop loses all open controls and drafts, a temporary sync failure preserves them',async({page})=>{
+ test.setTimeout(45000);
+ const h=await setup({origins:[base]});
+ try{
+  await h.qualify();
+  const {tenant}=await h.review(await h.submit(h.owner,'grant-lifecycle','同步中停用'));
+  await installOperatorPermissions(h);
+  await h.db.query(`insert into platform_private.merchant_admin_grants(tenant_id,login_line_user_id,display_name,role,state,version,feature_grants)
+    values($1,$2,'共同管理員','operator_admin','active',3,'{"points":true}')`,[tenant.id,h.other]);
+  const browser=await wire(page,h,'root');
+  let failure;
+  await page.route('https://fixture.supabase.co/functions/v1/platform-api',async route=>{
+   const req=route.request();
+   if(!failure||req.method()!=='POST'||!req.postDataJSON().live)return route.fallback();
+   const {status,code,message}=failure;
+   return route.fulfill({status,headers:{'access-control-allow-origin':base},json:{ok:false,error:{code,message}}});
+  });
+  await page.goto(base+'/platform/');
+  await page.locator(`#tenantList [data-merchant-operator-open="${tenant.id}"]`).click();
+  const modal=page.locator('#merchantOperatorReview');
+  const owner=modal.locator('[data-merchant-owner-line-user-id]');
+  const other=modal.locator('[data-operator-line-user-id]');
+  const points=owner.locator('input[value="points"]');
+  const line=owner.getByLabel('LINE 設定',{exact:true});
+  const title=other.getByLabel('網頁抬頭',{exact:true});
+  const sync=()=>page.evaluate(()=>window.dispatchEvent(new Event('online')));
+  await owner.locator('summary').click();
+  await other.locator('summary').click();
+  await line.uncheck();
+  await points.uncheck();
+  await title.check();
+  failure={status:503,code:'SYNTHETIC_UNAVAILABLE',message:'暫時無法同步'};
+  await sync();
+  await expect(modal).toContainText('暫時無法同步');
+  await expect(points).not.toBeChecked();
+  await expect(line).not.toBeChecked();
+  await expect(title).toBeChecked();
+  await expect(owner.getByRole('button',{name:'儲存個人功能權限'})).toBeEnabled();
+  failure=null;
+  await h.db.query("update platform_private.tenants set status='suspended' where id=$1",[tenant.id]);
+  await sync();
+  await expect(modal).toContainText('授權已停用');
+  const list=modal.locator('#merchantOperatorReviewList');
+  await expect(list.locator('input, button')).toHaveCount(0);
+  await modal.locator('select').selectOption('active');
+  await expect(list.locator('input, button')).toHaveCount(0);
+  await h.db.query("update platform_private.tenants set status='active' where id=$1",[tenant.id]);
+  await sync();
+  await owner.locator('summary').click();
+  await other.locator('summary').click();
+  await expect(points).toBeChecked();
+  await expect(line).toBeChecked();
+  await expect(title).not.toBeChecked();
+  failure={status:404,code:'PLATFORM_TENANT_NOT_FOUND',message:'找不到商家'};
+  await sync();
+  await expect(modal).toContainText('找不到商家');
+  await expect(list.locator('input, button')).toHaveCount(0);
+  expect(browser.calls.filter(c=>c.action.endsWith('.save')||c.action.endsWith('.review'))).toEqual([]);
+  expect(browser.errors).toEqual([]);
+ }finally{await page.close();await h.db.close();}
+});
+
+test('AC417-DIRECT-05 saving a different operator preserves a draft without submitting it or overriding a new version',async({page})=>{
+ test.setTimeout(45000);
+ const h=await setup({origins:[base]});
+ try{
+  await h.qualify();
+  const {tenant}=await h.review(await h.submit(h.owner,'operator-drafts','共同管理員草稿'));
+  await installOperatorPermissions(h);
+  const other='U'+'6'.repeat(32);
+  await h.db.query(`insert into platform_private.merchant_admin_grants(tenant_id,login_line_user_id,display_name,role,state,version,feature_grants)
+    values($1,$2,'甲管理員','operator_admin','active',3,'{"points":true}'),
+          ($1,$3,'乙管理員','operator_admin','active',4,'{"points":true}')`,[tenant.id,h.other,other]);
+  const browser=await wire(page,h,'root');
+  await page.goto(base+'/platform/');
+  await page.locator(`#tenantList [data-merchant-operator-open="${tenant.id}"]`).click();
+  const modal=page.locator('#merchantOperatorReview');
+  const a=modal.locator(`[data-operator-line-user-id="${h.other}"]`);
+  const b=modal.locator(`[data-operator-line-user-id="${other}"]`);
+  const line=a.getByLabel('LINE 設定',{exact:true});
+  const title=a.getByLabel('網頁抬頭',{exact:true});
+  const action=a.locator('input[value="points.grant"]');
+  const save=person=>person.getByRole('button',{name:'更新核准功能',exact:true});
+  const writes=()=>browser.calls.filter(c=>c.action.endsWith('.save')||c.action.endsWith('.review'));
+  await a.locator('summary').click();
+  await b.locator('summary').click();
+  await a.getByRole('button',{name:/^會員與集點/}).click();
+  await action.check();
+  await line.check();
+  const warnings=[];
+  page.removeAllListeners('dialog');
+  page.on('dialog',async dialog=>{warnings.push(dialog.message());await dialog.dismiss();});
+  await modal.locator('select').selectOption('active');
+  await expect(modal.locator('select')).toHaveValue('current');
+  await modal.getByRole('button',{name:'關閉一般管理員審核視窗'}).click();
+  await page.keyboard.press('Escape');
+  await expect.poll(()=>warnings.length).toBe(3);
+  expect(warnings.every(text=>text.includes('未儲存'))).toBe(true);
+  await expect(action).toBeChecked();
+  await expect(line).toBeChecked();
+  await expect(title).not.toBeChecked();
+  expect((await h.platformCall({action:'platform.root.merchant-settings.save',tenantId:tenant.id,
+   targetLineUserId:h.other,expectedVersion:0,accessVersion:3,memberLineSettings:false,clientPageTitle:true},'root')).status).toBe(200);
+  await b.getByRole('button',{name:/^會員與集點/}).click();
+  await b.locator('input[value="points.manage"]').check();
+  await save(b).click();
+  await expect(modal.locator('#merchantOperatorFeedback')).toContainText('功能授權已更新');
+  await expect(a).toHaveAttribute('open','');
+  await expect(action).toBeChecked();
+  await expect(title).toBeChecked();
+  await expect(line).toBeChecked();
+  await expect(save(a)).toBeEnabled();
+  expect(writes()).toEqual([expect.objectContaining({targetLineUserId:other,expectedVersion:4,actionGrants:['points.manage']})]);
+  const change=(expectedVersion,decision)=>h.platformCall({action:'platform.root.merchant-operator.review',
+    tenantId:tenant.id,targetLineUserId:h.other,expectedVersion,decision,
+    ...(decision==='active'?{features:{points:true},actionGrants:['points.manage']}:{})},'root');
+  // A different administrator commits after we click Save and before the server handles our old version.
+  await page.route('https://fixture.supabase.co/functions/v1/platform-api',async route=>{
+   const req=route.request();
+   if(req.method()==='POST'&&req.postDataJSON().action==='platform.root.merchant-settings.save')
+    expect((await change(3,'active')).status).toBe(200);
+   return route.fallback();
+  });
+  const reloaded=page.waitForResponse(res=>{
+   const req=res.request();
+   if(!res.url().endsWith('/platform-api')||req.method()!=='POST')return false;
+   const body=req.postDataJSON();
+   return body.action==='platform.root.merchant-settings.list'&&!body.live;
+  });
+  await save(a).click();
+  await (await reloaded).finished();
+  await expect(modal.locator('#merchantOperatorFeedback')).toContainText('名單版本已變動');
+  await expect(save(a)).toBeDisabled();
+  await expect(a.getByRole('status')).toContainText('保留草稿');
+  await expect(action).toBeChecked();
+  await expect(line).toBeChecked();
+  await expect(line).toBeDisabled();
+  await expect(title).toBeChecked();
+  expect(writes()[1]).toMatchObject({targetLineUserId:h.other,expectedVersion:1,accessVersion:3});
+  const fresh=await h.platformCall({action:'platform.root.merchant-settings.list',tenantId:tenant.id},'root');
+  expect(fresh.body.data.administrators.find(x=>x.lineUserId===h.other).grants)
+   .toMatchObject({version:1,memberLineSettings:false,clientPageTitle:true});
+  expect((await change(4,'suspended')).status).toBe(200);
+  await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+  await expect(a.locator('[data-status]')).toHaveText('已停權');
+  await expect(line).toHaveCount(0);
+  await expect(action).not.toBeChecked();
+  expect(writes()).toHaveLength(2);
+  expect(browser.errors).toEqual([]);
+ }finally{await page.close();await h.db.close();}
+});
+
+test('AC417-DIRECT-06 an accepted review followed by a failed list refresh locks the old row without replaying it',async({page})=>{
+ test.setTimeout(45000);
+ const h=await setup({origins:[base]});
+ try{
+  await h.qualify();
+  const {tenant}=await h.review(await h.submit(h.owner,'operator-after-write','核准後名單失敗'));
+  await installOperatorPermissions(h);
+  await h.db.query(`insert into platform_private.merchant_admin_grants(tenant_id,login_line_user_id,display_name,role,state,version,feature_grants)
+    values($1,$2,'共同管理員','operator_admin','active',3,'{"points":true}')`,[tenant.id,h.other]);
+  const browser=await wire(page,h,'root');
+  await page.goto(base+'/platform/');
+  await page.locator(`#tenantList [data-merchant-operator-open="${tenant.id}"]`).click();
+  const modal=page.locator('#merchantOperatorReview');
+  const owner=modal.locator('[data-merchant-owner-line-user-id]');
+  const other=modal.locator('[data-operator-line-user-id]');
+  const line=owner.getByLabel('LINE 設定',{exact:true});
+  const save=other.getByRole('button',{name:'更新核准功能'});
+  const grant=other.locator('input[value="points.grant"]');
+  await owner.locator('summary').click();
+  await line.uncheck();
+  await other.locator('summary').click();
+  await other.getByRole('button',{name:/^會員與集點/}).click();
+  await grant.check();
+  let unavailable=true;
+  await page.route('https://fixture.supabase.co/functions/v1/platform-api',async route=>{
+   const req=route.request();
+   const body=req.method()==='POST'?req.postDataJSON():{};
+   if(unavailable&&(body.action==='platform.root.merchant-operator.list'||body.live))
+    return route.fulfill({status:503,headers:{'access-control-allow-origin':base},
+     json:{ok:false,error:{code:'SYNTHETIC_UNAVAILABLE',message:'暫時無法更新名單'}}});
+   return route.fallback();
+  });
+  await save.click();
+  await expect(other.getByRole('status')).toContainText('變更已儲存');
+  await expect(save).toBeDisabled();
+  await expect(grant).toBeDisabled();
+  await expect(line).not.toBeChecked();
+  unavailable=false;
+  await modal.getByRole('button',{name:'更新名單'}).click();
+  await expect(modal.locator('#merchantOperatorFeedback')).toContainText('已更新管理員名單');
+  await other.locator('summary').click();
+  await expect(grant).toBeChecked();
+  await expect(save).toBeEnabled();
+  await expect(line).not.toBeChecked();
+  expect(browser.calls.filter(c=>c.action.endsWith('.review'))).toHaveLength(1);
+  expect(browser.calls.filter(c=>c.action.endsWith('.save'))).toHaveLength(0);
+  // A settings denial may apply only to this operator. Keep the owner's unrelated draft.
+  await other.getByLabel('LINE 設定',{exact:true}).check();
+  await page.route('https://fixture.supabase.co/functions/v1/platform-api',async route=>{
+   const req=route.request();
+   if(req.method()==='POST'&&req.postDataJSON().action==='platform.root.merchant-settings.save')
+    expect((await h.platformCall({action:'platform.root.merchant-operator.review',tenantId:tenant.id,
+     targetLineUserId:h.other,expectedVersion:4,decision:'suspended'},'root')).status).toBe(200);
+   return route.fallback();
+  });
+  await save.click();
+  await expect(modal.locator('#merchantOperatorFeedback')).toContainText('已無法調整');
+  await expect(save).toHaveCount(0);
+  await expect(line).not.toBeChecked();
+  expect(browser.calls.filter(c=>c.action.endsWith('.save'))).toHaveLength(1);
+  expect(browser.errors).toEqual([]);
+ }finally{await page.close();await h.db.close();}
+});
+
 test('AC-SETTINGS-GRANT-003 — LINE and title are grouped within each approved administrator on mobile',async({page})=>{
  test.setTimeout(45000);const h=await setup({origins:[base]});
  try{
