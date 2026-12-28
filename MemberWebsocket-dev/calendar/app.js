@@ -495,9 +495,16 @@
     listen(window,'user-tour:ready',()=>{if(!valid())end();});
     listen(window,'keydown',event=>{if(event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();closeCalendarPractice(true);}},true);
     listen(dismiss,'click',()=>closeCalendarPractice(true));
-    listen(next,'click',()=>{
+    listen(next,'click',event=>{
       if(practice.step===5)closeCalendarPractice(true);
-      else if(practice.step===-1&&practice.tierReady()){practice.step=0;renderCalendarPractice();}
+      else if(practice.step===-1&&practice.tierReady()){
+        // Rendering hides Continue. Keep keyboard focus on the original control
+        // for the new step without activating it or moving pointer users.
+        const moveFocus=event.detail===0&&document.activeElement===next;
+        practice.step=0;
+        renderCalendarPractice();
+        if(moveFocus)els.nextMonthButton.focus();
+      }
     });
     // The previous action is itself required; restart the guided sequence using
     // original controls rather than jumping past an unfinished operation.

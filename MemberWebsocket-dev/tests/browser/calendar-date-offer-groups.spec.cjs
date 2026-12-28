@@ -588,7 +588,10 @@ test('R3 calendar AC961-CAL-TIER: delayed or failed native tier reads cannot adv
   expect(await page.evaluate(()=>window.__tierReads)).toBe(2);
 });
 
-test('R3 calendar AC961-CAL-TIER: native nested privilege explanation opens and closes without blocking progress',async({page})=>{
+for (const activation of ['click','Enter','Space']) test(activation === 'click'
+  ? 'R3 calendar AC961-CAL-TIER: native nested privilege explanation opens and closes without blocking progress'
+  : 'AC497-011 calendar: ' + activation + ' hands the next step to the actual month control', async ({page})=>{
+  if (activation !== 'click') await page.setViewportSize({width:activation==='Enter'?320:1280,height:844});
   await open(page,'mixed',true);await page.locator('#closeCalendarDetailButton').click();
   await page.addScriptTag({url:secureOrigin+'/member/monthly-tier-benefits.js'});
   await page.evaluate(()=>{
@@ -623,9 +626,25 @@ test('R3 calendar AC961-CAL-TIER: native nested privilege explanation opens and 
   // A second actual disclosure is left open for the original snapshot restore.
   await widget.locator('summary[aria-label="好友預約服務時數加成：查看說明"]').click();
   await expect(next).toBeVisible();
-  await next.click();
+  const month = page.locator('#monthTitle'), originalMonth = await month.textContent();
+  const monthButton = page.locator('#nextMonthButton');
+  if (activation === 'click') await next.click();
+  else {
+    await next.focus();
+    await page.keyboard.press(activation);
+  }
   await expect(page.locator('#memberTourTitle')).toContainText('切換到下個月');
+  await expect(month).toHaveText(originalMonth);
+  if (activation === 'click') await expect(monthButton).not.toBeFocused();
+  else {
+    await expect(monthButton).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(month).not.toHaveText(originalMonth);
+    await expect(page.locator('#memberTourTitle')).toContainText('切換到上個月');
+  }
   await page.locator('#memberTourDismiss').click();
+  await expect(month).toHaveText(originalMonth);
+  await expect(page.locator('#openMemberTour')).toBeFocused();
   await expect(widget).toHaveJSProperty('open',false);
   await summary.click();
   await expect(widget.locator('details.member-monthly-privilege-explanation[open]')).toHaveCount(0);
