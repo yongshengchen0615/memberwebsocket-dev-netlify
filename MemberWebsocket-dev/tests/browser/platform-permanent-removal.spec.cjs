@@ -73,6 +73,73 @@ test('purging one merchant operator leaves the same person in the other merchant
  expect(calls.filter(c=>c.action==='platform.root.merchant-operator.purge').map(c=>c.tenantId)).toEqual([tenantId[0]]);
 });
 
+for(const [status,listFails,code] of [
+ [409,true,'PLATFORM_CONFLICT'],[503,false,'PLATFORM_UNAVAILABLE'],
+ [404,false,'PLATFORM_APPLICATION_NOT_FOUND'],[404,true,'PLATFORM_APPLICATION_NOT_FOUND'],
+ [404,true,'PLATFORM_TENANT_NOT_FOUND'],
+])test(`AC417-PURGE operator removal handles ${code} with list failure ${listFails}`,async({page})=>{
+ await setup(page);
+ await page.locator(`[data-merchant-operator-open="${tenantId[0]}"]`).click();
+ const panel=page.locator('#merchantOperatorReview');
+ const row=panel.locator('[data-operator-line-user-id]');
+ await row.locator('summary').click();
+ const membership=row.locator('input[value="membership"]');
+ const remove=row.getByRole('button',{name:'永久移除管理員'});
+ const reload=panel.getByRole('button',{name:'更新名單'});
+ const attempts=[];
+ let reads=0;
+ await page.route('https://fixture.supabase.co/**',route=>{
+  const input=route.request().postDataJSON();
+  const fail=(status,code)=>route.fulfill({status,json:{ok:false,error:{code,message:'本次操作未確認'}}});
+  if(input.action==='platform.root.merchant-operator.purge'){
+   attempts.push(input);
+   if(attempts.length===1)return fail(status,code);
+  }
+  if(input.action==='platform.root.merchant-operator.list'){
+   reads++;
+   if(listFails&&reads===1)return fail(503,'PLATFORM_UNAVAILABLE');
+   if(status===404)return route.fulfill({json:{ok:true,data:{operators:[]}}});
+  }
+  return route.fallback();
+ });
+ await membership.uncheck();
+ page.on('dialog',dialog=>dialog.accept());
+ await remove.click();
+ if(status===503){
+  await expect(row.getByRole('status')).toContainText('結果尚未確認');
+  expect(attempts).toHaveLength(1);
+  await remove.click();
+  await expect(row).toHaveCount(0);
+  expect(attempts).toHaveLength(2);
+  expect(attempts[0].requestId).toBeTruthy();
+  expect(attempts[1]).toEqual(attempts[0]);
+  expect(reads).toBe(0);
+  return;
+ }
+ await expect(panel.locator('#merchantOperatorFeedback')).toContainText('名單可能已更新');
+ expect(reads).toBe(1);
+ expect(attempts).toHaveLength(1);
+ if(status===404){
+  await expect(row).toHaveCount(0);
+  await expect(panel.locator('[data-merchant-owner-line-user-id]')).toHaveCount(code==='PLATFORM_TENANT_NOT_FOUND'?0:1);
+  return;
+ }
+ await expect(remove).toBeDisabled();
+ await expect(row.getByRole('button',{name:'更新核准功能'})).toBeDisabled();
+ await expect(row.getByRole('button',{name:'停權'})).toBeDisabled();
+ await expect(membership).toBeDisabled();
+ await expect(membership).not.toBeChecked();
+ await expect(row.getByRole('status')).toContainText('保留草稿');
+ await expect(reload).toBeEnabled();
+ await reload.click();
+ await expect(panel.locator('#merchantOperatorFeedback')).toContainText('已更新管理員名單');
+ await row.locator('summary').click();
+ await expect(membership).toBeChecked();
+ await expect(remove).toBeEnabled();
+ expect(attempts).toHaveLength(1);
+ expect(reads).toBe(2);
+});
+
 for(const width of [320,390,1280])test(`merchant card actions reflow at ${width}px with doubled text and preserve the removal guard`,async({page})=>{
  await page.setViewportSize({width,height:720});
  const calls=await setup(page);
