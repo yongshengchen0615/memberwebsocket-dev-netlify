@@ -309,3 +309,29 @@ test('AC-513-EXEC-03 explicit TEST batch uses same scope and displays a stopped 
  }]);
  await expect(execute).toBeDisabled();
 });
+
+test('AC513-HOURLY-BROWSER configured recognition displays one global hourly switch, no extra authorization, and preserves room settings',async({page})=>{
+ await page.setViewportSize({width:320,height:740});
+ await page.setContent('<dialog id="relay"></dialog>');
+ await page.addStyleTag({content:fs.readFileSync(path.join(root,'platform/platform.css'),'utf8')});
+ await page.addScriptTag({content:fs.readFileSync(path.join(root,'platform/mobilerun-settings.js'),'utf8')});
+ await page.evaluate(()=>{
+  window.relayCalls=[];let hourly={enabled:false,revision:'r-hour-1',intervalMinutes:60};
+  window.RootMobilerunSettings.open(document.querySelector('#relay'),async(action,body)=>{
+   window.relayCalls.push({action,body});
+   if(action.endsWith('.hourly')){hourly={...hourly,enabled:body.enabled,revision:'r-hour-2'};return hourly;}
+   return {configured:true,mode:'dedicated',names:['合成既有聊天室'],revision:'r-route',epoch:'e-route',testDispatchAvailable:true,activation:{state:'active',enabled:true},llmHourly:hourly};
+  },{id:'fixture-selected-shop',name:'測試商家',slug:'fixture'});
+ });
+ const toggle=page.getByRole('checkbox',{name:'每小時開機辨識（全站）'});
+ await expect(toggle).toBeVisible();
+ await expect(toggle).not.toBeChecked();
+ await expect(page.getByRole('heading',{name:'一次性後端確認授權（TEST）'})).toHaveCount(0);
+ await toggle.check();
+ await expect(toggle).toBeChecked();
+ await expect(page.getByRole('textbox',{name:'聊天室 1',exact:true})).toHaveValue('合成既有聊天室');
+ expect(await page.evaluate(()=>window.relayCalls)).toEqual([
+  {action:'platform.root.mobilerun.settings.read',body:{tenantId:'fixture-selected-shop',includeQuota:true}},
+  {action:'platform.root.mobilerun.settings.hourly',body:{tenantId:'fixture-selected-shop',enabled:true,revision:'r-hour-1'}}
+ ]);
+});

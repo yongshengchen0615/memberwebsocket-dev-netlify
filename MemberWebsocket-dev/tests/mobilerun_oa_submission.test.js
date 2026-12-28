@@ -7,12 +7,12 @@ const permit='62538ccb-c582-4128-9da8-32845b6df982';
 
 // Exercise the real Edge adapter and phone formatter. All RPCs and device I/O
 // end inside this fixture. An HTTP acknowledgement is not a delivery receipt.
-async function dispatch({kind='created',ref=reference,frontdesk=true,contact=true,scenario='ok',flags={},capture=permit}={}){
+async function dispatch({kind='created',ref=reference,frontdesk=true,contact=true,scenario='ok',flags={},capture=permit,group=false}={}){
   const {relayTick}=await import('../supabase/functions/mobilerun-booking-relay/queue.mjs');
   const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
   const env={SUPABASE_URL:'https://bmwhojszsnxliekkhrka.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'mock',
     MOBILERUN_RELAY_ENABLED:'true',MOBILERUN_RELAY_WORKER_SECRET:'synthetic-worker',MOBILERUN_API_KEY:'mock',...flags};
-  let job={id:randomUUID(),bookingId:randomUUID(),eventKind:kind,destination:frontdesk?'合成官方櫃檯':'櫃檯通知(測試)'};
+  let job={id:randomUUID(),bookingId:randomUUID(),eventKind:kind,destination:group?'合成一般群組':frontdesk?'合成官方櫃檯':'櫃檯通知(測試)'};
   const facts={replyReference:ref,bookingDate:'2030-05-20',startTime:'08:30',partySize:1,
     ...(contact?{contact:{name:'合成會員',phone:'0900000000'}}:{}),frontdeskContact:frontdesk,
     participants:[{position:1,items:[{serviceTitle:'測試項目',quantity:1}]}]};
@@ -33,12 +33,16 @@ async function dispatch({kind='created',ref=reference,frontdesk=true,contact=tru
     }
     if(name==='mobilerun_relay_authorize_dispatch')return {data:scenario!=='denied'};
     writes.push([name,{...args}]);
+    if(group&&name==='mobilerun_llm_source_worker')return {data:null};
     if((name==='mobilerun_relay_record_submission'||args.p_action==='record_task')&&scenario==='lost')return {error:{message:'unknown'}};
     if(name==='mobilerun_relay_record_submission'&&scenario==='revoked')return {data:false};
     return {data:true};
   }};
   let handle;
-  require('node:vm').runInNewContext(script,{
+  const {MOBILERUN_TEST_DEVICE_ID}=await import('../supabase/functions/_shared/mobilerun-route-input.mjs');
+  const {createLlmSourceCapture}=await import('../supabase/functions/mobilerun-booking-relay/source-worker.mjs');
+require('node:vm').runInNewContext(script,{
+    MOBILERUN_TEST_DEVICE_ID,createLlmSourceCapture,
     Deno:{env:{get:k=>env[k]},serve:fn=>{handle=fn;}},Response,crypto,TextEncoder,console:{info:line=>logs.push(line)},
     createClient:()=>db,relayTick,mobilerunPhone:options=>mobilerunPhone({...options,fetchImpl:async(url,opts)=>{
       if(opts.method==='GET')return Response.json({id:options.deviceId,platform:'android',state:'ready',activeTaskId:null});
@@ -158,4 +162,16 @@ test('AC-952-OA-07 one worker and one chat cannot carry a permit to the next cla
   assert.deepEqual(second.writes,[['mobilerun_relay_worker',{p_tenant:second.tenant,p_action:'record_task',
     p_lease:second.lease,p_job:second.job.id,p_value:'fixture-task'}]]);
   assert.equal(digest.mock.callCount(),1);
+});
+
+
+test('AC513-GROUP-01 normal group creation and cancellation forward once even with source capture enabled but no approved stable OA identity',async()=>{
+ const flags={MOBILERUN_LLM_SOURCE_CAPTURE_ENABLED:'true'};
+ for(const kind of ['created','cancelled']){
+  const {tasks,writes}=await dispatch({group:true,kind,flags});
+  assert.equal(tasks.length,1);assert.match(tasks[0],/合成一般群組/);
+  assert.deepEqual(writes.map(([name,args])=>[name,args.p_action]),kind==='created'
+   ?[['mobilerun_llm_source_worker','prepare'],['mobilerun_relay_worker','record_task']]
+   :[['mobilerun_relay_worker','record_task']]);
+ }
 });
