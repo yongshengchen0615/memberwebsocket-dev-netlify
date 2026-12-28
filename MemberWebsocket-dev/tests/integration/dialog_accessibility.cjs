@@ -46,6 +46,9 @@ test('all interactive app pages load the helper and deny object and base URL inj
     const file=path.join(root,surface,'index.html');const dom=new JSDOM(fs.readFileSync(file,'utf8'));try{
       const d=dom.window.document;
       const script=d.querySelector('script[src*="dialog-accessibility.js"]');assert.ok(script,surface);
+      assert.equal(d.querySelectorAll('script[src*="dialog-accessibility.js"]').length,1,surface);
+      assert.equal(script.getAttribute('src'),'../dialog-accessibility.js?v=20261228-1',surface);
+      assert.ok(script.defer,surface);
       assert.ok(fs.existsSync(path.resolve(path.dirname(file),script.src.split('?')[0])));
       const csp=d.querySelector('[http-equiv="Content-Security-Policy"]').content;
       assert.match(csp,/base-uri 'none'/);assert.match(csp,/object-src 'none'/);
@@ -58,4 +61,26 @@ test('all interactive app pages load the helper and deny object and base URL inj
       assert.ok(d.querySelector('meta[name="viewport"]').content.includes('width=device-width'));
     }finally{dom.window.close();}
   }
+});
+
+test('AC456-KEYBOARD reverse wrapping follows nested details and skips their closed content',async()=>{
+  const f=fixture();try{
+    f.el('lower').insertAdjacentHTML('beforeend',`
+      <details id="outer"><summary id="outerSummary">當日紀錄</summary>
+        <details id="inner" open><summary id="innerSummary">項目</summary>
+          <button id="deep">詳情</button><button disabled>停用</button>
+          <button hidden>隱藏</button><button tabindex="-1">略過</button>
+        </details>
+      </details>`);
+    f.el('lower').classList.remove('hidden');await f.tick();
+    const wrapTo=id=>{
+      f.el('first').focus();f.tab(true);assert.equal(f.d.activeElement.id,id);
+      f.tab();assert.equal(f.d.activeElement.id,'first');
+    };
+    wrapTo('outerSummary');
+    f.el('outer').open=true;wrapTo('deep');
+    f.el('inner').open=false;wrapTo('innerSummary');
+    f.el('outer').open=false;wrapTo('outerSummary');
+    f.el('outer').hidden=true;wrapTo('last');
+  }finally{f.w.dispatchEvent(new f.w.Event('pagehide'));f.dom.window.close();}
 });
