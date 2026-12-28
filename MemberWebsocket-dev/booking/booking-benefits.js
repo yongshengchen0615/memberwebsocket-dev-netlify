@@ -92,18 +92,34 @@
     const details=el('bookingBenefitConditions'),list=el('bookingBenefitConditionsList');
     if(!details||!list)return;
     list.replaceChildren();
+    // Count unique choices in this review, not lifetime holdings or the shop's daily quota.
+    const remaining = {
+      points: pointTicketMaxPerRedemption && pointTicketRemaining == null
+        ? null : Math.max(0, (pointSelectionLimit() ?? Infinity) - selectedPointCount()),
+      event: eventTicketMaxPerDay && eventTicketRemaining == null
+        ? null : Math.max(0, (eventSelectionLimit() ?? Infinity) - selectedEventCount()),
+    };
     const rows=new Map();
     for(const item of items){
-      if(item?.kind==='calendar')continue;
+      if(item?.kind==='calendar' && item.locked!==false)continue;
       const title=String(item?.title||'').trim(),condition=String(item?.conditionLabel||'').trim();
       if(!title||!condition)continue;
-      const key=JSON.stringify([item.kind,title,condition]);
-      if(!rows.has(key))rows.set(key,{title,condition});
+      const key=JSON.stringify([item.kind,item.id,item.cardId,title,condition]);
+      if(!rows.has(key))rows.set(key,{kind:item.kind,title,condition,choices:new Set()});
+      if(item.selectionId)rows.get(key).choices.add(keyFor(item.kind,item.selectionId));
     }
     for(const row of rows.values()){
       const block=document.createElement('div');
       const title=document.createElement('strong');title.textContent=row.title;
-      const condition=document.createElement('p');condition.textContent=row.condition;
+      const condition=document.createElement('p');
+      let count='';
+      const cap=remaining[row.kind];
+      if(row.choices.size && cap!=null){
+        const picked=[...row.choices].filter(key=>selected.has(key)).length;
+        const available=Math.min(row.choices.size-picked,cap);
+        count=picked ? `已選 ${picked} 張，還可選 ${available} 張 · ` : `本次可選 ${available} 張 · `;
+      }
+      condition.textContent=count+row.condition;
       block.append(title,condition);list.append(block);
     }
     details.hidden=!rows.size;
@@ -144,10 +160,9 @@
   }
 
   function requiredServiceTitles(item) {
-    const titles = (Array.isArray(item?.requiredServiceTitles) ? item.requiredServiceTitles : [])
+    return (Array.isArray(item?.requiredServiceTitles) ? item.requiredServiceTitles : [])
       .map((value) => String(value || '').trim())
       .filter(Boolean);
-    return titles.length ? titles : requiredServiceIds(item);
   }
 
   function serviceIdKey(value) {
@@ -207,7 +222,12 @@
     const compact = String(item?.requiredServiceRequirementLabel || '').trim();
     if (compact) return `${compact}才能使用這張票券。`;
     const required = requiredServiceTitles(item);
-    return required.length ? `需先預約「${required.join('、')}」其中一個項目才能使用這張票券。` : '';
+    if (item?.requiredServiceGroups?.length || !required.length || required.length !== requiredServiceIds(item).length) {
+      return '請確認指定的預約項目，再使用這張票券。';
+    }
+    return item?.requiredServiceMatchMode === 'all'
+      ? `需先預約「${required.join('、')}」所有項目才能使用這張票券。`
+      : `需先預約「${required.join('、')}」其中一個項目才能使用這張票券。`;
   }
 
   function pointItemForSelection(selectionId) {

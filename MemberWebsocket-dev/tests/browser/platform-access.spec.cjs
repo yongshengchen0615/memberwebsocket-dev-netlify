@@ -520,8 +520,8 @@ test('root merchant settings use dedicated LINE at both requested routes without
   const silverCaps=page.locator('#rootMerchantTierRows [data-tier-key="silver"]');
   await silverCaps.getByLabel('每日最多使用集點卡票券數').fill('0');
   await silverCaps.getByLabel('每日最多使用活動票券數').fill('');
-  await gold.getByLabel('好友預約服務時數加成（%）').fill('33');
-  await gold.getByLabel('好友同行服務時數加成（%）').fill('17');
+  await gold.getByLabel('回饋好友時數（%）').fill('33');
+  await gold.getByLabel('好友同行加贈時數（%）').fill('17');
   await page.getByRole('button',{name:'儲存會員階級'}).click();
   await expect(page.locator('#rootMerchantSettingsStatus')).toHaveText('已儲存此商家的設定。');
   await expect(gold.getByLabel('卡面樣式')).toHaveValue('ocean');
@@ -9140,7 +9140,7 @@ test('native completed order uses the ordinary correction editor: '+mode,async({
  await modal.getByLabel('推拿 實際分鐘').fill('60');
  await modal.locator('[data-correction-reason]').fill('核對實際分鐘');
  page.on('dialog',async d=>{
-  expect(d.message()).toContain('好友預約服務時數加成：+6 分鐘');
+  expect(d.message()).toContain('回饋好友時數：+6 分鐘');
   await (mode==='declined'?d.dismiss():d.accept());
  });
  await modal.getByRole('button',{name:'預覽並確認補正'}).click();
@@ -9192,7 +9192,7 @@ test('AC505-070 native completed order previews the companion’s own correction
  const submit=modal.getByRole('button',{name:'預覽並確認補正'});
  await submit.click();
  const preview=modal.locator('[data-correction-preview]');
- await expect(preview).toContainText('好友同行服務時數加成：-6 分鐘');
+ await expect(preview).toContainText('好友同行加贈時數：-6 分鐘');
  await expect(submit).toBeEnabled();
  for(const text of [await preview.innerText(),confirmation]){
   expect(text).toContain('同行會員 1 的會員服務時間：60 → 0 分鐘（差額 -60）');

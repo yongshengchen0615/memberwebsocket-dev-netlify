@@ -790,7 +790,7 @@ test('AC505-member-empty: clearing designations removes stale badges and compani
     await f.bootstrap();
     assert.equal(technician().querySelector('option[value="tech-1"]').textContent,'10號');
     assert.doesNotMatch(f.w.document.getElementById('primaryTechnicianRule').textContent,/10號|專屬技師/);
-    assert.match(friendHint(),/未設定活動專屬技師.*不提供好友同行時數加成/);
+    assert.match(friendHint(),/未設定活動專屬技師.*不提供好友同行加贈時數/);
   } finally { f.dom.window.close(); }
 });
 

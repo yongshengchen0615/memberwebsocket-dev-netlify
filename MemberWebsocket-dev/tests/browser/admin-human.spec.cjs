@@ -260,6 +260,11 @@ test('MEMBER_TIERS — edit threshold, style and tier privileges, save and reloa
   await fill(p,'tierSilverMinutes','120');
   await select(p,'tierSilverStyle','ocean');
   await expect(p.locator('[data-tier-style-preview="silver"]')).toHaveAttribute('data-style','ocean');
+  for (const tier of ['general', 'silver', 'gold', 'platinum']) {
+    const card=p.locator('[data-tier-group="'+tier+'"]');
+    await expect(card.getByLabel('回饋好友時數（%）')).toHaveAttribute('data-tier-perk','friendBookingBonusPercent');
+    await expect(card.getByLabel('好友同行加贈時數（%）')).toHaveAttribute('data-tier-perk','companionBookingBonusPercent');
+  }
   const privileged = {
     pointTicketsPerUse:'4',
     eventTicketsPerDay:'3',
@@ -2548,7 +2553,7 @@ for(const width of [320,390])test('BOOKING_COMPLETED_CORRECTION'+(width===320?'_
  await p.locator('#bookingAdminCrudModal button[type="submit"]').click();await expect(p.locator('#bookingAdminCrudModal')).toBeHidden();
  expect(calls(info.fixture,'admin.booking.completed.preview')).toHaveLength(1);expect(calls(info.fixture,'admin.booking.completed.correct')).toHaveLength(1);
  expect(calls(info.fixture,'admin.booking.completed.correct')[0].payload.reason).toBe('QA actual service minutes');expect(calls(info.fixture,'admin.booking.completed.correct')[0].payload.expectedPreview.serviceMinutesDelta).toBe(60);
- expect(confirmText).toContain('好友預約服務時數加成：+12 分鐘');
+ expect(confirmText).toContain('回饋好友時數：+12 分鐘');
  expect(info.fixture.bookings[0].items[0].unitDurationMinutes).toBe(90);expect(info.fixture.bookings[0].status).toBe('completed');
  if(typeof p.screenshot==='function')await info.attach('completed-correction',{body:await p.screenshot({fullPage:true}),contentType:'image/png'});
 });

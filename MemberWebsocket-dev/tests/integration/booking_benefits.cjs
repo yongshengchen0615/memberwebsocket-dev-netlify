@@ -895,3 +895,57 @@ test('AC448-OFFER-CONDITIONS native disclosure reuses actual eligible offer desc
   assert.equal(details.hidden,true);assert.equal(list.childElementCount,0);
  }finally{h.close();}
 });
+
+test('AC448-COUNT-01: count distinct available choices separately from daily allowance and read-only activities',async()=>{
+ const offer={...items[1],title:'限定活動券'};
+ const extra={...offer,selectionId:'EC-2'};
+ const reserved={...offer,selectionId:'EC-3',reservedInSnapshot:true};
+ const locked={...offer,selectionId:'EC-4',locked:true};
+ const unavailable={...offer,selectionId:'EC-5',requiredServiceGroups:[['missing']]};
+ const activity={...items[2],locked:false,requiredServiceRequirementLabel:'需預約「指壓」項目類型',conditionLabel:'活動資訊僅供預約參考 · 需預約「指壓」項目類型'};
+ const higher={...items[2],id:'gold',locked:true,conditionLabel:'未允許的內容'};
+ const h=fixture(async()=>({items:[offer,extra,locked,reserved,unavailable,activity,higher,items[0]],eventTicketMaxPerDay:5,eventTicketRemaining:4,pointTicketMaxPerRedemption:3,pointTicketRemaining:3}));
+ try {
+  h.start();await nextTurn();
+  const list=h.el('bookingBenefitConditionsList'),choices=h.el('bookingBenefitsList');
+  assert.match(list.textContent,/限定活動券.*本次可選 2 張/);
+  assert.match(list.textContent,/集點券.*本次可選 1 張/);
+  assert.match(h.el('bookingBenefitLimits').textContent,/當日還可選 4 張/);
+  assert.match(list.textContent,/需預約「指壓」項目類型/);
+  assert.doesNotMatch(list.textContent,/未允許的內容/);
+  assert.equal(choices.querySelectorAll('input').length,3);
+  choices.querySelector('[data-booking-benefit-id="EC-2"]').click();
+  assert.match(list.textContent,/限定活動券.*已選 1 張，還可選 1 張/);
+  assert.match(h.el('bookingBenefitLimits').textContent,/當日還可選 3 張/);
+  assert.equal(h.w.BookingBenefits.selectionPayload()[0].id,'EC-2');
+ } finally {h.close();}
+});
+
+test('AC448-COUNT-02: same titles stay separate, duplicates are not counted twice, and unknown or exhausted limits do not promise stock',async()=>{
+  const ticket={...items[1],title:'同名優惠',conditionLabel:'預約使用'};
+  const another={...ticket,id:'OTHER',selectionId:'EC-OTHER'};
+  const copies=[ticket,{...ticket,selectionId:'EC-2'},ticket,another];
+  let max=3,remaining=1;
+  const h=fixture(async()=>({items:copies,eventTicketMaxPerDay:max,eventTicketRemaining:remaining}));
+  try {
+    h.start();await nextTurn();
+    const list=h.el('bookingBenefitConditionsList'), rows=()=>[...list.querySelectorAll('p')].map(p=>p.textContent);
+    assert.deepEqual(rows(),['本次可選 1 張 · 預約使用','本次可選 1 張 · 預約使用']);
+    remaining=null;
+    h.w.BookingBenefits.syncNow();await nextTurn();
+    assert.deepEqual(rows(),['預約使用','預約使用']);
+    max=0;
+    h.w.BookingBenefits.syncNow();await nextTurn();
+    assert.deepEqual(rows(),['本次可選 2 張 · 預約使用','本次可選 1 張 · 預約使用']);
+    remaining=1;
+    h.w.BookingBenefits.syncNow();await nextTurn();
+    assert.deepEqual(rows(),['本次可選 1 張 · 預約使用','本次可選 1 張 · 預約使用']);
+    max=1;remaining=3;
+    h.w.BookingBenefits.syncNow();await nextTurn();
+    assert.deepEqual(rows(),['本次可選 1 張 · 預約使用','本次可選 1 張 · 預約使用']);
+    remaining=0;
+    h.w.BookingBenefits.syncNow();await nextTurn();
+    assert.deepEqual(rows(),[]);
+    assert.equal(h.el('bookingBenefitConditions').hidden,true);
+  } finally {h.close();}
+});
