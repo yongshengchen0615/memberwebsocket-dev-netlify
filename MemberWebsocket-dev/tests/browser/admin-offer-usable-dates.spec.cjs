@@ -8,8 +8,9 @@ let host;
 test.beforeAll(async () => { host = await startFixture(); });
 test.afterAll(async () => { await host.close(); });
 
-async function openAdmin(page, info, enabled = true) {
+async function openAdmin(page, info, enabled = true, { authorization, eventTickets = [] } = {}) {
   const shop = fixture();
+  shop.eventTickets = eventTickets;
   shop.assets = [];
   page.on('request', r => { if (r.url().includes('/offer-usable-dates.')) shop.assets.push(r.url()); });
   shop.features = { membership:true, booking:true, technician:true, events:true, calendar:true };
@@ -37,6 +38,7 @@ async function openAdmin(page, info, enabled = true) {
       return route.fulfill({json:{ok:true,data}});
     }
     const data = await transport(shop, name, body, new URL(route.request().url()).pathname.split('/').at(-1));
+    if (authorization && ['admin.bootstrap','admin.summary'].includes(name)) data.authorization = authorization;
     if (enabled && ['admin.bootstrap','admin.summary','admin.event-tickets.list','admin.calendar-items.list'].includes(name))
       data.usableDatesEnabled = true;
     if (shop.dropDates && name === 'admin.calendar-items.save') {
@@ -237,4 +239,30 @@ test('AC-D449-6 rejects empty or out-of-range selections and never edits a ticke
   await save.click();
   await expect(message).toContainText('同步項目');
   expect(shop.calendarItems).toHaveLength(0);
+});
+
+for (const authorization of ['merchant','platform-root']) test('AC-D449-7 existing ticket eligibility follows the admin response ' + authorization, async ({page},info) => {
+  const { adminOfferDates } = await import('../../supabase/functions/_shared/offer-usable-dates.mjs');
+  // Both appear as coupons in the editor. The API omits the internal template ID.
+  const coupon = { ticketType:'coupon', status:'draft', startsOn:day(1), endsOn:day(29), validityMode:'fixed' };
+  const eventTickets = [
+    { ...coupon, eventTicketId:'qa-ordinary', title:'一般票券', ...adminOfferDates({ticket_type:'coupon'},true) },
+    { ...coupon, eventTicketId:'qa-fixed', title:'固定票券', ...adminOfferDates({ticket_type:'coupon',fixed_ticket_template_id:'template'},true) },
+  ];
+  expect(eventTickets[0].usableDates).toBeNull();
+  expect(eventTickets[1]).not.toHaveProperty('usableDates');
+  const shop = await openAdmin(page, info, true, {authorization,eventTickets});
+  await page.locator('#eventsTab').click();
+  const close = page.locator('#eventTicketEditorModal .editor-modal-close');
+  await page.locator('#eventTicketListItems [data-event-ticket-id="qa-ordinary"]').click();
+  await expect(toggle(page)).toBeVisible();
+  await expect(toggle(page)).not.toBeChecked();
+  await close.click();
+  await page.locator('#eventTicketListItems [data-event-ticket-id="qa-fixed"]').click();
+  await expect(page.locator('#eventTicketId')).toHaveValue('qa-fixed');
+  await expect(page.locator('#eventTicketForm .offer-days')).toHaveCount(0);
+  expect(shop.requests).toHaveLength(0);
+  await close.click();
+  await page.locator('#newEventTicketButton').click();
+  await expect(toggle(page)).toBeVisible();
 });
