@@ -1,0 +1,95 @@
+.member-offer-entry {
+  min-width: 0;
+  color: var(--theme-text);
+  overflow-wrap: anywhere;
+}
+
+.member-offer-entry[hidden],
+.offer-entry-panel[hidden] { display: none !important; }
+
+.offer-entry-title {
+  margin: 0 0 .9rem;
+  font-size: 1.2rem;
+}
+
+.offer-entry-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  position: relative;
+  isolation: isolate;
+  padding: 4px;
+  border: 1px solid var(--theme-border);
+  border-radius: 18px;
+  background: var(--theme-surface-muted);
+}
+
+.offer-entry-tabs::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 4px auto 4px 4px;
+  width: calc(50% - 4px);
+  border-radius: 14px;
+  background: var(--theme-text);
+  box-shadow: var(--theme-shadow);
+}
+
+.offer-entry-tabs[data-selected="calendar"]::before { transform: translateX(100%); }
+
+.offer-entry-tabs button,
+.offer-entry-retry {
+  padding: .6rem;
+  min-width: 0;
+  min-height: 44px;
+  border: 0;
+  border-radius: 14px;
+  color: var(--theme-text);
+  background: transparent;
+  font: inherit;
+  font-weight: 700;
+  line-height: 1.45;
+  cursor: pointer;
+}
+
+.offer-entry-tabs button {
+  padding-inline: 4px;
+  text-wrap: balance;
+}
+
+.offer-entry-tabs button[aria-selected="true"] { color: var(--theme-bg); }
+.offer-entry-tabs button:focus-visible,
+.offer-entry-retry:focus-visible,
+.offer-entry-panel:focus-visible {
+  outline: 3px solid var(--theme-link);
+  outline-offset: 2px;
+}
+
+.offer-entry-hint,
+.offer-entry-status {
+  margin: .65rem 0 1rem;
+  color: var(--theme-text-muted);
+  font-size: .9rem;
+  line-height: 1.6;
+  text-wrap: balance;
+}
+
+.offer-entry-status {
+  padding: 1rem;
+  color: var(--theme-text);
+  border: 1px solid var(--theme-border);
+  border-radius: 14px;
+  background: var(--theme-surface);
+}
+
+.offer-entry-retry {
+  background: var(--theme-positive-soft);
+  color: var(--theme-positive-text);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .offer-entry-tabs::before { transition: transform .18s ease-out; }
+}
+
+@media (forced-colors: active) {
+  .offer-entry-tabs button[aria-selected="true"] { border: 2px solid Highlight; }
+}
