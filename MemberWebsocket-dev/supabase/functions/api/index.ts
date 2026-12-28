@@ -1699,7 +1699,8 @@ async function summaryStats(supabase: SupabaseClient): Promise<Json> {
 }
 
 async function emitRealtime(supabase: SupabaseClient, action: string): Promise<void> {
-  if (!WRITE_ACTIONS.has(action)) return;
+  // Both workbenches publish this change in the settings transaction, once.
+  if (!WRITE_ACTIONS.has(action) || action === "admin.membership-rewards.save") return;
   const presence = presenceActionInfo(action);
   if (presence) {
     if (presence.event === "heartbeat") return;
@@ -1707,7 +1708,7 @@ async function emitRealtime(supabase: SupabaseClient, action: string): Promise<v
     return;
   }
   const scopes: ClientType[] =
-    action.startsWith("admin.grant-message-presets.") || action === "admin.membership-rewards.save"
+    action.startsWith("admin.grant-message-presets.")
       ? ["admin"]
       : action.startsWith("admin.pointcards.") || action.startsWith("admin.tickets.") || action === "admin.stamps.add" || action === "user.pointcard.ticket.redeem"
       ? ["points","admin"]
@@ -2841,7 +2842,7 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
     try{
       const p_input=membershipRewardInput({...body,action},businessContext()?.features);
       const result=await supabase.rpc('platform_admin_membership_reward_settings',{p_actor:identity.lineUserId,p_input});
-      const settings=membershipRewardResult(result,action==='admin.membership-rewards.save');
+      const settings=membershipRewardResult(result,p_input);
       if(!settings)throw mapDatabaseError(result.error);
       return settings;
     }catch(error){

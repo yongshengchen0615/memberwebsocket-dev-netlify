@@ -30,7 +30,7 @@ export function normalizeMembershipReward(body,features){
   if(features?.membership!==true)throw disabled();
   if(body.action==='admin.membership-rewards.get')return {};
   const {setting,expectedVersion,requestId}=body;
-  if(body.action!=='admin.membership-rewards.save'||!version(expectedVersion)||
+  if(body.action!=='admin.membership-rewards.save'||!version(expectedVersion)||expectedVersion===2147483647||
      typeof requestId!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(requestId)||
      !keysOnly(setting,['source','enabled','points','serviceMinutes'])||!validReward(setting))throw invalid();
   if(setting.points&&features.points!==true)throw disabled();
@@ -42,7 +42,21 @@ export function membershipRewardInput(body,features){
   return normalizeMembershipReward(body,features);
 }
 
-export function membershipRewardResult({data,error},write){
+// A replay refreshes both current rows and can observe a later save. Only
+// the exact revision of this request should echo its award and toggle.
+function matchesReceipt(data,input){
+  if(!input.setting)return !data.alreadyApplied;
+  const {setting,expectedVersion}=input;
+  const row=data.settings.find(item=>item.source===setting.source);
+  if(!row||row.version<=expectedVersion)return false;
+  if(row.version>expectedVersion+1)return data.alreadyApplied;
+  if(row.enabled!==setting.enabled)return false;
+  if(setting.points)return row.points?.[0].cardId===setting.points[0].cardId &&
+    row.points[0].amount===setting.points[0].amount;
+  return setting.serviceMinutes===undefined || row.serviceMinutes===setting.serviceMinutes;
+}
+
+export function membershipRewardResult({data,error},input){
   if(error){
     switch(error.message){
       case 'INVALID_MEMBERSHIP_REWARD': throw invalid();
@@ -62,9 +76,10 @@ export function membershipRewardResult({data,error},write){
   if(!Array.isArray(data?.settings)||data.settings.length!==2||typeof data.alreadyApplied!=='boolean'||
      !sources.every((source,i)=>{
        const row=data.settings[i];
-       return keysOnly(row,['source','enabled','version','serviceMinutes','points'])&&row.source===source&&version(row.version)&&validReward(row);
-     })){
-    throw write?new PlatformError(503,'API_RESPONSE_UNCERTAIN','無法確認是否已儲存，請先重新讀取設定。'):
+       return keysOnly(row,['source','enabled','version','serviceMinutes','points'])&&row.source===source&&version(row.version)&&validReward(row)&&
+         (row.version!==0||(!row.enabled&&!row.points&&!row.serviceMinutes));
+     })||!matchesReceipt(data,input)){
+    throw input.setting?new PlatformError(503,'API_RESPONSE_UNCERTAIN','無法確認是否已儲存，請先重新讀取設定。'):
       new PlatformError(503,'PLATFORM_DATABASE_UNAVAILABLE','目前無法讀取會員獎勵設定。');
   }
   return {settings:data.settings,alreadyApplied:data.alreadyApplied};

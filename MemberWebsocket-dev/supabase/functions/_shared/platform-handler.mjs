@@ -1318,7 +1318,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
             if(Object.keys(body).some(key=>!fields.includes(key)))throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請確認會員獎勵設定。');
             const p_input=membershipRewardInput(body,tenant.features);
             const result=await db.rpc('platform_root_native_membership_reward_settings',{p_slug:tenant.business,p_session_hash:digest,p_input});
-            const data=membershipRewardResult(result,writeMembershipRewards);
+            const data=membershipRewardResult(result,p_input);
             if(!data)throw databaseError(result.error);
             return json({ok:true,data});
           }

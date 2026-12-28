@@ -108,6 +108,7 @@ BEGIN
    INSERT INTO platform_private.audit_events(actor,tenant_id,action,detail)
     VALUES(p_actor,t.id,'MEMBERSHIP_REWARD_SETTINGS_SAVED',
       receipt||jsonb_build_object('requestId',nonce,'operation',operation_name));
+   EXECUTE format('INSERT INTO %I.realtime_events(scope,event_type) VALUES (''admin'',''admin.membership-rewards.save'')',t.runtime_schema);
   END IF;
  END IF;
  SELECT jsonb_agg(jsonb_build_object('source',k.source,'enabled',coalesce(r.enabled,false),'version',coalesce(r.version,0))

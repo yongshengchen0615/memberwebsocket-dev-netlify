@@ -62,7 +62,7 @@ test('AC449-REWARD staged capability validates the two independent settings with
    ...[0,-1,1.5,101,'10'].map(amount=>({...setting,points:[{cardId:'card-a',amount}]}))]){
   assert.throws(()=>check({...input,setting:patch}),{code:'INVALID_MEMBERSHIP_REWARD'});
  }
- for(const patch of [{expectedVersion:null},{expectedVersion:-1},{expectedVersion:1.5},{requestId:'bad'},{setting:null}]){
+ for(const patch of [{expectedVersion:2147483647},{expectedVersion:null},{expectedVersion:-1},{expectedVersion:1.5},{requestId:'bad'},{setting:null}]){
   assert.throws(()=>check({...input,...patch}),{status:400});
  }
  assert.throws(()=>check(input,{membership:true}),{status:403});
@@ -114,4 +114,24 @@ test('AC449-REWARD native administration verifies the workbench and returns curr
  }
  result={data:{...response,settings:[response.settings[0],response.settings[0]]}};
  assert.equal((await send({action:save,...input})).status,503);
+});
+
+test('AC449-REWARD acknowledge the submitted source at the committed version, or a newer replay only',async()=>{
+ const {membershipRewardResult:readResult}=await import('../supabase/functions/_shared/membership-reward-settings.mjs');
+ const first=response.settings[0];
+ const result=(row,alreadyApplied=false,request=input)=>readResult({data:{settings:[row,response.settings[1]],alreadyApplied}},request);
+ for(const replay of [true,false]){
+  for(const bad of [{source:'membership_join',version:0,enabled:false}, {...first,version:0},
+      {...first,enabled:false},{...first,points:[{cardId:'other-card',amount:2}]},
+      {...first,points:[{cardId:'card-a',amount:3}]},{source:first.source,version:1,enabled:true,serviceMinutes:30}]){
+   assert.throws(()=>result(bad,replay),{code:'API_RESPONSE_UNCERTAIN'});
+  }
+  assert.throws(()=>result(first,replay,{...input,expectedVersion:1}),{code:'API_RESPONSE_UNCERTAIN'});
+ }
+ assert.throws(()=>result({...first,version:2}),{code:'API_RESPONSE_UNCERTAIN'});
+ assert.equal(result({...first,version:2,enabled:false},true).settings[0].version,2);
+ assert.deepEqual(result(first),response);
+ const pause={...input,setting:{source:first.source,enabled:false}};
+ assert.equal(result({...first,enabled:false},false,pause).settings[0].enabled,false);
+ assert.throws(()=>result(first,true,{}),{code:'PLATFORM_DATABASE_UNAVAILABLE'});
 });

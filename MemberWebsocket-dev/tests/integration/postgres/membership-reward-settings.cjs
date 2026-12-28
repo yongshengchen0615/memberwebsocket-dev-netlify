@@ -309,6 +309,8 @@ test('AC449 PG17 membership reward settings, no fulfillment or dispatch',async t
    const read=()=>admin({},owner,null,c.id);
    const ownerCall=input=>[manager,[c.id,owner,issued,null,input]];
    const rootCall=input=>[native,[c.slug,hash,input]];
+   const changes=async()=> (await one(`select count(*)::int total from ${c.runtime_schema}.realtime_events
+     where event_type='admin.membership-rewards.save' and scope='admin'`)).total;
    const firstClient=await db.connect(),secondClient=await db.connect();
    await firstClient.query('set role service_role');
    await secondClient.query('set role service_role');
@@ -318,6 +320,7 @@ test('AC449 PG17 membership reward settings, no fulfillment or dispatch',async t
    // actually waiting. Exercise both lock orders on fresh source rows.
    for(const [source,index,winner,loser,actor] of [[join,0,ownerCall,rootCall,owner],[friend,1,rootCall,ownerCall,root]]){
     const before=await records();
+    const count=await changes();
     const prior=await read();
     assert.deepEqual(prior.settings[index],empty.settings[index]);
     const win=change(source,minutes(31)),otherEdit=change(source,minutes(52));
@@ -333,10 +336,12 @@ test('AC449 PG17 membership reward settings, no fulfillment or dispatch',async t
       await new Promise(resolve=>setTimeout(resolve,10));
      }
      assert.deepEqual(await records(),before);
+     assert.equal(await changes(),count);
      assert.deepEqual(await admin({},owner,7),outside);
      await firstClient.query('commit');
      assert.equal(await pending,'PLATFORM_CONFLICT');
     }finally{await firstClient.query('rollback');}
+    assert.equal(await changes(),count+1);
     assert.deepEqual(await records(),{requests:before.requests+1,audits:before.audits+1});
     assert.deepEqual(await one(`select r.actor,r.result->>'source' source
       from platform_private.requests r join platform_private.audit_events a on a.detail->>'requestId'=r.request_id::text
@@ -349,6 +354,7 @@ test('AC449 PG17 membership reward settings, no fulfillment or dispatch',async t
     assert.deepEqual(retry.settings[1-index],prior.settings[1-index]);
     assert.deepEqual(await execute(firstClient,winner(win)),{...retry,alreadyApplied:true});
     assert.deepEqual(await read(),retry);
+    assert.equal(await changes(),count+2);
     assert.deepEqual(await records(),{requests:before.requests+2,audits:before.audits+2});
    }
    assert.deepEqual(await admin({},owner,7),outside);

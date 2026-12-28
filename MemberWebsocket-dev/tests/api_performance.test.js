@@ -967,6 +967,7 @@ test('AC449-REWARD: ordinary admin settings require a live admin, scope and rele
  assert.equal(calls.length,0);
  assert.deepEqual(await h.handleAction(db,identity,read,{}),result);
  const saved=await h.handleAction(db,identity,save,{...input,actor:'other',p_tenant_id:'other'});
+ await h.emitRealtime({from:()=>assert.fail('SQL already publishes admin changes')},save);
  assert.deepEqual(saved,result);
  assert.deepEqual(JSON.parse(JSON.stringify(calls)),[{},input].map(p_input=>[
   'platform_admin_membership_reward_settings',{p_actor:identity.lineUserId,p_input}
