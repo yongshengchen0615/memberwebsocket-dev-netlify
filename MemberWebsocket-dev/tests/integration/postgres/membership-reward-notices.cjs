@@ -327,6 +327,133 @@ test('AC449 PG17 private notice isolation, dispatch epochs, immutable retry keys
    assert.deepEqual(totals,{claimed:2,sent:0,failed:0,retry:0,cancelled:0,uncertain:2,claimErrors:0,finishErrors:0});
    for(const row of rows)assert.equal((await state({tenantId:a.id,receipt:row.receipt})).status,'uncertain');
   });
+  await t.test('AC-011 a ledger wait cannot return evidence revoked while the reader was blocked',async t=>{
+   const locker=await db.connect(),reader=await db.connect();
+   await reader.query('set role service_role');
+   const race=async(shop,n,change,restore)=>{
+    const member=await issue(shop,n);
+    const [j]=await take(shop);
+    assert.equal(j.memberId,member.id);
+    const args=[shop.id,j.receipt,j.attempt];
+    const before=await verify(j,shop);
+    assert.equal(before.job.status,'sending');
+    let waiting;
+    await locker.query('begin');
+    try{
+     const ledger=shop===a?'service_time_entries':'point_entries';
+     await locker.query('lock table '+shop.s+'.'+ledger+' in access exclusive mode');
+     waiting=reader.query('select public.'+read+'($1,$2,$3) r',args);
+     const deadline=Date.now()+5000;
+     while(!(await one('select $2::int=any(pg_blocking_pids($1::int)) blocked',[reader.processID,locker.processID])).blocked){
+      assert.ok(Date.now()<deadline,'read did not wait on the credited ledger');
+     }
+     // The concurrent change commits BEFORE the ledger reader is released.
+     if(change)await change(j);
+     await locker.query('commit');
+     const during=(await waiting).rows[0].r;
+     const after=await verify(j,shop);
+     assert.deepEqual(after,change?null:before);
+     assert.deepEqual(during,after,'a blocked read must see the committed revocation');
+    }finally{
+     await locker.query('rollback');
+     await waiting?.catch(()=>{});
+     if(restore)await restore();
+     await complete(j,'cancelled',shop);
+    }
+   };
+   const feature=(shop,name,on)=>db.query('update platform_private.tenants set features=jsonb_set(features,array[$2::text],to_jsonb($3::boolean)) where id=$1',[shop.id,name,on]);
+   const channel=id=>db.query("update platform_private.tenants set line_config=jsonb_set(line_config,'{messagingChannelId}',to_jsonb($2::text)) where id=$1",[a.id,id]);
+   const {expires_at}=await one('select expires_at from platform_private.tenants where id=$1',[a.id]);
+   try{
+    await t.test('unchanged evidence survives the wait',()=>race(a,30));
+    await t.test('rotated epoch',()=>race(a,31,()=>publish(a)));
+    await t.test('disabled membership',()=>race(a,32,()=>feature(a,'membership',false),()=>feature(a,'membership',true)));
+    await t.test('shortened tenant expiry',()=>race(a,33,
+     ()=>db.query("update platform_private.tenants set expires_at=clock_timestamp()+interval '5 seconds' where id=$1",[a.id]),
+     ()=>db.query('update platform_private.tenants set expires_at=$2 where id=$1',[a.id,expires_at])));
+    await t.test('completed attempt',()=>race(a,34,async j=>assert.equal(await complete(j,'cancelled'),'cancelled')));
+    await t.test('disabled recipient',()=>race(a,35,j=>db.query(`update ${a.s}.members set status='disabled' where id=$1`,[j.memberId])));
+    await t.test('changed official channel',()=>race(a,36,()=>channel('2345678901'),()=>channel('1234567890')));
+    await t.test('revoked points feature',()=>race(b,37,()=>feature(b,'points',false),()=>feature(b,'points',true)));
+    await t.test('new attempt number',()=>race(a,38,j=>db.query(`update ${notices} set attempt_count=2 where tenant_id=$1 and receipt=$2`,[a.id,j.receipt])));
+    await t.test('shortened retry window',()=>race(a,39,j=>db.query(`update ${notices} set retry_until=clock_timestamp()+interval '5 seconds'
+     where tenant_id=$1 and receipt=$2`,[a.id,j.receipt])));
+    await t.test('changed receipt',()=>race(a,40,j=>db.query('update platform_private.membership_reward_receipts set service_minutes=11 where tenant_id=$1 and receipt=$2',[a.id,j.receipt])));
+    await t.test('closed fulfillment gate',()=>race(a,41,()=>configure(false),()=>configure(true)));
+   }finally{await reader.query('reset role');}
+  });
+  await t.test('AC-012 a transaction-scoped snapshot cannot prove a live authorization',async()=>{
+   await issue(a,42);
+   const [j]=await take();
+   const modes=['read committed','read uncommitted','repeatable read','serializable'];
+   const proofs=await Promise.all(modes.map(mode=>db.transaction(async tx=>{
+    await tx.exec('set transaction isolation level '+mode);
+    await tx.exec('set local role service_role');
+    return (await tx.query('select public.'+read+'($1,$2,$3) r',[a.id,j.receipt,j.attempt])).rows[0].r;
+   })));
+   assert.equal(proofs[0].job.id,j.receipt);
+   assert.deepEqual(proofs[1],proofs[0]);
+   assert.deepEqual(proofs.slice(2),[null,null]);
+   assert.equal(await complete(j,'cancelled'),'cancelled');
+  });
+  await t.test('AC-013 same-epoch pending work is outside both expired deadline scans',async t=>{
+   await publish(a);
+   const {epoch}=await one(`select epoch from ${epochs} where tenant_id=$1`,[a.id]);
+   await db.query(`with receipts as (
+     insert into platform_private.membership_reward_receipts(tenant_id,source,settings_version,member_id,entry_id,service_minutes)
+      select $1,'membership_join',1,gen_random_uuid(),gen_random_uuid(),10 from generate_series(1,16384)
+      returning tenant_id,receipt
+    ) insert into ${notices}(tenant_id,receipt,line_user_id,channel_id,scheduled_for)
+      select tenant_id,receipt,$2,'1234567890',now()-interval '1 hour' from receipts`,[a.id,line(800)]);
+   // Explain the full UPDATE as well as both deadline ranges. A hash join
+   // over the target table can still read every job despite indexed CTEs.
+   const cleanup=sql(target).match(/WITH expired AS \([\s\S]*?;/)[0]
+    .replaceAll('p_tenant_id','$1').replaceAll('active_epoch','$2').replaceAll('at_time','now()');
+   const explain=async()=>{
+    await db.exec(`analyze ${notices}`);
+    await db.exec('begin');
+    try{
+     const plan=(await one('explain(analyze,buffers,format json) '+cleanup,[a.id,epoch]))['QUERY PLAN'][0].Plan;
+     const nodes=node=>[node,...(node.Plans||[]).flatMap(nodes)];
+     const all=nodes(plan);
+     const scans=all.filter(n=>n['Relation Name']==='membership_reward_notices'&&n['Node Type'].includes('Scan'));
+     const visits=scans.reduce((total,n)=>total+n['Actual Rows']*n['Actual Loops'],0);
+     const removed=scans.reduce((total,n)=>total+(n['Rows Removed by Filter']||0),0);
+     t.diagnostic(`cleanup rows visited ${visits}, removed ${removed} / 16384, shared blocks ${plan['Shared Hit Blocks']}`);
+     assert.equal(removed,0);
+     assert.ok(visits<=40,'at most 20 locked rows and 20 update targets');
+     assert.ok(!scans.some(n=>n['Node Type'].includes('Seq Scan')));
+     for(const deadline of ['lease_until','retry_until']){
+      const condition=all.find(n=>n['Index Cond']?.includes(deadline))?.['Index Cond']||'';
+      assert.match(condition,/tenant_id/);
+      assert.match(condition,/epoch_id/);
+     }
+     return (await one(`select count(*)::int n from ${notices}
+       where tenant_id=$1 and epoch_id=$2 and status in ('cancelled','uncertain')`,[a.id,epoch])).n;
+    }finally{await db.exec('rollback');}
+   };
+   assert.equal(await explain(),0);
+   const changed=(await db.query(`with batch as (
+     select receipt,row_number() over(order by receipt) as n from ${notices}
+      where tenant_id=$1 and epoch_id=$2 order by receipt limit 26
+    ) update ${notices} j set
+      status=case when n<=3 then 'sending' else 'pending' end,
+      attempt_count=case when n<=3 then 1 when n=4 then 3 else 0 end,
+      lease_until=case when n=1 then now()+interval '5 minutes' when n=2 then now() end,
+      retry_until=case when n>=5 then now()+interval '5 seconds' else retry_until end
+     from batch where j.tenant_id=$1 and j.receipt=batch.receipt returning j.receipt,n::int`,[a.id,epoch])).rows;
+   assert.equal(changed.length,26);
+   assert.equal(await explain(),20);
+   const counts=()=>one(`select count(*) filter(where status='cancelled')::int cancelled,
+     count(*) filter(where status='uncertain')::int uncertain from ${notices} where tenant_id=$1 and epoch_id=$2`,[a.id,epoch]);
+   const selected=await take();
+   assert.equal(selected.length,4);
+   assert.ok(selected.every(j=>!changed.some(r=>r.receipt===j.receipt)));
+   assert.deepEqual(await counts(),{cancelled:17,uncertain:3});
+   assert.equal((await take()).length,4);
+   assert.deepEqual(await counts(),{cancelled:22,uncertain:3});
+   assert.equal((await state({tenantId:a.id,receipt:changed.find(r=>r.n===1).receipt})).status,'sending');
+  });
   assert.deepEqual(await legacy(),old);
   const {epoch_id,...unchanged}=await one(`select * from ${notices} where receipt=$1`,[history.receipt]);
   assert.equal(epoch_id,null);

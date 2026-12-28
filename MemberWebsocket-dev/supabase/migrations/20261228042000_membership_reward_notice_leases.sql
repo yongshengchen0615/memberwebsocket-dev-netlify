@@ -8,11 +8,18 @@ CREATE TABLE platform_private.membership_reward_dispatch_epochs(
 ALTER TABLE platform_private.membership_reward_dispatch_epochs ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE platform_private.membership_reward_dispatch_epochs FROM PUBLIC,anon,authenticated,service_role;
 ALTER TABLE platform_private.membership_reward_notices ADD COLUMN epoch_id uuid;
--- A tenant can retain pending work from old epochs. Limit both lease scans
--- to the active epoch before sorting by due time and immutable receipt.
+-- Keep earlier epochs out of every queue scan. The two cleanup ranges
+-- are ordered by deadline, independent of the number of live pending jobs.
+-- Missing leases and exhausted attempts sort before any real deadline.
 DROP INDEX platform_private.membership_reward_notices_ready;
 CREATE INDEX membership_reward_notices_ready ON platform_private.membership_reward_notices(tenant_id,epoch_id,scheduled_for,receipt)
- WHERE epoch_id IS NOT NULL AND status IN ('pending','sending');
+ WHERE epoch_id IS NOT NULL AND status='pending' AND attempt_count<3;
+CREATE INDEX membership_reward_notices_leases ON platform_private.membership_reward_notices
+ (tenant_id,epoch_id,coalesce(lease_until,'-infinity'::timestamptz),receipt)
+ WHERE epoch_id IS NOT NULL AND status='sending';
+CREATE INDEX membership_reward_notices_cutoffs ON platform_private.membership_reward_notices
+ (tenant_id,epoch_id,(CASE WHEN attempt_count>=3 THEN '-infinity'::timestamptz ELSE retry_until END),receipt)
+ WHERE epoch_id IS NOT NULL AND status='pending';
 CREATE FUNCTION platform_private.stamp_membership_reward_notice()
 RETURNS trigger LANGUAGE plpgsql SET search_path='' AS $stamp$
 BEGIN
@@ -42,15 +49,25 @@ BEGIN
  -- An expired lease is not evidence that a provider never received the
  -- request. Quarantine it. Never re-lease or mutate a previous epoch.
  WITH expired AS (
-   SELECT j.receipt FROM platform_private.membership_reward_notices j
-    WHERE j.tenant_id=p_tenant_id AND j.epoch_id=active_epoch AND
-      ((j.status='sending' AND (j.lease_until IS NULL OR j.lease_until<=at_time)) OR
-       (j.status='pending' AND (j.attempt_count>=3 OR j.retry_until<=at_time+interval '12 seconds')))
-    ORDER BY j.scheduled_for,j.receipt LIMIT 20 FOR UPDATE SKIP LOCKED
+   WITH lapsed AS (
+     SELECT j.receipt FROM platform_private.membership_reward_notices j
+      WHERE j.tenant_id=p_tenant_id AND j.epoch_id=active_epoch AND j.status='sending'
+        AND coalesce(j.lease_until,'-infinity'::timestamptz)<=at_time
+      ORDER BY coalesce(j.lease_until,'-infinity'::timestamptz),j.receipt LIMIT 20 FOR UPDATE SKIP LOCKED
+   ), exhausted AS (
+     SELECT j.receipt FROM platform_private.membership_reward_notices j
+      WHERE j.tenant_id=p_tenant_id AND j.epoch_id=active_epoch AND j.status='pending'
+        AND (CASE WHEN j.attempt_count>=3 THEN '-infinity'::timestamptz ELSE j.retry_until END)<=at_time+interval '12 seconds'
+      ORDER BY CASE WHEN j.attempt_count>=3 THEN '-infinity'::timestamptz ELSE j.retry_until END,j.receipt
+      LIMIT (20-(SELECT count(*) FROM lapsed)) FOR UPDATE SKIP LOCKED
+   )
+   SELECT receipt FROM lapsed UNION ALL SELECT receipt FROM exhausted
  )
  UPDATE platform_private.membership_reward_notices j SET lease_until=NULL,updated_at=at_time,
   status=CASE WHEN j.attempt_count>0 THEN 'uncertain' ELSE 'cancelled' END
- FROM expired x WHERE j.tenant_id=p_tenant_id AND j.receipt=x.receipt;
+ -- Probe at most 20 primary keys. A join here can hash-scan the entire
+ -- tenant again as soon as even one expired receipt was found.
+ WHERE j.tenant_id=p_tenant_id AND j.receipt=ANY(ARRAY(SELECT receipt FROM expired));
  WITH ready AS (
    SELECT j.receipt FROM platform_private.membership_reward_notices j
     WHERE j.tenant_id=p_tenant_id AND j.epoch_id=active_epoch AND j.status='pending'
@@ -68,11 +85,14 @@ BEGIN
 END $claim$;
 
 CREATE FUNCTION public.platform_read_membership_reward_notice(p_tenant_id uuid,p_receipt uuid,p_attempt integer)
-RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $read$
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path='' AS $read$
 DECLARE t platform_private.tenants; j platform_private.membership_reward_notices;
- r platform_private.membership_reward_receipts; req text; valid boolean;
+ r platform_private.membership_reward_receipts; req text; valid boolean; deadline timestamptz;
 BEGIN
- IF NOT platform_private.membership_reward_fulfillment_enabled() THEN RETURN NULL; END IF;
+ -- The post-ledger statement needs a fresh snapshot. Only READ COMMITTED
+ -- (also used by PostgreSQL for READ UNCOMMITTED) can provide one here.
+ IF current_setting('transaction_isolation') NOT IN ('read committed','read uncommitted')
+    OR NOT platform_private.membership_reward_fulfillment_enabled() THEN RETURN NULL; END IF;
  SELECT * INTO t FROM platform_private.tenants WHERE id=p_tenant_id AND status='active'
   AND runtime_schema='business_'||replace(p_tenant_id::text,'-','') AND features->'membership'='true'::jsonb
   AND (expires_at IS NULL OR expires_at>clock_timestamp()+interval '12 seconds');
@@ -103,10 +123,26 @@ BEGIN
      AND p.created_by='membership-reward-automation' AND p.minutes=$5)
   $time$,t.runtime_schema) INTO valid USING r.entry_id,req,r.member_id,j.line_user_id,r.service_minutes;
  END IF;
- -- The ledger check can wait. Recheck the earliest deadline immediately
- -- before returning a sendable proof (NULL tenant expiry means unlimited).
- IF valid IS DISTINCT FROM true OR least(j.lease_until,j.retry_until,t.expires_at)<=clock_timestamp()+interval '12 seconds'
- THEN RETURN NULL; END IF;
+ IF valid IS DISTINCT FROM true THEN RETURN NULL; END IF;
+ -- Ledger access can wait behind DDL. Re-authorize in one new snapshot,
+ -- matching the exact notice and receipt against the evidence just checked.
+ -- This also binds the epoch, attempt, recipient, channel and deadlines.
+ EXECUTE format($live$
+  SELECT least(n.lease_until,n.retry_until,shop.expires_at)
+   FROM platform_private.tenants shop
+   JOIN platform_private.membership_reward_dispatch_epochs e ON e.tenant_id=shop.id
+   JOIN platform_private.membership_reward_notices n ON n.tenant_id=shop.id AND n.epoch_id=e.epoch
+   JOIN platform_private.membership_reward_receipts grant_row ON grant_row.tenant_id=shop.id AND grant_row.receipt=n.receipt
+   JOIN %I.members m ON m.id=grant_row.member_id AND m.line_user_id=n.line_user_id
+   WHERE shop.id=($1).tenant_id AND n.receipt=($1).receipt AND shop.runtime_schema=$3
+    AND n IS NOT DISTINCT FROM $1 AND grant_row IS NOT DISTINCT FROM $2
+    AND shop.status='active' AND shop.features->'membership'='true'::jsonb
+    AND (grant_row.points IS NULL OR shop.features->'points'='true'::jsonb)
+    AND m.status='active' AND m.membership_status='active' AND m.is_test_account IS FALSE
+    AND platform_private.membership_reward_fulfillment_enabled()
+    AND platform_private.membership_reward_channel(shop)=n.channel_id
+ $live$,t.runtime_schema) INTO deadline USING j,r,t.runtime_schema;
+ IF deadline IS NULL OR deadline<=clock_timestamp()+interval '12 seconds' THEN RETURN NULL; END IF;
  RETURN jsonb_build_object(
   'member',jsonb_build_object('id',r.member_id,'tenant_id',t.id,'status','active','membership_status','active',
     'is_test_account',false,'line_user_id',j.line_user_id),
