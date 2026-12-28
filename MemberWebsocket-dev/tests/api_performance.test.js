@@ -946,3 +946,33 @@ test('AC449-read-05 only a current dual-feature merchant advertises an activity 
    assert.deepEqual(db.calls.map(c=>c.table),['members','members',...base.calls.map(c=>c.table)]);
  }
 });
+
+test('AC449-REWARD: ordinary admin settings require a live admin, scope and release gate before the single settings RPC',async()=>{
+ const {PlatformError}=require('../supabase/functions/_shared/platform-policy.mjs');
+ const policy=require('../supabase/functions/_shared/membership-reward-settings.mjs');
+ const features={membership:true,points:true};
+ const h=api({features});Object.assign(h,policy,{PlatformError});
+ const input={requestId:crypto.randomUUID(),expectedVersion:0,setting:{source:'referral',enabled:true,serviceMinutes:30}};
+ const result={settings:[{source:'membership_join',enabled:false,version:0},{...input.setting,version:1}],alreadyApplied:false};
+ const db=database(),calls=[];
+ let response={data:result};
+ db.rpc=async(name,args)=>{calls.push([name,args]);return response;};
+ const read='admin.membership-rewards.get',save='admin.membership-rewards.save';
+ await assert.rejects(h.handleAction(db,identity,read,{membershipRewardsEnabled:true}),{status:403});
+ await assert.rejects(h.handleAction(db,identity,save,input),{status:403});
+ assert.equal(calls.length,0);
+ h.membershipRewardInput=policy.normalizeMembershipReward;
+ await assert.rejects(h.handleAction(db,{lineUserId:'other'},save,input),{status:403});
+ await assert.rejects(h.handleAction(db,identity,save,{...input,expectedVersion:'0'}),{status:400});
+ assert.equal(calls.length,0);
+ assert.deepEqual(await h.handleAction(db,identity,read,{}),result);
+ const saved=await h.handleAction(db,identity,save,{...input,actor:'other',p_tenant_id:'other'});
+ assert.deepEqual(saved,result);
+ assert.deepEqual(JSON.parse(JSON.stringify(calls)),[{},input].map(p_input=>[
+  'platform_admin_membership_reward_settings',{p_actor:identity.lineUserId,p_input}
+ ]));
+ response={error:{message:'PLATFORM_CONFLICT'}};
+ await assert.rejects(h.handleAction(db,identity,save,input),{status:409,code:'PLATFORM_CONFLICT'});
+ response={data:{settings:[]}};
+ await assert.rejects(h.handleAction(db,identity,save,input),{status:503,code:'API_RESPONSE_UNCERTAIN'});
+});

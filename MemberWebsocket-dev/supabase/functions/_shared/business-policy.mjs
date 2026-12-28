@@ -1,3 +1,4 @@
+import { membershipRewardsEnabled } from './membership-reward-settings.mjs';
 import { tenantExpired } from './tenant-access.mjs';
 import {operatorOfferFeature,operatorOfferPermissionIds} from './operator-offer-rules.mjs';
 import { memberRecordsAllowed, membershipOperatorCapabilities, directEventAwardActions, canDirectlyAwardMemberEventTicket } from './merchant-operator-policy.mjs';
@@ -17,6 +18,8 @@ function primaryFeatures(action,body={}) {
  if(['admin.bootstrap','admin.session.claim','admin.session.logout','admin.session.status','admin.summary','public.status','session.status'].includes(action)
    || /^user\.[a-z]+\.session\.(claim|status|logout)$/.test(action))return [];
  if(action==='admin.settings.copy')return [({card:'points',pointcard:'points',point_card:'points',ticket:'points',event:'events',event_ticket:'events',calendar:'calendar',calendar_item:'calendar',fixed:'events',fixed_ticket:'events'})[body.kind]||'integrations'];
+ if(action==='admin.membership-rewards.get')return ['membership'];
+ if(action==='admin.membership-rewards.save')return body.setting?.points?['membership','points']:['membership'];
  if(action==='admin.member-grants.add')return [...new Set([...(body.points?.length||body.cardId?['points']:[]),...(Number(body.serviceTime?.minutes||body.serviceMinutes||body.serviceTimeMinutes)>0?['membership']:[])])];
  if(action==='admin.service-grants.add'||action==='admin.service-grants.catalog'||action==='admin.service-grants.preview')return ['membership','points','booking'];
  // Private roster labels are granted by booking, not the marketing calendar/holiday-only UI.
@@ -128,6 +131,7 @@ export function businessBootstrap(data,context){
    memberGrantOptions:{points:memberPointsGrant,serviceTime:memberTimeGrant,byService:memberPointsGrant&&memberTimeGrant&&f.booking===true},
    pointsActions:{manage:f.points===true&&has('points.manage'),grant:f.points===true&&has('points.grant')},
    membershipSettings:{
+    ...(membershipRewardsEnabled&&f.membership===true&&has('membership.manage')?{rewards:true}:{}),
     tiers:f.membership===true&&(has('membership.tiers')||has('membership.manage')),
     terms:f.membership===true&&(has('membership.terms')||has('membership.manage'))
      ||(grants==null&&['points','events','calendar','booking'].some(key=>f[key]===true)),

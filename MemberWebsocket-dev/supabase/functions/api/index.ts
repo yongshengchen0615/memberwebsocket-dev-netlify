@@ -1,3 +1,4 @@
+import { membershipRewardInput, membershipRewardResult } from '../_shared/membership-reward-settings.mjs';
 import { usableDatesEnabled, validOfferDates, adminOfferDates } from '../_shared/offer-usable-dates.mjs';
 import { completeBookingServiceTypes, compactBookingConditionNames } from "../_shared/booking-condition-category-labels.mjs";
 import { operatorOfferFeature, saveOperatorOfferRules } from '../_shared/operator-offer-rules.mjs';
@@ -79,6 +80,7 @@ const WRITE_ACTIONS = new Set([
   "admin.service_minutes.add",
   "admin.member-grants.add",
   "admin.service-grants.add",
+  "admin.membership-rewards.save",
   "admin.grant-message-presets.save",
   "user.pointcard.ticket.redeem",
   "user.pointcard.snapshot-ticket.cancel",
@@ -1705,7 +1707,7 @@ async function emitRealtime(supabase: SupabaseClient, action: string): Promise<v
     return;
   }
   const scopes: ClientType[] =
-    action.startsWith("admin.grant-message-presets.")
+    action.startsWith("admin.grant-message-presets.") || action === "admin.membership-rewards.save"
       ? ["admin"]
       : action.startsWith("admin.pointcards.") || action.startsWith("admin.tickets.") || action === "admin.stamps.add" || action === "user.pointcard.ticket.redeem"
       ? ["points","admin"]
@@ -2835,6 +2837,18 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
 
   if (!action.startsWith("admin.")) throw new ApiError(404,"ACTION_NOT_FOUND","目前不支援此操作，請重新整理後再試。");
   const admin = await authorizeAdmin(supabase,identity);
+  if(action==='admin.membership-rewards.get'||action==='admin.membership-rewards.save'){
+    try{
+      const p_input=membershipRewardInput({...body,action},businessContext()?.features);
+      const result=await supabase.rpc('platform_admin_membership_reward_settings',{p_actor:identity.lineUserId,p_input});
+      const settings=membershipRewardResult(result,action==='admin.membership-rewards.save');
+      if(!settings)throw mapDatabaseError(result.error);
+      return settings;
+    }catch(error){
+      if(error instanceof PlatformError)throw new ApiError(error.status,error.code,error.message);
+      throw error;
+    }
+  }
   if(action==='admin.member-event-tickets.catalog'||action==='admin.member-event-tickets.issue'){
     const issue=action==='admin.member-event-tickets.issue';
     const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

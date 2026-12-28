@@ -106,6 +106,7 @@ Deno.test('AC-210: production request adapter enforces fresh grants, private sch
   const body=typeof init?.body==='string'?JSON.parse(init.body):{};
   calls.push({path:url.pathname,headers,body});
   const reply=(data:unknown)=>new Response(JSON.stringify(data),{headers:{'Content-Type':'application/json'}});
+  if(url.pathname.endsWith('/platform_admin_membership_reward_settings'))return reply({settings:[],alreadyApplied:false});
   if(url.pathname.endsWith('/platform_operator_authorization'))return reply(null);
   if(url.pathname.endsWith('/platform_business_context_v2'))return reply(body.p_slug==='merchant-b'||body.p_actor===ownerB?b:latestA);
   if(url.pathname.endsWith('/platform_recheck_owner_admin_revision'))return reply(body.p_tenant_id===latestA.id&&body.p_grant_version===null);
@@ -126,6 +127,24 @@ Deno.test('AC-210: production request adapter enforces fresh grants, private sch
   });
   const request=(business='merchant-a',action='admin.pointcards.save',idToken=token(ownerA))=>new Request('https://api.test',{method:'POST',headers:{Origin:'https://integrated-marketing-platform--memberwebsocket-dev-netlify.netlify.app'},body:JSON.stringify({business,action,idToken})});
   const res=await handler(request());assert(res.status===200);assert((await res.json()).data[0].id===a.runtime_schema);
+  // AC449: a control-schema RPC does not inherit PostgREST tenant headers.
+  // Verify the adapter pins the scope even if the handler passes extra data.
+  const rewards=businessHandler('api',async()=>{
+   const db=createClient(Deno.env.get('SUPABASE_URL')!,Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,{auth:{autoRefreshToken:false,persistSession:false}});
+   const mismatch=await db.rpc('platform_admin_membership_reward_settings',{p_actor:ownerB,p_input:{}});
+   assert(mismatch.error?.message==='ADMIN_REQUIRED');
+   const result=await db.rpc('platform_admin_membership_reward_settings',{
+    p_actor:ownerA,p_tenant_id:b.id,p_grant_version:77,p_issued_at:'unverified',p_input:{},
+   });
+   assert(!result.error);
+   return Response.json({ok:true,data:result.data});
+  });
+  assert((await rewards(request('merchant-a','admin.membership-rewards.get'))).status===200);
+  const rewardCalls=calls.filter(call=>call.path.endsWith('/platform_admin_membership_reward_settings'));
+  assert(rewardCalls.length===1);
+  const rewardArgs=rewardCalls[0].body;
+  assert(rewardArgs.p_tenant_id===a.id&&rewardArgs.p_actor===ownerA&&rewardArgs.p_grant_version===null);
+  assert(Number.isFinite(Date.parse(rewardArgs.p_issued_at))&&Object.keys(rewardArgs.p_input).length===0);
   const before=invoked;latestA.features.points=false;
   assert((await handler(request())).status===403);assert(invoked===before,'disabled action must not execute its handler');
   latestA=structuredClone(a);latestA.status='suspended';assert((await handler(request())).status===403);
