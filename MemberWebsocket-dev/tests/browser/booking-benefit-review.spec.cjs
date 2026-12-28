@@ -420,6 +420,39 @@ test('AC-TYPED-TICKET-LIMITS: point and daily event allowances are separate and 
   ]);
 });
 
+test('AC448-COUNT-05: mobile keyboard swaps the last ticket across kinds and submits exactly 20', async ({ page }) => {
+  await setup(page, 320);
+  await page.getByRole('button', { name: '下一步：選擇優惠' }).click();
+  await page.addScriptTag({ path: path.join(root, 'ui-components.js') });
+  await page.addScriptTag({ path: path.join(root, 'booking/booking-benefits.js') });
+  await page.evaluate(() => {
+    const events = Array.from({ length: 20 }, (_, i) => ({
+      kind:'event', id:'EVENT', selectionId:'E'+i, title:'活動券', selectable:true, conditionLabel:'每日不限',
+    }));
+    window.BookingSystem.bookingBenefits = async () => ({
+      eventTicketMaxPerDay:0, eventTicketRemaining:null, pointTicketMaxPerRedemption:1, pointTicketRemaining:1,
+      items:[...events,{kind:'points',id:'reward',selectionId:'P',title:'集點券',cardId:'CARD',pointCost:1,pointBalance:1,selectable:true}],
+    });
+    window.BookingBenefits.setSelection(events.slice(0,19).map(item => ({kind:item.kind,id:item.selectionId})));
+    window.BookingBenefits.start({},'fixture');
+  });
+  const dialog = page.getByRole('dialog', { name:'選擇優惠', exact:true });
+  const point = dialog.getByRole('checkbox', { name:'本次預約使用集點券' });
+  const last = dialog.locator('[data-booking-benefit-id="E19"]');
+  await dialog.locator('#bookingBenefitConditions summary').press('Enter');
+  await expect(dialog.locator('#bookingBenefitConditionsList')).toContainText('已選 19 張，還可選 1 張');
+  await point.press('Space');
+  await expect(dialog.locator('#bookingBenefitsStatus')).toContainText('已選滿 20 張');
+  await expect(last).toHaveCount(0);
+  await point.press('Space');
+  await last.press('Space');
+  await expect(point).toHaveCount(0);
+  await expect(dialog.locator('#bookingBenefitConditionsList')).toContainText('已選 20 張，還可選 0 張');
+  await dialog.getByRole('button', { name:'確認使用優惠送出預約' }).click();
+  const submitted = await page.evaluate(() => window.__writes.at(-1).payload.benefits);
+  expect(submitted).toEqual(Array.from({length:20}, (_, i) => ({kind:'event',id:'E'+i})));
+});
+
 test('AC-DATED-TICKET-LIMITS: switching the booking date discards an earlier daily allowance response', async ({ page }) => {
   await setup(page, 320);
   await page.evaluate(() => {

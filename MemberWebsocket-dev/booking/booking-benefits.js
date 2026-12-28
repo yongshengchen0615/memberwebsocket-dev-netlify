@@ -24,6 +24,9 @@
   const kinds = { points: '集點卡票券', event: '票卷', calendar: '會員活動' };
   const kindOrder = ['calendar', 'points', 'event'];
   const selectableKinds = new Set(['points', 'event']);
+  // Both booking-api and booking-group-api accept 20 selections across the two kinds.
+  const maxBookingSelections = 20;
+  const remainingBookingSlots = () => Math.max(0, maxBookingSelections - selected.size);
   const guidedTicketId = (() => {
     const id = new URLSearchParams(window.location.search).get('eventTicketId') || '';
     return /^[A-Za-z0-9_-]{1,128}$/.test(id) ? id : '';
@@ -93,6 +96,7 @@
     if(!details||!list)return;
     list.replaceChildren();
     // Count unique choices in this review, not lifetime holdings or the shop's daily quota.
+    const slots = remainingBookingSlots();
     const remaining = {
       points: pointTicketMaxPerRedemption && pointTicketRemaining == null
         ? null : Math.max(0, (pointSelectionLimit() ?? Infinity) - selectedPointCount()),
@@ -116,7 +120,7 @@
       const cap=remaining[row.kind];
       if(row.choices.size && cap!=null){
         const picked=[...row.choices].filter(key=>selected.has(key)).length;
-        const available=Math.min(row.choices.size-picked,cap);
+        const available=Math.min(row.choices.size-picked,cap,slots);
         count=picked ? `已選 ${picked} 張，還可選 ${available} 張 · ` : `本次可選 ${available} 張 · `;
       }
       condition.textContent=count+row.condition;
@@ -331,6 +335,11 @@
       emitSelectionChange();
       return;
     }
+    if (!remainingBookingSlots()) {
+      input.checked = false;
+      render(renderedItems);
+      return;
+    }
 
     if (!ticketRequirementMet(item)) {
       input.checked = false;
@@ -381,7 +390,8 @@
       state('empty', '本次沒有可用優惠。');
       return;
     }
-    state('ready', '');
+    state('ready', remainingBookingSlots() ? ''
+      : `本次預約已選滿 ${maxBookingSelections} 張票券。取消勾選後可改選其他票券。`);
   }
 
   function render(items = renderedItems) {
@@ -401,6 +411,7 @@
     if (!list) return;
     const eventLimit = eventSelectionLimit();
     const pointLimit = pointSelectionLimit();
+    const slots = remainingBookingSlots();
     list.replaceChildren();
     visibleConditionItems=[];
     // The snapshot flow reads the shared inventory above, independently of the booking draft.
@@ -416,6 +427,7 @@
         if (!selectionId || !ticketRequirementMet(item)) return false;
         if (kind === 'event' && (item.reservedInSnapshot || (item.reservedForBooking && !item.reservedForCurrentBooking))) return false;
         const isSelected = selected.has(keyFor(kind, selectionId));
+        if (!isSelected && !slots) return false;
         if (kind === 'event') return isSelected || eventLimit === null || selectedEventCount() < eventLimit;
         const balance = Number(item.pointBalance);
         const cost = Number(item.pointCost);

@@ -342,23 +342,26 @@ export async function loadBookingBenefits(db: SupabaseClient, member: any, tier:
       }),
       ...activities.map((item: any) => {
         const eligible = eligibleActivities.has(item);
-        const requiredServiceIds = Array.isArray(item.required_service_ids) ? item.required_service_ids : [];
-        const requiredServiceGroups = Array.isArray(item.required_service_groups) ? item.required_service_groups : [];
+        // Higher-tier title previews keep the response shape without disclosing the conditions.
+        const requiredServiceIds = eligible && Array.isArray(item.required_service_ids) ? item.required_service_ids : [];
+        const requiredServiceGroups = eligible && Array.isArray(item.required_service_groups) ? item.required_service_groups : [];
         const requiredServiceRequirementLabel = !eligible ? '' : requiredServiceGroups.length
           ? groupRequirementLabelFor(requiredServiceGroups)
           : requiredServiceRequirementLabelFor(requiredServiceIds, item.required_service_match_mode);
-        const {minBookingAmountMode, minBookingAmount, minBookingAmountLabel, minBookingPartySize, maxBookingPartySize, minBookingPartySizeLabel} = amountAndPartyFor({
+        const {minBookingAmountMode, minBookingAmount, minBookingAmountLabel, minBookingPartySize, maxBookingPartySize, minBookingPartySizeLabel} = amountAndPartyFor(eligible ? {
           minBookingAmountMode:item.min_booking_amount_mode, minBookingAmount:item.min_booking_amount,
           minBookingServiceIds:item.min_booking_service_ids, minBookingPartySize:item.min_booking_party_size,
           maxBookingPartySize:item.max_booking_party_size,
-        });
-        const visibility = tierVisibility(item.allowed_tier_keys,tier,item.visibility_policy || visibilityPolicy,tierEnabled);
+        } : {});
+        const subtitle = eligible
+          ? (tierEnabled ? '適用於目前會員階級' : '會員活動')
+          : tierVisibility(item.allowed_tier_keys,tier,item.visibility_policy || visibilityPolicy,tierEnabled).lockReason;
         return {
           kind: 'calendar', id: item.calendar_item_id, title: item.title,
           description: eligible ? String(item.description ?? '').trim() : '',
           tierStyleKey: styleForLowestEligibleTier(item.allowed_tier_keys),
-          subtitle: tierEnabled ? (visibility.lockReason || '適用於目前會員階級') : '會員活動',
-          statusLabel: visibility.locked ? '需升級' : '活動進行中',
+          subtitle,
+          statusLabel: eligible ? '活動進行中' : '需升級',
           startsOn: item.starts_on || '', endsOn: item.ends_on || item.starts_on || '',
           selectable: false, selectionId: '', locked: !eligible,
           requiredServiceIds, requiredServiceGroups, requiredServiceRequirementLabel,

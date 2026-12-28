@@ -543,3 +543,66 @@ test('AC448-CATALOG-03: blank titles, inactive siblings and higher-tier previews
   assert.equal(items[2].statusLabel,'需升級');
   assert.doesNotMatch(items[2].conditionLabel,/腳底|目前會員階級適用/);
 });
+
+test('AC448-CALENDAR-01: a higher-tier title preview omits service, amount and party details until eligible', async () => {
+  const { loadBookingBenefits } = await modulePromise;
+  const db = database({
+    point_tickets:[], event_tickets:[],
+    booking_services:[{id:'private-service',title:'足部 60 分',service_type:'足部'}],
+    calendar_items:[{
+      calendar_item_id:'CAL', title:'金級活動', description:'合格會員說明',
+      status:'active', item_type:'event', starts_on:today, ends_on:today,
+      allowed_tier_keys:['gold'], visibility_policy:'higher_preview',
+      required_service_ids:['private-service'], required_service_groups:[['private-service']],
+      min_booking_amount_mode:'selected_services', min_booking_service_ids:['private-service'],
+      min_booking_amount:1500, min_booking_party_size:2, max_booking_party_size:2,
+    }],
+  });
+  const [preview] = (await loadBookingBenefits(db,member,'silver',today)).items;
+  assert.equal(preview.title, '金級活動');
+  assert.equal(preview.locked, true);
+  assert.equal(preview.statusLabel, '需升級');
+  assert.match(preview.subtitle, /金級會員/);
+  assert.equal(preview.selectable, false);
+  assert.equal(preview.selectionId, '');
+  assert.deepEqual(preview.requiredServiceIds, []);
+  assert.deepEqual(preview.requiredServiceGroups, []);
+  assert.equal(preview.minBookingAmountMode, 'none');
+  assert.equal(preview.minBookingAmount, 0);
+  assert.equal(preview.minBookingPartySize, 0);
+  assert.equal(preview.maxBookingPartySize, 0);
+  assert.doesNotMatch(JSON.stringify(preview), /private-service|足部|合格會員說明|1,?500/);
+  assert.equal(db.calls.some(call => call.table === 'booking_services'), false);
+
+  const [active] = (await loadBookingBenefits(db,member,'gold',today)).items;
+  assert.deepEqual(Object.keys(active).sort(), Object.keys(preview).sort());
+  assert.equal(active.locked, false);
+  assert.equal(active.selectable, false);
+  assert.equal(active.description, '合格會員說明');
+  assert.deepEqual(active.requiredServiceGroups, [['private-service']]);
+  assert.deepEqual(active.requiredServiceIds, ['private-service']);
+  assert.equal(active.minBookingAmountMode, 'selected_services');
+  assert.equal(active.minBookingAmount, 1500);
+  assert.equal(active.minBookingPartySize, 2);
+  assert.equal(active.maxBookingPartySize, 2);
+  assert.match(active.conditionLabel, /足部（所有項目）.*剛好 2 位.*足部 60 分.*1,500/);
+});
+
+test('AC448-CALENDAR-02: eligible activities with no tier restriction never ask for an upgrade', async () => {
+  const { loadBookingBenefits } = await modulePromise;
+  const db = database({
+    calendar_items:[{calendar_item_id:'CAL', title:'公開活動', description:'公開說明',
+      status:'active', item_type:'event', starts_on:today, ends_on:today, allowed_tier_keys:[]}],
+  });
+  for (const enabled of [true,false]) {
+    db.businessEntitlements = { membershipTierEnabled:enabled };
+    const result = await loadBookingBenefits(db,member,'silver',today);
+    const activity = result.items.find(item => item.kind === 'calendar');
+    assert.equal(activity.locked, false);
+    assert.equal(activity.selectable, false);
+    assert.equal(activity.statusLabel, '活動進行中');
+    assert.equal(activity.subtitle, enabled ? '適用於目前會員階級' : '會員活動');
+    assert.equal(activity.description, '公開說明');
+    assert.match(activity.conditionLabel, /活動資訊僅供預約參考/);
+  }
+});

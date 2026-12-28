@@ -949,3 +949,76 @@ test('AC448-COUNT-02: same titles stay separate, duplicates are not counted twic
     assert.equal(h.el('bookingBenefitConditions').hidden,true);
   } finally {h.close();}
 });
+
+test('AC448-COUNT-03: unlimited daily quota still respects the combined booking limit and preserves the snapshot catalogue', async () => {
+  const { database, member, today } = require('../helpers/booking-benefits-db.cjs');
+  const { loadBookingBenefits } = await import('../../supabase/functions/_shared/booking-benefits.ts');
+  const db = database({
+    event_ticket_settings: [{ id: 1, max_tickets_per_day: 0 }],
+    event_tickets: [{ id:'event', event_ticket_id:'EVENT', title:'活動券', status:'active', allowed_tier_keys:['silver'], quota:0 }],
+    event_ticket_claims: Array.from({length:21}, (_, i) => ({
+      claim_id:'E'+i, member_id:member.id, event_ticket_id:'event', status:'claimed', administrator_issued:true,
+    })),
+  });
+  const catalog = await loadBookingBenefits(db, member, 'silver', today, '', today);
+  let reads = 0, shared;
+  const h = fixture(async () => { reads++; return catalog; });
+  try {
+    const ui = h.w.BookingBenefits;
+    const conditions = () => h.el('bookingBenefitConditionsList').textContent;
+    const find = id => h.el('bookingBenefitsList').querySelector('[data-booking-benefit-id="'+id+'"]');
+    h.w.addEventListener('booking:benefits-loaded', event => { shared = event.detail.items; });
+    ui.setBookingDate(today);
+    h.start(); await nextTurn();
+    assert.equal(catalog.eventTicketMaxPerDay, 0);
+    assert.match(conditions(), /活動券本次可選 20 張/);
+    find('PT-001').click();
+    assert.match(conditions(), /活動券本次可選 19 張/);
+    const last = find('E20');
+    for (let i = 0; i < 19; i++) find('E'+i).click();
+    assert.match(conditions(), /活動券已選 19 張，還可選 0 張/);
+    assert.equal(find('E20'), null);
+    assert.match(h.el('bookingBenefitsStatus').textContent, /20 張/);
+    last.click(); // A late change from a control detached during the previous render.
+    assert.equal(ui.selectionPayload().length, 20);
+    assert.equal(shared.filter(o => o.kind === 'event' && o.selectable).length, 21);
+    assert.equal(ui.getItems().filter(o => o.kind === 'event' && o.selectable).length, 21);
+    find('PT-001').click();
+    assert.match(conditions(), /活動券已選 19 張，還可選 1 張/);
+    find('E20').click();
+    assert.equal(find('PT-001'), null);
+    assert.equal(ui.selectionPayload().length, 20);
+    assert.equal(reads, 1);
+  } finally { h.close(); }
+});
+
+test('AC448-COUNT-04: editing a full booking keeps all current choices removable and the daily hint independent', async () => {
+  const events = Array.from({length:21}, (_, i) => ({
+    ...items[1], selectionId:'E'+i, title:'同活動', conditionLabel:'每日最多使用 30 張',
+    reservedForBooking:i<20, reservedForCurrentBooking:i<20,
+  }));
+  const h = fixture(async () => ({
+    items:[...events,items[0]], eventTicketMaxPerDay:30, eventTicketRemaining:30,
+    pointTicketMaxPerRedemption:3, pointTicketRemaining:3,
+  }));
+  try {
+    const ui = h.w.BookingBenefits;
+    const find = id => h.el('bookingBenefitsList').querySelector('[data-booking-benefit-id="'+id+'"]');
+    ui.setBookingContext('edit');
+    ui.setSelection(events.slice(0,20).map(item => ({kind:'event',id:item.selectionId})));
+    h.start(); await nextTurn();
+    assert.equal(h.el('bookingBenefitsList').querySelectorAll('input:checked').length, 20);
+    assert.match(h.el('bookingBenefitLimits').textContent, /當日還可選 10 張活動票卷/);
+    assert.match(h.el('bookingBenefitConditionsList').textContent, /同活動已選 20 張，還可選 0 張/);
+    assert.equal(find('PT-001'), null);
+    find('E0').click();
+    find('PT-001').click();
+    ui.syncNow(); await nextTurn();
+    assert.equal(ui.selectionPayload().length, 20);
+    assert.equal(find('PT-001').checked, true);
+    assert.equal(find('E0'), null);
+    find('E1').click();
+    assert.match(h.el('bookingBenefitConditionsList').textContent, /同活動已選 18 張，還可選 1 張/);
+    assert.equal(find('E0').checked, false);
+  } finally { h.close(); }
+});
