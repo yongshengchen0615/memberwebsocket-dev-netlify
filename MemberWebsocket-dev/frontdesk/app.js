@@ -1265,11 +1265,11 @@
   if(returning&&!document.hidden)idleReturnPending=true;
   if(idleReturnPending&&!document.hidden&&navigator.onLine!==false){idleReturnPending=false;void start();}
  }
- document.addEventListener('visibilitychange',event=>{if(document.visibilityState==='hidden'){idleWasHidden=true;idleReturnPending=false;suspendSync();}else{const returning=idleWasHidden||event.isTrusted;idleWasHidden=false;resumeIdleAfterReturn(returning);}});
+ document.addEventListener('visibilitychange',event=>{if(document.visibilityState==='hidden'){idleWasHidden=true;idleReturnPending=false;suspendSync();}else{const returning=idleWasHidden||event?.isTrusted;idleWasHidden=false;resumeIdleAfterReturn(returning);}});
  window.addEventListener('offline',suspendSync);
  window.addEventListener('online',()=>resumeIdleAfterReturn());
  window.addEventListener('blur',()=>{idleWasBlurred=true;idleReturnPending=false;});
- window.addEventListener('focus',event=>{const returning=idleWasBlurred||event.isTrusted;idleWasBlurred=false;resumeIdleAfterReturn(returning);});
+ window.addEventListener('focus',event=>{const returning=idleWasBlurred||event?.isTrusted;idleWasBlurred=false;resumeIdleAfterReturn(returning);});
  window.addEventListener('pageshow',event=>{if(event.persisted)void start();});
  window.addEventListener('pagehide',()=>{stopIdleAlarm();stopSync();epoch++;closeBookingEditor(true);closeRejectionDialog?.(true,false);idToken=null;list.replaceChildren();clearWorkspaceTabs();showBookingToolbar(false);pageCursors=[null];nextCursor=null;clearPrivateHistory();});
  void start();

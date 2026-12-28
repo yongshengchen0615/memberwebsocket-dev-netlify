@@ -19,10 +19,10 @@
 
 ## 成本與重現
 
-同一 Node 24 的 gzipSync 對照基準，會員與管理共用檔增加 593 B、獨立和共用櫃檯各增加 206 B 與 247 B、技師共用及應用檔各增加 242 B 與 251 B。各入口 HTML 增加 5–12 B。兩條預約返回情境各自從停在首次 claim 變為首次加一次按原商家重新登入。沒有額外查詢或效能提速主張。使用合成資料、攔截網路和合成 SDK。
+同一 Node 24 的 gzipSync 對照基準，會員與管理共用檔增加 593 B、獨立和共用櫃檯各增加 208 B 與 248 B、技師共用及應用檔各增加 246 B 與 254 B。各入口 HTML 增加 5–12 B。兩條預約返回情境各自從停在首次 claim 變為首次加一次按原商家重新登入。沒有額外查詢或效能提速主張。使用合成資料、攔截網路和合成 SDK。
 
 ```sh
-node --test MemberWebsocket-dev/tests/member_surface_idle.test.js MemberWebsocket-dev/tests/portal_browser_idle.test.js
+node --test MemberWebsocket-dev/tests/member_surface_idle.test.js MemberWebsocket-dev/tests/portal_browser_idle.test.js MemberWebsocket-dev/tests/frontdesk_sync_lifecycle.test.js
 node --test --test-concurrency=1 MemberWebsocket-dev/tests/integration/{portal_idle_technician_ui,portal_idle_settings_ui,merchant_workspace_ui,cross_surface_reentry,frontdesk_fresh_login}.cjs
 cd MemberWebsocket-dev/tests/browser
 npx --no-install playwright test client-startup-critical-path.spec.cjs frontdesk-tab-alert.spec.cjs

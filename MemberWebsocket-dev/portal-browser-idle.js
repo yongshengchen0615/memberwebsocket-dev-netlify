@@ -26,9 +26,9 @@
    if(!returnPending||blurred||host.document.hidden||host.navigator.onLine===false)return;
    returned=true;returnPending=false;onReturn?.();
   }
-  function visibility(event){if(host.document.hidden){hiddenSeen=true;returnPending=false;return;}const returning=hiddenSeen||event.isTrusted;hiddenSeen=false;active();if(returning)resume(true);}
+  function visibility(event){if(host.document.hidden){hiddenSeen=true;returnPending=false;return;}const returning=hiddenSeen||event?.isTrusted;hiddenSeen=false;active();if(returning)resume(true);}
   function blur(){blurred=true;returnPending=false;}
-  function focus(event){const returning=blurred||event.isTrusted;blurred=false;active();if(returning)resume(true);}
+  function focus(event){const returning=blurred||event?.isTrusted;blurred=false;active();if(returning)resume(true);}
   function pageshow(event){active();if(event.persisted)resume(true);}
   function online(){resume();}
   function record(event){

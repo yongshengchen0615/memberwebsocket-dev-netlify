@@ -1241,12 +1241,12 @@
   };
   document.addEventListener('visibilitychange',event=>{
     if(document.visibilityState==='hidden'){reentryGeneration++;idleWasHidden=true;idleReturnPending=false;}
-    else {resumeIdleWithoutSession(idleWasHidden||event.isTrusted);idleWasHidden=false;reconcileForeground();}
+    else {resumeIdleWithoutSession(idleWasHidden||event?.isTrusted);idleWasHidden=false;reconcileForeground();}
   });
   window.addEventListener('offline',()=>{reentryGeneration++;});
   window.addEventListener('online',()=>{resumeIdleWithoutSession();reconcileForeground();});
   window.addEventListener('blur',()=>{idleWasBlurred=true;idleReturnPending=false;});
-  window.addEventListener('focus',event=>{resumeIdleWithoutSession(idleWasBlurred||event.isTrusted);idleWasBlurred=false;});
+  window.addEventListener('focus',event=>{resumeIdleWithoutSession(idleWasBlurred||event?.isTrusted);idleWasBlurred=false;});
   window.addEventListener('pagehide', () => {
     idleSession?.stop();stopIdleReturn();
     epoch++;

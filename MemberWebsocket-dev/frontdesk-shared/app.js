@@ -1235,10 +1235,10 @@
   }
   document.addEventListener('visibilitychange',event=>{
     if(document.visibilityState==='hidden'){reentryGeneration++;idleWasHidden=true;idleReturnPending=false;}
-    else {const returned=idleWasHidden||event.isTrusted;idleWasHidden=false;if(!resumeIdle(returned))reconcileForeground();}
+    else {const returned=idleWasHidden||event?.isTrusted;idleWasHidden=false;if(!resumeIdle(returned))reconcileForeground();}
   });
   window.addEventListener('blur',()=>{idleWasBlurred=true;idleReturnPending=false;});
-  window.addEventListener('focus',event=>{const returned=idleWasBlurred||event.isTrusted;idleWasBlurred=false;if(idleVersion===2)resumeIdle(returned);});
+  window.addEventListener('focus',event=>{const returned=idleWasBlurred||event?.isTrusted;idleWasBlurred=false;if(idleVersion===2)resumeIdle(returned);});
   window.addEventListener('offline',()=>{reentryGeneration++;});
   window.addEventListener('online',()=>{if(!resumeIdle(false))reconcileForeground();});
   void start();
