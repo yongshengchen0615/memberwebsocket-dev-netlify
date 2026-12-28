@@ -2048,6 +2048,14 @@ function checkOfferDates(input: Json, ticket: boolean, version: unknown) {
     throw new ApiError(409,'CONFLICT','請重新載入最新設定後再儲存可使用日期。');
 }
 
+function offerWriteError(error: {message?: string}): ApiError {
+  if (error.message === 'PLATFORM_INVALID_INPUT')
+    return new ApiError(400,'INVALID_OFFER_DATES','請確認活動期間與最新排休，再選擇可使用日期。');
+  if (error.message === 'PLATFORM_FEATURE_DISABLED')
+    return new ApiError(403,'OFFER_DATES_DISABLED','目前無法設定指定日期，請重新載入。');
+  return mapDatabaseError(error);
+}
+
 async function saveEventTicket(supabase: SupabaseClient, actor: string, body: Json): Promise<Json> {
   const input = body.eventTicket && typeof body.eventTicket === "object" ? body.eventTicket as Json : {};
   checkOfferDates(input,true,body.expectedUpdatedAt);
@@ -2185,7 +2193,7 @@ async function saveEventTicket(supabase: SupabaseClient, actor: string, body: Js
     const result = await update.select("*").single();
     if (result.error?.code === "PGRST116" && Object.hasOwn(input,"usableDates"))
       throw new ApiError(409,"CONFLICT","活動票券已被其他管理者更新，請重新整理。");
-    if (result.error) throw mapDatabaseError(result.error);
+    if (result.error) throw offerWriteError(result.error);
     row = result.data;
   } else {
     const result = await supabase.from("event_tickets").insert({
@@ -2193,7 +2201,7 @@ async function saveEventTicket(supabase: SupabaseClient, actor: string, body: Js
       ...payload,
       created_by: actor,
     }).select("*").single();
-    if (result.error) throw mapDatabaseError(result.error);
+    if (result.error) throw offerWriteError(result.error);
     row = result.data;
   }
   const claims = await supabase.from("event_ticket_claims").select("*",{ count:"exact",head:true }).eq("event_ticket_id",row.id);
@@ -3205,7 +3213,7 @@ async function normalizeCalendarUsageRules(supabase: SupabaseClient, item: Json,
       ? {...(body.calendarItem as Json),bonusPointsEnabled:false,bonusPoints:0} : {};
     const normalized = await normalizeCalendarUsageRules(supabase,item,body.expectedUpdatedAt);
     const rpc = await supabase.rpc("apply_calendar_batch",{ p_actor_line_user_id:identity.lineUserId,p_operations:[{ action:"save",calendarItem:normalized,expectedUpdatedAt:body.expectedUpdatedAt || "" }] });
-    if (rpc.error) throw mapDatabaseError(rpc.error);
+    if (rpc.error) throw offerWriteError(rpc.error);
     const id = String((rpc.data as any[])?.[0]?.calendarItemId || "");
     return { calendarItem:(await calendarItems(supabase,false,id))[0] || null };
   }
@@ -3217,12 +3225,19 @@ async function normalizeCalendarUsageRules(supabase: SupabaseClient, item: Json,
   }
   if (action === "admin.calendar-items.batch") {
     if (!Array.isArray(body.calendarItemOperations)) throw new ApiError(400,"INVALID_CALENDAR_BATCH","日曆批次操作格式不正確。");
+    // The legacy RPC also accepts flat records and operation aliases. New
+    // date selections must use the canonical save shape validated below.
+    for (const op of body.calendarItemOperations) {
+      if (Object.hasOwn(op ?? {},'usableDates') ||
+          (Object.hasOwn(op?.calendarItem ?? {},'usableDates') && op.action !== 'save'))
+        throw new ApiError(400,'INVALID_CALENDAR_BATCH','請使用新版會員活動編輯器設定可使用日期。');
+    }
     const operations = await Promise.all((body.calendarItemOperations as any[]).map(async (operation:any) =>
       operation?.action === "save" && operation.calendarItem && typeof operation.calendarItem === "object" && !Array.isArray(operation.calendarItem)
         ? {...operation,calendarItem:await normalizeCalendarUsageRules(supabase,{...operation.calendarItem,bonusPointsEnabled:false,bonusPoints:0},operation.expectedUpdatedAt)}
         : operation));
     const rpc = await supabase.rpc("apply_calendar_batch",{ p_actor_line_user_id:identity.lineUserId,p_operations:operations });
-    if (rpc.error) throw mapDatabaseError(rpc.error);
+    if (rpc.error) throw offerWriteError(rpc.error);
     return { operations:rpc.data || [],calendarItems:await calendarItems(supabase,false) };
   }
 

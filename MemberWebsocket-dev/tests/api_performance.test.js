@@ -806,3 +806,23 @@ test('AC449: restricted ticket updates compare the original version at write tim
   await save({usableDates:null},version);
   assert.equal(payloads[2].usable_dates,null);
 });
+
+test('AC449: legacy batch shapes cannot carry the new dates outside the validated editor path',async()=>{
+  const item={itemType:'event',startsOn:'2028-01-01',usableDates:['2028-01-01']};
+  for(const op of [item,{calendarItem:item},{operation:'save',calendarItem:item},{action:'save',...item}]){
+    const db=database();
+    await assert.rejects(api().handleAction(db,identity,'admin.calendar-items.batch',{calendarItemOperations:[op]}),{code:'INVALID_CALENDAR_BATCH'});
+    assert.equal(db.calls.some(c=>c.table==='apply_calendar_batch'),false);
+  }
+});
+test('AC449: an updated leave roster or a closed feature is an actionable save error',async()=>{
+  const handler=api();
+  handler.usableDatesEnabled=true;
+  for(const [message,code,status] of [['PLATFORM_INVALID_INPUT','INVALID_OFFER_DATES',400],['PLATFORM_FEATURE_DISABLED','OFFER_DATES_DISABLED',403]]){
+    const db=database();
+    const original=db.rpc;
+    db.rpc=(name,args)=>name==='apply_calendar_batch'?Promise.resolve({error:{message}}):original(name,args);
+    const calendarItem={itemType:'event',startsOn:'2028-01-01',usableDates:['2028-01-01']};
+    await assert.rejects(handler.handleAction(db,identity,'admin.calendar-items.save',{calendarItem}),{code,status});
+  }
+});
