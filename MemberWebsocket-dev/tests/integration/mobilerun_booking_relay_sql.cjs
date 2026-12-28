@@ -3061,6 +3061,7 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
   await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261228143043_line513_hourly_device_lifecycle.sql'),'utf8'));
   await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261228173344_line513_prepared_source_recovery.sql'),'utf8'));
   await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261228192731_line513_live_terminal_witness.sql'),'utf8'));
+  await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261228231034_line513_exhausted_task_diagnostic.sql'),'utf8'));
   const q=async(sql,args=[]) => (await db.query(sql,args)).rows[0]?.v;
   const conversation='e'.repeat(64);
   const worker=(action,j=job,l=lease,t=null,r=null,h=null,c=null)=>q('select public.mobilerun_llm_source_worker($1,$2,$3,$4,$5,$6,$7,$8,$9) v',[A,l,j,device,action,t,r,h,c]);
@@ -3156,6 +3157,36 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
    assert.equal(await q(`select status v from ${shop}.bookings where id=$1`,[first]),'pending','recovery only seals source, never confirms');
    assert.equal(await q(`select count(*)::int v from ${shop}.notice_outbox where booking_id=$1`,[first]),0);
    for(const role of ['anon','authenticated'])assert.equal(await q("select has_function_privilege($1,$2,'execute') v",[role,'public.mobilerun_llm_recovery_worker(uuid,uuid,uuid,text,uuid,text,uuid,text,text)']),false);
+  }finally{await db.exec('rollback');}
+  // No further recovery attempt: diagnostic reads only the current exhausted
+  // original task metadata, with its own once-only marker and fresh scope.
+  await db.exec('begin');
+  try{
+   const diagnose=(action,d=device,j=null,c=null)=>q('select public.mobilerun_llm_diagnostic_worker($1,$2,$3,$4) v',[d,action,j,c]);
+   await db.query("update platform_private.mobilerun_booking_relay_jobs set status='sent',updated_at=clock_timestamp() where id=$1",[job]);
+   await db.query("update platform_private.mobilerun_llm_backend_original_receipts set recovery_attempts=2,recovery_attempted_at=clock_timestamp() where job_id=$1",[job]);
+   assert.equal(await diagnose('claim'),null,'hourly disabled');
+   await db.exec("update platform_private.mobilerun_llm_hourly_policy set enabled=true where singleton");
+   assert.equal(await diagnose('claim',B),null,'wrong device');
+   assert.equal(await diagnose('claim',device,oldJob),null,'no caller selected task');
+   assert.equal(await q('select platform_private.mobilerun_llm_recovery_candidate($1,$2) v',[device,A]),null,'recovery limit unchanged');
+   assert.equal(await q('select platform_private.mobilerun_llm_diagnostic_candidate($1) v',[device]),job);
+   assert.equal(await q('select platform_private.mobilerun_llm_diagnostic_dispatch_once($1) v',[device]),true,'one idle wake even if Edge gate is disabled');
+   assert.equal(await q('select platform_private.mobilerun_llm_diagnostic_dispatch_once($1) v',[device]),false,'no repeated wake if disabled/failed before claim');
+   const claimed=await diagnose('claim');assert.ok(claimed.claimId);
+   assert.equal(claimed.jobId,job);assert.equal(claimed.taskId,taskId);assert.ok(Date.parse(claimed.jobCreatedAt)<=Date.parse(claimed.jobSentAt));
+   assert.deepEqual(Object.keys(claimed).sort(),['claimId','jobCreatedAt','jobId','jobSentAt','taskId']);
+   assert.deepEqual(await diagnose('scope',device,job,claimed.claimId),claimed);
+   assert.equal(await diagnose('scope',device,oldJob,claimed.claimId),null);
+   assert.equal(await diagnose('scope',device,job,B),null);
+   assert.equal(await diagnose('claim'),null,'one diagnostic only');
+   await db.query('update platform_private.mobilerun_booking_relay_jobs set authorized=false where id=$1',[job]);
+   assert.equal(await diagnose('scope',device,job,claimed.claimId),null,'revoked authority fails closed');
+   assert.equal(await q('select recovery_attempts v from platform_private.mobilerun_llm_backend_original_receipts where job_id=$1',[job]),2);
+   assert.equal(await q('select (sealed_at is null and terminal_observed_at is null) v from platform_private.mobilerun_llm_backend_original_receipts where job_id=$1',[job]),true);
+   assert.equal(await q(`select status v from ${shop}.bookings where id=$1`,[first]),'pending');
+   assert.equal(await q(`select count(*)::int v from ${shop}.notice_outbox where booking_id=$1`,[first]),0);
+   for(const role of ['anon','authenticated','service_role'])assert.equal(await q("select has_function_privilege($1,$2,'execute') v",[role,'public.mobilerun_llm_diagnostic_worker(uuid,text,uuid,uuid)']),role==='service_role');
   }finally{await db.exec('rollback');}
   assert.equal(await worker('seal',job,lease,taskId,ref,digest,conversation),true);
   assert.equal(await seal(),false,'same receipt cannot be sealed again');

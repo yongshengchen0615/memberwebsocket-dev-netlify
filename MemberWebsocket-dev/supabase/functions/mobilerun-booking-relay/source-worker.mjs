@@ -32,7 +32,13 @@ export function createLlmSourceCapture({call,phone,recordWitness,onDiagnostic}){
           try{if(await current())observeWitness(await recordWitness(lease,job,task,scope.references[0],terminalSource.messageSha256,
             terminalSource.createdAt,terminalSource.finishedAt)===true?'recorded':'rejected');else observeWitness('scope_inactive');}
           catch{observeWitness('record_failed');}
-        }else observeWitness('unavailable');
+        }else{
+          const reason=!terminalSource?'proof_missing':terminalSource.chat!==scope.chat?'chat_mismatch':
+            terminalSource.reference!=='TEST-'+job.replaceAll('-','').slice(0,16).toUpperCase()?'transport_reference_mismatch':
+            terminalSource.displayCode!==scope.references[0].replaceAll('-','').slice(0,10)?'booking_code_mismatch':'digest_invalid';
+          try{onDiagnostic?.({stage:'terminal_scope_detail',reason});}catch{/* diagnostic delivery cannot change proof */}
+          observeWitness('unavailable');
+        }
       }
       const evidence=await phone.verifySentConversationContinuity(scope,async()=>Boolean(await current()),async()=>(await current())?.remainingMs??null);
       if(evidence?.reference!==scope.references[0]||!validDigest(evidence.messageSha256)||!validDigest(evidence.conversationSha256)||!await current())return false;
@@ -81,5 +87,28 @@ export function createLlmPreparedRecovery({call,phone,ownerId,onDiagnostic}){
         note('sealed');return 'llm_source_recovered';
       }catch{return note('worker_failed');}
     }
+  };
+}
+
+
+// No recovery, UI, or booking action: the idle signed worker may inspect
+// one server-selected already-completed task solely for closed diagnostics.
+const diagnosticFields=['jobId','claimId','taskId','jobCreatedAt','jobSentAt'];
+const diagnosticScope=x=>recoveryUuid(x?.jobId)&&recoveryUuid(x?.claimId)&&
+  typeof x.taskId==='string'&&/^[A-Za-z0-9-]{1,100}$/.test(x.taskId)&&
+  typeof x.jobCreatedAt==='string'&&typeof x.jobSentAt==='string'&&
+  Number.isFinite(Date.parse(x.jobCreatedAt))&&Number.isFinite(Date.parse(x.jobSentAt));
+export function createLlmExhaustedDiagnostic({call,phone,ownerId}){
+  return async()=>{
+    if(typeof ownerId!=='string'||!ownerId.trim()||ownerId.length>200)return false;
+    try{
+      const row=await call('claim');if(!diagnosticScope(row))return false;
+      const fixed=Object.freeze(Object.fromEntries(diagnosticFields.map(key=>[key,row[key]])));
+      const authorize=async()=>{
+        const fresh=await call('scope',fixed.jobId,fixed.claimId);
+        return diagnosticScope(fresh)&&diagnosticFields.every(key=>fresh[key]===fixed[key]);
+      };
+      return await phone.diagnoseCompletedTaskTime(fixed,ownerId,authorize)===true;
+    }catch{return false;}
   };
 }
