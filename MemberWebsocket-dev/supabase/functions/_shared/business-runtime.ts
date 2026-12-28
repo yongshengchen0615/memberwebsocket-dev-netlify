@@ -148,6 +148,14 @@ export function createClient(url:string,key:string,options?:any):import('npm:@su
      return control().rpc(name,{p_tenant_id:current.id,p_id:params?.p_id,p_attempt:params?.p_attempt});
    if(name==='platform_finish_member_join_admin_notice')
      return control().rpc(name,{p_tenant_id:current.id,p_id:params?.p_id,p_attempt:params?.p_attempt,p_result:params?.p_result});
+   // The private reward outbox accepts only a scoped receipt and its lease.
+   // Recipient, channel and credited reward are read from the control plane.
+   if(name==='platform_claim_membership_reward_notices')
+     return control().rpc(name,{p_tenant_id:current.id,p_limit:params?.p_limit});
+   if(name==='platform_read_membership_reward_notice')
+     return control().rpc(name,{p_tenant_id:current.id,p_receipt:params?.p_receipt,p_attempt:params?.p_attempt});
+   if(name==='platform_finish_membership_reward_notice')
+     return control().rpc(name,{p_tenant_id:current.id,p_receipt:params?.p_receipt,p_attempt:params?.p_attempt,p_result:params?.p_result});
    if(name==='platform_notification_delivery_recipient'){
      const adminRoute=current.module_line?.booking?.notifications?.admin;
      if(adminRoute?.mode!=='custom'||!/^U[0-9a-f]{32}$/.test(params?.p_actor||''))
