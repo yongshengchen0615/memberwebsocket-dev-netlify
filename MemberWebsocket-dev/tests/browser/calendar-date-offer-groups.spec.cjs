@@ -587,3 +587,47 @@ test('R3 calendar AC961-CAL-TIER: delayed or failed native tier reads cannot adv
   await expect(widget).toHaveJSProperty('open',false);
   expect(await page.evaluate(()=>window.__tierReads)).toBe(2);
 });
+
+test('R3 calendar AC961-CAL-TIER: native nested privilege explanation opens and closes without blocking progress',async({page})=>{
+  await open(page,'mixed',true);await page.locator('#closeCalendarDetailButton').click();
+  await page.addScriptTag({url:secureOrigin+'/member/monthly-tier-benefits.js'});
+  await page.evaluate(()=>{
+    const request=MemberSystem.request;
+    window.__tierReads=0;
+    MemberSystem.request=async(...args)=>{
+      if(args[3]!=='user.member.monthly-tier-benefits')return request(...args);
+      window.__tierReads++;
+      return {month:'2026-12',tiers:[
+        {key:'general',label:'一般會員',offers:[],privileges:{activityBonusPercent:5,friendBookingBonusPercent:3}},
+        {key:'silver',label:'銀級',offers:[],privileges:{activityBonusPercent:10}}
+      ]};
+    };
+    MemberMonthlyTierBenefits.bind(document.querySelector('[data-member-monthly-tier-widget]'),{supabaseUrl:'https://fixture.test',business:'merchant-a'},'fixture',{lineUserId:'DEMO-CALENDAR',tierKey:'general',status:'active',membershipRequired:false,profileComplete:true},'calendar');
+  });
+  const widget=page.locator('[data-member-monthly-tier-widget]');
+  const summary=widget.locator(':scope > summary');
+  const disclosure=widget.locator('summary[aria-label="會員活動服務時數加成：查看說明"]');
+  const next=page.locator('#memberTourNext');
+  await summary.click();
+  await expect(disclosure).toBeVisible();
+  await summary.click();
+  await page.locator('#openMemberTour').click();
+  await summary.click();
+  await expect(next).toBeVisible();
+  await disclosure.click();
+  await expect(disclosure.locator('..')).toHaveJSProperty('open',true);
+  await expect(next).toBeVisible();
+  await disclosure.click();
+  await expect(disclosure.locator('..')).toHaveJSProperty('open',false);
+  await expect(next).toBeVisible();
+  // A second actual disclosure is left open for the original snapshot restore.
+  await widget.locator('summary[aria-label="好友預約服務時數加成：查看說明"]').click();
+  await expect(next).toBeVisible();
+  await next.click();
+  await expect(page.locator('#memberTourTitle')).toContainText('切換到下個月');
+  await page.locator('#memberTourDismiss').click();
+  await expect(widget).toHaveJSProperty('open',false);
+  await summary.click();
+  await expect(widget.locator('details.member-monthly-privilege-explanation[open]')).toHaveCount(0);
+  expect(await page.evaluate(()=>window.__tierReads)).toBe(1);
+});
