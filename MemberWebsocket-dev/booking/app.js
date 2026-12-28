@@ -1282,6 +1282,9 @@
     els.submitBookingButton.disabled = state.submitting || !state.selectedSlot || bookingRestricted();
     clearFormMessage();
     window.BookingGroupUI?.refreshRequiredFields?.();
+    // Stream restoration may select a slot without a click event. Keep the
+    // adjacent hint geometry coherent in that same render before user input.
+    if(state.nativePractice)refreshPracticeGuide();
   }
 
   function validReminderHours(value) {

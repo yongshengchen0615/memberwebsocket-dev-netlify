@@ -1577,6 +1577,7 @@ for(const operation of ['cancel','edit','edit-expired','edit-valid','edit-slot-r
    await expect.poll(()=>page.evaluate(()=>fixtureSlotStreams.some(f=>!f.aborted()))).toBe(true);
    await page.evaluate(date=>{const stream=fixtureSlotStreams.filter(f=>!f.aborted()).at(-1);stream.push({type:'batch',slots:[{startTime:'13:00',endTime:'13:40',startAt:date+'T13:00',endAt:date+'T13:40',available:true},{startTime:'14:00',endTime:'14:40',startAt:date+'T14:00',endAt:date+'T14:40',available:true}]});stream.finish({totalDurationMinutes:40});},h.open);
    await page.locator('#slotGrid').getByRole('button',{name:'14:00–14:40'}).click();
+   await expect(page.locator('#slotGrid .selected')).toHaveText('14:00–14:40');
    await page.locator('#submitBookingButton').click();await page.locator('#confirmBookingButton').click();
    await expect(page.locator('#bookingBenefitModal')).toBeVisible();
    const skip=page.locator('#skipBookingBenefitsButton'),use=page.locator('#useBookingBenefitsButton');
