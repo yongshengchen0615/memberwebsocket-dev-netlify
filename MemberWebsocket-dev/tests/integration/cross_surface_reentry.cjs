@@ -233,7 +233,7 @@ test('AC-454-ADMIN-002: legal merchant reconnect performs one fresh qualificatio
  }finally{h.close();}
 });
 
-test('AC-IDLE-FLP-SHARED-UI: actual selection uses the target policy without restarting; hidden expiry clears private data and genuine return begins fresh',async()=>{
+for(const mode of ['hidden','cached','revoked'])test('AC-IDLE-FLP-SHARED-UI: actual selection uses the target policy without restarting; hidden expiry clears private data and genuine return begins fresh '+mode,async()=>{
  const clock={now:1700000000000},stores=[{business:'shop-a',name:'甲店',canConfirm:true},{business:'shop-b',name:'乙店',canConfirm:true}];let remaining=1800000,minutes=30;
  const h=portal('frontdesk-shared',b=>{if(b.action==='shared-frontdesk.public')return success({enabled:true,liffId:'2010888888-fixture',idlePolicyVersion:2});
   if(b.action==='shared-frontdesk.bootstrap'){if(b.portalIdle.operation==='begin'){remaining=1800000;minutes=30;}return success({staff:{status:'approved',displayName:'合成櫃檯'},stores,portalIdleState:{minutes,remainingMs:remaining}});}
@@ -242,6 +242,29 @@ test('AC-IDLE-FLP-SHARED-UI: actual selection uses the target policy without res
  try{h.start();await flush();const d=h.w.document;assert.ok(d.body.textContent.includes('合成shop-a'));const start=h.reads.find(b=>b.action==='shared-frontdesk.bootstrap').portalIdle;assert.equal(start.operation,'begin');
   h.advance(120000);remaining=180000;const select=d.getElementById('storePicker');select.value='shop-b';select.dispatchEvent(new h.w.Event('change'));await flush();assert.ok(d.body.textContent.includes('合成shop-b'));assert.ok(!d.body.textContent.includes('合成shop-a'));
   assert.deepEqual(h.reads.filter(b=>b.action==='shared-frontdesk.idle').map(b=>[b.business,b.portalIdle.operation,b.portalIdle.key]),[['shop-a','select',start.key],['shop-b','select',start.key]]);
+  if(mode!=='hidden'){
+   h.visibility(true);
+   h.w.dispatchEvent(new h.w.PageTransitionEvent('pagehide',{persisted:true}));
+   h.advance(180001);await flush();
+   assert.doesNotMatch(d.body.textContent,/合成shop-b/);
+   if(mode==='revoked')stores.pop();
+   h.visibility(false);
+   h.w.dispatchEvent(new h.w.PageTransitionEvent('pageshow',{persisted:true}));
+   await flush();
+   const boots=h.reads.filter(b=>b.action==='shared-frontdesk.bootstrap');
+   assert.equal(boots.length,2);
+   assert.equal(boots[1].portalIdle.operation,'begin');
+   assert.notEqual(boots[1].portalIdle.key,start.key);
+   const accesses=h.reads.slice(h.reads.indexOf(boots[1])).filter(b=>b.action==='shared-frontdesk.bookings');
+   if(mode==='revoked'){
+    assert.doesNotMatch(d.body.textContent,/合成shop-b/);
+    assert.ok(accesses.every(b=>b.business!=='shop-b'));
+   }else{
+    assert.match(d.body.textContent,/合成shop-b/);
+    assert.deepEqual(accesses.map(b=>b.business),['shop-b']);
+   }
+   return;
+  }
   h.visibility(true);h.advance(180000);await flush();assert.ok(!d.body.textContent.includes('合成shop-b'));assert.equal(d.getElementById('refreshPortal').hidden,true);assert.equal(h.reads.filter(b=>b.action==='shared-frontdesk.bootstrap').length,1);
   h.network(false);h.network(true);await flush();assert.equal(h.reads.filter(b=>b.action==='shared-frontdesk.bootstrap').length,1);
   h.visibility(false);await flush();const boots=h.reads.filter(b=>b.action==='shared-frontdesk.bootstrap');assert.equal(boots.length,2);assert.equal(boots[1].portalIdle.operation,'begin');assert.notEqual(boots[1].portalIdle.key,start.key);assert.ok(d.body.textContent.includes('合成shop-b'));
@@ -369,7 +392,7 @@ for(const scenario of ['direct-revoked','reconcile-expired'])test('AC-IDLE-FLP-D
 // WebViews can suspend both timers and visibility events. Drive the actual
 // capture listeners with synthetic inputs; JSDOM dispatchEvent is untrusted.
 for(const surface of ['frontdesk','frontdesk-shared']){
- for(const scenario of ['suspended','offline','away-again','revoked','immediate-denial']){
+ for(const scenario of ['suspended','offline','away-again','revoked','immediate-denial','cached-offline','cached-away','cached-hidden','cached-online','cached-revoked']){
   test('AC442-DESK: '+surface+' expired foreground return '+scenario,async()=>{
    const shared=surface==='frontdesk-shared',prefix=shared?'shared-frontdesk':'frontdesk';
    const clock={now:1700000000000},policy={minutes:5,remainingMs:300000};
@@ -404,6 +427,47 @@ for(const surface of ['frontdesk','frontdesk-shared']){
     const boots=()=>h.reads.filter(b=>b.action===prefix+'.bootstrap');
     h.start();await flush();assert.match(d.body.textContent,/合成私有預約/);
     const original=boots()[0].portalIdle.key;
+    if(scenario.startsWith('cached-')){
+     // A restored WebView may become visible before pageshow. Do not
+     // consume a return by trying to load the configuration while offline.
+     const w=h.w,fetch=w.fetch;
+     let offlineRequests=0;
+     w.fetch=async(...args)=>{
+      if(!w.navigator.onLine){offlineRequests++;throw TypeError('Failed to fetch');}
+      return fetch(...args);
+     };
+     if(scenario!=='cached-online')h.network(false);
+     if(scenario==='cached-offline')h.advance(300000);
+     h.visibility(true);
+     w.dispatchEvent(new w.PageTransitionEvent('pagehide',{persisted:true}));
+     if(!shared)assert.equal(d.getElementById('account').textContent,'','remove staff information before cache snapshot');
+     clock.now+=300001;
+     revoked=scenario==='cached-revoked';
+     if(scenario!=='cached-hidden')h.visibility(false);
+     await flush();assert.equal(boots().length,1);
+     w.dispatchEvent(new w.PageTransitionEvent('pageshow',{persisted:true}));
+     await flush();
+     assert.equal(offlineRequests,0,'skip offline config fetch');
+     if(scenario!=='cached-online'){
+      assert.equal(boots().length,1);
+      assert.doesNotMatch(d.body.textContent,/合成私有預約/);
+      if(scenario==='cached-away')w.dispatchEvent(new w.Event('blur'));
+      h.network(true);await flush();
+      if(scenario==='cached-away'||scenario==='cached-hidden'){
+       assert.equal(boots().length,1,'no restart after leaving or while hidden');
+       if(scenario==='cached-away')w.dispatchEvent(new w.Event('focus'));
+       else h.visibility(false);
+      }
+     }
+     await flush();
+     assert.equal(boots().length,2,'fresh login without another gesture');
+     assert.equal(boots()[1].portalIdle.operation,'begin');
+     assert.notEqual(boots()[1].portalIdle.key,original);
+     if(revoked)assert.doesNotMatch(d.body.textContent,/合成私有預約/);
+     else assert.match(d.body.textContent,/合成私有預約/);
+     assert.equal(h.reads.filter(b=>b.action===prefix+'.bookings').length,revoked?1:2);
+     return;
+    }
     if(scenario==='suspended')clock.now+=300000;
     else h.advance(300000);
     input('click',{isTrusted:false});input('keydown',{repeat:true});input('wheel');

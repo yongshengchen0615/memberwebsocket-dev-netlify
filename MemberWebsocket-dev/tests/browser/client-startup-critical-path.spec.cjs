@@ -39,7 +39,12 @@ async function open(page,surface,{pauseSettings=false,pausePresence=true,denyCla
   if(action==='member.settings.get'&&pauseSettings)await settings.wait;
   if(action==='member.settings.get'&&denySettings)return route.fulfill({status:403,json:{ok:false,error:{code:'CONFIG_ERROR',message:'測試票券設定無法讀取'}}});
   let data={};
-  if(action==='platform.business.public')data={business:'synthetic-shop',...(modernIdle?{portalIdlePolicy:{member:15}}:{}),name:'Fixture',features:{membership:true,points:true,events:true,calendar:true,booking:true},line:lif};
+  if(surface==='admin'&&action==='platform.admin-login.public')data={adminLiffId:lif.adminLiffId,version:1};
+  if(surface==='admin'&&action==='admin.bootstrap')data={
+   profile:{displayName:'Fixture Admin'},role:'Admin',business:{slug:'synthetic-shop',name:'Fixture'},
+   features:{membership:true,points:true,events:true,calendar:true,booking:true},
+   memberPage:{page:1,pageSize:100,total:0,totalPages:1},members:[],tierSettings:[],cards:[],tickets:[],eventTickets:[],calendarItems:[],messagePresets:[],stats:{}};
+  if(action==='platform.business.public')data={business:'synthetic-shop',...(modernIdle?{portalIdlePolicy:{member:15,...(surface==='admin'?{admin:15}:{})}}:{}),name:'Fixture',features:{membership:true,points:true,events:true,calendar:true,booking:true},line:lif};
   if(action==='user.member.bootstrap')data={profile};
   if(action==='member.settings.get')data={maxTicketsPerRedemption:2};
   if(action===goal[surface]){
@@ -383,3 +388,39 @@ for (const surface of ['member','booking','points','event','calendar']) {
     expect(await page.evaluate(()=>window.fixtureLineLogout||0)).toBe(0);
   });
 }
+
+test('AC442 admin: cached return while offline leaves the expired page locked until one fresh login',async({page,context})=>{
+ await page.clock.install({time:new Date('2026-12-12T03:00:00Z')});
+ const h=await open(page,'admin',{modernIdle:true,pausePresence:false});
+ const bootCount=()=>h.calls.filter(action=>action==='admin.bootstrap').length;
+ const view=page.locator('#adminView');
+ await expect(view).toBeVisible();
+ const before=bootCount(),attempts=[];
+ expect(before).toBeGreaterThan(0);
+ let offline=true;
+ await page.route('**/*',route=>{
+  if(!offline)return route.fallback();
+  const request=route.request();
+  if(request.url().includes('/config/config.json')||request.postDataJSON()?.action==='admin.bootstrap')attempts.push(request.url());
+  return route.abort('internetdisconnected');
+ });
+ await page.evaluate(()=>{
+  window.fixtureHidden=true;
+  Object.defineProperty(document,'hidden',{get:()=>window.fixtureHidden});
+  Object.defineProperty(document,'visibilityState',{get:()=>window.fixtureHidden?'hidden':'visible'});
+  document.dispatchEvent(new Event('visibilitychange'));
+  dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));
+ });
+ await context.setOffline(true);
+ await page.clock.setFixedTime(new Date('2026-12-12T03:17:00Z'));
+ await page.evaluate(()=>{
+  window.fixtureHidden=false;document.dispatchEvent(new Event('visibilitychange'));
+  dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));
+ });
+ await expect(page.locator('#memberIdleView')).toBeVisible();
+ await expect(view).toBeHidden();
+ offline=false;await context.setOffline(false);
+ await expect(view).toBeVisible();
+ expect(bootCount()).toBe(before+1);
+ expect(attempts).toEqual([]);
+});

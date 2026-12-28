@@ -1,6 +1,7 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),{JSDOM}=require('jsdom'),fs=require('node:fs'),path=require('node:path');
 const base=path.resolve(__dirname,'../..');const flush=async()=>{for(let i=0;i<100;i++)await Promise.resolve();};
-test('AC-IDLE-FLP-TECH-UI-001: configured technician expires without background renewal and returning signs in automatically',async()=>{
+for(const resume of ['visibility','cached-offline','cached-away','cached-hidden','cached-online'])
+test('AC-IDLE-FLP-TECH-UI-001: configured technician expires without background renewal and returning signs in automatically '+resume,async()=>{
  const dom=new JSDOM(fs.readFileSync(path.join(base,'technician/index.html'),'utf8'),{url:'https://fixture.test/technician/?business=shop-a',runScripts:'outside-only',pretendToBeVisual:true}),w=dom.window;let hidden=false,clock=Date.now(),id=0,signins=0,logouts=0;const alarms=new Map(),reads=[];
  Object.defineProperty(w.document,'visibilityState',{get:()=>hidden?'hidden':'visible'});Object.defineProperty(w.document,'hidden',{get:()=>hidden});
  w.Date.now=()=>clock;w.setTimeout=(f,delay)=>{alarms.set(++id,{f,at:clock+delay});return id;};w.clearTimeout=k=>alarms.delete(k);w.AbortSignal.timeout=AbortSignal.timeout;
@@ -16,7 +17,34 @@ test('AC-IDLE-FLP-TECH-UI-001: configured technician expires without background 
   hidden=true;d.dispatchEvent(new w.Event('visibilitychange'));clock+=60_000;for(const [k,a] of [...alarms])if(a.at<=clock&&alarms.delete(k))a.f();await flush();
   assert.equal(d.getElementById('workHoursPanel').hidden,true);assert.equal(d.getElementById('technicianName').textContent,'');assert.equal(signins,1);assert.equal(logouts,0,'never logout whole LINE App');
   assert.equal(d.getElementById('refreshPortal').hidden,true,'no required manual relogin');
-  hidden=false;d.dispatchEvent(new w.Event('visibilitychange'));await flush();assert.equal(signins,2);assert.equal(d.getElementById('workHoursPanel').hidden,false);
+  const show=()=>{hidden=false;d.dispatchEvent(new w.Event('visibilitychange'));};
+  if(resume==='visibility')show();
+  else{
+   let online=resume==='cached-online',offlineRequests=0;
+   Object.defineProperty(w.navigator,'onLine',{get:()=>online});
+   const fetch=w.fetch;
+   w.fetch=(...args)=>{
+    if(!online){offlineRequests++;return Promise.reject(TypeError('Failed to fetch'));}
+    return fetch(...args);
+   };
+   if(!online)w.dispatchEvent(new w.Event('offline'));
+   w.dispatchEvent(new w.PageTransitionEvent('pagehide',{persisted:true}));
+   if(resume!=='cached-hidden')show();
+   await flush();assert.equal(signins,1);
+   w.dispatchEvent(new w.PageTransitionEvent('pageshow',{persisted:true}));
+   await flush();assert.equal(offlineRequests,0,'skip offline configuration requests');
+   if(!online){
+    assert.equal(signins,1);
+    if(resume==='cached-away')w.dispatchEvent(new w.Event('blur'));
+    online=true;w.dispatchEvent(new w.Event('online'));await flush();
+    if(resume==='cached-away'||resume==='cached-hidden'){
+     assert.equal(signins,1,'never restart unattended');
+     if(resume==='cached-away')w.dispatchEvent(new w.Event('focus'));
+     else show();
+    }
+   }
+  }
+  await flush();assert.equal(signins,2);assert.equal(d.getElementById('workHoursPanel').hidden,false);
   const boots=reads.filter(b=>b.action==='technician.bootstrap');assert.equal(boots.length,2);assert.notEqual(boots[0].portalIdle.key,boots[1].portalIdle.key);assert.equal(boots[1].portalIdle.operation,'begin');
  }finally{w.close();}
 });

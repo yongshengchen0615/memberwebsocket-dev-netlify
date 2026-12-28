@@ -2298,13 +2298,22 @@
       el('platformStatus').textContent='無法啟動 LINE 登入，請重新開啟此頁。';
     }
   }
+  // The root console has no idle policy. Both entry points must freshly
+  // verify credentials on restore. The merchant idle lock owns an expired
+  // session's navigation, including any pending offline return.
+  let cachedReturn=false;
+  function restoreWorkspace(){
+    if(!cachedReturn||document.hidden||navigator.onLine===false)return;
+    cachedReturn=false;
+    if(merchantEntry&&document.body.hasAttribute('data-member-idle-locked'))return;
+    adminIdleScope?.stop();adminIdleScope=null;
+    void start();
+  }
   window.addEventListener('pageshow',event=>{
-    if(event.persisted && !merchantEntry) {
-      // Restoring a cached Platform page must re-verify LINE, not strand the user
-      // on a gate without a login button or expose a stale privileged workspace.
-      showLoginGate('正在確認 LINE 身分…');
-      void start();
-    }
+    if(!event.persisted)return;
+    showLoginGate('正在重新確認 LINE 身分…');
+    cachedReturn=true;
+    restoreWorkspace();
   });
   function message(text) { el('tenantFormStatus').textContent=text; }
   function uncertainError() { return Object.assign(new Error('儲存結果尚未確認。請重試同一操作，避免重複建立。'),{uncertain:true}); }
@@ -4901,15 +4910,33 @@
   el('reloadMerchantSettings')?.addEventListener('click',()=>{
     if(latestMine&&window.confirm('捨棄尚未儲存的設定，載入最新版本？')){renderMine(latestMine);void syncAssignedAdminLine();}
   });
+  let restorePaused=false;
   document.addEventListener('visibilitychange',()=>{
     if(document.hidden){platformReentryGeneration++;return;}
+    restorePaused=false;
+    if(cachedReturn){restoreWorkspace();return;}
     if(merchantEntry)void refreshMine();else void refreshRoot();
   });
   window.addEventListener('offline',()=>{platformReentryGeneration++;});
-  window.addEventListener('online',()=>{if(!document.hidden){if(merchantEntry)void refreshMine();else void refreshRoot();}});
-  window.addEventListener('focus',()=>{if(!merchantEntry&&!document.hidden)void refreshRoot();});
-  window.addEventListener('pagehide',()=>{if(refreshTimer)clearInterval(refreshTimer);});
-  window.addEventListener('pageshow',event=>{if(event.persisted&&merchantEntry){showLoginGate('正在重新確認 LINE 身分…');void start();}});
+  window.addEventListener('online',()=>{
+    if(document.hidden)return;
+    if(cachedReturn){if(!restorePaused)restoreWorkspace();return;}
+    if(merchantEntry)void refreshMine();else void refreshRoot();
+  });
+  window.addEventListener('blur',()=>{if(cachedReturn)restorePaused=true;});
+  window.addEventListener('focus',()=>{
+    restorePaused=false;
+    if(cachedReturn){restoreWorkspace();return;}
+    if(!merchantEntry&&!document.hidden)void refreshRoot();
+  });
+  window.addEventListener('pagehide',event=>{
+    cachedReturn=false;restorePaused=false;
+    if(refreshTimer)clearInterval(refreshTimer);
+    if(event.persisted){
+      platformReentryGeneration++;
+      showLoginGate('正在重新確認 LINE 身分…');
+    }
+  });
   async function start() {
     try {
       try {

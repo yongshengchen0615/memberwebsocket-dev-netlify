@@ -310,5 +310,26 @@
     }
   }
   function lockAdminScope(config){const page=createPage({...config,portalIdleRole:'admin',portalIdlePolicyVersion:2},()=>{});page.lock();return page;}
-  host.MemberSurfaceIdle = { create, createPage, startAdminScope,lockAdminScope };
+  // Expired pages already have a single return listener which owns the
+  // navigation and the login intent. An active page still needs its own
+  // permission check, but not until it is visible and can reach the server.
+  function resumeCached(verify){
+    const events=['pagehide','visibilitychange','online','focus','blur'];
+    let foreground=!host.document.hidden;
+    function finish(){
+      for(const type of events)host.removeEventListener(type,check,CAPTURE);
+    }
+    function check(event){
+      if(fieldFocus(event))return;
+      if(event?.type==='pagehide'||host.document.body.hasAttribute('data-member-idle-locked')){
+        finish();return;
+      }
+      if(event?.type!=='online')foreground=event?.type!=='blur'&&!host.document.hidden;
+      if(!foreground||host.document.hidden||host.navigator?.onLine===false)return;
+      finish();verify();
+    }
+    for(const type of events)host.addEventListener(type,check,CAPTURE);
+    check();
+  }
+  host.MemberSurfaceIdle = { create, createPage, startAdminScope,lockAdminScope,resumeCached };
 })(window);

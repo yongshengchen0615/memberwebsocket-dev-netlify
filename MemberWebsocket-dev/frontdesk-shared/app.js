@@ -30,7 +30,7 @@
 
   let config, endpoint, idToken = '', staff = null;
   let idleSession = null, idleAlarm = null, idleTouch = null, idleExpired = false;
-  let idleVersion=1,idleWasHidden=false,idleWasBlurred=false,idleReturnPending=false,lastIdleTouchAt=-Infinity,routedBusiness=null,routedSelecting=false,routedQueued=null,idleReopenSelection='';
+  let idleVersion=1,idleWasHidden=false,idleWasBlurred=false,idleReturnPending=false,cacheReturn=null,lastIdleTouchAt=-Infinity,routedBusiness=null,routedSelecting=false,routedQueued=null,idleReopenSelection='';
   let idleMessage = '櫃檯已閒置 30 分鐘，請重新登入。';
   let portalEpoch = 0, accessDenialEpoch = 0, reentryGeneration = 0, portalBusy = false, portalSignal = new AbortController();
   let stores = new Map(), scope = null, resumeSelection = '';
@@ -620,7 +620,7 @@
     // A tap can deliver click after its pointerdown login was already denied.
     const standaloneClick=event.type==='click'&&(!window.PointerEvent||!(event.detail>0));
     const gesture=event.type==='pointerdown'||standaloneClick||(event.type==='keydown'&&!event.repeat);
-    if(idleVersion===2&&gesture&&(idleExpired||(idToken&&idleSession&&!idleSession.remainingMs()))){
+    if(idleVersion===2&&gesture&&(cacheReturn==='waiting'||idleExpired||(idToken&&idleSession&&!idleSession.remainingMs()))){
       resumeIdle(true);return;
     }
     if(navigator.onLine===false||!idToken||idleTouch||idleSession?.payload({interactive:true})?.operation!=='touch')return;
@@ -1207,7 +1207,10 @@
   document.addEventListener('click',touchFrontdeskIdle,true);
   document.addEventListener('change',touchFrontdeskIdle,true);
   for(const type of ['pointerdown','keydown','input','wheel','touchmove'])document.addEventListener(type,event=>{if(idleVersion===2)touchFrontdeskIdle(event);},{capture:true,passive:true});
-  window.addEventListener('pagehide', () => {
+  window.addEventListener('pagehide', event => {
+    // Remember only the selection, never the previous grants or staff.
+    if(event.persisted&&idleVersion===2)idleReopenSelection=scope?.store.business||routedBusiness||idleReopenSelection;
+    cacheReturn='suspended';idleReturnPending=false;
     stopIdleAlarm();
     portalEpoch++;
     portalSignal.abort();
@@ -1216,7 +1219,9 @@
     clearPortal();
   });
   window.addEventListener('pageshow', event => {
-    if (event.persisted) void start();
+    if(!event.persisted||cacheReturn!=='suspended')return;
+    cacheReturn='waiting';idleWasHidden=document.hidden;
+    resumeIdle(true);
   });
   // Reconcile pending sign-up and previously loaded grants when returning to
   // the page, without polling or copying protected data to shared storage.
@@ -1227,10 +1232,14 @@
     void refreshAccess({selection,preserveActiveDraft:true});
   };
   function resumeIdle(returning=false){
+    // Never use a visibility change before pageshow to start a second login.
+    if(cacheReturn==='suspended')return true;
     if(idToken&&idleSession&&!idleSession.remainingMs())handlePortalError(asError(idleMessage,{status:401,code:'FRONTDESK_IDLE_EXPIRED'}));
-    if(idleVersion!==2||!idleExpired)return false;
+    if(!cacheReturn&&(idleVersion!==2||!idleExpired))return false;
     if(returning&&!document.hidden)idleReturnPending=true;
-    if(idleReturnPending&&!document.hidden&&navigator.onLine!==false&&!portalBusy){idleReturnPending=false;void start();}
+    if(idleReturnPending&&!document.hidden&&navigator.onLine!==false&&(cacheReturn||!portalBusy)){
+      cacheReturn=null;idleReturnPending=false;void start();
+    }
     return true;
   }
   document.addEventListener('visibilitychange',event=>{
@@ -1238,7 +1247,7 @@
     else {const returned=idleWasHidden||event?.isTrusted;idleWasHidden=false;if(!resumeIdle(returned))reconcileForeground();}
   });
   window.addEventListener('blur',()=>{idleWasBlurred=true;idleReturnPending=false;});
-  window.addEventListener('focus',event=>{const returned=idleWasBlurred||event?.isTrusted;idleWasBlurred=false;if(idleVersion===2)resumeIdle(returned);});
+  window.addEventListener('focus',event=>{const returned=idleWasBlurred||event?.isTrusted;idleWasBlurred=false;if(cacheReturn||idleVersion===2)resumeIdle(returned);});
   window.addEventListener('offline',()=>{reentryGeneration++;});
   window.addEventListener('online',()=>{if(!resumeIdle(false))reconcileForeground();});
   void start();
