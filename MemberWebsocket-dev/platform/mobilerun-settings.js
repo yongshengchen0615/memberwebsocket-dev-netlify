@@ -103,7 +103,7 @@
     const executeButton=button(supervised,'授權並由後端確認與通知');
     const grantInfo=live(supervised);
     const grantOutput=node('code');grantOutput.hidden=true;supervised.append(grantOutput);
-    panel.replaceChildren(header,introduction,form,forceSection,quotaSection,hourlySection,supervised,footer);
+    panel.replaceChildren(header,introduction,form,forceSection,quotaSection,supervised,footer);
     panel.setAttribute('aria-labelledby',heading.id);
     const state={panel,tenantId,heading,current:null,fetchSequence:0,busy:false,switchTouched:false,quota:null,routeUnconfirmed:false,pendingDraft:null};
     state.force=null;state.forceUnconfirmed=false;state.hourly=null;state.hourlyAvailable=false;
@@ -225,6 +225,8 @@
     }
     function syncHourly(){
       hourly.disabled=state.busy||!state.hourly;hourly.indeterminate=!state.hourly;hourly.checked=state.hourly?.enabled===true;
+      // Historical responses lack the hourly setting. Do not mount its controls until a valid setting arrives.
+      if(state.hourlyAvailable&&hourlySection.parentNode!==panel)panel.insertBefore(hourlySection,supervised);
       hourlySection.hidden=!state.hourlyAvailable;supervised.hidden=state.hourlyAvailable;
     }
     function hourlyValue(value){
