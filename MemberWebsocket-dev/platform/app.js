@@ -2583,10 +2583,15 @@
       unavailableTenants.add(tenantId);counts.textContent='';
       clearSettingsForms();render();
     }
-    function tenantGone(error,tenantId){
+    // A successful first write remains committed even if the second invalidates the editor.
+    function savedSettingsNotice(saved,error){
+      if(!saved)return '';
+      return error.status===409?'LINE 與網頁抬頭已儲存，其餘功能未儲存。':'LINE 與網頁抬頭已儲存，其餘功能請重新確認。';
+    }
+    function tenantGone(error,tenantId,notice=''){
       if(error.status!==404||error.code!=='PLATFORM_TENANT_NOT_FOUND')return false;
       clearUnavailableTenant(tenantId);
-      settingsFeedback.textContent=error.message||'找不到商家，請重新確認。';
+      settingsFeedback.textContent=notice+(error.message||'找不到商家，請重新確認。');
       return true;
     }
     async function refreshSettingsGrants(tenantId,{reconcile=false}={}){
@@ -2838,10 +2843,10 @@
       let loading=false,loaded=false,ownerSnapshot=null,ownerControls=null;
       const dirty=()=>current()&&ownerControls&&
         (ownerControls.choices.changed()||currentSettingsForm(ownerId,0)?.changed());
-      function unavailable(){
+      function unavailable(notice=''){
         loaded=false;form.replaceChildren();settingsMounts.delete(ownerId);settingsForms.delete(ownerId);
         ownerControls=null;ownerSnapshot=null;retry.hidden=true;
-        status.textContent='此商家目前無法調整個人權限。';
+        status.textContent=notice+'此商家目前無法調整個人權限。';
       }
       function show(grants){
         if(!validate(grants))throw uncertainError();
@@ -2897,9 +2902,9 @@
             status.textContent=useMerchantDefaults?'已改為沿用整店開通功能。':'個人功能權限已儲存。';
           }catch(error){
             if(!current())return;
-            if(tenantGone(error,tenantId))return;
-            if(error.status===403||error.status===404){unavailable();return;}
-            const partial=settingsSaved?(error.status===409?'LINE 與網頁抬頭已儲存，其餘功能未儲存。':'LINE 與網頁抬頭已儲存，其餘功能請重新確認。'):'';
+            const partial=savedSettingsNotice(settingsSaved,error);
+            if(tenantGone(error,tenantId,partial))return;
+            if(error.status===403||error.status===404){unavailable(partial);return;}
             if(error.status===409){
               ownerControls.conflict=true;save.disabled=restore.disabled=true;
               retry.hidden=false;
@@ -3156,8 +3161,8 @@
               feedback.textContent=decision==='suspended'?'已停權該管理員，其權限已撤銷。':'功能授權已更新，請該管理員重新登入。';
             }catch(error){
               if(!panel.open||selectedTenantId!==item.tenantId)return;
-              const partial=settingsSaved?(error.status===409?'LINE 與網頁抬頭已儲存，其餘功能未儲存。':'LINE 與網頁抬頭已儲存，其餘功能請重新確認。'):'';
-              if(tenantGone(error,item.tenantId))return;
+              const partial=savedSettingsNotice(settingsSaved,error);
+              if(tenantGone(error,item.tenantId,partial))return;
               // Only the review RPC reserves BUSINESS_FORBIDDEN for the whole tenant.
               // Saving settings can return it for one administrator who lost access.
               const forbidden=error.status===403&&error.code==='BUSINESS_FORBIDDEN';

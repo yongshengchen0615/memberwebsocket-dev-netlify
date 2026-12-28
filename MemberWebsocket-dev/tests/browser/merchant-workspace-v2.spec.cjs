@@ -618,6 +618,51 @@ for(const operation of ['get','save'])test('AC417-DIRECT-07 owner '+operation+' 
  }finally{await page.close();await h.db.close();}
 });
 
+for(const person of ['owner','operator'])test('AC417-DIRECT-10 '+person+' keeps the committed settings notice when the shop disappears during the next write',async({page})=>{
+ test.setTimeout(45000);
+ const h=await setup({origins:[base]});
+ try{
+  await h.qualify();
+  const {tenant}=await h.review(await h.submit(h.owner,'partial-'+person,'中途停用商家'));
+  await installOperatorPermissions(h);
+  await h.db.query(`insert into platform_private.merchant_admin_grants(tenant_id,login_line_user_id,display_name,role,state,version,feature_grants)
+    values($1,$2,'共同管理員','operator_admin','active',3,'{"points":true}')`,[tenant.id,h.other]);
+  const isOwner=person==='owner';
+  const target=isOwner?h.owner:h.other;
+  const second=isOwner?'platform.root.merchant-owner-permissions.save':'platform.root.merchant-operator.review';
+  const browser=await wire(page,h,'root');
+  const writes=[];
+  await page.route('https://fixture.supabase.co/functions/v1/platform-api',async route=>{
+   const req=route.request();
+   if(req.method()==='POST'){
+    const {action}=req.postDataJSON();
+    if(/\.(save|review)$/.test(action))writes.push(action);
+    if(action===second){
+     await h.db.query("update platform_private.tenants set status='suspended' where id=$1",[tenant.id]);
+    }
+   }
+   return route.fallback();
+  });
+  await page.goto(base+'/platform/');
+  await page.locator('#tenantList [data-merchant-operator-open="'+tenant.id+'"]').click();
+  const panel=page.locator('#merchantOperatorReview');
+  const row=panel.locator(isOwner?'[data-merchant-owner-line-user-id]':'[data-operator-line-user-id]');
+  await row.locator('summary').click();
+  const line=row.getByLabel('LINE 設定',{exact:true});
+  await expect(line).toBeVisible();
+  await line.setChecked(!isOwner);
+  await row.getByRole('button',{name:/^會員與集點/}).click();
+  await row.locator('input[value="points.grant"]').check();
+  await row.getByRole('button',{name:isOwner?'儲存個人功能權限':'更新核准功能',exact:true}).click();
+  await expect(panel.locator('#merchantOperatorReviewList input, #merchantOperatorReviewList button')).toHaveCount(0);
+  expect(writes).toEqual(['platform.root.merchant-settings.save',second]);
+  const {rows}=await h.db.query('select version,member_line from platform_private.merchant_setting_grants where tenant_id=$1 and admin_line_user_id=$2',[tenant.id,target]);
+  expect(rows).toEqual([{version:1,member_line:!isOwner}]);
+  await expect(panel).toContainText('LINE 與網頁抬頭已儲存，其餘功能請重新確認。');
+  expect(browser.errors).toEqual([]);
+ }finally{await page.close();await h.db.close();}
+});
+
 for(const trigger of ['sync','review'])test(`AC417-DIRECT-09 ${trigger} revocation survives another revoked shop and restores only a fresh operator list`,async({page})=>{
  test.setTimeout(45000);
  const h=await setup({origins:[base]});

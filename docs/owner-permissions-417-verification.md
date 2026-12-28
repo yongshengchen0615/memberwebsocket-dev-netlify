@@ -36,12 +36,14 @@
 
 7. 在 `636e0c9e` 先後停用兩店，重開第一店仍留下 11 個控制項。另在核准時停用商家，須與單人設定儲存失敗區分。沿用既有完整快照，僅失效後重新開啟時將原有單次設定讀取改為完整讀取，不新增輪詢或寫入。
 
+8. AC417-DIRECT-10 在 `3a56fa40` 的隔離資料庫中先完成設定寫入，再於儲存功能權限前停用同一家店。原申請人的第二段回覆找不到商家，原本會清空操作卻漏掉第一段成功提示。共同管理員原流程可正確提示。兩種人員均核對寫入次數、設定版本及已存值，保留全店操作收回與部分成功訊息。總管身分撤回時仍由既有授權頁接手。只改訊息與引用版號，沒有新增請求或改變授權、交易及重試規則。
+
 ## 重跑與回退
 
 在 `MemberWebsocket-dev/tests/browser` 用專案鎖定的 Playwright 與 Node 22 執行下列測試。合成瀏覽器使用本機 HTTP、測試用 LINE 及隔離資料庫。
 
 ```sh
-./node_modules/.bin/playwright test merchant-workspace-v2.spec.cjs product-platform.spec.cjs platform-permanent-removal.spec.cjs --workers=1 -g 'AC-OP-GRANT-SYNC-00[123]|AC-SETTINGS-GRANT-003|Root edits only the original owner|AC417-DIRECT-0[1-9]|AC417-FOCUS|AC417-PURGE|purging one merchant operator|AC-637-001'
+./node_modules/.bin/playwright test merchant-workspace-v2.spec.cjs product-platform.spec.cjs platform-permanent-removal.spec.cjs --workers=1 -g 'AC-OP-GRANT-SYNC-00[123]|AC-SETTINGS-GRANT-003|Root edits only the original owner|AC417-DIRECT-0[1-9]|AC417-DIRECT-10|AC417-FOCUS|AC417-PURGE|purging one merchant operator|AC-637-001'
 ```
 
 在專案根目錄另執行 `node --test MemberWebsocket-dev/tests/integration/merchant_owner_operation_grants.cjs MemberWebsocket-dev/tests/integration/merchant_workspace_ui.cjs`，搭配完整 CI 與同版獨立審查。實機 LINE、讀屏與受保護 TEST 入口仍須另驗。合流時保留其他卡的版本參數及審閱紀錄，重新計算 platform/app.js 與 platform/index.html 的清冊指紋。回退只撤此次面板、入口版本、清冊、測試與說明的差異，保留已儲存設定。
