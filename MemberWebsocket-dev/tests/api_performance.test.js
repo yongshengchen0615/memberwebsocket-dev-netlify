@@ -23,6 +23,7 @@ function api(scopedBusiness = null) {
     Deno: { serve() {}, env: { get() { return ''; } } },
     Date, Intl, Set, Map, console, crypto: require('node:crypto').webcrypto, TextEncoder,
     requireActiveAdminContract, verifyLineIdTokenContract,
+    ...require('../supabase/functions/_shared/offer-usable-dates.mjs'),
     hasCurrentTermsConsent: async () => true,
     ...(scopedBusiness ? { businessContext: () => scopedBusiness } : {}),
   });
@@ -739,4 +740,69 @@ test('AC-455-CALENDAR-03: calendar reads remain request-local and deny disabled 
   assert.ok(denied.calls.every(c=>c.table==='members'));
   const bad=database({errorTable:'membership_tier_settings'});
   await assert.rejects(call(bad),{code:'DATABASE_ERROR'});
+});
+
+test('AC449: disabled date selection is rejected before any calendar or ticket mutation, even on batch saves', async () => {
+  const item = { itemType:'event', title:'A', startsOn:'2028-02-29', usableDates:['2028-02-29'] };
+  for (const [action, payload] of [
+    ['admin.calendar-items.save', { calendarItem:item }],
+    ['admin.calendar-items.batch', { calendarItemOperations:[{action:'save',calendarItem:item}] }],
+    ['admin.event-tickets.save', { eventTicket:{ticketType:'coupon', usableDates:null} }],
+  ]) {
+    const db = database();
+    await assert.rejects(api().handleAction(db, identity, action, { ...payload, usableDatesEnabled:true }),
+      {code:'OFFER_DATES_DISABLED'});
+    assert.equal(db.calls.some(c=>c.table==='apply_calendar_batch'||c.table==='event_tickets'),false);
+  }
+});
+
+test('AC449: isolated calendar editor forwards dates in the original transaction and returns only its own row',async()=>{
+  const handler=api();
+  handler.usableDatesEnabled=true; // Isolated handler only, never supplied by a client.
+  const usableDates=['2026-11-27'];
+  const row=calendarRow('CAL-SAVED',{item_type:'event',usable_dates:usableDates});
+  const db=database({rows:{calendar_items:[calendarRow('NOT-MINE'),row]}});
+  const item={calendarItemId:row.calendar_item_id,itemType:'event',startsOn:row.starts_on,endsOn:row.ends_on,usableDates};
+  const save=(calendarItem,expectedUpdatedAt)=>handler.handleAction(db,identity,'admin.calendar-items.save',{calendarItem,expectedUpdatedAt});
+  await assert.rejects(save(item),{code:'CONFLICT'});
+  await assert.rejects(save({...item,usableDates:[]},row.updated_at),{code:'INVALID_OFFER_DATES'});
+  const saved=await save(item,row.updated_at);
+  assert.deepEqual(saved.calendarItem.usableDates,usableDates);
+  const writes=db.calls.filter(c=>c.table==='apply_calendar_batch');
+  assert.equal(writes.length,1);
+  assert.deepEqual(writes[0].args.p_operations[0].calendarItem.usableDates,usableDates);
+  assert.equal(writes[0].args.p_operations[0].expectedUpdatedAt,row.updated_at);
+  assert.equal(handler.calendarClient(row).usableDates,undefined);
+  assert.equal(handler.eventTicketClient({...event,ticket_type:'coupon',usable_dates:usableDates}).usableDates,undefined);
+});
+
+test('AC449: restricted ticket updates compare the original version at write time, older tabs omit date changes',async()=>{
+  const handler=api();
+  handler.usableDatesEnabled=true;
+  const version='2026-11-20T00:00:00Z';
+  const row={...event,ticket_type:'coupon',updated_at:version,usable_dates:['2026-11-27']};
+  const db=database({rows:{event_tickets:[row]}});
+  const original=db.from;
+  const payloads=[];
+  db.from=table=>{
+    const q=original(table);
+    if(table==='event_tickets')q.update=payload=>{payloads.push(payload);return q;};
+    return q;
+  };
+  const input={eventTicketId:'EVENT',ticketType:'coupon',status:'draft',title:'A',description:'B',usageMethod:'C',
+    usageInstructions:'D',allowedTierKeys:['general'],minBookingAmountMode:'none',requiredServiceIds:[],
+    minBookingPartySize:0,maxBookingPartySize:0};
+  const save=(data,expectedUpdatedAt)=>handler.saveEventTicket(db,identity.lineUserId,{eventTicket:{...input,...data},expectedUpdatedAt});
+  const selected={usableDates:row.usable_dates};
+  await assert.rejects(save(selected),{code:'CONFLICT'});
+  await assert.rejects(save(selected,'2026-11-15T00:00:00Z'),{code:'CONFLICT'});
+  assert.equal(payloads.length,0);
+  const result=await save(selected,version);
+  assert.deepEqual(payloads[0].usable_dates,row.usable_dates);
+  assert.deepEqual(result.eventTicket.usableDates,row.usable_dates);
+  assert.ok(db.calls.some(c=>c.table==='event_tickets'&&c.equalities.some(([k,v])=>k==='updated_at'&&v===version)));
+  await save({},version);
+  assert.equal(Object.hasOwn(payloads[1],'usable_dates'),false);
+  await save({usableDates:null},version);
+  assert.equal(payloads[2].usable_dates,null);
 });

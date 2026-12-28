@@ -1,3 +1,4 @@
+import { usableDatesEnabled, validOfferDates, adminOfferDates } from '../_shared/offer-usable-dates.mjs';
 import { completeBookingServiceTypes, compactBookingConditionNames } from "../_shared/booking-condition-category-labels.mjs";
 import { operatorOfferFeature, saveOperatorOfferRules } from '../_shared/operator-offer-rules.mjs';
 import { PlatformError } from '../_shared/platform-policy.mjs';
@@ -1279,6 +1280,7 @@ async function pointBootstrap(supabase: SupabaseClient, member: any): Promise<Js
 function eventTicketClient(row: any, claimedCount = 0, admin = false, usedCount = 0, accentTierSettings: any[] = []): Json {
   return {
     eventTicketId: row.event_ticket_id,
+    ...(admin && usableDatesEnabled ? adminOfferDates(row,true) : {}),
     title: row.title,
     ticketType: row.ticket_type,
     description: row.description || "",
@@ -1628,8 +1630,9 @@ async function eventBootstrap(supabase: SupabaseClient, member: any): Promise<Js
   return { profile, offers, usedTickets:ticketHistory, usedTicketCount:ticketHistory.length, bookingSelections };
 }
 
-function calendarClient(row: any, accentTierSettings: any[] = []): Json {
+function calendarClient(row: any, accentTierSettings: any[] = [], admin = false): Json {
   return {
+    ...(admin && usableDatesEnabled ? adminOfferDates(row,false) : {}),
     calendarItemId: row.calendar_item_id,
     title: row.title,
     itemType: row.item_type,
@@ -1667,7 +1670,7 @@ async function calendarItems(supabase: SupabaseClient, activeOnly = false, calen
   if (error) throw mapDatabaseError(error);
   const accentTierSettings = (data || []).some((row:any) => row.item_type === 'event')
     ? await (sharedTierSettings || tierSettings(supabase)) : [];
-  return (data || []).map((row:any) => calendarClient(row,accentTierSettings));
+  return (data || []).map((row:any) => calendarClient(row,accentTierSettings,!activeOnly));
 }
 
 async function summaryStats(supabase: SupabaseClient): Promise<Json> {
@@ -2037,8 +2040,17 @@ async function saveTicketTemplate(supabase: SupabaseClient, actor: string, body:
   return { ticket: mapTicketTemplate(row) };
 }
 
+function checkOfferDates(input: Json, ticket: boolean, version: unknown) {
+  if (!Object.hasOwn(input, 'usableDates')) return;
+  if (!usableDatesEnabled) throw new ApiError(403,'OFFER_DATES_DISABLED','尚未開放指定可使用日期。');
+  if (!validOfferDates(input,ticket)) throw new ApiError(400,'INVALID_OFFER_DATES','請確認活動期間和可使用日期。');
+  if ((ticket ? input.eventTicketId : input.calendarItemId) && !asText(version,100))
+    throw new ApiError(409,'CONFLICT','請重新載入最新設定後再儲存可使用日期。');
+}
+
 async function saveEventTicket(supabase: SupabaseClient, actor: string, body: Json): Promise<Json> {
   const input = body.eventTicket && typeof body.eventTicket === "object" ? body.eventTicket as Json : {};
+  checkOfferDates(input,true,body.expectedUpdatedAt);
   const id = asText(input.eventTicketId,100);
   const ticketType = asText(input.ticketType,20);
   if (!["coupon","lottery","referral","membership_join"].includes(ticketType)) throw new ApiError(400,"INVALID_TICKET_TYPE","票券類型不合法。");
@@ -2110,6 +2122,7 @@ async function saveEventTicket(supabase: SupabaseClient, actor: string, body: Js
   const payload = {
     title: requireText(input.title,"活動票券名稱",100),
     ticket_type: ticketType,
+    ...(Object.hasOwn(input,"usableDates") ? {usable_dates:input.usableDates} : {}),
     description: requireText(input.description,"票券說明",240),
     usage_method: requireText(input.usageMethod,"使用方式",120),
     usage_instructions: requireText(input.usageInstructions,"使用說明",500),
@@ -2167,7 +2180,11 @@ async function saveEventTicket(supabase: SupabaseClient, actor: string, body: Js
     if (current.error) throw new ApiError(404,"EVENT_TICKET_NOT_FOUND","找不到指定活動票券。");
     const expected = asText(body.expectedUpdatedAt,100);
     if (expected && expected !== current.data.updated_at) throw new ApiError(409,"CONFLICT","活動票券已被其他管理者更新，請重新整理。");
-    const result = await supabase.from("event_tickets").update(payload).eq("id",current.data.id).select("*").single();
+    let update = supabase.from("event_tickets").update(payload).eq("id",current.data.id);
+    if (Object.hasOwn(input,"usableDates")) update = update.eq("updated_at",expected);
+    const result = await update.select("*").single();
+    if (result.error?.code === "PGRST116" && Object.hasOwn(input,"usableDates"))
+      throw new ApiError(409,"CONFLICT","活動票券已被其他管理者更新，請重新整理。");
     if (result.error) throw mapDatabaseError(result.error);
     row = result.data;
   } else {
@@ -2810,6 +2827,7 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
       tickets:cardData.tickets,
       eventTickets,
       calendarItems:calendar,
+      ...(usableDatesEnabled ? {usableDatesEnabled} : {}),
       messagePresets,
       bookingServices,
       bookingServiceTypes:[...new Set(bookingServices.map((service) => service.serviceType).filter(Boolean))],
@@ -2930,9 +2948,9 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
       bookingServiceOptions(supabase),
       summaryStats(supabase),
     ]);
-    return { eventTickets,bookingServices,bookingServiceTypes:[...new Set(bookingServices.map((service) => service.serviceType).filter(Boolean))],stats };
+    return { ...(usableDatesEnabled ? {usableDatesEnabled} : {}),eventTickets,bookingServices,bookingServiceTypes:[...new Set(bookingServices.map((service) => service.serviceType).filter(Boolean))],stats };
   }
-  if (action === "admin.calendar-items.list") return { calendarItems:await calendarItems(supabase,false) };
+  if (action === "admin.calendar-items.list") return { ...(usableDatesEnabled ? {usableDatesEnabled} : {}),calendarItems:await calendarItems(supabase,false) };
   if (action === "admin.summary") return { stats:await summaryStats(supabase) };
   if (action === "admin.integration-overview") return await adminIntegrationOverview(supabase);
 
@@ -3127,7 +3145,7 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
           serviceGroups:(groups:unknown)=>normalizeRequiredServiceGroups(supabase,groups),
         }});
       const tiers=await tierSettings(supabase);
-      if(!event)return {calendarItem:calendarClient(row,tiers),unchanged};
+      if(!event)return {calendarItem:calendarClient(row,tiers,true),unchanged};
       const counts=await supabase.from('event_ticket_claims').select('*',{count:'exact',head:true}).eq('event_ticket_id',row.id);
       if(counts.error)throw mapDatabaseError(counts.error);
       return {eventTicket:eventTicketClient(row,counts.count||0,true,0,tiers),unchanged};
@@ -3154,7 +3172,8 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
     return { deleted:true,eventTicketId,preservedClaimCount:claims.count || 0 };
   }
 
-async function normalizeCalendarUsageRules(supabase: SupabaseClient, item: Json): Promise<Json> {
+async function normalizeCalendarUsageRules(supabase: SupabaseClient, item: Json, version: unknown): Promise<Json> {
+  checkOfferDates(item,false,version);
   if (item.itemType === 'event') item.accent = AUTO_ACCENT;
   else if (item.accent !== undefined) requireAccent(item.accent);
   // Preserve saved conditions if an older calendar editor changes unrelated metadata.
@@ -3184,7 +3203,7 @@ async function normalizeCalendarUsageRules(supabase: SupabaseClient, item: Json)
   if (action === "admin.calendar-items.save") {
     const item = body.calendarItem && typeof body.calendarItem === "object" && !Array.isArray(body.calendarItem)
       ? {...(body.calendarItem as Json),bonusPointsEnabled:false,bonusPoints:0} : {};
-    const normalized = await normalizeCalendarUsageRules(supabase,item);
+    const normalized = await normalizeCalendarUsageRules(supabase,item,body.expectedUpdatedAt);
     const rpc = await supabase.rpc("apply_calendar_batch",{ p_actor_line_user_id:identity.lineUserId,p_operations:[{ action:"save",calendarItem:normalized,expectedUpdatedAt:body.expectedUpdatedAt || "" }] });
     if (rpc.error) throw mapDatabaseError(rpc.error);
     const id = String((rpc.data as any[])?.[0]?.calendarItemId || "");
@@ -3200,7 +3219,7 @@ async function normalizeCalendarUsageRules(supabase: SupabaseClient, item: Json)
     if (!Array.isArray(body.calendarItemOperations)) throw new ApiError(400,"INVALID_CALENDAR_BATCH","日曆批次操作格式不正確。");
     const operations = await Promise.all((body.calendarItemOperations as any[]).map(async (operation:any) =>
       operation?.action === "save" && operation.calendarItem && typeof operation.calendarItem === "object" && !Array.isArray(operation.calendarItem)
-        ? {...operation,calendarItem:await normalizeCalendarUsageRules(supabase,{...operation.calendarItem,bonusPointsEnabled:false,bonusPoints:0})}
+        ? {...operation,calendarItem:await normalizeCalendarUsageRules(supabase,{...operation.calendarItem,bonusPointsEnabled:false,bonusPoints:0},operation.expectedUpdatedAt)}
         : operation));
     const rpc = await supabase.rpc("apply_calendar_batch",{ p_actor_line_user_id:identity.lineUserId,p_operations:operations });
     if (rpc.error) throw mapDatabaseError(rpc.error);
