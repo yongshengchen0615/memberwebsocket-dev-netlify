@@ -176,21 +176,27 @@ BEGIN
  d:=platform_private.booking_roster_replace_once(d,
   $old$p_activity-ARRAY['title','description',$old$,
   $new$p_activity-ARRAY['usableDates','title','description',$new$);
+ -- Only live writes have a separate date guard. Keep the shared validators
+ -- unchanged so a draft can never silently accept an unsupported date list.
+ d:=platform_private.booking_roster_replace_once(d,
+  $old$PERFORM platform_private.validate_root_member_activity(p_activity);$old$,
+  $new$PERFORM platform_private.validate_root_member_activity(p_activity-'usableDates');$new$);
  EXECUTE d;
 
  d:=pg_get_functiondef('public.platform_root_merchant_event_tickets(text,text,timestamptz,text,timestamptz,uuid,text,jsonb)'::regprocedure);
  d:=platform_private.booking_roster_replace_once(d,
-  $old$p_event-ARRAY['definition','rules',$old$,
-  $new$p_event-ARRAY['usableDates','definition','rules',$new$);
+  $old$validated:=platform_private.validate_root_event_ticket_payload(p_event);$old$,
+  $new$validated:=platform_private.validate_root_event_ticket_payload(
+    CASE WHEN jsonb_typeof(p_event)='object' THEN p_event-'usableDates' ELSE p_event END);$new$);
  d:=platform_private.booking_roster_replace_once(d,
   $old$event_tickets(event_ticket_id,title,$old$,
   $new$event_tickets(usable_dates,event_ticket_id,title,$new$);
  d:=platform_private.booking_roster_replace_once(d,
-  $old$VALUES(%1$I.new_public_id('EVT'),$old$,
-  $new$VALUES(nullif($9->'usableDates','null'::jsonb),%1$I.new_public_id('EVT'),$new$);
+  $old$VALUES(coalesce($9,%1$I.new_public_id('EVT')),$old$,
+  $new$VALUES(nullif($10->'usableDates','null'::jsonb),coalesce($9,%1$I.new_public_id('EVT')),$new$);
  d:=platform_private.booking_roster_replace_once(d,
-  $old$INTO saved USING norm,rules,starts,ends,validity,days,capacity,p_actor;$old$,
-  $new$INTO saved USING norm,rules,starts,ends,validity,days,capacity,p_actor,p_event;$new$);
+  $old$INTO saved USING norm,rules,starts,ends,validity,days,capacity,p_actor,draft_id;$old$,
+  $new$INTO saved USING norm,rules,starts,ends,validity,days,capacity,p_actor,draft_id,p_event;$new$);
  d:=platform_private.booking_roster_replace_once(d,
   $old$event_tickets SET title=$1->>'title',$old$,
   $new$event_tickets SET usable_dates=CASE WHEN $10 ? 'usableDates' THEN nullif($10->'usableDates','null'::jsonb) ELSE usable_dates END,

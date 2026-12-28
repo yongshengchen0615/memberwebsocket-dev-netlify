@@ -68,7 +68,15 @@ async function setup(db){
  await db.query("insert into platform_private.tenants(id,runtime_schema,slug)values($1,$2,'shop')",[tenant,s]);
  await db.exec(read('20261204204600_booking_roster_internal_base_writers').split('create function platform_private.install_')[0]);
  await db.exec(read('20261226041500_booking_activity_exclusive_leave_calendar').split('DO $native$')[0]);
- for(const file of ['20261205164150_root_merchant_event_tickets','20261205164160_root_merchant_member_activities','20261205164260_root_native_admin_offers'])await db.exec(read(file));
+ for(const file of [
+  '20261205164150_root_merchant_event_tickets',
+  '20261205164160_root_merchant_member_activities',
+  '20261205164260_root_native_admin_offers',
+  '20261205164526_root_preconfigure_new_event_tickets',
+  '20261205164527_root_preconfigure_member_activities',
+ ])await db.exec(read(file));
+ // The remaining section patches only the unrelated fixed-ticket RPC.
+ await db.exec(read('20261205164531_root_defer_calendar_integration').split("NOTIFY pgrst,")[0]);
  await db.exec(`insert into ${s}.calendar_items(calendar_item_id,item_type,starts_on) values('old','event','2096-02-29')`);
 }
 
@@ -191,6 +199,27 @@ test('AC449 PG17: manual offer date lists remain scoped, atomic and dormant unti
    assert.deepEqual((await list(other))[0].usable_dates,selected);
    await db.exec(`update platform_private.tenants set status='suspended' where id='${second}'`);
    await assert.rejects(batch({...event,usableDates:selected},'',other),/PLATFORM_FEATURE_DISABLED/);
+  });
+  await t.test('AC449-05 existing root drafts keep their reserved ticket ID and publish without selecting dates',async()=>{
+   const draft=offer=>({draftOnly:true,requestId:crypto.randomUUID(),payloadHash:'b'.repeat(64),offer});
+   const ticket={definition:{title:'Draft coupon',ticketType:'coupon',description:'',usageMethod:'',usageInstructions:'',status:'draft',prizes:[],requiresLocation:false,redemptionLocations:[]},
+    startsOn:event.startsOn,endsOn:'',validityMode:'fixed',validityDays:null,quota:0,rules};
+   const {itemType,...payload}=event;
+   const activity={...payload,rules,title:'Draft activity'};
+   await db.query("update platform_private.tenants set features=$1 where id=$2",[{booking:true,events:false,calendar:false},tenant]);
+   for(const [action,offer] of [['admin.event-tickets.save',ticket],['admin.calendar-items.save',activity]]){
+    await assert.rejects(root(action,draft({...offer,usableDates:selected})),/PLATFORM_FEATURE_DISABLED/);
+   }
+   const staged=await root('admin.event-tickets.save',draft(ticket));
+   const reserved=staged.offers[0].event_ticket_id;
+   assert.match(reserved,/^EVT-[a-f0-9]{32}$/);
+   assert.equal((await root('admin.calendar-items.save',draft(activity))).pendingActivation,true);
+   const getTicket=async()=>db.query('select event_ticket_id,usable_dates from '+s+'.event_tickets where event_ticket_id=$1',[reserved]);
+   assert.equal((await getTicket()).rowCount,0);
+   await db.query("update platform_private.tenants set features=$1 where id=$2",[{booking:true,events:true,calendar:true},tenant]);
+   assert.deepEqual((await getTicket()).rows,[{event_ticket_id:reserved,usable_dates:null}]);
+   const live=await root('admin.calendar-items.list');
+   assert.deepEqual(live.offers.filter(x=>x.title===activity.title).map(x=>x.usable_dates),[null]);
   });
  }finally{await db.close();}
 });
