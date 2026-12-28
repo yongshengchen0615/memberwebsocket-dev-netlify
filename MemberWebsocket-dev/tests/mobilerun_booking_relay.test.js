@@ -851,9 +851,36 @@ test('AC513-PROVIDER-02: mismatched task, organization, device, state, prompt, b
   assert.ok(['task_identity','task_source','task_terminal','task_time','task_output','task_prompt','message_contract'].includes(diagnostics[0].reason));
   assert.deepEqual(Object.keys(diagnostics[0]).sort(),['reason','stage']);
  }
+ // Missing optional provider times can only use a server-recorded live terminal witness.
+ for(const [changed,allowed] of [[{createdAt:undefined,finishedAt:null},true],[{createdAt:'not-a-date'},false],[{finishedAt:'not-a-date'},false],[{createdAt:null},false],[{createdAt:'2029-01-20T00:01:00Z'},false],[{finishedAt:'2030-01-20T00:04:00Z'},false],[{finishedAt:'2030-01-20T00:02:45Z'},false]]){
+  const witnessPhone=mobilerunPhone({key:'synthetic',deviceId,fetchImpl:async()=>Response.json({task:{...good,...changed}})});
+  if(changed.finishedAt!=='2030-01-20T00:02:45Z')assert.equal(await witnessPhone.readProviderSubmissionCorroboration(scope,async()=>true),null);
+  assert.equal(Boolean(await witnessPhone.readProviderSubmissionCorroboration({...scope,terminalWitness:true,terminalObservedAt:'2030-01-20T00:02:30Z'},async()=>true)),allowed,JSON.stringify(changed));
+ }
  let valid=true;
  const phone=mobilerunPhone({key:'synthetic',deviceId,fetchImpl:async()=>{valid=false;return new Response(JSON.stringify({task:good}));}});
  await assert.rejects(phone.readProviderSubmissionCorroboration(scope,async()=>valid),/RELAY_SUBMISSION_SCOPE_UNAUTHORIZED/);
+});
+
+test('AC513-TERMINAL-WITNESS-01 only the already authenticated terminal GET produces exact body evidence; optional provider times are not fabricated',async()=>{
+ const {formatRelayBooking}=await load();const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const {createHash}=require('node:crypto');
+ const deviceId='10000000-0000-4000-8000-000000000098',taskId='11111111-1111-4111-8111-111111111111',ownerId='synthetic-org';
+ const booking={...seed,eventKind:'created',replyReference:'c7b8801d-5970-4fbe-a53d-77a82d019e61'};
+ const entry={booking,ordinaryFormat:true,frontdeskFormat:true,destination:'合成櫃檯',reference:seed.reference};
+ const message=formatRelayBooking(booking,{allowContact:true,ordinaryFormat:true,frontdeskFormat:true});
+ let submitted,read;
+ const phone=mobilerunPhone({key:'synthetic',deviceId,sourceOwnerId:ownerId,authorizeDestination:async()=>true,fetchImpl:async(_url,opts)=>{
+  if(opts.method==='POST'){submitted=JSON.parse(opts.body);return Response.json({id:taskId});}
+  return Response.json({task:read});
+ }});
+ await phone.submit(entry,message);
+ const good={id:taskId,deviceId,ownerId,source:'api',status:'completed',terminal:true,succeeded:true,task:submitted.task,output:{chat:entry.destination,reference:entry.reference,outcome:'sent_observed'}};
+ read=good;
+ assert.deepEqual((await phone.inspect(taskId)).terminalSource,{chat:entry.destination,reference:entry.reference,displayCode:'c7b8801d59',messageSha256:createHash('sha256').update(message).digest('hex'),createdAt:null,finishedAt:null});
+ for(const changed of [{ownerId:'other-org'},{source:'dashboard'},{status:'running'},{succeeded:false},{task:'different'},{createdAt:'malformed'}, {finishedAt:'malformed'},{createdAt:'2030-02-30T00:01:00Z'},{finishedAt:'2030-01-01T24:00:00Z'},{output:{...good.output,outcome:'uncertain'}}]){
+  read={...good,...changed};assert.equal((await phone.inspect(taskId)).terminalSource,undefined,JSON.stringify(Object.keys(changed)));
+ }
 });
 
 test('AC513-SOURCE-WORKER-01: ordinary relay prepares future receipt before sending and seals exact verified terminal task before recording sent',async()=>{
@@ -907,6 +934,20 @@ test('AC513-SOURCE-WORKER-03: source adapter uses DB-owned scope and exact nativ
  assert.deepEqual(calls[0],['prepare','lease','job',null,ref,digest,undefined]);
  assert.deepEqual(calls.at(-1),['seal','lease','job','task',ref,digest,'b'.repeat(64)]);
 });
+test('AC513-TERMINAL-WITNESS-02 live bound source writes evidence before native work; wrong route/code cannot witness or change delivery',async()=>{
+ const {createLlmSourceCapture}=await import('../supabase/functions/mobilerun-booking-relay/source-worker.mjs');
+ const job='d1234567-1234-4234-8234-123456789012',ref='c7b8801d-1670-4fbe-a53d-77a82d019e61',digest='a'.repeat(64);
+ const scope={chat:'合成櫃檯',officialAccountId:null,reference:ref,remainingMs:44000};
+ const valid={chat:scope.chat,reference:'TEST-D123456712344234',displayCode:'c7b8801d16',messageSha256:digest,createdAt:null,finishedAt:null};
+ for(const [proof,expected] of [[valid,true],[{...valid,chat:'其他群'},false],[{...valid,displayCode:'0000000000'},false],[{...valid,reference:'TEST-A123456712344234'},false],[null,false]]){
+  const events=[];const adapter=createLlmSourceCapture({call:async(action)=>{if(action==='scope')return scope;events.push(action);return true;},
+   recordWitness:async(lease,j,t,r,h,c,f)=>{events.push('witness');assert.deepEqual([lease,j,t,r,h,c,f],['lease',job,'task',ref,digest,null,null]);return true;},
+   phone:{verifySentConversationContinuity:async()=>{events.push('native');return null;}}});
+  assert.equal(await adapter.sealSource('lease',job,'task',proof),false,'no native proof still cannot seal');
+  assert.deepEqual(events,expected?['witness','native']:['native']);
+ }
+});
+
 test('AC513-SOURCE-WORKER-04: missing scope, changed configured room or malformed native evidence never seals',async()=>{
  const {createLlmSourceCapture,createLlmPreparedRecovery}=await import('../supabase/functions/mobilerun-booking-relay/source-worker.mjs');
  const ref='c7b8801d-1670-4fbe-a53d-77a82d019e61',digest='a'.repeat(64);

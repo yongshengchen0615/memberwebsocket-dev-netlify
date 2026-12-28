@@ -7,13 +7,14 @@ const validScope=s=>validRelayDestination(s?.chat)&&s?.officialAccountId==null&&
   Boolean(relayHeading({eventKind:'created',replyReference:s?.reference}))&&
   Number.isSafeInteger(s?.remainingMs)&&s.remainingMs>0&&s.remainingMs<=45000;
 const validDigest=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
-export function createLlmSourceCapture({call,phone}){
+export function createLlmSourceCapture({call,phone,recordWitness,onDiagnostic}){
+  const observeWitness=reason=>{try{onDiagnostic?.({stage:'terminal_witness',reason});}catch{/* diagnostic delivery cannot change proof */}};
   return {
     async prepareSource(lease,job,reference,digest){
       if(!relayHeading({eventKind:'created',replyReference:reference})||!validDigest(digest))return false;
       return await call('prepare',lease,job,null,reference,digest)===true;
     },
-    async sealSource(lease,job,task){
+    async sealSource(lease,job,task,terminalSource){
       const read=()=>call('scope',lease,job,task,null,null);
       const row=await read();if(!validScope(row))return false;
       const scope=Object.freeze({chat:row.chat,references:Object.freeze([row.reference])});
@@ -22,6 +23,17 @@ export function createLlmSourceCapture({call,phone}){
         return validScope(fresh)&&fresh.chat===scope.chat&&
           fresh.reference===scope.references[0]?fresh:null;
       };
+      // Capture only fresh, exact terminal evidence from the already authenticated
+      // ordinary inspect GET. DB independently checks the same ongoing job and
+      // prepared fingerprint. Failure leaves the original native path unchanged.
+      if(typeof recordWitness==='function'){
+        if(terminalSource?.chat===scope.chat&&terminalSource.reference==='TEST-'+job.replaceAll('-','').slice(0,16).toUpperCase()&&
+          terminalSource.displayCode===scope.references[0].replaceAll('-','').slice(0,10)&&validDigest(terminalSource.messageSha256)){
+          try{if(await current())observeWitness(await recordWitness(lease,job,task,scope.references[0],terminalSource.messageSha256,
+            terminalSource.createdAt,terminalSource.finishedAt)===true?'recorded':'rejected');else observeWitness('scope_inactive');}
+          catch{observeWitness('record_failed');}
+        }else observeWitness('unavailable');
+      }
       const evidence=await phone.verifySentConversationContinuity(scope,async()=>Boolean(await current()),async()=>(await current())?.remainingMs??null);
       if(evidence?.reference!==scope.references[0]||!validDigest(evidence.messageSha256)||!validDigest(evidence.conversationSha256)||!await current())return false;
       return await call('seal',lease,job,task,evidence.reference,evidence.messageSha256,evidence.conversationSha256)===true;
@@ -38,7 +50,8 @@ const recoveryScope=s=>recoveryUuid(s?.jobId)&&typeof s.taskId==='string'&&/^[A-
   s.transportReference==='TEST-'+s.jobId.replaceAll('-','').slice(0,16).toUpperCase()&&
   Number.isSafeInteger(s.remainingMs)&&s.remainingMs>0&&s.remainingMs<=45000&&
   /^\d{4}-\d{2}-\d{2}$/.test(s.bookingDate??'')&&/^\d{2}:\d{2}$/.test(s.startTime??'')&&
-  typeof s.jobCreatedAt==='string'&&typeof s.jobSentAt==='string'&&Number.isFinite(Date.parse(s.jobCreatedAt))&&Number.isFinite(Date.parse(s.jobSentAt));
+  typeof s.jobCreatedAt==='string'&&typeof s.jobSentAt==='string'&&Number.isFinite(Date.parse(s.jobCreatedAt))&&Number.isFinite(Date.parse(s.jobSentAt))&&
+  (s.terminalWitness!==true||typeof s.terminalObservedAt==='string'&&Number.isFinite(Date.parse(s.terminalObservedAt)));
 export function createLlmPreparedRecovery({call,phone,ownerId,onDiagnostic}){
   const note=reason=>{try{onDiagnostic?.({stage:'prepared_recovery',reason});}catch{/* diagnostic delivery cannot change proof */}return null;};
   const configured=typeof ownerId==='string'&&Boolean(ownerId.trim())&&ownerId.length<=200;
@@ -51,13 +64,13 @@ export function createLlmPreparedRecovery({call,phone,ownerId,onDiagnostic}){
         const fixed=Object.freeze({...row});
         const current=async()=>{
           const s=await call('scope',lease,fixed.jobId);
-          return recoveryScope(s)&&['jobId','taskId','chat','reference','transportReference','bookingDate','startTime','jobCreatedAt','jobSentAt'].every(k=>s[k]===fixed[k])?s:null;
+          return recoveryScope(s)&&['jobId','taskId','chat','reference','transportReference','bookingDate','startTime','jobCreatedAt','jobSentAt','terminalWitness','terminalObservedAt'].every(k=>s[k]===fixed[k])?s:null;
         };
         const authorize=async()=>Boolean(await current());
         if(!await authorize())return note('scope_inactive');
         const original=await phone.readProviderSubmissionCorroboration({taskId:fixed.taskId,ownerId,destination:fixed.chat,
           reference:fixed.transportReference,replyReference:fixed.reference,bookingDate:fixed.bookingDate,startTime:fixed.startTime,
-          jobCreatedAt:fixed.jobCreatedAt,jobSentAt:fixed.jobSentAt},authorize);
+          jobCreatedAt:fixed.jobCreatedAt,jobSentAt:fixed.jobSentAt,terminalWitness:fixed.terminalWitness===true,terminalObservedAt:fixed.terminalObservedAt},authorize);
         if(original?.reference!==fixed.reference||!validDigest(original.messageSha256))return note('provider_rejected');
         if(!await authorize())return note('scope_inactive');
         const scope=Object.freeze({chat:fixed.chat,references:Object.freeze([fixed.reference])});

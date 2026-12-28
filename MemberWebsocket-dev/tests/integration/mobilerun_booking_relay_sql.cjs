@@ -3060,6 +3060,7 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
   await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261228141319_line513_leased_scan_worker.sql'),'utf8'));
   await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261228143043_line513_hourly_device_lifecycle.sql'),'utf8'));
   await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261228173344_line513_prepared_source_recovery.sql'),'utf8'));
+  await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261228192731_line513_live_terminal_witness.sql'),'utf8'));
   const q=async(sql,args=[]) => (await db.query(sql,args)).rows[0]?.v;
   const conversation='e'.repeat(64);
   const worker=(action,j=job,l=lease,t=null,r=null,h=null,c=null)=>q('select public.mobilerun_llm_source_worker($1,$2,$3,$4,$5,$6,$7,$8,$9) v',[A,l,j,device,action,t,r,h,c]);
@@ -3098,6 +3099,34 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
   assert.equal(await worker('seal',job,lease,taskId,ref,'b'.repeat(64)),false);
   assert.equal(await worker('seal',job,lease,taskId,ref,digest),false,'an exact original without native conversation continuity never qualifies');
   assert.equal(await worker('seal',job,lease,taskId,ref,digest,'invalid'),false);
+  // Future-only terminal witness: actual active job, current lease, original digest;
+  // missing optional times are accepted only there, contradictory times never.
+  await db.exec('begin');
+  try{
+   const witness=(j=job,l=lease,t=taskId,r=ref,h=digest,c=null,f=null,d=device)=>q('select public.mobilerun_llm_terminal_witness($1,$2,$3,$4,$5,$6,$7,$8,$9) v',[A,l,j,d,t,r,h,c,f]);
+   assert.equal(await witness(oldJob),false,'never backfill an already sent task');
+   assert.equal(await witness(job,B),false,'wrong lease');
+   assert.equal(await witness(job,lease,'wrong-task'),false,'wrong bound task');
+   assert.equal(await witness(job,lease,taskId,oldRef),false,'wrong booking reference');
+   assert.equal(await witness(job,lease,taskId,ref,'b'.repeat(64)),false,'wrong pre-send digest');
+   assert.equal(await witness(job,lease,taskId,ref,digest,null,null,B),false,'wrong device');
+   assert.equal(await witness(job,lease,taskId,ref,digest,'2000-01-01T00:00:00Z'),false,'contradictory provider creation time');
+   assert.equal(await witness(job,lease,taskId,ref,digest,null,'2099-01-01T00:00:00Z'),false,'contradictory future finish time');
+   await db.query('update platform_private.mobilerun_booking_relay_jobs set authorized=false where id=$1',[job]);
+   assert.equal(await witness(),false,'revoked route');
+   await db.query('update platform_private.mobilerun_booking_relay_jobs set authorized=true where id=$1',[job]);
+   assert.equal(await witness(),true,'optional times omitted; service records only actual live terminal observation');
+   assert.equal(await witness(),false,'witness immutable');
+   assert.equal(await q('select (terminal_observed_at is not null and terminal_task_id=$2 and sealed_at is null) v from platform_private.mobilerun_llm_backend_original_receipts where job_id=$1',[job,taskId]),true);
+   await db.query("update platform_private.mobilerun_booking_relay_jobs set status='sent',updated_at=clock_timestamp() where id=$1",[job]);
+   assert.equal(await witness(),false,'sent job cannot acquire a new witness');
+   const recover=(action,l=lease,d=device,j=null,t=null,r=null,h=null,c=null)=>q('select public.mobilerun_llm_recovery_worker($1,$2,$3,$4,$5,$6,$7,$8,$9) v',[A,l,d,action,j,t,r,h,c]);
+   const recovered=await recover('claim');assert.equal(recovered.terminalWitness,true);assert.ok(Date.parse(recovered.terminalObservedAt)<=Date.parse(recovered.jobSentAt));
+   assert.equal(await recover('seal',lease,device,job,taskId,ref,digest,null),false,'witness does not substitute for native conversation');
+   assert.equal(await q(`select status v from ${shop}.bookings where id=$1`,[first]),'pending');
+   assert.equal(await q(`select count(*)::int v from ${shop}.notice_outbox where booking_id=$1`,[first]),0);
+   for(const role of ['anon','authenticated','service_role'])assert.equal(await q("select has_function_privilege($1,$2,'execute') v",[role,'public.mobilerun_llm_terminal_witness(uuid,uuid,uuid,uuid,text,uuid,text,timestamptz,timestamptz)']),role==='service_role');
+  }finally{await db.exec('rollback');}
   // A new pre-send prepared receipt may safely recover with independent proof on a fresh idle lease.
   // Keep the isolated rollback independent of the normal running-job seal path.
   await db.exec('begin');
@@ -3110,7 +3139,7 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
    assert.equal(await recover('claim',B),null);
    assert.equal(await recover('claim',lease,B),null);
    assert.equal(await recover('scope',lease,device,oldJob),null,'old sent job without prepared receipt never qualifies');
-   const recovered=await recover('claim');assert.equal(recovered.jobId,job);assert.equal(recovered.taskId,taskId);
+   const recovered=await recover('claim');assert.equal(recovered.jobId,job);assert.equal(recovered.taskId,taskId);assert.equal(recovered.terminalWitness,false,'old prepared receipt cannot be backfilled with live witness');assert.equal(recovered.terminalObservedAt,null);
    assert.equal(await recover('claim'),null,'cooldown prevents a second claim');
    assert.equal(await recover('seal',lease,device,job,'wrong-task',ref,digest,conversation),false);
    assert.equal(await recover('seal',lease,device,job,taskId,ref,'b'.repeat(64),conversation),false);

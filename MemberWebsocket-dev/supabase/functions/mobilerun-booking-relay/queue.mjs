@@ -253,7 +253,7 @@ export async function relayTick({queue,phone,scanRunner=/** @type {{tick:(scope:
         // receipt, original body and approved native account or decline.
         if(next==='sent'&&snapshot.active.eventKind!=='cancelled'&&
           task.verifiedTaskId===snapshot.active.taskId&&typeof queue.sealSource==='function'){
-          try{await queue.sealSource(lease,snapshot.active.id,task.verifiedTaskId);}
+          try{await queue.sealSource(lease,snapshot.active.id,task.verifiedTaskId,task.terminalSource);}
           catch{/* delivery can succeed without automated confirmation eligibility */}
         }
         const finished=quarantine
