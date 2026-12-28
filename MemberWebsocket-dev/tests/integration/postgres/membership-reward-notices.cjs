@@ -190,6 +190,30 @@ test('AC449 PG17 private notice isolation, dispatch epochs, immutable retry keys
    await db.query("update platform_private.tenants set expires_at=clock_timestamp()+interval '8 seconds' where id=$1",[a.id]);
    try{
     assert.equal(await verify(j),null);
+    // The batch's earlier tenant context had no expiry. A newly shortened
+    // deadline must survive transit, without changing the original retry key.
+    const cached=await one('select id,status,features,credentials_configured,line_config from platform_private.tenants where id=$1',[a.id]);
+    const {expires_at}=await one(`update platform_private.tenants set expires_at=clock_timestamp()+interval '30 seconds'
+      where id=$1 returning expires_at`,[a.id]);
+    const details=await verify(j);
+    const expires=new Date(expires_at).getTime();
+    const {deliverMembershipReward}=await import('../../../supabase/functions/_shared/membership-reward-delivery.ts');
+    for(const remaining of [13000,11000,-2000]){
+     const calls=[];
+     const result=await deliverMembershipReward(j,{
+      readCurrent:async()=>({...details,tenant:{...cached,active_feature:'membership',
+       credentials:{channelAccessToken:'synthetic-tenant-fixture'}}}),
+      now:()=>expires-remaining,
+      fetchImpl:async(_url,init)=>{
+       calls.push(new Headers(init.headers).get('x-line-retry-key'));
+       return new Response(null,{status:200,headers:{'x-line-request-id':crypto.randomUUID()}});
+      }
+     });
+     assert.deepEqual(calls,remaining>12000?[j.receipt]:[]);
+     assert.equal(result,remaining>12000?'sent':'cancelled');
+    }
+    assert.equal(Date.parse(details.leaseUntil),expires);
+    assert.ok(Date.parse(details.retryUntil)>expires);
    }finally{
     await db.query('update platform_private.tenants set expires_at=$2 where id=$1',[a.id,prior]);
    }

@@ -128,7 +128,9 @@ BEGIN
  -- matching the exact notice and receipt against the evidence just checked.
  -- This also binds the epoch, attempt, recipient, channel and deadlines.
  EXECUTE format($live$
-  SELECT least(n.lease_until,n.retry_until,shop.expires_at)
+  -- Return the fresh access boundary to the worker. Its earlier tenant
+  -- snapshot may have a later expiry, even none. Keep retryUntil distinct.
+  SELECT least(n.lease_until,shop.expires_at)
    FROM platform_private.tenants shop
    JOIN platform_private.membership_reward_dispatch_epochs e ON e.tenant_id=shop.id
    JOIN platform_private.membership_reward_notices n ON n.tenant_id=shop.id AND n.epoch_id=e.epoch
@@ -142,7 +144,7 @@ BEGIN
     AND platform_private.membership_reward_fulfillment_enabled()
     AND platform_private.membership_reward_channel(shop)=n.channel_id
  $live$,t.runtime_schema) INTO deadline USING j,r,t.runtime_schema;
- IF deadline IS NULL OR deadline<=clock_timestamp()+interval '12 seconds' THEN RETURN NULL; END IF;
+ IF deadline IS NULL OR least(deadline,j.retry_until)<=clock_timestamp()+interval '12 seconds' THEN RETURN NULL; END IF;
  RETURN jsonb_build_object(
   'member',jsonb_build_object('id',r.member_id,'tenant_id',t.id,'status','active','membership_status','active',
     'is_test_account',false,'line_user_id',j.line_user_id),
@@ -151,7 +153,7 @@ BEGIN
    'created_by','membership-reward-automation'),
   'grant',jsonb_build_object('tenant_id',t.id,'member_id',r.member_id,'request_id',req,'source',r.source,
    'points',r.points,'service_minutes',r.service_minutes,'card_title',r.card_title),
-  'channelId',j.channel_id,'leaseUntil',j.lease_until,'retryUntil',j.retry_until);
+  'channelId',j.channel_id,'leaseUntil',deadline,'retryUntil',j.retry_until);
 END $read$;
 
 CREATE FUNCTION public.platform_finish_membership_reward_notice(
