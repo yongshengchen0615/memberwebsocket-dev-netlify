@@ -2575,7 +2575,8 @@
       settingsEpoch++;settingsRead=null;settingsForms.clear();syncSettingsForms();
       settingsFeedback.textContent='';
     }
-    async function refreshSettingsGrants(tenantId,{reconcile=false,retainOwner=false}={}){
+    async function refreshSettingsGrants(tenantId,{reconcile=false}={}){
+      const retainOwner=!reconcile&&ownerCard?.control.inUse();
       if(reconcile){
         if(busy||settingsRead||document.hidden||navigator.onLine===false)return;
       }else if(!retainOwner)clearSettingsForms();
@@ -2923,7 +2924,8 @@
         if(!loaded)void loadOwner();
         else void refreshSettingsGrants(tenantId,{reconcile:true});
       });
-      return {section,dirty,wantsSync:()=>loaded&&!loading&&card.open&&current(),applySnapshot(next){
+      return {section,dirty,inUse:()=>current()&&(card.open||dirty()),
+        wantsSync:()=>loaded&&!loading&&card.open&&current(),applySnapshot(next){
         if(!loaded||loading||!current()||!ownerControls)return;
         if(next===null){unavailable();return;}
         if(!validate(next)||next.version<ownerSnapshot.version||JSON.stringify(next)===JSON.stringify(ownerSnapshot))return;
@@ -2943,7 +2945,20 @@
         button.setAttribute('aria-label','一般管理員審核與權限'+(pending?'，待審 '+pending+' 位':'')+'，共 '+mine.length+' 筆申請紀錄');
       }
     }
-    function render({reconcile=false}={}){
+    function render({reconcile=false,refreshOperators=false}={}){
+      if(filter.value!==renderedFilter){
+        if(busy||!canDiscardOwnerDraft()){filter.value=renderedFilter;return;}
+        // Filtering rebuilds the personal controls but reuses the settings form.
+        currentSettingsForm(selectedOwnerId,0)?.reset();
+        renderedFilter=filter.value;
+      }
+      // The operator list may arrive after this owner's editor is already in use.
+      if(refreshOperators&&ownerCard?.control.inUse()){
+        for(const id of operatorCards.keys())settingsMounts.delete(id);
+        for(const id of settingsForms.keys())if(id!==selectedOwnerId)settingsForms.delete(id);
+        operatorCards.clear();
+        reconcile=true;
+      }
       if(!reconcile){list.replaceChildren();settingsMounts.clear();operatorCards.clear();ownerCard=null;}
       if(!selectedTenantId)return;
       const mine=operators.filter(item=>item.tenantId===selectedTenantId&&item.lineUserId!==selectedOwnerId);
@@ -3147,16 +3162,8 @@
         operators=result.operators;operatorsLoadedFor=readToken;
         updateTenantButtons();
         if(panel.open){
-          // The operator list can arrive after the owner editor is already in use.
-          // Rebuild the reviewed operators, preserving this owner's grant and settings drafts.
-          const retainOwner=Boolean(ownerCard?.card.open||ownerCard?.control.dirty());
-          if(retainOwner){
-            for(const id of operatorCards.keys())settingsMounts.delete(id);
-            for(const id of settingsForms.keys())if(id!==selectedOwnerId)settingsForms.delete(id);
-            operatorCards.clear();
-          }
-          render({reconcile:retainOwner});
-          void refreshSettingsGrants(selectedTenantId,{retainOwner});
+          render({refreshOperators:true});
+          void refreshSettingsGrants(selectedTenantId);
         }
         feedback.textContent='已更新管理員名單。';
       }catch(error){if(state.idToken===readToken)feedback.textContent=error.message||'無法讀取一般管理員審核紀錄。';}
@@ -3188,12 +3195,7 @@
     close.addEventListener('click',()=>{if(!busy&&canDiscardOwnerDraft())panel.close();});
     panel.addEventListener('cancel',event=>{if(busy||!canDiscardOwnerDraft())event.preventDefault();});
     panel.addEventListener('close',()=>{if(panel.open)return;selectedTenantId='';selectedOwnerId='';clearSettingsForms();feedback.textContent='';});
-    filter.addEventListener('change',()=>{
-      if(busy||!canDiscardOwnerDraft()){filter.value=renderedFilter;return;}
-      // Filtering rebuilds the personal controls but reuses the settings form.
-      currentSettingsForm(selectedOwnerId,0)?.reset();
-      renderedFilter=filter.value;render();
-    });
+    filter.addEventListener('change',render);
     reload.addEventListener('click',()=>void refresh());
     reconcileMerchantOperatorSettings=()=>refreshSettingsGrants(selectedTenantId,{reconcile:true});
     window.addEventListener('online',()=>{if(panel.open)void reconcileMerchantOperatorSettings();});
