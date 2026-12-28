@@ -1279,9 +1279,17 @@ for(const [width,scale] of [[390,1],[320,2]])test('AC505-C06: keyboard navigatio
  await boxes(0).first().focus();
  for(const i of [0,1]){
   const other=await left(1-i);
-  for(let n=0;n<(i===0?6:7);n++)await page.keyboard.press('Tab');
+  if(i===1){
+   await page.keyboard.press('Tab');
+   // Firefox puts the scrollable row itself before its first checkbox in the tab order.
+   if(await tracks.nth(i).evaluate(el=>el===document.activeElement))await page.keyboard.press('Tab');
+  }
+  await visible(boxes(i).first());
+  for(let n=1;n<7;n++){
+   await page.keyboard.press('Tab');
+   await visible(boxes(i).nth(n));
+  }
   const last=boxes(i).last();
-  await visible(last);
   // User pans the list while the checkbox retains keyboard focus.
   await tracks.nth(i).evaluate(el=>{el.scrollLeft=0;});
   await page.keyboard.press('Space');
