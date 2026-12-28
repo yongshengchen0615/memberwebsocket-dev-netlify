@@ -786,6 +786,9 @@
       if (booking.status === 'confirmed' && !active.writes.has(key)) pending.delete(key);
       const card = node('article'); card.className = 'shared-card booking-card';
       card.dataset.bookingId = booking.id;
+      if (booking.status === 'pending' && !booking.cancellationPending && reviewKind(booking) === 'new') {
+        card.dataset.bookingTone = 'pending';
+      }
       const head = node('div'); head.className = 'shared-card-heading';
       const badge = node('span', booking.cancellationPending ? '取消待審核' : booking.status === 'confirmed' ? '已確認' : reviewKind(booking) === 'modification' ? '修改待確認' : '待確認');
       badge.className = 'shared-badge'; badge.dataset.status = booking.status;

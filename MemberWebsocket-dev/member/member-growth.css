@@ -266,3 +266,10 @@
 .member-friends-dialog #friendAutoRewardHint { color: var(--theme-text-muted, #49454f); font-size: .875rem; }
 .member-friends-dialog .member-friend-actions { gap: 6px; margin: 0; }
 .member-friends-dialog .member-friend-actions button { margin: 0; }
+
+#memberReceivedBookingList [data-booking-tone="pending"] {
+  padding: 4px 8px;
+  border: 1px solid var(--booking-tone-border);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
