@@ -27,6 +27,7 @@ async function trial(){
   submitConfiguredNavigation:async(_s,auth)=>{if(await auth())h.nav++;return 'nav-1';},
   inspectConfiguredNavigation:async()=>({state:'ready'})
  };
+ h.phone=phone;
  const vision=createLineVision({phone,deviceId,key:'phone-fixture',apiKey:'vision-fixture',origin:async()=>h.source,
   onDiagnostic:e=>h.logged.push(e),capture:async opts=>{
    h.images++;h.cut=opts.keyboardTopRatio;assert.equal(opts.privacyCrop,true);assert.equal(opts.key,'phone-fixture');assert.equal(opts.deviceId,deviceId);
@@ -190,4 +191,41 @@ test('AC513-VFLOW-10: an omitted title and a keyboard can recover via the author
  assert.ok(await h.send());h.observations=[quote];
  assert.equal(await h.scan(),'llm_navigation_submitted');assert.equal(h.images,1);
  assert.equal(await h.scan(),'llm_scan_confirmed');assert.equal(h.images,2);assert.equal(h.notices,1);
+});
+
+test('AC513-VFLOW-11: recovery accepts a message-only handoff but never treats it as evidence of the room, original or reply',async()=>{
+ const {mobilerunPhone}=await import(root+'phone.mjs');
+ const {native,screen}=require('./fixtures/mobilerun-native-quote.cjs');
+ for(const scenario of ['ok','wrong-task-chat','draft','wrong-screen','no-code']){
+  const h=await trial();let nav,inspected=0;
+  const adapter=mobilerunPhone({key:'fixture',deviceId,fetchImpl:async(url,options)=>{
+   if(url.endsWith('/tasks')){
+    assert.equal(options.method,'POST');nav=JSON.parse(options.body);h.nav++;return Response.json({id:'nav-1'});
+   }
+   if(url.endsWith('/tasks/nav-1')){
+    inspected++;
+    return Response.json({task:{id:'nav-1',ownerId,deviceId,task:nav.task,source:'api',terminal:true,
+     status:'completed',succeeded:true,output:null,message:'outcome: ready\nchat: '+(scenario==='wrong-task-chat'?'另一房':chat)}});
+   }
+   assert.ok(url.endsWith('/ui-state?filter=true'));
+   if(!nav)return Response.json({phone_state:{keyboardVisible:false,isEditable:false,packageName:'com.android.launcher3'}});
+   const input=native('chat_input',scenario==='draft'?'未送出草稿':'',[90,1320,900,1430],[],{className:'android.widget.EditText'});
+   return Response.json(screen([input],chat));
+  }});
+  for(const key of ['visionForeground','submitConfiguredNavigation','inspectConfiguredNavigation'])h.phone[key]=adapter[key];
+  h.observations=scenario==='no-code'?[]:[quote];
+  if(scenario==='wrong-screen')h.title='另一房';
+  assert.equal(await h.recover(),'llm_recovery_navigation_submitted');
+  assert.equal(h.images,0);assert.equal(h.model,0);
+  const outcome=await h.recover();
+  assert.equal(inspected,1);assert.equal(h.nav,1);assert.equal(h.notices,0);
+  assert.equal(h.images,['draft','wrong-task-chat'].includes(scenario)?0:1);
+  assert.equal(h.model,h.images);
+  if(scenario==='draft')assert.deepEqual(h.logged,[{stage:'screenshot',reason:'foreground_input'}]);
+  assert.doesNotMatch(JSON.stringify(h.logged),/另一房|未送出草稿|測試櫃檯|幫您/);
+  if(scenario==='ok'){
+   assert.equal(outcome,'llm_source_recovered');
+   assert.equal(await h.scan(),'llm_scan_confirmed');assert.equal(h.images,2);assert.equal(h.notices,1);
+  }else{assert.equal(outcome,null);assert.equal(h.seal,undefined);}
+ }
 });
