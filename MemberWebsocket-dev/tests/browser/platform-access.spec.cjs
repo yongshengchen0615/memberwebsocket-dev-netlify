@@ -689,6 +689,10 @@ test('root catalog, snapshot policy and technician scheduling remain merchant sc
   const second=await h.approve(other,'root-settings-catalog-other');
   const schema=tenant=>'business_'+tenant.id.replaceAll('-','');
   const migration=name=>fs.readFileSync(path.resolve(root,'supabase/migrations',name),'utf8');
+  // This fixture installs the catalog editor only. The complete PG17 suite
+  // exercises the same SQL together with provisioning, transfers and drafts.
+  await h.db.exec(migration('20261229150500_friend_ticket_transfer_policy.sql')
+    .match(/DO \$ticket_editor\$[\s\S]+?END \$ticket_editor\$;/)[0]);
   const technicianPortal=migration('20261204161000_technician_line_portal.sql');
   const eventGuard=migration('20261205162100_event_ticket_type_issuance.sql')
     .match(/CREATE FUNCTION platform_private\.activity_ticket_type_enabled\([\s\S]+?\$\$;/)[0];
@@ -729,6 +733,7 @@ test('root catalog, snapshot policy and technician scheduling remain merchant sc
       status text not null,sort_order integer not null,created_by text not null,updated_by text not null,
       updated_at timestamptz not null default now());
     alter table ${schema(t)}.event_tickets
+      add column if not exists allow_transfer boolean not null default true,
       add column if not exists activity_url text not null default '',
       add column if not exists activity_link_name text not null default '',
       add column if not exists requires_location boolean not null default false,
@@ -986,6 +991,16 @@ test('root catalog, snapshot policy and technician scheduling remain merchant sc
   await expect(status).toHaveText('已載入活動票券。');
   const eventForm=page.locator('#rootMerchantEventTicketsForm');
   await expect(eventForm.locator('[name=ticketType] option[value=referral]')).toHaveCount(0);
+  const transferToggle=eventForm.getByRole('checkbox',{name:/允許轉贈給好友/});
+  await expect(transferToggle).toBeChecked();
+  await expect(eventForm.locator('#rootMerchantEventTransferToggle')).toContainText('已發放的票券也無法轉贈');
+  for(const name of ['allowTransfer','requiresLocation']){
+    const box=await eventForm.locator('input[name='+name+']').boundingBox();
+    expect(box.width).toBeLessThanOrEqual(44);
+    expect(box.x+box.width).toBeLessThanOrEqual(page.viewportSize().width);
+  }
+  await transferToggle.uncheck();
+  await expect(eventForm.locator('input[name=requiresLocation]')).not.toBeChecked();
   await eventForm.getByLabel('活動票券名稱').fill('總管理活動票券');
   await eventForm.getByLabel('票券說明').fill('活動說明');
   await eventForm.getByLabel('使用方式',{exact:true}).fill('出示使用');
@@ -1002,22 +1017,27 @@ test('root catalog, snapshot policy and technician scheduling remain merchant sc
   await expect(status).toHaveText('已儲存活動票券。');
   const eventId=await eventForm.locator('[name=ticketId]').inputValue();
   const createEvent=requests.find(r=>r.action.endsWith('event-tickets.save'));
+  expect(createEvent.event.definition.allowTransfer).toBe(false);
   expect((await h.call(createEvent)).body.data.id).toBe(eventId);
   expect((await h.call({...createEvent,business:second.slug})).status).toBe(403);
   const blocked=await h.call({...createEvent,requestId:crypto.randomUUID(),event:{...createEvent.event,
     definition:{...createEvent.event.definition,ticketType:'referral'}}});
   expect(blocked.body.error.code).toBe('EVENT_TICKET_TYPE_DISABLED');
   const eventCatalog=(await h.call({action:'platform.root.merchant-entry.event-tickets.get',business:first.slug})).body.data;
+  expect(eventCatalog.tickets[0].definition.allowTransfer).toBe(false);
+  await expect(transferToggle).not.toBeChecked();
   expect(eventCatalog.tickets[0]).toMatchObject({id:eventId,validityMode:'relative',validityDays:14,
     linkUrl:'https://example.test/event',linkLabel:'活動詳情',rules:{
     minBookingAmount:600,minBookingPartySize:2,maxBookingPartySize:2}});
   expect(eventCatalog.tickets[0]).not.toHaveProperty('claims');
   await eventForm.getByLabel('活動票券名稱').fill('總管理活動票券（修改）');
+  await transferToggle.check();
   await eventForm.getByRole('button',{name:'儲存活動票券'}).click();
   await expect(eventForm.locator('[name=ticketId] option:checked')).toHaveText('總管理活動票券（修改）');
   const editEvent=requests.filter(r=>r.action.endsWith('event-tickets.save'))[1];
   expect((await h.call({...editEvent,requestId:crypto.randomUUID()})).status).toBe(409);
   const origEvent=(await h.call({action:'platform.root.merchant-entry.event-tickets.get',business:first.slug})).body.data.tickets[0];
+  expect(origEvent.definition.allowTransfer).toBe(true);
   await h.db.query("update platform_private.tenants set features=jsonb_set(features,'{booking}','false') where id=$1",[first.id]);
   const retainEvent={...editEvent,expectedUpdatedAt:origEvent.updatedAt,requestId:crypto.randomUUID()};
   const deniedRewrite={...retainEvent.event,rules:{...retainEvent.event.rules,minBookingPartySize:0,maxBookingPartySize:0}};

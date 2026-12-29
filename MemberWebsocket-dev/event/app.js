@@ -216,7 +216,7 @@
     els.emptyView.classList.toggle('hidden', hasOffers);
     els.usedTicketHistory.classList.toggle('hidden', !hasUsedTickets);
     els.usedTicketHistorySummary.textContent = hasUsedTickets ? `共 ${state.usedTicketCount} 筆票券紀錄` : '尚無票券紀錄';
-    els.eventSummary.textContent = hasOffers ? `${state.offers.length} 個票卷 · 一般票券發放後可轉贈已加入的好友${ineligibleOfferCount ? ` · ${ineligibleOfferCount} 張未解鎖` : ''}${hasUsedTickets ? ` · ${state.usedTicketCount} 筆票券紀錄` : ''}` : hasUsedTickets ? `目前沒有可使用的票卷 · ${state.usedTicketCount} 筆票券紀錄` : '目前沒有開放中的活動';
+    els.eventSummary.textContent = hasOffers ? `${state.offers.length} 個票卷 · 限開放轉贈的票券可送給好友${ineligibleOfferCount ? ` · ${ineligibleOfferCount} 張未解鎖` : ''}${hasUsedTickets ? ` · ${state.usedTicketCount} 筆票券紀錄` : ''}` : hasUsedTickets ? `目前沒有可使用的票卷 · ${state.usedTicketCount} 筆票券紀錄` : '目前沒有開放中的活動';
     autoOpenFromCalendar();
   }
 
@@ -555,7 +555,7 @@
       offer && offer.claim && offer.claim.claimId && offer.claim.status === 'available'
       && !offer.history && !offer.reservedForBooking && !offer.pendingSnapshot
       && !offer.transferredOut && !offer.receivedAsGift && offer.availability === 'active'
-      && !isFixedOffer(offer)
+      && !isFixedOffer(offer) && ticket.allowTransfer !== false
       && ['coupon', 'lottery'].includes(String(ticket.ticketType || ''))
     );
   }
@@ -579,7 +579,7 @@
       ));
       select.replaceChildren(new Option('請選擇要轉贈的好友', ''));
       for (const friend of friends) {
-        select.add(new Option(String(friend.displayName || '好友') + ' · ' + friend.memberCode, friend.memberCode));
+        select.add(new Option(String(friend.displayName || '好友'), friend.memberCode));
       }
       select.disabled = !friends.length || state.processing || state.actionLocked;
       els.ticketTransferStatus.textContent = friends.length

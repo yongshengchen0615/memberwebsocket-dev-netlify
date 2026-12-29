@@ -29,6 +29,7 @@ export function nativeOfferInput(body,{record,nativeId,nativeDate,uuid}) {
   const mode=draftOnly===undefined?{}:{draftOnly};
   if(!saving)return {id,expectedUpdatedAt,...mode};
   if(!uuid.test(body.requestId||'')||!event&&input.itemType!=='event')throw invalid();
+  if(event&&input.allowTransfer!==undefined&&typeof input.allowTransfer!=='boolean')throw invalid();
   const groupMode=input.requiredServiceMatchMode==='groups';
   const rules={
     ...fields(input,['allowedTierKeys','visibilityPolicy','minBookingAmountMode','minBookingAmount',
@@ -40,7 +41,7 @@ export function nativeOfferInput(body,{record,nativeId,nativeDate,uuid}) {
   if(!Array.isArray(rules.requiredServiceGroups)||groupMode&&rules.requiredServiceGroups.length===0)throw invalid();
   const offer=event
     ? {...fields(input,['startsOn','endsOn','validityMode','validityDays','quota']),
-      definition:fields(input,eventDefinition),rules}
+      definition:{...fields(input,eventDefinition),...(input.allowTransfer===undefined?{}:{allowTransfer:input.allowTransfer})},rules}
     : {...fields(input,calendarDefinition),rules};
   if(Object.hasOwn(input,'usableDates')){
     if(!offerDateWritesEnabled||draftOnly||body.calendarDraftOnly)
@@ -84,7 +85,7 @@ export function nativeOfferOutput(action,data) {
       ...(typeof row.calendar_enabled==='boolean'?{pendingCalendarEnabled:row.calendar_enabled}:{}),eventTicketId:row.event_ticket_id,ticketType:row.ticket_type,usageMethod:row.usage_method||'',
       usageInstructions:row.usage_instructions||'',prizes:list(row.prizes),validityMode:row.validity_mode||'fixed',
       validityDays:row.validity_days??null,quota:Number(row.quota||0),claimedCount:Number(row.claimed_count||0),
-      usedCount:Number(row.used_count||0),requiresLocation:Boolean(row.requires_location),
+      usedCount:Number(row.used_count||0),allowTransfer:row.allow_transfer!==false,requiresLocation:Boolean(row.requires_location),
       redemptionLocationNames:locations.map(location=>String(location.name||'')).filter(Boolean),redemptionLocations:locations,
       redemptionLatitude:locations[0]?.latitude??null,redemptionLongitude:locations[0]?.longitude??null,
       redemptionRadiusMeters:locations[0]?.radiusMeters??null,requiredServiceTypes:[],

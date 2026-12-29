@@ -2759,7 +2759,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           const params={...base};
           if(body.action.endsWith('.save')){
             const event=body.event,editing=body.ticketId!=null,ticket=event?.definition;
-            if(!uuid.test(body.requestId||'')||!event||typeof event!=='object'||Array.isArray(event)
+            if((ticket?.allowTransfer!==undefined&&typeof ticket.allowTransfer!=='boolean')||!uuid.test(body.requestId||'')||!event||typeof event!=='object'||Array.isArray(event)
               ||!ticket||!Array.isArray(ticket.prizes)||ticket.prizes.length>100
               ||!Array.isArray(ticket.redemptionLocations)||ticket.redemptionLocations.length>20
               ||(editing&&(typeof body.ticketId!=='string'||!/^[A-Za-z0-9_-]{1,120}$/.test(body.ticketId)

@@ -358,3 +358,139 @@ test('PG17 AC448-SHOP: real approval rejects stale template, then provisions iso
     assert.equal((await one('select count(*)::int n from platform_private.membership_reward_notices')).n,0);
   });
 });
+
+test('PG17 AC451: accepted friends, isolated ticket settings and one transfer under concurrent retry', async t => {
+  const {loadReleasePlan, migrationSQL} = await import('../../../../scripts/supabase-release.mjs');
+  const {migrations} = loadReleasePlan(root, 'testing');
+  const h = await fixture({...await database(), beforeVisibility:true});
+  const {db} = h;
+  t.after(() => db.close());
+  const owner = 'U'+'2'.repeat(32);
+  const sender = 'U'+'3'.repeat(32);
+  const recipient = 'U'+'4'.repeat(32);
+  const existing = await h.approve(owner, 'gift-shop');
+  await prepareHistory(db);
+  await db.exec(migrationSQL({migrations:migrations.filter(m=>m.version<='20261229150500')}, 'a'.repeat(40)));
+  const one = async (text, args) => (await db.query(text, args)).rows[0];
+  const service = (text, args) => db.transaction(async tx => {
+    await tx.exec('set local role service_role');
+    return (await tx.query(text,args)).rows[0].result;
+  });
+  const s = existing.runtime_schema;
+  const rules = (await one("select platform_private.root_offer_rule_fields(null) rules")).rules;
+  const offer = {definition:{title:'AC451',description:'Policy',usageMethod:'Use',usageInstructions:'Use once',
+    ticketType:'coupon',status:'draft',requiresLocation:false,redemptionLocations:[],prizes:[],allowTransfer:false},
+    quota:0,validityMode:'fixed',validityDays:null,startsOn:'',endsOn:'',rules};
+  const save = (payload,actor=h.root,previous=null) => service(`select public.platform_root_merchant_event_tickets(
+    $1,'gift-shop',clock_timestamp(),$2,$3,$4,$5,$6) result`,
+    [actor,previous?.id||null,previous?.updatedAt||null,randomUUID(),'c'.repeat(64),payload]);
+  const read = async id => (await service(`select public.platform_root_merchant_event_tickets(
+    $1,'gift-shop',clock_timestamp()) result`,[h.root])).tickets.find(x=>x.id===id);
+  await assert.rejects(save(offer,owner),/PLATFORM_ADMIN_REQUIRED/);
+  await assert.rejects(save({...offer,definition:{...offer.definition,allowTransfer:'false'}}),/PLATFORM_INVALID_INPUT/);
+  const created = await save(offer);
+  const first = await read(created.id);
+  assert.equal(first.definition.allowTransfer,false);
+  const legacy = structuredClone(offer);
+  delete legacy.definition.allowTransfer;
+  await save(legacy,h.root,first);
+  assert.equal((await read(created.id)).definition.allowTransfer,false);
+  await assert.rejects(save(offer,h.root,first),/PLATFORM_CONFLICT/);
+
+  // Preserve the choice when staging a new ticket while events are disabled.
+  const events = enabled => db.query(`update platform_private.tenants set features=jsonb_set(features,'{events}',$1)
+    where slug='gift-shop'`,[JSON.stringify(enabled)]);
+  await events(false);
+  const staged = await one(`select platform_private.root_closed_new_event_ticket(t,
+    jsonb_build_object('actor',$1::text,'issuedAt',clock_timestamp(),'sessionExpiresAt',now()+interval '1 hour'),
+    'admin.event-tickets.save',$2) draft from platform_private.tenants t where slug='gift-shop'`,
+    [h.root,{offer,requestId:randomUUID(),payloadHash:'b'.repeat(64)}]);
+  const projected = staged.draft.offers[0];
+  assert.equal(projected.allow_transfer,false);
+  assert.equal(await one(`select id from ${s}.event_tickets where event_ticket_id=$1`,[projected.event_ticket_id]),undefined);
+  await events(true);
+  assert.equal((await read(projected.event_ticket_id)).definition.allowTransfer,false);
+
+  const terms = await one(`select id,version from ${s}.membership_terms where status='active' limit 1`)
+    || await one(`insert into ${s}.membership_terms(version,title,body,status,activated_at,created_by,updated_by)
+      values('v1','Gift','Synthetic terms','active',now(),$1,$1) returning id,version`,[owner]);
+  const member = async (line,code,name) => {
+    const {id} = await one(`insert into ${s}.members
+    (line_user_id,member_code,display_name,status,membership_status,is_test_account)
+    values($1,$2,$3,'active','pending',false) returning id`,[line,code,name]);
+    await one(`select ${s}.accept_membership_terms($1,$2,$3,true,'1990-01-01',$4,$5,'mr')`,
+      [line,terms.id,terms.version,line===sender?'+886912345678':'+886912345679',name]);
+    return id;
+  };
+  const a = await member(sender,'GIFT-SENDER','林小安');
+  const b = await member(recipient,'GIFT-RECEIVER','陳小明');
+  const relation = async status => db.query(`update ${s}.member_friendships set status=$1 where requested_by=$2`,[status,a]);
+  await db.query(`insert into ${s}.member_friendships(member_a,member_b,requested_by,status)
+    values(least($1::uuid,$2::uuid),greatest($1::uuid,$2::uuid),$1,'pending')`,[a,b]);
+  const list = async (line=sender) => (await service(`select ${s}.member_friend_action($1,'list') result`,[line])).friends;
+  assert.equal((await list())[0].displayName,'陳○');
+  await db.query(`insert into ${s}.event_tickets(event_ticket_id,title,ticket_type,status,quota,allowed_tier_keys,ends_on,created_by,updated_by)
+    values('AC451-REWARD','Synthetic referral','referral','active',1,array(select tier_key from ${s}.membership_tier_settings),current_date+7,$1,$1)`,[owner]);
+  const accept = () => service(`select ${s}.member_friend_accept($1,'GIFT-SENDER') result`,[recipient]);
+  await accept();
+  await accept();
+  const sources = line => service(`select ${s}.member_friend_referral_coupon_sources($1) result`,[line]);
+  assert.deepEqual(Object.values(await sources(a)),['陳小明']);
+  assert.deepEqual(await sources(b),{});
+  assert.deepEqual(await one(`select count(*)::int n,bool_and(member_id=$1 AND status='pending') valid
+    from ${s}.scheduled_grant_messages where request_id like 'FRIEND-COUPON-%'`,[a]),{n:1,valid:true});
+  assert.deepEqual(await list(),[{memberCode:'GIFT-RECEIVER',displayName:'陳小明',status:'accepted',incoming:false}]);
+  assert.equal((await list(recipient))[0].displayName,'林小安');
+  assert.equal((await service(`select ${s}.member_friend_action($1,'lookup','GIFT-RECEIVER') result`,[sender])).displayName,'陳○');
+
+  const {id,allow_transfer} = await one(`insert into ${s}.event_tickets(event_ticket_id,title,ticket_type,status,created_by,updated_by)
+    values('AC451','Gift','coupon','draft',$1,$1) returning id,allow_transfer`,[owner]);
+  assert.equal(allow_transfer,true);
+  await db.query(`update ${s}.event_tickets set allow_transfer=false,status='active' where id=$1`,[id]);
+  const claim = (await one(`select claim_id from ${s}.event_ticket_claims where event_ticket_id=$1 and member_id=$2`,[id,a])).claim_id;
+  const request = randomUUID();
+  const transfer = (key=request,shop=s,line=sender,target='GIFT-RECEIVER') =>
+    service(`select ${shop}.transfer_event_ticket_to_friend($1,$2,$3,$4) result`,[line,claim,target,key]);
+  const ledger = () => one(`select member_id,(select count(*)::int from ${s}.event_ticket_transfers where claim_id=$1) n
+    from ${s}.event_ticket_claims where claim_id=$1`,[claim]);
+  await assert.rejects(transfer(),/EVENT_TICKET_TRANSFER_DISABLED/);
+  assert.deepEqual(await ledger(),{member_id:a,n:0});
+  await db.query(`update ${s}.event_tickets set allow_transfer=true where id=$1`,[id]);
+  await relation('blocked');
+  assert.equal((await list())[0].displayName,'陳○');
+  await assert.rejects(transfer(),/EVENT_TICKET_FRIEND_REQUIRED/);
+  await relation('removed');
+  assert.deepEqual(await list(),[]);
+  assert.deepEqual(Object.values(await sources(a)),['好友']);
+  await assert.rejects(transfer(),/EVENT_TICKET_FRIEND_REQUIRED/);
+  await relation('accepted');
+  await db.query(`update ${s}.event_ticket_claims set status='used' where claim_id=$1`,[claim]);
+  await assert.rejects(transfer(),/EVENT_TICKET_TRANSFER_NOT_AVAILABLE/);
+  await db.query(`update ${s}.event_ticket_claims set status='claimed' where claim_id=$1`,[claim]);
+  const attempts = await Promise.all([transfer(),transfer()]);
+  assert.deepEqual(attempts.map(x=>x.alreadyTransferred).sort(),[false,true]);
+  await assert.rejects(transfer(randomUUID()),/EVENT_TICKET_TRANSFER_NOT_OWNED/);
+  await assert.rejects(transfer(randomUUID(),s,recipient,'GIFT-SENDER'),/EVENT_TICKET_ALREADY_TRANSFERRED/);
+  await db.query(`update ${s}.event_tickets set allow_transfer=false where id=$1`,[id]);
+  await relation('removed');
+  assert.equal((await transfer()).alreadyTransferred,true);
+  assert.deepEqual(await ledger(),{member_id:b,n:1});
+
+  const flags = Object.fromEntries(['membership','points','events','calendar','integrations','booking','testing','usage']
+    .map(k => [k,['membership','events','booking','calendar'].includes(k)]));
+  const next = await service('select public.platform_submit_merchant_application($1,$2,$3,$4,null,null) result',
+    [owner,'Synthetic second shop','gift-new',randomUUID()]);
+  await service("select public.platform_review_merchant_application($1,$2,$3,'approved','',$4,$5) result",
+    [h.root,next.id,next.version,flags,randomUUID()]);
+  const {runtime_schema:fresh} = await one("select runtime_schema from platform_private.tenants where slug='gift-new'");
+  assert.match(fresh,/^business_[0-9a-f]{32}$/);
+  await assert.rejects(transfer(request,fresh),/MEMBERSHIP_REQUIRED/);
+  for (const shop of [s,fresh]) {
+    assert.equal((await one(`select count(*)::int n from ${shop}.event_tickets where allow_transfer is null`)).n,0);
+    const routine = shop+'.transfer_event_ticket_to_friend(text,text,text,text)';
+    const result = await one(`select pg_get_functiondef($1::regprocedure) definition,
+      has_function_privilege('anon',$1,'execute') outsider,has_function_privilege('authenticated',$1,'execute') member`,[routine]);
+    assert.match(result.definition,/EVENT_TICKET_TRANSFER_DISABLED/);
+    assert.equal(result.member||result.outsider,false);
+  }
+});
