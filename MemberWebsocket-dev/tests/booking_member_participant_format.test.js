@@ -47,7 +47,8 @@ test('selection summary shows amount and technician for every participant', () =
   assert.ok(group.includes('預約技師：'));
   assert.ok(group.includes('總服務時間：'));
   assert.ok(group.includes('總金額：'));
-  assert.ok(group.includes('technicianLabel(state.participantTechnicians[index])'));
+  assert.ok(group.includes('technicianLabel(state.participantTechnicians[index], index)'));
+  assert.ok(group.includes("'現場安排女技師'"), 'onsite female service is reflected in every participant summary');
 });
 
 test('calendar date selection exits edit mode and clears grouped edit state', () => {

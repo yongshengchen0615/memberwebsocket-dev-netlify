@@ -80,7 +80,7 @@
     ADMIN_TICKET_CRUD: ['points'], ADMIN_LOTTERY_TICKET_CRUD: ['points', 'event'],
     ADMIN_POINT_CARD_CRUD: ['points'], ADMIN_EVENT_TICKET_CRUD: ['event'],
     ADMIN_EVENT_DAILY_LIMIT_SETTINGS: ['event'],
-    ADMIN_CALENDAR_CRUD: ['calendar'], ADMIN_CALENDAR_BATCH_CONTROLS: ['calendar'],
+    ADMIN_CALENDAR_CRUD: ['calendar'], ADMIN_CALENDAR_SCOPED_CONTROLS: ['calendar'],
     ADMIN_BOOKING_CRUD: ['booking'], ADMIN_BOOKING_CONTROLS: ['booking'],
     ADMIN_BOOKING_SHARED_SETTINGS: ['booking'], ADMIN_BOOKING_RECEIPT_VIEWER: ['booking'],
     ADMIN_INTEGRATION_CENTER: ['integration'], ADMIN_INTEGRATION_NAVIGATION: ['integration']
@@ -152,7 +152,7 @@
     ADMIN_EVENT_TICKET_CRUD: { module: 'event', phase: 4, risk: 'mutation', dependencies: ['ADMIN_RESOURCE_EDITORS'] },
     ADMIN_EVENT_DAILY_LIMIT_SETTINGS: { module: 'event', phase: 3, required: true, dependencies: ['ADMIN_RESOURCE_EDITORS'] },
     ADMIN_CALENDAR_CRUD: { module: 'calendar', phase: 4, risk: 'mutation', dependencies: ['ADMIN_RESOURCE_EDITORS'] },
-    ADMIN_CALENDAR_BATCH_CONTROLS: { module: 'calendar', phase: 5, dependencies: ['ADMIN_CALENDAR_CRUD'] },
+    ADMIN_CALENDAR_SCOPED_CONTROLS: { module: 'calendar', phase: 5, dependencies: ['ADMIN_CALENDAR_CRUD'] },
 
     ADMIN_BOOKING_CONTROLS: { module: 'booking', phase: 2, required: true, dependencies: ['ADMIN_PRIMARY_NAVIGATION'] },
     ADMIN_BOOKING_SHARED_SETTINGS: { module: 'booking', phase: 3, required: true, risk: 'mutation', dependencies: ['ADMIN_BOOKING_CONTROLS'] },
@@ -1869,7 +1869,7 @@
       caseDef('ADMIN_CARD_EDITOR_OPTIONS', '集點卡：樣式／到期／節點／清除', 'Human E2E', adminCardEditorOptionsCase),
       caseDef('ADMIN_CARD_SORT_JOURNEY', '集點卡：排序與草稿還原', 'Human E2E', adminCardSortJourneyCase),
       caseDef('ADMIN_EVENT_AUDIENCE_JOURNEY', '活動票券：對象與類型完整切換', 'Human E2E', adminEventAudienceJourneyCase),
-      caseDef('ADMIN_CALENDAR_EVENT_CRUD', '營運日曆：活動連結／對象／加贈草稿 CRUD', 'Human E2E', () => adminCalendarCrudCase('event')),
+      caseDef('ADMIN_CALENDAR_EVENT_CRUD', '營運日曆：活動連結／對象／無加贈草稿 CRUD', 'Human E2E', () => adminCalendarCrudCase('event')),
       caseDef('ADMIN_EVENT_CALENDAR_SYNC', '活動票券：草稿同步日曆／唯讀／移除', 'Human E2E', adminEventCalendarSyncCase),
       caseDef('ADMIN_CALENDAR_NAVIGATION', '營運日曆：月份／今日／點日期新增', 'Human E2E', adminCalendarNavigationCase),
       caseDef('ADMIN_BOOKING_BATCH_EDITOR', '預約項目：批次新增／移除／取消', 'Human E2E', adminBookingBatchEditorCase),
@@ -1919,7 +1919,7 @@
       caseDef('ADMIN_THEME_TOGGLE', '亮／暗主題切換與偏好還原', 'UI', adminThemeToggleCase),
       caseDef('ADMIN_MEMBER_DIRECTORY_CONTROLS', '會員搜尋／分頁／紀錄篩選', 'UI', adminMemberDirectoryControlsCase),
       caseDef('ADMIN_MESSAGE_PRESET_EDITOR', '預設訊息管理視窗與驗證', 'UI', adminMessagePresetEditorCase),
-      caseDef('ADMIN_CALENDAR_BATCH_CONTROLS', '日曆批次新增／驗證／清除', 'UI', adminCalendarBatchControlsCase),
+      caseDef('ADMIN_CALENDAR_SCOPED_CONTROLS', '三類獨立日曆、日期新增及舊批次操作撤除', 'UI', adminCalendarBatchControlsCase),
       caseDef('ADMIN_TEST_MODE_CONTROLS', '測試環境控制元件', 'UI', adminTestModeControlsCase),
       caseDef('ADMIN_TEST_ACCOUNT_LIFECYCLE', '測試帳號新增／選取／移除', 'Test Account E2E', adminTestAccountLifecycleCase),
       caseDef('ADMIN_FEATURE_CONTRACT_COVERAGE', '主要功能區塊 E2E 契約清單', 'Coverage', adminFeatureContractCoverageCase),
@@ -3152,7 +3152,7 @@
     const actual = {
       bookingServices: false,
       events: false,
-      calendarBatch: false,
+      calendarActivities: false,
       members: false,
       returnedToHub: 0
     };
@@ -3186,12 +3186,13 @@
       }
 
       await reopen();
-      const calendar = document.querySelector('[data-integration-target="calendar-batch"]');
+      // Batch calendar navigation was removed: use the dedicated activity tab.
+      const calendar = document.getElementById('calendarTab');
       if (calendar) {
-        await adminHumanClick(calendar, '日曆批次');
-        actual.calendarBatch = Boolean(await waitFor(() => {
+        await adminHumanClick(calendar, '會員活動');
+        actual.calendarActivities = Boolean(await waitFor(() => {
           const panel = document.getElementById('calendarPanel');
-          return panel && !panel.classList.contains('hidden') && document.getElementById('calendarBatchRows') ? true : null;
+          return panel && !panel.classList.contains('hidden') && document.getElementById('adminCalendarGrid')?.children.length === 42 ? true : null;
         }, 3500, 80));
       }
 
@@ -3210,23 +3211,23 @@
       return fail('整合中心跨模組導向無法完成。', {
         bookingServices: true,
         events: true,
-        calendarBatch: true,
+        calendarActivities: true,
         members: true
       }, { ...actual, error: plainError(error) });
     }
 
-    const ok = actual.bookingServices && actual.events && actual.calendarBatch && actual.members && actual.returnedToHub >= 5;
+    const ok = actual.bookingServices && actual.events && actual.calendarActivities && actual.members && actual.returnedToHub >= 5;
     return ok
-      ? pass('整合中心可真人導向預約點數來源、活動權益、日曆批次與會員發放，且可回到整合中心繼續操作。', {
+      ? pass('整合中心可真人導向預約點數來源、活動權益、會員活動與會員發放，且可回到整合中心繼續操作。', {
           bookingServices: true,
           events: true,
-          calendarBatch: true,
+          calendarActivities: true,
           members: true
         }, actual)
       : fail('整合中心至少一個跨模組快速導向異常。', {
           bookingServices: true,
           events: true,
-          calendarBatch: true,
+          calendarActivities: true,
           members: true
         }, actual);
   }
@@ -3810,7 +3811,7 @@
       : fail('活動票券 CRUD E2E 至少一個階段失敗。', { created: true, updated: true, locationSaved: true, deleted: true, cleaned: true }, actual);
   }
 
-  async function adminCalendarCrudCase(itemType = 'holiday') {
+  async function adminCalendarCrudCase(itemType = 'event') {
     const stamp = qaCrudStamp();
     const createdTitle = 'E2E 日曆 ' + stamp;
     const updatedTitle = createdTitle + ' 修改';
@@ -3828,8 +3829,6 @@
       if (itemType === 'event') {
         setField('calendarItemLinkLabel', 'E2E 活動連結');
         setField('calendarItemLinkUrl', 'https://example.com/e2e-qa');
-        setField('calendarBonusPoints', '4');
-        toggleCheckbox('calendarBonusPointsEnabled', true);
         const audience = document.querySelector('#calendarItemAllowedTiers input[value="general"]');
         if (audience?.checked) audience.click();
       }
@@ -3850,7 +3849,7 @@
       const stored = await window.MemberSystem.request(session.config, 'admin', session.idToken, 'admin.calendar-items.list', {});
       const own = (stored.calendarItems || []).find(item => item.calendarItemId === createdId);
       actual.created = Boolean(own && own.title === createdTitle && own.status === 'draft' &&
-        (itemType !== 'event' || (own.bonusPointsEnabled && own.bonusPoints === 4 && own.linkUrl === 'https://example.com/e2e-qa' && !own.allowedTierKeys.includes('general'))));
+        (itemType !== 'event' || (own.bonusPointsEnabled !== true && Number(own.bonusPoints || 0) === 0 && own.linkUrl === 'https://example.com/e2e-qa' && !own.allowedTierKeys.includes('general'))));
 
       if (actual.created) {
         setField('calendarItemTitle', updatedTitle);
@@ -4132,8 +4131,6 @@
       'bookingAdminAdvanceDays',
       'bookingAdminMaxAdvanceDays',
       'bookingAdminStoreServiceMinutes',
-      'bookingAdminReminderEnabled',
-      'bookingAdminReminderTime',
       'bookingAdminNotice',
       'bookingAdminSettingsMessage',
       'bookingAdminSaveSettingsButton'
@@ -4190,8 +4187,8 @@
       minAdvanceDays: Number(controls.bookingAdminAdvanceDays.value),
       maxAdvanceDays: Number(controls.bookingAdminMaxAdvanceDays.value),
       storeServiceMinutes: Number(controls.bookingAdminStoreServiceMinutes.value),
-      reminderEnabled: controls.bookingAdminReminderEnabled.checked === true,
-      reminderTime: String(controls.bookingAdminReminderTime.value || ''),
+      reminderEnabled: before?.settings?.reminderEnabled === true,
+      reminderTime: String(before?.settings?.reminderTime || ''),
       bookingNotice: String(controls.bookingAdminNotice.value || ''),
       updatedAt: String(before?.settings?.updatedAt || '')
     };
@@ -4225,9 +4222,8 @@
       setField('bookingAdminAdvanceDays', String(settings.minAdvanceDays));
       setField('bookingAdminMaxAdvanceDays', String(settings.maxAdvanceDays));
       setField('bookingAdminStoreServiceMinutes', String(settings.storeServiceMinutes));
-      controls.bookingAdminReminderEnabled.checked = settings.reminderEnabled === true;
-      setField('bookingAdminReminderTime', settings.reminderTime);
-      setField('bookingAdminNotice', settings.bookingNotice);
+      // Member-specific reminder choices must not be overwritten by admin settings.
+      // Booking notice now belongs to the unified message editor, not shared settings.
     };
     const addIsoDays = (dateText, days) => {
       const date = new Date(String(dateText || '') + 'T00:00:00Z');
@@ -4273,8 +4269,6 @@
     const mutatedStoreMinutes = snapshot.storeServiceMinutes <= 705
       ? snapshot.storeServiceMinutes + 15
       : Math.max(1, snapshot.storeServiceMinutes - 15);
-    const reminderCandidates = ['17:30', '19:15', '08:45'];
-    const mutatedReminderTime = reminderCandidates.find((value) => value !== snapshot.reminderTime) || '18:30';
     const qaMarker = '[QA E2E SHARED ' + qaCrudStamp() + ']';
     const retainedBaseNotice = String(snapshot.bookingNotice || '')
       .replace(/^(?:\[QA E2E SHARED [^\]]+\]\s*)+/g, '')
@@ -4287,8 +4281,8 @@
       minAdvanceDays: mutatedMin,
       maxAdvanceDays: mutatedMax,
       storeServiceMinutes: mutatedStoreMinutes,
-      reminderEnabled: !snapshot.reminderEnabled,
-      reminderTime: mutatedReminderTime,
+      reminderEnabled: snapshot.reminderEnabled,
+      reminderTime: snapshot.reminderTime,
       bookingNotice: (qaMarker + noticeSuffix).slice(0, 2000)
     };
     actual.retainedSettings = safe(mutation);
@@ -4340,22 +4334,19 @@
       ));
 
       setField('bookingAdminStoreServiceMinutes', String(snapshot.storeServiceMinutes));
-      setField('bookingAdminReminderTime', '');
-      controls.bookingAdminSaveSettingsButton.click();
-      actual.invalidReminderRejected = Boolean(await waitFor(() =>
-        /有效的前一天提醒時間/.test(String(controls.bookingAdminSettingsMessage.textContent || '')),
-        2000,
-        80
-      ));
-
-      setField('bookingAdminReminderTime', snapshot.reminderTime);
+      // Reminder scheduling is selected by each member, not edited by a merchant form.
+      actual.invalidReminderRejected = !document.getElementById('bookingAdminReminderEnabled') &&
+        !document.getElementById('bookingAdminReminderTime');
+      document.getElementById('bookingAdminMessagesSubtab')?.click();
       setField('bookingAdminNotice', 'X'.repeat(2001));
-      controls.bookingAdminSaveSettingsButton.click();
+      document.getElementById('bookingAdminMessagesSave')?.click();
       actual.invalidNoticeRejected = Boolean(await waitFor(() =>
-        /預約說明不可超過 2,000 字/.test(String(controls.bookingAdminSettingsMessage.textContent || '')),
+        /預約說明不可超過 2,000 字/.test(String(document.getElementById('bookingAdminMessagesStatus')?.textContent || '')),
         2000,
         80
       ));
+      document.getElementById('bookingAdminMessagesDiscard')?.click();
+      document.getElementById('bookingAdminSettingsSubtab')?.click();
 
       setSettingsFields(snapshot);
 
@@ -4396,6 +4387,18 @@
         15000,
         100
       ));
+      // Notice is edited through the new independent message panel and its one atomic save.
+      if (actual.validMutationSaved) {
+        document.getElementById('bookingAdminMessagesSubtab')?.click();
+        setField('bookingAdminNotice', mutation.bookingNotice);
+        document.getElementById('bookingAdminMessagesSave')?.click();
+        actual.validMutationSaved = Boolean(await waitFor(() =>
+          /四項訊息已一次儲存/.test(String(document.getElementById('bookingAdminMessagesStatus')?.textContent || '')),
+          15000,
+          100
+        ));
+        document.getElementById('bookingAdminSettingsSubtab')?.click();
+      }
 
       const mutated = await postFunction('booking-admin-api', {
         action: 'admin.booking.manage.bootstrap',
@@ -5019,7 +5022,7 @@
       preferredServiceId
       && String(input.dataset?.bookingService || input.value || '') === preferredServiceId
     ) || checkedInputs[0] || null;
-    const quantity = checked?.closest('label')?.querySelector('select');
+    const quantity = (checked?.closest('[data-editable-service-row]') || checked?.closest('label'))?.querySelector('select');
     if (!checked) throw new Error('管理端修改預約沒有可調整的已選服務項目。');
     const beforeQuantity = Number(quantity?.value || 1);
     const removingItem = mutationMode === 'remove-item';
@@ -5028,10 +5031,14 @@
     const serviceId = String(checked.dataset?.bookingService || checked.value || '');
     const participantEditor = Boolean(form.querySelector('[data-participant-item-rows]'));
     if (removingItem) {
-      checked.checked = false;
-      checked.dispatchEvent(new Event('input', { bubbles: true }));
-      checked.dispatchEvent(new Event('change', { bubbles: true }));
-      await adminHumanPause(80, 220);
+      const remove = checked.closest('[data-editable-service-row]')?.querySelector('button.selected-service-remove');
+      if (remove) await adminHumanClick(remove, '移除服務項目');
+      else {
+        checked.checked = false;
+        checked.dispatchEvent(new Event('input', { bubbles: true }));
+        checked.dispatchEvent(new Event('change', { bubbles: true }));
+        await adminHumanPause(80, 220);
+      }
     } else {
       await adminHumanSelect(quantity, String(afterQuantity), '服務數量');
     }
@@ -5096,10 +5103,10 @@
     const bookingId = String(booking?.bookingId || '');
     const beforeDetails = await detectedBookingGroupDetails(bookingId);
     const participants = Array.isArray(beforeDetails.group?.participants) ? beforeDetails.group.participants : [];
-    if (participants.length < 2) throw new Error('修改技師 E2E 需要至少兩位預約人，避免移除唯一主要技師。');
+    if (participants.length < 2) throw new Error('修改技師 E2E 需要至少兩位預約人，避免移除唯一活動專屬技師。');
 
     const targetIndex = participants.findIndex((participant) => participant?.isPrimaryTechnician !== true);
-    if (targetIndex < 0) throw new Error('找不到可安全修改的非主要技師預約人。');
+    if (targetIndex < 0) throw new Error('找不到可安全修改的非活動專屬技師預約人。');
     const targetBefore = participants[targetIndex];
     const targetPosition = Number(targetBefore?.position || targetIndex + 1);
     const currentTechnicianId = String(targetBefore?.technicianId || '');
@@ -6311,7 +6318,7 @@
       .filter(card => !String(card.textContent || '').includes('無故未到')).length;
     document.querySelector('[data-booking-filter="pending"]')?.click();
     const invalid = Array.from(document.querySelectorAll('[data-no-show-id]')).filter(button =>
-      button.disabled && (button.title === '服務結束後才能標記無故未到。'
+      button.disabled && (button.title === '超過預約時間後才能標記無故未到。'
         || button.getAttribute('aria-label')?.includes('服務結束後才能'))).length;
     const actual = {selected,wrongStatuses,invalidEarlyLabels:invalid};
     return selected && wrongStatuses === 0 && invalid === 0
@@ -6443,37 +6450,64 @@
 
   async function adminCalendarBatchControlsCase() {
     document.getElementById('calendarTab')?.click();
-    const add = await waitFor(() => document.getElementById('addCalendarBatchItemButton'), 3000);
-    const rows = document.getElementById('calendarBatchRows');
-    const message = document.getElementById('calendarBatchMessage');
-    const actual = { added: false, invalidSaveRejected: false, cleared: false };
-    if (!add || !rows) return fail('日曆批次編輯控制不存在。', { controls: true }, { controls: false });
-
-    if (rows.children.length || document.querySelector('[data-admin-calendar-date-select]:checked')) {
-      return skip('保留尚未儲存的日曆批次與日期選取，請清空後重跑。', {emptyDraft:true}, {blockerCode:'E2E_CALENDAR_DRAFT_PRESENT'});
+    const actual = {
+      activityCalendar: false,
+      ticketCalendar: false,
+      bookingCalendar: false,
+      noBatchControls: false,
+      activityDatePrefilled: false,
+      ticketDatePrefilled: false
+    };
+    const calendar = await waitFor(() => document.getElementById('adminCalendarGrid'), 3000);
+    const activityDate = calendar?.querySelector('[data-admin-calendar-date]');
+    actual.activityCalendar = Boolean(calendar && calendar.children.length === 42);
+    actual.noBatchControls = !document.getElementById('calendarBatchRows')
+      && !document.getElementById('saveCalendarBatchButton')
+      && !document.querySelector('[data-admin-calendar-date-select], [data-admin-calendar-item-select]');
+    if (activityDate) {
+      const date = activityDate.dataset.adminCalendarDate;
+      activityDate.click();
+      calendar.closest('.admin-calendar')?.querySelector('[data-calendar-add]')?.click();
+      calendar.closest('.admin-calendar')?.querySelector('[data-calendar-create="activity"]')?.click();
+      actual.activityDatePrefilled = Boolean(await waitFor(() =>
+        document.getElementById('calendarItemStartsOn')?.value === date
+          && !document.getElementById('calendarEditorModal')?.classList.contains('hidden'), 1500));
+      document.querySelector('#calendarEditorModal .editor-modal-close')?.click();
     }
-    const date = document.querySelector('[data-admin-calendar-date-select]');
-    if (!date) return fail('日曆沒有可選日期。', {date:true}, {date:false});
-    date.click();
-    add.click();
-    actual.added = Boolean(await waitFor(() => rows.children.length >= 1, 1200));
-    document.getElementById('saveCalendarBatchButton')?.click();
-    actual.invalidSaveRejected = Boolean(await waitFor(() => {
-      const text = String(message?.textContent || '').trim();
-      return text && !message?.classList.contains('hidden') ? true : null;
-    }, 1200));
-    document.getElementById('clearCalendarBatchButton')?.click();
-    actual.cleared = Boolean(await waitFor(() => rows.children.length === 0, 1200));
-
+    document.getElementById('eventsTab')?.click();
+    const ticket = await waitFor(() => document.getElementById('eventTicketCalendarGrid'), 3000);
+    actual.ticketCalendar = Boolean(ticket && ticket.children.length === 42
+      && !ticket.querySelector('[data-admin-calendar-item-id], [data-booking-calendar-id]'));
+    const ticketDate = ticket?.querySelector('[data-ticket-calendar-date]');
+    if (ticketDate) {
+      const date = ticketDate.dataset.ticketCalendarDate;
+      ticketDate.click();
+      ticket.closest('.admin-calendar')?.querySelector('[data-calendar-add]')?.click();
+      ticket.closest('.admin-calendar')?.querySelector('[data-calendar-create="ticket"]')?.click();
+      actual.ticketDatePrefilled = Boolean(await waitFor(() =>
+        document.getElementById('eventTicketStartsOn')?.value === date
+          && !document.getElementById('eventTicketEditorModal')?.classList.contains('hidden'), 1500));
+      document.querySelector('#eventTicketEditorModal .editor-modal-close')?.click();
+    }
+    document.getElementById('bookingTab')?.click();
+    // The booking panel mounts asynchronously; require 42 fully rendered cells,
+    // not merely the presence of an initially empty grid container.
+    const booking = await waitFor(() => {
+      const grid = document.getElementById('bookingOverviewCalendarGrid');
+      return grid && grid.children.length === 42 ? grid : null;
+    }, 5000);
+    actual.bookingCalendar = Boolean(booking
+      && !booking.querySelector('[data-admin-calendar-item-id], [data-ticket-calendar-item-id]'));
     return Object.values(actual).every(Boolean)
-      ? pass('日曆批次新增列、送出驗證與清除批次皆可真人操作。', {
-          added: true, invalidSaveRejected: true, cleared: true
+      ? pass('三個日曆分開顯示，活動與票券點日期可新增，批次編輯入口已移除。', {
+          activityCalendar: true, ticketCalendar: true, bookingCalendar: true,
+          noBatchControls: true, activityDatePrefilled: true, ticketDatePrefilled: true
         }, actual)
-      : fail('日曆批次操作至少一項異常。', {
-          added: true, invalidSaveRejected: true, cleared: true
+      : fail('獨立日曆／日期新增／移除批次功能至少一項異常。', {
+          activityCalendar: true, ticketCalendar: true, bookingCalendar: true,
+          noBatchControls: true, activityDatePrefilled: true, ticketDatePrefilled: true
         }, actual);
   }
-
 
   // Human journeys supplement (not replace) server contracts. Global publication
   // and destructive real-data workflows are exercised by Chromium isolation tests.
@@ -6632,15 +6666,24 @@
       if (!checks.linked) throw new Error('活動票券未同步至日曆。');
       closeEditorModalById('eventTicketEditorModal');
       document.getElementById('calendarTab').click();document.getElementById('adminCalendarTodayButton').click();
-      // Workspace loading can replace the calendar grid; select the current row
-      // after the human pause so a detached element cannot produce false evidence.
-      await adminHumanPause(200,400);
-      const row = await waitFor(()=>document.querySelector('[data-admin-calendar-item-id="'+CSS.escape(linked.calendarItemId)+'"][data-event-ticket-calendar-readonly="true"]'),5000);
-      if (!row) throw new Error('同步日曆項目沒有唯讀標記。');
-      row.scrollIntoView?.({block:'center'});row.focus();row.click();
-      const info = await waitEditorOpen('eventTicketCalendarInfoModal');
-      checks.readonly = Boolean(info && document.getElementById('calendarEditorModal').classList.contains('hidden') && info.textContent.includes('活動票券同步'));
-      document.getElementById('closeEventTicketCalendarInfoButton')?.click();
+      // Synced ticket records stay stored for the customer calendar but must
+      // not appear as editable member activities in the admin calendar.
+      const mixed = document.querySelector('#adminCalendarGrid [data-admin-calendar-item-id="' + CSS.escape(linked.calendarItemId) + '"]');
+      if (mixed) throw new Error('活動票券同步項目不應出現在會員活動日曆。');
+      document.getElementById('eventsTab').click();
+      document.getElementById('eventTicketCalendarTodayButton')?.click();
+      await adminHumanPause(200, 400);
+      const ticketButton = await waitFor(() => document.querySelector('#eventTicketCalendarGrid [data-ticket-calendar-item-id="' + CSS.escape(ticketId) + '"]'), 5000);
+      if (!ticketButton) throw new Error('活動票券沒有出現在獨立票券日曆。');
+      ticketButton.scrollIntoView?.({ block: 'center' });ticketButton.focus();ticketButton.click();
+      const ticketEditor = await waitEditorOpen('eventTicketEditorModal');
+      checks.readonly = Boolean(ticketEditor
+        && document.getElementById('eventTicketId')?.value === ticketId
+        && document.getElementById('calendarEditorModal').classList.contains('hidden')
+        && !document.querySelector('#adminCalendarGrid [data-admin-calendar-item-id="' + CSS.escape(linked.calendarItemId) + '"]'));
+      // The source ticket is editable through its own editor, while the
+      // synchronized calendar row is never independently editable.
+      closeEditorModalById('eventTicketEditorModal');
       document.getElementById('eventsTab').click();
       await clickResourceRow('#eventTicketListItems [data-event-ticket-id]','eventTicketId',ticketId);
       await waitEditorOpen('eventTicketEditorModal');
@@ -6670,7 +6713,11 @@
       await adminHumanClick(document.getElementById('adminCalendarPreviousMonthButton'));checks.previous=title()===current;
       document.getElementById('adminCalendarPreviousMonthButton').click();document.getElementById('adminCalendarTodayButton').click();checks.today=title()===current;
       const date=document.querySelector('#adminCalendarGrid [data-admin-calendar-date]');
-      await adminHumanClick(date);await waitEditorOpen('calendarEditorModal');checks.dateEditor=document.getElementById('calendarItemStartsOn').value===date.dataset.adminCalendarDate;
+      await adminHumanClick(date);
+      const calendar = document.getElementById('adminCalendarGrid').closest('.admin-calendar');
+      await adminHumanClick(calendar.querySelector('[data-calendar-add]'));
+      await adminHumanClick(calendar.querySelector('[data-calendar-create="activity"]'));
+      await waitEditorOpen('calendarEditorModal');checks.dateEditor=document.getElementById('calendarItemStartsOn').value===date.dataset.adminCalendarDate;
     }finally{closeEditorModalById('calendarEditorModal');document.getElementById('adminCalendarTodayButton').click();}
     return Object.values(checks).every(Boolean)?pass('日曆前後月、今日及點日期新增已操作。',{allChecks:true},checks):fail('日曆導覽或日期帶入錯誤。',{allChecks:true},checks);
   }
@@ -6759,10 +6806,9 @@
       if (!loaded || !service) return skip('沒有可供本輪服務發放的有效主服務；未發放。',{mainService:true},{mainService:false});
       const checkbox = Array.from(document.querySelectorAll('#grantServiceList [data-service-grant-id]')).find(input => input.dataset.serviceGrantId === service.serviceId);
       if (!checkbox) return fail('服務項目 catalog 與 UI 不一致。',{serviceVisible:true},{serviceVisible:false});
-      document.getElementById('previewServiceGrantButton')?.click();
-      const emptyRejected = /請選擇服務項目/.test(document.getElementById('grantFormMessage')?.textContent || '');
+      const emptyRejected = document.getElementById('saveGrantButton')?.disabled===true &&
+        !document.getElementById('previewServiceGrantButton') && /請選擇服務項目/.test(document.getElementById('grantServicePreview')?.textContent || '');
       checkbox.click();
-      document.getElementById('previewServiceGrantButton')?.click();
       const previewReady = Boolean(await waitFor(() => !document.getElementById('saveGrantButton')?.disabled, 8000));
       const items = [{serviceId:service.serviceId,quantity:1}];
       const previewData = await window.MemberSystem.request(session.config,'admin',session.idToken,'admin.service-grants.preview',{lineUserId:account.lineUserId,items});
@@ -7167,12 +7213,12 @@
     if (!modal) throw new Error('快照審核視窗未開啟。');
     if (!await waitFor(() => {
       const submit = document.getElementById('accessibleAdminSubmit');
-      return submit && !submit.disabled && document.querySelectorAll('#accessibleAdminItems [data-service-check]').length ? submit : null;
+      return submit && !submit.disabled && document.querySelectorAll('#accessibleAdminParticipants [data-service-check]').length ? submit : null;
     }, 10000)) {
       throw new Error('快照審核服務選項尚未載入完成。');
     }
 
-    const serviceRows = Array.from(document.querySelectorAll('#accessibleAdminItems .accessible-admin-item'));
+    const serviceRows = Array.from(document.querySelectorAll('#accessibleAdminParticipants .accessible-admin-item'));
     const rewardRow = serviceRows.find((row) => /每\s+\d+\s+分鐘集\s+1\s+點/.test(String(row.textContent || '')));
     if (!rewardRow) {
       return fail('目前服務資料沒有可驗證自動集點的服務類型，無法宣告快照點數結算 E2E 完整。', {
@@ -7185,7 +7231,13 @@
       throw new Error('快照審核的自動集點分鐘規則超出可測試範圍。');
     }
     const serviceCheck = rewardRow.querySelector('[data-service-check]');
-    await adminHumanClick(serviceCheck, '實際完成服務');
+    if (!serviceCheck.checked) {
+      const category = rewardRow.closest('.booking-service-category');
+      const trigger = category?.querySelector('.service-category-trigger');
+      if (trigger && trigger.getAttribute('aria-expanded') === 'false' && trigger.getClientRects().length)
+        await adminHumanClick(trigger, '展開服務類型');
+      await adminHumanClick(rewardRow.querySelector('.service-add-button') || serviceCheck, '實際完成服務');
+    }
     await adminHumanTextInput(rewardRow.querySelector('[data-minutes]'), String(rewardMinutes), '實際服務分鐘');
     await adminHumanTextInput(rewardRow.querySelector('[data-quantity]'), '1', '服務次數');
 
@@ -7509,7 +7561,9 @@
       ['memberPagination', '#memberPagination'],
       ['messagePresetDialog', '#messagePresetModal'],
       ['grantDialog', '#grantModal'],
-      ['calendarBatch', '#calendarBatchRows'],
+      ['scopedTicketCalendar', '#eventTicketCalendarGrid'],
+      ['scopedActivityCalendar', '#adminCalendarGrid'],
+      ['scopedBookingCalendar', '#bookingOverviewCalendarGrid'],
       ['testEnvironment', '#testModeForm'],
       ['testAccounts', '#testModeAccountList'],
       ['testControlCenter', '.test-control-center'],
@@ -7813,7 +7867,7 @@
       Boolean(primaryTechnicianId) &&
       maxPartySize >= 2;
     if (!ready) {
-      const error = new Error('管理端高複雜度 E2E 前置資料建立不完整（包含主要技師／多人預約設定），已禁止用戶端開始測試。');
+      const error = new Error('管理端高複雜度 E2E 前置資料建立不完整（包含活動專屬技師／多人預約設定），已禁止用戶端開始測試。');
       error.code = 'E2E_FIXTURE_INCOMPLETE';
       error.fixture = fixture;
       throw error;

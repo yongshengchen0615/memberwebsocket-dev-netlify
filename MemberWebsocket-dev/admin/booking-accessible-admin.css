@@ -302,6 +302,21 @@
   font:inherit;
   font-size:16px;
 }
+/* Keep the native time control within the receipt field on iPhone.
+   Apply the horizontal inset to the value, not the full-width host. */
+#accessibleAdminTime[type="time"]{
+  box-sizing:border-box;
+  max-inline-size:100%;
+  padding-inline:0;
+}
+#accessibleAdminTime[type="time"]::-webkit-datetime-edit{padding-inline:10px}
+@supports (-webkit-touch-callout: none){
+  #accessibleAdminTime[type="time"]::-webkit-datetime-edit{padding-inline:0}
+  #accessibleAdminTime[type="time"]::-webkit-date-and-time-value{
+    box-sizing:border-box;
+    padding-inline:10px;
+  }
+}
 .accessible-admin-card input:focus,
 .accessible-admin-card select:focus,
 .accessible-admin-card textarea:focus{
@@ -330,6 +345,35 @@
   font-size:12px;
   line-height:1.55;
 }
+.accessible-admin-participants{display:grid;gap:10px}
+.accessible-admin-participant{--participant-rgb:131 113 94;min-width:0;overflow:hidden;border:1px solid rgb(var(--participant-rgb) / .28);border-inline-start:4px solid rgb(var(--participant-rgb) / .78);border-radius:15px;background:rgb(var(--participant-rgb) / .035)}
+.accessible-admin-participant[data-participant-index="1"]{--participant-rgb:88 116 138}
+.accessible-admin-participant[data-participant-index="2"]{--participant-rgb:91 128 107}
+.accessible-admin-participant[data-participant-index="3"]{--participant-rgb:129 102 123}
+.accessible-admin-participant[data-participant-index="4"]{--participant-rgb:142 123 79}
+.accessible-admin-participant[data-participant-index="5"]{--participant-rgb:78 123 125}
+.accessible-admin-participant[data-participant-index="6"]{--participant-rgb:144 104 96}
+.accessible-admin-participant[data-participant-index="7"]{--participant-rgb:99 109 137}
+.accessible-admin-participant[data-participant-index="8"]{--participant-rgb:114 129 86}
+.accessible-admin-participant[data-participant-index="9"]{--participant-rgb:132 103 116}
+
+.accessible-admin-participant[open]{border-color:rgb(var(--participant-rgb) / .46);border-inline-start-color:rgb(var(--participant-rgb) / .92)}
+.accessible-admin-participant>summary{list-style:none;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;cursor:pointer;background:rgb(var(--participant-rgb) / .095)}
+.accessible-admin-participant>summary::-webkit-details-marker{display:none}
+.accessible-admin-participant .participant-heading{display:grid;gap:3px;min-width:0}
+.accessible-admin-participant .participant-heading>strong{display:flex;align-items:center;gap:8px;font-size:1rem}
+.accessible-admin-participant .participant-heading>strong::before{content:"";width:9px;height:9px;flex:0 0 9px;border-radius:50%;background:rgb(var(--participant-rgb) / .92)}
+.accessible-admin-participant .participant-heading>span{font-size:.84rem;color:var(--theme-text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.accessible-admin-participant .participant-chevron{flex:none;font-size:1.1rem}
+.accessible-admin-participant[open] .participant-chevron{transform:rotate(180deg)}
+.accessible-admin-participant .participant-card-body{min-width:0;display:grid;gap:14px;padding:14px 16px 16px;border-top:1px solid rgb(var(--participant-rgb) / .16);background:var(--theme-surface-raised)}
+.accessible-admin-participant:not([open]) .participant-card-body{display:none}
+.accessible-admin-party-actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px}
+.accessible-admin-party-actions .button{width:100%;min-height:44px;white-space:normal}
+[data-theme="dark"] .accessible-admin-participant>summary{background:rgb(var(--participant-rgb) / .22)}
+.accessible-admin-participant .accessible-admin-field{max-width:100%}
+.accessible-admin-participant .accessible-admin-field select{width:100%}
+.accessible-admin-participant textarea{width:100%;resize:vertical}
 .accessible-admin-service-list,
 .accessible-admin-benefit-list{
   display:grid;
@@ -809,3 +853,9 @@
   .accessible-admin-record-stats{grid-template-columns:1fr}
   .accessible-admin-record-section-heading{display:grid}
 }
+
+/* Use the same compact service category and selected rows as booking edits. */
+#accessibleAdminModal .booking-editable-service-row>.accessible-admin-service-choice{grid-column:1;grid-row:1;min-width:0;overflow-wrap:anywhere}
+#accessibleAdminModal .booking-editable-service-row:not(.is-selected)>label{display:none}
+#accessibleAdminModal .booking-editable-service-row.is-selected>label{grid-column:1/-1;min-width:0;width:100%}
+#accessibleAdminModal .booking-editable-service-row.is-selected>label>input{min-height:44px;width:100%;min-width:0}

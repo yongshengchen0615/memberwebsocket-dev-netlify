@@ -11,14 +11,20 @@
   const WRITE_TIMEOUT_MS = 30000;
   const pendingReads = new Map();
   const sessions = new Map();
+  const sessionDataDeadlines = new WeakMap();
   const realtimeSubscriptions = new Map();
   const realtimeStatuses = new Map();
+  let realtimeSdkPending = null;
   let realtimeClient = null;
   let realtimeClientKey = '';
+  let realtimeChannelSequence = 0;
+  const realtimeChannelRemovals = new WeakMap();
   let presenceContext = null;
   let presenceHooksBound = false;
   let presenceHeartbeatTimer = null;
   let isTerminatingAccess = false;
+  let idlePage = null;
+  let idleLocked = false;
   const PRESENCE_HEARTBEAT_MS = 30_000;
   const PRESENCE_RESUME_SIGNAL_MS = 60_000;
 
@@ -30,59 +36,20 @@
     booking: Object.freeze({ clientType: 'booking', prefix: 'user.booking.presence' })
   });
 
-  const WRITE_ACTIONS = Object.freeze([
-    'user.member.card.open',
-    'user.member.presence.online',
-    'user.member.presence.offline',
-    'user.member.presence.heartbeat',
-    'user.pointcard.presence.online',
-    'user.pointcard.presence.offline',
-    'user.pointcard.presence.heartbeat',
-    'user.event.presence.online',
-    'user.event.presence.offline',
-    'user.event.presence.heartbeat',
-    'user.calendar.presence.online',
-    'user.calendar.presence.offline',
-    'user.calendar.presence.heartbeat',
-    'user.booking.presence.online',
-    'user.booking.presence.offline',
-    'user.booking.presence.heartbeat',
-    'user.member.profile.save',
-    'user.member.phone.send',
-    'user.member.terms.accept',
-    'admin.terms.draft.save',
-    'admin.terms.activate',
-    'admin.member.update',
-    'admin.member.remove',
-    'admin.member-tiers.save',
-    'admin.pointcards.save',
-    'admin.pointcards.reorder',
-    'admin.pointcards.archive',
-    'admin.pointcards.delete',
-    'admin.pointcards.remove',
-    'admin.tickets.save',
-    'admin.event-tickets.save',
-    'admin.event-tickets.delete',
-    'admin.calendar-items.save',
-    'admin.calendar-items.delete',
-    'admin.calendar-items.batch',
-    'admin.stamps.add',
-    'admin.service_minutes.add',
-    'admin.member-grants.add',
-    'admin.grant-message-presets.save',
-    'user.pointcard.booking-selections.update',
-    'user.event.booking-selections.update',
-    'user.pointcard.ticket.redeem',
-    'user.event.ticket.claim',
-    'user.event.ticket.transfer',
-    'user.event.ticket.redeem',
-    'member.referral.bind',
-    'member.invitation.create',
-    'member.invitation.retry',
-    'user.member.invitation.claim',
-    'points.transfer.create',
-    'admin.booking.receipt.register',
-    'admin.booking.receipt.dismiss'
+  // Only known reads may be retried or shared. A newly added mutation must
+  // never inherit read semantics just because it is absent from a write list.
+  const READ_ACTIONS = new Set([
+    'user.member.bootstrap', 'user.member.monthly-tier-benefits', 'user.member.oa.check',
+    'user.pointcard.bootstrap', 'user.pointcard.detail', 'user.pointcard.booking-selections.detail',
+    'user.event.bootstrap', 'user.event.ticket.detail', 'user.event.booking-selections.detail',
+    'user.calendar.bootstrap', 'user.calendar.date.details', 'user.booking.benefits',
+    'admin.bootstrap', 'admin.terms.list', 'admin.members.list', 'admin.members.presence.list',
+    'admin.member-records.list', 'admin.pointcards.list', 'admin.event-tickets.list',
+    'admin.calendar-items.list', 'admin.summary', 'admin.integration-overview',
+    'admin.ticket-visibility.get', 'admin.service-grants.catalog', 'admin.service-grants.preview',
+    'admin.booking.receipt.list', 'admin.booking.receipt.options', 'admin.booking.member-technicians.get',
+    'member.friend.list', 'member.received-bookings.list', 'member.invitation.summary', 'event.today-usable',
+    'points.transfer.options', 'points.transfer.receiver',
   ]);
 
   function clientError(code, message) {
@@ -107,8 +74,9 @@
 
   async function loadConfig() {
     assertLegacyTenantScope();
-    let lastError, config;
-    for (let attempt = 0; attempt < 2; attempt += 1) {
+    let lastError;
+    let config = window.BusinessContext?.readEmbeddedConfig?.();
+    for (let attempt = 0; !config && attempt < 2; attempt += 1) {
       try {
         // Same-origin absolute path is stable for LIFF callback URLs and /admin/ routes.
         const result = await fetchWithTimeout('/config/config.json', { cache: 'no-store' }, READ_TIMEOUT_MS, (response) => response.text());
@@ -138,13 +106,18 @@
     const publishableKey = String(config && config.supabasePublishableKey || '').trim();
 
     if (!SUPABASE_URL_PATTERN.test(supabaseUrl) || supabaseUrl.includes('REPLACE_')) {
-      throw clientError('CONFIG_ERROR', '尚未設定 Supabase Project URL。');
+      throw clientError('CONFIG_ERROR', '平台連線網址尚未設定，請聯絡總管理員。');
     }
     if (!SUPABASE_FUNCTION_PATTERN.test(functionUrl) || functionUrl.includes('REPLACE_')) {
-      throw clientError('CONFIG_ERROR', '尚未設定 Supabase Edge Function URL。');
+      throw clientError('CONFIG_ERROR', '功能服務入口尚未設定，請聯絡總管理員。');
+    }
+    // Both formats above exclude credentials, ports, query strings and paths
+    // outside the function prefix; DNS host names remain case-insensitive.
+    if (!functionUrl.toLowerCase().startsWith(supabaseUrl.toLowerCase() + '/functions/v1/')) {
+      throw clientError('CONFIG_ERROR', '功能服務入口與平台設定不一致，請聯絡總管理員。');
     }
     if (!publishableKey || publishableKey.includes('REPLACE_')) {
-      throw clientError('CONFIG_ERROR', '尚未設定 Supabase Publishable Key。');
+      throw clientError('CONFIG_ERROR', '平台連線設定尚未完成，請聯絡總管理員。');
     }
     // Realtime is optional for initial authentication and API access. If the
     // SDK fails to load, subscribeRealtime uses authenticated periodic reads.
@@ -153,19 +126,57 @@
       throw clientError('CONFIG_ERROR', `尚未設定 ${label} LIFF ID。` + (surface === 'admin' ? '' : '請使用商家專屬入口，並請管理員在商家的 LINE 設定完成此功能入口。'));
     }
     const ids = Object.values(keys).map((name) => String(config && config[name] || '').trim()).filter(Boolean);
-    if (new Set(ids).size !== ids.length) throw clientError('CONFIG_ERROR', '會員、集點卡、活動票券、日曆、預約與管理端必須使用不同的 LIFF ID。');
+    if (new Set(ids).size !== ids.length) throw clientError('CONFIG_ERROR', '會員、集點卡、票卷、日曆、預約與管理端必須使用不同的 LIFF ID。');
   }
 
-  async function signIn(config, surface) {
-    const idToken = await lineSignIn(config, surface);
-    // Admin sessions are verified per request using the admin LINE channel
-    // and server-side role; member single-device claims apply only to users.
-    if (idToken && surface !== 'admin') {
-      await claimBrowserSession(config, surface, idToken);
+  async function signIn(config, surface, { deferPresence = false } = {}) {
+    let attempt;
+    const idleAdmin=surface==='admin'&&config.business&&Number.isSafeInteger(config.portalIdleMinutes)&&config.portalIdleMinutes>0&&!window.NativeAdminWorkbench;
+    if ((surface !== 'admin'||idleAdmin) && window.MemberSurfaceIdle) {
+      idlePage ??= window.MemberSurfaceIdle.createPage(idleAdmin?{...config,portalIdleRole:'admin'}:config, () => terminateAccessSession(idleAdmin?'ADMIN_IDLE_EXPIRED':'MEMBER_IDLE_EXPIRED'),portalIdle=>{
+        const current=sessions.get(surface);if(!current)return;
+        return sendRequest(current.config,surface,current.idToken,surface==='admin'?'admin.session.status':'user.'+surface+'.session.status',{portalIdle});
+      });
+      attempt = await idlePage.prepare();
     }
-    sessions.set(surface, Object.freeze({ config, idToken: String(idToken || '') }));
-    if (surface !== 'admin') await startPresence(config, surface, idToken);
-    return idToken;
+    try {
+      const idToken = await lineSignIn(config, surface);
+      if (surface === 'member') window.performance?.mark?.('member-startup:liff-ready');
+      // Admin sessions are verified per request using the admin LINE channel
+      // and server-side role; member single-device claims apply only to users.
+      if (idToken && surface !== 'admin') {
+        const claim=a=>claimBrowserSession(config,surface,idToken,a);
+        if(attempt&&idlePage?.claim)await idlePage.claim(attempt,claim);else await claim(attempt);
+        if (surface === 'member') window.performance?.mark?.('member-startup:session-claimed');
+      }
+      if(idleAdmin){
+        const claim=a=>sendRequest(config,surface,idToken,'admin.session.claim',{portalIdle:idlePage?.marker('begin',a)});
+        if(attempt&&idlePage?.claim)await idlePage.claim(attempt,claim);else await claim(attempt);
+      }
+      if (attempt && !idlePage.start(attempt)) throw idleExpiredError();
+      sessions.set(surface, Object.freeze({ config, idToken: String(idToken || '') }));
+      if (surface !== 'admin' && !deferPresence) await startPresence(config, surface, idToken);
+      return idToken;
+    } catch (error) {
+      if(error?.code?.startsWith('PORTAL_IDLE_'))idlePage?.invalidate(attempt);
+      if (attempt?.resume || error?.code === 'MEMBER_IDLE_EXPIRED'||error?.code?.startsWith('PORTAL_IDLE_')) idlePage?.lock();
+      throw error;
+    }
+  }
+
+  // Noncritical sign-in presence starts when the corresponding first view
+  // is ready. Never open a record for a previous/revoked session.
+  function startSurfacePresence(config, surface, idToken) {
+    const current = sessions.get(surface);
+    if (isTerminatingAccess || !PRESENCE_BY_SURFACE[surface] ||
+      current?.config !== config || current?.idToken !== idToken) return;
+    void startPresence(config, surface, idToken).then(() => {
+      if (surface === 'member') window.performance?.mark?.('member-startup:presence-settled');
+    }).catch(() => {});
+  }
+
+  function startMemberPresence(config, idToken) {
+    startSurfacePresence(config, 'member', idToken);
   }
 
   const LOGIN_BROWSER_KEY = 'member-login-browser-v1' + (window.BusinessContext?.slug ? ':'+window.BusinessContext.slug : '');
@@ -185,21 +196,32 @@
     }
   }
 
-  async function claimBrowserSession(config, surface, idToken) {
+  async function claimBrowserSession(config, surface, idToken,attempt) {
     const browserKey = browserLoginKey();
     // Opening a LINE LIFF is a new authenticated login attempt, not a
     // background resume. The server atomically replaces older browser grants
     // only when the newly verified ID token was issued later.
     const mode = 'login';
     const action = surface === 'admin' ? 'admin.session.claim' : 'user.' + surface + '.session.claim';
-    await sendRequest(config, surface, idToken, action, { browserKey, mode });
+    await sendRequest(config, surface, idToken, action, { browserKey, mode, portalIdle:idlePage?.marker('begin',attempt) });
     window.localStorage.setItem(LOGIN_REGISTERED_KEY, '1');
   }
 
   function getSession(surface) {
+    if (surface === 'admin' && window.NativeAdminWorkbench) return window.NativeAdminWorkbench.getSession();
+    if (surface !== 'admin' && !idleAllowsRequest()) return null;
     const session = sessions.get(surface);
     if (!session) return null;
     return { config: session.config, idToken: session.idToken };
+  }
+
+  async function initializeLine(liffId) {
+    try {
+      await withTimeout(window.liff.init({ liffId }), 8000, 'LINE 初始化逾時，請重新開啟此頁面。');
+    } catch (error) {
+      if (error?.code === 'REQUEST_TIMEOUT') throw error;
+      throw clientError('LIFF_INIT_ERROR', 'LIFF 初始化失敗，請檢查 LINE 登入設定與網路連線。');
+    }
   }
 
   async function lineSignIn(config, surface) {
@@ -207,11 +229,7 @@
     if (!window.liff) throw clientError('LIFF_SDK_ERROR', 'LIFF SDK 載入失敗，請確認網路後重試。');
     const liffId = surface === 'admin' ? config.adminLiffId : surface === 'points' ? config.pointsLiffId : surface === 'event' ? config.eventLiffId : surface === 'calendar' ? config.calendarLiffId : surface === 'booking' ? config.bookingLiffId : config.memberLiffId;
 
-    try {
-      await withTimeout(window.liff.init({ liffId }), 8000, 'LINE 初始化逾時，請重新開啟此頁面。');
-    } catch (_) {
-      throw clientError('LIFF_INIT_ERROR', 'LIFF 初始化失敗，請檢查 LIFF ID 與 Endpoint URL。');
-    }
+    await initializeLine(liffId);
 
     const inLiffClient = typeof window.liff.isInClient === 'function' && window.liff.isInClient();
     if (inLiffClient) {
@@ -233,7 +251,7 @@
     }
 
     const idToken = window.liff.getIDToken() || '';
-    if (!idToken) throw clientError('AUTH_REQUIRED', '無法取得 LINE ID token，請確認 LIFF 已啟用 openid scope。');
+    if (!idToken) throw clientError('AUTH_REQUIRED', '無法確認 LINE 登入身分，請重新開啟原入口；若仍無法登入，請聯絡店家或管理員。');
     return idToken;
   }
 
@@ -318,6 +336,7 @@
         return;
       }
       await withTimeout(sendRequest(context.config, context.clientType, currentPresenceIdToken(context), context.prefix + '.heartbeat', {
+        ...(context.config.business ? { business: context.config.business } : {}),
         sessionId: context.sessionId,
         reason: 'heartbeat'
       }), 1200, '上線狀態同步逾時。');
@@ -372,6 +391,7 @@
       if (presenceContext.onlineRecorded) return;
       try {
         await withTimeout(sendRequest(config, definition.clientType, idToken, definition.prefix + '.online', {
+          ...(presenceContext.config.business ? { business: presenceContext.config.business } : {}),
           sessionId: presenceContext.sessionId,
           reason
         }), 1200, '上線紀錄逾時。');
@@ -385,11 +405,12 @@
     }
 
     const context = {
-      config,
+      config: { ...config },
       surface,
       clientType: definition.clientType,
       prefix: definition.prefix,
       idToken: String(idToken || ''),
+      portalIdle:idlePage?.marker(),
       sessionId: createPresenceSessionId(),
       onlineRecorded: false,
       lastSeenSignalAt: 0,
@@ -399,6 +420,7 @@
     bindPresenceLifecycle();
     try {
       await withTimeout(sendRequest(config, context.clientType, context.idToken, context.prefix + '.online', {
+        ...(context.config.business ? { business: context.config.business } : {}),
         sessionId: context.sessionId,
         reason
       }), 1200, '上線紀錄逾時。');
@@ -417,11 +439,12 @@
       const endpoint = requestEndpoint(context.config, context.clientType, context.prefix + '.offline');
       if (!SUPABASE_FUNCTION_PATTERN.test(endpoint) || endpoint.includes('REPLACE_')) return Promise.resolve(null);
       const payload = {
+        ...(context.config.business ? { business: context.config.business } : {}),
         sessionId: context.sessionId,
         reason,
         action: context.prefix + '.offline',
         clientType: context.clientType,
-        idToken: currentPresenceIdToken(context)
+        idToken: currentPresenceIdToken(context),portalIdle:context.portalIdle
       };
       const jsonBody = JSON.stringify(payload);
       // Send a simple POST to avoid CORS preflight during WebView teardown.
@@ -462,34 +485,61 @@
   }
 
   function isWriteAction(action) {
-    return action.endsWith('.session.claim') || action.endsWith('.session.logout') || WRITE_ACTIONS.includes(action) || ['admin.settings.copy','admin.ticket-visibility.save','member.friend.request','member.friend.accept','member.friend.remove','member.friend.block'].includes(action);
+    return !READ_ACTIONS.has(action)
+      && action !== 'admin.sync.status'
+      && !/^user\.(member|points|event|calendar|booking)\.(session|sync)\.status$/.test(action);
+  }
+
+  function idleExpiredError() {
+    return clientError('MEMBER_IDLE_EXPIRED', '登入工作階段已閒置逾時，請重新開啟此頁面。');
+  }
+
+  function idleAllowsRequest() {
+    return !idleLocked && (!idlePage || sessions.size === 0 || idlePage.active());
   }
 
   function request(config, clientType, idToken, action, payload = {}) {
+    if (clientType === 'admin' && window.NativeAdminWorkbench) return window.NativeAdminWorkbench.request(action, payload);
+    if ((clientType !== 'admin'||idlePage) && !idleAllowsRequest()) return Promise.reject(idleExpiredError());
     const isWrite = isWriteAction(action);
+    if (isWrite && clientType !== 'admin' && (window.MemberNativeSignupTutorial?.active?.()||window.NativePagePractice?.active?.())) return Promise.reject(clientError('PRACTICE_ONLY', '教學期間不會送出真實資料。'));
     if (isWrite) {
       pendingReads.clear();
       return sendRequest(config, clientType, idToken, action, payload).finally(() => pendingReads.clear());
     }
+    // Credential checks must observe the current session or LINE access token,
+    // even if a previous check with the same ID token is still pending.
+    if (action.endsWith('.session.status') || action === 'user.member.oa.check') return sendRequest(config, clientType, idToken, action, payload);
     const endpoint = requestEndpoint(config, clientType, action);
     const business = window.BusinessContext?.slug || config.business || '';
-    const key = JSON.stringify([endpoint, config.supabasePublishableKey, business, clientType, idToken, action, payload]);
-    if (pendingReads.has(key)) return pendingReads.get(key);
+    const key = JSON.stringify([endpoint, config.supabasePublishableKey, business, window.BusinessContext?.generation || 0, clientType, idToken, action, payload]);
+    const session = sessions.get(clientType);
+    const existing = pendingReads.get(key);
+    if (existing && existing.session === session) return existing.promise;
     const pending = sendRequest(config, clientType, idToken, action, payload).finally(() => {
-      if (pendingReads.get(key) === pending) pendingReads.delete(key);
+      if (pendingReads.get(key)?.promise === pending) pendingReads.delete(key);
     });
-    pendingReads.set(key, pending);
+    pendingReads.set(key, { session, promise: pending });
     return pending;
   }
 
   function requestEndpoint(config, clientType, action) {
-    if (String(action || '').startsWith('member.friend.') || String(action || '').startsWith('member.invitation.') || ['event.today-usable','member.referral.bind','points.transfer.options','points.transfer.receiver','points.transfer.create'].includes(action)) {
+    if (clientType === 'admin' && ['admin.booking.member-technicians.get','admin.booking.member-technicians.save'].includes(action)) {
+      return String(config.supabaseUrl || '').replace(/\/$/, '') + '/functions/v1/booking-admin-api';
+    }
+    if (clientType === 'admin' && action === 'admin.member-grants.add') {
+      return String(config.supabaseUrl || '').replace(/\/$/, '') + '/functions/v1/grant-automation';
+    }
+    if (String(action || '').startsWith('member.friend.') || String(action || '').startsWith('member.invitation.') || ['event.today-usable','member.received-bookings.list','member.referral.bind','points.transfer.options','points.transfer.receiver','points.transfer.create'].includes(action)) {
       return String(config.supabaseUrl || '').replace(/\/$/, '') + '/functions/v1/member-growth-api';
     }
     if (clientType === 'admin' && String(action || '').startsWith('admin.booking.receipt.')) {
       return String(config.supabaseUrl || '').replace(/\/$/, '') + '/functions/v1/booking-receipt-api';
     }
-    if (clientType === 'member' && (action === 'user.member.bootstrap' || action === 'user.member.profile.save' || action === 'user.member.phone.send' || action === 'user.member.terms.accept' || action === 'user.member.card.open' || action === 'user.member.invitation.claim' || action === 'user.member.oa.check')) {
+    if (['points', 'event', 'calendar'].includes(clientType) && action === 'user.member.monthly-tier-benefits') {
+      return String(config.supabaseUrl || '').replace(/\/$/, '') + '/functions/v1/member-profile-api';
+    }
+    if (clientType === 'member' && (action === 'user.member.bootstrap' || action === 'user.member.monthly-tier-benefits' || action === 'user.member.profile.save' || action === 'user.member.phone.send' || action === 'user.member.terms.accept' || action === 'user.member.card.open' || action === 'user.member.invitation.claim' || action === 'user.member.oa.check')) {
       return String(config.supabaseUrl || '').replace(/\/$/, '') + '/functions/v1/member-profile-api';
     }
     if (clientType === 'calendar' && (action === 'user.calendar.bootstrap' || action === 'user.calendar.date.details')) {
@@ -500,11 +550,16 @@
 
   async function sendRequest(config, clientType, idToken, action, payload) {
     assertLegacyTenantScope();
+    const snapshotStartedAt = Date.now();
     if (isTerminatingAccess) throw clientError('SESSION_REVOKED', '連線已結束，請重新登入。');
     validateConfig(config, clientType);
+    const startingSession = sessions.get(clientType);
+    const currentRequestScope = () => JSON.stringify([config.supabaseUrl, config.supabaseFunctionUrl,
+      config.supabasePublishableKey, window.BusinessContext?.slug || config.business || '', window.BusinessContext?.generation || 0]);
+    const scopeAtStart = currentRequestScope();
     const endpoint = requestEndpoint(config, clientType, action);
     if (!SUPABASE_FUNCTION_PATTERN.test(endpoint) || endpoint.includes('REPLACE_')) {
-      throw clientError('CONFIG_ERROR', '此功能的 Supabase Edge Function URL 尚未設定。');
+      throw clientError('CONFIG_ERROR', '此功能的服務入口尚未設定，請聯絡總管理員。');
     }
     // LINE ID token authenticates identity, but the first membership join also
     // needs a user access token for the server to check the linked member OA.
@@ -514,23 +569,35 @@
       : payload;
     const isWrite = isWriteAction(action);
     const timeoutMs = isWrite ? WRITE_TIMEOUT_MS : isFullBootstrap(clientType, action, payload) ? BOOTSTRAP_TIMEOUT_MS : READ_TIMEOUT_MS;
-    const attempts = isWrite ? 1 : 2;
+    const assertRequestScope = () => {
+      if ((clientType !== 'admin'||idlePage) && !idleAllowsRequest()) throw idleExpiredError();
+      if (sessions.get(clientType) !== startingSession || currentRequestScope() !== scopeAtStart) {
+        throw clientError(isWrite ? 'API_RESPONSE_UNCERTAIN' : 'REQUEST_SCOPE_CHANGED',
+          isWrite ? '商家或登入狀態已變更，無法確認這次操作結果；請先重新整理確認，請勿重複送出。' : '商家或登入狀態已變更，請重新整理後再試。');
+      }
+    };
+    const attempts = isWrite || verifiedJoinPayload?.portalIdle?.operation==='touch' ? 1 : 2;
     const deadline = Date.now() + timeoutMs;
     let lastError;
 
     for (let attempt = 0; attempt < attempts; attempt += 1) {
+      assertRequestScope();
       const remaining = isWrite ? WRITE_TIMEOUT_MS : Math.max(1, deadline - Date.now());
       if (!isWrite && remaining <= 1 && attempt > 0) break;
       try {
         const fetched = await fetchWithTimeout(endpoint, {
           method: 'POST',
+          redirect: 'error',
           headers: {
             'Content-Type': 'application/json',
             'apikey': String(config.supabasePublishableKey)
           },
           cache: 'no-store',
-          body: JSON.stringify({ ...verifiedJoinPayload, action, clientType, idToken })
+          body: JSON.stringify({ ...verifiedJoinPayload, action, clientType, idToken, ...(idlePage||clientType!=='admin'?{portalIdle:verifiedJoinPayload?.portalIdle||idlePage?.marker(action.endsWith('.session.logout')?'end':'check')}: {}) })
         }, remaining, (response) => response.text());
+
+        if (isTerminatingAccess) throw clientError('SESSION_REVOKED', '連線已結束，請重新登入。');
+        assertRequestScope();
 
         let data;
         try { data = JSON.parse(fetched.body); }
@@ -539,16 +606,39 @@
             isWrite ? '無法確認這次操作的回應；資料可能已更新，請先重新整理確認，請勿重複送出。' : '資料服務暫時未正常回應。');
         }
 
-        if (!data || data.ok !== true) {
+        const explicitFailure = data?.ok === false && typeof data.error?.code === 'string' && data.error.code.length > 0;
+        if (!data || typeof data !== 'object' || Array.isArray(data)
+          || (data.ok !== true && !explicitFailure) || (fetched.response.ok === false && data.ok === true)
+          || (data.ok === true && (data.error != null || (isWrite && (!data.data || typeof data.data !== 'object' || Array.isArray(data.data)))))) {
+          throw clientError(isWrite ? 'API_RESPONSE_UNCERTAIN' : 'API_RESPONSE_ERROR',
+            isWrite ? '無法確認這次操作的回應；資料可能已更新，請先重新整理確認，請勿重複送出。' : '資料服務回應格式異常。');
+        }
+        if (explicitFailure) {
           const error = clientError(data && data.error && data.error.code || 'API_ERROR', data && data.error && data.error.message || '資料服務拒絕此請求。');
           error.status = Number(data && data.status || fetched.response.status || 0);
           error.details = data && data.error && data.error.details || null;
-          if (['SESSION_REVOKED', 'SESSION_REPLACED', 'MEMBER_REMOVED', 'SYSTEM_MAINTENANCE'].includes(error.code)) {
-            terminateAccessSession(error.code, error.message);
+          if (['SESSION_REVOKED', 'SESSION_REPLACED', 'MEMBER_REMOVED', 'SYSTEM_MAINTENANCE','PORTAL_IDLE_REQUIRED','PORTAL_IDLE_EXPIRED','PORTAL_IDLE_REVOKED'].includes(error.code)) {
+            const current = sessions.get(clientType);
+            const currentScope = current && JSON.stringify([current.config.supabaseUrl, current.config.supabaseFunctionUrl,
+              current.config.supabasePublishableKey, window.BusinessContext?.slug || current.config.business || '', window.BusinessContext?.generation || 0]);
+            // A late denial belongs to the credential that made the request,
+            // not a newly signed-in identity or a different merchant.
+            if (!current ||
+              (current === startingSession && current.idToken === idToken && currentScope === scopeAtStart)) {
+              if(error.code.startsWith('PORTAL_IDLE_')){
+                if(!idlePage&&clientType==='admin'&&config.business)idlePage=window.MemberSurfaceIdle?.createPage({...config,portalIdleRole:'admin',portalIdlePolicyVersion:2},()=>{});
+                idlePage?.invalidate();terminateAccessSession(clientType==='admin'?'ADMIN_IDLE_EXPIRED':'MEMBER_IDLE_EXPIRED');idlePage?.lock();
+              }
+              else terminateAccessSession(error.code, error.message);
+            }
           }
           throw error;
         }
         if (isTerminatingAccess) throw clientError('SESSION_REVOKED', '連線已結束，請重新登入。');
+        assertRequestScope();
+        if (startingSession && isFullBootstrap(clientType, action, payload)) {
+          sessionDataDeadlines.set(startingSession, { at: nextDataRefreshAt(data.data || {}, snapshotStartedAt) });
+        }
         return data.data || {};
       } catch (error) {
         if (error && error.code && !['REQUEST_TIMEOUT', 'NETWORK_ERROR', 'API_RESPONSE_ERROR'].includes(error.code)) throw error;
@@ -570,6 +660,54 @@
   function isFullBootstrap(clientType, action, payload) {
     if (action === 'admin.bootstrap') return clientType === 'admin' && !Boolean(payload && payload.lazy);
     return ({ member: 'user.member.bootstrap', points: 'user.pointcard.bootstrap', event: 'user.event.bootstrap', calendar: 'user.calendar.bootstrap' })[clientType] === action;
+  }
+
+  function taipeiDay() { return Math.floor((Date.now() + 8 * 3600000) / 86400000); }
+  function nextDataRefreshAt(data = {}, snapshotStartedAt = Date.now()) {
+    let next = (Math.floor((snapshotStartedAt + 8 * 3600000) / 86400000) + 1) * 86400000 - 8 * 3600000;
+    const include = value => { const at = Date.parse(value || ''); if (at > snapshotStartedAt) next = Math.min(next, at); };
+    for (const offer of Array.isArray(data.offers) ? data.offers : []) include(offer?.claim?.expiresAt);
+    // Date-only ticket/card validity is inclusive; the daily boundary handles it.
+    return next;
+  }
+
+  function consumeDataDeadline(session, observed) {
+    // Only consume the snapshot actually refreshed. A new response may have
+    // crossed its own expiry in transit and still needs one catch-up read.
+    if (sessionDataDeadlines.get(session) === observed && observed?.at <= Date.now()) {
+      sessionDataDeadlines.set(session, { at: nextDataRefreshAt() });
+    }
+  }
+
+  function loadLegacyRealtimeAsset() {
+    // Only the legacy branch reaches this loader. A scoped merchant uses the
+    // authenticated revision endpoint, not this shared Realtime connection.
+    if (typeof window.supabase?.createClient === 'function') return Promise.resolve(true);
+    if (realtimeSdkPending) return realtimeSdkPending;
+    const asset = document.getElementById?.('surface-realtime-sdk');
+    if (!asset?.dataset.src || !asset?.dataset.integrity) return Promise.resolve(false);
+    realtimeSdkPending = new Promise(resolve => {
+      const script = document.createElement('script');
+      script.src = asset.dataset.src;
+      script.integrity = asset.dataset.integrity;
+      script.crossOrigin = 'anonymous';
+      script.async = true;
+      const finish = loaded => {
+        window.clearTimeout(deadline);
+        script.removeEventListener('load', onLoad);
+        script.removeEventListener('error', onError);
+        if (!loaded) script.remove();
+        resolve(loaded);
+      };
+      const onLoad = () => finish(typeof window.supabase?.createClient === 'function');
+      const onError = () => finish(false);
+      // timer-policy: deadline; reason=limit failed optional legacy realtime asset download without blocking member views; cleanup=clear on load or error and remove failed script; test=tests/legacy_realtime_asset.test.js
+      const deadline = window.setTimeout(onError, READ_TIMEOUT_MS);
+      script.addEventListener('load', onLoad);
+      script.addEventListener('error', onError);
+      try { document.head.append(script); } catch (_) { onError(); }
+    }).finally(() => { realtimeSdkPending = null; });
+    return realtimeSdkPending;
   }
 
   function realtimeClientFor(config) {
@@ -595,20 +733,27 @@
 
   function subscribeRealtime(config, clientType, onUpdate) {
     validateConfig(config, clientType);
-    if (config.realtimeEnabled === false || typeof onUpdate !== 'function') return () => {};
     const existing = realtimeSubscriptions.get(clientType);
-    if (existing) return existing.unsubscribe;
-    let disposed = false;
+    if (config.realtimeEnabled === false) { existing?.unsubscribe(); return () => {}; }
+    if (typeof onUpdate !== 'function') return () => {};
+    const subscriptionKey = JSON.stringify([config.supabaseUrl, config.supabaseFunctionUrl,
+      config.supabasePublishableKey, config.business || '', sessions.get(clientType)?.idToken || '']);
+    if (existing?.key === subscriptionKey) return existing.unsubscribe;
+    if (existing) existing.unsubscribe();
+    let disposed = false, pageHidden = Boolean(existing?.isPageHidden?.());
     // Broadcast is only an invalidation hint; authorization is checked by the
     // server for the current user, never inferred from an untrusted event.
     let sessionCheckPending = false;
     let sessionCheckQueued = false;
+    let queuedLoginInvalidation = false;
     let sessionCheckGeneration = 0;
     let pendingSessionGeneration = 0;
-    const verifyCurrentLogin = (queueIfPending = true) => {
-      if (disposed || clientType === 'admin' || isTerminatingAccess) return;
+    const verifyCurrentLogin = (queueIfPending = true, allowHidden = false) => {
+      if (disposed || pageHidden || (document.visibilityState === 'hidden' && !allowHidden) ||
+        (typeof navigator !== 'undefined' && navigator.onLine === false) || clientType === 'admin' || isTerminatingAccess) return;
       if (sessionCheckPending) {
         if (queueIfPending || pendingSessionGeneration !== sessionCheckGeneration) sessionCheckQueued = true;
+        if (allowHidden) queuedLoginInvalidation = true;
         return;
       }
       const active = sessions.get(clientType);
@@ -619,8 +764,10 @@
         'user.' + clientType + '.session.status', {}).catch(() => {}).finally(() => {
         sessionCheckPending = false;
         if (sessionCheckQueued && !disposed && !isTerminatingAccess) {
+          const allowHidden = queuedLoginInvalidation;
           sessionCheckQueued = false;
-          verifyCurrentLogin();
+          queuedLoginInvalidation = false;
+          verifyCurrentLogin(true, allowHidden);
         }
       });
     };
@@ -630,9 +777,10 @@
     if (config.business) {
       // Private schemas never subscribe to the shared anonymous event feed.
       // Read an authorized opaque revision; reload full data only on change.
-      let timer, pending = false, queued = false, revision, lastFullAt = -Infinity;
-      let generation = 0, pendingGeneration = 0, refreshing = false, pageHidden = false;
+      let timer, pending = false, queued = false, revision;
+      let generation = 0, pendingGeneration = 0, refreshing = false;
       let failures = 0, probes = 0, refreshes = 0;
+      let dataDay = taipeiDay(), resumed = false, deadlineRefreshPending = false;
       const paused = () => pageHidden || document.visibilityState === 'hidden'
         || (typeof navigator !== 'undefined' && navigator.onLine === false);
       const status = value => {
@@ -655,13 +803,23 @@
         pendingGeneration = generation;
         const stale = () => disposed || paused() || pendingGeneration !== generation;
         const started = Date.now();
+        const reportTechnicianCount = count => {
+          if (clientType==='admin' && active===sessions.get(clientType))
+            emitRealtimeEvent('member-system:technician-review-count',{business:config.business,count,observedAt:started});
+        };
+        const reportMerchantUsage=usage=>{
+          if(clientType==='admin'&&active===sessions.get(clientType))
+            emitRealtimeEvent('member-system:merchant-usage',{business:config.business,usage,observedAt:started});
+        };
         try {
           probes++;
           const action = clientType === 'admin' ? 'admin.sync.status' : 'user.' + clientType + '.sync.status';
           const current = await sendRequest(active.config, clientType, active.idToken, action, {business:config.business});
           if (stale()) return;
           if (typeof current.revision !== 'string' || current.revision.length > 120) throw Error('INVALID_SYNC_REVISION');
-          const changed = revision !== current.revision || Date.now() - lastFullAt >= 120000;
+          const observedDeadline = sessionDataDeadlines.get(active);
+          if (observedDeadline?.at <= Date.now()) deadlineRefreshPending = true;
+          const changed = revision !== current.revision || resumed || dataDay !== taipeiDay() || deadlineRefreshPending;
           if (changed) {
             if (clientType !== 'admin') await window.BusinessContext?.refresh?.(active.config);
             if (stale()) return;
@@ -670,21 +828,29 @@
             refreshing = true;
             await onUpdate({clientType,eventTypes:[],reasons:['revision-changed']});
             if (stale()) return;
-            revision = current.revision; lastFullAt = Date.now(); refreshes++;
+            revision = current.revision; refreshes++;
+            dataDay = taipeiDay(); resumed = false; deadlineRefreshPending = false;
+            // A bootstrap alone is insufficient: retain recovery until the
+            // complete consumer projection succeeds.
+            consumeDataDeadline(active, observedDeadline);
           }
+          reportTechnicianCount(current.pendingTechnicianReviewCount);
+          if(Object.hasOwn(current,'merchantUsage'))reportMerchantUsage(current.merchantUsage);
           failures = 0; status('SUBSCRIBED');
           emitRealtimeEvent('member-system:sync-metrics', {clientType,transport:'authenticated-revision',durationMs:Date.now()-started,changed,probes,refreshes});
         } catch (error) {
           if (!stale() && error?.code === 'FEATURE_DISABLED' && clientType !== 'admin') {
             try { await window.BusinessContext?.refresh?.(active.config); } catch (_) {}
           }
-          if (!stale()) { failures++; status('CHANNEL_ERROR'); }
+          if (!stale()) {
+            if (error?.status===401||error?.status===403) {reportTechnicianCount(null);reportMerchantUsage(null);}
+            failures++; status('CHANNEL_ERROR');
+          }
         }
         finally {
           pending = false; refreshing = false;
           if (!disposed && !paused()) {
-            const healthyDelay = clientType === 'admin' ? 3000 : 10000;
-            const next = queued ? 0 : failures ? Math.min(60000,10000 * 2 ** Math.min(failures,3)) : healthyDelay;
+            const next = queued ? 0 : Math.min(60000,30000 * 2 ** Math.min(failures,3));
             queued = false; schedule(next);
           }
         }
@@ -698,6 +864,7 @@
         } else schedule(0);
       };
       const suspend = () => {
+        resumed = true;
         generation++;
         if (pending) queued = true;
         if (timer !== undefined) window.clearTimeout(timer);
@@ -722,13 +889,14 @@
         realtimeSubscriptions.delete(clientType); realtimeStatuses.delete(clientType);
         emitRealtimeEvent('member-system:realtime-status', {clientType,status:'CLOSED'});
       };
-      realtimeSubscriptions.set(clientType,{unsubscribe}); status('SYNCING'); schedule(0);
+      realtimeSubscriptions.set(clientType,{unsubscribe,key:subscriptionKey,isPageHidden:()=>pageHidden}); status('SYNCING'); schedule(0);
       return unsubscribe;
     }
     if (!client) {
       // When the Realtime SDK/CDN is unavailable, keep member data synchronized
       // through the existing authenticated bootstrap instead of requiring reload.
       let pending = false;
+      let upgraded = null;
       const refresh = () => {
         if (disposed || document.visibilityState === 'hidden' ||
           (typeof navigator !== 'undefined' && navigator.onLine === false)) return;
@@ -749,6 +917,7 @@
       window.addEventListener('pageshow', onResume);
       window.addEventListener('online', onResume);
       const unsubscribe = () => {
+        if (upgraded) { upgraded(); return; }
         if (disposed) return;
         disposed = true;
         if (interval !== undefined) window.clearInterval(interval);
@@ -757,7 +926,18 @@
         window.removeEventListener('online', onResume);
         realtimeSubscriptions.delete(clientType);
       };
-      realtimeSubscriptions.set(clientType, { unsubscribe });
+      realtimeSubscriptions.set(clientType, { unsubscribe, key: subscriptionKey });
+      if (document.getElementById?.('surface-realtime-sdk')) {
+        const session = sessions.get(clientType);
+        void loadLegacyRealtimeAsset().then(ready => {
+          // Leave the fallback attached if the optional library failed or the
+          // page changed account while downloading.
+          if (!ready || disposed || sessions.get(clientType) !== session ||
+            realtimeSubscriptions.get(clientType)?.unsubscribe !== unsubscribe || !realtimeClientFor(config)) return;
+          unsubscribe();
+          upgraded = subscribeRealtime(config, clientType, onUpdate);
+        }).catch(() => {});
+      }
       return unsubscribe;
     }
 
@@ -767,10 +947,12 @@
     let lastRefreshAt = -Infinity;
     let subscribedOnce = false;
     let safetySyncTimer;
+    let deadlineRefreshPending = false;
+    let channel = null, channelGeneration = 0, removingChannel = null;
     const SAFETY_SYNC_MS = 30000;
     const queuedEventTypes = new Set();
     const queuedReasons = new Set();
-    const isPaused = () => (document.visibilityState === 'hidden')
+    const isPaused = () => pageHidden || (document.visibilityState === 'hidden')
       || (typeof navigator !== 'undefined' && navigator.onLine === false);
 
     // Realtime, reconnect and page-resume signals share one refresh queue.
@@ -792,6 +974,9 @@
       queued = false;
       pending = true;
       lastRefreshAt = Date.now();
+      const active = sessions.get(clientType);
+      const observedDeadline = sessionDataDeadlines.get(active);
+      if (observedDeadline?.at <= Date.now()) deadlineRefreshPending = true;
       const context = Object.freeze({
         clientType,
         eventTypes: Object.freeze([...queuedEventTypes]),
@@ -801,6 +986,11 @@
       queuedReasons.clear();
       Promise.resolve().then(() => {
         if (!disposed) return onUpdate(context);
+      }).then(() => {
+        if (!disposed && sessions.get(clientType) === active) {
+          deadlineRefreshPending = false;
+          consumeDataDeadline(active, observedDeadline);
+        }
       }).catch(() => {}).finally(() => {
         pending = false;
         if (queued && !disposed) schedule(0);
@@ -808,48 +998,93 @@
     };
     const onVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
+        connectChannel();
         verifyCurrentLogin(false);
         schedule(0, { reason: 'visibility' });
       } else sessionCheckGeneration += 1;
     };
     const onPageShow = (event) => {
+      pageHidden = false;
+      connectChannel();
       if (event?.persisted) sessionCheckGeneration += 1;
       verifyCurrentLogin(false);
       schedule(0, { reason: event && event.persisted ? 'bfcache' : 'pageshow' });
     };
     const onOnline = () => {
+      connectChannel();
       verifyCurrentLogin(false);
       schedule(0, { reason: 'online' });
     };
-    // Safety net for lost Realtime messages or a disconnected mobile WebSocket.
-    // It refreshes only while the application is visible; background LIFF tabs do
-    // not poll. The normal Realtime path still invalidates immediately.
+    const suspendChannel = () => {
+      sessionCheckGeneration += 1;
+      if (timer !== undefined) window.clearTimeout(timer);
+      timer = undefined;
+      disconnectChannel();
+    };
+    const onPageHide = () => { pageHidden = true; suspendChannel(); };
+    function disconnectChannel(reconnect = true) {
+      const previous = channel;
+      channel = null; channelGeneration += 1;
+      if (!previous) return;
+      if (!disposed) {
+        realtimeStatuses.set(clientType, 'SUSPENDED');
+        emitRealtimeEvent('member-system:realtime-status', { clientType, status: 'SUSPENDED' });
+      }
+      try {
+        const removal = Promise.allSettled([realtimeChannelRemovals.get(client), client.removeChannel(previous)]);
+        realtimeChannelRemovals.set(client, removal); removingChannel = removal;
+        void removal.then(() => {
+          if (realtimeChannelRemovals.get(client) === removal) realtimeChannelRemovals.delete(client);
+          if (removingChannel === removal) removingChannel = null;
+          if (reconnect) connectChannel();
+        }).catch(() => {});
+      } catch (_) {}
+    }
+    // Keep login verification independent of data invalidation. Healthy sockets
+    // deliver data events; a disconnected socket uses visible-page recovery.
+    // A known ticket expiry/day deadline is also an actual state transition.
     // setInterval is native in the deployed browser; unit-test timer shims only
     // implement setTimeout and should not count the independent reconciliation clock.
     if (typeof window.setInterval === 'function') {
       safetySyncTimer = window.setInterval(() => {
         if (!disposed && !isPaused()) {
           verifyCurrentLogin(false);
-          schedule(0, { reason: 'periodic-reconcile' });
+          const active = sessions.get(clientType);
+          if (realtimeStatuses.get(clientType) !== 'SUBSCRIBED' || deadlineRefreshPending || sessionDataDeadlines.get(active)?.at <= Date.now()) schedule(0, { reason: 'periodic-reconcile' });
         }
       }, SAFETY_SYNC_MS);
     }
     document.addEventListener('visibilitychange', onVisibilityChange);
     window.addEventListener('pageshow', onPageShow);
     window.addEventListener('online', onOnline);
+    window.addEventListener('offline', suspendChannel);
+    window.addEventListener('pagehide', onPageHide);
 
-    const channel = client
-      .channel(`member-system-${clientType}`)
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'realtime_events' }, (payload) => {
+    function connectChannel() {
+      if (disposed || isPaused() || channel) return;
+      const removal = realtimeChannelRemovals.get(client);
+      if (removal) {
+        if (removingChannel !== removal) {
+          removingChannel = removal;
+          void removal.then(() => { removingChannel = null; connectChannel(); }).catch(() => {});
+        }
+        return;
+      }
+      const generation = ++channelGeneration;
+      try {
+      channel = client.channel(`member-system-${clientType}-${++realtimeChannelSequence}`);
+      channel.on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'realtime_events' }, (payload) => {
+        if (disposed || generation !== channelGeneration) return;
         const row = payload && payload.new && typeof payload.new === 'object' ? payload.new : {};
         const scope = String(row.scope || '');
         if (scope !== 'all' && scope !== clientType) return;
         const eventType = String(row.event_type || '');
         emitRealtimeEvent('member-system:realtime-invalidation', { clientType, scope, eventType });
-        if (eventType === 'member.login.replaced') verifyCurrentLogin();
+        if (eventType === 'member.login.replaced') verifyCurrentLogin(true, true);
         else schedule(650, { reason: 'realtime', eventType });
       })
       .subscribe((status) => {
+        if (disposed || generation !== channelGeneration) return;
         const nextStatus = String(status || '');
         realtimeStatuses.set(clientType, nextStatus);
         emitRealtimeEvent('member-system:realtime-status', { clientType, status: nextStatus });
@@ -863,6 +1098,14 @@
           schedule(0, { reason: 'reconnect' });
         } else subscribedOnce = true;
       });
+      } catch (_) {
+        disconnectChannel(false);
+        realtimeStatuses.set(clientType, 'CHANNEL_ERROR');
+        emitRealtimeEvent('member-system:realtime-status', { clientType, status: 'CHANNEL_ERROR' });
+        schedule(0, { reason: 'realtime-disconnected' });
+      }
+    }
+    connectChannel();
 
     const unsubscribe = () => {
       if (disposed) return;
@@ -875,12 +1118,14 @@
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('pageshow', onPageShow);
       window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', suspendChannel);
+      window.removeEventListener('pagehide', onPageHide);
       realtimeSubscriptions.delete(clientType);
       realtimeStatuses.delete(clientType);
       emitRealtimeEvent('member-system:realtime-status', { clientType, status: 'CLOSED' });
-      try { Promise.resolve(client.removeChannel(channel)).catch(() => {}); } catch (_) {}
+      disconnectChannel();
     };
-    realtimeSubscriptions.set(clientType, { unsubscribe });
+    realtimeSubscriptions.set(clientType, { unsubscribe, key: subscriptionKey, isPageHidden: () => pageHidden });
     return unsubscribe;
   }
 
@@ -934,6 +1179,9 @@
 
   function terminateAccessSession(code, message) {
     if (isTerminatingAccess) return;
+    idleLocked = ['MEMBER_IDLE_EXPIRED','ADMIN_IDLE_EXPIRED'].includes(code);
+    if (code==='MEMBER_IDLE_EXPIRED') void stopPresence('logout', true);
+    idlePage?.stop();
     isTerminatingAccess = true;
     if (typeof window.CustomEvent === 'function' && typeof window.dispatchEvent === 'function') window.dispatchEvent(new window.CustomEvent('member:access-ended', { detail: { code } }));
     document.querySelectorAll?.('[role=dialog], #memberView, #pointsView, #eventView, #calendarView, #bookingView, #adminView').forEach(node => node.classList.add('hidden'));
@@ -947,6 +1195,8 @@
     sessions.clear();
     clearPresenceHeartbeat();
     if (presenceContext) presenceContext.closed = true;
+
+    if (idleLocked) return;
 
     const isRevoked = ['SESSION_REVOKED', 'SESSION_REPLACED', 'MEMBER_REMOVED'].includes(code);
     const notice = isRevoked
@@ -975,15 +1225,21 @@
   }
 
   async function logout() {
+    const idleEnd=idlePage?.marker('end');
+    idlePage?.invalidate();
+    idlePage = null;
     try {
       const active = [...sessions.entries()].find(([_, value]) => value && value.idToken);
       if (active && active[0] !== 'admin') {
         const [surface, value] = active;
         try {
           await sendRequest(value.config, surface, value.idToken,
-            'user.' + surface + '.session.logout', {});
+            'user.' + surface + '.session.logout', {portalIdle:idleEnd});
         } catch (_) {}
       }
+      // Configured ordinary admin logout ends only its role-scoped idle
+      // marker; the separate member single-device logout stays untouched.
+      if(active&&active[0]==='admin'&&idleEnd){const [,value]=active;try{await sendRequest(value.config,'admin',value.idToken,'admin.session.logout',{portalIdle:idleEnd});}catch(_){}}
       try { await withTimeout(stopPresence('logout', true), 1200, '上下線紀錄逾時。'); } catch (_) {}
       try { window.localStorage.removeItem(LOGIN_REGISTERED_KEY); window.localStorage.removeItem(LOGIN_BROWSER_KEY); } catch (_) {}
       sessions.clear();
@@ -1004,6 +1260,15 @@
       const entry = new URL('/member/', window.location.href);
       entry.searchParams.set('business', business);
       url = entry.href;
+    }
+    // Only carry a fixed first-party entry key, never a URL, LIFF ID, or
+    // the originating page's query string/authentication data.
+    const surface = /^\/(booking|points|event|calendar)(?:\/|\/index\.html)?$/.exec(new URL(window.location.href).pathname)?.[1];
+    if (surface) {
+      window.BusinessContext?.rememberMemberJoin?.(surface, config?.business);
+      const join = new URL(url);
+      join.searchParams.set('joinFrom', surface);
+      url = join.href;
     }
     if (window.liff && typeof window.liff.openWindow === 'function') {
       window.liff.openWindow({ url, external: false });
@@ -1049,7 +1314,7 @@
   purgeLegacySyncCache();
 
   window.MemberSystem = Object.freeze({
-    bindDialogKeyboard, clientError, loadConfig, validateConfig, signIn, getSession, request,
+    bindDialogKeyboard, clientError, startMemberPresence, startSurfacePresence, loadConfig, validateConfig, initializeLine, signIn, getSession, request,
     subscribeRealtime, getRealtimeStatus, logout, terminateAccessSession, openMemberJoin, formatDate, formatDateTime, initials
   });
 })();

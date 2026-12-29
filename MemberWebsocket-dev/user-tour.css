@@ -194,3 +194,43 @@
 
 .member-tour-dismiss { display:block; margin:0 0 8px auto; border:0; padding:8px 12px; min-height:40px; color:var(--theme-text); background:var(--theme-surface-muted); border-radius:8px;cursor:pointer; }
 @media (max-width:620px) { .member-tour-dialog { max-height:45dvh;padding:16px; } .member-tour-dialog > p:not(.member-tour-progress) {margin:8px 0 12px;line-height:1.5;} }
+
+ .member-tour-dialog [hidden] {display:none!important;}
+.member-tour-dialog {box-sizing:border-box;max-width:var(--member-tour-visible-width,100vw);max-height:min(72dvh,500px,var(--member-tour-visible-height,100vh));}
+@media(max-width:620px){.member-tour-dialog{max-height:min(45dvh,var(--member-tour-visible-height,100vh));}}
+.member-tour-dialog.member-tour-practice {box-sizing:border-box;width:min(620px,var(--member-tour-visible-width,calc(100vw - 32px)));max-height:min(82dvh,var(--member-tour-visible-height,calc(100dvh - 40px)));overscroll-behavior:contain;}
+.member-practice-body {display:grid;gap:12px;margin-block:12px;}
+.member-practice-field {min-inline-size:0;margin:0;padding:12px;border:1px solid var(--theme-border-strong,#6d807a);border-radius:12px;display:flex;flex-wrap:wrap;gap:8px;}
+.member-practice-field legend {padding-inline:5px;font-weight:700;}
+.member-practice-field label {display:flex;align-items:center;gap:8px;flex:1;min-width:0;}
+.member-practice-field select,.member-practice-field input:not([type=checkbox]) {box-sizing:border-box;min-width:0;width:100%;padding:10px;min-height:44px;color:var(--theme-text,#17352e);background:var(--theme-surface,#fffdf8);border:1px solid var(--theme-border-strong,#6d807a);border-radius:8px;font:inherit;}
+.member-practice-field input[type=checkbox] {width:22px;height:22px;flex:none;}
+.member-practice-choice,.member-practice-actions button {min-height:44px;white-space:normal;overflow-wrap:anywhere;}
+.member-practice-choice {flex:1 1 130px;min-width:0;}
+.member-practice-choice[aria-pressed=true]{outline:3px solid var(--theme-focus-ring,#a14a36);outline-offset:1px;font-weight:800;}
+.member-practice-example,.member-practice-review {padding:12px;border-radius:10px;color:var(--theme-text,#17352e);background:var(--theme-surface-muted,#f2f5f3);overflow-wrap:anywhere;}
+.member-practice-review li {margin-left:16px;}
+.member-practice-error {margin:0;color:var(--theme-danger,#a12424);font-weight:700;}
+.member-practice-error:empty{display:none;}
+.member-practice-actions{display:flex;flex-wrap:wrap;gap:10px;}
+.member-practice-actions button{flex:1 1 110px;}
+.member-tour-practice :focus-visible{outline:3px solid var(--theme-focus-ring,#a14a36);outline-offset:2px;}
+.member-tour-practice [hidden]{display:none!important;}
+.member-practice-field .member-practice-picker{display:grid;width:100%;grid-template-columns:repeat(auto-fit,minmax(min(100%,90px),1fr));gap:8px;padding:10px;border-radius:10px;background:var(--theme-surface-muted,#f2f5f3);}
+.member-practice-picker label{display:grid;min-width:0;gap:5px;}
+.member-practice-picker button,.member-practice-field .date-picker-trigger{min-height:44px;white-space:normal;overflow-wrap:anywhere;}
+.member-practice-field .date-picker-trigger{width:100%;}
+@media(max-width:480px){.member-tour-dialog.member-tour-practice{padding:16px;}}
+
+/* Native read-only teaching hint in the original document flow. */
+.member-tour-dialog.member-native-inline { position: relative; inset: auto; width: 100%; max-height: none; box-sizing: border-box; margin: 12px 0; overflow: visible; box-shadow: none; }
+
+/* Inline practice notices sit in the ordinary page flow, never above the
+   original feature dialogs (event, member or point-card confirmation). */
+#nativePagePracticeNotice.member-tour-dialog.member-native-inline {
+  z-index: auto;
+  max-width: 100%;
+}
+#nativePagePracticeNotice.member-tour-dialog::before { display:none; }
+#nativePagePracticeNotice ol { margin: 0 0 12px; padding-inline-start: 1.3em; line-height: 1.55; }
+#nativePagePracticeNotice li + li { margin-block-start: 5px; }

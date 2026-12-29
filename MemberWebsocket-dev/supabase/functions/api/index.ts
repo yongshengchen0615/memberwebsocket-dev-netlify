@@ -1,7 +1,14 @@
-import { businessEnv, businessContext, businessFetch as fetch, businessHandler, deploymentAdminChannelId } from '../_shared/business-runtime.ts';
+import { completeBookingServiceTypes, compactBookingConditionNames } from "../_shared/booking-condition-category-labels.mjs";
+import { operatorOfferFeature, saveOperatorOfferRules } from '../_shared/operator-offer-rules.mjs';
+import { PlatformError } from '../_shared/platform-policy.mjs';
+import { adminPointSettingsClient, isExpiredCard, mapTicketTemplate } from '../_shared/admin-point-settings.mjs';
+import { businessEnv, businessContext, businessFetch as fetch, businessHandler, deploymentAdminChannelId, memberSystemFooter, withNativeGrantNotice } from '../_shared/business-runtime.ts';
 import { syncRevision } from '../_shared/sync-revision.mjs';
+import { loadAdminOverviewStats } from '../_shared/admin-overview-stats.mjs';
 import { removeMember } from "../_shared/member-removal.ts";
-import { tierVisibility, loadVisibilityPolicy } from "../_shared/tier-visibility.ts";
+import { tierVisibility, tierEligible, loadVisibilityPolicy, shouldPreviewUnissuedHigherTierTicket } from "../_shared/tier-visibility.ts";
+
+import { AUTO_ACCENT, offerAccentMode, offerTierStyleKey, resolveOfferAccent } from "../_shared/offer-accent.mjs";
 import { bookingTicketUsageError, ticketBookingId } from "../_shared/booking-ticket-usage.ts";
 import { loadBookingBenefits } from "../_shared/booking-benefits.ts";
 import { loadMemberBookingSelections, contextsForTicket } from "../_shared/booking-selection-context.ts";
@@ -22,7 +29,7 @@ const MAX_REQUEST_BYTES = 40_000;
 const READ_LIMIT = 90;
 const WRITE_LIMIT = 30;
 const TIER_KEYS = ["general", "silver", "gold", "platinum"] as const;
-const TIER_LABELS: Record<string,string> = { general:"一般會員",silver:"銀級會員",gold:"金級會員",platinum:"白金會員" };
+const TIER_LABELS: Record<string,string> = { general:"銅級會員",silver:"銀級會員",gold:"金級會員",platinum:"白金會員" };
 const STYLE_KEYS = ["forest","midnight","ocean","sunset","lavender","rose","gold","platinum","mint","cherry"] as const;
 const POINT_CARD_STYLE_KEYS = ["citrus","coral","lagoon","skyline","violet","berry","cocoa","lime","denim","peach"] as const;
 const LEGACY_POINT_CARD_STYLE_MAP: Record<string,string> = { forest:"lagoon",midnight:"skyline",ocean:"denim",sunset:"coral",lavender:"violet",rose:"berry",gold:"citrus",platinum:"cocoa",mint:"lime",cherry:"peach" };
@@ -61,8 +68,10 @@ const WRITE_ACTIONS = new Set([
   "admin.tickets.save",
   "admin.tickets.delete",
   "admin.event-tickets.save",
+  "admin.event-tickets.rules.save",
   "admin.event-tickets.delete",
   "admin.calendar-items.save",
+  "admin.calendar-items.rules.save",
   "admin.calendar-items.delete",
   "admin.calendar-items.batch",
   "admin.stamps.add",
@@ -147,12 +156,22 @@ function mapDatabaseError(error: unknown): ApiError {
   if (bookingError) return bookingError as ApiError;
   const message = String((error as { message?: string })?.message || "");
   const rules: Array<[string, number, string, string]> = [
+    ["OPERATOR_ACTION_FORBIDDEN",403,"OPERATOR_ACTION_FORBIDDEN","你沒有會員 360 直接發放活動票券的權限。"],
+    ["BUSINESS_FORBIDDEN",403,"BUSINESS_FORBIDDEN","無法對此商家發放活動票券。"],
+    ["PLATFORM_REQUEST_CONFLICT",409,"PLATFORM_REQUEST_CONFLICT","同一次發放的資料已變更，請先確認票券紀錄。"],
+    ["PLATFORM_DIRECT_EVENT_TICKET_NOT_FOUND",404,"PLATFORM_DIRECT_EVENT_TICKET_NOT_FOUND","找不到這間商家的活動票券。"],
+    ["PLATFORM_DIRECT_EVENT_TICKET_CLOSED",409,"PLATFORM_DIRECT_EVENT_TICKET_CLOSED","這張活動票券目前未開放發放。"],
+    ["PLATFORM_QUOTA_EXCEEDED",409,"PLATFORM_QUOTA_EXCEEDED","已達總管理員設定的數量上限，請調整已啟用項目或聯絡總管理員。"],
+    ["EVENT_TICKET_TYPE_DISABLED",403,"EVENT_TICKET_TYPE_DISABLED","總管理員目前未開放此活動票券類型。"],
+    ["PLATFORM_LOTTERY_DISABLED",403,"PLATFORM_LOTTERY_DISABLED","此商家未開放抽獎券，優惠券仍可使用。"],
+    ["PLATFORM_ENTITLEMENTS_UNAVAILABLE",503,"PLATFORM_ENTITLEMENTS_UNAVAILABLE","暫時無法確認商家功能配額，請稍後再試。"],
     ["BOOKING_CONFLICT",409,"BOOKING_CONFLICT","預約已被更新，請重新載入票券後再選擇。"],
     ["RECEIPT_NOT_PENDING",409,"RECEIPT_NOT_PENDING","快照已審核或不再等待審核，無法取消票券。"],
     ["RECEIPT_NOT_OWNED",403,"RECEIPT_NOT_OWNED","不可操作其他會員的快照。"],
     ["BOOKING_NOT_EDITABLE",409,"BOOKING_NOT_EDITABLE","這筆預約已結算或不能修改票券，請更新資料。"],
     ["BOOKING_BENEFIT_ALREADY_USED",409,"BOOKING_BENEFIT_ALREADY_USED","已核銷的票券不能再增減。"],
     ["BOOKING_BENEFIT_NOT_AVAILABLE",409,"BOOKING_BENEFIT_NOT_AVAILABLE","其中一張票券已失效，請更新票券資料。"],
+    ["TIER_TICKET_SELECTION_LIMIT_EXCEEDED",409,"TIER_TICKET_SELECTION_LIMIT_EXCEEDED","已達會員階級每筆預約可使用的票券總張數，請減少勾選。"],
     ["BOOKING_POINT_TICKET_LIMIT_EXCEEDED",409,"BOOKING_POINT_TICKET_LIMIT_EXCEEDED","超過本次集點卡票券使用上限。"],
     ["BOOKING_EVENT_TICKET_LIMIT_EXCEEDED",409,"BOOKING_EVENT_TICKET_LIMIT_EXCEEDED","超過活動票券每日使用上限。"],
     ["POINT_TICKET_INSUFFICIENT_POINTS",409,"POINT_TICKET_INSUFFICIENT_POINTS","可用點數不足，請減少選用票券。"],
@@ -183,11 +202,18 @@ function mapDatabaseError(error: unknown): ApiError {
     ["TICKET_TEMPLATE_DELETE_NOT_FOUND",404,"TICKET_TEMPLATE_DELETE_NOT_FOUND","找不到指定的集點卡票券。"],
     ["INVALID_TICKET_TEMPLATE_VERSION",400,"INVALID_TICKET_TEMPLATE_VERSION","票券資料版本無效，請重新整理。"],
     ["TICKET_TEMPLATE_NOT_FOUND",400,"TICKET_TEMPLATE_NOT_FOUND","選取的票券不存在。"],
+    ["POINT_TICKET_DAILY_LIMIT_REACHED",409,"POINT_TICKET_DAILY_LIMIT_REACHED","當日集點卡票券已達使用上限，請更新後再試。"],
     ["EVENT_TICKET_DAILY_LIMIT_REACHED",409,"EVENT_TICKET_DAILY_LIMIT_REACHED","今日活動票券使用張數已達上限，請於明日再使用。"],
     ["EVENT_TICKET_NOT_AVAILABLE",409,"EVENT_TICKET_NOT_AVAILABLE","這張活動票券目前無法使用。"],
     ["EVENT_NOT_STARTED",409,"EVENT_NOT_STARTED","活動尚未開始。"],
     ["EVENT_ENDED",409,"EVENT_ENDED","活動已結束。"],
-    ["EVENT_QUOTA_REACHED",409,"EVENT_QUOTA_REACHED","活動票券已達發放上限。"],
+    ["EVENT_QUOTA_REACHED",409,"EVENT_QUOTA_REACHED","活動使用名額已額滿。"],
+    ["EVENT_TICKET_EXPIRED",409,"EVENT_TICKET_EXPIRED","這張活動票券已超過獲得後使用期限。"],
+    ["EVENT_VALIDITY_LOCKED",409,"EVENT_VALIDITY_LOCKED","此活動已有已發放票券，不能修改使用期限規則；請建立新活動。"],
+    ["EVENT_TICKET_EXPIRY_IMMUTABLE",409,"EVENT_TICKET_EXPIRY_IMMUTABLE","已發放票券的到期時間不可重設。"],
+    ["EVENT_USAGE_QUOTA_REACHED",409,"EVENT_USAGE_QUOTA_REACHED","本活動的使用名額已額滿，票券仍會保留在帳戶中。"],
+    ["EVENT_USAGE_QUOTA_BELOW_USED_COUNT",409,"EVENT_USAGE_QUOTA_BELOW_USED_COUNT","使用上限不得小於已使用數量。"],
+    ["EVENT_TICKET_ISSUANCE_ONLY",409,"EVENT_TICKET_ISSUANCE_ONLY","活動票券由系統發放，不需要另行領取。"],
     ["REFERRAL_TICKET_AUTO_ONLY",409,"REFERRAL_TICKET_AUTO_ONLY","好友邀請票券只能在好友邀請綁定成功後由系統發放。"],
     ["MEMBERSHIP_JOIN_TICKET_AUTO_ONLY",409,"MEMBERSHIP_JOIN_TICKET_AUTO_ONLY","加入會員票券只能在會員完成加入時由系統發放。"],
     ["event_tickets_one_active_referral_idx",409,"REFERRAL_REWARD_ALREADY_ACTIVE","同時間只能啟用一個好友邀請票券。"],
@@ -222,6 +248,9 @@ function mapDatabaseError(error: unknown): ApiError {
     ["INVALID_REQUIRED_SERVICE_IDS",400,"INVALID_REQUIRED_SERVICE_IDS","票券指定的預約項目無效，請重新選擇。"],
     ["INVALID_REQUIRED_SERVICE_GROUPS",400,"INVALID_REQUIRED_SERVICE_GROUPS","票券預約組合無效，請重新設定。"],
     ["INVALID_BOOKING_AMOUNT_RULE",400,"INVALID_BOOKING_AMOUNT_RULE","活動票券金額門檻設定不正確。"],
+    ["INVALID_BOOKING_PARTY_SIZE_RULE",400,"INVALID_BOOKING_PARTY_SIZE_RULE","預約人數條件不正確。"],
+    ["BOOKING_BENEFIT_PARTY_SIZE_REQUIRED",409,"BOOKING_BENEFIT_PARTY_SIZE_REQUIRED","預約人數不符合活動使用條件。"],
+    ["BOOKING_ACTIVITY_REQUIREMENT_NOT_MET",409,"BOOKING_ACTIVITY_REQUIREMENT_NOT_MET","預約不符合會員活動的使用條件。"],
     ["BOOKING_BENEFIT_AMOUNT_REQUIRED",409,"BOOKING_BENEFIT_AMOUNT_REQUIRED","本次一般預約金額未達活動票券的最低門檻。"],
     ["BOOKING_SERVICE_IN_USE",409,"BOOKING_SERVICE_IN_USE","此預約項目仍被票券使用條件引用，請先移除票券限制。"],
     ["INVALID_CALENDAR_BATCH",400,"INVALID_CALENDAR_BATCH","日曆批次操作必須是 1–20 筆。"],
@@ -230,7 +259,7 @@ function mapDatabaseError(error: unknown): ApiError {
   for (const [needle,status,code,userMessage] of rules) {
     if (message.includes(needle)) return new ApiError(status,code,userMessage);
   }
-  return new ApiError(500,"DATABASE_ERROR","資料庫暫時無法完成操作。");
+  return new ApiError(500,"DATABASE_ERROR","目前無法確認操作結果，請先查看紀錄，避免重複操作。");
 }
 
 function presenceActionInfo(action: string): { clientType: ClientType; surface: string; event: "online"|"offline"|"heartbeat" } | null {
@@ -267,7 +296,7 @@ function clientTypeForAction(action: string): ClientType {
   if (action === "user.calendar.bootstrap" || action === "user.calendar.date.details") return "calendar";
   if (action === "user.booking.benefits" || action === "user.booking.event-ticket.claim") return "booking";
   if (action.startsWith("admin.")) return "admin";
-  throw new ApiError(404,"ACTION_NOT_FOUND","不支援的 API action。");
+  throw new ApiError(404,"ACTION_NOT_FOUND","目前不支援此操作，請重新整理後再試。");
 }
 
 async function channelIdFor(clientType: ClientType): Promise<string> {
@@ -288,9 +317,18 @@ async function channelIdFor(clientType: ClientType): Promise<string> {
     admin: "2010791619",
   };
   let value: string;
-  if (clientType === "admin" && !businessContext()?.adminCustomLineReady) {
-    try { value = await deploymentAdminChannelId(); }
-    catch { throw new ApiError(503,"LINE_CONFIG_UNAVAILABLE","無法確認本環境一般管理員 LINE 設定。"); }
+  // The outer business router has already verified the selected tenant's
+  // LINE ID token and owner before entering this scoped API handler. Reuse
+  // ONLY that server-verified audience for the API contract's second check.
+  // Unscoped/account-level admin sign-in retains the deployment-pinned channel.
+  if (clientType === "admin") {
+    const context = businessContext();
+    const verified = context?.verifiedAdmin?.actor && context?.verifiedAdminChannelId;
+    if (verified) value = verified;
+    else {
+      try { value = await deploymentAdminChannelId(); }
+      catch { throw new ApiError(503,"LINE_CONFIG_UNAVAILABLE","無法確認本環境一般管理員 LINE 設定。"); }
+    }
   } else {
     value = env(keys[clientType]) || defaults[clientType];
   }
@@ -298,7 +336,7 @@ async function channelIdFor(clientType: ClientType): Promise<string> {
   return value;
 }
 
-async function verifyLineIdToken(idToken: string, clientType: ClientType, allowLoginClaim = false): Promise<{ lineUserId: string; displayName: string; issuedAtMs: number }> {
+async function verifyLineIdToken(idToken: string, clientType: ClientType, allowLoginClaim = false): Promise<{ lineUserId: string; displayName: string; issuedAtMs: number; pictureUrl: string }> {
   return await verifyLineIdTokenContract({
     idToken,
     expectedChannelId: await channelIdFor(clientType),
@@ -311,7 +349,7 @@ async function verifyLineIdToken(idToken: string, clientType: ClientType, allowL
 function dbClient(): SupabaseClient {
   const url = env("SUPABASE_URL");
   const key = env("SUPABASE_SERVICE_ROLE_KEY");
-  if (!url || !key) throw new ApiError(503,"SUPABASE_CONFIG_MISSING","Supabase server 設定尚未完成。");
+  if (!url || !key) throw new ApiError(503,"SUPABASE_CONFIG_MISSING","服務尚未完成設定，請聯絡管理員。");
   return createClient(url,key,{ auth: { persistSession: false, autoRefreshToken: false } });
 }
 
@@ -344,6 +382,11 @@ function requireAccent(value: unknown): string {
   const color = asText(value,20);
   if (!/^#[0-9a-f]{6}$/i.test(color)) throw new ApiError(400,"INVALID_ACCENT","識別色格式不正確。");
   return color.toLowerCase();
+}
+
+function requireOfferAccent(value: unknown): string {
+  const accent = asText(value,40).toLowerCase();
+  return accent === AUTO_ACCENT ? accent : requireAccent(accent);
 }
 
 function safeStyle(value: unknown): string {
@@ -494,7 +537,7 @@ async function consumeRateLimit(supabase: SupabaseClient, principal: string, act
   if (!data) throw new ApiError(429,"RATE_LIMITED","請求過於密集，請稍後再試。");
 }
 
-async function ensureMember(supabase: SupabaseClient, identity: { lineUserId: string; displayName: string }): Promise<any> {
+async function ensureMember(supabase: SupabaseClient, identity: { lineUserId: string; displayName: string; pictureUrl?: string }): Promise<any> {
   let { data: member, error } = await supabase.from("members").select("*").eq("line_user_id",identity.lineUserId).maybeSingle();
   if (error) throw mapDatabaseError(error);
   if (!member) {
@@ -502,6 +545,7 @@ async function ensureMember(supabase: SupabaseClient, identity: { lineUserId: st
     const inserted = await supabase.from("members").insert({
       line_user_id: identity.lineUserId,
       display_name: identity.displayName,
+      line_picture_url: identity.pictureUrl || null,
       member_code: memberCode,
       last_login_at: new Date().toISOString(),
     }).select("*").single();
@@ -512,14 +556,16 @@ async function ensureMember(supabase: SupabaseClient, identity: { lineUserId: st
     } else member = inserted.data;
   } else {
     const patch: Json = { last_login_at: new Date().toISOString() };
-    if (identity.displayName && identity.displayName !== member.display_name) patch.display_name = identity.displayName;
+    if (identity.displayName && identity.displayName !== "LINE 使用者"
+      && identity.displayName !== member.display_name) patch.display_name = identity.displayName;
+    if (identity.pictureUrl && identity.pictureUrl !== member.line_picture_url) patch.line_picture_url = identity.pictureUrl;
     const updated = await supabase.from("members").update(patch).eq("id",member.id).select("*").single();
     if (!updated.error) member = updated.data;
   }
   return member;
 }
 
-async function requireJoinedMember(supabase: SupabaseClient, identity: { lineUserId: string; displayName: string }): Promise<any> {
+async function requireJoinedMember(supabase: SupabaseClient, identity: { lineUserId: string; displayName: string; pictureUrl?: string }): Promise<any> {
   const member = await ensureMember(supabase,identity);
   if (member.membership_status !== "active") throw new ApiError(403,"MEMBERSHIP_REQUIRED","請先完成會員加入後再使用此功能。");
   if (member.status !== "active") throw new ApiError(403,"MEMBER_DISABLED","此會員目前已停用。");
@@ -527,8 +573,12 @@ async function requireJoinedMember(supabase: SupabaseClient, identity: { lineUse
   return member;
 }
 
-async function tierSettings(supabase: SupabaseClient): Promise<any[]> {
-  const { data, error } = await supabase.from("membership_tier_settings").select("*").order("required_service_minutes",{ ascending: true });
+async function tierSettings(supabase: SupabaseClient, view: "full" | "profile" = "full"): Promise<any[]> {
+  const tiers = supabase.from("membership_tier_settings");
+  const query = view === "profile"
+    ? tiers.select("tier_key,tier_label,required_service_minutes,style_key")
+    : tiers.select("*");
+  const { data, error } = await query.order("required_service_minutes",{ ascending: true });
   if (error) throw mapDatabaseError(error);
   return data || [];
 }
@@ -539,6 +589,15 @@ function tierSettingsClient(rows: any[]): any[] {
     label: row.tier_label,
     requiredServiceMinutes: Number(row.required_service_minutes || 0),
     styleKey: row.style_key || "forest",
+    pointTicketsPerUse: row.point_tickets_per_use == null ? null : Number(row.point_tickets_per_use),
+    eventTicketsPerDay: row.event_tickets_per_day == null ? null : Number(row.event_tickets_per_day),
+    maxOnlineBookingDays: Number(row.max_online_booking_days || 0),
+    minOnlineBookingDays: row.min_online_booking_days == null ? null : Number(row.min_online_booking_days),
+    activityBonusPercent: Number(row.activity_bonus_percent || 0),
+    friendBookingBonusPercent: Number(row.friend_booking_bonus_percent || 0),
+    companionBookingBonusPercent: Number(row.companion_booking_bonus_percent || 0),
+    activityBonusPoints: Number(row.activity_bonus_points || 0),
+    showMonthlyPrivileges: row.show_monthly_privileges !== false,
     updatedAt: row.updated_at,
   }));
 }
@@ -553,7 +612,7 @@ async function serviceMinutesForMembers(supabase: SupabaseClient, memberIds: str
 }
 
 function tierForMinutes(settings: any[], minutes: number): any {
-  let current = settings[0] || { tier_key:"general",tier_label:"一般會員",required_service_minutes:0,style_key:"forest" };
+  let current = settings[0] || { tier_key:"general",tier_label:"銅級會員",required_service_minutes:0,style_key:"forest" };
   for (const row of settings) if (Number(row.required_service_minutes) <= minutes) current = row;
   return current;
 }
@@ -580,7 +639,8 @@ function profileFrom(member: any, settings: any[], serviceMinutesTotal: number):
     serviceMinutesTotal,
     tierKey: current.tier_key,
     tier: current.tier_label,
-    tierStyleKey: current.style_key || "forest",
+    membershipTierEnabled: (typeof businessContext !== 'function' || businessContext()?.entitlements?.membershipTierEnabled !== false),
+    tierStyleKey: (typeof businessContext === 'function' && businessContext()?.entitlements?.membershipTierEnabled === false) ? "platinum" : (current.style_key || "forest"),
     tierProgress: {
       serviceMinutesTotal,
       currentRequiredServiceMinutes: Number(current.required_service_minutes || 0),
@@ -593,12 +653,13 @@ function profileFrom(member: any, settings: any[], serviceMinutesTotal: number):
   };
 }
 
-async function profileFor(supabase: SupabaseClient, member: any): Promise<Json> {
+async function profileFor(supabase: SupabaseClient, member: any, sharedSettings?: Promise<any[]>): Promise<Json> {
   const [settings,totals] = await Promise.all([
-    tierSettings(supabase),
+    sharedSettings ?? tierSettings(supabase),
     serviceMinutesForMembers(supabase,[member.id]),
   ]);
-  return profileFrom(member,settings,totals.get(member.id) || 0);
+  return {...profileFrom(member,settings,totals.get(member.id) || 0),
+    referralRewardsEnabled: typeof businessContext !== "function" || !businessContext()?.entitlements?.disabledEventTicketTypes?.includes("referral")};
 }
 
 async function authorizeAdmin(supabase: SupabaseClient, identity: { lineUserId: string; displayName: string }): Promise<any> {
@@ -609,13 +670,18 @@ async function authorizeAdmin(supabase: SupabaseClient, identity: { lineUserId: 
   });
 }
 
-async function membersPage(supabase: SupabaseClient, page = 1, pageSize = 100, query = "", memberKind = "real", sharedSettings?: Promise<any[]>): Promise<{ members: any[]; memberPage: Json }> {
+async function membersPage(supabase: SupabaseClient, page = 1, pageSize = 100, query = "", memberKind = "real", sharedSettings?: Promise<any[]>, nativeReadonly = false): Promise<{ members: any[]; memberPage: Json }> {
   const safePageSize = Math.max(1,Math.min(100,Math.floor(Number(pageSize) || 100)));
   const safePage = Math.max(1,Math.floor(Number(page) || 1));
   const normalizedQuery = asText(query,100).toLowerCase();
   const isTestAccount = asText(memberKind,10).toLowerCase() === "test";
   if (isTestAccount) throw new ApiError(410,"TEST_MEMBERS_RETIRED","測試會員功能已移除。");
-  let q = supabase.from("members").select("*",{ count:"exact" }).eq("is_test_account",isTestAccount);
+  // Give the PostgREST type parser one literal per projection.
+  const membersTable = supabase.from("members");
+  const projection = nativeReadonly
+    ? membersTable.select("id,line_user_id,display_name,line_picture_url,member_code,status,membership_status,birthday,phone,surname,salutation,is_test_account,joined_at,created_at,updated_at",{ count:"exact" })
+    : membersTable.select("*",{ count:"exact" });
+  let q = projection.eq("is_test_account",isTestAccount);
   if (normalizedQuery) q = q.or(`display_name.ilike.%${normalizedQuery.replaceAll(",","")}%,member_code.ilike.%${normalizedQuery.replaceAll(",","")}%`);
   const start = (safePage - 1) * safePageSize;
   const [{ data, count, error },settings] = await Promise.all([
@@ -652,6 +718,7 @@ async function membersPage(supabase: SupabaseClient, page = 1, pageSize = 100, q
     return {
       lineUserId: member.line_user_id,
       displayName: member.display_name,
+      linePictureUrl: member.line_picture_url || "",
       memberCode: member.member_code,
       status: member.status,
       membershipStatus: member.membership_status,
@@ -660,7 +727,7 @@ async function membersPage(supabase: SupabaseClient, page = 1, pageSize = 100, q
       surname: member.surname || "",
       salutation: member.salutation || "",
       isTestAccount: member.is_test_account === true,
-      testAccountSequence: member.test_account_sequence || null,
+      testAccountSequence: nativeReadonly || !("test_account_sequence" in member) ? null : member.test_account_sequence || null,
       joinedAt: member.joined_at || member.created_at,
       serviceMinutesTotal: minutes,
       tierKey: tier.tier_key,
@@ -677,14 +744,14 @@ async function membersPage(supabase: SupabaseClient, page = 1, pageSize = 100, q
   return { members, memberPage: { page: Math.min(safePage,totalPages), pageSize: safePageSize, total, totalPages, query: normalizedQuery, memberKind: isTestAccount ? "test" : "real" } };
 }
 
-async function memberPresenceForLineUserIds(supabase: SupabaseClient, lineUserIds: string[]): Promise<Json> {
+async function memberPresenceForLineUserIds(supabase: SupabaseClient, lineUserIds: string[], nativeRealOnly = false): Promise<Json> {
   const normalized = [...new Set(lineUserIds.map((value) => asText(value,120)).filter(Boolean))];
   if (normalized.length > 100) throw new ApiError(400,"INVALID_MEMBER_PRESENCE_REQUEST","一次最多查詢 100 位會員上線狀態。");
   if (!normalized.length) return { members:[],onlineWindowMs:PRESENCE_ONLINE_WINDOW_MS };
 
-  const membersResult = await supabase.from("members")
-    .select("id,line_user_id")
-    .in("line_user_id",normalized);
+  const lookup = supabase.from("members").select("id,line_user_id").in("line_user_id",normalized);
+  if(nativeRealOnly) lookup.eq("is_test_account",false);
+  const membersResult = await lookup;
   if (membersResult.error) throw mapDatabaseError(membersResult.error);
   const memberRows = membersResult.data || [];
   const memberIds = memberRows.map((row:any) => row.id);
@@ -721,25 +788,32 @@ async function memberPresenceForLineUserIds(supabase: SupabaseClient, lineUserId
 }
 
 
-async function adminMemberRecords(supabase: SupabaseClient, lineUserId: string): Promise<Json> {
-  const memberResult = await supabase.from("members")
+async function adminMemberRecords(supabase: SupabaseClient, lineUserId: string, nativeFeatures?: Record<string,boolean>): Promise<Json> {
+  const lookup = supabase.from("members")
     .select("id,line_user_id,display_name,member_code,is_test_account")
-    .eq("line_user_id",lineUserId)
-    .maybeSingle();
+    .eq("line_user_id",lineUserId);
+  if(nativeFeatures) lookup.eq("is_test_account",false);
+  const memberResult=await lookup.maybeSingle();
   if (memberResult.error) throw mapDatabaseError(memberResult.error);
   if (!memberResult.data) throw new ApiError(404,"MEMBER_NOT_FOUND","找不到指定會員。");
   const member = memberResult.data;
 
-  const [pointEntriesRes,pointTicketsRes,eventClaimsRes,bookingsRes,settlementsRes,presenceRes,automationCasesRes] = await Promise.all([
-    supabase.from("point_entries").select("id,entry_id,point_card_id,amount,note,entry_type,reference_type,reference_id,created_at").eq("member_id",member.id).order("created_at",{ ascending:false }),
-    supabase.from("point_tickets").select("id,ticket_id,point_card_id,ticket_type,ticket_title,status,earned_at,used_at,result,points_spent,created_at,updated_at").eq("member_id",member.id).order("created_at",{ ascending:false }),
-    supabase.from("event_ticket_claims").select("id,claim_id,event_ticket_id,ticket_type,ticket_title,status,claimed_at,used_at,result,created_at,updated_at").eq("member_id",member.id).order("created_at",{ ascending:false }),
-    supabase.from("bookings").select("id,request_id,service_id,technician_id,booking_date,start_time,end_time,start_at,end_at,status,member_note,total_duration_minutes,party_size,confirmed_at,rejected_at,cancelled_at,completed_at,cancellation_requested_at,cancellation_reviewed_at,cancellation_decision,created_at,updated_at").eq("member_id",member.id).order("booking_date",{ ascending:false }).order("start_time",{ ascending:false }),
-    supabase.from("booking_completion_settlements").select("booking_id,service_minutes,reward_details,created_at").eq("member_id",member.id).order("created_at",{ ascending:false }),
+  const off=(feature:string)=>nativeFeatures && nativeFeatures[feature]!==true;
+  const empty=()=>Promise.resolve({data:[],error:null});
+  const [pointEntriesRes,pointTicketsRes,eventClaimsRes,calendarTicketLinksRes,bookingsRes,settlementsRes,presenceRes,automationCasesRes] = await Promise.all([
+    off("points") ? empty() : supabase.from("point_entries").select("id,entry_id,point_card_id,amount,note,entry_type,reference_type,reference_id,created_at").eq("member_id",member.id).order("created_at",{ ascending:false }),
+    off("points") ? empty() : supabase.from("point_tickets").select("id,ticket_id,point_card_id,ticket_type,ticket_title,status,earned_at,used_at,result,points_spent,created_at,updated_at").eq("member_id",member.id).order("created_at",{ ascending:false }),
+    off("events") ? empty() : supabase.from("event_ticket_claims").select("id,claim_id,event_ticket_id,ticket_type,ticket_title,status,claimed_at,used_at,result,created_at,updated_at,administrator_issued").eq("member_id",member.id).order("created_at",{ ascending:false }),
+    // Calendar history may be enabled independently; when tickets are disabled, read only its member-scoped join keys.
+    off("events") && !off("calendar")
+      ? supabase.from("event_ticket_claims").select("event_ticket_id").eq("member_id",member.id)
+      : empty(),
+    off("booking") ? empty() : supabase.from("bookings").select("id,request_id,service_id,technician_id,booking_date,start_time,end_time,start_at,end_at,status,member_note,total_duration_minutes,party_size,confirmed_at,rejected_at,cancelled_at,completed_at,cancellation_requested_at,cancellation_reviewed_at,cancellation_decision,created_at,updated_at").eq("member_id",member.id).order("booking_date",{ ascending:false }).order("start_time",{ ascending:false }),
+    off("booking") ? empty() : supabase.from("booking_completion_settlements").select(off("points") ? "booking_id,service_minutes,created_at" : "booking_id,service_minutes,reward_details,created_at").eq("member_id",member.id).order("created_at",{ ascending:false }),
     supabase.from("audit_logs").select("id,audit_id,action,detail,created_at").eq("target_type","member").eq("target_id",member.line_user_id).in("action",[...PRESENCE_ACTIONS]).order("created_at",{ ascending:false }),
-    supabase.from("automation_test_cases").select("id,run_id,case_order,case_key,name,domain,status,failure_code,failure_message,started_at,completed_at,duration_ms,created_at,updated_at").eq("member_id",member.id).order("created_at",{ ascending:false }).limit(100),
+    nativeFeatures ? empty() : supabase.from("automation_test_cases").select("id,run_id,case_order,case_key,name,domain,status,failure_code,failure_message,started_at,completed_at,duration_ms,created_at,updated_at").eq("member_id",member.id).order("created_at",{ ascending:false }).limit(100),
   ]);
-  for (const result of [pointEntriesRes,pointTicketsRes,eventClaimsRes,bookingsRes,settlementsRes,presenceRes,automationCasesRes]) {
+  for (const result of [pointEntriesRes,pointTicketsRes,eventClaimsRes,calendarTicketLinksRes,bookingsRes,settlementsRes,presenceRes,automationCasesRes]) {
     if (result.error) throw mapDatabaseError(result.error);
   }
 
@@ -754,7 +828,7 @@ async function adminMemberRecords(supabase: SupabaseClient, lineUserId: string):
   const automationRunIds = [...new Set(automationCases.map((row:any) => row.run_id).filter(Boolean))];
 
   const pointCardIds = [...new Set([...pointEntries,...pointTickets].map((row:any) => row.point_card_id).filter(Boolean))];
-  const eventTicketIds = [...new Set(eventClaims.map((row:any) => row.event_ticket_id).filter(Boolean))];
+  const eventTicketIds = [...new Set([...eventClaims,...(calendarTicketLinksRes.data || [])].map((row:any) => row.event_ticket_id).filter(Boolean))];
   const bookingIds = bookings.map((row:any) => row.id).filter(Boolean);
   const serviceIds = [...new Set(bookings.map((row:any) => row.service_id).filter(Boolean))];
 
@@ -762,7 +836,7 @@ async function adminMemberRecords(supabase: SupabaseClient, lineUserId: string):
     pointCardIds.length
       ? supabase.from("point_cards").select("id,card_id,title").in("id",pointCardIds)
       : Promise.resolve({ data:[],error:null }),
-    eventTicketIds.length
+    eventTicketIds.length && !off("calendar")
       ? supabase.from("calendar_items").select("calendar_item_id,title,item_type,starts_on,ends_on,status,source_event_ticket_id,created_at,updated_at").in("source_event_ticket_id",eventTicketIds).order("starts_on",{ ascending:false })
       : Promise.resolve({ data:[],error:null }),
     serviceIds.length
@@ -871,6 +945,7 @@ async function adminMemberRecords(supabase: SupabaseClient, lineUserId: string):
   const eventTicketRecords = eventClaims.map((row:any) => ({
     recordId:`event-ticket:${row.id}`,
     claimId:row.claim_id,
+    ...(row.administrator_issued === true ? { sourceLabel:"管理員發放" } : {}),
     eventTicketId:row.event_ticket_id,
     title:row.ticket_title || "活動票券",
     ticketType:row.ticket_type || "",
@@ -907,7 +982,7 @@ async function adminMemberRecords(supabase: SupabaseClient, lineUserId: string):
       event:info?.event || "",
       surface:info?.surface || asText(detail.surface,20),
       reason:asText(detail.reason,30),
-      sessionId:asText(detail.sessionId,80),
+      ...(nativeFeatures?{}:{sessionId:asText(detail.sessionId,80)}),
       occurredAt:row.created_at,
     };
   });
@@ -974,7 +1049,7 @@ async function adminMemberRecords(supabase: SupabaseClient, lineUserId: string):
       cancellationDecision:row.cancellation_decision || "",
       settlement:settlement ? {
         serviceMinutes:Number(settlement.service_minutes || 0),
-        rewardDetails:settlement.reward_details || null,
+        rewardDetails:off("points") ? null : settlement.reward_details || null,
         createdAt:settlement.created_at || "",
       } : null,
       createdAt:row.created_at,
@@ -1008,11 +1083,6 @@ async function adminMemberRecords(supabase: SupabaseClient, lineUserId: string):
   };
 }
 
-function isExpiredCard(row: any): boolean {
-  if (row.expiry_mode !== "date" || !row.expires_on) return false;
-  return String(row.expires_on) < taipeiDate();
-}
-
 function taipeiDate(): string {
   const parts: Record<string,string> = {};
   new Intl.DateTimeFormat("en-CA",{ timeZone:"Asia/Taipei",year:"numeric",month:"2-digit",day:"2-digit" })
@@ -1020,24 +1090,7 @@ function taipeiDate(): string {
   return `${parts.year}-${parts.month}-${parts.day}`;
 }
 
-function mapTicketTemplate(row: any): Json {
-  return {
-    ticketTemplateId: row.ticket_template_id,
-    title: row.title,
-    ticketType: row.ticket_type,
-    description: row.description || "",
-    usageMethod: row.usage_method || "",
-    usageInstructions: row.usage_instructions || "",
-    prizes: Array.isArray(row.prizes) ? row.prizes : [],
-    status: row.status,
-    requiresLocation: Boolean(row.requires_location),
-    redemptionLocations: Array.isArray(row.redemption_locations) ? row.redemption_locations : [],
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-  };
-}
-
-async function adminCards(supabase: SupabaseClient): Promise<{ cards: any[]; tickets: any[] }> {
+async function loadPointSettings(supabase: SupabaseClient) {
   const [cardsRes,rewardsRes,templatesRes] = await Promise.all([
     supabase.from("point_cards").select("*").order("sort_order",{ ascending:true }).order("created_at",{ ascending:true }),
     supabase.from("point_card_rewards").select("*").order("threshold_stamps",{ ascending:true }),
@@ -1046,54 +1099,11 @@ async function adminCards(supabase: SupabaseClient): Promise<{ cards: any[]; tic
   if (cardsRes.error) throw mapDatabaseError(cardsRes.error);
   if (rewardsRes.error) throw mapDatabaseError(rewardsRes.error);
   if (templatesRes.error) throw mapDatabaseError(templatesRes.error);
-  const templateById = new Map((templatesRes.data || []).map((row:any) => [row.id,row]));
-  const rewardsByCard = new Map<string,any[]>();
-  for (const reward of rewardsRes.data || []) {
-    const template = templateById.get(reward.ticket_template_id);
-    if (!template) continue;
-    const list = rewardsByCard.get(reward.point_card_id) || [];
-    list.push({
-      rewardId: reward.reward_id,
-      rewardDbId: reward.id,
-      thresholdStamps: Number(reward.threshold_stamps),
-      ticketTemplateId: template.ticket_template_id,
-      ticketTemplateDbId: template.id,
-      rewardType: template.ticket_type,
-      rewardTitle: template.title,
-      rewardDescription: template.description || "",
-      usageMethod: template.usage_method || "",
-      usageInstructions: template.usage_instructions || "",
-      prizes: Array.isArray(template.prizes) ? template.prizes : [],
-      requiredServiceIds: Array.isArray(reward.required_service_ids) ? reward.required_service_ids : [],
-      requiredServiceMatchMode: Array.isArray(reward.required_service_groups) && reward.required_service_groups.length ? "groups" : reward.required_service_match_mode === "all" ? "all" : "any",
-       requiredServiceGroups: Array.isArray(reward.required_service_groups) ? reward.required_service_groups : [],
-      requiredServiceTypes: [],
-      updatedAt: reward.updated_at,
-    });
-    rewardsByCard.set(reward.point_card_id,list);
-  }
-  return {
-    cards: (cardsRes.data || []).map((row:any) => ({
-      cardId: row.card_id,
-      title: row.title,
-      description: row.description || "",
-      status: row.status,
-      accent: row.accent,
-      styleKey: row.style_key,
-      expiryMode: row.expiry_mode,
-      expiresOn: row.expires_on || "",
-      sortOrder: Number(row.sort_order || 0),
-      usageMethod: row.usage_method || "",
-      usageInstructions: row.usage_instructions || "",
-      benefitDescription: row.benefit_description || "",
-      expired: isExpiredCard(row),
-      rewards: rewardsByCard.get(row.id) || [],
-      rewardCount: (rewardsByCard.get(row.id) || []).length,
-      createdAt: row.created_at,
-      updatedAt: row.updated_at,
-    })),
-    tickets: (templatesRes.data || []).map(mapTicketTemplate),
-  };
+  return {cardRows:cardsRes.data || [],rewardRows:rewardsRes.data || [],templateRows:templatesRes.data || []};
+}
+
+async function adminCards(supabase: SupabaseClient): Promise<{ cards: any[]; tickets: any[] }> {
+  return adminPointSettingsClient(await loadPointSettings(supabase));
 }
 
 function pointTicketClient(row: any, cardId = "", reservedForBooking = false): Json {
@@ -1121,9 +1131,9 @@ function pointTicketClient(row: any, cardId = "", reservedForBooking = false): J
 }
 
 async function pointBootstrap(supabase: SupabaseClient, member: any): Promise<Json> {
-  const [profile,{ cards: adminCardRows },bookingSelections,snapshotReceipts] = await Promise.all([
+  const [profile,settings,bookingSelections,snapshotReceipts] = await Promise.all([
     profileFor(supabase,member),
-    adminCards(supabase),
+    loadPointSettings(supabase),
     loadMemberBookingSelections(supabase, String(member.id)),
     supabase.from("booking_receipts")
       .select("receipt_id,created_at,updated_at,requested_benefits")
@@ -1142,12 +1152,36 @@ async function pointBootstrap(supabase: SupabaseClient, member: any): Promise<Js
       snapshotByPointTicket.set(ref,snapshots);
     }
   }
-  const activeCards = adminCardRows.filter((card:any) => card.status === "active");
-  const rawCards = activeCards.length
-    ? await supabase.from("point_cards").select("id,card_id").in("card_id",activeCards.map((card:any) => card.cardId))
-    : { data:[], error:null };
-  if (rawCards.error) throw mapDatabaseError(rawCards.error);
-  const idByCard = new Map((rawCards.data || []).map((row:any) => [row.card_id,row.id]));
+  // Keep the public card and its database identity from the same tenant read.
+  // A second lookup by card_id can pair an older title with a replacement row.
+  const activeRows = settings.cardRows.filter((row:any) => row.status === "active");
+  const {cards:activeCards} = adminPointSettingsClient({...settings,cardRows:activeRows});
+  // Point-card booking rules belong to each reward node, not its shared ticket template.
+  // Resolve only referenced service titles so unrestricted cards add no database request.
+  const pointRequiredServiceIds = [...new Set(activeCards.flatMap((card:any) =>
+    (Array.isArray(card.rewards) ? card.rewards : []).flatMap((reward:any) => [
+      ...(Array.isArray(reward.requiredServiceIds) ? reward.requiredServiceIds : []),
+      ...(Array.isArray(reward.requiredServiceGroups)
+        ? reward.requiredServiceGroups.flatMap((group:any) => Array.isArray(group) ? group : [])
+        : []),
+    ])
+  ).map((id:any) => String(id || "").trim()).filter(Boolean))];
+  const pointServiceRows = pointRequiredServiceIds.length
+    ? await supabase.from("booking_services").select("id,title").in("id",pointRequiredServiceIds)
+    : { data: [], error: null };
+  if (pointServiceRows.error) throw mapDatabaseError(pointServiceRows.error);
+  const pointServiceTitles = new Map<string,string>((pointServiceRows.data || [])
+    .map((service:any): [string,string] => [String(service.id),String(service.title || "").trim()]));
+  for (const card of activeCards) {
+    for (const reward of card.rewards || []) {
+      reward.requiredServiceRequirementLabel = ticketRequiredServiceLabel({
+        required_service_ids: reward.requiredServiceIds,
+        required_service_groups: reward.requiredServiceGroups,
+        required_service_match_mode: reward.requiredServiceMatchMode,
+      },pointServiceTitles);
+    }
+  }
+  const idByCard = new Map<string,string>(activeRows.map((row:any) => [row.card_id,row.id]));
   const pointCardIds = [...idByCard.values()];
   if (pointCardIds.length) {
     const issued = await supabase.rpc("issue_eligible_point_tickets_for_member", {
@@ -1196,7 +1230,7 @@ async function pointBootstrap(supabase: SupabaseClient, member: any): Promise<Js
     snapshotReservedStampsByCard.set(pointCardId,
       Number(snapshotReservedStampsByCard.get(pointCardId) || 0) + amount);
   }
-  const cardIdByUuid = new Map((rawCards.data || []).map((row:any) => [row.id,row.card_id]));
+  const cardIdByUuid = new Map<string,string>(activeRows.map((row:any) => [row.id,row.card_id]));
   const ticketByCard = new Map<string,any[]>();
   for (const ticket of availableTickets) {
     const cardId = cardIdByUuid.get(ticket.point_card_id) || "";
@@ -1227,8 +1261,7 @@ async function pointBootstrap(supabase: SupabaseClient, member: any): Promise<Js
   const cardDetails: Json = {};
   for (const card of cards) cardDetails[card.cardId] = { card, tickets: ticketByCard.get(card.cardId) || [] };
 
-  const titleByCardId = new Map(activeCards.map((card:any) => [card.cardId,card.title]));
-  const cardTitleByUuid = new Map((rawCards.data || []).map((row:any) => [row.id,titleByCardId.get(row.card_id) || "集點卡"]));
+  const cardTitleByUuid = new Map<string,string>(activeRows.map((row:any) => [row.id,row.title]));
   const history = usedTickets.map((row:any) => ({
     activityId: "point-ticket:" + row.ticket_id,
     referenceId: row.ticket_id,
@@ -1243,7 +1276,7 @@ async function pointBootstrap(supabase: SupabaseClient, member: any): Promise<Js
   return { profile, cards, cardDetails, history, historyTotal: history.length, bookingSelections };
 }
 
-function eventTicketClient(row: any, claimedCount = 0, admin = false): Json {
+function eventTicketClient(row: any, claimedCount = 0, admin = false, usedCount = 0, accentTierSettings: any[] = []): Json {
   return {
     eventTicketId: row.event_ticket_id,
     title: row.title,
@@ -1255,8 +1288,11 @@ function eventTicketClient(row: any, claimedCount = 0, admin = false): Json {
     status: row.status,
     startsOn: row.starts_on || "",
     endsOn: row.ends_on || "",
+    validityMode: row.validity_mode || "fixed",
+    validityDays: row.validity_days ?? null,
     quota: Number(row.quota || 0),
     claimedCount,
+    usedCount,
     requiresLocation: Boolean(row.requires_location),
     redemptionLocationNames: Boolean(row.requires_location) && Array.isArray(row.redemption_locations)
       ? row.redemption_locations.map((location:any) => String(location.name || "")).filter(Boolean) : [],
@@ -1268,15 +1304,20 @@ function eventTicketClient(row: any, claimedCount = 0, admin = false): Json {
       redemptionLongitude: row.redemption_locations?.[0]?.longitude ?? null,
       redemptionRadiusMeters: row.redemption_locations?.[0]?.radiusMeters ?? null,
     } : {}),
-    accent: row.accent,
+    accent: resolveOfferAccent(AUTO_ACCENT, row.allowed_tier_keys, accentTierSettings),
+    accentMode: 'lowest_tier',
+    tierStyleKey: (typeof businessContext !== 'function' || (typeof businessContext !== 'function' || businessContext()?.entitlements?.membershipTierEnabled !== false)) ? offerTierStyleKey(row.allowed_tier_keys, accentTierSettings) : 'platinum',
     allowedTierKeys: Array.isArray(row.allowed_tier_keys) ? row.allowed_tier_keys : [...TIER_KEYS],
-    allowedTierLabels: (Array.isArray(row.allowed_tier_keys) ? row.allowed_tier_keys : [...TIER_KEYS]).map((key:string) => TIER_LABELS[key]).filter(Boolean),
+    visibilityPolicy: row.visibility_policy || 'eligible_only',
+    allowedTierLabels: (typeof businessContext !== 'function' || (typeof businessContext !== 'function' || businessContext()?.entitlements?.membershipTierEnabled !== false)) ? (Array.isArray(row.allowed_tier_keys) ? row.allowed_tier_keys : [...TIER_KEYS]).map((key:string) => TIER_LABELS[key]).filter(Boolean) : [],
     requiredServiceIds: Array.isArray(row.required_service_ids) ? row.required_service_ids : [],
     requiredServiceMatchMode: Array.isArray(row.required_service_groups) && row.required_service_groups.length ? "groups" : row.required_service_match_mode === "all" ? "all" : "any",
     requiredServiceGroups: Array.isArray(row.required_service_groups) ? row.required_service_groups : [],
     minBookingAmountMode: row.min_booking_amount_mode || 'none',
     minBookingAmount: Number(row.min_booking_amount || 0),
     minBookingServiceIds: Array.isArray(row.min_booking_service_ids) ? row.min_booking_service_ids : [],
+    minBookingPartySize: Number(row.min_booking_party_size || 0),
+    maxBookingPartySize: Number(row.max_booking_party_size || 0),
     requiredServiceTypes: [],
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -1286,6 +1327,7 @@ function eventTicketClient(row: any, claimedCount = 0, admin = false): Json {
 function claimClient(row: any, eventTicketId = ""): Json {
   return {
     claimId: row.claim_id,
+    ...(row.administrator_issued === true ? { sourceLabel: "管理員發放" } : {}),
     eventTicketId,
     ticketType: row.ticket_type,
     ticketTitle: row.ticket_title,
@@ -1295,36 +1337,56 @@ function claimClient(row: any, eventTicketId = ""): Json {
     prizes: Array.isArray(row.prizes) ? row.prizes : [],
     status: row.status === "claimed" ? "available" : row.status,
     claimedAt: row.claimed_at,
+    expiresAt: row.expires_at || null,
     usedAt: row.used_at || "",
     result: row.result || null,
   };
 }
 
-async function adminEventTickets(supabase: SupabaseClient): Promise<any[]> {
+async function adminEventTickets(supabase: SupabaseClient, sharedTierSettings?: Promise<any[]>): Promise<any[]> {
   const { data: rows, error } = await supabase.from("event_tickets").select("*").is("deleted_at",null).is("referral_source_event_ticket_id",null).order("created_at",{ ascending:false });
   if (error) throw mapDatabaseError(error);
   const ids = (rows || []).map((row:any) => row.id);
   const counts = new Map<string,number>();
+  const usedCounts = new Map<string,number>();
   if (ids.length) {
-    const claims = await supabase.rpc("event_ticket_claim_counts",{ p_event_ids:ids });
+    const [claims, used] = await Promise.all([
+      supabase.rpc("event_ticket_claim_counts",{ p_event_ids:ids }),
+      supabase.rpc("event_ticket_used_counts",{ p_event_ids:ids }),
+    ]);
     if (claims.error) throw mapDatabaseError(claims.error);
+    if (used.error) throw mapDatabaseError(used.error);
     for (const claim of claims.data || []) counts.set(claim.event_ticket_id,Number(claim.claimed_count));
+    for (const row of used.data || []) usedCounts.set(row.event_ticket_id,Number(row.used_count));
   }
-  return (rows || []).map((row:any) => eventTicketClient(row,counts.get(row.id)||0,true));
+  const accentTierSettings = (rows || []).length ? await (sharedTierSettings || tierSettings(supabase)) : [];
+  return (rows || []).map((row:any) => eventTicketClient(row,counts.get(row.id)||0,true,usedCounts.get(row.id)||0,accentTierSettings));
 }
 
-function ticketRequiredServiceLabel(row: any, serviceTitles: Map<string,string>): string {
-  const names = (ids: any[]) => ids.map((id) => serviceTitles.get(String(id)) || "已停用項目");
+function ticketRequiredServiceLabel(row: any, serviceTitles: Map<string,string>, completeTypes = new Map()): string {
   const groups = Array.isArray(row.required_service_groups)
     ? row.required_service_groups.filter((group: any) => Array.isArray(group) && group.length) : [];
   if (groups.length) {
-    return `需預約${groups.map((group: any[]) => `「${names(group).join("＋")}」`).join("或")}其中一組的所有項目`;
+    return `需預約${groups.map((group: any[]) => `「${compactBookingConditionNames(group,serviceTitles,completeTypes,"all").labels.join("＋")}」`).join("或")}其中一組的所有項目`;
   }
   const ids = Array.isArray(row.required_service_ids) ? [...new Set(row.required_service_ids.map(String).filter(Boolean))] : [];
   if (!ids.length) return "";
-  const titles = names(ids);
-  if (row.required_service_match_mode === "all") return `需預約所有指定項目：「${titles.join("、")}」`;
+  const mode = row.required_service_match_mode === "all" ? "all" : "any";
+  const { labels:titles,fullType } = compactBookingConditionNames(ids,serviceTitles,completeTypes,mode);
+  if (fullType) return mode === "all" ? `需預約「${fullType}」類型的所有項目` : `需預約「${fullType}」類型中的任一項目`;
+  if (mode === "all") return `需預約所有指定項目：「${titles.join("、")}」`;
   return titles.length === 1 ? `需預約「${titles[0]}」項目` : `需預約「${titles.join("、")}」其中一個項目`;
+}
+
+function bookingPartySizeLabel(row: any): string {
+  const min = Number(row.min_booking_party_size || 0);
+  const max = Number(row.max_booking_party_size || 0);
+  if (!Number.isInteger(min) || !Number.isInteger(max) || min<0 || max<0 || min>20 || max>20 || (max && max<Math.max(1,min))) return '預約人數條件資料異常，請洽店家確認';
+  if (min && max && min===max) return `每筆預約須剛好 ${min} 位`;
+  if (min && max) return `每筆預約需 ${min}–${max} 位（舊版區間條件）`;
+  if (min) return `每筆預約至少 ${min} 位`;
+  if (max) return `每筆預約最多 ${max} 位`;
+  return '';
 }
 
 function ticketBookingAmountLabel(row: any, serviceTitles: Map<string,string>): string {
@@ -1345,8 +1407,13 @@ function ticketBookingAmountLabel(row: any, serviceTitles: Map<string,string>): 
 }
 
 async function eventBootstrap(supabase: SupabaseClient, member: any): Promise<Json> {
-  const [profile,{ data: eventRows, error },allHistoryRes,pendingSelectionsRes,bookingOptions,bookingSelections,snapshotReceipts,transferHistoryRes,receivedGiftRes] = await Promise.all([
-    profileFor(supabase,member),
+  // Reconcile a late tier upgrade before loading claims; the RPC is member-scoped and idempotent.
+  const issued = await supabase.rpc("issue_member_tier_event_tickets", { p_member_id: member.id });
+  if (issued.error) throw mapDatabaseError(issued.error);
+  // The member profile and all ticket palettes use one post-issuance snapshot per request.
+  const settings = tierSettings(supabase,"profile");
+  const [profile,{ data: eventRows, error },allHistoryRes,pendingSelectionsRes,bookingOptions,bookingSelections,snapshotReceipts,transferHistoryRes,receivedGiftRes,friendCouponSourcesRes] = await Promise.all([
+    profileFor(supabase,member,settings),
     supabase.from("event_tickets").select("*").eq("status","active").is("deleted_at",null).order("created_at",{ ascending:false }),
     supabase.from("event_ticket_claims").select("*,event_tickets(*)").eq("member_id",member.id).eq("status","used").order("used_at",{ ascending:false }),
     supabase.from("booking_benefit_selections").select("benefit_ref")
@@ -1356,14 +1423,38 @@ async function eventBootstrap(supabase: SupabaseClient, member: any): Promise<Js
     supabase.from("booking_receipts").select("receipt_id,created_at,updated_at,requested_benefits")
       .eq("member_id",member.id).eq("submission_mode","accessible")
       .eq("status","awaiting_review").order("created_at",{ascending:false}).limit(100),
-    supabase.from("event_ticket_transfers").select("event_ticket_id").eq("sender_member_id",member.id),
-    supabase.from("event_ticket_transfers").select("claim_id").eq("receiver_member_id",member.id),
+    // Sender-scoped audit entries stay visible after the physical claim changes owner.
+    supabase.from("event_ticket_transfers")
+      .select("event_ticket_id,claim_id,created_at,event_tickets(*),receiver:members!event_ticket_transfers_receiver_member_id_fkey(display_name)")
+      .eq("sender_member_id",member.id).order("created_at",{ ascending:false }),
+    supabase.from("event_ticket_transfers")
+      .select("claim_id,created_at,sender:members!event_ticket_transfers_sender_member_id_fkey(display_name)")
+      .eq("receiver_member_id",member.id),
+    // One parallel tenant-only lookup; a missing label cannot block ticket use.
+    typeof businessContext === "function" && businessContext()
+      ? supabase.rpc("member_friend_referral_coupon_sources",{p_member_id:member.id})
+      : Promise.resolve({data:null,error:null}),
   ]);
   if (snapshotReceipts.error) throw mapDatabaseError(snapshotReceipts.error);
   if (transferHistoryRes.error) throw mapDatabaseError(transferHistoryRes.error);
   if (receivedGiftRes.error) throw mapDatabaseError(receivedGiftRes.error);
-  const receivedGiftClaimIds = new Set((receivedGiftRes.data || []).map((row:any) => String(row.claim_id)));
-  const transferredOutEventIds = new Set((transferHistoryRes.data || []).map((row:any) => String(row.event_ticket_id)));
+  const friendCouponSources = friendCouponSourcesRes.error ? {} : friendCouponSourcesRes.data || {};
+  if (friendCouponSourcesRes.error) console.warn(JSON.stringify({event:"friend_coupon_source_unavailable"}));
+  const friendCouponProvenance = (row: any): Json => {
+    if (row?.ticket_type !== "referral" || row?.member_id !== member.id
+      || !Object.hasOwn(friendCouponSources,String(row?.claim_id || ""))) return {};
+    const label = String(friendCouponSources[String(row.claim_id)] || "").trim();
+    return label ? {friendCouponSource:label} : {};
+  };
+  // This private lookup only returns gifts received by the signed-in member.
+  // Do not expose sender phone, LINE identifiers or other profile fields.
+  const receivedGiftsByClaim = new Map((receivedGiftRes.data || []).map((row:any) => [
+    String(row.claim_id),
+    {
+      senderName: String(row.sender?.display_name || "好友").trim() || "好友",
+      transferredAt: String(row.created_at || ""),
+    },
+  ]));
   const pendingSnapshotsByClaim = new Map<string,Json[]>();
   for (const receipt of snapshotReceipts.data || []) {
     for (const benefit of Array.isArray(receipt.requested_benefits) ? receipt.requested_benefits : []) {
@@ -1380,19 +1471,31 @@ async function eventBootstrap(supabase: SupabaseClient, member: any): Promise<Js
   const ids = (eventRows || []).map((row:any) => row.id);
   if (allHistoryRes.error) throw mapDatabaseError(allHistoryRes.error);
   if (pendingSelectionsRes.error) throw mapDatabaseError(pendingSelectionsRes.error);
+  const accentTierSettings = await settings;
   const reservedEventClaimIds = new Set((pendingSelectionsRes.data || []).map((row:any) => String(row.benefit_ref || "")).filter(Boolean));
-  const [claimsRes,countRes] = ids.length
+  const [claimsRes,countRes,usedRes] = ids.length
     ? await Promise.all([
       supabase.from("event_ticket_claims").select("*").eq("member_id",member.id).in("event_ticket_id",ids).order("created_at",{ ascending:false }),
       supabase.rpc("event_ticket_claim_counts",{ p_event_ids:ids }),
+      supabase.rpc("event_ticket_used_counts",{ p_event_ids:ids }),
     ])
-    : [{ data:[], error:null },{ data:[], error:null }];
+    : [{ data:[], error:null },{ data:[], error:null },{ data:[], error:null }];
   if (claimsRes.error) throw mapDatabaseError(claimsRes.error);
   if (countRes.error) throw mapDatabaseError(countRes.error);
+  if (usedRes.error) throw mapDatabaseError(usedRes.error);
 
-  const claimByEvent = new Map((claimsRes.data || []).map((row:any) => [row.event_ticket_id,row]));
+  // One campaign can have several independently issued physical claims.
+  // Never collapse distinct claim_ids into a single event_ticket_id row.
+  const claimsByEvent = new Map<string,any[]>();
+  for (const claim of claimsRes.data || []) {
+    const rows = claimsByEvent.get(String(claim.event_ticket_id)) || [];
+    rows.push(claim);
+    claimsByEvent.set(String(claim.event_ticket_id),rows);
+  }
   const counts = new Map<string,number>();
+  const usedCounts = new Map<string,number>();
   for (const row of countRes.data || []) counts.set(row.event_ticket_id,Number(row.claimed_count));
+  for (const row of usedRes.data || []) usedCounts.set(row.event_ticket_id,Number(row.used_count));
   const requiredServiceIds = [...new Set((eventRows || []).flatMap((row: any) => [
     ...(Array.isArray(row.required_service_ids) ? row.required_service_ids : []),
     ...(Array.isArray(row.required_service_groups)
@@ -1400,7 +1503,18 @@ async function eventBootstrap(supabase: SupabaseClient, member: any): Promise<Js
       : []),
     ...(Array.isArray(row.min_booking_service_ids) ? row.min_booking_service_ids : []),
   ]).map((id: any) => String(id || "")).filter(Boolean))];
-  const serviceRows = requiredServiceIds.length
+  const hasServiceCondition = (eventRows || []).some((row: any) =>
+    (Array.isArray(row.required_service_ids) && row.required_service_ids.length > 0) ||
+    (Array.isArray(row.required_service_groups) && row.required_service_groups.some((group: unknown) => Array.isArray(group) && group.length > 0)));
+  const catalogue = hasServiceCondition
+    ? await supabase.from("booking_services").select("id,title,service_type,deleted_at",{ count:"exact" })
+    : null;
+  const hasCompleteCatalogue = catalogue && !catalogue.error
+    && Number.isInteger(catalogue.count) && catalogue.data?.length === catalogue.count;
+  const completeTypes = hasCompleteCatalogue ? completeBookingServiceTypes(catalogue.data,catalogue.count) : new Map();
+  // If the catalogue hit the row limit, keep the existing exact-name lookup.
+  // No category abbreviation is allowed from a partial or failed result.
+  const serviceRows = hasCompleteCatalogue ? catalogue : requiredServiceIds.length
     ? await supabase.from("booking_services").select("id,title").in("id",requiredServiceIds)
     : { data: [], error: null };
   if (serviceRows.error) throw mapDatabaseError(serviceRows.error);
@@ -1410,47 +1524,58 @@ async function eventBootstrap(supabase: SupabaseClient, member: any): Promise<Js
   const today = taipeiDate();
   const visibilityPolicy = await loadVisibilityPolicy(supabase);
   const offers = (eventRows || []).flatMap((row:any) => {
-    const claimRow = claimByEvent.get(row.id);
-    const transferredOut = transferredOutEventIds.has(String(row.id)) && !claimRow;
-    const receivedAsGift = Boolean(claimRow && receivedGiftClaimIds.has(String(claimRow.claim_id)));
-    // Fixed tickets are server-issued member benefits, not public claimable offers.
-    // Never expose a fixed-ticket event to a member unless that member owns its claim.
-    if ((row.fixed_ticket_template_id || row.ticket_type === "referral" || row.ticket_type === "membership_join") && !claimRow) return [];
+    const ownedClaims = claimsByEvent.get(String(row.id)) || [];
+    return (ownedClaims.length ? ownedClaims : [null]).flatMap((claimRow:any) => {
+    const gift = claimRow ? receivedGiftsByClaim.get(String(claimRow.claim_id)) : null;
+    const receivedAsGift = Boolean(gift);
+    const administratorIssued = claimRow?.administrator_issued === true;
+    // An unissued higher-tier campaign may be previewed, but is not a physical claim.
+    // Never preview private referral or fixed templates, or another member's inventory.
+    if (!claimRow && typeof businessContext === 'function' && (typeof businessContext === 'function' && businessContext()?.entitlements?.membershipTierEnabled === false)) return [];
+    if (!claimRow && typeof businessContext === "function" && businessContext()?.entitlements?.disabledEventTicketTypes?.includes(row.ticket_type)) return [];
+    if (!claimRow && !shouldPreviewUnissuedHigherTierTicket(row,profile.tierKey,today)) return [];
     if (claimRow && String(claimRow.status || "") === "used") return [];
     const ticket = {
-      ...eventTicketClient(row,counts.get(row.id)||0),
-      requiredServiceRequirementLabel: ticketRequiredServiceLabel(row,serviceTitles),
+      ...eventTicketClient(row,counts.get(row.id)||0,false,usedCounts.get(row.id)||0,accentTierSettings),
+      requiredServiceRequirementLabel: ticketRequiredServiceLabel(row,serviceTitles,completeTypes),
       minBookingAmountLabel: ticketBookingAmountLabel(row,serviceTitles),
+      minBookingPartySizeLabel: bookingPartySizeLabel(row),
     } as any;
     const claim = claimRow ? claimClient(claimRow,row.event_ticket_id) : null;
     const scheduled = Boolean(row.starts_on && today < row.starts_on);
     const ended = Boolean(row.ends_on && today > row.ends_on);
-    const availability = scheduled ? "scheduled" : ended ? "ended" : "active";
-    const visibility = tierVisibility(row.allowed_tier_keys,profile.tierKey,visibilityPolicy);
+    const claimExpired = Boolean(claimRow?.expires_at && Date.parse(claimRow.expires_at) <= Date.now());
+    const availability = claimExpired ? "expired" : scheduled ? "scheduled" : ended ? "ended" : "active";
+    const visibility = tierVisibility(row.allowed_tier_keys,profile.tierKey,
+      claimRow ? (row.visibility_policy || visibilityPolicy) : 'higher_preview',(typeof businessContext !== 'function' || (typeof businessContext !== 'function' || businessContext()?.entitlements?.membershipTierEnabled !== false)));
     if (!visibility.visible && !claimRow) return [];
-    const tierEligible = visibility.tierEligible || receivedAsGift;
-    const soldOut = Number(row.quota || 0) > 0 && (counts.get(row.id)||0) >= Number(row.quota);
+    const tierEligible = visibility.tierEligible || receivedAsGift || administratorIssued;
+    const soldOut = Number(row.quota || 0) > 0 && (usedCounts.get(row.id)||0) >= Number(row.quota);
     const reservedForBooking = Boolean(claimRow && reservedEventClaimIds.has(String(claimRow.claim_id || "")));
     const pendingSnapshots = claimRow ? pendingSnapshotsByClaim.get(String(claimRow.claim_id || "")) || [] : [];
     return [{
       ticket,
       claim,
+      ...friendCouponProvenance(claimRow),
       availability,
       tierEligible,
-      locked:receivedAsGift ? false : visibility.locked, lockReason:receivedAsGift ? "" : visibility.lockReason, requiredTierLabels:visibility.requiredTierLabels,
-      canClaim: !transferredOut && !["referral","membership_join"].includes(String(row.ticket_type || "")) && !claim && tierEligible && availability === "active" && !soldOut,
-      canUse: Boolean(claim && claim.status === "available" && tierEligible && availability === "active" && !reservedForBooking && !pendingSnapshots.length && (bookingOptions.data as any)?.event?.[claimRow.claim_id]?.length),
-      eligibleBookings: claimRow ? (bookingOptions.data as any)?.event?.[claimRow.claim_id] || [] : [],
-      usageDisabledReason: "請先有管理員已確認、尚未完成且符合票券項目條件的預約。",
+      locked:receivedAsGift || administratorIssued ? false : visibility.locked, lockReason:receivedAsGift || administratorIssued ? "" : visibility.lockReason, requiredTierLabels:visibility.requiredTierLabels,
+      canClaim: false,
+      canUse: Boolean(claim && claim.status === "available" && tierEligible && availability === "active" && !reservedForBooking && !pendingSnapshots.length && !soldOut && (bookingOptions.data as any)?.event?.[claimRow.claim_id]?.length),
+      eligibleBookings: claimRow && !claimExpired ? (bookingOptions.data as any)?.event?.[claimRow.claim_id] || [] : [],
+      usageDisabledReason: claimExpired ? "這張票券已超過獲得後使用期限。" : soldOut ? "本活動使用名額已額滿；未使用的票券會保留在帳戶中。" : "請先有管理員已確認、尚未完成且符合票券項目條件的預約。",
       reservedForBooking,
       pendingSnapshot: pendingSnapshots[0] || null,
       pendingSnapshots,
       bookingSelections: claimRow ? contextsForTicket(bookingSelections,"event",claimRow.claim_id) : [],
       soldOut,
-      transferredOut,
+      transferredOut:false,
       receivedAsGift,
+      giftFromDisplayName:gift?.senderName || "",
+      giftTransferredAt:gift?.transferredAt || "",
       history: false,
     }];
+    });
   });
 
   const usedTickets = (allHistoryRes.data || []).map((row:any) => {
@@ -1463,17 +1588,47 @@ async function eventBootstrap(supabase: SupabaseClient, member: any): Promise<Js
       usageMethod: row.usage_method,
       usageInstructions: row.usage_instructions,
       prizes: row.prizes || [],
-      accent: eventRow.accent || "#df6b4d",
+      accent: resolveOfferAccent(AUTO_ACCENT, eventRow.allowed_tier_keys, accentTierSettings),
+      accentMode: 'lowest_tier',
+      // Used-claim snapshot records have their own serializer: keep their card
+      // palette in sync with the same lowest eligible tier as live tickets.
+      tierStyleKey: (typeof businessContext !== 'function' || (typeof businessContext !== 'function' || businessContext()?.entitlements?.membershipTierEnabled !== false)) ? offerTierStyleKey(eventRow.allowed_tier_keys, accentTierSettings) : 'platinum',
       allowedTierKeys: eventRow.allowed_tier_keys || [...TIER_KEYS],
       startsOn: eventRow.starts_on || "",
       endsOn: eventRow.ends_on || "",
     };
-    return { ticket, claim: claimClient(row,eventRow.event_ticket_id || row.claim_id), availability:"used", tierEligible:true, canClaim:false, canUse:false, soldOut:false, history:true };
+    const gift = receivedGiftsByClaim.get(String(row.claim_id));
+    return { ticket, claim: claimClient(row,eventRow.event_ticket_id || row.claim_id),
+      ...friendCouponProvenance(row),
+      receivedAsGift:Boolean(gift),giftFromDisplayName:gift?.senderName || "",
+      giftTransferredAt:gift?.transferredAt || "",
+      availability:"used", tierEligible:true, canClaim:false, canUse:false, soldOut:false, history:true };
   });
-  return { profile, offers, usedTickets, usedTicketCount: usedTickets.length, bookingSelections };
+  // Transferred claims are no longer owned by this member, so the current
+  // claims table cannot supply their history. The sender-scoped transfer ledger
+  // is the source of truth; never put these records back into active offers.
+  const transferredTickets = (transferHistoryRes.data || []).filter((row:any) =>
+    row.event_tickets && row.claim_id && row.created_at
+  ).map((row:any) => ({
+    ticket: eventTicketClient(row.event_tickets,0,false,0,accentTierSettings),
+    claim: { claimId:String(row.claim_id),eventTicketId:String(row.event_ticket_id),status:"transferred" },
+    transferredOut:true,
+    transferredAt:String(row.created_at),
+    transferredToDisplayName:String(row.receiver?.display_name || "好友").trim() || "好友",
+    availability:"transferred",
+    tierEligible:true,
+    canClaim:false,
+    canUse:false,
+    soldOut:false,
+    history:true,
+  }));
+  const ticketHistory = [...usedTickets,...transferredTickets].sort((a:any,b:any) =>
+    Date.parse(b.transferredAt || b.claim?.usedAt || "") - Date.parse(a.transferredAt || a.claim?.usedAt || "")
+  );
+  return { profile, offers, usedTickets:ticketHistory, usedTicketCount:ticketHistory.length, bookingSelections };
 }
 
-function calendarClient(row: any): Json {
+function calendarClient(row: any, accentTierSettings: any[] = []): Json {
   return {
     calendarItemId: row.calendar_item_id,
     title: row.title,
@@ -1482,41 +1637,42 @@ function calendarClient(row: any): Json {
     startsOn: row.starts_on,
     endsOn: row.ends_on || "",
     status: row.status,
-    accent: row.accent,
-    allowedTierKeys: Array.isArray(row.allowed_tier_keys) ? row.allowed_tier_keys : [],
+    accent: row.item_type === 'event'
+      ? resolveOfferAccent(AUTO_ACCENT, row.allowed_tier_keys, accentTierSettings)
+      : resolveOfferAccent(row.accent, row.allowed_tier_keys, accentTierSettings),
+    accentMode: row.item_type === 'event' ? 'lowest_tier' : offerAccentMode(row.accent),
+    tierStyleKey: row.item_type === 'event' ? ((typeof businessContext !== 'function' || (typeof businessContext !== 'function' || businessContext()?.entitlements?.membershipTierEnabled !== false)) ? offerTierStyleKey(row.allowed_tier_keys, accentTierSettings) : 'platinum') : null,
+    allowedTierKeys: (typeof businessContext !== 'function' || (typeof businessContext !== 'function' || businessContext()?.entitlements?.membershipTierEnabled !== false)) && Array.isArray(row.allowed_tier_keys) ? row.allowed_tier_keys : [],
+    visibilityPolicy: row.visibility_policy || 'eligible_only',
     linkLabel: row.link_label || "",
     linkUrl: row.link_url || "",
+    requiredServiceIds: Array.isArray(row.required_service_ids) ? row.required_service_ids : [],
+    requiredServiceMatchMode: Array.isArray(row.required_service_groups) && row.required_service_groups.length ? 'groups' : row.required_service_match_mode || 'any',
+    requiredServiceGroups: Array.isArray(row.required_service_groups) ? row.required_service_groups : [],
+    minBookingAmountMode: row.min_booking_amount_mode || 'none',
+    minBookingAmount: Number(row.min_booking_amount || 0),
+    minBookingServiceIds: Array.isArray(row.min_booking_service_ids) ? row.min_booking_service_ids : [],
+    minBookingPartySize: Number(row.min_booking_party_size || 0),
+    maxBookingPartySize: Number(row.max_booking_party_size || 0),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
 }
 
-async function calendarItems(supabase: SupabaseClient, activeOnly = false): Promise<any[]> {
+async function calendarItems(supabase: SupabaseClient, activeOnly = false, calendarItemId?: string, sharedTierSettings?: Promise<any[]>): Promise<any[]> {
   let query = supabase.from("calendar_items").select("*").order("starts_on",{ ascending:true }).order("created_at",{ ascending:true });
   if (activeOnly) query = query.eq("status","active");
+  if (calendarItemId !== undefined) query = query.eq("calendar_item_id",calendarItemId);
   const { data, error } = await query;
   if (error) throw mapDatabaseError(error);
-  return (data || []).map(calendarClient);
+  const accentTierSettings = (data || []).some((row:any) => row.item_type === 'event')
+    ? await (sharedTierSettings || tierSettings(supabase)) : [];
+  return (data || []).map((row:any) => calendarClient(row,accentTierSettings));
 }
 
 async function summaryStats(supabase: SupabaseClient): Promise<Json> {
-  const today = taipeiDate();
-  const start = new Date(today + "T00:00:00+08:00").toISOString();
-  const [members,activeMembers,cards,events,todayEntries] = await Promise.all([
-    supabase.from("members").select("*",{ count:"exact",head:true }).eq("is_test_account",false),
-    supabase.from("members").select("*",{ count:"exact",head:true }).eq("is_test_account",false).eq("status","active"),
-    supabase.from("point_cards").select("*",{ count:"exact",head:true }).eq("status","active"),
-    supabase.from("event_tickets").select("*",{ count:"exact",head:true }).eq("status","active").is("deleted_at",null).is("referral_source_event_ticket_id",null),
-    supabase.from("point_entries").select("*",{ count:"exact",head:true }).gte("created_at",start).gt("amount",0),
-  ]);
-  for (const result of [members,activeMembers,cards,events,todayEntries]) if (result.error) throw mapDatabaseError(result.error);
-  return {
-    memberCount: members.count || 0,
-    activeMemberCount: activeMembers.count || 0,
-    activeCardCount: cards.count || 0,
-    activeEventTicketCount: events.count || 0,
-    todayEntryCount: todayEntries.count || 0,
-  };
+  // The scoped client has already passed LINE admin and tenant authorization.
+  return await loadAdminOverviewStats(supabase, taipeiDate());
 }
 
 async function emitRealtime(supabase: SupabaseClient, action: string): Promise<void> {
@@ -1562,7 +1718,7 @@ async function grantMessagePresets(supabase: SupabaseClient, includeArchived = t
 }
 
 type GrantNotificationResult = {
-  status: "sent" | "failed" | "skipped";
+  status: "sent" | "failed" | "skipped" | "unknown";
   message: string;
 };
 
@@ -1598,11 +1754,12 @@ async function grantAvailableTicketSection(
   memberId: string,
   tierKey: string,
   grantedCardIds: string[],
+  nativeVisibility?: {points:boolean;events:boolean},
 ): Promise<string> {
   const today = taipeiDate();
   const ticketBlocks: string[] = [];
 
-  const pointCardsResult = await supabase
+  const pointCardsResult = nativeVisibility?.points===false ? {data:[],error:null} : await supabase
     .from("point_cards")
     .select("id,card_id,title,status,expiry_mode,expires_on")
     .eq("status","active");
@@ -1610,7 +1767,7 @@ async function grantAvailableTicketSection(
 
   const activePointCards = (pointCardsResult.data || []).filter((row:any) => !isExpiredCard(row));
   const pointCardsToIssue = activePointCards.filter((row:any) => grantedCardIds.includes(String(row.card_id)));
-  if (pointCardsToIssue.length) {
+  if (!nativeVisibility && pointCardsToIssue.length) {
     await Promise.all(pointCardsToIssue.map(async (row:any) => {
       const issueResult = await supabase.rpc("issue_eligible_point_tickets",{ p_member_id:memberId,p_point_card_id:row.id });
       if (issueResult.error) throw mapDatabaseError(issueResult.error);
@@ -1640,7 +1797,7 @@ async function grantAvailableTicketSection(
     );
   }
 
-  const eventTicketsResult = await supabase
+  const eventTicketsResult = nativeVisibility?.events===false ? {data:[],error:null} : await supabase
     .from("event_tickets")
     .select("id,title,status,starts_on,ends_on,quota,allowed_tier_keys,created_at")
     .eq("status","active")
@@ -1652,7 +1809,7 @@ async function grantAvailableTicketSection(
     const scheduled = Boolean(row.starts_on && today < String(row.starts_on));
     const ended = Boolean(row.ends_on && today > String(row.ends_on));
     const allowedTierKeys = Array.isArray(row.allowed_tier_keys) ? row.allowed_tier_keys : [];
-    return !scheduled && !ended && allowedTierKeys.includes(tierKey);
+    return !scheduled && !ended && tierEligible(allowedTierKeys, tierKey, (typeof businessContext !== 'function' || (typeof businessContext !== 'function' || businessContext()?.entitlements?.membershipTierEnabled !== false)));
   });
   const eventIds = eligibleEventRows.map((row:any) => row.id);
 
@@ -1685,13 +1842,10 @@ async function grantAvailableTicketSection(
     const eventId = String(row.id);
     const claimStatus = memberClaimByEvent.get(eventId) || "";
     if (claimStatus === "claimed" || claimStatus === "available") {
-      eventTicketItems.push({ label:String(row.title || "活動票券"),status:"已領取，可使用" });
+      eventTicketItems.push({ label:String(row.title || "活動票券"),status:"已發放，可使用" });
       continue;
     }
-    if (claimStatus) continue;
-    const quota = Number(row.quota || 0);
-    const soldOut = quota > 0 && (claimCounts.get(eventId) || 0) >= quota;
-    if (!soldOut) eventTicketItems.push({ label:String(row.title || "活動票券"),status:"可領取" });
+    // An unissued template is not a member benefit and must not appear here.
   }
   if (eventTicketItems.length) {
     ticketBlocks.push(
@@ -1703,6 +1857,12 @@ async function grantAvailableTicketSection(
   return ticketBlocks.length
     ? "【目前可用票券】\n" + ticketBlocks.join("\n\n") + "\n請至會員系統查看與使用。"
     : "";
+}
+
+// Native dispatch is granted once by the committed award, with its own
+// stable request key. Legacy callers must retain their original no-abort path.
+function nativeGrantNoticeDeliveryOptions(retryKey?:string):{signal?:AbortSignal} {
+  return retryKey ? {signal:AbortSignal.timeout(6000)} : {};
 }
 
 async function pushGrantNotification(
@@ -1717,9 +1877,11 @@ async function pushGrantNotification(
   totalServiceMinutes: number,
   tierKey: string,
   tierLabel: string,
+  nativeRetryKey?: string,
+  nativeVisibility?: {points:boolean;events:boolean},
 ): Promise<GrantNotificationResult> {
   const token = await lineMessagingToken(supabase);
-  if (!token) return { status:"failed",message:"LINE Messaging API 尚未設定。" };
+  if (!token) return { status:"failed",message:"LINE 通知尚未設定。" };
 
   const greetingName = asText(memberDisplayName,120) || "會員";
   const announcement = asText(presetMessage,1000);
@@ -1769,7 +1931,7 @@ async function pushGrantNotification(
   if (!sections.length) return { status:"skipped",message:"本次沒有需要推播的發放內容。" };
 
   try {
-    const ticketSection = await grantAvailableTicketSection(supabase,memberId,tierKey,cardIds);
+    const ticketSection = await grantAvailableTicketSection(supabase,memberId,tierKey,cardIds,nativeVisibility);
     if (ticketSection) sections.push(ticketSection);
   } catch {
     // 票券摘要屬於附加資訊；同步失敗時仍需送出主要發放通知，避免成功發放卻沒有 LINE 訊息。
@@ -1781,6 +1943,7 @@ async function pushGrantNotification(
     messages: [buildLineFlexNotice(messageText,{
       title:"會員權益通知",
       eyebrow:"MEMBER BENEFITS",
+      footer:memberSystemFooter(),
     })],
   };
 
@@ -1791,8 +1954,9 @@ async function pushGrantNotification(
       headers:{
         "Authorization":"Bearer " + token,
         "Content-Type":"application/json",
-        "X-Line-Retry-Key":crypto.randomUUID(),
+        "X-Line-Retry-Key":nativeRetryKey || crypto.randomUUID(),
       },
+      ...nativeGrantNoticeDeliveryOptions(nativeRetryKey),
       body:JSON.stringify(body),
     });
   } catch {
@@ -1806,7 +1970,8 @@ async function pushGrantNotification(
       result:"failed",
       detail:{ requestId:requestIdValue,reason:"network_error" },
     });
-    return { status:"failed",message:"發放已成功，但 LINE 推播連線失敗。" };
+    return nativeRetryKey ? {status:"unknown",message:"發放已完成，無法確認 LINE 通知；請勿重新發放。"}
+      : { status:"failed",message:"發放已成功，但 LINE 推播連線失敗。" };
   }
 
   const lineRequestId = response.headers.get("x-line-request-id") || "";
@@ -1822,6 +1987,8 @@ async function pushGrantNotification(
   });
 
   if (!response.ok) {
+    if(nativeRetryKey&&(response.status>=500||response.status===408))
+      return {status:"unknown",message:"發放已完成，無法確認 LINE 通知；請勿重新發放。"};
     return { status:"failed",message:"發放已成功，但 LINE 推播未送達。" };
   }
   return { status:"sent",message:"發放成功，LINE 通知已送出。" };
@@ -1876,13 +2043,22 @@ async function saveEventTicket(supabase: SupabaseClient, actor: string, body: Js
   const ticketType = asText(input.ticketType,20);
   if (!["coupon","lottery","referral","membership_join"].includes(ticketType)) throw new ApiError(400,"INVALID_TICKET_TYPE","票券類型不合法。");
   const status = requireStatus(input.status);
+  const visibilityPolicy = input.visibilityPolicy === undefined ? null : asText(input.visibilityPolicy, 40);
+  if (visibilityPolicy !== null && !['eligible_only', 'higher_preview'].includes(visibilityPolicy))
+    throw new ApiError(400, 'INVALID_VISIBILITY_POLICY', '請選擇有效的會員階級顯示方式。');
+  const validityMode = asText(input.validityMode,20) || "fixed";
+  if (!["fixed","relative","both"].includes(validityMode)) throw new ApiError(400,"INVALID_VALIDITY_MODE","請選擇有效的使用期限模式。");
+  const validityDays = validityMode === "fixed" ? null : Number(input.validityDays);
+  if (validityMode !== "fixed" && (validityDays === null || !Number.isSafeInteger(validityDays) || validityDays < 1 || validityDays > 3650))
+    throw new ApiError(400,"INVALID_VALIDITY_DAYS","獲得後有效天數必須是 1–3650 天。");
   const startsOn = asText(input.startsOn,20);
-  const endsOn = asText(input.endsOn,20);
+  const endsOn = validityMode === "relative" ? "" : asText(input.endsOn,20);
+  if (validityMode === "both" && !endsOn) throw new ApiError(400,"INVALID_VALIDITY_DAYS","雙重期限必須設定活動結束日。");
   if (startsOn && !/^\d{4}-\d{2}-\d{2}$/.test(startsOn)) throw new ApiError(400,"INVALID_DATE","活動開始日格式不正確。");
   if (endsOn && !/^\d{4}-\d{2}-\d{2}$/.test(endsOn)) throw new ApiError(400,"INVALID_DATE","活動結束日格式不正確。");
   if (startsOn && endsOn && endsOn < startsOn) throw new ApiError(400,"INVALID_DATE_RANGE","活動結束日不可早於開始日。");
   const quota = Number(input.quota || 0);
-  if (!Number.isInteger(quota) || quota < 0 || quota > 1_000_000) throw new ApiError(400,"INVALID_QUOTA","限量張數必須是 0–1,000,000。");
+  if (!Number.isInteger(quota) || quota < 0 || quota > 1_000_000) throw new ApiError(400,"INVALID_QUOTA","使用數量上限必須是 0–1,000,000。");
   const requiresLocation = ticketType === "referral" ? false : input.requiresLocation === true;
   // Older admin tabs still send the original single-site fields during rollout.
   const rawLocations = Array.isArray(input.redemptionLocations) ? input.redemptionLocations
@@ -1923,6 +2099,14 @@ async function saveEventTicket(supabase: SupabaseClient, actor: string, body: Js
   if (minBookingAmountMode === "selected_services" && minBookingServiceIds.length === 0) {
     throw new ApiError(400,"INVALID_BOOKING_AMOUNT_RULE","指定項目最低消費必須勾選預約項目。");
   }
+  if (id && (input.minBookingPartySize === undefined || input.maxBookingPartySize === undefined))
+    throw new ApiError(409,'INVALID_BOOKING_PARTY_SIZE_RULE','管理端版本過舊，請重新整理後修改人數條件。');
+  const minBookingPartySize = Number(input.minBookingPartySize ?? 0);
+  const maxBookingPartySize = Number(input.maxBookingPartySize ?? 0);
+  if (!Number.isInteger(minBookingPartySize) || !Number.isInteger(maxBookingPartySize)
+      || minBookingPartySize<0 || minBookingPartySize>20 || maxBookingPartySize<0 || maxBookingPartySize>20
+      || (maxBookingPartySize>0 && (minBookingPartySize===0 || maxBookingPartySize!==minBookingPartySize)))
+    throw new ApiError(400,'INVALID_BOOKING_PARTY_SIZE_RULE','僅可設定不限人數、至少 N 位或剛好 N 位。');
   const payload = {
     title: requireText(input.title,"活動票券名稱",100),
     ticket_type: ticketType,
@@ -1933,17 +2117,23 @@ async function saveEventTicket(supabase: SupabaseClient, actor: string, body: Js
     status,
     starts_on: startsOn || null,
     ends_on: endsOn || null,
+    validity_mode: validityMode,
+    validity_days: validityDays,
     quota,
     requires_location: requiresLocation,
     redemption_locations: locations,
-    accent: requireAccent(input.accent),
+    // Ignore client-supplied colours: tickets always inherit the minimum permitted tier.
+    accent: AUTO_ACCENT,
     allowed_tier_keys: normalizeTierKeys(input.allowedTierKeys),
+    ...(visibilityPolicy ? { visibility_policy: visibilityPolicy } : {}),
     required_service_ids: groupMode ? [] : requiredServiceIds,
     required_service_match_mode: requiredServiceMatchMode,
     required_service_groups: requiredServiceGroups,
     min_booking_amount_mode: minBookingAmountMode,
     min_booking_amount: minBookingAmount,
     min_booking_service_ids: minBookingServiceIds,
+    min_booking_party_size: minBookingPartySize,
+    max_booking_party_size: maxBookingPartySize,
     updated_by: actor,
     updated_at: new Date().toISOString(),
     deleted_at: null,
@@ -1991,7 +2181,8 @@ async function saveEventTicket(supabase: SupabaseClient, actor: string, body: Js
   }
   const claims = await supabase.from("event_ticket_claims").select("*",{ count:"exact",head:true }).eq("event_ticket_id",row.id);
   if (claims.error) throw mapDatabaseError(claims.error);
-  return { eventTicket:eventTicketClient(row,claims.count || 0,true) };
+  const accentTierSettings = await tierSettings(supabase);
+  return { eventTicket:eventTicketClient(row,claims.count || 0,true,0,accentTierSettings) };
 }
 
 
@@ -2017,7 +2208,7 @@ async function adminIntegrationOverview(supabase: SupabaseClient): Promise<Json>
       .order("updated_at",{ ascending:false })
       .limit(40),
     supabase.from("calendar_items")
-      .select("calendar_item_id,title,item_type,status,starts_on,ends_on,allowed_tier_keys,bonus_points_enabled,bonus_points,source_event_ticket_id,updated_at")
+      .select("calendar_item_id,title,item_type,status,starts_on,ends_on,allowed_tier_keys,source_event_ticket_id,updated_at")
       .order("starts_on",{ ascending:false })
       .limit(100),
     supabase.from("event_tickets")
@@ -2081,19 +2272,6 @@ async function adminIntegrationOverview(supabase: SupabaseClient): Promise<Json>
       pointCardTitle:String(card?.title || "指定集點卡"),
       status:card?.status === "active" ? "active" : "attention",
       updatedAt:reward.updated_at || type?.updated_at || "",
-    });
-  }
-  for (const item of calendarRows) {
-    if (item.item_type !== "event" || item.bonus_points_enabled !== true || Number(item.bonus_points || 0) <= 0) continue;
-    pointSources.push({
-      sourceType:"calendar",
-      sourceId:String(item.calendar_item_id || ""),
-      title:String(item.title || "日曆活動"),
-      detail:`會員發放操作搭配此活動時，每張集點卡 +${Number(item.bonus_points || 0)} 點`,
-      pointCardId:"",
-      pointCardTitle:"依本次發放集點卡",
-      status:item.status === "active" ? "active" : "attention",
-      updatedAt:item.updated_at || "",
     });
   }
   pointSources.push({
@@ -2185,7 +2363,7 @@ async function adminIntegrationOverview(supabase: SupabaseClient): Promise<Json>
   };
 }
 
-async function handleAction(supabase: SupabaseClient, identity: { lineUserId: string; displayName: string; issuedAtMs?: number }, action: string, body: Json): Promise<Json> {
+async function handleAction(supabase: SupabaseClient, identity: { lineUserId: string; displayName: string; issuedAtMs?: number; pictureUrl?: string }, action: string, body: Json): Promise<Json> {
   if (action === 'admin.sync.status' || /^user\.(member|points|event|calendar|booking)\.sync\.status$/.test(action))
     return await syncRevision(supabase, clientTypeForAction(action), identity.lineUserId,
       (status:number,code:string,message:string) => new ApiError(status,code,message));
@@ -2236,13 +2414,14 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
     const booking = bookings.find(b => b.bookingId === bookingId);
     if (!booking) throw new ApiError(409,"BOOKING_NOT_EDITABLE","預約已取消或結算，請更新票券資料。");
     const profile = await profileFor(supabase,member);
-    return { booking, change, options:booking.editable ? await loadBookingBenefits(supabase,member,String(profile.tierKey),taipeiDate(),bookingId) : { items:[] } };
+    return { booking, change, options:booking.editable ? await loadBookingBenefits(supabase,member,String(profile.tierKey),taipeiDate(),bookingId,booking.bookingDate) : { items:[] } };
   }
   // Revalidate a verified member token after login-takeover broadcasts.
   // The shared auth contract checks current token grants before this handler.
   if (/^user\.(member|points|event|calendar|booking)\.session\.status$/.test(action)) {
     return { state:"active" };
   }
+  if(action==='admin.session.status'){await authorizeAdmin(supabase,identity);return {state:'active'};}
   if (/^(?:admin|user\.(?:member|points|event|calendar|booking))\.session\.claim$/.test(action)) {
     if (action.startsWith("admin.")) {
       // Admin workspaces may coexist on multiple devices. Do not claim or
@@ -2395,6 +2574,13 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
         && (member.membership_status !== "active" || incomingPhone !== existingPhone)) {
       throw new ApiError(403, "PHONE_VERIFICATION_REQUIRED", "請至會員卡完成手機簡訊驗證後再儲存電話。");
     }
+    // All edits of an already-joined member must pass the canonical
+    // 14-day confirmation RPC, including birthday-only and unchanged-phone
+    // payloads. The legacy join path remains for pending members only.
+    if (member.membership_status === "active") {
+      throw new ApiError(403, "MEMBER_PROFILE_CONFIRMATION_REQUIRED",
+        "請由會員卡使用「一次修改會員資料」，再次修改需間隔 14 天並填寫原因。");
+    }
     const birthday = asText(body.birthday,20);
     const phone = asText(body.phone,30).replace(/[()\s-]/g,"");
     if (!/^\d{4}-\d{2}-\d{2}$/.test(birthday)) throw new ApiError(400,"INVALID_BIRTHDAY","請填寫正確的生日。");
@@ -2409,13 +2595,10 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
       p_surname:asText(body.surname,40),p_salutation:asText(body.salutation,10),
     });
     if (joined.error) throw mapDatabaseError(joined.error);
-    const result = await supabase.from("members").update({
-      birthday,
-      phone,
-      membership_status: "active",
-      joined_at: member.joined_at || new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    }).eq("id",member.id).select("*").single();
+    // The canonical consent transaction already saved the complete profile.
+    // Preserve the authoritative first-join timestamp (and concurrent edits);
+    // a second write from the stale pre-join row would corrupt that proof.
+    const result = await supabase.from("members").select("*").eq("id",member.id).single();
     if (result.error) throw mapDatabaseError(result.error);
     await supabase.from("audit_logs").insert({
       audit_id: requestId("AUD"), actor_line_user_id: identity.lineUserId, actor_role:"member",
@@ -2428,12 +2611,21 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
     const member = await requireJoinedMember(supabase, identity);
     const profile = await profileFor(supabase, member);
     let currentBookingId = asText(body.bookingId, 60);
+    let bookingDate = '';
+    if (body.bookingDate != null && body.bookingDate !== '') {
+      const candidate = typeof body.bookingDate === 'string' ? body.bookingDate : '';
+      const parsed = /^\d{4}-\d{2}-\d{2}$/.test(candidate) ? new Date(candidate + 'T00:00:00Z') : null;
+      if (!parsed || !Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0,10) !== candidate) {
+        throw new ApiError(400, "INVALID_BOOKING_DATE", "請選擇正確的預約日期。");
+      }
+      bookingDate = candidate;
+    }
     if (currentBookingId) {
       if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(currentBookingId)) {
         throw new ApiError(400, "INVALID_BOOKING_ID", "預約識別格式不正確。");
       }
       const booking = await supabase.from("bookings")
-        .select("id,status")
+        .select("id,status,booking_date")
         .eq("id", currentBookingId)
         .eq("member_id", member.id)
         .maybeSingle();
@@ -2443,6 +2635,7 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
         throw new ApiError(409, "BOOKING_NOT_EDITABLE", "這筆預約目前無法修改票券。");
       }
       currentBookingId = String(booking.data.id);
+      bookingDate ||= String(booking.data.booking_date || "");
     }
     return await loadBookingBenefits(
       supabase,
@@ -2450,6 +2643,7 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
       String(profile.tierKey || "general"),
       taipeiDate(),
       currentBookingId,
+      bookingDate,
     );
   }
 
@@ -2560,19 +2754,39 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
 
   if (action.startsWith("user.calendar.")) {
     const member = await requireJoinedMember(supabase,identity);
+    // The dedicated calendar Edge already constructs the authorized list.
+    // Profile and fallback event accents use the same four fields and one
+    // request-scoped read, after the member, tenant and terms gates.
+    const settings = tierSettings(supabase,"profile");
+    if (body.view === "member-profile-only") return { profile: await profileFor(supabase,member,settings) };
     const [profile,items] = await Promise.all([
-      profileFor(supabase,member),
-      calendarItems(supabase,true),
+      profileFor(supabase,member,settings),
+      calendarItems(supabase,true,undefined,settings),
     ]);
     const policy=await loadVisibilityPolicy(supabase);
-    const visibleItems=items.flatMap((item:any)=>{const v=tierVisibility(item.allowedTierKeys,profile.tierKey,policy);return item.itemType==='holiday'?[item]:v.visible?[{...item,...v}]:[];});
+    const visibleItems=items.flatMap((item:any)=>{const v=tierVisibility(item.allowedTierKeys,profile.tierKey,policy,(typeof businessContext !== 'function' || (typeof businessContext !== 'function' || businessContext()?.entitlements?.membershipTierEnabled !== false)));return item.itemType==='holiday'?[item]:v.visible?[{...item,...v}]:[];});
     if (action === "user.calendar.bootstrap") return { profile,items:visibleItems };
     const date = asText(body.date,20);
     return { profile,items:visibleItems.filter((item:any) => item.startsOn <= date && (item.endsOn || item.startsOn) >= date) };
   }
 
-  if (!action.startsWith("admin.")) throw new ApiError(404,"ACTION_NOT_FOUND","不支援的 API action。");
+  if (!action.startsWith("admin.")) throw new ApiError(404,"ACTION_NOT_FOUND","目前不支援此操作，請重新整理後再試。");
   const admin = await authorizeAdmin(supabase,identity);
+  if(action==='admin.member-event-tickets.catalog'||action==='admin.member-event-tickets.issue'){
+    const issue=action==='admin.member-event-tickets.issue';
+    const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const {lineUserId,eventId,requestId,notifyLine}=body;
+    if(issue&&(typeof lineUserId!=='string'||!/^U[0-9a-f]{32}$/.test(lineUserId)||
+      typeof eventId!=='string'||!uuid.test(eventId)||typeof requestId!=='string'||!uuid.test(requestId)||
+      (notifyLine!==undefined&&typeof notifyLine!=='boolean')))
+      throw new ApiError(400,'INVALID_INPUT','請確認會員與欲發放的活動票券。');
+    const result=await supabase.rpc(issue?'platform_merchant_member_direct_event_ticket':'platform_merchant_member_event_ticket_catalog',{
+      p_actor:identity.lineUserId,
+      ...(issue?{p_line_user_id:lineUserId,p_event_id:eventId,p_request_id:requestId,p_notify_line:notifyLine===true}:{}),
+    });
+    if(result.error)throw mapDatabaseError(result.error);
+    return result.data;
+  }
   if (action === "admin.bootstrap") {
     // Share only within this authorized request; never cache member data globally.
     const settings = tierSettings(supabase);
@@ -2580,8 +2794,8 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
       membersPage(supabase,1,100,"","real",settings),
       settings,
       adminCards(supabase),
-      adminEventTickets(supabase),
-      calendarItems(supabase,false),
+      adminEventTickets(supabase,settings),
+      calendarItems(supabase,false,undefined,settings),
       summaryStats(supabase),
       grantMessagePresets(supabase,true),
       bookingServiceOptions(supabase),
@@ -2691,13 +2905,15 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
     return {visibilityPolicy:r.data.visibility_policy,updatedAt:r.data.updated_at};
   }
   if (action === "admin.ticket-visibility.save") {
+    if (businessContext()?.entitlements?.membershipTierEnabled === false)
+      throw new ApiError(403,"MEMBERSHIP_TIER_DISABLED","商家未啟用會員階級功能，不能修改階級顯示規則。");
     const policy=asText(body.visibilityPolicy,40);
     if(!["eligible_only","higher_preview"].includes(policy)) throw new ApiError(400,"INVALID_VISIBILITY_POLICY","可見性設定不正確。");
     const r=await supabase.from("event_ticket_settings").update({visibility_policy:policy,updated_by:identity.lineUserId,updated_at:new Date().toISOString()}).eq("id",1).eq("updated_at",asText(body.expectedUpdatedAt,100)).select("updated_at").maybeSingle();
     if(r.error) throw mapDatabaseError(r.error);
     if(!r.data) throw new ApiError(409,"CONFLICT","設定已更新，請重新整理後再試。");
     await supabase.from("audit_logs").insert({audit_id:requestId("AUD"),actor_line_user_id:identity.lineUserId,actor_role:admin.role,action:"TICKET_VISIBILITY_UPDATED",target_type:"event_ticket_settings",target_id:"1",result:"success",detail:{policy}});
-    await supabase.from("realtime_events").insert(["event","booking","calendar","admin"].map(scope=>({scope,event_type:action})));
+    await supabase.from("realtime_events").insert({scope:"all",event_type:action});
     return {visibilityPolicy:policy,updatedAt:r.data.updated_at};
   }
   if (action === "admin.pointcards.list") {
@@ -2790,6 +3006,9 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
     }
 
     const updated = await supabase.from("members").update(patch).eq("id",current.data.id).select("*").single();
+    if (updated.error && String(updated.error.message || "").includes("MEMBER_REMOVED")) {
+      throw new ApiError(409,"MEMBER_REMOVAL_IN_PROGRESS","此會員資料正在移除，無法重新啟用。請返回會員名冊重新執行「移除會員全部資料」，完成剩餘清理。");
+    }
     if (updated.error) throw mapDatabaseError(updated.error);
     await supabase.from("audit_logs").insert({
       audit_id:requestId("AUD"),
@@ -2809,8 +3028,10 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
   }
 
   if (action === "admin.member-tiers.save") {
+    if (businessContext()?.entitlements?.membershipTierEnabled === false)
+      throw new ApiError(403,"MEMBERSHIP_TIER_DISABLED","商家未啟用會員階級功能，無須設定升級門檻、卡面樣式或階級特權。");
     if (!Array.isArray(body.tierSettings)) throw new ApiError(400,"INVALID_TIER_SETTINGS","會員等級設定格式不正確。");
-    const rpc = await supabase.rpc("save_tier_settings",{ p_actor_line_user_id:identity.lineUserId,p_settings:body.tierSettings });
+    const rpc = await supabase.rpc("save_tier_settings_with_privileges",{ p_actor_line_user_id:identity.lineUserId,p_settings:body.tierSettings });
     if (rpc.error) throw mapDatabaseError(rpc.error);
     return { tierSettings:tierSettingsClient(await tierSettings(supabase)) };
   }
@@ -2889,6 +3110,35 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
     return removed.data as Json;
   }
 
+  if (action==='admin.event-tickets.rules.save'||action==='admin.calendar-items.rules.save') {
+    const operatorOffer=operatorOfferFeature(action);
+    if(!operatorOffer)throw new ApiError(400,'INVALID_OFFER_RULE_FIELDS','無法識別此條件操作。');
+    const rules=body.rules;
+    if (rules && typeof rules==='object' && Object.hasOwn(rules,'allowedTierKeys')
+        && businessContext()?.entitlements?.membershipTierEnabled === false)
+      throw new ApiError(403,'MEMBERSHIP_TIER_DISABLED','商家未啟用會員階級功能，不能修改階級顯示規則。');
+    const event=operatorOffer==='events';
+    const id=requireText(event?body.eventTicketId:body.calendarItemId,'設定識別',120);
+    const version=requireText(body.expectedUpdatedAt,'資料版本',80);
+    try {
+      const {row,unchanged}=await saveOperatorOfferRules({db:supabase,feature:operatorOffer,id,version,
+        rules,actor:identity.lineUserId,helpers:{
+          serviceIds:(ids:unknown)=>normalizeRequiredServiceIds(supabase,ids),
+          serviceGroups:(groups:unknown)=>normalizeRequiredServiceGroups(supabase,groups),
+        }});
+      const tiers=await tierSettings(supabase);
+      if(!event)return {calendarItem:calendarClient(row,tiers),unchanged};
+      const counts=await supabase.from('event_ticket_claims').select('*',{count:'exact',head:true}).eq('event_ticket_id',row.id);
+      if(counts.error)throw mapDatabaseError(counts.error);
+      return {eventTicket:eventTicketClient(row,counts.count||0,true,0,tiers),unchanged};
+    } catch(error) {
+      const ruleError=error as {status?:number;code?:string;message?:string};
+      if (!(error instanceof ApiError) && (ruleError?.code==='INVALID_OFFER_RULE_FIELDS'||ruleError?.code==='CONFLICT'))
+        throw new ApiError(ruleError.status??400,ruleError.code,ruleError.message??'無法儲存條件。');
+      throw error;
+    }
+  }
+
   if (action === "admin.event-tickets.save") return await saveEventTicket(supabase,identity.lineUserId,body);
 
   if (action === "admin.event-tickets.delete") {
@@ -2904,12 +3154,41 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
     return { deleted:true,eventTicketId,preservedClaimCount:claims.count || 0 };
   }
 
+async function normalizeCalendarUsageRules(supabase: SupabaseClient, item: Json): Promise<Json> {
+  if (item.itemType === 'event') item.accent = AUTO_ACCENT;
+  else if (item.accent !== undefined) requireAccent(item.accent);
+  // Preserve saved conditions if an older calendar editor changes unrelated metadata.
+  if (item.itemType !== 'event' || item.requiredServiceIds === undefined) return item;
+  const groupMode = item.requiredServiceMatchMode === 'groups';
+  const requiredServiceIds = groupMode ? [] : await normalizeRequiredServiceIds(supabase,item.requiredServiceIds);
+  const requiredServiceGroups = groupMode ? await normalizeRequiredServiceGroups(supabase,item.requiredServiceGroups) : [];
+  if (groupMode && !requiredServiceGroups.length) throw new ApiError(400,'INVALID_REQUIRED_SERVICE_GROUPS','至少設定一個有效的預約組合。');
+  const minBookingAmountMode = String(item.minBookingAmountMode || 'none');
+  const minBookingAmount = Number(item.minBookingAmount || 0);
+  if (!['none','total','selected_services'].includes(minBookingAmountMode) || !Number.isInteger(minBookingAmount)
+      || (minBookingAmountMode==='none' ? minBookingAmount!==0 : minBookingAmount<1 || minBookingAmount>10000000))
+    throw new ApiError(400,'INVALID_BOOKING_AMOUNT_RULE','會員活動最低預約金額條件不正確。');
+  const minBookingServiceIds = minBookingAmountMode === 'selected_services' ? await normalizeRequiredServiceIds(supabase,item.minBookingServiceIds) : [];
+  if (minBookingAmountMode==='selected_services' && !minBookingServiceIds.length)
+    throw new ApiError(400,'INVALID_BOOKING_AMOUNT_RULE','需指定金額計算的預約項目。');
+  const minBookingPartySize = Number(item.minBookingPartySize || 0);
+  const maxBookingPartySize = Number(item.maxBookingPartySize || 0);
+  if (!Number.isInteger(minBookingPartySize) || !Number.isInteger(maxBookingPartySize)
+      || minBookingPartySize<0 || minBookingPartySize>20 || maxBookingPartySize<0 || maxBookingPartySize>20
+      || (maxBookingPartySize>0 && (minBookingPartySize===0 || maxBookingPartySize!==minBookingPartySize)))
+    throw new ApiError(400,'INVALID_BOOKING_PARTY_SIZE_RULE','會員活動僅可設定不限人數、至少 N 位或剛好 N 位。');
+  return {...item,requiredServiceIds,requiredServiceMatchMode:groupMode?'any':item.requiredServiceMatchMode==='all'?'all':'any',requiredServiceGroups,
+    minBookingAmountMode,minBookingAmount,minBookingServiceIds,minBookingPartySize,maxBookingPartySize};
+}
+
   if (action === "admin.calendar-items.save") {
-    const item = body.calendarItem && typeof body.calendarItem === "object" ? body.calendarItem as Json : {};
-    const rpc = await supabase.rpc("apply_calendar_batch",{ p_actor_line_user_id:identity.lineUserId,p_operations:[{ action:"save",calendarItem:item,expectedUpdatedAt:body.expectedUpdatedAt || "" }] });
+    const item = body.calendarItem && typeof body.calendarItem === "object" && !Array.isArray(body.calendarItem)
+      ? {...(body.calendarItem as Json),bonusPointsEnabled:false,bonusPoints:0} : {};
+    const normalized = await normalizeCalendarUsageRules(supabase,item);
+    const rpc = await supabase.rpc("apply_calendar_batch",{ p_actor_line_user_id:identity.lineUserId,p_operations:[{ action:"save",calendarItem:normalized,expectedUpdatedAt:body.expectedUpdatedAt || "" }] });
     if (rpc.error) throw mapDatabaseError(rpc.error);
     const id = String((rpc.data as any[])?.[0]?.calendarItemId || "");
-    return { calendarItem:(await calendarItems(supabase,false)).find((entry:any) => entry.calendarItemId === id) || null };
+    return { calendarItem:(await calendarItems(supabase,false,id))[0] || null };
   }
   if (action === "admin.calendar-items.delete") {
     const id = requireText(body.calendarItemId,"日曆項目識別",120);
@@ -2919,7 +3198,11 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
   }
   if (action === "admin.calendar-items.batch") {
     if (!Array.isArray(body.calendarItemOperations)) throw new ApiError(400,"INVALID_CALENDAR_BATCH","日曆批次操作格式不正確。");
-    const rpc = await supabase.rpc("apply_calendar_batch",{ p_actor_line_user_id:identity.lineUserId,p_operations:body.calendarItemOperations });
+    const operations = await Promise.all((body.calendarItemOperations as any[]).map(async (operation:any) =>
+      operation?.action === "save" && operation.calendarItem && typeof operation.calendarItem === "object" && !Array.isArray(operation.calendarItem)
+        ? {...operation,calendarItem:await normalizeCalendarUsageRules(supabase,{...operation.calendarItem,bonusPointsEnabled:false,bonusPoints:0})}
+        : operation));
+    const rpc = await supabase.rpc("apply_calendar_batch",{ p_actor_line_user_id:identity.lineUserId,p_operations:operations });
     if (rpc.error) throw mapDatabaseError(rpc.error);
     return { operations:rpc.data || [],calendarItems:await calendarItems(supabase,false) };
   }
@@ -3050,13 +3333,13 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
     };
   }
 
-  throw new ApiError(404,"ACTION_NOT_FOUND","不支援的 API action。");
+  throw new ApiError(404,"ACTION_NOT_FOUND","目前不支援此操作，請重新整理後再試。");
 }
 
 async function handleRequest(request: Request): Promise<Response> {
   const origin = request.headers.get("Origin");
   try {
-    if (origin && !allowedOrigins().has(origin)) throw new ApiError(403,"ORIGIN_NOT_ALLOWED","此網站來源未被允許使用會員 API。");
+    if (origin && !allowedOrigins().has(origin)) throw new ApiError(403,"ORIGIN_NOT_ALLOWED","目前的網站入口未獲授權使用會員服務，請從店家提供的入口開啟。");
     if (request.method === "OPTIONS") return new Response(null,{ status:204,headers:corsHeaders(origin) });
     if (request.method === "GET") return json(origin,{ ok:true,status:200,data:{ service:"MemberWebsocket Supabase Native",version:"1.0.0" } });
     if (request.method !== "POST") throw new ApiError(405,"METHOD_NOT_ALLOWED","不支援的 HTTP method。");
@@ -3067,9 +3350,9 @@ async function handleRequest(request: Request): Promise<Response> {
     const requestedClientType = asText(body.clientType,20);
     const idToken = asText(body.idToken,10000);
     const testSessionToken = asText(body.testSessionToken,200);
-    if (!action) throw new ApiError(400,"INVALID_ACTION","API action 不合法。");
+    if (!action) throw new ApiError(400,"INVALID_ACTION","無法辨識此操作，請重新整理後再試。");
     const clientType = clientTypeForAction(action);
-    if (requestedClientType && requestedClientType !== clientType) throw new ApiError(400,"CLIENT_TYPE_MISMATCH","Client type 與 API action 不一致。");
+    if (requestedClientType && requestedClientType !== clientType) throw new ApiError(400,"CLIENT_TYPE_MISMATCH","此入口無法執行這項操作，請使用正確的入口。");
     if (!idToken && !(testSessionToken && clientType !== "admin")) throw new ApiError(401,"AUTH_REQUIRED","需要 LINE 登入。");
 
     const supabase = dbClient();
@@ -3085,7 +3368,7 @@ async function handleRequest(request: Request): Promise<Response> {
       }
     }
 
-    let identity: { lineUserId: string; displayName: string; issuedAtMs?: number };
+    let identity: { lineUserId: string; displayName: string; issuedAtMs?: number; pictureUrl?: string };
     if (clientType !== "admin" && testSessionToken) {
       try {
         const testIdentity = await resolveTestSession(supabase,testSessionToken);
@@ -3099,11 +3382,61 @@ async function handleRequest(request: Request): Promise<Response> {
     }
     await consumeRateLimit(supabase,identity.lineUserId,action,body);
     const data = await handleAction(supabase,identity,action,body);
-    await emitRealtime(supabase,action);
+    if(data?.unchanged!==true||(action!=='admin.event-tickets.rules.save'&&action!=='admin.calendar-items.rules.save'))
+      await emitRealtime(supabase,action);
     return json(origin,{ ok:true,status:200,data:data || {} },200);
   } catch (error) {
     return errorResponse(origin,error);
   }
 }
 
-export default { fetch: businessHandler('api', handleRequest, { maxRequestBytes: MAX_REQUEST_BYTES, allowedOrigins }) };
+// Called only by the platform workbench's authorized same-tenant reader.
+async function readNativeAdminMemberWorkspace(supabase:SupabaseClient,action:string,body:Json,features:Record<string,boolean>) {
+  try {
+    if(action==='admin.members.list')
+      return await membersPage(supabase,Number(body.memberPage??1),Number(body.memberPageSize??100),
+        asText(body.memberQuery,100),'real',undefined,true);
+    if(action==='admin.members.presence.list')
+      return await memberPresenceForLineUserIds(supabase,body.lineUserIds as string[],true);
+    if(action==='admin.member-records.list')
+      return await adminMemberRecords(supabase,requireText(body.lineUserId,'會員識別',120),features);
+    throw new ApiError(403,'WORKBENCH_ACTION_UNAVAILABLE','工作台未開放此操作。');
+  }catch(error){
+    if(error instanceof ApiError)throw new PlatformError(error.status,error.code,error.message);
+    throw error;
+  }
+}
+
+type NativeGrantNoticeProof = {
+  memberId:string; lineUserId:string; requestId:string;
+  points:{cardId:string;amount:number}[]; serviceMinutes:number; presetMessage:string;
+};
+
+async function readNativeGrantNoticePresets(supabase:SupabaseClient):Promise<Json> {
+  const rows=await supabase.from('grant_message_presets').select('preset_id,title,message')
+    .eq('status','active').order('sort_order',{ascending:true}).order('created_at',{ascending:true}).order('preset_id',{ascending:true});
+  if(rows.error)throw new PlatformError(503,'PLATFORM_DATABASE_UNAVAILABLE','無法讀取商家的預設訊息。');
+  return {presets:(rows.data||[]).map(row=>({presetId:row.preset_id,title:row.title,message:row.message,status:'active'}))};
+}
+
+async function sendNativeGrantNotice(
+ target:{tenantId:string,business:string},proof:NativeGrantNoticeProof,byService:boolean,authorize:()=>Promise<void>,
+):Promise<GrantNotificationResult>{
+ const feature=byService||!proof.points.length?'membership':'points';
+ const required=byService?['membership','points','booking']:proof.points.length?['membership','points']:['membership'];
+ return withNativeGrantNotice(target,feature,required,authorize,async()=>{
+  const scoped=createClient(env('SUPABASE_URL'),env('SUPABASE_SERVICE_ROLE_KEY'));
+  const row=await scoped.from('members').select('id,display_name')
+    .eq('id',proof.memberId).eq('line_user_id',proof.lineUserId).eq('is_test_account',false)
+    .eq('status','active').maybeSingle();
+  if(row.error||!row.data)return {status:'skipped',message:'發放已完成，目前無法確認會員通知資格。'};
+  const [settings,total]=await Promise.all([tierSettings(scoped),serviceMinutesForMembers(scoped,[row.data.id])]);
+  const minutes=total.get(row.data.id)||0,tier=tierForMinutes(settings,minutes);
+  return pushGrantNotification(scoped,proof.lineUserId,row.data.display_name||'會員',row.data.id,
+    proof.requestId,proof.points,proof.serviceMinutes,proof.presetMessage,minutes,tier.tier_key,tier.tier_label,proof.requestId,{
+      points:businessContext()?.features?.points===true,events:businessContext()?.features?.events===true,
+    });
+ });
+}
+
+export default { fetch: businessHandler('api', handleRequest, { maxRequestBytes: MAX_REQUEST_BYTES, allowedOrigins }), readNativeAdminMemberWorkspace, readNativeGrantNoticePresets, sendNativeGrantNotice };

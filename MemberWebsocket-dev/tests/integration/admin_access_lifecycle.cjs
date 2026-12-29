@@ -45,7 +45,7 @@ test('AC-184-04/07/08: owner cannot restore, direct roles denied, concurrent upd
 test('AC-ENV-002/003/005: independent module configuration, encrypted credentials, owner/grant checks and replay safety',async()=>{
  const h=await fixture();try{
   let t=await h.approve('U'+'2'.repeat(32),'module-scope');
-  const base={adminChannelId:'2010791619',adminLiffId:'2010791619-admin',memberChannelId:'2010787602',messagingChannelId:'2010123456'};
+  const base={adminChannelId:'',adminLiffId:'',memberChannelId:'2010787602',messagingChannelId:'2010123456'};
   const save=(feature,version,extra={})=>({action:'platform.line.save',feature,expectedVersion:version,requestId:crypto.randomUUID(),line:{...base,[feature==='membership'?'memberLiffId':'pointsLiffId']:'2010787602-'+feature},credentials:{channelAccessToken:'synthetic-'+feature+'-token-123456789',channelSecret:'a'.repeat(32)},...extra});
   const first=save('membership',1),a=await h.call(first,'manager');assert.equal(a.status,200,JSON.stringify(a));assert.deepEqual(await h.call(first,'manager'),a);
   const second=save('points',2,{line:{...base,memberChannelId:'2010789999',pointsLiffId:'2010789999-points'}}),b=await h.call(second,'manager');

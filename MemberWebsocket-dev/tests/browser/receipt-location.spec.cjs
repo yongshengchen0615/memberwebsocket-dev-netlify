@@ -17,18 +17,23 @@ function shell(surface,run,mode) {
     const run=${JSON.stringify(run)},mode=${JSON.stringify(mode)};
     window.fixtureStreams=[];window.fixtureEvents=0;
     const original=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-    let denied=mode==='camera-denied';
-    navigator.mediaDevices.getUserMedia=async constraints=>{if(denied){denied=false;throw new DOMException('Permission denied','NotAllowedError');}const stream=await original(constraints);window.fixtureStreams.push(stream);return stream;};
+    let denied=mode==='camera-denied', attempts=0;
+    navigator.mediaDevices.getUserMedia=async constraints=>{if(denied||(++attempts===2&&mode==='retake-denied')){denied=false;throw new DOMException('Permission denied','NotAllowedError');}const stream=await original(constraints);window.fixtureStreams.push(stream);return stream;};
     async function request(_config,_type,_token,action,payload={}){const response=await fetch('/api?run='+run+'&mode='+mode,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,payload})});const body=await response.json();if(!response.ok)throw Object.assign(new Error(body.message),{code:body.code});return body;}
     const config={supabaseUrl:location.origin,supabasePublishableKey:'local-fixture'};
     window.BookingSystem={getSession:()=>({config,idToken:'local-fixture'}),request,claimEventTicket:(_config,_token,eventTicketId)=>request(config,'booking','local-fixture','user.booking.event-ticket.claim',{eventTicketId})};
-    window.supabase={createClient:()=>({storage:{from:()=>({uploadToSignedUrl:async(objectPath,token,file,options)=>{const response=await fetch('/upload?run='+run+'&token='+token+'&path='+encodeURIComponent(objectPath),{method:'PUT',headers:{'Content-Type':options.contentType},body:file});return {error:response.ok?null:Object.assign(new Error('Upload unavailable'),{code:'RECEIPT_UPLOAD_UNAVAILABLE'})};}})}})};
+    if(mode==='slow-snapshot-chat'){
+      window.fixtureChatCalls=0;
+      window.BookingSystem.sendMemberChatMessage=()=>{window.fixtureChatCalls++;return new Promise(resolve=>{window.finishFixtureChat=resolve;});};
+      document.getElementById('bookingView').classList.remove('hidden');
+    }
+    window.supabase={createClient:()=>({storage:{from:()=>({uploadToSignedUrl:async(objectPath,token,file,options)=>{const response=await fetch('/upload?run='+run+'&mode='+encodeURIComponent(mode)+'&token='+token+'&path='+encodeURIComponent(objectPath),{method:'PUT',headers:{'Content-Type':options.contentType},body:file});return {error:response.ok?null:Object.assign(new Error('Upload unavailable'),{name:'StorageApiError',statusCode:String(response.status)})};}})}})};
     window.addEventListener('booking:accessible-receipt-submitted',()=>window.fixtureEvents++);
     window.MemberSystem={loadConfig:async()=>config,signIn:async()=> 'local-fixture',request,subscribeRealtime:()=>()=>{},bindDialogKeyboard(){}};
     window.MembershipProgress={render(){}};
   `;
   fixtureScripts.set(run,fixture);
-  return html.replace(/href="\.\//g,`href="/${surface}/`).replace('</body>',`<script src="/fixture.js?run=${encodeURIComponent(run)}"></script><script src="/ticket-booking-choice.js"></script><script src="/event-ticket-ui.js"></script><script src="/ticket-live-location.js"></script><script src="/${surface==='booking'?'booking/booking-receipt.js':'event/app.js'}"></script></body>`);
+  return html.replace(/href="\.\//g,`href="/${surface}/`).replace('</body>',`<script src="/fixture.js?run=${encodeURIComponent(run)}"></script><script src="/ticket-booking-choice.js"></script><script src="/event-ticket-ui.js"></script><script src="/ticket-live-location.js"></script><script src="/${surface==='booking'?'booking/booking-receipt.js':'event/app.js'}"></script>${mode==='slow-snapshot-chat'?'<script src="/booking/booking-accessible.js"></script>':''}</body>`);
 }
 test.beforeAll(async()=>{
   server=http.createServer(async(req,res)=>{
@@ -44,7 +49,7 @@ test.beforeAll(async()=>{
         if(url.pathname==='/upload') {
           if(signedRuns.has(run)){try{signedRuns.get(run).upload(url.searchParams.get('path'),url.searchParams.get('token'),data);}catch(error){return json(res,{message:error.message},400);}}
           state.uploads.push({objectPath:url.searchParams.get('path'),size:data.length,type:req.headers['content-type'],jpeg:data[0]===255&&data[1]===216,token:url.searchParams.get('token')});
-          if(url.searchParams.get('mode')==='unused')return json(res,{},503);
+          if((url.searchParams.get('mode')==='unused'||(url.searchParams.get('mode')==='upload-once-fails'&&state.uploads.length===1)))return json(res,{},503);
           return json(res,{});
         }
         const {action,payload}=JSON.parse(data);
@@ -68,7 +73,7 @@ test.beforeAll(async()=>{
           return json(res,{ticket:{claimId:'QA-NEW-CLAIM'},alreadyClaimed:false});
         }
         if(action==='user.booking.receipt.options'&&url.searchParams.get('mode')==='ticket-limits')return json(res,{
-          pointTicketMaxPerRedemption:2,eventTicketMaxPerDay:2,usedTodayCount:1,
+          pointTicketMaxPerRedemption:3,pointTicketRemaining:2,eventTicketMaxPerDay:2,eventTicketRemaining:1,usedTodayCount:1,
           items:[
             {kind:'points',selectionId:'QA-P1',title:'A 卡票券 1',cardId:'card-A',cardTitle:'A 卡',pointCost:5,pointBalance:8,selectable:true},
             {kind:'points',selectionId:'QA-P2',title:'A 卡票券 2',cardId:'card-A',cardTitle:'A 卡',pointCost:5,pointBalance:8,selectable:true},
@@ -79,18 +84,19 @@ test.beforeAll(async()=>{
           ]
         });
         if(action==='user.booking.receipt.options'&&url.searchParams.get('mode')==='unclaimed-event')return json(res,{
-          ticketBookingRequired:false,items:[state.claimed
-            ? {kind:'event',id:'QA-UNCLAIMED',selectionId:'QA-NEW-CLAIM',title:'QA new event',claimRequired:false,
+          ticketBookingRequired:false,items:[
+            {kind:'event',id:'QA-UNCLAIMED',selectionId:'',title:'QA unissued event',claimRequired:true,
+                selectable:false,requiresLocation:true,disabledReason:'尚未發放，不可選用'},
+            {kind:'event',id:'QA-ISSUED',selectionId:'QA-NEW-CLAIM',title:'QA issued event',claimRequired:false,
                 selectable:Boolean(payload.location?.latitude),requiresLocation:true,disabledReason:'快照 GPS 未通過定位驗證'}
-            : {kind:'event',id:'QA-UNCLAIMED',selectionId:'',title:'QA new event',claimRequired:true,
-                selectable:false,requiresLocation:true,disabledReason:'會員尚未領取'}
           ]
         });
         if(action==='user.booking.receipt.options')return json(res,{ticketBookingRequired:url.searchParams.get('mode')==='tickets-required',items:[{kind:'event',selectionId:'QA-TICKET',title:'QA held ticket',selectable:true,eligibleBookings:[]},{kind:'event',selectionId:'QA-EXPIRED',title:'Expired',selectable:false,disabledReason:'票券已過期'}]});
-        if(action==='user.booking.receipt.list')return json(res,{snapshotLocationRequired:['location-required','unclaimed-event'].includes(url.searchParams.get('mode')),snapshotLocations:[{name:'QA 指定門市',latitude:25.033964,longitude:121.564468,radiusMeters:100}],bookings:[],submissions:[]});
+        if(action==='user.booking.receipt.list')return json(res,{snapshotLocationRequired:['location-required','unclaimed-event'].includes(url.searchParams.get('mode')),snapshotLocations:[{name:'QA 指定門市',latitude:25.033964,longitude:121.564468,radiusMeters:100}],bookings:[],submissions:url.searchParams.get('mode')==='slow-snapshot-chat'&&state.finalize.length&&payload.receiptScope==='snapshots'
+          ?[{receiptId:'QA-RECEIPT',status:'awaiting_review',createdAt:'2026-12-04T08:00:00Z'}]:[]});
         if(action==='user.event.bootstrap')return json(res,{profile:{displayName:'QA',tierKey:'general'},usedTickets:[],usedTicketCount:0,offers:[{
           ticket:{eventTicketId:'QA-GEO',title:'GPS QA',ticketType:'coupon',description:'GPS receipt QA',usageMethod:'Once',usageInstructions:'Once',requiresLocation:true,redemptionLocations:[{name:'QA 指定門市',latitude:25.033964,longitude:121.564468,radiusMeters:100}],allowedTierKeys:['general'],prizes:[]},
-          claim:{claimId:'QA-CLAIM',status:'claimed',ticketTitle:'GPS QA',ticketDescription:'GPS receipt QA',ticketType:'coupon'},eligibleBookings:[{bookingId:'00000000-0000-4000-8000-000000000001',bookingDate:'2099-01-01',startTime:'10:00',title:'GPS booking'}],canUse:true,availability:'open',tierEligible:true
+          claim:{claimId:'QA-CLAIM',status:'claimed',ticketTitle:'GPS QA',ticketDescription:'GPS receipt QA',ticketType:'coupon'},eligibleBookings:[{bookingId:'no-booking',bookingDate:'',startTime:'',title:'不綁定預約，直接使用票券'}],canUse:true,availability:'open',tierEligible:true
         }]});
         if(action==='user.event.ticket.redeem') {
           state.redeem.push(payload);
@@ -146,6 +152,29 @@ test('snapshot policy OFF permits receipt upload with location permission unavai
   expect(state.finalize).toHaveLength(1);
   expect(state.prepare[0].location).toBeNull();
   expect(state.finalize[0].location).toBeNull();
+});
+
+test('committed snapshot restores normal booking while LINE chat is still pending',async({page})=>{
+  const run='snapshot-return-while-chat-pending';
+  await page.context().grantPermissions(['camera'],{origin:base});
+  await page.goto(base+'/receipt?run='+run+'&mode=slow-snapshot-chat');
+  const toggle=page.locator('#bookingAccessibleToggle');
+  await expect(toggle).toHaveText('開啟快照模式');
+  await toggle.click();
+  await page.locator('#bookingAccessibleUpload').click();
+  await capture(page);
+  await page.locator('#bookingReceiptSubmit').click();
+  await expect.poll(()=>page.evaluate(()=>window.fixtureChatCalls)).toBe(1);
+  await expect(page.locator('#bookingReceiptModal')).toBeHidden();
+  await expect(page.locator('.app-shell')).not.toHaveAttribute('inert','');
+  await expect(page.locator('#bookingAccessibleStatus')).toContainText('收據已送出');
+  await toggle.click();
+  await expect(toggle).toHaveText('開啟快照模式');
+  await expect(page.getByRole('region',{name:'可預約日期'})).toBeVisible();
+  await page.evaluate(()=>window.finishFixtureChat({sent:false,reason:'send_failed'}));
+  await expect(page.locator('#bookingAccessiblePanel')).toBeHidden();
+  expect(runs.get(run).uploads).toHaveLength(1);
+  expect(runs.get(run).finalize).toHaveLength(1);
 });
 
 async function capture(page,{screenSnapshot=false}={}) {
@@ -212,6 +241,60 @@ test('retake replaces the image without sending the discarded capture',async({pa
   expect(runs.get('retake').uploads).toHaveLength(1);
   expect(await page.evaluate(()=>fixtureStreams.length)).toBe(2);
 });
+test('retake denial restores original preview and submits the original only',async({page})=>{
+  const run='retake-denied';
+  await open(page,run,'retake-denied');
+  await capture(page);
+  const previous=await page.locator('#bookingReceiptPreview').getAttribute('src');
+  await page.locator('#bookingReceiptRetake').click();
+  await expect(page.locator('#bookingReceiptMessage')).toContainText('保留原照片');
+  await expect(page.locator('#bookingReceiptPreview')).toHaveAttribute('src',previous);
+  await expect(page.locator('#bookingReceiptPreviewWrap')).toBeVisible();
+  await page.locator('#bookingReceiptSubmit').click();
+  await expect(page.locator('#bookingReceiptModal')).toBeHidden();
+  expect(runs.get(run).uploads).toHaveLength(1);
+});
+
+test('can use the previous image instead of finishing a retake and reject an invalid replacement',async({page})=>{
+  const run='cancel-retake';
+  await open(page,run);
+  await capture(page);
+  const previous=await page.locator('#bookingReceiptPreview').getAttribute('src');
+  await page.locator('#bookingReceiptRetake').click();
+  const restore=page.locator('#bookingReceiptRestore');
+  await expect(restore).toBeVisible();
+  await expect(page.locator('#bookingReceiptSubmit')).toBeDisabled();
+  await restore.click();
+  await expect(page.locator('#bookingReceiptPreview')).toHaveAttribute('src',previous);
+  await page.locator('#bookingReceiptFile').setInputFiles({
+    name:'bad.pdf',mimeType:'application/pdf',buffer:Buffer.from('not an image'),
+  });
+  await expect(page.locator('#bookingReceiptMessage')).toContainText('保留原照片');
+  await expect(page.locator('#bookingReceiptPreview')).toHaveAttribute('src',previous);
+  await page.locator('#bookingReceiptSubmit').click();
+  await expect(page.locator('#bookingReceiptModal')).toBeHidden();
+  expect(runs.get(run).uploads).toHaveLength(1);
+  expect(await page.evaluate(()=>fixtureStreams.every(stream=>stream.getTracks().every(track=>track.readyState==='ended')))).toBe(true);
+});
+
+test('failed signed upload keeps preview and retries the same receipt without retaking',async({page})=>{
+  const run='upload-once-fails';
+  await open(page,run,'upload-once-fails');
+  await capture(page);
+  const previous=await page.locator('#bookingReceiptPreview').getAttribute('src');
+  await page.locator('#bookingReceiptSubmit').click();
+  await expect(page.locator('#bookingReceiptMessage')).toContainText('原照片已保留');
+  await expect(page.locator('#bookingReceiptPreview')).toHaveAttribute('src',previous);
+  await expect(page.locator('#bookingReceiptSubmit')).toHaveText('重試上傳');
+  await page.locator('#bookingReceiptSubmit').click();
+  await expect(page.locator('#bookingReceiptModal')).toBeHidden();
+  const state=runs.get(run);
+  expect(state.prepare).toHaveLength(1);
+  expect(state.uploads).toHaveLength(2);
+  expect(state.uploads[0]).toEqual(state.uploads[1]);
+  expect(state.finalize).toHaveLength(1);
+});
+
 test('receipt file preview hides camera and retake restores live view',async({page})=>{
   await open(page,'file-preview');
   await expect(page.locator('#bookingReceiptCamera')).toBeVisible();
@@ -243,7 +326,7 @@ test('double submit is locked until upload/finalize finishes',async({page})=>{
   await expect(page.locator('#bookingReceiptModal')).toBeHidden();expect(runs.get('double').prepare).toHaveLength(1);expect(runs.get('double').finalize).toHaveLength(1);
 });
 test('GPS permission denial cannot dispatch redemption; permission retry sends actual coordinates',async({page,context})=>{
-  await page.goto(base+'/geo?run=gps-permission');await page.locator('[data-event-ticket-id="QA-GEO"]').first().click();
+  await page.goto(base+'/geo?run=gps-permission');await page.locator('[data-event-ticket-id="QA-GEO"]').first().click(); await expect(page.locator('[data-ticket-booking-choice]')).toBeHidden();
   await expect(page.locator('#ticketModalLocationStatus')).toContainText('定位遭拒');
   await expect(page.locator('#ticketModalAction')).toBeDisabled();
   expect(runs.get('gps-permission').redeem).toHaveLength(0);
@@ -256,7 +339,7 @@ test('GPS permission denial cannot dispatch redemption; permission retry sends a
 });
 test('GPS out of range keeps ticket usable and a new in-range fix can retry',async({page,context})=>{
   await context.grantPermissions(['geolocation']);await context.setGeolocation({latitude:24,longitude:120,accuracy:10});
-  await page.goto(base+'/geo?run=gps-range');await page.locator('[data-event-ticket-id="QA-GEO"]').first().click();
+  await page.goto(base+'/geo?run=gps-range');await page.locator('[data-event-ticket-id="QA-GEO"]').first().click(); await expect(page.locator('[data-ticket-booking-choice]')).toBeHidden();
   await expect(page.locator('#ticketModalLocationStatus')).toContainText('目前不在可使用範圍');
   await expect(page.locator('#ticketModalAction')).toBeDisabled();
   expect(runs.get('gps-range').redeem).toHaveLength(0);
@@ -265,7 +348,7 @@ test('GPS out of range keeps ticket usable and a new in-range fix can retry',asy
   await expect(page.locator('#ticketModalAction')).toBeEnabled();
   await page.locator('#ticketModalAction').click();
   await expect(page.locator('#ticketModalResult')).toBeVisible();expect(runs.get('gps-range').redeem).toHaveLength(1);
-  const attempt=runs.get('gps-range').redeem[0];expect(attempt.bookingId).toBe('00000000-0000-4000-8000-000000000001');
+  const attempt=runs.get('gps-range').redeem[0];expect(attempt.bookingId).toBe('no-booking');
 });
 
 
@@ -326,7 +409,7 @@ test('snapshot ticket cards show selection feedback without a booking selector',
   const available=page.locator('.snapshot-ticket-choice').filter({hasText:'QA held ticket'});
   const expired=page.locator('.snapshot-ticket-choice').filter({hasText:'Expired'});
   await expect(available).toBeVisible();
-  await expect(available).toContainText('活動票券');
+  await expect(available).toContainText('票卷');
   await expect(available).toContainText('點選使用');
   await expect(expired).toHaveClass(/is-unavailable/);
   await expect(expired).toContainText('票券已過期');
@@ -346,24 +429,22 @@ test('snapshot ticket cards show selection feedback without a booking selector',
   expect(runs.get(run).prepare).toHaveLength(0);
 });
 
-test('snapshot lists unclaimed event tickets and enables selection only after claiming with GPS',async({page})=>{
+test('snapshot shows only issued event tickets; selecting one uses GPS but never claims',async({page})=>{
   const run='snapshot-unclaimed-event';
   await open(page,run,'unclaimed-event');
-  const offer=page.locator('.snapshot-ticket-option').filter({hasText:'QA new event'});
-  await expect(offer).toBeVisible();
-  await expect(offer.locator('input[type="checkbox"]')).toBeDisabled();
-  await expect(offer).toContainText('尚未領取');
-  expect(runs.get(run).claimCalls).toHaveLength(0);
-  await offer.locator('.snapshot-ticket-claim-button').click();
-  await expect(page.locator('[data-snapshot-id="QA-NEW-CLAIM"]')).toBeEnabled();
+  await expect(page.locator('.snapshot-ticket-option').filter({hasText:'QA unissued event'})).toHaveCount(0);
+  const issued=page.locator('.snapshot-ticket-option').filter({hasText:'QA issued event'});
+  await expect(issued).toBeVisible();
+  await expect(issued.locator('input[type="checkbox"]')).toBeEnabled();
   await expect(page.locator('.snapshot-ticket-claim-button')).toHaveCount(0);
-  expect(runs.get(run).claimCalls).toEqual([{eventTicketId:'QA-UNCLAIMED'}]);
+  expect(runs.get(run).claimCalls).toHaveLength(0);
   await page.locator('[data-snapshot-id="QA-NEW-CLAIM"]').check();
   await expect(page.locator('#snapshotTicketSelectionSummary')).toContainText('已選擇 1 張票券');
   await capture(page);
   await page.locator('#bookingReceiptSubmit').click();
   await expect(page.locator('#bookingReceiptModal')).toBeHidden();
   expect(runs.get(run).prepare[0].benefits).toEqual([{kind:'event',id:'QA-NEW-CLAIM'}]);
+  expect(runs.get(run).claimCalls).toHaveLength(0);
 });
 
 test('snapshot blocks cumulative point overspend and configured ticket quantity limits',async({page})=>{
@@ -381,7 +462,8 @@ test('snapshot blocks cumulative point overspend and configured ticket quantity 
  await expect(point3).toBeEnabled();
  await point3.check();
  await expect(point4).toBeDisabled();
- await expect(point4.locator('..')).toContainText('單次上限 2 張');
+ await expect(point4.locator('..')).toContainText('每日上限 3 張');
+ await expect(page.locator('#snapshotTicketSelectionSummary')).toContainText('集點卡券今日剩餘 0 張');
  await expect(page.locator('#snapshotTicketSelectionSummary')).toContainText('A 卡預計扣 5 點');
  await event1.check();
  await expect(event2).toBeDisabled();

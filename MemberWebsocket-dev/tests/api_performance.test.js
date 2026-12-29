@@ -6,7 +6,7 @@ const vm = require('node:vm');
 const { stripTypeScriptTypes } = require('node:module');
 const source = fs.readFileSync(path.join(__dirname, '../supabase/functions/api/index.ts'), 'utf8')
   .replace(/^import .*\n/gm, '').replace(/^export default .*;\s*$/gm, '');
-function api() {
+function api(scopedBusiness = null) {
   const requireActiveAdminContract = async ({ supabase, identity, createError }) => {
     const result = await supabase.from('admins').select('*').eq('line_user_id', identity.lineUserId).maybeSingle();
     if (result.error) throw createError(500, 'DATABASE_ERROR', 'admin lookup failed');
@@ -24,11 +24,18 @@ function api() {
     Date, Intl, Set, Map, console, crypto: require('node:crypto').webcrypto, TextEncoder,
     requireActiveAdminContract, verifyLineIdTokenContract,
     hasCurrentTermsConsent: async () => true,
+    ...(scopedBusiness ? { businessContext: () => scopedBusiness } : {}),
   });
   vm.runInContext(stripTypeScriptTypes(fs.readFileSync(path.join(__dirname,'../supabase/functions/_shared/tier-visibility.ts'),'utf8').replace(/^import .*\n/gm,'').replace(/^export /gm,'')),context);
   const usage=fs.readFileSync(path.join(__dirname,'../supabase/functions/_shared/booking-ticket-usage.ts'),'utf8').replace(/^export /gm,'');
   vm.runInContext(stripTypeScriptTypes(usage),context);
   vm.runInContext(stripTypeScriptTypes(fs.readFileSync(path.join(__dirname,'../supabase/functions/_shared/booking-selection-context.ts'),'utf8').replace(/^import .*\n/gm,'').replace(/^export /gm,'')),context);
+  // Execute the actual operations overview helper in the same VM as the API.
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../supabase/functions/_shared/admin-overview-stats.mjs'), 'utf8').replace(/^export /gm, ''), context);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../supabase/functions/_shared/admin-point-settings.mjs'), 'utf8').replace(/^export /gm, ''), context);
+  // API imports are intentionally stripped by this test harness. Execute the
+  // real shared colour resolver to retain production behavior in the VM.
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../supabase/functions/_shared/offer-accent.mjs'), 'utf8').replace(/^export /gm, ''), context);
   vm.runInContext(stripTypeScriptTypes(source), context); return context;
 }
 const member = { id: 'member-A', line_user_id: 'line-A', display_name: 'Fixture', membership_status: 'active', status: 'active', is_test_account: false };
@@ -46,30 +53,36 @@ const fixture = {
     { member_id: member.id, event_ticket_id: 'archived-event', claim_id: 'HISTORY', status: 'used', event_tickets: { event_ticket_id: 'OLD' } },
   ],
 };
-function database({ rows = {}, errorTable, hold = () => false } = {}) {
+function database({ rows = {}, errorTable, hold = () => false, calendarResultId = 'CAL-SAVED', rowLimit = Infinity } = {}) {
   const calls = [], releases = [], writes = [];
   const data = { ...fixture, ...rows };
   const client = { calls, releases, writes, from(table) {
-    const filters = []; let single = false, options, columns;
+    const filters = [], equalities = []; let single = false, options, columns;
     const q = { select(value, opts) { columns = value; options = opts; return q; },
-      eq(key, value) { filters.push(row => row[key] === value); return q; },
+      eq(key, value) { equalities.push([key, value]); filters.push(row => row[key] === value); return q; },
       in(key, values) { filters.push(row => values.includes(row[key])); return q; },
       is(key, value) { filters.push(row => value === null ? row[key] == null : row[key] === value); return q; },
       single() { single = true; return q; }, maybeSingle() { single = true; return q; },
       insert() { writes.push(table); return q; }, update() { writes.push(table); return q; },
       then(resolve, reject) {
-        calls.push({ table, columns });
-        const selected = (data[table] || []).filter(row => filters.every(filter => filter(row)));
+        let selected = (data[table] || []).filter(row => filters.every(filter => filter(row))).slice(0, rowLimit);
+        // Do not let the full fixture mask a column missing from the wallet projection.
+        if (table === 'membership_tier_settings' && columns !== '*') {
+          selected = selected.map(row => Object.fromEntries(columns.split(',').map(key => [key, row[key]])));
+        }
+        calls.push({ table, columns, equalities, returnedRows: selected.length, returnedBytes: Buffer.byteLength(JSON.stringify(selected)) });
         const result = { data: options?.head ? null : single ? selected[0] || null : selected, count: selected.length, error: table === errorTable ? { message: 'fixture database failure' } : null };
         const promise = hold(table, columns) ? new Promise(done => releases.push(() => done(result))) : Promise.resolve(result);
         return promise.then(resolve, reject);
       },
     };
-    for (const method of ['order', 'range', 'gte', 'gt', 'or', 'limit']) q[method] = () => q;
+    for (const method of ['order', 'range', 'gte', 'gt', 'lt', 'or', 'limit']) q[method] = () => q;
     return q;
   }, rpc(name, args) {
     calls.push({ table: name, args });
+    if (name === 'apply_calendar_batch') return Promise.resolve({ data: [{ calendarItemId: calendarResultId }], error: name === errorTable ? { message: 'fixture database failure' } : null });
     if (name === 'member_ticket_booking_options') return Promise.resolve({data: data.bookingOptions || {points:{},event:{}}, error:name===errorTable?{message:'fixture database failure'}:null});
+    if (name === 'member_friend_referral_coupon_sources') return Promise.resolve({data:data.friendCouponSources || {},error:name===errorTable?{message:'fixture database failure'}:null});
     if (name === 'member_service_minute_totals') {
       const totals = args.p_member_ids.map(member_id => ({ member_id, total_minutes: (data.service_time_entries || []).filter(row => row.member_id === member_id).reduce((sum, row) => sum + row.minutes, 0) }));
       const result = { data: totals, error: name === errorTable ? { message: 'fixture database failure' } : null };
@@ -87,6 +100,63 @@ function database({ rows = {}, errorTable, hold = () => false } = {}) {
 }
 const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
 
+const calendarRow = (id, extra = {}) => ({
+  calendar_item_id: id, title: `Activity ${id}`, item_type: 'activity',
+  description: 'saved description', starts_on: '2026-11-27', ends_on: '2026-11-28',
+  status: 'active', accent: '#123456', allowed_tier_keys: ['gold'], visibility_policy: 'all_members',
+  link_label: 'Details', link_url: 'https://example.test/activity',
+  created_at: '2026-11-26T01:00:00Z', updated_at: '2026-11-27T02:00:00Z', ...extra,
+});
+for (const mode of ['create', 'update']) test(`CRUD AC-003 calendar ${mode}: return the committed row beyond the list limit without loading unrelated rows`, async () => {
+  const row = calendarRow('CAL-SAVED');
+  const db = database({ rows: { calendar_items: [...Array.from({ length: 1000 }, (_, i) => calendarRow(`CAL-${i}`)), row] }, rowLimit: 1000 });
+  const result = await api().handleAction(db, identity, 'admin.calendar-items.save', {
+    calendarItem: { title: row.title, ...(mode === 'update' ? { calendarItemId: 'CAL-SAVED' } : {}) },
+    expectedUpdatedAt: mode === 'update' ? '2026-11-26T01:00:00Z' : '',
+  });
+  assert.equal(result.calendarItem?.calendarItemId, 'CAL-SAVED');
+  assert.equal(result.calendarItem?.title, row.title);
+  assert.deepEqual(Array.from(result.calendarItem.allowedTierKeys), ['gold']);
+  assert.equal(result.calendarItem.visibilityPolicy, 'all_members');
+  assert.equal(result.calendarItem.linkUrl, row.link_url);
+  assert.equal(result.calendarItem.updatedAt, row.updated_at);
+  const query = db.calls.find(call => call.table === 'calendar_items');
+  assert.deepEqual(query.equalities, [['calendar_item_id', 'CAL-SAVED']]);
+  assert.equal(query.returnedRows, 1);
+  assert.equal(query.returnedBytes, Buffer.byteLength(JSON.stringify([row])));
+  const mutation = db.calls.find(call => call.table === 'apply_calendar_batch');
+  assert.equal(mutation.args.p_actor_line_user_id, identity.lineUserId);
+  assert.equal(mutation.args.p_operations[0].action, 'save');
+  assert.equal(mutation.args.p_operations[0].calendarItem.bonusPointsEnabled, false);
+});
+test('CRUD AC-003 calendar list and batch retain all mapped records', async () => {
+  const rows = [calendarRow('CAL-A'), calendarRow('CAL-B', { status: 'draft' })];
+  for (const [action, payload] of [['admin.calendar-items.list', {}], ['admin.calendar-items.batch', { calendarItemOperations: [] }]]) {
+    const db = database({ rows: { calendar_items: rows } });
+    const result = await api().handleAction(db, identity, action, payload);
+    assert.deepEqual(Array.from(result.calendarItems, row => row.calendarItemId), ['CAL-A', 'CAL-B']);
+    assert.deepEqual(db.calls.find(call => call.table === 'calendar_items').equalities, []);
+  }
+});
+test('CRUD AC-003 calendar missing committed ID never falls back to a full read', async () => {
+  for (const calendarResultId of ['', 'CAL-NOT-FOUND']) {
+    const db = database({ calendarResultId, rows: { calendar_items: [calendarRow('CAL-OTHER')] } });
+    const result = await api().handleAction(db, identity, 'admin.calendar-items.save', { calendarItem: { calendarItemId: 'untrusted-input-id' } });
+    assert.equal(result.calendarItem, null);
+    assert.deepEqual(db.calls.find(call => call.table === 'calendar_items').equalities, [['calendar_item_id', calendarResultId]]);
+  }
+});
+test('CRUD AC-003 calendar save propagates mutation/read failure and rejects unauthorized writes', async () => {
+  for (const errorTable of ['apply_calendar_batch', 'calendar_items']) {
+    const db = database({ errorTable });
+    await assert.rejects(api().handleAction(db, identity, 'admin.calendar-items.save', { calendarItem: { title: 'Activity' } }), { code: 'DATABASE_ERROR' });
+    if (errorTable === 'apply_calendar_batch') assert.equal(db.calls.some(call => call.table === 'calendar_items'), false);
+  }
+  const denied = database({ rows: { admins: [] } });
+  await assert.rejects(api().handleAction(denied, identity, 'admin.calendar-items.save', {}), { code: 'ADMIN_PENDING' });
+  assert.equal(denied.calls.some(call => call.table === 'apply_calendar_batch' || call.table === 'calendar_items'), false);
+});
+
 test('profile reads start together, retain member isolation and produce correct totals', async () => {
   const db = database({ hold: () => true }); const pending = api().profileFor(db, member);
   await flush(); assert.deepEqual(db.calls.map(c => c.table).sort(), ['member_service_minute_totals', 'membership_tier_settings']);
@@ -99,6 +169,23 @@ test('admin bootstrap queries tiers once and returns all required sections', asy
   for (const key of ['members', 'tierSettings', 'cards', 'tickets', 'eventTickets', 'calendarItems', 'messagePresets']) assert.ok(Array.isArray(result[key]), key);
   assert.equal(result.members[0].serviceMinutesTotal, 50); assert.equal(result.role, 'Admin');
   assert.ok(result.memberPage); assert.ok(result.stats);
+});
+test('AC-016: admin bootstrap reuses one tier query for legacy ticket and calendar colour projection', async () => {
+  const db = database({rows:{
+    membership_tier_settings: [
+      {tier_key:'general',tier_label:'銅級會員',required_service_minutes:0,style_key:'forest'},
+      {tier_key:'silver',tier_label:'銀級會員',required_service_minutes:60,style_key:'rose'}
+    ],
+    calendar_items: [calendarRow('OLD-SILVER',{item_type:'event',accent:'#e3e3e3',allowed_tier_keys:['silver','gold']})]
+  }});
+  const result = await api().handleAction(db,identity,'admin.bootstrap',{});
+  assert.equal(db.calls.filter(c=>c.table==='membership_tier_settings').length,1);
+  assert.equal(result.eventTickets[0].accentMode,'lowest_tier');
+  assert.equal(result.eventTickets[0].tierStyleKey,'forest');
+  assert.equal(result.calendarItems[0].accentMode,'lowest_tier');
+  assert.equal(result.calendarItems[0].tierStyleKey,'rose');
+  assert.equal(result.calendarItems[0].accent,'#e891ab', 'old HEX is replaced on read without modifying stored row');
+  assert.equal(db.writes.length,0,'bootstrap does not write member or calendar data');
 });
 test('point balance and ticket reads wait for issuance, then start together', async () => {
   const db = database({ hold: table => ['issue_eligible_point_tickets_for_member', 'point_balances', 'point_tickets'].includes(table) });
@@ -118,12 +205,204 @@ test('empty active cards skip identity lookup and issuance', async () => {
   assert.equal(db.calls.filter(c => c.table === 'point_cards').length, 1);
   assert.equal(db.calls.filter(c => c.table === 'issue_eligible_point_tickets_for_member').length, 0);
 });
-test('event bootstrap keeps quota counts, member-only claims and archived used history', async () => {
-  const result = await api().eventBootstrap(database(), member);
-  assert.equal(result.offers[0].claim, null); assert.equal(result.offers[0].canClaim, true);
-  assert.equal(result.offers[0].ticket.claimedCount, 1); assert.equal(result.usedTicketCount, 1);
-  assert.equal(result.usedTickets[0].claim.claimId, 'HISTORY'); assert.equal(result.usedTickets[0].ticket.eventTicketId, 'OLD');
+test('AC-455-POINT-01: one point-card read supplies active issuance IDs, balances and history without leaking row IDs', async () => {
+  const second = { ...card, id:'row-B', card_id:'SECOND', title:'Second' };
+  const rows = {
+    point_cards: [second, { ...card, id:'row-draft', card_id:'DRAFT', status:'draft' }, card],
+    point_balances: [...fixture.point_balances, {member_id:member.id, point_card_id:second.id, stamps:14}],
+    point_tickets: [...fixture.point_tickets,
+      {member_id:member.id, point_card_id:second.id, ticket_id:'HISTORY-B', status:'used'},
+      {member_id:member.id, point_card_id:'row-draft', ticket_id:'DRAFT-ONLY', status:'used'},
+      {member_id:'other', point_card_id:second.id, ticket_id:'OTHER-MEMBER', status:'available'}],
+  };
+  const db = database({rows});
+  const result = await api().handleAction(db,identity,'user.pointcard.bootstrap',{memberId:'other'});
+  const issued = db.calls.filter(c => c.table === 'issue_eligible_point_tickets_for_member');
+  assert.equal(issued.length,1);
+  assert.equal(issued[0].args.p_member_id,member.id);
+  assert.deepEqual(Array.from(issued[0].args.p_point_card_ids),[second.id,card.id]);
+  assert.deepEqual(Array.from(result.cards, c => [c.cardId,c.stamps]),[['SECOND',14],['CARD',5]]);
+  assert.equal(result.cardDetails.CARD.tickets[0].ticketId,'AVAILABLE');
+  assert.equal(result.cardDetails.SECOND.tickets.length,0);
+  assert.deepEqual(Array.from(result.history, t => [t.ticketId,t.cardTitle]),[['USED','Card'],['HISTORY-B','Second']]);
+  assert.doesNotMatch(JSON.stringify(result),/card-uuid|row-B|row-draft|DRAFT-ONLY|OTHER-MEMBER/);
+  assert.equal(db.calls.filter(c => c.table === 'point_cards').length,1);
 });
+test('AC-455-POINT-02: detail keeps the original card identity for this read and reloads it on the next request', async () => {
+  const context = api(),cards = [card];
+  const rows = {point_cards:cards, point_balances:[...fixture.point_balances,
+    {member_id:member.id,point_card_id:'replacement',stamps:32}]};
+  const fetched = Promise.withResolvers();
+  const db = database({rows,hold:(table,columns) => {
+    if (table !== 'point_cards' || columns !== '*') return false;
+    fetched.resolve();
+    return true;
+  }});
+  const detail = client => context.handleAction(client,identity,'user.pointcard.detail',{cardId:'CARD'});
+  const first = detail(db);
+  await fetched.promise;
+  cards.splice(0,1,{...card,id:'replacement',title:'Replacement'});
+  db.releases.shift()();
+  const a = await first,b = await detail(database({rows}));
+  assert.deepEqual([a.detail.card.title,a.detail.card.stamps],['Card',5]);
+  assert.deepEqual([b.detail.card.title,b.detail.card.stamps],['Replacement',32]);
+  assert.equal(db.calls.filter(c => c.table === 'point_cards').length,1);
+});
+test('AC-455-POINT-03: same public code stays local to each concurrent shop and admin still sees drafts', async () => {
+  const context = api(),shops = ['east','west'].map((id,i) => database({rows:{
+    point_cards:[{...card,id,title:id},{...card,id:id+'-draft',card_id:'HIDDEN',status:'draft'}],
+    point_balances:[{member_id:member.id,point_card_id:id,stamps:i+1}],
+  }}));
+  const results = await Promise.all(shops.map(db => context.pointBootstrap(db,member)));
+  for (const [i,db] of shops.entries()) {
+    const issued = db.calls.find(c => c.table === 'issue_eligible_point_tickets_for_member');
+    assert.deepEqual(Array.from(issued.args.p_point_card_ids),[i===0?'east':'west']);
+    assert.equal(results[i].cardDetails.CARD.card.stamps,i+1);
+    assert.equal(results[i].cards.length,1);
+    const settings = await context.adminCards(db);
+    assert.deepEqual(Object.keys(settings).sort(),['cards','tickets']);
+    assert.deepEqual(Array.from(settings.cards,c=>c.status),['active','draft']);
+    assert.equal(db.calls.filter(c => c.table === 'point_cards').length,2);
+  }
+});
+test('AC-455-POINT-04: no issuance after a failed settings read or a disabled detail request',async()=>{
+  const context = api();
+  for (const errorTable of ['point_cards','point_card_rewards','ticket_templates']){
+    const db = database({errorTable});
+    await assert.rejects(context.pointBootstrap(db,member),{code:'DATABASE_ERROR'});
+    assert.equal(db.calls.some(c=>c.table==='issue_eligible_point_tickets_for_member'),false);
+  }
+  const db=database({rows:{members:[{...member,status:'disabled'}]}});
+  await assert.rejects(context.handleAction(db,identity,'user.pointcard.detail',{cardId:'CARD'}),{code:'MEMBER_DISABLED'});
+  assert.ok(db.calls.every(c=>c.table==='members'));
+});
+test('AC-455-EVENT-01: one projected tier read covers the member, owned, used and transferred tickets', async () => {
+  const tiers = [
+    {tier_key:'general',tier_label:'一般',required_service_minutes:0,style_key:'rose',event_tickets_per_day:4},
+    {tier_key:'silver',tier_label:'銀級',required_service_minutes:60,style_key:'mint',max_online_booking_days:15},
+  ];
+  const db = database({rows:{
+    membership_tier_settings:tiers,
+    event_ticket_claims:[
+      {member_id:member.id,event_ticket_id:event.id,claim_id:'MINE',status:'available'},
+      {member_id:member.id,event_ticket_id:'old',claim_id:'USED',status:'used',event_tickets:{...event,allowed_tier_keys:['silver']}},
+      {member_id:'other',event_ticket_id:event.id,claim_id:'OTHER',status:'available'},
+    ],
+    event_ticket_transfers:[{sender_member_id:member.id,claim_id:'SENT',event_ticket_id:event.id,
+      created_at:'2026-12-25T12:30:00Z',event_tickets:event}],
+  }});
+  const result = await api().handleAction(db,identity,'user.event.bootstrap',{memberId:'other'});
+  const reads = db.calls.filter(c => c.table === 'membership_tier_settings');
+  assert.equal(reads.length,1);
+  assert.equal(reads[0].columns,'tier_key,tier_label,required_service_minutes,style_key');
+  assert.ok(reads[0].returnedBytes < Buffer.byteLength(JSON.stringify(tiers)));
+  assert.equal(result.profile.tier,'一般');
+  assert.equal(result.profile.tierProgress.nextTierLabel,'銀級');
+  assert.equal(result.profile.tierProgress.remainingServiceMinutes,10);
+  assert.equal(result.profile.tierStyleKey,'rose');
+  assert.equal(result.offers.length,1);
+  assert.equal(result.offers[0].claim.claimId,'MINE');
+  assert.equal(result.offers[0].ticket.tierStyleKey,'rose');
+  assert.equal(result.usedTickets.find(t=>t.claim.claimId==='USED').ticket.tierStyleKey,'mint');
+  assert.equal(result.usedTickets.find(t=>t.claim.claimId==='SENT').ticket.tierStyleKey,'rose');
+  assert.ok(result.usedTickets.every(t=>!t.canUse));
+  assert.deepEqual(db.calls.filter(c=>c.table==='issue_member_tier_event_tickets').map(c=>c.args.p_member_id),[member.id]);
+  assert.deepEqual(db.writes,['members']);
+});
+
+test('AC-455-EVENT-02: concurrent shops and a subsequent ticket detail each read their own current tiers',async()=>{
+  const context=api();
+  const tier={tier_key:'general',tier_label:'一般',required_service_minutes:0,style_key:'ocean'};
+  const wallet=row=>database({rows:{membership_tier_settings:[row],event_tickets:[]}});
+  const a=wallet(tier),b=wallet({...tier,style_key:'rose'});
+  const read=db=>context.handleAction(db,identity,'user.event.bootstrap',{});
+  const [first,second]=await Promise.all([read(a),read(b)]);
+  assert.equal(first.usedTickets[0].ticket.tierStyleKey,'ocean');
+  assert.equal(second.usedTickets[0].ticket.tierStyleKey,'rose');
+  for(const db of [a,b])assert.equal(db.calls.filter(c=>c.table==='membership_tier_settings').length,1);
+  // A shop's next read must reflect new settings even if the client object is reused.
+  tier.style_key='mint';
+  const detail=await context.handleAction(a,identity,'user.event.ticket.detail',{eventTicketId:'OLD'});
+  assert.equal(detail.offer.ticket.tierStyleKey,'mint');
+  assert.equal(a.calls.filter(c=>c.table==='membership_tier_settings').length,2);
+  const empty=database({rows:{event_tickets:[],event_ticket_claims:[]}});
+  assert.equal((await read(empty)).usedTicketCount,0);
+  assert.equal(empty.calls.filter(c=>c.table==='membership_tier_settings').length,1);
+});
+
+test('AC-455-EVENT-03: authorization and issuance gate the read, and tier failure never returns a partial wallet',async()=>{
+  const context=api();
+  const read=db=>context.handleAction(db,identity,'user.event.bootstrap',{});
+  const disabled=database({rows:{members:[{...member,status:'disabled'}]}});
+  await assert.rejects(read(disabled),{code:'MEMBER_DISABLED'});
+  const noConsent=database();
+  context.hasCurrentTermsConsent=async()=>false;
+  await assert.rejects(read(noConsent),{code:'TERMS_RECONSENT_REQUIRED'});
+  context.hasCurrentTermsConsent=async()=>true;
+  const issuance=database(),rpc=issuance.rpc;
+  issuance.rpc=(name,args)=>name==='issue_member_tier_event_tickets'?Promise.resolve({error:{message:'offline'}}):rpc(name,args);
+  await assert.rejects(read(issuance),{code:'DATABASE_ERROR'});
+  for(const db of [disabled,noConsent,issuance])assert.ok(db.calls.every(c=>c.table==='members'));
+  const failed=database({errorTable:'membership_tier_settings'});
+  await assert.rejects(read(failed),{code:'DATABASE_ERROR'});
+  assert.equal(failed.calls.filter(c=>c.table==='membership_tier_settings').length,1);
+  assert.equal(failed.calls.some(c=>c.table==='event_ticket_claim_counts'),false);
+});
+
+test('AC-455-EVENT-04: the wallet projection does not narrow administrator tier settings',async()=>{
+  const db=database({rows:{membership_tier_settings:[{tier_key:'general',tier_label:'一般',required_service_minutes:0,
+    point_tickets_per_use:0,event_tickets_per_day:3,max_online_booking_days:17,show_monthly_privileges:false}]}});
+  const result=await api().handleAction(db,identity,'admin.bootstrap',{});
+  assert.deepEqual(db.calls.filter(c=>c.table==='membership_tier_settings').map(c=>c.columns),['*']);
+  const [tier]=result.tierSettings;
+  assert.equal(tier.pointTicketsPerUse,0);
+  assert.equal(tier.eventTicketsPerDay,3);
+  assert.equal(tier.maxOnlineBookingDays,17);
+  assert.equal(tier.showMonthlyPrivileges,false);
+});
+
+test('event bootstrap counts issued stock and never advertises an unissued claim', async () => {
+  const withoutClaim = await api().eventBootstrap(database(), member);
+  assert.equal(withoutClaim.offers.length, 0, 'unissued templates are not visible');
+  const rows = { event_ticket_claims: [
+    ...fixture.event_ticket_claims,
+    { member_id: member.id, event_ticket_id: event.id, claim_id: 'ISSUED', status: 'claimed', ticket_type: 'coupon', ticket_title: 'Event' }
+  ] };
+  const result = await api().eventBootstrap(database({ rows }), member);
+  assert.equal(result.offers.length, 1);
+  assert.equal(result.offers[0].claim.claimId, 'ISSUED');
+  assert.equal(result.offers[0].canClaim, false);
+  assert.equal(result.offers[0].ticket.claimedCount, 2);
+  assert.equal(result.usedTicketCount, 1);
+  assert.equal(result.usedTickets[0].claim.claimId, 'HISTORY');
+  assert.equal(result.usedTickets[0].ticket.eventTicketId, 'OLD');
+});
+test('AC-TICKET-STYLE-007: previously used custom-colour ticket inherits its campaign lowest eligible card style', async () => {
+  const historyClaim = {
+    member_id:member.id,event_ticket_id:'archived-event',
+    claim_id:'HISTORY-SILVER',status:'used',ticket_title:'歷史銀級券',
+    ticket_type:'coupon',ticket_description:'保留當時的票券說明',
+    event_tickets:{event_ticket_id:'OLD-SILVER',allowed_tier_keys:['silver','gold'],accent:'#e3e3e3'}
+  };
+  const db = database({rows:{
+    membership_tier_settings:[
+      {tier_key:'general',required_service_minutes:0,style_key:'sunset'},
+      {tier_key:'silver',required_service_minutes:60,style_key:'platinum'},
+      {tier_key:'gold',required_service_minutes:150,style_key:'gold'}
+    ],
+    event_ticket_claims:[historyClaim]
+  }});
+  const result = await api().eventBootstrap(db,member);
+  const used = result.usedTickets.find(row=>row.claim?.claimId==='HISTORY-SILVER');
+  assert.ok(used,'history claim is retained');
+  assert.equal(used.ticket.tierStyleKey,'platinum');
+  assert.equal(used.ticket.accent,'#b8cadc');
+  assert.equal(used.ticket.accentMode,'lowest_tier');
+  assert.equal(used.ticket.description,'保留當時的票券說明','usage snapshot content stays unchanged');
+  assert.equal(used.canUse,false,'a used ticket does not become redeemable');
+  assert.equal(db.writes.length,0,'no history data is changed to restyle its card');
+});
+
 test('event bootstrap exposes fixed tickets only to members who own the issued claim', async () => {
   const issued = { ...event, id: 'fixed-issued', event_ticket_id: 'FIXED-ISSUED', title: 'Issued Fixed', fixed_ticket_template_id: 'template-A' };
   const unissued = { ...event, id: 'fixed-unissued', event_ticket_id: 'FIXED-UNISSUED', title: 'Unissued Fixed', fixed_ticket_template_id: 'template-B' };
@@ -135,17 +414,47 @@ test('event bootstrap exposes fixed tickets only to members who own the issued c
     ],
   };
   const result = await api().eventBootstrap(database({ rows }), member);
-  assert.deepEqual(result.offers.map(offer => offer.ticket.eventTicketId), ['EVENT', 'FIXED-ISSUED']);
-  assert.equal(result.offers[1].claim.claimId, 'FIXED-CLAIM');
+  assert.deepEqual(result.offers.map(offer => offer.ticket.eventTicketId), ['FIXED-ISSUED']);
+  assert.equal(result.offers[0].claim.claimId, 'FIXED-CLAIM');
   assert.equal(result.offers.some(offer => offer.ticket.eventTicketId === 'FIXED-UNISSUED'), false);
 });
-test('transferred-out event ticket cannot be claimed a second time', async () => {
-  const db = database({ rows: { event_ticket_transfers: [{ event_ticket_id: event.id, sender_member_id: member.id }] } });
-  const result = await api().eventBootstrap(db, member);
-  assert.equal(result.offers[0].transferredOut, true);
-  assert.equal(result.offers[0].canClaim, false);
-  assert.equal(result.offers[0].claim, null);
-  assert.equal(db.calls.filter(c => c.table === 'event_ticket_transfers').length, 2);
+test('transferred-out physical ticket moves to sender history with recipient and date, not active offers', async () => {
+  const transferred = {
+    event_ticket_id:event.id,claim_id:'SENT-CLAIM',sender_member_id:member.id,
+    receiver_member_id:'member-B',receiver:{display_name:'好友小明'},
+    created_at:'2026-11-26T09:20:00Z',event_tickets:event,
+  };
+  const otherSender = { ...transferred,claim_id:'NOT-MINE',sender_member_id:'other' };
+  const db = database({ rows: { event_ticket_transfers:[transferred,otherSender] } });
+  const result = await api().eventBootstrap(db,member);
+  assert.equal(result.offers.length,0,'sender no longer has an actionable ticket');
+  assert.equal(result.usedTicketCount,2,'existing used history plus exactly one sent gift');
+  const archived = result.usedTickets.find(offer => offer.claim?.claimId === 'SENT-CLAIM');
+  assert.ok(archived,'the real sender-scoped transfer remains in persistent history');
+  assert.equal(archived.transferredOut,true);
+  assert.equal(archived.history,true);
+  assert.equal(archived.claim.status,'transferred');
+  assert.equal(archived.transferredToDisplayName,'好友小明');
+  assert.equal(archived.transferredAt,'2026-11-26T09:20:00Z');
+  assert.equal(archived.canUse,false);
+  assert.equal(archived.ticket.eventTicketId,'EVENT');
+  assert.equal(result.usedTickets.some(x => x.claim?.claimId === 'NOT-MINE'),false,'other senders are isolated');
+  assert.equal(db.calls.filter(c => c.table === 'event_ticket_transfers').length,2);
+  assert.match(db.calls.find(c => c.table==='event_ticket_transfers' && c.columns?.includes('receiver:members'))?.columns || '',/event_tickets\(\*\)/);
+});
+
+test('a distinct physical claim stays active when an older claim of the same event was transferred',async()=>{
+  const sent = { event_ticket_id:event.id,claim_id:'OLDER-SENT',sender_member_id:member.id,
+    receiver:{display_name:'好友'},created_at:'2026-11-26T09:20:00Z',event_tickets:event };
+  const owned = { member_id:member.id,event_ticket_id:event.id,claim_id:'NEW-OWNED',status:'claimed',ticket_type:'coupon' };
+  const result = await api().eventBootstrap(database({rows:{
+    event_ticket_transfers:[sent],
+    event_ticket_claims:[...fixture.event_ticket_claims,owned],
+  }}),member);
+  assert.equal(result.offers.length,1);
+  assert.equal(result.offers[0].claim.claimId,'NEW-OWNED');
+  assert.equal(result.offers[0].transferredOut,false);
+  assert.equal(result.usedTickets.some(offer=>offer.claim?.claimId==='OLDER-SENT'),true);
 });
 
 test('received gold-only ticket is visible and usable for a general-tier member, but cannot be re-gifted', async () => {
@@ -175,6 +484,26 @@ test('an owned non-gifted gold-only ticket retains tier restrictions', async () 
   assert.equal(result.offers[0].receivedAsGift,false);
   assert.equal(result.offers[0].tierEligible,false);
   assert.equal(result.offers[0].canUse,false);
+});
+test('event wallet labels only physical administrator issues and preserves other validity gates', async () => {
+  const claim = {member_id:member.id,event_ticket_id:event.id,status:'claimed'};
+  const result = await api().eventBootstrap(database({rows:{
+    event_tickets:[{...event,allowed_tier_keys:['gold']}],
+    event_ticket_claims:[
+      {...claim,claim_id:'EXPIRED-AWARD',administrator_issued:true,expires_at:'2000-01-01T00:00:00Z'},
+      {...claim,claim_id:'ADMIN-AWARD',administrator_issued:true},
+      {...claim,claim_id:'ORDINARY-CLAIM'},
+      {...claim,claim_id:'OTHER-MEMBER-AWARD',member_id:'other',administrator_issued:true},
+    ],
+    bookingOptions:{points:{},event:Object.fromEntries(['ADMIN-AWARD','ORDINARY-CLAIM','EXPIRED-AWARD'].map(id=>[id,[{bookingId:'BOOK-1'}]]))},
+  }}),member);
+  const byClaim = new Map(result.offers.map(offer=>[offer.claim.claimId,offer]));
+  assert.equal(byClaim.size,3);
+  assert.equal(byClaim.get('ADMIN-AWARD').claim.sourceLabel,'管理員發放');
+  assert.equal(byClaim.get('ADMIN-AWARD').canUse,true);
+  assert.equal(byClaim.get('ORDINARY-CLAIM').claim.sourceLabel,undefined);
+  assert.equal(byClaim.get('ORDINARY-CLAIM').canUse,false);
+  assert.equal(byClaim.get('EXPIRED-AWARD').canUse,false);
 });
 test('event transfer action ignores caller-supplied sender and forwards verified identity', async () => {
   const db = database();
@@ -223,4 +552,191 @@ for(const [action,refField,ref,kind]of [['user.pointcard.ticket.redeem','ticketI
   await context.handleAction(db,identity,action,{[refField]:ref,bookingId,requestId:'QA-USE-123456',lineUserId:'forged-owner',memberId:'forged-member'});
   const args=db.calls.find(c=>c.table==='redeem_member_tickets_for_booking_request').args;
   assert.equal(args.p_line_user_id,identity.lineUserId);assert.equal(args.p_booking_id,bookingId);assert.equal(args.p_kind,kind);assert.equal(args.p_request_id,'QA-USE-123456');assert.deepEqual(Array.from(args.p_refs),[ref]);
+});
+
+test('AC-003: only owned referral claims receive private friendship provenance in current or used tickets',async()=>{
+  const current={...event,id:'ref-now',event_ticket_id:'REF-NOW',ticket_type:'referral',referral_source_event_ticket_id:'campaign'};
+  const history={...current,id:'ref-used',event_ticket_id:'REF-USED'};
+  const rows={event_tickets:[current,history,event],friendCouponSources:{
+    'REF-CLAIM':'陳○（BBBB）','REF-USED-CLAIM':'林○（CCCC）','NON-REF':'不應顯示','OTHER-OWNER':'不應顯示',
+  },event_ticket_claims:[
+    {member_id:member.id,event_ticket_id:current.id,claim_id:'REF-CLAIM',status:'claimed',ticket_type:'referral'},
+    {member_id:member.id,event_ticket_id:history.id,claim_id:'REF-USED-CLAIM',status:'used',ticket_type:'referral',event_tickets:history},
+    {member_id:member.id,event_ticket_id:event.id,claim_id:'NON-REF',status:'claimed',ticket_type:'coupon'},
+    {member_id:'other',event_ticket_id:current.id,claim_id:'OTHER-OWNER',status:'claimed',ticket_type:'referral'},
+  ]};
+  const db=database({rows});
+  const result=await api({entitlements:{}}).eventBootstrap(db,member);
+  const sources=(offers)=>Object.fromEntries(offers.map(o=>[o.claim?.claimId,o.friendCouponSource]));
+  assert.deepEqual(sources(result.offers),{'REF-CLAIM':'陳○（BBBB）','NON-REF':undefined});
+  assert.deepEqual(sources(result.usedTickets),{'REF-USED-CLAIM':'林○（CCCC）'});
+  assert.deepEqual(db.calls.filter(c=>c.table==='member_friend_referral_coupon_sources').map(c=>c.args.p_member_id),[member.id]);
+  const unavailable=database({rows,errorTable:'member_friend_referral_coupon_sources'});
+  const fallback=await api({entitlements:{}}).eventBootstrap(unavailable,member);
+  assert.equal(fallback.offers.length,result.offers.length);
+  assert.equal(fallback.offers.find(o=>o.claim?.claimId==='REF-CLAIM').friendCouponSource,undefined);
+});
+
+test('AC447-002: admin settings retain an explicit zero, and member selection edits read the booking day from the owner row', async () => {
+  const handler = api();
+  const settings = handler.tierSettingsClient([
+    {point_tickets_per_use:0, event_tickets_per_day:null},
+    {point_tickets_per_use:null, event_tickets_per_day:0},
+  ]);
+  assert.deepEqual(Array.from(settings, row => [row.pointTicketsPerUse, row.eventTicketsPerDay]), [[0,null],[null,0]]);
+  const bookingId = 'dab12859-aafe-4b17-84db-f0d28a0d0b3f';
+  const db = database({rows:{bookings:[{
+    id:bookingId, member_id:member.id, status:'confirmed', booking_date:'2030-01-03',
+    start_time:'10:00', end_time:'10:30',
+  }]}});
+  handler.loadBookingBenefits = async (client,owner,tier,today,exclude,date) => ({owner:owner.id,exclude,date});
+  const response = await handler.handleAction(db,identity,'user.pointcard.booking-selections.detail',
+    {bookingId,bookingDate:'2099-12-31',memberId:'other'});
+  assert.deepEqual(response.options,{owner:member.id,exclude:bookingId,date:'2030-01-03'});
+  const rejection = handler.mapDatabaseError({message:'POINT_TICKET_DAILY_LIMIT_REACHED'});
+  assert.equal(rejection.status,409);
+  assert.equal(rejection.code,'POINT_TICKET_DAILY_LIMIT_REACHED');
+});
+
+test('AC447-003: point ticket allowance uses authenticated member and Taipei day, with no usage read for unlimited tickets', async () => {
+  const js = fs.readFileSync(path.join(__dirname,'../supabase/functions/pointcard-extension-api/index.ts'),'utf8');
+  const {remainingTicketCount} = await import('../supabase/functions/_shared/tier-ticket-category-limits.mjs');
+  const db = database({rows:{point_card_settings:[{id:1,max_tickets_per_redemption:5}]}});
+  let cap=2, used=1;
+  const reads=[];
+  db.rpc = async (key, params) => {
+    reads.push([key, params]);
+    if(key==='member_ticket_category_caps') return {data:{pointTicketsPerUse:cap}};
+    assert.equal(key,'booking_point_ticket_daily_usage');
+    return {data:used};
+  };
+  const ctx = vm.createContext({
+    db:()=>db, memberIdentity:async()=>identity, consumeRateLimit:async()=>{}, json:(_,payload)=>payload.data,
+    bookingTicketUsageError:()=>null, remainingTicketCount, Date:class extends Date {constructor(){super('2026-12-31T16:01:00Z');}},
+    ApiError:class extends Error{constructor(status,code,message){super(message);this.status=status;this.code=code;}},
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname,'../supabase/functions/_shared/admin-point-settings.mjs'),'utf8').replace(/^export /gm,''),ctx);
+  vm.runInContext(stripTypeScriptTypes(js.slice(js.indexOf('async function globalSetting('),js.indexOf('async function redeemTickets('))),ctx);
+  const get = () => ctx.memberSetting(null,{memberId:'other',bookingDate:'2099-12-31'});
+  const allowance=await get();
+  assert.equal(allowance.maxTicketsPerRedemption,2);
+  assert.equal(allowance.pointTicketRemaining,1);
+  assert.deepEqual(JSON.parse(JSON.stringify(reads)),[
+    ['member_ticket_category_caps',{p_member_id:member.id}],
+    ['booking_point_ticket_daily_usage',{p_member_id:member.id,p_booking_date:'2027-01-01',p_exclude_booking_id:null}],
+  ]);
+  used=3;
+  assert.equal((await get()).pointTicketRemaining,0);
+  used=null;
+  await assert.rejects(get(),{code:'DATABASE_ERROR'});
+  cap=0;
+  reads.length=0;
+  assert.equal((await get()).pointTicketRemaining,null);
+  assert.equal(reads.length,1);
+  const rejection=ctx.mapRpcError({message:'POINT_TICKET_DAILY_LIMIT_REACHED'});
+  assert.equal(rejection.status,409);
+  assert.equal(rejection.code,'POINT_TICKET_DAILY_LIMIT_REACHED');
+});
+
+test('AC447-05-edge: point ticket retries reach the idempotent RPC after a lower cap, new batches still obey SQL limits', async () => {
+  const setting = {id:1, max_tickets_per_redemption:2};
+  const ticketIds = ['PT-9','PT-10'];
+  const client = database({rows:{
+    point_card_settings:[setting],
+    point_tickets:ticketIds.map(ticket_id=>({ticket_id,member_id:member.id,status:'used'})),
+  }});
+  const calls = [];
+  let rpcResult = {data:{alreadyApplied:false,globalMaxTicketsPerRedemption:2}};
+  client.rpc = async (name,args) => {
+    if (name==='consume_api_rate_limit') return {data:true};
+    calls.push([name,args]);
+    return rpcResult;
+  };
+  let handle;
+  const ctx = vm.createContext({
+    Deno:{serve:fn=>{handle=fn;},env:{get:()=>''}}, Response, TextEncoder, crypto:require('node:crypto').webcrypto,
+    hasCurrentTermsConsent:async()=>true,
+  });
+  const usage = fs.readFileSync(path.join(__dirname,'../supabase/functions/_shared/booking-ticket-usage.ts'),'utf8');
+  const edge = fs.readFileSync(path.join(__dirname,'../supabase/functions/pointcard-extension-api/index.ts'),'utf8');
+  vm.runInContext(stripTypeScriptTypes(usage.replace(/^export /gm,'')),ctx);
+  vm.runInContext(stripTypeScriptTypes(edge.replace(/^import .*\n/gm,''),{mode:'transform'}),ctx);
+  ctx.db = () => client;
+  ctx.memberIdentity = async () => identity;
+  const redeem = async (requestId='POINT-DAY-DIRECT',ids=ticketIds) => {
+    const body = JSON.stringify({operation:'member.redeem',bookingId:'no-booking',requestId,ticketIds:ids});
+    const response = await handle(new Request('https://test.invalid/',{method:'POST',body}));
+    const result = await response.json();
+    assert.equal(response.status,result.status);
+    return result;
+  };
+  assert.equal((await redeem()).data.alreadyApplied,false);
+  setting.max_tickets_per_redemption = 1;
+  rpcResult = {data:{alreadyApplied:true,globalMaxTicketsPerRedemption:2}};
+  const replay = await redeem();
+  assert.equal(replay.status,200);
+  assert.equal(replay.data.alreadyApplied,true);
+  assert.equal(replay.data.maxTicketsPerRedemption,2);
+  assert.deepEqual(replay.data.tickets.map(t=>t.ticketId),ticketIds);
+  const expected = ['redeem_member_tickets_for_booking_request',{
+    p_line_user_id:identity.lineUserId,p_booking_id:null,p_kind:'points',p_refs:ticketIds,p_request_id:'POINT-DAY-DIRECT',p_location:null,
+  }];
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)),[expected,expected]);
+  for (const [code,ids] of [['TICKET_BATCH_LIMIT_EXCEEDED',['PT-11','PT-12']],['POINT_TICKET_DAILY_LIMIT_REACHED',['PT-11']]]) {
+    rpcResult = {error:{message:code}};
+    const fresh = await redeem('FRESH-'+code,ids);
+    assert.equal(fresh.status,409);
+    assert.equal(fresh.error.code,code);
+    assert.equal(calls.at(-1)[1].p_request_id,'FRESH-'+code);
+  }
+  assert.equal(calls.length,4);
+});
+
+test('AC-455-CALENDAR-01: profile-only calendar requests read only profile tier fields',async()=>{
+  const tiers=[{tier_key:'general',tier_label:'銅級',required_service_minutes:0,style_key:'forest',event_tickets_per_day:3},
+    {tier_key:'silver',tier_label:'銀級',required_service_minutes:60,style_key:'rose',max_online_booking_days:30}];
+  const db=database({rows:{membership_tier_settings:tiers}});
+  const result=await api().handleAction(db,identity,'user.calendar.bootstrap',{view:'member-profile-only'});
+  const reads=db.calls.filter(c=>c.table==='membership_tier_settings');
+  assert.equal(reads.length,1);
+  assert.equal(reads[0].columns,'tier_key,tier_label,required_service_minutes,style_key');
+  assert.ok(reads[0].returnedBytes<Buffer.byteLength(JSON.stringify(tiers)));
+  assert.equal(result.profile.tier,'銅級');
+  assert.equal(result.profile.tierProgress.nextTierLabel,'銀級');
+  assert.equal(result.profile.tierProgress.remainingServiceMinutes,10);
+  assert.ok(!db.calls.some(c=>c.table==='calendar_items'));
+});
+
+test('AC-455-CALENDAR-02: fallback calendar reuses the projected tier list for eligibility and event accent',async()=>{
+  const db=database({rows:{membership_tier_settings:[{tier_key:'general',tier_label:'銅級',required_service_minutes:0,style_key:'forest'},
+    {tier_key:'silver',tier_label:'銀級',required_service_minutes:60,style_key:'rose',event_tickets_per_day:2}],
+    event_ticket_settings:[{id:1,visibility_policy:'higher_preview'}],
+    calendar_items:[calendarRow('ONLY-SILVER',{item_type:'event',allowed_tier_keys:['silver']}),calendarRow('CLOSED',{status:'draft',item_type:'event',allowed_tier_keys:['general']})]}});
+  const result=await api().handleAction(db,identity,'user.calendar.bootstrap',{});
+  const reads=db.calls.filter(c=>c.table==='membership_tier_settings');
+  assert.equal(reads.length,1);
+  assert.equal(reads[0].columns,'tier_key,tier_label,required_service_minutes,style_key');
+  assert.equal(result.profile.tierStyleKey,'forest');
+  assert.equal(result.items.length,1);
+  assert.equal(result.items[0].calendarItemId,'ONLY-SILVER');
+  assert.equal(result.items[0].tierStyleKey,'rose');
+  assert.equal(result.items[0].locked,true);
+  assert.equal(result.items[0].tierEligible,false);
+});
+
+test('AC-455-CALENDAR-03: calendar reads remain request-local and deny disabled members',async()=>{
+  const context=api();
+  const makeDb=style=>database({rows:{membership_tier_settings:[{tier_key:'general',tier_label:'銅級',required_service_minutes:0,style_key:style}],
+    calendar_items:[calendarRow('EVENT',{item_type:'event',allowed_tier_keys:['general']})]}});
+  const a=makeDb('forest'),b=makeDb('rose');
+  const call=db=>context.handleAction(db,identity,'user.calendar.bootstrap',{});
+  const [first,second]=await Promise.all([call(a),call(b)]);
+  assert.equal(first.profile.tierStyleKey,'forest');assert.equal(first.items[0].tierStyleKey,'forest');
+  assert.equal(second.profile.tierStyleKey,'rose');assert.equal(second.items[0].tierStyleKey,'rose');
+  for(const db of [a,b])assert.equal(db.calls.filter(c=>c.table==='membership_tier_settings').length,1);
+  const denied=database({rows:{members:[{...member,status:'disabled'}]}});
+  await assert.rejects(call(denied),{code:'MEMBER_DISABLED'});
+  assert.ok(denied.calls.every(c=>c.table==='members'));
+  const bad=database({errorTable:'membership_tier_settings'});
+  await assert.rejects(call(bad),{code:'DATABASE_ERROR'});
 });

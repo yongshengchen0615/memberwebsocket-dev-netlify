@@ -50,4 +50,147 @@ html[data-workspace="merchant"]:not([data-theme]){
 .business-line-feature-nav button[aria-selected="true"]{background:var(--theme-positive);color:var(--theme-bg);border-color:var(--theme-positive)}
 .business-line-feature-nav button:focus-visible,.business-line-settings :is(input,select,button):focus-visible{outline:3px solid var(--theme-focus-ring);outline-offset:2px}
 #businessLineFeatureContent > [hidden],#lineSettingsPanel[hidden]{display:none!important}
-@media(max-width:650px){.business-line-feature-nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width: 760px) {
+  .business-line-feature-nav {
+    display:flex;
+    flex-wrap:nowrap;
+    min-width:0;
+    max-width:100%;
+    box-sizing:border-box;
+    overflow-x:auto;
+    overflow-y:hidden;
+    overscroll-behavior-x:contain;
+    -webkit-overflow-scrolling:touch;
+    padding:6px 6px 9px;
+    scrollbar-width:thin;
+    scrollbar-color:var(--theme-border-strong) transparent;
+  }
+  .business-line-feature-nav > button { flex:0 0 auto; white-space:nowrap; }
+}
+
+/* Shared merchant Login identity is always readable, independent of feature tabs. */
+.business-line-shared{border-inline-start:4px solid var(--theme-positive)}
+.business-line-shared form{margin-top:16px}
+.business-line-shared input[readonly]{background:var(--theme-surface-muted);cursor:default}
+
+/* One action bar, after the independent admin-notification form. */
+.business-line-shared .business-shared-admin-notifications{margin-top:20px;padding-top:20px;border-top:1px solid var(--theme-border)}
+.business-line-shared .business-shared-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:20px;padding-top:20px;border-top:1px solid var(--theme-border)}
+.business-line-shared .business-shared-actions .button{min-width:0;min-height:48px;white-space:normal;overflow-wrap:anywhere;text-align:center}
+@media(max-width:650px){.business-line-shared .business-shared-actions{grid-template-columns:minmax(0,1fr)}}
+
+
+/* Merchant overview: clearly separate login identity, notification route, and commit. */
+#merchantSharedLineSettings{min-width:0}
+#merchantSharedLineSettings .business-line-shared{padding:0;overflow:visible}
+.business-shared-intro{padding:22px 24px 18px;border-bottom:1px solid var(--theme-border);border-radius:16px 16px 0 0;background:var(--theme-surface-muted)}
+.business-shared-eyebrow{margin:0 0 6px!important;font-size:12px;font-weight:700;letter-spacing:.08em;color:var(--theme-positive-text)}
+.business-shared-intro h2{margin:0 0 8px;font-size:1.25rem;line-height:1.4}
+.business-shared-description{margin:6px 0 0;line-height:1.7;color:var(--theme-text-muted);font-size:.9rem}
+.business-line-shared>form{padding:0 24px}
+.business-shared-section-heading{display:flex;align-items:center;gap:12px;margin:20px 0 12px}
+.business-shared-step{display:inline-flex;align-items:center;justify-content:center;flex:none;width:34px;height:34px;border-radius:10px;background:var(--theme-positive-soft);color:var(--theme-positive-text);font-size:.85rem;font-weight:750}
+.business-shared-section-title{font-size:1.02rem;font-weight:750;color:var(--theme-text);line-height:1.4}
+.business-shared-login-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;min-width:0}
+.business-shared-login-fields label{min-width:0}
+.business-shared-feedback{margin:0;padding:10px 14px;border:1px solid var(--theme-border);border-radius:9px;background:var(--theme-surface-muted);color:var(--theme-text);font-size:.87rem;line-height:1.7}
+.business-line-shared .business-shared-admin-notifications{margin:20px 24px 0;padding:4px 0 0;border-top:1px solid var(--theme-border)}
+.business-shared-admin-notifications>form{margin-top:14px;padding:14px;border:1px solid var(--theme-border);border-radius:12px;background:var(--theme-surface-muted)}
+.business-shared-admin-notifications>form>h3{display:none}
+.business-shared-admin-notifications .business-line-fields{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
+.business-shared-unavailable{margin:20px 24px;padding:14px 16px;border:1px dashed var(--theme-border-strong);border-radius:10px;background:var(--theme-surface-muted);color:var(--theme-text-muted);font-size:.9rem}
+.business-line-shared .business-shared-actions{margin:22px 24px 24px;padding:18px 0 0;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr)}
+.business-shared-actions button{width:100%;font-weight:700}
+.business-line-shared .business-shared-actions .button:disabled{cursor:not-allowed}
+@media(max-width:650px){
+ .business-shared-intro{padding:18px 16px}
+ .business-line-shared>form{padding:0 16px}
+ .business-shared-login-fields{grid-template-columns:minmax(0,1fr)}
+ .business-line-shared .business-shared-admin-notifications{margin:18px 16px 0}
+ .business-shared-unavailable{margin:18px 16px}
+ .business-line-shared .business-shared-actions{margin:20px 16px;grid-template-columns:minmax(0,1fr)}
+}
+
+/* Technician application review: keep search and choices in the existing approval form. */
+.technician-review-service-picker {
+  box-sizing: border-box;
+  min-inline-size: 0;
+  margin: 0;
+  padding: .75rem;
+  border: 1px solid var(--theme-border-strong, #cbd6ce);
+  border-radius: .875rem;
+  background: var(--theme-surface-muted, #edf1ed);
+}
+.technician-review-service-picker legend {
+  padding-inline: .375rem;
+  color: var(--theme-text, #18241f);
+  font-weight: 700;
+}
+.technician-review-service-picker [hidden] { display: none !important; }
+.technician-review-service-total,
+.technician-review-service-empty {
+  margin: 0;
+  color: var(--theme-text-muted, #4e5d54);
+  font-size: .875rem;
+}
+.technician-review-service-tools {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: .5rem;
+  align-items: end;
+  margin-block: .625rem;
+}
+.technician-review-service-tools input[type="search"] { min-inline-size: 0; font-size: 1rem; }
+.technician-review-service-tools .button { min-block-size: 44px; }
+.technician-review-service-tools [aria-pressed="true"] {
+  border-color: var(--theme-positive-text, #276947);
+  background: var(--theme-positive-soft, #e7f2eb);
+  color: var(--theme-positive-text, #276947);
+}
+.technician-review-service-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .5rem;
+  margin-block-start: .625rem;
+}
+.business-line-settings .technician-review-service-choice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: .625rem;
+  min-block-size: 48px;
+  padding: .5rem .625rem;
+  border: 1px solid var(--theme-border-strong, #cbd6ce);
+  border-radius: .625rem;
+  background: var(--theme-surface-raised, #fff);
+  color: var(--theme-text, #18241f);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.technician-review-service-choice:focus-within {
+  outline: 2px solid var(--theme-accent, #b14f39);
+  outline-offset: 2px;
+}
+@media (max-width: 659px) {
+  .technician-review-service-list { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Put removal beside the stopped status, before the longer provisioning form. */
+#technicianReviewRoot .button.technician-review-remove{min-height:44px;margin-block:0 12px}
+.technician-review-remove-feedback{
+  margin-block:0 16px;padding:10px 12px;border-inline-start:3px solid var(--theme-danger,#a94635);
+  border-radius:8px;background:var(--theme-danger-soft,#f8e8e3);color:var(--theme-danger-text,#9c3d31);
+  font-weight:650;overflow-wrap:anywhere
+}
+
+/* Read-only, role-specific scenarios; no additional notification controls. */
+.business-line-settings .business-line-merchant{overflow-wrap:anywhere;min-width:0;color:var(--theme-text-muted)}
+.business-line-merchant strong{color:var(--theme-text)}
+.business-line-scenario-guide{display:grid;gap:10px;min-width:0;margin:12px 0}
+.business-line-scenario-guide h3,.business-line-scenario-card h4{margin:0}
+.business-line-scenario-card{min-width:0;padding:12px;border:1px solid var(--theme-border);border-radius:12px;background:var(--theme-surface-muted);overflow-wrap:anywhere}
+.business-line-scenario-card dl{display:grid;gap:8px;margin:10px 0 0}
+.business-line-scenario-card dl>div{display:grid;grid-template-columns:minmax(0,5em) minmax(0,1fr);gap:8px;align-items:start}
+.business-line-scenario-card dt{font-weight:700;color:var(--theme-positive-text)}
+.business-line-scenario-card dd{margin:0;color:var(--theme-text);min-width:0;line-height:1.5}
+@media(max-width:360px){.business-line-scenario-card dl>div{grid-template-columns:minmax(0,1fr);gap:2px}}

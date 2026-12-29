@@ -42,9 +42,9 @@ test('AC-007: the outer config.json is deleted and each scoped profile retains 3
   assert.equal(runtime.__environmentNotes,undefined,'authoring notes must not reach published client');
   assert.equal(runtime.supabaseUrl,'https://'+project+'.supabase.co');
   assert.equal(runtime.supabaseFunctionUrl,runtime.supabaseUrl+'/functions/v1/api');
-  assert.equal(Object.keys(runtime).length,branch==='master'?9:10);
+  assert.equal(Object.keys(runtime).length,branch==='master'?9:11);
   const {__environmentNotes,...profile}=source;
-  assert.deepEqual(runtime,branch==='master'?profile:{...profile,pricePublishing:true});
+  assert.deepEqual(runtime,branch==='master'?profile:{...profile,pricePublishing:true,mobilerunReplySettingsPreview:true});
  }
 });
 
@@ -127,6 +127,20 @@ test('AC-001/002: complete bundles contain only their branch project including r
    const config=JSON.parse(readFileSync(path.join(output,'config.json'),'utf8'));
    assert.equal(config.supabaseUrl,'https://'+ref+'.supabase.co');
    assert.equal(config.__environmentNotes,undefined,'authoring notes must not leak to Netlify');
+   const home=readFileSync(path.join(output,'index.html'),'utf8');
+   const template=readFileSync(path.join(fixture,'MemberWebsocket-dev/index.html'),'utf8');
+   const links=html=>Array.from(html.matchAll(/<a href="([^"]+)"/g),m=>m[1]);
+   assert.deepEqual(links(home),links(template),'preserve every member and management entry');
+   if(branch==='master'){
+    assert.doesNotMatch(home,/測試站|測試環境|不影響目前正式|Supabase Dev|會員中心 DEV|MemberWebsocket-dev/i);
+    assert.match(home,/<title>會員中心<\/title>/);
+    assert.match(home,/正式服務/);
+   }else{
+    assert.match(home,/<title>會員中心｜測試站<\/title>/);
+    assert.match(home,/<h1>會員系統測試站<br>從這裡開始。<\/h1>/);
+    assert.match(home,/這是測試環境，不影響正式會員系統。/);
+    assert.doesNotMatch(home,/正式服務/);
+   }
    for(const [key,value] of Object.entries(expectedLiff(branch)))assert.equal(config[key],value,branch+': LIFF overwritten by merged source: '+key);
    assert.equal(readFileSync(path.join(output,'admin/index.html'),'utf8').includes('https://'+ref+'.supabase.co'),true,'receipt CSP uses the same project');
    for(const file of readdirSync(output,{recursive:true}).filter(f=>/\.(html|js|json|css)$/.test(f)))assert.equal(readFileSync(path.join(output,file),'utf8').includes(forbidden),false,branch+': '+file+' leaks another project');
@@ -209,7 +223,7 @@ test('AC-CONFIG-FOLDER-001: build never reads the outer legacy config.json',()=>
   writeFileSync(path.join(fixture,'MemberWebsocket-dev/config.json'),'NOT VALID JSON AND MUST NEVER BE READ');
   for(const [branch,context,expected] of [
     ['master','production',environmentProfile('master')],
-    ['Integrated-Marketing-Platform','branch-deploy',{...environmentProfile('Integrated-Marketing-Platform'),pricePublishing:true}]
+    ['Integrated-Marketing-Platform','branch-deploy',{...environmentProfile('Integrated-Marketing-Platform'),pricePublishing:true,mobilerunReplySettingsPreview:true}]
   ]){
     const run=spawnSync(process.execPath,['scripts/build-site.mjs'],{
       cwd:fixture,encoding:'utf8',env:{...process.env,BRANCH:branch,CONTEXT:context,COMMIT_REF:'b'.repeat(40)}

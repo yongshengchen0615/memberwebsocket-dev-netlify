@@ -292,3 +292,13 @@
 .ticket-service-group [data-group-service-items] { width: 100%; }
 .ticket-service-group-add { margin-top: 12px; }
 @media (max-width: 520px) { .ticket-service-group { padding: 10px; } .ticket-service-group-heading { align-items: stretch; } }
+
+/* A closed event module exposes only settings, not its operating workspace. */
+#eventsPanel[data-event-settings-only="true"] > :not(.panel-heading:first-child, #eventTicketGlobalUsageSettings, #ticketVisibilitySettings, .event-ticket-workspace),
+#eventsPanel[data-event-settings-only="true"]:not([data-event-definition-drafts="true"]) > .event-ticket-workspace,
+#eventsPanel[data-event-settings-only="true"]:not([data-event-definition-drafts="true"]) > .panel-heading:first-child .heading-actions,
+#eventsPanel:not([data-event-definition-drafts="true"]) #eventTicketDraftSettingsHint,
+#eventsPanel[data-event-settings-only="true"] > .panel-heading:first-child p:not(.kicker, #eventTicketDraftSettingsHint),
+#eventTicketEditorModal[data-event-definition-draft="true"] .event-ticket-note {
+  display: none;
+}

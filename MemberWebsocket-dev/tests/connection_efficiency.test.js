@@ -63,6 +63,50 @@ function harness(kind = 'booking') {
 }
 const succeed = (call, data = {}) => call.resolve({ ok: true, data });
 
+test('AC-REFRESH-005 member: a healthy socket retries failed expiry rendering after its bootstrap succeeded', async () => {
+  const h = harness('member'); await h.signIn(); let updates = 0, failProjection = true;
+  const initial = h.system.request(config, 'member', 'identity-A', 'user.member.bootstrap');
+  succeed(h.calls.at(-1), { offers: [{ claim: { expiresAt: '1970-01-01T00:00:20Z' } }] }); await initial;
+  const stop = h.subscribe(async () => {
+    updates++;
+    await h.system.request(config, 'member', 'identity-A', 'user.member.bootstrap');
+    if (failProjection) throw Error('projection failed');
+  });
+  const safetyTick = async () => { for (const tick of h.intervals.values()) tick(); await flush(); h.calls.filter(c => c.body.action.endsWith('.session.status')).forEach(c => succeed(c)); await flush(); };
+  const render = async () => {
+    const entry = [...h.timers].find(([, t]) => t.delay <= 1500);
+    assert.ok(entry, 'the due data refresh must remain scheduled');
+    h.timers.delete(entry[0]);h.advanceClock(entry[1].delay);entry[1].fn();await flush();
+    succeed(h.calls.at(-1), { offers: [] });await flush();
+  };
+  try {
+    h.channels[0].status('SUBSCRIBED');h.advanceClock(11000);await safetyTick();await render();
+    assert.equal(updates, 1);failProjection = false;await safetyTick();await render();
+    assert.equal(updates, 2);await safetyTick();
+    assert.equal([...h.timers.values()].some(t => t.delay <= 1500), false, 'successful recovery does not create a periodic rebuild');
+  } finally { stop(); }
+});
+
+for (const kind of ['member', 'booking']) test(`AC-REFRESH-003 ${kind}: healthy Realtime safety ticks check login without reloading the view`, async () => {
+  const h = harness(kind); await h.signIn(); let updates = 0;
+  const stop = h.subscribe(() => { updates++; });
+  try {
+    h.channels[0].status('SUBSCRIBED'); await flush();
+    h.calls.forEach(call => succeed(call)); await flush();
+    const baselineTimers = h.timers.size;
+    for (const tick of h.intervals.values()) tick();
+    await flush();
+    assert.ok(h.calls.some(call => call.body.action.endsWith('.session.status')), 'login revocation checks remain active');
+    h.calls.forEach(call => succeed(call)); await flush();
+    assert.equal(h.timers.size, baselineTimers, 'no background data refresh is scheduled beyond the signed-in presence heartbeat');
+    assert.equal(updates, 0, 'a healthy socket is not a periodic data invalidation');
+    h.channels[0].change({ new: { scope: 'member', event_type: 'booking.changed' } });
+    const [id, timer] = [...h.timers].find(([, timer]) => timer.delay < 1500);
+    h.timers.delete(id); h.advanceClock(timer.delay); timer.fn(); await flush();
+    assert.equal(updates, 1, 'a real data event still refreshes');
+  } finally { stop(); }
+});
+
 test('AC-002: booking cross-feature reads and claims ignore retired preview overrides',async()=>{
  const h=harness('booking');
  for(const preview of [false,true]){
@@ -99,11 +143,13 @@ for (const kind of ['member', 'booking']) {
   test(`AC-PERF-001 ${kind}: a live BusinessContext switch cannot reuse the previous business read`, async () => {
     const h = harness(kind); h.window.BusinessContext = { slug: 'shop-a' };
     const first = h.system.request(config, 'member', 'identity-A', action);
+    const obsolete = assert.rejects(first, { code: 'REQUEST_SCOPE_CHANGED' });
     h.window.BusinessContext.slug = 'shop-b';
     const second = h.system.request(config, 'member', 'identity-A', action);
     h.calls.forEach((call, index) => succeed(call, { marker: index }));
     assert.equal(h.calls.length, 2);
-    assert.deepEqual((await Promise.all([first, second])).map(value => value.marker), [0, 1]);
+    await obsolete;
+    assert.equal((await second).marker, 1);
   });
 }
 
@@ -262,11 +308,14 @@ test('booking: duplicate subscriptions share channel, timer and lifecycle cleanu
   const h = harness();
   const stop = h.subscribe(); const duplicate = h.subscribe();
   assert.equal(stop, duplicate); assert.equal(h.channels.length, 1);
-  assert.equal(h.intervals.size, 1); assert.equal(h.listenerCount(), 3);
+  // visibilitychange, pageshow, online, offline and pagehide each bind once.
+  assert.equal(h.intervals.size, 1); assert.equal(h.listenerCount(), 5);
   stop(); stop(); assert.equal(h.intervals.size, 0); assert.equal(h.listenerCount(), 0); assert.equal(h.removed(), 1);
   h.channels[0].change({ new: { scope: 'member' } });
   assert.equal(h.timers.size, 0, 'late events cannot schedule disposed work');
-  const next = h.subscribe(); assert.notEqual(next, stop); assert.equal(h.channels.length, 2); next();
+  const next = h.subscribe(); assert.notEqual(next, stop);
+  assert.equal(h.channels.length, 1, 'the next subscription waits for SDK teardown');
+  await flush(); assert.equal(h.channels.length, 2); next();
 });
 
 test('booking: scopes own their channel so member cleanup preserves admin synchronization', () => {
@@ -313,6 +362,42 @@ test('member: SDK-unavailable foreground verification is independent of a slow d
   succeed(h.calls[0]); await flush(); assert.equal(h.calls.length, 2);
   succeed(h.calls[1]); finishRefresh(); await flush(); stop();
 });
+
+test('member: a retired login check cannot terminate the replacement signed-in session', async () => {
+  const h = harness('member'); await h.signIn(); h.subscribe();
+  h.channels[0].change({ new: { scope: 'all', event_type: 'member.login.replaced' } }); await flush();
+  h.window.liff.getIDToken = () => 'identity-B';
+  await h.system.signIn(config, 'member'); const stop = h.subscribe();
+  assert.equal(h.system.getSession('member').idToken, 'identity-B');
+  h.calls[0].resolve({ ok: false, error: { code: 'SESSION_REPLACED' } }); await flush();
+  assert.equal(h.system.getSession('member')?.idToken, 'identity-B'); stop();
+});
+
+test('booking: a retired login check cannot terminate the replacement signed-in session', async () => {
+  const h = harness('booking'); await h.signIn(); const stop = h.subscribe();
+  h.emit('pageshow'); await flush();
+  await h.system.completeSignIn(config, 'member', 'identity-B');
+  h.calls[0].resolve({ ok: false, error: { code: 'SESSION_REPLACED' } }); await flush();
+  assert.equal(h.system.getSession()?.idToken, 'identity-B'); stop();
+});
+
+for (const kind of ['booking', 'member']) {
+  test(`${kind}: paused pages defer login checks until actual foreground recovery`, async () => {
+    const h = harness(kind); await h.signIn(); const stop = h.subscribe();
+    h.emit('pagehide'); h.document.visibilityState = 'hidden'; h.emit('online');
+    await flush(); assert.equal(h.calls.length, 0);
+    h.document.visibilityState = 'visible'; h.emit('pageshow'); await flush();
+    assert.equal(h.calls.length, 1); succeed(h.calls[0]); await flush(); stop();
+  });
+  test(`${kind}: a queued login check cannot start after the page pauses`, async () => {
+    const h = harness(kind); await h.signIn(); const stop = h.subscribe();
+    h.emit('pageshow'); h.channels[0].change({ new: { scope: 'all', event_type: 'member.login.replaced' } });
+    h.emit('pagehide'); h.document.visibilityState = 'hidden'; succeed(h.calls[0]); await flush();
+    assert.equal(h.calls.length, 1);
+    h.document.visibilityState = 'visible'; h.emit('pageshow'); await flush();
+    assert.equal(h.calls.length, 2); succeed(h.calls[1]); await flush(); stop();
+  });
+}
 
 for (const kind of ['booking', 'member']) {
   test(`${kind}: a pre-background status result cannot replace foreground verification`, async () => {

@@ -418,3 +418,51 @@
     gap: 8px;
   }
 }
+
+/* One confirmation boundary for all profile identity fields. */
+.profile-confirmation-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  margin-top: 14px;
+}
+.profile-confirmation-actions .button-dark {
+  width: auto;
+  margin: 0;
+  min-height: 42px;
+  padding-inline: 18px;
+}
+.profile-confirmation-actions .button-dark:disabled { opacity: .58; cursor: not-allowed; }
+.profile-confirmation-status {
+  display: block;
+  flex: 1 1 200px;
+  color: #5d6d64;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.profile-unified-card { width: min(100%, 525px); max-height: 92dvh; }
+.profile-unified-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.profile-unified-phone { grid-column: span 2; display: grid; grid-template-columns: minmax(0, .85fr) minmax(0, 1.65fr); gap: 13px; }
+.profile-unified-phone label, .profile-unified-reason label { display: grid; gap: 8px; min-width: 0; color: #5d6d64; font-size: 11px; font-weight: 850; }
+.profile-unified-reason { margin-top: 18px; }
+.profile-unified-reason textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 96px;
+  padding: 12px;
+  resize: vertical;
+  border: 1px solid #d8e3db;
+  border-radius: 13px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+}
+.profile-unified-reason textarea:focus-visible { outline: 2px solid var(--coral); outline-offset: 2px; }
+.profile-unified-reason .profile-field-help { display: block; margin-top: 6px; }
+@media (max-width: 420px) {
+  .profile-unified-grid { grid-template-columns: 1fr; }
+  .profile-unified-phone { grid-column: span 1; grid-template-columns: minmax(0, .8fr) minmax(0, 1.25fr); }
+  .profile-unified-card { max-height: 91dvh; }
+}

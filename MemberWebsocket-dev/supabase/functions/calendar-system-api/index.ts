@@ -20,7 +20,7 @@ Deno.serve((request: Request) => {
     status: 410,
     error: {
       code: "CALENDAR_SYSTEM_MOVED",
-      message: "CalendarSystem 已移至獨立 Supabase 專案。",
+      message: "此行事曆服務已移至新版，請重新整理後使用。",
       details: { endpoint: REPLACEMENT_ENDPOINT },
     },
   }), { status: 410, headers });

@@ -8,7 +8,7 @@ import { buildMemberRuntime } from './preview-member-runtime.mjs';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const source = path.join(root, 'MemberWebsocket-dev');
 const output = path.join(root, 'dist');
-const publicDirectories = new Set(['admin', 'platform', 'booking', 'calendar', 'event', 'member', 'points', 'vendor']);
+const publicDirectories = new Set(['admin', 'platform', 'booking', 'frontdesk', 'frontdesk-shared', 'technician', 'calendar', 'event', 'member', 'points', 'vendor']);
 const publicFile = /\.(?:html|css|js|json|svg|png|jpe?g|webp|gif|ico|txt|woff2?)$/i;
 const retiredPublicQaAssets = new Set([
   'test-mode-client.js', 'test-mode.css', 'user-test-control.js',
@@ -72,18 +72,50 @@ const siteVersion = formatBuildVersion(
 const commit = /^[a-f\d]{7,40}$/i.test(process.env.COMMIT_REF || '')
   ? process.env.COMMIT_REF.slice(0, 7).toLowerCase()
   : 'local';
+// Bind the landing page to the validated runtime, including reproducible
+// builds without a branch variable. Never publish a false sandbox guarantee.
+function renderLandingPage(html, runtime) {
+  if (runtime.supabaseUrl !== 'https://dbuquirnaskrwcamdxki.supabase.co') return html;
+  const copy = [
+    ['會員中心｜測試站', '會員中心'],
+    ['<p class="kicker">會員系統測試站</p>', '<p class="kicker">Lumen Club</p>'],
+    ['會員系統測試站<br>從這裡開始。', '會員中心'],
+    ['這是測試環境，不影響正式會員系統。', '這裡是正式服務。送出預約或變更後，系統會更新實際紀錄。'],
+  ];
+  for (const [before, after] of copy) {
+    if (!html.includes(before)) throw new Error('Review production landing page copy');
+    html = html.replace(before, after);
+  }
+  if (/測試站|測試環境|不影響目前正式|Supabase Dev|會員中心 DEV|MemberWebsocket-dev/i.test(html)) {
+    throw new Error('Test environment label in production landing page');
+  }
+  return html;
+}
+
 const entryPages = [
   'index.html',
   'admin/index.html',
   'admin/workspace.html',
+  'admin/frontdesk-settings/index.html',
   'platform/index.html',
   'member/index.html',
   'points/index.html',
   'event/index.html',
   'calendar/index.html',
   'booking/index.html',
+  'frontdesk/index.html',
+  'frontdesk-shared/index.html',
+  'technician/index.html',
   'booking/admin/index.html',
 ];
+const embeddedConfigPages = new Set([
+  'admin/index.html', 'member/index.html', 'points/index.html', 'event/index.html',
+  'calendar/index.html', 'booking/index.html',
+]);
+// This is the same public data as config/config.json. Escape '<' so a profile
+// string cannot change how the HTML parser reads the JSON data block.
+const embeddedConfig = JSON.stringify(publishedConfig).replaceAll('<', '\\u003c');
+const configBlock = `  <script id="memberwebsocket-public-config" type="application/json">${embeddedConfig}</script>\n`;
 for (const entry of entryPages) {
   const page = path.join(output, entry);
   const relative = path.relative(path.dirname(page), output).split(path.sep).join('/');
@@ -91,7 +123,8 @@ for (const entry of entryPages) {
   // Receipt images must be allowed from the same project as the built API.
   // A merged config.json can contain the other project's URL. Normalize
   // both known project origins in CSP and receipt HTML to the selected build.
-  const html = (await readFile(page, 'utf8'))
+  const template = await readFile(page, 'utf8');
+  const html = (entry === 'index.html' ? renderLandingPage(template, runtimeConfig) : template)
     .replaceAll(runtimeConfig.supabaseUrl, publishedConfig.supabaseUrl)
     .replace(/https:\/\/(?:dbuquirnaskrwcamdxki|bmwhojszsnxliekkhrka)\.supabase\.co/g, publishedConfig.supabaseUrl);
   if (!html.includes('</head>') || !html.includes('</body>')) {
@@ -100,10 +133,11 @@ for (const entry of entryPages) {
   // Render during the build, not after DOMContentLoaded: works in restrictive
   // mobile WebViews without script execution or unsafe-inline CSP exemptions.
   const stylesheet = `  <link rel="stylesheet" href="${base}version-badge.css?v=${siteVersion}">`;
+  const headContent = (embeddedConfigPages.has(entry) ? configBlock : '') + stylesheet;
   const badge = `  <small id="site-build-version" class="site-build-version" role="note" aria-label="網站部署版本 ${siteVersion}" data-commit="${commit}">${siteVersion}</small>`;
   await writeFile(
     page,
-    html.replace('</head>', `${stylesheet}\n</head>`).replace('</body>', `${badge}\n</body>`),
+    html.replace('</head>', () => `${headContent}\n</head>`).replace('</body>', `${badge}\n</body>`),
   );
 }
 // Fail the whole build if a stale frontend asset still points at the

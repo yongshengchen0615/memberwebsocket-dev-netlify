@@ -68,17 +68,21 @@
     if (busy) return;
     if (dirty && !window.confirm('重新載入會放棄尚未儲存的票券選取，確定繼續？')) return;
     const current = ++sequence; busy = true; message('正在載入可選票券…');
+    const finishFeedback=window.AsyncActionFeedback?.begin('正在查詢預約可選票券…');
     try {
       const data = await request('detail', { bookingId }); if (current !== sequence) return;
       editor = data; draft = null; dirty = false; attempt = null; stale = false;
       bookings = bookings.map(b => b.bookingId === bookingId ? data.booking : b);
       drawEditor(); message('');
     } catch (e) { message(e.message || '票券載入失敗，請重試。', true); }
-    finally { busy = false; if (editor) validate(); }
+    finally { finishFeedback?.(); busy = false; if (editor) validate(); }
   }
   function drawEditor() {
     const form = $('bookingSelectionEditor'); form.hidden = false; form.replaceChildren();
     form.append(node('h3', times(editor.booking)));
+    for (const [label, remaining] of [['集點卡券',editor.options.pointTicketRemaining],['活動券',editor.options.eventTicketRemaining]]) {
+      if (Number.isInteger(remaining)) form.append(node('small',label + '該日可選 ' + remaining + ' 張（含本筆預選）'));
+    }
     const selected = draft || editor.booking.selections.filter(s => s.status === 'pending' && ['points', 'event'].includes(s.kind));
     const items = (editor.options.items || []).filter(o => ['points', 'event'].includes(o.kind) && o.selectionId);
     for (const s of selected) if (!items.some(o => o.kind === s.kind && o.selectionId === s.id))
@@ -115,7 +119,10 @@
     for (const kind of ['points', 'event']) {
       const limit = Number(editor.options[kind === 'points' ? 'pointTicketMaxPerRedemption' : 'eventTicketMaxPerDay'] ?? 1);
       const used = editor.booking.selections.filter(s => s.kind === kind && s.status === 'redeemed').length;
-      if (limit > 0 && selections.filter(s => s.kind === kind).length + used > limit) reason = '已超過票券使用張數上限。';
+      const remaining = kind === 'points' ? editor.options.pointTicketRemaining : editor.options.eventTicketRemaining;
+      const count = selections.filter(s => s.kind === kind).length;
+      if ((Number.isInteger(remaining) && count > remaining) || (limit > 0 && count + used > limit))
+        reason = '已超過票券使用張數上限。';
     }
     const budgets = new Map();
     for (const s of selections.filter(s => s.kind === 'points')) {
@@ -136,6 +143,7 @@
     let saveError = '';
     attempt ||= {bookingId:editor.booking.bookingId,expectedUpdatedAt:editor.booking.updatedAt,benefits,requestId:newId()};
     busy = true; $('bookingSelectionSave').disabled = true; message('正在儲存…');
+    const finishFeedback=window.AsyncActionFeedback?.begin('正在儲存預約票券並同步資料…');
     $('bookingSelectionEditor').querySelectorAll('input,button').forEach(n => n.disabled = true);
     try {
       await request('update', attempt); editor = null; dirty = false; attempt = null; draft = null;
@@ -146,6 +154,7 @@
       if (e.code === 'BOOKING_CONFLICT' || e.code === 'BOOKING_NOT_EDITABLE') stale = true;
       if (e.code) attempt = null;
     } finally {
+      finishFeedback?.();
       busy = false;
       render(bookings, settings);
       if (editor) { drawEditor(); if (!bookings.some(b => b.bookingId===editor.booking.bookingId && b.updatedAt===editor.booking.updatedAt)) $('bookingSelectionSave').disabled=true; }
@@ -166,6 +175,7 @@
 
     busy = true;
     message('正在取消票券預約使用…');
+    const finishFeedback=window.AsyncActionFeedback?.begin('正在取消預約票券並同步資料…');
     let updated = false;
     try {
       // Always fetch the current booking and its version, not a stale ticket-card snapshot.
@@ -199,12 +209,50 @@
       message(reason, true);
       throw new Error(reason);
     } finally {
+      finishFeedback?.();
       busy = false;
       if (settings && $('bookingSelectionList')) render(bookings, settings);
     }
   }
 
 
+  // Preserve every unrelated pending ticket and let the server validate ownership,
+  // booking status, ticket eligibility and the optimistic booking version.
+  async function bindEventTicket(bookingId, claimId) {
+    if (settings?.surface !== 'event') throw new Error('請從票卷頁面操作。');
+    const id = String(bookingId || ''), ref = String(claimId || '');
+    if (!/^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(id) || !ref || ref.length > 120)
+      throw new Error('預約或票券識別不正確，請重新整理。');
+    if (busy) throw new Error('票券調整正在處理中，請勿重複操作。');
+    busy = true;
+    let updated = false;
+    try {
+      const detail = await request('detail', { bookingId: id });
+      const booking = detail?.booking;
+      if (!booking?.editable || booking.status !== 'confirmed')
+        throw new Error(booking?.disabledReason || '只有本人已確認且可調整的預約能綁定票券。');
+      const selections = Array.isArray(booking.selections) ? booking.selections : [];
+      if (selections.some(s => s.kind === 'event' && s.id === ref && s.status === 'pending')) {
+        await settings.refresh();
+        return true;
+      }
+      const allowed = (Array.isArray(detail?.options?.items) ? detail.options.items : [])
+        .some(item => item.kind === 'event' && item.selectionId === ref && item.selectable);
+      if (!allowed) throw new Error('這筆預約已不符合票卷使用條件，請重新整理。');
+      const benefits = selections.filter(s => s.status === 'pending' && ['points', 'event'].includes(s.kind))
+        .map(s => ({ kind: s.kind, id: s.id }));
+      benefits.push({ kind: 'event', id: ref });
+      await request('update', { bookingId: id, expectedUpdatedAt: booking.updatedAt, benefits, requestId: newId() });
+      updated = true;
+      await settings.refresh();
+      return true;
+    } catch (error) {
+      if (updated) throw new Error('預約綁定可能已完成，但資料同步失敗；請先重新整理確認，勿重複操作。');
+      throw error;
+    } finally {
+      busy = false;
+    }
+  }
   function cancelPointTicket(bookingId, ticketId) {
     return cancelTicket(bookingId, 'points', ticketId);
   }
@@ -277,5 +325,5 @@
     return details;
   }
 
-  window.TicketBookingSelections = Object.freeze({ render, label, cancelPointTicket, cancelTicket, createTicketReservationDisclosure });
+  window.TicketBookingSelections = Object.freeze({ render, label, cancelPointTicket, cancelTicket, bindEventTicket, createTicketReservationDisclosure });
 })();

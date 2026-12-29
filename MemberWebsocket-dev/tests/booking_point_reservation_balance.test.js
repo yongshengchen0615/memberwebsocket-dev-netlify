@@ -47,7 +47,7 @@ test('booking benefits calculate spendable points after other booking reservatio
   assert.match(shared, /reservedForOtherBooking/);
   assert.match(api, /eq\("member_id", member\.id\)/);
   assert.match(api, /currentBookingId/);
-  assert.match(common, /bookingBenefits\(config, idToken, bookingId = ''\)/);
+  assert.match(common, /bookingBenefits\(config, idToken, bookingId = '', bookingDate = ''\)/);
   assert.match(benefits, /currentBookingId/);
   assert.match(benefits, /setBookingContext/);
   assert.match(app, /setBookingContext\?\.\(booking\.bookingId\)/);
@@ -74,7 +74,7 @@ test('updated booking and point assets are cache busted', () => {
   const booking = read('booking/index.html');
   const points = read('points/index.html');
   assert.match(booking, /common\.js\?v=booking-member-chat-20261003-1/);
-  assert.match(booking, /booking-benefits\.js\?v=booking-compact-benefits-20261203-2/);
+  assert.match(booking, /booking-benefits\.js\?v=ticket-service-requirements-20261002-1/);
   assert.match(booking, /app\.js\?v=booking-member-chat-20261003-1/);
   assert.match(points, /app\.js\?v=point-transfer-realtime-20261001-2-booking-point-reservation-20261002-1/);
   assert.match(points, /pointcard-ticket-overview\.js\?v=ticket-unlimited-zero-20261002-1/);

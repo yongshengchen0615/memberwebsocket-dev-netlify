@@ -184,6 +184,7 @@
   }
 
   async function refresh() {
+    if (window.NativeAdminWorkbench) return;
     if (state.loading) {
       state.refreshQueued = true;
       return;

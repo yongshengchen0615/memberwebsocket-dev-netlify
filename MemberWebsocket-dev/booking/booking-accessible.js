@@ -1,8 +1,11 @@
 (() => {
   'use strict';
+  // Keep the legacy preference-key getter compatible; each visit now starts in calendar mode.
   const keyPrefix = 'booking-mode:v2:';
   const el = id => document.getElementById(id);
   let enabled = false;
+  let practiceSnapshotResult='';
+  const practiceGeneration=()=>window.NativeBookingPractice?.generation?.()||0;
   let memberId = '';
   let lastChatFeedback = null;
   const SNAPSHOT_HISTORY_GROUPS = [
@@ -18,14 +21,27 @@
   let historySubmissions = [];
   let lastLocationState={};
   const ticketFeaturesEnabled=()=>window.BusinessContext?.allows?.('points')!==false||window.BusinessContext?.allows?.('events')!==false;
+  const snapshotModeAllowed=()=>['points','events','calendar'].some(feature=>window.BusinessContext?.allows?.(feature)!==false);
+  function syncSnapshotModeAvailability() {
+    const toggle=el('bookingAccessibleToggle');
+    if (!toggle) return;
+    const allowed=snapshotModeAllowed();
+    toggle.hidden=!allowed;
+    toggle.disabled=!allowed;
+    toggle.classList.toggle('hidden',!allowed);
+  }
   function snapshotChatFeedback(result) {
     if (result?.alreadyApplied === true) return '此快照先前已送出，不會重複傳送 LINE 訊息。';
+    if (result?.chatPending === true) return '正在同步 LINE 官方帳號聊天，可先返回一般預約。';
     if (result?.chatResult?.sent === true) return '已由你的 LINE 將「快照確認」傳送到官方帳號聊天。';
     if (result?.chatResult?.reason === 'not_in_line_chat')
       return '目前不是從 LINE 官方帳號聊天內開啟，未自動傳送聊天訊息；可回到官方帳號聊天告知管理員。';
     return 'LINE 聊天訊息未成功傳送，請回到官方帳號聊天告知管理員；快照送審不受影響。';
   }
-  window.BookingAccessibility = Object.freeze({ getPreferenceKey: () => memberId ? keyPrefix + memberId : '' });
+  window.BookingAccessibility = Object.freeze({ getPreferenceKey: () => memberId ? keyPrefix + memberId : '', snapshotModeAllowed,
+    exitNativePractice:()=>{practiceSnapshotResult='';if(enabled)setMode(false);},
+    showNativePracticeResult:message=>{if(practiceGeneration()&&window.NativeBookingPractice?.valid?.()){practiceSnapshotResult=message;const status=el('bookingAccessibleStatus');if(status)status.textContent=message;}}
+  });
   function renderLocationState({ status = 'idle', message = '' } = {}) {
     lastLocationState={status,message};
     const statusLabel = el('bookingSnapshotLocationStatus');
@@ -35,7 +51,7 @@
     if (retry) retry.classList.toggle('hidden', status !== 'error');
     if (!statusLabel) return;
     statusLabel.textContent = status === 'ready'
-      ? 'GPS 已定位，可以拍攝快照收據。送出時會再次確認定位有效性。'
+      ? (practiceGeneration()?'教學模式・模擬定位已完成，可以練習拍攝範例收據。':'GPS 已定位，可以拍攝快照收據。送出時會再次確認定位有效性。')
       : status === 'optional' ? '管理端未要求快照定位，可直接拍攝收據。'+(ticketFeaturesEnabled()?'部分票券仍有獨立的定位限制。':'')
       : status === 'checking' ? '正在確認管理端的快照定位設定…'
       : status === 'requesting' ? '正在取得 GPS 定位，請允許裝置提供位置…'
@@ -44,27 +60,31 @@
     statusLabel.classList.toggle('error', status === 'error');
   }
 
-  function setMode(value, persist = false) {
-    enabled = Boolean(value);
+  function setMode(value) {
+    if(value&&window.NativeBookingPractice?.active?.()&&!window.NativeBookingPractice?.valid?.())return;
+    enabled = Boolean(value) && snapshotModeAllowed();
+    syncSnapshotModeAvailability();
+    historyDate = '';
+    const history = el('bookingSnapshotHistory');
+    const host = enabled ? el('bookingAccessiblePanel') : el('bookingDayModal')?.querySelector('.booking-day-records');
+    if (history && host && history.parentElement !== host) host.append(history);
     document.body.classList.toggle('booking-accessible-mode', enabled);
     el('bookingAccessiblePanel')?.classList.toggle('hidden', !enabled);
     const toggle = el('bookingAccessibleToggle');
     toggle?.setAttribute('aria-pressed', String(enabled));
-    if (toggle) toggle.textContent = enabled ? '返回一般預約模式' : '開啟快照模式';
-    if (el('bookingModeTitle')) el('bookingModeTitle').textContent = enabled ? '快照模式' : '一般預約模式';
-    if (el('bookingModeDescription')) el('bookingModeDescription').textContent = enabled
-      ? '完成服務後拍收據，交由管理員核對登記。'
-      : '自行選擇日期、服務項目與時段。';
-    if (persist && memberId) {
-      try { localStorage.setItem(keyPrefix + memberId, enabled ? 'accessible' : 'general'); }
-      catch { if (el('bookingModePreference')) el('bookingModePreference').textContent = '此裝置無法儲存偏好；重新開啟時會使用一般模式。'; }
+    if (toggle) {
+      toggle.textContent = enabled ? '返回一般預約模式' : '開啟快照模式';
+      toggle.setAttribute('aria-label', enabled ? '返回一般預約模式' : '開啟快照模式（請依現場人員指示）');
     }
     if (enabled) {
       renderLocationState({ status: 'checking' });
-      // Check the administrator policy before accessing device geolocation.
-      void window.BookingReceipts?.beginSnapshotMode?.().catch(() => {});
+      if (el('bookingAccessibleStatus')) el('bookingAccessibleStatus').textContent = '正在載入收據狀態…';
+      historySubmissions = [];
+      if (history) { history.replaceChildren(); history.hidden = true; }
+      // One explicitly scoped read loads history and the GPS policy together.
+      void window.BookingReceipts?.beginSnapshotMode?.({ includeHistory: true }).catch(() => {});
+      window.BookingBenefits?.syncNow?.(false);
       renderTickets(window.BookingBenefits?.getItems?.() || []);
-      void window.BookingReceipts?.refresh?.();
     } else {
       window.BookingReceipts?.endSnapshotMode?.();
       renderLocationState();
@@ -78,7 +98,7 @@
       ['points', 'event'].includes(item.kind) && window.BusinessContext?.allowsBenefit?.(item.kind)!==false
       // A future general reservation does not block a separate snapshot when
       // the server confirms surplus points can cover both redemptions.
-      && (item.selectable === true || (item.kind === 'event' && item.claimRequired === true)));
+      && item.selectable === true && Boolean(item.selectionId));
     tickets.forEach(item => {
       const card = document.createElement('article');
       card.className = 'ui-ticket snapshot-overview-ticket';
@@ -90,13 +110,13 @@
       headingCopy.className = 'snapshot-overview-heading-copy';
       const kind = document.createElement('span');
       kind.className = 'snapshot-overview-kind';
-      kind.textContent = item.kind === 'points' ? '集點卡票券' : '活動票券';
+      kind.textContent = item.kind === 'points' ? '集點卡票券' : '票卷';
       const title = document.createElement('h4');
       title.textContent = String(item.title || '可用票券');
       headingCopy.append(kind, title);
       const state = document.createElement('span');
       state.className = 'snapshot-overview-status';
-      state.textContent = item.claimRequired ? '尚未領取' : '可供登記';
+      state.textContent = '可供登記';
       heading.append(headingCopy, state);
       card.append(heading);
       if (item.cardTitle && item.kind === 'points') {
@@ -113,18 +133,12 @@
       expiry.textContent = item.endsOn ? `有效至 ${item.endsOn}` : '依票券有效期限使用';
       card.append(condition, expiry);
       if (item.kind === 'points') card.append(window.MemberUI.pointTicketDetails(item));
-      if (item.claimRequired) {
-        const help = document.createElement('p');
-        help.className = 'snapshot-overview-claim-help';
-        help.textContent = '拍攝快照時可先領取，領取後仍需符合票券條件。';
-        card.append(help);
-      }
       host.append(card);
     });
     if (el('bookingAccessibleTicketsStatus')) {
       el('bookingAccessibleTicketsStatus').textContent = tickets.length
-        ? `目前有 ${tickets.length} 張可登記／待領取票券，請於拍攝快照時勾選。`
-        : '目前沒有可登記或可領取的票券；仍可送出快照收據。';
+        ? `目前有 ${tickets.length} 張已發放可登記票券，請於拍攝快照時勾選。`
+        : '目前沒有已發放且可登記的票券；仍可送出快照收據。';
     }
   }
   function snapshotHistoryGroup(row) {
@@ -200,10 +214,8 @@
     const focusedReceiptId = focused?.matches('summary')
       ? focused.closest('details')?.dataset.receiptId : '';
     historySubmissions = Array.isArray(submissions) ? submissions : [];
-    const rows = historyDate ? historySubmissions.filter(row => snapshotDate(row.createdAt) === historyDate) : historySubmissions;
+    const rows = !enabled && historyDate ? historySubmissions.filter(row => snapshotDate(row.createdAt) === historyDate) : historySubmissions;
     host.hidden = !rows.length;
-    const empty = el('bookingSnapshotDayEmpty');
-    if (empty) empty.hidden = rows.length > 0;
     host.replaceChildren();
     if (!rows.length) {
       window.dispatchEvent(new CustomEvent('booking:snapshot-history-rendered'));
@@ -215,7 +227,7 @@
     heading.id = 'snapshotHistoryTitle';
     host.setAttribute('aria-labelledby', heading.id);
     const groups = new Map(SNAPSHOT_HISTORY_GROUPS.map(group => [group.key, []]));
-    const requestedId = new URLSearchParams(window.location.search).get('receiptId');
+    const requestedId = !enabled && new URLSearchParams(window.location.search).get('receiptId');
     let targetDetails = null;
 
     for (const row of rows) {
@@ -321,10 +333,20 @@
     snapshotHistoryTabSelected = false;
     renderSnapshotHistory(historySubmissions);
   });
+  function showChatFeedback(status, message) {
+    let feedback = status.querySelector('[data-snapshot-chat-feedback]');
+    if (!feedback) {
+      feedback = document.createElement('span');
+      feedback.dataset.snapshotChatFeedback = '';
+      status.append(feedback);
+    }
+    feedback.textContent = ' ' + message;
+  }
   function renderStatus(submissions) {
     renderSnapshotHistory(submissions);
     const status = el('bookingAccessibleStatus');
     if (!status) return;
+    if(practiceGeneration()&&practiceSnapshotResult){status.textContent=practiceSnapshotResult;return;}
     const latest = (Array.isArray(submissions) ? submissions : []).find(r => ['awaiting_review','bound'].includes(r.status) || r.dismissed || r.cancelled);
     if (!latest) { status.textContent = '尚未送出收據。'; return; }
     if (latest.status === 'awaiting_review') {
@@ -332,15 +354,18 @@
       const benefits=(latest.requestedBenefits||[]).filter(item=>window.BusinessContext?.allowsBenefit?.(item.kind)!==false);
       if (benefits.length) status.textContent += ` 登記票券：${benefits.map(item => item.title || item.id).join('、')}。`;
       const cancel = document.createElement('button'); cancel.type='button'; cancel.className='button button-outline'; cancel.textContent='撤回登記';
+      const practiceAtRender=practiceGeneration();
       cancel.addEventListener('click', async () => {
+        if(practiceAtRender){if(practiceAtRender!==practiceGeneration()||!window.NativeBookingPractice?.valid?.()||!cancel.isConnected)return;if(window.confirm('教學模式・練習撤回這次收據登記？不會撤回真實資料。')&&practiceAtRender===practiceGeneration()&&window.NativeBookingPractice?.valid?.())window.BookingAccessibility.showNativePracticeResult('模擬撤回收據登記完成，真實收據及票券均保留。');return;}
+        if(window.NativeBookingPractice?.active?.())return;
         if (!window.confirm(ticketFeaturesEnabled()?'撤回這次收據與票券登記？尚未核准的票券不會核銷。':'撤回這次收據登記？')) return;
         cancel.disabled=true;
-        try { const session=window.BookingSystem.getSession(); await window.BookingSystem.request(session.config,'booking',session.idToken,'user.booking.receipt.cancel',{receiptId:latest.receiptId,expectedUpdatedAt:latest.updatedAt}); await window.BookingReceipts.refresh(); }
+        try { const session=window.BookingSystem.getSession(); await window.BookingSystem.request(session.config,'booking',session.idToken,'user.booking.receipt.cancel',{receiptId:latest.receiptId,expectedUpdatedAt:latest.updatedAt}); await window.BookingReceipts.refresh({afterWrite:true}); }
         catch(error) {status.textContent=error?.message||'無法撤回，請重新整理後確認狀態。';}
       });
       status.append(cancel);
       if (lastChatFeedback?.receiptId === String(latest.receiptId || '')) {
-        status.append(document.createTextNode(' ' + lastChatFeedback.message));
+        showChatFeedback(status, lastChatFeedback.message);
       }
     } else if (latest.cancelled) {
       status.textContent = ticketFeaturesEnabled()?'已撤回收據與票券登記，未執行核銷。':'已撤回收據登記。';
@@ -356,7 +381,7 @@
     }
   }
   window.addEventListener('DOMContentLoaded', () => {
-    el('bookingAccessibleToggle')?.addEventListener('click', () => setMode(!enabled, true));
+    el('bookingAccessibleToggle')?.addEventListener('click', () => setMode(!enabled));
     el('bookingSnapshotLocationRetry')?.addEventListener('click', () => {
       if (!enabled) return;
       renderLocationState({ status: 'requesting' });
@@ -365,7 +390,7 @@
     window.addEventListener('booking:snapshot-location-state', event => {
       if (enabled) renderLocationState(event.detail);
     });
-    el('bookingAccessibleUpload')?.addEventListener('click', () => window.BookingReceipts?.openAccessible?.());
+    el('bookingAccessibleUpload')?.addEventListener('click', () => {if(enabled)window.BookingReceipts?.openAccessible?.();});
     el('bookingAccessibleRefresh')?.addEventListener('click', () => {
       el('bookingAccessibleStatus').textContent = '正在更新登記狀態…';
       window.BookingBenefits?.syncNow?.(); void window.BookingReceipts?.refresh?.();
@@ -382,6 +407,7 @@
     lastScrolledSnapshotId = '';
     historyDate = '';
     historySubmissions = [];
+    lastChatFeedback = null;
     const history = el('bookingSnapshotHistory');
     if (history) {
       history.replaceChildren();
@@ -389,14 +415,15 @@
     }
     if (el('bookingAccessibleStatus')) el('bookingAccessibleStatus').textContent = '正在載入收據狀態…';
     memberId = nextId;
-    let preferred = false;
-    if (el('bookingModePreference')) el('bookingModePreference').textContent = '切換後會記住此會員在本裝置的偏好。';
-    try { preferred = Boolean(memberId) && localStorage.getItem(keyPrefix + memberId) === 'accessible'; }
-    catch { if (el('bookingModePreference')) el('bookingModePreference').textContent = '此裝置無法儲存偏好；重新開啟時會使用一般模式。'; }
-    setMode(preferred);
+    // Snapshot is an assisted, opt-in workflow. Always show the calendar on entry.
+    setMode(false);
   });
+  window.addEventListener('member:access-ended', () => { lastChatFeedback = null; setMode(false); });
+  window.addEventListener('pagehide', () => { if (enabled) setMode(false); });
   window.addEventListener('booking:benefits-loaded', event => renderTickets(event.detail?.items));
   window.addEventListener('business:features-changed',()=>{
+    if (enabled && !snapshotModeAllowed()) setMode(false);
+    else syncSnapshotModeAvailability();
     renderLocationState(lastLocationState);renderStatus(historySubmissions);
     renderTickets(window.BookingBenefits?.getItems?.()||[]);
   });
@@ -409,9 +436,20 @@
     const result = event.detail || {};
     const message = snapshotChatFeedback(result);
     lastChatFeedback = { receiptId: String(result.receiptId || ''), message };
-    if (el('bookingAccessibleStatus')) {
-      el('bookingAccessibleStatus').textContent = '收據已送出，等待管理員登記。' + ' ' + message;
+    const status = el('bookingAccessibleStatus');
+    if (status) {
+      status.textContent = '收據已送出，等待管理員登記。';
+      showChatFeedback(status, message);
     }
+  });
+  window.addEventListener('booking:accessible-receipt-chat-result', event => {
+    const result = event.detail || {};
+    if (!lastChatFeedback || lastChatFeedback.receiptId !== result.receiptId) return;
+    const message = snapshotChatFeedback(result);
+    lastChatFeedback = { receiptId: result.receiptId, message };
+    const status = el('bookingAccessibleStatus');
+    // Update only the matching visible submission; never touch the booking view.
+    if (enabled && status?.querySelector('[data-snapshot-chat-feedback]')) showChatFeedback(status, message);
   });
   window.addEventListener('booking:view-shown', () => { if (enabled) void window.BookingReceipts?.refresh?.(); });
 })();

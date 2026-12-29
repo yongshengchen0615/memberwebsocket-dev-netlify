@@ -1,0 +1,1119 @@
+/* Standalone merchant frontdesk settings. Keep all visual overrides page-scoped:
+   the staff-facing /frontdesk/ page retains its own OS-based appearance. */
+html[data-frontdesk-page] {
+  color-scheme: light;
+  scrollbar-gutter: stable;
+}
+html[data-frontdesk-page][data-theme="dark"] {
+  color-scheme: dark;
+}
+html[data-frontdesk-page] body {
+  min-height: 100vh;
+  margin: 0;
+  background: var(--theme-bg, #f2f5f3);
+  color: var(--theme-text, #17231f);
+}
+html[data-frontdesk-page] .frontdesk-settings-standalone {
+  --fd-bg: var(--theme-bg, #f2f5f3);
+  --fd-card: var(--theme-surface-raised, #fff);
+  --fd-text: var(--theme-text, #17231f);
+  --fd-muted: var(--theme-text-muted, #637169);
+  --fd-border: var(--theme-border-strong, #cbd5ce);
+  --fd-primary: var(--ui-primary, #1d4a3b);
+  --fd-on-primary: var(--ui-primary-contrast, #fff);
+  --fd-link: var(--theme-link, #9c3d31);
+  --fd-danger: var(--theme-danger-text, #9c3d31);
+  max-width: 1220px;
+  box-sizing: border-box;
+  padding: clamp(16px, 3.4vw, 44px) clamp(16px, 3vw, 36px) 80px;
+  color: var(--fd-text);
+  line-height: 1.6;
+  overflow-wrap: break-word;
+}
+html[data-frontdesk-page] .frontdesk-page-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 24px;
+  min-width: 0;
+  padding: clamp(20px, 3vw, 32px);
+  border: 1px solid var(--theme-border, #dce4de);
+  border-radius: 20px;
+  background: var(--theme-surface, #fff);
+  box-shadow: var(--ui-shadow-card, 0 8px 24px #18241f0a);
+}
+html[data-frontdesk-page] .frontdesk-page-header > div:first-child { min-width: 0; }
+html[data-frontdesk-page] .frontdesk-page-header .frontdesk-kicker {
+  margin: 0 0 8px;
+  color: var(--theme-link, #9c3d31);
+  font-size: .75rem;
+  letter-spacing: .13em;
+}
+html[data-frontdesk-page] .frontdesk-page-header h1 {
+  margin: 0 0 8px;
+  font-size: clamp(1.75rem, 3.2vw, 2.5rem);
+  line-height: 1.2;
+  letter-spacing: -.025em;
+  color: var(--theme-text);
+}
+html[data-frontdesk-page] .frontdesk-page-header p:last-child {
+  max-width: 52ch;
+  margin: 0;
+  color: var(--theme-text-muted);
+  line-height: 1.7;
+}
+html[data-frontdesk-page] .platform-appearance {
+  flex: 0 0 auto;
+  min-width: 0;
+}
+html[data-frontdesk-page] .frontdesk-page-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 18px 0;
+}
+html[data-frontdesk-page] .frontdesk-page-links a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 9px 16px;
+  border: 1px solid var(--theme-border-strong);
+  border-radius: 10px;
+  color: var(--theme-text);
+  background: var(--theme-surface-raised);
+  font-weight: 650;
+  text-decoration: none;
+  transition: background-color .15s, border-color .15s;
+}
+html[data-frontdesk-page] .frontdesk-page-links a:hover {
+  background: var(--theme-surface-muted);
+  border-color: var(--theme-border-strong);
+}
+html[data-frontdesk-page] .frontdesk-page-links a:focus-visible,
+html[data-frontdesk-page] .frontdesk-settings :is(summary, button, input, select):focus-visible {
+  outline: 3px solid var(--theme-focus-ring, #b64f39);
+  outline-offset: 3px;
+}
+html[data-frontdesk-page] #frontdeskPageStatus {
+  margin: 0 0 18px;
+  padding: 12px 16px;
+  border: 1px solid var(--theme-border);
+  border-radius: 12px;
+  color: var(--theme-text);
+  background: var(--theme-surface-muted);
+  font-size: .9rem;
+  line-height: 1.6;
+}
+html[data-frontdesk-page] #frontdeskPageGate {
+  max-width: 640px;
+  margin: 0;
+  padding: 24px;
+  border: 1px solid var(--theme-border-strong);
+  border-radius: 16px;
+  background: var(--theme-surface-raised);
+}
+html[data-frontdesk-page] #frontdeskPageGate h2 { margin: 0 0 8px; }
+html[data-frontdesk-page] #frontdeskPageGate p { max-width: 56ch; line-height: 1.7; }
+html[data-frontdesk-page] #frontdeskPageGate button { min-height: 44px; }
+html[data-frontdesk-page] #frontdeskPageContent {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+html[data-frontdesk-page] #frontdeskMerchantTitle {
+  margin: 0 0 4px;
+  font-size: clamp(1.25rem, 2.1vw, 1.6rem);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  color: var(--theme-text);
+}
+html[data-frontdesk-page] .frontdesk-page-description {
+  max-width: 66ch;
+  margin: 0;
+  line-height: 1.7;
+  color: var(--theme-text-muted);
+}
+html[data-frontdesk-page] .frontdesk-settings {
+  --fd-card: var(--theme-surface-raised);
+  --fd-text: var(--theme-text);
+  --fd-muted: var(--theme-text-muted);
+  --fd-border: var(--theme-border-strong);
+  --fd-primary: var(--ui-primary);
+  --fd-on-primary: var(--ui-primary-contrast);
+  --fd-danger: var(--theme-danger-text);
+  display: block;
+  min-width: 0;
+  margin-top: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--theme-text);
+}
+html[data-frontdesk-page] .frontdesk-settings > summary {
+  min-width: 0;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  color: var(--theme-text);
+  font-size: 1.05rem;
+  font-weight: 750;
+  list-style: none;
+}
+html[data-frontdesk-page] .frontdesk-settings > summary::-webkit-details-marker { display: none; }
+html[data-frontdesk-page] .frontdesk-settings > summary::after {
+  content: "⌄";
+  margin-left: 3px;
+  color: var(--theme-text-muted);
+  font-size: 1.15rem;
+  line-height: 1;
+  transition: transform .15s;
+}
+html[data-frontdesk-page] .frontdesk-settings[open] > summary::after {
+  transform: rotate(180deg);
+}
+html[data-frontdesk-page] .frontdesk-settings-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "status reload"
+    "sync sync"
+    "tabs tabs"
+    "content content";
+  align-items: center;
+  column-gap: 16px;
+  row-gap: 6px;
+  min-width: 0;
+}
+html[data-frontdesk-page] .frontdesk-settings-body > button {
+  grid-area: reload;
+  justify-self: end;
+  min-height: 44px;
+  white-space: nowrap;
+}
+html[data-frontdesk-page] .frontdesk-settings-body > [role="status"] {
+  grid-area: status;
+  margin: 0;
+  color: var(--theme-text);
+  font-size: .925rem;
+}
+html[data-frontdesk-page] .frontdesk-settings-body > .frontdesk-sync-state {
+  grid-area: sync;
+  margin: 0;
+  color: var(--theme-text-muted);
+  font-size: .85rem;
+}
+html[data-frontdesk-page] .frontdesk-settings-content {
+  grid-area: content;
+  min-width: 0;
+  display: grid;
+  gap: 18px;
+  margin-top: 12px;
+  align-items: start;
+}
+html[data-frontdesk-page] .frontdesk-settings-overview {
+  grid-column: 1 / -1;
+  padding: 16px 20px;
+  line-height: 1.65;
+  border: 1px solid var(--theme-border);
+  border-left: 4px solid var(--theme-positive);
+  border-radius: 14px;
+  background: var(--theme-positive-soft);
+}
+html[data-frontdesk-page] .frontdesk-settings-overview strong {
+  color: var(--theme-positive-text);
+}
+html[data-frontdesk-page] .frontdesk-settings-overview p {
+  color: var(--theme-text-muted);
+}
+/* LINE settings have one reading track; staff approval lives in its own tab.
+   Only the two provider cards may sit side-by-side. */
+html[data-frontdesk-page] .frontdesk-settings-content {
+  grid-template-columns: minmax(0, 1fr);
+}
+html[data-frontdesk-page] .frontdesk-settings-content > * {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+html[data-frontdesk-page] .frontdesk-settings .frontdesk-preferences-form {
+  margin: 0;
+  padding: clamp(16px, 2.4vw, 24px);
+  background: var(--theme-surface-raised);
+}
+html[data-frontdesk-page] .frontdesk-preferences-form > label {
+  width: 100%;
+  max-width: 640px;
+}
+html[data-frontdesk-page] .frontdesk-config-form > fieldset {
+  min-width: 0;
+  margin: 0;
+  align-content: start;
+}
+html[data-frontdesk-page] .frontdesk-config-form > .frontdesk-primary {
+  width: min(100%, 440px);
+  justify-self: end;
+}
+html[data-frontdesk-page] .frontdesk-config-form {
+  display: grid;
+  min-width: 0;
+  gap: 16px;
+  margin: 0;
+}
+html[data-frontdesk-page] .frontdesk-setup-card,
+html[data-frontdesk-page] .frontdesk-approvals {
+  min-width: 0;
+  padding: clamp(16px, 2.4vw, 24px);
+  margin: 0;
+  border: 1px solid var(--theme-border-strong);
+  border-radius: 16px;
+  background: var(--theme-surface-raised);
+  box-shadow: var(--ui-shadow-card, 0 8px 24px #18241f0a);
+}
+html[data-frontdesk-page] .frontdesk-setup-card {
+  display: grid;
+  gap: 16px;
+  line-height: 1.65;
+}
+html[data-frontdesk-page] .frontdesk-setup-card legend {
+  padding: 0 8px;
+  color: var(--theme-text);
+  font-size: 1.08rem;
+  line-height: 1.5;
+  font-weight: 750;
+}
+html[data-frontdesk-page] .frontdesk-setup-card p,
+html[data-frontdesk-page] .frontdesk-approvals > p {
+  max-width: 67ch;
+  margin: 0;
+  color: var(--theme-text-muted);
+  line-height: 1.7;
+}
+html[data-frontdesk-page] .frontdesk-setup-card .business-line-fields,
+html[data-frontdesk-page] .frontdesk-person .business-line-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  min-width: 0;
+}
+html[data-frontdesk-page] .frontdesk-setup-card label,
+html[data-frontdesk-page] .frontdesk-person label {
+  min-width: 0;
+  gap: 7px;
+  color: var(--theme-text);
+  font-size: .925rem;
+  font-weight: 650;
+}
+html[data-frontdesk-page] .frontdesk-settings :is(input:not([type="checkbox"]), select) {
+  min-height: 46px;
+  padding: 10px 12px;
+  border: 1px solid var(--theme-border-strong);
+  border-radius: 10px;
+  color: var(--theme-text);
+  background: var(--theme-surface-raised);
+}
+html[data-frontdesk-page] .frontdesk-settings input[readonly] {
+  background: var(--theme-surface-muted);
+}
+html[data-frontdesk-page] .frontdesk-settings small {
+  color: var(--theme-text-muted);
+  font-size: .8rem;
+  line-height: 1.55;
+  font-weight: 450;
+}
+html[data-frontdesk-page] .frontdesk-settings .frontdesk-endpoint {
+  padding: 12px;
+  border: 1px solid var(--theme-border-strong);
+  border-radius: 10px;
+  color: var(--theme-text);
+  background: var(--theme-surface-muted);
+  font-size: .85rem;
+  overflow-wrap: anywhere;
+}
+html[data-frontdesk-page] .frontdesk-settings .business-line-summary {
+  padding: 12px 14px;
+  border: 1px solid var(--theme-border);
+  border-left: 3px solid var(--theme-positive);
+  border-radius: 10px;
+  background: var(--theme-positive-soft);
+  color: var(--theme-positive-text);
+}
+html[data-frontdesk-page] .frontdesk-setup-card .frontdesk-notification-toggle {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--theme-border);
+  border-radius: 10px;
+  background: var(--theme-surface-muted);
+  color: var(--theme-text);
+}
+html[data-frontdesk-page] .frontdesk-settings .frontdesk-primary {
+  min-height: 48px;
+  justify-self: stretch;
+  border: 1px solid var(--ui-primary);
+  border-radius: 10px;
+  background: var(--ui-primary);
+  color: var(--ui-primary-contrast);
+  font-weight: 750;
+}
+html[data-frontdesk-page] .frontdesk-settings .frontdesk-primary:hover:not(:disabled) {
+  color: var(--ui-primary-contrast);
+  background: var(--ui-primary-hover);
+  border-color: var(--ui-primary-hover);
+}
+html[data-frontdesk-page] .frontdesk-approvals {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+}
+html[data-frontdesk-page] .frontdesk-approvals h3 {
+  margin: 0;
+  font-size: 1.08rem;
+}
+html[data-frontdesk-page] .frontdesk-approvals .frontdesk-person {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  padding: 16px;
+  margin: 0;
+  border: 1px solid var(--theme-border);
+  border-radius: 12px;
+  background: var(--theme-surface);
+}
+html[data-frontdesk-page] .frontdesk-person > h4,
+html[data-frontdesk-page] .frontdesk-person > p,
+html[data-frontdesk-page] .frontdesk-person > .business-line-fields {
+  grid-column: 1 / -1;
+}
+html[data-frontdesk-page] .frontdesk-person h4 {
+  color: var(--theme-text);
+  font-size: 1rem;
+  line-height: 1.4;
+}
+html[data-frontdesk-page] .frontdesk-person p {
+  color: var(--theme-text-muted);
+  font-size: .875rem;
+}
+html[data-frontdesk-page] .frontdesk-person .frontdesk-person-status {
+  justify-self: start;
+  margin: 0;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: var(--theme-surface-muted);
+  color: var(--theme-text);
+  font-weight: 650;
+}
+html[data-frontdesk-page] .frontdesk-person > .frontdesk-remove-staff {
+  min-width: 0;
+  margin: 0;
+  color: var(--theme-danger-text);
+  border: 1px solid var(--theme-danger-text);
+  background: transparent;
+  font-weight: 700;
+}
+html[data-frontdesk-page] .frontdesk-person > .frontdesk-remove-staff:hover:not(:disabled) {
+  color: var(--theme-danger-text);
+  background: var(--theme-danger-soft);
+}
+html[data-frontdesk-page] .frontdesk-settings [hidden],
+html[data-frontdesk-page] [hidden] { display: none !important; }
+@media (min-width: 1080px) {
+  html[data-frontdesk-page] .frontdesk-config-form {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
+  }
+  html[data-frontdesk-page] .frontdesk-config-form > .frontdesk-primary {
+    grid-column: 1 / -1;
+  }
+  html[data-frontdesk-page] .frontdesk-setup-card .business-line-fields {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 700px) {
+  html[data-frontdesk-page] .frontdesk-page-header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 16px;
+  }
+  html[data-frontdesk-page] .platform-appearance {
+    align-self: flex-start;
+  }
+  html[data-frontdesk-page] .frontdesk-setup-card .business-line-fields,
+  html[data-frontdesk-page] .frontdesk-person .business-line-fields {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 520px) {
+  html[data-frontdesk-page] .frontdesk-page-links a {
+    flex: 1 1 auto;
+  }
+  html[data-frontdesk-page] #frontdeskPageStatus { padding: 10px 12px; }
+  html[data-frontdesk-page] .frontdesk-page-description { font-size: .925rem; }
+  html[data-frontdesk-page] .frontdesk-settings {
+    column-gap: 8px;
+  }
+  html[data-frontdesk-page] .frontdesk-settings > summary {
+    font-size: .95rem;
+  }
+  html[data-frontdesk-page] .frontdesk-settings-body > button {
+    padding-inline: 12px;
+  }
+  html[data-frontdesk-page] .frontdesk-approvals .frontdesk-person {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  html[data-frontdesk-page] .frontdesk-person > button {
+    grid-column: 1 / -1;
+    width: 100%;
+  }
+}
+
+/* Theme colors must change atomically. Shared buttons animate foreground and
+   background independently, temporarily reducing text contrast after a toggle. */
+html[data-frontdesk-page] :is(
+  .frontdesk-settings button,
+  .frontdesk-settings input,
+  .frontdesk-settings select,
+  .frontdesk-page-links a,
+  .theme-toggle-button
+) { transition: none; }
+
+/* Staff permissions live in their own fixed grid panel; the batch action is
+   a single high-contrast control for mobile and desktop. */
+html[data-frontdesk-page] .frontdesk-staff-panel {
+  grid-area: content;
+  display: grid;
+  min-width: 0;
+  margin-top: 12px;
+}
+html[data-frontdesk-page] .frontdesk-staff-save-all {
+  width: 100%;
+  min-height: 48px;
+}
+html[data-frontdesk-page] .frontdesk-staff-draft-summary {
+  font-weight: 700;
+  color: var(--theme-text);
+}
+
+/* Staff dashboard: explicit notice state, readable light/dark tokens and
+   responsive controls. Notification colors supplement text, never replace it. */
+html[data-frontdesk-page] .frontdesk-staff-heading {
+  display: grid;
+  gap: 4px;
+}
+html[data-frontdesk-page] .frontdesk-staff-heading h3 {
+  color: var(--theme-text);
+  font-size: clamp(1.12rem, 2vw, 1.3rem);
+}
+html[data-frontdesk-page] .frontdesk-staff-heading p,
+html[data-frontdesk-page] .frontdesk-staff-help {
+  margin: 0;
+  color: var(--theme-text-muted);
+  font-size: .875rem;
+  line-height: 1.6;
+}
+html[data-frontdesk-page] .frontdesk-staff-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+html[data-frontdesk-page] .frontdesk-staff-metrics-hint { display: none; }
+html[data-frontdesk-page] .frontdesk-staff-metric {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--theme-border-strong);
+  border-radius: 12px;
+  background: var(--theme-surface-muted);
+  color: var(--theme-text);
+}
+html[data-frontdesk-page] .frontdesk-staff-metric strong {
+  font-size: clamp(1.25rem, 2.2vw, 1.65rem);
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+html[data-frontdesk-page] .frontdesk-staff-metric span {
+  font-size: .78rem;
+  color: var(--theme-text-muted);
+  font-weight: 650;
+}
+html[data-frontdesk-page] .frontdesk-staff-metric[data-state="enabled"] {
+  border-color: var(--theme-positive, #267457);
+}
+html[data-frontdesk-page] .frontdesk-staff-metric[data-state="paused"] {
+  border-color: var(--theme-warning, #a16b24);
+}
+html[data-frontdesk-page] .frontdesk-staff-toolbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 240px);
+  align-items: end;
+  gap: 10px 14px;
+  padding: 12px;
+  border: 1px solid var(--theme-border);
+  border-radius: 12px;
+  background: var(--theme-surface-muted);
+}
+html[data-frontdesk-page] .frontdesk-staff-toolbar label {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  font-size: .86rem;
+  color: var(--theme-text);
+  font-weight: 650;
+}
+html[data-frontdesk-page] .frontdesk-staff-toolbar :is(input, select) {
+  width: 100%;
+  min-width: 0;
+}
+html[data-frontdesk-page] .frontdesk-staff-filter-result {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--theme-text-muted);
+  font-size: .82rem;
+}
+html[data-frontdesk-page] .frontdesk-staff-list {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+html[data-frontdesk-page] .frontdesk-approvals .frontdesk-person {
+  gap: 14px;
+  padding: clamp(14px, 2vw, 20px);
+  border-radius: 14px;
+  border-color: var(--theme-border-strong);
+}
+html[data-frontdesk-page] .frontdesk-person > .frontdesk-person-heading {
+  grid-column: 1 / -1;
+}
+html[data-frontdesk-page] .frontdesk-person-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 9px 14px;
+}
+html[data-frontdesk-page] .frontdesk-person-identity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-width: 0;
+}
+html[data-frontdesk-page] .frontdesk-person-identity h4 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+html[data-frontdesk-page] .frontdesk-person .frontdesk-person-status,
+html[data-frontdesk-page] .frontdesk-notification-badge {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  margin: 0;
+  padding: 5px 10px;
+  border: 1px solid var(--theme-border-strong);
+  border-radius: 999px;
+  font-size: .79rem;
+  font-weight: 750;
+  line-height: 1.45;
+}
+html[data-frontdesk-page] .frontdesk-person-status[data-state="pending"] {
+  color: var(--theme-warning-text, #805218);
+  border-color: var(--theme-warning, #ad7a31);
+  background: var(--theme-warning-soft, #fff2d5);
+}
+html[data-frontdesk-page] .frontdesk-person-status[data-state="approved"] {
+  color: var(--theme-positive-text, #246147);
+  border-color: var(--theme-positive, #267457);
+  background: var(--theme-positive-soft, #e4f4e9);
+}
+html[data-frontdesk-page] .frontdesk-person-status[data-state="rejected"],
+html[data-frontdesk-page] .frontdesk-person-status[data-state="suspended"] {
+  color: var(--theme-danger-text, #9c3d31);
+  background: var(--theme-danger-soft, #fce9e6);
+}
+html[data-frontdesk-page] .frontdesk-notification-badge[data-state="enabled"] {
+  color: var(--theme-positive-text, #246147);
+  border-color: var(--theme-positive, #267457);
+  background: var(--theme-positive-soft, #e4f4e9);
+}
+html[data-frontdesk-page] .frontdesk-notification-badge[data-state="paused"] {
+  color: var(--theme-warning-text, #805218);
+  border-color: var(--theme-warning, #ad7a31);
+  background: var(--theme-warning-soft, #fff2d5);
+}
+html[data-frontdesk-page] .frontdesk-notification-badge[data-state="unavailable"] {
+  color: var(--theme-text);
+  background: var(--theme-surface-muted);
+}
+html[data-frontdesk-page] .frontdesk-person > .frontdesk-notification-detail {
+  grid-column: 1 / -1;
+  margin: -5px 0 0;
+  color: var(--theme-text-muted);
+  font-size: .83rem;
+  line-height: 1.55;
+}
+html[data-frontdesk-page] .frontdesk-person .frontdesk-staff-notification-permission {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  align-items: start;
+  gap: 2px 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--theme-border);
+  border-radius: 10px;
+  background: var(--theme-surface-muted);
+  color: var(--theme-text);
+}
+html[data-frontdesk-page] .frontdesk-staff-notification-permission input {
+  grid-row: 1 / span 2;
+  width: 18px;
+  height: 18px;
+  margin: 3px 0 0;
+}
+html[data-frontdesk-page] .frontdesk-staff-notification-permission small {
+  grid-column: 2;
+  font-weight: 450;
+}
+html[data-frontdesk-page] .frontdesk-person > .frontdesk-remove-staff {
+  justify-self: end;
+  min-height: 44px;
+}
+html[data-frontdesk-page] .frontdesk-staff-footer {
+  position: sticky;
+  bottom: 10px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 12px;
+  border: 1px solid var(--theme-border-strong);
+  border-radius: 14px;
+  background: var(--theme-surface-raised);
+  box-shadow: 0 6px 25px #00000018;
+}
+html[data-frontdesk-page] .frontdesk-staff-footer .frontdesk-staff-draft-summary {
+  margin: 0;
+}
+html[data-frontdesk-page] .frontdesk-staff-footer .frontdesk-staff-save-all {
+  flex: 0 1 300px;
+  width: auto;
+}
+@media (max-width: 700px) {
+  html[data-frontdesk-page] .frontdesk-staff-toolbar {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  html[data-frontdesk-page] .frontdesk-staff-footer {
+    flex-direction: column;
+    align-items: stretch;
+    bottom: 6px;
+  }
+  html[data-frontdesk-page] .frontdesk-staff-footer .frontdesk-staff-save-all {
+    flex: 0 0 auto;
+    width: 100%;
+  }
+}
+
+/* Segmented merchant settings navigation and auditable read-only history. */
+html[data-frontdesk-page] .frontdesk-settings-tabs {
+  grid-area: tabs;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 5px;
+  margin-top: 14px;
+  border: 1px solid var(--theme-border-strong);
+  border-radius: 14px;
+  background: var(--theme-surface-muted);
+}
+html[data-frontdesk-page] .frontdesk-settings-tab {
+  flex: 1 1 150px;
+  min-height: 44px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  color: var(--theme-text);
+  background: transparent;
+  font-weight: 700;
+}
+html[data-frontdesk-page] .frontdesk-settings-tab[aria-selected="true"] {
+  color: var(--ui-primary-contrast);
+  background: var(--ui-primary);
+  border-color: var(--ui-primary);
+}
+html[data-frontdesk-page] .frontdesk-settings-tab:focus-visible {
+  outline: 3px solid var(--theme-focus-ring, #b64f39);
+  outline-offset: 2px;
+}
+@media (max-width: 760px) {
+  html[data-frontdesk-page] .frontdesk-settings-tabs {
+    flex-wrap: nowrap;
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
+    padding: 6px 6px 9px;
+    scrollbar-width: thin;
+    scrollbar-color: var(--theme-border-strong) transparent;
+  }
+  html[data-frontdesk-page] .frontdesk-settings-tabs > .frontdesk-settings-tab {
+    flex: 0 0 auto;
+    padding-inline: 14px;
+    white-space: nowrap;
+  }
+}
+html[data-frontdesk-page] .frontdesk-history-panel {
+  grid-area: content;
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  margin-top: 12px;
+}
+html[data-frontdesk-page] .frontdesk-history-panel > h3 {
+  margin: 0;
+  color: var(--theme-text);
+  font-size: 1.15rem;
+}
+html[data-frontdesk-page] .frontdesk-history-muted,
+html[data-frontdesk-page] .frontdesk-history-state {
+  margin: 0;
+  color: var(--theme-text-muted);
+  line-height: 1.6;
+}
+html[data-frontdesk-page] .frontdesk-history-card {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: clamp(16px, 2vw, 22px);
+  border: 1px solid var(--theme-border-strong);
+  border-radius: 14px;
+  background: var(--theme-surface-raised);
+}
+html[data-frontdesk-page] .frontdesk-history-card :is(h4,h5) {
+  margin: 0 0 4px;
+  color: var(--theme-text);
+  overflow-wrap: anywhere;
+}
+html[data-frontdesk-page] .frontdesk-history-card p {
+  margin: 0;
+  color: var(--theme-text);
+  overflow-wrap: anywhere;
+}
+html[data-frontdesk-page] .frontdesk-history-card .frontdesk-history-state {
+  color: var(--theme-danger-text);
+  font-weight: 650;
+}
+html[data-frontdesk-page] .frontdesk-history-current {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+html[data-frontdesk-page] .frontdesk-history-card [data-booking-tone] :is(h5,p) {
+  color: var(--booking-tone-ink);
+}
+html[data-frontdesk-page] .frontdesk-history-card [data-booking-tone] .frontdesk-history-participant {
+  background: transparent;
+  border-color: var(--booking-tone-border);
+}
+html[data-frontdesk-page] :is(.frontdesk-history-participant,.frontdesk-history-replacement,.frontdesk-history-current[data-booking-tone]) {
+  display: grid;
+  gap: 5px;
+  padding: 12px;
+  margin-top: 6px;
+  border-radius: 10px;
+  border: 1px solid var(--booking-tone-border, var(--theme-border));
+  background: var(--booking-tone-bg, var(--theme-surface-muted));
+}
+@media (max-width: 520px) {
+  html[data-frontdesk-page] .frontdesk-settings-tab {
+    flex-basis: 92px;
+    padding-inline: 6px;
+    font-size: .88rem;
+  }
+}
+
+/* Dedicated rejection-policy tab: readable cards, real member-copy preview and
+   responsive actions without horizontally scrolling the editor. */
+html[data-frontdesk-page] .frontdesk-rejection-panel {
+  grid-area: content;
+  display: grid;
+  min-width: 0;
+  margin-top: 12px;
+}
+html[data-frontdesk-page] .frontdesk-rejection-settings {
+  display: grid;
+  gap: clamp(16px, 2.5vw, 24px);
+  min-width: 0;
+  padding: clamp(16px, 2.6vw, 28px);
+  border-radius: 18px;
+}
+html[data-frontdesk-page] .frontdesk-rejection-intro {
+  display: grid;
+  gap: 6px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--theme-border);
+}
+html[data-frontdesk-page] .frontdesk-rejection-intro :is(h3,p),
+html[data-frontdesk-page] .frontdesk-rejection-list-heading :is(h4,p) { margin: 0; }
+html[data-frontdesk-page] .frontdesk-rejection-intro h3 { font-size: clamp(1.2rem, 2.2vw, 1.45rem); }
+html[data-frontdesk-page] .frontdesk-rejection-kicker {
+  color: var(--theme-link);
+  font-size: .78rem;
+  font-weight: 750;
+  letter-spacing: .08em;
+}
+html[data-frontdesk-page] .frontdesk-rejection-intro p:last-child,
+html[data-frontdesk-page] .frontdesk-rejection-list-heading p {
+  max-width: 68ch;
+  color: var(--theme-text-muted);
+  line-height: 1.65;
+}
+html[data-frontdesk-page] .frontdesk-rejection-dropdown-title {
+  display: grid;
+  gap: 8px;
+  max-width: 680px;
+  font-weight: 700;
+}
+html[data-frontdesk-page] .frontdesk-rejection-list-heading { display: grid; gap: 4px; }
+html[data-frontdesk-page] .frontdesk-rejection-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 390px), 1fr));
+  gap: 16px;
+  min-width: 0;
+}
+html[data-frontdesk-page] .frontdesk-rejection-rule {
+  display: grid;
+  align-content: start;
+  gap: 13px;
+  min-width: 0;
+  padding: clamp(15px, 2.2vw, 22px);
+  background: var(--theme-surface);
+}
+html[data-frontdesk-page] .frontdesk-rejection-rule legend {
+  font-size: 1.02rem;
+  font-weight: 800;
+}
+html[data-frontdesk-page] .frontdesk-rejection-rule > label {
+  display: grid;
+  gap: 7px;
+  font-weight: 680;
+}
+html[data-frontdesk-page] .frontdesk-rejection-rule textarea {
+  display: block;
+  width: 100%;
+  min-height: 96px;
+  box-sizing: border-box;
+  resize: vertical;
+  padding: 10px 12px;
+  border: 1px solid var(--theme-border-strong);
+  border-radius: 10px;
+  color: var(--theme-text);
+  background: var(--theme-surface-raised);
+  font: inherit;
+  font-weight: 450;
+}
+html[data-frontdesk-page] .frontdesk-rejection-preview {
+  display: grid;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--theme-border);
+  border-radius: 12px;
+  background: var(--theme-surface-muted);
+}
+html[data-frontdesk-page] .frontdesk-rejection-preview strong { font-size: .83rem; }
+html[data-frontdesk-page] .frontdesk-rejection-preview p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--theme-text);
+}
+html[data-frontdesk-page] .frontdesk-rejection-vacation-hint {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--theme-positive-soft);
+}
+html[data-frontdesk-page] .frontdesk-rejection-toggles { display: grid; gap: 9px; }
+html[data-frontdesk-page] .frontdesk-rejection-toggles label {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0;
+  padding: 11px 13px;
+  border: 1px solid var(--theme-border);
+  border-radius: 10px;
+  background: var(--theme-surface-raised);
+  font-weight: 620;
+}
+html[data-frontdesk-page] .frontdesk-rejection-toggles input {
+  width: 19px;
+  height: 19px;
+  margin: 2px 0 0;
+  accent-color: var(--ui-primary);
+  flex: none;
+}
+html[data-frontdesk-page] .frontdesk-rejection-order { display: flex; flex-wrap: wrap; gap: 8px; }
+html[data-frontdesk-page] .frontdesk-rejection-order button { flex: 1 1 110px; min-height: 44px; }
+html[data-frontdesk-page] .frontdesk-rejection-order .frontdesk-rejection-remove {
+  flex: 1 1 100%;
+  color: var(--theme-danger-text, #9f3030);
+  border-color: var(--theme-danger-border, #cf9696);
+  font-weight: 700;
+}
+html[data-frontdesk-page] .frontdesk-rejection-order .frontdesk-rejection-remove:focus-visible {
+  outline: 2px solid var(--ui-primary);
+  outline-offset: 3px;
+}
+html[data-frontdesk-page] .frontdesk-rejection-actions {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding-top: 8px;
+}
+html[data-frontdesk-page] .frontdesk-rejection-actions button { min-height: 46px; }
+html[data-frontdesk-page] .frontdesk-rejection-actions .frontdesk-primary {
+  flex: 1 1 200px;
+  max-width: 360px;
+}
+@media(max-width:650px) {
+  html[data-frontdesk-page] .frontdesk-rejection-list { grid-template-columns: minmax(0, 1fr); }
+  html[data-frontdesk-page] .frontdesk-rejection-actions { display: grid; grid-template-columns: 1fr; }
+  html[data-frontdesk-page] .frontdesk-rejection-actions button,
+  html[data-frontdesk-page] .frontdesk-rejection-actions .frontdesk-primary {
+    width: 100%;
+    max-width: none;
+  }
+}
+
+/* Two tenant-scoped rejection categories share one optimistic-version save.
+   Keep both editor panels mounted so switching preserves unsaved drafts. */
+html[data-frontdesk-page] .frontdesk-reason-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding: 6px;
+  border-radius: 14px;
+  border: 1px solid var(--theme-border);
+  background: var(--theme-surface-muted);
+}
+html[data-frontdesk-page] .frontdesk-reason-tab {
+  min-width: 0;
+  min-height: 48px;
+  padding: 10px 12px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--theme-text-muted);
+  font-weight: 750;
+  cursor: pointer;
+}
+html[data-frontdesk-page] .frontdesk-reason-tab[aria-selected="true"] {
+  background: var(--theme-surface-raised);
+  color: var(--theme-text);
+  border-color: var(--theme-border-strong);
+  box-shadow: var(--ui-shadow-card, 0 3px 12px #18241f0a);
+}
+html[data-frontdesk-page] .frontdesk-reason-tab:focus-visible {
+  outline: 3px solid var(--theme-focus-ring, #b64f39);
+  outline-offset: 2px;
+}
+html[data-frontdesk-page] .frontdesk-rejection-category {
+  display: grid;
+  min-width: 0;
+  gap: 16px;
+  align-content: start;
+  padding: clamp(14px, 2.2vw, 20px);
+  border: 1px solid var(--theme-border);
+  border-radius: 14px;
+  background: var(--theme-surface);
+}
+html[data-frontdesk-page] .frontdesk-rejection-category h4 { margin: 0; font-size: 1.08rem; }
+html[data-frontdesk-page] .frontdesk-rejection-category > p { margin: 0; line-height: 1.6; color: var(--theme-text-muted); }
+html[data-frontdesk-page] .frontdesk-modification-rejection-settings .frontdesk-rejection-list {
+  display: grid;
+  gap: 12px;
+}
+@media(max-width: 650px) {
+  html[data-frontdesk-page] .frontdesk-reason-tabs { gap: 4px; padding: 4px; }
+  html[data-frontdesk-page] .frontdesk-reason-tab { padding: 10px 6px; font-size: .88rem; }
+}
+
+/* AC-003: staff metrics swipe without moving the page or changing tabs. */
+@media (max-width: 760px) {
+  html[data-frontdesk-page] .frontdesk-staff-metrics {
+    display: flex;
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--theme-border-strong) transparent;
+    padding-bottom: 6px;
+  }
+
+  html[data-frontdesk-page] .frontdesk-staff-metric {
+    flex: 0 0 clamp(112px, 34vw, 180px);
+    box-sizing: border-box;
+  }
+
+  html[data-frontdesk-page] .frontdesk-staff-metrics:focus-visible {
+    outline: 2px solid var(--theme-text);
+    outline-offset: 2px;
+  }
+
+  html[data-frontdesk-page] .frontdesk-staff-metrics-hint {
+    display: block;
+    margin: -8px 3px 0;
+    color: var(--theme-text-muted);
+    font-size: .75rem;
+    line-height: 1.4;
+  }
+}
+
+html[data-frontdesk-page] .frontdesk-shared-ops {
+  margin: 16px 0;
+  padding: clamp(14px, 2.5vw, 22px);
+  border: 1px solid var(--fd-border);
+  border-radius: 14px;
+  background: var(--fd-card);
+}
+html[data-frontdesk-page] .frontdesk-shared-ops h3 { margin-top: 0; }
+html[data-frontdesk-page] .frontdesk-shared-ops select {
+  display: block;
+  box-sizing: border-box;
+  max-width: 100%;
+  min-height: 44px;
+  margin-block: 4px 8px;
+  padding-inline: 10px;
+  border: 1px solid var(--fd-border);
+  border-radius: 8px;
+  color: var(--fd-text);
+  background: var(--fd-card);
+  font: inherit;
+}
+html[data-frontdesk-page] .frontdesk-shared-ops button { margin: 4px 4px 0 0; }
+
+html[data-frontdesk-page] .frontdesk-staff-booking-views { grid-column:1/-1;min-inline-size:0; }
+html[data-frontdesk-page] .frontdesk-staff-booking-views[hidden] { display:none !important; }
+html[data-frontdesk-page] .frontdesk-person .frontdesk-staff-booking-views label {
+ display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:.7rem;
+ min-block-size:44px;padding:.45rem .6rem;margin-block:.35rem;
+ border:1px solid var(--theme-border,var(--fd-border));border-radius:.55rem;
+}
+html[data-frontdesk-page] .frontdesk-booking-view-description { display:grid;gap:.2em;min-inline-size:0;overflow-wrap:anywhere; }
+html[data-frontdesk-page] .frontdesk-booking-views-note { font-size:.9rem;margin-block:.35rem .6rem; }

@@ -22,6 +22,9 @@ test('admin item editor submits the displayed price after a background catalog r
   const completed = new Promise(resolve => { finish = resolve; });
   try {
     w.eval(fs.readFileSync(path.join(root, 'booking-price-publishing.js'), 'utf8'));
+    // Load the same shared picker scripts as the real admin page.
+    w.eval(fs.readFileSync(path.join(root, 'booking/service-type-color.js'), 'utf8'));
+    w.eval(fs.readFileSync(path.join(root, 'booking/service-category-picker.js'), 'utf8'));
     w.state = { config:{pricePublishing:true}, catalog: { services: [{
       serviceId, title: 'Synthetic service', priceAmount: 500,
       priceVersion: version1, durationMinutes: 30, isActive: true,
@@ -58,7 +61,8 @@ test('admin item editor submits the displayed price after a background catalog r
       source.slice(modalStart, modalEnd) + '\nwindow.openTest = openBookingItemsModal;');
 
     w.openTest({ bookingId: 'synthetic-booking', updatedAt: '2026-11-05T00:00:00Z' });
-    const visiblePrice = w.document.querySelector('[data-booking-item-rows] small');
+    const visiblePrice = w.document.querySelector('[data-booking-item-rows] [data-editable-selected] small');
+    assert.ok(visiblePrice, 'The selected service must display its quote.');
     assert.match(visiblePrice.textContent, /NT\$500/);
 
     // refreshAll replaces state.catalog without rebuilding an open modal.
@@ -87,7 +91,7 @@ test('changing a participant technician does not reference a price editor catalo
   w.canEditBooking=()=>true;w.participantLabel=()=> '同行者';w.showModal=()=>{};w.closeModal=()=>{};w.showMessage=()=>{};
   w.runModalAction=async run=>{try{await run();}finally{finish();}};w.operationsRequest=async(action,payload)=>{sent={action,payload};};
   w.eval(fs.readFileSync(path.join(root,'booking-price-publishing.js'),'utf8'));
-  const start=source.indexOf('  function openParticipantTechnicianEditor');const end=source.indexOf('  function participantItemsLabel',start);
+  const start=source.indexOf('  function canEditParticipant');const end=source.indexOf('  function participantItemsLabel',start);
   w.eval(source.slice(start,end)+'\nwindow.openTest=openParticipantTechnicianEditor;');
   w.openTest({bookingId:'qa'}, {participants:[{position:1,technicianId:''}]},0);
   w.document.querySelector('form').dispatchEvent(new w.Event('submit',{cancelable:true}));await completed;

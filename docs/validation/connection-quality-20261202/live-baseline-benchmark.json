@@ -1,0 +1,533 @@
+{
+  "baseSha": "76c7cdf8ce830d9efc29eac27453691254a999cb",
+  "candidateSha": "c87d614961ce717c3ee77766a19fcaebab6d40f9",
+  "workingTreeDiff": "",
+  "candidateSourceSha256": "2043bfc3b998cdfbe0a19223adf06076c54f934e5db11c4d3e01054aad8415eb",
+  "node": "v24.22.3",
+  "measuredAt": "2026-12-02T09:35:18.052Z",
+  "summary": {
+    "baseline": {
+      "2": {
+        "samples": 30,
+        "providerCalls": 60,
+        "p50Ms": 0.12463400000000036,
+        "p95Ms": 1.2268729999999977
+      },
+      "20": {
+        "samples": 30,
+        "providerCalls": 600,
+        "p50Ms": 0.7759700000000009,
+        "p95Ms": 2.191084999999987
+      }
+    },
+    "candidate": {
+      "2": {
+        "samples": 30,
+        "providerCalls": 30,
+        "p50Ms": 0.08814999999999884,
+        "p95Ms": 0.6480420000000038
+      },
+      "20": {
+        "samples": 30,
+        "providerCalls": 30,
+        "p50Ms": 0.10097900000002369,
+        "p95Ms": 0.2440689999999961
+      }
+    }
+  },
+  "raw": {
+    "baseline": {
+      "2": [
+        {
+          "providerCalls": 2,
+          "elapsedMs": 4.909234999999995
+        },
+        {
+          "providerCalls": 2,
+          "elapsedMs": 0.31102700000000993
+        },
+        {
+          "providerCalls": 2,
+          "elapsedMs": 0.27836899999999787
+        },
+        {
+          "providerCalls": 2,
+          "elapsedMs": 1.2268729999999977
+        },
+        {
+          "providerCalls": 2,
+          "elapsedMs": 0.34821200000000374
+        },
+        {
+          "providerCalls": 2,
+          "elapsedMs": 0.20771500000000742
+        },
+        {
+          "providerCalls": 2,
+          "elapsedMs": 0.22379900000001385
+        },
+        {
+          "providerCalls": 2,
+          "elapsedMs": 0.1442519999999945
+        },
+        {
+          "providerCalls": 2,
+          "elapsedMs": 0.09483900000000745
+        },
+        {
+          "providerCalls": 2,
+          "elapsedMs": 0.3518569999999954
+        },
+        {
+          "providerCalls": 2,
+          "elapsedMs": 0.12463400000000036
+        },
+        {
+          "providerCalls": 2,
+          "elapsedMs": 0.0816599999999994
+        },
+        {
+          "providerCalls": 2,
+          "elapsedMs": 0.07698399999999594
+        },
+        {
+          "providerCalls": 2,
+          "elapsedMs": 0.1602450000000033
+        },
+        {
+          "providerCalls": 2,
+          "elapsedMs": 0.09394799999999748
+        },
+        {
+          "providerCalls": 2,
+          "elapsedMs": 0.07193599999999378
+        },
+        {
+          "providerCalls": 2,
+          "elapsedMs": 0.07226599999999905
+        },
+        {
+          "providerCalls": 2,
+          "elapsedMs": 0.15461700000000178
+        },
+        {
+          "providerCalls": 2,
+          "elapsedMs": 0.17314399999999353
+        },
+        {
+          "providerCalls": 2,
+          "elapsedMs": 0.09777399999998693
+        },
+        {
+          "providerCalls": 2,
+          "elapsedMs": 0.1190950000000015
+        },
+        {
+          "providerCalls": 2,
+          "elapsedMs": 0.09600100000000111
+        },
+        {
+          "providerCalls": 2,
+          "elapsedMs": 0.3185479999999927
+        },
+        {
+          "providerCalls": 2,
+          "elapsedMs": 0.06911100000000658
+        },
+        {
+          "providerCalls": 2,
+          "elapsedMs": 0.061982000000000426
+        },
+        {
+          "providerCalls": 2,
+          "elapsedMs": 0.06028900000001158
+        },
+        {
+          "providerCalls": 2,
+          "elapsedMs": 0.06089899999999204
+        },
+        {
+          "providerCalls": 2,
+          "elapsedMs": 0.34289399999998693
+        },
+        {
+          "providerCalls": 2,
+          "elapsedMs": 0.1357900000000143
+        },
+        {
+          "providerCalls": 2,
+          "elapsedMs": 0.07191499999998996
+        }
+      ],
+      "20": [
+        {
+          "providerCalls": 20,
+          "elapsedMs": 0.7395070000000032
+        },
+        {
+          "providerCalls": 20,
+          "elapsedMs": 0.5515510000000177
+        },
+        {
+          "providerCalls": 20,
+          "elapsedMs": 0.5086680000000001
+        },
+        {
+          "providerCalls": 20,
+          "elapsedMs": 1.487987000000004
+        },
+        {
+          "providerCalls": 20,
+          "elapsedMs": 0.985067000000015
+        },
+        {
+          "providerCalls": 20,
+          "elapsedMs": 1.0602979999999889
+        },
+        {
+          "providerCalls": 20,
+          "elapsedMs": 0.4989240000000166
+        },
+        {
+          "providerCalls": 20,
+          "elapsedMs": 1.449511000000001
+        },
+        {
+          "providerCalls": 20,
+          "elapsedMs": 1.5281160000000114
+        },
+        {
+          "providerCalls": 20,
+          "elapsedMs": 0.7759700000000009
+        },
+        {
+          "providerCalls": 20,
+          "elapsedMs": 0.45626000000001454
+        },
+        {
+          "providerCalls": 20,
+          "elapsedMs": 0.680150000000026
+        },
+        {
+          "providerCalls": 20,
+          "elapsedMs": 0.4898199999999804
+        },
+        {
+          "providerCalls": 20,
+          "elapsedMs": 1.3072909999999922
+        },
+        {
+          "providerCalls": 20,
+          "elapsedMs": 2.191084999999987
+        },
+        {
+          "providerCalls": 20,
+          "elapsedMs": 1.6309570000000235
+        },
+        {
+          "providerCalls": 20,
+          "elapsedMs": 0.9680920000000128
+        },
+        {
+          "providerCalls": 20,
+          "elapsedMs": 0.46817799999999465
+        },
+        {
+          "providerCalls": 20,
+          "elapsedMs": 1.101038999999986
+        },
+        {
+          "providerCalls": 20,
+          "elapsedMs": 0.7559709999999882
+        },
+        {
+          "providerCalls": 20,
+          "elapsedMs": 3.2110389999999995
+        },
+        {
+          "providerCalls": 20,
+          "elapsedMs": 0.5378910000000019
+        },
+        {
+          "providerCalls": 20,
+          "elapsedMs": 0.4736159999999927
+        },
+        {
+          "providerCalls": 20,
+          "elapsedMs": 0.9391899999999964
+        },
+        {
+          "providerCalls": 20,
+          "elapsedMs": 0.5282170000000121
+        },
+        {
+          "providerCalls": 20,
+          "elapsedMs": 1.124212
+        },
+        {
+          "providerCalls": 20,
+          "elapsedMs": 0.6722280000000183
+        },
+        {
+          "providerCalls": 20,
+          "elapsedMs": 1.0277499999999975
+        },
+        {
+          "providerCalls": 20,
+          "elapsedMs": 1.2212649999999883
+        },
+        {
+          "providerCalls": 20,
+          "elapsedMs": 0.4773110000000145
+        }
+      ]
+    },
+    "candidate": {
+      "2": [
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.6928580000000011
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.1879559999999998
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.19320399999999438
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.22843600000000208
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.2130729999999943
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.11236499999999694
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.16704599999999914
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.11458799999999769
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.08814999999999884
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.11256600000000105
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.07252599999999632
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.05690300000000548
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.08892000000000166
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.05871699999998725
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.05368900000000565
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.047359999999997626
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.04920199999999397
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.048180999999999585
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.06258200000000613
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.11854499999999746
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.6480420000000038
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.10895000000000721
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.062361999999993145
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.04887200000000291
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.04336399999999685
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.04046999999999912
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.07877600000000484
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.08935099999999352
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.12533399999998096
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.06327300000000946
+        }
+      ],
+      "20": [
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.1078690000000222
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.06524600000000191
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.0701829999999859
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.09465900000000715
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.10424299999999675
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.07444900000001553
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.16159700000000043
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.17494700000000307
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.08032800000000861
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.1450140000000033
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.10097900000002369
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.19510700000000725
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.06417400000000839
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.05833499999999958
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.2440689999999961
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.18706500000001824
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.08407399999998688
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.0705030000000022
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.10529500000001235
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.07555099999999015
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.06738899999999148
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.04974299999997811
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.21841100000000324
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.3646760000000029
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.10402300000001219
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.11302600000001917
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.1272570000000144
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.159575000000018
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.06446500000001265
+        },
+        {
+          "providerCalls": 1,
+          "elapsedMs": 0.04329399999997463
+        }
+      ]
+    }
+  },
+  "limits": "Controlled provider stub, identical claims and load, alternating versions. Measures overlapping provider-call reduction, not live LINE latency or total application traffic. Settled identity caching is prohibited and tested separately."
+}

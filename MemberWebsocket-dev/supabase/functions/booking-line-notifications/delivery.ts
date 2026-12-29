@@ -1,6 +1,10 @@
-import { businessFetch as fetch } from '../_shared/business-scope.ts';
-import { bookingDetailUri } from "./booking-actions.ts";
+import { isMemberBookingEditEvent } from "./shared-frontdesk-notice.mjs";
+import { businessFetch as fetch, memberSystemFooter } from '../_shared/business-scope.ts';
+import { adminBookingCopyUri, adminMemberCancellationCopyEventMatches, isAdminNewBooking, withCancellationHeader, withFrontdeskLink, type MemberCancellationCopyMode } from "./booking-actions.ts";
+import { formatBookingPhone } from '../_shared/booking-contact-phone.ts';
+import { formatBookingLinePhoneFields } from './phone-display.mjs';
 import { groupReminderNoticeFields, reminderNoticeCard } from "./reminder-notice.mjs";
+import { buildMemberPendingCards } from "./member-pending-cards.mjs";
 export type BookingBenefits = {
   pointTickets: string[];
   eventTickets: string[];
@@ -19,6 +23,18 @@ export type Job = {
   benefits?: BookingBenefits;
   copyText?: string;
   bookingStatus?: string;
+  adminCopyAllowed?: boolean;
+  adminMemberCancellationCopy?: MemberCancellationCopyMode | null;
+  adminCopyLiffId?: string;
+  adminCopyBusiness?: string;
+  adminCopyFrontdeskRoute?: string;
+  memberBookingEditComparison?: boolean;
+  frontdeskCanReview?: boolean;
+  sharedFrontdeskPortal?: boolean;
+  frontdeskUri?: string;
+  frontdeskTargetBusiness?: string;
+  frontdeskDirectCancellation?: boolean;
+  redactFriendPhone?: boolean;
 };
 export type Delivery = { accepted: boolean; retryable: boolean; status: number | null; lineRequestId: string };
 
@@ -28,6 +44,8 @@ type ParsedBookingParticipant = {
   duration: string;
   amount: string;
   technician: string;
+  gender: string;
+  note: string;
 };
 
 type ParsedBookingMessage = {
@@ -36,6 +54,7 @@ type ParsedBookingMessage = {
   services: string[];
   participants: ParsedBookingParticipant[];
   fallbackText: string;
+  rejectionNotice: string;
 };
 
 type FlexText = Record<string, unknown>;
@@ -45,14 +64,24 @@ type LineFlexMessage = {
   contents: Record<string, unknown>;
 };
 
+const CONFIRMATION_GREEN = '#2F8F61';
 const TITLE_STYLES: Record<string, { color: string; eyebrow: string }> = {
   '預約': { color: '#DF6B4D', eyebrow: 'NEW BOOKING' },
+  '預約申請': { color: '#397AA3', eyebrow: 'PENDING CONFIRMATION' },
   '修改預約': { color: '#C56E32', eyebrow: 'BOOKING UPDATED' },
+  '櫃檯確認預約': { color: CONFIRMATION_GREEN, eyebrow: 'FRONTDESK REVIEW' },
+  '用戶已取消預約': { color: '#68756F', eyebrow: 'BOOKING CANCELLED' },
+  '櫃檯確認修改': { color: '#2F8F61', eyebrow: 'FRONTDESK MODIFICATION' },
+  '櫃檯拒絕修改': { color: '#A85543', eyebrow: 'FRONTDESK MODIFICATION' },
+  '確認修改預約': { color: '#2F8F61', eyebrow: 'MODIFICATION APPROVED' },
+  '拒絕修改預約': { color: '#B35A50', eyebrow: 'MODIFICATION DECLINED' },
   '取消預約申請': { color: '#9A711F', eyebrow: 'CANCELLATION REQUEST' },
+  '取消預約': { color: '#68756F', eyebrow: 'BOOKING CANCELLED' },
   '預約確認': { color: '#2F8F61', eyebrow: 'BOOKING CONFIRMED' },
   '預約提醒': { color: '#397AA3', eyebrow: 'BOOKING REMINDER' },
   '完成服務': { color: '#286553', eyebrow: 'SERVICE COMPLETED' },
   '預約未通過': { color: '#B35A50', eyebrow: 'BOOKING DECLINED' },
+  '櫃檯拒絕預約': { color: '#A85543', eyebrow: 'FRONTDESK REVIEW' },
   '預約取消': { color: '#68756F', eyebrow: 'BOOKING CANCELLED' },
   '取消申請未通過': { color: '#A85C50', eyebrow: 'CANCELLATION DECLINED' },
 };
@@ -85,13 +114,21 @@ function parseBookingMessage(message: string): ParsedBookingMessage {
     index = 1;
   }
 
+  // Rejection templates are appended after the last structured rejection reason.
+  // Their punctuation and newlines are prose, never additional booking field labels.
+  const lastReasonAt = ['預約未通過','拒絕修改預約'].includes(title)
+    ? lines.findLastIndex((line) => /^拒絕原因：/.test(line)) : -1;
+  const rejectionNotice = lastReasonAt >= index
+    ? truncate(lines.slice(lastReasonAt + 1).join('\n'), 500) : '';
+  const parseEnd = rejectionNotice ? lastReasonAt + 1 : lines.length;
+
   const fields: Array<{ label: string; value: string }> = [];
   const services: string[] = [];
   const participants: ParsedBookingParticipant[] = [];
   let currentParticipant: ParsedBookingParticipant | null = null;
   let readingServices = false;
 
-  for (; index < lines.length; index++) {
+  for (; index < parseEnd; index++) {
     const line = lines[index];
     if (!line) {
       readingServices = false;
@@ -99,7 +136,7 @@ function parseBookingMessage(message: string): ParsedBookingMessage {
     }
 
     if (/^第(?:[一二三四五六七八九十]+|\s*\d+\s*)位預約$/.test(line)) {
-      currentParticipant = { label: truncate(line, 40), items: [], duration: '', amount: '', technician: '' };
+      currentParticipant = { label: truncate(line, 40), items: [], duration: '', amount: '', technician: '', gender: '', note: '' };
       participants.push(currentParticipant);
       readingServices = false;
       continue;
@@ -127,6 +164,14 @@ function parseBookingMessage(message: string): ParsedBookingMessage {
         currentParticipant.technician = value || '現場安排';
         continue;
       }
+      if (label === '性別' && ['男性','女性'].includes(value)) {
+        currentParticipant.gender = value;
+        continue;
+      }
+      if (label === '個別備註' || label === '個別備注') {
+        currentParticipant.note = value;
+        continue;
+      }
     }
 
     if (readingServices) {
@@ -149,7 +194,10 @@ function parseBookingMessage(message: string): ParsedBookingMessage {
     fields.push({ label: '說明', value: truncate(line, 500) });
   }
 
-  return { title, fields: title === '預約提醒' ? groupReminderNoticeFields(fields) : fields, services, participants, fallbackText };
+  // Only merchant templates for reminders and pending applications contain per-line legacy 提醒事項 fields.
+  const groupedFields = title === '預約提醒' || title === '預約申請'
+    ? groupReminderNoticeFields(fields) : fields;
+  return { title, fields: groupedFields, services, participants, fallbackText, rejectionNotice };
 }
 
 function fieldRow(label: string, value: string): Record<string, unknown> {
@@ -324,12 +372,14 @@ function participantsCard(participants: ParsedBookingParticipant[], accent: stri
           color: TEXT_COLOR,
           wrap: true,
         },
+        ...(participant.gender ? [fieldRow('性別', participant.gender)] : []),
         fieldRow('預約項目', participant.items.length ? participant.items.join('、') : '—'),
         ...(memberConfirmation ? [] : [
           fieldRow('個別時間', participant.duration || '—'),
           fieldRow('個別金額', participant.amount || '—'),
         ]),
         fieldRow('預約技師', participant.technician || '現場安排'),
+        ...(participant.note ? [fieldRow('個別備註', participant.note)] : []),
       ],
     });
   });
@@ -342,6 +392,99 @@ function participantsCard(participants: ParsedBookingParticipant[], accent: stri
     cornerRadius: '12px',
     contents,
   };
+}
+
+// Frontdesk notices intentionally contain only the operational booking facts.
+// The other channels retain their richer member/admin cards and private notes.
+function frontdeskValue(parsed: ParsedBookingMessage, ...labels: string[]): string {
+  for (const label of labels) {
+    const value = parsed.fields.find((field) => field.label === label)?.value;
+    if (value) return value;
+  }
+  return '';
+}
+
+function frontdeskDate(value: string): string {
+  const match = value.match(/(?:^|\D)(\d{4})[/-](\d{1,2})[/-](\d{1,2})(?=\D|$)/);
+  if (!match) return '—';
+  const [, year, month, day] = match;
+  return `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
+}
+
+function frontdeskStartTime(value: string): string {
+  const match = value.match(/(?:^|\D)([01]\d|2[0-3]):([0-5]\d)(?=\D|$)/);
+  return match ? `${match[1]}:${match[2]}` : '—';
+}
+
+function frontdeskSummaryLines(parsed: ParsedBookingMessage, memberEdit = false): string[] {
+  // Overnight shifts can have a business date one day before the appointment.
+  // Prefer the actual start timestamp embedded in 時段; use 營業日 only when
+  // the source has no full start date (legacy notices with a time-only range).
+  const start = frontdeskValue(parsed, '時段', '預約時間', '時間');
+  const startDate = frontdeskDate(start);
+  const explicitDate = frontdeskDate(frontdeskValue(parsed, '預約日期', '日期', '營業日'));
+  // A frozen member-edit range may include only its end date after midnight.
+  // Its explicit 日期 field is always the recorded start date.
+  const date = memberEdit && explicitDate !== '—' ? explicitDate
+    : startDate !== '—' ? startDate : explicitDate;
+  const time = frontdeskStartTime(start);
+  const shop = frontdeskValue(parsed, '商家');
+  return [
+    ...(shop ? [`商家：${shop}`] : []),
+    `預約日期：${date}`,
+    `預約時間：${memberEdit ? (start || time) : time}`,
+    ...(!memberEdit ? [
+      `預約人：${frontdeskValue(parsed, '預約人', '聯絡人') || '—'}`,
+      `電話：${frontdeskValue(parsed, '電話') || '—'}`,
+    ] : []),
+    `預約人數：${frontdeskValue(parsed, '預約人數') || '—'}`,
+    ...(memberEdit && frontdeskValue(parsed,'會員備註') ? [`會員備註：${frontdeskValue(parsed,'會員備註')}`] : []),
+  ];
+}
+
+function frontdeskLine(text: string, emphasized = false): Record<string, unknown> {
+  return { type: 'text', text: truncate(text, 600), size: 'sm', color: TEXT_COLOR,
+    ...(emphasized ? { weight: 'bold' } : {}), wrap: true };
+}
+
+function frontdeskCards(parsed: ParsedBookingMessage, memberEdit = false): Array<Record<string, unknown>> {
+  // A legacy notice may parse free-form text into a generic 說明 field.
+  // Only synthesize the compact summary if at least one recognized booking fact exists.
+  const known = new Set(['預約日期', '營業日', '日期', '預約時間', '時段', '時間',
+    '預約人', '聯絡人', '電話', '預約人數', '預約項目']);
+  if (!parsed.fields.some((field) => known.has(field.label))
+    && !parsed.participants.length && !parsed.services.length) {
+    return [fallbackCard(parsed.fallbackText)];
+  }
+  const summary: Record<string, unknown> = {
+    type: 'box', layout: 'vertical', spacing: 'sm', paddingAll: '14px',
+    backgroundColor: SURFACE_COLOR, cornerRadius: '12px',
+    contents: frontdeskSummaryLines(parsed, memberEdit).map((line) => frontdeskLine(line)),
+  };
+  const people = parsed.participants.length ? parsed.participants :
+    parsed.services.length ? [{
+      label: '第一位預約', items: parsed.services, technician: frontdeskValue(parsed, '預約技師'),
+      duration: '', amount: '', gender: '', note: '',
+    }] : [];
+  if (!people.length) return [summary];
+  const contents: Array<Record<string, unknown>> = [];
+  for (const person of people) {
+    if (contents.length) contents.push({ type: 'separator', margin: 'md', color: '#E5EAE7' });
+    contents.push({
+      type: 'box', layout: 'vertical', spacing: 'sm',
+      contents: [
+        frontdeskLine(person.label, true),
+        ...(person.gender ? [frontdeskLine(`性別：${person.gender}`)] : []),
+        frontdeskLine(`預約項目：${person.items.length ? person.items.join('、') : '—'}`),
+        frontdeskLine(`預約技師：${person.technician || '現場安排'}`),
+        ...(person.note ? [frontdeskLine(`個別備註：${person.note}`)] : []),
+      ],
+    });
+  }
+  return [summary, {
+    type: 'box', layout: 'vertical', spacing: 'md', paddingAll: '14px',
+    backgroundColor: SURFACE_COLOR, cornerRadius: '12px', contents,
+  }];
 }
 
 function entitlementCard(title: string, items: string[], accent: string): Record<string, unknown> {
@@ -413,45 +556,275 @@ function makeAltText(parsed: ParsedBookingMessage): string {
   const date = parsed.fields.find((field) => field.label === '日期')?.value || '';
   const time = parsed.fields.find((field) => field.label === '時段')?.value || '';
   const service = parsed.participants[0]?.items[0] || parsed.services[0] || '';
-  const summary = [parsed.title, date, time, service].filter(Boolean).join('｜');
+  const first = parsed.participants[0];
+  const summary = [parsed.title, date, time, service,
+    first?.gender ? '性別：' + first.gender : '',
+    first?.technician === '現場安排女技師' ? '現場安排女技師' : '',
+  ].filter(Boolean).join('｜');
   return truncate(summary || parsed.fallbackText, MAX_ALT_TEXT);
 }
 
+// Dedicated presentation for a single, audited frontdesk rejection/replacement.
+// The generic parser treats the two section headers as loose explanation rows
+// and merges repeated date/time/service labels. Keep the source text immutable.
+// Presentation-only filter for the frontdesk rejection summary. The item is
+// still stored in booking records and remains visible to workflows that need it.
+// Match complete service names (optionally with a quantity), not substrings.
+function visibleFrontdeskRejectionServices(value: string): string {
+  return String(value || '').split('、').map((item) => item.trim())
+    .filter((item) => item && !/^到店準備(?:\s*[×xX]\s*\d+)?$/.test(item))
+    .join('、');
+}
+
+function frontdeskRejectionCards(source: string): Array<Record<string, unknown>> | null {
+  const lines = String(source || '').replace(/\r\n?/g, '\n').split('\n').map((line) => line.trim());
+  if (!['【櫃檯拒絕預約】','【櫃檯拒絕修改】'].includes(lines[0])) return null;
+  const originalAt = lines.indexOf('【原預約資料】');
+  if (originalAt < 0) return null;
+  const replacementAt = lines.indexOf('【櫃檯新增的預約資料】');
+  const section = (start: number, end: number): Map<string, string> => {
+    const fields = new Map<string, string>();
+    for (const line of lines.slice(start, end)) {
+      const i = line.indexOf('：');
+      if (i <= 0 || line.startsWith('【')) continue;
+      const key = line.slice(0, i), value = line.slice(i + 1).trim();
+      if (value && !fields.has(key)) fields.set(key, truncate(value, 500));
+    }
+    return fields;
+  };
+  const operation = section(1, originalAt);
+  const original = section(originalAt + 1, replacementAt < 0 ? lines.length : replacementAt);
+  const replacement = replacementAt < 0 ? null : section(replacementAt + 1, lines.length);
+  // Each participant has independent services, technician and notes.
+  // Aggregating into the booking summary makes multi-person bookings appear
+  // as if everyone booked all treatments with the same therapist.
+  const people = (start: number, end: number): Array<{label:string;values:Map<string,string>}> => {
+    const result: Array<{label:string;values:Map<string,string>}> = [];
+    let current: {label:string;values:Map<string,string>} | null = null;
+    let collectingNote=false;
+    for (const line of lines.slice(start,end)) {
+      if (line.startsWith('【')) {
+        current=null;
+        collectingNote=false;
+        continue;
+      }
+      const m = /^第(\d{1,2})位預約$/.exec(line);
+      if (m) {
+        current={label:'第'+m[1]+'位預約',values:new Map()};
+        result.push(current);
+        collectingNote=false;
+        continue;
+      }
+      if (!current || !line) continue;
+      const at=line.indexOf('：');
+      const label=at>0?line.slice(0,at):'';
+      const value=at>0?line.slice(at+1).trim():'';
+      if(['預約項目','預約技師','性別','個別備註'].includes(label)) {
+        if(value&&!current.values.has(label))current.values.set(label,truncate(value,500));
+        collectingNote=label==='個別備註'&&Boolean(value);
+        continue;
+      }
+      // Notes may contain plain continuation lines or their own "提醒：" text.
+      // Stop only at an explicit next participant, section or structured field.
+      if (collectingNote) {
+        const previous=current.values.get('個別備註')||'';
+        current.values.set('個別備註',truncate(previous+'\n'+line,500));
+      }
+    }
+    return result;
+  };
+  const originalPeople=people(originalAt+1,replacementAt<0?lines.length:replacementAt);
+  const replacementPeople=replacementAt<0?[]:people(replacementAt+1,lines.length);
+  const card = (heading: string, status: string, fields: Map<string, string>,
+    labels: Array<[string, string]>): Record<string, unknown> => {
+    const contents: Array<Record<string, unknown>> = [
+      { type: 'text', text: heading, size: 'md', color: TEXT_COLOR, weight: 'bold', wrap: true },
+      { type: 'text', text: status, size: 'sm', color: heading.startsWith('原') ? '#A85543' : '#286553',
+        weight: 'bold', wrap: true },
+      { type: 'separator', margin: 'sm', color: '#E5EAE7' },
+    ];
+    for (const [label, sourceLabel] of labels) {
+      const rawValue = fields.get(sourceLabel);
+      const value = sourceLabel === '預約項目'
+        ? visibleFrontdeskRejectionServices(rawValue || '') : rawValue;
+      if (value && value !== '—' && value !== '未提供') contents.push(fieldRow(label, value));
+    }
+    return { type: 'box', layout: 'vertical', spacing: 'sm', paddingAll: '14px',
+      backgroundColor: SURFACE_COLOR, cornerRadius: '12px', contents };
+  };
+  const summary: Array<Record<string, unknown>> = [
+    { type: 'text', text: '處理結果', size: 'md', weight: 'bold', color: TEXT_COLOR },
+    fieldRow('執行人員', '櫃檯人員'),
+  ];
+  if (operation.get('拒絕原因')) summary.push(fieldRow('拒絕原因', operation.get('拒絕原因')!));
+  if (replacement) summary.push(fieldRow('補登狀態', replacement.get('預約狀態') || '已確認'));
+  const individualCards=(entries:Array<{label:string;values:Map<string,string>}>,sectionName:string) =>
+    entries.map(person=>{
+      const contents:Array<Record<string,unknown>>=[
+        {type:'text',text:sectionName+' · '+person.label,size:'md',color:TEXT_COLOR,weight:'bold',wrap:true},
+        {type:'separator',margin:'sm',color:'#E5EAE7'},
+      ];
+      for (const [caption,key] of [['性別','性別'],['項目','預約項目'],['技師','預約技師'],['個別備註','個別備註']]) {
+        const raw=person.values.get(key)||'';
+        const text=key==='預約項目'?visibleFrontdeskRejectionServices(raw):raw;
+        if(text&&text!=='—')contents.push(fieldRow(caption,text));
+      }
+      return {type:'box',layout:'vertical',spacing:'sm',paddingAll:'14px',
+        backgroundColor:SURFACE_COLOR,cornerRadius:'12px',contents};
+    });
+  const originalLabels:Array<[string,string]>=[
+      ['預約編號', '預約編號'], ['日期', '預約日期'], ['時間', '預約時間'],
+      ['預約人', '原預約會員'], ['電話', '電話'], ['人數', '預約人數'],
+      ...(!originalPeople.length?[['項目', '預約項目'], ['技師', '預約技師']] as Array<[string,string]>:[]),
+      ['會員備註', '會員備註'], ['管理端說明', '管理端說明'],
+  ];
+  const cards: Array<Record<string, unknown>> = [
+    {type:'box',layout:'vertical',spacing:'sm',paddingAll:'14px',
+      backgroundColor:'#FFF4EF',cornerRadius:'12px',contents:summary},
+    card('原預約資料','已拒絕',original,originalLabels),
+    ...individualCards(originalPeople,'原預約'),
+  ];
+  if(replacement){
+    const replacementLabels:Array<[string,string]>=[
+      ['新增預約編號','新增預約編號'],['日期','預約日期'],['時間','預約時間'],
+      ['人數','預約人數'],
+      ...(!replacementPeople.length?[['項目','預約項目'],['技師','預約技師']] as Array<[string,string]>:[]),
+    ];
+    cards.push(card('櫃檯新增預約',replacement.get('預約狀態')||'已確認',replacement,replacementLabels),
+      ...individualCards(replacementPeople,'櫃檯新增預約'));
+  }
+  return cards;
+}
+
 export function buildBookingFlexMessage(job: Job): LineFlexMessage {
-  const parsed = parseBookingMessage(job.message_text);
-  const style = TITLE_STYLES[parsed.title] || { color: '#315D50', eyebrow: 'BOOKING NOTICE' };
-  const channelLabel = job.channel === 'admin' ? '管理端預約通知' : '會員預約通知';
+  // Booking identifiers are for administrators only. Sanitize the source
+  // before parsing so fallback cards, alt text and normal Flex rows agree.
+  // Normalize only phone display rows before any member/admin/frontdesk Flex parser.
+  // Do not change the stored outbox event, member profile or delivery recipient.
+  const phoneFormattedText = formatBookingLinePhoneFields(job.message_text, formatBookingPhone);
+  const recipientSafeText = job.channel === 'member' && job.redactFriendPhone === true
+    ? phoneFormattedText.replace(/^[ \t]*(?:電話|聯絡電話|聯絡手機|手機號碼|手機)[：:][^\r\n]*(?:\r?\n|$)/gm, '')
+    : phoneFormattedText;
+  const visibleText = job.channel === 'admin' ? recipientSafeText :
+    recipientSafeText.replace(/^(?:預約編號|原預約編號|新增預約編號|訂單編號)[：:][^\r\n]*(?:\r?\n|$)/gm, '');
+  const parsed = parseBookingMessage(visibleText);
+  const comparison = parsed.title === '櫃檯修改預約' && /^frontdesk-edit:[0-9]{1,18}$/.test(job.event_key || '')
+    ? visibleText.match(/^【櫃檯修改預約】\n([\s\S]*?)^【原預約】\n([\s\S]*?)^【修改後預約】\n([\s\S]+)$/m)
+    : job.channel === 'frontdesk' && job.memberBookingEditComparison === true && parsed.title === '修改預約'
+       && isMemberBookingEditEvent(job.event_key,job.booking_id)
+    ? visibleText.match(/^【修改預約】\n([\s\S]*?)^【原預約】\n([\s\S]*?)^【修改後預約】\n([\s\S]+)$/m)
+    : null;
+  const comparedAfter = comparison ? parseBookingMessage(comparison[3]) : null;
+  // Presentation only: the trusted frontdesk mode never changes the stored event.
+  // The event key distinguishes an actual cancellation from an older pending
+  // request: enabling frontdesk must never present the latter as completed.
+  const directCancellationNotice = job.frontdeskDirectCancellation === true
+    && ['admin', 'frontdesk'].includes(job.channel)
+    && String(job.event_key || '').includes(':cancelled:')
+    && ['取消預約', '預約取消'].includes(parsed.title);
+  const pendingHistoricalRequest = job.frontdeskDirectCancellation === true
+    && ['admin', 'frontdesk'].includes(job.channel)
+    && parsed.title === '取消預約申請';
+  // A legacy notification body can still say 「預約」 after an edit. The
+  // trusted audited event key is authoritative for frontdesk presentation.
+  const frontdeskModification = job.channel === 'frontdesk'
+    && String(job.event_key || '').includes(':modified:')
+    && parsed.title === '預約';
+  const displayTitle = frontdeskModification ? '修改預約'
+    : directCancellationNotice ? '取消預約'
+    : pendingHistoricalRequest ? '取消申請待審核'
+    : job.channel === 'frontdesk' && parsed.title === '取消預約申請' ? '預約取消' : parsed.title;
+  const style = TITLE_STYLES[displayTitle] || TITLE_STYLES[parsed.title] || { color: '#315D50', eyebrow: 'BOOKING NOTICE' };
+  const channelLabel = job.channel === 'admin' ? '管理端預約通知'
+    : job.channel === 'frontdesk' ? '櫃檯預約通知'
+      : job.channel === 'technician' ? '技師預約通知' : '會員預約通知';
   const bodyContents: Array<Record<string, unknown>> = [];
 
   const schedule = scheduleCard(parsed, style.color);
-  const memberConfirmation = job.channel === 'member' && parsed.title === '預約確認';
+  const memberConfirmation = job.channel === 'member' && ['預約確認','確認修改預約'].includes(parsed.title);
   const memberReminder = job.channel === 'member' && parsed.title === '預約提醒';
-  const notice = memberReminder ? reminderNoticeCard(parsed.fields) : null;
-  const details = detailsCard(memberReminder ? parsed.fields.filter(field => field.label !== '提醒事項') : parsed.fields);
+  const memberPending = job.channel === 'member' && parsed.title === '預約申請';
+  const memberCustomNotice = memberReminder || memberPending;
+  const notice = memberCustomNotice ? reminderNoticeCard(parsed.fields) : null;
+  const details = detailsCard(memberCustomNotice ? parsed.fields.filter(field => field.label !== '提醒事項') : parsed.fields);
+  const rejectionProse = job.channel === 'member' && ['預約未通過','拒絕修改預約'].includes(parsed.title) && parsed.rejectionNotice
+    ? fallbackCard(parsed.rejectionNotice) : null;
   const participants = participantsCard(parsed.participants, style.color, memberConfirmation || memberReminder);
   const services = parsed.participants.length ? null : servicesCard(parsed.services, style.color);
-  if (schedule) bodyContents.push(schedule);
-  if (details) bodyContents.push(details);
-  if (participants) bodyContents.push(participants);
-  else if (services) bodyContents.push(services);
-  if (!bodyContents.length) bodyContents.push(fallbackCard(parsed.fallbackText));
+  const rejection = job.channel === 'admin' && ['櫃檯拒絕預約','櫃檯拒絕修改'].includes(parsed.title)
+    ? frontdeskRejectionCards(visibleText) : null;
+  if (memberPending) {
+    // Pending member requests have a dedicated complete booking-data block.
+    // Merchant text and the pending status remain in their own sections.
+    bodyContents.push(...buildMemberPendingCards(parsed, style.color));
+  } else if (rejection) {
+    bodyContents.push(...rejection);
+  } else if (comparison) {
+    const [, contact, before, after] = comparison;
+    for (const [label, section] of [['原預約', before], ['修改後預約', after]]) {
+      bodyContents.push(frontdeskLine(label, true),
+        ...frontdeskCards(parseBookingMessage(`【${parsed.title}】\n${contact}${section}`), parsed.title==='修改預約'));
+    }
+  } else if (job.channel === 'frontdesk') {
+    bodyContents.push(...frontdeskCards(parsed));
+  } else {
+    if (schedule) bodyContents.push(schedule);
+    if (details) bodyContents.push(details);
+    if (rejectionProse) bodyContents.push(rejectionProse);
+    if (participants) bodyContents.push(participants);
+    else if (services) bodyContents.push(services);
+    if (!bodyContents.length) bodyContents.push(fallbackCard(parsed.fallbackText));
+  }
 
   const footerActions: Array<Record<string, unknown>> = [];
-  if (memberConfirmation || memberReminder) {
-    // Confirmation and reminders share participant cards; reminders also show the merchant's notice and contact details.
+  if (job.channel === 'frontdesk' && (job.frontdeskCanReview === true || job.sharedFrontdeskPortal === true) && /^https:\/\/liff\.line\.me\/\d{5,30}-[A-Za-z0-9_-]+\?/.test(job.frontdeskUri || '')) {
+    const entry = new URL(job.frontdeskUri!);
+    const merchant = entry.searchParams.get('business');
+    const pendingReview = ['預約', '預約申請', '修改預約'].includes(displayTitle);
+    if (job.sharedFrontdeskPortal === true && merchant) {
+      const targetBusiness = job.frontdeskTargetBusiness;
+      const target = typeof targetBusiness === 'string' && /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(targetBusiness) && targetBusiness.length<=40;
+      entry.search = new URLSearchParams({business:merchant,...(target ? {targetBusiness} : {})}).toString();
+      entry.hash = '';
+      footerActions.push({type:'button',height:'sm',style:'primary',action:{type:'uri',label:target?'查看所有預約':'開啟共用櫃檯',uri:entry.toString()}});
+    } else if (pendingReview && merchant) {
+      // Reuse the trusted LIFF and merchant from delivery authorization, but
+      // discard the per-booking filter and any other state from the button.
+      entry.search = new URLSearchParams({business:merchant}).toString();
+      entry.hash = '';
+      footerActions.push({type:'button',height:'sm',style:'primary',action:{type:'uri',label:'查看所有預約',uri:entry.toString()}});
+    } else if (!pendingReview) {
+      footerActions.push({type:'button',height:'sm',style:'primary',action:{type:'uri',label:'查看所有預約',uri:job.frontdeskUri}});
+    }
+  }
+  if (!memberPending && (memberConfirmation || memberCustomNotice)) {
+    // Confirmation, reminders and pending notices share the member-facing participant layout.
     bodyContents.length = 0;
     if (schedule) bodyContents.push(schedule);
-    if (memberReminder && notice) bodyContents.push(notice);
-    if (memberReminder && details) bodyContents.push(details);
+    if (memberCustomNotice && notice) bodyContents.push(notice);
+    if (memberCustomNotice && details) bodyContents.push(details);
     if (participants) bodyContents.push(participants);
     else if (services) bodyContents.push(services); // Legacy notifications without participant sections.
-    if (!bodyContents.length) bodyContents.push(fallbackCard(memberReminder ? '請查看預約詳情。' : '預約已確認。'));
+    if (!bodyContents.length) bodyContents.push(fallbackCard(memberPending
+      ? '已收到預約申請，請等待管理員確認。'
+      : memberReminder ? '請查看預約詳情。' : '預約已確認。'));
   }
-  if (job.booking_id && job.channel === 'admin' && parsed.title === '預約') {
-    const copy = String(job.copyText || '');
-    footerActions.push({type:'button',height:'sm',action:copy && Array.from(copy).length<=1000
-      ? {type:'clipboard',label:'複製預約內容',clipboardText:copy}
-      : {type:'uri',label:'複製預約內容',uri:bookingDetailUri(job.booking_id,true,'copy')}});
+  const cancellationCopyMode=job.adminMemberCancellationCopy;
+  const verifiedCancellationCopy=adminMemberCancellationCopyEventMatches(job,cancellationCopyMode ?? undefined)&&
+    (cancellationCopyMode==='cancelled'?['取消預約','預約取消','用戶已取消預約']:['取消預約申請']).includes(parsed.title);
+  if ((isAdminNewBooking(job) && parsed.title === '預約') || verifiedCancellationCopy) {
+    const mode=verifiedCancellationCopy?(cancellationCopyMode==='cancelled'?'copy-cancelled':'copy-cancel-requested'):'copy';
+    const uri = adminBookingCopyUri(job.booking_id!, job.adminCopyLiffId || '', job.adminCopyBusiness || '', mode);
+    const raw = job.adminCopyAllowed === true ? String(job.copyText || '') : '';
+    const copy = withFrontdeskLink(
+      verifiedCancellationCopy ? withCancellationHeader(raw) : raw,
+      job.adminCopyFrontdeskRoute || '', job.adminCopyBusiness || '',
+    );
+    const label = '複製預約資料';
+    const action = copy && Array.from(copy).length <= 1000
+      ? {type:'clipboard',label,clipboardText:copy}
+      : uri ? {type:'uri',label,uri} : null;
+    if (action) footerActions.push({type:'button',style:'primary',color:'#16604D',height:'sm',action});
   }
 
   const headerContents: FlexText[] = [
@@ -464,7 +837,7 @@ export function buildBookingFlexMessage(job: Job): LineFlexMessage {
     },
     {
       type: 'text',
-      text: parsed.title,
+      text: displayTitle,
       size: 'xl',
       weight: 'bold',
       color: '#FFFFFF',
@@ -480,7 +853,25 @@ export function buildBookingFlexMessage(job: Job): LineFlexMessage {
 
   return {
     type: 'flex',
-    altText: makeAltText(parsed),
+    altText: comparedAfter
+      ? truncate([displayTitle, ...frontdeskSummaryLines(comparedAfter, parsed.title==='修改預約').slice(0, 2),
+        ...(job.channel === 'frontdesk' && comparedAfter.participants[0]?.gender
+          ? ['性別：' + comparedAfter.participants[0].gender] : []),
+        ...(job.channel === 'frontdesk' && comparedAfter.participants[0]?.technician === '現場安排女技師'
+          ? ['現場安排女技師'] : []),
+      ].join('｜'), MAX_ALT_TEXT)
+      : job.channel === 'frontdesk'
+      ? truncate([displayTitle, ...frontdeskSummaryLines(parsed).slice(0, 2),
+        ...(parsed.participants[0]?.gender ? ['性別：' + parsed.participants[0].gender] : []),
+        ...(parsed.participants[0]?.technician === '現場安排女技師' ? ['現場安排女技師'] : []),
+      ].join('｜'), MAX_ALT_TEXT)
+      : rejection
+        ? truncate([displayTitle, '原預約已拒絕',
+          visibleText.match(/^原預約會員：([^\r\n]+)/m)?.[1]||'',
+          visibleText.match(/^預約日期：([^\r\n]+)/m)?.[1]||'',
+          job.booking_id?String(job.booking_id).slice(0,8):'',
+          ...(visibleText.includes('【櫃檯新增的預約資料】')?['含櫃檯補登資料']:[])].filter(Boolean).join('｜'), MAX_ALT_TEXT)
+        : makeAltText(parsed),
     contents: {
       type: 'bubble',
       header: {
@@ -508,7 +899,7 @@ export function buildBookingFlexMessage(job: Job): LineFlexMessage {
           ...footerActions,
           {
             type: 'text',
-            text: 'Lumen Club 預約系統',
+            text: memberSystemFooter(),
             size: 'xxs',
             color: '#87928D',
             align: 'center',

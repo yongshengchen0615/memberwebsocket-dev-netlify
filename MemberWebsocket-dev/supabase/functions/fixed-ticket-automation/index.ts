@@ -34,7 +34,7 @@ function taipeiDate(): string {
 function dbClient(): SupabaseClient {
   const url = env("SUPABASE_URL");
   const key = env("SUPABASE_SERVICE_ROLE_KEY");
-  if (!url || !key) throw new ApiError(503, "SUPABASE_CONFIG_MISSING", "Supabase server 設定尚未完成。");
+  if (!url || !key) throw new ApiError(503, "SUPABASE_CONFIG_MISSING", "服務尚未完成設定，請聯絡管理員。");
   return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
 }
 
@@ -310,6 +310,7 @@ serveBusiness('fixed-ticket-automation',async (request: Request) => {
           .eq("id", current.data.id)
           .select("*")
           .single();
+        if (updated.error?.message.includes("EVENT_TICKET_TYPE_DISABLED")) throw new ApiError(403, "EVENT_TICKET_TYPE_DISABLED", "總管理員目前未開放此固定票券類型。");
         if (updated.error) throw new ApiError(500, "DATABASE_ERROR", "固定票券暫時無法儲存。");
         row = updated.data;
       } else {
@@ -319,6 +320,7 @@ serveBusiness('fixed-ticket-automation',async (request: Request) => {
           .insert({ ...patch, fixed_ticket_id: newId, created_by: identity.lineUserId, updated_by: identity.lineUserId })
           .select("*")
           .single();
+        if (inserted.error?.message.includes("EVENT_TICKET_TYPE_DISABLED")) throw new ApiError(403, "EVENT_TICKET_TYPE_DISABLED", "總管理員目前未開放此固定票券類型。");
         if (inserted.error) throw new ApiError(500, "DATABASE_ERROR", "固定票券暫時無法建立。");
         row = inserted.data;
       }

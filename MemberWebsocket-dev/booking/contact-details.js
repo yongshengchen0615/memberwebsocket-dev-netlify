@@ -9,6 +9,7 @@
   const REQUEST_TIMEOUT_MS = 15000;
   let cachedProfile = {};
   let latestBookings = [];
+  let historyMemberId = '';
   let editingBookingId = '';
 
   system.memberProfile = async function memberProfileWithBookingFields(config, idToken) {
@@ -23,18 +24,32 @@
     return cachedProfile;
   };
 
-  system.request = async function requestWithBookingContact(config, clientType, idToken, action, payload = {}) {
-    if (clientType !== 'member') return originalRequest(config, clientType, idToken, action, payload);
+  system.request = async function requestWithBookingContact(config, clientType, idToken, action, payload = {}, options) {
+    if (clientType !== 'member') return originalRequest(config, clientType, idToken, action, payload, options);
 
     if (action === 'user.booking.bootstrap') {
+      const assertScope = system.requestGuard?.(config);
       const result = await originalRequest(config, clientType, idToken, action, payload);
-      const bookings = Array.isArray(result?.bookings) ? result.bookings : [];
-      const contacts = bookings.length
-        ? await contactRequest(config, idToken, 'user.booking.contacts', { bookingIds: bookings.map((item) => item.bookingId) })
+      assertScope?.();
+      const rows = Array.isArray(result?.bookings) ? result.bookings : [];
+      const bookings = payload.activeHistory === true
+        ? rows.filter(item => ['pending','confirmed','no_show'].includes(item?.status)
+          && !(item.cancellationRequestedAt && !item.cancellationReviewedAt))
+        : rows;
+      // Retain confirmed no-show history without requesting contact fields
+      // for inactive records. Only the eligible rows use the existing lookup.
+      const contactBookings=payload.activeHistory===true
+        ? bookings.filter(item=>['pending','confirmed'].includes(item?.status)) : bookings;
+      const contacts = contactBookings.length
+        ? await contactRequest(config, idToken, 'user.booking.contacts', { bookingIds: contactBookings.map((item) => item.bookingId) })
         : { contacts: [] };
+      assertScope?.();
       const byId = new Map((contacts.contacts || []).map((item) => [item.bookingId, item]));
-      result.bookings = bookings.map((item) => ({ ...item, ...(byId.get(item.bookingId) || {}) }));
-      latestBookings = result.bookings;
+      result.bookings = bookings.map((item) => {
+        const contact = byId.get(item.bookingId) || {};
+        return { ...item, ...contact, contactPhone: window.BookingContactPhone.format(contact.contactPhone || item.contactPhone || '') };
+      });
+      if (payload.view !== 'day-history' && result.historyMode !== 'by-date') latestBookings = result.bookings;
       return result;
     }
 
@@ -42,6 +57,7 @@
       const contact = getContactPayload(true);
       const result = await contactRequest(config, idToken, action, { ...payload, ...contact });
       if (result?.booking) {
+        result.booking.contactPhone = window.BookingContactPhone.format(result.booking.contactPhone || '');
         latestBookings = [result.booking, ...latestBookings.filter((item) => item.bookingId !== result.booking.bookingId)];
       }
       return result;
@@ -55,8 +71,17 @@
       return result;
     }
 
-    return originalRequest(config, clientType, idToken, action, payload);
+    return originalRequest(config, clientType, idToken, action, payload, options);
   };
+
+  window.addEventListener('booking:member-loaded', event => {
+    const memberId = String(event.detail?.profile?.lineUserId || '');
+    if (historyMemberId && memberId !== historyMemberId) latestBookings = [];
+    historyMemberId = memberId;
+  });
+  window.addEventListener('booking:day-history-loaded', event => {
+    latestBookings = Array.isArray(event.detail?.bookings) ? event.detail.bookings : [];
+  });
 
   window.addEventListener('DOMContentLoaded', () => {
     const form = document.getElementById('bookingForm');
@@ -133,32 +158,20 @@
   }
 
   function getContactPayload(strict = false) {
-    const source = selectedSource();
-    if (source === 'member') {
-      if (strict && validateMemberContact()) throw clientError('BOOKING_CONTACT_INCOMPLETE', validateMemberContact());
-      return { contactSource: 'member' };
-    }
-    const surname = String(document.getElementById('bookingContactSurname')?.value || '').trim();
-    const salutation = String(document.getElementById('bookingContactSalutation')?.value || '').trim();
-    const phone = String(document.getElementById('bookingContactPhone')?.value || '').trim();
+    // Always use signed-in member contact.
     if (strict) {
-      const error = validateCustomContact(surname, salutation, phone);
-      if (error) throw clientError('INVALID_BOOKING_CONTACT', error);
+      const error = validateMemberContact();
+      if (error) throw clientError('BOOKING_CONTACT_INCOMPLETE', error);
     }
-    return { contactSource: 'custom', contactSurname: surname, contactSalutation: salutation, contactPhone: phone };
+    return { contactSource: 'member' };
   }
 
   function selectedSource() {
-    return String(document.querySelector('input[name="bookingContactSource"]:checked')?.value || 'member');
+    return 'member';
   }
 
   function validateContact() {
-    if (selectedSource() === 'member') return validateMemberContact();
-    return validateCustomContact(
-      String(document.getElementById('bookingContactSurname')?.value || '').trim(),
-      String(document.getElementById('bookingContactSalutation')?.value || '').trim(),
-      String(document.getElementById('bookingContactPhone')?.value || '').trim(),
-    );
+    return validateMemberContact();
   }
 
   function validateMemberContact() {
@@ -166,7 +179,7 @@
     const salutation = String(cachedProfile.salutation || '').trim();
     const phone = normalizePhone(cachedProfile.phone);
     if (!surname || !['mr', 'ms'].includes(salutation) || !/^\+?\d{8,15}$/.test(phone)) {
-      return '會員資料中的姓氏、稱謂或電話尚未完整，請先回會員卡補齊，或改選「本次重新填寫」。';
+      return '會員資料中的姓氏、稱謂或電話尚未完整，請先回會員卡補齊後再預約。';
     }
     return '';
   }
@@ -194,8 +207,8 @@
     if (!summary) return;
     const surname = String(cachedProfile.surname || '').trim();
     const label = salutationLabel(cachedProfile.salutation);
-    const phone = String(cachedProfile.phone || '').trim();
-    summary.textContent = surname && label && phone ? `${surname}${label}｜${phone}` : '會員預約資料尚未完整，可選擇本次重新填寫。';
+    const phone = window.BookingContactPhone.format(cachedProfile.phone);
+    summary.textContent = surname && label && phone ? `${surname}${label}｜${phone}` : '會員預約資料尚未完整，請回會員卡補齊。';
   }
 
   function setMemberContactMode() {
@@ -211,7 +224,7 @@
     if (source === 'custom') {
       setInputValue('bookingContactSurname', booking.contactSurname || '');
       setInputValue('bookingContactSalutation', booking.contactSalutation || '');
-      setInputValue('bookingContactPhone', booking.contactPhone || '');
+      setInputValue('bookingContactPhone', window.BookingContactPhone.format(booking.contactPhone || ''));
     }
     updateContactMode();
   }
@@ -222,7 +235,7 @@
       contactSurname: booking.contactSurname || '',
       contactSalutation: booking.contactSalutation || '',
       contactSalutationLabel: booking.contactSalutationLabel || salutationLabel(booking.contactSalutation),
-      contactPhone: booking.contactPhone || '',
+      contactPhone: window.BookingContactPhone.format(booking.contactPhone || ''),
     };
   }
 

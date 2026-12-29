@@ -28,17 +28,12 @@ test('member-facing surfaces load the shared membership milestone presenter', ()
   assert.doesNotMatch(source, /fetch\(|request\(|supabase/i);
 });
 
-test('booking progress presenter follows existing booking state without adding controls', () => {
+test('booking calendar is present without injecting the four-step progress presenter', () => {
   const html = read('booking/index.html');
-  const source = read('booking/booking-flow.js');
-
-  assert.match(html, /booking-flow\.js\?v=lumen-experience-20260924-1/);
-  assert.match(source, /booking:selection-changed/);
-  assert.match(source, /slot-button\.selected/);
-  assert.match(source, /bookingConfirmModal/);
-  assert.match(source, /appointmentPanel/);
-  assert.doesNotMatch(source, /createElement\(['"]button['"]\)/);
-  assert.doesNotMatch(source, /fetch\(|request\(|supabase/i);
+  assert.equal(html.includes('src="./booking-flow.js'), false);
+  assert.equal(html.includes('data-booking-flow'), false);
+  assert.ok(html.includes('id="calendarGrid"'));
+  assert.ok(html.includes('<span id="memberName">LINE 會員</span><button id="bookingAccessibleToggle"'));
 });
 
 test('experience layer provides operational hierarchy, milestones, ticket grammar and reduced motion', () => {

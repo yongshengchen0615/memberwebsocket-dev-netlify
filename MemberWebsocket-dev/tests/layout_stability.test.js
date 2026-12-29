@@ -6,11 +6,12 @@ const path = require('node:path');
 const root = path.join(__dirname, '..');
 const read = (relativePath) => fs.readFileSync(path.join(root, relativePath), 'utf8');
 
-test('tutorial opening brings the current target into view without repeated scrolling', () => {
+test('tutorial steps never force-scroll or steal the underlying page position', () => {
   const source = read('user-tour.js');
-  assert.match(source, /renderStep\(\{ scroll: true \}\)/);
-  assert.match(source, /if \(options\.scroll !== false\) target\.scrollIntoView/);
-  assert.match(source, /renderStep\(\{ scroll: false \}\)/);
+  assert.doesNotMatch(source, /scrollIntoView|window\.scrollTo|scrollBy/);
+  assert.match(source, /memberTourTitle\.focus\(\{ preventScroll: true \}\)/);
+  assert.match(source, /focusTarget\?\.focus\(\{ preventScroll: true \}\)/);
+  assert.match(source, /box\.bottom <= bounds\.top \|\| box\.top >= bounds\.bottom/);
 });
 
 test('admin booking layout styles are available before the booking loader runs', () => {

@@ -1,7 +1,8 @@
 import { businessEnv, businessContext, businessFetch as fetch } from './business-scope.ts';
 import { assertTenantIdentity } from './tenant-access.mjs';
 import { isVerifiedLineIdClaim } from './line-id-claims.mjs';
-export type ContractIdentity = { lineUserId: string; displayName: string; issuedAtMs: number };
+import { normalizeLinePictureUrl } from './line-profile-picture.mjs';
+export type ContractIdentity = { lineUserId: string; displayName: string; issuedAtMs: number; pictureUrl: string };
 
 type ErrorFactory = (status: number, code: string, message: string, details?: unknown) => Error;
 
@@ -51,6 +52,7 @@ export async function verifyLineIdTokenContract(args: {
   const identity = {
     lineUserId: sub,
     displayName: String(payload.name || "LINE 使用者").slice(0, 120),
+    pictureUrl: normalizeLinePictureUrl(payload.picture),
     issuedAtMs: iat * 1000,
   };
   try { assertTenantIdentity(businessContext(), identity); }
@@ -58,9 +60,9 @@ export async function verifyLineIdTokenContract(args: {
 
   const url = (businessEnv("SUPABASE_URL") || "").trim();
   const key = (businessEnv("SUPABASE_SERVICE_ROLE_KEY") || "").trim();
-  if (!url || !key) throw createError(503, "SUPABASE_CONFIG_MISSING", "Supabase server 設定尚未完成。");
+  if (!url || !key) throw createError(503, "SUPABASE_CONFIG_MISSING", "服務尚未完成設定，請聯絡管理員。");
 
-  const { createClient } = await import('./business-runtime.ts');
+  const { createClient, assertMemberPortalIdle } = await import('./business-runtime.ts');
   const supabase = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
   const [settingsResult, adminResult, memberResult, removalResult] = await Promise.all([
     supabase.from("test_mode_settings").select("maintenance_enabled,maintenance_message,maintenance_revoked_after").eq("id", true).maybeSingle(),
@@ -130,6 +132,11 @@ export async function verifyLineIdTokenContract(args: {
     }
   }
 
+  // Idle checks cannot supersede current member removal, maintenance,
+  // single-device revocation or verified tenant/channel authorization.
+  try{await assertMemberPortalIdle(identity,expectedChannelId);}
+  catch(error){const e=error as {status?:number;code?:string;message?:string};throw createError(e.status||503,e.code||'PORTAL_IDLE_UNAVAILABLE',e.message||'目前無法確認登入工作階段。');}
+
   return identity;
 }
 
@@ -165,12 +172,15 @@ export async function requireActiveAdminContract(args: {
     throw createError(403, "ADMIN_PENDING", "管理端帳號尚未授權。");
   }
 
-  if (identity.displayName && admin.display_name !== identity.displayName) {
-    await supabase.from("admins").update({
+  // A token without a real LINE name must not erase a previously known name.
+  // Cosmetic write failures must not falsely claim that persistence succeeded.
+  if (identity.displayName && !["LINE 使用者", "LINE 管理員"].includes(identity.displayName)
+    && admin.display_name !== identity.displayName) {
+    const updated = await supabase.from("admins").update({
       display_name: identity.displayName,
       updated_at: new Date().toISOString(),
     }).eq("id", admin.id);
-    admin.display_name = identity.displayName;
+    if (!updated.error) admin.display_name = identity.displayName;
   }
   return admin;
 }

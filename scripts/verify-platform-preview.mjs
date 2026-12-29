@@ -9,13 +9,20 @@ export const previewPages = [
   ['/admin/workspace.html', 'admin/workspace.html'], ['/member/', 'member/index.html'],
   ['/points/', 'points/index.html'], ['/event/', 'event/index.html'],
   ['/calendar/', 'calendar/index.html'], ['/booking/', 'booking/index.html'],
-  ['/booking/admin/', 'booking/admin/index.html'],
+  ['/booking/admin/', 'booking/admin/index.html'], ['/technician/', 'technician/index.html'],
+  ['/frontdesk/', 'frontdesk/index.html'], ['/frontdesk-shared/', 'frontdesk-shared/index.html'],
 ];
 export const previewAssets = [
   ['/platform/app.js', 'platform/app.js'], ['/config.json', 'config.json'],
   ['/config/config.json', 'config/config.json'],
   ['/booking/calendar-flow.js', 'booking/calendar-flow.js'],
+  ['/booking/app.js', 'booking/app.js'], ['/booking/group-booking.js', 'booking/group-booking.js'],
+  ['/admin/booking-panel.js', 'admin/booking-panel.js'], ['/admin/booking-panel-core.js', 'admin/booking-panel-core.js'],
   ['/booking/member-ui.js', 'booking/member-ui.js'], ['/version-badge.css', 'version-badge.css'],
+  ['/frontdesk/app.js', 'frontdesk/app.js'], ['/frontdesk-shared/app.js', 'frontdesk-shared/app.js'],
+  ['/frontdesk/tab-alert.js', 'frontdesk/tab-alert.js'],
+  ['/frontdesk/tab-alert-connection.js', 'frontdesk/tab-alert-connection.js'],
+  ['/technician/app.js', 'technician/app.js'], ['/admin/technician-portal-admin.js', 'admin/technician-portal-admin.js'],
   ['/admin/business-line-settings.js', 'admin/business-line-settings.js'],
   ['/admin/booking-risk.js', 'admin/booking-risk.js'], ['/points/point-transfer.js', 'points/point-transfer.js'],
   ['/member-system.js', 'member-system.js'],
@@ -151,7 +158,7 @@ export async function verifyPlatformPreview({
     await check(endpoint, { method: 'POST', redirect: 'error', headers: { Origin: origin, 'Content-Type': 'application/json' },
       // Match the handler's action-to-clientType contract before asserting missing-auth rejection.
       body: JSON.stringify({ action: new URL(endpoint).pathname.endsWith('/member-growth-api')
-        ? 'member.friend.list' : 'user.member.profile.save', clientType: 'member' }),
+        ? 'member.line.official-account' : 'user.member.profile.save', clientType: 'member' }),
     }, (response, body) => {
       let payload;
       try { payload = JSON.parse(body); } catch { throw new Error('member API authentication response must contain valid JSON'); }

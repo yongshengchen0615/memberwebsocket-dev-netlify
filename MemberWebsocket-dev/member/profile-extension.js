@@ -54,6 +54,7 @@
     const button = document.getElementById('saveProfileButton');
     if (button?.disabled) return;
     setSaving(true);
+    const finishFeedback=window.AsyncActionFeedback?.begin('正在儲存會員資料…');
     hideMessage();
 
     try {
@@ -73,7 +74,7 @@
         showMessage(error?.message || '會員資料暫時無法儲存，請稍後再試。');
         setSaving(false);
       }
-    }
+    } finally { finishFeedback?.(); }
   }
 
   async function openHonorificModal(event) {
@@ -144,6 +145,7 @@
 
     let uncertain = false;
     setModalSaving('honorific', true);
+    const finishFeedback=window.AsyncActionFeedback?.begin('正在儲存會員稱呼…');
     hideModalMessage('honorific');
     try {
       const result = await saveProfilePayload({ surname, salutation });
@@ -155,6 +157,7 @@
         ? '無法確認這次修改是否完成。請關閉視窗後重新整理確認；系統不會自動重送。'
         : error?.message || '稱呼暫時無法儲存，請稍後再試。');
     } finally {
+      finishFeedback?.();
       if (uncertain) setModalWriteUncertain('honorific');
       else setModalSaving('honorific', false);
     }
@@ -173,7 +176,12 @@
     const phone = phoneEditCandidate();
     const changed = phoneEditHasChanged(phone);
     const required = currentProfile?.phoneVerificationRequired === true;
+    window.MemberPhone?.markSmsRegions?.(document.getElementById('phoneEditCountryCode'), required, currentProfile?.phoneVerificationCountryCodes);
     document.getElementById('phoneEditVerification')?.classList.toggle('hidden', !required || !changed);
+    if (!phoneOtpSending) {
+      window.MemberPhone?.renderSmsCooldownButton?.(document.getElementById('phoneEditSendCodeButton'),
+        phoneOtpSentTo ? '重新發送驗證碼' : '發送新電話驗證碼');
+    }
     const status = document.getElementById('phoneEditStatusMessage');
     if (status) status.textContent = !required ? '' : changed
       ? '新電話必須重新完成簡訊認證，原電話不會提前變更。'
@@ -194,17 +202,21 @@
   }
 
   async function sendPhoneEditCode() {
-    if (phoneOtpSending) return;
+    if (phoneOtpSending || window.MemberPhone?.smsCooldownRemaining?.() > 0) return;
     const phone = phoneEditCandidate();
     if (!phone) return showModalMessage('phone', '請先填寫正確的手機號碼。');
     if (!phoneEditHasChanged(phone)) return showModalMessage('phone', '目前號碼未變更，不需要重複驗證。');
+    const smsError = window.MemberPhone?.smsValidationMessage?.(phone, currentProfile?.phoneVerificationCountryCodes);
+    if (smsError) return showModalMessage('phone', smsError);
     const button = document.getElementById('phoneEditSendCodeButton');
     const hint = document.getElementById('phoneEditVerificationMessage');
     phoneOtpSending = true;
+    const finishFeedback=window.AsyncActionFeedback?.begin('正在發送新電話驗證碼…');
     if (button) { button.disabled = true; button.textContent = '正在發送…'; }
     hideModalMessage('phone');
     try {
       const result = await requestProfile('user.member.phone.send', { phone });
+      if (result?.sent === true) window.MemberPhone?.rememberSmsCooldown?.(result.retryAfterSeconds);
       if (phoneEditCandidate() !== phone) {
         phoneOtpSentTo = '';
         if (hint) hint.textContent = '電話號碼已變更，請重新發送驗證碼。';
@@ -218,10 +230,15 @@
         document.getElementById('phoneEditCode')?.focus();
       }
     } catch (error) {
+      if (error?.code === 'PHONE_VERIFY_COOLDOWN') {
+        window.MemberPhone?.rememberSmsCooldown?.(error?.details?.retryAfterSeconds);
+      }
       showModalMessage('phone', error?.message || '簡訊暫時無法發送，請稍後再試。');
     } finally {
+      finishFeedback?.();
       phoneOtpSending = false;
-      if (button) { button.disabled = false; button.textContent = '重新發送驗證碼'; }
+      window.MemberPhone?.renderSmsCooldownButton?.(button,
+        phoneOtpSentTo ? '重新發送驗證碼' : '發送新電話驗證碼');
     }
   }
 
@@ -232,12 +249,15 @@
 
     const required = currentProfile?.phoneVerificationRequired === true;
     const otpCode = valueOf('phoneEditCode');
+    const smsError = required && window.MemberPhone?.smsValidationMessage?.(phone, currentProfile?.phoneVerificationCountryCodes);
+    if (smsError) return showModalMessage('phone', smsError);
     if (required && (phoneOtpSentTo !== phone || !/^[0-9]{6}$/.test(otpCode))) {
       return showModalMessage('phone', '請先發送新電話的簡訊驗證碼，並輸入收到的 6 位數驗證碼。');
     }
 
     let uncertain = false;
     setModalSaving('phone', true);
+    const finishFeedback=window.AsyncActionFeedback?.begin('正在更新會員聯絡電話…');
     hideModalMessage('phone');
     try {
       const result = await saveProfilePayload({ phone, ...(required ? { otpCode } : {}) });
@@ -249,6 +269,7 @@
         ? '無法確認新電話是否已儲存，請重新整理會員資料確認；系統不會自動重送。'
         : error?.message || '電話暫時無法儲存，請稍後再試。');
     } finally {
+      finishFeedback?.();
       if (uncertain) setModalWriteUncertain('phone');
       else setModalSaving('phone', false);
     }
@@ -318,7 +339,7 @@
     const honorificDisplay = document.getElementById('memberHonorificName');
     const phoneDisplay = document.getElementById('memberPhone');
     if (honorificDisplay) honorificDisplay.textContent = honorificName || '未填寫';
-    if (phoneDisplay) phoneDisplay.textContent = phone || '未填寫';
+    if (phoneDisplay) phoneDisplay.textContent = (window.BookingContactPhone?.format(phone) ?? phone) || '未填寫';
   }
 
   function setModalSaving(type, saving) {

@@ -1,0 +1,59 @@
+/* These three authorization pages only inherit appearance; their existing
+   sign-in, verification, retry and hidden-action states remain unchanged. */
+.line-auth-standalone,
+html[data-theme] body.line-auth-standalone {
+  margin: 0;
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: max(16px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px))
+    max(24px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
+  background: var(--theme-bg);
+  color: var(--theme-text);
+  font: 1rem/1.65 system-ui, -apple-system, "Noto Sans TC", sans-serif;
+}
+.line-auth-standalone *, .line-auth-standalone *::before, .line-auth-standalone *::after { box-sizing: border-box; }
+.line-auth-standalone main {
+  width: min(100%, 540px);
+  min-width: 0;
+  margin: clamp(0px, 5vh, 40px) auto 0;
+  padding: clamp(16px, 5vw, 28px);
+  border: 1px solid var(--theme-border);
+  border-radius: 16px;
+  background: var(--theme-surface-raised);
+  box-shadow: var(--theme-shadow);
+  overflow-wrap: anywhere;
+}
+.line-auth-standalone h1 { margin: 0 0 14px; font-size: 1.35rem; line-height: 1.4; }
+.line-auth-standalone p { color: var(--theme-text); overflow-wrap: anywhere; }
+.line-auth-standalone [role="status"] { color: var(--theme-text-muted); }
+.line-auth-standalone button, .line-auth-standalone a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  min-height: 44px;
+  margin: 4px 6px 4px 0;
+  padding: 8px 14px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: var(--ui-primary);
+  color: var(--ui-primary-contrast);
+  font: inherit;
+  font-weight: 650;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+}
+.line-auth-standalone #revokeBinding {
+  background: var(--theme-danger-soft);
+  color: var(--theme-danger-text);
+  border-color: var(--theme-danger-text);
+}
+.line-auth-standalone button:disabled { opacity: .55; cursor: default; }
+.line-auth-standalone button:focus-visible, .line-auth-standalone a:focus-visible {
+  outline: 3px solid var(--theme-focus-ring);
+  outline-offset: 2px;
+}
+.line-auth-standalone [hidden] { display: none !important; }

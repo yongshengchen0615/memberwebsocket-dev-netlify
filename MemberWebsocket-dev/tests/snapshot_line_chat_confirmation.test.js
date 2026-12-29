@@ -50,9 +50,9 @@ test('LINE failure or missing LIFF send hook does not throw or re-finalize the s
 
 test('chat send occurs only after finalized receipt and skips idempotent replays', () => {
   assert.match(receiptSource, /const finalized = await window\.BookingSystem\.request\([\s\S]*?'user\.booking\.receipt\.finalize'/);
-  assert.match(receiptSource, /submitted = true;\s*let chatResult = null;\s*if \(state\.accessible && finalized\.alreadyApplied !== true\)/);
-  assert.match(receiptSource, /chatResult = await sendSnapshotConfirmationChatMessage\(\s*String\(finalized\.receiptId \|\| prepared\.receiptId \|\| ''\), selectedBenefits\.length/);
-  assert.match(receiptSource, /booking:accessible-receipt-submitted[\s\S]*?chatResult/);
+  assert.match(receiptSource, /const chatPending = accessible && finalized\.alreadyApplied !== true/);
+  assert.match(receiptSource, /submitted = true;[\s\S]*?closeModal\(\);[\s\S]*?booking:accessible-receipt-submitted[\s\S]*?if \(chatPending\) \{\s*void sendSnapshotConfirmationChatMessage\(receiptId, selectedBenefits\.length\)/);
+  assert.match(receiptSource, /booking:accessible-receipt-chat-result[\s\S]*?chatResult/);
   assert.match(accessibleSource, /chatResult\?\.sent === true/);
   assert.match(accessibleSource, /chatResult\?\.reason === 'not_in_line_chat'/);
   assert.match(accessibleSource, /lastChatFeedback\?\.receiptId === String\(latest\.receiptId \|\| ''\)/);

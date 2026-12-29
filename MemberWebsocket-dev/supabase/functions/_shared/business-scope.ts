@@ -3,11 +3,20 @@ import { notificationToken } from './notification-routes.mjs';
 type Context=Record<string,any>;
 export const scope=new AsyncLocalStorage<Context>();
 export const businessContext=()=>scope.getStore();
+/** Read tenant branding only from the verified server-side routing context. */
+export function memberSystemFooter(tenant:Context|undefined=scope.getStore()):string {
+  const value=String(tenant?.site_title || tenant?.name || '')
+    .replace(/[\u0000-\u001f\u007f]/g,'').trim();
+  const brand=Array.from(value).slice(0,60).join('');
+  return brand ? brand+' 會員系統' : '會員系統';
+}
 export const rawEnv=(name:string)=>(Deno.env.get(name)||'').trim();
 export function businessEnv(name:string):string|undefined {
  if(name==='ALLOWED_ORIGINS')return [rawEnv(name)||'https://yongshengchen0615.github.io','https://integrated-marketing-platform--memberwebsocket-dev-netlify.netlify.app','https://platform--memberwebsocket-dev-netlify.netlify.app'].join(',');
  const c=scope.getStore();if(!c)return Deno.env.get(name);
- if(name==='LINE_ADMIN_CHANNEL_ID')return (c.adminCustomLineReady??c.customLineReady)?c.line_config?.adminChannelId||rawEnv(name)||'2010791619':rawEnv(name)||'2010791619';
+ // The admin audience is server-assigned after successful LINE verification.
+ // An existing pinned-channel session can still recover a failed migration.
+ if(name==='LINE_ADMIN_CHANNEL_ID')return c.verifiedAdminChannelId||rawEnv(name)||'2010791619';
  if(/^LINE_(MEMBER|POINTS|EVENT|CALENDAR|BOOKING)_CHANNEL_ID$/.test(name))return c.customLineReady?c.line_config?.memberChannelId||Deno.env.get(name):Deno.env.get(name);
  if(/^LINE_.*(ACCESS_TOKEN|CHANNEL_SECRET)$/.test(name))return /SECRET$/.test(name)?c.credentials?.channelSecret||'':notificationToken(c,/BOOKING_ADMIN/.test(name)?'admin':'member');
  const liff=name.match(/^LINE_(MEMBER|POINTS|EVENT|CALENDAR|BOOKING)_LIFF_ID$/);

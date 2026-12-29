@@ -1,17 +1,18 @@
-#bookingPanel .booking-admin-heading{align-items:flex-start}#bookingPanel .booking-admin-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:0 0 18px}#bookingPanel .booking-admin-stats>div{display:grid;gap:3px;padding:16px;border:1px solid rgba(23,53,46,.1);border-radius:15px;background:var(--theme-surface-raised,#fffdf8)}#bookingPanel .booking-admin-stats span{color:var(--theme-text-muted,#6e7c75);font-size:12px;font-weight:800}#bookingPanel .booking-admin-stats strong{font-size:28px;letter-spacing:-.04em}#bookingPanel .booking-admin-stats small{color:var(--theme-text-muted,#87918c)}#bookingPanel .booking-admin-workspace{display:grid;grid-template-columns:minmax(300px,.9fr) minmax(360px,1.1fr);gap:16px;align-items:start}#bookingPanel .booking-admin-card{padding:18px;border:1px solid rgba(23,53,46,.1);border-radius:18px;background:var(--theme-surface-raised,#fffdf8)}#bookingPanel .booking-admin-hours-card{margin-bottom:16px}#bookingPanel .booking-admin-section-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;margin-bottom:16px}#bookingPanel .booking-admin-section-heading h3{margin:0;font-size:22px;letter-spacing:-.03em}#bookingPanel .booking-admin-section-heading p:not(.kicker){margin:6px 0 0;color:var(--theme-text-muted,#718078);line-height:1.55}#bookingPanel .booking-admin-form{display:grid;gap:13px}#bookingPanel .booking-admin-form>label,#bookingPanel .booking-admin-form-grid>label,#bookingPanel .booking-admin-note-field{display:grid;gap:7px;color:var(--theme-text,#31483f);font-size:13px;font-weight:800}#bookingPanel .booking-admin-form input,#bookingPanel .booking-admin-form select,#bookingPanel .booking-admin-form textarea,#bookingPanel .booking-admin-note-field textarea,.booking-admin-modal .booking-admin-form input,.booking-admin-modal .booking-admin-form select,.booking-admin-modal .booking-admin-form textarea{width:100%;min-height:44px;border:1px solid rgba(23,53,46,.16);border-radius:11px;background:var(--theme-surface-raised,#fff);padding:10px 12px;font:inherit;font-size:16px;color:var(--theme-text,#17352e)}#bookingPanel .booking-admin-form textarea,#bookingPanel .booking-admin-note-field textarea,.booking-admin-modal .booking-admin-form textarea{resize:vertical;line-height:1.5}#bookingPanel .booking-admin-form input:focus,#bookingPanel .booking-admin-form textarea:focus,#bookingPanel .booking-admin-note-field textarea:focus,.booking-admin-modal .booking-admin-form input:focus,.booking-admin-modal .booking-admin-form textarea:focus{outline:0;border-color:#df6b4d;box-shadow:0 0 0 3px rgba(223,107,77,.13)}#bookingPanel .booking-admin-form-grid,.booking-admin-modal .booking-admin-form-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}#bookingPanel .booking-admin-form label small,.booking-admin-modal .booking-admin-form label small{color:var(--theme-text-muted,#7d8983);font-weight:500;line-height:1.5}#bookingPanel .booking-admin-settings-form{max-width:640px}#bookingPanel .booking-admin-inline-actions{display:flex;justify-content:flex-end}#bookingPanel .booking-admin-toggle,.booking-admin-modal .booking-admin-toggle{display:flex!important;align-items:flex-start;gap:10px;padding:12px;border-radius:12px;background:var(--theme-surface-muted,#f3f6f2)}#bookingPanel .booking-admin-toggle>input,.booking-admin-modal .booking-admin-toggle>input{width:auto;min-height:auto;margin-top:3px}#bookingPanel .booking-admin-toggle>span,.booking-admin-modal .booking-admin-toggle>span{display:grid;gap:3px}#bookingPanel .booking-admin-list-heading{display:flex;justify-content:space-between;align-items:center;margin:18px 0 8px;padding-top:16px;border-top:1px solid rgba(23,53,46,.09)}#bookingPanel .booking-admin-service-list{display:grid;gap:8px}#bookingPanel .booking-admin-service-row{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;width:100%;padding:12px;border:1px solid rgba(23,53,46,.11);border-radius:12px;background:var(--theme-surface-raised,#fff);color:var(--theme-text,#17352e);text-align:left;cursor:pointer}#bookingPanel .booking-admin-service-row>span:first-child{display:grid;gap:4px;min-width:0}#bookingPanel .booking-admin-service-row strong{font-size:14px}#bookingPanel .booking-admin-service-row small{color:var(--theme-text-muted,#738079);line-height:1.45}#bookingPanel .booking-admin-service-row.inactive{opacity:.65}#bookingPanel .booking-admin-service-status,#bookingPanel .booking-admin-status{display:inline-flex;align-items:center;justify-content:center;white-space:nowrap;padding:5px 8px;border-radius:999px;font-size:11px;font-weight:850}#bookingPanel .booking-admin-service-status.active,#bookingPanel .booking-admin-status.status-confirmed,#bookingPanel .booking-admin-status.status-completed{background:var(--theme-positive-soft,#eaf6ed);color:var(--theme-positive-text,#2d6941)}#bookingPanel .booking-admin-service-status.inactive,#bookingPanel .booking-admin-status.status-rejected,#bookingPanel .booking-admin-status.status-cancelled{background:var(--theme-surface-muted,#f0efeb);color:var(--theme-text-subtle,#77766f)}#bookingPanel .booking-admin-status.status-pending{background:var(--theme-warning-soft,#fff4d9);color:var(--theme-warning-text,#876117)}#bookingPanel .booking-admin-filter{display:flex;gap:7px;flex-wrap:wrap;margin-bottom:12px}#bookingPanel .booking-admin-filter-button{border:1px solid rgba(23,53,46,.12);border-radius:999px;background:var(--theme-surface-raised,#fff);padding:7px 11px;color:var(--theme-text-muted,#53665d);font:inherit;font-size:12px;font-weight:800;cursor:pointer}#bookingPanel .booking-admin-filter-button.active{background:#17352e;color:#fff;border-color:var(--theme-text,#17352e)}#bookingPanel .booking-admin-queue{display:grid;gap:10px}#bookingPanel .booking-admin-booking{padding:14px;border:1px solid rgba(23,53,46,.1);border-radius:14px;background:var(--theme-surface-raised,#fff)}#bookingPanel .booking-admin-booking-heading{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}#bookingPanel .booking-admin-booking-heading>div{display:grid;gap:3px}#bookingPanel .booking-admin-booking-heading small{color:var(--theme-text-muted,#7a8780)}#bookingPanel .booking-admin-booking h4{margin:12px 0 4px;font-size:16px}#bookingPanel .booking-admin-time,#bookingPanel .booking-admin-note{margin:4px 0 0;color:var(--theme-text-muted,#65756d);font-size:13px;line-height:1.5}#bookingPanel .booking-admin-note.admin{color:var(--theme-accent,#965d45)}#bookingPanel .booking-admin-item-list{margin:8px 0 0;padding-left:20px;color:var(--theme-text-muted,#65756d);font-size:13px;line-height:1.7}#bookingPanel .booking-admin-note-field{margin-top:11px}#bookingPanel .booking-admin-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-top:10px}#bookingTab .booking-nav-count{display:inline-flex;flex:0 0 auto;align-items:center;justify-content:center;min-width:20px;min-height:20px;margin-inline-start:6px;padding:0 6px;border-radius:999px;background:var(--theme-accent,#df6b4d);color:#fff;font-size:11px;font-weight:900;font-variant-numeric:tabular-nums;line-height:1}#bookingTab .booking-nav-count[hidden]{display:none}.booking-admin-modal{position:fixed;inset:0;z-index:1200;display:grid;place-items:center;padding:20px;background:rgba(13,29,24,.5);backdrop-filter:blur(3px)}.booking-admin-modal.hidden{display:none!important}.booking-admin-modal-card{width:min(100%,620px);max-height:min(88vh,780px);overflow:auto;padding:22px;border-radius:20px;background:var(--theme-surface-raised,#fffdf8);box-shadow:0 28px 80px rgba(13,29,24,.26)}.booking-admin-modal-heading{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;margin-bottom:18px}.booking-admin-modal-heading h2{margin:0;font-size:28px;letter-spacing:-.04em}.booking-admin-modal-close{display:grid;place-items:center;width:40px;height:40px;border:1px solid rgba(23,53,46,.14);border-radius:50%;background:var(--theme-surface-raised,#fff);color:var(--theme-text,#17352e);font-size:24px;cursor:pointer}.booking-admin-modal .booking-admin-form{display:grid;gap:13px}.booking-admin-modal .booking-admin-form>label,.booking-admin-modal .booking-admin-form-grid>label{display:grid;gap:7px;color:var(--theme-text,#31483f);font-size:13px;font-weight:800}.booking-admin-modal-actions{display:flex;justify-content:flex-end;gap:9px;margin-top:4px}@media(max-width:900px){#bookingPanel .booking-admin-workspace{grid-template-columns:1fr}}@media(max-width:640px){#bookingPanel .booking-admin-stats{grid-template-columns:1fr 1fr}#bookingPanel .booking-admin-stats>div:first-child{grid-column:1/-1}#bookingPanel .booking-admin-form-grid,.booking-admin-modal .booking-admin-form-grid{grid-template-columns:1fr}#bookingPanel .booking-admin-section-heading{display:grid}#bookingPanel .booking-admin-section-heading .button{width:100%}#bookingPanel .booking-admin-actions{display:grid;grid-template-columns:1fr}#bookingPanel .booking-admin-actions .button{width:100%}#bookingPanel .booking-admin-inline-actions .button{width:100%}.booking-admin-modal{align-items:end;padding:10px}.booking-admin-modal-card{width:100%;max-height:92vh;border-radius:20px 20px 14px 14px;padding:18px}.booking-admin-modal-actions{display:grid;grid-template-columns:1fr 1fr}.booking-admin-modal-actions .button{width:100%}}@media(max-width:420px){#bookingPanel .booking-admin-stats{grid-template-columns:1fr}#bookingPanel .booking-admin-stats>div:first-child{grid-column:auto}.booking-admin-modal-actions{grid-template-columns:1fr}}#bookingPanel .booking-admin-hours-card{display:flex;flex-direction:column}#bookingPanel .booking-admin-hours-card>.booking-admin-section-heading{order:1}#bookingPanel .booking-admin-hours-card>.booking-admin-settings-form{display:contents}#bookingPanel .booking-admin-hours-card .booking-admin-global-settings-grid{order:2;max-width:640px;width:100%}#bookingPanel .booking-admin-hours-card #bookingAdminSettingsMessage{order:3;max-width:640px;width:100%}#bookingPanel .booking-admin-hours-card>.booking-admin-list-heading{order:4}#bookingPanel .booking-admin-hours-card>#bookingAdminTypeMessage{order:5}#bookingPanel .booking-admin-hours-card>#bookingAdminTypeList{order:6}#bookingPanel .booking-admin-hours-card>#bookingAdminTypeEmpty{order:7}#bookingPanel .booking-admin-hours-card .booking-admin-inline-actions{order:8;margin-top:16px;padding-top:16px;border-top:1px solid rgba(23,53,46,.09)}
+#bookingPanel .booking-admin-heading{align-items:flex-start}#bookingPanel .booking-admin-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:0 0 18px}#bookingPanel .booking-admin-stats>div{display:grid;gap:3px;padding:16px;border:1px solid rgba(23,53,46,.1);border-radius:15px;background:var(--theme-surface-raised,#fffdf8)}#bookingPanel .booking-admin-stats span{color:var(--theme-text-muted,#6e7c75);font-size:12px;font-weight:800}#bookingPanel .booking-admin-stats strong{font-size:28px;letter-spacing:-.04em}#bookingPanel .booking-admin-stats small{color:var(--theme-text-muted,#87918c)}#bookingPanel .booking-admin-workspace{display:grid;grid-template-columns:minmax(300px,.9fr) minmax(360px,1.1fr);gap:16px;align-items:start}#technicianRosterRoot .booking-admin-card,#bookingPanel .booking-admin-card{padding:18px;border:1px solid rgba(23,53,46,.1);border-radius:18px;background:var(--theme-surface-raised,#fffdf8)}#bookingPanel .booking-admin-hours-card{margin-bottom:16px}#technicianRosterRoot .booking-admin-section-heading,#bookingPanel .booking-admin-section-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;margin-bottom:16px}#technicianRosterRoot .booking-admin-section-heading h3,#bookingPanel .booking-admin-section-heading h3{margin:0;font-size:22px;letter-spacing:-.03em}#technicianRosterRoot .booking-admin-section-heading p:not(.kicker),#bookingPanel .booking-admin-section-heading p:not(.kicker){margin:6px 0 0;color:var(--theme-text-muted,#718078);line-height:1.55}#technicianRosterRoot .booking-admin-form,#bookingPanel .booking-admin-form{display:grid;gap:13px}#technicianRosterRoot .booking-admin-form>label,#bookingPanel .booking-admin-form>label,#technicianRosterRoot .booking-admin-form-grid>label,#bookingPanel .booking-admin-form-grid>label,#technicianRosterRoot .booking-admin-note-field,#bookingPanel .booking-admin-note-field{display:grid;gap:7px;color:var(--theme-text,#31483f);font-size:13px;font-weight:800}#technicianRosterRoot .booking-admin-form input,#bookingPanel .booking-admin-form input,#technicianRosterRoot .booking-admin-form select,#bookingPanel .booking-admin-form select,#technicianRosterRoot .booking-admin-form textarea,#bookingPanel .booking-admin-form textarea,#technicianRosterRoot .booking-admin-note-field textarea,#bookingPanel .booking-admin-note-field textarea,.booking-admin-modal .booking-admin-form input,.booking-admin-modal .booking-admin-form select,.booking-admin-modal .booking-admin-form textarea{width:100%;min-height:44px;border:1px solid rgba(23,53,46,.16);border-radius:11px;background:var(--theme-surface-raised,#fff);padding:10px 12px;font:inherit;font-size:16px;color:var(--theme-text,#17352e)}#technicianRosterRoot .booking-admin-form textarea,#bookingPanel .booking-admin-form textarea,#technicianRosterRoot .booking-admin-note-field textarea,#bookingPanel .booking-admin-note-field textarea,.booking-admin-modal .booking-admin-form textarea{resize:vertical;line-height:1.5}#technicianRosterRoot .booking-admin-form input:focus,#bookingPanel .booking-admin-form input:focus,#technicianRosterRoot .booking-admin-form textarea:focus,#bookingPanel .booking-admin-form textarea:focus,#technicianRosterRoot .booking-admin-note-field textarea:focus,#bookingPanel .booking-admin-note-field textarea:focus,.booking-admin-modal .booking-admin-form input:focus,.booking-admin-modal .booking-admin-form textarea:focus{outline:0;border-color:#df6b4d;box-shadow:0 0 0 3px rgba(223,107,77,.13)}#technicianRosterRoot .booking-admin-form-grid,#bookingPanel .booking-admin-form-grid,.booking-admin-modal .booking-admin-form-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}#technicianRosterRoot .booking-admin-form label small,#bookingPanel .booking-admin-form label small,.booking-admin-modal .booking-admin-form label small{color:var(--theme-text-muted,#7d8983);font-weight:500;line-height:1.5}#bookingPanel .booking-admin-settings-form{max-width:640px}#technicianRosterRoot .booking-admin-inline-actions,#bookingPanel .booking-admin-inline-actions{display:flex;justify-content:flex-end}#technicianRosterRoot .booking-admin-toggle,#bookingPanel .booking-admin-toggle,.booking-admin-modal .booking-admin-toggle{display:flex!important;align-items:flex-start;gap:10px;padding:12px;border-radius:12px;background:var(--theme-surface-muted,#f3f6f2)}#technicianRosterRoot .booking-admin-toggle>input,#bookingPanel .booking-admin-toggle>input,.booking-admin-modal .booking-admin-toggle>input{width:auto;min-height:auto;margin-top:3px}#technicianRosterRoot .booking-admin-toggle>span,#bookingPanel .booking-admin-toggle>span,.booking-admin-modal .booking-admin-toggle>span{display:grid;gap:3px}#technicianRosterRoot .booking-admin-list-heading,#bookingPanel .booking-admin-list-heading{display:flex;justify-content:space-between;align-items:center;margin:18px 0 8px;padding-top:16px;border-top:1px solid rgba(23,53,46,.09)}#technicianRosterRoot .booking-admin-service-list,#bookingPanel .booking-admin-service-list{display:grid;gap:8px}#technicianRosterRoot .booking-admin-service-row,#bookingPanel .booking-admin-service-row{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;width:100%;padding:12px;border:1px solid rgba(23,53,46,.11);border-radius:12px;background:var(--theme-surface-raised,#fff);color:var(--theme-text,#17352e);text-align:left;cursor:pointer}#technicianRosterRoot .booking-admin-service-row>span:first-child,#bookingPanel .booking-admin-service-row>span:first-child{display:grid;gap:4px;min-width:0}#technicianRosterRoot .booking-admin-service-row strong,#bookingPanel .booking-admin-service-row strong{font-size:14px}#technicianRosterRoot .booking-admin-service-row small,#bookingPanel .booking-admin-service-row small{color:var(--theme-text-muted,#738079);line-height:1.45}#technicianRosterRoot .booking-admin-service-row.inactive,#bookingPanel .booking-admin-service-row.inactive{opacity:.65}#technicianRosterRoot .booking-admin-service-status,#bookingPanel .booking-admin-service-status,#bookingPanel .booking-admin-status{display:inline-flex;align-items:center;justify-content:center;white-space:nowrap;padding:5px 8px;border-radius:999px;font-size:11px;font-weight:850}#technicianRosterRoot .booking-admin-service-status.active,#bookingPanel .booking-admin-service-status.active,#bookingPanel .booking-admin-status.status-confirmed,#bookingPanel .booking-admin-status.status-completed{background:var(--theme-positive-soft,#eaf6ed);color:var(--theme-positive-text,#2d6941)}#technicianRosterRoot .booking-admin-service-status.inactive,#bookingPanel .booking-admin-service-status.inactive,#bookingPanel .booking-admin-status.status-rejected,#bookingPanel .booking-admin-status.status-cancelled{background:var(--theme-surface-muted,#f0efeb);color:var(--theme-text-subtle,#77766f)}#bookingPanel .booking-admin-status.status-pending{background:var(--theme-warning-soft,#fff4d9);color:var(--theme-warning-text,#876117)}#technicianRosterRoot .booking-admin-filter,#bookingPanel .booking-admin-filter{display:flex;gap:7px;flex-wrap:wrap;margin-bottom:12px}#technicianRosterRoot .booking-admin-filter-button,#bookingPanel .booking-admin-filter-button{border:1px solid rgba(23,53,46,.12);border-radius:999px;background:var(--theme-surface-raised,#fff);padding:7px 11px;color:var(--theme-text-muted,#53665d);font:inherit;font-size:12px;font-weight:800;cursor:pointer}#technicianRosterRoot .booking-admin-filter-button.active,#bookingPanel .booking-admin-filter-button.active{background:#17352e;color:#fff;border-color:var(--theme-text,#17352e)}#bookingPanel .booking-admin-queue{display:grid;gap:10px}#bookingPanel .booking-admin-booking{padding:14px;border:1px solid rgba(23,53,46,.1);border-radius:14px;background:var(--theme-surface-raised,#fff)}#bookingPanel .booking-admin-booking-heading{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}#bookingPanel .booking-admin-booking-heading>div{display:grid;gap:3px}#bookingPanel .booking-admin-booking-heading small{color:var(--theme-text-muted,#7a8780)}#bookingPanel .booking-admin-booking h4{margin:12px 0 4px;font-size:16px}#bookingPanel .booking-admin-time,#bookingPanel .booking-admin-note{margin:4px 0 0;color:var(--theme-text-muted,#65756d);font-size:13px;line-height:1.5}#bookingPanel .booking-admin-note.admin{color:var(--theme-accent,#965d45)}#bookingPanel .booking-admin-item-list{margin:8px 0 0;padding-left:20px;color:var(--theme-text-muted,#65756d);font-size:13px;line-height:1.7}#technicianRosterRoot .booking-admin-note-field,#bookingPanel .booking-admin-note-field{margin-top:11px}#technicianRosterRoot .booking-admin-actions,#bookingPanel .booking-admin-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-top:10px}#technicianTab .booking-nav-count,#bookingTab .booking-nav-count{display:inline-flex;flex:0 0 auto;align-items:center;justify-content:center;min-width:20px;min-height:20px;margin-inline-start:6px;padding:0 6px;border-radius:999px;background:var(--theme-accent,#df6b4d);color:#fff;font-size:11px;font-weight:900;font-variant-numeric:tabular-nums;line-height:1}#technicianTab .booking-nav-count[hidden],#bookingTab .booking-nav-count[hidden]{display:none}.booking-admin-modal{position:fixed;inset:0;z-index:1200;display:grid;place-items:center;padding:20px;background:rgba(13,29,24,.5);backdrop-filter:blur(3px)}.booking-admin-modal.hidden{display:none!important}.booking-admin-modal-card{width:min(100%,620px);max-height:min(88vh,780px);overflow:auto;padding:22px;border-radius:20px;background:var(--theme-surface-raised,#fffdf8);box-shadow:0 28px 80px rgba(13,29,24,.26)}.booking-admin-modal-heading{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;margin-bottom:18px}.booking-admin-modal-heading h2{margin:0;font-size:28px;letter-spacing:-.04em}.booking-admin-modal-close{display:grid;place-items:center;width:40px;height:40px;border:1px solid rgba(23,53,46,.14);border-radius:50%;background:var(--theme-surface-raised,#fff);color:var(--theme-text,#17352e);font-size:24px;cursor:pointer}.booking-admin-modal .booking-admin-form{display:grid;gap:13px}.booking-admin-modal .booking-admin-form>label,.booking-admin-modal .booking-admin-form-grid>label{display:grid;gap:7px;color:var(--theme-text,#31483f);font-size:13px;font-weight:800}.booking-admin-modal-actions{display:flex;justify-content:flex-end;gap:9px;margin-top:4px}@media(max-width:900px){#bookingPanel .booking-admin-workspace{grid-template-columns:1fr}}@media(max-width:640px){#bookingPanel .booking-admin-stats{grid-template-columns:1fr 1fr}#bookingPanel .booking-admin-stats>div:first-child{grid-column:1/-1}#technicianRosterRoot .booking-admin-form-grid,#bookingPanel .booking-admin-form-grid,.booking-admin-modal .booking-admin-form-grid{grid-template-columns:1fr}#technicianRosterRoot .booking-admin-section-heading,#bookingPanel .booking-admin-section-heading{display:grid}#technicianRosterRoot .booking-admin-section-heading .button,#bookingPanel .booking-admin-section-heading .button{width:100%}#technicianRosterRoot .booking-admin-actions,#bookingPanel .booking-admin-actions{display:grid;grid-template-columns:1fr}#technicianRosterRoot .booking-admin-actions .button,#bookingPanel .booking-admin-actions .button{width:100%}#technicianRosterRoot .booking-admin-inline-actions .button,#bookingPanel .booking-admin-inline-actions .button{width:100%}.booking-admin-modal{align-items:end;padding:10px}.booking-admin-modal-card{width:100%;max-height:92vh;border-radius:20px 20px 14px 14px;padding:18px}.booking-admin-modal-actions{display:grid;grid-template-columns:1fr 1fr}.booking-admin-modal-actions .button{width:100%}}@media(max-width:420px){#bookingPanel .booking-admin-stats{grid-template-columns:1fr}#bookingPanel .booking-admin-stats>div:first-child{grid-column:auto}.booking-admin-modal-actions{grid-template-columns:1fr}}#bookingPanel .booking-admin-hours-card{display:flex;flex-direction:column}#bookingPanel .booking-admin-hours-card>.booking-admin-section-heading{order:1}#bookingPanel .booking-admin-hours-card>.booking-admin-settings-form{display:contents}#bookingPanel .booking-admin-hours-card .booking-admin-global-settings-grid{order:2;max-width:640px;width:100%}#bookingPanel .booking-admin-hours-card #bookingAdminSettingsMessage{order:3;max-width:640px;width:100%}#bookingPanel .booking-admin-hours-card>.booking-admin-list-heading{order:4}#bookingPanel .booking-admin-hours-card>#bookingAdminTypeMessage{order:5}#bookingPanel .booking-admin-hours-card>#bookingAdminTypeList{order:6}#bookingPanel .booking-admin-hours-card>#bookingAdminTypeEmpty{order:7}#bookingPanel .booking-admin-hours-card .booking-admin-inline-actions{order:8;margin-top:16px;padding-top:16px;border-top:1px solid rgba(23,53,46,.09)}
 /* booking admin five-tab layout 20261023 */
-#bookingPanel .booking-admin-subtabs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:0 0 16px;padding:6px;border:1px solid rgba(23,53,46,.09);border-radius:15px;background:var(--theme-surface-muted,#f3f6f2)}
-#bookingPanel .booking-admin-subtabs .booking-admin-filter-button{width:100%;min-height:42px;border-radius:11px;background:transparent;padding:9px 12px}
-#bookingPanel .booking-admin-subtabs .booking-admin-filter-button.active{background:#17352e;box-shadow:0 3px 10px rgba(23,53,46,.12)}
-#bookingPanel .booking-admin-subtab-panels>.booking-admin-card{margin:0}
+#technicianRosterRoot .booking-admin-subtabs,#bookingPanel .booking-admin-subtabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:0 0 16px;padding:6px;border:1px solid rgba(23,53,46,.09);border-radius:15px;background:var(--theme-surface-muted,#f3f6f2)}
+#technicianRosterRoot .booking-admin-technician-subtabs{grid-template-columns:repeat(2,minmax(0,1fr))}
+#technicianRosterRoot .booking-admin-subtabs .booking-admin-filter-button,#bookingPanel .booking-admin-subtabs .booking-admin-filter-button{width:100%;min-height:42px;border-radius:11px;background:transparent;padding:9px 12px}
+#technicianRosterRoot .booking-admin-subtabs .booking-admin-filter-button.active,#bookingPanel .booking-admin-subtabs .booking-admin-filter-button.active{background:#17352e;box-shadow:0 3px 10px rgba(23,53,46,.12)}
+#technicianRosterRoot .booking-admin-subtab-panels>.booking-admin-card,#bookingPanel .booking-admin-subtab-panels>.booking-admin-card{margin:0}
 #bookingPanel .booking-admin-technician-mount:empty{min-height:96px}
-#bookingPanel .booking-admin-resource-settings{display:grid;gap:16px}
-#bookingPanel .booking-admin-resource-settings>.booking-admin-section-heading{margin-bottom:0}
-#bookingPanel .booking-admin-resource-settings h3{margin:0;font-size:22px;letter-spacing:-.03em}
-#bookingPanel .booking-admin-list-heading-first{margin-top:0;padding-top:0;border-top:0}
-#bookingPanel .booking-admin-catalog-section+.booking-admin-catalog-section{margin-top:20px;padding-top:2px}
-#bookingPanel .booking-admin-service-actions{justify-content:flex-start;margin:0 0 14px}
-@media(max-width:640px){#bookingPanel .booking-admin-subtabs{display:flex;overflow-x:auto;overscroll-behavior-inline:contain;scroll-snap-type:x proximity;scrollbar-width:none;padding:5px}#bookingPanel .booking-admin-subtabs::-webkit-scrollbar{display:none}#bookingPanel .booking-admin-subtabs .booking-admin-filter-button{flex:0 0 auto;width:auto;min-width:112px;scroll-snap-align:start;white-space:nowrap}#bookingPanel .booking-admin-service-actions{display:grid;grid-template-columns:1fr}#bookingPanel .booking-admin-service-actions .button{width:100%}}
+#technicianRosterRoot .booking-admin-resource-settings,#bookingPanel .booking-admin-resource-settings{display:grid;gap:16px}
+#technicianRosterRoot .booking-admin-resource-settings>.booking-admin-section-heading,#bookingPanel .booking-admin-resource-settings>.booking-admin-section-heading{margin-bottom:0}
+#technicianRosterRoot .booking-admin-resource-settings h3,#bookingPanel .booking-admin-resource-settings h3{margin:0;font-size:22px;letter-spacing:-.03em}
+#technicianRosterRoot .booking-admin-list-heading-first,#bookingPanel .booking-admin-list-heading-first{margin-top:0;padding-top:0;border-top:0}
+#technicianRosterRoot .booking-admin-catalog-section+.booking-admin-catalog-section,#bookingPanel .booking-admin-catalog-section+.booking-admin-catalog-section{margin-top:20px;padding-top:2px}
+#technicianRosterRoot .booking-admin-service-actions,#bookingPanel .booking-admin-service-actions{justify-content:flex-start;margin:0 0 14px}
+@media(max-width:640px){#technicianRosterRoot .booking-admin-subtabs,#bookingPanel .booking-admin-subtabs{display:flex;overflow-x:auto;overscroll-behavior-inline:contain;scroll-snap-type:x proximity;scrollbar-width:none;padding:5px}#technicianRosterRoot .booking-admin-subtabs::-webkit-scrollbar,#bookingPanel .booking-admin-subtabs::-webkit-scrollbar{display:none}#technicianRosterRoot .booking-admin-subtabs .booking-admin-filter-button,#bookingPanel .booking-admin-subtabs .booking-admin-filter-button{flex:0 0 auto;width:auto;min-width:112px;scroll-snap-align:start;white-space:nowrap}#technicianRosterRoot .booking-admin-service-actions,#bookingPanel .booking-admin-service-actions{display:grid;grid-template-columns:1fr}#technicianRosterRoot .booking-admin-service-actions .button,#bookingPanel .booking-admin-service-actions .button{width:100%}}
 
 
 /* booking shared settings layout 20260918 */
@@ -50,6 +51,8 @@
 /* booking operations mode split 20261003 */
 #bookingPanel .booking-admin-stats{grid-template-columns:repeat(4,minmax(0,1fr))}
 #bookingPanel .booking-admin-operations-panel{display:grid;gap:16px}
+#bookingPanel #bookingAdminQueuePanel{grid-template-columns:minmax(0,1fr)}
+#bookingPanel .booking-admin-operations-heading>div{min-inline-size:0;overflow-wrap:anywhere}
 #bookingPanel .booking-admin-operations-panel>.booking-admin-section-heading{margin-bottom:0}
 #bookingPanel .booking-admin-queue-modes{
   display:grid;
@@ -160,6 +163,8 @@
 }
 /* Status filters share experience.css with accessible review. */
 
+
+
 /* Regular booking no-show status is distinct from cancellation. */
 #bookingPanel .booking-admin-status.status-no_show{background:#fff0eb;color:#a34832}
 
@@ -199,7 +204,7 @@
 #bookingPanel #bookingRiskSettings>ul>li{display:flex;align-items:center;justify-content:space-between;gap:9px;flex-wrap:wrap;min-height:42px;padding:9px 0;overflow-wrap:anywhere;line-height:1.6;font-size:13px}
 #bookingPanel #bookingRiskSettings>ul>li+li{border-top:1px solid var(--theme-border,rgba(23,53,46,.10))}
 #bookingPanel #bookingRiskSettings>ul>li button{min-height:40px}
-@media(max-width:900px){#bookingPanel .booking-admin-subtabs{display:flex;overflow-x:auto;scroll-snap-type:x proximity;gap:6px}#bookingPanel .booking-admin-subtabs .booking-admin-filter-button{flex:0 0 auto;width:auto;min-width:130px;scroll-snap-align:start}}
+@media(max-width:900px){#technicianRosterRoot .booking-admin-subtabs,#bookingPanel .booking-admin-subtabs{display:flex;overflow-x:auto;scroll-snap-type:x proximity;gap:6px}#technicianRosterRoot .booking-admin-subtabs .booking-admin-filter-button,#bookingPanel .booking-admin-subtabs .booking-admin-filter-button{flex:0 0 auto;width:auto;min-width:130px;scroll-snap-align:start}}
 @media(max-width:640px){#bookingPanel .booking-admin-risk-intro{flex-direction:column}#bookingPanel .booking-admin-risk-intro .button{width:100%}#bookingPanel #bookingRiskSettings>form{grid-template-columns:minmax(0,1fr)}#bookingPanel #bookingRiskSettings>form label{grid-column:1/-1}}
 
 
@@ -393,6 +398,8 @@
 .booking-admin-modal .booking-phone-service-picker,
 .booking-admin-modal .booking-phone-selected-list{display:grid;gap:10px}
 .booking-admin-modal .booking-phone-service-group{display:grid;gap:8px}
+.booking-admin-modal .booking-phone-service-group[hidden],
+.booking-admin-modal .booking-phone-service-option[hidden]{display:none}
 .booking-admin-modal .booking-phone-service-group>strong{font-size:13px;color:var(--theme-text,#17352e)}
 .booking-admin-modal .booking-phone-service-option,
 .booking-admin-modal .booking-phone-selected-item{
@@ -413,6 +420,13 @@
 .booking-admin-modal .booking-phone-duration{
   margin:12px 0 0;font-size:13px;font-weight:800;line-height:1.6;
   color:var(--theme-text,#17352e)
+}
+.booking-admin-modal .booking-phone-date-field{
+  grid-template-columns:minmax(0,1fr);min-inline-size:0
+}
+.booking-admin-modal .booking-phone-date-field input{
+  box-sizing:border-box;min-height:54px;max-inline-size:100%;
+  font-size:16px;touch-action:manipulation
 }
 .booking-admin-modal .booking-phone-slot-grid{
   display:grid;grid-template-columns:repeat(auto-fit,minmax(132px,1fr));gap:9px
@@ -628,4 +642,335 @@
   #bookingAdminCrudModal .booking-completion-preview-context{grid-template-columns:minmax(0,1fr)}
   #bookingAdminCrudModal .booking-completion-preview-item{align-items:flex-start}
   #bookingAdminCrudModal .booking-completion-preview-item-amount{align-self:flex-end}
+}
+
+/* Booking messages: group by customer touchpoint, retain a single atomic save. */
+#bookingPanel .booking-admin-messages-panel{min-width:0}
+#bookingPanel .booking-admin-messages-help{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:0 0 18px}
+#bookingPanel .booking-admin-messages-help>div{display:grid;align-content:start;gap:6px;min-width:0;padding:14px 15px;border:1px solid var(--theme-border,rgba(23,53,46,.11));border-radius:13px;background:var(--theme-surface-muted,#f5f8f4)}
+#bookingPanel .booking-admin-messages-help strong{color:var(--theme-text,#17352e);font-size:13px}
+#bookingPanel .booking-admin-messages-help span{color:var(--theme-text-muted,#61746a);font-size:12px;line-height:1.65}
+#bookingPanel .booking-admin-messages-layout{display:grid;grid-template-columns:minmax(0,1fr);gap:24px}
+#bookingPanel .booking-admin-messages-group{display:grid;gap:13px;min-width:0}
+#bookingPanel .booking-admin-messages-group-heading{display:flex;align-items:flex-start;gap:12px;min-width:0}
+#bookingPanel .booking-admin-messages-step{display:grid;place-items:center;flex:none;width:34px;height:34px;border-radius:11px;background:var(--theme-surface-muted,#e6f0e9);color:var(--theme-text,#17352e);font-size:12px;font-weight:900;font-variant-numeric:tabular-nums}
+#bookingPanel .booking-admin-messages-group-heading>div{min-width:0}
+#bookingPanel .booking-admin-messages-group-heading h4{margin:0;color:var(--theme-text,#17352e);font-size:18px;line-height:1.4}
+#bookingPanel .booking-admin-messages-group-heading p{margin:4px 0 0;color:var(--theme-text-muted,#65776c);font-size:13px;line-height:1.65}
+#bookingPanel .booking-admin-messages-card-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:stretch}
+#bookingPanel .booking-admin-messages-card-grid>.booking-admin-settings-block{display:flex;flex-direction:column;gap:8px;grid-column:auto;min-width:0;padding:18px}
+#bookingPanel .booking-admin-messages-panel .booking-admin-settings-block-heading{margin-bottom:4px;flex-wrap:wrap}
+#bookingPanel .booking-admin-messages-panel .booking-admin-settings-notice-field{gap:10px}
+#bookingPanel .booking-admin-messages-panel textarea{min-width:0;min-height:146px;line-height:1.65}
+#bookingPanel .booking-admin-messages-panel .booking-admin-settings-field>small{line-height:1.65}
+#bookingPanel .booking-admin-message-count-row{display:flex;justify-content:flex-end;margin-top:2px;color:var(--theme-text-muted,#61746a);font-size:12px;font-variant-numeric:tabular-nums}
+#bookingPanel .booking-admin-message-preview{display:grid;gap:10px;min-width:0;margin-top:auto;padding:14px;border:1px solid var(--theme-border,rgba(23,53,46,.11));border-radius:12px;background:var(--theme-surface-muted,#f5f7f3)}
+#bookingPanel .booking-admin-message-preview>strong{display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;color:var(--theme-text,#17352e);font-size:13px}
+#bookingPanel .booking-admin-message-preview>strong span{color:var(--theme-text-muted,#687b70);font-size:11px;font-weight:500}
+#bookingPanel .booking-admin-message-preview .booking-admin-hours-preview{display:block;margin:0;padding:12px;border-radius:10px;background:var(--theme-surface-raised,#fff);color:var(--theme-text,#31483f);font-size:12px;line-height:1.7;white-space:normal;overflow-wrap:anywhere}
+#bookingPanel .booking-admin-message-preview-line{display:block;min-height:1.7em;white-space:pre-wrap}
+#bookingPanel .booking-admin-messages-panel .booking-admin-settings-actions{margin-top:4px;padding-top:18px}
+#bookingPanel .booking-admin-messages-panel :is(textarea,button):focus-visible{outline:3px solid var(--theme-focus-ring,var(--theme-accent,#df6b4d));outline-offset:2px}
+@media(max-width:980px){#bookingPanel .booking-admin-messages-help{grid-template-columns:1fr}}
+@media(max-width:760px){
+  #technicianRosterRoot .booking-admin-subtabs,#bookingPanel .booking-admin-subtabs{display:flex;overflow-x:auto;scrollbar-width:none;scroll-snap-type:x proximity}
+  #technicianRosterRoot .booking-admin-subtabs .booking-admin-filter-button,#bookingPanel .booking-admin-subtabs .booking-admin-filter-button{flex:0 0 auto;min-width:116px;scroll-snap-align:start}
+  #bookingPanel .booking-admin-messages-card-grid{grid-template-columns:minmax(0,1fr)}
+  #bookingPanel .booking-admin-messages-card-grid>.booking-admin-settings-block{padding:15px}
+  #bookingPanel .booking-admin-messages-layout{gap:20px}
+  #bookingPanel .booking-admin-messages-panel .booking-admin-settings-actions{align-items:stretch}
+  #bookingPanel .booking-admin-messages-panel .booking-admin-settings-action-buttons{width:100%}
+}
+
+
+/* Admin booking service grouping 20261125: each type is one accessible visual block. */
+#technicianRosterRoot .booking-admin-service-group,#bookingPanel .booking-admin-service-group{
+  display:grid;
+  gap:10px;
+  min-width:0;
+  padding:14px;
+  border:1px solid var(--theme-border,rgba(23,53,46,.14));
+  border-radius:14px;
+  background:var(--theme-surface-muted,rgba(23,53,46,.035));
+}
+#technicianRosterRoot .booking-admin-service-group-heading,#bookingPanel .booking-admin-service-group-heading{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  gap:6px 12px;
+}
+#technicianRosterRoot .booking-admin-service-group-heading h4,#bookingPanel .booking-admin-service-group-heading h4{
+  margin:0;
+  font-size:15px;
+  color:var(--theme-text,#17352e);
+}
+#technicianRosterRoot .booking-admin-service-group-heading small,#bookingPanel .booking-admin-service-group-heading small{
+  color:var(--theme-text-muted,#738079);
+  font-size:12px;
+}
+#technicianRosterRoot .booking-admin-service-group-list,#bookingPanel .booking-admin-service-group-list{
+  display:grid;
+  gap:8px;
+  min-width:0;
+}
+@media(max-width:640px){
+  #technicianRosterRoot .booking-admin-service-group,#bookingPanel .booking-admin-service-group{padding:10px}
+}
+
+/* Canonical booking number in admin booking details (20261125). */
+#bookingPanel .booking-id-meta{min-width:0}
+#bookingPanel .booking-id-meta strong{overflow-wrap:anywhere;word-break:break-word;font-variant-numeric:tabular-nums;user-select:text}
+#bookingPanel .booking-id-copy-button{justify-self:start;max-width:100%;min-height:30px;padding:5px 10px;border:1px solid var(--theme-border,rgba(23,53,46,.18));border-radius:9px;background:var(--theme-surface-muted,#f3f6f2);color:var(--theme-text,#17352e);font:inherit;font-size:12px;font-weight:700;cursor:pointer}
+#bookingPanel .booking-id-copy-button:focus-visible{outline:2px solid var(--theme-accent,#df6b4d);outline-offset:2px}
+#bookingPanel .booking-id-copy-button:disabled{opacity:.6;cursor:wait}
+
+/* Service-type ordering controls across desktop and mobile. */
+#bookingPanel .booking-admin-type-actions{align-items:center;flex:0 0 auto}
+#bookingPanel .booking-admin-type-move{display:inline-flex;gap:5px}
+#bookingPanel .booking-admin-type-move .button{min-width:50px;min-height:40px}
+#bookingPanel .booking-admin-type-move .button:disabled{opacity:.38;cursor:not-allowed}
+@media(max-width:640px){
+  #bookingPanel .booking-admin-type-actions{display:grid;grid-template-columns:1fr 1fr;gap:6px;width:100%}
+  #bookingPanel .booking-admin-type-move{grid-column:1/-1}
+  #bookingPanel .booking-admin-type-move .button{flex:1;min-width:0}
+  #bookingPanel .booking-admin-type-actions>.button{min-width:0}
+  #technicianRosterRoot #bookingAdminTypeList .booking-admin-service-row,#bookingPanel #bookingAdminTypeList .booking-admin-service-row{flex-wrap:wrap}
+  #technicianRosterRoot #bookingAdminTypeList .booking-admin-service-row>span:first-child,#bookingPanel #bookingAdminTypeList .booking-admin-service-row>span:first-child{flex:1 0 100%}
+}
+
+/* Stage service-type order locally; persist only with explicit save. */
+#technicianRosterRoot .booking-admin-type-order-footer,#bookingPanel .booking-admin-type-order-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:10px;padding:14px 12px;border:1px solid rgba(23,53,46,.12);border-radius:12px;background:var(--theme-surface-muted,#f3f6f2)}
+#technicianRosterRoot .booking-admin-type-order-footer p,#bookingPanel .booking-admin-type-order-footer p{margin:0;flex:1 1 220px;line-height:1.55;font-size:13px;color:var(--theme-text-muted,#53665d)}
+#technicianRosterRoot .booking-admin-type-order-buttons,#bookingPanel .booking-admin-type-order-buttons{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#technicianRosterRoot .booking-admin-type-order-buttons .button,#bookingPanel .booking-admin-type-order-buttons .button{min-height:42px}
+#technicianRosterRoot .booking-admin-type-order-buttons .button:disabled,#bookingPanel .booking-admin-type-order-buttons .button:disabled{opacity:.5;cursor:not-allowed}
+@media(max-width:640px){
+ #technicianRosterRoot .booking-admin-type-order-footer,#bookingPanel .booking-admin-type-order-footer{display:grid;grid-template-columns:minmax(0,1fr)}
+ #technicianRosterRoot .booking-admin-type-order-buttons,#bookingPanel .booking-admin-type-order-buttons{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+ #technicianRosterRoot .booking-admin-type-order-buttons .button,#bookingPanel .booking-admin-type-order-buttons .button{width:100%;min-width:0}
+}
+
+/* Member service-type palette for registration and per-person item editing. */
+:is(.booking-phone-form,.booking-participant-items-form) .booking-phone-type-0{--phone-type-bg:#e9f4f6;--phone-type-border:#8fbcc5;--phone-type-accent:#346f7e}
+:is(.booking-phone-form,.booking-participant-items-form) .booking-phone-type-1{--phone-type-bg:#fff0e7;--phone-type-border:#e8b494;--phone-type-accent:#a65d37}
+:is(.booking-phone-form,.booking-participant-items-form) .booking-phone-type-2{--phone-type-bg:#eff0fb;--phone-type-border:#b8bde1;--phone-type-accent:#5b65a3}
+:is(.booking-phone-form,.booking-participant-items-form) .booking-phone-type-3{--phone-type-bg:#edf7f0;--phone-type-border:#a8cfb5;--phone-type-accent:#3c7e56}
+:is(.booking-phone-form,.booking-participant-items-form) .booking-phone-type-4{--phone-type-bg:#fff7df;--phone-type-border:#dfc780;--phone-type-accent:#a07026}
+:is(.booking-phone-form,.booking-participant-items-form) .booking-phone-type-5{--phone-type-bg:#f8edf4;--phone-type-border:#d7adcb;--phone-type-accent:#8f507a}
+:is(.booking-phone-form,.booking-participant-items-form) .booking-phone-type-6{--phone-type-bg:#eaf2fb;--phone-type-border:#aac7e4;--phone-type-accent:#376ca0}
+:is(.booking-phone-form,.booking-participant-items-form) .booking-phone-type-7{--phone-type-bg:#fbecec;--phone-type-border:#e1adad;--phone-type-accent:#ac4f52}
+:is(.booking-phone-form,.booking-participant-items-form) .booking-phone-type-8{--phone-type-bg:#f1f5e9;--phone-type-border:#bdcba9;--phone-type-accent:#5c744a}
+:is(.booking-phone-form,.booking-participant-items-form) .booking-phone-type-9{--phone-type-bg:#f2edf8;--phone-type-border:#c5b2d8;--phone-type-accent:#6f5291}
+:is(.booking-phone-form,.booking-participant-items-form) .booking-phone-type-10{--phone-type-bg:#e8f6f4;--phone-type-border:#a7d3cd;--phone-type-accent:#2d7e77}
+:is(.booking-phone-form,.booking-participant-items-form) .booking-phone-type-11{--phone-type-bg:#f9edf1;--phone-type-border:#d9b1be;--phone-type-accent:#9b5970}
+.booking-admin-modal :is(.booking-phone-form,.booking-participant-items-form) [data-service-type-color],
+#accessibleAdminModal .booking-participant-items-form [data-service-type-color]{
+  border:1px solid var(--phone-type-border);
+  border-inline-start:4px solid var(--phone-type-accent);
+  border-radius:12px;
+  background:var(--phone-type-bg)
+}
+.booking-admin-modal .booking-phone-service-group[data-service-type-color],
+#accessibleAdminModal .booking-phone-service-group[data-service-type-color]{padding:10px;min-width:0}
+[data-theme="dark"] .booking-admin-modal :is(.booking-phone-form,.booking-participant-items-form) [data-service-type-color],
+[data-theme="dark"] #accessibleAdminModal .booking-participant-items-form [data-service-type-color]{
+  background:color-mix(in srgb,var(--theme-surface-raised,#203631) 86%,var(--phone-type-accent))
+}
+
+/* Share the compact disclosure between general and cancelled booking queues. */
+:is(#bookingAdminQueue,#bookingCancellationReviewList) .booking-general-compact-summary {
+  cursor: pointer;
+  padding: 6px 4px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+:is(#bookingAdminQueue,#bookingCancellationReviewList) .booking-general-compact-summary > :is(span,strong) {
+  display: inline-block;
+  margin-inline: 0 12px;
+}
+:is(#bookingAdminQueue,#bookingCancellationReviewList) .booking-compact-copy-button {
+  display: block;
+  width: max-content;
+  max-width: 100%;
+  min-height: 44px;
+  margin: 6px 0 0;
+  white-space: normal;
+}
+:is(#bookingAdminQueue,#bookingCancellationReviewList) .booking-general-collapsible[open] .booking-compact-copy-button {
+  display: none;
+}
+:is(#bookingAdminQueue,#bookingCancellationReviewList) .booking-general-compact-summary:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+:is(#bookingAdminQueue,#bookingCancellationReviewList) .booking-general-collapsible[open] > .booking-general-compact-summary {
+  margin-bottom: 10px;
+}
+@media (max-width: 680px) {
+  :is(#bookingAdminQueue,#bookingCancellationReviewList) .booking-general-compact-summary > :is(span,strong) {
+    display: block;
+    margin-inline: 0;
+  }
+}
+
+#technicianTab .booking-nav-count{min-inline-size:1.82em;min-block-size:1.82em;font-size:.75em;line-height:1.2;background:#a62620}
+
+.booking-admin-modal [data-phone-people]{display:grid;gap:10px;margin-bottom:10px}
+.booking-admin-modal .booking-phone-participant{
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;align-items:center;
+  padding:10px;border:1px solid var(--theme-border,#d1d6d1);border-radius:12px
+}
+.booking-admin-modal .booking-phone-participant>span{display:grid;grid-column:1/-1;gap:4px}
+.booking-admin-modal .booking-phone-participant>select{grid-column:1/-1;min-width:0;width:100%;min-height:44px}
+.booking-admin-modal .booking-phone-participant button{
+  white-space:normal;min-height:44px;overflow-wrap:anywhere
+}
+.booking-admin-modal .booking-phone-participant button[aria-pressed="true"]{border-width:2px;font-weight:800}
+
+/* Registration reuses the member booking guard; keep its live status inline. */
+.booking-phone-form .booking-required-scroll-notice {
+  grid-column: 1 / -1;
+}
+
+.booking-admin-modal .booking-phone-participant>[data-phone-person-services],
+.booking-admin-modal .booking-phone-participant>label {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+.booking-admin-modal [data-phone-service-target]:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+}
+
+/* Match the member's per-guest service selection without changing other dialogs. */
+.booking-phone-participant{--participant-rgb:131 113 94;--phone-participant-fill:.16;--phone-add-fill:.18;--phone-add-border:.44}
+.booking-phone-participant[data-phone-participant="2"]{--participant-rgb:88 116 138}
+.booking-phone-participant[data-phone-participant="3"]{--participant-rgb:91 128 107}
+.booking-phone-participant[data-phone-participant="4"]{--participant-rgb:129 102 123}
+.booking-phone-participant[data-phone-participant="5"]{--participant-rgb:142 123 79}
+.booking-phone-participant[data-phone-participant="6"]{--participant-rgb:78 123 125}
+.booking-phone-participant[data-phone-participant="7"]{--participant-rgb:144 104 96}
+.booking-phone-participant[data-phone-participant="8"]{--participant-rgb:99 109 137}
+.booking-phone-participant[data-phone-participant="9"]{--participant-rgb:114 129 86}
+.booking-phone-participant[data-phone-participant="10"]{--participant-rgb:132 103 116}
+[data-theme="dark"] .booking-phone-participant{--phone-participant-fill:.22;--phone-add-fill:.24;--phone-add-border:.52}
+.booking-admin-modal .booking-phone-participant{
+  background:rgb(var(--participant-rgb) / var(--phone-participant-fill));
+  border-color:rgb(var(--participant-rgb) / .28);
+  border-inline-start:4px solid rgb(var(--participant-rgb) / .78)
+}
+.booking-phone-form{--participant-rgb:131 113 94;--phone-add-fill:.18;--phone-add-border:.44}
+[data-theme="dark"] .booking-phone-form{--phone-add-fill:.24;--phone-add-border:.52}
+.booking-phone-service-stack{display:grid;gap:12px;min-width:0}
+.booking-phone-service-stack>fieldset{min-width:0;margin:0;padding:0;border:0;background:transparent}
+.booking-phone-service-stack>fieldset>legend{padding:0 0 8px;font-weight:850}
+.booking-admin-modal .booking-phone-form .booking-phone-service-stack .service-type-group[data-service-type-color]{
+  background:transparent;border-color:rgb(var(--participant-rgb) / .24);border-inline-start-color:var(--phone-type-accent)
+}
+.booking-admin-modal .booking-phone-service-stack :is(.service-choice,.selected-service-item){
+  background:transparent;border-color:rgb(var(--participant-rgb) / .32)
+}
+.booking-phone-service-stack :is(.service-add-button,.selected-service-remove){
+  flex:0 0 auto;min-width:72px;min-height:44px;padding:8px 13px;border:1px solid;
+  border-radius:10px;font:inherit;font-size:13px;font-weight:850;cursor:pointer
+}
+#bookingAdminCrudModal .booking-phone-service-stack .service-add-button{
+  background:rgb(var(--participant-rgb) / var(--phone-add-fill));
+  border-color:rgb(var(--participant-rgb) / var(--phone-add-border));
+  color:var(--md-sys-color-on-surface,var(--theme-text,#25362c))
+}
+.booking-phone-service-stack .selected-service-remove{
+  background:var(--theme-danger-soft,#fff0ec);border-color:rgba(183,77,56,.24);
+  color:var(--theme-danger,#9c3d31)
+}
+.booking-phone-service-stack :is(.service-add-button,.selected-service-remove):focus-visible{
+  outline:2px solid currentColor;outline-offset:2px
+}
+.booking-phone-service-stack :is(.service-choice,.selected-service-item)>span{overflow-wrap:anywhere}
+@media(max-width:680px){
+  .booking-admin-modal .booking-phone-service-stack :is(.service-choice,.selected-service-item):not([hidden]){display:grid}
+  .booking-phone-service-stack :is(.service-add-button,.selected-service-remove){width:100%}
+}
+
+.booking-phone-category-options{display:grid;gap:8px}
+.booking-phone-service-stack .booking-phone-service-picker>.booking-phone-help{grid-column:1/-1}
+[data-theme="dark"] .booking-phone-service-stack .selected-service-remove{
+  color:var(--theme-danger-text,#ffab99);border-color:rgba(240,138,118,.24)
+}
+
+/* The native cancellation filters have their own read state and controls. */
+[data-cancellation-active] { display: none !important; }
+
+/* Root-only successful room labels stay within the compact summary width. */
+:is(#bookingAdminQueue,#bookingCancellationReviewList) .booking-general-compact-summary > .booking-relay-sent-rooms {
+  display: block;
+  margin: 4px 0 0;
+  font-size: .85em;
+  overflow-wrap: anywhere;
+}
+.booking-relay-room-receipt {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:baseline;
+  justify-content:space-between;
+  gap:2px 12px;
+  margin-top:4px;
+  min-width:0;
+}
+.booking-relay-room-receipt > * { min-width:0; overflow-wrap:anywhere; }
+.booking-relay-room-receipt > :last-child { font-variant-numeric:tabular-nums; opacity:.85; }
+
+/* Existing edit inputs remain in the same row; presentation matches the
+   available/selected service lists without changing permitted catalog items. */
+.booking-editable-service-stack{display:grid;gap:12px;min-width:0}
+.booking-editable-service-stack .booking-editable-service-list{min-width:0;margin:0;padding:0;border:0}
+.booking-editable-service-list>legend{padding:0 0 8px;font-weight:850}
+.booking-editable-service-options{display:grid;gap:8px}
+:is(.booking-admin-modal,#accessibleAdminModal) .booking-editable-service-row{display:grid!important;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;min-width:0;border:1px solid var(--theme-border);background:var(--theme-surface-raised)}
+.booking-editable-service-row>:is(span,.accessible-admin-service-choice){min-width:0;overflow-wrap:anywhere}
+.booking-editable-service-row>input[hidden]{display:none!important}
+.booking-editable-service-row:not(.is-selected)>:is(select,input[type="number"]){display:none}
+.booking-editable-service-row.is-selected>:is(select,input[type="number"]){grid-column:1/-1;min-width:0;width:100%;min-height:44px}
+.booking-editable-service-row>button{grid-column:2;grid-row:1}
+.booking-editable-service-row>button{min-height:44px;min-width:72px;padding:8px 12px;border-radius:10px;font:inherit;font-weight:800;cursor:pointer}
+.booking-editable-service-row>.service-add-button{background:var(--theme-surface-muted);border:1px solid var(--theme-border-strong);color:var(--theme-text)}
+.booking-editable-service-row>.selected-service-remove{background:var(--theme-danger-soft,#fff0ec);border:1px solid rgba(183,77,56,.24);color:var(--theme-danger,#9c3d31)}
+.booking-editable-service-row>button:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+.booking-editable-service-empty{color:var(--theme-text-muted)}
+
+/* No-show confirmation: separate the booking, policy impact and deliberate action. */
+#bookingAdminCrudModal .booking-no-show-summary,#bookingAdminCrudModal .booking-no-show-impact{display:grid;gap:6px;padding:14px;border:1px solid var(--theme-border);border-radius:12px;min-width:0;overflow-wrap:anywhere}
+#bookingAdminCrudModal .booking-no-show-summary{background:var(--theme-surface-muted);color:var(--theme-text)}
+#bookingAdminCrudModal .booking-no-show-summary small{color:var(--theme-text-muted);font-size:12px}
+#bookingAdminCrudModal .booking-no-show-impact{background:var(--theme-warning-soft);color:var(--theme-warning-text);border-color:transparent}
+#bookingAdminCrudModal .booking-no-show-impact p{margin:0;line-height:1.6;font-size:14px}
+#bookingAdminCrudModal .booking-no-show-confirm>.booking-no-show-check{display:flex;align-items:center;gap:10px;min-width:0;min-height:44px;line-height:1.5}
+#bookingAdminCrudModal .booking-no-show-check input{flex:none;width:20px;height:20px}
+#bookingAdminCrudModal .booking-no-show-confirm button:focus-visible{outline:3px solid var(--theme-focus-ring);outline-offset:2px}
+
+/* Verified LINE reply wording remains legible on narrow screens in either theme. */
+#bookingPanel #bookingReplyReviews{display:grid;gap:10px;min-width:0}
+#bookingPanel #bookingReplyReviews .mobilerun-reply-record{display:grid;gap:8px;min-width:0;padding:12px;border:1px solid var(--theme-border,rgba(110,124,117,.4));border-radius:8px;color:var(--theme-text,inherit);overflow-wrap:anywhere}
+#bookingPanel #bookingReplyReviews .mobilerun-reply-record p,#bookingPanel #bookingReplyReviews .mobilerun-reply-record small{margin:0;min-width:0;overflow-wrap:anywhere}
+
+/* Confirmed LINE source is text, not colour alone. Keep it below compact
+   actions, within the summary on every viewport, without changing relay logs. */
+#bookingAdminQueue .booking-general-compact-summary > .booking-line-reply-confirmed {
+  display: block;
+  margin: 4px 0 0;
+  font-size: .9em;
+  overflow-wrap: anywhere;
+}
+#bookingAdminQueue .booking-general-collapsible[open] > summary > .booking-line-reply-confirmed {
+  display: none;
+}
+
+/* Keep the real cancellation time with the collapsed record metadata. */
+#bookingCancellationReviewList .booking-general-compact-summary > .booking-cancelled-time {
+  display: block;
+  margin: 4px 0 0;
+  font-size: .9em;
+  overflow-wrap: anywhere;
 }

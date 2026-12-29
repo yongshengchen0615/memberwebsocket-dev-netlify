@@ -20,12 +20,17 @@ async function setup(page,{denied=false,empty=false,stored,blockedStorage=false}
  await page.context().route('https://fixture.supabase.co/**',route=>{
   const input=route.request().postDataJSON();calls.push(input.action);
   if(denied)return route.fulfill({status:403,json:{ok:false,error:{code:'PLATFORM_ADMIN_REQUIRED',message:'denied'}}});
-  const data=input.action==='platform.bootstrap'?{features,profile:{displayName:'Root'},applications:[],tenants:empty?[]:[{
+  const data=input.action==='platform.admin-login.public'?{adminLiffId:'2010791619-admin',version:1}
+  :input.action==='platform.root.default-frontdesk.get'?{enabled:false}
+  :input.action==='platform.root.frontdesk-shared.get'?{enabled:false,merchants:[],operators:[]}
+  :input.action==='platform.bootstrap'?{features,profile:{displayName:'Root'},applications:[],tenants:empty?[]:[{
    id:'tenant-1',version:1,name:'測試商家・總管理員亮暗色驗收',slug:'theme-fixture',status:'active',ownerLineUserId:'synthetic-owner',features:{membership:true,booking:true},createdAt:'2026-01-01T00:00:00Z',expiresAt:'2026-01-02T00:00:00Z',expired:true,onboarding:{adminReady:true}
   }]}:{qualifications:[{id:'qualification-1',version:1,status:'pending',displayName:'待審管理員',applicantLineUserId:'synthetic-applicant'}]};
   return route.fulfill({json:{ok:true,data}});
  });
- await page.goto('https://fixture.test/platform/');
+ // This fixture represents an authenticated LINE return, not a fresh external deep link.
+ // A real first visit must use its own LIFF; the SDK callback retains line_initial=1.
+ await page.goto('https://fixture.test/platform/?line_initial=1');
  await expect(page.locator(denied?'#platformAuthorizationNotice':'#platformWorkspace')).toBeVisible();
  return {calls,errors};
 }
@@ -86,7 +91,7 @@ for(const width of [390,1280])test('AC-001/002/003 platform theme, cards and dia
  }
  expect(await page.locator('#tenantList .tenant-card').evaluate(el=>getComputedStyle(el).backgroundColor)).not.toBe(initial);
  await page.reload();await expect(page.locator('html')).toHaveAttribute('data-theme','dark');
- const other=await page.context().newPage();await other.goto('https://fixture.test/platform/');
+ const other=await page.context().newPage();await other.goto('https://fixture.test/platform/?line_initial=1');
  await expect(other.locator('html')).toHaveAttribute('data-theme','dark');
  await page.locator('#themeToggleButton').focus();
  await expect(page.locator('#themeToggleButton')).toHaveCSS('outline-style','solid');
@@ -95,7 +100,15 @@ for(const width of [390,1280])test('AC-001/002/003 platform theme, cards and dia
  await expect(other.locator('html')).toHaveAttribute('data-theme','light');
  await page.emulateMedia({colorScheme:'dark'});await expect(page.locator('html')).toHaveAttribute('data-theme','light');
  await other.close();
- expect(h.calls.every(action=>['platform.bootstrap','platform.qualification.list'].includes(action))).toBe(true);
+ // Loading the per-merchant operator review is read-only. Theme toggling
+ // still must never trigger any approval, suspension or removal mutation.
+ const allowedRootReads=new Set([
+  'platform.bootstrap','platform.qualification.list','platform.root.admin-line.assignments',
+  'platform.root.merchant-operator.list','platform.admin-login.public','platform.root.default-frontdesk.get'
+ ]);
+ allowedRootReads.add('platform.root.frontdesk-shared.get');
+ expect(h.calls).toContain('platform.root.merchant-operator.list');
+ expect(h.calls.filter(action=>!allowedRootReads.has(action))).toEqual([]);
  expect(h.errors).toEqual([]);
 });
 test('AC-001 follows device changes and rejects invalid stored preferences',async({page})=>{

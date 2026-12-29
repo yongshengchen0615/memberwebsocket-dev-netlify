@@ -98,3 +98,226 @@ button { line-height: 1.35; }
 .ticket-transfer-panel select:focus-visible, .ticket-transfer-panel button:focus-visible { outline:2px solid var(--coral); outline-offset:2px; }
 .ticket-transfer-panel p { margin:0; font-size:12px; line-height:1.6; color:var(--muted); }
 .ticket-transfer-panel .modal-action { min-height:44px; margin-top:4px; }
+
+/* Ticket action hierarchy: separate use/claim from gifting on every viewport. */
+.event-ticket .event-ticket-action {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  width: 100%;
+  justify-self: stretch;
+  align-items: stretch;
+  gap: 11px;
+  margin-top: 7px;
+}
+.event-ticket .event-ticket-action > small {
+  order: 0;
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.event-ticket-action-buttons {
+  order: 1;
+  display: grid;
+  width: 100%;
+  justify-self: stretch;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  min-width: 0;
+}
+.event-ticket-action-buttons > :only-child { grid-column: 1 / -1; }
+.ticket-booking-choice[hidden] { display: none !important; }
+.event-ticket-action-buttons .ticket-button {
+  width: 100%;
+  min-width: 0;
+  min-height: 46px;
+  padding: 12px 14px;
+  font-size: 13px;
+  line-height: 1.4;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.event-ticket-action-buttons .ticket-button-secondary {
+  color: var(--ink);
+  background: transparent;
+  border: 1px solid rgba(48, 37, 29, .3);
+}
+.event-ticket-action-buttons .ticket-button-secondary:hover {
+  border-color: var(--coral);
+  background: rgba(216, 110, 80, .07);
+}
+.ticket-transfer-panel h3 { margin: 0; color: var(--ink); font-size: 16px; line-height: 1.4; }
+.ticket-transfer-panel .ticket-transfer-intro { color: var(--muted); }
+.ticket-modal[data-ticket-mode="transfer"] .ticket-transfer-panel {
+  padding: 18px;
+  border-color: rgba(216, 110, 80, .38);
+  background: #fff6ec;
+}
+.ticket-modal[data-ticket-mode="transfer"] .ticket-transfer-panel .modal-action {
+  color: var(--paper);
+  background: var(--ink);
+  border: 0;
+}
+@media (max-width: 420px) {
+  .event-ticket-action-buttons { grid-template-columns: minmax(0, 1fr); }
+  .event-ticket-action-buttons > :only-child { grid-column: auto; }
+}
+
+/* Activity ticket actions: give gifting an unmistakable, accessible visual affordance. */
+.event-ticket-action-buttons .ticket-button {
+  min-height: 48px;
+  border-radius: 12px;
+}
+.event-ticket-action-buttons .ticket-button.accent {
+  color: #ffffff;
+  background-color: #245346;
+  border: 1px solid #245346;
+}
+.event-ticket-action-buttons .ticket-button-secondary {
+  color: #ffffff;
+  background-color: #a3432a;
+  border: 1px solid #a3432a;
+  box-shadow: 0 2px 8px rgba(105, 41, 25, .18);
+}
+@media (hover: hover) {
+  .event-ticket-action-buttons .ticket-button-secondary:hover {
+    color: #ffffff;
+    background-color: #87351f;
+    border-color: #87351f;
+  }
+}
+html[data-theme="dark"] .event-ticket-action-buttons .ticket-button.accent {
+  color: #11231b;
+  background-color: #d1eee0;
+  border-color: #d1eee0;
+}
+html[data-theme="dark"] .event-ticket-action-buttons .ticket-button-secondary {
+  color: #20140e;
+  background-color: #ef8968;
+  border-color: #ef8968;
+  box-shadow: none;
+}
+@media (hover: hover) {
+  html[data-theme="dark"] .event-ticket-action-buttons .ticket-button-secondary:hover {
+    color: #20140e;
+    background-color: #ffad90;
+    border-color: #ffad90;
+  }
+}
+html[data-theme] .event-ticket-action-buttons .ticket-button:focus-visible,
+html[data-theme] .ticket-transfer-panel :is(select, button):focus-visible {
+  outline: 3px solid var(--theme-accent);
+  outline-offset: 3px;
+}
+
+/* Match all ticket surfaces to the shared dark palette instead of mixing light peach and dark green. */
+html[data-theme="dark"] .event-ticket-type,
+html[data-theme="dark"] .ticket-type,
+html[data-theme="dark"] .event-ticket-state.tier-locked {
+  color: #ffb89c;
+  background-color: var(--theme-accent-soft);
+}
+html[data-theme="dark"] .event-ticket-state {
+  color: #d7e5dc;
+  background-color: #23342a;
+}
+html[data-theme="dark"] .event-ticket-state.open {
+  color: #a9e9c2;
+  background-color: #163626;
+}
+html[data-theme="dark"] .event-ticket-state.scheduled,
+html[data-theme="dark"] .event-ticket-state.reserved {
+  color: var(--theme-warning-text);
+  background-color: var(--theme-warning-soft);
+  border-color: var(--theme-border-strong);
+}
+html[data-theme="dark"] .ticket-modal-card {
+  color: var(--theme-text);
+  background-color: var(--theme-surface-raised);
+  box-shadow: var(--theme-modal-shadow);
+}
+html[data-theme="dark"] .instructions {
+  background-color: var(--theme-surface-muted);
+}
+html[data-theme="dark"] .modal-prizes,
+html[data-theme="dark"] .processing,
+html[data-theme="dark"] .lottery-reveal {
+  color: var(--theme-warning-text);
+  background-color: var(--theme-warning-soft);
+}
+html[data-theme="dark"] .modal-prizes li {
+  color: var(--theme-text-muted);
+}
+html[data-theme="dark"] .ticket-modal[data-ticket-mode="transfer"] .ticket-transfer-panel {
+  color: var(--theme-text);
+  background-color: #242b25;
+  border-color: rgba(239, 137, 104, .46);
+}
+html[data-theme="dark"] .ticket-modal[data-ticket-mode="transfer"] .ticket-transfer-panel .modal-action {
+  color: #20140e;
+  background-color: #ef8968;
+}
+html[data-theme="dark"] .ticket-booking-choice select {
+  color: var(--theme-text);
+  background-color: var(--theme-surface-raised);
+  border-color: var(--theme-border-strong);
+}
+html[data-theme="dark"] .history-summary::after {
+  color: var(--theme-text-muted);
+  border-color: var(--theme-border-strong);
+}
+html[data-theme="dark"] .event-history-button:hover {
+  color: var(--theme-text);
+  background-color: var(--theme-surface-muted);
+  border-color: var(--theme-border-strong);
+}
+html[data-theme="dark"] .event-history-button small {
+  color: var(--theme-text-muted);
+}
+html[data-theme="dark"] :is(.ticket-result, .ticket-success, .lottery-result, .ticket-modal .modal-message.success) {
+  color: var(--theme-positive-text);
+  background-color: var(--theme-positive-soft);
+}
+html[data-theme="dark"] .sync-notice {
+  color: var(--theme-positive-text);
+  background-color: var(--theme-positive-soft);
+  border-color: var(--theme-border-strong);
+}
+html[data-theme="dark"] .sync-notice.is-error {
+  color: var(--theme-warning-text);
+  background-color: var(--theme-warning-soft);
+  border-color: var(--theme-border-strong);
+}
+
+/* Booking-required, issued tickets route to the normal reservation flow. */
+a.ticket-booking-guide { display: inline-flex; align-items: center; justify-content: center; text-align: center; text-decoration: none; box-sizing: border-box; background: var(--coral, #b44a3b); color: var(--paper, #fff); min-height: 44px; }
+a.ticket-booking-guide:hover { filter: brightness(.96); }
+a.ticket-booking-guide:focus-visible { outline: 3px solid var(--theme-focus-ring, #5475b9); outline-offset: 3px; }
+a.ticket-booking-guide[hidden] { display: none !important; }
+.ticket-modal a.ticket-booking-guide { width: 100%; margin: 10px 0; }
+
+/* Group membership-eligible vs locked tickets without changing redemption privileges. */
+.event-list { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+.event-offer-group {
+  display: grid;
+  min-width: 0;
+  gap: 10px;
+  padding: clamp(14px, 3vw, 20px);
+  border: 1px solid var(--theme-border, var(--line));
+  border-radius: 18px;
+  background: var(--theme-surface, var(--paper));
+}
+.event-offer-group-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; min-width: 0; }
+.event-offer-group-heading h2 { margin: 0; font-size: clamp(19px, 4vw, 24px); line-height: 1.3; color: var(--ink); }
+.event-offer-group-count {
+  display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 999px;
+  color: var(--theme-positive-text, #276947); background: var(--theme-positive-soft, #e7f2eb);
+  font-size: 11px; font-weight: 800;
+}
+.event-offer-group--locked { border-color: var(--theme-border-strong, var(--line)); background: var(--theme-surface-muted, var(--sand)); }
+.event-offer-group--locked .event-offer-group-count { color: var(--theme-warning-text, #765817); background: var(--theme-warning-soft, #fff4d9); }
+.event-offer-group-note, .event-offer-group-empty { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.event-offer-group-empty { border: 1px dashed var(--theme-border-strong, var(--line)); border-radius: 12px; padding: 17px; text-align: center; }
+.event-offer-grid { display: grid; min-width: 0; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.event-offer-grid > .event-ticket { min-width: 0; }
+@media (max-width: 650px) { .event-offer-grid { grid-template-columns: minmax(0, 1fr); } }

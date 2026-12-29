@@ -8,25 +8,28 @@ const base = path.join(__dirname, '..');
 const read = name => fs.readFileSync(path.join(base,name),'utf8');
 const shared = name => import(pathToFileURL(path.join(base,'supabase/functions/_shared',name)));
 const brand = '晨光工作室';
-const pageLabels = {booking:'預約',member:'會員卡',points:'集點卡',event:'活動票券',calendar:'活動日曆'};
+const pageLabels = {booking:'預約',member:'會員卡',points:'集點卡',event:'票卷',calendar:'活動日曆'};
 
 async function renderTitle(page, tenant, scoped = true) {
   const pathname = '/' + page + '/';
   const location = {pathname,origin:'https://example.test',search:scoped?'?business=merchant-a':'',
     href:'https://example.test'+pathname+(scoped?'?business=merchant-a':'')};
   const calls=[];
-  const document={title:'',documentElement:{},addEventListener(){},querySelectorAll(){return [];}};
-  const window={location,fetch:async(url,options)=>{
+  const attributes={};
+  const document={title:'',documentElement:{setAttribute(k,v){attributes[k]=v;},removeAttribute(k){delete attributes[k];}},
+   addEventListener(){},querySelectorAll(){return [];}};
+  const window={location,setTimeout,clearTimeout,fetch:async(url,options)=>{
     calls.push({url,body:JSON.parse(options.body)});
     return {ok:true,json:async()=>({ok:true,data:tenant})};
   }};
-  const context={window,document,location,URL,URLSearchParams};
+  const context={window,document,location,URL,URLSearchParams,AbortController};
   vm.runInNewContext(read('business-context.js'),context);
+  const initialVersion=attributes['data-site-build-visibility'];
   await window.BusinessContext.configure({
     supabaseFunctionUrl:'https://db.example.supabase.co/functions/v1/api',
     supabasePublishableKey:'public-test-key',
   });
-  return {title:document.title,calls};
+  return {title:document.title,calls,initialVersion,version:attributes['data-site-build-visibility']};
 }
 
 test('AC-001: five public surfaces use the same merchant title, brand first',async()=>{
@@ -38,15 +41,15 @@ test('AC-001: five public surfaces use the same merchant title, brand first',asy
   }
 });
 
-test('AC-002: blank custom title falls back to merchant name; unscoped pages retain Lumen Club',async()=>{
+test('AC-002: blank custom title falls back to merchant name; unscoped pages use a neutral member-system title',async()=>{
   for(const [page,label] of Object.entries(pageLabels)){
     const tenant=await renderTitle(page,{business:'merchant-a',name:'原本商家名稱',siteTitle:null,features:{},line:{}});
     assert.equal(tenant.title,'原本商家名稱｜'+label);
     const legacy=await renderTitle(page,{},false);
-    assert.equal(legacy.title,'Lumen Club｜'+label);
+    assert.equal(legacy.title,'會員系統｜'+label);
     assert.equal(legacy.calls.length,0);
     const html=read(page+'/index.html');
-    assert.ok(html.includes('<title>Lumen Club｜'+label+'</title>'));
+    assert.ok(html.includes('<title>會員系統｜'+label+'</title>'));
     assert.ok(html.includes('../business-context.js'));
   }
 });
@@ -87,4 +90,16 @@ test('AC-005: merchant title migration scopes writes, audits, versions and block
   assert.match(sql,/MERCHANT_SITE_TITLE_UPDATED/);
   assert.match(sql,/revoke all on function public.platform_save_title_for_merchant/);
   assert.match(sql,/from public, anon, authenticated/);
+});
+
+test('each member surface applies only its own badge preference with zero extra network requests',async()=>{
+ const source={business:'merchant-a',name:'店家',features:{},line:{},clientVersionVisibility:{booking:false,points:true,membership:false}};
+ for(const page of ['booking','member','points','event','calendar']){
+  const result=await renderTitle(page,source);
+  assert.equal(result.initialVersion,'pending');
+  assert.equal(result.version,['booking','member'].includes(page)?'hidden':undefined,page);
+  assert.equal(result.calls.length,1,page);
+ }
+ assert.equal((await renderTitle('booking',{},false)).version,undefined);
+ assert.match(read('version-badge.css'),/data-site-build-visibility="hidden"[^\{]+\{\s*display: none/);
 });

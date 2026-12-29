@@ -3,6 +3,7 @@
 
   const state = {
     profile: null,
+    profileContext: '',
     referralRequestId: '',
     binding: false,
     bound: false,
@@ -11,23 +12,7 @@
     previewCode: '',
     previewMemberCode: '',
   };
-  let referralScanner = null;
-
-  function stopReferralScan() {
-    window.QRScanDialog?.close(document.getElementById('memberReferralQrScanner'));
-    referralScanner?.stop();
-    const scanner = document.getElementById('memberReferralQrScanner');
-    if (scanner) scanner.hidden = true;
-  }
-
-  function referralScanStatus(message) {
-    const text = String(message || '');
-    const isError = /無法|未開啟|不是本站|格式不正確|未找到|過大|請選擇/.test(text);
-    const inScanner = document.getElementById('memberReferralQrScanStatus');
-    if (inScanner) inScanner.textContent = text;
-    showReferralStatus(text, isError, isError ? 'error' : 'info');
-  }
-
+  let openLegacyReferral = () => {};
   function requestId(prefix) {
     const value = window.crypto?.randomUUID?.() || String(Date.now()) + Math.random().toString(36).slice(2);
     return prefix + '-' + value.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 80);
@@ -38,6 +23,9 @@
     if (!form || form.dataset.memberGrowthBound === 'true') return;
     form.dataset.memberGrowthBound = 'true';
     form.addEventListener('submit', () => {
+      // Practice shares this form. A later profile sync must not send a real LINE message,
+      // even if requestSubmit() fires after access ended and disabled the join button.
+      if (window.MemberNativeSignupTutorial?.active?.() || document.getElementById('saveProfileButton')?.disabled) return;
       state.joinSubmitted = true;
     }, true);
   }
@@ -55,7 +43,7 @@
 
   function parseReferralValue(raw) {
     const text = String(raw || '').trim();
-    if (!text) throw new Error('請輸入被邀請者的會員編號或掃描會員 QR Code。');
+    if (!text) throw new Error('請輸入對方的會員編號。');
     let candidate = text;
     let legacyInviteCode = false;
 
@@ -88,7 +76,7 @@
     candidate = String(candidate || '').trim().toUpperCase();
     if (legacyInviteCode && /^[A-F0-9]{10}$/.test(candidate)) return { inviteCode: candidate };
     if (/^[A-Z0-9_-]{4,40}$/.test(candidate)) return { memberCode: candidate };
-    throw new Error('請輸入有效的被邀請者會員編號或 QR Code。');
+    throw new Error('請輸入有效的被邀請者會員編號。');
   }
 
   function referralShareUrl() {
@@ -135,25 +123,34 @@
     if (!pass) return null;
     const actions = document.getElementById('memberPassActions') || pass;
 
-    let trigger = document.getElementById('openMemberReferral');
-    if (!trigger) {
-      trigger = document.createElement('button');
-      trigger.id = 'openMemberReferral';
-      trigger.type = 'button';
-      trigger.className = 'member-referral-trigger';
-      trigger.setAttribute('aria-haspopup', 'dialog');
-      trigger.setAttribute('aria-controls', 'memberReferralModal');
-      trigger.textContent = '邀請優惠';
-      actions.append(trigger);
-    }
-
-    if (!document.getElementById('showMemberIdentityQr')) {
-      const identityQr = document.createElement('button');
-      identityQr.id = 'showMemberIdentityQr'; identityQr.type = 'button';
-      identityQr.className = 'member-referral-trigger'; identityQr.textContent = '顯示會員 QR Code';
-      identityQr.setAttribute('aria-haspopup', 'dialog');
-      identityQr.addEventListener('click', () => window.QRDisplayDialog?.show({memberCode: state.profile?.memberCode, opener: identityQr}));
-      actions.prepend(identityQr);
+    if (!document.getElementById('copyMemberIdentityCode')) {
+      const copy = document.createElement('button');
+      copy.id = 'copyMemberIdentityCode'; copy.type = 'button';
+      copy.className = 'member-referral-trigger'; copy.textContent = '複製會員編號';
+      const feedback = document.createElement('span');
+      feedback.id = 'memberCodeCopyStatus'; feedback.setAttribute('role', 'status');
+      feedback.setAttribute('aria-live', 'polite');
+      actions.prepend(feedback);
+      actions.prepend(copy);
+      copy.addEventListener('click', async () => {
+        const code = String(state.profile?.memberCode || '').trim().toUpperCase();
+        if (!code || copy.disabled) return;
+        let copied = false;
+        try {
+          if (typeof navigator.clipboard?.writeText === 'function') {
+            await navigator.clipboard.writeText(code);
+            copied = true;
+          }
+        } catch (_) { /* Try the selectable text fallback. */ }
+        if (!copied) {
+          const buffer = document.createElement('textarea');
+          buffer.value = code; buffer.className = 'friend-copy-buffer';
+          document.body.append(buffer); buffer.select();
+          try { copied = document.execCommand?.('copy') === true; } catch (_) { /* Report failure. */ }
+          buffer.remove();
+        }
+        feedback.textContent = copied ? '會員編號已複製' : '無法複製，請手動輸入會員編號';
+      });
     }
 
     let modal = document.getElementById('memberReferralModal');
@@ -191,7 +188,7 @@
     const description = document.createElement('p');
     description.id = 'memberReferralDescription';
     description.className = 'member-referral-description';
-    description.textContent = '輸入或掃描被邀請者的會員編號，確認後領取優惠票券。';
+    description.textContent = '輸入被邀請者的會員編號，確認後領取優惠票券。';
 
     const bind = document.createElement('form');
     bind.id = 'memberReferralForm';
@@ -205,56 +202,14 @@
     const input = document.createElement('input');
     input.id = 'memberReferralInviteCode';
     input.type = 'text';
-    input.maxLength = 2048;
+    input.maxLength = 40;
     input.autocomplete = 'off';
     input.inputMode = 'text';
-    input.placeholder = '輸入對方會員編號或掃描對方 QR Code';
+    input.placeholder = '請輸入對方的會員編號';
     input.setAttribute('aria-describedby', 'memberReferralBindHelp');
     const help = document.createElement('small');
     help.id = 'memberReferralBindHelp';
-    help.textContent = '由邀請者本人操作：輸入或掃描被邀請者的會員編號。每成功邀請一位不同會員可獲得 1 張優惠票券；同一位被邀請者僅能登記一次。';
-    const scanActions = document.createElement('div');
-    scanActions.className = 'friend-actions';
-    const scan = document.createElement('button');
-    scan.id = 'scanMemberReferralQr';
-    scan.type = 'button';
-    scan.className = 'button button-refresh';
-    scan.textContent = '掃描 QR Code';
-    const upload = document.createElement('button');
-    upload.id = 'uploadMemberReferralQr';
-    upload.type = 'button';
-    upload.className = 'button button-refresh';
-    upload.textContent = '選擇 QR 圖片';
-    const file = document.createElement('input');
-    file.id = 'memberReferralQrFile';
-    file.type = 'file';
-    file.accept = 'image/png,image/jpeg,image/webp';
-    file.hidden = true;
-    scanActions.append(scan, upload, file);
-    const camera = document.createElement('section');
-    camera.id = 'memberReferralQrScanner';
-    camera.hidden = true;
-    const video = document.createElement('video');
-    video.id = 'memberReferralQrVideo';
-    video.autoplay = true;
-    video.muted = true;
-    video.playsInline = true;
-    video.setAttribute('aria-label', '邀請優惠 QR Code 相機預覽');
-    const cameraHelp = document.createElement('p');
-    cameraHelp.id = 'memberReferralQrScanStatus';
-    cameraHelp.setAttribute('role', 'status');
-    cameraHelp.setAttribute('aria-live', 'polite');
-    cameraHelp.textContent = '將完整的邀請優惠 QR Code 放在畫面中央。影像只在目前裝置辨識。';
-    const stopScan = document.createElement('button');
-    stopScan.id = 'stopMemberReferralQr';
-    stopScan.type = 'button';
-    stopScan.className = 'button button-refresh';
-    stopScan.textContent = '關閉相機';
-    const cameraImage = document.createElement('button');
-    cameraImage.type = 'button';
-    cameraImage.className = 'button button-refresh';
-    cameraImage.textContent = '選擇 QR 圖片';
-    camera.append(video, cameraHelp, cameraImage, stopScan);
+    help.textContent = '由邀請者本人操作：輸入被邀請者的會員編號。每成功邀請一位不同會員可獲得 1 張優惠票券；同一位被邀請者僅能登記一次。';
     const submit = document.createElement('button');
     submit.id = 'bindMemberReferral';
     submit.type = 'submit';
@@ -266,7 +221,7 @@
     status.className = 'member-growth-status hidden';
     status.setAttribute('role', 'status');
     status.setAttribute('aria-live', 'polite');
-    bind.append(bindTitle, bindLabel, input, help, scanActions, camera, submit, status);
+    bind.append(bindTitle, bindLabel, input, help, submit, status);
 
     dialog.append(heading, description, bind);
     modal.append(dialog);
@@ -275,29 +230,28 @@
     const shell = document.querySelector('.app-shell');
     let previousInert = null;
     const closeModal = () => {
-      stopReferralScan();
-      window.QRDisplayDialog?.close();
+      if (modal.classList.contains('hidden')) return;
       if (shell && previousInert !== null) { shell.inert = previousInert; previousInert = null; }
       modal.classList.add('hidden');
       window.dispatchEvent(new Event('member-referral:closed'));
-      trigger.setAttribute('aria-expanded', 'false');
-      trigger.focus();
+      const friends = document.getElementById('openMemberFriends');
+      const target = friends && !friends.hidden ? friends : document.getElementById('copyMemberIdentityCode');
+      target?.focus({ preventScroll: true });
     };
-    const openModal = () => {
-      document.getElementById('closeMemberFriends')?.click();
+    openLegacyReferral = () => {
+      if (!state.profileContext || state.profile?.referralRewardsEnabled === false || !modal.classList.contains('hidden')) return;
       if (shell && previousInert === null) { previousInert = shell.inert; shell.inert = true; }
       renderInviteCode(state.profile);
       showReferralStatus('');
       modal.classList.remove('hidden');
-      trigger.setAttribute('aria-expanded', 'true');
       window.requestAnimationFrame(() => {
+        if (modal.classList.contains('hidden')) return;
         modal.tabIndex = -1;
         modal.focus({ preventScroll: true });
+        window.dispatchEvent(new Event('member-referral:opened'));
       });
     };
 
-    trigger.setAttribute('aria-expanded', 'false');
-    trigger.addEventListener('click', openModal);
     close.addEventListener('click', closeModal);
     modal.addEventListener('click', (event) => {
       if (event.target === modal) closeModal();
@@ -315,59 +269,14 @@
     });
 
     input.addEventListener('input', () => {
-      stopReferralScan();
       if (!state.binding) state.referralRequestId = '';
       submit.disabled = state.binding || !input.value.trim();
       showReferralStatus('');
     });
 
-    if (window.FriendQRScanner?.create) {
-      referralScanner = window.FriendQRScanner.create(video, {
-        label: '邀請優惠',
-        parseValue: parseReferralValue,
-        onStatus: referralScanStatus,
-        onResult: referral => {
-          stopReferralScan();
-          input.value = referral.memberCode
-            ? referral.memberCode
-            : '#invite=' + encodeURIComponent(referral.inviteCode || '');
-          input.dispatchEvent(new Event('input', { bubbles: true }));
-          showReferralStatus('已辨識邀請優惠 QR Code，請確認資料後再綁定。', false, 'success');
-          input.focus();
-        },
-      });
-      scan.addEventListener('click', () => {
-        if (state.binding) return;
-        if (!window.QRScanDialog?.open(camera, {
-          title: '掃描邀請優惠 QR Code', opener: scan,
-          start: () => referralScanner.start(), stop: () => referralScanner.stop()
-        })) {
-          camera.hidden = false;
-          void referralScanner.start();
-        }
-      });
-      stopScan.addEventListener('click', () => {
-        stopReferralScan();
-        scan.focus();
-      });
-      cameraImage.addEventListener('click', () => upload.click());
-      upload.addEventListener('click', () => {
-        if (!state.binding) file.click();
-      });
-      file.addEventListener('change', event => {
-        const selected = event.target.files?.[0];
-        event.target.value = '';
-        stopReferralScan();
-        void referralScanner.readFile(selected);
-      });
-    } else {
-      scan.disabled = true;
-      upload.disabled = true;
-    }
-
     bind.addEventListener('submit', async (event) => {
       event.preventDefault();
-      if (state.binding) return;
+      if (state.binding || state.profile?.referralRewardsEnabled === false) return;
 
       let referral;
       try { referral = parseReferralValue(input.value); }
@@ -392,6 +301,7 @@
       input.disabled = true;
       submit.disabled = true;
       submit.textContent = '綁定中…';
+      const finishFeedback=window.AsyncActionFeedback?.begin('正在確認邀請並發放獎勵…');
       showReferralStatus('正在確認邀請優惠與獎勵票券…');
 
       try {
@@ -423,6 +333,7 @@
         submit.textContent = '確認邀請並領取票券';
         showReferralStatus(error?.code === 'REFERRAL_REWARD_UNAVAILABLE' ? '管理員尚未設定好友邀請票券。' : (error?.message || '邀請優惠暫時無法完成，請稍後再試。'), true);
       } finally {
+        finishFeedback?.();
         if (current === state.generation) {
           state.binding = false;
           input.disabled = false;
@@ -438,8 +349,10 @@
   function renderInviteCode(profile) {
     ensureReferralUi();
     const code = String(profile?.memberCode || '').trim().toUpperCase();
-    const identityButton = document.getElementById('showMemberIdentityQr');
-    if (identityButton) identityButton.disabled = !code;
+    const copyButton = document.getElementById('copyMemberIdentityCode');
+    if (copyButton) copyButton.disabled = !code;
+    const feedback = document.getElementById('memberCodeCopyStatus');
+    if (feedback) feedback.textContent = '';
 
   }
 
@@ -450,8 +363,8 @@
     // BusinessContext sets config.brandName from the merchant's configured siteTitle.
     const configuredHeading = window.MemberSystem?.getSession?.('member')?.config?.brandName;
     const pageHeading = String(document.title || '').replace(/\s*｜\s*會員卡\s*$/, '');
-    const heading = Array.from(String(configuredHeading || pageHeading || 'Lumen Club')
-      .replace(/\s+/g, ' ').trim()).slice(0, 60).join('') || 'Lumen Club';
+    const heading = Array.from(String(configuredHeading || pageHeading || '會員系統')
+      .replace(/\s+/g, ' ').trim()).slice(0, 60).join('') || '會員系統';
     const message = `我已完成 ${heading} 會員註冊`;
     try {
       if (!window.liff || typeof window.liff.sendMessages !== 'function' || !window.liff.isInClient?.()) return;
@@ -463,15 +376,85 @@
     }
   }
 
+  function bindReceivedBookings() {
+    const root = document.getElementById('memberReceivedBookingHistory');
+    if (!root) return;
+    const list = document.getElementById('memberReceivedBookingList');
+    const status = document.getElementById('memberReceivedBookingStatus');
+    let generation = 0;
+    let accepted = '';
+    let loading = false;
+    let loaded = false;
+    const scope = () => {
+      const session = window.MemberSystem?.getSession?.('member');
+      return JSON.stringify([session?.idToken || '', session?.config?.business || '',
+        window.BusinessContext?.slug || '', window.BusinessContext?.generation || 0]);
+    };
+    function clear() {
+      generation++;
+      loading = loaded = false;
+      root.open = false;
+      status.textContent = '';
+      list.replaceChildren();
+    }
+    window.addEventListener('member-profile-ready', (event) => {
+      const profile = event.detail?.profile;
+      const ready = profile?.lineUserId && !profile.membershipRequired && profile.profileComplete !== false
+        && (!profile.status || profile.status === 'active');
+      const next = ready ? JSON.stringify([profile.lineUserId, scope()]) : '';
+      if (accepted !== next) clear();
+      accepted = next;
+      root.hidden = !ready;
+    });
+    window.addEventListener('pagehide', clear);
+    root.addEventListener('toggle', async () => {
+      const session = window.MemberSystem?.getSession?.('member');
+      if (!root.open || root.hidden || !accepted || loading || loaded || !session?.idToken) return;
+      const started = scope();
+      if (JSON.parse(accepted)[1] !== started) { clear(); root.hidden = true; return; }
+      const current = ++generation;
+      const stillCurrent = () => current === generation && scope() === started;
+      loading = true;
+      status.textContent = '正在載入預約紀錄…';
+      try {
+        const result = await window.MemberSystem.request(session.config, 'member', session.idToken, 'member.received-bookings.list');
+        if (!stillCurrent()) return;
+        const rows = Array.isArray(result?.bookings) ? result.bookings : [];
+        list.replaceChildren(...rows.map(row => {
+          const item = document.createElement('li');
+          // This projection provides labels only. "未成立" covers multiple outcomes.
+          if (row.statusLabel === '待確認') item.dataset.bookingTone = 'pending';
+          item.textContent = [row.bookingDate, row.startTime, row.statusLabel].filter(Boolean).join('　');
+          return item;
+        }));
+        loaded = true;
+        status.textContent = rows.length ? '' : '目前沒有過往受預約紀錄。';
+      } catch (_) {
+        if (stillCurrent()) status.textContent = '目前無法載入預約紀錄，請收合後再展開重試。';
+      } finally {
+        if (current === generation) loading = false;
+      }
+    });
+  }
+
   window.addEventListener('DOMContentLoaded', () => {
     watchJoinSubmit();
     ensureReferralUi();
+    bindReceivedBookings();
   });
 
   window.addEventListener('member-profile-ready', (event) => {
     const next = event?.detail?.profile || {};
-    if (state.profile?.lineUserId !== next.lineUserId) {
-      stopReferralScan();
+    const search = new URLSearchParams(location.search);
+    const business = window.MemberSystem?.getSession?.('member')?.config?.business
+      || window.BusinessContext?.slug || search.get('business') || '';
+    const active = Boolean(next.lineUserId && !next.membershipRequired && next.profileComplete !== false
+      && (!next.status || next.status === 'active'));
+    const context = active ? business + ':' + next.lineUserId : '';
+    const enabled = next.referralRewardsEnabled !== false;
+    const changed = state.profileContext !== context || (state.profile?.referralRewardsEnabled !== false) !== enabled;
+    state.profileContext = context;
+    if (changed) {
       state.generation++;
       state.binding = false;
       state.bound = false;
@@ -484,17 +467,26 @@
     }
     state.profile = next;
     renderInviteCode(state.profile);
+    if (active && changed && enabled) {
+      const hash = new URLSearchParams((location.hash || '').slice(1));
+      const reward = hash.get('reward');
+      const legacyInvite = hash.get('invite') || search.get('invite');
+      const incoming = reward || (legacyInvite ? '#invite=' + encodeURIComponent(legacyInvite) : '');
+      if (incoming) window.MemberReferral.openFromLink(incoming);
+    }
     void sendJoinCompletionMessage();
   });
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden) stopReferralScan();
-  });
-  window.addEventListener('pagehide', stopReferralScan);
-
   window.MemberReferral = {
     ensureUi: ensureReferralUi,
+    // Compatibility for explicit links already shared; ordinary membership
+    // uses the friend center and does not show a manual reward shortcut.
+    openFromLink: (value) => {
+      if (!state.profileContext || state.profile?.referralRewardsEnabled === false || !String(value || '').trim()) return;
+      ensureReferralUi();
+      window.MemberReferral.prefill(value);
+      openLegacyReferral();
+    },
     close: () => document.getElementById('closeMemberReferral')?.click(),
-    stopScan: stopReferralScan,
     isBusy: () => state.binding,
     prefill: (value) => {
       const input = document.getElementById('memberReferralInviteCode');

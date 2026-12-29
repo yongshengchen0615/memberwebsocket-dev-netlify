@@ -92,6 +92,10 @@ body {
   border-radius: 8px;
 }
 
+#merchantNameAdminButton[hidden] {
+  display: none;
+}
+
 .text-button:hover {
   background: rgba(223, 107, 77, .08);
 }

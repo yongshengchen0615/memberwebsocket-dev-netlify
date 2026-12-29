@@ -7,6 +7,7 @@ async function harness(endpoint,options={}){
  const invitations=await import('../supabase/functions/_shared/member-invitations.mjs');
  const oa=await import('../supabase/functions/_shared/member-oa-registration-gate.mjs');
  const member={id:'member-a',line_user_id:user,status:'active',membership_status:endpoint==='member-growth-api'?'active':'pending',created_at:'2020-01-01T00:00:00Z',...options.member};
+ const activeTenant=options.tenant||tenant;
  const calls=[],provider=[];let handler;
  const summary={joinedCount:1,rewardedCount:0,pendingCount:1,rewards:[]};
  const db={async rpc(name,args){
@@ -19,6 +20,15 @@ async function harness(endpoint,options={}){
   if(['member_invitation_summary','member_invitation_retry'].includes(name))return{data:summary};
   throw Error('unexpected RPC '+name);
  },from(table){
+  if(table==='bookings'){
+   const query={tenant:activeTenant.slug,fields:'',filters:{},order:[]};
+   const q={select(fields){query.fields=fields;return q;},eq(field,value){query.filters[field]=value;return q;},
+    order(field){query.order.push(field);return q;},async limit(count){
+     calls.push({name:'booking-history',query,count});
+     return {data:(options.bookings||[]).filter(row=>row.tenant===query.tenant&&Object.entries(query.filters).every(([key,value])=>row[key]===value)).slice(0,count)};
+    }};
+   return q;
+  }
   const row=table==='members'?member:null;
   const q={select(){return q;},eq(){return q;},update(p){Object.assign(member,p);return q;},maybeSingle:async()=>({data:row}),single:async()=>({data:row}),order:async()=>({data:[]})};return q;
  }};
@@ -26,7 +36,7 @@ async function harness(endpoint,options={}){
   MEMBER_OA_VERIFIED_LINKS_JSON:JSON.stringify([{tenantId:tenant.id,memberLoginChannelId:channel,memberOaId:'@shop-a'}])};
  const fetchImpl=async url=>{provider.push(String(url));if(String(url).includes('/verify'))return Response.json({client_id:channel,scope:'profile openid',expires_in:300});if(String(url).endsWith('/profile'))return Response.json({userId:user});return Response.json({friendFlag:options.friend!==false});};
  const context=vm.createContext({...invitations,...oa,requireMemberOaBeforeActivation:args=>oa.requireMemberOaBeforeActivation({...args,fetchImpl}),
-  businessEnv:key=>environment[key]||'',businessContext:()=>options.unscoped?null:tenant,serveBusiness:(_name,fn)=>{handler=fn;},createClient:()=>db,
+  businessEnv:key=>environment[key]||'',businessContext:()=>options.unscoped?null:activeTenant,serveBusiness:(_name,fn)=>{handler=fn;},createClient:()=>db,
   resolveUserTestIdentity:async()=>options.testSurface?{lineUserId:user,displayName:'Synthetic',surface:options.testSurface}:null,TestModeAuthError:class extends Error{},hasCurrentTermsConsent:async()=>options.consent!==false,
   verifyLineIdTokenContract:async args=>{if(args.idToken!=='verified')throw args.createError(401,'AUTH_INVALID','Invalid');return{lineUserId:user,displayName:'Synthetic'};},
   readJsonObject:r=>r.json(),crypto:require('node:crypto').webcrypto,TextEncoder,URL,Response,Date,console,AbortSignal});
@@ -75,4 +85,32 @@ test('INV22 profile invitation and OA actions reject a test session issued for a
   const h=await harness('member-profile-api',{testSurface:'event'}),r=await h.call(action,{invitationToken:'a'.repeat(64),lineAccessToken:'volatile'});
   assert.equal(r.status,403,JSON.stringify(r.body));assert.equal(r.body.error.code,'TEST_SESSION_SURFACE_MISMATCH');assert.equal(h.calls.length,0);assert.equal(h.provider.length,0);
  }
+});
+
+test('received history exposes only verified recipient dates and statuses in the routed tenant without contact fields',async()=>{
+ const action='member.received-bookings.list';
+ const row=(tenant,service_recipient_member_id,booking_date)=>({tenant,service_recipient_member_id,booking_date,
+  start_time:'09:30:00',status:'completed',member_id:'member-a',contact_phone:'secret',admin_note:'secret'});
+ const bookings=[row('shop-a','member-a','2026-12-01'),row('shop-a','member-b','2026-12-02'),row('shop-b','member-a','2026-12-03')];
+ const unscoped=await harness('member-growth-api',{bookings,unscoped:true});
+ const rejected=await unscoped.call(action,{business:'shop-a'});
+ assert.equal(rejected.status,403);
+ assert.equal(rejected.body.error.code,'BOOKING_HISTORY_TENANT_UNAVAILABLE');
+ assert.deepEqual(unscoped.calls,[],'an unbound route must not query history or consume a DB rate limit');
+ const h=await harness('member-growth-api',{bookings});
+ const good=await h.call(action,{memberId:'member-b',business:'shop-b',lineUserId:'forged'});
+ assert.equal(good.status,200);
+ assert.deepEqual(good.body.data,{bookings:[{bookingDate:'2026-12-01',startTime:'09:30',statusLabel:'已完成'}]});
+ const query=h.calls.find(row=>row.name==='booking-history');
+ assert.equal(query.query.fields,'booking_date,start_time,status');
+ assert.deepEqual(query.query.filters,{service_recipient_member_id:'member-a'});
+ assert.equal(query.count,20);
+ assert.equal(h.calls[0].args.p_is_write,false);
+ const second=await harness('member-growth-api',{bookings,tenant:{...tenant,slug:'shop-b'}});
+ assert.deepEqual((await second.call(action)).body.data.bookings.map(row=>row.bookingDate),['2026-12-03']);
+ assert.equal((await h.call(action,{clientType:'booking'})).status,403);
+ assert.equal((await h.call(action,{idToken:'unverified'})).status,401);
+ const denied=await harness('member-growth-api',{bookings,consent:false});
+ assert.equal((await denied.call(action)).body.error.code,'TERMS_RECONSENT_REQUIRED');
+ assert.equal(denied.calls.some(row=>row.name==='booking-history'),false);
 });

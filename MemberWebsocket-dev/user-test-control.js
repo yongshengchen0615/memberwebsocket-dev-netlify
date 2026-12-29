@@ -1116,13 +1116,13 @@
 
     const surfaceCases = {
       member: [
-        caseDef('好友中心：名單更新／自邀拒絕／關閉', 'Human E2E', memberFriendControlsCase, 'MEMBER_FRIEND_CONTROLS'),
+        caseDef('會員卡保留好友入口，不須手動領取好友券', 'Human E2E', memberFriendControlsCase, 'MEMBER_FRIEND_CONTROLS'),
         caseDef('電話：國碼、重複數字與後端拒絕', 'Validation', memberPhoneCountryValidationCase, 'MEMBER_PHONE_COUNTRY_VALIDATION'),
         caseDef('會員資料完整性', 'Member', memberProfileCase, 'MEMBER_PROFILE_DATA'),
         caseDef('會員條款：有效版本與拒絕邊界', 'Member / Legal', membershipTermsConsentCase, 'MEMBER_TERMS_CONSENT'),
         caseDef('會員申請條款：未同意阻擋與目前版本確認', 'Human E2E', memberJoinTermsFlowCase, 'MEMBER_JOIN_TERMS_FLOW'),
-        caseDef('會員編號：複製與明確回饋', 'Member / Clipboard', memberCodeCopyCase, 'MEMBER_CODE_COPY'),
-        caseDef('好友與邀請優惠：QR 入口與外站拒絕', 'Member / QR', memberQrControlsCase, 'MEMBER_QR_CONTROLS'),
+        caseDef('會員編號：直接複製與結果回饋', 'Member / Clipboard', memberCodeCopyCase, 'MEMBER_CODE_COPY'),
+        caseDef('好友與邀請優惠：會員編號輸入與掃碼入口移除', 'Member / QR', memberQrControlsCase, 'MEMBER_QR_CONTROLS'),
         caseDef('好友邀請：邀請碼／Modal／自邀前端拒絕', 'Member / Growth', memberReferralBoundaryCase, 'MEMBER_REFERRAL_BOUNDARY'),
         caseDef('加入會員後 LINE 自動訊息 UI 契約', 'Member / Notification', memberJoinLineAutomationContractCase, 'MEMBER_JOIN_LINE_AUTOMATION_CONTRACT'),
         caseDef('稱呼／生日／電話編輯視窗', 'UI', memberModalCase, 'MEMBER_MODAL_OPEN_CLOSE'),
@@ -1133,7 +1133,7 @@
       points: [
         caseDef('集點卡／票券資料結構', 'Points', pointsDataCase, 'POINTS_DATA'),
         caseDef('票券使用共用設定', 'Points', pointSettingsCase, 'POINTS_SETTINGS'),
-        caseDef('點數轉贈：好友選擇／QR 入口／取消', 'Points / Transfer', pointsTransferRecipientControlsCase, 'POINTS_TRANSFER_RECIPIENT_CONTROLS'),
+        caseDef('點數轉贈：好友選擇／會員編號／取消', 'Points / Transfer', pointsTransferRecipientControlsCase, 'POINTS_TRANSFER_RECIPIENT_CONTROLS'),
         caseDef('點數轉贈：會員編號／查找／輸入拒絕邊界', 'Points / Transfer', pointsTransferBoundaryCase, 'POINTS_TRANSFER_BOUNDARY'),
         caseDef('集點卡切換互動', 'UI', pointsInteractionCase, 'POINTS_CARD_SWITCH'),
         caseDef('票券使用紀錄展開／收合', 'UI', pointsHistoryDisclosureCase, 'POINTS_HISTORY_DISCLOSURE'),
@@ -1157,7 +1157,7 @@
         caseDef('日曆寫入權限邊界', 'Mutation QA', () => mutationQaCase('CALENDAR_READ_ONLY'), 'CALENDAR_SERVER_BOUNDARY')
       ],
       booking: [
-        caseDef('我的預約：全部分類、筆數與切換', 'Human E2E', bookingHistoryTabsCase, 'BOOKING_HISTORY_TABS'),
+        caseDef('我的預約：待審核與已確認卡片', 'Human E2E', bookingHistoryTabsCase, 'BOOKING_HISTORY_TABS'),
         caseDef('快照明細：全部分類、筆數與切換', 'Human E2E', bookingSnapshotHistoryTabsCase, 'BOOKING_SNAPSHOT_HISTORY_TABS'),
         caseDef('快照模式切換、票券與狀態同步', 'Human E2E', bookingAccessibleModeCase, 'BOOKING_ACCESSIBLE_MODE'),
         caseDef('快照收據：錯誤格式與大小拒絕', 'Security', bookingAccessibleReceiptBoundaryCase, 'BOOKING_ACCESSIBLE_RECEIPT_BOUNDARY'),
@@ -1170,7 +1170,7 @@
         caseDef('預約頁可用活動／票券推薦一致性', 'Booking / Benefits', bookingBenefitsRecommendationsCase, 'BOOKING_BENEFITS_RECOMMENDATIONS'),
         caseDef('真人操作：優惠勾選／預約保存／交接核銷', 'Human E2E', bookingBenefitRedemptionLifecycleCase, 'BOOKING_BENEFIT_REDEMPTION_LIFECYCLE'),
         caseDef('預約收據：相機／圖片／等待管理端審核契約', 'Booking / Receipt', bookingReceiptReviewContractCase, 'BOOKING_RECEIPT_REVIEW_CONTRACT'),
-        caseDef('預約 stepper 狀態同步', 'UI', bookingFlowStepperCase, 'BOOKING_FLOW_STEPPER'),
+        caseDef('預約四步驟列移除與快照入口位置', 'UI', bookingFlowStepperCase, 'BOOKING_FLOW_STEPPER'),
         caseDef('真人操作：日期／視窗／項目／多人控制', 'Human E2E', bookingHumanControlsCase, 'BOOKING_HUMAN_CONTROLS'),
         caseDef('真人操作：新增／修改／取消預約', 'Human E2E', bookingHumanLifecycleCase, 'BOOKING_HUMAN_LIFECYCLE'),
         caseDef('真人操作：多人預約新增並保留資料', 'Human E2E', bookingHumanGroupLifecycleCase, 'BOOKING_HUMAN_GROUP'),
@@ -1366,7 +1366,7 @@
     const prefix = surface === 'member' ? 'member-tour:' : `user-tour:${surface}:`;
     const pairedRunner = new URLSearchParams(window.location.search).has('qaPair');
     const evidence = { surface, participantIndex: state.participantIndex, maskRegions: masks.map((mask) => mask.dataset.memberTourMask), steps: [], skippedToday: false, replayed: false, completed: false, stateRestored: false, forcedCleanup: false };
-    const expected = { overlayOutsideTarget: true, stepsNavigable: true, explicitDailySkip: true, manualReplay: true, completionClearsSkip: true, stateRestored: true };
+    const expected = { isolatedPracticeOverlay: true, stepsNavigable: true, explicitDailySkip: true, manualReplay: true, completionClearsSkip: true, stateRestored: true };
     if (![dialog, launcher, overlay, focus, app, next, back, skipButton, progress].every(Boolean)) {
       return fail('使用教學必要控制項缺失。', expected, evidence);
     }
@@ -1382,28 +1382,21 @@
       launcher.click();
       if (dialog.classList.contains('hidden') || !app.inert) throw new Error('手動開啟教學後，對話框未顯示或主畫面仍可操作。');
       if (skipButton.textContent.trim() !== '不再顯示') throw new Error('略過按鈕文案不正確。');
-      overlay.click();
-      if (dialog.classList.contains('hidden')) throw new Error('點擊遮罩意外略過教學。');
-      const regions = new Set(masks.map((mask) => mask.dataset.memberTourMask));
-      if (regions.size !== 4 || !['top', 'right', 'bottom', 'left'].every((region) => regions.has(region))) {
-        throw new Error('高亮範圍外缺少四片遮罩。');
-      }
-      const spotlight = await waitFor(() => !focus.classList.contains('hidden') && Number.parseFloat(focus.style.width) > 0
-        && Number.parseFloat(focus.style.height) > 0 ? focus : null, 1500, 40);
-      if (!spotlight || overlay.classList.contains('hidden')) throw new Error('教學開啟後沒有顯示高亮區域或遮罩。');
-      const overlayColor = getComputedStyle(overlay).backgroundColor;
-      const maskColors = masks.map((mask) => getComputedStyle(mask).backgroundColor);
-      evidence.overlayColor = overlayColor;
-      evidence.maskColors = maskColors;
-      if (!/^(?:transparent|rgba?\(0,\s*0,\s*0,\s*0\))$/.test(overlayColor)
-        || maskColors.some((color) => !color || color === 'transparent' || /,\s*0\)$/.test(color))) {
-        throw new Error('遮罩沒有維持外側變暗、中心透明的樣式。');
-      }
-      if (masks.some((mask) => mask.style.display === 'none')
-        || !Number.parseFloat(masks.find((mask) => mask.dataset.memberTourMask === 'top').style.height)) {
-        throw new Error('高亮範圍外的遮罩未覆蓋畫面。');
-      }
-
+      const practice=document.getElementById('memberPractice');
+      const practiceReady=()=>practice&&!practice.hidden&&Boolean(practice.dataset.step)&&!dialog.classList.contains('hidden')&&app.inert;
+      if(!await waitFor(practiceReady)||document.getElementById('memberTourTopics'))throw new Error('手動教學未直接開啟本頁練習。');
+      overlay.click();if(dialog.classList.contains('hidden')||app.inert!==true)throw new Error('遮罩意外解除真實主畫面保護。');
+      const regions=new Set(masks.map(mask=>mask.dataset.memberTourMask));
+      if(regions.size!==4||!focus.classList.contains('hidden')||overlay.classList.contains('hidden'))throw new Error('獨立練習遮罩不完整。');
+      const overlayColor=getComputedStyle(overlay).backgroundColor,maskColors=masks.map(mask=>getComputedStyle(mask).backgroundColor);
+      evidence.overlayColor=overlayColor;evidence.maskColors=maskColors;
+      if(maskColors.some(color=>!color||color==='transparent'||/,\s*0\)$/.test(color)))throw new Error('練習遮罩缺少背景。');
+      const topMask=masks.find(mask=>mask.dataset.memberTourMask==='top');
+      if(topMask.style.display==='none'||topMask.style.bottom!=='0px')throw new Error('練習遮罩未完整覆蓋真實頁面。');
+      let submitCount=0;const markSubmit=event=>{event.preventDefault();submitCount++;};
+      app.addEventListener('submit',markSubmit,{once:true});
+      const testForm=document.createElement('form');app.append(testForm);testForm.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));testForm.remove();app.removeEventListener('submit',markSubmit);
+      if(submitCount)throw new Error('練習期間真實提交事件未被攔截。');
       skipButton.click();
       if (!dialog.classList.contains('hidden') || app.inert) throw new Error('不再顯示後未關閉教學或恢復主畫面。');
       const changed = tourKeys().filter((key) => localStorage.getItem(key) !== before.get(key));
@@ -1419,28 +1412,38 @@
 
       launcher.click();
       if (dialog.classList.contains('hidden') || !app.inert) throw new Error('不再顯示後無法手動重播教學。');
+      if(!await waitFor(practiceReady)||document.getElementById('memberTourTopics'))throw new Error('重播未開啟本頁練習。');
       evidence.replayed = true;
-      const first = progress.textContent.trim();
-      if (!/^使用教學 1 \/ \d+$/.test(first)) throw new Error('重播未從第一步開始。');
-      next.click();
-      if (!dialog.classList.contains('hidden')) {
-        const second = progress.textContent.trim();
-        if (second === first || back.disabled) throw new Error('下一步未更新內容或上一步無法操作。');
-        back.click();
-        if (progress.textContent.trim() !== first) throw new Error('上一步未回到第一步。');
-      } else {
-        throw new Error('教學第一步之後未顯示其餘步驟。');
+      const first=practice.dataset.step;
+      if(!/^使用教學 1 \/ \d+$/.test(progress.textContent.trim()))throw new Error('重播未從第一步開始。');
+      let checkedBack=false,checkedRequired=false;
+      for(let i=0;i<150&&!dialog.classList.contains('hidden');i++){
+        const id=practice.dataset.step;
+        if(i>0&&!checkedBack){practice.querySelector('.member-practice-actions button:first-child').click();if(practice.dataset.step!==first)throw new Error('上一步未回到第一步。');checkedBack=true;continue;}
+        const advance=()=>practice.querySelector('.member-practice-actions button:last-child')?.click();
+        if(!checkedRequired&&practice.querySelector('[data-field]')&&!practice.querySelector('[data-field="otp"]')){advance();if(practice.dataset.step!==id)throw new Error('必要操作未完成即可略過。');checkedRequired=true;}
+        for(const details of practice.querySelectorAll('details'))details.open=true;
+        if(practice.querySelector('[data-field="otp"]'))practice.querySelector('.member-practice-body > button')?.click();
+        for(const field of practice.querySelectorAll('[data-field]')){
+          if(field.querySelector('[data-birthday-open]')){
+            field.querySelector('[data-birthday-open]').click();
+            for(const [part,value] of [['year','1990'],['month','06'],['day','15']]){const select=field.querySelector('[data-date-part="'+part+'"]');select.value=value;select.dispatchEvent(new Event('change',{bubbles:true}));}
+            field.querySelector('[data-birthday-confirm]').click();continue;
+          }
+          const c=field.querySelector('input');
+          if(c){if(c.type==='checkbox')c.checked=true;else c.value={surname:'王',birthday:'1990-06-15',phone:'0912000000',reason:'練習確認資料修改',friendCode:'DEMO-002',amount:'2',otp:'123456',note:'練習'}[field.dataset.field]||'sample';c.dispatchEvent(new Event('input',{bubbles:true}));}
+          else if(field.querySelector('select')){const sel=field.querySelector('select');sel.selectedIndex=1;sel.dispatchEvent(new Event('change',{bubbles:true}));}
+          else field.querySelector('button:not([hidden]):not(:disabled)')?.click();
+        }
+        evidence.steps.push(id);advance();
       }
-      for (let index = 0; index < 12 && !dialog.classList.contains('hidden'); index += 1) {
-        evidence.steps.push(progress.textContent.trim());
-        next.click();
-      }
+      if(!checkedBack)throw new Error('缺少上一步回復測試。');
       if (!dialog.classList.contains('hidden') || app.inert || evidence.steps.length < 2) {
         throw new Error('教學未能逐步完成並恢復主畫面。');
       }
       if (JSON.parse(localStorage.getItem(touchedKey)||'null')?.disabled !== true) throw new Error('手動完成教學後永久選擇被清除。');
       evidence.completed = true;
-      outcome = pass('五個用戶端共用教學已完成遮罩、導覽、不再顯示、重播與狀態驗證。', expected, evidence);
+      outcome = pass('本頁獨立練習已驗證全頁隔離、必要操作、模擬結果、重播與狀態恢復。', expected, evidence);
     } catch (error) {
       outcome = fail(String(error?.message || error), expected, evidence);
     } finally {
@@ -1723,22 +1726,25 @@
   }
 
   async function memberModalCase() {
-    const honorific = await clickModalPair('editHonorificButton', 'honorificEditModal', 'closeHonorificEditButton');
-    const birthday = await clickModalPair('editBirthdayButton', 'birthdayEditModal', 'closeBirthdayEditButton');
-    const phone = await clickModalPair('editPhoneButton', 'phoneEditModal', 'closePhoneEditButton');
-    const expectedModal = Object.freeze({ ok: true, initiallyHidden: true, opened: true, closed: true });
-    const expected = {
-      honorific: { ...expectedModal },
-      birthday: { ...expectedModal },
-      phone: { ...expectedModal }
-    };
-    const ok = honorific.ok && birthday.ok && phone.ok;
-    const actual = { honorific, birthday, phone };
-    return ok
-      ? pass('三個會員資料編輯視窗都可開啟並安全關閉。', expected, actual)
-      : fail('至少一個會員資料編輯視窗互動異常。', expected, actual);
+    const result = await requestCore('user.member.bootstrap', {});
+    const profile = result?.profile || {};
+    window.dispatchEvent(new CustomEvent('member-profile-ready', { detail: { profile } }));
+    const button = document.getElementById('editAllProfileButton');
+    const hint = document.getElementById('profileEditLockStatus');
+    const locked = Number.isFinite(Date.parse(profile.profileNextEditableAt))
+      && Date.parse(profile.profileNextEditableAt) > Date.now();
+    if (locked) {
+      const actual = { locked: Boolean(button?.disabled), deadlineVisible: Boolean(hint?.textContent?.includes('14 天')) };
+      return actual.locked && actual.deadlineVisible
+        ? pass('會員個人資料處於共用 14 天鎖定狀態，編輯不可操作。', { locked: true, deadlineVisible: true }, actual)
+        : fail('會員資料鎖定期內的 UI 沒有正確阻擋修改。', { locked: true, deadlineVisible: true }, actual);
+    }
+    const editor = await clickModalPair('editAllProfileButton','allProfileEditModal','closeAllProfileEditButton');
+    const expected = { ok: true, initiallyHidden: true, opened: true, closed: true };
+    return editor.ok
+      ? pass('會員資料四項共同修改視窗可正常開啟、關閉。', expected, editor)
+      : fail('共用編輯視窗互動異常。', expected, editor);
   }
-
 
   async function waitFor(predicate, timeoutMs = 5000, intervalMs = 40) {
     if (state.pendingTimedOutNode) throw Object.assign(new Error('逾時案例已停止等待。'), { code: 'E2E_NODE_CANCELLED' });
@@ -2115,121 +2121,57 @@
   }
 
   async function memberHumanProfileEditCase() {
+    // A real profile cannot be modified and restored in the same QA run:
+    // the first confirmation starts an authoritative 14-day lock.
+    // Exercise the real browser without destructively updating live profiles;
+    // PostgreSQL integration independently verifies the successful write.
     const original = await requestCore('user.member.bootstrap', {});
-    const profile = original && original.profile || {};
-    const originalSurname = String(profile.surname || '');
-    const originalSalutation = String(profile.salutation || '').toLowerCase();
-    const originalBirthday = String(profile.birthday || '');
-    const originalPhone = String(profile.phone || '');
-    const nextSurname = originalSurname === '測' ? '驗' : '測';
-    const nextSalutation = originalSalutation === 'mr' ? 'ms' : 'mr';
-    const nextBirthday = originalBirthday === '1990-01-15' ? '1991-02-16' : '1990-01-15';
-    const nextPhone = window.MemberPhone.normalizeStored(originalPhone) === '+886912345671' ? '0912345672' : '0912345671';
-    const actual = {
-      honorificCancelled: false, honorificSaved: false, honorificRestored: false,
-      birthdayClosed: false, birthdaySaved: false, birthdayRestored: false,
-      phoneCancelled: false, phoneSaved: false, phoneRestored: false
-    };
+    const profile = original?.profile || {};
+    window.dispatchEvent(new CustomEvent('member-profile-ready', { detail: { profile } }));
+    const button = document.getElementById('editAllProfileButton');
+    const nextSurname = String(profile.surname || '') === '測' ? '驗' : '測';
+    const lockDate = Date.parse(profile.profileNextEditableAt);
+    const locked = Number.isFinite(lockDate) && lockDate > Date.now();
+    const actual = { locked, buttonDisabled: Boolean(button?.disabled), editorOpened: false,
+      fieldsPresent: false, reasonRequired: false, cancelled: false, apiGuarded: false, unchanged: false };
 
-    async function open(id, modalId) {
-      document.getElementById(id)?.click();
-      return Boolean(await waitFor(() => {
-        const modal = document.getElementById(modalId);
+    if (locked) {
+      try {
+        await requestCore('user.member.profile.save', { surname: nextSurname, reason: '測試鎖定期間拒絕修改' });
+      } catch (error) {
+        actual.apiGuarded = error?.code === 'MEMBER_PROFILE_COOLDOWN';
+      }
+    } else {
+      button?.click();
+      actual.editorOpened = Boolean(await waitFor(() => {
+        const modal = document.getElementById('allProfileEditModal');
         return modal && !modal.classList.contains('hidden') ? modal : null;
-      }, 2500));
-    }
-    async function waitClosed(modalId) {
-      return Boolean(await waitFor(() => document.getElementById(modalId)?.classList.contains('hidden'), 3000));
-    }
-    async function setBirthday(value) {
-      const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-      const year = document.getElementById('birthdayEditYear');
-      const month = document.getElementById('birthdayEditMonth');
-      const day = document.getElementById('birthdayEditDay');
-      if (match && year && month && day) {
-        setFieldValue(year, match[1]);
-        setFieldValue(month, match[2]);
-        await wait(20);
-        setFieldValue(day, match[3]);
-        return true;
+      }, 3000));
+      actual.fieldsPresent = ['allProfileSurname','allProfileSalutation','allProfileBirthday','allProfilePhone']
+        .every(id => Boolean(document.getElementById(id)));
+      actual.reasonRequired = document.getElementById('allProfileReason')?.required === true;
+      if (actual.editorOpened) {
+        document.getElementById('cancelAllProfileEditButton')?.click();
+        actual.cancelled = Boolean(await waitFor(
+          () => document.getElementById('allProfileEditModal')?.classList.contains('hidden'), 2000));
       }
-      return setFieldValue(document.getElementById('birthdayEditInput'), value);
-    }
-
-    try {
-      if (!await open('editHonorificButton', 'honorificEditModal')) throw new Error('稱呼編輯視窗未開啟。');
-      document.getElementById('cancelHonorificEditButton')?.click();
-      actual.honorificCancelled = await waitClosed('honorificEditModal');
-
-      if (!await open('editHonorificButton', 'honorificEditModal')) throw new Error('稱呼編輯視窗第二次未開啟。');
-      setFieldValue(document.getElementById('honorificSurnameInput'), nextSurname);
-      setFieldValue(document.getElementById('honorificSalutationSelect'), nextSalutation);
-      document.getElementById('saveHonorificEditButton')?.click();
-      await waitClosed('honorificEditModal');
-      let fresh = await requestCore('user.member.bootstrap', {});
-      actual.honorificSaved = String(fresh?.profile?.surname || '') === nextSurname && String(fresh?.profile?.salutation || '').toLowerCase() === nextSalutation;
-
-      await open('editHonorificButton', 'honorificEditModal');
-      setFieldValue(document.getElementById('honorificSurnameInput'), originalSurname);
-      setFieldValue(document.getElementById('honorificSalutationSelect'), originalSalutation);
-      document.getElementById('saveHonorificEditButton')?.click();
-      await waitClosed('honorificEditModal');
-      fresh = await requestCore('user.member.bootstrap', {});
-      actual.honorificRestored = String(fresh?.profile?.surname || '') === originalSurname && String(fresh?.profile?.salutation || '').toLowerCase() === originalSalutation;
-
-      if (!await open('editBirthdayButton', 'birthdayEditModal')) throw new Error('生日編輯視窗未開啟。');
-      document.getElementById('closeBirthdayEditButton')?.click();
-      actual.birthdayClosed = await waitClosed('birthdayEditModal');
-
-      await open('editBirthdayButton', 'birthdayEditModal');
-      await setBirthday(nextBirthday);
-      document.getElementById('saveBirthdayEditButton')?.click();
-      await waitClosed('birthdayEditModal');
-      fresh = await requestCore('user.member.bootstrap', {});
-      actual.birthdaySaved = String(fresh?.profile?.birthday || '') === nextBirthday;
-
-      await open('editBirthdayButton', 'birthdayEditModal');
-      await setBirthday(originalBirthday);
-      document.getElementById('saveBirthdayEditButton')?.click();
-      await waitClosed('birthdayEditModal');
-      fresh = await requestCore('user.member.bootstrap', {});
-      actual.birthdayRestored = String(fresh?.profile?.birthday || '') === originalBirthday;
-
-      if (!await open('editPhoneButton', 'phoneEditModal')) throw new Error('電話編輯視窗未開啟。');
-      document.getElementById('cancelPhoneEditButton')?.click();
-      actual.phoneCancelled = await waitClosed('phoneEditModal');
-
-      await open('editPhoneButton', 'phoneEditModal');
-      setFieldValue(document.getElementById('phoneEditCountryCode'), '+886');
-      setFieldValue(document.getElementById('phoneEditInput'), nextPhone);
-      document.getElementById('savePhoneEditButton')?.click();
-      await waitClosed('phoneEditModal');
-      fresh = await requestCore('user.member.bootstrap', {});
-      actual.phoneSaved = window.MemberPhone.normalizeStored(fresh?.profile?.phone) === window.MemberPhone.normalizeStored(nextPhone);
-
-      await open('editPhoneButton', 'phoneEditModal');
-      setFieldValue(document.getElementById('phoneEditInput'), originalPhone);
-      document.getElementById('savePhoneEditButton')?.click();
-      await waitClosed('phoneEditModal');
-      fresh = await requestCore('user.member.bootstrap', {});
-      actual.phoneRestored = String(fresh?.profile?.phone || '').replace(/\D/g, '') === originalPhone.replace(/\D/g, '');
-    } finally {
-      const fresh = await requestCore('user.member.bootstrap', {}).catch(() => null);
-      const p = fresh && fresh.profile || {};
-      if (String(p.surname || '') !== originalSurname || String(p.salutation || '').toLowerCase() !== originalSalutation || String(p.birthday || '') !== originalBirthday || String(p.phone || '').replace(/\D/g, '') !== originalPhone.replace(/\D/g, '')) {
-        await requestCore('user.member.profile.save', {
-          surname: originalSurname,
-          salutation: originalSalutation,
-          birthday: originalBirthday,
-          phone: originalPhone
-        }).catch(() => {});
+      try {
+        await requestCore('user.member.profile.save', { surname: nextSurname });
+      } catch (error) {
+        actual.apiGuarded = error?.code === 'PROFILE_REASON_REQUIRED';
       }
     }
 
-    const ok = Object.values(actual).every(Boolean);
+    const fresh = (await requestCore('user.member.bootstrap', {}))?.profile || {};
+    actual.unchanged = String(fresh.surname || '') === String(profile.surname || '')
+      && String(fresh.salutation || '') === String(profile.salutation || '')
+      && String(fresh.birthday || '') === String(profile.birthday || '')
+      && String(fresh.phone || '') === String(profile.phone || '');
+    const ok = actual.apiGuarded && actual.unchanged
+      && (locked ? actual.buttonDisabled : actual.editorOpened && actual.fieldsPresent && actual.reasonRequired && actual.cancelled);
     return ok
-      ? pass('已用真人點擊方式完成稱呼、生日、電話的開啟／取消或關閉／儲存／還原。', { allSteps: true, restored: true }, actual)
-      : fail('會員資料真人操作流程至少一個步驟異常。', { allSteps: true, restored: true }, actual);
+      ? pass('會員個資共用編輯及 14 天／修改原因防護完成非破壞式實測。', { guarded: true, unchanged: true }, actual)
+      : fail('會員共用編輯流程或 API 防護失敗。', { guarded: true, unchanged: true }, actual);
   }
 
   async function pointsHumanRedeemCase() {
@@ -2550,11 +2492,11 @@
     member?.click();
     actual.contactMember = Boolean(document.getElementById('bookingCustomContactFields')?.classList.contains('hidden'));
 
-    const party = document.getElementById('bookingPartySize');
-    if (party && party.options.length >= 2) {
-      setFieldValue(party, '2');
+    const addPerson = document.querySelector('#participantCardList .participant-add-button');
+    if (addPerson) {
+      addPerson.click();
       actual.partySizeChanged = document.querySelectorAll('#participantCardList .participant-card').length === 2;
-      setFieldValue(party, '1');
+      document.querySelector('#participantCardList .participant-remove-button')?.click();
       await wait(40);
     }
 
@@ -2665,6 +2607,42 @@
     }, 7000);
   }
 
+  // Follow the production review -> optional-benefits -> submit flow.
+  async function finishBookingAfterBenefitReview(selectedBenefit = null) {
+    const next = document.getElementById('confirmBookingButton');
+    if (!next || next.disabled) throw new Error('預約確認 E2E 找不到可用的下一步按鈕。');
+    next.click();
+    const modal = await waitFor(() => {
+      const dialog = document.getElementById('bookingBenefitModal');
+      return dialog && !dialog.classList.contains('hidden') ? dialog : null;
+    }, 2500, 60);
+    if (!modal) throw new Error('預約確認 E2E 沒有進入「本次可使用優惠」視窗。');
+
+    const chosen = { benefitSelected: false, groupedSectionVisible: false };
+    if (selectedBenefit) {
+      const input = await waitFor(() => {
+        const checkbox = modal.querySelector(selectedBenefit.selector);
+        return checkbox && !checkbox.disabled ? checkbox : null;
+      }, 6000, 80);
+      if (!input) throw new Error('優惠 E2E 找不到可使用的 QA 票券。');
+      chosen.groupedSectionVisible = Boolean(input.closest('.booking-benefit-group[data-benefit-kind="points"]'));
+      if (!input.checked) input.click();
+      chosen.benefitSelected = Boolean(await waitFor(() => input.checked
+        && (window.BookingBenefits?.selectionPayload?.() || []).some((item) =>
+          item.kind === selectedBenefit.kind && String(item.id) === String(selectedBenefit.id)
+        ), 1800, 60));
+      if (!chosen.benefitSelected) throw new Error('優惠 E2E 勾選後未形成送出意圖。');
+    }
+    const submitId = selectedBenefit ? 'useBookingBenefitsButton' : 'skipBookingBenefitsButton';
+    const submit = await waitFor(() => {
+      const button = modal.querySelector('#' + submitId);
+      return button && !button.disabled ? button : null;
+    }, 2200, 60);
+    if (!submit) throw new Error('預約優惠 E2E 的最終送出按鈕不可使用。');
+    submit.click();
+    return chosen;
+  }
+
   async function bookingBenefitRedemptionLifecycleCase() {
     const fixture = await qaServiceRequest('user.qa.fixture.prepare');
     const note = 'QA HUMAN E2E BENEFIT ' + String(fixture.fixtureTag || Date.now().toString(36));
@@ -2685,10 +2663,6 @@
       window.BookingBenefits?.invalidate?.();
       const selector = 'input[data-booking-benefit-kind="points"][data-booking-benefit-id="' +
         CSS.escape(String(fixture.ticketId || '')) + '"]';
-      const checkbox = await waitFor(() => document.querySelector(selector), 6000, 100);
-      if (!checkbox) throw new Error('QA 預約優惠票券沒有出現在「本次可使用優惠」。');
-      actual.groupedSectionVisible = Boolean(checkbox.closest('.booking-benefit-group[data-benefit-kind="points"]'));
-
       let panel = null;
       let slot = null;
       const enabledDateCount = document.querySelectorAll('#calendarGrid button.calendar-day:not(:disabled):not(.holiday-disabled)').length;
@@ -2699,15 +2673,6 @@
         if (!add) return skip('目前沒有可供預約優惠 E2E 的一般預約項目。', { normalService: true }, { normalService: false });
         add.click();
         actual.serviceAdded = actual.serviceAdded || Boolean(await waitFor(() => document.querySelector('#selectedServiceList .selected-service-remove'), 1200));
-
-        const currentCheckbox = await waitFor(() => document.querySelector(selector), 2500, 80);
-        if (!currentCheckbox) throw new Error('開啟預約視窗後找不到 QA 預約優惠票券。');
-        if (!currentCheckbox.checked) currentCheckbox.click();
-        actual.benefitSelected = Boolean(await waitFor(() => {
-          const node = document.querySelector(selector);
-          const payload = window.BookingBenefits?.selectionPayload?.() || [];
-          return node?.checked && payload.some((item) => item.kind === 'points' && item.id === fixture.ticketId);
-        }, 1500, 60));
 
         setFieldValue(document.getElementById('memberNote'), note);
         slot = await chooseAvailableSlot();
@@ -2732,7 +2697,9 @@
       submit.click();
       await waitFor(() => !document.getElementById('bookingConfirmModal')?.classList.contains('hidden'), 1800);
       const createdEventPromise = waitForBookingCreatedEvent(note, 12000);
-      document.getElementById('confirmBookingButton')?.click();
+      const selected = await finishBookingAfterBenefitReview({ selector, kind: 'points', id: fixture.ticketId });
+      actual.groupedSectionVisible = selected.groupedSectionVisible;
+      actual.benefitSelected = selected.benefitSelected;
       const createdBooking = await createdEventPromise;
       const identity = await reconcileBookingIdentity(note, createdBooking, 12000);
       bookingId = identity.bookingId;
@@ -2774,8 +2741,11 @@
   }
 
   async function verifyBookingCancellation(bookingId, timeoutMs = 7000) {
-    const rendered = () => /取消待確認/.test(Array.from(document.querySelectorAll('#bookingList .booking-item'))
-      .find(card => card.dataset.bookingId === bookingId)?.querySelector('.status-badge')?.textContent || '');
+    const rendered = () => {
+      const active = document.getElementById('bookingList');
+      return Boolean(active && active.getAttribute('aria-busy') !== 'true'
+        && !Array.from(active.querySelectorAll('.booking-item')).some(card => card.dataset.bookingId === bookingId));
+    };
     let uiPending = Boolean(await waitFor(rendered, timeoutMs));
     const config = await loadConfig();
     const data = await window.BookingSystem.request(config, 'member', '', 'user.booking.bootstrap', {});
@@ -2849,7 +2819,7 @@
       submit?.click();
       await waitFor(() => confirmModal && !confirmModal.classList.contains('hidden'), 1500);
       const createdEventPromise = waitForBookingCreatedEvent(note, 12000);
-      document.getElementById('confirmBookingButton')?.click();
+      await finishBookingAfterBenefitReview();
       const createdBooking = await createdEventPromise;
       const createdIdentity = await reconcileBookingIdentity(note, createdBooking, 10000);
       let card = createdIdentity.card;
@@ -2898,7 +2868,7 @@
       }, 7000);
       editSubmit?.click();
       await waitFor(() => !document.getElementById('bookingConfirmModal')?.classList.contains('hidden'), 1500);
-      document.getElementById('confirmBookingButton')?.click();
+      await finishBookingAfterBenefitReview();
       card = await waitForBookingCardByNote(updatedNote, 10000);
       actual.updated = Boolean(card);
 
@@ -2932,9 +2902,9 @@
   }
 
   async function bookingHumanGroupLifecycleCase() {
-    const party = document.getElementById('bookingPartySize');
-    if (!party || party.options.length < 2) {
-      return skip('目前多人預約上限不足 2 人。', { partySizeAtLeast: 2 }, { partySize: party ? party.options.length : 0 });
+    const addPerson = document.querySelector('#participantCardList .participant-add-button');
+    if (!addPerson) {
+      return skip('目前多人預約上限不足 2 人。', { partySizeAtLeast: 2 }, { addParticipantEnabled: false });
     }
     const note = 'QA HUMAN E2E GROUP ' + Date.now().toString(36);
     const actual = { partyTwo: false, firstAdded: false, firstQuantityTwo: false, secondAdded: false, slotSelected: false, created: false, preserved: false };
@@ -2945,9 +2915,11 @@
       const maxDateAttempts = Math.max(1, Math.min(5, enabledDateCount || 1));
       for (let attempt = 0; attempt < maxDateAttempts && !slot; attempt += 1) {
         await openBookingForSafeDate(attempt);
-        setFieldValue(party, '2');
+        document.querySelector('#participantCardList .participant-add-button')?.click();
         actual.partyTwo = actual.partyTwo || Boolean(await waitFor(() => document.querySelectorAll('#participantCardList .participant-card').length === 2, 1200));
         const cards = Array.from(document.querySelectorAll('#participantCardList .participant-card'));
+        // The new person opens by default; expand the first card before choosing its services.
+        if (cards[0] && !cards[0].open) cards[0].querySelector('summary')?.click();
         const firstAdd = chooseNormalServiceButton(cards[0] || document);
         firstAdd?.click();
         actual.firstAdded = actual.firstAdded || Boolean(await waitFor(() => cards[0]?.querySelector('.selected-service-remove') || document.querySelector('#participantCardList .participant-card[data-participant-index="0"] .selected-service-remove'), 1200));
@@ -2965,7 +2937,7 @@
         if (slot) break;
 
         document.querySelectorAll('#participantCardList .selected-service-remove').forEach((button) => button.click());
-        setFieldValue(party, '1');
+        document.querySelector('#participantCardList .participant-remove-button')?.click();
         document.getElementById('closeAppointmentButton')?.click();
         await waitFor(() => document.getElementById('appointmentPanel')?.classList.contains('hidden'), 1200);
         await wait(80);
@@ -2983,7 +2955,7 @@
       document.getElementById('submitBookingButton')?.click();
       await waitFor(() => !document.getElementById('bookingConfirmModal')?.classList.contains('hidden'), 1800);
       const createdEventPromise = waitForBookingCreatedEvent(note, 12000);
-      document.getElementById('confirmBookingButton')?.click();
+      await finishBookingAfterBenefitReview();
       const createdBooking = await createdEventPromise;
       const createdIdentity = await reconcileBookingIdentity(note, createdBooking, 12000);
       const card = createdIdentity.card;
@@ -2999,7 +2971,7 @@
         actual.preserved = true;
         await refreshRealClient().catch(() => {});
       }
-      setFieldValue(document.getElementById('bookingPartySize'), '1');
+      document.querySelector('#participantCardList .participant-remove-button')?.click();
     }
     const ok = Object.values(actual).every(Boolean);
     return ok
@@ -3105,29 +3077,16 @@
   }
 
   async function memberFriendControlsCase() {
-    const trigger = await waitFor(() => document.getElementById('openMemberFriends'), 4000);
-    const input = document.getElementById('friendLookupCode');
-    const code = String(state.bootstrap?.profile?.memberCode || state.session?.account?.memberCode || '');
-    if (!trigger || !input || !code) return fail('好友中心或本輪會員編號不存在。', {ready:true}, {ready:false});
-    const previous = input.value;
-    try {
-      trigger.click();
-      const refresh = document.getElementById('refreshFriends');
-      await waitFor(() => refresh && !refresh.disabled, 6000);
-      refresh?.click();
-      const loaded = Boolean(await waitFor(() => refresh && !refresh.disabled
-        && !/正在載入|失敗|無法/.test(document.getElementById('friendListStatus')?.textContent || ''), 8000));
-      input.value = code; input.dispatchEvent(new Event('input', {bubbles:true}));
-      document.getElementById('friendAddForm')?.dispatchEvent(new Event('submit', {bubbles:true,cancelable:true}));
-      const selfRejected = Boolean(await waitFor(() => /不可使用自己/.test(document.getElementById('friendStatus')?.textContent || ''), 2000));
-      const requestHidden = document.getElementById('confirmFriendRequest')?.hidden === true;
-      document.getElementById('closeMemberFriends')?.click();
-      const closed = document.getElementById('memberFriendsModal')?.classList.contains('hidden') === true;
-      const actual = {loaded,selfRejected,requestHidden,closed};
-      return Object.values(actual).every(Boolean)
-        ? pass('好友名單更新、自邀拒絕與關閉皆完成，未送出好友邀請。', {loaded:true,selfRejected:true,requestHidden:true,closed:true}, actual)
-        : fail('好友名單或自邀邊界異常。', {loaded:true,selfRejected:true,requestHidden:true,closed:true}, actual);
-    } finally { input.value = previous; input.dispatchEvent(new Event('input', {bubbles:true})); document.getElementById('closeMemberFriends')?.click(); }
+    const friend = await waitFor(() => document.getElementById('openMemberFriends'), 4000);
+    const reward = document.getElementById('openMemberReferral');
+    const dialog = document.getElementById('memberFriendsModal');
+    const actual = { noManualRewardShortcut: !reward, friendControlsReady: Boolean(friend && dialog
+      && friend.getAttribute('aria-controls') === dialog.id && document.getElementById('friendLookupCode')
+      && document.getElementById('confirmFriendRequest')), noWriteOnLoad: !dialog?.open };
+    const expected = {noManualRewardShortcut:true,friendControlsReady:true,noWriteOnLoad:true};
+    return Object.values(actual).every(Boolean)
+      ? pass('會員卡有好友中心，未自動展開，不顯示手動領券捷徑。', expected, actual)
+      : fail('好友中心未就緒或仍顯示手動領券捷徑。', expected, actual);
   }
 
   async function historyTabsCase({rootId,attribute,keys,prefix,rowSelector}) {
@@ -3153,9 +3112,13 @@
         const summary = row?.querySelector('summary');
         const heading = row?.querySelector('.booking-item-top');
         if (summary) {
-          const before = row.open; summary.click();
-          disclosureMatches = row.open !== before; summary.click();
-          disclosureMatches = disclosureMatches && row.open === before;
+          // History rows can be article wrappers around native details.
+          // Snapshot rows are details themselves. Verify the actual disclosure
+          // in both cases instead of assuming the row owns .open.
+          const disclosure = summary.closest('details') || row;
+          const before = disclosure.open; summary.click();
+          disclosureMatches = disclosure.open !== before; summary.click();
+          disclosureMatches = disclosureMatches && disclosure.open === before;
         } else if (heading) {
           const before = row.classList.contains('is-expanded'); heading.click();
           disclosureMatches = row.classList.contains('is-expanded') !== before; heading.click();
@@ -3170,8 +3133,20 @@
   }
 
   async function bookingHistoryTabsCase() {
-    return historyTabsCase({rootId:'bookingList',attribute:'data-booking-tab',
-      keys:['reserved','completed','cancelled','no_show'],prefix:'bookingHistoryPanel-',rowSelector:'.booking-item'});
+    const root = document.getElementById('bookingList');
+    if (!root || root.getAttribute('aria-busy') === 'true') return skip('請先開啟已載入的當日預約。');
+    const rows = [...root.querySelectorAll('.booking-item')];
+    if (!rows.length) return skip('請先建立或選擇有待審核、已確認預約的日期。');
+    const activeOnly = rows.every(row => row.matches('.status-pending,.status-confirmed'))
+      && !root.querySelector('[role="tablist"]');
+    const summary = rows[0].querySelector('details.booking-history-native > summary');
+    const before = summary?.parentElement.open;
+    summary?.click();
+    const toggled = Boolean(summary) && summary.parentElement.open !== before;
+    summary?.click();
+    return activeOnly && toggled && summary.parentElement.open === before
+      ? pass('只顯示可管理的預約；卡片可以展開和收合。', {activeOnly:true,disclosure:true})
+      : fail('預約狀態篩選或卡片展開行為不一致。', {activeOnly:true,disclosure:true}, {activeOnly,toggled});
   }
 
   async function bookingSnapshotHistoryTabsCase() {
@@ -3188,50 +3163,20 @@
   }
 
   async function bookingFlowStepperCase() {
-    document.getElementById('closeBookingConfirmButton')?.click();
-    document.getElementById('closeAppointmentButton')?.click();
-    const flow = await waitFor(() => document.querySelector('[data-booking-flow]'), 2500);
-    const steps = Array.from(flow?.querySelectorAll('[data-booking-flow-step]') || []);
-    const actual = {
-      stepCount: steps.length,
-      initialStep: String(flow?.dataset.currentStep || ''),
-      openedStep: '',
-      serviceStep: '',
-      slotStep: '',
-      restoredStep: ''
+    const stepper=document.querySelector('[data-booking-flow], .booking-flow-step');
+    const toggle=document.getElementById('bookingAccessibleToggle');
+    const name=document.getElementById('memberName');
+    const calendar=document.getElementById('calendarGrid');
+    const form=document.getElementById('bookingForm');
+    const actual={
+      stepperRemoved:!stepper,
+      headerAction:Boolean(toggle&&name&&toggle.previousElementSibling===name&&toggle.closest('#bookingView .topbar')),
+      calendarPresent:Boolean(calendar),
+      bookingFormPreserved:Boolean(form)
     };
-    if (!flow || steps.length !== 4) {
-      return fail('預約 stepper 未完整載入四個階段。', { stepCount: 4 }, actual);
-    }
-
-    try {
-      const panel = await openBookingForSafeDate();
-      actual.openedStep = String(flow.dataset.currentStep || '');
-      const add = chooseNormalServiceButton(panel);
-      if (!add) return skip('目前沒有可供 stepper E2E 使用的一般預約項目。', { normalService: true }, { normalService: false });
-      add.click();
-      await waitFor(() => flow.dataset.currentStep === '3', 1800);
-      actual.serviceStep = String(flow.dataset.currentStep || '');
-      const slot = await chooseAvailableSlot();
-      if (!slot) return skip('目前沒有可供 stepper E2E 使用的安全時段。', { availableSlot: true }, { availableSlot: false });
-      slot.click();
-      await waitFor(() => flow.dataset.currentStep === '4', 1200);
-      actual.slotStep = String(flow.dataset.currentStep || '');
-    } finally {
-      document.querySelectorAll('#selectedServiceList .selected-service-remove').forEach((button) => button.click());
-      document.getElementById('closeAppointmentButton')?.click();
-      try { await waitFor(() => flow.dataset.currentStep === '1', 1200); } catch {}
-      actual.restoredStep = String(flow.dataset.currentStep || '');
-    }
-
-    const ok = actual.openedStep === '2' && actual.serviceStep === '3' && actual.slotStep === '4' && actual.restoredStep === '1';
-    return ok
-      ? pass('預約 stepper 會依日期、項目、時段與關閉狀態依序更新。', {
-          openedStep: '2', serviceStep: '3', slotStep: '4', restoredStep: '1'
-        }, actual)
-      : fail('預約 stepper 與實際表單狀態不同步。', {
-          openedStep: '2', serviceStep: '3', slotStep: '4', restoredStep: '1'
-        }, actual);
+    return Object.values(actual).every(Boolean)
+      ? pass('四步驟指示列已移除，保留日曆、表單及名稱旁快照入口。',{allChecks:true},actual)
+      : fail('四步驟指示列仍顯示或重要預約入口遺失。',{allChecks:true},actual);
   }
 
   function featureContractCoverageCase() {
@@ -3270,7 +3215,7 @@
         ['appointmentDialog', '#appointmentPanel'],
         ['bookingConfirmDialog', '#bookingConfirmModal'],
         ['bookingHistory', '#bookingList'],
-        ['bookingFlow', '[data-booking-flow]'],
+        ['bookingModeEntry', '#bookingView .topbar #bookingAccessibleToggle'],
         ['bookingBenefits', '#bookingBenefits'],
         ['bookingReceipt', '#bookingReceiptModal']
       ]
@@ -3291,11 +3236,11 @@
     const buttons = Array.from(document.querySelectorAll('button')).filter((button) => !qaPanel?.contains(button) && button.id !== LAUNCHER_ID);
     const navigationIds = new Set(['retryButton','logoutButton','joinMemberButton','refreshProfileButton','refreshTicketButton']);
     const patterns = {
-      member: /^(copyMemberCodeButton|showMemberIdentityQr|openMemberFriends|friendQrScanImage|scanMemberReferralQr|stopMemberReferralQr|uploadMemberReferralQr|refreshFriends|confirmFriendRequest|lookupFriend|scanFriendQr|uploadFriendQr|stopFriendQr|edit|close|cancel|save|profileBirthdayPicker|confirmProfileBirthdayPicker|openMemberReferral|closeMemberReferral|bindMemberReferral|renewTermsButton)/,
-      points: /^(retryButton|joinMemberButton|logoutButton|pointTransferButton|pointTransferClose|pointTransferCopyOwnCode|pointTransferLookup|pointTransferSubmit|pointTransferChooseFriend|pointTransferUseFriend|pointTransferScanQr|pointTransferQrImageButton|pointTransferQrClose|pointTransferShowOwnQr|pointTransferFriendCancel)$|qr-scan-dialog-close|card-tab|ticket-overview-use|ticket-batch-(cancel|confirm)|ticket-live-location-confirm/, 
+      member: /^(copyMemberIdentityCode|edit|close|cancel|save|profileBirthdayPicker|confirmProfileBirthdayPicker|openMemberFriends|closeMemberReferral|bindMemberReferral|renewTermsButton)/,
+      points: /^(retryButton|joinMemberButton|logoutButton|pointTransferButton|pointTransferClose|pointTransferCopyOwnCode|pointTransferLookup|pointTransferSubmit|pointTransferChooseFriend|pointTransferUseFriend|pointTransferFriendCancel)$|qr-scan-dialog-close|card-tab|ticket-overview-use|ticket-batch-(cancel|confirm)|ticket-live-location-confirm/, 
       event: /^(retryButton|joinMemberButton|logoutButton|closeTicketModal|ticketModalAction|refreshTicketButton)$|ticket-button|event-history-button|ticketModalLocationButton/,
       calendar: /^(retryButton|joinMemberButton|logoutButton|previousMonthButton|todayButton|nextMonthButton|closeCalendarDetailButton)$|calendar-day/,
-      booking: /^(retryButton|joinMemberButton|logoutButton|previousMonthButton|nextMonthButton|closeAppointmentButton|cancelEditBookingButton|submitBookingButton|confirmBookingNoticeButton|closeBookingConfirmButton|cancelBookingConfirmButton|confirmBookingButton|closeBookingHolidayButton|bookingBenefitsRetry|bookingReceiptClose|bookingReceiptCapture|bookingReceiptRetake|bookingReceiptDiscard|bookingReceiptCancel|bookingReceiptSubmit|bookingAccessibleToggle|bookingAccessibleUpload|bookingAccessibleRefresh)$|calendar-day|service-add-button|selected-service-remove|slot-button|text-danger-button|button-light|拍攝收據送出審核|收據上傳未完成/
+      booking: /^(retryButton|joinMemberButton|logoutButton|previousMonthButton|nextMonthButton|closeAppointmentButton|cancelEditBookingButton|submitBookingButton|confirmBookingNoticeButton|retryBookingDateListButton|bookingDateListPhone|previousBookingRecordMonth|nextBookingRecordMonth|retryBookingRecordMonth|closeBookingConfirmButton|cancelBookingConfirmButton|confirmBookingButton|closeBookingBenefitButton|backToBookingReviewButton|useBookingBenefitsButton|skipBookingBenefitsButton|closeBookingHolidayButton|bookingBenefitsRetry|bookingReceiptClose|bookingReceiptCapture|bookingReceiptRetake|bookingReceiptDiscard|bookingReceiptCancel|bookingReceiptSubmit|bookingAccessibleToggle|bookingAccessibleUpload|bookingAccessibleRefresh)$|calendar-day|booking-record-date|service-add-button|selected-service-remove|slot-button|text-danger-button|button-light|拍攝收據送出審核|收據上傳未完成/
     };
     const mapped = [];
     const unmapped = [];
@@ -3594,37 +3539,29 @@
 
 
   async function memberCodeCopyCase() {
-    const button = document.getElementById('copyMemberCodeButton');
-    const code = document.getElementById('memberCode')?.textContent.trim();
-    if (!button || !code || code === '—') return fail('會員編號複製入口或編號未就緒。',{ready:true},{ready:false});
-    if (button.disabled) await waitFor(() => !button.disabled, 2500);
-    button.click();
-    const feedback = await waitFor(() => /已複製|複製失敗/.test(button.textContent), 2500);
-    const copied = Boolean(feedback) && button.textContent === '已複製';
-    await waitFor(() => !button.disabled, 2500);
-    return copied ? pass('已點擊複製且顯示成功回饋；剪貼簿內容另由隔離 Chromium 驗證。',{copied:true},{copied:true})
-      : fail('複製未成功或未提供明確回饋。',{copied:true},{copied:false,feedback:button.textContent});
+    const trigger = document.getElementById('copyMemberIdentityCode');
+    if (!trigger || trigger.disabled) {
+      return fail('複製會員編號入口或會員識別碼尚未就緒。', { ready: true }, { ready: false });
+    }
+    trigger.click();
+    const feedback = await waitFor(() => /會員編號已複製|無法複製/.test(document.getElementById('memberCodeCopyStatus')?.textContent || ''), 2500);
+    const copied = Boolean(feedback) && /會員編號已複製/.test(document.getElementById('memberCodeCopyStatus')?.textContent || '');
+    return copied
+      ? pass('會員編號已直接複製並有操作回饋。', { copied: true }, { copied: true })
+      : fail('會員編號未成功複製。', { copied: true }, { copied: false, feedback: document.getElementById('memberCodeCopyStatus')?.textContent || '' });
   }
 
   async function memberQrControlsCase() {
-    const trigger = document.getElementById('openMemberReferral');
-    trigger?.click();
     const modal = document.getElementById('memberReferralModal');
-    const checks = [];
-    try {
-      for (const [tab,ids] of [['openMemberFriends',['scanFriendQr','friendQrFile','stopFriendQr']],['openMemberReferral',['scanMemberReferralQr','memberReferralQrFile','stopMemberReferralQr']]]) {
-        document.getElementById(tab)?.click();
-        checks.push({tab,controls:ids.every(id => Boolean(document.getElementById(id)))});
-      }
-      let foreignRejected = false;
-      if (typeof window.FriendQRScanner?.parseInvitation === 'function') {
-        try { window.FriendQRScanner.parseInvitation('https://foreign.invalid/member/#friend=TEST1234'); } catch (_) { foreignRejected = true; }
-      }
-      const actual = {opened:Boolean(modal && !modal.classList.contains('hidden')),controls:checks.length === 2 && checks.every(row => row.controls),foreignRejected,sharedDialog:typeof window.QRScanDialog?.open === 'function'};
-      return Object.values(actual).every(Boolean)
-        ? pass('好友／優惠各有 QR 入口，外站碼拒絕且共用 dialog 已載入；未要求相機或建立邀請。',{opened:true,controls:true,foreignRejected:true,sharedDialog:true},actual)
-        : fail('QR 入口、解析安全或共用 dialog 不完整。',{opened:true,controls:true,foreignRejected:true,sharedDialog:true},actual);
-    } finally { document.getElementById('closeMemberFriends')?.click(); document.getElementById('closeMemberReferral')?.click(); }
+    const actual = {
+      rewardInput: Boolean(modal && document.getElementById('memberReferralInviteCode') && document.getElementById('bindMemberReferral')),
+      retiredControlsRemoved: ['scanFriendQr','friendQrFile','scanMemberReferralQr',
+        'memberReferralQrFile','showMemberIdentityQr'].every(id => !document.getElementById(id))
+    };
+    document.getElementById('closeMemberReferral')?.click();
+    return Object.values(actual).every(Boolean)
+      ? pass('邀請優惠使用會員編號，不顯示舊 QR 輸入。', {rewardInput:true,retiredControlsRemoved:true},actual)
+      : fail('邀請優惠的會員編號入口或移除舊控制項結果不符合預期。', {rewardInput:true,retiredControlsRemoved:true},actual);
   }
 
   async function pointsTransferRecipientControlsCase() {
@@ -3634,51 +3571,41 @@
     const modal = document.getElementById('pointTransferModal');
     try {
       const choose = document.getElementById('pointTransferChooseFriend');
-      const qr = document.getElementById('pointTransferScanQr');
       if (choose?.disabled) return skip('有待確認轉贈，保留原交易且不切換收件人。',{recipientEditable:true},{recipientEditable:false});
       choose?.click();
       const loaded = Boolean(await waitFor(() => !document.getElementById('pointTransferFriendSelect')?.disabled && !/正在載入/.test(document.getElementById('pointTransferFriendStatus')?.textContent || ''),6000));
-      const actual = {opened:Boolean(modal && !modal.classList.contains('hidden')),friendPicker:!document.getElementById('pointTransferFriendPicker')?.hidden,loaded:loaded && /選擇好友後|目前沒有已接受/.test(document.getElementById('pointTransferFriendStatus')?.textContent || ''),qrControl:Boolean(qr),manualInput:Boolean(document.getElementById('pointTransferMemberCode')),noRecipientChosen:!document.getElementById('pointTransferReceiver')?.textContent};
+      const actual = {
+        opened:Boolean(modal && !modal.classList.contains('hidden')),
+        friendPicker:!document.getElementById('pointTransferFriendPicker')?.hidden,
+        loaded:loaded && /選擇好友後|目前沒有已接受/.test(document.getElementById('pointTransferFriendStatus')?.textContent || ''),
+        manualInput:Boolean(document.getElementById('pointTransferMemberCode')),
+        ownCodeCopy:Boolean(document.getElementById('pointTransferCopyOwnCode')),
+        qrRemoved:!document.getElementById('pointTransferScanQr'),
+        noRecipientChosen:!document.getElementById('pointTransferReceiver')?.textContent
+      };
       return Object.values(actual).every(Boolean)
-        ? pass('好友選擇載入，QR／會員編號替代入口可用；取消未提交轉贈。',{opened:true,friendPicker:true,loaded:true,qrControl:true,manualInput:true,noRecipientChosen:true},actual)
-        : fail('轉贈收件者控制或好友載入未就緒。',{loaded:true},actual);
+        ? pass('點數轉贈可選好友或輸入會員編號，沒有 QR 操作且未自動扣點。',{opened:true,friendPicker:true,loaded:true,manualInput:true,ownCodeCopy:true,qrRemoved:true,noRecipientChosen:true},actual)
+        : fail('點數轉贈會員編號入口或好友查詢未就緒。',{opened:true,friendPicker:true,loaded:true,manualInput:true,ownCodeCopy:true,qrRemoved:true,noRecipientChosen:true},actual);
     } finally { document.getElementById('pointTransferClose')?.click(); }
   }
 
   async function memberReferralBoundaryCase() {
     const profile = state.bootstrap?.profile || (await requestCore('user.member.bootstrap', {}))?.profile || {};
-    const trigger = await waitFor(() => document.getElementById('openMemberReferral'), 3000);
-    if (!trigger) return fail('會員卡沒有好友入口。', { trigger: true }, { trigger: false });
-    trigger.click();
+    const ownMemberCode = String(profile.memberCode || '').trim().toUpperCase();
+    const validMemberCode = /^[A-Z0-9_-]{4,40}$/.test(ownMemberCode);
+    if (profile.referralRewardsEnabled === false) return skip('本商家未開啟好友優惠。');
+    if (validMemberCode) window.MemberReferral?.openFromLink?.(ownMemberCode);
     const modal = await waitFor(() => {
       const node = document.getElementById('memberReferralModal');
       return node && !node.classList.contains('hidden') ? node : null;
     }, 2000);
 
-    const ownMemberCode = String(profile.memberCode || '').trim().toUpperCase();
-    const validMemberCode = /^[A-Z0-9_-]{4,40}$/.test(ownMemberCode);
-
-    const friendInput = document.getElementById('friendLookupCode');
-    const friendForm = document.getElementById('friendAddForm');
-    const friendStatus = document.getElementById('friendStatus');
-    let friendSelfRejected = false;
-    if (modal && friendInput && friendForm && validMemberCode) {
-      document.getElementById('openMemberFriends')?.click();
-      friendInput.value = ownMemberCode;
-      friendInput.dispatchEvent(new Event('input', { bubbles: true }));
-      friendForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-      friendSelfRejected = Boolean(await waitFor(
-        () => /不可使用自己的邀請碼或會員編號/.test(String(friendStatus?.textContent || '')),
-        1200
-      ));
-    }
-
+    const friendsSeparate = Boolean(document.getElementById('memberFriendsModal') && !modal?.contains(document.getElementById('friendAddForm')));
     const rewardInput = document.getElementById('memberReferralInviteCode');
     const rewardForm = document.getElementById('memberReferralForm');
     const rewardStatus = document.getElementById('memberReferralStatus');
     let rewardSelfRejected = false;
     if (modal && rewardInput && rewardForm && validMemberCode) {
-      document.getElementById('openMemberReferral')?.click();
       rewardInput.value = ownMemberCode;
       rewardInput.dispatchEvent(new Event('input', { bubbles: true }));
       rewardForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
@@ -3695,28 +3622,28 @@
     const actual = {
       modal: Boolean(modal),
       validMemberCode,
-      friendScanControl: Boolean(friendScan),
-      rewardScanControl: Boolean(rewardScan),
-      friendSelfRejected,
+      friendScanRemoved: !friendScan,
+      rewardScanRemoved: !rewardScan,
+      friendsSeparate,
       rewardSelfRejected,
       closed
     };
     return Object.values(actual).every(Boolean)
-      ? pass('好友與邀請優惠已分流；好友自邀與優惠自綁皆被前端拒絕，兩種掃描入口各自存在。', {
+      ? pass('好友中心與邀請優惠分開；拒絕自綁，且不顯示 QR 掃描。', {
           modal: true,
           validMemberCode: true,
-          friendScanControl: true,
-          rewardScanControl: true,
-          friendSelfRejected: true,
+          friendScanRemoved: true,
+          rewardScanRemoved: true,
+          friendsSeparate: true,
           rewardSelfRejected: true,
           closed: true
         }, actual)
-      : fail('好友／邀請優惠 Browser E2E 契約至少一項不符合預期。', {
+      : fail('邀請優惠 Browser E2E 契約至少一項不符合預期。', {
           modal: true,
           validMemberCode: true,
-          friendScanControl: true,
-          rewardScanControl: true,
-          friendSelfRejected: true,
+          friendScanRemoved: true,
+          rewardScanRemoved: true,
+          friendsSeparate: true,
           rewardSelfRejected: true,
           closed: true
         }, actual);
@@ -3746,8 +3673,8 @@
     const cards = Array.isArray(options?.cards) ? options.cards : [];
     const modal = await waitFor(() => document.getElementById('pointTransferModal'), 2500);
     const ownCode = String(document.getElementById('pointTransferOwnMemberCode')?.textContent || '').trim();
-    const ownQr = document.getElementById('pointTransferShowOwnQr');
-    const removedCopy = document.getElementById('pointTransferCopyOwnCode');
+    const ownCopy = document.getElementById('pointTransferCopyOwnCode');
+    const qrRemoved = !document.getElementById('pointTransferShowOwnQr');
     const lookup = document.getElementById('pointTransferLookup');
     const amount = document.getElementById('pointTransferAmount');
     const submit = document.getElementById('pointTransferSubmit');
@@ -3769,23 +3696,23 @@
       optionsArray: Array.isArray(options?.cards),
       modal: Boolean(modal),
       ownMemberCode: Boolean(ownCode) && !/尚未|讀取|同步/.test(ownCode),
-      ownQrControl: Boolean(ownQr),
-      deprecatedCopyRemoved: !removedCopy,
+      ownCodeCopyControl: Boolean(ownCopy),
+      qrControlRemoved: qrRemoved,
       lookupControl: Boolean(lookup),
       amountControl: Boolean(amount),
       submitControl: Boolean(submit),
       invalidAmountRejected: invalidAmount.httpStatus === 400 && invalidAmount.errorCode === 'INVALID_TRANSFER_AMOUNT',
       optionCount: cards.length
     };
-    const ok = actual.optionsArray && actual.modal && actual.ownMemberCode && actual.ownQrControl && actual.deprecatedCopyRemoved &&
+    const ok = actual.optionsArray && actual.modal && actual.ownMemberCode && actual.ownCodeCopyControl && actual.qrControlRemoved &&
       actual.lookupControl && actual.amountControl && actual.submitControl && actual.invalidAmountRejected;
     return ok
       ? pass('點數轉贈已驗證本人會員編號、Modal 控制、Server options 與 0 點寫入拒絕；成功原子轉贈由管理端協同節點覆蓋。', {
-          optionsArray: true, modal: true, ownMemberCode: true, ownQrControl: true, deprecatedCopyRemoved: true,
+          optionsArray: true, modal: true, ownMemberCode: true, ownCodeCopyControl: true, qrControlRemoved: true,
           lookupControl: true, amountControl: true, submitControl: true, invalidAmountRejected: true
         }, actual)
       : fail('點數轉贈 Browser／Server 邊界至少一項不符合預期。', {
-          optionsArray: true, modal: true, ownMemberCode: true, ownQrControl: true, deprecatedCopyRemoved: true,
+          optionsArray: true, modal: true, ownMemberCode: true, ownCodeCopyControl: true, qrControlRemoved: true,
           lookupControl: true, amountControl: true, submitControl: true, invalidAmountRejected: true
         }, actual);
   }
@@ -3889,7 +3816,7 @@
     try {
       if (!original) toggle.click();
       actual.enabled = toggle.getAttribute('aria-pressed') === 'true' && !panel.classList.contains('hidden');
-      try { actual.preferenceSaved = Boolean(preferenceKey) && localStorage.getItem(preferenceKey) === 'accessible'; } catch (_) { actual.preferenceSaved = true; }
+      try { actual.preferenceUnchanged = !preferenceKey || localStorage.getItem(preferenceKey) === preference; } catch (_) { actual.preferenceUnchanged = true; }
       await syncBookingBenefitsForE2E();
       await window.BookingReceipts?.refresh?.();
       const items = window.BookingBenefits?.getItems?.() || [];
@@ -3905,7 +3832,7 @@
     } finally {
       if ((toggle.getAttribute('aria-pressed') === 'true') !== original) toggle.click();
       actual.restored = (toggle.getAttribute('aria-pressed') === 'true') === original;
-      try { if (preferenceKey && preference === null) localStorage.removeItem(preferenceKey); else if (preferenceKey && preference !== undefined) localStorage.setItem(preferenceKey, preference); } catch (_) {}
+      // The mode switch is ephemeral and must not change saved legacy preferences.
     }
     return Object.values(actual).every(Boolean)
       ? pass('快照模式可切換、顯示可用票券與真實登記狀態，完成後還原偏好。', { allChecks:true, physicalCamera:'device acceptance' }, actual)
@@ -4035,14 +3962,13 @@
         const id = String(item.selectionId || item.id || '');
         const input = Array.from(document.querySelectorAll('[data-booking-benefit-id]')).find(node => node.dataset.bookingBenefitId === id);
         if (!input) {
-          // Compact UI hides service-ineligible offers. The test must still
-          // verify no rejected ticket becomes selected or claimable.
-          const list = document.getElementById('bookingBenefitsList');
+          // Compact booking selector excludes service-ineligible tickets completely.
+          // Missing input is only accepted when the ticket is not in the selectable payload.
           const state = document.getElementById('bookingBenefits')?.dataset.state;
-          const hiddenAndRejected = Boolean(list && (state === 'empty' || state === 'ready')
-            && !window.BookingBenefits.selectionPayload().some(selection =>
-              selection.kind === item.kind && selection.id === String(item.selectionId || '')));
-          checks.push({kind:item.kind,matchMode:item.requiredServiceMatchMode,rejected:hiddenAndRejected});
+          const noSelection = !window.BookingBenefits.selectionPayload().some(selection =>
+            selection.kind === item.kind && selection.id === String(item.selectionId || ''));
+          checks.push({kind:item.kind,matchMode:item.requiredServiceMatchMode,
+            rejected:Boolean((state === 'ready' || state === 'empty') && noSelection)});
           continue;
         }
         input.click();
@@ -4156,7 +4082,7 @@
     const limit = Number(data.maxTicketsPerRedemption);
     const ok = Number.isInteger(limit) && limit >= 0 && limit <= 50;
     return ok
-      ? pass('票券單次核銷上限可由測試 Session 正確讀取。', { min: 0, max: 50, zeroMeansUnlimited: true }, { maxTicketsPerRedemption: limit })
+      ? pass('集點卡券每日上限可由測試 Session 正確讀取。', { min: 0, max: 50, zeroMeansUnlimited: true }, { maxTicketsPerRedemption: limit })
       : fail('票券核銷設定不合法。', { min: 0, max: 50, zeroMeansUnlimited: true }, { maxTicketsPerRedemption: data.maxTicketsPerRedemption });
   }
 

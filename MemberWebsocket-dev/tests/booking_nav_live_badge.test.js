@@ -67,7 +67,7 @@ test('current booking loader cache-busts the unread cursor implementation', () =
   const coreVersion = /booking-panel-core\.js', '([^']+)'/.exec(loader)?.[1];
   const loaderVersion = /booking-panel\.js\?v=([^"']+)/.exec(html)?.[1];
   assert.ok(coreVersion, 'core script must have a cache version');
-  assert.equal(loaderVersion, coreVersion, 'HTML loader and core script must share the cache version');
+  assert.equal(new URLSearchParams('v='+loaderVersion).get('v'), coreVersion, 'HTML loader and core script must share the cache version');
 });
 
 test('booking summary endpoint counts pending rows only after admin authorization', () => {
@@ -124,7 +124,8 @@ test('booking nav badge counts both pending queues, not unrelated unread notific
     bookingAdminQueueSubtabCount: element(),
   };
   const state = { accessiblePendingCount: 0 };
-  const render = vm.runInNewContext('(' + source + ')', { state, els });
+  let snapshotAllowed = true;
+  const render = vm.runInNewContext('(' + source + ')', { state, els, window:{}, snapshotModeAllowed:()=>snapshotAllowed });
 
   render(0, 13, 1);
   assert.equal(tab.dataset.badgeCount, '14');
@@ -143,6 +144,13 @@ test('booking nav badge counts both pending queues, not unrelated unread notific
 
   render(2, 3, 4);
   assert.equal(tab.dataset.badgeCount, '7', 'unread notifications must not inflate the badge');
+  snapshotAllowed = false;
+  render(2,3,4);
+  assert.equal(tab.dataset.badgeCount,'3','a hidden snapshot queue does not inflate the badge');
+  assert.doesNotMatch(tab['aria-label'],/快照/);
+  snapshotAllowed = true;
+  render(2,3);
+  assert.equal(tab.dataset.badgeCount,'7','regrant restores the previously fetched count');
   assert.equal(badge.textContent, '7');
   assert.equal(badge.hidden, false);
 });

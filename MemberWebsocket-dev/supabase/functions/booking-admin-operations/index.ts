@@ -1,9 +1,10 @@
+import { bookingAdminDatabaseError } from "../_shared/booking-admin-database-error.mjs";
 import { bookingPriceOptions, withBookingPrices, bookingPriceError } from '../_shared/booking-price-publishing.mjs';
 import { businessEnv, serveBusiness } from '../_shared/business-runtime.ts';
 import { bookingTicketUsageError } from "../_shared/booking-ticket-usage.ts";
 import { readJsonObject } from "../_shared/request-body.ts";
 import { verifyLineIdTokenContract, requireActiveAdminContract } from "../_shared/auth-contract.ts";
-import { loadBookingBenefits } from "../_shared/booking-benefits.ts";
+import { editableBenefitContext, hydrateAdminBooking, validateAdminBenefitChoices } from "../_shared/admin-booking-benefits.ts";
 import { createClient, SupabaseClient } from '../_shared/business-runtime.ts';
 
 type Json = Record<string, unknown>;
@@ -60,11 +61,14 @@ function mapDatabaseError(error: unknown): ApiError {
   const bookingError = bookingTicketUsageError(error, (status, code, message) => new ApiError(status, code, message));
   if (bookingError) return bookingError as ApiError;
   const raw = error as { message?: string; details?: string; code?: string };
+  const known = bookingAdminDatabaseError(raw);
+  if (known) return new ApiError(known.status, known.code, known.message);
   const message = `${raw?.message || ""} ${raw?.details || ""}`;
   const rules: Array<[string, number, string, string]> = [
     ["CORRECTION_CONTEXT_REQUIRED",409,"CORRECTION_CONTEXT_REQUIRED","原訂單的獎勵技師紀錄無法唯一確認，不能安全補正，請先核對歷史資料。"],
     ["CORRECTION_REASON_REQUIRED",400,"CORRECTION_REASON_REQUIRED","請填寫更正原因。"],
     ["CORRECTION_PREVIEW_STALE",409,"CORRECTION_PREVIEW_STALE","補正差額已變更，請重新預覽後確認。"],
+    ["PLATFORM_FEATURE_DISABLED",403,"FEATURE_DISABLED","會員服務時數功能尚未開通，無法更正同行加成。"],
     ["BOOKING_COMPLETION_REQUIRES_SETTLEMENT",409,"BOOKING_COMPLETION_CANONICAL_REQUIRED","完成預約必須使用完整結算流程。"],
     ["BOOKING_BENEFIT_NOT_AVAILABLE",409,"BOOKING_BENEFIT_NOT_AVAILABLE","其中一項預約優惠目前已不可使用，請先和會員確認。"],
     ["BOOKING_BENEFIT_LOCATION_REQUIRED",409,"BOOKING_BENEFIT_LOCATION_REQUIRED","其中一張票券需要定位核銷，無法綁定至預約自動核銷。"],
@@ -72,8 +76,9 @@ function mapDatabaseError(error: unknown): ApiError {
     ["BOOKING_BENEFIT_SERVICE_REQUIRED",409,"BOOKING_BENEFIT_SERVICE_REQUIRED","其中一張票券不符合目前預約項目限制，請調整預約項目或取消該票券。"],
     ["booking_benefit_selections_one_pending_ticket_idx",409,"BOOKING_BENEFIT_ALREADY_RESERVED","其中一張票券已被另一筆預約選用，請重新整理後再試。"],
     ["POINT_TICKET_INSUFFICIENT_POINTS",409,"POINT_TICKET_INSUFFICIENT_POINTS","會員目前可用點數不足，請取消部分集點卡票券後再儲存。"],
+    ["POINT_TICKET_DAILY_LIMIT_REACHED",409,"POINT_TICKET_DAILY_LIMIT_REACHED","當日集點卡票券已達上限，請減少勾選。"],
     ["EVENT_TICKET_DAILY_LIMIT_REACHED",409,"EVENT_TICKET_DAILY_LIMIT_REACHED","會員今日活動票券使用張數已達上限。"],
-    ["TICKET_BATCH_LIMIT_EXCEEDED",409,"TICKET_BATCH_LIMIT_EXCEEDED","本次選用的集點卡票券超過單次核銷上限。"],
+    ["TICKET_BATCH_LIMIT_EXCEEDED",409,"TICKET_BATCH_LIMIT_EXCEEDED","本次選用的集點卡票券超過每日核銷上限。"],
     ["INSUFFICIENT_POINTS",409,"INSUFFICIENT_POINTS","會員目前點數不足，無法核銷所選集點卡票券。"],
     ["TICKET_NOT_AVAILABLE",409,"BOOKING_BENEFIT_NOT_AVAILABLE","其中一張集點卡票券已不可使用。"],
     ["CLAIM_NOT_AVAILABLE",409,"BOOKING_BENEFIT_NOT_AVAILABLE","其中一張活動票券已不可使用。"],
@@ -81,11 +86,14 @@ function mapDatabaseError(error: unknown): ApiError {
     ["BOOKING_PARTICIPANT_EDIT_REQUIRED", 409, "BOOKING_PARTICIPANT_EDIT_REQUIRED", "請重新整理並使用逐位修改服務項目。"],
     ["INVALID_BOOKING_PARTICIPANTS", 400, "INVALID_BOOKING_PARTICIPANTS", "請完整提供每一位預約人的項目，且不可重複。"],
     ["BOOKING_SLOT_TAKEN", 409, "BOOKING_SLOT_TAKEN", "所選技師在這個時段已有其他預約，請改選其他技師或調整預約。"],
-    ["BOOKING_PRIMARY_TECHNICIAN_REQUIRED", 409, "BOOKING_PRIMARY_TECHNICIAN_REQUIRED", "至少一位預約人必須指定主要技師。"],
-    ["BOOKING_PRIMARY_TECHNICIAN_MISSING", 409, "BOOKING_PRIMARY_TECHNICIAN_MISSING", "尚未設定主要技師，請先完成預約技師設定。"],
-    ["BOOKING_PRIMARY_TECHNICIAN_DISABLED", 409, "BOOKING_PRIMARY_TECHNICIAN_DISABLED", "主要技師目前不可使用，請先更新技師設定。"],
+    ["BOOKING_PRIMARY_TECHNICIAN_REQUIRED", 409, "BOOKING_PRIMARY_TECHNICIAN_REQUIRED", "至少一位預約人必須指定活動專屬技師。"],
+    ["BOOKING_PRIMARY_TECHNICIAN_MISSING", 409, "BOOKING_PRIMARY_TECHNICIAN_MISSING", "尚未設定活動專屬技師，請先完成預約技師設定。"],
+    ["BOOKING_PRIMARY_TECHNICIAN_DISABLED", 409, "BOOKING_PRIMARY_TECHNICIAN_DISABLED", "活動專屬技師目前不可使用，請先更新技師設定。"],
     ["BOOKING_TECHNICIAN_NOT_FOUND", 404, "BOOKING_TECHNICIAN_NOT_FOUND", "找不到其中一位預約技師。"],
     ["BOOKING_TECHNICIAN_DISABLED", 409, "BOOKING_TECHNICIAN_DISABLED", "其中一位預約技師目前不可使用。"],
+    ["BOOKING_TECHNICIAN_SERVICE_NOT_ALLOWED",409,"BOOKING_TECHNICIAN_SERVICE_NOT_ALLOWED","其中一位技師不能服務該預約項目，請先確認其可服務項目。"],
+    ["BOOKING_FEMALE_TECHNICIAN_REQUIRED",409,"BOOKING_FEMALE_TECHNICIAN_REQUIRED","此預約項目的女性顧客須安排女性技師，請重新指定。"],
+    ["BOOKING_PARTICIPANT_GENDER_REQUIRED",400,"BOOKING_PARTICIPANT_GENDER_REQUIRED","此預約的項目類型有性別限制，但預約人性別尚未設定；請先向顧客確認。"],
     ["DUPLICATE_PARTICIPANT_TECHNICIAN", 400, "DUPLICATE_PARTICIPANT_TECHNICIAN", "同一筆多人預約不可重複指定同一位技師。"],
     ["INVALID_BOOKING_TECHNICIAN", 400, "INVALID_BOOKING_TECHNICIAN", "預約技師資料格式不正確。"],
     ["INVALID_BOOKING_SLOT", 400, "INVALID_BOOKING_SLOT", "調整後的結束時間超出營業時間。"],
@@ -107,7 +115,7 @@ function mapDatabaseError(error: unknown): ApiError {
     ["DUPLICATE_BOOKING_SERVICE", 400, "DUPLICATE_BOOKING_SERVICE", "同一個服務項目只能選擇一次。"],
   ];
   for (const [needle, status, code, userMessage] of rules) if (message.includes(needle)) return new ApiError(status, code, userMessage);
-  return new ApiError(500, "DATABASE_ERROR", "資料庫暫時無法完成預約操作。");
+  return new ApiError(500, "DATABASE_ERROR", "目前無法確認預約操作結果，請先查看紀錄，避免重複操作。");
 }
 function normalizeError(error: unknown): ApiError {
   return error instanceof ApiError ? error : mapDatabaseError(error);
@@ -133,7 +141,7 @@ function errorResponse(origin: string | null, apiError: ApiError, requestId: str
 function dbClient(body: Record<string, any> = {}): SupabaseClient {
   const url = env("SUPABASE_URL");
   const key = env("SUPABASE_SERVICE_ROLE_KEY");
-  if (!url || !key) throw new ApiError(503, "SUPABASE_CONFIG_MISSING", "Supabase server 設定尚未完成。");
+  if (!url || !key) throw new ApiError(503, "SUPABASE_CONFIG_MISSING", "服務尚未完成設定，請聯絡管理員。");
   return withBookingPrices(createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false }, ...bookingPriceOptions(body) }), body);
 }
 function channelId(): string {
@@ -202,85 +210,9 @@ function normalizeBenefits(value: unknown): Array<{ kind: "points" | "event"; id
     return { kind: kind as "points" | "event", id };
   });
 }
-function selectionLimit(value: unknown): number {
-  const parsed = Number(value ?? 0);
-  return Number.isInteger(parsed) && parsed >= 0 && parsed <= 50 ? parsed : 1;
-}
-function taipeiDateText(): string {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Taipei", year: "numeric", month: "2-digit", day: "2-digit",
-  }).format(new Date());
-}
-function itemClient(row: any): Json {
-  const quantity = Number(row.quantity || 1);
-  const unitDurationMinutes = Number(row.unit_duration_minutes || 0);
-  const unitPriceAmount = Number(row.unit_price_amount || 0);
-  return {
-    serviceId: row.service_id,
-    serviceTitle: row.service_title || "服務項目",
-    serviceType: row.service_type || "",
-    countsTowardMembership: Boolean(row.counts_toward_membership),
-    unitDurationMinutes,
-    unitPriceAmount,
-    quantity,
-    subtotalMinutes: unitDurationMinutes * quantity,
-    subtotalAmount: unitPriceAmount * quantity,
-  };
-}
-async function hydrateBooking(supabase: SupabaseClient, bookingId: string): Promise<Json> {
-  const bookingResult = await supabase.from("bookings").select("*, members!bookings_member_id_fkey(display_name, member_code)").eq("id", bookingId).maybeSingle();
-  if (bookingResult.error) throw mapDatabaseError(bookingResult.error);
-  if (!bookingResult.data) throw new ApiError(404, "BOOKING_NOT_FOUND", "找不到這筆預約。");
-  const [itemResult, benefitResult] = await Promise.all([
-    supabase.from("booking_items")
-      .select("booking_id,service_id,service_title,service_type,counts_toward_membership,unit_duration_minutes,unit_price_amount,quantity,created_at")
-      .eq("booking_id", bookingId).order("created_at", { ascending: true }),
-    supabase.from("booking_benefit_selections")
-      .select("benefit_kind,benefit_ref,title_snapshot,status,redeemed_at,selected_at,result")
-      .eq("booking_id", bookingId).order("selected_at", { ascending: true }),
-  ]);
-  if (itemResult.error) throw mapDatabaseError(itemResult.error);
-  if (benefitResult.error) throw mapDatabaseError(benefitResult.error);
-  const items = (itemResult.data || []).map(itemClient);
-  const benefits = (benefitResult.data || [])
-    .filter((row: any) => ["points","event"].includes(String(row.benefit_kind || "")))
-    .map((row: any) => ({
-    kind: row.benefit_kind,
-    id: row.benefit_ref,
-    title: row.title_snapshot || "可用權益",
-    status: row.status || "pending", cancellationReason: row.result?.cancellationReason || "",
-    redeemedAt: row.redeemed_at || null,
-  }));
-  const member = bookingResult.data.members || null;
-  return {
-    bookingId: bookingResult.data.id,
-    requestId: bookingResult.data.request_id,
-    serviceId: bookingResult.data.service_id,
-    serviceTitle: items.filter((item: any) => item.serviceId !== STORE_SERVICE_ID).map((item: any) => item.serviceTitle).join(" + ") || "服務項目",
-    items,
-    benefits,
-    totalDurationMinutes: Number(bookingResult.data.total_duration_minutes || 0),
-    actualServiceMinutes: items.filter((item: any) => item.countsTowardMembership).reduce((sum: number, item: any) => sum + Number(item.subtotalMinutes || 0), 0),
-    totalAmount: items.reduce((sum: number, item: any) => sum + Number(item.subtotalAmount || 0), 0),
-    memberId: bookingResult.data.member_id,
-    memberDisplayName: member?.display_name || "",
-    memberCode: member?.member_code || "",
-    bookingDate: bookingResult.data.booking_date,
-    startTime: String(bookingResult.data.start_time || "").slice(0, 5),
-    endTime: String(bookingResult.data.end_time || "").slice(0, 5),
-    status: bookingResult.data.status,
-    memberNote: bookingResult.data.member_note || "",
-    adminNote: bookingResult.data.admin_note || "",
-    completedAt: bookingResult.data.completed_at || null,
-    confirmedAt: bookingResult.data.confirmed_at || null,
-    rejectedAt: bookingResult.data.rejected_at || null,
-    cancelledAt: bookingResult.data.cancelled_at || null,
-    cancellationRequestedAt: bookingResult.data.cancellation_requested_at || null,
-    cancellationReviewedAt: bookingResult.data.cancellation_reviewed_at || null,
-    cancellationDecision: bookingResult.data.cancellation_decision || null,
-    createdAt: bookingResult.data.created_at,
-    updatedAt: bookingResult.data.updated_at,
-  };
+const makeBenefitError = (status: number, code: string, message: string) => new ApiError(status, code, message);
+function hydrateBooking(supabase: SupabaseClient, bookingId: string): Promise<Json> {
+  return hydrateAdminBooking(supabase, bookingId, makeBenefitError, mapDatabaseError);
 }
 async function audit(supabase: SupabaseClient, identity: Identity, action: string, bookingId: string, metadata: Json = {}): Promise<void> {
   const result = await supabase.from("booking_audit_events").insert({
@@ -323,59 +255,9 @@ async function updateParticipantTechnicians(supabase: SupabaseClient, identity: 
   return { booking: await hydrateBooking(supabase, bookingId) };
 }
 
-async function editableBenefitContext(supabase: SupabaseClient, bookingId: string): Promise<{ booking: Json; member: any; catalog: any }> {
-  const guard = await supabase.from("bookings")
-    .select("id,member_id,status,cancellation_requested_at,cancellation_reviewed_at")
-    .eq("id", bookingId).maybeSingle();
-  if (guard.error) throw mapDatabaseError(guard.error);
-  if (!guard.data) throw new ApiError(404, "BOOKING_NOT_FOUND", "找不到這筆預約。");
-  if (!["pending","confirmed"].includes(String(guard.data.status || ""))) {
-    throw new ApiError(409, "BOOKING_NOT_EDITABLE", "這筆預約目前無法修改預約票券。");
-  }
-  if (guard.data.cancellation_requested_at && !guard.data.cancellation_reviewed_at) {
-    throw new ApiError(409, "BOOKING_CANCELLATION_PENDING", "這筆預約已有待確認的取消申請，請先完成取消審核。");
-  }
-
-  const memberResult = await supabase.from("members")
-    .select("id,birthday")
-    .eq("id", guard.data.member_id).maybeSingle();
-  if (memberResult.error) throw mapDatabaseError(memberResult.error);
-  if (!memberResult.data) throw new ApiError(404, "MEMBER_NOT_FOUND", "找不到這筆預約的會員資料。");
-
-  const tierResult = await supabase.rpc("current_tier_key", { p_member_id: memberResult.data.id });
-  if (tierResult.error) throw mapDatabaseError(tierResult.error);
-  const catalog = await loadBookingBenefits(
-    supabase,
-    memberResult.data,
-    String(tierResult.data || "general"),
-    taipeiDateText(),
-    bookingId,
-  );
-  const items = (Array.isArray(catalog?.items) ? catalog.items : [])
-    .filter((item: any) => ["points","event"].includes(String(item?.kind || "")))
-    .map((item: any) => item?.kind === "event" && item?.claimRequired === true
-      ? {
-          ...item,
-          selectable: false,
-          disabledReason: "會員尚未領取此活動票券；管理端不可代替會員領取，請由會員先完成領取。",
-        }
-      : item);
-
-  return {
-    booking: await hydrateBooking(supabase, bookingId),
-    member: memberResult.data,
-    catalog: {
-      asOf: catalog?.asOf || new Date().toISOString(),
-      eventTicketMaxPerDay: selectionLimit(catalog?.eventTicketMaxPerDay),
-      pointTicketMaxPerRedemption: selectionLimit(catalog?.pointTicketMaxPerRedemption),
-      items,
-    },
-  };
-}
-
 async function listBenefits(supabase: SupabaseClient, body: Json): Promise<Json> {
   const bookingId = requireUuid(body.bookingId, "預約");
-  const context = await editableBenefitContext(supabase, bookingId);
+  const context = await editableBenefitContext(supabase, bookingId, makeBenefitError, mapDatabaseError);
   return { booking: context.booking, catalog: context.catalog };
 }
 
@@ -386,76 +268,8 @@ async function updateBenefits(supabase: SupabaseClient, identity: Identity, body
     throw new ApiError(400, "INVALID_INPUT", "缺少預約版本，請重新整理。");
   }
   const requested = normalizeBenefits(body.benefits);
-  const context = await editableBenefitContext(supabase, bookingId);
-  const options = Array.isArray(context.catalog?.items) ? context.catalog.items : [];
-  const optionByKey = new Map<string, any>();
-  for (const option of options) {
-    const kind = String(option?.kind || "");
-    const selectionId = String(option?.selectionId || "");
-    if ((kind === "points" || kind === "event") && selectionId) {
-      optionByKey.set(`${kind}:${selectionId}`, option);
-    }
-  }
-
-  const selectedOptions = requested.map((selection) => {
-    const option = optionByKey.get(`${selection.kind}:${selection.id}`);
-    if (!option || option.selectable !== true) {
-      throw new ApiError(
-        409,
-        "BOOKING_BENEFIT_NOT_AVAILABLE",
-        selection.kind === "event"
-          ? "其中一張活動票券尚未領取或目前不可使用，請重新整理後再選擇。"
-          : "其中一張集點卡票券目前不可使用，請重新整理後再選擇。",
-      );
-    }
-    return option;
-  });
-
-  const eventCount = requested.filter((item) => item.kind === "event").length;
-  const pointCount = requested.filter((item) => item.kind === "points").length;
-  const eventLimit = selectionLimit(context.catalog?.eventTicketMaxPerDay);
-  const pointLimit = selectionLimit(context.catalog?.pointTicketMaxPerRedemption);
-  if (eventLimit > 0 && eventCount > eventLimit) {
-    throw new ApiError(409, "EVENT_TICKET_SELECTION_LIMIT_EXCEEDED", `活動票券每筆預約最多可選 ${eventLimit} 張。`);
-  }
-  if (pointLimit > 0 && pointCount > pointLimit) {
-    throw new ApiError(409, "POINT_TICKET_SELECTION_LIMIT_EXCEEDED", `集點卡票券每筆預約最多可選 ${pointLimit} 張。`);
-  }
-
-  const serviceTypes = new Set(
-    (Array.isArray((context.booking as any)?.items) ? (context.booking as any).items : [])
-      .map((item: any) => String(item?.serviceType || "").trim().toLocaleLowerCase("zh-Hant-TW"))
-      .filter(Boolean),
-  );
-  for (const option of selectedOptions) {
-    const required = (Array.isArray(option?.requiredServiceTypes) ? option.requiredServiceTypes : [])
-      .map((value: unknown) => String(value || "").trim())
-      .filter(Boolean);
-    if (required.length && !required.some((value: string) => serviceTypes.has(value.toLocaleLowerCase("zh-Hant-TW")))) {
-      throw new ApiError(
-        409,
-        "BOOKING_BENEFIT_SERVICE_REQUIRED",
-        `票券「${String(option?.title || "預約票券")}」需預約「${required.join("、")}」相關服務才能使用。`,
-      );
-    }
-  }
-
-  const pointBudgetByCard = new Map<string, { required: number; available: number }>();
-  for (const option of selectedOptions.filter((item: any) => item?.kind === "points")) {
-    const cardKey = String(option?.cardId || option?.cardTitle || "");
-    const current = pointBudgetByCard.get(cardKey) || {
-      required: 0,
-      available: Math.max(0, Number(option?.pointBalance || 0)),
-    };
-    current.required += Math.max(0, Number(option?.pointCost || 0));
-    current.available = Math.min(current.available, Math.max(0, Number(option?.pointBalance || 0)));
-    pointBudgetByCard.set(cardKey, current);
-  }
-  for (const budget of pointBudgetByCard.values()) {
-    if (budget.required > budget.available) {
-      throw new ApiError(409, "POINT_TICKET_INSUFFICIENT_POINTS", "會員目前可用點數不足，請取消部分集點卡票券後再儲存。");
-    }
-  }
+  const context = await editableBenefitContext(supabase, bookingId, makeBenefitError, mapDatabaseError);
+  validateAdminBenefitChoices(requested, context, makeBenefitError);
 
   const result = await supabase.rpc("admin_replace_booking_benefit_selections_request", {
     p_booking_id: bookingId,
@@ -518,6 +332,18 @@ async function completeBooking(supabase: SupabaseClient, identity: Identity, bod
   const adminNote = asText(body.adminNote, 500);
   if (!expectedUpdatedAt || !Number.isFinite(Date.parse(expectedUpdatedAt))) {
     throw new ApiError(400, "INVALID_INPUT", "缺少預約版本，請重新整理。");
+  }
+
+  if (body.confirmDisabledMember != null && typeof body.confirmDisabledMember !== "boolean") {
+    throw new ApiError(400, "INVALID_INPUT", "停用會員的結算確認資料不正確。");
+  }
+  if (body.confirmDisabledMember === true) {
+    const { data, error } = await supabase.rpc("admin_confirm_disabled_booking_completion", {
+      p_booking_id: bookingId, p_expected_updated_at: expectedUpdatedAt,
+      p_actor: identity.lineUserId, p_admin_note: adminNote,
+    });
+    if (error) throw mapDatabaseError(error);
+    return { booking: await hydrateBooking(supabase, bookingId), settlement: data?.settlement, receiptId: data?.receiptId || "" };
   }
 
   // Receipt snapshots are optional evidence. If one is waiting for review, completing

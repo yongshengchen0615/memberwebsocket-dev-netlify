@@ -40,7 +40,13 @@ test('AC-MEMBER-003: revocation removes selected benefits and delayed catalogs c
   h.w.BookingBenefits.start(h.config,'synthetic');await tick();
   h.w.BookingBenefits.setSelection([{kind:'points',id:'P'},{kind:'event',id:'E'}]);
   assert.equal(h.w.BookingBenefits.selectionPayload().length,2);
-  h.w.BookingSystem.bookingBenefits=()=>new Promise(r=>{complete=r;});h.w.BookingBenefits.syncNow();
+  // Hold one response across revocation; the mandatory trailing refresh remains
+  // responsive, as a real provider would. Holding every request would leave the
+  // later regrant assertion waiting on a second response this fixture never sent.
+  let holdNext=true;
+  h.w.BookingSystem.bookingBenefits=()=>holdNext
+    ? (holdNext=false,new Promise(r=>{complete=r;})) : Promise.resolve({items});
+  h.w.BookingBenefits.syncNow();
   await h.change({booking:true,events:true});
   assert.equal(JSON.stringify(h.w.BookingBenefits.selectionPayload()),'[{"kind":"event","id":"E"}]');
   complete({items});await tick();
@@ -69,9 +75,14 @@ test('AC-MEMBER-003/004: strict booleans and own-feature revocation fail closed 
 test('AC-MEMBER-004: failed or other-shop responses never replace known grants or LINE identity configuration',async()=>{
  const h=await memberGrantFixture({booking:true});try{
   h.config.bookingLiffId='verified-module-liff';
-  h.reply(async()=>{throw Error('offline');});
-  await assert.rejects(h.w.BusinessContext.refresh(h.config),/offline/);
+  const beforeOffline=h.calls.length;
+  h.reply(async()=>{throw new h.w.TypeError('offline');});
+  await assert.rejects(h.w.BusinessContext.refresh(h.config),{
+   code:'BUSINESS_LOOKUP_NETWORK',message:'商家設定連線中斷，請確認網路後重新整理。'
+  });
+  assert.equal(h.calls.length,beforeOffline+1,'background refresh never retries');
   assert.equal(h.w.BusinessContext.allows('points'),false);
+  assert.equal(h.config.bookingLiffId,'verified-module-liff');
   h.reply(async()=>({ok:true,json:async()=>({ok:true,data:{business:'merchant-b',features:{points:true},line:{}}})}));
   await assert.rejects(h.w.BusinessContext.refresh(h.config),/商家設定不一致/);
   assert.equal(h.w.BusinessContext.allows('points'),false);assert.equal(h.config.business,'merchant-a');
@@ -125,24 +136,37 @@ test('AC-MEMBER-003: open snapshot keeps photo/event draft but revoked or forged
   assert.equal(JSON.stringify(prepared.payload.benefits),'[{"kind":"event","id":"E"}]');
  }finally{h.w.dispatchEvent(new h.w.Event('pagehide'));h.close();}
 });
-test('review: delayed event claims cannot restore revoked selection intent or selected counts',async()=>{
- const h=await memberGrantFixture({booking:true,points:true,events:true});try{
-  let finish,item={kind:'event',id:'E',claimRequired:true,title:'event',selectable:true};
+test('review: stale claim-required catalog cannot issue and delayed owned tickets cannot restore revoked intent',async()=>{
+ const h=await memberGrantFixture({booking:true,points:true,events:true});
+ try{
+  let issued=0;
+  const old={kind:'event',id:'E',claimRequired:true,title:'old unissued',selectable:true};
   const point={kind:'points',id:'R',selectionId:'P',selectable:true,title:'point',cardId:'C',pointCost:1,pointBalance:10};
-  h.w.confirm=()=>true;
-  h.w.BookingSystem={bookingBenefits:async()=>({items:[point,item]}),claimEventTicket:()=>new Promise(r=>{finish=r;})};
+  h.w.BookingSystem={
+   bookingBenefits:async()=>({items:[point,old]}),
+   claimEventTicket:()=>{issued++;throw Error('retired claim endpoint must never run');}
+  };
   h.w.eval(fs.readFileSync(path.join(root,'ui-components.js'),'utf8'));
   h.w.eval(fs.readFileSync(path.join(root,'booking/booking-benefits.js'),'utf8'));
   h.w.BookingBenefits.start(h.config,'synthetic');await tick();
-  h.d.querySelector('[data-booking-benefit-kind="event"]').click();await tick();
-  assert.equal(typeof finish,'function');await h.change({booking:true,points:true});
-  item={...item,selectionId:'CLAIM',claimRequired:false};
-  finish({ticket:{claimId:'CLAIM'}});await tick();
+  assert.equal(h.d.querySelector('[data-booking-benefit-kind="event"]'),null,
+    'unissued event cannot expose a selectable checkbox even if a stale server marks it claimable');
+  assert.equal(issued,0);
+  let finish;
+  h.w.BookingSystem.bookingBenefits=()=>new Promise(resolve=>{finish=resolve;});
+  h.w.BookingBenefits.syncNow();await tick();
+  assert.equal(typeof finish,'function','catalog read is pending');
+  await h.change({booking:true,points:true});await tick();
+  finish({items:[point,{...old,selectionId:'CLAIM',claimRequired:false,title:'issued after revocation'}]});
+  await tick();
   assert.equal(h.w.BookingBenefits.selectionPayload().length,0);
   assert.equal(h.w.BookingBenefits.selectionSummary().length,0);
-  assert.doesNotMatch(h.d.getElementById('bookingBenefitsStatus').textContent,/已選擇 1/);
+  assert.equal(h.d.querySelector('[data-booking-benefit-kind="event"]'),null,
+    'revoked feature cannot regain a selector from a delayed response');
+  assert.equal(issued,0);
   await h.change({booking:true,points:true,events:true});await tick();
-  assert.equal(h.w.BookingBenefits.selectionPayload().length,0);
+  assert.equal(h.w.BookingBenefits.selectionPayload().length,0,
+    'regrant never silently selects or redeems an issued ticket');
  }finally{h.close();}
 });
 test('review: public grant refresh aborts at its deadline and a later refresh recovers',async()=>{
@@ -160,39 +184,43 @@ test('review: public grant refresh aborts at its deadline and a later refresh re
   await h.change({booking:true,points:true});assert.equal(h.w.BusinessContext.allows('points'),true);
  }finally{h.close();}
 });
-for(const group of [false,true])test('review: open '+(group?'group':'single')+' confirmation rerenders revoked per-kind tickets',async()=>{
+for(const group of [false,true])test('review: open '+(group?'group':'single')+' confirmation isolates tickets while revoke filters selected intent',async()=>{
  const h=await memberGrantFixture({booking:true,points:true,events:true});try{
   const w=h.w;
-  w.BookingSystem={formatDate:x=>x,request:async()=>({}),bookingBenefits:async()=>({items:[]})};
+  const service={serviceId:'S',title:'service',durationMinutes:30,priceAmount:100,isActive:true};
+  const technician={technicianId:'exclusive',name:'QA exclusive',isActive:true,allowedServiceIds:['S']};
+  w.BookingSystem={formatDate:x=>x,request:async(_config,_type,_token,action)=>
+   action==='user.booking.group.bootstrap'?{settings:{maxPartySize:1,primaryTechnicianIds:['exclusive'],requirePrimaryTechnician:true},technicians:[technician]}:
+   {services:[service],settings:{},bookings:[]},bookingBenefits:async()=>({items:[]})};
   w.eval(fs.readFileSync(path.join(root,'booking/booking-benefits.js'),'utf8'));
   const source=fs.readFileSync(path.join(root,'booking/app.js'),'utf8').replace('  window.MemberClientQaHooks =','  window.__confirmationTest={state,els,renderConfirmation};\n  window.MemberClientQaHooks =');
   w.eval(source);
-  const t=w.__confirmationTest,service={serviceId:'S',title:'service',durationMinutes:30,priceAmount:100,isActive:true};
+  const t=w.__confirmationTest;
   t.state.config=h.config;t.state.data={services:[service],settings:{}};t.state.selections=[{serviceId:'S',quantity:1}];t.state.selectedSlot={startTime:'10:00',endTime:'10:40'};
-  for(const id of ['bookingDate','bookingConfirmModal','bookingConfirmSummary','memberNote','bookingReminderEnabled','bookingReminderTime'])t.els[id]=h.d.getElementById(id);
+  for(const id of ['bookingDate','bookingConfirmModal','bookingConfirmSummary','memberNote','bookingReminderLeadHours'])t.els[id]=h.d.getElementById(id);
   if(group){
    const script=fs.readFileSync(path.join(root,'booking/group-booking.js'),'utf8').replace('  window.BookingGroupUI =','  window.__groupState=state;\n  window.BookingGroupUI =');w.eval(script);
-   Object.assign(w.__groupState,{config:h.config,services:[service],primaryItems:[{serviceId:'S',quantity:1}],partySize:1});
+   await w.BookingSystem.request(h.config,'member','synthetic','user.booking.bootstrap');
+   // Preserve the existing synthetic selected item; technician and designation
+   // must originate from the actual authoritative booking startup handler.
+   w.__groupState.primaryItems=[{serviceId:'S',quantity:1}];
+   assert.equal(w.BookingGroupUI.skipsBenefitReview(),false,'the owner actually has a valid exclusive technician');
   }
   w.BookingBenefits.setSelection([{kind:'points',id:'P',title:'point draft'},{kind:'event',id:'E',title:'event draft'}]);
   t.els.bookingConfirmModal.classList.remove('hidden');t.renderConfirmation([{service,quantity:1}]);
-  assert.match(t.els.bookingConfirmSummary.textContent,/point draft/);
+  assert.deepEqual(JSON.parse(JSON.stringify(w.BookingBenefits.selectionPayload())),[{kind:'points',id:'P'},{kind:'event',id:'E'}]);
+  assert.doesNotMatch(t.els.bookingConfirmSummary.textContent,/point draft|event draft|本次使用票券/,'review must not expose the later discount choice');
   await h.change({booking:true,events:true});
-  assert.doesNotMatch(t.els.bookingConfirmSummary.textContent,/point draft|集點卡/);
-  assert.match(t.els.bookingConfirmSummary.textContent,/event draft/);
+  assert.deepEqual(JSON.parse(JSON.stringify(w.BookingBenefits.selectionPayload())),[{kind:'event',id:'E'}],'revoking point access must remove its pending intent');
+  assert.doesNotMatch(t.els.bookingConfirmSummary.textContent,/point draft|event draft|本次使用票券/);
+  assert.equal(w.BookingBenefits.selectionSummary()[0].title,'event draft','the allowed event remains selected for the next dialog');
  }finally{h.close();}
 });
-test('review: friend booking help exposes only granted ticket/point rewards and restores on regrant',async()=>{
- const h=await memberGrantFixture({booking:true,membership:true});try{
-  h.w.BookingSystem={getSession:()=>({config:h.config,idToken:'synthetic'})};
-  h.w.eval(fs.readFileSync(path.join(root,'friends.js'),'utf8'));
-  h.w.dispatchEvent(new h.w.CustomEvent('booking:member-loaded',{detail:{profile:{lineUserId:'synthetic',memberCode:'M',profileComplete:true}}}));await tick();
-  const visible=node=>node.nodeType===3?node.textContent:h.w.getComputedStyle(node).display==='none'?'':Array.from(node.childNodes,visible).join('');
-  const help=h.d.querySelector('.booking-recipient-help');
-  assert.ok(help);assert.doesNotMatch(visible(help),/點數|集點|票券/);
-  await h.change({booking:true,membership:true,points:true});
-  assert.match(visible(help),/點數|集點/);
- }finally{h.close();}
+test('retired friend booking UI is not mounted even when ticket and point rewards are granted',()=>{
+ const html=fs.readFileSync(path.join(root,'booking/index.html'),'utf8');
+ const group=fs.readFileSync(path.join(root,'booking/group-booking.js'),'utf8');
+ assert.doesNotMatch(html,/friends\.(?:js|css)/);
+ assert.doesNotMatch(group,/friendBookingRecipient|window\.MemberFriends/);
 });
 test('AC-MEMBER-002: calendar-only empty and error states never advertise disabled tickets or points',async()=>{
  const h=await memberGrantFixture({booking:true,calendar:true});try{
@@ -215,7 +243,7 @@ function fixture(){
  const apply=features=>dom.window.BusinessWorkspace.apply({features,business:{name:'A',slug:'merchant-a'}});
  return {dom,w:dom.window,d:dom.window.document,apply,close:()=>{observers.forEach(observer=>observer.disconnect());dom.window.close();}};
 }
-test('AC-001/004: nested points controls and service mode track grants without disabling service-time grants',async()=>{
+test('AC-001/004: points and service grants track permissions while obsolete bonus DOM is removed',async()=>{
  const h=fixture();try{
   h.apply({membership:true});
   assert.equal(h.d.getElementById('activeCardCount').closest('div').dataset.businessAllowed,'false');
@@ -228,12 +256,14 @@ test('AC-001/004: nested points controls and service mode track grants without d
   assert.equal(h.d.querySelector('#grantMode option[value="services"]').disabled,false);
   h.d.getElementById('grantMode').value='services';
   const late=h.d.createElement('section');late.id='calendarBonusPointsControls';h.d.getElementById('adminView').append(late);await tick();
+  assert.equal(late.isConnected,false,'retired bonus panel must be removed, not permission-gated');
+  assert.equal(h.d.getElementById('calendarBonusPointsControls'),null);
   h.apply({membership:true,calendar:true});
   assert.equal(h.d.getElementById('grantMode').value,'manual');
   assert.equal(h.d.getElementById('grantServiceFields').dataset.businessAllowed,'false');
-  assert.equal(late.dataset.businessAllowed,'false');
+  assert.equal(late.isConnected,false,'disabling points must not restore retired bonus controls');
   h.apply({membership:true,calendar:true,points:true});
-  assert.equal(late.dataset.businessAllowed,'true');
+  assert.equal(late.isConnected,false,'re-enabling points must not restore retired bonus controls');
  }finally{h.close();}
 });
 test('AC-003: late booking rewards and ticket booking restrictions are hidden when dependencies are missing',async()=>{
@@ -318,14 +348,14 @@ async function receiptFixture(holdWrite=false){
  const w=dom.window,observers=[],Observer=w.MutationObserver;
  w.MutationObserver=class extends Observer{constructor(fn){super(fn);observers.push(this);}};
  let features={membership:true,points:true,events:true,calendar:true,booking:true},submitted,finish;
- const options={services:[{id:'svc1',title:'Service',service_type:'Massage',duration_minutes:60}],rewardRules:[],currentBenefits:[{kind:'event',id:'ev1',status:'pending',title:'Event Ticket'}],benefitCatalog:{items:[{kind:'event',selectionId:'ev1',title:'Event Ticket',selectable:true}],eventTicketMaxPerDay:0,pointTicketMaxPerRedemption:0},primaryTechnicianConfigured:true};
+ const options={services:[{id:'svc1',title:'Service',service_type:'Massage',duration_minutes:60}],rewardRules:[],currentBenefits:[{kind:'event',id:'ev1',status:'pending',title:'Event Ticket'}],benefitCatalog:{items:[{kind:'event',selectionId:'ev1',title:'Event Ticket',selectable:true}],eventTicketMaxPerDay:0,pointTicketMaxPerRedemption:0},primaryTechnicianConfigured:true,primaryTechnicianId:'tech-1',requirePrimaryTechnician:true,maxPartySize:1,technicians:[{technicianId:'tech-1',name:'主要技師'}]};
  w.MemberSystem={getSession:()=>({config:{business:'synthetic'},idToken:'fixture'}),request:async(_c,_t,_i,action,body)=>{
   if(action==='admin.booking.receipt.url')return{signedUrl:'https://fixture.test/receipt.png'};
   if(action==='admin.booking.receipt.options')return options;
   if(action==='admin.booking.receipt.register'){submitted=body;if(holdWrite)return new Promise((_resolve,reject)=>{finish=()=>reject(Error('delayed failure'));});return{settlement:{}};}
   return{};
  }};
- w.eval(fs.readFileSync(path.join(root,'admin/business-workspace.js'),'utf8'));w.eval(fs.readFileSync(path.join(root,'admin/booking-accessible-admin.js'),'utf8'));
+ w.eval(fs.readFileSync(path.join(root,'admin/business-workspace.js'),'utf8'));w.eval(fs.readFileSync(path.join(root,'booking/service-type-color.js'),'utf8'));w.eval(fs.readFileSync(path.join(root,'booking/service-category-picker.js'),'utf8'));w.eval(fs.readFileSync(path.join(root,'admin/booking-accessible-admin.js'),'utf8'));
  const apply=patch=>{features={...features,...patch};w.BusinessWorkspace.apply({features});};apply({});
  w.dispatchEvent(new w.CustomEvent('admin:accessible-receipts-updated',{detail:{submissions:[{receiptId:'r1',createdAt:'2026-11-06T00:00:00Z',memberName:'Synthetic'}]}}));
  w.document.querySelector('.accessible-admin-review-button').click();await tick();await tick();

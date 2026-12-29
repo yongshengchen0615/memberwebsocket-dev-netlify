@@ -65,11 +65,7 @@
     if (!liffId) throw authError('LIFF_CONFIG_MISSING', '尚未設定預約 LIFF ID。請使用商家專屬入口，並請管理員在商家的 LINE 設定完成預約入口。');
     if (!window.liff) throw authError('LIFF_SDK_MISSING', 'LINE LIFF SDK 尚未載入。');
 
-    try {
-      await window.liff.init({ liffId });
-    } catch (_) {
-      throw authError('LIFF_INIT_ERROR', 'LIFF 初始化失敗，請重新開啟預約頁面。');
-    }
+    await window.BookingSystem.initializeLine(liffId);
 
     const inLiffClient = typeof window.liff.isInClient === 'function' && window.liff.isInClient();
     if (inLiffClient) {
@@ -97,19 +93,27 @@
     return idToken;
   }
 
-  window.BookingSystem.signIn = async (config, clientType) => {
-    if (clientType !== 'booking') return originalSignIn(config, clientType);
-    let idToken;
-    if (window.TestModeClient && typeof window.TestModeClient.prepare === 'function') {
-      const prepared = await window.TestModeClient.prepare(config, 'booking', () => freshBookingSignIn(config));
-      idToken = String(prepared && prepared.idToken || '');
-    } else {
-      idToken = await freshBookingSignIn(config);
+  window.BookingSystem.signIn = async (config, clientType, options) => {
+    if (clientType !== 'booking') return originalSignIn(config, clientType, options);
+    const pendingIdle = window.BookingSystem.prepareIdleSignIn?.(config);
+    const idleAttempt = pendingIdle ? await pendingIdle : null;
+    try {
+      let idToken;
+      if (window.TestModeClient && typeof window.TestModeClient.prepare === 'function') {
+        const prepared = await window.TestModeClient.prepare(config, 'booking', () => freshBookingSignIn(config));
+        idToken = String(prepared && prepared.idToken || '');
+      } else {
+        idToken = await freshBookingSignIn(config);
+      }
+      // Use the same authenticated completion as BookingSystem.signIn().
+      // In particular this must register the claimed token for getSession();
+      // the receipt/snapshot code must not mistake a valid login for a
+      // closed Presence connection. Test-mode sessions may have no LINE token.
+      if (idleAttempt) options = { ...options, idleAttempt };
+      return await window.BookingSystem.completeSignIn(config, 'booking', idToken, options);
+    } catch (error) {
+      if (idleAttempt?.resume) window.BookingSystem.showIdleRetry?.();
+      throw error;
     }
-    // Use the same authenticated completion as BookingSystem.signIn().
-    // In particular this must register the claimed token for getSession();
-    // the receipt/snapshot code must not mistake a valid login for a
-    // closed Presence connection. Test-mode sessions may have no LINE token.
-    return await window.BookingSystem.completeSignIn(config, 'booking', idToken);
   };
 })();

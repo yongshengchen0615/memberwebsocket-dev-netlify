@@ -154,3 +154,54 @@ test('AC-MMA-Q009: an audit failure rolls back qualification, version and idempo
   assert.equal((await h.review(q,'approved','',requestId)).status,'approved');
  }finally{await h.db.close();}
 });
+
+test('qualification removal is auditable, root-only, requires a fresh application and preserves independent grants',async()=>{
+ const h=await require('./business-platform-fixture.cjs')();
+ try {
+  const remove='select public.platform_remove_admin_qualification($1,$2,$3,$4,$5) result';
+  const sql=async(text,args)=>(await h.db.query(text,args)).rows[0]?.result;
+  const claim=async(id=crypto.randomUUID())=>sql('select public.platform_submit_admin_qualification($1,$2,$3) result',[manager,'合成管理員',id]);
+  const apply=await claim(),approve=async q=>sql('select public.platform_review_admin_qualification($1,$2,$3,$4,$5,$6) result',[h.root,q.id,q.version,'approved','',crypto.randomUUID()]);
+  const q=await approve(apply);
+  const shop=await h.approve(stranger,'retained-merchant');
+  await h.db.query("insert into platform_private.merchant_admin_grants(tenant_id,login_line_user_id,display_name,role,state,approved_at) values($1,$2,'保留此商家個別授權','notification_admin','active',now())",[shop.id,manager]);
+  const before=async()=>(await h.db.query('select tenant_id,state,role,revoked_before from platform_private.merchant_admin_grants where login_line_user_id=$1',[manager])).rows;
+  const grants=await before();
+  await h.db.exec(fs.readFileSync(path.join(migrations,'20261212104700_admin_qualification_remove.sql'),'utf8'));
+  const id=crypto.randomUUID(),payload=[h.root,q.id,q.version,'合成移除理由',id];
+  await assert.rejects(sql(remove,[manager,...payload.slice(1)]),/PLATFORM_ROOT_REQUIRED/);
+  // Real, unapproved Platform login persists a registered visitor, not a grant.
+  await sql('select public.platform_record_access_request($1,$2) result',[manager,'Delegated reviewer']);
+  const eligibility=async()=>(await h.db.query('select public.platform_list_admin_qualifications($1) result',[h.root])).rows
+    .map(row=>row.result).find(row=>row.id===q.id).canRemove;
+  assert.equal(await eligibility(),true,'a pending Platform visitor remains removable');
+  await h.db.query('update platform_private.super_admins set enabled=true where line_user_id=$1',[manager]);
+  assert.equal(await eligibility(),false,'a privileged Platform operator is protected');
+  await assert.rejects(sql(remove,[manager,...payload.slice(1)]),/PLATFORM_ROOT_REQUIRED/);
+  await assert.rejects(sql(remove,payload),/PLATFORM_QUALIFICATION_PROTECTED/);
+  await h.db.query('update platform_private.super_admins set enabled=false where line_user_id=$1',[manager]);
+  assert.equal(await eligibility(),true);
+  const rootApplication=await sql('select public.platform_submit_admin_qualification($1,$2,$3) result',[h.root,'合成最高權限',crypto.randomUUID()]);
+  const rootQualified=await approve(rootApplication);
+  await assert.rejects(sql(remove,[h.root,rootQualified.id,rootQualified.version,'合成移除理由',crypto.randomUUID()]),/PLATFORM_QUALIFICATION_PROTECTED/);
+
+  await assert.rejects(sql(remove,[h.root,q.id,apply.version,'合成移除理由',crypto.randomUUID()]),/PLATFORM_CONFLICT/);
+  const gone=await sql(remove,payload);
+  assert.equal(gone.status,'rejected');
+  assert.ok(gone.removedAt && gone.accessRevokedBefore);
+  assert.deepEqual(await sql(remove,payload),gone,'same request is idempotent');
+  assert.deepEqual(await before(),grants,'qualification removal never rewrites separate merchant grants');
+  await assert.rejects(approve(gone),/PLATFORM_QUALIFICATION_TRANSITION/);
+  const again=await claim();
+  assert.equal(again.status,'pending');assert.equal(again.removedAt,null);
+  assert.equal((await sql(remove,payload)).status,'pending','old retry cannot roll back a new application');
+  const approved=await approve(again);
+  assert.equal(approved.accessRevokedBefore,gone.accessRevokedBefore,'a new approval cannot revive old tokens');
+  assert.equal((await h.db.query("select count(*)::int n from platform_private.audit_events where action='ADMIN_QUALIFICATION_REMOVED'")).rows[0].n,1);
+  const linked=await sql('select public.platform_my_admin_qualification($1) result',[stranger]);
+  await assert.rejects(sql(remove,[h.root,linked.id,linked.version,'合成移除理由',crypto.randomUUID()]),/PLATFORM_QUALIFICATION_MERCHANT_LINKED/);
+  assert.equal((await sql('select public.platform_my_admin_qualification($1) result',[stranger])).status,'approved');
+  const acl=(await h.db.query("select has_function_privilege('authenticated','public.platform_remove_admin_qualification(text,uuid,integer,text,uuid)','EXECUTE') allowed")).rows[0];
+  assert.equal(acl.allowed,false);
+ }finally{await h.db.close();}
+});

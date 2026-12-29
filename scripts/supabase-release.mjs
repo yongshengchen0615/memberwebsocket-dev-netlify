@@ -3,6 +3,7 @@ import { existsSync, readFileSync, readdirSync, mkdirSync, writeFileSync } from 
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { bookingTransportSQL } from './booking-transport.mjs';
 
 const targets = new Map([
   ['master', { projectRef: 'dbuquirnaskrwcamdxki', environment: 'production' }],
@@ -55,7 +56,8 @@ function topLevelSQL(sql) {
   return result;
 }
 
-export function loadReleasePlan(root = process.cwd()) {
+export function loadReleasePlan(root = process.cwd(), environment = 'production') {
+  if (!['production', 'testing'].includes(environment)) fail('INVALID_DEPLOYMENT_ENVIRONMENT');
   const base = path.join(root, 'MemberWebsocket-dev/supabase');
   const baseline = JSON.parse(readFileSync(path.join(base, 'deployment-baseline.json'), 'utf8'));
   if (baseline.schemaVersion !== 1 || !/^\d{14}$/.test(baseline.through)) fail('INVALID_DEPLOYMENT_BASELINE');
@@ -64,6 +66,15 @@ export function loadReleasePlan(root = process.cwd()) {
   for (const [name, expected] of Object.entries(baseline.historical)) {
     if (!files.includes(name) || checksum(readFileSync(path.join(dir, name))) !== expected) fail('HISTORICAL_MIGRATION_CHANGED');
   }
+  const testingMigrations = baseline.testingOnlyMigrations ?? [];
+  const testingFunctions = baseline.testingOnlyFunctions ?? [];
+  const productionMigrations = baseline.productionOnlyMigrations ?? [];
+  if (!Array.isArray(productionMigrations) || new Set(productionMigrations).size !== productionMigrations.length
+    || productionMigrations.some(name => !files.includes(name) || Object.hasOwn(baseline.historical, name)
+      || !Array.isArray(testingMigrations) || testingMigrations.includes(name))) fail('INVALID_PRODUCTION_MIGRATION_MANIFEST');
+  if (!Array.isArray(testingMigrations) || new Set(testingMigrations).size !== testingMigrations.length
+    || testingMigrations.some(name => !files.includes(name) || Object.hasOwn(baseline.historical, name))) fail('INVALID_TESTING_MIGRATION_MANIFEST');
+  if (!Array.isArray(testingFunctions)) fail('INVALID_FUNCTION_MANIFEST');
   const migrations = [], versions = new Set();
   for (const filename of files) {
     if (Object.hasOwn(baseline.historical, filename)) continue;
@@ -80,15 +91,56 @@ export function loadReleasePlan(root = process.cwd()) {
     }
     if (/(?:^|;)\s*(?:BEGIN\b|COMMIT\b|ROLLBACK\b|END\b|START\s+TRANSACTION\b|PREPARE\s+TRANSACTION\b|ABORT\b)/i.test(topLevelSQL(sql))) fail('MIGRATION_TRANSACTION_CONTROL_NOT_ALLOWED');
     if (!sql.trim()) fail('EMPTY_MIGRATION');
+    if ((environment === 'testing' ? productionMigrations : testingMigrations).includes(filename)) continue;
+    if (environment === 'production' && (/_(?:line513|mobilerun|supervised_llm_reply)_/i.test(filename)
+      || /platform_private\.mobilerun_|system:line-quoted-reply|2010791619-vhevCvvD/i.test(sql))) fail('TEST_MIGRATION_IN_PRODUCTION');
+    if (environment === 'testing' && /_production_platform_default_admin_login\.sql$/.test(filename)) fail('PRODUCTION_LOGIN_IN_TESTING');
     migrations.push({ filename, version: match[1], checksum: checksum(source), sql });
   }
   const retired = new Set(['test-mode-api', 'test-control-api', 'user-test-api', 'e2e-artifact-api', 'e2e-artifact-retention']);
-  if (!Array.isArray(baseline.functions) || !baseline.functions.length || new Set(baseline.functions).size !== baseline.functions.length) fail('INVALID_FUNCTION_MANIFEST');
-  for (const name of baseline.functions) {
+  if (!Array.isArray(baseline.functions) || !baseline.functions.length) fail('INVALID_FUNCTION_MANIFEST');
+  const allFunctions = [...baseline.functions, ...testingFunctions];
+  if (new Set(allFunctions).size !== allFunctions.length) fail('INVALID_FUNCTION_MANIFEST');
+  for (const name of allFunctions) {
     if (!/^[a-z][a-z0-9-]*$/.test(name) || name.endsWith('-preview') || name === 'sql-full-reset-worker' || retired.has(name)
       || !existsSync(path.join(base, 'functions', name, 'index.ts'))) fail('UNSAFE_OR_MISSING_FUNCTION');
   }
-  return { migrations, functions: baseline.functions, through: baseline.through };
+  return { migrations, functions: environment === 'testing' ? allFunctions : baseline.functions, through: baseline.through };
+}
+
+// A dry-run can examine missing dependencies, but the release job must stop
+// before any network calls if a required definition is still TEST-only.
+export function assertReleaseDependencies(plan) {
+  const positions = new Map(plan.migrations.map((m, i) => [m.version, i]));
+  for (const [consumer, provider] of [
+    ['20261226035000', '20261224006300'], // member writers
+    ['20261226040500', '20261224007000'], // companion booking credits
+    ['20261221233001', '20261220183000'], // receipt dismissal
+    ['20261221233101', '20261220190000'], // receipt registration
+    ['20261223061000', '20261221000000'], // no-show
+    ['20261223070300', '20261222084300'], // member cancellation
+    ['20261223070400', '20261221000000'],
+    ['20261224007000', '20261221030000'], // settlement correction
+    ['20261224007100', '20261220153500'], // completion preview
+    ['20261224007200', '20261220153500'],
+    ['20261224007200', '20261221030000'],
+    ['20261224090000', '20261223070400'],
+    ['20261226040700', '20261221030000'],
+    ['20261226040900', '20261220190000'],
+    ['20261226041200', '20261220153500'],
+  ]) {
+    if (positions.has(consumer) && !(positions.get(provider) < positions.get(consumer))) {
+      fail('MISSING_SQL_PREREQUISITE_' + provider);
+    }
+  }
+}
+
+// Rehearsal must exercise exactly the same SQL as the candidate. No extra
+// TEST migrations can be injected, and rehearsal is not a deployment target.
+export function loadIsolatedRehearsal(root = process.cwd()) {
+  const plan = loadReleasePlan(root, 'production');
+  assertReleaseDependencies(plan);
+  return plan;
 }
 
 const literal = value => "'" + value.replaceAll("'", "''") + "'";
@@ -97,10 +149,17 @@ function dollar(sql, stem) {
   while (sql.includes(tag)) tag = tag.slice(0, -1) + '_x$';
   return tag + sql + tag;
 }
-export function migrationSQL(plan, sha) {
+export function migrationSQL(plan, sha, { verifiedThrough = null } = {}) {
   if (!/^[a-f0-9]{40}$/.test(sha || '')) fail('EXACT_COMMIT_REQUIRED');
   const entries = plan.migrations.map(({ version, filename, checksum }) => ({ version, filename, checksum }));
   const declared = literal(JSON.stringify(entries)) + '::jsonb';
+  const offset = verifiedThrough === null ? 0 : entries.findIndex(m => m.version === verifiedThrough) + 1;
+  if (verifiedThrough !== null && offset === 0) fail('INVALID_VERIFIED_MIGRATION_PREFIX');
+  // Recheck the omitted prefix while holding the transaction lock. The full
+  // manifest below still checks every stored version, filename and checksum.
+  const prefixGuard = offset === 0 ? '' : `IF (SELECT count(*) FROM deployment_private.schema_releases
+    WHERE version <= ${literal(verifiedThrough)}) <> ${offset}
+  THEN RAISE EXCEPTION 'DATABASE_LEDGER_STALE'; END IF;`;
   return `BEGIN;
 SET LOCAL standard_conforming_strings = on;
 SET LOCAL lock_timeout = '20s';
@@ -133,22 +192,38 @@ DO $validate$ BEGIN
     WHERE l.version < (SELECT max(version) FROM deployment_private.schema_releases)
       AND NOT EXISTS (SELECT 1 FROM deployment_private.schema_releases r WHERE r.version = l.version)
   ) THEN RAISE EXCEPTION 'OUT_OF_ORDER_MIGRATION'; END IF;
+${prefixGuard}
 END $validate$;
-${plan.migrations.map(m => 'DO ' + dollar(`BEGIN
+${plan.migrations.slice(offset).map(m => 'DO ' + dollar(`BEGIN
   IF NOT EXISTS (SELECT 1 FROM deployment_private.schema_releases WHERE version = ${literal(m.version)}) THEN
     EXECUTE ${dollar(m.sql, 'migration_' + m.version)};
     INSERT INTO deployment_private.schema_releases (version,filename,checksum,source_sha)
       VALUES (${literal(m.version)},${literal(m.filename)},${literal(m.checksum)},${literal(sha)});
   END IF;
 END`, 'release_apply') + ';').join('\n')}
+-- Always synchronize the Data API signature cache, including releases whose
+-- migrations were already recorded. NOTIFY is delivered only on COMMIT; a
+-- failed migration cannot advertise a schema that was rolled back.
+NOTIFY pgrst, 'reload schema';
 COMMIT;`;
 }
 
-export async function deployBackend({ root = process.cwd(), branch, sha, token, fetchImpl = fetch, deployFunction }) {
+async function checkProduction(sha) {
+  if (sha !== process.env.GITHUB_SHA) fail('RELEASE_STOP_COMMIT');
+  const { guardProduction } = await import('./production-release-guard.mjs');
+  await guardProduction('before');
+}
+
+export async function deployBackend({ root = process.cwd(), branch, sha, token, fetchImpl = fetch, deployFunction,
+  beforeProductionWrite = checkProduction }) {
   const target = releaseTarget(branch);
   if (!/^[a-f0-9]{40}$/.test(sha || '')) fail('EXACT_COMMIT_REQUIRED');
-  const plan = loadReleasePlan(root);
+  const plan = loadReleasePlan(root, target.environment);
   if (!token) fail('SUPABASE_RELEASE_CREDENTIAL_REQUIRED');
+  assertReleaseDependencies(plan);
+  // Validate owner approval and the live deployment before even contacting
+  // the production backend. The per-write checks remain necessary.
+  if (target.environment === 'production') await beforeProductionWrite(sha);
   async function request(method, resource, body, expectedSqlState) {
     let response;
     try {
@@ -172,7 +247,9 @@ export async function deployBackend({ root = process.cwd(), branch, sha, token, 
   }
   const project = await request('GET', '');
   if (project.id !== target.projectRef || project.status !== 'ACTIVE_HEALTHY') fail('PROJECT_IDENTITY_OR_HEALTH_INVALID');
+  const ledgerQuery = 'SELECT version, filename, checksum FROM deployment_private.schema_releases ORDER BY version;';
   let transactionProbe = 'not-run-production';
+  let verifiedThrough = null;
   if (target.environment === 'testing') {
     // Exercise the real provider's multi-statement semantics before app SQL.
     // This schema contains synthetic data only. Never use production data or
@@ -199,14 +276,40 @@ export async function deployBackend({ root = process.cwd(), branch, sha, token, 
     try { await request('POST', '/database/query', { query: `BEGIN; DROP TABLE ${scope}.marker; DROP SCHEMA ${scope}; COMMIT;` }); }
     catch { fail('TRANSACTION_PROBE_CLEANUP_INCOMPLETE'); }
     if (probeError) throw probeError;
+    if (plan.migrations.length) {
+      const table = await request('POST', '/database/query', {
+        query: "SELECT to_regclass('deployment_private.schema_releases') IS NOT NULL AS exists;", read_only: true,
+      });
+      if (!Array.isArray(table) || table.length !== 1 || typeof table[0]?.exists !== 'boolean')
+        fail('DATABASE_LEDGER_PREFLIGHT_INVALID');
+      if (table[0].exists) {
+        const existing = await request('POST', '/database/query', { query: ledgerQuery, read_only: true });
+        if (!Array.isArray(existing) || existing.length > plan.migrations.length || existing.some((row, index) => {
+          const planned = plan.migrations[index];
+          return row?.version !== planned.version || row?.filename !== planned.filename || row?.checksum !== planned.checksum;
+        })) fail('DATABASE_LEDGER_PREFLIGHT_MISMATCH');
+        verifiedThrough = existing.at(-1)?.version ?? null;
+      }
+    }
   }
-  await request('POST', '/database/query', { query: migrationSQL(plan, sha) });
-  const ledger = await request('POST', '/database/query', {
-    query: 'SELECT version, filename, checksum FROM deployment_private.schema_releases ORDER BY version;', read_only: true,
-  });
+  if (target.environment === 'production') await beforeProductionWrite(sha);
+  await request('POST', '/database/query', { query: migrationSQL(plan, sha, { verifiedThrough }) });
+  const ledger = await request('POST', '/database/query', { query: ledgerQuery, read_only: true });
   if (!Array.isArray(ledger) || ledger.length !== plan.migrations.length || plan.migrations.some(m =>
     !ledger.some(row => row.version === m.version && row.filename === m.filename && row.checksum === m.checksum))) fail('DATABASE_LEDGER_NOT_COMMITTED');
+  // A data reset can leave the schema and LINE notification channels intact
+  // while removing pg_cron and Vault. Restore only the approved testing tenant
+  // transport on every deployment, not just when a migration version is new.
+  // This guards against silently publishing a site with an inert outbox.
+  if (target.environment === 'testing') {
+    const health = await request('POST','/database/query',{
+      query: bookingTransportSQL(branch, target.projectRef),
+    });
+    if (!Array.isArray(health) || health.length!==1 || health[0].ready!==true)
+      fail('BOOKING_DISPATCH_HEALTH_NOT_CONFIRMED');
+  }
   for (const name of plan.functions) {
+    if (target.environment === 'production') await beforeProductionWrite(sha);
     if (deployFunction) await deployFunction(name, target);
     else {
       // Explicit names only. Preserve the existing verify_jwt=false contract:
@@ -231,8 +334,9 @@ export async function deployBackend({ root = process.cwd(), branch, sha, token, 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const mode = process.argv[2];
   if (mode === '--plan') {
-    const plan = loadReleasePlan();
-    console.log(JSON.stringify({ ...releaseTarget(process.env.GITHUB_REF_NAME), migrations: plan.migrations.map(({ filename, checksum }) => ({ filename, checksum })), functions: plan.functions }, null, 2));
+    const target = releaseTarget(process.env.GITHUB_REF_NAME);
+    const plan = loadReleasePlan(process.cwd(), target.environment);
+    console.log(JSON.stringify({ ...target, migrations: plan.migrations.map(({ filename, checksum }) => ({ filename, checksum })), functions: plan.functions }, null, 2));
   } else if (mode === '--deploy') {
     mkdirSync('evidence', { recursive: true });
     const evidence = { sha: process.env.GITHUB_SHA, branch: process.env.GITHUB_REF_NAME, startedAt: new Date().toISOString(), status: 'failed' };

@@ -62,7 +62,11 @@ Deno.test("event amount limits are published only for configured general-booking
     { id:"event-old",title:"舊票券",quota:0 },
     { id:"event-total",title:"滿額券",quota:0,min_booking_amount_mode:"total",min_booking_amount:500,min_booking_service_ids:[] },
     { id:"event-selected",title:"指定項目滿額券",quota:0,min_booking_amount_mode:"selected_services",min_booking_amount:800,min_booking_service_ids:["item-A"] },
-  ],[],"member-a");
+  ],[
+    {event_ticket_id:"event-old",member_id:"member-a",claim_id:"EC-OLD",status:"claimed"},
+    {event_ticket_id:"event-total",member_id:"member-a",claim_id:"EC-TOTAL",status:"claimed"},
+    {event_ticket_id:"event-selected",member_id:"member-a",claim_id:"EC-SELECTED",status:"claimed"},
+  ],"member-a");
   assertEquals(offers[0].minBookingAmountMode,undefined);
   assertEquals(offers[1].minBookingAmountMode,"total");
   assertEquals(offers[1].minBookingAmount,500);
@@ -71,7 +75,7 @@ Deno.test("event amount limits are published only for configured general-booking
   assertEquals(offers[2].minBookingServiceIds,["item-A"]);
 });
 
-Deno.test("selectLatestEventOffers only returns unused claimed or still-claimable event tickets", () => {
+Deno.test("selectLatestEventOffers only returns owned, unused event tickets, never unissued inventory", () => {
   const offers = selectLatestEventOffers(
     [
       { id:"event-claimed",title:"已領取未使用",quota:10 },
@@ -91,7 +95,6 @@ Deno.test("selectLatestEventOffers only returns unused claimed or still-claimabl
 
   assertEquals(offers, [
     { eventId:"event-claimed",title:"已領取未使用",claimed:true,requiredServiceIds:[],requiredServiceMatchMode:"any" },
-    { eventId:"event-new",title:"尚未領取",claimed:false,requiredServiceIds:[],requiredServiceMatchMode:"any" },
   ]);
 });
 
@@ -144,4 +147,35 @@ Deno.test("one visible point reward rotates its internal ticket across bookings"
   assertEquals(chooseBookingPointOffers(offers, [
     ...holds, { benefit_kind: "points", benefit_ref: "PT-002", booking_id: "second" },
   ]).map(row => row.ticketId), ["PT-003"]);
+});
+
+Deno.test("AC-REL-CATALOG-001: shared booking/notification catalog excludes expired claims at the exact timestamp", () => {
+  const asOf = new Date("2026-11-24T00:00:00.000Z");
+  const events = [
+    { id:"fixed",title:"舊固定券" },
+    { id:"expired",title:"相對期限到期券" },
+    { id:"boundary",title:"剛好到期" },
+    { id:"future",title:"尚未到期" },
+    { id:"used",title:"已使用券" },
+  ];
+  const claims = [
+    { event_ticket_id:"fixed",member_id:"member-a",claim_id:"FIX",status:"claimed",expires_at:null },
+    { event_ticket_id:"expired",member_id:"member-a",claim_id:"EXP",status:"claimed",expires_at:"2026-11-23T23:59:59.999Z" },
+    { event_ticket_id:"boundary",member_id:"member-a",claim_id:"EDGE",status:"claimed",expires_at:"2026-11-24T00:00:00.000Z" },
+    { event_ticket_id:"future",member_id:"member-a",claim_id:"OK",status:"claimed",expires_at:"2026-11-24T00:00:00.001Z" },
+    { event_ticket_id:"used",member_id:"member-a",claim_id:"USED",status:"used",expires_at:null },
+  ];
+  const available=selectLatestEventOffers(events,claims,"member-a",undefined,false,asOf);
+  assertEquals(available.map(o=>o.claimId),["FIX","OK"]);
+  const previews=selectLatestEventOffers(events,claims,"member-a",undefined,true,asOf);
+  assertEquals(previews.some(o=>["expired","boundary","used"].includes(o.eventId)),false);
+});
+
+Deno.test("AC-REL-CATALOG-002: a different member's nonexpired ticket is never displayed", () => {
+  const result=selectLatestEventOffers(
+    [{id:"event-a",title:"活動券"}],
+    [{event_ticket_id:"event-a",member_id:"member-b",claim_id:"FOREIGN",status:"claimed",expires_at:"2027-01-01T00:00:00Z"}],
+    "member-a",undefined,false,new Date("2026-11-24T00:00:00Z"),
+  );
+  assertEquals(result,[]);
 });

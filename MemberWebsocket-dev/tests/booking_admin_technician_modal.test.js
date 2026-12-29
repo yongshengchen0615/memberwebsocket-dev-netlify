@@ -13,7 +13,7 @@ assert.match(resources, /function restoreTechnician\(/);
 assert.match(resources, /function disableTechnician\(/);
 assert.match(resources, /booking:technician-disabled/);
 assert.match(resources, /已停用，已移至/);
-assert.match(resources, /主要技師不可直接停用/);
+assert.match(resources, /活動專屬技師不可直接停用/);
 assert.match(resources, /booking:technician-restored/);
 assert.match(resources, /恢復公開/);
 assert.match(resources, /已公開/);
@@ -39,3 +39,12 @@ assert.match(styles, /booking-admin-technician-status-action/);
 assert.doesNotMatch(styles, /booking-admin-technician-delete-confirm/);
 
 console.log('booking admin technician publish/disable lifecycle wiring OK');
+
+assert.match(resources, /bookingAdminTechnicianIdentityHeading/);
+assert.match(resources, /bookingAdminTechnicianServicesCount/);
+assert.match(resources, /data-technician-select="all"/);
+assert.match(resources, /data-technician-select="none"/);
+assert.match(resources, /booking-admin-technician-service-group/);
+assert.match(resources, /function updateTechnicianServiceCount\(/);
+assert.match(styles, /booking-admin-technician-service-options/);
+assert.match(styles, /grid-template-columns: minmax\(0, 1fr\);/);

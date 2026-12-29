@@ -14,14 +14,14 @@ async function sample() {
 }
 module.exports={sample,shared,root,tenantId,encryptionKey};
 
-test('AC-002: all eight grants are explicit booleans; role, status and unknown fields cannot be smuggled',async()=>{
+test('AC-002: eight core grants remain explicit, frontdesk and legacy technician defaults are compatible, unsafe fields are rejected',async()=>{
   const {validateTenant,FEATURES}=await shared('platform-policy.mjs');
   const input=await sample();assert.deepEqual(Object.keys(validateTenant(input).features),Object.keys(FEATURES));
   for(const extra of [{role:'super_admin'},{status:'active'},{isolation_verified_at:'2026-10-17'}])assert.throws(()=>validateTenant({...input,...extra}),/不允許/);
   for(const key of Object.keys(FEATURES)) {
-    const missing=structuredClone(input);delete missing.features[key];assert.throws(()=>validateTenant(missing),/八項/);
+    const missing=structuredClone(input);delete missing.features[key];if(['frontdesk','technician'].includes(key))assert.equal(validateTenant(missing).features[key],undefined);else assert.throws(()=>validateTenant(missing),/八項/);
     const string=structuredClone(input);string.features[key]='true';assert.throws(()=>validateTenant(string),/八項/);
-    const disabled=structuredClone(input);disabled.features[key]=false;assert.equal(validateTenant(disabled).features[key],false);
+    const disabled=structuredClone(input);disabled.features[key]=false;assert.equal(validateTenant(disabled).features[key]===true,false);
   }
   assert.throws(()=>validateTenant({...input,features:{...input.features,unexpected:true}}),/八項/);
 });
@@ -48,7 +48,7 @@ test('AC-004: real AES-GCM encrypts independently, binds tenant id and rejects t
   await assert.rejects(openCredentials(tenantId,a,Buffer.alloc(32,9).toString('base64')));
   const tampered=Buffer.from(a.data,'base64');tampered[0]^=1;
   await assert.rejects(openCredentials(tenantId,{...a,data:tampered.toString('base64')},encryptionKey));
-  for(const key of ['',Buffer.alloc(16).toString('base64'),'not-base64'])await assert.rejects(sealCredentials(tenantId,credentials,key),/金鑰/);
+  for(const key of ['',Buffer.alloc(16).toString('base64'),'not-base64'])await assert.rejects(sealCredentials(tenantId,credentials,key),{status:503,code:'CREDENTIAL_STORAGE_UNAVAILABLE',message:'目前無法安全讀取或保存 LINE 設定，請聯絡平台管理員。'});
 });
 test('AC-004: response projection excludes ciphertext, actor fields and unexpected secret columns',async()=>{
   const {publicTenant}=await shared('platform-policy.mjs');const safe=publicTenant({id:tenantId,envelope:{data:'hidden'},channel_access_token:'hidden',created_by:root,credentials_configured:true});
@@ -159,4 +159,219 @@ test('AC-075: root cards resolve names by immutable LINE ID and render untrusted
   assert.match(src,/adminDisplayName\(application\.applicantLineUserId\)/);
   assert.match(src,/LINE User ID：/);
   assert.doesNotMatch(src,/info\.innerHTML=/);
+});
+
+test('AC-ENT-001: per-tenant limits are validated, normalized, and never merge unknown fields',async()=>{
+ const {DEFAULT_ENTITLEMENTS,normalizeEntitlements}=await shared('platform-entitlements.mjs');
+ const defaults=structuredClone(DEFAULT_ENTITLEMENTS);
+ assert.deepEqual(normalizeEntitlements(defaults),defaults);
+ const custom={...defaults,membershipTierEnabled:false,pointCardLimit:0,pointLotteryEnabled:false,eventTicketLimit:4,monthlyActivityLimit:12,technicianLimit:20};
+ const approved=normalizeEntitlements(custom);
+ assert.deepEqual(approved.membershipTiers,['general','silver','gold','platinum']);
+ assert.equal(approved.membershipTierEnabled,false);
+ assert.equal(approved.pointCardLimit,0,'zero is a hard quota, not unlimited');
+ assert.equal(approved.eventTicketLimit,4);
+ assert.equal(approved.monthlyActivityLimit,12);
+ assert.equal(approved.technicianLimit,20);
+ for(const value of [-1,1.5,'3',100000,NaN,Infinity,undefined])
+  assert.throws(()=>normalizeEntitlements({...custom,pointCardLimit:value}),e=>e.code==='INVALID_ENTITLEMENTS');
+ for(const tiers of [[],['silver'],['general','silver'],['general','general'],['general','unknown'],'general',null])
+  assert.throws(()=>normalizeEntitlements({...custom,membershipTiers:tiers}),e=>e.code==='INVALID_ENTITLEMENTS');
+ for(const corrupt of [null,[],{}, {...custom,pointLotteryEnabled:'true'}, {...custom,membershipTierEnabled:'false'},
+     {...custom,role:'root'}, {...custom,eventTicketLimit:'unlimited'}])
+  assert.throws(()=>normalizeEntitlements(corrupt),e=>e.code==='INVALID_ENTITLEMENTS');
+});
+
+test('AC-ENT-002: merchant context keeps restricted quotas and redacts private fields',async()=>{
+ const {publicTenant}=await shared('platform-policy.mjs');
+ const {DEFAULT_ENTITLEMENTS}=await shared('platform-entitlements.mjs');
+ const assigned={...structuredClone(DEFAULT_ENTITLEMENTS),technicianLimit:3,pointLotteryEnabled:false,membershipTierEnabled:false};
+ const row={id:tenantId,entitlements:assigned,features:{membership:true,points:true},envelope:'secret-test-value'};
+ const output=publicTenant(row);
+ assert.deepEqual(output.entitlements,assigned);
+ assert.equal(output.features.membership,true);
+ assert.doesNotMatch(JSON.stringify(output),/secret-test-value/);
+ assert.deepEqual(publicTenant({...row,entitlements:undefined}).entitlements,DEFAULT_ENTITLEMENTS);
+ assert.throws(()=>publicTenant({...row,entitlements:{...assigned,technicianLimit:-1}}),e=>e.code==='INVALID_ENTITLEMENTS');
+});
+
+test('AC-ENT-003: root saves both grants and entitlements via authenticated one-request CAS endpoint',async()=>{
+ const {createPlatformHandler}=await shared('platform-handler.mjs');
+ const {FEATURES}=await shared('platform-policy.mjs');
+ const {DEFAULT_ENTITLEMENTS}=await shared('platform-entitlements.mjs');
+ const grants=Object.fromEntries(Object.keys(FEATURES).map(key=>[key,true]));
+ const entitlements={...structuredClone(DEFAULT_ENTITLEMENTS),pointCardLimit:2,pointLotteryEnabled:false,technicianLimit:4};
+ const calls=[];
+ const db={rpc:async(name,params)=>{
+   calls.push({name,params});
+   if(name==='consume_api_rate_limit'||name==='platform_is_super_admin')return {data:true,error:null};
+   if(name==='platform_update_tenant_feature_entitlements')
+    return {data:{id:tenantId,features:grants,entitlements,version:2},error:null};
+   assert.fail('unexpected DB RPC: '+name);
+ }};
+ const api=createPlatformHandler({db,allowedOrigins:new Set(['https://allowed.test']),
+   verifyIdentity:async()=>({lineUserId:root,displayName:'測試總管理員',issuedAtMs:1795000000000}),
+   encryptionKey:()=>encryptionKey});
+ const requestBody={action:'platform.tenant.features.save',idToken:'fake-test-id',
+    tenantId,requestId:'20000000-0000-4000-8000-000000000002',expectedVersion:1,
+    features:grants,entitlements};
+ const call=async body=>api(new Request('https://backend.test',{method:'POST',
+    headers:{Origin:'https://allowed.test'},body:JSON.stringify(body)}));
+ const response=await call(requestBody);
+ assert.equal(response.status,200,await response.clone().text());
+ const result=await response.json();
+ assert.equal(result.data.tenant.entitlements.pointCardLimit,2);
+ assert.equal(result.data.tenant.entitlements.pointLotteryEnabled,false);
+ assert.deepEqual(calls.filter(x=>x.name==='platform_update_tenant_feature_entitlements')
+   .map(x=>x.params.p_entitlements),[entitlements]);
+ assert.match(calls.find(x=>x.name==='platform_update_tenant_feature_entitlements').params.p_payload_hash,/^[0-9a-f]{64}$/);
+ assert.equal((await call({...requestBody,entitlements:{...entitlements,technicianLimit:-1}})).status,400);
+ assert.equal(calls.filter(x=>x.name==='platform_update_tenant_feature_entitlements').length,1);
+});
+
+test('AC-TIER-001: off switch replaces per-rank editor and hides monthly tiers without API requests',async()=>{
+ const fs=require('node:fs');
+ const html=fs.readFileSync(path.join(__dirname,'../platform/index.html'),'utf8');
+ const editor=fs.readFileSync(path.join(__dirname,'../platform/app.js'),'utf8');
+ const member=fs.readFileSync(path.join(__dirname,'../member/app.js'),'utf8');
+ const monthly=fs.readFileSync(path.join(__dirname,'../member/monthly-tier-benefits.js'),'utf8');
+ const style=fs.readFileSync(path.join(__dirname,'../platform/platform.css'),'utf8');
+ assert.match(html,/data-grant-tier-enabled/);
+ assert.doesNotMatch(html,/data-grant-tier=/);
+ for(const key of ['pointCardLimit','eventTicketLimit','monthlyActivityLimit','technicianLimit'])
+  assert.match(html,new RegExp('data-grant-limit="'+key+'"'));
+ assert.match(editor,/syncGrantDetailAvailability/);
+ assert.match(style,/grant-entitlement-grid/);
+ assert.match(style,/max-width:680px/);
+ assert.match(member,/els.memberTier.hidden=!tierEnabled/);
+ assert.match(member,/els.membershipProgress.hidden=!tierEnabled/);
+ assert.match(member,/:'platinum'/);
+ assert.match(monthly,/config\?\.membershipTierEnabled !== false/);
+});
+test('AC-TIER-002: backend keeps tier restriction when on and allows all ranks when off',async()=>{
+ const fs=require('node:fs');
+ const src=fs.readFileSync(path.join(__dirname,'../supabase/functions/_shared/tier-visibility.ts'),'utf8');
+ assert.match(src,/if \(!tierEnabled\) return \{visible:true,tierEligible:true,locked:false/);
+ assert.match(src,/if \(!tierEnabled\) return true/);
+ const sql=fs.readFileSync(path.join(__dirname,'../supabase/migrations/20261202001000_membership_tier_server_eligibility.sql'),'utf8');
+ assert.match(sql,/CREATE OR REPLACE FUNCTION %1\$I.tier_allows/);
+ assert.match(sql,/membershipTierEnabled/);
+ assert.match(sql,/install_tenant_tier_toggle/);
+});
+
+test('AC-TIER-003: tier-off stops visibility editor, protects backend saves, and bypasses booking and LINE rank filters',()=>{
+ const fs=require('node:fs');
+ const admin=fs.readFileSync(path.join(__dirname,'../admin/app.js'),'utf8');
+ const panel=fs.readFileSync(path.join(__dirname,'../admin/ticket-visibility.js'),'utf8');
+ const api=fs.readFileSync(path.join(__dirname,'../supabase/functions/api/index.ts'),'utf8');
+ const activity=fs.readFileSync(path.join(__dirname,'../supabase/functions/_shared/activity-eligibility.ts'),'utf8');
+ const booking=fs.readFileSync(path.join(__dirname,'../supabase/functions/_shared/booking-benefits.ts'),'utf8');
+ const notice=fs.readFileSync(path.join(__dirname,'../supabase/functions/booking-line-notifications/benefits.ts'),'utf8');
+ assert.match(admin,/admin:membership-tier-feature-changed/);
+ assert.match(admin,/node\.classList\.toggle\('hidden',!enabled\)/);
+ assert.match(admin,/access\.classList\.toggle\('hidden', !isEvent \|\| !tierEnabled\)/);
+ assert.match(admin,/access\.hidden = !isEvent \|\| !tierEnabled/);
+ assert.match(admin,/const tierSummary = state\.entitlements\?\.membershipTierEnabled === false/);
+ assert.match(panel,/section\.hidden = !enabled/);
+ assert.match(panel,/if \(!tierEnabled\) \{ status\.textContent = ''; return; \}/);
+ assert.match(panel,/button\.disabled = !enabled/);
+ assert.match(api,/MEMBERSHIP_TIER_DISABLED/);
+ assert.match(activity,/tierEligible\(tiers, tier, tierEnabled\)/);
+ assert.match(activity,/tierEligible\(event\.allowed_tier_keys, tier, tierEnabled\)/);
+ assert.match(booking,/businessEntitlements\?\.membershipTierEnabled !== false/);
+ assert.match(booking,/isEligibleTierActivity\(item, tier, today, member\.birthday, undefined, undefined, true, tierEnabled\)/);
+ assert.match(booking,/Boolean\(offer\.claimId\)/);
+ assert.match(booking,/if \(!tierEnabled\) return 'platinum'/);
+ assert.match(notice,/return !tierEnabled \|\| allowedTierKeys/);
+ const latest=fs.readFileSync(path.join(__dirname,'../supabase/functions/_shared/latest-available-offers.ts'),'utf8');
+ assert.match(latest,/!tiersEnabled \|\| includeTierPreview \|\| allowed.includes\(tierKey\)/);
+ assert.match(latest,/if \(!tiersEnabled\) return false/);
+ assert.match(notice,/isEligibleTierActivity\(item, currentTier, today, member\.birthday, sourceEventById, claimCounts, false, tierEnabled\)/);
+});
+
+test('AC-TIER-005: merchant can skip rank thresholds, card styles and privileges without modifying historical settings',()=>{
+ const fs=require('node:fs'), root=require('node:path').join(__dirname,'..');
+ const admin=fs.readFileSync(require('node:path').join(root,'admin/app.js'),'utf8');
+ const api=fs.readFileSync(require('node:path').join(root,'supabase/functions/api/index.ts'),'utf8');
+ const booking=fs.readFileSync(require('node:path').join(root,'supabase/functions/booking-api/index.ts'),'utf8');
+ for(const token of ["memberTierSettingsTab","memberTierSettingsPanel","tierTab.disabled=!enabled","tierPanel.hidden=!enabled","els.saveTierSettingsButton.disabled=!enabled"])
+  assert.ok(admin.includes(token));
+ assert.match(admin,/if \(state\.entitlements\?\.membershipTierEnabled === false\) return;/);
+ assert.match(api,/if \(action === "admin\.member-tiers\.save"\) \{\s*if \(businessContext\(\)\?\.entitlements\?\.membershipTierEnabled === false\)/);
+ assert.match(booking,/if \(businessContext\(\)\?\.entitlements\?\.membershipTierEnabled === false \|\| !member\?\.id\) return \{\};/);
+});
+
+test('AC-TIER-006: SQL privilege toggle covers existing, future and cross-tenant checks',()=>{
+ const fs=require('node:fs'),p=require('node:path');
+ const sql=fs.readFileSync(p.join(__dirname,'../supabase/migrations/20261202020000_membership_tier_privilege_toggle.sql'),'utf8');
+ assert.match(sql,/CREATE OR REPLACE FUNCTION platform_private\.install_tenant_tier_privilege_toggle/);
+ assert.match(sql,/member_tiers_enabled\(\)/);
+ assert.match(sql,/member_booking_tier_privileges\(p_member_id uuid\)/);
+ assert.match(sql,/v_settings\.min_advance_days/);
+ assert.match(sql,/v_settings\.max_advance_days/);
+ assert.match(sql,/WHEN \(%1\$I\.member_tiers_enabled\(\)\)/);
+ assert.match(sql,/award_booking_tier_activity_bonus/);
+ assert.match(sql,/enforce_tier_ticket_selection_limit/);
+ assert.match(sql,/PERFORM platform_private\.install_tenant_tier_privilege_toggle\(s\)/);
+ const workflow=fs.readFileSync(p.join(__dirname,'../../.github/workflows/test-memberwebsocket-dev.yml'),'utf8');
+ assert.match(workflow,/merchant-tier-privilege-toggle\.cjs/);
+});
+
+test('AC-ENT-004: original frontdesk revocation and independent login remain intact',()=>{
+ const fs=require('node:fs');
+ const code=fs.readFileSync(path.join(__dirname,'../supabase/migrations/20261201224000_platform_tenant_feature_entitlements.sql'),'utf8');
+ const server=fs.readFileSync(path.join(__dirname,'../supabase/functions/_shared/business-runtime.ts'),'utf8');
+ assert.match(code,/v_revoked/);
+ assert.match(code,/access_revoked_before=clock_timestamp\(\)/);
+ assert.match(code,/FRONTDESK_FEATURE_DISABLED/);
+ assert.match(code,/pg_advisory_xact_lock/);
+ assert.match(code,/PLATFORM_ADMIN_REQUIRED/);
+ assert.match(code,/p_expected_version/);
+ assert.match(server,/adminIdentityOnly/);
+ assert.match(server,/if\(key==='businessEntitlements'\)return c.entitlements/);
+});
+
+test('AC-ENT-005: SQL uses serialized quota checks for each merchant and immutable historical items',()=>{
+ const fs=require('node:fs');
+ const sql=fs.readFileSync(path.join(__dirname,'../supabase/migrations/20261201225000_platform_tenant_quota_enforcement.sql'),'utf8');
+ for(const table of ['point_cards','event_tickets','calendar_items','booking_technicians','ticket_templates','point_tickets'])
+   assert.match(sql,new RegExp('\\b'+table+'\\b'));
+ for(const field of ['pointCardLimit','eventTicketLimit','monthlyActivityLimit','technicianLimit','pointLotteryEnabled'])
+   assert.match(sql,new RegExp('\\b'+field+'\\b'));
+ assert.match(sql,/BEFORE INSERT OR UPDATE/);
+ assert.match(sql,/pg_advisory_xact_lock/);
+ assert.match(sql,/FOR SHARE/);
+ assert.match(sql,/source_event_ticket_id IS NULL/);
+ assert.match(sql,/PLATFORM_QUOTA_EXCEEDED/);
+ assert.match(sql,/current_tier_key/);
+ assert.match(sql,/platform_private.tier_entitled/);
+ assert.match(sql,/platform_private.install_tenant_entitlements\(s\)/);
+});
+
+test('AC-EVENT-TYPE-001: only optional activity ticket kinds can be disabled explicitly',async()=>{
+ const {DEFAULT_ENTITLEMENTS,normalizeEntitlements}=await shared('platform-entitlements.mjs');
+ const defaults=structuredClone(DEFAULT_ENTITLEMENTS);
+ assert.deepEqual(normalizeEntitlements(defaults),defaults,'legacy payload must omit, not clear, the new switch');
+ assert.deepEqual(normalizeEntitlements({...defaults,disabledEventTicketTypes:[]}).disabledEventTicketTypes,[]);
+ const restricted=normalizeEntitlements({...defaults,disabledEventTicketTypes:['birthday','referral','lottery','membership_join','fixed']});
+ assert.deepEqual(restricted.disabledEventTicketTypes,['lottery','referral','membership_join','fixed','birthday']);
+ assert.equal(restricted.pointLotteryEnabled,true,'activity lottery is independent from point-card lottery');
+ for(const invalid of [null,{},'referral',['coupon'],['unknown'],['fixed','fixed'],[false]])
+  assert.throws(()=>normalizeEntitlements({...defaults,disabledEventTicketTypes:invalid}),e=>e.code==='INVALID_ENTITLEMENTS');
+});
+
+test('AC-IDLE-FLP-ADMIN-IDENTITY: actual admin activity credential path needs only verified LINE identity, not optional Messaging secret',async()=>{
+ const fs=require('node:fs'),vm=require('node:vm'),{stripTypeScriptTypes}=require('node:module');
+ const source=fs.readFileSync(path.join(__dirname,'../supabase/functions/_shared/business-runtime.ts'),'utf8');
+ const start=source.indexOf('async function credentials('),end=source.indexOf('// Server-only entry',start);
+ const policyStart=source.indexOf('    const adminIdentityOnly='),policyEnd=source.indexOf('   await credentials(c,requestModule',policyStart);
+ assert.ok(start>=0&&end>start&&policyStart>=0&&policyEnd>policyStart);
+ const actualCredentials=stripTypeScriptTypes(source.slice(start,end));
+ const actualPolicy=source.slice(policyStart,policyEnd);let secretReads=0;
+ const run=(name,action)=>vm.runInNewContext(`(async()=>{${actualCredentials}\n${actualPolicy}\nawait credentials({credentials_configured:true,line_config:{},status:'active',features:{}},undefined,identityOnly);return identityOnly;})()`,{
+  name,action,sessionSurface:{test:()=>false},merchantOnboarding:()=>({configurationComplete:false}),control:()=>({rpc:async()=>{secretReads++;return{error:{message:'Messaging unavailable'}};}})
+ });
+ assert.equal(await run('api','admin.session.status'),true);assert.equal(secretReads,0);
+ await assert.rejects(run('api','admin.booking.settings.save'),/BUSINESS_CREDENTIALS_UNAVAILABLE/);assert.equal(secretReads,1);
+ await assert.rejects(run('booking-admin-api','admin.session.status'),/BUSINESS_CREDENTIALS_UNAVAILABLE/);assert.equal(secretReads,2);
 });

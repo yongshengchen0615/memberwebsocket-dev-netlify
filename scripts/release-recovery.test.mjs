@@ -41,7 +41,9 @@ test('AC-012/014 both publishers use the full same-commit reusable baselines and
     }
     const jobs = source.slice(source.indexOf('jobs:'), source.indexOf('  publish:'));
     assert.doesNotMatch(jobs, /secrets:|inherit/);
-    assert.match(source, /needs: \[recovery_member, recovery_netlify, recovery_ticket\]/);
+    const dependencies = 'recovery_member, recovery_netlify, recovery_ticket' +
+      (file === 'publish-netlify.yml' ? ', production_gate' : '');
+    assert.ok(source.includes('needs: [' + dependencies + ']'));
     assert.match(source, /!cancelled\(\)/);
     assert.match(source, /run: node scripts\/release-recovery.mjs/);
     assert.match(source, /-f event=push/);
@@ -50,4 +52,25 @@ test('AC-012/014 both publishers use the full same-commit reusable baselines and
     assert.match(wait, /node scripts\/check-preview-ci.mjs/);
     assert.match(source, /RECOVERY_NEEDS: \$\{\{ toJSON\(needs\) \}\}/);
   }
+});
+
+test('production preflights protection before scheduling an environment and fences every release stage', () => {
+  const source = readFileSync(new URL('../.github/workflows/publish-netlify.yml', import.meta.url), 'utf8');
+  const [before, publish] = source.split('\n  publish:\n');
+  assert.match(before, /\n  production_gate:\n/);
+  assert.doesNotMatch(before, /environment:|secrets\./);
+  assert.match(before, /node scripts\/production-release-guard.mjs preflight/);
+  for (const section of [before, publish]) assert.match(section, /github.run_attempt == '1'/);
+  assert.match(publish, /needs.production_gate.result == 'success'/);
+  assert.match(publish, /environment: production\n/);
+  assert.match(publish, /needs.production_gate.outputs.environment_id/);
+  let at = -1;
+  for (const item of ['node scripts/check-preview-ci.mjs', 'production-release-guard.mjs before',
+    'verify-retired-endpoints.mjs --production', 'supabase-release.mjs --deploy',
+    'production-release-guard.mjs before', 'netlify-cli@23.11.0 deploy --prod', '--json',
+    'production-release-guard.mjs after', 'production-release-guard.mjs after', 'Published production site matches']) {
+    at = publish.indexOf(item, at + 1);
+    assert.ok(at >= 0, item);
+  }
+  assert.equal(publish.split(' deploy --prod ').length, 2);
 });
