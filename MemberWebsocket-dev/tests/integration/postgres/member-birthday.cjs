@@ -35,7 +35,7 @@ async function setup(h, i) {
   const grants = (member,template) => db.query(`select id,cycle_key,status from ${s}.fixed_ticket_grants
     where member_id=$1 and fixed_ticket_template_id=$2 order by cycle_key`, [member,template]).then(r=>r.rows);
   const issue = (member,template,day) => one(`select ${s}.issue_fixed_tickets($1::date,$2,$3) result`,[day,member,template]);
-  return {s,pending,payload,join,read,edit,unlock,grants,issue,
+  return {s,pending,payload,join,read,edit,unlock,grants,issue,offer,
     birth:await offer('birthday_month'),monthly:await offer('monthly')};
 }
 
@@ -135,3 +135,34 @@ test('AC467-004 invalid dates or incomplete required fields cannot activate or p
     }
   }
 });
+
+for (const kind of ['upgraded','new']) {
+  test(`AC467-005 ${kind} business: reactivation retains ordinary grants, direct activation still requires consent and clearing never catches up`, async()=>{
+    const t=kind==='upgraded'?legacy:fresh;
+    const user=actor(33), id=await t.pending(user);
+    await t.join(user,'');
+    const setStatus=status=>db.query(`update ${t.s}.members set status=$1 where id=$2`,[status,id]);
+    await setStatus('disabled');
+    const monthly=await t.offer('monthly');
+    assert.deepEqual(await t.grants(id,monthly),[]);
+    await setStatus('active');
+    assert.equal((await t.grants(id,monthly)).length,1);
+    await setStatus('disabled');
+    await setStatus('active');
+    assert.equal((await t.grants(id,monthly)).length,1);
+    assert.deepEqual(await t.grants(id,t.birth),[]);
+
+    await assert.rejects(one(`insert into ${t.s}.members
+      (line_user_id,member_code,status,membership_status,is_test_account)
+      values ($1,$2,'active','active',false) returning id`,[actor(34),'MEM-'+crypto.randomUUID()]),/TERMS_CONSENT_REQUIRED/);
+
+    const existing=actor(35), withDate=await t.pending(existing);
+    await t.join(existing,'02-29');
+    const later=await t.offer('monthly');
+    const before=await t.grants(withDate,later);
+    assert.deepEqual(before,[]);
+    const {updated_at}=await t.unlock(existing);
+    await t.edit(existing,updated_at,{birthday:''});
+    assert.deepEqual(await t.grants(withDate,later),before);
+  });
+}

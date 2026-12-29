@@ -24,7 +24,7 @@ BEGIN
     IF tenant IS NULL OR (tenant NOT IN ('public','@template') AND tenant !~ '^business_[0-9a-f]{32}$')
     THEN RAISE EXCEPTION 'MEMBER_BIRTHDAY_SCHEMA_INVALID'; END IF;
     FOREACH fn IN ARRAY ARRAY['accept_membership_terms','accept_membership_terms_api',
-                               'member_save_confirmed_profile','backfill_fixed_tickets_for_member']
+                               'member_save_confirmed_profile','reevaluate_fixed_tickets_for_member_profile']
     LOOP
       IF tenant='@template' THEN
         SELECT (ord-1)::integer, f->>'definition' INTO STRICT idx,original
@@ -87,13 +87,19 @@ BEGIN
         THEN RAISE EXCEPTION 'MEMBER_BIRTHDAY_PROFILE_DRIFT %',tenant; END IF;
         original := replace(original, $old$v_birthday IS NULL OR v_birthday < DATE '1900-01-01'$old$,
           $new$v_salutation IS NULL OR (v_birthday IS NOT NULL AND extract(year from v_birthday) <> 4 AND v_birthday < DATE '1900-01-01')$new$);
-      WHEN 'backfill_fixed_tickets_for_member' THEN
-        -- Ordinary fixed tickets still apply when joining without a birthday.
-        -- issue_fixed_tickets itself checks the birthday and annual grant key.
-        -- Clearing a birthday alone must not trigger a backfill.
-        anchor := 'and new.birthday is not null';
+      WHEN 'reevaluate_fixed_tickets_for_member_profile' THEN
+        -- Existing activation and reactivation triggers already issue ordinary
+        -- tickets even when no birthday is saved. A birthday removal by itself
+        -- must not run the broader profile catch-up trigger. Preserve changes
+        -- that also affect membership or account status.
+        anchor := 'if new.id is not null then';
         patch := $new$/* optional birthday #467 */
-     and (new.birthday is not null or (tg_op='UPDATE' and old.membership_status is distinct from new.membership_status))$new$;
+  if tg_op = 'UPDATE' and old.birthday is not null and new.birthday is null
+     and old.status is not distinct from new.status
+     and old.membership_status is not distinct from new.membership_status then
+    return new;
+  end if;
+  if new.id is not null then$new$;
       END CASE;
       revised := replace(original,anchor,patch);
       IF revised=original OR strpos(revised,'/* optional birthday #467 */')=0
@@ -102,7 +108,7 @@ BEGIN
         blueprint := jsonb_set(blueprint,ARRAY[idx::text,'definition'],to_jsonb(revised));
       ELSE
         EXECUTE revised;
-        IF fn<>'backfill_fixed_tickets_for_member' THEN
+        IF fn<>'reevaluate_fixed_tickets_for_member_profile' THEN
           EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC,anon,authenticated',signature);
           EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO service_role',signature);
         END IF;
