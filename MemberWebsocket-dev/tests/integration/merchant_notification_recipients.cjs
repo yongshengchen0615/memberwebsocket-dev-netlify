@@ -454,7 +454,7 @@ test('AC961-444 native signup practice never commits a membership audit or notic
     create function net.http_post(url text,headers jsonb,body jsonb,timeout_milliseconds integer) returns bigint language plpgsql as $$begin insert into net.join_calls values(url,body);return 1;end$$;
     insert into vault.decrypted_secrets(name,decrypted_secret,updated_at) values('project_url','https://fixture.supabase.co',now()),('GRANT_MESSAGE_DISPATCH_SECRET','synthetic-fixture-only',now());`);
   for(const f of [...filenames,'20261104160600_member_verified_phone_binding.sql',
-    '20261201180500_member_profile_14_day_confirmation.sql','20261229152047_optional_member_birthday.sql'])
+    '20261201180500_member_profile_14_day_confirmation.sql','20261229173047_optional_member_birthday.sql'])
     await db.exec(fs.readFileSync(path.join(migrations,f),'utf8'));
   const snapshot=()=>one(`select * from ${s}.members where id=$1`,[memberId]);
   const counts=async()=>({audit:(await one(`select count(*)::int n from ${s}.audit_logs where action='MEMBERSHIP_JOIN_CONSENT' and target_id=$1`,[memberId])).n,events:(await one('select count(*)::int n from platform_private.member_join_notice_events where tenant_id=$1 and member_id=$2',[tenant,memberId])).n,notices:(await one('select count(*)::int n from platform_private.member_join_admin_notices where tenant_id=$1 and member_id=$2',[tenant,memberId])).n});
