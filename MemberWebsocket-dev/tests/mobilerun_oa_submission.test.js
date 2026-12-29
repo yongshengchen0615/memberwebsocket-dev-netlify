@@ -33,7 +33,11 @@ async function dispatch({kind='created',ref=reference,frontdesk=true,contact=tru
     }
     if(name==='mobilerun_relay_authorize_dispatch')return {data:scenario!=='denied'};
     writes.push([name,{...args}]);
-    if(group&&name==='mobilerun_llm_source_worker')return {data:null};
+    if(name==='mobilerun_llm_source_worker'){
+      if(group)return {data:null};
+      if(scenario==='prepare-error')throw Error('unavailable');
+      if(scenario==='prepare-invalid')return {data:'true'};
+    }
     if((name==='mobilerun_relay_record_submission'||args.p_action==='record_task')&&scenario==='lost')return {error:{message:'unknown'}};
     if(name==='mobilerun_relay_record_submission'&&scenario==='revoked')return {data:false};
     return {data:true};
@@ -174,4 +178,28 @@ test('AC513-GROUP-01 normal group creation and cancellation forward once even wi
    ?[['mobilerun_llm_source_worker','prepare'],['mobilerun_relay_worker','record_task']]
    :[['mobilerun_relay_worker','record_task']]);
  }
+});
+
+test('AC513-HANDOFF-01 only prepared new originals request a safe empty-editor handoff inside the one relay task',async()=>{
+ const flags={MOBILERUN_LLM_SOURCE_CAPTURE_ENABLED:'true'};
+ const {tasks,writes}=await dispatch({flags});
+ assert.equal(tasks.length,1);
+ const lines=tasks[0].split('\n'),handoff=lines.filter(line=>line.startsWith('After verifying the new outgoing bubble'));
+ assert.equal(handoff.length,1);
+ assert.ok(lines.indexOf(handoff[0])>lines.findIndex(line=>line.startsWith('Never send twice.')));
+ assert.match(handoff[0],/same exact chat.*empty.*dismiss.*keyboard.*once/i);
+ assert.match(handoff[0],/draft.*activity.*stop/i);
+ assert.match(handoff[0],/no focused editor.*original.*visible/i);
+ assert.match(handoff[0],/never.*send.*again/i);
+ assert.deepEqual(writes.map(([name,args])=>[name,args.p_action]),[['mobilerun_llm_source_worker','prepare'],['mobilerun_relay_worker','record_task']]);
+ for(const input of [{flags,kind:'cancelled'},{flags,ref:null},{flags,group:true},{flags,scenario:'prepare-error'},{flags,scenario:'prepare-invalid'},{}]){
+  const ordinary=await dispatch(input);
+  assert.equal(ordinary.tasks.length,1);
+  assert.doesNotMatch(ordinary.tasks[0],/dismiss.*keyboard/i);
+ }
+ const blocked=await dispatch({flags,scenario:'denied'});
+ assert.deepEqual(blocked.tasks,[]);
+ const uncertain=await dispatch({flags,scenario:'timeout'});
+ assert.equal(uncertain.tasks.length,1);
+ assert.equal(uncertain.writes.at(-1)[1].p_status,'review');
 });

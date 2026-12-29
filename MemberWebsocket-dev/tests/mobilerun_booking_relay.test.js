@@ -1289,3 +1289,74 @@ test('AC513-CLOCK-01 paired provider wall clocks require a server-bound interval
  }
  assert.ok(calls.every(m=>m==='GET'));
 });
+
+test('AC513-HANDOFF-02 legacy and prepared prompts keep identical message evidence and reject altered handoffs',async()=>{
+ const {formatRelayBooking}=await load();
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const deviceId='10000000-0000-4000-8000-000000000098',taskId='11111111-1111-4111-8111-111111111111',ownerId='synthetic-org';
+ const booking={...seed,eventKind:'created',replyReference:'c7b8801d-5970-4fbe-a53d-77a82d019e61'};
+ const entry={booking,eventKind:'created',ordinaryFormat:true,frontdeskFormat:true,destination:'合成櫃檯',reference:seed.reference};
+ const body=formatRelayBooking(booking,{allowContact:true,ordinaryFormat:true,frontdeskFormat:true});
+ const payloads=[];let task;
+ const phone=mobilerunPhone({key:'synthetic',deviceId,sourceOwnerId:ownerId,authorizeDestination:async()=>true,fetchImpl:async(_u,o)=>{
+  if(o.method==='POST'){payloads.push(JSON.parse(o.body));return Response.json({id:taskId});}
+  return Response.json({task:{id:taskId,deviceId,ownerId,source:'api',terminal:true,status:'completed',succeeded:true,
+   createdAt:'2030-01-20T00:01:00',finishedAt:'2030-01-20T00:02:00',task,output:{chat:entry.destination,reference:entry.reference,outcome:'sent_observed'}}});
+ }});
+ await phone.submit(entry,body);
+ await phone.submit(entry,body,true);
+ const [{task:legacy,...before},{task:prepared,...after}]=payloads;
+ assert.deepEqual(before,after);
+ assert.doesNotMatch(legacy,/dismiss.*keyboard/i);
+ assert.match(prepared,/dismiss.*keyboard/i);
+ assert.equal(prepared.split('\n').slice(0,-1).join('\n'),legacy);
+ const digest=require('node:crypto').createHash('sha256').update(body).digest('hex');
+ const scope={taskId,ownerId,destination:entry.destination,reference:entry.reference,replyReference:booking.replyReference,
+   bookingDate:booking.bookingDate,startTime:booking.startTime,jobCreatedAt:'2030-01-20T00:00:00Z',jobSentAt:'2030-01-20T00:03:00Z',
+   terminalWitness:true,terminalObservedAt:'2030-01-20T00:02:30Z'};
+ for(const text of [legacy,prepared,prepared+'\nextra',prepared.replace('dismiss','ignore'),prepared+'\n'+prepared.split('\n').at(-1)]){
+  task=text;
+  const expected=[legacy,prepared].includes(text)?digest:undefined;
+  assert.equal((await phone.inspect(taskId)).terminalSource?.messageSha256,expected);
+  assert.equal((await phone.readProviderSubmissionCorroboration(scope,async()=>true))?.messageSha256,expected);
+ }
+});
+
+test('AC513-COLD-04 only a signed scheduled worker can spend a recovery claim, callbacks can still see pending work',async()=>{
+ const {createLlmSourceCapture,createLlmPreparedRecovery}=await import('../supabase/functions/mobilerun-booking-relay/source-worker.mjs');
+ const {MOBILERUN_TEST_DEVICE_ID}=await import('../supabase/functions/_shared/mobilerun-route-input.mjs');
+ const source=require('node:fs').readFileSync(require('node:path').join(__dirname,'../supabase/functions/mobilerun-booking-relay/index.ts'),'utf8');
+ const script=require('node:module').stripTypeScriptTypes(source.replace(/^import .*$/gm,''));
+ const env={SUPABASE_URL:'https://bmwhojszsnxliekkhrka.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'mock',MOBILERUN_RELAY_ENABLED:'true',
+  MOBILERUN_RELAY_WORKER_SECRET:'synthetic-worker',MOBILERUN_API_KEY:'mock',MOBILERUN_LLM_SOURCE_CAPTURE_ENABLED:'true',
+  MOBILERUN_LLM_BACKEND_CONFIRM_ENABLED:'true',MOBILERUN_RELAY_OWNER_ID:'fixture-owner'};
+ for(const mode of ['worker','task','device','device-other','denied']){
+  const actions=[],pending=[];let handle;
+  const db={rpc:async(name,args)=>{
+   if(name==='mobilerun_relay_next_work'||name==='mobilerun_relay_ready_hint_work')return {data:{tenantId:'fixture'}};
+   if(name==='mobilerun_llm_recovery_worker'){actions.push(args.p_action);return {data:args.p_action==='pending'?mode!=='device-other':null};}
+   return {data:true};
+  }};
+  const checks=[];
+  require('node:vm').runInNewContext(script,{
+   Deno:{env:{get:key=>env[key]},serve:fn=>{handle=fn;}},Response,crypto,TextEncoder,console:{info:()=>{},warn:()=>{},error:()=>{}},
+   MOBILERUN_TEST_DEVICE_ID,createClient:()=>db,createLlmSourceCapture,createLlmPreparedRecovery,mobilerunPhone:()=>({}),
+   EdgeRuntime:{waitUntil:p=>pending.push(p)},
+   handleRelayWebhook:async(_req,callbacks)=>{
+    if(mode==='task')await callbacks.accept({taskId:'fixture-task'});
+    else await callbacks.acceptDevice({eventId:'fixture-event',readyHint:true});
+    return new Response(null,{status:204});
+   },
+   createLlmScanRunner:()=>({tick:async()=>{actions.push('semantic');return null;},pending:async()=>false}),
+   relayTick:async({scanRunner})=>{
+    const scope={lease:'lease',snapshot:{phase:'owned',enabled:true,queued:0},device:{state:'ready',busy:false}};
+    checks.push(await scanRunner.tick(scope),await scanRunner.pending(scope.lease));
+   }
+  });
+  const headers=mode==='worker'||mode==='denied'?{'x-relay-worker':mode==='denied'?'wrong':env.MOBILERUN_RELAY_WORKER_SECRET}:{};
+  assert.equal((await handle(new Request('https://test.invalid/relay',{method:'POST',headers}))).status,mode==='denied'?401:204);
+  await Promise.all(pending);
+  assert.deepEqual(actions,mode==='worker'?['claim','semantic','pending']:mode==='denied'?[]:mode==='device-other'?['pending','semantic','pending']:['pending','pending'],mode);
+  assert.deepEqual(checks,mode==='denied'?[]:mode==='device-other'?[null,false]:mode==='worker'?[null,true]:['llm_recovery_wait',true],mode);
+ }
+});

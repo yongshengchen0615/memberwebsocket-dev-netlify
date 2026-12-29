@@ -3004,6 +3004,7 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
    create table platform_private.tenants(id uuid primary key,runtime_schema text,status text,expires_at timestamptz,features jsonb);
    create table platform_private.mobilerun_booking_relay_lanes(tenant_id uuid primary key,lease_id uuid,lease_until timestamptz,enabled boolean,phase text,idle_since timestamptz);
    create table platform_private.mobilerun_booking_relay_jobs(id uuid primary key,tenant_id uuid,booking_id uuid,booking_version timestamptz,event_kind text,status text,provider_task_id text,destination_id uuid,route_epoch uuid,chat_name text,authorized boolean,created_at timestamptz,updated_at timestamptz,failure_reason text,pending_room_cancel uuid,stop_review_pending boolean not null default false);
+   create table platform_private.mobilerun_reply_scans(provider_task_id text unique,status text);
    create table platform_private.mobilerun_reply_runtime(singleton boolean primary key,phone_cycle uuid,cycle_started_at timestamptz,cycle_managed boolean,cycle_tenant uuid);
    insert into platform_private.mobilerun_reply_runtime values(true,null,null,false,null);
    create function public.mobilerun_relay_next_tenant() returns uuid language sql as $$select null::uuid$$;
@@ -3064,6 +3065,7 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
   await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261228231034_line513_exhausted_task_diagnostic.sql'),'utf8'));
   await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261229001056_line513_diagnostic_activation_handoff.sql'),'utf8'));
   await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261229011750_line513_clock_recheck.sql'),'utf8'));
+  await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261229030530_line513_recovery_navigation.sql'),'utf8'));
   const q=async(sql,args=[]) => (await db.query(sql,args)).rows[0]?.v;
   const conversation='e'.repeat(64);
   const worker=(action,j=job,l=lease,t=null,r=null,h=null,c=null)=>q('select public.mobilerun_llm_source_worker($1,$2,$3,$4,$5,$6,$7,$8,$9) v',[A,l,j,device,action,t,r,h,c]);
@@ -3129,6 +3131,210 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
    assert.equal(await q(`select status v from ${shop}.bookings where id=$1`,[first]),'pending');
    assert.equal(await q(`select count(*)::int v from ${shop}.notice_outbox where booking_id=$1`,[first]),0);
    for(const role of ['anon','authenticated','service_role'])assert.equal(await q("select has_function_privilege($1,$2,'execute') v",[role,'public.mobilerun_llm_terminal_witness(uuid,uuid,uuid,uuid,text,uuid,text,timestamptz,timestamptz)']),role==='service_role');
+  }finally{await db.exec('rollback');}
+  // AC513-RECOVERY-NAVIGATION: the only new action is opening the configured
+  // chat within this managed phone cycle. It is never a send or seal receipt.
+  await db.exec('begin');
+  try{
+   const nav='recovery-navigation',cycle=crypto.randomUUID(),next=crypto.randomUUID(),last=crypto.randomUUID();
+   const recover=(action,l=lease,j=null,t=null,tenant=A,d=device)=>q('select public.mobilerun_llm_recovery_worker($1,$2,$3,$4,$5,$6) v',[tenant,l,d,action,j,t]);
+   const finish=(l,t=taskId,h=digest,c=conversation)=>q("select public.mobilerun_llm_recovery_worker($1,$2,$3,'seal',$4,$5,$6,$7,$8) v",[A,l,device,job,t,ref,h,c]);
+   const rotate=l=>db.query("update platform_private.mobilerun_booking_relay_lanes set lease_id=$1,lease_until=clock_timestamp()+interval '45 seconds' where tenant_id=$2",[l,A]);
+   const attempt=()=>q('select jsonb_build_array(recovery_attempts,recovery_attempted_at) v from platform_private.mobilerun_llm_backend_original_receipts where job_id=$1',[job]);
+   const branch=async fn=>{await db.exec('savepoint nav_case');try{await fn();}finally{await db.exec('rollback to nav_case;release nav_case');}};
+   const sent=()=>db.query("update platform_private.mobilerun_booking_relay_jobs set status='sent',updated_at=clock_timestamp() where id=$1",[job]);
+   await db.query("update platform_private.mobilerun_reply_runtime set phone_cycle=$1,cycle_tenant=$2,cycle_started_at=clock_timestamp(),cycle_managed=true where singleton",[cycle,A]);
+   await branch(async()=>{
+    await sent();
+    assert.equal((await recover('claim')).canNavigate,false,'without a live terminal witness recovery cannot navigate');
+    assert.notEqual(await recover('reserve_navigation',lease,job),true);
+    assert.notEqual(await recover('bind_navigation',lease,job,nav),true);
+   });
+   assert.equal(await q('select public.mobilerun_llm_terminal_witness($1,$2,$3,$4,$5,$6,$7) v',[A,lease,job,device,taskId,ref,digest]),true);
+   await sent();
+   await branch(async()=>{
+    await db.exec('update platform_private.mobilerun_reply_runtime set cycle_managed=false');
+    assert.equal((await recover('claim')).canNavigate,false,'do not navigate on an externally started phone');
+    assert.notEqual(await recover('reserve_navigation',lease,job),true);
+    assert.notEqual(await recover('bind_navigation',lease,job,nav),true);
+   });
+   await branch(async()=>{
+    await db.query("update platform_private.mobilerun_llm_backend_original_receipts set recovery_attempts=2,recovery_attempted_at=clock_timestamp()-interval '10 minutes' where job_id=$1",[job]);
+    assert.equal(await recover('claim'),null,'a past exhausted attempt cannot restart');
+    assert.notEqual(await recover('reserve_navigation',lease,job),true);
+    assert.notEqual(await recover('bind_navigation',lease,job,nav),true);
+   });
+   // Only an explicit, exact private opt-in can recheck one exhausted
+   // witnessed job. Use the scheduled lifecycle, not an arbitrary warm lease.
+   await branch(async()=>{
+    const arm=(id=job,delta='0 seconds')=>q('select platform_private.mobilerun_llm_arm_navigation_recheck($1,prepared_at+$2::interval) v from platform_private.mobilerun_llm_backend_original_receipts where job_id=$3',[id,delta,job]);
+    for(const role of ['anon','authenticated','service_role'])assert.equal(await q("select has_function_privilege($1,'platform_private.mobilerun_llm_arm_navigation_recheck(uuid,timestamptz)','execute') v",[role]),false);
+    await db.exec("update platform_private.mobilerun_llm_hourly_policy set enabled=true,next_due_at=clock_timestamp()");
+    assert.equal(await arm(),false,'ordinary work is not eligible');
+    await db.query("update platform_private.mobilerun_llm_backend_original_receipts set recovery_attempts=2,recovery_attempted_at=clock_timestamp() where job_id=$1",[job]);
+    const before=await attempt();
+    assert.equal(await recover('pending'),false);
+    assert.equal(await arm(oldJob),false);
+    assert.equal(await arm(job,'1 microsecond'),false,'exact prepared-at required');
+    for(const change of [
+     'update platform_private.mobilerun_llm_hourly_policy set enabled=false',
+     'update platform_private.mobilerun_llm_backend_original_receipts set terminal_observed_at=null,terminal_task_id=null',
+     "update platform_private.mobilerun_booking_relay_jobs set updated_at=updated_at+interval '6 minutes'",
+     'update platform_private.mobilerun_booking_relay_jobs set authorized=false',
+     `update ${shop}.bookings set status='cancelled'`
+    ])await branch(async()=>{await db.exec(change);assert.equal(await arm(),false,change);});
+    assert.equal(await arm(),true);
+    assert.equal(await arm(),false);
+    assert.equal(await recover('claim'),null,'an unscheduled lease cannot consume the opt-in');
+    await db.exec("update platform_private.mobilerun_booking_relay_lanes set phase='off',lease_id=null,lease_until=null");
+    const nextWork=()=>q('select public.mobilerun_llm_hourly_next_work($1,false) v',[device]);
+    await branch(async()=>{
+     await db.exec("update platform_private.mobilerun_llm_backend_original_receipts set navigation_recheck_armed_at=clock_timestamp()-interval '2 hours'");
+     assert.equal(await nextWork(),null,'expired opt-in cannot boot');
+    });
+    assert.equal((await nextWork()).tenantId,A);
+    await rotate(lease);
+    const scheduled=action=>q('select public.mobilerun_llm_hourly_worker($1,$2,$3,$4) v',[A,lease,device,action]);
+    // Exercise the actual starting transition and ownership trigger.
+    const warm=readFileSync(resolve(__dirname,'../../supabase/migrations/20261224120100_mobilerun_reply_warm_cycle.sql'),'utf8');
+    await db.exec(warm.slice(warm.indexOf('create function platform_private.mobilerun_reply_cycle_start()'),warm.indexOf('-- Only previously authorized exact tenant/room/epoch')));
+    assert.equal(await scheduled('reserve'),true);
+    assert.equal(await q("select (cycle_managed and cycle_tenant=$1 and phone_cycle<>$2) v from platform_private.mobilerun_reply_runtime where singleton",[A,cycle]),true);
+    assert.equal(await scheduled('ready'),true);
+    assert.equal(await recover('pending'),true);
+    await branch(async()=>{await db.exec('update platform_private.mobilerun_reply_runtime set cycle_managed=false');assert.equal(await recover('claim'),null);});
+    await branch(async()=>{
+     await db.exec("update platform_private.mobilerun_llm_hourly_policy set cycle_until=clock_timestamp()+interval '10 seconds'");
+     assert.equal(await recover('claim'),null,'a short remaining cycle cannot consume the opt-in');
+     assert.equal(await q('select navigation_recheck_claimed_at is null v from platform_private.mobilerun_llm_backend_original_receipts where job_id=$1',[job]),true);
+    });
+    const once=await recover('claim');
+    await branch(async()=>{
+     await db.exec("update platform_private.mobilerun_llm_hourly_policy set cycle_until=clock_timestamp()+interval '8 seconds'");
+     assert.ok((await recover('scope',lease,job)).remainingMs<=8000);
+    });
+    assert.equal(once.canNavigate,true);assert.equal(once.terminalWitness,true);assert.equal(once.clockRecheck,false);
+    assert.equal(await recover('reserve_navigation',lease,job),true);
+    assert.equal(await recover('bind_navigation',lease,job,nav),true);
+    await rotate(next);
+    await branch(async()=>{await db.exec('update platform_private.mobilerun_llm_hourly_policy set enabled=false');assert.equal(await recover('claim',next),null);});
+    assert.equal((await recover('claim',next)).navTaskId,nav);
+    assert.equal(await recover('complete_navigation',next,job,nav),true);
+    assert.equal(await recover('pending',next),false);
+    await branch(async()=>{await rotate(last);assert.equal(await recover('claim',last),null);});
+    assert.equal(await finish(next),true);
+    assert.equal(await arm(),false);
+    assert.deepEqual(await attempt(),before);
+    assert.equal(await q('select (navigation_recheck_claimed_at is not null and terminal_task_id=$1 and provider_task_id=$1) v from platform_private.mobilerun_llm_backend_original_receipts where job_id=$2',[taskId,job]),true);
+    assert.equal(await q(`select count(*)::int v from ${shop}.notice_outbox`),0);
+    await rotate(last);
+    const scan=(action,id=null,t=null,intent=null,rh=null,mh=null,c=null)=>q('select public.mobilerun_llm_scan_worker($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) v',[A,last,device,action,id,t,intent,rh,mh,c]);
+    const {scanId,reference}=await scan('claim');
+    assert.equal(reference,ref);
+    const model='fresh-semantic-task',replyHash='c'.repeat(64);
+    const confirm=t=>scan('finish',scanId,t,'confirmed',replyHash,digest,conversation);
+    assert.equal(await scan('bind',scanId,model,null,replyHash),true);
+    assert.equal(await confirm(nav),false,'a navigation result cannot confirm a booking');
+    assert.equal(await confirm(model),true);
+    assert.equal(await confirm(model),false,'a repeated model result cannot send twice');
+    assert.equal(await q(`select status v from ${shop}.bookings where id=$1`,[first]),'confirmed');
+    assert.equal(await q(`select status v from ${shop}.bookings where id=$1`,[second]),'pending');
+    assert.equal(await q(`select count(*)::int v from ${shop}.notice_outbox where booking_id=$1 and channel='member' and event_key like '%:confirmed:%'`,[first]),1);
+   });
+   assert.notEqual(await recover('bind_navigation',lease,job,nav),true,'must claim first');
+   const fresh=await recover('claim'),originalAttempt=await attempt();
+   assert.equal(fresh.canNavigate,true);assert.equal(fresh.navTaskId,null);
+   assert.equal((await recover('scope',lease,job)).canNavigate,true);
+   await branch(async()=>{
+    await db.exec('update platform_private.mobilerun_reply_runtime set phone_cycle=gen_random_uuid()');
+    assert.notEqual(await recover('reserve_navigation',lease,job),true,'must reserve within the originally claimed cycle');
+   });
+   assert.notEqual(await recover('bind_navigation',lease,job,nav),true,'reserve before POST is required');
+   assert.equal(await recover('reserve_navigation',lease,job),true);
+   assert.notEqual(await recover('reserve_navigation',lease,job),true,'only one POST can be reserved');
+   assert.equal((await recover('scope',lease,job)).canNavigate,true);
+   assert.notEqual(await finish(lease),true,'unbound reservations cannot supply a seal');
+   await branch(async()=>{
+    await rotate(next);
+    await db.exec("update platform_private.mobilerun_llm_backend_original_receipts set recovery_attempted_at=clock_timestamp()-interval '6 minutes'");
+    assert.equal((await recover('claim',next)).canNavigate,false,'lost POST response never triggers a second navigation');
+    assert.notEqual(await recover('reserve_navigation',next,job),true);
+    assert.notEqual(await recover('bind_navigation',next,job,nav),true);
+   });
+   await db.exec("insert into platform_private.mobilerun_reply_scans values('legacy-task','done')");
+   await db.query(`insert into platform_private.mobilerun_llm_backend_scans(tenant_id,job_id,route_identity_id,reference,device_id,claim_lease,expires_at,status,navigation_task_id,model_task_id,reply_fingerprint)
+     select $1,job_id,route_identity_id,reference,$2,$3,clock_timestamp()+interval '1 minute','discarded','scan-nav','scan-model',prepared_fingerprint
+     from platform_private.mobilerun_llm_backend_original_receipts where job_id=$4`,[A,device,lease,job]);
+   for(const t of [null,'bad id',taskId,'old-task','legacy-task','scan-nav','scan-model'])
+    assert.notEqual(await recover('bind_navigation',lease,job,t),true,'a malformed or already used task never binds');
+   assert.notEqual(await recover('bind_navigation',lease,job,nav,B),true);
+   assert.notEqual(await recover('bind_navigation',lease,job,nav,A,B),true);
+   assert.equal(await recover('bind_navigation',lease,job,nav),true);
+   assert.notEqual(await recover('bind_navigation',lease,job,'different'),true);
+   assert.equal(await recover('pending'),true,'a warm tick can continue without a fresh boot');
+   assert.equal(await q('select platform_private.mobilerun_llm_boot_candidate($1,$2) v',[device,A]),null);
+   assert.equal(await recover('claim'),null,'binding lease cannot reclaim');
+   assert.notEqual(await recover('complete_navigation',lease,job,nav),true);
+   assert.notEqual(await finish(lease),true,'even exact original proof cannot seal during navigation');
+   await rotate(next);
+   for(const change of [
+    'update platform_private.mobilerun_reply_runtime set cycle_managed=false',
+    'update platform_private.mobilerun_reply_runtime set phone_cycle=gen_random_uuid()',
+    'update platform_private.mobilerun_reply_runtime set cycle_tenant=gen_random_uuid()',
+    'update platform_private.mobilerun_booking_relay_lanes set enabled=false',
+    "update platform_private.mobilerun_booking_relay_lanes set lease_until=clock_timestamp()",
+    "update platform_private.mobilerun_booking_relay_jobs set authorized=false",
+    "update platform_private.mobilerun_booking_relay_jobs set provider_task_id='different' where provider_task_id='synthetic-task'",
+    "update platform_private.mobilerun_booking_relay_jobs set status='queued' where provider_task_id='old-task'",
+    "update platform_private.mobilerun_llm_backend_scans set status='running'",
+    "update platform_private.mobilerun_llm_backend_original_receipts set recovery_attempted_at=clock_timestamp()-interval '3 minutes',navigation_bound_at=clock_timestamp()-interval '2 minutes'",
+    `update ${shop}.bookings set updated_at=clock_timestamp()`,
+    `update ${shop}.bookings set status='cancelled'`
+   ])await branch(async()=>{
+    await db.exec(change);
+    assert.notEqual(await recover('pending',next),true,change);
+    assert.equal(await recover('claim',next),null,change);
+    assert.notEqual(await recover('complete_navigation',next,job,nav),true,change);
+   });
+   assert.equal(await recover('scope',lease,job),null);
+   assert.equal(await recover('claim',next,null,null,B),null);
+   assert.equal(await recover('claim',next,null,null,A,B),null);
+   assert.notEqual(await recover('complete_navigation',next,job,nav),true,'fresh lease must take over first');
+   const continued=await recover('claim',next);
+   assert.deepEqual([continued.jobId,continued.taskId,continued.navTaskId,continued.canNavigate],[job,taskId,nav,true]);
+   assert.equal(await recover('claim',next),null);
+   assert.notEqual(await finish(next),true);
+   await rotate(last);
+   assert.equal((await recover('claim',last)).navTaskId,nav,'running task can be inspected again without submitting it');
+   assert.deepEqual(await attempt(),originalAttempt,'neither the count nor the cooldown moves');
+   assert.notEqual(await recover('complete_navigation',next,job,nav),true,'previous lease is stale');
+   assert.notEqual(await recover('complete_navigation',last,job,'wrong'),true);
+   await branch(async()=>{
+    assert.equal(await recover('discard_navigation',last,job,nav),true);
+    assert.notEqual(await recover('discard_navigation',last,job,nav),true);
+    assert.notEqual(await recover('complete_navigation',last,job,nav),true);
+    assert.equal(await recover('scope',last,job),null);
+    assert.notEqual(await finish(last),true);
+    await rotate(lease);assert.equal(await recover('claim'),null);
+    await db.exec("update platform_private.mobilerun_llm_backend_original_receipts set recovery_attempted_at=clock_timestamp()-interval '6 minutes',navigation_bound_at=clock_timestamp()-interval '6 minutes'");
+    const retry=await recover('claim');
+    assert.equal(retry.canNavigate,false);assert.equal(retry.navTaskId,null);
+    assert.notEqual(await recover('bind_navigation',lease,job,'new-task'),true,'ordinary recovery cannot issue a second navigation');
+   });
+   assert.equal(await recover('complete_navigation',last,job,nav),true);
+   assert.notEqual(await recover('complete_navigation',last,job,nav),true);
+   assert.equal((await recover('scope',last,job)).navTaskId,nav);
+   assert.equal(await recover('pending',last),false);
+   await branch(async()=>{await rotate(next);assert.equal(await recover('claim',next),null);assert.notEqual(await finish(next),true);});
+   await branch(async()=>{await db.exec('update platform_private.mobilerun_reply_runtime set cycle_managed=false');assert.equal(await recover('scope',last,job),null);assert.notEqual(await finish(last),true);});
+   assert.notEqual(await finish(last,nav),true,'navigation ID is not proof');
+   assert.notEqual(await finish(last,taskId,'b'.repeat(64)),true);
+   assert.notEqual(await finish(last,taskId,digest,null),true);
+   assert.equal(await finish(last),true);
+   assert.equal(await verify(),true);
+   assert.equal(await recover('scope',last,job),null);
+   assert.equal(await q(`select status v from ${shop}.bookings where id=$1`,[first]),'pending');
+   assert.equal(await q(`select count(*)::int v from ${shop}.notice_outbox where booking_id=$1`,[first]),0);
   }finally{await db.exec('rollback');}
   // A new pre-send prepared receipt may safely recover with independent proof on a fresh idle lease.
   // Keep the isolated rollback independent of the normal running-job seal path.
