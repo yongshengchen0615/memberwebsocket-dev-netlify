@@ -79,7 +79,7 @@ test('AC505-070 actual root settlement separately grants A and B own qualified s
    const scopes=[s,other.runtime_schema];
    const before=await Promise.all(scopes.map(x=>contract(x+'.'+signature)));
    const rootBefore=await Promise.all(scopes.map(x=>contract(x+'.root_'+signature)));
-   const upgrade=migration('20261229031440_booking_activity_exclusive_merchant_correction.sql');
+   const upgrade=migration('20261229122400_booking_activity_exclusive_merchant_correction.sql');
    await db.exec(upgrade);
    for(const [i,scope] of scopes.entries()){
     const merchant=scope+'.'+signature;
