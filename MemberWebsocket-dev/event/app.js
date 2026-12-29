@@ -81,8 +81,10 @@
       // TicketBookingChoice keeps the draft by container, even after dismissal.
       els.ticketModal.querySelector('[data-ticket-booking-choice]')?.remove();
       if (els.ticketModal.classList.contains('hidden')) return;
-      if (state.processing) stopLiveLocation();
-      else closeTicketModal();
+      if (state.processing) {
+        stopLiveLocation();
+        els.ticketModal.classList.add('hidden');
+      } else closeTicketModal();
     };
     window.addEventListener('member:access-ended', revokeTicketAccess);
     window.addEventListener('business:features-changed', () => {
@@ -155,6 +157,8 @@
         } else closeTicketModal();
       }
       appliedOfferVersion=readVersion;
+      if (state.profile.lineUserId && Array.isArray(result.offers))
+        window.BusinessContext?.confirmEventBootstrap?.(state.config);
       window.EventActivityTab?.sync(result,state.config,state.idToken,
         () => Boolean(practice || state.processing || ticketReservationBusy),closeTicketModal);
       window.dispatchEvent(new CustomEvent('user-tour:capabilities',{detail:{surface:'event',practiceCapabilities:eventPracticeCapabilities()}}));

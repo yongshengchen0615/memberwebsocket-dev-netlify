@@ -197,12 +197,12 @@ for (const modal of ['closed','open']) test('AC-449-event-05 event revocation fo
   expect(errors).toEqual([]);
 });
 
-async function openSyncedOffers(page) {
+async function openSyncedOffers(page,offers = []) {
   const api = 'https://fixture.supabase.co', business = 'shop-a';
   const features = {events:true,calendar:true,membership:true};
   const profile = {lineUserId:'synthetic-member',displayName:'測試會員',status:'active',tierKey:'general'};
   const item = {calendarItemId:'A',itemType:'event',title:'會員體驗',startsOn:'2031-05-01'};
-  const reads = [], errors = [], changes = [];
+  const reads = [], errors = [], changes = [], pending = {};
   const {syncRevision} = await import('../../supabase/functions/_shared/sync-revision.mjs');
   const db = {businessFeatures:features,from(table) {
     let scopes = [];
@@ -233,7 +233,10 @@ async function openSyncedOffers(page) {
     if (url.origin !== api) return route.abort();
     const {action,operation} = request.postDataJSON();
     const send = data => route.fulfill({json:{ok:true,data}});
-    if (action === 'platform.business.public') return send({business,features,name:'QA',line:{eventLiffId:'2010787602-Event'}});
+    if (action === 'platform.business.public') {
+      if (pending.public) return pending.public(route);
+      return send({business,features,name:'QA',line:{eventLiffId:'2010787602-Event'}});
+    }
     if (action === 'user.event.sync.status') {
       if (!features.events) return route.fulfill({status:403,json:{ok:false,error:{code:'FEATURE_DISABLED',message:'已停用'}}});
       return send(await syncRevision(db,'event',profile.lineUserId));
@@ -241,7 +244,8 @@ async function openSyncedOffers(page) {
     if (action === 'user.event.session.claim' || action?.startsWith('user.event.presence.')) return send({state:'claimed'});
     if (operation === 'member.today-usable') return send({todayUsableCount:0,maxTicketsPerDay:2});
     reads.push(action);
-    if (action === bootstrap) return send({profile,offers:[],usedTickets:[],bookingSelections:[],memberActivitiesAvailable:features.calendar});
+    if (pending[action]) await pending[action]();
+    if (action === bootstrap) return send({profile,offers,usedTickets:[],bookingSelections:[],memberActivitiesAvailable:features.calendar});
     if (action === activities) return send({items:[item]});
     return route.abort();
   });
@@ -257,7 +261,7 @@ async function openSyncedOffers(page) {
   await choose(page,'會員活動').click();
   const panel = page.getByRole('tabpanel',{name:'會員活動'});
   await expect(panel).toContainText('2031-05-01');
-  return {advance,reads,errors,features,item,changes,panel};
+  return {advance,reads,errors,features,item,changes,panel,pending};
 }
 
 test('AC-449-event-06 merchant revisions refresh the visible activity list only while authorized',async ({page}) => {
@@ -294,5 +298,59 @@ test('AC-449-event-07 restoring event access reauthorizes once even without a da
   await choose(page,'會員活動').click();
   await expect(page.getByRole('tabpanel',{name:'會員活動'})).toContainText('2031-05-01');
   expect(reads).toEqual([bootstrap,bootstrap,activities,bootstrap,activities]);
+  expect(errors).toEqual([]);
+});
+
+for (const failure of ['503','timeout']) test('AC-449-event-08 event denial clears choices and late reads before public refresh '+failure,async ({page}) => {
+  const offer = {
+    ticket:{eventTicketId:'A',ticketType:'coupon',title:'預約體驗券',description:'體驗',minBookingAmountMode:'total',minBookingAmount:300},
+    claim:{claimId:'claim-A',eventTicketId:'A',status:'available'},
+    tierEligible:true,availability:'active',canUse:false,canClaim:false,
+    eligibleBookings:['first','second'].map((bookingId,i)=>({bookingId,bookingDate:'2031-05-0'+(i+1),startTime:'10:00'}))
+  };
+  const {features,reads,pending,errors,advance} = await openSyncedOffers(page,[offer]);
+  const bind = page.locator('#eventList [data-ticket-action="bind-booking"]');
+  const choice = page.locator('#ticketModal [data-ticket-booking-choice] select');
+  const allowed = () => page.evaluate(()=>BusinessContext.allows('events'));
+  const view = page.locator('#eventView');
+  await choose(page,'優惠券').click();
+  await bind.click();
+  await choice.selectOption('second');
+  if (failure === '503') {
+    await page.locator('#closeTicketModal').click();
+    pending[activities] = () => new Promise(resolve=>{ pending.releaseActivity = resolve; });
+    await choose(page,'會員活動').click();
+    await expect.poll(()=>Boolean(pending.releaseActivity)).toBe(true);
+  }
+  features.events = false;
+  pending.public = route => { pending.lookup = route; };
+  await page.evaluate(()=>dispatchEvent(new Event('online')));
+  await page.clock.runFor(1);
+  await expect.poll(()=>Boolean(pending.lookup)).toBe(true);
+  // The signed denial is authoritative, even while tenant discovery is pending.
+  expect(await allowed()).toBe(false);
+  await expect(view).toBeHidden();
+  await expect(page.locator('#ticketModal')).toBeHidden();
+  await expect(choice).toHaveCount(0);
+  pending.releaseActivity?.();
+  if (failure === '503') await pending.lookup.fulfill({status:503,json:{ok:false}});
+  else await page.clock.runFor(15001);
+  await expect.poll(()=>page.evaluate(()=>MemberSystem.getRealtimeStatus('event'))).toBe('CHANNEL_ERROR');
+  await expect(view).not.toContainText('2031-05-01');
+  expect(await allowed()).toBe(false);
+  delete pending.public;
+  features.events = true;
+  pending[bootstrap] = () => new Promise(resolve=>{ pending.releaseBootstrap = resolve; });
+  await page.clock.runFor(60001);
+  await expect.poll(()=>Boolean(pending.releaseBootstrap)).toBe(true);
+  await expect(view).toBeHidden();
+  expect(await allowed()).toBe(false);
+  pending.releaseBootstrap();
+  await expect(view).toBeVisible();
+  await bind.click();
+  await expect(choice).toHaveValue('');
+  await expect(page.locator('#ticketModalAction')).toBeDisabled();
+  await advance(false);
+  expect(reads).toEqual([bootstrap,bootstrap,activities,...(failure === '503' ? [activities] : []),bootstrap]);
   expect(errors).toEqual([]);
 });

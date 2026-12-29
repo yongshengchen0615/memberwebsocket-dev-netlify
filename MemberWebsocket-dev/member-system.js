@@ -841,8 +841,12 @@
           emitRealtimeEvent('member-system:sync-metrics', {clientType,transport:'authenticated-revision',durationMs:Date.now()-started,changed,probes,refreshes});
         } catch (error) {
           if (!stale() && error?.code === 'FEATURE_DISABLED' && clientType !== 'admin') {
-            // Restoring the ticket page can return the same revision as before revocation.
-            if (clientType === 'event') revision = undefined;
+            // A signed denial takes effect even if public discovery fails.
+            // Reopening can return the same revision as before revocation.
+            if (clientType === 'event' && active === sessions.get(clientType)) {
+              revision = undefined;
+              window.BusinessContext?.suspendEvent?.(active.config);
+            }
             try { await window.BusinessContext?.refresh?.(active.config); } catch (_) {}
           }
           if (!stale()) {
