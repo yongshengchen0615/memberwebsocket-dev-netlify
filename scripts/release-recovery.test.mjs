@@ -54,6 +54,16 @@ test('AC-012/014 both publishers use the full same-commit reusable baselines and
   }
 });
 
+test('production preflight runs before any manual recovery jobs can queue', () => {
+  const source = readFileSync(new URL('../.github/workflows/publish-netlify.yml', import.meta.url), 'utf8');
+  for (const job of ['recovery_member', 'recovery_netlify', 'recovery_ticket']) {
+    const block = source.split('\n  ' + job + ':\n')[1].split(/\n  \w+:/)[0];
+    assert.match(block, /^    needs: production_gate$/m);
+    assert.match(block, /^    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs\/heads\/master'$/m);
+    assert.ok(source.includes('needs.' + job + ".result == 'success'"));
+  }
+});
+
 test('production preflights protection before scheduling an environment and fences every release stage', () => {
   const source = readFileSync(new URL('../.github/workflows/publish-netlify.yml', import.meta.url), 'utf8');
   const [before, publish] = source.split('\n  publish:\n');
