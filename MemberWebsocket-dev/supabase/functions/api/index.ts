@@ -224,6 +224,7 @@ function mapDatabaseError(error: unknown): ApiError {
     ["EVENT_TICKET_FRIEND_REQUIRED",403,"EVENT_TICKET_FRIEND_REQUIRED","只能轉贈給已互相加入且接受邀請的好友。"],
     ["EVENT_TICKET_TRANSFER_NOT_OWNED",403,"EVENT_TICKET_TRANSFER_NOT_OWNED","這張票券不屬於目前登入的會員。"],
     ["EVENT_TICKET_TRANSFER_NOT_AVAILABLE",409,"EVENT_TICKET_TRANSFER_NOT_AVAILABLE","這張票券已使用、過期或無法轉贈。"],
+    ["EVENT_TICKET_TRANSFER_DISABLED",409,"EVENT_TICKET_TRANSFER_DISABLED","此票券已停止轉贈，請重新整理。"],
     ["EVENT_TICKET_TRANSFER_RESTRICTED",409,"EVENT_TICKET_TRANSFER_RESTRICTED","這類系統發放的票券不開放轉贈。"],
     ["EVENT_TICKET_TRANSFER_RESERVED",409,"EVENT_TICKET_TRANSFER_RESERVED","票券已選入一般預約或快照，請先取消使用意願再轉贈。"],
     ["EVENT_TICKET_RECEIVER_ALREADY_OWNED",409,"EVENT_TICKET_RECEIVER_ALREADY_OWNED","好友已領取或曾持有這張活動票券，不能重複取得。"],
@@ -1294,6 +1295,7 @@ function eventTicketClient(row: any, claimedCount = 0, admin = false, usedCount 
     quota: Number(row.quota || 0),
     claimedCount,
     usedCount,
+    allowTransfer: row.allow_transfer !== false,
     requiresLocation: Boolean(row.requires_location),
     redemptionLocationNames: Boolean(row.requires_location) && Array.isArray(row.redemption_locations)
       ? row.redemption_locations.map((location:any) => String(location.name || "")).filter(Boolean) : [],
@@ -1444,7 +1446,8 @@ async function eventBootstrap(supabase: SupabaseClient, member: any): Promise<Js
   const friendCouponProvenance = (row: any): Json => {
     if (row?.ticket_type !== "referral" || row?.member_id !== member.id
       || !Object.hasOwn(friendCouponSources,String(row?.claim_id || ""))) return {};
-    const label = String(friendCouponSources[String(row.claim_id)] || "").trim();
+    // Older tenant RPCs appended the member code to the masked label.
+    const label = String(friendCouponSources[String(row.claim_id)] || "").trim().replace(/（[A-Za-z0-9_-]{4,40}）$/u,"");
     return label ? {friendCouponSource:label} : {};
   };
   // This private lookup only returns gifts received by the signed-in member.
@@ -2060,6 +2063,8 @@ async function saveEventTicket(supabase: SupabaseClient, actor: string, body: Js
   if (startsOn && endsOn && endsOn < startsOn) throw new ApiError(400,"INVALID_DATE_RANGE","活動結束日不可早於開始日。");
   const quota = Number(input.quota || 0);
   if (!Number.isInteger(quota) || quota < 0 || quota > 1_000_000) throw new ApiError(400,"INVALID_QUOTA","使用數量上限必須是 0–1,000,000。");
+  if (input.allowTransfer !== undefined && typeof input.allowTransfer !== "boolean")
+    throw new ApiError(400,"INVALID_TRANSFER_POLICY","請確認好友轉贈設定。");
   const requiresLocation = ticketType === "referral" ? false : input.requiresLocation === true;
   // Older admin tabs still send the original single-site fields during rollout.
   const rawLocations = Array.isArray(input.redemptionLocations) ? input.redemptionLocations
@@ -2121,6 +2126,7 @@ async function saveEventTicket(supabase: SupabaseClient, actor: string, body: Js
     validity_mode: validityMode,
     validity_days: validityDays,
     quota,
+    ...(input.allowTransfer === undefined ? {} : { allow_transfer: input.allowTransfer }),
     requires_location: requiresLocation,
     redemption_locations: locations,
     // Ignore client-supplied colours: tickets always inherit the minimum permitted tier.
@@ -2168,7 +2174,11 @@ async function saveEventTicket(supabase: SupabaseClient, actor: string, body: Js
     if (current.error) throw new ApiError(404,"EVENT_TICKET_NOT_FOUND","找不到指定活動票券。");
     const expected = asText(body.expectedUpdatedAt,100);
     if (expected && expected !== current.data.updated_at) throw new ApiError(409,"CONFLICT","活動票券已被其他管理者更新，請重新整理。");
-    const result = await supabase.from("event_tickets").update(payload).eq("id",current.data.id).select("*").single();
+    // An older editor may omit the field, but cannot overwrite a newer policy.
+    if (input.allowTransfer !== undefined && !expected) throw new ApiError(409,"CONFLICT","請重新載入票券再修改轉贈設定。");
+    const update = supabase.from("event_tickets").update(payload).eq("id",current.data.id);
+    const result = await (expected ? update.eq("updated_at",expected) : update).select("*").single();
+    if (result.error?.code === "PGRST116") throw new ApiError(409,"CONFLICT","活動票券已被其他管理者更新，請重新整理。");
     if (result.error) throw mapDatabaseError(result.error);
     row = result.data;
   } else {
