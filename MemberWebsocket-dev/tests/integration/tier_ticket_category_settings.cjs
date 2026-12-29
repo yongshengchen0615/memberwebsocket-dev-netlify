@@ -397,7 +397,15 @@ test('AC-005: a member-origin settlement credits the requesting friend using the
     const booking=await create('BOOK-friend-qa-first','10:00');
     assert.equal(await sum(a),600,'no minutes at booking creation');
     await friendship(later,b);
-    await one(`update ${s}.member_friendships set updated_at=clock_timestamp()+interval '1 second' where requested_by=$1`,[later]);
+    // Keep the friendship accepted, but just after the booking being tested.
+    // Bind each scenario to its own stored timestamp regardless of runner speed.
+    const acceptedAfter=async id=>{
+      const row=await one(`update ${s}.member_friendships f set updated_at=o.created_at+interval '1 microsecond'
+        from ${s}.bookings o where o.id=$1 and f.requested_by=$2 and o.member_id in (f.member_a,f.member_b)
+        returning f.status,f.updated_at>o.created_at as late`,[id,later]);
+      assert.deepEqual(row,{status:'accepted',late:true});
+    };
+    await acceptedAfter(booking);
     await confirm(booking);
     assert.equal((await settle(booking)).serviceMinutes,60);
     assert.equal(await sum(a),619,'A gets floor(60×33%), not B’s 10%');
@@ -454,6 +462,7 @@ test('AC-005: a member-origin settlement credits the requesting friend using the
       // Reuse the proven morning slot: confirm() moved the earlier booking
       // to yesterday, and the race should not depend on late-day availability.
       const sameBooking=await create('BOOK-friend-qa-postgres-race','10:00');
+      await acceptedAfter(sameBooking);
       await confirm(sameBooking);
       const clients=await Promise.all([h.db.connect(),h.db.connect()]);
       const results=await Promise.allSettled(clients.map(c=>c.query(`select ${s}.complete_booking_with_rewards_request(
@@ -498,10 +507,8 @@ test('AC-005: a member-origin settlement credits the requesting friend using the
       }
       assert.equal(await sum(a),804);
     }
-    // The earlier post-booking acceptance becomes eligible for newer
-    // bookings as the clock advances. Explicitly end that independent
-    // relation so this final fixture measures only A's frozen 33% rate,
-    // rather than relying on completing the suite within a one-second window.
+    // New bookings may postdate that acceptance. End the independent
+    // relation so this final fixture measures only A's frozen 33% rate.
     await one(`update ${s}.member_friendships set status='removed' where requested_by=$1
       and member_a=least($1::uuid,$2::uuid) and member_b=greatest($1::uuid,$2::uuid)`,[later,b]);
     const tier=(await one(`select ${s}.current_tier_key($1) k`,[a])).k;
