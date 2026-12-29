@@ -1240,3 +1240,52 @@ test('AC513-HOURLY-HANDOFF: completed current lane can yield the already-ready d
  assert.equal(await relayTick({queue,phone,scanRunner,hourlyRunner}),'llm_scan_handoff');
  assert.deepEqual(calls,['scan','handoff','release']);
 });
+
+test('AC513-CLOCK-01 paired provider wall clocks require a server-bound interval, never local timezone or an invented witness',async()=>{
+ const {formatRelayBooking}=await load();
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const deviceId='10000000-0000-4000-8000-000000000098',taskId='11111111-1111-4111-8111-111111111111',ownerId='fixture-owner';
+ const booking={...seed,eventKind:'created',replyReference:'c7b8801d-5970-4fbe-a53d-77a82d019e61'};
+ const entry={booking,ordinaryFormat:true,frontdeskFormat:true,destination:'合成櫃檯',reference:seed.reference};
+ const body=formatRelayBooking(booking,{allowContact:true,ordinaryFormat:true,frontdeskFormat:true});
+ const digest=require('node:crypto').createHash('sha256').update(body).digest('hex');
+ const calls=[];let prompt,read;
+ const phone=mobilerunPhone({key:'synthetic',deviceId,sourceOwnerId:ownerId,authorizeDestination:async()=>true,fetchImpl:async(url,opts)=>{
+  calls.push(opts.method);
+  if(opts.method==='POST'){prompt=JSON.parse(opts.body).task;return Response.json({id:taskId});}
+  assert.ok(url.endsWith('/tasks/'+taskId));return Response.json({task:read});
+ }});
+ await phone.submit(entry,body);calls.length=0;
+ const task={id:taskId,deviceId,ownerId,source:'api',terminal:true,status:'completed',succeeded:true,task:prompt,
+  output:{outcome:'sent_observed',chat:entry.destination,reference:entry.reference},createdAt:'2030-01-20T00:00:01.123456',finishedAt:'2030-01-20T00:01:02.578901'};
+ const scope={taskId,ownerId,destination:entry.destination,reference:entry.reference,replyReference:booking.replyReference,
+  bookingDate:booking.bookingDate,startTime:booking.startTime,jobCreatedAt:'2030-01-20T00:00:01.120Z',jobSentAt:'2030-01-20T00:01:04Z',
+  terminalWitness:true,terminalObservedAt:'2030-01-20T00:01:03Z'};
+ const recover=(s=scope)=>phone.readProviderSubmissionCorroboration(s,async()=>true);
+ read=task;
+ const live=(await phone.inspect(taskId)).terminalSource;
+ assert.ok(live,'return both clock coordinates for the live DB window check');
+ assert.equal(live.createdAt,'2030-01-20T00:00:01.123Z');
+ assert.equal(live.finishedAt,'2030-01-20T00:01:02.578Z');
+ assert.equal(live.messageSha256,digest);
+ assert.deepEqual(await recover(),{reference:booking.replyReference,messageSha256:digest});
+ assert.deepEqual(calls,['GET','GET']);
+ assert.equal(await recover({...scope,terminalWitness:false,terminalObservedAt:null}),null);
+ const oneCheck={...scope,terminalWitness:false,terminalObservedAt:null,clockRecheck:true};
+ assert.deepEqual(await recover(oneCheck),{reference:booking.replyReference,messageSha256:digest});
+ assert.equal(await recover({...oneCheck,jobSentAt:'2030-01-20T00:01:02Z'}),null);
+ assert.equal(await recover({...oneCheck,jobSentAt:'2030-01-20T06:00:00Z'}),null);
+ read={...task,createdAt:undefined,finishedAt:null};assert.equal(await recover(oneCheck),null);
+ read=task;
+ assert.equal(await recover({...scope,jobCreatedAt:'2030-01-20T00:00:02Z'}),null);
+ assert.equal(await recover({...scope,terminalObservedAt:'2030-01-20T00:01:02Z'}),null);
+ for(const changed of [{createdAt:'2030-02-30T00:00:01'}, {finishedAt:'2030-01-20T24:00:00'},
+  {finishedAt:'2030-01-20T00:00:01.123455'}, {createdAt:task.createdAt+'Z'}, {finishedAt:task.finishedAt+'+08:00'},
+  {createdAt:'2030-01-20 00:00:01.123'}, {finishedAt:null},{createdAt:undefined},{finishedAt:task.finishedAt+'\n'},
+  {ownerId:'other'},{task:prompt+' extra'},{output:{...task.output,outcome:'uncertain'}}]){
+  read={...task,...changed};
+  assert.equal((await phone.inspect(taskId)).terminalSource,undefined,JSON.stringify(changed));
+  assert.equal(await recover(),null,JSON.stringify(changed));
+ }
+ assert.ok(calls.every(m=>m==='GET'));
+});

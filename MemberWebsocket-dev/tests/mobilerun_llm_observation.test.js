@@ -413,9 +413,9 @@ test('AC513-CONTINUITY-OFFSCREEN: same verified native conversation permits only
  const hash=value=>require('node:crypto').createHash('sha256').update(value).digest('hex');
  const conversationSha256=hash(JSON.stringify(['line-native-conversation-v1',deviceId,f.reference,room,'@100synthetic']));
  const scope={chat:room,references:[f.reference],replyText,conversationSha256};
- for(const scenario of ['observe','confirm','changed-landed','revoked','wrong-binding']){
-  let stage=0,taps=0;
-  const phone=mobilerunPhone({key:'synthetic-test-key',deviceId,fetchImpl:async(url,opts)=>{
+ for(const scenario of ['observe','confirm','changed-landed','revoked','wrong-binding','stale-before-tap']){
+  let stage=0,taps=0,clock=0,grants=0;
+  const phone=mobilerunPhone({key:'synthetic-test-key',deviceId,now:()=>clock,fetchImpl:async(url,opts)=>{
    if(url.endsWith('/tap')){taps++;stage++;return Response.json({success:true});}
    if(url.endsWith('/ui-state')){
     if(stage===1)return Response.json(officialNavigationPage(true,scenario==='wrong-binding'?'@200synthetic':'@100synthetic').p);
@@ -426,10 +426,15 @@ test('AC513-CONTINUITY-OFFSCREEN: same verified native conversation permits only
   }});
   const actual=scenario==='observe'
    ?await phone.verifyReplyObservationContinuity(scope,async()=>true,async()=>45000)
-   :await phone.verifyReplyConversationContinuity(scope,async()=>scenario!=='revoked'||stage<3,async()=>45000);
+   :await phone.verifyReplyConversationContinuity(scope,async()=>{
+     // 15 initial requests, then a scope check, a 3-call fresh read
+     // and a final scope check. Time may expire in the tap's own RPC.
+     if(scenario==='stale-before-tap'&&++grants===21)clock+=2000;
+     return scenario!=='revoked'||stage<3;
+    },async()=>45000);
   const common={reference:f.reference,replySha256:hash(replyText),conversationSha256};
   assert.deepEqual(actual,scenario==='observe'?common:scenario==='confirm'?{...common,messageSha256:f.expected}:null,scenario);
-  assert.equal(taps,scenario==='observe'?2:scenario==='wrong-binding'?1:3,scenario);
+  assert.equal(taps,['observe','stale-before-tap'].includes(scenario)?2:scenario==='wrong-binding'?1:3,scenario);
  }
 });
 
@@ -505,5 +510,120 @@ test('AC513-RECOVERY-01 only a prepared, freshly leased sent task can be checked
   if(scenario==='no-prepared')assert.equal(provider,0);
   const reason={verified:'sealed','wrong-task':'provider_rejected','wrong-chat':'provider_rejected',stale:'scope_inactive','witness-change':'scope_inactive','no-native-proof':'native_rejected','digest-mismatch':'native_rejected'}[scenario];
   assert.deepEqual(diagnostics,reason?[{stage:'prepared_recovery',reason}]:[],scenario);
+ }
+});
+
+test('AC513-CLOCK-02 native evidence budgets adjacent reads together and preserves idle checks around each view',async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const f=await sentNavigationPage(),deviceId='a1234567-1234-4234-8234-123456789012';
+ for(const scenario of ['bounded','too-short','busy-middle','revoked','slow-before-menu']){
+  const calls=[];let taps=0,clock=0;
+  const phone=mobilerunPhone({key:'synthetic',deviceId,now:()=>clock,fetchImpl:async url=>{
+   if(url.endsWith('/tap')){calls.push('tap');taps++;return Response.json({success:true});}
+   if(url.endsWith('/ui-state')){
+    calls.push('view');
+    return Response.json((await sentNavigationPage(taps===1)).p);
+   }
+   calls.push('idle');return Response.json({id:deviceId,platform:'android',state:'ready',
+    activeTaskId:scenario==='busy-middle'&&calls.length===3?'other':null});
+  }});
+  const proof=await phone.verifySentConversationContinuity({chat:room,references:[f.reference]},
+   async()=>{if(scenario==='slow-before-menu')clock+=2300;return scenario!=='revoked'||calls.length<3;},async()=>scenario==='too-short'?34999:36000);
+  if(scenario==='bounded'){
+   assert.equal(proof?.messageSha256,f.expected);
+   assert.deepEqual(calls,['idle','view','idle','view','idle','tap','idle','view','idle','view','idle','tap','idle','view','idle']);
+  }else{
+   assert.equal(proof,null,scenario);assert.equal(taps,0,scenario);
+   if(scenario==='too-short')assert.deepEqual(calls,[]);
+  }
+ }
+});
+
+test('AC513-CLOCK-03 prepared recovery can follow one native quote only after validating the original task digest',async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const f=await futureReplyPage('quote'),deviceId='a1234567-1234-4234-8234-123456789012';
+ const scope={chat:room,references:[f.reference],expectedMessageSha256:f.expected};
+ for(const scenario of ['exact','wrong-digest','changed-quote','changed-original','no-provider','revoked','expired','wrong-header']){
+  let taps=0;
+  const phone=mobilerunPhone({key:'synthetic',deviceId,fetchImpl:async url=>{
+   if(url.endsWith('/tap')){taps++;return Response.json({success:true});}
+   if(url.endsWith('/ui-state')){
+    if(taps===1)return Response.json(officialNavigationPage(true).p);
+    const frame=taps===3?await sentNavigationPage(false,scenario==='changed-original'?'changed':null)
+     :await futureReplyPage('quote',taps===2&&scenario==='changed-quote'?'取消預約':'已幫您安排妥當');
+    if(scenario==='wrong-header')frame.p.a11y_tree.children[0].children[0].children[0].text='不同房';
+    return Response.json(frame.p);
+   }
+   return Response.json({id:deviceId,platform:'android',state:'ready',activeTaskId:null});
+  }});
+  const expectedMessageSha256=scenario==='no-provider'?undefined:scenario==='wrong-digest'?'0'.repeat(64):f.expected;
+  const result=await phone.verifySentConversationContinuity({...scope,expectedMessageSha256},
+    async()=>scenario!=='revoked'||taps<2,async()=>scenario==='expired'?0:45000);
+  if(scenario==='exact'){
+   assert.equal(result?.messageSha256,f.expected);assert.equal(result.reference,f.reference);
+   assert.match(result.conversationSha256,/^[a-f0-9]{64}$/);assert.equal(taps,3);
+   assert.deepEqual(Object.keys(result).sort(),['conversationSha256','messageSha256','reference']);
+  }else{
+   assert.equal(result,null,scenario);
+   assert.equal(taps,scenario==='changed-original'?3:['changed-quote','revoked'].includes(scenario)?2:0,scenario);
+  }
+ }
+});
+
+test('AC513-READ-01 a cold screen can use only unspent lease time, without another fetch or extending a tap',async t=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const f=await sentNavigationPage(),deviceId='a1234567-1234-4234-8234-123456789012';
+ const signals=new WeakMap(),timeout=AbortSignal.timeout.bind(AbortSignal);
+ t.mock.method(AbortSignal,'timeout',ms=>{const signal=timeout(ms);signals.set(signal,ms);return signal;});
+ for(const [budget,delay,expectedLimit] of [[45000,3200,6000],[35100,3000,3799],[35100,3800,3799]]){
+  const calls=[];let clock=0,taps=0;
+  const phone=mobilerunPhone({key:'fixture',deviceId,now:()=>clock,fetchImpl:async(url,options)=>{
+   const ms=signals.get(options.signal);
+   const kind=url.endsWith('/tap')?'tap':url.endsWith('/ui-state')?'ui':'idle';
+   calls.push({kind,ms,clock});
+   if(kind==='ui'){
+    const elapsed=calls.length===2?delay:200;
+    clock+=elapsed;if(elapsed>=ms)throw new DOMException('fixture','TimeoutError');
+    return Response.json((await sentNavigationPage(taps===1)).p);
+   }
+   clock+=100.5;
+   if(kind==='tap'){taps++;return Response.json({success:true});}
+   return Response.json({id:deviceId,platform:'android',state:'ready',activeTaskId:null});
+  }});
+  const result=await phone.verifySentConversationContinuity({chat:room,references:[f.reference]},
+   async()=>{clock+=100;return true;},async()=>budget);
+  assert.equal(calls[1].ms,expectedLimit);
+  for(const [i,{kind,ms,clock:start}] of calls.entries()){
+   assert.ok(ms<=budget-start-5000-2000*(14-i));
+   assert.ok(ms<=6000);if(kind!=='ui')assert.equal(ms,2000);
+  }
+  if(delay>expectedLimit){assert.equal(result,null);assert.equal(calls.length,2);assert.equal(taps,0);}
+  else {assert.equal(result?.messageSha256,f.expected);assert.equal(calls.length,15);assert.equal(taps,2);}
+ }
+});
+
+test('AC513-READ-02 native request failures report only the failed stage and bounded reason, never retry or leak content',async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const f=await sentNavigationPage(),deviceId='a1234567-1234-4234-8234-123456789012';
+ for(const [stage,reason,failure] of [
+  ['native_device','transport_error',()=>{throw new Error('private device');}],
+  ['native_ui_first','timeout',()=>{throw new DOMException('private','TimeoutError');}],
+  ['native_ui_first','timeout',()=>({ok:true,status:200,text:async()=>{throw new DOMException('private','AbortError');}})],
+  ['native_ui_first','body_error',()=>({ok:true,status:200,text:async()=>{throw new Error('private');}})],
+  ['native_ui_first','http_429',()=>new Response('private',{status:429})],
+  ['native_ui_first','invalid_json',()=>new Response('private')],
+  ['native_ui_first','body_limit',()=>new Response('x'.repeat(2000001))],
+  ['native_tap','http_503',()=>new Response('private',{status:503})]
+ ]){
+  const logs=[];let calls=0;
+  const phone=mobilerunPhone({key:'private',deviceId,onSourceDiagnostic:e=>logs.push(e),fetchImpl:async url=>{
+   calls++;
+   if(stage==='native_device'||stage==='native_ui_first'&&url.endsWith('/ui-state')||url.endsWith('/tap'))return failure();
+   if(url.endsWith('/ui-state'))return Response.json(f.p);
+   return Response.json({id:deviceId,platform:'android',state:'ready',activeTaskId:null});
+  }});
+  assert.equal(await phone.verifySentConversationContinuity({chat:room,references:[f.reference]},async()=>true,async()=>45000),null);
+  assert.equal(calls,stage==='native_device'?1:stage==='native_tap'?6:2);
+  assert.deepEqual(logs,[{stage,reason}]);
  }
 });
