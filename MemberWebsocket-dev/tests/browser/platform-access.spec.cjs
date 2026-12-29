@@ -986,6 +986,16 @@ test('root catalog, snapshot policy and technician scheduling remain merchant sc
   await expect(status).toHaveText('已載入活動票券。');
   const eventForm=page.locator('#rootMerchantEventTicketsForm');
   await expect(eventForm.locator('[name=ticketType] option[value=referral]')).toHaveCount(0);
+  const transferToggle=eventForm.getByRole('checkbox',{name:/允許轉贈給好友/});
+  await expect(transferToggle).toBeChecked();
+  await expect(eventForm.locator('#rootMerchantEventTransferToggle')).toContainText('已發放的票券也無法轉贈');
+  for(const name of ['allowTransfer','requiresLocation']){
+    const box=await eventForm.locator('input[name='+name+']').boundingBox();
+    expect(box.width).toBeLessThanOrEqual(44);
+    expect(box.x+box.width).toBeLessThanOrEqual(page.viewportSize().width);
+  }
+  await transferToggle.uncheck();
+  await expect(eventForm.locator('input[name=requiresLocation]')).not.toBeChecked();
   await eventForm.getByLabel('活動票券名稱').fill('總管理活動票券');
   await eventForm.getByLabel('票券說明').fill('活動說明');
   await eventForm.getByLabel('使用方式',{exact:true}).fill('出示使用');
@@ -1002,6 +1012,7 @@ test('root catalog, snapshot policy and technician scheduling remain merchant sc
   await expect(status).toHaveText('已儲存活動票券。');
   const eventId=await eventForm.locator('[name=ticketId]').inputValue();
   const createEvent=requests.find(r=>r.action.endsWith('event-tickets.save'));
+  expect(createEvent.event.definition.allowTransfer).toBe(false);
   expect((await h.call(createEvent)).body.data.id).toBe(eventId);
   expect((await h.call({...createEvent,business:second.slug})).status).toBe(403);
   const blocked=await h.call({...createEvent,requestId:crypto.randomUUID(),event:{...createEvent.event,

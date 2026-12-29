@@ -271,8 +271,11 @@
               <label id="rootMerchantEventEnds">活動結束日期 <input name="endsOn" type="date"></label>
               <label id="rootMerchantEventDays" hidden>獲得後有效天數 <input name="validityDays" type="number" min="1" max="3650"></label>
               <label>票券數量上限（0 不限） <input name="quota" type="number" min="0" max="1000000" required></label>
-              <label id="rootMerchantEventTransferToggle"><input type="checkbox" name="allowTransfer" checked> 允許轉贈給好友（每張限一次，關閉後已發放的券也不能再轉贈）</label>
-              <label id="rootMerchantEventGeoToggle"><input type="checkbox" name="requiresLocation"> 核銷需符合定位</label>
+              <label id="rootMerchantEventTransferToggle" class="grant-switch">
+                <input type="checkbox" name="allowTransfer" checked> 允許轉贈給好友
+                <small>每張限轉贈一次。關閉後，已發放的票券也無法轉贈。</small>
+              </label>
+              <label id="rootMerchantEventGeoToggle" class="grant-switch"><input type="checkbox" name="requiresLocation"> 核銷需符合定位</label>
               <fieldset id="rootMerchantEventLocations" hidden>
                 <legend>核銷地點</legend>
                 <div id="rootMerchantEventLocationRows"></div>
